@@ -7,7 +7,7 @@ test("ping job validates payload and result", () => {
 });
 
 test("job requirements include the job's own capability", () => {
-  expect(JOBS.echo_llm.requires).toEqual(["llm:ollama", "job:echo_llm"]);
+  expect(JOBS.enrich_dns.requires).toEqual(["tool:dnsx", "job:enrich_dns"]);
   expect(JOBS.ping.requires).toEqual(["job:ping"]);
 });
 

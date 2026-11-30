@@ -77,14 +77,14 @@ describe("worker runtime", () => {
     expect(job?.result).toMatchObject({ echoed: "hello" });
   });
 
-  test("worker without the capability leaves echo_llm queued", async () => {
-    await enqueue(db, "echo_llm", { prompt: "x" });
+  test("worker without the capability leaves enrich_dns queued", async () => {
+    await enqueue(db, "enrich_dns", { domain: "acme.io" });
     await enqueue(db, "ping", { message: "p" });
     const w = start();
     const jobs = await until((js) => js.some((j) => j.type === "ping" && j.status === "done"));
     w.stop();
     await w.done;
-    expect(jobs.find((j) => j.type === "echo_llm")?.status).toBe("queued");
+    expect(jobs.find((j) => j.type === "enrich_dns")?.status).toBe("queued");
   });
 
   test("a throwing handler reports fail and the job is retried", async () => {

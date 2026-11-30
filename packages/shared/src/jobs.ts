@@ -1,5 +1,8 @@
 import { z } from "zod";
 import { type Capability, CapabilitySchema } from "./capabilities";
+import { CandidateSchema } from "./companies";
+import { SourceConfigSchemas } from "./plugins";
+import { PageKindSchema, SignalSchema } from "./signals";
 
 export const JobStatusSchema = z.enum(["queued", "leased", "done", "failed"]);
 export type JobStatus = z.infer<typeof JobStatusSchema>;
@@ -33,11 +36,57 @@ export const JOBS = {
     result: z.object({ echoed: z.string(), at: z.string() }),
     requires: [],
   }),
-  echo_llm: defineJob({
-    type: "echo_llm",
-    payload: z.object({ prompt: z.string() }),
-    result: z.object({ text: z.string() }),
-    requires: ["llm:ollama"],
+  source_run: defineJob({
+    type: "source_run",
+    payload: z.discriminatedUnion("kind", [
+      z.object({ sourceId: z.uuid(), kind: z.literal("yc"), config: SourceConfigSchemas.yc }),
+      z.object({ sourceId: z.uuid(), kind: z.literal("hn"), config: SourceConfigSchemas.hn }),
+      z.object({ sourceId: z.uuid(), kind: z.literal("list"), config: SourceConfigSchemas.list }),
+    ]),
+    result: z.object({ candidates: z.array(CandidateSchema) }),
+    requires: ["net"],
+  }),
+  enrich_dns: defineJob({
+    type: "enrich_dns",
+    payload: z.object({ domain: z.string() }),
+    result: z.object({ signals: z.array(SignalSchema) }),
+    requires: ["tool:dnsx"],
+  }),
+  enrich_http: defineJob({
+    type: "enrich_http",
+    payload: z.object({ domain: z.string() }),
+    result: z.object({ signals: z.array(SignalSchema), finalUrl: z.string().nullable() }),
+    requires: ["tool:httpx"],
+  }),
+  enrich_pages: defineJob({
+    type: "enrich_pages",
+    payload: z.object({ domain: z.string(), baseUrl: z.string() }),
+    result: z.object({
+      signals: z.array(SignalSchema),
+      pages: z.array(
+        z.object({ url: z.string(), kind: PageKindSchema, text: z.string().max(50_000) }),
+      ),
+      links: z.object({ careers: z.array(z.string()), github: z.array(z.string()) }),
+    }),
+    requires: ["tool:httpx", "tool:trafilatura"],
+  }),
+  enrich_subdomains: defineJob({
+    type: "enrich_subdomains",
+    payload: z.object({ domain: z.string() }),
+    result: z.object({ signals: z.array(SignalSchema) }),
+    requires: ["tool:subfinder", "tool:httpx"],
+  }),
+  enrich_jobs: defineJob({
+    type: "enrich_jobs",
+    payload: z.object({ domain: z.string(), name: z.string(), careersLinks: z.array(z.string()) }),
+    result: z.object({ signals: z.array(SignalSchema) }),
+    requires: ["net"],
+  }),
+  enrich_github: defineJob({
+    type: "enrich_github",
+    payload: z.object({ domain: z.string(), name: z.string(), githubLinks: z.array(z.string()) }),
+    result: z.object({ signals: z.array(SignalSchema) }),
+    requires: ["net", "cred:github"],
   }),
 };
 

@@ -71,9 +71,9 @@ describe("job queue", () => {
   });
 
   test("jobs needing capabilities go only to workers offering them", async () => {
-    await enqueue(db, "echo_llm", { prompt: "hello" }, at());
-    expect(await claim(db, w1, ["job:echo_llm"], 5, 60, at())).toEqual([]);
-    const got = await claim(db, w1, ["job:echo_llm", "llm:ollama:qwen3:14b"], 5, 60, at());
+    await enqueue(db, "enrich_dns", { domain: "acme.io" }, at());
+    expect(await claim(db, w1, ["job:enrich_dns"], 5, 60, at())).toEqual([]);
+    const got = await claim(db, w1, ["job:enrich_dns", "tool:dnsx:1.0"], 5, 60, at());
     expect(got).toHaveLength(1);
   });
 

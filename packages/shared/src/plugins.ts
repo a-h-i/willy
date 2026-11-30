@@ -1,0 +1,33 @@
+import { z } from "zod";
+
+export const SourceKindSchema = z.enum(["yc", "hn", "list"]);
+export type SourceKind = z.infer<typeof SourceKindSchema>;
+
+export const SourceConfigSchemas = {
+  yc: z.object({}),
+  hn: z.object({ mode: z.enum(["show_hn", "who_is_hiring"]) }),
+  list: z.object({
+    url: z.url(),
+    format: z.enum(["markdown", "csv"]),
+    columns: z.object({
+      name: z.string(),
+      domain: z.string(),
+      country: z.string().optional(),
+      tags: z.string().optional(),
+    }),
+    extraColumns: z.array(z.string()).default([]),
+  }),
+};
+
+export type SourceConfig<K extends SourceKind = SourceKind> = z.infer<
+  (typeof SourceConfigSchemas)[K]
+>;
+
+export const FiltersSchema = z.object({
+  maxTeamSize: z.number().int().nullable().default(50),
+  regionsInclude: z.array(z.string()),
+  regionsExclude: z.array(z.string()),
+  maxAgeDays: z.number().int().nullable(),
+  excludeStatuses: z.array(z.string()).default(["inactive", "acquired"]),
+});
+export type Filters = z.infer<typeof FiltersSchema>;
