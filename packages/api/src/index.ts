@@ -1,0 +1,13 @@
+import { join } from "node:path";
+import { migrate } from "drizzle-orm/postgres-js/migrator";
+import { createApp } from "./app";
+import { loadConfig } from "./config";
+import { createDb } from "./db/client";
+
+const config = loadConfig();
+const db = createDb(config.databaseUrl);
+await migrate(db, { migrationsFolder: join(import.meta.dir, "../drizzle") });
+
+const app = createApp({ db });
+Bun.serve({ hostname: config.host, port: config.port, fetch: app.fetch });
+console.log(`willy api listening on http://${config.host}:${config.port}`);
