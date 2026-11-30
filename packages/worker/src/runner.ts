@@ -10,6 +10,7 @@ import type { WorkerConfig } from "./config";
 import { handlers as defaultHandlers, type Handlers } from "./handlers";
 
 export interface Logger {
+  error(msg: string): void;
   info(msg: string): void;
   debug(msg: string): void;
 }
@@ -28,6 +29,7 @@ const MIN_BACKOFF_MS = 1000;
 const MAX_BACKOFF_MS = 30_000;
 
 export const consoleLogger: Logger = {
+  error: (msg) => console.error(`[willy-worker] ${msg}`),
   info: (msg) => console.log(`[willy-worker] ${msg}`),
   debug: (msg) => {
     if (process.env.WILLY_LOG_LEVEL === "debug") console.log(`[willy-worker] ${msg}`);
@@ -56,19 +58,25 @@ export async function runWorker(
   if (opts.signal?.aborted) stop.abort();
 
   const running = new Set<Promise<void>>();
-  let unauthorized = false;
+  const revoked = new AbortController();
   let backoff = MIN_BACKOFF_MS;
+  const onUnauthorized = () => {
+    revoked.abort();
+    stop.abort();
+  };
 
   const runJob = async (job: ClaimedJob) => {
     try {
-      await executeJob(client, job, handlers, config.leaseHeartbeatSeconds * 1000, log);
+      await executeJob(client, job, {
+        handlers,
+        heartbeatMs: config.leaseHeartbeatSeconds * 1000,
+        log,
+        revoked: revoked.signal,
+        onUnauthorized,
+      });
     } catch (err) {
-      if (err instanceof UnauthorizedError) {
-        unauthorized = true;
-        stop.abort();
-      } else {
-        log.info(`job ${job.id} reporting failed: ${errorMessage(err)}`);
-      }
+      if (err instanceof UnauthorizedError) onUnauthorized();
+      else log.error(`job ${job.id} reporting failed: ${errorMessage(err)}`);
     }
   };
 
@@ -90,38 +98,44 @@ export async function runWorker(
     } catch (err) {
       if (stop.signal.aborted) break;
       if (err instanceof UnauthorizedError) {
-        unauthorized = true;
+        onUnauthorized();
         break;
       }
-      log.info(`claim failed: ${errorMessage(err)}; retrying in ${backoff} ms`);
+      log.error(`claim failed: ${errorMessage(err)}; retrying in ${backoff} ms`);
       await Promise.race([sleep(backoff), stopped]);
       backoff = Math.min(backoff * 2, MAX_BACKOFF_MS);
     }
   }
   await Promise.all(running);
-  if (unauthorized) {
-    log.info("worker token rejected; stopping");
+  if (revoked.signal.aborted) {
+    log.error("worker token rejected; stopping");
     return "unauthorized";
   }
   log.info("stopped");
   return "stopped";
 }
 
-async function executeJob(
-  client: ApiClient,
-  job: ClaimedJob,
-  handlers: Handlers,
-  heartbeatMs: number,
-  log: Logger,
-): Promise<void> {
+interface JobContext {
+  handlers: Handlers;
+  heartbeatMs: number;
+  log: Logger;
+  revoked: AbortSignal;
+  onUnauthorized: () => void;
+}
+
+async function executeJob(client: ApiClient, job: ClaimedJob, ctx: JobContext): Promise<void> {
+  const { handlers, heartbeatMs, log, revoked } = ctx;
   const handler = jobDefinition(job.type) && handlers[job.type as keyof Handlers];
   if (!handler) {
     await reportFail(client, job, `no handler for job type ${job.type}`, log);
     return;
   }
   const abort = new AbortController();
+  const onRevoked = () => abort.abort();
+  revoked.addEventListener("abort", onRevoked);
   let leaseLost = false;
-  const timer = setInterval(async () => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const beat = async () => {
     try {
       await client.heartbeat(job.id, job.leaseToken);
       log.debug(`heartbeat for job ${job.id}`);
@@ -129,11 +143,15 @@ async function executeJob(
       if (err instanceof LeaseLostError) {
         leaseLost = true;
         abort.abort();
+      } else if (err instanceof UnauthorizedError) {
+        ctx.onUnauthorized();
       } else {
         log.debug(`heartbeat for job ${job.id} failed: ${errorMessage(err)}`);
       }
     }
-  }, heartbeatMs);
+    if (!abort.signal.aborted) timer = setTimeout(beat, heartbeatMs);
+  };
+  timer = setTimeout(beat, heartbeatMs);
 
   let outcome: { ok: true; value: unknown } | { ok: false; error: string };
   try {
@@ -145,7 +163,13 @@ async function executeJob(
   } catch (err) {
     outcome = { ok: false, error: errorMessage(err) };
   } finally {
-    clearInterval(timer);
+    abort.abort();
+    clearTimeout(timer);
+    revoked.removeEventListener("abort", onRevoked);
+  }
+  if (revoked.aborted) {
+    log.debug(`job ${job.id} dropped; worker token rejected`);
+    return;
   }
   if (leaseLost) {
     log.debug(`job ${job.id} lease lost; dropping`);

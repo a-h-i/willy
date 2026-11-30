@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { sql } from "drizzle-orm";
 import { enqueue } from "../../api/src/jobs/queue";
+import { serveOptions } from "../../api/src/serve";
 import { createWorkerToken } from "../../api/src/workers/tokens";
 import { testApp } from "../../api/test/helpers";
 import type { WorkerConfig } from "../src/config";
@@ -16,7 +17,7 @@ type JobRow = {
   result: unknown;
 };
 
-const silent: Logger = { info() {}, debug() {} };
+const silent: Logger = { error() {}, info() {}, debug() {} };
 
 let db: Db;
 let server: ReturnType<typeof Bun.serve>;
@@ -27,7 +28,7 @@ let token: string;
 beforeEach(async () => {
   const { app, db: testDb } = await testApp();
   db = testDb;
-  server = Bun.serve({ port: 0, fetch: app.fetch });
+  server = Bun.serve(serveOptions(app, { port: 0 }));
   baseUrl = `http://localhost:${server.port}`;
   ({ id: workerId, token } = await createWorkerToken(db, "w"));
 });
@@ -104,6 +105,66 @@ describe("worker runtime", () => {
   test("worker stops on 401", async () => {
     await fetch(`${baseUrl}/workers/${workerId}/revoke`, { method: "POST" });
     expect(await runWorker(config(), { logger: silent })).toBe("unauthorized");
+  });
+
+  test("a token revoked mid-job aborts the handler and stops the worker", async () => {
+    await enqueue(db, "ping", { message: "p" });
+    let aborted = false;
+    const done = runWorker(config({ leaseHeartbeatSeconds: 0.05 }), {
+      logger: silent,
+      handlers: {
+        ping: async (_p, ctx) => {
+          await fetch(`${baseUrl}/workers/${workerId}/revoke`, { method: "POST" });
+          await new Promise((resolve) =>
+            ctx.signal.addEventListener("abort", () => {
+              aborted = true;
+              resolve(null);
+            }),
+          );
+          return { echoed: "", at: "" };
+        },
+      },
+    });
+    const outcome = await Promise.race([done, Bun.sleep(2000).then(() => "timed out")]);
+    expect(outcome).toBe("unauthorized");
+    expect(aborted).toBe(true);
+    expect((await listJobs())[0]?.status).toBe("leased");
+  });
+
+  test("a slow heartbeat is never overlapped by the next one", async () => {
+    await enqueue(db, "ping", { message: "p" });
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let beats = 0;
+    const slowHeartbeats: typeof fetch = (async (
+      input: Parameters<typeof fetch>[0],
+      init?: Parameters<typeof fetch>[1],
+    ) => {
+      if (!String(input).endsWith("/heartbeat")) return fetch(input, init);
+      inFlight++;
+      beats++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await Bun.sleep(100);
+      inFlight--;
+      return fetch(input, init);
+    }) as typeof fetch;
+    const w = start(
+      { leaseHeartbeatSeconds: 0.02 },
+      {
+        fetch: slowHeartbeats,
+        handlers: {
+          ping: async () => {
+            await Bun.sleep(500);
+            return { echoed: "", at: "" };
+          },
+        },
+      },
+    );
+    await until((js) => js.some((j) => j.status === "done"));
+    w.stop();
+    await w.done;
+    expect(beats).toBeGreaterThan(1);
+    expect(maxInFlight).toBe(1);
   });
 
   test("worker retries claim with backoff when the API is down", async () => {

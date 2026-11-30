@@ -1,5 +1,7 @@
 import { cors } from "hono/cors";
+import { allowedHosts } from "./config";
 import type { Db } from "./db/client";
+import { hostGuard } from "./host-guard";
 import { newRouter } from "./http";
 import { jobRoutes } from "./jobs/routes";
 import { serviceRoutes } from "./services/routes";
@@ -11,10 +13,12 @@ export interface AppDeps {
   db: Db;
   now?: () => Date;
   webOrigin?: string;
+  allowedHosts?: string[];
 }
 
-export function createApp({ db, now, webOrigin }: AppDeps) {
+export function createApp({ db, now, webOrigin, allowedHosts: hosts }: AppDeps) {
   const app = newRouter();
+  app.use(hostGuard(hosts ?? allowedHosts()));
   app.use(cors({ origin: webOrigin ?? process.env.WILLY_WEB_ORIGIN ?? DEFAULT_WEB_ORIGIN }));
   app.get("/health", (c) => c.json({ ok: true }));
 

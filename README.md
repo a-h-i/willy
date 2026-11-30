@@ -34,6 +34,8 @@ WILLY_API_URL=http://<api-host>:8787 WILLY_WORKER_TOKEN=<token> bun run worker
 
 The API listens on `127.0.0.1` by default; set `WILLY_HOST=0.0.0.0` to make it reachable. The API has no login (only worker routes need a token), so expose it only on a trusted network, or through a tunnel or VPN.
 
+The dashboard routes answer only to the hosts `127.0.0.1`, `localhost`, `[::1]` and `WILLY_HOST` (unless it is `0.0.0.0`), which blocks DNS-rebinding attacks from other websites; any other `Host` gets 403 `forbidden_host`. To open the dashboard or API under another name, list it in `WILLY_ALLOWED_HOSTS`, comma-separated, as `host` (any port) or `host:port`, for example `WILLY_ALLOWED_HOSTS=willy.lan,192.168.1.5:8787`. Worker routes need only their token, so remote workers can use any hostname.
+
 ## Checks
 
 ```sh

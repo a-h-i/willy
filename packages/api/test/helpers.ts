@@ -31,8 +31,8 @@ export async function resetDb(db: Db): Promise<void> {
   `);
 }
 
-export async function testApp(opts: { now?: () => Date } = {}) {
+export async function testApp(opts: { now?: () => Date; allowedHosts?: string[] } = {}) {
   const db = await testDb();
   await resetDb(db);
-  return { app: createApp({ db, now: opts.now }), db };
+  return { app: createApp({ db, now: opts.now, allowedHosts: opts.allowedHosts }), db };
 }
