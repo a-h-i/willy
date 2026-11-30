@@ -10,6 +10,7 @@
     "format": "biome check --write .",
     "typecheck": "bun run --workspaces typecheck",
     "test": "for d in packages/*/; do (cd \"$d\" && bun test) || exit 1; done",
+    "worker": "bun packages/worker/src/index.ts",
     "db:generate": "cd packages/api && bunx drizzle-kit generate",
     "db:up": "docker compose up -d --wait db"
   },
