@@ -1,3 +1,13 @@
+import type {
+  CandidateFacts,
+  EnrichStep,
+  Filters,
+  PageKind,
+  Signal,
+  SignalStrength,
+  SourceConfig,
+  SourceKind,
+} from "@willy/shared";
 import { sql } from "drizzle-orm";
 import {
   boolean,
@@ -5,6 +15,7 @@ import {
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   real,
   text,
   timestamp,
@@ -65,3 +76,115 @@ export const services = pgTable("services", {
   createdAt: timestamptz("created_at").notNull().defaultNow(),
   updatedAt: timestamptz("updated_at").notNull().defaultNow(),
 });
+
+export const sources = pgTable("sources", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  kind: text("kind").$type<SourceKind>().notNull(),
+  name: text("name").notNull().unique(),
+  config: jsonb("config").$type<SourceConfig>().notNull(),
+  filters: jsonb("filters").$type<Filters>().notNull(),
+  filterVersion: integer("filter_version").notNull().default(1),
+  intervalMinutes: integer("interval_minutes").notNull().default(1440),
+  maxNewPerRun: integer("max_new_per_run").notNull().default(200),
+  enabled: boolean("enabled").notNull().default(false),
+  lastRunAt: timestamptz("last_run_at"),
+  createdAt: timestamptz("created_at").notNull().defaultNow(),
+  updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+});
+
+export const sourceRuns = pgTable(
+  "source_runs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    sourceId: uuid("source_id")
+      .notNull()
+      .references(() => sources.id, { onDelete: "cascade" }),
+    jobId: uuid("job_id"),
+    startedAt: timestamptz("started_at").notNull().defaultNow(),
+    finishedAt: timestamptz("finished_at"),
+    found: integer("found").notNull().default(0),
+    dropped: integer("dropped").notNull().default(0),
+    created: integer("created").notNull().default(0),
+    merged: integer("merged").notNull().default(0),
+    dropReasons: jsonb("drop_reasons").$type<Record<string, number>>().notNull().default({}),
+  },
+  (t) => [uniqueIndex("source_runs_job_id_idx").on(t.jobId)],
+);
+
+export const settings = pgTable("settings", {
+  key: text("key").primaryKey(),
+  value: jsonb("value").notNull(),
+});
+
+export const companies = pgTable("companies", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  domain: text("domain").notNull().unique(),
+  name: text("name").notNull(),
+  firstSeenAt: timestamptz("first_seen_at").notNull().defaultNow(),
+  lastSeenAt: timestamptz("last_seen_at").notNull().defaultNow(),
+  lastEnrichedAt: timestamptz("last_enriched_at"),
+  enrichRequestedAt: timestamptz("enrich_requested_at"),
+});
+
+export const companySources = pgTable(
+  "company_sources",
+  {
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    sourceId: uuid("source_id")
+      .notNull()
+      .references(() => sources.id, { onDelete: "cascade" }),
+    facts: jsonb("facts").$type<CandidateFacts>().notNull(),
+    sourceUrl: text("source_url").notNull(),
+    seenAt: timestamptz("seen_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.companyId, t.sourceId] })],
+);
+
+export const droppedCandidates = pgTable(
+  "dropped_candidates",
+  {
+    domain: text("domain").notNull(),
+    sourceId: uuid("source_id")
+      .notNull()
+      .references(() => sources.id, { onDelete: "cascade" }),
+    reason: text("reason").notNull(),
+    facts: jsonb("facts").$type<CandidateFacts>().notNull(),
+    filterVersion: integer("filter_version").notNull(),
+    droppedAt: timestamptz("dropped_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.domain, t.sourceId] })],
+);
+
+export const signals = pgTable(
+  "signals",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    step: text("step").$type<EnrichStep>().notNull(),
+    type: text("type").$type<Signal["type"]>().notNull(),
+    value: jsonb("value").$type<Signal["value"]>().notNull(),
+    url: text("url").notNull(),
+    strength: text("strength").$type<SignalStrength>().notNull(),
+    observedAt: timestamptz("observed_at").notNull().defaultNow(),
+    jobId: uuid("job_id"),
+  },
+  (t) => [index("signals_company_step_idx").on(t.companyId, t.step)],
+);
+
+export const companyPages = pgTable(
+  "company_pages",
+  {
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    url: text("url").notNull(),
+    kind: text("kind").$type<PageKind>().notNull(),
+    text: text("text").notNull(),
+    fetchedAt: timestamptz("fetched_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.companyId, t.url] })],
+);
