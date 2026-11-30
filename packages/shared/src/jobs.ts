@@ -4,6 +4,8 @@ import { CandidateSchema } from "./companies";
 import { SourceConfigSchemas } from "./plugins";
 import { PageKindSchema, SignalSchema } from "./signals";
 
+const SignalsSchema = z.array(SignalSchema).max(500);
+
 export const JobStatusSchema = z.enum(["queued", "leased", "done", "failed"]);
 export type JobStatus = z.infer<typeof JobStatusSchema>;
 
@@ -49,23 +51,23 @@ export const JOBS = {
   enrich_dns: defineJob({
     type: "enrich_dns",
     payload: z.object({ domain: z.string() }),
-    result: z.object({ signals: z.array(SignalSchema) }),
+    result: z.object({ signals: SignalsSchema }),
     requires: ["tool:dnsx"],
   }),
   enrich_http: defineJob({
     type: "enrich_http",
     payload: z.object({ domain: z.string() }),
-    result: z.object({ signals: z.array(SignalSchema), finalUrl: z.string().nullable() }),
+    result: z.object({ signals: SignalsSchema, finalUrl: z.string().nullable() }),
     requires: ["tool:httpx"],
   }),
   enrich_pages: defineJob({
     type: "enrich_pages",
     payload: z.object({ domain: z.string(), baseUrl: z.string() }),
     result: z.object({
-      signals: z.array(SignalSchema),
-      pages: z.array(
-        z.object({ url: z.string(), kind: PageKindSchema, text: z.string().max(50_000) }),
-      ),
+      signals: SignalsSchema,
+      pages: z
+        .array(z.object({ url: z.string(), kind: PageKindSchema, text: z.string().max(50_000) }))
+        .max(10),
       links: z.object({ careers: z.array(z.string()), github: z.array(z.string()) }),
     }),
     requires: ["tool:httpx", "tool:trafilatura"],
@@ -73,19 +75,19 @@ export const JOBS = {
   enrich_subdomains: defineJob({
     type: "enrich_subdomains",
     payload: z.object({ domain: z.string() }),
-    result: z.object({ signals: z.array(SignalSchema) }),
+    result: z.object({ signals: SignalsSchema }),
     requires: ["tool:subfinder", "tool:httpx"],
   }),
   enrich_jobs: defineJob({
     type: "enrich_jobs",
     payload: z.object({ domain: z.string(), name: z.string(), careersLinks: z.array(z.string()) }),
-    result: z.object({ signals: z.array(SignalSchema) }),
+    result: z.object({ signals: SignalsSchema }),
     requires: ["net"],
   }),
   enrich_github: defineJob({
     type: "enrich_github",
     payload: z.object({ domain: z.string(), name: z.string(), githubLinks: z.array(z.string()) }),
-    result: z.object({ signals: z.array(SignalSchema) }),
+    result: z.object({ signals: SignalsSchema }),
     requires: ["net", "cred:github"],
   }),
 };

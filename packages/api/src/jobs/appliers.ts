@@ -1,5 +1,13 @@
 import type { JobType } from "@willy/shared";
 import { applySourceRun } from "../companies/merge";
+import {
+  applyDns,
+  applyGithub,
+  applyHttp,
+  applyJobs,
+  applyPages,
+  applySubdomains,
+} from "../enrich/appliers";
 import type { Tx } from "./queue";
 
 export interface AppliedJob {
@@ -17,10 +25,10 @@ export const appliers: Record<JobType, Applier> = {
   source_run: async (tx, job, now) => {
     await applySourceRun(tx, job, now);
   },
-  enrich_dns: async () => {},
-  enrich_http: async () => {},
-  enrich_pages: async () => {},
-  enrich_subdomains: async () => {},
-  enrich_jobs: async () => {},
-  enrich_github: async () => {},
+  enrich_dns: applyDns,
+  enrich_http: applyHttp,
+  enrich_pages: applyPages,
+  enrich_subdomains: applySubdomains,
+  enrich_jobs: applyJobs,
+  enrich_github: applyGithub,
 };

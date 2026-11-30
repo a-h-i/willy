@@ -190,6 +190,16 @@ export async function heartbeat(
   return rows.length > 0 ? "ok" : "lost";
 }
 
+/** Copies a JSON value with every NUL character removed from its strings, since Postgres text and jsonb reject them. */
+function stripNul(value: unknown): unknown {
+  if (typeof value === "string") return value.replaceAll("\u0000", "");
+  if (Array.isArray(value)) return value.map(stripNul);
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, stripNul(v)]));
+  }
+  return value;
+}
+
 /** Applies a valid result and marks the job done in one transaction, only while the lease is held. */
 export async function complete(
   db: DbOrTx,
@@ -212,12 +222,13 @@ export async function complete(
       await tx.update(jobs).set(endAttempt(parsed.error.message, now)).where(eq(jobs.id, id));
       return "invalid";
     }
-    await apply(tx, { ...job, result: parsed.data }, now);
+    const stored = stripNul(parsed.data);
+    await apply(tx, { ...job, result: stored }, now);
     await tx
       .update(jobs)
       .set({
         status: "done",
-        result: parsed.data,
+        result: stored,
         leaseToken: null,
         leaseExpiresAt: null,
         leasedBy: null,

@@ -1,0 +1,270 @@
+import { beforeEach, describe, expect, test } from "bun:test";
+import { JOBS, type JobType, type Signal } from "@willy/shared";
+import { and, eq, inArray } from "drizzle-orm";
+import type { Db } from "../src/db/client";
+import { companies, companyPages, jobs, signals } from "../src/db/schema";
+import { appliers } from "../src/jobs/appliers";
+import { claim, complete, enqueue } from "../src/jobs/queue";
+import { createWorkerToken } from "../src/workers/tokens";
+import { resetDb, testDb } from "./helpers";
+
+let db: Db;
+let workerId: string;
+let t: Date;
+
+const OBSERVED = "2026-12-01T09:00:00.000Z";
+
+function sig(step: Signal["step"], type: "tech" | "mx_provider" | "page", value: string): Signal {
+  const base = { step, url: "https://acme.com", observedAt: OBSERVED, strength: "medium" as const };
+  if (type === "tech") return { ...base, type, value: { name: value } };
+  if (type === "mx_provider") return { ...base, type, value: { provider: value } };
+  return { ...base, type, value: { kind: "security", title: value } };
+}
+
+async function createCompany(domain: string, name: string) {
+  const [row] = await db.insert(companies).values({ domain, name }).returning();
+  if (!row) throw new Error("company not created");
+  return row;
+}
+
+/** Enqueues, claims and completes one job of `type`; returns the job id. */
+async function runStep<T extends JobType>(type: T, payload: unknown, result: unknown) {
+  const step = type.replace("enrich_", "");
+  const domain = (payload as { domain: string }).domain;
+  const { id } = await enqueue(db, type, payload, {
+    now: t,
+    idempotencyKey: `enrich:${step}:${domain}`,
+  });
+  const caps = [...JOBS[type].requires];
+  const claimed = await claim(db, workerId, caps, 10, 60, { now: t });
+  const job = claimed.find((j) => j.id === id);
+  if (!job) throw new Error(`${type} not claimed`);
+  expect(await complete(db, job.id, job.leaseToken, result, appliers[type], { now: t })).toBe("ok");
+  return id;
+}
+
+async function signalsOf(companyId: string) {
+  const rows = await db.select().from(signals).where(eq(signals.companyId, companyId));
+  return rows.sort((a, b) => a.step.localeCompare(b.step) || a.type.localeCompare(b.type));
+}
+
+async function queued() {
+  return db
+    .select({ type: jobs.type, key: jobs.idempotencyKey, payload: jobs.payload })
+    .from(jobs)
+    .where(eq(jobs.status, "queued"))
+    .orderBy(jobs.idempotencyKey);
+}
+
+beforeEach(async () => {
+  db = await testDb();
+  await resetDb(db);
+  t = new Date("2026-12-01T10:00:00Z");
+  workerId = (await createWorkerToken(db, "w1")).id;
+});
+
+describe("enrichment appliers", () => {
+  test("http result stores signals and queues pages", async () => {
+    const acme = await createCompany("acme.com", "Acme");
+    const jobId = await runStep(
+      "enrich_http",
+      { domain: "acme.com" },
+      {
+        signals: [sig("http", "tech", "Next.js"), sig("dns", "mx_provider", "Google")],
+        finalUrl: "https://www.acme.com/",
+      },
+    );
+
+    expect(await signalsOf(acme.id)).toMatchObject([
+      {
+        step: "http",
+        type: "tech",
+        value: { name: "Next.js" },
+        url: "https://acme.com",
+        strength: "medium",
+        observedAt: new Date(OBSERVED),
+        jobId,
+      },
+    ]);
+    const [row] = await db.select().from(companies).where(eq(companies.id, acme.id));
+    expect(row?.lastEnrichedAt).toEqual(t);
+    expect(await queued()).toEqual([
+      {
+        type: "enrich_pages",
+        key: "enrich:pages:acme.com",
+        payload: { domain: "acme.com", baseUrl: "https://www.acme.com/" },
+      },
+    ]);
+  });
+
+  test("http result without a final URL ends the chain", async () => {
+    const acme = await createCompany("acme.com", "Acme");
+    await runStep("enrich_http", { domain: "acme.com" }, { signals: [], finalUrl: null });
+
+    expect(await queued()).toEqual([]);
+    const [row] = await db.select().from(companies).where(eq(companies.id, acme.id));
+    expect(row?.lastEnrichedAt).toEqual(t);
+  });
+
+  test("pages result stores page text and queues the three follow-ups with links", async () => {
+    const acme = await createCompany("acme.com", "Acme");
+    await db
+      .insert(companyPages)
+      .values({ companyId: acme.id, url: "https://acme.com/old", kind: "about", text: "old" });
+
+    await runStep(
+      "enrich_pages",
+      { domain: "acme.com", baseUrl: "https://acme.com" },
+      {
+        signals: [sig("pages", "page", "Security")],
+        pages: [
+          { url: "https://acme.com/", kind: "home", text: "Welcome" },
+          { url: "https://acme.com/security", kind: "security", text: "We are SOC 2" },
+        ],
+        links: {
+          careers: ["https://jobs.lever.co/acme"],
+          github: ["https://github.com/acme"],
+        },
+      },
+    );
+
+    const pages = await db.select().from(companyPages).where(eq(companyPages.companyId, acme.id));
+    expect(pages.sort((a, b) => a.url.localeCompare(b.url))).toEqual([
+      { companyId: acme.id, url: "https://acme.com/", kind: "home", text: "Welcome", fetchedAt: t },
+      {
+        companyId: acme.id,
+        url: "https://acme.com/security",
+        kind: "security",
+        text: "We are SOC 2",
+        fetchedAt: t,
+      },
+    ]);
+    expect(await signalsOf(acme.id)).toMatchObject([{ step: "pages", type: "page" }]);
+    expect(await queued()).toEqual([
+      {
+        type: "enrich_github",
+        key: "enrich:github:acme.com",
+        payload: { domain: "acme.com", name: "Acme", githubLinks: ["https://github.com/acme"] },
+      },
+      {
+        type: "enrich_jobs",
+        key: "enrich:jobs:acme.com",
+        payload: { domain: "acme.com", name: "Acme", careersLinks: ["https://jobs.lever.co/acme"] },
+      },
+      {
+        type: "enrich_subdomains",
+        key: "enrich:subdomains:acme.com",
+        payload: { domain: "acme.com" },
+      },
+    ]);
+  });
+
+  test("re-enrichment replaces a step's signals but keeps other steps'", async () => {
+    const acme = await createCompany("acme.com", "Acme");
+    await runStep(
+      "enrich_dns",
+      { domain: "acme.com" },
+      { signals: [sig("dns", "mx_provider", "Google")] },
+    );
+    await runStep(
+      "enrich_http",
+      { domain: "acme.com" },
+      { signals: [sig("http", "tech", "Rails"), sig("http", "tech", "jQuery")], finalUrl: null },
+    );
+
+    t = new Date(t.getTime() + 60_000);
+    const second = await runStep(
+      "enrich_http",
+      { domain: "acme.com" },
+      { signals: [sig("http", "tech", "Next.js")], finalUrl: null },
+    );
+
+    expect(await signalsOf(acme.id)).toMatchObject([
+      { step: "dns", type: "mx_provider", value: { provider: "Google" } },
+      { step: "http", type: "tech", value: { name: "Next.js" }, jobId: second },
+    ]);
+    const [row] = await db.select().from(companies).where(eq(companies.id, acme.id));
+    expect(row?.lastEnrichedAt).toEqual(t);
+  });
+
+  test("steps that end the chain store their signals and queue nothing", async () => {
+    const acme = await createCompany("acme.com", "Acme");
+    const ids = {
+      dns: await runStep(
+        "enrich_dns",
+        { domain: "acme.com" },
+        { signals: [sig("dns", "tech", "dns")] },
+      ),
+      subdomains: await runStep(
+        "enrich_subdomains",
+        { domain: "acme.com" },
+        { signals: [sig("subdomains", "tech", "subdomains")] },
+      ),
+      jobs: await runStep(
+        "enrich_jobs",
+        { domain: "acme.com", name: "Acme", careersLinks: [] },
+        { signals: [sig("jobs", "tech", "jobs")] },
+      ),
+      github: await runStep(
+        "enrich_github",
+        { domain: "acme.com", name: "Acme", githubLinks: [] },
+        { signals: [sig("github", "tech", "github")] },
+      ),
+    };
+
+    expect(await signalsOf(acme.id)).toMatchObject([
+      { step: "dns", value: { name: "dns" }, jobId: ids.dns },
+      { step: "github", value: { name: "github" }, jobId: ids.github },
+      { step: "jobs", value: { name: "jobs" }, jobId: ids.jobs },
+      { step: "subdomains", value: { name: "subdomains" }, jobId: ids.subdomains },
+    ]);
+    const [row] = await db.select().from(companies).where(eq(companies.id, acme.id));
+    expect(row?.lastEnrichedAt).toEqual(t);
+    expect(await queued()).toEqual([]);
+  });
+
+  test("NUL bytes are stripped from page text and signals", async () => {
+    const acme = await createCompany("acme.com", "Acme");
+    const signal = { ...sig("pages", "page", "Sec\u0000urity"), url: "https://acme.com/\u0000s" };
+    await runStep(
+      "enrich_pages",
+      { domain: "acme.com", baseUrl: "https://acme.com" },
+      {
+        signals: [signal],
+        pages: [{ url: "https://acme.com/\u0000", kind: "home", text: "Wel\u0000come" }],
+        links: { careers: [], github: [] },
+      },
+    );
+
+    expect(await db.select().from(companyPages)).toMatchObject([
+      { url: "https://acme.com/", text: "Welcome" },
+    ]);
+    expect(await signalsOf(acme.id)).toMatchObject([
+      { url: "https://acme.com/s", value: { kind: "security", title: "Security" } },
+    ]);
+  });
+
+  test("result for a deleted company is ignored", async () => {
+    const acme = await createCompany("acme.com", "Acme");
+    await db.delete(companies).where(eq(companies.id, acme.id));
+
+    await runStep(
+      "enrich_pages",
+      { domain: "acme.com", baseUrl: "https://acme.com" },
+      {
+        signals: [sig("pages", "page", "Security")],
+        pages: [{ url: "https://acme.com/", kind: "home", text: "Welcome" }],
+        links: { careers: [], github: [] },
+      },
+    );
+
+    expect(await db.select().from(signals)).toEqual([]);
+    expect(await db.select().from(companyPages)).toEqual([]);
+    expect(await queued()).toEqual([]);
+    const done = await db
+      .select()
+      .from(jobs)
+      .where(and(eq(jobs.type, "enrich_pages"), inArray(jobs.status, ["done"])));
+    expect(done).toHaveLength(1);
+  });
+});
