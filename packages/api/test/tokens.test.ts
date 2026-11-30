@@ -99,13 +99,13 @@ describe("worker auth", () => {
     expect(res.status).toBe(401);
   });
 
-  test("valid bearer passes worker auth", async () => {
+  test("valid bearer passes worker auth and reaches validation", async () => {
     const created = await createWorker("ok");
     const res = await app.request("/jobs/claim", {
       method: "POST",
       headers: { authorization: `Bearer ${created.token}` },
     });
-    expect(res.status).toBe(501);
+    expect(res.status).toBe(400);
   });
 });
 

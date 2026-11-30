@@ -10,6 +10,7 @@ import type { Db } from "../db/client";
 import { jobs } from "../db/schema";
 
 export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+export type DbOrTx = Db | Tx;
 
 export interface CompletedJob {
   id: string;
@@ -20,6 +21,11 @@ export interface CompletedJob {
 
 export interface Clock {
   now?: Date;
+}
+
+/** Clock plus an optional guard: only the worker with this id may act on the lease. */
+export interface LeaseGuard extends Clock {
+  workerId?: string;
 }
 
 /** Thrown when a job type is unknown or its payload does not match the job's schema. */
@@ -49,9 +55,10 @@ function plusSeconds(now: Date, seconds: number): Date {
   return new Date(now.getTime() + seconds * 1000);
 }
 
-/** Lease is held: token matches, job is leased and the lease has not expired at `now`. */
-function leaseHeld(id: string, leaseToken: string, now: Date): SQL | undefined {
+/** Lease is held: token (and worker, when given) matches, job is leased and the lease has not expired at `now`. */
+function leaseHeld(id: string, leaseToken: string, now: Date, workerId?: string): SQL | undefined {
   return and(
+    workerId === undefined ? undefined : eq(jobs.leasedBy, workerId),
     eq(jobs.id, id),
     eq(jobs.leaseToken, leaseToken),
     eq(jobs.status, "leased"),
@@ -76,7 +83,7 @@ function endAttempt(error: string, now: Date) {
 }
 
 export async function enqueue(
-  db: Db,
+  db: DbOrTx,
   type: string,
   payload: unknown,
   opts: Clock & { idempotencyKey?: string; runAfter?: Date } = {},
@@ -112,7 +119,7 @@ export async function enqueue(
 
 /** Leases up to `max` due jobs whose requirements the capabilities satisfy, skipping rows other claimers hold. */
 export async function claim(
-  db: Db,
+  db: DbOrTx,
   workerId: string,
   capabilities: Capability[],
   max: number,
@@ -158,36 +165,36 @@ export async function claim(
 }
 
 export async function heartbeat(
-  db: Db,
+  db: DbOrTx,
   id: string,
   leaseToken: string,
   leaseSeconds = 60,
-  opts: Clock = {},
+  opts: LeaseGuard = {},
 ): Promise<"ok" | "lost"> {
   const now = opts.now ?? new Date();
   const rows = await db
     .update(jobs)
     .set({ leaseExpiresAt: plusSeconds(now, leaseSeconds), updatedAt: now })
-    .where(leaseHeld(id, leaseToken, now))
+    .where(leaseHeld(id, leaseToken, now, opts.workerId))
     .returning({ id: jobs.id });
   return rows.length > 0 ? "ok" : "lost";
 }
 
 /** Applies a valid result and marks the job done in one transaction, only while the lease is held. */
 export async function complete(
-  db: Db,
+  db: DbOrTx,
   id: string,
   leaseToken: string,
   result: unknown,
   apply: (tx: Tx, job: CompletedJob) => Promise<void>,
-  opts: Clock = {},
+  opts: LeaseGuard = {},
 ): Promise<"ok" | "lost" | "invalid"> {
   const now = opts.now ?? new Date();
   return db.transaction(async (tx) => {
     const [job] = await tx
       .select({ id: jobs.id, type: jobs.type, payload: jobs.payload })
       .from(jobs)
-      .where(leaseHeld(id, leaseToken, now))
+      .where(leaseHeld(id, leaseToken, now, opts.workerId))
       .for("update");
     if (!job) return "lost";
     const parsed = definitionOf(job.type).result.safeParse(result);
@@ -212,23 +219,23 @@ export async function complete(
 }
 
 export async function fail(
-  db: Db,
+  db: DbOrTx,
   id: string,
   leaseToken: string,
   error: string,
-  opts: Clock = {},
+  opts: LeaseGuard = {},
 ): Promise<"ok" | "lost"> {
   const now = opts.now ?? new Date();
   const rows = await db
     .update(jobs)
     .set(endAttempt(error, now))
-    .where(leaseHeld(id, leaseToken, now))
+    .where(leaseHeld(id, leaseToken, now, opts.workerId))
     .returning({ id: jobs.id });
   return rows.length > 0 ? "ok" : "lost";
 }
 
 /** Ends the attempt of every leased job whose lease expired, skipping rows a completion holds. */
-export async function reapExpired(db: Db, opts: Clock = {}): Promise<number> {
+export async function reapExpired(db: DbOrTx, opts: Clock = {}): Promise<number> {
   const now = opts.now ?? new Date();
   const expired = db
     .select({ id: jobs.id })

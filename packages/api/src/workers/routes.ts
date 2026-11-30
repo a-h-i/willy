@@ -1,9 +1,9 @@
-import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
+import { createRoute, z } from "@hono/zod-openapi";
 import { WorkerSchema, WorkerTokenCreatedSchema } from "@willy/shared";
 import type { Db } from "../db/client";
+import { ErrorSchema, invalidRequestResponse, newRouter } from "../http";
 import { createWorkerToken, listWorkers, revokeWorker, WorkerNameTakenError } from "./tokens";
 
-const ErrorSchema = z.object({ error: z.string() });
 const CreateWorkerBodySchema = z.object({ name: z.string().trim().min(1).max(100) });
 const WorkerIdParamsSchema = z.object({ id: z.uuid() });
 
@@ -18,6 +18,7 @@ const createWorkerRoute = createRoute({
       description: "Worker created; the token is shown only here",
       content: { "application/json": { schema: WorkerTokenCreatedSchema } },
     },
+    400: invalidRequestResponse,
     409: {
       description: "Worker name already taken",
       content: { "application/json": { schema: ErrorSchema } },
@@ -42,6 +43,7 @@ const revokeWorkerRoute = createRoute({
   request: { params: WorkerIdParamsSchema },
   responses: {
     204: { description: "Worker revoked" },
+    400: invalidRequestResponse,
     404: {
       description: "Worker not found",
       content: { "application/json": { schema: ErrorSchema } },
@@ -51,7 +53,7 @@ const revokeWorkerRoute = createRoute({
 
 /** Dashboard routes for managing worker tokens. */
 export function workerRoutes(db: Db) {
-  const app = new OpenAPIHono();
+  const app = newRouter();
 
   app.openapi(createWorkerRoute, async (c) => {
     const { name } = c.req.valid("json");

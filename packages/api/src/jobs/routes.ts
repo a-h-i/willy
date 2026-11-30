@@ -1,0 +1,234 @@
+import { createRoute, z } from "@hono/zod-openapi";
+import {
+  ClaimedJobSchema,
+  ClaimRequestSchema,
+  FailRequestSchema,
+  HeartbeatRequestSchema,
+  JOBS,
+  JobStatusSchema,
+  ResultRequestSchema,
+} from "@willy/shared";
+import { desc, eq } from "drizzle-orm";
+import type { Db } from "../db/client";
+import { jobs, workers } from "../db/schema";
+import { ErrorSchema, invalidRequestResponse, newRouter } from "../http";
+import { type WorkerEnv, workerAuth } from "../workers/auth";
+import { type Applier, appliers } from "./appliers";
+import { claim, complete, enqueue, fail, heartbeat, reapExpired } from "./queue";
+
+const POLL_INTERVAL_MS = 1000;
+
+const JobParamsSchema = z.object({ id: z.uuid() });
+const PingBodySchema = z.object({ message: z.string() });
+const ListQuerySchema = z.object({
+  status: JobStatusSchema.optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+});
+const JobSummarySchema = z.object({
+  id: z.uuid(),
+  type: z.string(),
+  status: JobStatusSchema,
+  attempts: z.number().int(),
+  lastError: z.string().nullable(),
+  result: z.unknown(),
+  updatedAt: z.iso.datetime(),
+});
+
+const body = <T extends z.ZodType>(schema: T) => ({
+  content: { "application/json": { schema } },
+  required: true as const,
+});
+const json = <T extends z.ZodType>(description: string, schema: T) => ({
+  description,
+  content: { "application/json": { schema } },
+});
+const leaseLost = json("Lease lost or held by another worker", ErrorSchema);
+
+const claimRoute = createRoute({
+  method: "post",
+  path: "/jobs/claim",
+  request: { body: body(ClaimRequestSchema) },
+  responses: {
+    200: json("Leased jobs, possibly none", z.array(ClaimedJobSchema)),
+    400: invalidRequestResponse,
+    401: json("Missing or invalid worker token", ErrorSchema),
+  },
+});
+
+const heartbeatRoute = createRoute({
+  method: "post",
+  path: "/jobs/{id}/heartbeat",
+  request: { params: JobParamsSchema, body: body(HeartbeatRequestSchema) },
+  responses: {
+    204: { description: "Lease extended" },
+    400: invalidRequestResponse,
+    401: json("Missing or invalid worker token", ErrorSchema),
+    409: leaseLost,
+  },
+});
+
+const resultRoute = createRoute({
+  method: "post",
+  path: "/jobs/{id}/result",
+  request: { params: JobParamsSchema, body: body(ResultRequestSchema) },
+  responses: {
+    204: { description: "Result applied, job done" },
+    400: invalidRequestResponse,
+    401: json("Missing or invalid worker token", ErrorSchema),
+    409: leaseLost,
+    422: json(
+      "Result does not match the job's schema",
+      z.object({ error: z.string(), detail: z.string() }),
+    ),
+    500: json("Applying the result failed; the job stays leased", ErrorSchema),
+  },
+});
+
+const failRoute = createRoute({
+  method: "post",
+  path: "/jobs/{id}/fail",
+  request: { params: JobParamsSchema, body: body(FailRequestSchema) },
+  responses: {
+    204: { description: "Attempt ended" },
+    400: invalidRequestResponse,
+    401: json("Missing or invalid worker token", ErrorSchema),
+    409: leaseLost,
+  },
+});
+
+const listRoute = createRoute({
+  method: "get",
+  path: "/jobs",
+  request: { query: ListQuerySchema },
+  responses: {
+    200: json("Most recently updated jobs", z.array(JobSummarySchema)),
+    400: invalidRequestResponse,
+  },
+});
+
+const pingRoute = createRoute({
+  method: "post",
+  path: "/jobs/ping",
+  request: { body: body(PingBodySchema) },
+  responses: {
+    201: json("Ping job enqueued", z.object({ id: z.uuid() })),
+    400: invalidRequestResponse,
+  },
+});
+
+/** Wraps an error thrown by an applier so it is told apart from queue or database errors. */
+class ApplyError extends Error {}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Worker-facing queue routes (bearer auth) and dashboard job routes. */
+export function jobRoutes(db: Db, now?: () => Date, apply: Record<string, Applier> = appliers) {
+  const app = newRouter<WorkerEnv>();
+  const clock = () => (now ? { now: now() } : {});
+  const guard = (workerId: string) => ({ ...clock(), workerId });
+
+  app.use("/jobs/claim", workerAuth(db));
+  app.use("/jobs/:id/heartbeat", workerAuth(db));
+  app.use("/jobs/:id/result", workerAuth(db));
+  app.use("/jobs/:id/fail", workerAuth(db));
+
+  app.openapi(claimRoute, async (c) => {
+    const { capabilities, max, waitSeconds } = c.req.valid("json");
+    const workerId = c.var.worker.id;
+    await db.update(workers).set({ capabilities }).where(eq(workers.id, workerId));
+    const deadline = Date.now() + waitSeconds * 1000;
+    for (;;) {
+      if (c.req.raw.signal.aborted) return c.json([], 200);
+      await reapExpired(db, clock());
+      const claimed = await claim(db, workerId, capabilities, max, 60, clock());
+      const remaining = deadline - Date.now();
+      if (claimed.length > 0 || remaining <= 0) {
+        return c.json(claimed, 200);
+      }
+      await sleep(Math.min(POLL_INTERVAL_MS, remaining));
+    }
+  });
+
+  app.openapi(heartbeatRoute, async (c) => {
+    const { id } = c.req.valid("param");
+    const { leaseToken } = c.req.valid("json");
+    const outcome = await heartbeat(db, id, leaseToken, 60, guard(c.var.worker.id));
+    if (outcome === "lost") return c.json({ error: "lease lost" }, 409);
+    return c.body(null, 204);
+  });
+
+  app.openapi(resultRoute, async (c) => {
+    const { id } = c.req.valid("param");
+    const { leaseToken, result } = c.req.valid("json");
+    let outcome: Awaited<ReturnType<typeof complete>>;
+    try {
+      outcome = await complete(
+        db,
+        id,
+        leaseToken,
+        result,
+        async (tx, job) => {
+          try {
+            const applier = apply[job.type];
+            if (!applier) throw new Error(`no applier for job type ${job.type}`);
+            await applier(tx, job);
+          } catch (err) {
+            throw new ApplyError("apply failed", { cause: err });
+          }
+        },
+        guard(c.var.worker.id),
+      );
+    } catch (err) {
+      if (!(err instanceof ApplyError)) throw err;
+      console.error(`applying result of job ${id} failed`, err.cause);
+      return c.json({ error: "apply_failed" }, 500);
+    }
+    if (outcome === "lost") return c.json({ error: "lease lost" }, 409);
+    if (outcome === "invalid") {
+      const [row] = await db
+        .select({ lastError: jobs.lastError })
+        .from(jobs)
+        .where(eq(jobs.id, id));
+      return c.json({ error: "invalid result", detail: row?.lastError ?? "" }, 422);
+    }
+    return c.body(null, 204);
+  });
+
+  app.openapi(failRoute, async (c) => {
+    const { id } = c.req.valid("param");
+    const { leaseToken, error } = c.req.valid("json");
+    const outcome = await fail(db, id, leaseToken, error, guard(c.var.worker.id));
+    if (outcome === "lost") return c.json({ error: "lease lost" }, 409);
+    return c.body(null, 204);
+  });
+
+  app.openapi(listRoute, async (c) => {
+    const { status, limit } = c.req.valid("query");
+    const rows = await db
+      .select()
+      .from(jobs)
+      .where(status ? eq(jobs.status, status) : undefined)
+      .orderBy(desc(jobs.updatedAt))
+      .limit(limit);
+    return c.json(
+      rows.map((r) => ({
+        id: r.id,
+        type: r.type,
+        status: JobStatusSchema.parse(r.status),
+        attempts: r.attempts,
+        lastError: r.lastError,
+        result: r.result,
+        updatedAt: r.updatedAt.toISOString(),
+      })),
+      200,
+    );
+  });
+
+  app.openapi(pingRoute, async (c) => {
+    const payload = c.req.valid("json");
+    const { id } = await enqueue(db, JOBS.ping.type, payload, clock());
+    return c.json({ id }, 201);
+  });
+
+  return app;
+}

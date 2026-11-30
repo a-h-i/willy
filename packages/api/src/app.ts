@@ -1,6 +1,6 @@
-import { OpenAPIHono } from "@hono/zod-openapi";
 import type { Db } from "./db/client";
-import { workerAuth } from "./workers/auth";
+import { newRouter } from "./http";
+import { jobRoutes } from "./jobs/routes";
 import { workerRoutes } from "./workers/routes";
 
 export interface AppDeps {
@@ -8,14 +8,13 @@ export interface AppDeps {
   now?: () => Date;
 }
 
-export function createApp({ db }: AppDeps) {
-  const app = new OpenAPIHono();
+export function createApp({ db, now }: AppDeps) {
+  const app = newRouter();
 
   app.get("/health", (c) => c.json({ ok: true }));
   app.route("/", workerRoutes(db));
 
-  // Placeholder worker-authenticated route; returns 501.
-  app.post("/jobs/claim", workerAuth(db), (c) => c.json({ error: "not_implemented" }, 501));
+  app.route("/", jobRoutes(db, now));
 
   app.doc("/openapi.json", {
     openapi: "3.1.0",
