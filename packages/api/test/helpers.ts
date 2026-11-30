@@ -19,11 +19,15 @@ export function testDb(): Promise<Db> {
 }
 
 export async function resetDb(db: Db): Promise<void> {
+  const tables = await db.execute<{ tablename: string }>(
+    sql`SELECT tablename FROM pg_tables WHERE schemaname = 'public'`,
+  );
+  if (tables.length === 0) return;
   await db.execute(sql`
     TRUNCATE TABLE ${sql.join(
-      ["jobs", "services", "workers"].map((t) => sql.identifier(t)),
+      tables.map((t) => sql.identifier(t.tablename)),
       sql`, `,
-    )} CASCADE
+    )} RESTART IDENTITY CASCADE
   `);
 }
 

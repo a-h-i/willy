@@ -17,4 +17,4 @@ export const WorkerSchema = z.object({
   revokedAt: z.iso.datetime().nullable(),
   capabilities: z.array(CapabilitySchema),
 });
-export type Worker = z.infer<typeof WorkerSchema>;
+export type WorkerInfo = z.infer<typeof WorkerSchema>;
