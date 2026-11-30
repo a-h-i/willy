@@ -8,5 +8,8 @@
   "scripts": {
     "test": "bun test",
     "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
   }
 }
