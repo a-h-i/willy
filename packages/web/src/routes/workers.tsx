@@ -9,10 +9,12 @@ export function WorkersScreen() {
   const queryClient = useQueryClient();
   const [name, setName] = useState("");
   const [errors, setErrors] = useState<string[]>([]);
+  const [confirming, setConfirming] = useState<string | null>(null);
   const [created, setCreated] = useState<WorkerTokenCreated | null>(null);
 
   const workers = useQuery({
     queryKey: ["workers"],
+    refetchInterval: 2000,
     queryFn: async () => unwrap<WorkerInfo[]>(await client.workers.$get()),
   });
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["workers"] });
@@ -39,6 +41,7 @@ export function WorkersScreen() {
     guarded(
       async () => {
         setErrors([]);
+        setConfirming(null);
         const res = await client.workers[":id"].revoke.$post({ param: { id } });
         if (!res.ok) return setErrors(["Could not revoke the worker."]);
         await refresh();
@@ -92,15 +95,25 @@ export function WorkersScreen() {
               <td>{w.lastSeenAt ?? "never"}</td>
               <td>{w.revokedAt ? "revoked" : "no"}</td>
               <td>
-                {!w.revokedAt && (
-                  <button
-                    type="button"
-                    aria-label={`Revoke ${w.name}`}
-                    onClick={() => revoke(w.id)}
-                  >
-                    Revoke
-                  </button>
-                )}
+                {!w.revokedAt &&
+                  (confirming === w.id ? (
+                    <>
+                      <button type="button" className="danger" onClick={() => revoke(w.id)}>
+                        Confirm revoke
+                      </button>
+                      <button type="button" onClick={() => setConfirming(null)}>
+                        Keep
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      aria-label={`Revoke ${w.name}`}
+                      onClick={() => setConfirming(w.id)}
+                    >
+                      Revoke
+                    </button>
+                  ))}
               </td>
             </tr>
           ))}

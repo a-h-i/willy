@@ -16,4 +16,11 @@ describe("jobs screen", () => {
     await waitFor(() => expect(list.mock.calls.length).toBe(2));
     expect(ping).toHaveBeenCalledWith({ json: { message: "ping" } });
   });
+
+  test("the list refreshes on its own", async () => {
+    const list = mock(async () => reply(200, []));
+    renderWithClient(<JobsScreen />, { jobs: { $get: list, ping: { $post: mock() } } });
+
+    await waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(1), { timeout: 4000 });
+  });
 });

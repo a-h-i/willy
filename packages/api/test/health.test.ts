@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { testApp } from "./helpers";
 
 describe("app bootstrap", () => {
@@ -38,5 +38,44 @@ describe("cors", () => {
       headers: { Origin: "http://evil.example", "Access-Control-Request-Method": "POST" },
     });
     expect(res.headers.get("access-control-allow-origin")).toBeNull();
+  });
+});
+
+describe("error responses", () => {
+  test("an unknown route answers 404 JSON", async () => {
+    const { app } = await testApp();
+    const res = await app.request("/nope");
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: "not_found" });
+  });
+
+  test("a malformed JSON body answers 400 JSON", async () => {
+    const { app } = await testApp();
+    const res = await app.request("/services", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{not json",
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({
+      error: "invalid_request",
+      issues: [{ message: expect.any(String) }],
+    });
+  });
+
+  test("an unexpected error answers 500 JSON and is logged", async () => {
+    const { app } = await testApp();
+    app.get("/boom", () => {
+      throw new Error("boom");
+    });
+    const log = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const res = await app.request("/boom");
+      expect(res.status).toBe(500);
+      expect(await res.json()).toEqual({ error: "internal" });
+      expect(log).toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
   });
 });

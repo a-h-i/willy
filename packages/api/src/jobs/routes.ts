@@ -163,7 +163,7 @@ export function jobRoutes(
       const { id } = c.req.valid("param");
       const { leaseToken } = c.req.valid("json");
       const outcome = await heartbeat(db, id, leaseToken, leaseSeconds, guard(c.var.worker.id));
-      if (outcome === "lost") return c.json({ error: "lease lost" }, 409);
+      if (outcome === "lost") return c.json({ error: "lease_lost" }, 409);
       return c.json({ leaseSeconds }, 200);
     })
     .openapi(resultRoute, async (c) => {
@@ -192,13 +192,13 @@ export function jobRoutes(
         console.error(`applying result of job ${id} failed`, err.cause);
         return c.json({ error: "apply_failed" }, 500);
       }
-      if (outcome === "lost") return c.json({ error: "lease lost" }, 409);
+      if (outcome === "lost") return c.json({ error: "lease_lost" }, 409);
       if (outcome === "invalid") {
         const [row] = await db
           .select({ lastError: jobs.lastError })
           .from(jobs)
           .where(eq(jobs.id, id));
-        return c.json({ error: "invalid result", detail: row?.lastError ?? "" }, 422);
+        return c.json({ error: "invalid_result", detail: row?.lastError ?? "" }, 422);
       }
       return c.body(null, 204);
     })
@@ -206,7 +206,7 @@ export function jobRoutes(
       const { id } = c.req.valid("param");
       const { leaseToken, error } = c.req.valid("json");
       const outcome = await fail(db, id, leaseToken, error, guard(c.var.worker.id));
-      if (outcome === "lost") return c.json({ error: "lease lost" }, 409);
+      if (outcome === "lost") return c.json({ error: "lease_lost" }, 409);
       return c.body(null, 204);
     });
 

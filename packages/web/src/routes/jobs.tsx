@@ -18,6 +18,7 @@ export function JobsScreen() {
   const queryClient = useQueryClient();
   const jobs = useQuery({
     queryKey: ["jobs"],
+    refetchInterval: 2000,
     queryFn: async () => unwrap<JobSummary[]>(await client.jobs.$get({ query: {} })),
   });
 

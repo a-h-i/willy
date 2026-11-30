@@ -40,6 +40,7 @@ export class JobValidationError extends Error {
 }
 
 const MAX_BACKOFF_SECONDS = 600;
+const ENQUEUE_ATTEMPTS = 3;
 
 function definitionOf(type: string): JobDefinition<unknown, unknown> {
   const def = jobDefinition(type);
@@ -95,29 +96,34 @@ export async function enqueue(
   const parsed = def.payload.safeParse(payload);
   if (!parsed.success) throw new JobValidationError(parsed.error.message);
   const now = opts.now ?? new Date();
-  const [inserted] = await db
-    .insert(jobs)
-    .values({
-      type,
-      payload: parsed.data,
-      requires: def.requires,
-      status: "queued",
-      maxAttempts: def.maxAttempts,
-      idempotencyKey: opts.idempotencyKey,
-      runAfter: opts.runAfter ?? now,
-      updatedAt: now,
-    })
-    .onConflictDoNothing({ target: jobs.idempotencyKey })
-    .returning({ id: jobs.id });
-  if (inserted) return { id: inserted.id, created: true };
   const key = opts.idempotencyKey;
-  if (key === undefined) throw new Error("job insert returned no row");
-  const [existing] = await db
-    .select({ id: jobs.id })
-    .from(jobs)
-    .where(eq(jobs.idempotencyKey, key));
-  if (!existing) throw new Error(`job with idempotency key ${key} vanished`);
-  return { id: existing.id, created: false };
+  for (let attempt = 0; attempt < ENQUEUE_ATTEMPTS; attempt++) {
+    const [inserted] = await db
+      .insert(jobs)
+      .values({
+        type,
+        payload: parsed.data,
+        requires: def.requires,
+        status: "queued",
+        maxAttempts: def.maxAttempts,
+        idempotencyKey: key,
+        runAfter: opts.runAfter ?? now,
+        updatedAt: now,
+      })
+      .onConflictDoNothing({
+        target: jobs.idempotencyKey,
+        where: sql`${jobs.status} IN ('queued', 'leased')`,
+      })
+      .returning({ id: jobs.id });
+    if (inserted) return { id: inserted.id, created: true };
+    if (key === undefined) break;
+    const [existing] = await db
+      .select({ id: jobs.id })
+      .from(jobs)
+      .where(and(eq(jobs.idempotencyKey, key), inArray(jobs.status, ["queued", "leased"])));
+    if (existing) return { id: existing.id, created: false };
+  }
+  throw new Error(`job insert for idempotency key ${key} found no row`);
 }
 
 /** Leases up to `max` due jobs whose requirements the capabilities satisfy, skipping rows other claimers hold. */

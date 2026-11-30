@@ -8,6 +8,13 @@
       "when": 1796071549444,
       "tag": "0000_stiff_klaw",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796075929982,
+      "tag": "0001_spooky_ben_parker",
+      "breakpoints": true
     }
   ]
 }

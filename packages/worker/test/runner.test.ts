@@ -270,11 +270,14 @@ describe("worker runtime", () => {
     }) as typeof fetch;
     let aborted = false;
     let resultPosts = 0;
+    let beatsAtAbort = -1;
+    let beatAttempts = 0;
     const counting: typeof fetch = ((
       input: Parameters<typeof fetch>[0],
       init?: Parameters<typeof fetch>[1],
     ) => {
       if (String(input).endsWith("/result")) resultPosts++;
+      if (String(input).endsWith("/heartbeat")) beatAttempts++;
       return noHeartbeats(input, init);
     }) as typeof fetch;
     const w = start(
@@ -286,6 +289,7 @@ describe("worker runtime", () => {
             await new Promise((resolve) =>
               ctx.signal.addEventListener("abort", () => {
                 aborted = true;
+                beatsAtAbort = beatAttempts;
                 resolve(null);
               }),
             );
@@ -300,5 +304,6 @@ describe("worker runtime", () => {
     await w.done;
     expect(aborted).toBe(true);
     expect(resultPosts).toBe(0);
+    expect(beatAttempts).toBe(beatsAtAbort);
   });
 });

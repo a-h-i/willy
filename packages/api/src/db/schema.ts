@@ -8,6 +8,7 @@ import {
   real,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 
@@ -33,7 +34,7 @@ export const jobs = pgTable(
     status: text("status").notNull(),
     attempts: integer("attempts").notNull().default(0),
     maxAttempts: integer("max_attempts").notNull(),
-    idempotencyKey: text("idempotency_key").unique(),
+    idempotencyKey: text("idempotency_key"),
     runAfter: timestamptz("run_after").notNull().defaultNow(),
     leaseToken: uuid("lease_token"),
     leaseExpiresAt: timestamptz("lease_expires_at"),
@@ -43,7 +44,12 @@ export const jobs = pgTable(
     createdAt: timestamptz("created_at").notNull().defaultNow(),
     updatedAt: timestamptz("updated_at").notNull().defaultNow(),
   },
-  (t) => [index("jobs_status_run_after_idx").on(t.status, t.runAfter)],
+  (t) => [
+    index("jobs_status_run_after_idx").on(t.status, t.runAfter),
+    uniqueIndex("jobs_active_idempotency_key_idx")
+      .on(t.idempotencyKey)
+      .where(sql`${t.status} IN ('queued', 'leased')`),
+  ],
 );
 
 export const services = pgTable("services", {

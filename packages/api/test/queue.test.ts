@@ -96,6 +96,29 @@ describe("job queue", () => {
     expect(second).toEqual({ id: first.id, created: false });
   });
 
+  test("idempotency key is reusable once the job is done", async () => {
+    const first = await enqueue(db, "ping", { message: "a" }, { now: t, idempotencyKey: "k" });
+    const job = await claimOne(w1);
+    expect(
+      await complete(db, first.id, job.leaseToken, { echoed: "a", at: "now" }, noop, at()),
+    ).toBe("ok");
+    const again = await enqueue(db, "ping", { message: "b" }, { now: t, idempotencyKey: "k" });
+    expect(again.created).toBe(true);
+    expect(again.id).not.toBe(first.id);
+    const leased = await enqueue(db, "ping", { message: "c" }, { now: t, idempotencyKey: "k" });
+    expect(leased).toEqual({ id: again.id, created: false });
+  });
+
+  test("concurrent enqueues with one key create a single job", async () => {
+    const results = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        enqueue(db, "ping", { message: "a" }, { now: t, idempotencyKey: "k" }),
+      ),
+    );
+    expect(results.filter((r) => r.created)).toHaveLength(1);
+    expect(new Set(results.map((r) => r.id)).size).toBe(1);
+  });
+
   test("expired lease is requeued and retried", async () => {
     const { id } = await enqueue(db, "ping", { message: "x" }, at());
     await claimOne(w1);

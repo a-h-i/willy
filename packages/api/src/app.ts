@@ -1,4 +1,5 @@
 import { cors } from "hono/cors";
+import { HTTPException } from "hono/http-exception";
 import { allowedHosts } from "./config";
 import type { Db } from "./db/client";
 import { hostGuard } from "./host-guard";
@@ -19,6 +20,14 @@ export interface AppDeps {
 
 export function createApp({ db, now, webOrigin, allowedHosts: hosts, leaseSeconds }: AppDeps) {
   const app = newRouter();
+  app.onError((err, c) => {
+    if (err instanceof HTTPException) {
+      return c.json({ error: "invalid_request", issues: [{ message: err.message }] }, err.status);
+    }
+    console.error(err);
+    return c.json({ error: "internal" }, 500);
+  });
+  app.notFound((c) => c.json({ error: "not_found" }, 404));
   app.use(hostGuard(hosts ?? allowedHosts()));
   app.use(cors({ origin: webOrigin ?? process.env.WILLY_WEB_ORIGIN ?? DEFAULT_WEB_ORIGIN }));
   app.get("/health", (c) => c.json({ ok: true }));

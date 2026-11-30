@@ -53,10 +53,41 @@ describe("workers screen", () => {
     const user = userEvent.setup();
 
     await user.click(await screen.findByRole("button", { name: "Revoke laptop" }));
+    expect(revoke).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Confirm revoke" }));
 
     await waitFor(() => expect(screen.getByText("revoked")).toBeTruthy());
     expect(revoke).toHaveBeenCalledWith({ param: { id: ID } });
     expect(screen.queryByRole("button", { name: "Revoke laptop" })).toBeNull();
+  });
+});
+
+describe("workers polling", () => {
+  test("the list refreshes on its own", async () => {
+    const list = mock(async () => reply(200, []));
+    renderWithClient(<WorkersScreen />, { workers: { $get: list, $post: mock() } });
+
+    await waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(1), { timeout: 4000 });
+  });
+});
+
+describe("revoke confirmation", () => {
+  test("Keep cancels the revoke", async () => {
+    const revoke = mock(async () => reply(204));
+    renderWithClient(<WorkersScreen />, {
+      workers: {
+        $get: mock(async () => reply(200, [worker(null)])),
+        $post: mock(),
+        ":id": { revoke: { $post: revoke } },
+      },
+    });
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Revoke laptop" }));
+    await user.click(screen.getByRole("button", { name: "Keep" }));
+
+    expect(screen.getByRole("button", { name: "Revoke laptop" })).toBeTruthy();
+    expect(revoke).not.toHaveBeenCalled();
   });
 });
 
@@ -73,6 +104,7 @@ describe("workers screen failures", () => {
     const user = userEvent.setup();
 
     await user.click(await screen.findByRole("button", { name: "Revoke laptop" }));
+    await user.click(screen.getByRole("button", { name: "Confirm revoke" }));
 
     expect(await screen.findByText("Could not revoke the worker.")).toBeTruthy();
   });

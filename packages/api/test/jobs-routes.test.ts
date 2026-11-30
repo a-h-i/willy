@@ -97,7 +97,7 @@ describe("job routes", () => {
       leaseToken: crypto.randomUUID(),
     });
     expect(lost.status).toBe(409);
-    expect(await lost.json()).toEqual({ error: "lease lost" });
+    expect(await lost.json()).toEqual({ error: "lease_lost" });
   });
 
   test("a valid result completes the job", async () => {
@@ -116,7 +116,7 @@ describe("job routes", () => {
       result: { echoed: "hi", at: "now" },
     });
     expect(res.status).toBe(409);
-    expect(await res.json()).toEqual({ error: "lease lost" });
+    expect(await res.json()).toEqual({ error: "lease_lost" });
   });
 
   test("invalid result fails the job with 422", async () => {
@@ -126,7 +126,7 @@ describe("job routes", () => {
       result: { wrong: true },
     });
     expect(res.status).toBe(422);
-    expect(await res.json()).toMatchObject({ error: "invalid result" });
+    expect(await res.json()).toMatchObject({ error: "invalid_result" });
     const list = (await (await app.request("/jobs")).json()) as { status: string }[];
     expect(list[0]?.status).toBe("queued");
   });

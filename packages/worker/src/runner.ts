@@ -155,6 +155,7 @@ async function executeJob(client: ApiClient, job: ClaimedJob, ctx: JobContext): 
     );
   };
   const beat = async () => {
+    if (abort.signal.aborted) return;
     const sentAt = Date.now();
     const timeoutMs = Math.min(10_000, (leaseSeconds * 1000) / 6, deadline - sentAt);
     try {
@@ -174,7 +175,8 @@ async function executeJob(client: ApiClient, job: ClaimedJob, ctx: JobContext): 
         log.debug(`heartbeat for job ${job.id} failed: ${errorMessage(err)}`);
       }
     }
-    scheduleBeat(Math.min((leaseSeconds * 1000) / 12, deadline - Date.now()));
+    const remainingMs = deadline - Date.now();
+    if (remainingMs >= 1000) scheduleBeat(Math.min((leaseSeconds * 1000) / 12, remainingMs));
   };
   setDeadline(deadline);
   scheduleBeat((leaseSeconds * 1000) / 3);

@@ -1,0 +1,2 @@
+ALTER TABLE "jobs" DROP CONSTRAINT "jobs_idempotency_key_unique";--> statement-breakpoint
+CREATE UNIQUE INDEX "jobs_active_idempotency_key_idx" ON "jobs" USING btree ("idempotency_key") WHERE "jobs"."status" IN ('queued', 'leased');
