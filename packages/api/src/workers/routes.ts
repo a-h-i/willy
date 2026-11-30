@@ -1,10 +1,9 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { WorkerSchema, WorkerTokenCreatedSchema } from "@willy/shared";
+import { CreateWorkerBodySchema, WorkerSchema, WorkerTokenCreatedSchema } from "@willy/shared";
 import type { Db } from "../db/client";
 import { ErrorSchema, invalidRequestResponse, newRouter } from "../http";
 import { createWorkerToken, listWorkers, revokeWorker, WorkerNameTakenError } from "./tokens";
 
-const CreateWorkerBodySchema = z.object({ name: z.string().trim().min(1).max(100) });
 const WorkerIdParamsSchema = z.object({ id: z.uuid() });
 
 const createWorkerRoute = createRoute({
@@ -53,25 +52,23 @@ const revokeWorkerRoute = createRoute({
 
 /** Dashboard routes for managing worker tokens. */
 export function workerRoutes(db: Db) {
-  const app = newRouter();
+  return newRouter()
 
-  app.openapi(createWorkerRoute, async (c) => {
-    const { name } = c.req.valid("json");
-    try {
-      return c.json(await createWorkerToken(db, name), 201);
-    } catch (err) {
-      if (err instanceof WorkerNameTakenError) return c.json({ error: "name_taken" }, 409);
-      throw err;
-    }
-  });
+    .openapi(createWorkerRoute, async (c) => {
+      const { name } = c.req.valid("json");
+      try {
+        return c.json(await createWorkerToken(db, name), 201);
+      } catch (err) {
+        if (err instanceof WorkerNameTakenError) return c.json({ error: "name_taken" }, 409);
+        throw err;
+      }
+    })
 
-  app.openapi(listWorkersRoute, async (c) => c.json(await listWorkers(db), 200));
+    .openapi(listWorkersRoute, async (c) => c.json(await listWorkers(db), 200))
 
-  app.openapi(revokeWorkerRoute, async (c) => {
-    const { id } = c.req.valid("param");
-    if (!(await revokeWorker(db, id))) return c.json({ error: "not_found" }, 404);
-    return c.body(null, 204);
-  });
-
-  return app;
+    .openapi(revokeWorkerRoute, async (c) => {
+      const { id } = c.req.valid("param");
+      if (!(await revokeWorker(db, id))) return c.json({ error: "not_found" }, 404);
+      return c.body(null, 204);
+    });
 }

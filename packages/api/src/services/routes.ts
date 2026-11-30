@@ -95,58 +95,56 @@ const importRoute = createRoute({
 
 /** Dashboard routes for the services leads are qualified against. */
 export function serviceRoutes(db: Db) {
-  const app = newRouter();
+  return newRouter()
 
-  app.openapi(listRoute, async (c) => c.json(await listServices(db), 200));
+    .openapi(listRoute, async (c) => c.json(await listServices(db), 200))
 
-  app.openapi(createServiceRoute, async (c) => {
-    try {
-      return c.json(await createService(db, c.req.valid("json")), 201);
-    } catch (err) {
-      if (err instanceof ServiceSlugTakenError) return c.json({ error: "slug_taken" }, 409);
-      throw err;
-    }
-  });
+    .openapi(createServiceRoute, async (c) => {
+      try {
+        return c.json(await createService(db, c.req.valid("json")), 201);
+      } catch (err) {
+        if (err instanceof ServiceSlugTakenError) return c.json({ error: "slug_taken" }, 409);
+        throw err;
+      }
+    })
 
-  app.openapi(exportRoute, async (c) => {
-    c.header("Content-Disposition", 'attachment; filename="willy-services.json"');
-    return c.json(
-      {
-        kind: "willy.services" as const,
-        version: 1 as const,
-        exportedAt: new Date().toISOString(),
-        services: await listServices(db),
-      },
-      200,
-    );
-  });
-
-  app.openapi(importRoute, async (c) =>
-    c.json(await importServices(db, c.req.valid("json").services), 200),
-  );
-
-  app.openapi(updateRoute, async (c) => {
-    const { slug } = c.req.valid("param");
-    const body = c.req.valid("json");
-    if (body.slug !== slug) {
+    .openapi(exportRoute, async (c) => {
+      c.header("Content-Disposition", 'attachment; filename="willy-services.json"');
       return c.json(
         {
-          error: "invalid_request" as const,
-          issues: [{ path: ["slug"], message: "slug in body must match the path" }],
+          kind: "willy.services" as const,
+          version: 1 as const,
+          exportedAt: new Date().toISOString(),
+          services: await listServices(db),
         },
-        400,
+        200,
       );
-    }
-    const updated = await updateService(db, slug, body);
-    return updated ? c.json(updated, 200) : c.json({ error: "not_found" }, 404);
-  });
+    })
 
-  app.openapi(deleteRoute, async (c) => {
-    if (!(await deleteService(db, c.req.valid("param").slug))) {
-      return c.json({ error: "not_found" }, 404);
-    }
-    return c.body(null, 204);
-  });
+    .openapi(importRoute, async (c) =>
+      c.json(await importServices(db, c.req.valid("json").services), 200),
+    )
 
-  return app;
+    .openapi(updateRoute, async (c) => {
+      const { slug } = c.req.valid("param");
+      const body = c.req.valid("json");
+      if (body.slug !== slug) {
+        return c.json(
+          {
+            error: "invalid_request" as const,
+            issues: [{ path: ["slug"], message: "slug in body must match the path" }],
+          },
+          400,
+        );
+      }
+      const updated = await updateService(db, slug, body);
+      return updated ? c.json(updated, 200) : c.json({ error: "not_found" }, 404);
+    })
+
+    .openapi(deleteRoute, async (c) => {
+      if (!(await deleteService(db, c.req.valid("param").slug))) {
+        return c.json({ error: "not_found" }, 404);
+      }
+      return c.body(null, 204);
+    });
 }

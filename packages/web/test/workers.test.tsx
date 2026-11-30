@@ -1,0 +1,93 @@
+import { describe, expect, mock, test } from "bun:test";
+import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { WorkersScreen } from "../src/routes/workers";
+import { renderWithClient, reply } from "./helpers";
+
+const ID = "6f1c2b0e-1d6a-4a7e-9a55-0d0c2f4b8a11";
+const worker = (revokedAt: string | null) => ({
+  id: ID,
+  name: "laptop",
+  createdAt: "2026-01-01T00:00:00.000Z",
+  lastSeenAt: null,
+  revokedAt,
+  capabilities: ["browser"],
+});
+
+describe("workers screen", () => {
+  test("new token is shown once", async () => {
+    const list = mock(async () => reply(200, [worker(null)]));
+    const create = mock(async () =>
+      reply(201, { id: ID, name: "laptop", token: "secret-token-123", createdAt: "x" }),
+    );
+    renderWithClient(<WorkersScreen />, {
+      workers: { $get: list, $post: create },
+    });
+    const user = userEvent.setup();
+
+    await user.type(await screen.findByLabelText("Worker name"), "laptop");
+    await user.click(screen.getByRole("button", { name: "Create worker" }));
+
+    expect(await screen.findByDisplayValue("secret-token-123")).toBeTruthy();
+    expect(screen.getByText("Copy this token now. It won't be shown again.")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByDisplayValue("secret-token-123")).toBeNull();
+    expect(document.body.textContent).not.toContain("secret-token-123");
+    await waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(1));
+    expect(document.body.textContent).not.toContain("secret-token-123");
+  });
+
+  test("revoke marks the worker revoked", async () => {
+    let revoked = false;
+    const list = mock(async () =>
+      reply(200, [worker(revoked ? "2026-02-01T00:00:00.000Z" : null)]),
+    );
+    const revoke = mock(async () => {
+      revoked = true;
+      return reply(204);
+    });
+    renderWithClient(<WorkersScreen />, {
+      workers: { $get: list, $post: mock(), ":id": { revoke: { $post: revoke } } },
+    });
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Revoke laptop" }));
+
+    await waitFor(() => expect(screen.getByText("revoked")).toBeTruthy());
+    expect(revoke).toHaveBeenCalledWith({ param: { id: ID } });
+    expect(screen.queryByRole("button", { name: "Revoke laptop" })).toBeNull();
+  });
+});
+
+describe("workers screen failures", () => {
+  test("a failed revoke shows an error line", async () => {
+    const revoke = mock(async () => reply(500));
+    renderWithClient(<WorkersScreen />, {
+      workers: {
+        $get: mock(async () => reply(200, [worker(null)])),
+        $post: mock(),
+        ":id": { revoke: { $post: revoke } },
+      },
+    });
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Revoke laptop" }));
+
+    expect(await screen.findByText("Could not revoke the worker.")).toBeTruthy();
+  });
+
+  test("an empty worker name is rejected before posting", async () => {
+    const create = mock(async () => reply(201, {}));
+    renderWithClient(<WorkersScreen />, {
+      workers: { $get: mock(async () => reply(200, [])), $post: create },
+    });
+    const user = userEvent.setup();
+
+    await user.type(await screen.findByLabelText("Worker name"), "   ");
+    await user.click(screen.getByRole("button", { name: "Create worker" }));
+
+    expect(await screen.findByText(/^name:/)).toBeTruthy();
+    expect(create).not.toHaveBeenCalled();
+  });
+});

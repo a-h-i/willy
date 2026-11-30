@@ -202,33 +202,33 @@ export function jobRoutes(db: Db, now?: () => Date, apply: Record<string, Applie
     return c.body(null, 204);
   });
 
-  app.openapi(listRoute, async (c) => {
-    const { status, limit } = c.req.valid("query");
-    const rows = await db
-      .select()
-      .from(jobs)
-      .where(status ? eq(jobs.status, status) : undefined)
-      .orderBy(desc(jobs.updatedAt))
-      .limit(limit);
-    return c.json(
-      rows.map((r) => ({
-        id: r.id,
-        type: r.type,
-        status: JobStatusSchema.parse(r.status),
-        attempts: r.attempts,
-        lastError: r.lastError,
-        result: r.result,
-        updatedAt: r.updatedAt.toISOString(),
-      })),
-      200,
-    );
-  });
+  const dashboard = newRouter()
+    .openapi(listRoute, async (c) => {
+      const { status, limit } = c.req.valid("query");
+      const rows = await db
+        .select()
+        .from(jobs)
+        .where(status ? eq(jobs.status, status) : undefined)
+        .orderBy(desc(jobs.updatedAt))
+        .limit(limit);
+      return c.json(
+        rows.map((r) => ({
+          id: r.id,
+          type: r.type,
+          status: JobStatusSchema.parse(r.status),
+          attempts: r.attempts,
+          lastError: r.lastError,
+          result: r.result,
+          updatedAt: r.updatedAt.toISOString(),
+        })),
+        200,
+      );
+    })
+    .openapi(pingRoute, async (c) => {
+      const payload = c.req.valid("json");
+      const { id } = await enqueue(db, JOBS.ping.type, payload, clock());
+      return c.json({ id }, 201);
+    });
 
-  app.openapi(pingRoute, async (c) => {
-    const payload = c.req.valid("json");
-    const { id } = await enqueue(db, JOBS.ping.type, payload, clock());
-    return c.json({ id }, 201);
-  });
-
-  return app;
+  return app.route("/", dashboard);
 }

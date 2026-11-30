@@ -1,0 +1,119 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color: #1c1c1e;
+  background: #fafafa;
+}
+body {
+  margin: 0;
+}
+.layout {
+  display: flex;
+  min-height: 100vh;
+}
+.nav {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  width: 12rem;
+  padding: 1rem;
+  background: #1c1c1e;
+}
+.nav h1 {
+  margin: 0 0 1rem;
+  font-size: 1.25rem;
+  color: #fff;
+}
+.nav a {
+  color: #c7c7cc;
+  text-decoration: none;
+  padding: 0.25rem 0.5rem;
+  border-radius: 4px;
+}
+.nav a.active {
+  color: #fff;
+  background: #3a3a3c;
+}
+.main {
+  flex: 1;
+  padding: 1.5rem;
+  max-width: 64rem;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 1rem;
+}
+th,
+td {
+  text-align: left;
+  padding: 0.5rem;
+  border-bottom: 1px solid #e5e5ea;
+}
+.row {
+  display: flex;
+  gap: 0.75rem;
+  align-items: flex-end;
+  margin: 0.75rem 0;
+}
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-width: 32rem;
+  margin: 1rem 0;
+}
+label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.9rem;
+}
+label.check {
+  flex-direction: row;
+  align-items: center;
+}
+input,
+textarea {
+  font: inherit;
+  padding: 0.35rem;
+}
+button {
+  font: inherit;
+  padding: 0.35rem 0.75rem;
+  cursor: pointer;
+}
+button.danger {
+  background: #d70015;
+  color: #fff;
+  border: 0;
+}
+.actions {
+  display: flex;
+  gap: 0.5rem;
+}
+.error,
+.field-error {
+  color: #d70015;
+}
+.notice {
+  color: #248a3d;
+}
+.token-box {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 0.75rem;
+  margin: 1rem 0;
+  background: #fff8e1;
+  border: 1px solid #f0c36d;
+}
+.token-box p {
+  flex-basis: 100%;
+  margin: 0;
+  font-weight: 600;
+}
+.token-box input {
+  flex: 1;
+  font-family: monospace;
+}
