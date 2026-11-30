@@ -1,4 +1,4 @@
-import type { AppType } from "@willy/api/src/app";
+import type { AppType } from "@willy/api/app";
 import { hc } from "hono/client";
 
 const baseUrl = import.meta.env.VITE_WILLY_API_URL ?? "http://127.0.0.1:8787";

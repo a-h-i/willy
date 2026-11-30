@@ -1,4 +1,6 @@
+import type { AppType } from "@willy/api/app";
 import { type Capability, type ClaimedJob, ClaimedJobSchema } from "@willy/shared";
+import { hc } from "hono/client";
 import { z } from "zod";
 
 export class UnauthorizedError extends Error {}
@@ -6,12 +8,21 @@ export class LeaseLostError extends Error {}
 export class ApiUnavailableError extends Error {}
 export class ResultRejectedError extends Error {}
 
+interface Reply {
+  ok: boolean;
+  status: number;
+  text(): Promise<string>;
+}
+
 export class ApiClient {
-  constructor(
-    private readonly baseUrl: string,
-    private readonly token: string,
-    private readonly doFetch: typeof fetch = fetch,
-  ) {}
+  private readonly api: ReturnType<typeof hc<AppType>>;
+
+  constructor(baseUrl: string, token: string, doFetch: typeof fetch = fetch) {
+    this.api = hc<AppType>(baseUrl, {
+      headers: { authorization: `Bearer ${token}` },
+      fetch: doFetch,
+    });
+  }
 
   async claim(
     capabilities: Capability[],
@@ -19,31 +30,44 @@ export class ApiClient {
     waitSeconds: number,
     signal?: AbortSignal,
   ): Promise<ClaimedJob[]> {
-    const res = await this.post("/jobs/claim", { capabilities, max, waitSeconds }, signal);
+    const res = await this.send(
+      "/jobs/claim",
+      () =>
+        this.api.jobs.claim.$post(
+          { json: { capabilities, max, waitSeconds } },
+          { init: { signal } },
+        ),
+      signal,
+    );
     return z.array(ClaimedJobSchema).parse(await res.json());
   }
 
   async heartbeat(id: string, leaseToken: string): Promise<void> {
-    await this.post(`/jobs/${id}/heartbeat`, { leaseToken });
+    await this.send("/jobs/:id/heartbeat", () =>
+      this.api.jobs[":id"].heartbeat.$post({ param: { id }, json: { leaseToken } }),
+    );
   }
 
   async result(id: string, leaseToken: string, result: unknown): Promise<void> {
-    await this.post(`/jobs/${id}/result`, { leaseToken, result });
+    await this.send("/jobs/:id/result", () =>
+      this.api.jobs[":id"].result.$post({ param: { id }, json: { leaseToken, result } }),
+    );
   }
 
   async fail(id: string, leaseToken: string, error: string): Promise<void> {
-    await this.post(`/jobs/${id}/fail`, { leaseToken, error });
+    await this.send("/jobs/:id/fail", () =>
+      this.api.jobs[":id"].fail.$post({ param: { id }, json: { leaseToken, error } }),
+    );
   }
 
-  private async post(path: string, body: unknown, signal?: AbortSignal): Promise<Response> {
-    let res: Response;
+  private async send<R extends Reply>(
+    path: string,
+    call: () => Promise<R>,
+    signal?: AbortSignal,
+  ): Promise<R> {
+    let res: R;
     try {
-      res = await this.doFetch(`${this.baseUrl}${path}`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${this.token}`, "content-type": "application/json" },
-        body: JSON.stringify(body),
-        signal,
-      });
+      res = await call();
     } catch (err) {
       if (signal?.aborted) throw err;
       throw new ApiUnavailableError(`request to ${path} failed`, { cause: err });

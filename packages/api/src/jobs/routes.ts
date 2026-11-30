@@ -132,75 +132,73 @@ export function jobRoutes(db: Db, now?: () => Date, apply: Record<string, Applie
   app.use("/jobs/:id/result", workerAuth(db));
   app.use("/jobs/:id/fail", workerAuth(db));
 
-  app.openapi(claimRoute, async (c) => {
-    const { capabilities, max, waitSeconds } = c.req.valid("json");
-    const workerId = c.var.worker.id;
-    await db.update(workers).set({ capabilities }).where(eq(workers.id, workerId));
-    const deadline = Date.now() + waitSeconds * 1000;
-    for (;;) {
-      if (c.req.raw.signal.aborted) return c.json([], 200);
-      await reapExpired(db, clock());
-      const claimed = await claim(db, workerId, capabilities, max, 60, clock());
-      const remaining = deadline - Date.now();
-      if (claimed.length > 0 || remaining <= 0) {
-        return c.json(claimed, 200);
+  const queue = app
+    .openapi(claimRoute, async (c) => {
+      const { capabilities, max, waitSeconds } = c.req.valid("json");
+      const workerId = c.var.worker.id;
+      await db.update(workers).set({ capabilities }).where(eq(workers.id, workerId));
+      const deadline = Date.now() + waitSeconds * 1000;
+      for (;;) {
+        if (c.req.raw.signal.aborted) return c.json([], 200);
+        await reapExpired(db, clock());
+        const claimed = await claim(db, workerId, capabilities, max, 60, clock());
+        const remaining = deadline - Date.now();
+        if (claimed.length > 0 || remaining <= 0) {
+          return c.json(claimed, 200);
+        }
+        await sleep(Math.min(POLL_INTERVAL_MS, remaining));
       }
-      await sleep(Math.min(POLL_INTERVAL_MS, remaining));
-    }
-  });
-
-  app.openapi(heartbeatRoute, async (c) => {
-    const { id } = c.req.valid("param");
-    const { leaseToken } = c.req.valid("json");
-    const outcome = await heartbeat(db, id, leaseToken, 60, guard(c.var.worker.id));
-    if (outcome === "lost") return c.json({ error: "lease lost" }, 409);
-    return c.body(null, 204);
-  });
-
-  app.openapi(resultRoute, async (c) => {
-    const { id } = c.req.valid("param");
-    const { leaseToken, result } = c.req.valid("json");
-    let outcome: Awaited<ReturnType<typeof complete>>;
-    try {
-      outcome = await complete(
-        db,
-        id,
-        leaseToken,
-        result,
-        async (tx, job) => {
-          try {
-            const applier = apply[job.type];
-            if (!applier) throw new Error(`no applier for job type ${job.type}`);
-            await applier(tx, job);
-          } catch (err) {
-            throw new ApplyError("apply failed", { cause: err });
-          }
-        },
-        guard(c.var.worker.id),
-      );
-    } catch (err) {
-      if (!(err instanceof ApplyError)) throw err;
-      console.error(`applying result of job ${id} failed`, err.cause);
-      return c.json({ error: "apply_failed" }, 500);
-    }
-    if (outcome === "lost") return c.json({ error: "lease lost" }, 409);
-    if (outcome === "invalid") {
-      const [row] = await db
-        .select({ lastError: jobs.lastError })
-        .from(jobs)
-        .where(eq(jobs.id, id));
-      return c.json({ error: "invalid result", detail: row?.lastError ?? "" }, 422);
-    }
-    return c.body(null, 204);
-  });
-
-  app.openapi(failRoute, async (c) => {
-    const { id } = c.req.valid("param");
-    const { leaseToken, error } = c.req.valid("json");
-    const outcome = await fail(db, id, leaseToken, error, guard(c.var.worker.id));
-    if (outcome === "lost") return c.json({ error: "lease lost" }, 409);
-    return c.body(null, 204);
-  });
+    })
+    .openapi(heartbeatRoute, async (c) => {
+      const { id } = c.req.valid("param");
+      const { leaseToken } = c.req.valid("json");
+      const outcome = await heartbeat(db, id, leaseToken, 60, guard(c.var.worker.id));
+      if (outcome === "lost") return c.json({ error: "lease lost" }, 409);
+      return c.body(null, 204);
+    })
+    .openapi(resultRoute, async (c) => {
+      const { id } = c.req.valid("param");
+      const { leaseToken, result } = c.req.valid("json");
+      let outcome: Awaited<ReturnType<typeof complete>>;
+      try {
+        outcome = await complete(
+          db,
+          id,
+          leaseToken,
+          result,
+          async (tx, job) => {
+            try {
+              const applier = apply[job.type];
+              if (!applier) throw new Error(`no applier for job type ${job.type}`);
+              await applier(tx, job);
+            } catch (err) {
+              throw new ApplyError("apply failed", { cause: err });
+            }
+          },
+          guard(c.var.worker.id),
+        );
+      } catch (err) {
+        if (!(err instanceof ApplyError)) throw err;
+        console.error(`applying result of job ${id} failed`, err.cause);
+        return c.json({ error: "apply_failed" }, 500);
+      }
+      if (outcome === "lost") return c.json({ error: "lease lost" }, 409);
+      if (outcome === "invalid") {
+        const [row] = await db
+          .select({ lastError: jobs.lastError })
+          .from(jobs)
+          .where(eq(jobs.id, id));
+        return c.json({ error: "invalid result", detail: row?.lastError ?? "" }, 422);
+      }
+      return c.body(null, 204);
+    })
+    .openapi(failRoute, async (c) => {
+      const { id } = c.req.valid("param");
+      const { leaseToken, error } = c.req.valid("json");
+      const outcome = await fail(db, id, leaseToken, error, guard(c.var.worker.id));
+      if (outcome === "lost") return c.json({ error: "lease lost" }, 409);
+      return c.body(null, 204);
+    });
 
   const dashboard = newRouter()
     .openapi(listRoute, async (c) => {
@@ -230,5 +228,5 @@ export function jobRoutes(db: Db, now?: () => Date, apply: Record<string, Applie
       return c.json({ id }, 201);
     });
 
-  return app.route("/", dashboard);
+  return queue.route("/", dashboard);
 }
