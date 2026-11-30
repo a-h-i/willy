@@ -1,5 +1,45 @@
 # willy
 
-A local AI SDR tool.
+A local AI SDR tool: it keeps your services, leads and outreach work in one place on your own machine.
+A dashboard and an API drive pull-based workers that do the jobs, here or on other machines.
 
-Licensed under GPL-3.0-or-later.
+## Prerequisites
+
+- [mise](https://mise.jdx.dev) (installs the pinned Bun version)
+- Docker (runs Postgres)
+
+## Run
+
+```sh
+mise install && bun install && bun run dev
+```
+
+This starts Postgres, the API, the dashboard and one local worker, with prefixed output. Ctrl-C stops them all except Postgres, which keeps running; stop it with `docker compose stop`.
+
+| What      | Where                             |
+| --------- | --------------------------------- |
+| Dashboard | http://127.0.0.1:5173             |
+| API       | http://127.0.0.1:8787             |
+| Postgres  | localhost:55433 (`WILLY_DB_PORT`) |
+
+The local worker's token is saved in `.env.local` (gitignored) and reused on later runs.
+
+## Extra worker on another machine
+
+Create a worker in the dashboard (Workers) to get a token, then on the other machine:
+
+```sh
+WILLY_API_URL=http://<api-host>:8787 WILLY_WORKER_TOKEN=<token> bun run worker
+```
+
+The API listens on `127.0.0.1` by default; set `WILLY_HOST=0.0.0.0` to make it reachable. The API has no login (only worker routes need a token), so expose it only on a trusted network, or through a tunnel or VPN.
+
+## Checks
+
+```sh
+bun run lint && bun run test
+```
+
+## Licence
+
+GPL-3.0-or-later. See [LICENSE](LICENSE).
