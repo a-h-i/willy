@@ -3,6 +3,7 @@ import { migrate } from "drizzle-orm/postgres-js/migrator";
 import { createApp } from "./app";
 import { loadConfig } from "./config";
 import { createDb } from "./db/client";
+import { startScheduler } from "./scheduler";
 import { serveOptions } from "./serve";
 import { seedServices } from "./services/seed";
 
@@ -11,6 +12,7 @@ const db = createDb(config.databaseUrl);
 await migrate(db, { migrationsFolder: join(import.meta.dir, "../drizzle") });
 
 await seedServices(db);
+startScheduler(db);
 const app = createApp({ db });
 Bun.serve(serveOptions(app, { hostname: config.host, port: config.port }));
 console.log(`willy api listening on http://${config.host}:${config.port}`);
