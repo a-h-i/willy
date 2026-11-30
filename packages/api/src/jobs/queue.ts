@@ -196,7 +196,7 @@ export async function complete(
   id: string,
   leaseToken: string,
   result: unknown,
-  apply: (tx: Tx, job: CompletedJob) => Promise<void>,
+  apply: (tx: Tx, job: CompletedJob, now: Date) => Promise<void>,
   opts: LeaseGuard = {},
 ): Promise<"ok" | "lost" | "invalid"> {
   const now = opts.now ?? new Date();
@@ -212,7 +212,7 @@ export async function complete(
       await tx.update(jobs).set(endAttempt(parsed.error.message, now)).where(eq(jobs.id, id));
       return "invalid";
     }
-    await apply(tx, { ...job, result: parsed.data });
+    await apply(tx, { ...job, result: parsed.data }, now);
     await tx
       .update(jobs)
       .set({

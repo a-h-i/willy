@@ -1,0 +1,221 @@
+import { type Candidate, JOBS } from "@willy/shared";
+import { and, eq, inArray, sql } from "drizzle-orm";
+import { z } from "zod";
+import {
+  companies,
+  companySources,
+  droppedCandidates,
+  settings,
+  sourceRuns,
+  sources,
+} from "../db/schema";
+import { startEnrichment } from "../enrich/chain";
+import type { AppliedJob } from "../jobs/appliers";
+import type { Tx } from "../jobs/queue";
+import { registrableDomain } from "./domain";
+import { evaluate } from "./filters";
+
+export interface SourceRunStats {
+  found: number;
+  dropped: number;
+  created: number;
+  merged: number;
+  dropReasons: Record<string, number>;
+}
+
+interface Resolved {
+  candidate: Candidate;
+  domain: string;
+}
+
+const BlocklistSchema = z.array(z.string());
+
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value !== null && typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>);
+    return Object.fromEntries(
+      entries.sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => [k, canonical(v)]),
+    );
+  }
+  return value;
+}
+
+function sameFacts(a: unknown, b: unknown): boolean {
+  return JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+}
+
+async function readBlocklist(tx: Tx): Promise<string[]> {
+  const [row] = await tx
+    .select({ value: settings.value })
+    .from(settings)
+    .where(eq(settings.key, "domainBlocklist"));
+  const parsed = BlocklistSchema.safeParse(row?.value ?? []);
+  return parsed.success ? parsed.data : [];
+}
+
+/** Upserts the company and its source link; returns whether the company row was inserted. */
+async function mergeCompany(
+  tx: Tx,
+  sourceId: string,
+  { candidate, domain }: Resolved,
+  hadDrop: boolean,
+  now: Date,
+): Promise<boolean> {
+  const [company] = await tx
+    .insert(companies)
+    .values({ domain, name: candidate.name, firstSeenAt: now, lastSeenAt: now })
+    .onConflictDoUpdate({ target: companies.domain, set: { lastSeenAt: now } })
+    .returning({
+      id: companies.id,
+      domain: companies.domain,
+      name: companies.name,
+      inserted: sql<boolean>`xmax = 0`,
+    });
+  if (!company) throw new Error(`company upsert for ${domain} returned no row`);
+  await tx
+    .insert(companySources)
+    .values({
+      companyId: company.id,
+      sourceId,
+      facts: candidate.facts,
+      sourceUrl: candidate.sourceUrl,
+      seenAt: now,
+    })
+    .onConflictDoUpdate({
+      target: [companySources.companyId, companySources.sourceId],
+      set: { facts: candidate.facts, sourceUrl: candidate.sourceUrl, seenAt: now },
+    });
+  if (hadDrop) {
+    await tx
+      .delete(droppedCandidates)
+      .where(and(eq(droppedCandidates.domain, domain), eq(droppedCandidates.sourceId, sourceId)));
+  }
+  if (company.inserted) {
+    await startEnrichment(tx, company, now);
+  }
+  return company.inserted;
+}
+
+/** Filters a source run's candidates, merges passing ones into companies and records the run. */
+export async function applySourceRun(tx: Tx, job: AppliedJob, now: Date): Promise<SourceRunStats> {
+  const { sourceId } = JOBS.source_run.payload.parse(job.payload);
+  const { candidates } = JOBS.source_run.result.parse(job.result);
+  const stats: SourceRunStats = {
+    found: candidates.length,
+    dropped: 0,
+    created: 0,
+    merged: 0,
+    dropReasons: {},
+  };
+  const drop = (reason: string) => {
+    stats.dropped++;
+    stats.dropReasons[reason] = (stats.dropReasons[reason] ?? 0) + 1;
+  };
+
+  const [source] = await tx.select().from(sources).where(eq(sources.id, sourceId)).for("update");
+  if (!source) return stats;
+  const blocklist = await readBlocklist(tx);
+
+  const byDomain = new Map<string, Resolved>();
+  for (const candidate of candidates) {
+    const input = candidate.domain || candidate.url;
+    const result = input ? registrableDomain(input) : { reason: "no_domain" as const };
+    if ("reason" in result) drop(result.reason);
+    else if (byDomain.has(result.domain)) drop("duplicate");
+    else byDomain.set(result.domain, { candidate, domain: result.domain });
+  }
+  const resolved = [...byDomain.values()];
+
+  const domains = [...byDomain.keys()];
+  const priorDrops = new Map(
+    domains.length === 0
+      ? []
+      : (
+          await tx
+            .select()
+            .from(droppedCandidates)
+            .where(
+              and(
+                eq(droppedCandidates.sourceId, sourceId),
+                inArray(droppedCandidates.domain, domains),
+              ),
+            )
+        ).map((row) => [row.domain, row]),
+  );
+
+  const passing: Resolved[] = [];
+  for (const entry of resolved) {
+    const prior = priorDrops.get(entry.domain);
+    if (
+      prior &&
+      prior.filterVersion === source.filterVersion &&
+      sameFacts(prior.facts, entry.candidate.facts)
+    ) {
+      drop(prior.reason);
+      continue;
+    }
+    const verdict = evaluate(entry.candidate, source.filters, blocklist, now);
+    if (verdict.pass) {
+      passing.push(entry);
+      continue;
+    }
+    drop(verdict.reason);
+    const record = {
+      reason: verdict.reason,
+      facts: entry.candidate.facts,
+      filterVersion: source.filterVersion,
+      droppedAt: now,
+    };
+    await tx
+      .insert(droppedCandidates)
+      .values({ domain: entry.domain, sourceId, ...record })
+      .onConflictDoUpdate({
+        target: [droppedCandidates.domain, droppedCandidates.sourceId],
+        set: record,
+      });
+  }
+
+  const known = new Set(
+    passing.length === 0
+      ? []
+      : (
+          await tx
+            .select({ domain: companies.domain })
+            .from(companies)
+            .where(
+              inArray(
+                companies.domain,
+                passing.map((p) => p.domain),
+              ),
+            )
+        ).map((row) => row.domain),
+  );
+  let newCount = 0;
+  const admitted: Resolved[] = [];
+  for (const entry of passing) {
+    if (!known.has(entry.domain)) {
+      if (newCount >= source.maxNewPerRun) {
+        drop("cap_reached");
+        continue;
+      }
+      newCount++;
+    }
+    admitted.push(entry);
+  }
+
+  // Domain order keeps concurrent runs locking company rows in the same order.
+  admitted.sort((a, b) => (a.domain < b.domain ? -1 : a.domain > b.domain ? 1 : 0));
+  for (const entry of admitted) {
+    const inserted = await mergeCompany(tx, sourceId, entry, priorDrops.has(entry.domain), now);
+    if (inserted) stats.created++;
+    else stats.merged++;
+  }
+
+  await tx
+    .insert(sourceRuns)
+    .values({ sourceId, jobId: job.id, startedAt: now, finishedAt: now, ...stats })
+    .onConflictDoUpdate({ target: sourceRuns.jobId, set: { finishedAt: now, ...stats } });
+  await tx.update(sources).set({ lastRunAt: now }).where(eq(sources.id, sourceId));
+  return stats;
+}

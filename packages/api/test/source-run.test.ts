@@ -1,0 +1,350 @@
+import { beforeEach, describe, expect, test } from "bun:test";
+import type { Candidate, CandidateFacts } from "@willy/shared";
+import { eq } from "drizzle-orm";
+import type { Db } from "../src/db/client";
+import {
+  companies,
+  companySources,
+  droppedCandidates,
+  jobs,
+  settings,
+  sourceRuns,
+  sources,
+} from "../src/db/schema";
+import { appliers } from "../src/jobs/appliers";
+import { claim, complete, enqueue } from "../src/jobs/queue";
+import { createWorkerToken } from "../src/workers/tokens";
+import { resetDb, testDb } from "./helpers";
+
+let db: Db;
+let workerId: string;
+let t: Date;
+
+const DAY_MS = 86_400_000;
+
+function cand(name: string, domain: string | null, facts: CandidateFacts = {}): Candidate {
+  return { name, url: null, domain, sourceUrl: `https://list.example/${name}`, facts };
+}
+
+async function createSource(name: string, overrides: Partial<typeof sources.$inferInsert> = {}) {
+  const [row] = await db
+    .insert(sources)
+    .values({
+      kind: "yc",
+      name,
+      config: {},
+      filters: {
+        maxTeamSize: 50,
+        regionsInclude: [],
+        regionsExclude: [],
+        maxAgeDays: null,
+        excludeStatuses: ["inactive", "acquired"],
+      },
+      ...overrides,
+    })
+    .returning({ id: sources.id });
+  if (!row) throw new Error("source not created");
+  return row.id;
+}
+
+async function startRuns(sourceIds: string[]) {
+  for (const sourceId of sourceIds) {
+    await enqueue(db, "source_run", { sourceId, kind: "yc", config: {} }, { now: t });
+  }
+  const claimed = await claim(db, workerId, ["net", "job:source_run"], sourceIds.length, 60, {
+    now: t,
+  });
+  if (claimed.length !== sourceIds.length) throw new Error("expected every run to be claimed");
+  return sourceIds.map((sourceId) => {
+    const job = claimed.find((j) => (j.payload as { sourceId: string }).sourceId === sourceId);
+    if (!job) throw new Error(`no claimed run for ${sourceId}`);
+    return job;
+  });
+}
+
+function finish(job: { id: string; leaseToken: string }, candidates: Candidate[]) {
+  return complete(db, job.id, job.leaseToken, { candidates }, appliers.source_run, { now: t });
+}
+
+async function runSource(sourceId: string, candidates: Candidate[]) {
+  const [job] = await startRuns([sourceId]);
+  if (!job) throw new Error("no run started");
+  expect(await finish(job, candidates)).toBe("ok");
+  const [run] = await db.select().from(sourceRuns).where(eq(sourceRuns.jobId, job.id));
+  return run;
+}
+
+async function company(domain: string) {
+  const [row] = await db.select().from(companies).where(eq(companies.domain, domain));
+  return row;
+}
+
+async function enrichKeys() {
+  const rows = await db
+    .select({ key: jobs.idempotencyKey })
+    .from(jobs)
+    .where(eq(jobs.status, "queued"));
+  return rows
+    .map((r) => r.key)
+    .filter((key) => key?.startsWith("enrich:"))
+    .sort();
+}
+
+beforeEach(async () => {
+  db = await testDb();
+  await resetDb(db);
+  t = new Date("2026-12-01T10:00:00Z");
+  workerId = (await createWorkerToken(db, "w1")).id;
+});
+
+describe("source run applier", () => {
+  test("passing candidates create companies and start enrichment", async () => {
+    const src = await createSource("yc");
+    const run = await runSource(src, [
+      cand("Acme", "https://www.Acme.com/about", { teamSize: 10 }),
+      cand("Beta", "beta.io"),
+    ]);
+
+    expect(run).toMatchObject({
+      sourceId: src,
+      found: 2,
+      dropped: 0,
+      created: 2,
+      merged: 0,
+      dropReasons: {},
+      finishedAt: t,
+    });
+    expect(await company("acme.com")).toMatchObject({
+      name: "Acme",
+      firstSeenAt: t,
+      lastSeenAt: t,
+      enrichRequestedAt: t,
+      lastEnrichedAt: null,
+    });
+    expect(await enrichKeys()).toEqual([
+      "enrich:dns:acme.com",
+      "enrich:dns:beta.io",
+      "enrich:http:acme.com",
+      "enrich:http:beta.io",
+    ]);
+    const [dns] = await db
+      .select()
+      .from(jobs)
+      .where(eq(jobs.idempotencyKey, "enrich:dns:acme.com"));
+    expect(dns).toMatchObject({ type: "enrich_dns", payload: { domain: "acme.com" } });
+    const links = await db.select().from(companySources).where(eq(companySources.sourceId, src));
+    expect(links).toHaveLength(2);
+    const [source] = await db.select().from(sources).where(eq(sources.id, src));
+    expect(source?.lastRunAt).toEqual(t);
+  });
+
+  test("failing candidates are recorded with reason and counted", async () => {
+    await db.insert(settings).values({ key: "domainBlocklist", value: ["spam.com"] });
+    const src = await createSource("yc");
+    const run = await runSource(src, [
+      cand("Big", "big.com", { teamSize: 500 }),
+      cand("Spam", "spam.com"),
+      cand("Gone", "gone.com", { status: "Inactive" }),
+    ]);
+
+    expect(run).toMatchObject({
+      found: 3,
+      dropped: 3,
+      created: 0,
+      merged: 0,
+      dropReasons: { team_too_large: 1, blocklisted: 1, status_excluded: 1 },
+    });
+    const [big] = await db
+      .select()
+      .from(droppedCandidates)
+      .where(eq(droppedCandidates.domain, "big.com"));
+    expect(big).toMatchObject({
+      sourceId: src,
+      reason: "team_too_large",
+      facts: { teamSize: 500 },
+      filterVersion: 1,
+      droppedAt: t,
+    });
+    expect(await db.select().from(companies)).toHaveLength(0);
+    expect(await enrichKeys()).toEqual([]);
+  });
+
+  test("unchanged dropped candidate is not re-evaluated", async () => {
+    const src = await createSource("yc");
+    const big = cand("Big", "big.com", { teamSize: 100, tags: ["b2b"] });
+    await runSource(src, [big]);
+    await db
+      .update(sources)
+      .set({
+        filters: {
+          maxTeamSize: 500,
+          regionsInclude: [],
+          regionsExclude: [],
+          maxAgeDays: null,
+          excludeStatuses: [],
+        },
+      })
+      .where(eq(sources.id, src));
+
+    const reordered = cand("Big", "big.com", { tags: ["b2b"], teamSize: 100 });
+    const skipped = await runSource(src, [reordered]);
+    expect(skipped).toMatchObject({ dropped: 1, created: 0, dropReasons: { team_too_large: 1 } });
+    expect(await company("big.com")).toBeUndefined();
+
+    await db.update(sources).set({ filterVersion: 2 }).where(eq(sources.id, src));
+    const reevaluated = await runSource(src, [big]);
+    expect(reevaluated).toMatchObject({ dropped: 0, created: 1, dropReasons: {} });
+    expect(await company("big.com")).toBeDefined();
+    expect(await db.select().from(droppedCandidates)).toHaveLength(0);
+  });
+
+  test("a dropped candidate whose facts changed is re-evaluated", async () => {
+    const src = await createSource("yc");
+    await runSource(src, [cand("Big", "big.com", { teamSize: 100 })]);
+    const run = await runSource(src, [cand("Big", "big.com", { teamSize: 20 })]);
+    expect(run).toMatchObject({ dropped: 0, created: 1 });
+    expect(await db.select().from(droppedCandidates)).toHaveLength(0);
+  });
+
+  test("same domain from a second source attaches the source without new enrichment when fresh", async () => {
+    const yc = await createSource("yc");
+    const hn = await createSource("hn", { kind: "hn", config: { mode: "show_hn" } });
+    await runSource(yc, [cand("Acme", "acme.com", { batch: "W26" })]);
+    await db.update(jobs).set({ status: "done" });
+    await db
+      .update(companies)
+      .set({ lastEnrichedAt: new Date(t.getTime() - DAY_MS) })
+      .where(eq(companies.domain, "acme.com"));
+
+    t = new Date(t.getTime() + DAY_MS);
+    const run = await runSource(hn, [cand("ACME Inc", "acme.com", { teamSize: 4 })]);
+
+    expect(run).toMatchObject({ found: 1, created: 0, merged: 1 });
+    const acme = await company("acme.com");
+    expect(acme).toMatchObject({ name: "Acme", lastSeenAt: t });
+    expect(acme?.enrichRequestedAt).not.toEqual(t);
+    expect(await enrichKeys()).toEqual([]);
+    const links = await db.select().from(companySources);
+    expect(links).toHaveLength(2);
+    expect(links.find((l) => l.sourceId === hn)).toMatchObject({ facts: { teamSize: 4 } });
+  });
+
+  test("a stale company seen again is not re-enriched", async () => {
+    const yc = await createSource("yc");
+    const firstSeen = t;
+    await runSource(yc, [cand("Acme", "acme.com")]);
+    await db.update(jobs).set({ status: "done" });
+    await db
+      .update(companies)
+      .set({ lastEnrichedAt: new Date(t.getTime() - 31 * DAY_MS) })
+      .where(eq(companies.domain, "acme.com"));
+
+    t = new Date(t.getTime() + DAY_MS);
+    const run = await runSource(yc, [cand("Acme", "acme.com")]);
+
+    expect(run).toMatchObject({ created: 0, merged: 1 });
+    expect(await enrichKeys()).toEqual([]);
+    expect((await company("acme.com"))?.enrichRequestedAt).toEqual(firstSeen);
+  });
+
+  test("two candidates with the same domain in one run", async () => {
+    const src = await createSource("yc");
+    const run = await runSource(src, [
+      cand("Big", "big.com", { teamSize: 500 }),
+      cand("Big again", "https://www.big.com", { teamSize: 5 }),
+    ]);
+
+    expect(run).toMatchObject({
+      found: 2,
+      dropped: 2,
+      created: 0,
+      dropReasons: { team_too_large: 1, duplicate: 1 },
+    });
+    expect(await company("big.com")).toBeUndefined();
+    expect(await db.select().from(droppedCandidates)).toMatchObject([
+      { domain: "big.com", reason: "team_too_large" },
+    ]);
+  });
+
+  test("a malformed blocklist setting is treated as empty", async () => {
+    await db.insert(settings).values({ key: "domainBlocklist", value: { not: "a list" } });
+    const src = await createSource("yc");
+    const run = await runSource(src, [cand("Acme", "acme.com")]);
+    expect(run).toMatchObject({ created: 1, dropped: 0 });
+  });
+
+  test("concurrent source results merge into one company", async () => {
+    const yc = await createSource("yc");
+    const hn = await createSource("hn", { kind: "hn", config: { mode: "show_hn" } });
+    const [a, b] = await startRuns([yc, hn]);
+    if (!a || !b) throw new Error("runs not started");
+
+    const outcomes = await Promise.all([
+      finish(a, [cand("Acme", "acme.com"), cand("Zeta", "zeta.com")]),
+      finish(b, [cand("Zeta", "zeta.com"), cand("Acme", "acme.com")]),
+    ]);
+
+    expect(outcomes).toEqual(["ok", "ok"]);
+    expect(await db.select().from(companies)).toHaveLength(2);
+    const acme = await company("acme.com");
+    if (!acme) throw new Error("acme missing");
+    expect(
+      await db.select().from(companySources).where(eq(companySources.companyId, acme.id)),
+    ).toHaveLength(2);
+    const dns = await db.select().from(jobs).where(eq(jobs.idempotencyKey, "enrich:dns:acme.com"));
+    expect(dns).toHaveLength(1);
+    const runs = await db.select().from(sourceRuns);
+    expect(runs.reduce((n, r) => n + r.created, 0)).toBe(2);
+    expect(runs.reduce((n, r) => n + r.merged, 0)).toBe(2);
+  });
+
+  test("cap_reached counts extra new companies", async () => {
+    const src = await createSource("yc", { maxNewPerRun: 2 });
+    await runSource(src, [cand("Old", "old.com")]);
+
+    const run = await runSource(src, [
+      cand("A", "a.com"),
+      cand("B", "b.com"),
+      cand("Old", "old.com"),
+      cand("C", "c.com"),
+    ]);
+
+    expect(run).toMatchObject({
+      found: 4,
+      created: 2,
+      merged: 1,
+      dropped: 1,
+      dropReasons: { cap_reached: 1 },
+    });
+    expect(await company("c.com")).toBeUndefined();
+    expect(await db.select().from(droppedCandidates)).toHaveLength(0);
+  });
+
+  test("no_company_domain is dropped", async () => {
+    const src = await createSource("hn", { kind: "hn", config: { mode: "show_hn" } });
+    const run = await runSource(src, [
+      { ...cand("Tool", null), url: "https://github.com/someone/tool" },
+      { ...cand("App", null), url: "https://app.vercel.app" },
+      cand("Nameless", null),
+    ]);
+
+    expect(run).toMatchObject({
+      found: 3,
+      dropped: 3,
+      dropReasons: { no_company_domain: 2, no_domain: 1 },
+    });
+    expect(await db.select().from(companies)).toHaveLength(0);
+    expect(await db.select().from(droppedCandidates)).toHaveLength(0);
+  });
+
+  test("a run for a deleted source records nothing", async () => {
+    const src = await createSource("yc");
+    const [job] = await startRuns([src]);
+    if (!job) throw new Error("no run started");
+    await db.delete(sources).where(eq(sources.id, src));
+
+    expect(await finish(job, [cand("Acme", "acme.com")])).toBe("ok");
+    expect(await db.select().from(companies)).toHaveLength(0);
+    expect(await db.select().from(sourceRuns)).toHaveLength(0);
+  });
+});

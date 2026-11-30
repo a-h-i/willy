@@ -176,11 +176,11 @@ export function jobRoutes(
           id,
           leaseToken,
           result,
-          async (tx, job) => {
+          async (tx, job, appliedAt) => {
             try {
               const applier = apply[job.type];
               if (!applier) throw new Error(`no applier for job type ${job.type}`);
-              await applier(tx, job);
+              await applier(tx, job, appliedAt);
             } catch (err) {
               throw new ApplyError("apply failed", { cause: err });
             }
