@@ -19,6 +19,9 @@ export interface CompletedJob {
   result: unknown;
 }
 
+/** Seconds a claim or heartbeat leases a job for. */
+export const LEASE_SECONDS = 120;
+
 export interface Clock {
   now?: Date;
 }
@@ -123,7 +126,7 @@ export async function claim(
   workerId: string,
   capabilities: Capability[],
   max: number,
-  leaseSeconds = 60,
+  leaseSeconds = LEASE_SECONDS,
   opts: Clock = {},
 ): Promise<ClaimedJob[]> {
   const now = opts.now ?? new Date();
@@ -160,6 +163,7 @@ export async function claim(
       payload: row.payload,
       leaseToken: row.leaseToken as string,
       leaseExpiresAt: (row.leaseExpiresAt as Date).toISOString(),
+      leaseSeconds,
       attempt: row.attempts,
     }));
 }
@@ -168,7 +172,7 @@ export async function heartbeat(
   db: DbOrTx,
   id: string,
   leaseToken: string,
-  leaseSeconds = 60,
+  leaseSeconds = LEASE_SECONDS,
   opts: LeaseGuard = {},
 ): Promise<"ok" | "lost"> {
   const now = opts.now ?? new Date();

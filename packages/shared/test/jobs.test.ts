@@ -12,7 +12,7 @@ test("job requirements include the job's own capability", () => {
 });
 
 test("jobDefinition looks up known types only", () => {
-  expect(jobDefinition("ping")?.maxAttempts).toBe(3);
+  expect(jobDefinition("ping")?.maxAttempts).toBe(5);
   expect(jobDefinition("nope")).toBeUndefined();
   expect(jobDefinition("toString")).toBeUndefined();
 });

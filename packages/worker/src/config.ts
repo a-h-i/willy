@@ -5,7 +5,6 @@ export interface WorkerConfig {
   token: string;
   capabilities: Capability[];
   concurrency: number;
-  leaseHeartbeatSeconds: number;
 }
 
 type Env = Record<string, string | undefined>;
@@ -27,6 +26,5 @@ export function loadConfig(env: Env = process.env): WorkerConfig {
     token,
     capabilities,
     concurrency,
-    leaseHeartbeatSeconds: 20,
   };
 }

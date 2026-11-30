@@ -44,7 +44,12 @@ describe("job routes", () => {
     expect(res.status).toBe(200);
     const jobs = (await res.json()) as { type: string; payload: unknown; attempt: number }[];
     expect(jobs).toHaveLength(1);
-    expect(jobs[0]).toMatchObject({ type: "ping", payload: { message: "hi" }, attempt: 1 });
+    expect(jobs[0]).toMatchObject({
+      type: "ping",
+      payload: { message: "hi" },
+      attempt: 1,
+      leaseSeconds: 120,
+    });
   });
 
   test("claim without a valid token is 401", async () => {
@@ -86,7 +91,8 @@ describe("job routes", () => {
   test("heartbeat extends a held lease and 409s on a lost one", async () => {
     const job = await claimPing();
     const ok = await post(`/jobs/${job.id}/heartbeat`, tokenA, { leaseToken: job.leaseToken });
-    expect(ok.status).toBe(204);
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({ leaseSeconds: 120 });
     const lost = await post(`/jobs/${job.id}/heartbeat`, tokenA, {
       leaseToken: crypto.randomUUID(),
     });
@@ -204,9 +210,11 @@ describe("job routes", () => {
     failing.route(
       "/",
       jobRoutes(db, undefined, {
-        ping: async (tx) => {
-          await tx.update(jobs).set({ lastError: "partial write" });
-          throw new Error("boom");
+        apply: {
+          ping: async (tx) => {
+            await tx.update(jobs).set({ lastError: "partial write" });
+            throw new Error("boom");
+          },
         },
       }),
     );

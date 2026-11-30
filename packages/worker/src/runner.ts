@@ -69,7 +69,6 @@ export async function runWorker(
     try {
       await executeJob(client, job, {
         handlers,
-        heartbeatMs: config.leaseHeartbeatSeconds * 1000,
         log,
         revoked: revoked.signal,
         onUnauthorized,
@@ -117,14 +116,13 @@ export async function runWorker(
 
 interface JobContext {
   handlers: Handlers;
-  heartbeatMs: number;
   log: Logger;
   revoked: AbortSignal;
   onUnauthorized: () => void;
 }
 
 async function executeJob(client: ApiClient, job: ClaimedJob, ctx: JobContext): Promise<void> {
-  const { handlers, heartbeatMs, log, revoked } = ctx;
+  const { handlers, log, revoked } = ctx;
   const handler = jobDefinition(job.type) && handlers[job.type as keyof Handlers];
   if (!handler) {
     await reportFail(client, job, `no handler for job type ${job.type}`, log);
@@ -135,23 +133,51 @@ async function executeJob(client: ApiClient, job: ClaimedJob, ctx: JobContext): 
   revoked.addEventListener("abort", onRevoked);
   let leaseLost = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let expiry: ReturnType<typeof setTimeout> | undefined;
+  let deadline = Date.now() + job.leaseSeconds * 1000;
+  let leaseSeconds = job.leaseSeconds;
+  const dropJob = () => {
+    leaseLost = true;
+    abort.abort();
+  };
+  const scheduleBeat = (delayMs: number) => {
+    if (!abort.signal.aborted && delayMs > 0) timer = setTimeout(beat, delayMs);
+  };
+  const setDeadline = (at: number) => {
+    deadline = at;
+    clearTimeout(expiry);
+    expiry = setTimeout(
+      () => {
+        log.debug(`job ${job.id} lease expired locally`);
+        dropJob();
+      },
+      Math.max(0, at - Date.now()),
+    );
+  };
   const beat = async () => {
+    const sentAt = Date.now();
+    const timeoutMs = Math.min(10_000, (leaseSeconds * 1000) / 6, deadline - sentAt);
     try {
-      await client.heartbeat(job.id, job.leaseToken);
+      const res = await client.heartbeat(job.id, job.leaseToken, Math.max(1, timeoutMs));
       log.debug(`heartbeat for job ${job.id}`);
+      if (abort.signal.aborted) return;
+      leaseSeconds = res.leaseSeconds;
+      setDeadline(sentAt + leaseSeconds * 1000);
+      scheduleBeat((leaseSeconds * 1000) / 3);
+      return;
     } catch (err) {
       if (err instanceof LeaseLostError) {
-        leaseLost = true;
-        abort.abort();
+        dropJob();
       } else if (err instanceof UnauthorizedError) {
         ctx.onUnauthorized();
       } else {
         log.debug(`heartbeat for job ${job.id} failed: ${errorMessage(err)}`);
       }
     }
-    if (!abort.signal.aborted) timer = setTimeout(beat, heartbeatMs);
+    scheduleBeat(Math.min((leaseSeconds * 1000) / 12, deadline - Date.now()));
   };
-  timer = setTimeout(beat, heartbeatMs);
+  setDeadline(deadline);
+  scheduleBeat((leaseSeconds * 1000) / 3);
 
   let outcome: { ok: true; value: unknown } | { ok: false; error: string };
   try {
@@ -165,6 +191,7 @@ async function executeJob(client: ApiClient, job: ClaimedJob, ctx: JobContext): 
   } finally {
     abort.abort();
     clearTimeout(timer);
+    clearTimeout(expiry);
     revoked.removeEventListener("abort", onRevoked);
   }
   if (revoked.aborted) {

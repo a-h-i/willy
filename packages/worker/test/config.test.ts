@@ -5,7 +5,6 @@ describe("loadConfig", () => {
   test("reads env with defaults", () => {
     const c = loadConfig({ WILLY_WORKER_TOKEN: "t", WILLY_CAPABILITIES: "llm:ollama, gpu" });
     expect(c).toMatchObject({ token: "t", capabilities: ["llm:ollama", "gpu"], concurrency: 2 });
-    expect(c.leaseHeartbeatSeconds).toBe(20);
   });
 
   test("requires a token", () => {

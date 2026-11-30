@@ -22,7 +22,7 @@ export function defineJob<P, R>(def: {
   return {
     ...def,
     requires: [...def.requires, `job:${def.type}`],
-    maxAttempts: def.maxAttempts ?? 3,
+    maxAttempts: def.maxAttempts ?? 5,
   };
 }
 
@@ -32,14 +32,12 @@ export const JOBS = {
     payload: z.object({ message: z.string() }),
     result: z.object({ echoed: z.string(), at: z.string() }),
     requires: [],
-    maxAttempts: 3,
   }),
   echo_llm: defineJob({
     type: "echo_llm",
     payload: z.object({ prompt: z.string() }),
     result: z.object({ text: z.string() }),
     requires: ["llm:ollama"],
-    maxAttempts: 3,
   }),
 };
 
@@ -64,6 +62,7 @@ export const ClaimedJobSchema = z.object({
   payload: z.unknown(),
   leaseToken: z.uuid(),
   leaseExpiresAt: z.iso.datetime(),
+  leaseSeconds: z.number().int().positive(),
   attempt: z.number().int(),
 });
 export type ClaimedJob = z.infer<typeof ClaimedJobSchema>;
@@ -73,6 +72,9 @@ export type ResultRequest = z.infer<typeof ResultRequestSchema>;
 
 export const FailRequestSchema = z.object({ leaseToken: z.uuid(), error: z.string().max(2000) });
 export type FailRequest = z.infer<typeof FailRequestSchema>;
+
+export const HeartbeatResponseSchema = z.object({ leaseSeconds: z.number().int().positive() });
+export type HeartbeatResponse = z.infer<typeof HeartbeatResponseSchema>;
 
 export const HeartbeatRequestSchema = z.object({ leaseToken: z.uuid() });
 export type HeartbeatRequest = z.infer<typeof HeartbeatRequestSchema>;

@@ -25,12 +25,16 @@ let baseUrl: string;
 let workerId: string;
 let token: string;
 
-beforeEach(async () => {
-  const { app, db: testDb } = await testApp();
+async function serve(leaseSeconds?: number) {
+  const { app, db: testDb } = await testApp({ leaseSeconds });
   db = testDb;
   server = Bun.serve(serveOptions(app, { port: 0 }));
   baseUrl = `http://localhost:${server.port}`;
   ({ id: workerId, token } = await createWorkerToken(db, "w"));
+}
+
+beforeEach(async () => {
+  await serve();
 });
 
 afterEach(async () => {
@@ -42,7 +46,6 @@ const config = (over: Partial<WorkerConfig> = {}): WorkerConfig => ({
   token,
   capabilities: [],
   concurrency: 2,
-  leaseHeartbeatSeconds: 20,
   ...over,
 });
 
@@ -108,9 +111,11 @@ describe("worker runtime", () => {
   });
 
   test("a token revoked mid-job aborts the handler and stops the worker", async () => {
+    await server.stop(true);
+    await serve(1);
     await enqueue(db, "ping", { message: "p" });
     let aborted = false;
-    const done = runWorker(config({ leaseHeartbeatSeconds: 0.05 }), {
+    const done = runWorker(config(), {
       logger: silent,
       handlers: {
         ping: async (_p, ctx) => {
@@ -132,6 +137,8 @@ describe("worker runtime", () => {
   });
 
   test("a slow heartbeat is never overlapped by the next one", async () => {
+    await server.stop(true);
+    await serve(1);
     await enqueue(db, "ping", { message: "p" });
     let inFlight = 0;
     let maxInFlight = 0;
@@ -149,12 +156,12 @@ describe("worker runtime", () => {
       return fetch(input, init);
     }) as typeof fetch;
     const w = start(
-      { leaseHeartbeatSeconds: 0.02 },
+      {},
       {
         fetch: slowHeartbeats,
         handlers: {
           ping: async () => {
-            await Bun.sleep(500);
+            await Bun.sleep(1200);
             return { echoed: "", at: "" };
           },
         },
@@ -186,10 +193,12 @@ describe("worker runtime", () => {
   });
 
   test("a heartbeat on a lost lease aborts the running handler", async () => {
+    await server.stop(true);
+    await serve(1);
     await enqueue(db, "ping", { message: "p" });
     let aborted = false;
     const w = start(
-      { leaseHeartbeatSeconds: 0.05 },
+      {},
       {
         handlers: {
           ping: async (_p, ctx) => {
@@ -209,5 +218,87 @@ describe("worker runtime", () => {
     w.stop();
     await w.done;
     expect(aborted).toBe(true);
+  });
+
+  test("a job survives one hung heartbeat when the retry succeeds", async () => {
+    await server.stop(true);
+    await serve(2);
+    await enqueue(db, "ping", { message: "p" });
+    let beats = 0;
+    const hanging: typeof fetch = ((
+      input: Parameters<typeof fetch>[0],
+      init?: Parameters<typeof fetch>[1],
+    ) => {
+      if (!String(input).endsWith("/heartbeat")) return fetch(input, init);
+      beats++;
+      if (beats > 1) return fetch(input, init);
+      return new Promise<Response>((_resolve, reject) =>
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason)),
+      );
+    }) as typeof fetch;
+    let aborted = false;
+    const w = start(
+      {},
+      {
+        fetch: hanging,
+        handlers: {
+          ping: async (_p, ctx) => {
+            await Bun.sleep(2500);
+            aborted = ctx.signal.aborted;
+            return { echoed: "", at: "" };
+          },
+        },
+      },
+    );
+    await until((js) => js.some((j) => j.status === "done"));
+    w.stop();
+    await w.done;
+    expect(beats).toBeGreaterThanOrEqual(2);
+    expect(aborted).toBe(false);
+  });
+
+  test("a job whose heartbeats keep failing past the lease is aborted and dropped", async () => {
+    await server.stop(true);
+    await serve(1);
+    await enqueue(db, "ping", { message: "p" });
+    const noHeartbeats: typeof fetch = ((
+      input: Parameters<typeof fetch>[0],
+      init?: Parameters<typeof fetch>[1],
+    ) => {
+      if (String(input).endsWith("/heartbeat")) return Promise.reject(new TypeError("down"));
+      return fetch(input, init);
+    }) as typeof fetch;
+    let aborted = false;
+    let resultPosts = 0;
+    const counting: typeof fetch = ((
+      input: Parameters<typeof fetch>[0],
+      init?: Parameters<typeof fetch>[1],
+    ) => {
+      if (String(input).endsWith("/result")) resultPosts++;
+      return noHeartbeats(input, init);
+    }) as typeof fetch;
+    const w = start(
+      {},
+      {
+        fetch: counting,
+        handlers: {
+          ping: async (_p, ctx) => {
+            await new Promise((resolve) =>
+              ctx.signal.addEventListener("abort", () => {
+                aborted = true;
+                resolve(null);
+              }),
+            );
+            return { echoed: "", at: "" };
+          },
+        },
+      },
+    );
+    for (let i = 0; i < 100 && !aborted; i++) await Bun.sleep(50);
+    await Bun.sleep(100);
+    w.stop();
+    await w.done;
+    expect(aborted).toBe(true);
+    expect(resultPosts).toBe(0);
   });
 });

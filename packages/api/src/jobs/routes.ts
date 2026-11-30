@@ -4,6 +4,7 @@ import {
   ClaimRequestSchema,
   FailRequestSchema,
   HeartbeatRequestSchema,
+  HeartbeatResponseSchema,
   JOBS,
   JobStatusSchema,
   ResultRequestSchema,
@@ -14,7 +15,7 @@ import { jobs, workers } from "../db/schema";
 import { ErrorSchema, invalidRequestResponse, newRouter } from "../http";
 import { type WorkerEnv, workerAuth } from "../workers/auth";
 import { type Applier, appliers } from "./appliers";
-import { claim, complete, enqueue, fail, heartbeat, reapExpired } from "./queue";
+import { claim, complete, enqueue, fail, heartbeat, LEASE_SECONDS, reapExpired } from "./queue";
 
 const POLL_INTERVAL_MS = 1000;
 
@@ -60,7 +61,7 @@ const heartbeatRoute = createRoute({
   path: "/jobs/{id}/heartbeat",
   request: { params: JobParamsSchema, body: body(HeartbeatRequestSchema) },
   responses: {
-    204: { description: "Lease extended" },
+    200: json("Lease extended", HeartbeatResponseSchema),
     400: invalidRequestResponse,
     401: json("Missing or invalid worker token", ErrorSchema),
     409: leaseLost,
@@ -121,8 +122,17 @@ class ApplyError extends Error {}
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+export interface JobRouteOptions {
+  apply?: Record<string, Applier>;
+  leaseSeconds?: number;
+}
+
 /** Worker-facing queue routes (bearer auth) and dashboard job routes. */
-export function jobRoutes(db: Db, now?: () => Date, apply: Record<string, Applier> = appliers) {
+export function jobRoutes(
+  db: Db,
+  now?: () => Date,
+  { apply = appliers, leaseSeconds = LEASE_SECONDS }: JobRouteOptions = {},
+) {
   const app = newRouter<WorkerEnv>();
   const clock = () => (now ? { now: now() } : {});
   const guard = (workerId: string) => ({ ...clock(), workerId });
@@ -141,7 +151,7 @@ export function jobRoutes(db: Db, now?: () => Date, apply: Record<string, Applie
       for (;;) {
         if (c.req.raw.signal.aborted) return c.json([], 200);
         await reapExpired(db, clock());
-        const claimed = await claim(db, workerId, capabilities, max, 60, clock());
+        const claimed = await claim(db, workerId, capabilities, max, leaseSeconds, clock());
         const remaining = deadline - Date.now();
         if (claimed.length > 0 || remaining <= 0) {
           return c.json(claimed, 200);
@@ -152,9 +162,9 @@ export function jobRoutes(db: Db, now?: () => Date, apply: Record<string, Applie
     .openapi(heartbeatRoute, async (c) => {
       const { id } = c.req.valid("param");
       const { leaseToken } = c.req.valid("json");
-      const outcome = await heartbeat(db, id, leaseToken, 60, guard(c.var.worker.id));
+      const outcome = await heartbeat(db, id, leaseToken, leaseSeconds, guard(c.var.worker.id));
       if (outcome === "lost") return c.json({ error: "lease lost" }, 409);
-      return c.body(null, 204);
+      return c.json({ leaseSeconds }, 200);
     })
     .openapi(resultRoute, async (c) => {
       const { id } = c.req.valid("param");

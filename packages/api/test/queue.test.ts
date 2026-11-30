@@ -176,13 +176,13 @@ describe("job queue", () => {
 
   test("max attempts ends in failed with last error", async () => {
     const { id } = await enqueue(db, "ping", { message: "x" }, at());
-    for (let i = 1; i <= 3; i++) {
+    for (let i = 1; i <= 5; i++) {
       const job = await claimOne(w1);
       expect(job.attempt).toBe(i);
       expect(await fail(db, id, job.leaseToken, `boom ${i}`, at())).toBe("ok");
       advance(600);
     }
-    expect(await jobRow(id)).toMatchObject({ status: "failed", attempts: 3, lastError: "boom 3" });
+    expect(await jobRow(id)).toMatchObject({ status: "failed", attempts: 5, lastError: "boom 5" });
     expect(await claim(db, w1, ["job:ping"], 5, 60, at())).toEqual([]);
   });
 

@@ -1,5 +1,11 @@
 import type { AppType } from "@willy/api/app";
-import { type Capability, type ClaimedJob, ClaimedJobSchema } from "@willy/shared";
+import {
+  type Capability,
+  type ClaimedJob,
+  ClaimedJobSchema,
+  type HeartbeatResponse,
+  HeartbeatResponseSchema,
+} from "@willy/shared";
 import { hc } from "hono/client";
 import { z } from "zod";
 
@@ -42,10 +48,14 @@ export class ApiClient {
     return z.array(ClaimedJobSchema).parse(await res.json());
   }
 
-  async heartbeat(id: string, leaseToken: string): Promise<void> {
-    await this.send("/jobs/:id/heartbeat", () =>
-      this.api.jobs[":id"].heartbeat.$post({ param: { id }, json: { leaseToken } }),
+  async heartbeat(id: string, leaseToken: string, timeoutMs: number): Promise<HeartbeatResponse> {
+    const res = await this.send("/jobs/:id/heartbeat", () =>
+      this.api.jobs[":id"].heartbeat.$post(
+        { param: { id }, json: { leaseToken } },
+        { init: { signal: AbortSignal.timeout(timeoutMs) } },
+      ),
     );
+    return HeartbeatResponseSchema.parse(await res.json());
   }
 
   async result(id: string, leaseToken: string, result: unknown): Promise<void> {

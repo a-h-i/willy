@@ -14,9 +14,10 @@ export interface AppDeps {
   now?: () => Date;
   webOrigin?: string;
   allowedHosts?: string[];
+  leaseSeconds?: number;
 }
 
-export function createApp({ db, now, webOrigin, allowedHosts: hosts }: AppDeps) {
+export function createApp({ db, now, webOrigin, allowedHosts: hosts, leaseSeconds }: AppDeps) {
   const app = newRouter();
   app.use(hostGuard(hosts ?? allowedHosts()));
   app.use(cors({ origin: webOrigin ?? process.env.WILLY_WEB_ORIGIN ?? DEFAULT_WEB_ORIGIN }));
@@ -25,7 +26,7 @@ export function createApp({ db, now, webOrigin, allowedHosts: hosts }: AppDeps) 
   const routed = app
     .route("/", workerRoutes(db))
     .route("/", serviceRoutes(db))
-    .route("/", jobRoutes(db, now));
+    .route("/", jobRoutes(db, now, { leaseSeconds }));
 
   app.doc("/openapi.json", {
     openapi: "3.1.0",
