@@ -1,0 +1,244 @@
+import {
+  type Capability,
+  type ClaimedJob,
+  expandCapabilities,
+  type JobDefinition,
+  jobDefinition,
+} from "@willy/shared";
+import { and, asc, eq, gt, inArray, lte, type SQL, sql } from "drizzle-orm";
+import type { Db } from "../db/client";
+import { jobs } from "../db/schema";
+
+export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+
+export interface CompletedJob {
+  id: string;
+  type: string;
+  payload: unknown;
+  result: unknown;
+}
+
+export interface Clock {
+  now?: Date;
+}
+
+/** Thrown when a job type is unknown or its payload does not match the job's schema. */
+export class JobValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "JobValidationError";
+  }
+}
+
+const MAX_BACKOFF_SECONDS = 600;
+
+function definitionOf(type: string): JobDefinition<unknown, unknown> {
+  const def = jobDefinition(type);
+  if (!def) throw new JobValidationError(`unknown job type: ${type}`);
+  return def;
+}
+
+function textArray(values: string[]): SQL {
+  return sql`ARRAY[${sql.join(
+    values.map((v) => sql`${v}`),
+    sql`, `,
+  )}]::text[]`;
+}
+
+function plusSeconds(now: Date, seconds: number): Date {
+  return new Date(now.getTime() + seconds * 1000);
+}
+
+/** Lease is held: token matches, job is leased and the lease has not expired at `now`. */
+function leaseHeld(id: string, leaseToken: string, now: Date): SQL | undefined {
+  return and(
+    eq(jobs.id, id),
+    eq(jobs.leaseToken, leaseToken),
+    eq(jobs.status, "leased"),
+    gt(jobs.leaseExpiresAt, now),
+  );
+}
+
+/** Columns that end the current attempt: requeue with backoff, or fail when attempts are used up. */
+function endAttempt(error: string, now: Date) {
+  const nowParam = sql`${now.toISOString()}::timestamptz`;
+  return {
+    status: sql`CASE WHEN ${jobs.attempts} < ${jobs.maxAttempts} THEN 'queued' ELSE 'failed' END`,
+    runAfter: sql`CASE WHEN ${jobs.attempts} < ${jobs.maxAttempts}
+      THEN ${nowParam} + least(power(2, ${jobs.attempts}) * 10, ${MAX_BACKOFF_SECONDS}) * interval '1 second'
+      ELSE ${jobs.runAfter} END`,
+    lastError: error,
+    leaseToken: null,
+    leaseExpiresAt: null,
+    leasedBy: null,
+    updatedAt: now,
+  };
+}
+
+export async function enqueue(
+  db: Db,
+  type: string,
+  payload: unknown,
+  opts: Clock & { idempotencyKey?: string; runAfter?: Date } = {},
+): Promise<{ id: string; created: boolean }> {
+  const def = definitionOf(type);
+  const parsed = def.payload.safeParse(payload);
+  if (!parsed.success) throw new JobValidationError(parsed.error.message);
+  const now = opts.now ?? new Date();
+  const [inserted] = await db
+    .insert(jobs)
+    .values({
+      type,
+      payload: parsed.data,
+      requires: def.requires,
+      status: "queued",
+      maxAttempts: def.maxAttempts,
+      idempotencyKey: opts.idempotencyKey,
+      runAfter: opts.runAfter ?? now,
+      updatedAt: now,
+    })
+    .onConflictDoNothing({ target: jobs.idempotencyKey })
+    .returning({ id: jobs.id });
+  if (inserted) return { id: inserted.id, created: true };
+  const key = opts.idempotencyKey;
+  if (key === undefined) throw new Error("job insert returned no row");
+  const [existing] = await db
+    .select({ id: jobs.id })
+    .from(jobs)
+    .where(eq(jobs.idempotencyKey, key));
+  if (!existing) throw new Error(`job with idempotency key ${key} vanished`);
+  return { id: existing.id, created: false };
+}
+
+/** Leases up to `max` due jobs whose requirements the capabilities satisfy, skipping rows other claimers hold. */
+export async function claim(
+  db: Db,
+  workerId: string,
+  capabilities: Capability[],
+  max: number,
+  leaseSeconds = 60,
+  opts: Clock = {},
+): Promise<ClaimedJob[]> {
+  const now = opts.now ?? new Date();
+  const due = db
+    .select({ id: jobs.id })
+    .from(jobs)
+    .where(
+      and(
+        eq(jobs.status, "queued"),
+        lte(jobs.runAfter, now),
+        sql`${jobs.requires} <@ ${textArray(expandCapabilities(capabilities))}`,
+      ),
+    )
+    .orderBy(asc(jobs.runAfter), asc(jobs.createdAt))
+    .limit(max)
+    .for("update", { skipLocked: true });
+  const rows = await db
+    .update(jobs)
+    .set({
+      status: "leased",
+      leaseToken: sql`gen_random_uuid()`,
+      leaseExpiresAt: plusSeconds(now, leaseSeconds),
+      leasedBy: workerId,
+      attempts: sql`${jobs.attempts} + 1`,
+      updatedAt: now,
+    })
+    .where(and(inArray(jobs.id, due), eq(jobs.status, "queued")))
+    .returning();
+  return rows
+    .sort((a, b) => a.runAfter.getTime() - b.runAfter.getTime())
+    .map((row) => ({
+      id: row.id,
+      type: row.type,
+      payload: row.payload,
+      leaseToken: row.leaseToken as string,
+      leaseExpiresAt: (row.leaseExpiresAt as Date).toISOString(),
+      attempt: row.attempts,
+    }));
+}
+
+export async function heartbeat(
+  db: Db,
+  id: string,
+  leaseToken: string,
+  leaseSeconds = 60,
+  opts: Clock = {},
+): Promise<"ok" | "lost"> {
+  const now = opts.now ?? new Date();
+  const rows = await db
+    .update(jobs)
+    .set({ leaseExpiresAt: plusSeconds(now, leaseSeconds), updatedAt: now })
+    .where(leaseHeld(id, leaseToken, now))
+    .returning({ id: jobs.id });
+  return rows.length > 0 ? "ok" : "lost";
+}
+
+/** Applies a valid result and marks the job done in one transaction, only while the lease is held. */
+export async function complete(
+  db: Db,
+  id: string,
+  leaseToken: string,
+  result: unknown,
+  apply: (tx: Tx, job: CompletedJob) => Promise<void>,
+  opts: Clock = {},
+): Promise<"ok" | "lost" | "invalid"> {
+  const now = opts.now ?? new Date();
+  return db.transaction(async (tx) => {
+    const [job] = await tx
+      .select({ id: jobs.id, type: jobs.type, payload: jobs.payload })
+      .from(jobs)
+      .where(leaseHeld(id, leaseToken, now))
+      .for("update");
+    if (!job) return "lost";
+    const parsed = definitionOf(job.type).result.safeParse(result);
+    if (!parsed.success) {
+      await tx.update(jobs).set(endAttempt(parsed.error.message, now)).where(eq(jobs.id, id));
+      return "invalid";
+    }
+    await apply(tx, { ...job, result: parsed.data });
+    await tx
+      .update(jobs)
+      .set({
+        status: "done",
+        result: parsed.data,
+        leaseToken: null,
+        leaseExpiresAt: null,
+        leasedBy: null,
+        updatedAt: now,
+      })
+      .where(eq(jobs.id, id));
+    return "ok";
+  });
+}
+
+export async function fail(
+  db: Db,
+  id: string,
+  leaseToken: string,
+  error: string,
+  opts: Clock = {},
+): Promise<"ok" | "lost"> {
+  const now = opts.now ?? new Date();
+  const rows = await db
+    .update(jobs)
+    .set(endAttempt(error, now))
+    .where(leaseHeld(id, leaseToken, now))
+    .returning({ id: jobs.id });
+  return rows.length > 0 ? "ok" : "lost";
+}
+
+/** Ends the attempt of every leased job whose lease expired, skipping rows a completion holds. */
+export async function reapExpired(db: Db, opts: Clock = {}): Promise<number> {
+  const now = opts.now ?? new Date();
+  const expired = db
+    .select({ id: jobs.id })
+    .from(jobs)
+    .where(and(eq(jobs.status, "leased"), lte(jobs.leaseExpiresAt, now)))
+    .for("update", { skipLocked: true });
+  const rows = await db
+    .update(jobs)
+    .set(endAttempt("lease expired", now))
+    .where(and(inArray(jobs.id, expired), eq(jobs.status, "leased"), lte(jobs.leaseExpiresAt, now)))
+    .returning({ id: jobs.id });
+  return rows.length;
+}

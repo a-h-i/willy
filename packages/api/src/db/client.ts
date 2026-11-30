@@ -3,7 +3,7 @@ import postgres from "postgres";
 import * as schema from "./schema";
 
 export function createDb(url: string) {
-  return drizzle(postgres(url), { schema });
+  return drizzle(postgres(url, { onnotice: () => {} }), { schema });
 }
 
 export type Db = ReturnType<typeof createDb>;

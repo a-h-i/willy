@@ -1,0 +1,202 @@
+import { beforeEach, describe, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
+import type { Db } from "../src/db/client";
+import { jobs } from "../src/db/schema";
+import {
+  claim,
+  complete,
+  enqueue,
+  fail,
+  heartbeat,
+  JobValidationError,
+  reapExpired,
+} from "../src/jobs/queue";
+import { createWorkerToken } from "../src/workers/tokens";
+import { resetDb, testDb } from "./helpers";
+
+let db: Db;
+let w1: string;
+let w2: string;
+let t: Date;
+
+const at = () => ({ now: t });
+const advance = (seconds: number) => {
+  t = new Date(t.getTime() + seconds * 1000);
+};
+const noop = async () => {};
+
+async function jobRow(id: string) {
+  const [row] = await db.select().from(jobs).where(eq(jobs.id, id));
+  if (!row) throw new Error(`job ${id} not found`);
+  return row;
+}
+
+async function claimOne(workerId: string, capabilities = ["job:ping"]) {
+  const [job] = await claim(db, workerId, capabilities, 1, 60, at());
+  if (!job) throw new Error("expected a claimable job");
+  return job;
+}
+
+beforeEach(async () => {
+  db = await testDb();
+  await resetDb(db);
+  t = new Date("2026-12-01T10:00:00Z");
+  w1 = (await createWorkerToken(db, "w1")).id;
+  w2 = (await createWorkerToken(db, "w2")).id;
+});
+
+describe("job queue", () => {
+  test("two concurrent claims never get the same job", async () => {
+    for (let i = 0; i < 5; i++) await enqueue(db, "ping", { message: String(i) }, at());
+    const [a, b] = await Promise.all([
+      claim(db, w1, ["job:ping"], 5, 60, at()),
+      claim(db, w2, ["job:ping"], 5, 60, at()),
+    ]);
+    const ids = [...a, ...b].map((j) => j.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids.length).toBe(5);
+  });
+
+  test("claimed job carries its payload, lease and first attempt", async () => {
+    const { id } = await enqueue(db, "ping", { message: "hi" }, at());
+    const job = await claimOne(w1);
+    expect(job).toMatchObject({
+      id,
+      type: "ping",
+      payload: { message: "hi" },
+      attempt: 1,
+      leaseExpiresAt: "2026-12-01T10:01:00.000Z",
+    });
+    expect(await claim(db, w2, ["job:ping"], 5, 60, at())).toEqual([]);
+  });
+
+  test("jobs needing capabilities go only to workers offering them", async () => {
+    await enqueue(db, "echo_llm", { prompt: "hello" }, at());
+    expect(await claim(db, w1, ["job:echo_llm"], 5, 60, at())).toEqual([]);
+    const got = await claim(db, w1, ["job:echo_llm", "llm:ollama:qwen3:14b"], 5, 60, at());
+    expect(got).toHaveLength(1);
+  });
+
+  test("job is not claimable before its run_after", async () => {
+    await enqueue(
+      db,
+      "ping",
+      { message: "later" },
+      { now: t, runAfter: new Date(t.getTime() + 30_000) },
+    );
+    expect(await claim(db, w1, ["job:ping"], 5, 60, at())).toEqual([]);
+    advance(30);
+    expect(await claim(db, w1, ["job:ping"], 5, 60, at())).toHaveLength(1);
+  });
+
+  test("idempotency key returns the existing job", async () => {
+    const first = await enqueue(db, "ping", { message: "a" }, { now: t, idempotencyKey: "k" });
+    const second = await enqueue(db, "ping", { message: "b" }, { now: t, idempotencyKey: "k" });
+    expect(first.created).toBe(true);
+    expect(second).toEqual({ id: first.id, created: false });
+  });
+
+  test("expired lease is requeued and retried", async () => {
+    const { id } = await enqueue(db, "ping", { message: "x" }, at());
+    await claimOne(w1);
+    advance(61);
+    expect(await reapExpired(db, at())).toBe(1);
+    expect(await jobRow(id)).toMatchObject({ status: "queued", lastError: "lease expired" });
+    expect(await claim(db, w2, ["job:ping"], 5, 60, at())).toEqual([]);
+    advance(20);
+    const retried = await claimOne(w2);
+    expect(retried).toMatchObject({ id, attempt: 2 });
+  });
+
+  test("heartbeat extends the lease while it is held", async () => {
+    await enqueue(db, "ping", { message: "x" }, at());
+    const job = await claimOne(w1);
+    advance(50);
+    expect(await heartbeat(db, job.id, job.leaseToken, 60, at())).toBe("ok");
+    advance(50);
+    expect(await reapExpired(db, at())).toBe(0);
+    advance(11);
+    expect(await heartbeat(db, job.id, job.leaseToken, 60, at())).toBe("lost");
+  });
+
+  test("result after the lease expired is lost even before reaping", async () => {
+    const { id } = await enqueue(db, "ping", { message: "x" }, at());
+    const job = await claimOne(w1);
+    advance(60);
+    let applied = 0;
+    const apply = async () => {
+      applied++;
+    };
+    expect(await complete(db, id, job.leaseToken, { echoed: "x", at: "now" }, apply, at())).toBe(
+      "lost",
+    );
+    expect(applied).toBe(0);
+    expect((await jobRow(id)).status).toBe("leased");
+  });
+
+  test("stale lease result is rejected", async () => {
+    const { id } = await enqueue(db, "ping", { message: "x" }, at());
+    const first = await claimOne(w1);
+    advance(61);
+    await reapExpired(db, at());
+    advance(20);
+    const second = await claimOne(w2);
+    const result = { echoed: "x", at: "now" };
+    const appliedTo: string[] = [];
+    const apply = async (_tx: unknown, job: { id: string }) => {
+      appliedTo.push(job.id);
+    };
+    expect(await complete(db, id, first.leaseToken, result, apply, at())).toBe("lost");
+    expect(await complete(db, id, second.leaseToken, result, apply, at())).toBe("ok");
+    expect(appliedTo).toEqual([id]);
+    expect(await jobRow(id)).toMatchObject({ status: "done", result, leaseToken: null });
+  });
+
+  test("applier failure rolls back the completion", async () => {
+    const { id } = await enqueue(db, "ping", { message: "x" }, at());
+    const job = await claimOne(w1);
+    const boom = async () => {
+      throw new Error("apply failed");
+    };
+    await expect(
+      complete(db, id, job.leaseToken, { echoed: "x", at: "now" }, boom, at()),
+    ).rejects.toThrow("apply failed");
+    expect(await jobRow(id)).toMatchObject({ status: "leased", result: null });
+  });
+
+  test("failed attempt is retried after backoff", async () => {
+    const { id } = await enqueue(db, "ping", { message: "x" }, at());
+    const job = await claimOne(w1);
+    expect(await fail(db, id, job.leaseToken, "boom", at())).toBe("ok");
+    const row = await jobRow(id);
+    expect(row).toMatchObject({ status: "queued", lastError: "boom", leaseToken: null });
+    expect(row.runAfter.toISOString()).toBe("2026-12-01T10:00:20.000Z");
+    expect(await fail(db, id, job.leaseToken, "again", at())).toBe("lost");
+  });
+
+  test("max attempts ends in failed with last error", async () => {
+    const { id } = await enqueue(db, "ping", { message: "x" }, at());
+    for (let i = 1; i <= 3; i++) {
+      const job = await claimOne(w1);
+      expect(job.attempt).toBe(i);
+      expect(await fail(db, id, job.leaseToken, `boom ${i}`, at())).toBe("ok");
+      advance(600);
+    }
+    expect(await jobRow(id)).toMatchObject({ status: "failed", attempts: 3, lastError: "boom 3" });
+    expect(await claim(db, w1, ["job:ping"], 5, 60, at())).toEqual([]);
+  });
+
+  test("invalid result fails the attempt", async () => {
+    const { id } = await enqueue(db, "ping", { message: "x" }, at());
+    const job = await claimOne(w1);
+    expect(await complete(db, id, job.leaseToken, { echoed: 1 }, noop, at())).toBe("invalid");
+    const row = await jobRow(id);
+    expect(row.status).toBe("queued");
+    expect(row.lastError).toContain("echoed");
+  });
+
+  test("payload not matching the schema is refused at enqueue", async () => {
+    await expect(enqueue(db, "ping", {})).rejects.toBeInstanceOf(JobValidationError);
+    await expect(enqueue(db, "no_such_job", {})).rejects.toBeInstanceOf(JobValidationError);
+  });
+});
