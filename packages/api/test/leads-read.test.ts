@@ -16,6 +16,7 @@ import {
   sources,
 } from "../src/db/schema";
 import { getLead, leadContext, listLeads } from "../src/leads/read";
+import { refreshLead } from "../src/leads/refresh";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { resetDb, testDb } from "./helpers";
 
@@ -155,6 +156,7 @@ async function insertFit(
     })
     .returning();
   if (!row) throw new Error("fit not created");
+  await db.transaction((tx) => refreshLead(tx, companyId, now));
   return row;
 }
 

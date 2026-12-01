@@ -9,6 +9,7 @@ import {
 } from "@willy/shared";
 import type { Db } from "../src/db/client";
 import { companies, fits, jobs, services, signalFirstSeen, signals } from "../src/db/schema";
+import { refreshLead } from "../src/leads/refresh";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { testApp } from "./helpers";
 
@@ -105,6 +106,7 @@ async function fit(companyId: string, serviceId: string, score: number) {
     promptVersion: "qualify-v1",
     createdAt: NOW,
   });
+  await db.transaction((tx) => refreshLead(tx, companyId, NOW));
 }
 
 beforeEach(async () => {

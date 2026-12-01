@@ -279,7 +279,7 @@ describe("runSweeps", () => {
       .values({ domain: "loman.example", name: "Loman" })
       .returning({ id: companies.id });
     if (!company) throw new Error("company not created");
-    await db.insert(leads).values({ companyId: company.id });
+    await db.insert(leads).values({ companyId: company.id, statusAt: t });
 
     const swept = await runSweeps(db, t, silentLogger);
 

@@ -301,7 +301,10 @@ describe("sweepLeadRanks", () => {
       ])
       .returning({ id: companies.id });
     if (!broken || !loman) throw new Error("companies not created");
-    await db.insert(leads).values([{ companyId: broken.id }, { companyId: loman.id }]);
+    await db.insert(leads).values([
+      { companyId: broken.id, statusAt: t },
+      { companyId: loman.id, statusAt: t },
+    ]);
     await db.execute(sql`
       CREATE FUNCTION fail_for_broken() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN

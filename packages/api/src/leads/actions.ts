@@ -16,7 +16,9 @@ import type { Tx } from "../jobs/queue";
 import { enqueueFit, HIGH_PRIORITY, lockFitJobs } from "../qualify/enqueue";
 import { markFitsDue } from "../qualify/sweep";
 import { evaluateCompany } from "../rules/evaluate";
+import { ensureLead } from "./lifecycle";
 import { type FeedbackContext, leadContext } from "./read";
+import { refreshLead } from "./refresh";
 
 export class LeadNotFoundError extends Error {}
 export class UnknownSignalError extends Error {}
@@ -129,10 +131,9 @@ export async function setManualStatus(
       manualReason: status === null ? null : reason,
       manualStatusAt: status === null ? null : now,
     };
-    await tx
-      .insert(leads)
-      .values({ companyId, ...set })
-      .onConflictDoUpdate({ target: leads.companyId, set });
+    await ensureLead(tx, companyId, now);
+    await tx.update(leads).set(set).where(eq(leads.companyId, companyId));
+    if (status === null) await refreshLead(tx, companyId, now);
     await record(tx, companyId, status ?? "clear_status", context, now, {
       reason: set.manualReason,
     });

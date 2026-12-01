@@ -4,7 +4,7 @@ import {
   type Factor,
   type LeadList,
   type LeadRow,
-  LeadStatusSchema,
+  LegacyLeadStatusSchema,
   RegionSchema,
   type RequalifyResult,
   type Service,
@@ -200,7 +200,7 @@ export function QueueScreen() {
           Status
           <select value={status} onChange={(e) => setStatus(e.target.value)}>
             <option value="">New and qualified</option>
-            {LeadStatusSchema.options.map((s) => (
+            {LegacyLeadStatusSchema.options.map((s) => (
               <option key={s} value={s}>
                 {s}
               </option>

@@ -4,6 +4,7 @@ import type {
   EnrichStep,
   Factor,
   Filters,
+  LeadStatus,
   ManualStatus,
   PageKind,
   Rule,
@@ -12,6 +13,8 @@ import type {
   SignalStrength,
   SourceConfig,
   SourceKind,
+  TransitionActor,
+  Verdict,
   Why,
 } from "@willy/shared";
 import { desc, sql } from "drizzle-orm";
@@ -31,6 +34,7 @@ import {
 } from "drizzle-orm/pg-core";
 
 const timestamptz = (name: string) => timestamp(name, { withTimezone: true });
+const timestamptzMs = (name: string) => timestamp(name, { withTimezone: true, precision: 3 });
 
 export const workers = pgTable("workers", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -237,6 +241,10 @@ export const leads = pgTable("leads", {
   companyId: uuid("company_id")
     .primaryKey()
     .references(() => companies.id, { onDelete: "cascade" }),
+  status: text("status").$type<LeadStatus>().notNull().default("new"),
+  statusReason: text("status_reason").$type<Verdict>(),
+  statusAt: timestamptzMs("status_at").notNull(),
+  userActedAt: timestamptzMs("user_acted_at"),
   manualStatus: text("manual_status").$type<ManualStatus>(),
   manualReason: text("manual_reason"),
   manualStatusAt: timestamptz("manual_status_at"),
@@ -249,6 +257,41 @@ export const leads = pgTable("leads", {
   rankedAt: timestamptz("ranked_at"),
   createdAt: timestamptz("created_at").notNull().defaultNow(),
 });
+
+export const leadTransitions = pgTable(
+  "lead_transitions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    fromStatus: text("from_status").$type<LeadStatus>(),
+    toStatus: text("to_status").$type<LeadStatus>().notNull(),
+    actor: text("actor").$type<TransitionActor>().notNull(),
+    reason: text("reason"),
+    verdict: text("verdict").$type<Verdict>(),
+    at: timestamptzMs("at").notNull(),
+  },
+  (t) => [
+    index("lead_transitions_company_at_idx").on(t.companyId, desc(t.at), desc(t.id)),
+    index("lead_transitions_to_status_at_idx").on(t.toStatus, t.at),
+  ],
+);
+
+export const leadTransitionServices = pgTable(
+  "lead_transition_services",
+  {
+    transitionId: uuid("transition_id")
+      .notNull()
+      .references(() => leadTransitions.id, { onDelete: "cascade" }),
+    serviceId: uuid("service_id").notNull(),
+    serviceName: text("service_name").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.transitionId, t.serviceId] }),
+    index("lead_transition_services_service_id_idx").on(t.serviceId),
+  ],
+);
 
 export const ruleResults = pgTable(
   "rule_results",

@@ -13,6 +13,7 @@ import {
   signals,
 } from "../db/schema";
 import type { DbOrTx, Tx } from "../jobs/queue";
+import { ensureLead } from "../leads/lifecycle";
 import { refreshLead } from "../leads/refresh";
 
 export interface EvaluationInputs {
@@ -142,9 +143,7 @@ export async function evaluateCompany(tx: Tx, companyId: string, now: Date): Pro
         },
       });
   }
-  await tx
-    .insert(leads)
-    .values({ companyId, rulesEvaluatedAt: now })
-    .onConflictDoUpdate({ target: leads.companyId, set: { rulesEvaluatedAt: now } });
+  await ensureLead(tx, companyId, now);
+  await tx.update(leads).set({ rulesEvaluatedAt: now }).where(eq(leads.companyId, companyId));
   await refreshLead(tx, companyId, now);
 }

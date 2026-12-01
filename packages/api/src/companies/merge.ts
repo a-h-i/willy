@@ -13,6 +13,7 @@ import { startEnrichment } from "../enrich/chain";
 import type { AppliedJob } from "../jobs/appliers";
 import type { Tx } from "../jobs/queue";
 import { sameJson } from "../json";
+import { ensureLead } from "../leads/lifecycle";
 import { refreshLead } from "../leads/refresh";
 import { markFitsDue } from "../qualify/sweep";
 import { evaluateCompany } from "../rules/evaluate";
@@ -58,7 +59,7 @@ async function factsChange(
   return !sameJson(companyFacts(rows), companyFacts([...others, { facts }]));
 }
 
-/** Upserts the company and its source link, re-evaluating its rules when its facts change and refreshing its rank when the link is new; returns whether the company row was inserted. */
+/** Upserts the company and its source link, gives a new company its lead, re-evaluating its rules when its facts change and refreshing its rank when the link is new; returns whether the company row was inserted. */
 async function mergeCompany(
   tx: Tx,
   sourceId: string,
@@ -99,6 +100,7 @@ async function mergeCompany(
       .where(and(eq(droppedCandidates.domain, domain), eq(droppedCandidates.sourceId, sourceId)));
   }
   if (company.inserted) {
+    await ensureLead(tx, company.id, now);
     await startEnrichment(tx, company, now);
   }
   if (factsChanged) {

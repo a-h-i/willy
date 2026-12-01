@@ -3,7 +3,7 @@ import {
   FlagCountsSchema,
   LeadDetailSchema,
   LeadListSchema,
-  LeadStatusSchema,
+  LegacyLeadStatusSchema,
   ManualStatusSchema,
   RegionSchema,
   RequalifyResultSchema,
@@ -43,7 +43,7 @@ const QuerySchema = z.object({
   status: z
     .string()
     .transform((s) => s.split(","))
-    .pipe(z.array(LeadStatusSchema).min(1))
+    .pipe(z.array(LegacyLeadStatusSchema).min(1))
     .optional(),
   reason: StatusReasonSchema.unwrap().optional(),
   cursor: z.string().optional(),

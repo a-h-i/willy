@@ -29,6 +29,7 @@ import {
   UnknownSignalError,
 } from "../src/leads/actions";
 import { leadContext } from "../src/leads/read";
+import { refreshLead } from "../src/leads/refresh";
 import { enqueueFit, HIGH_PRIORITY } from "../src/qualify/enqueue";
 import { sweepSettledFits } from "../src/qualify/sweep";
 import { evaluateCompany } from "../src/rules/evaluate";
@@ -175,6 +176,7 @@ async function insertFit(
     })
     .returning();
   if (!row) throw new Error("fit not created");
+  await db.transaction((tx) => refreshLead(tx, companyId, now));
   return row;
 }
 

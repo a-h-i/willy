@@ -6,7 +6,7 @@ import {
   type LeadRow,
   type LeadStatus,
   type ManualStatus,
-  type StatusReason,
+  type Verdict,
   type Why,
 } from "@willy/shared";
 import { and, desc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
@@ -32,9 +32,9 @@ import {
   type FitRow,
   type FitState,
   fitState,
-  leadStatus,
   type RuleResult,
   rankLead,
+  willyVerdict,
 } from "./rank";
 
 type ServiceRow = typeof services.$inferSelect;
@@ -44,6 +44,7 @@ export interface CompanyData {
   name: string;
   domain: string;
   manual: { status: ManualStatus; reason: string | null; at: Date } | null;
+  stored: { status: LeadStatus; reason: Verdict | null };
   results: RuleResult[];
   fits: FitRow[];
   flagged: Set<string>;
@@ -54,8 +55,7 @@ export interface CompanyData {
 }
 
 export interface Assessment {
-  status: LeadStatus;
-  reason: StatusReason;
+  verdict: ReturnType<typeof willyVerdict>;
   score: number | null;
   breakdown: Factor[];
   fitStates: FitState[];
@@ -117,6 +117,7 @@ export async function loadCompanies(db: DbOrTx, ids?: string[]): Promise<Company
       lead?.manualStatus && lead.manualStatusAt
         ? { status: lead.manualStatus, reason: lead.manualReason, at: lead.manualStatusAt }
         : null,
+    stored: { status: lead?.status ?? "new", reason: lead?.statusReason ?? null },
     results: resultsBy.get(company.id) ?? [],
     fits: fitsBy.get(company.id) ?? [],
     flagged: new Set((flagsBy.get(company.id) ?? []).map((f) => f.signalKey)),
@@ -231,17 +232,10 @@ export function assess(
     weights,
     now,
   });
-  const { status, reason } = leadStatus(
-    data.manual?.status ?? null,
-    results,
-    fitStates,
-    weights.qualifyCutoff,
-  );
   const topFit = currentFits.find((f) => f.serviceId === ranked.topServiceId);
   const topState = fitStates.find((f) => f.serviceId === ranked.topServiceId);
   return {
-    status,
-    reason,
+    verdict: willyVerdict(results, fitStates, weights.qualifyCutoff),
     score: ranked.score,
     breakdown: ranked.breakdown,
     fitStates,
@@ -274,15 +268,14 @@ export function headline(rationale: FitSentence[]): LeadRow["rationale"] {
 }
 
 export interface LeadAssessment {
-  status: LeadStatus;
-  reason: StatusReason;
+  verdict: ReturnType<typeof willyVerdict>;
   score: number | null;
   breakdown: Factor[];
   topServiceId: string | null;
   why: Why | null;
 }
 
-/** One company's status and rank from its stored rules, fits, flags and sources; null when the company does not exist. */
+/** One company's verdict and rank from its stored rules, fits, flags and sources; null when the company does not exist. */
 export async function assessCompany(
   db: DbOrTx,
   companyId: string,
@@ -297,8 +290,7 @@ export async function assessCompany(
   await attachLabels(db, [data]);
   const a = assess(data, catalog, weights, now);
   return {
-    status: a.status,
-    reason: a.reason,
+    verdict: a.verdict,
     score: a.score,
     breakdown: a.breakdown,
     topServiceId: a.topFit?.serviceId ?? null,

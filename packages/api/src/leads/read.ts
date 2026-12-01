@@ -5,7 +5,7 @@ import {
   type LeadDetail,
   type LeadList,
   type LeadRow,
-  type LeadStatus,
+  type LegacyLeadStatus,
   type Region,
   type RuleMatchView,
   type Signal,
@@ -35,7 +35,7 @@ import {
   loadCompanies,
   snapshotOf,
 } from "./assess";
-import { type FitRow, type FitState, isPageKey, type RuleResult } from "./rank";
+import { type FitRow, type FitState, isPageKey, legacyStatus, type RuleResult } from "./rank";
 
 type ServiceRow = typeof services.$inferSelect;
 
@@ -43,7 +43,7 @@ const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 100;
 
 export interface FeedbackContext {
-  status: LeadStatus;
+  status: LegacyLeadStatus;
   statusReason: StatusReason;
   score: number | null;
   breakdown: Factor[];
@@ -61,14 +61,24 @@ export interface FeedbackContext {
   }[];
 }
 
-function toRow(data: CompanyData, a: Assessment, serviceOf: Map<string, ServiceRow>): LeadRow {
+/** The lead's legacy status from its stored status, or from one service's assessment, under its manual status. */
+function statusOf(data: CompanyData, serviceAssessment?: Assessment) {
+  return legacyStatus(data.manual?.status ?? null, serviceAssessment?.verdict ?? data.stored);
+}
+
+function toRow(
+  data: CompanyData,
+  a: Assessment,
+  { status, reason }: ReturnType<typeof statusOf>,
+  serviceOf: Map<string, ServiceRow>,
+): LeadRow {
   const top = a.topFit ? serviceOf.get(a.topFit.serviceId) : undefined;
   return {
     companyId: data.id,
     name: data.name,
     domain: data.domain,
-    status: a.status,
-    statusReason: a.reason,
+    status,
+    statusReason: reason,
     score: a.score,
     topService: top ? { slug: top.slug, name: top.name } : null,
     breakdown: a.breakdown,
@@ -81,13 +91,13 @@ function toRow(data: CompanyData, a: Assessment, serviceOf: Map<string, ServiceR
 export interface LeadQuery {
   service?: string;
   region?: Region;
-  status?: LeadStatus[];
+  status?: LegacyLeadStatus[];
   reason?: Exclude<StatusReason, null>;
   cursor?: string;
   limit?: number;
 }
 
-/** The queue: leads ordered by score and filtered by status, region and service; under a service filter status, score and top service come from that service alone, and `counts` of automatic not-a-fit leads by reason stay global. */
+/** The queue: leads ordered by score and filtered by status, region and service; the status is the stored one, and under a service filter status, score and top service come from that service alone, and `counts` of automatic not-a-fit leads by reason stay global. */
 export async function listLeads(db: DbOrTx, q: LeadQuery, now: Date): Promise<LeadList> {
   const [weights, catalog, all] = await Promise.all([
     getRankingWeights(db),
@@ -96,12 +106,13 @@ export async function listLeads(db: DbOrTx, q: LeadQuery, now: Date): Promise<Le
   ]);
   const serviceOf = new Map(catalog.map((s) => [s.id, s]));
   const onlyService = q.service ? catalog.find((s) => s.slug === q.service)?.id : undefined;
-  const statuses = q.status ?? (q.reason ? ["not_a_fit"] : ["qualified", "new"]);
+  const statuses: LegacyLeadStatus[] =
+    q.status ?? (q.reason ? ["not_a_fit"] : ["qualified", "new"]);
 
   const counts = { below_cutoff: 0, llm_disqualified: 0, no_service_passes: 0 };
-  const entries: { data: CompanyData; a: Assessment }[] = [];
+  const entries: { data: CompanyData; a: Assessment; status: ReturnType<typeof statusOf> }[] = [];
   for (const data of all) {
-    const overall = assess(data, catalog, weights, now);
+    const overall = statusOf(data);
     if (overall.status === "not_a_fit" && overall.reason && overall.reason !== "manual") {
       counts[overall.reason] += 1;
     }
@@ -109,10 +120,11 @@ export async function listLeads(db: DbOrTx, q: LeadQuery, now: Date): Promise<Le
       continue;
     }
     if (q.region && data.facts.region !== q.region) continue;
-    const a = q.service ? assess(data, catalog, weights, now, onlyService) : overall;
-    if (!statuses.includes(a.status)) continue;
-    if (q.reason && a.reason !== q.reason) continue;
-    entries.push({ data, a });
+    const a = assess(data, catalog, weights, now, onlyService);
+    const status = onlyService ? statusOf(data, a) : overall;
+    if (!statuses.includes(status.status)) continue;
+    if (q.reason && status.reason !== q.reason) continue;
+    entries.push({ data, a, status });
   }
   entries.sort(
     (x, y) =>
@@ -130,8 +142,8 @@ export async function listLeads(db: DbOrTx, q: LeadQuery, now: Date): Promise<Le
     page.map((e) => e.data),
   );
   return {
-    items: page.map(({ data }) =>
-      toRow(data, assess(data, catalog, weights, now, onlyService), serviceOf),
+    items: page.map(({ data, status }) =>
+      toRow(data, assess(data, catalog, weights, now, onlyService), status, serviceOf),
     ),
     nextCursor: offset + limit < entries.length ? String(offset + limit) : null,
     counts,
@@ -278,6 +290,7 @@ export async function getLead(db: Db, companyId: string, now: Date): Promise<Lea
   await attachLabels(db, [data]);
   const serviceOf = new Map(catalog.map((s) => [s.id, s]));
   const a = assess(data, catalog, weights, now);
+  const { status, reason } = statusOf(data);
   const ctx: DetailContext = {
     data,
     current: new Map(
@@ -326,8 +339,8 @@ export async function getLead(db: Db, companyId: string, now: Date): Promise<Lea
   });
   return {
     company,
-    status: a.status,
-    statusReason: a.reason,
+    status,
+    statusReason: reason,
     manual: data.manual
       ? { status: data.manual.status, reason: data.manual.reason, at: data.manual.at.toISOString() }
       : null,
@@ -364,9 +377,10 @@ export async function leadContext(
   await attachLabels(db, [data]);
   const slugOf = new Map(catalog.map((s) => [s.id, s.slug]));
   const a = assess(data, catalog, weights, now);
+  const { status, reason } = statusOf(data);
   return {
-    status: a.status,
-    statusReason: a.reason,
+    status,
+    statusReason: reason,
     score: a.score,
     breakdown: a.breakdown,
     topService: a.topFit ? (slugOf.get(a.topFit.serviceId) ?? null) : null,

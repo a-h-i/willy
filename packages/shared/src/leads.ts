@@ -3,8 +3,8 @@ import { RegionSchema, TeamSizeBandSchema } from "./facts";
 import { EnrichStepSchema, PageKindSchema, SignalSchema } from "./signals";
 import { CompanyDetailSchema } from "./views";
 
-export const LeadStatusSchema = z.enum(["new", "qualified", "not_a_fit", "do_not_contact"]);
-export type LeadStatus = z.infer<typeof LeadStatusSchema>;
+export const LegacyLeadStatusSchema = z.enum(["new", "qualified", "not_a_fit", "do_not_contact"]);
+export type LegacyLeadStatus = z.infer<typeof LegacyLeadStatusSchema>;
 
 export const ManualStatusSchema = z.enum(["not_a_fit", "do_not_contact"]);
 export type ManualStatus = z.infer<typeof ManualStatusSchema>;
@@ -114,7 +114,7 @@ export const LeadRowSchema = z.object({
   companyId: z.uuid(),
   name: z.string(),
   domain: z.string(),
-  status: LeadStatusSchema,
+  status: LegacyLeadStatusSchema,
   statusReason: StatusReasonSchema,
   score: z.number().nullable(),
   topService: z.object({ slug: z.string(), name: z.string() }).nullable(),
@@ -138,7 +138,7 @@ export type LeadList = z.infer<typeof LeadListSchema>;
 
 export const LeadDetailSchema = z.object({
   company: CompanyDetailSchema,
-  status: LeadStatusSchema,
+  status: LegacyLeadStatusSchema,
   statusReason: StatusReasonSchema,
   manual: z
     .object({ status: ManualStatusSchema, reason: z.string().nullable(), at: z.iso.datetime() })

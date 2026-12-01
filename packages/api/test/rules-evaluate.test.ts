@@ -223,6 +223,7 @@ describe("evaluateCompany", () => {
     const decidedAt = new Date("2026-11-30T08:00:00Z");
     await db.insert(leads).values({
       companyId: loman.id,
+      statusAt: decidedAt,
       manualStatus: "not_a_fit",
       manualReason: "attention must be paid elsewhere",
       manualStatusAt: decidedAt,

@@ -6,6 +6,7 @@ export * from "./facts";
 export * from "./fits";
 export * from "./jobs";
 export * from "./leads";
+export * from "./lifecycle";
 export * from "./llm";
 export * from "./pagination";
 export * from "./plugins";
