@@ -4,19 +4,20 @@ import {
   type Factor,
   type LeadList,
   type LeadRow,
-  LegacyLeadStatusSchema,
+  LeadStatusSchema,
   RegionSchema,
   type RequalifyResult,
   type Service,
   type StatusReason,
+  type Verdict,
 } from "@willy/shared";
 import { Fragment, useState } from "react";
 import { guarded, unwrap } from "../api";
 import { useClient } from "../client-context";
 import { twoDecimals } from "../format";
-import { SKIP_REASONS } from "./signal-render";
+import { SKIP_REASONS, STATUS_LABELS } from "./signal-render";
 
-const REASON_LINKS: { reason: Exclude<StatusReason, "manual" | null>; label: string }[] = [
+const REASON_LINKS: { reason: Verdict; label: string }[] = [
   { reason: "below_cutoff", label: "below cutoff" },
   { reason: "llm_disqualified", label: "LLM-disqualified" },
   { reason: "no_service_passes", label: "no service passes" },
@@ -58,9 +59,9 @@ function Row({
   const reject = () =>
     guarded(async () => {
       setError(null);
-      const res = await client.leads[":companyId"].status.$put({
+      const res = await client.leads[":companyId"].transitions.$post({
         param,
-        json: { status: "not_a_fit", ...(reason.trim() && { reason: reason.trim() }) },
+        json: { to: "disqualified", ...(reason.trim() && { reason: reason.trim() }) },
       });
       if (!res.ok) return setError("Could not mark the lead not a fit.");
       setRejecting(false);
@@ -199,10 +200,10 @@ export function QueueScreen() {
         <label>
           Status
           <select value={status} onChange={(e) => setStatus(e.target.value)}>
-            <option value="">New and qualified</option>
-            {LegacyLeadStatusSchema.options.map((s) => (
+            <option value="">Ready and new</option>
+            {LeadStatusSchema.options.map((s) => (
               <option key={s} value={s}>
-                {s}
+                {STATUS_LABELS[s]}
               </option>
             ))}
           </select>

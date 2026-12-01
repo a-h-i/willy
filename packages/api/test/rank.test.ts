@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { RankingWeightsSchema } from "@willy/shared";
 import type { FitRow, RuleResult } from "../src/leads/rank";
-import { type FitState, fitState, freshness, leadStatus, rankLead } from "../src/leads/rank";
+import { type FitState, fitState, freshness, rankLead, willyVerdict } from "../src/leads/rank";
 
 const now = new Date("2026-12-01T10:00:00Z");
 const DAY = 86_400_000;
@@ -232,57 +232,54 @@ describe("rankLead", () => {
   });
 });
 
-describe("leadStatus", () => {
+describe("willyVerdict", () => {
   const cutoff = 50;
   const ok = (id: string) => result(id);
   const failing = (id: string) => result(id, { passed: false });
 
-  test("no passing service is not a fit", () => {
-    expect(leadStatus(null, [failing("s1")], [], cutoff)).toEqual({
-      status: "not_a_fit",
+  test("no passing service is new with no_service_passes", () => {
+    expect(willyVerdict([failing("s1")], [], cutoff)).toEqual({
+      status: "new",
       reason: "no_service_passes",
     });
   });
 
-  test("a passing service without a fit is new", () => {
-    expect(leadStatus(null, [ok("s1")], [], cutoff)).toEqual({ status: "new", reason: null });
+  test("a passing service without a fit is new without a verdict", () => {
+    expect(willyVerdict([ok("s1")], [], cutoff)).toEqual({ status: "new", reason: null });
   });
 
-  test("a lead without rule results is new", () => {
-    expect(leadStatus(null, [], [], cutoff)).toEqual({ status: "new", reason: null });
+  test("a lead without rule results is new without a verdict", () => {
+    expect(willyVerdict([], [], cutoff)).toEqual({ status: "new", reason: null });
   });
 
-  test("a fit at the cutoff qualifies", () => {
-    expect(leadStatus(null, [ok("s1")], [state("s1", { adjustedScore: 60 })], cutoff).status).toBe(
-      "qualified",
+  test("a fit at the cutoff is ready", () => {
+    expect(willyVerdict([ok("s1")], [state("s1", { adjustedScore: 60 })], cutoff).status).toBe(
+      "ready",
     );
   });
 
-  test("fits below the cutoff are not a fit", () => {
-    expect(leadStatus(null, [ok("s1")], [state("s1", { adjustedScore: 40 })], cutoff)).toEqual({
-      status: "not_a_fit",
+  test("fits below the cutoff are new with below_cutoff", () => {
+    expect(willyVerdict([ok("s1")], [state("s1", { adjustedScore: 40 })], cutoff)).toEqual({
+      status: "new",
       reason: "below_cutoff",
     });
   });
 
-  test("a passing service still waiting for its fit keeps the lead new", () => {
+  test("a passing service still waiting for its fit keeps the lead new without a verdict", () => {
     const fits = [state("s1", { adjustedScore: 40 })];
-    expect(leadStatus(null, [ok("s1"), ok("s2")], fits, cutoff).status).toBe("new");
+    expect(willyVerdict([ok("s1"), ok("s2")], fits, cutoff)).toEqual({
+      status: "new",
+      reason: null,
+    });
   });
 
   test("only fits that are cited-disqualified give llm_disqualified", () => {
     const dq = state("s1", { adjustedScore: 90, llmDisqualified: true, ranks: false });
-    expect(leadStatus(null, [ok("s1")], [dq], cutoff)).toEqual({
-      status: "not_a_fit",
+    expect(willyVerdict([ok("s1")], [dq], cutoff)).toEqual({
+      status: "new",
       reason: "llm_disqualified",
     });
     const low = state("s2", { adjustedScore: 10 });
-    expect(leadStatus(null, [ok("s1"), ok("s2")], [dq, low], cutoff).reason).toBe("below_cutoff");
-  });
-
-  test("a manual status wins over qualified", () => {
-    expect(
-      leadStatus("do_not_contact", [ok("s1")], [state("s1", { adjustedScore: 90 })], cutoff),
-    ).toEqual({ status: "do_not_contact", reason: "manual" });
+    expect(willyVerdict([ok("s1"), ok("s2")], [dq, low], cutoff).reason).toBe("below_cutoff");
   });
 });

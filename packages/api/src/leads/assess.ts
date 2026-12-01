@@ -5,7 +5,6 @@ import {
   type Factor,
   type LeadRow,
   type LeadStatus,
-  type ManualStatus,
   type Verdict,
   type Why,
 } from "@willy/shared";
@@ -43,8 +42,7 @@ export interface CompanyData {
   id: string;
   name: string;
   domain: string;
-  manual: { status: ManualStatus; reason: string | null; at: Date } | null;
-  stored: { status: LeadStatus; reason: Verdict | null };
+  stored: { status: LeadStatus; reason: Verdict | null; at: Date; userActedAt: Date | null };
   results: RuleResult[];
   fits: FitRow[];
   flagged: Set<string>;
@@ -113,11 +111,12 @@ export async function loadCompanies(db: DbOrTx, ids?: string[]): Promise<Company
     id: company.id,
     name: company.name,
     domain: company.domain,
-    manual:
-      lead?.manualStatus && lead.manualStatusAt
-        ? { status: lead.manualStatus, reason: lead.manualReason, at: lead.manualStatusAt }
-        : null,
-    stored: { status: lead?.status ?? "new", reason: lead?.statusReason ?? null },
+    stored: {
+      status: lead?.status ?? "new",
+      reason: lead?.statusReason ?? null,
+      at: lead?.statusAt ?? company.firstSeenAt,
+      userActedAt: lead?.userActedAt ?? null,
+    },
     results: resultsBy.get(company.id) ?? [],
     fits: fitsBy.get(company.id) ?? [],
     flagged: new Set((flagsBy.get(company.id) ?? []).map((f) => f.signalKey)),

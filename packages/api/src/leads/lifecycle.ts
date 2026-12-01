@@ -1,7 +1,23 @@
-import type { Verdict } from "@willy/shared";
-import { eq, sql } from "drizzle-orm";
-import { leads, leadTransitionServices, leadTransitions, services } from "../db/schema";
-import type { Tx } from "../jobs/queue";
+import type { LeadStatus, Transition, TransitionRequest, Verdict } from "@willy/shared";
+import { asc, desc, eq, inArray, sql } from "drizzle-orm";
+import type { Db } from "../db/client";
+import {
+  companies,
+  feedbackEvents,
+  leads,
+  leadTransitionServices,
+  leadTransitions,
+  services,
+} from "../db/schema";
+import type { DbOrTx, Tx } from "../jobs/queue";
+import {
+  DoNotContactPermanentError,
+  LeadNotFoundError,
+  NoChangeError,
+  StatusConflictError,
+  UnknownServiceError,
+} from "./errors";
+import { leadContext } from "./read";
 
 export interface WillyVerdict {
   status: "new" | "ready";
@@ -31,11 +47,10 @@ export async function applyWillyStatus(
       status: leads.status,
       statusReason: leads.statusReason,
       userActedAt: leads.userActedAt,
-      manualStatus: leads.manualStatus,
     })
     .from(leads)
     .where(eq(leads.companyId, companyId));
-  if (!lead || lead.userActedAt || lead.manualStatus) return;
+  if (!lead || lead.userActedAt) return;
   if (lead.status === verdict.status && lead.statusReason === verdict.reason) return;
   await tx
     .update(leads)
@@ -62,4 +77,133 @@ export async function applyWillyStatus(
   await tx
     .insert(leadTransitionServices)
     .values({ transitionId: transition.id, serviceId: service.id, serviceName: service.name });
+}
+
+/** The lead's latest history row with its services, or null when it has none. */
+export async function latestTransition(db: DbOrTx, companyId: string): Promise<Transition | null> {
+  const [row] = await db
+    .select()
+    .from(leadTransitions)
+    .where(eq(leadTransitions.companyId, companyId))
+    .orderBy(desc(leadTransitions.at), desc(leadTransitions.id))
+    .limit(1);
+  if (!row) return null;
+  const pitched = await db
+    .select({ slug: services.slug, name: leadTransitionServices.serviceName })
+    .from(leadTransitionServices)
+    .leftJoin(services, eq(services.id, leadTransitionServices.serviceId))
+    .where(eq(leadTransitionServices.transitionId, row.id))
+    .orderBy(asc(leadTransitionServices.serviceName));
+  return {
+    id: row.id,
+    from: row.fromStatus,
+    to: row.toStatus,
+    actor: row.actor,
+    reason: row.reason,
+    verdict: row.verdict,
+    services: pitched,
+    at: row.at.toISOString(),
+  };
+}
+
+const willyStates: LeadStatus[] = ["new", "ready"];
+
+/** Whether a move sent expecting `expected` still applies; while no user has acted, ready and new match each other. */
+function expectationHolds(
+  expected: LeadStatus,
+  lead: { status: LeadStatus; userActedAt: Date | null },
+): boolean {
+  if (expected === lead.status) return true;
+  return !lead.userActedAt && willyStates.includes(expected) && willyStates.includes(lead.status);
+}
+
+/** The services named by slug, active or not; throws when one does not exist. */
+async function pitchedServices(tx: Tx, slugs: string[]) {
+  if (slugs.length === 0) return [];
+  const rows = await tx
+    .select({ id: services.id, slug: services.slug, name: services.name })
+    .from(services)
+    .where(inArray(services.slug, slugs))
+    .orderBy(asc(services.name));
+  const found = new Set(rows.map((r) => r.slug));
+  const missing = slugs.filter((s) => !found.has(s));
+  if (missing.length > 0) throw new UnknownServiceError(missing.join(", "));
+  return rows;
+}
+
+/** A user's move of a lead, with its history row and feedback event; a repeated do not contact returns the existing latest row. */
+export async function transitionLead(
+  db: Db,
+  companyId: string,
+  request: TransitionRequest,
+  now: Date,
+): Promise<Transition> {
+  return db.transaction(async (tx) => {
+    const [company] = await tx
+      .select({ id: companies.id })
+      .from(companies)
+      .where(eq(companies.id, companyId))
+      .for("update");
+    if (!company) throw new LeadNotFoundError(companyId);
+    const [lead] = await tx
+      .select({ status: leads.status, userActedAt: leads.userActedAt })
+      .from(leads)
+      .where(eq(leads.companyId, companyId));
+    if (!lead) throw new LeadNotFoundError(companyId);
+    const { to } = request;
+    if (lead.status === "do_not_contact") {
+      if (to !== "do_not_contact") throw new DoNotContactPermanentError(companyId);
+      const latest = await latestTransition(tx, companyId);
+      if (!latest) throw new LeadNotFoundError(companyId);
+      return latest;
+    }
+    if (request.expectedFrom && !expectationHolds(request.expectedFrom, lead)) {
+      throw new StatusConflictError(lead.status);
+    }
+    const repitch = to === "contacted" && request.services.length > 0;
+    if (lead.status === to && !repitch) throw new NoChangeError(companyId);
+    const pitched = await pitchedServices(tx, [...new Set(request.services)]);
+
+    const context = await leadContext(tx, companyId, now);
+    await tx
+      .update(leads)
+      .set({ status: to, statusReason: null, statusAt: now, userActedAt: lead.userActedAt ?? now })
+      .where(eq(leads.companyId, companyId));
+    const [row] = await tx
+      .insert(leadTransitions)
+      .values({
+        companyId,
+        fromStatus: lead.status,
+        toStatus: to,
+        actor: "user",
+        reason: request.reason ?? null,
+        at: now,
+      })
+      .returning();
+    if (!row) throw new Error("history row not written");
+    if (pitched.length > 0) {
+      await tx
+        .insert(leadTransitionServices)
+        .values(
+          pitched.map((s) => ({ transitionId: row.id, serviceId: s.id, serviceName: s.name })),
+        );
+    }
+    await tx.insert(feedbackEvents).values({
+      companyId,
+      kind: to,
+      reason: request.reason ?? null,
+      context: { ...context, from: lead.status },
+      createdAt: now,
+    });
+    return {
+      id: row.id,
+      from: row.fromStatus,
+      to: row.toStatus,
+      actor: row.actor,
+      reason: row.reason,
+      verdict: row.verdict,
+      services: pitched.map((s) => ({ slug: s.slug, name: s.name })),
+      at: row.at.toISOString(),
+    };
+  });
 }

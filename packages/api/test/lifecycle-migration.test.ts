@@ -78,9 +78,6 @@ describe("lead_lifecycle_start migration", () => {
       statusAt: RANKED,
       score: 72,
       rankedAt: RANKED,
-      manualStatus: "not_a_fit",
-      manualReason: "the woods are burning",
-      manualStatusAt: RANKED,
     });
 
     await runMigration();
@@ -90,9 +87,6 @@ describe("lead_lifecycle_start migration", () => {
       statusAt: FIRST_SEEN_MS,
       rankedAt: null,
       score: 72,
-      manualStatus: "not_a_fit",
-      manualReason: "the woods are burning",
-      manualStatusAt: RANKED,
     });
     const [exact] = await db.execute<{ same: boolean }>(sql`
       SELECT l.status_at = date_trunc('milliseconds', c.first_seen_at) AS same

@@ -114,7 +114,7 @@ beforeEach(async () => {
 });
 
 describe("lead routes", () => {
-  test("queue lists a qualified lead with breakdown and top service", async () => {
+  test("queue lists a ready lead with breakdown and top service", async () => {
     const svc = await service("web");
     const good = await company("good.example");
     await fit(good.id, svc, 80);
@@ -122,7 +122,7 @@ describe("lead routes", () => {
     expect(queue.items).toHaveLength(1);
     expect(queue.items[0]).toMatchObject({
       domain: "good.example",
-      status: "qualified",
+      status: "ready",
       topService: { slug: "web" },
     });
     expect(queue.items[0]?.breakdown.length).toBeGreaterThan(0);
@@ -137,7 +137,7 @@ describe("lead routes", () => {
     const below = await get<LeadList>("/leads?reason=below_cutoff");
     expect(below.items.map((i) => i.domain)).toEqual(["low.example"]);
     expect(below.counts.below_cutoff).toBe(1);
-    const both = await get<LeadList>("/leads?status=qualified,not_a_fit");
+    const both = await get<LeadList>("/leads?status=ready,new");
     expect(both.items.map((i) => i.domain).sort()).toEqual(["good.example", "low.example"]);
     expect((await send("GET", "/leads?status=bogus")).status).toBe(400);
   });
@@ -151,20 +151,18 @@ describe("lead routes", () => {
     expect(detail.fits[0]?.serviceSlug).toBe("web");
   });
 
-  test("clearing do-not-contact returns 409 do_not_contact_permanent", async () => {
+  test("lead detail carries the status time and whether a user acted", async () => {
     const c = await company("loman.example");
-    const set = await send("PUT", `/leads/${c.id}/status`, {
-      status: "do_not_contact",
-      reason: "asked",
+    expect(await get<LeadDetail>(`/leads/${c.id}`)).toMatchObject({
+      status: "new",
+      statusAt: NOW.toISOString(),
+      userActed: false,
     });
-    expect(set.status).toBe(204);
-    const clear = await send("PUT", `/leads/${c.id}/status`, { status: null });
-    expect(clear.status).toBe(409);
-    expect(((await clear.json()) as { error: string }).error).toBe("do_not_contact_permanent");
-    expect(
-      (await send("PUT", `/leads/${crypto.randomUUID()}/status`, { status: "not_a_fit" })).status,
-    ).toBe(404);
-    expect((await get<LeadDetail>(`/leads/${c.id}`)).status).toBe("do_not_contact");
+    await send("POST", `/leads/${c.id}/transitions`, { to: "do_not_contact" });
+    expect(await get<LeadDetail>(`/leads/${c.id}`)).toMatchObject({
+      status: "do_not_contact",
+      userActed: true,
+    });
   });
 
   test("flag route changes the lead's evaluation", async () => {
@@ -210,7 +208,7 @@ describe("lead routes", () => {
     const res = await send("POST", `/leads/${c.id}/requalify`, { service: "web" });
     expect(res.status).toBe(409);
     expect(((await res.json()) as { error: string }).error).toBe("rules_disqualified");
-    await send("PUT", `/leads/${c.id}/status`, { status: "do_not_contact" });
+    await send("POST", `/leads/${c.id}/transitions`, { to: "do_not_contact" });
     const dnc = await send("POST", `/leads/${c.id}/requalify`, {});
     expect(dnc.status).toBe(409);
     expect(((await dnc.json()) as { error: string }).error).toBe("do_not_contact");

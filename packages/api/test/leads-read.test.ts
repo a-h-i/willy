@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { type Rule, type Service, type Signal, signalKey } from "@willy/shared";
+import { type LeadStatus, type Rule, type Service, type Signal, signalKey } from "@willy/shared";
 import { and, eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import {
@@ -15,6 +15,7 @@ import {
   signals,
   sources,
 } from "../src/db/schema";
+import { transitionLead } from "../src/leads/lifecycle";
 import { getLead, leadContext, listLeads } from "../src/leads/read";
 import { refreshLead } from "../src/leads/refresh";
 import { evaluateCompany } from "../src/rules/evaluate";
@@ -319,7 +320,7 @@ describe("getLead", () => {
     const lead = await getLead(db, c.id, now);
     expect(lead?.fits[0]).toMatchObject({ rulesPass: false, ranks: false });
     expect(lead?.score).toBeNull();
-    expect(lead?.status).toBe("not_a_fit");
+    expect(lead?.status).toBe("new");
     expect(lead?.statusReason).toBe("no_service_passes");
   });
 
@@ -371,7 +372,7 @@ describe("listLeads", () => {
     await insertFit(dnc.id, svc, { score: 90 });
     await db
       .update(leads)
-      .set({ manualStatus: "do_not_contact", manualStatusAt: now })
+      .set({ status: "do_not_contact", userActedAt: now })
       .where(eq(leads.companyId, dnc.id));
     const dq = await company("dq.example");
     await insertFit(dq.id, svc, {
@@ -380,12 +381,18 @@ describe("listLeads", () => {
     return { good, low, none, waiting, dnc, dq };
   }
 
-  test("hides not-a-fit and do-not-contact, counts them by reason and filters to one reason", async () => {
+  test("lists ready and new leads, hides do not contact, counts new leads by verdict and filters to one verdict", async () => {
     await seed();
     const queue = await listLeads(db, {}, now);
-    expect(queue.items.map((i) => i.domain).sort()).toEqual(["good.example", "waiting.example"]);
+    expect(queue.items.map((i) => i.domain).sort()).toEqual([
+      "dq.example",
+      "good.example",
+      "low.example",
+      "none.example",
+      "waiting.example",
+    ]);
     expect(queue.items.find((i) => i.domain === "good.example")).toMatchObject({
-      status: "qualified",
+      status: "ready",
       score: 60,
       topService: { slug: "web", name: "Service web" },
       rationale: { text: "Runs on Google mail", uncited: false },
@@ -425,7 +432,7 @@ describe("listLeads", () => {
   });
 
   test("filters by status and region and pages with a cursor", async () => {
-    const { good, waiting } = await seed();
+    const { good, dnc } = await seed();
     const [src] = await db
       .insert(sources)
       .values({ kind: "yc", name: "YC directory", config: {}, filters: {}, weight: 0.5 } as never)
@@ -443,13 +450,14 @@ describe("listLeads", () => {
     expect(europe.items[0]?.breakdown.find((f) => f.name === "source")?.reason).toBe(
       "YC directory 0.5",
     );
-    const all = await listLeads(db, { status: ["new"] }, now);
-    expect(all.items.map((i) => i.companyId)).toEqual([waiting.id]);
+    const banned = await listLeads(db, { status: ["do_not_contact"] }, now);
+    expect(banned.items.map((i) => i.companyId)).toEqual([dnc.id]);
 
-    const first = await listLeads(db, { limit: 1 }, now);
+    const status: LeadStatus[] = ["ready", "do_not_contact"];
+    const first = await listLeads(db, { status, limit: 1 }, now);
     expect(first.items).toHaveLength(1);
     expect(first.nextCursor).not.toBeNull();
-    const second = await listLeads(db, { limit: 1, cursor: first.nextCursor ?? "" }, now);
+    const second = await listLeads(db, { status, limit: 1, cursor: first.nextCursor ?? "" }, now);
     expect(second.items).toHaveLength(1);
     expect(second.items[0]?.companyId).not.toBe(first.items[0]?.companyId);
     expect(second.nextCursor).toBeNull();
@@ -471,7 +479,7 @@ describe("listLeads", () => {
     ]);
   });
 
-  test("under a service filter status, score and top service come from that service alone", async () => {
+  test("under a service filter score, top service and willy's status come from that service alone", async () => {
     const a = await createService("alpha");
     const b = await createService("beta", [JOB_POST], { llmThreshold: 5 });
     const both = await company("both.example", [{ signal: MX }, { signal: JOB }]);
@@ -480,32 +488,32 @@ describe("listLeads", () => {
     const onlyA = await company("onlya.example");
     await insertFit(onlyA.id, a, { score: 70 });
 
-    const underB = await listLeads(
-      db,
-      { service: "beta", status: ["qualified", "new", "not_a_fit"] },
-      now,
-    );
+    const underB = await listLeads(db, { service: "beta", status: ["ready", "new"] }, now);
     expect(underB.items.map((i) => i.domain)).toEqual(["both.example", "onlya.example"]);
     expect(underB.items[1]).toMatchObject({
-      status: "not_a_fit",
+      status: "new",
       statusReason: "no_service_passes",
       score: null,
     });
     expect(underB.items[0]).toMatchObject({
-      status: "not_a_fit",
+      status: "new",
       statusReason: "below_cutoff",
       score: 40,
       topService: { slug: "beta" },
     });
     const overall = await listLeads(db, {}, now);
     expect(overall.items.find((i) => i.domain === "both.example")).toMatchObject({
-      status: "qualified",
+      status: "ready",
       score: 90,
       topService: { slug: "alpha" },
     });
-    const filtered = await listLeads(db, { service: "beta" }, now);
+    const filtered = await listLeads(db, { service: "beta", status: ["ready"] }, now);
     expect(filtered.items).toEqual([]);
     expect(filtered.counts).toEqual(overall.counts);
+
+    await transitionLead(db, onlyA.id, { to: "contacted", services: ["alpha"] }, now);
+    const moved = await listLeads(db, { service: "beta", status: ["contacted"] }, now);
+    expect(moved.items.map((i) => [i.domain, i.status])).toEqual([["onlya.example", "contacted"]]);
   });
 
   test("unscored leads sort after scored ones", async () => {
@@ -513,7 +521,7 @@ describe("listLeads", () => {
     const waiting = await company("waiting.example");
     const scored = await company("scored.example");
     await insertFit(scored.id, svc, { score: 10 });
-    const queue = await listLeads(db, { status: ["new", "not_a_fit"] }, now);
+    const queue = await listLeads(db, { status: ["new"] }, now);
     expect(queue.items.map((i) => i.companyId)).toEqual([scored.id, waiting.id]);
   });
 });
@@ -525,7 +533,7 @@ describe("leadContext", () => {
     const f = await insertFit(c.id, svc, { score: 70 });
     const ctx = await leadContext(db, c.id, now);
     expect(ctx).toMatchObject({
-      status: "qualified",
+      status: "ready",
       statusReason: null,
       score: 70,
       topService: "web",

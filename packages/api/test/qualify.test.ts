@@ -261,17 +261,17 @@ describe("sweepSettledFits", () => {
     expect((await fitJobs()).map((j) => j.status)).toEqual(["done"]);
   });
 
-  test("a manual not-a-fit or do-not-contact lead gets no automatic fit job", async () => {
+  test("a lead a user moved gets no automatic fit job", async () => {
     await createService(service("mail", [MX_GOOGLE]));
     const loman = await enrichedCompany("loman.example");
     const charley = await enrichedCompany("charley.example");
     await db
       .update(leads)
-      .set({ manualStatus: "not_a_fit", manualStatusAt: t })
+      .set({ status: "disqualified", userActedAt: t })
       .where(eq(leads.companyId, loman.id));
     await db
       .update(leads)
-      .set({ manualStatus: "do_not_contact", manualStatusAt: t })
+      .set({ status: "do_not_contact", userActedAt: t })
       .where(eq(leads.companyId, charley.id));
 
     expect(await sweep()).toBe(0);

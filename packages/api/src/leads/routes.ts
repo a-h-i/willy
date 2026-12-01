@@ -3,26 +3,32 @@ import {
   FlagCountsSchema,
   LeadDetailSchema,
   LeadListSchema,
-  LegacyLeadStatusSchema,
-  ManualStatusSchema,
+  LeadStatusSchema,
   RegionSchema,
   RequalifyResultSchema,
-  StatusReasonSchema,
+  TransitionRequestSchema,
+  TransitionSchema,
+  VerdictSchema,
 } from "@willy/shared";
 import { sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { signalFlags } from "../db/schema";
 import { ErrorSchema, invalidRequestResponse, newRouter } from "../http";
 import {
-  DoNotContactPermanentError,
-  LeadNotFoundError,
   RulesDisqualifiedError,
   requalifyLead,
   ServiceNotFoundError,
   setFlag,
-  setManualStatus,
   UnknownSignalError,
 } from "./actions";
+import {
+  DoNotContactPermanentError,
+  LeadNotFoundError,
+  NoChangeError,
+  StatusConflictError,
+  UnknownServiceError,
+} from "./errors";
+import { transitionLead } from "./lifecycle";
 import { getLead, listLeads } from "./read";
 
 const json = <T extends z.ZodType>(description: string, schema: T) => ({
@@ -43,9 +49,9 @@ const QuerySchema = z.object({
   status: z
     .string()
     .transform((s) => s.split(","))
-    .pipe(z.array(LegacyLeadStatusSchema).min(1))
+    .pipe(z.array(LeadStatusSchema).min(1))
     .optional(),
-  reason: StatusReasonSchema.unwrap().optional(),
+  reason: VerdictSchema.optional(),
   cursor: z.string().optional(),
 });
 
@@ -67,20 +73,21 @@ const detailRoute = createRoute({
   },
 });
 
-const statusRoute = createRoute({
-  method: "put",
-  path: "/leads/{companyId}/status",
-  request: {
-    params: ParamsSchema,
-    body: body(
-      z.object({ status: ManualStatusSchema.nullable(), reason: z.string().max(500).optional() }),
-    ),
-  },
+const transitionRoute = createRoute({
+  method: "post",
+  path: "/leads/{companyId}/transitions",
+  request: { params: ParamsSchema, body: body(TransitionRequestSchema) },
   responses: {
-    204: { description: "Status set" },
-    400: invalidRequestResponse,
+    201: json("The move's history row", TransitionSchema),
+    400: json("Invalid request or an unknown service", ErrorSchema),
     404: notFound,
-    409: conflict,
+    409: json(
+      "The lead cannot make this move",
+      z.union([
+        z.object({ error: z.enum(["do_not_contact_permanent", "no_change"]) }),
+        z.object({ error: z.literal("status_conflict"), status: LeadStatusSchema }),
+      ]),
+    ),
   },
 });
 
@@ -121,7 +128,7 @@ const flagCountsRoute = createRoute({
   responses: { 200: json("Flags per signal type, across all companies", FlagCountsSchema) },
 });
 
-/** Dashboard routes for the lead queue, a lead's detail and its manual actions. */
+/** Dashboard routes for the lead queue, a lead's detail, its moves and its actions. */
 export function leadRoutes(db: Db, now: () => Date = () => new Date()) {
   return newRouter()
 
@@ -132,15 +139,19 @@ export function leadRoutes(db: Db, now: () => Date = () => new Date()) {
       return lead ? c.json(lead, 200) : c.json({ error: "not_found" }, 404);
     })
 
-    .openapi(statusRoute, async (c) => {
-      const { status, reason } = c.req.valid("json");
+    .openapi(transitionRoute, async (c) => {
+      const companyId = c.req.valid("param").companyId;
       try {
-        await setManualStatus(db, c.req.valid("param").companyId, status, reason ?? null, now());
-        return c.body(null, 204);
+        return c.json(await transitionLead(db, companyId, c.req.valid("json"), now()), 201);
       } catch (err) {
         if (err instanceof LeadNotFoundError) return c.json({ error: "not_found" }, 404);
+        if (err instanceof UnknownServiceError) return c.json({ error: "unknown_service" }, 400);
         if (err instanceof DoNotContactPermanentError) {
-          return c.json({ error: "do_not_contact_permanent" }, 409);
+          return c.json({ error: "do_not_contact_permanent" as const }, 409);
+        }
+        if (err instanceof NoChangeError) return c.json({ error: "no_change" as const }, 409);
+        if (err instanceof StatusConflictError) {
+          return c.json({ error: "status_conflict" as const, status: err.current }, 409);
         }
         throw err;
       }

@@ -15,12 +15,11 @@ import { useClient } from "../client-context";
 import { isHttpUrl, twoDecimals } from "../format";
 import { ExternalLink } from "./company";
 import { skipLines } from "./queue";
-import { citationParts, renderSignalValue, SIGNAL_LABELS } from "./signal-render";
+import { citationParts, renderSignalValue, SIGNAL_LABELS, STATUS_LABELS } from "./signal-render";
 
 type Flag = (key: string, flagged: boolean) => void;
 
 const REASON_TEXT = {
-  manual: "set by hand",
   below_cutoff: "below cutoff",
   llm_disqualified: "LLM disqualified",
   no_service_passes: "no service passes",
@@ -198,7 +197,7 @@ function SignalLine({ signal }: { signal: Signal }) {
   );
 }
 
-type Confirming = "not_a_fit" | "do_not_contact" | null;
+type Confirming = "disqualified" | "do_not_contact" | null;
 
 function Actions({ lead, onChanged }: { lead: LeadDetail; onChanged: () => Promise<void> }) {
   const client = useClient();
@@ -208,14 +207,21 @@ function Actions({ lead, onChanged }: { lead: LeadDetail; onChanged: () => Promi
   const [error, setError] = useState<string | null>(null);
   const param = { companyId: lead.company.id };
 
-  const setStatus = (status: "not_a_fit" | "do_not_contact" | null) =>
+  const move = (to: "disqualified" | "do_not_contact") =>
     guarded(async () => {
       setError(null);
-      const res = await client.leads[":companyId"].status.$put({
+      const res = await client.leads[":companyId"].transitions.$post({
         param,
-        json: { status, ...(reason.trim() && { reason: reason.trim() }) },
+        json: { to, ...(reason.trim() && { reason: reason.trim() }) },
       });
-      if (res.status === 409) return setError("This company is permanently do not contact.");
+      if (res.status === 409) {
+        const { error } = await res.json();
+        return setError(
+          error === "do_not_contact_permanent"
+            ? "This company is permanently do not contact."
+            : "The lead is already in that state.",
+        );
+      }
       if (!res.ok) return setError("Could not change the status.");
       setConfirming(null);
       await onChanged();
@@ -235,7 +241,7 @@ function Actions({ lead, onChanged }: { lead: LeadDetail; onChanged: () => Promi
   return (
     <>
       <div className="actions">
-        <button type="button" onClick={() => setConfirming("not_a_fit")}>
+        <button type="button" onClick={() => setConfirming("disqualified")}>
           Not a fit
         </button>
         <button type="button" onClick={() => setConfirming("do_not_contact")}>
@@ -251,8 +257,8 @@ function Actions({ lead, onChanged }: { lead: LeadDetail; onChanged: () => Promi
             Reason
             <input value={reason} onChange={(e) => setReason(e.target.value)} />
           </label>
-          <button type="button" className="danger" onClick={() => setStatus(confirming)}>
-            {confirming === "not_a_fit" ? "Confirm not a fit" : "Confirm do not contact"}
+          <button type="button" className="danger" onClick={() => move(confirming)}>
+            {confirming === "disqualified" ? "Confirm not a fit" : "Confirm do not contact"}
           </button>
           <button type="button" onClick={() => setConfirming(null)}>
             Cancel
@@ -299,7 +305,7 @@ function LeadView({ id }: { id: string }) {
   const data = lead.data;
   if (!data) return null;
   const flags = Object.entries(data.flagCounts);
-  const reasonText = data.manual?.reason ?? (data.statusReason && REASON_TEXT[data.statusReason]);
+  const reasonText = data.statusReason && REASON_TEXT[data.statusReason];
 
   return (
     <section>
@@ -308,7 +314,7 @@ function LeadView({ id }: { id: string }) {
         <ExternalLink href={`https://${data.company.domain}`}>{data.company.domain}</ExternalLink>
       </p>
       <p>
-        Status {data.status}
+        Status {STATUS_LABELS[data.status]}
         {reasonText && ` (${reasonText})`}
         {data.score !== null && ` · score ${data.score}`}
         {data.activeFitJobs.length > 0 && <span className="badge">re-qualify queued</span>}

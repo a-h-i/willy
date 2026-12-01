@@ -57,9 +57,10 @@ const detail = (overrides: Record<string, unknown> = {}) => ({
     signals: [{ step: "http", signals: [hosting] }],
     pages: [],
   },
-  status: "qualified",
+  status: "ready",
   statusReason: null,
-  manual: null,
+  statusAt: AT,
+  userActed: false,
   score: 80,
   breakdown: [{ name: "source", value: 0.5, reason: "YC directory 0.5" }],
   fits: [fit()],
@@ -76,7 +77,7 @@ function fakeLead(responses: unknown[]) {
       ":companyId": {
         $get: mock(async () => reply(200, responses[Math.min(call++, responses.length - 1)])),
         flags: { $post: mock(async () => reply(204)) },
-        status: { $put: mock(async () => reply(204)) },
+        transitions: { $post: mock(async () => reply(201, {})) },
         requalify: { $post: mock(async () => reply(200, { queued: 1, skipped: [] })) },
       },
     },
@@ -312,13 +313,13 @@ describe("lead", () => {
     const user = userEvent.setup();
 
     await user.click(await screen.findByRole("button", { name: "Do not contact" }));
-    expect(fake.leads[":companyId"].status.$put).not.toHaveBeenCalled();
+    expect(fake.leads[":companyId"].transitions.$post).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Confirm do not contact" }));
 
     await waitFor(() =>
-      expect(fake.leads[":companyId"].status.$put).toHaveBeenCalledWith({
+      expect(fake.leads[":companyId"].transitions.$post).toHaveBeenCalledWith({
         param: { companyId: ID },
-        json: { status: "do_not_contact" },
+        json: { to: "do_not_contact" },
       }),
     );
   });

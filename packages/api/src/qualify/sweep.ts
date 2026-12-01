@@ -32,7 +32,7 @@ export async function isSettled(db: DbOrTx, domain: string, now: Date): Promise<
   return row?.active === false;
 }
 
-const fitsDue = sql`${leads.manualStatus} IS NULL
+const fitsDue = sql`${leads.userActedAt} IS NULL
   AND (${leads.fitsCheckedAt} IS NULL OR ${leads.fitsCheckedAt} < ${companies.lastEnrichedAt})`;
 
 /** Makes the next settled sweep check the lead for fits again, for re-evaluations outside enrichment. */

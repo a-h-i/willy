@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import type { LeadList, Rule, Service, Signal } from "@willy/shared";
 import { signalKey } from "@willy/shared";
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import {
   companies,
@@ -130,7 +130,7 @@ function historyOf(companyId: string) {
     .select()
     .from(leadTransitions)
     .where(eq(leadTransitions.companyId, companyId))
-    .orderBy(asc(leadTransitions.at));
+    .orderBy(asc(leadTransitions.at), sql`${leadTransitions.fromStatus} IS NOT NULL`);
 }
 
 const moves = async (companyId: string) =>
@@ -274,72 +274,30 @@ describe("willy's lead status", () => {
     expect(await historyOf(loman)).toHaveLength(2);
   });
 
-  test("a lead with a manual status is left alone by willy", async () => {
-    const serviceId = await createService();
-    const loman = await company("loman.example");
-    const res = await app.request(`/leads/${loman}/status`, {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ status: "not_a_fit", reason: "riding on a smile and a shoeshine" }),
-    });
-    expect(res.status).toBe(204);
-
-    await fitted(loman, serviceId, 80, later);
-
-    expect(await leadOf(loman)).toMatchObject({
-      status: "new",
-      statusReason: null,
-      statusAt: t,
-      score: 80,
-    });
-    expect(await moves(loman)).toEqual([[null, "new", "willy", null]]);
-  });
-
-  test("clearing a manual status lets willy move the lead to its verdict", async () => {
-    const serviceId = await createService();
-    const loman = await company("loman.example");
-    const put = (status: string | null) =>
-      app.request(`/leads/${loman}/status`, {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ status }),
-      });
-    await put("not_a_fit");
-    await fitted(loman, serviceId, 80, t);
-
-    expect((await put(null)).status).toBe(204);
-
-    expect(await leadOf(loman)).toMatchObject({ status: "ready", statusAt: later });
-    expect(await moves(loman)).toEqual([
-      [null, "new", "willy", null],
-      ["new", "ready", "willy", null],
-    ]);
-  });
-
-  test("the queue still lists a ready lead as qualified and a manual not-a-fit as not_a_fit", async () => {
+  test("the queue lists each lead with its stored state and verdict", async () => {
     const serviceId = await createService();
     const loman = await company("loman.example");
     await fitted(loman, serviceId, 80, later);
     const wagner = await company("wagner.example");
     await fitted(wagner, serviceId, 90, later);
-    await app.request(`/leads/${wagner}/status`, {
-      method: "PUT",
+    await app.request(`/leads/${wagner}/transitions`, {
+      method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ status: "not_a_fit" }),
+      body: JSON.stringify({ to: "disqualified" }),
     });
     const low = await company("low.example");
     await fitted(low, serviceId, 40, later);
 
-    const res = await app.request("/leads?status=qualified,not_a_fit,new");
+    const res = await app.request("/leads?status=ready,disqualified,new");
     const queue = (await res.json()) as LeadList;
 
     const byDomain = [...queue.items].sort((a, b) => a.domain.localeCompare(b.domain));
     expect(byDomain.map((i) => [i.domain, i.status, i.statusReason])).toEqual([
-      ["loman.example", "qualified", null],
-      ["low.example", "not_a_fit", "below_cutoff"],
-      ["wagner.example", "not_a_fit", "manual"],
+      ["loman.example", "ready", null],
+      ["low.example", "new", "below_cutoff"],
+      ["wagner.example", "disqualified", null],
     ]);
     const detail = await app.request(`/leads/${loman}`);
-    expect(await detail.json()).toMatchObject({ status: "qualified", statusReason: null });
+    expect(await detail.json()).toMatchObject({ status: "ready", statusReason: null });
   });
 });

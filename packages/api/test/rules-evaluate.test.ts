@@ -216,25 +216,24 @@ describe("evaluateCompany", () => {
     expect((await resultsOf(loman.id))[0]?.score).toBe(0);
   });
 
-  test("evaluation leaves a manual status untouched", async () => {
+  test("evaluation leaves a user's status untouched", async () => {
     await createService(service("mail", [MX_GOOGLE]));
     const loman = await createCompany("loman.example", "Loman Brothers");
     await storeSignals(loman.id, [mx("Google")]);
     const decidedAt = new Date("2026-11-30T08:00:00Z");
     await db.insert(leads).values({
       companyId: loman.id,
+      status: "disqualified",
       statusAt: decidedAt,
-      manualStatus: "not_a_fit",
-      manualReason: "attention must be paid elsewhere",
-      manualStatusAt: decidedAt,
+      userActedAt: decidedAt,
     });
 
     await evaluate(loman.id);
 
     expect(await leadOf(loman.id)).toMatchObject({
-      manualStatus: "not_a_fit",
-      manualReason: "attention must be paid elsewhere",
-      manualStatusAt: decidedAt,
+      status: "disqualified",
+      statusAt: decidedAt,
+      userActedAt: decidedAt,
       rulesEvaluatedAt: t,
     });
   });

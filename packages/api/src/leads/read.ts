@@ -5,12 +5,13 @@ import {
   type LeadDetail,
   type LeadList,
   type LeadRow,
-  type LegacyLeadStatus,
+  type LeadStatus,
   type Region,
   type RuleMatchView,
   type Signal,
   SignalSchema,
   type StatusReason,
+  type Verdict,
 } from "@willy/shared";
 import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { companyDetail, signalFromRow } from "../companies/detail";
@@ -35,7 +36,7 @@ import {
   loadCompanies,
   snapshotOf,
 } from "./assess";
-import { type FitRow, type FitState, isPageKey, legacyStatus, type RuleResult } from "./rank";
+import { type FitRow, type FitState, isPageKey, type RuleResult } from "./rank";
 
 type ServiceRow = typeof services.$inferSelect;
 
@@ -43,7 +44,7 @@ const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 100;
 
 export interface FeedbackContext {
-  status: LegacyLeadStatus;
+  status: LeadStatus;
   statusReason: StatusReason;
   score: number | null;
   breakdown: Factor[];
@@ -61,9 +62,13 @@ export interface FeedbackContext {
   }[];
 }
 
-/** The lead's legacy status from its stored status, or from one service's assessment, under its manual status. */
-function statusOf(data: CompanyData, serviceAssessment?: Assessment) {
-  return legacyStatus(data.manual?.status ?? null, serviceAssessment?.verdict ?? data.stored);
+/** The lead's stored status, or one service's verdict while no user has acted on the lead. */
+function statusOf(
+  data: CompanyData,
+  serviceAssessment?: Assessment,
+): { status: LeadStatus; reason: StatusReason } {
+  if (serviceAssessment && !data.stored.userActedAt) return serviceAssessment.verdict;
+  return { status: data.stored.status, reason: data.stored.reason };
 }
 
 function toRow(
@@ -91,13 +96,13 @@ function toRow(
 export interface LeadQuery {
   service?: string;
   region?: Region;
-  status?: LegacyLeadStatus[];
-  reason?: Exclude<StatusReason, null>;
+  status?: LeadStatus[];
+  reason?: Verdict;
   cursor?: string;
   limit?: number;
 }
 
-/** The queue: leads ordered by score and filtered by status, region and service; the status is the stored one, and under a service filter status, score and top service come from that service alone, and `counts` of automatic not-a-fit leads by reason stay global. */
+/** The queue: leads ordered by score and filtered by status, verdict, region and service; under a service filter the score, the top service and, while no user has acted, the status come from that service alone; `counts` of new leads by verdict stay global. */
 export async function listLeads(db: DbOrTx, q: LeadQuery, now: Date): Promise<LeadList> {
   const [weights, catalog, all] = await Promise.all([
     getRankingWeights(db),
@@ -106,16 +111,13 @@ export async function listLeads(db: DbOrTx, q: LeadQuery, now: Date): Promise<Le
   ]);
   const serviceOf = new Map(catalog.map((s) => [s.id, s]));
   const onlyService = q.service ? catalog.find((s) => s.slug === q.service)?.id : undefined;
-  const statuses: LegacyLeadStatus[] =
-    q.status ?? (q.reason ? ["not_a_fit"] : ["qualified", "new"]);
+  const statuses: LeadStatus[] = q.status ?? (q.reason ? ["new"] : ["ready", "new"]);
 
   const counts = { below_cutoff: 0, llm_disqualified: 0, no_service_passes: 0 };
   const entries: { data: CompanyData; a: Assessment; status: ReturnType<typeof statusOf> }[] = [];
   for (const data of all) {
     const overall = statusOf(data);
-    if (overall.status === "not_a_fit" && overall.reason && overall.reason !== "manual") {
-      counts[overall.reason] += 1;
-    }
+    if (overall.status === "new" && overall.reason) counts[overall.reason] += 1;
     if (q.service && !(onlyService && data.results.some((r) => r.serviceId === onlyService))) {
       continue;
     }
@@ -341,9 +343,8 @@ export async function getLead(db: Db, companyId: string, now: Date): Promise<Lea
     company,
     status,
     statusReason: reason,
-    manual: data.manual
-      ? { status: data.manual.status, reason: data.manual.reason, at: data.manual.at.toISOString() }
-      : null,
+    statusAt: data.stored.at.toISOString(),
+    userActed: data.stored.userActedAt !== null,
     score: a.score,
     breakdown: a.breakdown,
     fits: fitViews.sort(bySlug).map((f) => f.view),

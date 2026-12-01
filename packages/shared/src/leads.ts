@@ -1,17 +1,10 @@
 import { z } from "zod";
 import { RegionSchema, TeamSizeBandSchema } from "./facts";
+import { LeadStatusSchema, VerdictSchema } from "./lifecycle";
 import { EnrichStepSchema, PageKindSchema, SignalSchema } from "./signals";
 import { CompanyDetailSchema } from "./views";
 
-export const LegacyLeadStatusSchema = z.enum(["new", "qualified", "not_a_fit", "do_not_contact"]);
-export type LegacyLeadStatus = z.infer<typeof LegacyLeadStatusSchema>;
-
-export const ManualStatusSchema = z.enum(["not_a_fit", "do_not_contact"]);
-export type ManualStatus = z.infer<typeof ManualStatusSchema>;
-
-export const StatusReasonSchema = z
-  .enum(["manual", "no_service_passes", "below_cutoff", "llm_disqualified"])
-  .nullable();
+export const StatusReasonSchema = VerdictSchema.nullable();
 export type StatusReason = z.infer<typeof StatusReasonSchema>;
 
 export const FactorSchema = z.object({
@@ -114,7 +107,7 @@ export const LeadRowSchema = z.object({
   companyId: z.uuid(),
   name: z.string(),
   domain: z.string(),
-  status: LegacyLeadStatusSchema,
+  status: LeadStatusSchema,
   statusReason: StatusReasonSchema,
   score: z.number().nullable(),
   topService: z.object({ slug: z.string(), name: z.string() }).nullable(),
@@ -138,11 +131,10 @@ export type LeadList = z.infer<typeof LeadListSchema>;
 
 export const LeadDetailSchema = z.object({
   company: CompanyDetailSchema,
-  status: LegacyLeadStatusSchema,
+  status: LeadStatusSchema,
   statusReason: StatusReasonSchema,
-  manual: z
-    .object({ status: ManualStatusSchema, reason: z.string().nullable(), at: z.iso.datetime() })
-    .nullable(),
+  statusAt: z.iso.datetime(),
+  userActed: z.boolean(),
   score: z.number().nullable(),
   breakdown: z.array(FactorSchema),
   fits: z.array(FitViewSchema),

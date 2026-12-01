@@ -5,7 +5,6 @@ import type {
   Factor,
   Filters,
   LeadStatus,
-  ManualStatus,
   PageKind,
   Rule,
   RuleMatch,
@@ -14,6 +13,7 @@ import type {
   SourceConfig,
   SourceKind,
   TransitionActor,
+  UserStatus,
   Verdict,
   Why,
 } from "@willy/shared";
@@ -245,9 +245,6 @@ export const leads = pgTable("leads", {
   statusReason: text("status_reason").$type<Verdict>(),
   statusAt: timestamptzMs("status_at").notNull(),
   userActedAt: timestamptzMs("user_acted_at"),
-  manualStatus: text("manual_status").$type<ManualStatus>(),
-  manualReason: text("manual_reason"),
-  manualStatusAt: timestamptz("manual_status_at"),
   rulesEvaluatedAt: timestamptz("rules_evaluated_at"),
   fitsCheckedAt: timestamptz("fits_checked_at"),
   score: doublePrecision("score"),
@@ -383,13 +380,7 @@ export const signalFlags = pgTable(
   (t) => [primaryKey({ columns: [t.companyId, t.signalKey] })],
 );
 
-export type FeedbackKind =
-  | "flag"
-  | "unflag"
-  | "not_a_fit"
-  | "do_not_contact"
-  | "clear_status"
-  | "requalify";
+export type FeedbackKind = "flag" | "unflag" | "requalify" | "clear_status" | UserStatus;
 
 export const feedbackEvents = pgTable(
   "feedback_events",

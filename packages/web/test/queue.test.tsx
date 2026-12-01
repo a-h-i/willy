@@ -38,7 +38,7 @@ const lead = (overrides: Record<string, unknown> = {}) => ({
   companyId: ID,
   name: "Loman Logistics",
   domain: "loman.example",
-  status: "qualified",
+  status: "ready",
   statusReason: null,
   score: 82,
   topService: { slug: "devops", name: "DevOps" },
@@ -61,7 +61,7 @@ function fakeQueue(pages: unknown[]) {
     leads: {
       $get: mock(async () => reply(200, pages[Math.min(call++, pages.length - 1)])),
       ":companyId": {
-        status: { $put: mock(async () => reply(204)) },
+        transitions: { $post: mock(async () => reply(201, {})) },
         requalify: {
           $post: mock(async () =>
             reply(200, { queued: 0, skipped: [{ service: "devops", reason: "running" }] }),
@@ -141,16 +141,26 @@ describe("queue", () => {
 
     await user.selectOptions(await screen.findByLabelText("Service"), "DevOps");
     await user.selectOptions(screen.getByLabelText("Region"), "europe");
-    await user.selectOptions(screen.getByLabelText("Status"), "not_a_fit");
+    await user.selectOptions(screen.getByLabelText("Status"), "Disqualified");
 
     await waitFor(() =>
       expect(fake.leads.$get).toHaveBeenLastCalledWith({
-        query: { service: "devops", region: "europe", status: "not_a_fit" },
+        query: { service: "devops", region: "europe", status: "disqualified" },
       }),
     );
   });
 
-  test("not a fit sends the reason and removes the row", async () => {
+  test("the queue lists ready leads", async () => {
+    const fake = fakeQueue([{ items: [lead()], nextCursor: null, counts }]);
+    await renderQueue(fake);
+
+    expect(await screen.findByRole("link", { name: "Loman Logistics" })).toBeTruthy();
+    expect(fake.leads.$get).toHaveBeenCalledWith({ query: {} });
+    const status = screen.getByLabelText("Status") as HTMLSelectElement;
+    expect(status.selectedOptions[0]?.textContent).toBe("Ready and new");
+  });
+
+  test("Not a fit sends a disqualified move with the reason", async () => {
     const fake = fakeQueue([
       { items: [lead()], nextCursor: null, counts },
       { items: [], nextCursor: null, counts },
@@ -164,9 +174,9 @@ describe("queue", () => {
     await user.click(screen.getByRole("button", { name: "Confirm not a fit" }));
 
     await waitFor(() =>
-      expect(fake.leads[":companyId"].status.$put).toHaveBeenCalledWith({
+      expect(fake.leads[":companyId"].transitions.$post).toHaveBeenCalledWith({
         param: { companyId: ID },
-        json: { status: "not_a_fit", reason: "too small" },
+        json: { to: "disqualified", reason: "too small" },
       }),
     );
     await waitFor(() => expect(screen.queryByRole("link", { name: "Loman Logistics" })).toBeNull());

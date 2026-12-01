@@ -9,7 +9,6 @@ import {
   feedbackEvents,
   fits,
   jobs,
-  leads,
   ruleResults,
   services,
   signalFirstSeen,
@@ -19,21 +18,19 @@ import {
 import { applyDns } from "../src/enrich/appliers";
 import { claim } from "../src/jobs/queue";
 import {
-  DoNotContactPermanentError,
-  LeadNotFoundError,
   RulesDisqualifiedError,
   requalifyLead,
   requalifyService,
   setFlag,
-  setManualStatus,
   UnknownSignalError,
 } from "../src/leads/actions";
+import { DoNotContactPermanentError, LeadNotFoundError } from "../src/leads/errors";
+import { transitionLead } from "../src/leads/lifecycle";
 import { leadContext } from "../src/leads/read";
 import { refreshLead } from "../src/leads/refresh";
 import { enqueueFit, HIGH_PRIORITY } from "../src/qualify/enqueue";
 import { sweepSettledFits } from "../src/qualify/sweep";
 import { evaluateCompany } from "../src/rules/evaluate";
-import { sweepRules } from "../src/rules/sweep";
 import { createWorkerToken } from "../src/workers/tokens";
 import { QUALIFY_PROMPT, resetDb, testDb } from "./helpers";
 
@@ -329,94 +326,6 @@ describe("setFlag", () => {
   });
 });
 
-describe("setManualStatus", () => {
-  test("not-a-fit keeps its reason and time", async () => {
-    await createService("web");
-    const c = await company("loman.example");
-    await setManualStatus(db, c.id, "not_a_fit", "Too small", now);
-    const [lead] = await db.select().from(leads).where(eq(leads.companyId, c.id));
-    expect(lead).toMatchObject({
-      manualStatus: "not_a_fit",
-      manualReason: "Too small",
-      manualStatusAt: now,
-    });
-    const [event] = await eventsOf(c.id);
-    expect(event).toMatchObject({ kind: "not_a_fit", reason: "Too small" });
-  });
-
-  test("not-a-fit records the fit's model and prompt version in its context", async () => {
-    const web = await createService("web");
-    const c = await company("loman.example");
-    await insertFit(c.id, web, { model: "qwen3:14b", promptVersion: "qualify-v2" });
-    await setManualStatus(db, c.id, "not_a_fit", "Wrong market", now);
-    const [event] = await eventsOf(c.id);
-    expect(event?.context).toMatchObject({
-      status: "qualified",
-      fits: [{ serviceSlug: "web", model: "qwen3:14b", promptVersion: "qualify-v2" }],
-    });
-  });
-
-  test("do-not-contact cannot be cleared", async () => {
-    await createService("web");
-    const c = await company("loman.example");
-    await setManualStatus(db, c.id, "do_not_contact", null, now);
-    await expect(setManualStatus(db, c.id, null, null, later(1))).rejects.toThrow(
-      DoNotContactPermanentError,
-    );
-    await expect(
-      setManualStatus(db, c.id, "not_a_fit", "Changed my mind", later(1)),
-    ).rejects.toThrow(DoNotContactPermanentError);
-    const [lead] = await db.select().from(leads).where(eq(leads.companyId, c.id));
-    expect(lead?.manualStatus).toBe("do_not_contact");
-    expect((await eventsOf(c.id)).map((e) => e.kind)).toEqual(["do_not_contact"]);
-  });
-
-  test("setting do-not-contact again keeps its original time and reason", async () => {
-    await createService("web");
-    const c = await company("loman.example");
-    await setManualStatus(db, c.id, "do_not_contact", "Asked us not to call", now);
-    await setManualStatus(db, c.id, "do_not_contact", null, later(1));
-    const [lead] = await db.select().from(leads).where(eq(leads.companyId, c.id));
-    expect(lead).toMatchObject({
-      manualStatus: "do_not_contact",
-      manualReason: "Asked us not to call",
-      manualStatusAt: now,
-    });
-    expect((await eventsOf(c.id)).map((e) => e.kind)).toEqual(["do_not_contact"]);
-  });
-
-  test("automation leaves a stored not-a-fit untouched", async () => {
-    await createService("web");
-    const c = await company("loman.example");
-    await db
-      .update(companies)
-      .set({ lastEnrichedAt: later(-120) })
-      .where(eq(companies.id, c.id));
-    await setManualStatus(db, c.id, "not_a_fit", "Too small", now);
-    await db.transaction((tx) => evaluateCompany(tx, c.id, later(1)));
-    await db.update(leads).set({ rulesEvaluatedAt: null }).where(eq(leads.companyId, c.id));
-    expect(await sweepRules(db, later(2), silentLogger)).toBe(1);
-    expect(await sweepSettledFits(db, later(3), silentLogger)).toBe(0);
-    const [lead] = await db.select().from(leads).where(eq(leads.companyId, c.id));
-    expect(lead).toMatchObject({
-      manualStatus: "not_a_fit",
-      manualReason: "Too small",
-      manualStatusAt: now,
-    });
-    expect(await fitJobs()).toHaveLength(0);
-  });
-
-  test("clearing not-a-fit records clear_status and removes the reason", async () => {
-    await createService("web");
-    const c = await company("loman.example");
-    await setManualStatus(db, c.id, "not_a_fit", "Too small", now);
-    await setManualStatus(db, c.id, null, null, later(1));
-    const [lead] = await db.select().from(leads).where(eq(leads.companyId, c.id));
-    expect(lead).toMatchObject({ manualStatus: null, manualReason: null, manualStatusAt: null });
-    expect((await eventsOf(c.id)).map((e) => e.kind)).toEqual(["not_a_fit", "clear_status"]);
-  });
-});
-
 describe("requalifyLead", () => {
   test("re-qualify enqueues at high priority, due now, ahead of automatic fit jobs", async () => {
     const web = await createService("web");
@@ -489,7 +398,7 @@ describe("requalifyLead", () => {
   test("re-qualify of a do-not-contact lead is refused", async () => {
     await createService("web");
     const c = await company("loman.example");
-    await setManualStatus(db, c.id, "do_not_contact", null, now);
+    await transitionLead(db, c.id, { to: "do_not_contact", services: [] }, now);
     await expect(requalifyLead(db, c.id, undefined, later(1))).rejects.toThrow(
       DoNotContactPermanentError,
     );
@@ -498,16 +407,16 @@ describe("requalifyLead", () => {
 });
 
 describe("requalifyService", () => {
-  test("re-qualify affected leads skips manual statuses", async () => {
+  test("re-qualify affected leads skips leads a user moved", async () => {
     const web = await createService("web");
     const passing = await company("passing.example");
     const fitOnly = await company("fit-only.example", []);
     await insertFit(fitOnly.id, web);
     await company("failing.example", []);
     const dropped = await company("dropped.example");
-    await setManualStatus(db, dropped.id, "not_a_fit", "Too small", now);
+    await transitionLead(db, dropped.id, { to: "disqualified", services: [] }, now);
     const banned = await company("banned.example");
-    await setManualStatus(db, banned.id, "do_not_contact", null, now);
+    await transitionLead(db, banned.id, { to: "do_not_contact", services: [] }, now);
     expect(await requalifyService(db, "web", later(1))).toEqual({ queued: 2, skipped: [] });
     const queued = (await fitJobs()).map((j) => (j.payload as { companyId: string }).companyId);
     expect(queued.sort()).toEqual([passing.id, fitOnly.id].sort());

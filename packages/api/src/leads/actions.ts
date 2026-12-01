@@ -1,4 +1,4 @@
-import type { ManualStatus, Signal } from "@willy/shared";
+import type { LeadStatus, Signal } from "@willy/shared";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import {
@@ -16,26 +16,23 @@ import type { Tx } from "../jobs/queue";
 import { enqueueFit, HIGH_PRIORITY, lockFitJobs } from "../qualify/enqueue";
 import { markFitsDue } from "../qualify/sweep";
 import { evaluateCompany } from "../rules/evaluate";
-import { ensureLead } from "./lifecycle";
+import { DoNotContactPermanentError, LeadNotFoundError } from "./errors";
 import { type FeedbackContext, leadContext } from "./read";
-import { refreshLead } from "./refresh";
 
-export class LeadNotFoundError extends Error {}
 export class UnknownSignalError extends Error {}
-export class DoNotContactPermanentError extends Error {}
 export class RulesDisqualifiedError extends Error {}
 export class ServiceNotFoundError extends Error {}
 
-/** Locks the company row and returns its manual status, or throws when the company does not exist. */
-async function lockLead(tx: Tx, companyId: string): Promise<ManualStatus | null> {
+/** Locks the company row and returns its lead's status, or throws when the company does not exist. */
+async function lockLead(tx: Tx, companyId: string): Promise<LeadStatus | null> {
   const [row] = await tx
-    .select({ manualStatus: leads.manualStatus })
+    .select({ status: leads.status })
     .from(companies)
     .leftJoin(leads, eq(leads.companyId, companies.id))
     .where(eq(companies.id, companyId))
     .for("update", { of: companies });
   if (!row) throw new LeadNotFoundError(companyId);
-  return row.manualStatus;
+  return row.status;
 }
 
 async function record(
@@ -108,35 +105,6 @@ export async function setFlag(
     await record(tx, companyId, flagged ? "flag" : "unflag", context, now, { signalKey });
     await evaluateCompany(tx, companyId, now);
     await markFitsDue(tx, companyId);
-  });
-}
-
-/** Sets or clears Ahmed's status for a lead and records it; do-not-contact is permanent and keeps its first time and reason. */
-export async function setManualStatus(
-  db: Db,
-  companyId: string,
-  status: ManualStatus | null,
-  reason: string | null,
-  now: Date,
-): Promise<void> {
-  await db.transaction(async (tx) => {
-    const current = await lockLead(tx, companyId);
-    if (current === "do_not_contact" && status !== "do_not_contact") {
-      throw new DoNotContactPermanentError(companyId);
-    }
-    if (current === status && (status === null || status === "do_not_contact")) return;
-    const context = await leadContext(tx, companyId, now);
-    const set = {
-      manualStatus: status,
-      manualReason: status === null ? null : reason,
-      manualStatusAt: status === null ? null : now,
-    };
-    await ensureLead(tx, companyId, now);
-    await tx.update(leads).set(set).where(eq(leads.companyId, companyId));
-    if (status === null) await refreshLead(tx, companyId, now);
-    await record(tx, companyId, status ?? "clear_status", context, now, {
-      reason: set.manualReason,
-    });
   });
 }
 
@@ -238,7 +206,7 @@ export async function requalifyLead(
   });
 }
 
-/** Leads without a manual status whose rules for the service are not disqualifying and either pass or back a current fit. */
+/** Leads no user has acted on whose rules for the service are not disqualifying and either pass or back a current fit. */
 function affectedLeads(db: Db | Tx, serviceId: string, companyId?: string) {
   return db
     .select({ id: companies.id, score: sql<number>`coalesce(${ruleResults.score}, 0)` })
@@ -251,7 +219,7 @@ function affectedLeads(db: Db | Tx, serviceId: string, companyId?: string) {
     .where(
       and(
         companyId ? eq(companies.id, companyId) : undefined,
-        isNull(leads.manualStatus),
+        isNull(leads.userActedAt),
         sql`${ruleResults.disqualified} IS NOT TRUE`,
         sql`(${ruleResults.passed} OR EXISTS (
           SELECT 1 FROM ${fits}

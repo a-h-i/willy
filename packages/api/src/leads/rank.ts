@@ -1,11 +1,7 @@
 import {
   type CompanyFacts,
   type Factor,
-  type LeadStatus,
-  type LegacyLeadStatus,
-  type ManualStatus,
   type RankingWeights,
-  type StatusReason,
   teamSizeBand,
   type Verdict,
 } from "@willy/shared";
@@ -182,26 +178,4 @@ export function willyVerdict(
     };
   }
   return { status: "new", reason: null };
-}
-
-/** The legacy status of a lifecycle status and verdict: a manual one wins, ready is qualified, a verdict is not a fit with that reason, else new. */
-export function legacyStatus(
-  manual: ManualStatus | null,
-  stored: { status: LeadStatus; reason: Verdict | null },
-): { status: LegacyLeadStatus; reason: StatusReason } {
-  if (manual) return { status: manual, reason: "manual" };
-  if (stored.status === "ready") return { status: "qualified", reason: null };
-  return stored.reason
-    ? { status: "not_a_fit", reason: stored.reason }
-    : { status: "new", reason: null };
-}
-
-/** The legacy status computed from rule results and fits, under a manual one. */
-export function leadStatus(
-  manual: ManualStatus | null,
-  results: RuleResult[],
-  fitStates: FitState[],
-  cutoff: number,
-): { status: LegacyLeadStatus; reason: StatusReason } {
-  return legacyStatus(manual, willyVerdict(results, fitStates, cutoff));
 }
