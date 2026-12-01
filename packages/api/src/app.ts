@@ -10,6 +10,7 @@ import { errorMessage, type IssueRecorder, noIssues } from "./issues/record";
 import { issueRoutes } from "./issues/routes";
 import { jobRoutes } from "./jobs/routes";
 import { leadRoutes } from "./leads/routes";
+import { metricsContentType, metricsMiddleware, metricsText } from "./metrics";
 import { BadCursorError } from "./pagination";
 import { pipelineRoutes } from "./pipelines/routes";
 import { requestLog } from "./request-log";
@@ -28,6 +29,7 @@ export interface AppDeps {
   leaseSeconds?: number;
   logger?: Logger;
   issues?: IssueRecorder;
+  metrics?: boolean;
 }
 
 export function createApp({
@@ -38,6 +40,7 @@ export function createApp({
   leaseSeconds,
   logger = silentLogger,
   issues = noIssues,
+  metrics = false,
 }: AppDeps) {
   const app = newRouter();
   app.onError(async (err, c) => {
@@ -63,10 +66,16 @@ export function createApp({
     return c.json({ error: "internal" }, 500);
   });
   app.notFound((c) => c.json({ error: "not_found" }, 404));
+  if (metrics) app.use(metricsMiddleware());
   app.use(requestLog(logger));
   app.use(hostGuard(hosts ?? allowedHosts()));
   app.use(cors({ origin: webOrigin ?? process.env.WILLY_WEB_ORIGIN ?? DEFAULT_WEB_ORIGIN }));
   app.get("/health", (c) => c.json({ ok: true }));
+  if (metrics) {
+    app.get("/metrics", async (c) =>
+      c.body(await metricsText(db, logger), 200, { "content-type": metricsContentType }),
+    );
+  }
 
   const routed = app
     .route("/", workerRoutes(db, now, { issues }))

@@ -1,0 +1,124 @@
+import {
+  type IssueLevel,
+  type IssueSource,
+  JOBS,
+  type JobStatus,
+  type JobType,
+  LeadStatusSchema,
+  TransitionActorSchema,
+} from "@willy/shared";
+import type { Logger } from "@willy/shared/log";
+import { sql } from "drizzle-orm";
+import type { MiddlewareHandler } from "hono";
+import { Counter, Gauge, Histogram, Registry } from "prom-client";
+import type { Db } from "./db/client";
+
+export const JobOutcome = {
+  Done: "done",
+  Retried: "retried",
+  Failed: "failed",
+  LeaseExpired: "lease_expired",
+  Invalid: "invalid",
+} as const;
+export type JobOutcome = (typeof JobOutcome)[keyof typeof JobOutcome];
+
+const GAUGED_STATUSES = ["queued", "leased"] as const satisfies readonly JobStatus[];
+
+const registry = new Registry();
+
+const httpRequests = new Counter({
+  name: "willy_http_requests_total",
+  help: "HTTP requests handled",
+  labelNames: ["method", "route", "status"],
+  registers: [registry],
+});
+
+const httpDuration = new Histogram({
+  name: "willy_http_request_duration_seconds",
+  help: "HTTP request duration",
+  labelNames: ["method", "route"],
+  registers: [registry],
+});
+
+const jobsFinished = new Counter({
+  name: "willy_jobs_finished_total",
+  help: "Job attempts that ended",
+  labelNames: ["type", "outcome"],
+  registers: [registry],
+});
+
+const jobsGauge = new Gauge({
+  name: "willy_jobs",
+  help: "Jobs waiting or running",
+  labelNames: ["type", "status"],
+  registers: [registry],
+});
+
+const leadTransitions = new Counter({
+  name: "willy_lead_transitions_total",
+  help: "Lead status changes recorded in the history",
+  labelNames: ["to", "actor"],
+  registers: [registry],
+});
+
+const issuesRecorded = new Counter({
+  name: "willy_issues_recorded_total",
+  help: "Issues recorded",
+  labelNames: ["level", "source"],
+  registers: [registry],
+});
+
+export const isJobType = (type: string): type is JobType => Object.hasOwn(JOBS, type);
+
+/** Counts one ended job attempt. */
+export function recordJobFinished(type: JobType, outcome: JobOutcome): void {
+  jobsFinished.inc({ type, outcome });
+}
+
+export function recordIssueMetric(level: IssueLevel, source: IssueSource): void {
+  issuesRecorded.inc({ level, source });
+}
+
+/** Counts each request and times it, labelled by method, route pattern and status. */
+export function metricsMiddleware(): MiddlewareHandler {
+  return async (c, next) => {
+    const started = performance.now();
+    await next();
+    const method = c.req.method;
+    const route = c.req.routePath;
+    httpRequests.inc({ method, route, status: String(c.res.status) });
+    httpDuration.observe({ method, route }, (performance.now() - started) / 1000);
+  };
+}
+
+/** The Prometheus text exposition, with the jobs gauge and the transition counts read from grouped queries. */
+export async function metricsText(db: Db, logger: Logger): Promise<string> {
+  const rows = await db.execute<{ type: string; status: string; count: number }>(sql`
+    SELECT type, status, count(*)::int AS count FROM jobs
+    WHERE status IN ('queued', 'leased') GROUP BY type, status`);
+  const transitions = await db.execute<{ to: string; actor: string; count: number }>(sql`
+    SELECT to_status AS "to", actor, count(*)::int AS count FROM lead_transitions
+    GROUP BY to_status, actor`);
+  leadTransitions.reset();
+  let skipped = 0;
+  for (const row of transitions) {
+    const to = LeadStatusSchema.safeParse(row.to);
+    const actor = TransitionActorSchema.safeParse(row.actor);
+    if (to.success && actor.success) {
+      leadTransitions.inc({ to: to.data, actor: actor.data }, row.count);
+    } else {
+      skipped++;
+    }
+  }
+  if (skipped > 0) logger.warn({ skipped }, "metrics skipped unknown lead transition labels");
+  jobsGauge.reset();
+  for (const type of Object.keys(JOBS)) {
+    for (const status of GAUGED_STATUSES) jobsGauge.set({ type, status }, 0);
+  }
+  for (const { type, status, count } of rows) {
+    if (isJobType(type)) jobsGauge.set({ type, status }, count);
+  }
+  return registry.metrics();
+}
+
+export const metricsContentType = registry.contentType;

@@ -70,6 +70,7 @@ export async function testApp(
     leaseSeconds?: number;
     logger?: Logger;
     issues?: IssueRecorder;
+    metrics?: boolean;
   } = {},
 ) {
   const db = await testDb();
@@ -82,6 +83,7 @@ export async function testApp(
       leaseSeconds: opts.leaseSeconds,
       logger: opts.logger,
       issues: opts.issues,
+      metrics: opts.metrics,
     }),
     db,
   };

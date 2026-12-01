@@ -4,6 +4,7 @@ import { sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { issues } from "../db/schema";
 import type { EndedAttempt } from "../jobs/queue";
+import { isJobType, JobOutcome, recordIssueMetric, recordJobFinished } from "../metrics";
 import { fingerprint, firstLine } from "./fingerprint";
 
 const MAX_TITLE_LINE = 140;
@@ -34,6 +35,7 @@ export async function recordExpiredLeases(
 ): Promise<void> {
   const groups = new Map<string, { type: string; failed: boolean; error: string; count: number }>();
   for (const attempt of expired) {
+    if (isJobType(attempt.type)) recordJobFinished(attempt.type, JobOutcome.LeaseExpired);
     const key = `${attempt.type}:${attempt.failed}`;
     const group = groups.get(key);
     if (group) group.count++;
@@ -127,6 +129,7 @@ export function issueRecorder(
               resolvedAt: null,
             },
           });
+        recordIssueMetric(level, source);
       } catch (err) {
         logger.error({ err, issue, source, kind }, "recording an issue failed");
       }

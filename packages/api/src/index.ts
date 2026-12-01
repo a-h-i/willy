@@ -27,6 +27,6 @@ await seedStarterRules(db);
 await seedSources(db);
 const issues = issueRecorder(db, logger);
 startScheduler(db, { logger, issues });
-const app = createApp({ db, logger, issues });
+const app = createApp({ db, logger, issues, metrics: config.metrics });
 Bun.serve(serveOptions(app, { hostname: config.host, port: config.port }));
 logger.info({ host: config.host, port: config.port }, "willy api listening");

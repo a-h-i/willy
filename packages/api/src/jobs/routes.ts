@@ -15,6 +15,7 @@ import type { Db } from "../db/client";
 import { jobs, workers } from "../db/schema";
 import { ErrorSchema, invalidRequestResponse, newRouter } from "../http";
 import { errorMessage, type IssueRecorder, noIssues, recordExpiredLeases } from "../issues/record";
+import { isJobType, JobOutcome, recordJobFinished } from "../metrics";
 import { type WorkerEnv, workerAuth } from "../workers/auth";
 import { type Applier, appliers } from "./appliers";
 import {
@@ -171,14 +172,21 @@ export function jobRoutes(
   const app = newRouter<WorkerEnv>();
   const clock = () => (now ? { now: now() } : {});
   const guard = (workerId: string) => ({ ...clock(), workerId });
-  const recordAttempt = (ended: EndedAttempt, worker: string, message = ended.error) =>
-    issues.record({
+  const recordAttempt = (
+    ended: EndedAttempt,
+    worker: string,
+    message = ended.error,
+    outcome: JobOutcome = ended.failed ? JobOutcome.Failed : JobOutcome.Retried,
+  ) => {
+    if (isJobType(ended.type)) recordJobFinished(ended.type, outcome);
+    return issues.record({
       level: ended.failed ? "error" : "warning",
       source: "job",
       kind: ended.type,
       message,
       detail: { jobId: ended.id, worker },
     });
+  };
 
   app.use("/jobs/claim", workerAuth(db));
   app.use("/jobs/:id/heartbeat", workerAuth(db));
@@ -222,6 +230,7 @@ export function jobRoutes(
       const { leaseToken, result } = c.req.valid("json");
       const worker = c.var.worker;
       let outcome: Awaited<ReturnType<typeof complete>>;
+      let type = "";
       try {
         outcome = await complete(
           db,
@@ -229,6 +238,7 @@ export function jobRoutes(
           leaseToken,
           result,
           async (tx, job, appliedAt) => {
+            type = job.type;
             try {
               const applier = apply[job.type];
               if (!applier) throw new Error(`no applier for job type ${job.type}`);
@@ -254,9 +264,15 @@ export function jobRoutes(
       if (outcome === "lost") return c.json({ error: "lease_lost" }, 409);
       if (outcome !== "ok") {
         const { invalid } = outcome;
-        await recordAttempt(invalid, worker.name, `invalid result\n${invalid.error}`);
+        await recordAttempt(
+          invalid,
+          worker.name,
+          `invalid result\n${invalid.error}`,
+          JobOutcome.Invalid,
+        );
         return c.json({ error: "invalid_result", detail: invalid.error }, 422);
       }
+      if (isJobType(type)) recordJobFinished(type, JobOutcome.Done);
       return c.body(null, 204);
     })
     .openapi(failRoute, async (c) => {
