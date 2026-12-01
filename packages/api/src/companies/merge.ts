@@ -13,6 +13,7 @@ import { startEnrichment } from "../enrich/chain";
 import type { AppliedJob } from "../jobs/appliers";
 import type { Tx } from "../jobs/queue";
 import { sameJson } from "../json";
+import { refreshLead } from "../leads/refresh";
 import { markFitsDue } from "../qualify/sweep";
 import { evaluateCompany } from "../rules/evaluate";
 import { registrableDomain } from "./domain";
@@ -57,7 +58,7 @@ async function factsChange(
   return !sameJson(companyFacts(rows), companyFacts([...others, { facts }]));
 }
 
-/** Upserts the company and its source link, re-evaluating its rules when its facts change; returns whether the company row was inserted. */
+/** Upserts the company and its source link, re-evaluating its rules when its facts change and refreshing its rank when the link is new; returns whether the company row was inserted. */
 async function mergeCompany(
   tx: Tx,
   sourceId: string,
@@ -78,7 +79,7 @@ async function mergeCompany(
   if (!company) throw new Error(`company upsert for ${domain} returned no row`);
   const factsChanged =
     !company.inserted && (await factsChange(tx, company.id, sourceId, candidate.facts));
-  await tx
+  const [link] = await tx
     .insert(companySources)
     .values({
       companyId: company.id,
@@ -90,7 +91,8 @@ async function mergeCompany(
     .onConflictDoUpdate({
       target: [companySources.companyId, companySources.sourceId],
       set: { facts: candidate.facts, sourceUrl: candidate.sourceUrl, seenAt: now },
-    });
+    })
+    .returning({ inserted: sql<boolean>`xmax = 0` });
   if (hadDrop) {
     await tx
       .delete(droppedCandidates)
@@ -102,6 +104,8 @@ async function mergeCompany(
   if (factsChanged) {
     await evaluateCompany(tx, company.id, now);
     await markFitsDue(tx, company.id);
+  } else if (!company.inserted && link?.inserted) {
+    await refreshLead(tx, company.id, now);
   }
   return company.inserted;
 }

@@ -71,6 +71,13 @@
       "when": 1796127579947,
       "tag": "0009_hesitant_blackheart",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796163546138,
+      "tag": "0010_lead_rank",
+      "breakpoints": true
     }
   ]
 }

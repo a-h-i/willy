@@ -1,81 +1,46 @@
 import {
   type CitationView,
-  type CompanyFacts,
-  companyFacts,
   type Factor,
   type FitView,
   type LeadDetail,
   type LeadList,
   type LeadRow,
   type LeadStatus,
-  type ManualStatus,
   type Region,
   type RuleMatchView,
   type Signal,
   SignalSchema,
   type StatusReason,
 } from "@willy/shared";
-import { and, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
-import type { PgColumn } from "drizzle-orm/pg-core";
+import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { companyDetail, signalFromRow } from "../companies/detail";
 import type { Db } from "../db/client";
 import {
   type CitationSnapshot,
-  companies,
-  companySources,
   type FitSentence,
   fits,
   jobs,
-  leads,
-  ruleResults,
   services,
-  signalFirstSeen,
   signalFlags,
   signals,
-  sources,
 } from "../db/schema";
 import type { DbOrTx } from "../jobs/queue";
 import { getRankingWeights } from "../settings/repo";
 import {
-  citedSignalKeys,
-  type FitRow,
-  type FitState,
-  fitState,
-  isPageKey,
-  leadStatus,
-  type RuleResult,
-  rankLead,
-} from "./rank";
+  type Assessment,
+  assess,
+  attachLabels,
+  type CompanyData,
+  headline,
+  loadCompanies,
+  snapshotOf,
+} from "./assess";
+import { type FitRow, type FitState, isPageKey, type RuleResult } from "./rank";
 
 type ServiceRow = typeof services.$inferSelect;
 
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 100;
-
-interface CompanyData {
-  id: string;
-  name: string;
-  domain: string;
-  manual: { status: ManualStatus; reason: string | null; at: Date } | null;
-  results: RuleResult[];
-  fits: FitRow[];
-  flagged: Set<string>;
-  firstSeen: Map<string, Date>;
-  facts: CompanyFacts;
-  sources: { name: string; weight: number }[];
-  labels: Map<string, string>;
-}
-
-interface Assessment {
-  status: LeadStatus;
-  reason: StatusReason;
-  score: number | null;
-  breakdown: Factor[];
-  fitStates: FitState[];
-  topFit: FitRow | undefined;
-  ruleScore: number;
-  newestFitAt: number;
-}
 
 export interface FeedbackContext {
   status: LeadStatus;
@@ -94,201 +59,6 @@ export interface FeedbackContext {
     rationale: FitSentence[];
     citations: CitationSnapshot[];
   }[];
-}
-
-function group<T>(rows: T[], keyOf: (row: T) => string): Map<string, T[]> {
-  const out = new Map<string, T[]>();
-  for (const row of rows) {
-    const key = keyOf(row);
-    const list = out.get(key);
-    if (list) list.push(row);
-    else out.set(key, [row]);
-  }
-  return out;
-}
-
-/** The leads' stored data, for the given companies or for every company with a lead. */
-async function loadCompanies(db: DbOrTx, ids?: string[]): Promise<CompanyData[]> {
-  if (ids?.length === 0) return [];
-  const scoped = (column: PgColumn) => (ids ? inArray(column, ids) : undefined);
-  const [rows, results, currentFits, flags, firstSeen, links] = await Promise.all([
-    db
-      .select({ company: companies, lead: leads })
-      .from(companies)
-      .leftJoin(leads, eq(leads.companyId, companies.id))
-      .where(ids ? inArray(companies.id, ids) : isNotNull(leads.companyId)),
-    db.select().from(ruleResults).where(scoped(ruleResults.companyId)),
-    db
-      .select()
-      .from(fits)
-      .where(and(isNull(fits.supersededAt), scoped(fits.companyId))),
-    db.select().from(signalFlags).where(scoped(signalFlags.companyId)),
-    db.select().from(signalFirstSeen).where(scoped(signalFirstSeen.companyId)),
-    db
-      .select({
-        companyId: companySources.companyId,
-        facts: companySources.facts,
-        name: sources.name,
-        weight: sources.weight,
-      })
-      .from(companySources)
-      .innerJoin(sources, eq(sources.id, companySources.sourceId))
-      .where(scoped(companySources.companyId))
-      .orderBy(desc(sources.weight), sources.name),
-  ]);
-  const resultsBy = group(results, (r) => r.companyId);
-  const fitsBy = group(currentFits, (f) => f.companyId);
-  const flagsBy = group(flags, (f) => f.companyId);
-  const seenBy = group(firstSeen, (f) => f.companyId);
-  const linksBy = group(links, (l) => l.companyId);
-  return rows.map(({ company, lead }) => ({
-    id: company.id,
-    name: company.name,
-    domain: company.domain,
-    manual:
-      lead?.manualStatus && lead.manualStatusAt
-        ? { status: lead.manualStatus, reason: lead.manualReason, at: lead.manualStatusAt }
-        : null,
-    results: resultsBy.get(company.id) ?? [],
-    fits: fitsBy.get(company.id) ?? [],
-    flagged: new Set((flagsBy.get(company.id) ?? []).map((f) => f.signalKey)),
-    firstSeen: new Map((seenBy.get(company.id) ?? []).map((s) => [s.key, s.firstSeenAt])),
-    facts: companyFacts(linksBy.get(company.id) ?? []),
-    sources: (linksBy.get(company.id) ?? []).map((l) => ({ name: l.name, weight: l.weight })),
-    labels: new Map(),
-  }));
-}
-
-function snapshotOf(fit: FitRow, key: string): CitationSnapshot | undefined {
-  return fit.citations.find((c) => c.key === key);
-}
-
-/** When a cited or matched key was first seen: the first-seen table, else the fit snapshot's observation. */
-function firstSeenOf(data: CompanyData, fit: FitRow | undefined, key: string): Date | undefined {
-  const seen = data.firstSeen.get(key);
-  if (seen) return seen;
-  const snap = fit ? snapshotOf(fit, key) : undefined;
-  return snap?.source === "signal" ? new Date(snap.observedAt) : undefined;
-}
-
-/** Fills each company's signal labels, which only the breakdown of a shown lead needs. */
-async function attachLabels(db: DbOrTx, list: CompanyData[]): Promise<void> {
-  if (list.length === 0) return;
-  const rows = await db
-    .selectDistinctOn([signals.companyId, signals.key], {
-      companyId: signals.companyId,
-      key: signals.key,
-      type: signals.type,
-      value: signals.value,
-    })
-    .from(signals)
-    .where(
-      and(
-        isNotNull(signals.key),
-        inArray(
-          signals.companyId,
-          list.map((d) => d.id),
-        ),
-      ),
-    )
-    .orderBy(signals.companyId, signals.key, desc(signals.observedAt));
-  const byCompany = group(rows, (r) => r.companyId);
-  for (const data of list) {
-    for (const r of byCompany.get(data.id) ?? []) data.labels.set(r.key as string, signalLabel(r));
-  }
-}
-
-/** A short name for a signal, e.g. "job post 'Platform Engineer'". */
-function signalLabel(s: { type: string; value: unknown }): string {
-  const type = s.type.replace(/_/g, " ");
-  const value = s.value as Record<string, unknown>;
-  if (s.type === "job_post") return `${type} '${String(value.title)}'`;
-  const name = Object.values(value).find((v) => typeof v === "string");
-  return name ? `${type} ${name}` : type;
-}
-
-/** The newest first-seen among the best fit's cited and matched signals that are not flagged, with the signal's name. */
-function newestEvidence(data: CompanyData, serviceId: string): { at: Date; label: string } | null {
-  const fit = data.fits.find((f) => f.serviceId === serviceId);
-  const result = data.results.find((r) => r.serviceId === serviceId);
-  const keys = [
-    ...(fit ? citedSignalKeys(fit) : []),
-    ...(result?.matches.flatMap((m) => m.signalKeys) ?? []),
-  ].filter((k) => !data.flagged.has(k));
-  let newest: { at: Date; label: string } | null = null;
-  for (const key of keys) {
-    const at = firstSeenOf(data, fit, key);
-    if (at && (!newest || at > newest.at)) newest = { at, label: labelOf(data, fit, key) };
-  }
-  return newest;
-}
-
-function labelOf(data: CompanyData, fit: FitRow | undefined, key: string): string {
-  const known = data.labels.get(key);
-  if (known) return known;
-  const snap = fit ? snapshotOf(fit, key) : undefined;
-  return snap?.source === "signal" ? signalLabel(snap) : key;
-}
-
-function assess(
-  data: CompanyData,
-  catalog: ServiceRow[],
-  weights: Awaited<ReturnType<typeof getRankingWeights>>,
-  now: Date,
-  onlyService?: string,
-): Assessment {
-  const keep = (serviceId: string) => !onlyService || serviceId === onlyService;
-  const results = data.results.filter((r) => keep(r.serviceId));
-  const currentFits = data.fits.filter((f) => keep(f.serviceId));
-  const serviceOf = new Map(catalog.map((s) => [s.id, s]));
-  const fitStates = currentFits.flatMap((fit) => {
-    const service = serviceOf.get(fit.serviceId);
-    return service
-      ? [
-          fitState(
-            fit,
-            results.find((r) => r.serviceId === fit.serviceId),
-            service,
-            data.flagged,
-          ),
-        ]
-      : [];
-  });
-  const ranked = rankLead({
-    fits: fitStates,
-    services: catalog,
-    sources: data.sources,
-    facts: data.facts,
-    newestEvidence: (serviceId) => newestEvidence(data, serviceId),
-    weights,
-    now,
-  });
-  const { status, reason } = leadStatus(
-    data.manual?.status ?? null,
-    results,
-    fitStates,
-    weights.qualifyCutoff,
-  );
-  const topFit = currentFits.find((f) => f.serviceId === ranked.topServiceId);
-  const topState = fitStates.find((f) => f.serviceId === ranked.topServiceId);
-  return {
-    status,
-    reason,
-    score: ranked.score,
-    breakdown: ranked.breakdown,
-    fitStates,
-    topFit,
-    ruleScore: topState?.ruleScore ?? Math.max(0, ...results.map((r) => r.score)),
-    newestFitAt: Math.max(0, ...currentFits.map((f) => f.createdAt.getTime())),
-  };
-}
-
-/** The first cited rationale sentence, else the first sentence marked uncited. */
-function headline(rationale: FitSentence[]): LeadRow["rationale"] {
-  const cited = rationale.find((s) => s.citationKeys.length > 0);
-  if (cited) return { text: cited.text, uncited: false };
-  const first = rationale[0];
-  return first ? { text: first.text, uncited: true } : null;
 }
 
 function toRow(data: CompanyData, a: Assessment, serviceOf: Map<string, ServiceRow>): LeadRow {

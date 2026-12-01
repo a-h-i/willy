@@ -4,6 +4,7 @@ import type { Db } from "./db/client";
 import { companies, settings, sources } from "./db/schema";
 import { startEnrichment } from "./enrich/chain";
 import { enqueue, JobValidationError, reapExpired, type Tx } from "./jobs/queue";
+import { sweepLeadRanks } from "./leads/rank-sweep";
 import { sweepSettledFits } from "./qualify/sweep";
 import { sweepRules } from "./rules/sweep";
 
@@ -98,13 +99,15 @@ export async function tick(db: Db, now: Date, logger: Logger = silentLogger): Pr
 export interface SweepResult {
   rulesEvaluated: number;
   fitsQueued: number;
+  ranksRefreshed: number;
 }
 
 /** Runs the per-company sweeps that follow a tick, each company in its own transaction. */
 export async function runSweeps(db: Db, now: Date, logger: Logger): Promise<SweepResult> {
   const rulesEvaluated = await sweepRules(db, now, logger);
   const fitsQueued = await sweepSettledFits(db, now, logger);
-  return { rulesEvaluated, fitsQueued };
+  const ranksRefreshed = await sweepLeadRanks(db, now, logger);
+  return { rulesEvaluated, fitsQueued, ranksRefreshed };
 }
 
 /** Runs a tick and its sweeps now and then every interval, skipping a run while the previous one runs. */

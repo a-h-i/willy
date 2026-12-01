@@ -21,6 +21,7 @@ export interface FitState {
   adjustedScore: number;
   citationsHeld: number;
   citationsTotal: number;
+  pageCitations: number;
   rulesPass: boolean;
   llmDisqualified: boolean;
   ranks: boolean;
@@ -42,6 +43,7 @@ export function fitState(
   flagged: Set<string>,
 ): FitState {
   const keys = citedSignalKeys(fit);
+  const pages = new Set(fit.rationale.flatMap((s) => s.citationKeys).filter(isPageKey));
   const held = keys.filter((k) => !flagged.has(k)).length;
   const llmDisqualified = fit.disqualifiers.some((d) => d.citationKeys.some((k) => !isPageKey(k)));
   const rulesPass = result?.passed ?? false;
@@ -52,6 +54,7 @@ export function fitState(
     adjustedScore: keys.length === 0 ? fit.score : (fit.score * held) / keys.length,
     citationsHeld: held,
     citationsTotal: keys.length,
+    pageCitations: pages.size,
     rulesPass,
     llmDisqualified,
     ranks: service.active && rulesPass && !llmDisqualified,
@@ -118,10 +121,7 @@ export function rankLead(input: RankInput): {
     {
       name: "fit",
       value: best.adjustedScore,
-      reason:
-        best.citationsTotal === 0
-          ? `${best.score}, no citations`
-          : `${best.score} × ${best.citationsHeld} of ${best.citationsTotal} citations hold`,
+      reason: fitReason(best),
     },
     { name: "priority", value: priority, reason: `service ${slugOf.get(best.serviceId)}` },
     {
@@ -145,6 +145,13 @@ export function rankLead(input: RankInput): {
     topServiceId: best.serviceId,
     breakdown,
   };
+}
+
+function fitReason(fit: FitState): string {
+  if (fit.citationsTotal > 0) {
+    return `${fit.score} × ${fit.citationsHeld} of ${fit.citationsTotal} citations hold`;
+  }
+  return fit.pageCitations > 0 ? `${fit.score}, cites pages only` : `${fit.score}, no citations`;
 }
 
 function daysAgoText(days: number): string {

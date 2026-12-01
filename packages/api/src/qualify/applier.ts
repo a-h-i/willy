@@ -10,6 +10,7 @@ import {
 } from "../db/schema";
 import type { AppliedJob } from "../jobs/appliers";
 import type { Tx } from "../jobs/queue";
+import { refreshLead } from "../leads/refresh";
 
 /** The citation snapshot of every signal and page in the dossier, by ref. */
 function citables(dossier: Dossier): Map<string, CitationSnapshot> {
@@ -41,7 +42,7 @@ function citables(dossier: Dossier): Map<string, CitationSnapshot> {
   return out;
 }
 
-/** Stores the fit as the current one for its company and service, keeping the previous one as superseded history. */
+/** Stores the fit as the current one for its company and service, keeping the previous one as superseded history, and refreshes the lead's rank. */
 export async function applyQualifyFit(tx: Tx, job: AppliedJob, now: Date): Promise<void> {
   const payload = JOBS.qualify_fit.payload.parse(job.payload);
   const result = JOBS.qualify_fit.result.parse(job.result);
@@ -101,4 +102,5 @@ export async function applyQualifyFit(tx: Tx, job: AppliedJob, now: Date): Promi
     promptVersion: result.promptVersion,
     createdAt: now,
   });
+  await refreshLead(tx, company.id, now);
 }

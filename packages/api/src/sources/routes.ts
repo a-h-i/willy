@@ -9,6 +9,7 @@ import { eq } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { settings } from "../db/schema";
 import { ErrorSchema, invalidRequestResponse, newRouter } from "../http";
+import { bumpRankEpoch } from "../settings/repo";
 import {
   createListSource,
   deleteSource,
@@ -125,7 +126,9 @@ export function sourceRoutes(db: Db, now: () => Date = () => new Date()) {
     .openapi(updateRoute, async (c) => {
       try {
         const updated = await updateSource(db, c.req.valid("param").id, c.req.valid("json"), now());
-        return updated ? c.json(updated, 200) : c.json({ error: "not_found" }, 404);
+        if (!updated) return c.json({ error: "not_found" }, 404);
+        await bumpRankEpoch(db, now());
+        return c.json(updated, 200);
       } catch (err) {
         if (err instanceof SourceNameTakenError) return c.json({ error: "name_taken" }, 409);
         if (err instanceof SourceConfigError) {
@@ -139,6 +142,7 @@ export function sourceRoutes(db: Db, now: () => Date = () => new Date()) {
       const outcome = await deleteSource(db, c.req.valid("param").id);
       if (outcome === "missing") return c.json({ error: "not_found" }, 404);
       if (outcome === "seeded") return c.json({ error: "seeded_source" }, 409);
+      await bumpRankEpoch(db, now());
       return c.body(null, 204);
     })
 

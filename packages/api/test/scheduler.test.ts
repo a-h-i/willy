@@ -269,8 +269,23 @@ describe("runSweeps", () => {
 
     const swept = await runSweeps(db, fromNow(1_000), silentLogger);
 
-    expect(swept).toEqual({ rulesEvaluated: 1, fitsQueued: 1 });
+    expect(swept).toEqual({ rulesEvaluated: 1, fitsQueued: 1, ranksRefreshed: 0 });
     expect(await db.select().from(jobs).where(eq(jobs.type, "qualify_fit"))).toHaveLength(1);
+  });
+
+  test("the sweeps end by ranking a lead never ranked", async () => {
+    const [company] = await db
+      .insert(companies)
+      .values({ domain: "loman.example", name: "Loman" })
+      .returning({ id: companies.id });
+    if (!company) throw new Error("company not created");
+    await db.insert(leads).values({ companyId: company.id });
+
+    const swept = await runSweeps(db, t, silentLogger);
+
+    expect(swept.ranksRefreshed).toBe(1);
+    const [lead] = await db.select().from(leads).where(eq(leads.companyId, company.id));
+    expect(lead?.rankedAt).toEqual(t);
   });
 
   test("one company failing in the sweep does not undo another's results", async () => {

@@ -13,7 +13,13 @@ import type { Db } from "../db/client";
 import { jobs, workers } from "../db/schema";
 import { ErrorSchema, invalidRequestResponse, newRouter } from "../http";
 import { llmResolver } from "../llm/resolve";
-import { getLlmSettings, getRankingWeights, putLlmSettings, putRankingWeights } from "./repo";
+import {
+  bumpRankEpoch,
+  getLlmSettings,
+  getRankingWeights,
+  putLlmSettings,
+  putRankingWeights,
+} from "./repo";
 
 const json = <T extends z.ZodType>(description: string, schema: T) => ({
   description,
@@ -96,6 +102,7 @@ export function settingsRoutes(db: Db, now: () => Date = () => new Date()) {
     .openapi(putRankingRoute, async (c) => {
       const weights = c.req.valid("json");
       await putRankingWeights(db, weights);
+      await bumpRankEpoch(db, now());
       return c.json(weights, 200);
     })
 

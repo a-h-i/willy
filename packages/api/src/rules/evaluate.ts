@@ -13,6 +13,7 @@ import {
   signals,
 } from "../db/schema";
 import type { DbOrTx, Tx } from "../jobs/queue";
+import { refreshLead } from "../leads/refresh";
 
 export interface EvaluationInputs {
   signals: EvalSignal[];
@@ -93,7 +94,7 @@ export async function evaluationInputs(db: DbOrTx, companyId: string): Promise<E
   };
 }
 
-/** Stores the company's rule result for every active service, stamped with the service's rules version, drops results of inactive ones and stamps its lead as evaluated. */
+/** Stores the company's rule result for every active service, stamped with the service's rules version, drops results of inactive ones, stamps its lead as evaluated and refreshes its rank. */
 export async function evaluateCompany(tx: Tx, companyId: string, now: Date): Promise<void> {
   const [company] = await tx
     .select({ id: companies.id })
@@ -145,4 +146,5 @@ export async function evaluateCompany(tx: Tx, companyId: string, now: Date): Pro
     .insert(leads)
     .values({ companyId, rulesEvaluatedAt: now })
     .onConflictDoUpdate({ target: leads.companyId, set: { rulesEvaluatedAt: now } });
+  await refreshLead(tx, companyId, now);
 }

@@ -6,12 +6,14 @@ import {
   RankingWeightsSchema,
 } from "@willy/shared";
 import { eq } from "drizzle-orm";
+import type { Db } from "../db/client";
 import { settings } from "../db/schema";
 import type { DbOrTx } from "../jobs/queue";
 
 const LLM_TASKS = "llmTasks";
 const RANKING_WEIGHTS = "rankingWeights";
 const STARTER_RULES_SEEDED = "starterRulesSeeded";
+const RANK_EPOCH = "rankEpoch";
 
 async function read(db: DbOrTx, key: string): Promise<unknown> {
   const [row] = await db
@@ -54,4 +56,15 @@ export async function starterRulesSeeded(db: DbOrTx): Promise<boolean> {
 
 export async function markStarterRulesSeeded(db: DbOrTx): Promise<void> {
   await write(db, STARTER_RULES_SEEDED, true);
+}
+
+/** When anything every lead's rank depends on last changed, or null when it never has. */
+export async function getRankEpoch(db: DbOrTx): Promise<Date | null> {
+  const value = await read(db, RANK_EPOCH);
+  return typeof value === "string" ? new Date(value) : null;
+}
+
+/** Marks every lead's rank stale as of `now`; runs on the pool after the change commits. */
+export async function bumpRankEpoch(db: Db, now: Date): Promise<void> {
+  await write(db, RANK_EPOCH, now.toISOString());
 }

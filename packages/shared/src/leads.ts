@@ -21,6 +21,15 @@ export const FactorSchema = z.object({
 });
 export type Factor = z.infer<typeof FactorSchema>;
 
+/** A lead's headline claim; `label` and `key` name the sentence's first citation, null when uncited. */
+export const WhySchema = z.object({
+  text: z.string(),
+  uncited: z.boolean(),
+  label: z.string().nullable(),
+  key: z.string().nullable(),
+});
+export type Why = z.infer<typeof WhySchema>;
+
 const weight = z.number().min(0).max(1);
 
 const regionWeights = z.record(z.enum([...RegionSchema.options, "unknown"]), weight);

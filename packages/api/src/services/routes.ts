@@ -10,6 +10,7 @@ import { checkRules } from "@willy/shared/cel";
 import type { Db } from "../db/client";
 import { ErrorSchema, invalidRequestResponse, invalidRuleResponse, newRouter } from "../http";
 import { requalifyService, ServiceNotFoundError } from "../leads/actions";
+import { bumpRankEpoch } from "../settings/repo";
 import { previewRules } from "./preview";
 import {
   createService,
@@ -150,7 +151,9 @@ export function serviceRoutes(db: Db, now: () => Date = () => new Date()) {
       const invalid = ruleIssues(input.rules);
       if (invalid) return c.json(invalid, 400);
       try {
-        return c.json(await createService(db, input), 201);
+        const created = await createService(db, input);
+        await bumpRankEpoch(db, now());
+        return c.json(created, 201);
       } catch (err) {
         if (err instanceof ServiceSlugTakenError) return c.json({ error: "slug_taken" }, 409);
         throw err;
@@ -176,7 +179,9 @@ export function serviceRoutes(db: Db, now: () => Date = () => new Date()) {
         const invalid = ruleIssues(service.rules, ["services", i]);
         if (invalid) return c.json(invalid, 400);
       }
-      return c.json(await importServices(db, bundle.services, bundle.version), 200);
+      const imported = await importServices(db, bundle.services, bundle.version);
+      await bumpRankEpoch(db, now());
+      return c.json(imported, 200);
     })
 
     .openapi(updateRoute, async (c) => {
@@ -194,7 +199,9 @@ export function serviceRoutes(db: Db, now: () => Date = () => new Date()) {
       const invalid = ruleIssues(body.rules);
       if (invalid) return c.json(invalid, 400);
       const updated = await updateService(db, slug, body);
-      return updated ? c.json(updated, 200) : c.json({ error: "not_found" }, 404);
+      if (!updated) return c.json({ error: "not_found" }, 404);
+      await bumpRankEpoch(db, now());
+      return c.json(updated, 200);
     })
 
     .openapi(previewRoute, async (c) => {
@@ -223,6 +230,7 @@ export function serviceRoutes(db: Db, now: () => Date = () => new Date()) {
       if (!(await deleteService(db, c.req.valid("param").slug))) {
         return c.json({ error: "not_found" }, 404);
       }
+      await bumpRankEpoch(db, now());
       return c.body(null, 204);
     });
 }

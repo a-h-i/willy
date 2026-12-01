@@ -2,6 +2,7 @@ import type {
   BasePrompt,
   CandidateFacts,
   EnrichStep,
+  Factor,
   Filters,
   ManualStatus,
   PageKind,
@@ -11,10 +12,12 @@ import type {
   SignalStrength,
   SourceConfig,
   SourceKind,
+  Why,
 } from "@willy/shared";
 import { desc, sql } from "drizzle-orm";
 import {
   boolean,
+  doublePrecision,
   index,
   integer,
   jsonb,
@@ -239,6 +242,11 @@ export const leads = pgTable("leads", {
   manualStatusAt: timestamptz("manual_status_at"),
   rulesEvaluatedAt: timestamptz("rules_evaluated_at"),
   fitsCheckedAt: timestamptz("fits_checked_at"),
+  score: doublePrecision("score"),
+  topServiceId: uuid("top_service_id"),
+  breakdown: jsonb("breakdown").$type<Factor[]>().notNull().default([]),
+  why: jsonb("why").$type<Why>(),
+  rankedAt: timestamptz("ranked_at"),
   createdAt: timestamptz("created_at").notNull().defaultNow(),
 });
 

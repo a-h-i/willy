@@ -51,6 +51,7 @@ function state(serviceId: string, over: Partial<FitState> = {}): FitState {
     adjustedScore: 80,
     citationsHeld: 0,
     citationsTotal: 0,
+    pageCitations: 0,
     rulesPass: true,
     llmDisqualified: false,
     ranks: true,
@@ -184,6 +185,20 @@ describe("rankLead", () => {
       services: [svc("s1")],
     });
     expect(out.breakdown[0]?.reason).toBe("72 × 2 of 3 citations hold");
+  });
+
+  test('a fit citing only pages reads "cites pages only"', () => {
+    const f = fit("s1", { score: 60 }, ["page:https://loman.example/about"]);
+    const s = fitState(f, result("s1"), ACTIVE, new Set());
+    expect(s.pageCitations).toBe(1);
+    const out = rankLead({ ...base, fits: [s], services: [svc("s1")] });
+    expect(out.breakdown[0]?.reason).toBe("60, cites pages only");
+    const uncited = rankLead({
+      ...base,
+      fits: [state("s1", { score: 60 })],
+      services: [svc("s1")],
+    });
+    expect(uncited.breakdown[0]?.reason).toBe("60, no citations");
   });
 
   test("another service's fit ranks when one is disqualified", () => {
