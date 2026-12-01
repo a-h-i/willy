@@ -425,6 +425,7 @@ function BlocklistEditor() {
         Blocked domains
         <textarea
           value={text}
+          disabled={!loaded}
           onChange={(e) => setDraft(e.target.value)}
           placeholder="One domain per line"
         />

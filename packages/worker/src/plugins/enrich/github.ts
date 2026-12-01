@@ -4,7 +4,7 @@ import { z } from "zod";
 import { politeFetch } from "../../net/http";
 import type { FetchCtx } from "../../net/web";
 import type { ToolCtx } from "../../tools/ctx";
-import { stamper } from "./common";
+import { nameGuesses, stamper } from "./common";
 
 type Job = (typeof JOBS)["enrich_github"];
 export interface GithubCtx extends ToolCtx, FetchCtx {
@@ -71,18 +71,7 @@ function candidateOrgs(payload: z.infer<Job["payload"]>): { login: string; linke
   const linked = [...parsed.filter((l) => l.bare), ...parsed.filter((l) => !l.bare)].map(
     (l) => l.login,
   );
-  const label =
-    payload.domain
-      .toLowerCase()
-      .replace(/^www\./, "")
-      .split(".")[0] ?? "";
-  const words = payload.name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim();
-  const guesses = [label, words.replaceAll(" ", ""), words.replaceAll(" ", "-")].filter((s) =>
-    LOGIN.test(s),
-  );
+  const guesses = nameGuesses(payload.domain, payload.name, LOGIN);
   const seen = new Set<string>();
   const out: { login: string; linked: boolean }[] = [];
   for (const [list, isLinked] of [

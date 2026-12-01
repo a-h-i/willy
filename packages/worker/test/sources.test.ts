@@ -3,7 +3,7 @@ import { sourceRun } from "../src/handlers/source-run";
 import type { SourceCtx } from "../src/plugins/sources/common";
 import { discoverHn } from "../src/plugins/sources/hn";
 import { discoverList, parseCsv, parseMarkdownTable } from "../src/plugins/sources/list";
-import { discoverYc } from "../src/plugins/sources/yc";
+import { batchStart, discoverYc } from "../src/plugins/sources/yc";
 
 const dir = `${import.meta.dir}/fixtures/sources`;
 const fixture = (name: string) => Bun.file(`${dir}/${name}`).text();
@@ -43,6 +43,7 @@ describe("yc", () => {
         teamSize: 12,
         regions: ["Europe", "Remote"],
         batch: "Winter 2024",
+        postedAt: "2024-01-01T00:00:00.000Z",
         isHiring: true,
         status: "active",
         tags: ["B2B", "Security"],
@@ -51,6 +52,18 @@ describe("yc", () => {
     expect(out[1]?.domain).toBe("beta-works.example");
     expect(out[1]?.sourceUrl).toBe("https://www.ycombinator.com/companies/beta-works");
     expect(out[1]?.facts.status).toBe("acquired");
+    expect(out[1]?.facts.postedAt).toBe("2023-06-01T00:00:00.000Z");
+  });
+
+  test("a batch becomes the start of its season, and an unknown batch gives no date", () => {
+    expect(batchStart("Spring 2025")).toBe("2025-04-01T00:00:00.000Z");
+    expect(batchStart("Fall 2024")).toBe("2024-09-01T00:00:00.000Z");
+    expect(batchStart("W24")).toBe("2024-01-01T00:00:00.000Z");
+    expect(batchStart("S23")).toBe("2023-06-01T00:00:00.000Z");
+    expect(batchStart("X25")).toBe("2025-04-01T00:00:00.000Z");
+    expect(batchStart("F24")).toBe("2024-09-01T00:00:00.000Z");
+    expect(batchStart("Unspecified")).toBeUndefined();
+    expect(batchStart("IK12")).toBeUndefined();
   });
 });
 
@@ -204,6 +217,21 @@ describe("hardening", () => {
       ctxOf(stub({ "list.md": md })),
     );
     expect(list[0]?.url).toBeNull();
+  });
+
+  test("a hiring comment's job-board link is skipped for the company's own site", async () => {
+    const f = hiring([
+      comment(
+        1,
+        'Acme | Remote<p><a href="https://jobs.lever.co/acme">jobs</a> <a href="https://acme.example">site</a>',
+      ),
+      comment(2, 'Beta | Remote<p><a href="https://boards.greenhouse.io/beta">jobs</a>'),
+    ]);
+    const out = await discoverHn({ mode: "who_is_hiring" }, ctxOf(f));
+    expect(out.map((c) => c.url)).toEqual([
+      "https://acme.example",
+      "https://boards.greenhouse.io/beta",
+    ]);
   });
 
   test("a yc website without a scheme becomes an https url", async () => {

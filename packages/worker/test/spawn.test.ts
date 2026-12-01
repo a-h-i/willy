@@ -67,6 +67,15 @@ describe("runTool", () => {
     ).rejects.toBeInstanceOf(ToolError);
   });
 
+  test("enough lines stops the tool and returns exactly those lines", async () => {
+    const res = await runTool(bin("flood"), [], {
+      signal: never(),
+      timeoutMs: 10_000,
+      maxLines: 5,
+    });
+    expect(res.stdout).toBe("y\ny\ny\ny\ny\n");
+  });
+
   test("a child that exits without reading stdin does not crash the run", async () => {
     const res = await runTool("true", [], {
       signal: never(),

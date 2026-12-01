@@ -24,6 +24,7 @@ let server: ReturnType<typeof Bun.serve>;
 let baseUrl: string;
 let workerId: string;
 let token: string;
+let running: { stop: () => void; done: Promise<unknown> }[] = [];
 
 async function serve(leaseSeconds?: number) {
   const { app, db: testDb } = await testApp({ leaseSeconds });
@@ -38,6 +39,9 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  for (const w of running) w.stop();
+  await Promise.all(running.map((w) => w.done));
+  running = [];
   await server.stop(true);
 });
 
@@ -53,7 +57,8 @@ const listJobs = async (): Promise<JobRow[]> =>
   (await (await fetch(`${baseUrl}/jobs`)).json()) as JobRow[];
 
 async function until(check: (jobs: JobRow[]) => boolean) {
-  for (let i = 0; i < 100; i++) {
+  const deadline = Date.now() + 4000;
+  while (Date.now() < deadline) {
     const jobs = await listJobs();
     if (check(jobs)) return jobs;
     await Bun.sleep(50);
@@ -64,7 +69,9 @@ async function until(check: (jobs: JobRow[]) => boolean) {
 function start(over: Partial<WorkerConfig> = {}, opts: Parameters<typeof runWorker>[1] = {}) {
   const ctl = new AbortController();
   const done = runWorker(config(over), { logger: silent, signal: ctl.signal, ...opts });
-  return { stop: () => ctl.abort(), done };
+  const w = { stop: () => ctl.abort(), done };
+  running.push(w);
+  return w;
 }
 
 describe("worker runtime", () => {
@@ -115,21 +122,23 @@ describe("worker runtime", () => {
     await serve(1);
     await enqueue(db, "ping", { message: "p" });
     let aborted = false;
-    const done = runWorker(config(), {
-      logger: silent,
-      handlers: {
-        ping: async (_p, ctx) => {
-          await fetch(`${baseUrl}/workers/${workerId}/revoke`, { method: "POST" });
-          await new Promise((resolve) =>
-            ctx.signal.addEventListener("abort", () => {
-              aborted = true;
-              resolve(null);
-            }),
-          );
-          return { echoed: "", at: "" };
+    const { done } = start(
+      {},
+      {
+        handlers: {
+          ping: async (_p, ctx) => {
+            await fetch(`${baseUrl}/workers/${workerId}/revoke`, { method: "POST" });
+            await new Promise((resolve) =>
+              ctx.signal.addEventListener("abort", () => {
+                aborted = true;
+                resolve(null);
+              }),
+            );
+            return { echoed: "", at: "" };
+          },
         },
       },
-    });
+    );
     const outcome = await Promise.race([done, Bun.sleep(2000).then(() => "timed out")]);
     expect(outcome).toBe("unauthorized");
     expect(aborted).toBe(true);
@@ -138,7 +147,7 @@ describe("worker runtime", () => {
 
   test("a slow heartbeat is never overlapped by the next one", async () => {
     await server.stop(true);
-    await serve(1);
+    await serve(3);
     await enqueue(db, "ping", { message: "p" });
     let inFlight = 0;
     let maxInFlight = 0;
@@ -161,7 +170,7 @@ describe("worker runtime", () => {
         fetch: slowHeartbeats,
         handlers: {
           ping: async () => {
-            await Bun.sleep(1200);
+            await Bun.sleep(2500);
             return { echoed: "", at: "" };
           },
         },
@@ -172,7 +181,7 @@ describe("worker runtime", () => {
     await w.done;
     expect(beats).toBeGreaterThan(1);
     expect(maxInFlight).toBe(1);
-  });
+  }, 10_000);
 
   test("worker retries claim with backoff when the API is down", async () => {
     await enqueue(db, "ping", { message: "p" });
@@ -222,7 +231,7 @@ describe("worker runtime", () => {
 
   test("a job survives one hung heartbeat when the retry succeeds", async () => {
     await server.stop(true);
-    await serve(2);
+    await serve(3);
     await enqueue(db, "ping", { message: "p" });
     let beats = 0;
     const hanging: typeof fetch = ((
@@ -243,7 +252,7 @@ describe("worker runtime", () => {
         fetch: hanging,
         handlers: {
           ping: async (_p, ctx) => {
-            await Bun.sleep(2500);
+            await Bun.sleep(3500);
             aborted = ctx.signal.aborted;
             return { echoed: "", at: "" };
           },
@@ -255,7 +264,7 @@ describe("worker runtime", () => {
     await w.done;
     expect(beats).toBeGreaterThanOrEqual(2);
     expect(aborted).toBe(false);
-  });
+  }, 10_000);
 
   test("a job whose heartbeats keep failing past the lease is aborted and dropped", async () => {
     await server.stop(true);

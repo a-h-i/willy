@@ -3,8 +3,8 @@ import { z } from "zod";
 import { politeFetch } from "../../net/http";
 import { type FetchCtx, readCapped } from "../../net/web";
 import type { ToolCtx } from "../../tools/ctx";
-import { stamper } from "./common";
-import { stripHtml } from "./html";
+import { stripHtml } from "../html";
+import { nameGuesses, stamper } from "./common";
 
 type Job = (typeof JOBS)["enrich_jobs"];
 export type JobsCtx = ToolCtx & FetchCtx;
@@ -164,18 +164,7 @@ export function slugFromLink(link: string): Omit<SlugCandidate, "linked"> | unde
 /** Slugs from careers links first, then guesses from the domain label and the name. */
 export function candidateSlugs(payload: z.infer<Job["payload"]>): SlugCandidate[] {
   const fromLinks = payload.careersLinks.flatMap((l) => slugFromLink(l) ?? []);
-  const label =
-    payload.domain
-      .toLowerCase()
-      .replace(/^www\./, "")
-      .split(".")[0] ?? "";
-  const words = payload.name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim();
-  const guesses = [label, words.replaceAll(" ", ""), words.replaceAll(" ", "-")].filter((s) =>
-    SLUG.test(s),
-  );
+  const guesses = nameGuesses(payload.domain, payload.name, SLUG);
   const seen = new Set<string>();
   const out: SlugCandidate[] = [];
   const all = [

@@ -9,12 +9,20 @@ export interface PoliteFetchOptions {
   fetch?: typeof fetch;
   spacingMs?: number;
   redirect?: "follow" | "manual" | "error";
+  /** Deadline for the whole request, body included; defaults to 60 s. */
+  timeoutMs?: number;
 }
 
-/** Fetches with the willy User-Agent, at most one request start per second per host. */
+const DEFAULT_TIMEOUT_MS = 60_000;
+
+/** Fetches with the willy User-Agent, at most one request start per second per host, within a deadline. */
 export async function politeFetch(url: string, opts: PoliteFetchOptions): Promise<Response> {
   await limitHost(new URL(url).host, opts.signal, opts.spacingMs);
   const headers = new Headers(opts.headers);
   headers.set("User-Agent", USER_AGENT);
-  return (opts.fetch ?? fetch)(url, { headers, signal: opts.signal, redirect: opts.redirect });
+  const signal = AbortSignal.any([
+    opts.signal,
+    AbortSignal.timeout(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS),
+  ]);
+  return (opts.fetch ?? fetch)(url, { headers, signal, redirect: opts.redirect });
 }

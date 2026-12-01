@@ -1,5 +1,7 @@
 import type { Candidate, CandidateFacts, SourceConfig } from "@willy/shared";
+import { isNonCompanySite } from "@willy/shared/site";
 import { z } from "zod";
+import { decodeEntities } from "../html";
 import { candidate, domainOf, fetchOk, normaliseUrl, type SourceCtx } from "./common";
 
 const ALGOLIA = "https://hn.algolia.com/api/v1";
@@ -107,40 +109,23 @@ async function showHn(ctx: SourceCtx): Promise<Candidate[]> {
   return out;
 }
 
-const ENTITIES: Record<string, string> = {
-  amp: "&",
-  lt: "<",
-  gt: ">",
-  quot: '"',
-  apos: "'",
-  nbsp: " ",
-};
-
-function decodeEntities(text: string): string {
-  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: string) => {
-    if (e.startsWith("#")) {
-      const code = e.startsWith("#x")
-        ? Number.parseInt(e.slice(2), 16)
-        : Number.parseInt(e.slice(1), 10);
-      return Number.isFinite(code) && code <= 0x10ffff ? String.fromCodePoint(code) : m;
-    }
-    return ENTITIES[e.toLowerCase()] ?? m;
-  });
-}
-
 function firstLine(html: string): string {
   const head = html.split(/<p>|<br\s*\/?>|\n/i)[0] ?? "";
   return decodeEntities(head.replace(/<[^>]*>/g, "")).trim();
 }
 
-function firstExternalHref(html: string): string | null {
+/** The first external link on a company's own site, else the first external link at all. */
+function companyHref(html: string): string | null {
+  let fallback: string | null = null;
   for (const m of html.matchAll(/href="([^"]+)"/gi)) {
     const href = decodeEntities(m[1] ?? "");
     const url = href.includes("://") ? normaliseUrl(href) : null;
     const domain = url ? domainOf(url) : null;
-    if (url && domain && domain !== "news.ycombinator.com") return url;
+    if (!url || !domain || domain === "news.ycombinator.com") continue;
+    if (!isNonCompanySite(url)) return url;
+    fallback ??= url;
   }
-  return null;
+  return fallback;
 }
 
 const NOT_REMOTE = /\bno\s+remote\b|\bnot\s+remote\b|\bonsite\s+only\b/i;
@@ -157,7 +142,7 @@ function isLocation(part: string): boolean {
 function parseHiringComment(comment: HnComment, commentId: string): Candidate | null {
   const html = comment.text;
   if (!html) return null;
-  const url = firstExternalHref(html);
+  const url = companyHref(html);
   const parts = firstLine(html)
     .split("|")
     .map((p) => p.trim())

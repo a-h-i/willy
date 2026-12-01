@@ -278,6 +278,25 @@ describe("sources screen", () => {
     expect(fake.settings.blocklist.$put).not.toHaveBeenCalled();
   });
 
+  test("the blocklist cannot be edited until it has loaded", async () => {
+    const fake = fakeSources(() => []);
+    let release: () => void = () => {};
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    fake.settings.blocklist.$get = mock(async () => {
+      await pending;
+      return reply(200, { domains: ["spam.io"] });
+    });
+    renderWithClient(<SourcesScreen />, fake);
+    const box = (await screen.findByLabelText("Blocked domains")) as HTMLTextAreaElement;
+    expect(box.disabled).toBe(true);
+
+    release();
+    await waitFor(() => expect(box.disabled).toBe(false));
+    expect(box.value).toBe("spam.io");
+  });
+
   test("a taken name shows an inline error", async () => {
     const fake = fakeSources(() => [source()]);
     fake.sources[":id"].$put = mock(async () => reply(409, { error: "name_taken" }));

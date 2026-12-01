@@ -23,6 +23,22 @@ export const stamper =
     strength,
   });
 
+/** Account names guessed from a company's domain label and name, kept when they match `pattern`. */
+export function nameGuesses(domain: string, name: string, pattern: RegExp): string[] {
+  const label =
+    domain
+      .toLowerCase()
+      .replace(/^www\./, "")
+      .split(".")[0] ?? "";
+  const words = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+  return [label, words.replaceAll(" ", ""), words.replaceAll(" ", "-")].filter((s) =>
+    pattern.test(s),
+  );
+}
+
 export const headerValue = (header: HttpxResult["header"], name: string): string | undefined => {
   const value = header?.[name];
   return typeof value === "string" ? value : undefined;

@@ -12,6 +12,7 @@ import {
 import { startEnrichment } from "../enrich/chain";
 import type { AppliedJob } from "../jobs/appliers";
 import type { Tx } from "../jobs/queue";
+import { sameJson } from "../json";
 import { registrableDomain } from "./domain";
 import { evaluate } from "./filters";
 
@@ -29,21 +30,6 @@ interface Resolved {
 }
 
 const BlocklistSchema = z.array(z.string());
-
-function canonical(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonical);
-  if (value !== null && typeof value === "object") {
-    const entries = Object.entries(value as Record<string, unknown>);
-    return Object.fromEntries(
-      entries.sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => [k, canonical(v)]),
-    );
-  }
-  return value;
-}
-
-function sameFacts(a: unknown, b: unknown): boolean {
-  return JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
-}
 
 async function readBlocklist(tx: Tx): Promise<string[]> {
   const [row] = await tx
@@ -149,8 +135,9 @@ export async function applySourceRun(tx: Tx, job: AppliedJob, now: Date): Promis
     const prior = priorDrops.get(entry.domain);
     if (
       prior &&
+      prior.reason !== "blocklisted" &&
       prior.filterVersion === source.filterVersion &&
-      sameFacts(prior.facts, entry.candidate.facts)
+      sameJson(prior.facts, entry.candidate.facts)
     ) {
       drop(prior.reason);
       continue;

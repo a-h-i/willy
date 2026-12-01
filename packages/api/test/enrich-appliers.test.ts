@@ -159,6 +159,37 @@ describe("enrichment appliers", () => {
     ]);
   });
 
+  test("a redirect to another site ends the chain", async () => {
+    await createCompany("acme.com", "Acme");
+    await runStep(
+      "enrich_http",
+      { domain: "acme.com" },
+      { signals: [], finalUrl: "https://linktr.ee/acme" },
+    );
+    expect(await queued()).toEqual([]);
+  });
+
+  test("a second pages run gives a still-queued github job the new links", async () => {
+    await createCompany("acme.com", "Acme");
+    const pages = (github: string[]) => ({
+      signals: [],
+      pages: [],
+      links: { careers: [], github },
+    });
+    const payload = { domain: "acme.com", baseUrl: "https://acme.com" };
+    await runStep("enrich_pages", payload, pages(["https://github.com/acme"]));
+    await runStep("enrich_pages", payload, pages(["https://github.com/acme-hq"]));
+
+    const github = (await queued()).filter((j) => j.type === "enrich_github");
+    expect(github).toEqual([
+      {
+        type: "enrich_github",
+        key: "enrich:github:acme.com",
+        payload: { domain: "acme.com", name: "Acme", githubLinks: ["https://github.com/acme-hq"] },
+      },
+    ]);
+  });
+
   test("re-enrichment replaces a step's signals but keeps other steps'", async () => {
     const acme = await createCompany("acme.com", "Acme");
     await runStep(

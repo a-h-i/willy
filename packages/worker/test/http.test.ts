@@ -31,4 +31,30 @@ describe("politeFetch", () => {
     setTimeout(() => ctl.abort(), 50);
     await expect(queued).rejects.toThrow();
   });
+
+  test("a response whose body never ends is aborted at the request deadline", async () => {
+    const server = Bun.serve({
+      port: 0,
+      fetch: () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode("partial"));
+            },
+          }),
+        ),
+    });
+    try {
+      const started = Date.now();
+      const res = await politeFetch(`http://127.0.0.1:${server.port}/slow`, {
+        signal: new AbortController().signal,
+        spacingMs: 0,
+        timeoutMs: 300,
+      });
+      await expect(res.text()).rejects.toThrow();
+      expect(Date.now() - started).toBeLessThan(3000);
+    } finally {
+      await server.stop(true);
+    }
+  });
 });

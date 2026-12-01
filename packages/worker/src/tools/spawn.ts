@@ -16,6 +16,8 @@ export interface ToolOptions {
   stdin?: string;
   timeoutMs: number;
   maxOutputBytes?: number;
+  /** Stops the tool once stdout holds this many lines and returns those lines as a success. */
+  maxLines?: number;
 }
 
 export interface ToolResult {
@@ -29,7 +31,7 @@ const STDERR_TAIL_CHARS = 500;
 
 const stderrTail = (stderr: string) => stderr.trim().slice(-STDERR_TAIL_CHARS);
 
-/** Runs a tool in its own process group; abort, timeout or too much output kills the whole group. */
+/** Runs a tool in its own process group; abort, timeout, too much output or enough lines kills the whole group. */
 export async function runTool(cmd: string, args: string[], opts: ToolOptions): Promise<ToolResult> {
   opts.signal.throwIfAborted();
   const maxBytes = opts.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
@@ -66,8 +68,10 @@ export async function runTool(cmd: string, args: string[], opts: ToolOptions): P
   );
 
   let total = 0;
-  const collect = async (stream: ReadableStream<Uint8Array>) => {
+  let enoughLines = false;
+  const collect = async (stream: ReadableStream<Uint8Array>, maxLines?: number) => {
     const chunks: Uint8Array[] = [];
+    let lines = 0;
     for await (const chunk of stream) {
       total += chunk.byteLength;
       if (total > maxBytes) {
@@ -75,18 +79,26 @@ export async function runTool(cmd: string, args: string[], opts: ToolOptions): P
         break;
       }
       chunks.push(chunk);
+      if (maxLines === undefined) continue;
+      lines += chunk.filter((byte) => byte === 0x0a).length;
+      if (lines >= maxLines) {
+        enoughLines = true;
+        killGroup();
+        break;
+      }
     }
-    return Buffer.concat(chunks).toString("utf8");
+    const text = Buffer.concat(chunks).toString("utf8");
+    return enoughLines ? linesUpTo(text, maxLines ?? 0) : text;
   };
 
-  const output = Promise.all([collect(proc.stdout), collect(proc.stderr)]);
+  const output = Promise.all([collect(proc.stdout, opts.maxLines), collect(proc.stderr)]);
   output.catch(() => {});
 
   try {
     const code = await Promise.race([proc.exited, failed]);
     killGroup();
     const [stdout, stderr] = await Promise.race([output, failed]);
-    if (code !== 0) {
+    if (code !== 0 && !enoughLines) {
       throw new ToolError(`${cmd} exited with code ${code}: ${stderrTail(stderr)}`, code, stderr);
     }
     return { stdout, stderr, code };
@@ -95,6 +107,16 @@ export async function runTool(cmd: string, args: string[], opts: ToolOptions): P
     opts.signal.removeEventListener("abort", onAbort);
     killGroup();
   }
+}
+
+/** The first `count` complete lines of a text. */
+function linesUpTo(text: string, count: number): string {
+  let end = -1;
+  for (let i = 0; i < count; i++) {
+    end = text.indexOf("\n", end + 1);
+    if (end === -1) break;
+  }
+  return text.slice(0, end + 1);
 }
 
 /** Parses JSON Lines, skipping blank lines; an invalid line throws. */

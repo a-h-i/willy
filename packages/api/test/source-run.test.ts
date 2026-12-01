@@ -13,6 +13,7 @@ import {
 } from "../src/db/schema";
 import { appliers } from "../src/jobs/appliers";
 import { claim, complete, enqueue } from "../src/jobs/queue";
+import { seedSources } from "../src/sources/seed";
 import { createWorkerToken } from "../src/workers/tokens";
 import { resetDb, testDb } from "./helpers";
 
@@ -264,6 +265,30 @@ describe("source run applier", () => {
     expect(await db.select().from(droppedCandidates)).toMatchObject([
       { domain: "big.com", reason: "team_too_large" },
     ]);
+  });
+
+  test("a domain removed from the blocklist is admitted on the next run", async () => {
+    await db.insert(settings).values({ key: "domainBlocklist", value: ["acme.com"] });
+    const src = await createSource("yc");
+    const blocked = await runSource(src, [cand("Acme", "acme.com")]);
+    expect(blocked).toMatchObject({ dropped: 1, dropReasons: { blocklisted: 1 } });
+
+    await db.update(settings).set({ value: [] }).where(eq(settings.key, "domainBlocklist"));
+    const run = await runSource(src, [cand("Acme", "acme.com")]);
+    expect(run).toMatchObject({ dropped: 0, created: 1 });
+    expect(await company("acme.com")).toBeDefined();
+  });
+
+  test("the seeded YC source drops batches older than two years", async () => {
+    await seedSources(db);
+    const [yc] = await db.select().from(sources).where(eq(sources.kind, "yc"));
+    if (!yc) throw new Error("yc not seeded");
+    const run = await runSource(yc.id, [
+      cand("Old", "old.com", { batch: "Winter 2022", postedAt: "2022-01-01T00:00:00.000Z" }),
+      cand("New", "new.com", { batch: "Summer 2026", postedAt: "2026-06-01T00:00:00.000Z" }),
+    ]);
+    expect(run).toMatchObject({ created: 1, dropped: 1, dropReasons: { too_old: 1 } });
+    expect(await company("new.com")).toBeDefined();
   });
 
   test("a malformed blocklist setting is treated as empty", async () => {

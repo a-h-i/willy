@@ -209,6 +209,14 @@ describe("job queue", () => {
     expect(await claim(db, w1, ["job:ping"], 5, 60, at())).toEqual([]);
   });
 
+  test("only a worker offering cred:github claims enrich_github", async () => {
+    const payload = { domain: "acme.example", name: "Acme", githubLinks: [] };
+    const { id } = await enqueue(db, "enrich_github", payload, at());
+    expect(await claim(db, w1, ["net", "job:enrich_github"], 5, 60, at())).toEqual([]);
+    const claimed = await claim(db, w2, ["net", "cred:github", "job:enrich_github"], 5, 60, at());
+    expect(claimed.map((j) => j.id)).toEqual([id]);
+  });
+
   test("invalid result fails the attempt", async () => {
     const { id } = await enqueue(db, "ping", { message: "x" }, at());
     const job = await claimOne(w1);
@@ -216,6 +224,20 @@ describe("job queue", () => {
     const row = await jobRow(id);
     expect(row.status).toBe("queued");
     expect(row.lastError).toContain("echoed");
+  });
+
+  test("a result is validated after NUL characters are stripped", async () => {
+    const sourceId = "00000000-0000-4000-8000-000000000001";
+    const { id } = await enqueue(db, "source_run", { sourceId, kind: "yc", config: {} }, at());
+    const [job] = await claim(db, w1, ["net", "job:source_run"], 1, 60, at());
+    if (!job) throw new Error("expected a claimable job");
+    const name = `${"a".repeat(100)}\u0000${"a".repeat(100)}`;
+    const candidate = { name, url: null, domain: null, sourceUrl: "https://s.example", facts: {} };
+    expect(await complete(db, id, job.leaseToken, { candidates: [candidate] }, noop, at())).toBe(
+      "ok",
+    );
+    const row = await jobRow(id);
+    expect(row.result).toEqual({ candidates: [{ ...candidate, name: "a".repeat(200) }] });
   });
 
   test("payload not matching the schema is refused at enqueue", async () => {

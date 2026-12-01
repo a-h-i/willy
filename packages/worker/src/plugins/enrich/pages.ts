@@ -5,8 +5,8 @@ import { type FetchCtx, fetchFollowing, sameSite } from "../../net/web";
 import type { ToolCtx } from "../../tools/ctx";
 import { ToolError } from "../../tools/spawn";
 import { trafilatura } from "../../tools/trafilatura";
+import { extractLinks, type Link } from "../html";
 import { stamper } from "./common";
-import { extractLinks, type Link } from "./html";
 
 type Job = (typeof JOBS)["enrich_pages"];
 export type PagesCtx = ToolCtx & FetchCtx;

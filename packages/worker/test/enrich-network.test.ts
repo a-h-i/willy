@@ -206,6 +206,19 @@ describe("subdomains", () => {
     expect(calls.find((c) => c.cmd === "httpx")?.stdin).not.toContain("169.254");
   });
 
+  test("a subfinder flood stops at the host cap and the step succeeds", async () => {
+    const flood = `${dir}/bin/subfinder-flood`;
+    let probed: string[] = [];
+    const run: ToolRunner = async (cmd, _args, opts) => {
+      if (cmd === "subfinder") return runTool(flood, [], { ...opts, maxOutputBytes: 1_000_000 });
+      probed = (opts.stdin ?? "").trim().split("\n");
+      return { stdout: "", stderr: "", code: 0 };
+    };
+    const out = await enrichSubdomains({ domain: "acme.example" }, { run, signal, log });
+    expect(ofType(out.signals, "subdomain")).toHaveLength(20);
+    expect(probed).toHaveLength(20);
+  });
+
   test("no subdomains skips the probe", async () => {
     const calls: { cmd: string; args: string[]; stdin?: string }[] = [];
     const out = await enrichSubdomains({ domain: "acme.example" }, fake({ subfinder: "" }, calls));

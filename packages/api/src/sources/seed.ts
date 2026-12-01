@@ -1,9 +1,14 @@
-import { DEFAULT_FILTERS, type SourceConfig, type SourceKind } from "@willy/shared";
+import { DEFAULT_FILTERS, type Filters, type SourceConfig, type SourceKind } from "@willy/shared";
 import type { Db } from "../db/client";
 import { sources } from "../db/schema";
 
-const SEED: { kind: SourceKind; name: string; config: SourceConfig }[] = [
-  { kind: "yc", name: "YC directory", config: {} },
+const SEED: { kind: SourceKind; name: string; config: SourceConfig; filters?: Filters }[] = [
+  {
+    kind: "yc",
+    name: "YC directory",
+    config: {},
+    filters: { ...DEFAULT_FILTERS, maxAgeDays: 730 },
+  },
   { kind: "hn", name: "Show HN", config: { mode: "show_hn" } },
   { kind: "hn", name: "HN Who is hiring", config: { mode: "who_is_hiring" } },
   {
@@ -22,6 +27,6 @@ const SEED: { kind: SourceKind; name: string; config: SourceConfig }[] = [
 export async function seedSources(db: Db): Promise<void> {
   await db
     .insert(sources)
-    .values(SEED.map((s) => ({ ...s, filters: DEFAULT_FILTERS, enabled: false })))
+    .values(SEED.map((s) => ({ ...s, filters: s.filters ?? DEFAULT_FILTERS, enabled: false })))
     .onConflictDoNothing({ target: sources.name });
 }

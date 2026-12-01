@@ -57,8 +57,8 @@ describe("source routes", () => {
   });
 
   test("editing filters bumps filterVersion only when they change", async () => {
-    const yc = (await list()).find((s) => s.kind === "yc");
-    const path = `/sources/${yc?.id}`;
+    const show = (await list()).find((s) => s.name === "Show HN");
+    const path = `/sources/${show?.id}`;
     const same = await send("PUT", path, { filters: DEFAULT_FILTERS, enabled: true });
     expect((await same.json()) as SourceView).toMatchObject({ filterVersion: 1, enabled: true });
     const changed = await send("PUT", path, { filters: { ...DEFAULT_FILTERS, maxTeamSize: 10 } });

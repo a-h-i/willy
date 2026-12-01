@@ -1,4 +1,5 @@
 import type { EnrichStep } from "@willy/shared";
+import { siteOf } from "@willy/shared/site";
 import { eq } from "drizzle-orm";
 import { companies } from "../db/schema";
 import { enqueue, type Tx } from "../jobs/queue";
@@ -29,14 +30,14 @@ export async function startEnrichment(tx: Tx, company: ChainCompany, now: Date):
   await tx.update(companies).set({ enrichRequestedAt: now }).where(eq(companies.id, company.id));
 }
 
-/** Queues the pages step after http, unless the site gave no final URL. */
+/** Queues the pages step after http, unless the site gave no final URL or redirected to another site. */
 export async function continueAfterHttp(
   tx: Tx,
   company: ChainCompany,
   finalUrl: string | null,
   now: Date,
 ): Promise<void> {
-  if (finalUrl === null) return;
+  if (finalUrl === null || siteOf(finalUrl) !== company.domain) return;
   await enqueueStep(tx, "pages", { domain: company.domain, baseUrl: finalUrl }, now);
 }
 

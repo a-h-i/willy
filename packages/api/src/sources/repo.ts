@@ -11,6 +11,7 @@ import { desc, eq, inArray } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { sourceRuns, sources } from "../db/schema";
 import { enqueue } from "../jobs/queue";
+import { sameJson } from "../json";
 
 type SourceRow = typeof sources.$inferSelect;
 
@@ -61,21 +62,6 @@ async function toViews(db: Db, rows: SourceRow[]): Promise<SourceView[]> {
         : null,
     });
   });
-}
-
-function sameJson(a: unknown, b: unknown): boolean {
-  const canonical = (v: unknown): unknown => {
-    if (Array.isArray(v)) return v.map(canonical);
-    if (v !== null && typeof v === "object") {
-      return Object.fromEntries(
-        Object.entries(v)
-          .sort(([x], [y]) => (x < y ? -1 : 1))
-          .map(([k, val]) => [k, canonical(val)]),
-      );
-    }
-    return v;
-  };
-  return JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 }
 
 const isUniqueViolation = (err: unknown) =>

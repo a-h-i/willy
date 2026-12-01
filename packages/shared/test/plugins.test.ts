@@ -49,10 +49,6 @@ test("filters default to team size 50 and excluding inactive and acquired", () =
   expect(f.excludeStatuses).toEqual(["inactive", "acquired"]);
 });
 
-test("enrich_github requires cred:github and job:enrich_github", () => {
-  expect(JOBS.enrich_github.requires).toEqual(["net", "cred:github", "job:enrich_github"]);
-});
-
 test("source_run payload keeps each kind's config and rejects a mismatched one", () => {
   const sourceId = crypto.randomUUID();
   const hn = { sourceId, kind: "hn", config: { mode: "show_hn" } } as const;

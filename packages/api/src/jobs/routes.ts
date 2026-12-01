@@ -9,7 +9,7 @@ import {
   JobStatusSchema,
   ResultRequestSchema,
 } from "@willy/shared";
-import { desc, eq } from "drizzle-orm";
+import { desc, eq, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { jobs, workers } from "../db/schema";
 import { ErrorSchema, invalidRequestResponse, newRouter } from "../http";
@@ -35,18 +35,15 @@ const JobSummarySchema = z.object({
   updatedAt: z.iso.datetime(),
 });
 
-function summarize(type: string, result: unknown): string | null {
-  if (result === null || typeof result !== "object") return null;
-  const fields = result as { echoed?: unknown; candidates?: unknown; signals?: unknown };
-  if (type === "ping") return typeof fields.echoed === "string" ? fields.echoed : null;
-  if (type === "source_run" && Array.isArray(fields.candidates)) {
-    return `${fields.candidates.length} candidates`;
-  }
-  if (type.startsWith("enrich_") && Array.isArray(fields.signals)) {
-    return `${fields.signals.length} signals`;
-  }
-  return null;
-}
+/** One line about a job's result, computed in SQL so the result value never leaves the database. */
+const summary = sql<string | null>`CASE
+  WHEN ${jobs.type} = 'ping' AND jsonb_typeof(${jobs.result} -> 'echoed') = 'string'
+    THEN ${jobs.result} ->> 'echoed'
+  WHEN ${jobs.type} = 'source_run' AND jsonb_typeof(${jobs.result} -> 'candidates') = 'array'
+    THEN jsonb_array_length(${jobs.result} -> 'candidates') || ' candidates'
+  WHEN ${jobs.type} LIKE 'enrich\_%' AND jsonb_typeof(${jobs.result} -> 'signals') = 'array'
+    THEN jsonb_array_length(${jobs.result} -> 'signals') || ' signals'
+END`;
 
 const body = <T extends z.ZodType>(schema: T) => ({
   content: { "application/json": { schema } },
@@ -227,7 +224,15 @@ export function jobRoutes(
     .openapi(listRoute, async (c) => {
       const { status, limit } = c.req.valid("query");
       const rows = await db
-        .select()
+        .select({
+          id: jobs.id,
+          type: jobs.type,
+          status: jobs.status,
+          attempts: jobs.attempts,
+          lastError: jobs.lastError,
+          summary,
+          updatedAt: jobs.updatedAt,
+        })
         .from(jobs)
         .where(status ? eq(jobs.status, status) : undefined)
         .orderBy(desc(jobs.updatedAt))
@@ -239,7 +244,7 @@ export function jobRoutes(
           status: JobStatusSchema.parse(r.status),
           attempts: r.attempts,
           lastError: r.lastError,
-          summary: summarize(r.type, r.result),
+          summary: r.summary,
           updatedAt: r.updatedAt.toISOString(),
         })),
         200,

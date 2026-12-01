@@ -86,6 +86,7 @@ function endAttempt(error: string, now: Date) {
   };
 }
 
+/** Queues a job; an active job with the same idempotency key is returned instead and, while still queued, takes the new payload. */
 export async function enqueue(
   db: DbOrTx,
   type: string,
@@ -110,12 +111,14 @@ export async function enqueue(
         runAfter: opts.runAfter ?? now,
         updatedAt: now,
       })
-      .onConflictDoNothing({
+      .onConflictDoUpdate({
         target: jobs.idempotencyKey,
-        where: sql`${jobs.status} IN ('queued', 'leased')`,
+        targetWhere: sql`${jobs.status} IN ('queued', 'leased')`,
+        set: { payload: parsed.data, updatedAt: now },
+        setWhere: sql`${jobs.status} = 'queued'`,
       })
-      .returning({ id: jobs.id });
-    if (inserted) return { id: inserted.id, created: true };
+      .returning({ id: jobs.id, created: sql<boolean>`xmax = 0` });
+    if (inserted) return inserted;
     if (key === undefined) break;
     const [existing] = await db
       .select({ id: jobs.id })
@@ -217,12 +220,12 @@ export async function complete(
       .where(leaseHeld(id, leaseToken, now, opts.workerId))
       .for("update");
     if (!job) return "lost";
-    const parsed = definitionOf(job.type).result.safeParse(result);
+    const parsed = definitionOf(job.type).result.safeParse(stripNul(result));
     if (!parsed.success) {
       await tx.update(jobs).set(endAttempt(parsed.error.message, now)).where(eq(jobs.id, id));
       return "invalid";
     }
-    const stored = stripNul(parsed.data);
+    const stored = parsed.data;
     await apply(tx, { ...job, result: stored }, now);
     await tx
       .update(jobs)
