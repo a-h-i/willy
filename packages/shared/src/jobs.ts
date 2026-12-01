@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { type Capability, CapabilitySchema } from "./capabilities";
 import { CandidateSchema } from "./companies";
+import { DossierSchema, FitOutputSchema } from "./fits";
 import { SourceConfigSchemas } from "./plugins";
 import { PageKindSchema, SignalSchema } from "./signals";
 
@@ -90,7 +91,34 @@ export const JOBS = {
     result: z.object({ signals: SignalsSchema }),
     requires: ["net", "cred:github"],
   }),
+  qualify_fit: defineJob({
+    type: "qualify_fit",
+    payload: z.object({
+      companyId: z.uuid(),
+      serviceId: z.uuid(),
+      provider: z.enum(["ollama"]),
+      model: z.string(),
+      promptVersion: z.string(),
+      service: z.object({
+        name: z.string(),
+        pitch: z.string(),
+        targetSignals: z.array(z.string()),
+        disqualifiers: z.array(z.string()),
+      }),
+      dossier: DossierSchema,
+    }),
+    result: FitOutputSchema.extend({
+      citedRefs: z.array(z.string()),
+      model: z.string(),
+      promptVersion: z.string(),
+    }),
+    requires: ["llm"],
+    maxAttempts: 3,
+  }),
 };
+
+export type QualifyFitPayload = z.infer<typeof JOBS.qualify_fit.payload>;
+export type QualifyFitResult = z.infer<typeof JOBS.qualify_fit.result>;
 
 export type JobType = keyof typeof JOBS;
 

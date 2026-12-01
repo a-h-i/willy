@@ -54,6 +54,8 @@ describe("services screen", () => {
         disqualifiers: [],
         priorityWeight: 0.5,
         active: true,
+        rules: [],
+        llmThreshold: 25,
       },
     });
   });

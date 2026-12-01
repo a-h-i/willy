@@ -1,0 +1,144 @@
+import { z } from "zod";
+import { RegionSchema, TeamSizeBandSchema } from "./facts";
+import { EnrichStepSchema, PageKindSchema, SignalSchema } from "./signals";
+import { CompanyDetailSchema } from "./views";
+
+export const LeadStatusSchema = z.enum(["new", "qualified", "not_a_fit", "do_not_contact"]);
+export type LeadStatus = z.infer<typeof LeadStatusSchema>;
+
+export const ManualStatusSchema = z.enum(["not_a_fit", "do_not_contact"]);
+export type ManualStatus = z.infer<typeof ManualStatusSchema>;
+
+export const StatusReasonSchema = z
+  .enum(["manual", "no_service_passes", "below_cutoff", "llm_disqualified"])
+  .nullable();
+export type StatusReason = z.infer<typeof StatusReasonSchema>;
+
+export const FactorSchema = z.object({
+  name: z.enum(["fit", "priority", "source", "freshness", "region", "team_size"]),
+  value: z.number(),
+  reason: z.string(),
+});
+export type Factor = z.infer<typeof FactorSchema>;
+
+const weight = z.number().min(0).max(1);
+
+const regionWeights = z.record(z.enum([...RegionSchema.options, "unknown"]), weight);
+const teamSizeWeights = z.record(TeamSizeBandSchema, weight);
+
+export const RankingWeightsSchema = z.object({
+  regions: regionWeights.default({ europe: 1, us_canada: 0.8, remote: 0.9, other: 1, unknown: 1 }),
+  teamSize: teamSizeWeights.default({
+    "1-10": 1,
+    "11-50": 1,
+    "51-200": 1,
+    "201+": 1,
+    unknown: 1,
+  }),
+  qualifyCutoff: z.number().int().min(0).max(100).default(50),
+});
+export type RankingWeights = z.infer<typeof RankingWeightsSchema>;
+
+export const CitationViewSchema = z.discriminatedUnion("source", [
+  z.object({
+    source: z.literal("signal"),
+    key: z.string(),
+    signal: SignalSchema,
+    firstSeenAt: z.iso.datetime(),
+    seen: z.enum(["current", "no_longer_seen"]),
+    flagged: z.boolean(),
+  }),
+  z.object({
+    source: z.literal("page"),
+    url: z.string(),
+    kind: PageKindSchema,
+    excerpt: z.string(),
+    fetchedAt: z.iso.datetime(),
+  }),
+]);
+export type CitationView = z.infer<typeof CitationViewSchema>;
+
+export const FitViewSchema = z.object({
+  serviceSlug: z.string(),
+  serviceName: z.string(),
+  score: z.number(),
+  adjustedScore: z.number(),
+  citationsHeld: z.number().int(),
+  citationsTotal: z.number().int(),
+  rationale: z.array(
+    z.object({ text: z.string(), citations: z.array(CitationViewSchema), uncited: z.boolean() }),
+  ),
+  disqualifiers: z.array(
+    z.object({ text: z.string(), citations: z.array(CitationViewSchema), counts: z.boolean() }),
+  ),
+  rulesPass: z.boolean(),
+  ranks: z.boolean(),
+  model: z.string(),
+  promptVersion: z.string(),
+  createdAt: z.iso.datetime(),
+  history: z.number().int(),
+});
+export type FitView = z.infer<typeof FitViewSchema>;
+
+export const RuleMatchViewSchema = z.object({
+  ruleId: z.string(),
+  label: z.string(),
+  points: z.number().nullable(),
+  disqualify: z.boolean(),
+  signals: z.array(z.object({ key: z.string(), signal: SignalSchema, flagged: z.boolean() })),
+  checked: z.array(z.object({ step: EnrichStepSchema, at: z.iso.datetime() })),
+});
+export type RuleMatchView = z.infer<typeof RuleMatchViewSchema>;
+
+export const ServiceEvaluationViewSchema = z.object({
+  serviceSlug: z.string(),
+  serviceName: z.string(),
+  score: z.number(),
+  threshold: z.number(),
+  passed: z.boolean(),
+  disqualified: z.boolean(),
+  matches: z.array(RuleMatchViewSchema),
+});
+export type ServiceEvaluationView = z.infer<typeof ServiceEvaluationViewSchema>;
+
+export const LeadRowSchema = z.object({
+  companyId: z.uuid(),
+  name: z.string(),
+  domain: z.string(),
+  status: LeadStatusSchema,
+  statusReason: StatusReasonSchema,
+  score: z.number().nullable(),
+  topService: z.object({ slug: z.string(), name: z.string() }).nullable(),
+  breakdown: z.array(FactorSchema),
+  rationale: z.string().nullable(),
+  region: RegionSchema.nullable(),
+  fitAt: z.iso.datetime().nullable(),
+});
+export type LeadRow = z.infer<typeof LeadRowSchema>;
+
+export const LeadListSchema = z.object({
+  items: z.array(LeadRowSchema),
+  nextCursor: z.string().nullable(),
+  counts: z.object({
+    below_cutoff: z.number().int(),
+    llm_disqualified: z.number().int(),
+    no_service_passes: z.number().int(),
+  }),
+});
+export type LeadList = z.infer<typeof LeadListSchema>;
+
+export const LeadDetailSchema = z.object({
+  company: CompanyDetailSchema,
+  status: LeadStatusSchema,
+  statusReason: StatusReasonSchema,
+  manual: z
+    .object({ status: ManualStatusSchema, reason: z.string().nullable(), at: z.iso.datetime() })
+    .nullable(),
+  score: z.number().nullable(),
+  breakdown: z.array(FactorSchema),
+  fits: z.array(FitViewSchema),
+  evaluations: z.array(ServiceEvaluationViewSchema),
+  flagCounts: z.record(z.string(), z.number().int()),
+  activeFitJobs: z.array(z.string()),
+});
+export type LeadDetail = z.infer<typeof LeadDetailSchema>;

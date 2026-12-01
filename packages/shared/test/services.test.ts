@@ -11,6 +11,8 @@ test("services bundle rejects duplicate slugs and unknown versions", () => {
     disqualifiers: [],
     priorityWeight: 0.5,
     active: true,
+    rules: [],
+    llmThreshold: 25,
   };
   const base = { kind: "willy.services", version: 1, exportedAt: new Date().toISOString() };
   expect(
@@ -20,7 +22,7 @@ test("services bundle rejects duplicate slugs and unknown versions", () => {
     false,
   );
   expect(ServicesBundleSchema.safeParse({ ...base, services: [s, s] }).success).toBe(false);
-  expect(ServicesBundleSchema.safeParse({ ...base, version: 2, services: [s] }).success).toBe(
+  expect(ServicesBundleSchema.safeParse({ ...base, version: 3, services: [s] }).success).toBe(
     false,
   );
 });

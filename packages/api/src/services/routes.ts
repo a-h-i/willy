@@ -113,7 +113,7 @@ export function serviceRoutes(db: Db) {
       return c.json(
         {
           kind: "willy.services" as const,
-          version: 1 as const,
+          version: 2 as const,
           exportedAt: new Date().toISOString(),
           services: await listServices(db),
         },

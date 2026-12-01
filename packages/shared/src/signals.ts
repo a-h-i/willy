@@ -92,3 +92,28 @@ export type Signal = z.infer<typeof SignalSchema>;
 export const SignalTypeSchema = z.enum(
   SignalSchema.options.map((o) => o.shape.type.value) as [Signal["type"], ...Signal["type"][]],
 );
+
+type SignalValue<T extends Signal["type"]> = Extract<Signal, { type: T }>["value"];
+
+const IDENTITY: { [T in Signal["type"]]: (v: SignalValue<T>) => (string | undefined)[] } = {
+  mx_provider: (v) => [v.provider],
+  txt_vendor: (v) => [v.vendor],
+  dns_host: (v) => [v.provider],
+  cname_target: (v) => [v.host],
+  hosting: (v) => [v.provider],
+  cdn: (v) => [v.provider],
+  tls_issuer: (v) => [v.issuer],
+  tech: (v) => [v.name],
+  subdomain: (v) => [v.host],
+  page: (v) => [v.kind],
+  robots_disallowed: (v) => [v.path],
+  job_post: (v) => [v.board, v.title, v.location ?? ""],
+  github_org: (v) => [v.login],
+  infra_file: (v) => [v.repo, v.path],
+};
+
+/** Stable identity of a signal: its type plus the trimmed, lower-cased identity fields. */
+export function signalKey(s: Pick<Signal, "type" | "value">): string {
+  const parts = (IDENTITY[s.type] as (v: unknown) => (string | undefined)[])(s.value);
+  return `${s.type}:${parts.map((p) => (p ?? "").trim().toLowerCase()).join("|")}`;
+}

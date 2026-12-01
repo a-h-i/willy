@@ -26,6 +26,8 @@ const svc = (slug: string, over: Partial<Service> = {}): Service => ({
   disqualifiers: [],
   priorityWeight: 0.5,
   active: true,
+  rules: [],
+  llmThreshold: 25,
   ...over,
 });
 
@@ -94,7 +96,7 @@ describe("services", () => {
     const bad = [
       bundle([svc("new-one"), svc("Bad Slug")]),
       bundle([svc("dup-one"), svc("dup-one")]),
-      bundle([svc("v-two")], { version: 2 }),
+      bundle([svc("v-two")], { version: 3 }),
     ];
     for (const body of bad) {
       const res = await json("POST", "/services/import", body);

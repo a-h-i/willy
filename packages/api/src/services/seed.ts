@@ -20,6 +20,8 @@ const SEED: Service[] = [
     disqualifiers: ["enterprise (>200 people)", "dedicated platform/SRE team"],
     priorityWeight: 1.0,
     active: true,
+    rules: [],
+    llmThreshold: 25,
   },
   {
     slug: "data-sovereignty",
@@ -38,6 +40,8 @@ const SEED: Service[] = [
     disqualifiers: ["enterprise (>200 people)", "in-house compliance team"],
     priorityWeight: 0.8,
     active: true,
+    rules: [],
+    llmThreshold: 25,
   },
   {
     slug: "own-your-stack",
@@ -56,6 +60,8 @@ const SEED: Service[] = [
     disqualifiers: ["enterprise (>200 people)", "fewer than 3 engineers"],
     priorityWeight: 0.4,
     active: true,
+    rules: [],
+    llmThreshold: 25,
   },
 ];
 

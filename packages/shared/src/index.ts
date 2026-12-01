@@ -1,8 +1,13 @@
 export const VERSION = "0.1.0";
 export * from "./capabilities";
 export * from "./companies";
+export * from "./facts";
+export * from "./fits";
 export * from "./jobs";
+export * from "./leads";
+export * from "./llm";
 export * from "./plugins";
+export * from "./rules";
 export * from "./services";
 export * from "./signals";
 export * from "./views";

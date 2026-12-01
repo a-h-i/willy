@@ -15,6 +15,8 @@ function toService(row: Row): Service {
     disqualifiers: row.disqualifiers,
     priorityWeight: row.priorityWeight,
     active: row.active,
+    rules: [],
+    llmThreshold: 25,
   };
 }
 
