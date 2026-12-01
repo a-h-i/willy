@@ -1,0 +1,6 @@
+[
+  { "name": "main.tf", "type": "file" },
+  { "name": "vars.tf", "type": "file" },
+  { "name": "compose.yaml", "type": "file" },
+  { "name": "Chart.yaml", "type": "file" }
+]

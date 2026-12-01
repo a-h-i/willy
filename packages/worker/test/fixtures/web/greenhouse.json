@@ -1,0 +1,17 @@
+{
+  "jobs": [
+    {
+      "id": 1,
+      "title": "Senior DevOps Engineer",
+      "location": { "name": "Remote - Example Land" },
+      "content": "&lt;p&gt;Work with Kubernetes and Terraform on AWS. SOC2 experience a plus.&lt;/p&gt;"
+    },
+    {
+      "id": 2,
+      "title": "Account Executive",
+      "location": { "name": "Exampleville" },
+      "content": "&lt;p&gt;Sell things.&lt;/p&gt;"
+    }
+  ],
+  "meta": { "total": 2 }
+}

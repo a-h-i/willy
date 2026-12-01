@@ -1,0 +1,5 @@
+[
+  { "name": "Dockerfile", "type": "file" },
+  { "name": "main.go", "type": "file" },
+  { "name": "k8s", "type": "dir" }
+]

@@ -1,0 +1,7 @@
+{
+  "name": "Acme Example",
+  "description": null,
+  "jobs": [
+    { "title": "Platform Engineer", "city": "Exampleville", "state": "", "country": "Exampleland" }
+  ]
+}

@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { JOBS } from "@willy/shared";
 import { enrichDns } from "../src/plugins/enrich/dns";
+import { enrichGithub } from "../src/plugins/enrich/github";
 import { enrichHttp } from "../src/plugins/enrich/http";
+import { enrichJobs } from "../src/plugins/enrich/jobs";
+import { enrichPages } from "../src/plugins/enrich/pages";
 import { enrichSubdomains } from "../src/plugins/enrich/subdomains";
 import { runTool } from "../src/tools/spawn";
 
@@ -59,5 +62,35 @@ describe("pinned tools (WILLY_LIVE_TESTS=1)", () => {
       expect(JOBS.enrich_subdomains.result.safeParse(out).success).toBe(true);
     },
     400_000,
+  );
+  test.skipIf(!live)(
+    "pages enricher passes the job schema on example.com",
+    async () => {
+      const out = await enrichPages({ domain: "example.com", baseUrl: "https://example.com" }, ctx);
+      expect(JOBS.enrich_pages.result.safeParse(out).success).toBe(true);
+    },
+    60_000,
+  );
+  test.skipIf(!live)(
+    "jobs enricher passes the job schema on a public board",
+    async () => {
+      const out = await enrichJobs(
+        { domain: "ashbyhq.com", name: "Ashby", careersLinks: ["https://jobs.ashbyhq.com/ashby"] },
+        ctx,
+      );
+      expect(JOBS.enrich_jobs.result.safeParse(out).success).toBe(true);
+    },
+    60_000,
+  );
+  test.skipIf(!live || !process.env.WILLY_GITHUB_TOKEN)(
+    "github enricher passes the job schema on a public org",
+    async () => {
+      const out = await enrichGithub(
+        { domain: "github.com", name: "GitHub", githubLinks: ["https://github.com/github"] },
+        ctx,
+      );
+      expect(JOBS.enrich_github.result.safeParse(out).success).toBe(true);
+    },
+    60_000,
   );
 });

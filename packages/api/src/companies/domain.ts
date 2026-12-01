@@ -1,5 +1,4 @@
-import { domainToASCII } from "node:url";
-import { parse } from "tldts";
+import { siteInfo } from "@willy/shared/site";
 
 const CODE_HOSTS = new Set([
   "github.com",
@@ -14,12 +13,12 @@ const CODE_HOSTS = new Set([
 export type DomainRejection = "no_domain" | "no_company_domain";
 
 export function registrableDomain(input: string): { domain: string } | { reason: DomainRejection } {
-  const parsed = parse(input.trim(), { allowPrivateDomains: true });
-  if (parsed.isIp || !parsed.domain) {
+  const info = siteInfo(input);
+  if (!info) {
     return { reason: "no_domain" };
   }
-  if (parsed.isPrivate || CODE_HOSTS.has(parsed.domain)) {
+  if (info.isPrivate || CODE_HOSTS.has(info.site)) {
     return { reason: "no_company_domain" };
   }
-  return { domain: domainToASCII(parsed.domain) || parsed.domain };
+  return { domain: info.site };
 }

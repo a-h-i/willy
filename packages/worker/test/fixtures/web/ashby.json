@@ -1,0 +1,10 @@
+{
+  "apiVersion": "1",
+  "jobs": [
+    {
+      "title": "Security Engineer",
+      "location": "Exampleville",
+      "descriptionPlain": "Compliance automation."
+    }
+  ]
+}

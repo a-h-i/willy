@@ -19,7 +19,6 @@
         "drizzle-orm": "^0.45.4",
         "hono": "^4.13.23",
         "postgres": "^4.2.0",
-        "tldts": "7.6.4",
         "zod": "^4.6.7",
       },
       "devDependencies": {
@@ -30,6 +29,7 @@
       "name": "@willy/shared",
       "version": "0.1.0",
       "dependencies": {
+        "tldts": "7.6.4",
         "zod": "^4.6.7",
       },
     },

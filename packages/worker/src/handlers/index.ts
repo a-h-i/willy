@@ -1,6 +1,9 @@
 import type { JobType } from "@willy/shared";
 import { enrichDns } from "../plugins/enrich/dns";
+import { enrichGithub } from "../plugins/enrich/github";
 import { enrichHttp } from "../plugins/enrich/http";
+import { enrichJobs } from "../plugins/enrich/jobs";
+import { enrichPages } from "../plugins/enrich/pages";
 import { enrichSubdomains } from "../plugins/enrich/subdomains";
 import { ping } from "./ping";
 import { sourceRun } from "./source-run";
@@ -19,4 +22,7 @@ export const handlers: Handlers = {
   enrich_dns: enrichDns,
   enrich_http: enrichHttp,
   enrich_subdomains: enrichSubdomains,
+  enrich_pages: enrichPages,
+  enrich_jobs: enrichJobs,
+  enrich_github: enrichGithub,
 };

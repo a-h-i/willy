@@ -1,0 +1,9 @@
+[
+  {
+    "text": "Site Reliability Engineer",
+    "categories": { "location": "Remote", "team": "Platform" },
+    "descriptionPlain": "Own our SRE practice. GDPR and ISO 27001 awareness.",
+    "additionalPlain": "",
+    "lists": [{ "text": "Requirements", "content": "<li>Azure or GCP</li>" }]
+  }
+]

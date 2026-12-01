@@ -1,0 +1,6 @@
+[
+  { "name": "api", "language": "Go" },
+  { "name": "web", "language": "TypeScript" },
+  { "name": "infra", "language": null },
+  { "name": "docs", "language": "Go" }
+]

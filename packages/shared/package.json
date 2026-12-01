@@ -5,11 +5,16 @@
   "license": "GPL-3.0-or-later",
   "type": "module",
   "main": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./site": "./src/site.ts"
+  },
   "scripts": {
     "test": "bun test",
     "typecheck": "tsc -p ."
   },
   "dependencies": {
+    "tldts": "7.6.4",
     "zod": "^4.6.7"
   }
 }

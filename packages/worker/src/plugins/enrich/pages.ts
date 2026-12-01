@@ -1,0 +1,162 @@
+import { JOBS, type PageKind, type Signal } from "@willy/shared";
+import type { z } from "zod";
+import { robotsAllows } from "../../net/robots";
+import { type FetchCtx, fetchFollowing, sameSite } from "../../net/web";
+import type { ToolCtx } from "../../tools/ctx";
+import { ToolError } from "../../tools/spawn";
+import { trafilatura } from "../../tools/trafilatura";
+import { stamper } from "./common";
+import { extractLinks, type Link } from "./html";
+
+type Job = (typeof JOBS)["enrich_pages"];
+export type PagesCtx = ToolCtx & FetchCtx;
+
+const MAX_PAGES = 10;
+const HTML = /^(text\/html|application\/xhtml\+xml)\b/i;
+const MAX_TEXT = 50_000;
+const MAX_LINK_TEXT = 40;
+
+type LinkedKind = Exclude<PageKind, "home">;
+
+/** Kinds in match priority; each matches a whole path segment or whole words of the link text. */
+const KIND_WORDS: [LinkedKind, string[]][] = [
+  ["subprocessors", ["subprocessors", "sub-processors"]],
+  ["trust", ["trust", "trust-center"]],
+  ["security", ["security"]],
+  ["privacy", ["privacy"]],
+  ["careers", ["careers", "jobs", "join-us", "work-with-us"]],
+  ["about", ["about", "company"]],
+  ["team", ["team", "people", "leadership"]],
+  ["status", ["status"]],
+];
+
+const ATS_HOSTS = new Set([
+  "boards.greenhouse.io",
+  "job-boards.greenhouse.io",
+  "jobs.lever.co",
+  "jobs.ashbyhq.com",
+  "apply.workable.com",
+]);
+
+const GITHUB_RESERVED = new Set([
+  "features",
+  "pricing",
+  "about",
+  "login",
+  "sponsors",
+  "topics",
+  "marketplace",
+  "orgs",
+]);
+
+const slug = (s: string) => s.toLowerCase().replace(/[\s_]+/g, "-");
+
+function kindOf(link: Link): LinkedKind | undefined {
+  const url = new URL(link.url);
+  if (url.pathname.toLowerCase().includes(".well-known/")) return undefined;
+  const segments = url.pathname.toLowerCase().split("/").filter(Boolean).reverse();
+  const matches = (kind: LinkedKind, names: string[], text: string) =>
+    names.some((n) => new RegExp(`(^|[^a-z0-9-])${n}($|[^a-z0-9-])`).test(text)) && kind;
+  for (const segment of segments) {
+    const hit = KIND_WORDS.find(([, names]) => names.includes(segment));
+    if (hit) return hit[0];
+  }
+  const words = link.text.length <= MAX_LINK_TEXT ? slug(link.text) : "";
+  for (const [kind, names] of KIND_WORDS) if (matches(kind, names, words)) return kind;
+  return undefined;
+}
+
+/** One page per kind, the first link on the home page that matches it. */
+export function classifyLinks(home: string, links: Link[]): { url: string; kind: LinkedKind }[] {
+  const found = new Map<LinkedKind, string>();
+  for (const link of links) {
+    if (!sameSite(home, link.url) || link.url === home) continue;
+    const kind = kindOf(link);
+    if (kind && !found.has(kind)) found.set(kind, link.url);
+  }
+  return [...found].map(([kind, url]) => ({ url, kind }));
+}
+
+const githubOrg = (url: URL): string | undefined => {
+  if (url.hostname !== "github.com" && url.hostname !== "www.github.com") return undefined;
+  const [first, second] = url.pathname.split("/").filter(Boolean);
+  const org = first === "orgs" ? second : first;
+  return org && (first === "orgs" || !GITHUB_RESERVED.has(first ?? "")) ? org : undefined;
+};
+
+const unique = (values: string[]) => [...new Set(values)];
+
+/** Fetches a company's key pages politely and returns their text, page signals and careers and GitHub links. */
+export async function enrichPages(
+  payload: z.infer<Job["payload"]>,
+  ctx: PagesCtx,
+): Promise<z.infer<Job["result"]>> {
+  const stamp = stamper("pages", new Date().toISOString());
+  const signals: Signal[] = [];
+  const pages: z.infer<Job["result"]>["pages"] = [];
+  const allLinks: Link[] = [];
+  const careersPages: string[] = [];
+
+  const guard = async (url: string) => {
+    const { pathname, search } = new URL(url);
+    const allowed = await robotsAllows(url, pathname + search, ctx);
+    if (!allowed) {
+      signals.push({
+        type: "robots_disallowed",
+        ...stamp(url, "strong"),
+        value: { path: pathname },
+      });
+    }
+    return allowed;
+  };
+
+  const fetchPage = async (url: string, kind: PageKind): Promise<Link[]> => {
+    let res: Awaited<ReturnType<typeof fetchFollowing>>;
+    try {
+      res = await fetchFollowing(url, ctx, { beforeHop: guard, accept: HTML });
+    } catch (err) {
+      ctx.signal.throwIfAborted();
+      ctx.log(`skipping ${url}: ${err instanceof Error ? err.message : err}`);
+      return [];
+    }
+    if (!res?.ok) return [];
+    if (!HTML.test(res.contentType)) return [];
+    const links = extractLinks(res.text, res.url);
+    try {
+      const { title, text } = await trafilatura(res.text, ctx);
+      pages.push({ url: res.url, kind, text: text.slice(0, MAX_TEXT) });
+      signals.push({
+        type: "page",
+        ...stamp(res.url, "strong"),
+        value: { kind, ...(title ? { title: title.slice(0, 300) } : {}) },
+      });
+    } catch (err) {
+      ctx.signal.throwIfAborted();
+      if (!(err instanceof ToolError || err instanceof SyntaxError)) throw err;
+      ctx.log(`text extraction failed for ${res.url}: ${err.message}`);
+    }
+    if (kind === "careers") careersPages.push(res.url);
+    allLinks.push(...links);
+    return links;
+  };
+
+  const homeLinks = await fetchPage(payload.baseUrl, "home");
+  const homePage = pages[0]?.url ?? payload.baseUrl;
+  for (const { url, kind } of classifyLinks(homePage, homeLinks).slice(0, MAX_PAGES - 1)) {
+    await fetchPage(url, kind);
+  }
+
+  const careers = [...careersPages];
+  const github: string[] = [];
+  for (const link of allLinks) {
+    const url = new URL(link.url);
+    if (ATS_HOSTS.has(url.hostname)) careers.push(link.url);
+    const org = githubOrg(url);
+    if (org) github.push(`https://github.com/${org}`);
+  }
+  return JOBS.enrich_pages.result.parse({
+    signals: signals.slice(0, 500),
+    pages,
+    links: { careers: unique(careers), github: unique(github) },
+  });
+}
