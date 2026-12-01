@@ -46,7 +46,7 @@ const lead = (overrides: Record<string, unknown> = {}) => ({
     { name: "fit", value: 0.9, reason: "devops fit 90" },
     { name: "source", value: 0.5, reason: "YC directory 0.5" },
   ],
-  rationale: "Runs Kubernetes on AWS.",
+  rationale: { text: "Runs Kubernetes on AWS.", uncited: false },
   region: "europe",
   fitAt: "2026-11-20T10:00:00.000Z",
   ...overrides,
@@ -77,7 +77,14 @@ describe("queue", () => {
     await renderQueue(
       fakeQueue([
         {
-          items: [lead(), lead({ companyId: OTHER, name: "Wagner", rationale: "Small team." })],
+          items: [
+            lead(),
+            lead({
+              companyId: OTHER,
+              name: "Wagner",
+              rationale: { text: "Small team.", uncited: true },
+            }),
+          ],
           nextCursor: null,
           counts,
         },
@@ -88,7 +95,10 @@ describe("queue", () => {
     expect(cells[0]?.textContent).toBe("1");
     expect(cells.map((c) => c.textContent)).toContain("DevOps");
     expect(cells.map((c) => c.textContent)).toContain("82");
-    expect(screen.getByText("Runs Kubernetes on AWS.", { selector: "td" })).toBeTruthy();
+    const cited = screen.getByText("Runs Kubernetes on AWS.", { selector: "td" });
+    expect(within(cited).queryByText("uncited")).toBeNull();
+    const uncited = screen.getByText("Small team.", { selector: "td" });
+    expect(within(uncited).getByText("uncited")).toBeTruthy();
     expect(screen.queryByText(/YC directory 0.5/)).toBeNull();
 
     await userEvent
@@ -97,6 +107,18 @@ describe("queue", () => {
 
     expect(screen.getByText(/YC directory 0.5/)).toBeTruthy();
     expect(screen.getByText(/devops fit 90/)).toBeTruthy();
+  });
+
+  test("breakdown values show at most two decimals", async () => {
+    const breakdown = [{ name: "freshness", value: 0.9133333333333333, reason: "seen 3d ago" }];
+    await renderQueue(fakeQueue([{ items: [lead({ breakdown })], nextCursor: null, counts }]));
+    const link = await screen.findByRole("link", { name: "Loman Logistics" });
+    await userEvent
+      .setup()
+      .click(within(link.closest("tr") as HTMLElement).getByRole("button", { name: "Breakdown" }));
+    expect(screen.getByText("freshness").closest("li")?.textContent).toBe(
+      "freshness 0.91: seen 3d ago",
+    );
   });
 
   test("the below-cutoff link filters the queue", async () => {

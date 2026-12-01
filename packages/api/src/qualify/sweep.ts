@@ -34,6 +34,11 @@ export async function isSettled(db: DbOrTx, domain: string, now: Date): Promise<
 const fitsDue = sql`${leads.manualStatus} IS NULL
   AND (${leads.fitsCheckedAt} IS NULL OR ${leads.fitsCheckedAt} < ${companies.lastEnrichedAt})`;
 
+/** Makes the next settled sweep check the lead for fits again, for re-evaluations outside enrichment. */
+export async function markFitsDue(tx: Tx, companyId: string): Promise<void> {
+  await tx.update(leads).set({ fitsCheckedAt: null }).where(eq(leads.companyId, companyId));
+}
+
 /** Passing, non-disqualified rule results of active services that have no current fit. */
 function passingWithoutFit(tx: Tx, companyId: string) {
   return tx

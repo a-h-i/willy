@@ -283,6 +283,14 @@ function assess(
   };
 }
 
+/** The first cited rationale sentence, else the first sentence marked uncited. */
+function headline(rationale: FitSentence[]): LeadRow["rationale"] {
+  const cited = rationale.find((s) => s.citationKeys.length > 0);
+  if (cited) return { text: cited.text, uncited: false };
+  const first = rationale[0];
+  return first ? { text: first.text, uncited: true } : null;
+}
+
 function toRow(data: CompanyData, a: Assessment, serviceOf: Map<string, ServiceRow>): LeadRow {
   const top = a.topFit ? serviceOf.get(a.topFit.serviceId) : undefined;
   return {
@@ -294,7 +302,7 @@ function toRow(data: CompanyData, a: Assessment, serviceOf: Map<string, ServiceR
     score: a.score,
     topService: top ? { slug: top.slug, name: top.name } : null,
     breakdown: a.breakdown,
-    rationale: a.topFit?.rationale[0]?.text ?? null,
+    rationale: a.topFit ? headline(a.topFit.rationale) : null,
     region: data.facts.region ?? null,
     fitAt: a.topFit?.createdAt.toISOString() ?? null,
   };

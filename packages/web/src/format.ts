@@ -8,3 +8,6 @@ export function relativeTime(iso: string, now: number) {
 
 /** True for absolute http(s) URLs, the only ones rendered as links. */
 export const isHttpUrl = (url: string) => /^https?:\/\//i.test(url);
+
+/** A number with at most two decimals, trailing zeros dropped. */
+export const twoDecimals = (n: number) => String(Math.round(n * 100) / 100);

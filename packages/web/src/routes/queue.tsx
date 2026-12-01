@@ -13,6 +13,7 @@ import {
 import { Fragment, useState } from "react";
 import { guarded, unwrap } from "../api";
 import { useClient } from "../client-context";
+import { twoDecimals } from "../format";
 import { SKIP_REASONS } from "./signal-render";
 
 const REASON_LINKS: { reason: Exclude<StatusReason, "manual" | null>; label: string }[] = [
@@ -30,7 +31,7 @@ function Breakdown({ factors }: { factors: Factor[] }) {
     <ul className="breakdown">
       {factors.map((f) => (
         <li key={f.name}>
-          <strong>{f.name}</strong> {f.value}: {f.reason}
+          <strong>{f.name}</strong> {twoDecimals(f.value)}: {f.reason}
         </li>
       ))}
     </ul>
@@ -91,7 +92,10 @@ function Row({
         </td>
         <td>{lead.topService?.name ?? "none"}</td>
         <td>{lead.score ?? "–"}</td>
-        <td>{lead.rationale}</td>
+        <td>
+          {lead.rationale?.text}
+          {lead.rationale?.uncited && <span className="badge weak">uncited</span>}
+        </td>
         <td>
           <div className="actions">
             <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>

@@ -137,6 +137,25 @@ describe("lead", () => {
     expect(within(citation).queryByRole("link")).toBeNull();
   });
 
+  test("the adjusted score and breakdown values show at most two decimals", async () => {
+    renderLead(
+      fakeLead([
+        detail({
+          breakdown: [{ name: "fit", value: 33.333333333333336, reason: "devops fit" }],
+          fits: [fit({ adjustedScore: 53.333333333333336 })],
+        }),
+      ]),
+    );
+    expect(await screen.findByText(/\(adjusted 53\.33\)/)).toBeTruthy();
+    expect(screen.getByText("fit").closest("li")?.textContent).toBe("fit 33.33: devops fit");
+  });
+
+  test("a fit without citations says so instead of counting zero of zero", async () => {
+    renderLead(fakeLead([detail({ fits: [fit({ citationsHeld: 0, citationsTotal: 0 })] })]));
+    expect(await screen.findByText("no citations")).toBeTruthy();
+    expect(screen.queryByText(/0 of 0/)).toBeNull();
+  });
+
   test("uncited sentence is marked", async () => {
     renderLead(
       fakeLead([

@@ -16,6 +16,7 @@ import {
 } from "../src/db/schema";
 import { appliers } from "../src/jobs/appliers";
 import { claim, complete, enqueue } from "../src/jobs/queue";
+import { sweepSettledFits } from "../src/qualify/sweep";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { seedSources } from "../src/sources/seed";
 import { createWorkerToken } from "../src/workers/tokens";
@@ -102,6 +103,13 @@ const GROWN: Rule = {
   expr: "company.teamSize > 20",
   effect: { points: 10 },
 };
+
+const quiet = { error: () => {} };
+
+async function serviceId(slug: string) {
+  const [row] = await db.select({ id: services.id }).from(services).where(eq(services.slug, slug));
+  return row?.id;
+}
 
 async function scoresOf(companyId: string) {
   const rows = await db
@@ -269,6 +277,27 @@ describe("source run applier", () => {
 
     expect(await scoresOf(loman.id)).toEqual([10]);
     expect(await evaluatedAt(loman.id)).toEqual(t);
+  });
+
+  test("a source re-run that makes a service pass queues its fit on the next sweep", async () => {
+    const yc = await createSource("yc");
+    await db
+      .insert(services)
+      .values({ slug: "scale", name: "Scale", pitch: "", rules: [GROWN], llmThreshold: 10 });
+    await runSource(yc, [cand("Loman", "loman.example", { teamSize: 10 })]);
+    const loman = await company("loman.example");
+    if (!loman) throw new Error("company not merged");
+    await db.transaction((tx) => evaluateCompany(tx, loman.id, t));
+    t = new Date(t.getTime() + DAY_MS);
+    expect(await sweepSettledFits(db, t, quiet)).toBe(0);
+
+    await runSource(yc, [cand("Loman", "loman.example", { teamSize: 30 })]);
+
+    expect(await sweepSettledFits(db, t, quiet)).toBe(1);
+    const fitKeys = (await db.select().from(jobs).where(eq(jobs.type, "qualify_fit"))).map(
+      (j) => j.idempotencyKey,
+    );
+    expect(fitKeys).toEqual([`fit:${loman.id}:${(await serviceId("scale")) ?? ""}`]);
   });
 
   test("a source re-run with the same facts leaves the evaluation alone", async () => {

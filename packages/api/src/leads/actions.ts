@@ -14,6 +14,7 @@ import {
 } from "../db/schema";
 import type { Tx } from "../jobs/queue";
 import { enqueueFit, HIGH_PRIORITY, lockFitJobs } from "../qualify/enqueue";
+import { markFitsDue } from "../qualify/sweep";
 import { evaluateCompany } from "../rules/evaluate";
 import { type FeedbackContext, leadContext } from "./read";
 
@@ -104,6 +105,7 @@ export async function setFlag(
     if (!changed) return;
     await record(tx, companyId, flagged ? "flag" : "unflag", context, now, { signalKey });
     await evaluateCompany(tx, companyId, now);
+    await markFitsDue(tx, companyId);
   });
 }
 

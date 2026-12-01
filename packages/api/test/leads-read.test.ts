@@ -386,13 +386,40 @@ describe("listLeads", () => {
       status: "qualified",
       score: 60,
       topService: { slug: "web", name: "Service web" },
-      rationale: "Runs on Google mail",
+      rationale: { text: "Runs on Google mail", uncited: false },
     });
     expect(queue.counts).toEqual({ below_cutoff: 1, llm_disqualified: 1, no_service_passes: 1 });
 
     const below = await listLeads(db, { reason: "below_cutoff" }, now);
     expect(below.items.map((i) => i.domain)).toEqual(["low.example"]);
     expect(below.counts).toEqual(queue.counts);
+  });
+
+  test("the row's rationale is the first cited sentence, else the first one marked uncited", async () => {
+    const svc = await createService("web");
+    const cited = await company("cited.example");
+    await insertFit(cited.id, svc, {
+      rationale: [
+        { text: "A small team", citationKeys: [] },
+        { text: "Runs on Google mail", citationKeys: [MX_KEY] },
+      ],
+    });
+    const bare = await company("bare.example");
+    await insertFit(bare.id, svc, {
+      rationale: [
+        { text: "Seems busy", citationKeys: [] },
+        { text: "Sells things", citationKeys: [] },
+      ],
+    });
+    const rows = (await listLeads(db, {}, now)).items;
+    expect(rows.find((r) => r.domain === "cited.example")?.rationale).toEqual({
+      text: "Runs on Google mail",
+      uncited: false,
+    });
+    expect(rows.find((r) => r.domain === "bare.example")?.rationale).toEqual({
+      text: "Seems busy",
+      uncited: true,
+    });
   });
 
   test("filters by status and region and pages with a cursor", async () => {

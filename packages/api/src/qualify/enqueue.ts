@@ -80,11 +80,18 @@ export async function enqueueFit(
   });
 }
 
-/** Points every queued fit job at the model and capability from the qualify setting; leased jobs keep theirs. */
+/** Points every queued fit job at the model and capability from the qualify setting, locking them in `lockFitJobs` order; leased jobs keep theirs. */
 export async function retargetQueuedFits(tx: Tx, now: Date): Promise<void> {
   const { qualify } = await getLlmSettings(tx);
   const capability = modelCapability(qualify.provider, qualify.model);
   if (capability === null) return;
+  const queued = await tx
+    .select({ id: jobs.id })
+    .from(jobs)
+    .where(and(eq(jobs.type, "qualify_fit"), eq(jobs.status, "queued")))
+    .orderBy(asc(jobs.idempotencyKey))
+    .for("update");
+  if (queued.length === 0) return;
   await tx
     .update(jobs)
     .set({
@@ -92,5 +99,10 @@ export async function retargetQueuedFits(tx: Tx, now: Date): Promise<void> {
       requires: sql`array(SELECT r FROM unnest(${jobs.requires}) AS r WHERE r NOT LIKE 'llm:%') || ${capability}::text`,
       updatedAt: now,
     })
-    .where(and(eq(jobs.type, "qualify_fit"), eq(jobs.status, "queued")));
+    .where(
+      inArray(
+        jobs.id,
+        queued.map((j) => j.id),
+      ),
+    );
 }

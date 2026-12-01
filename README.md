@@ -68,11 +68,11 @@ Each service carries rules (Services, rules editor): a CEL expression over a com
 
 A fit is an LLM judgement of one service against one company's dossier: a 0 to 100 score, a rationale and disqualifiers, each citing signals or pages. Citations that the dossier does not contain are dropped; flagging a cited signal as wrong ("wrong?") lowers the score at once, and the lead shows how many citations hold.
 
-The Queue lists leads whose adjusted fit, weighted by service priority, region, team size, source and freshness, reaches the ranking cutoff (Ranking section at the bottom of Sources, default 50). It also counts leads below the cutoff, disqualified by the LLM or passing no service. Re-qualify queues a fresh fit at the head of the line.
+A lead qualifies when a fit's adjusted score (after "wrong?" flags) reaches the ranking cutoff (Ranking section at the bottom of Sources, default 50). The Queue lists qualified and new leads by lead score: the adjusted fit weighted by service priority, region, team size, source and freshness. The weights order leads but never move one across the cutoff. The Queue also counts leads below the cutoff, disqualified by the LLM or passing no service. Re-qualify queues a fresh fit at the head of the line.
 
 ### Ollama
 
-Fits run on a worker that can reach Ollama, which the worker finds at `WILLY_OLLAMA_URL` (default `http://127.0.0.1:11434`) and offers as `llm:ollama:<model>` for every installed model. Pull a model (`ollama pull qwen3:32b`) and choose it in the Ranking section at the bottom of Sources. At most one fit runs at a time per worker, while other jobs keep running.
+Fits run on a worker that can reach Ollama, which the worker finds at `WILLY_OLLAMA_URL` (default `http://127.0.0.1:11434`) and offers as `llm:ollama:<model>` for every installed model. The worker discovers models when it starts, so restart it after pulling a model (`ollama pull qwen3:32b`); until then fits for that model wait in Jobs. Then choose it in the Ranking section at the bottom of Sources. At most one fit runs at a time per worker, while other jobs keep running.
 
 Requests use a 16384-token context and `keep_alive` 30m, so the model stays loaded between fits. `qwen3:32b` at that context runs 100% on a 24 GB GPU and a fit takes about a minute; at 20480 it spills partly to CPU, so the context is not raised. On a smaller GPU use a smaller model.
 

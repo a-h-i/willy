@@ -110,7 +110,7 @@ export const LeadRowSchema = z.object({
   score: z.number().nullable(),
   topService: z.object({ slug: z.string(), name: z.string() }).nullable(),
   breakdown: z.array(FactorSchema),
-  rationale: z.string().nullable(),
+  rationale: z.object({ text: z.string(), uncited: z.boolean() }).nullable(),
   region: RegionSchema.nullable(),
   fitAt: z.iso.datetime().nullable(),
 });

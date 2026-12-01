@@ -7,7 +7,7 @@ import {
   type Signal,
   signalKey,
 } from "@willy/shared";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import {
   companies,
@@ -21,7 +21,7 @@ import {
 } from "../src/db/schema";
 import { appliers } from "../src/jobs/appliers";
 import { claim, complete, enqueue } from "../src/jobs/queue";
-import { enqueueFit, HIGH_PRIORITY } from "../src/qualify/enqueue";
+import { enqueueFit, HIGH_PRIORITY, retargetQueuedFits } from "../src/qualify/enqueue";
 import { sweepSettledFits } from "../src/qualify/sweep";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { putLlmSettings } from "../src/settings/repo";
@@ -541,5 +541,53 @@ describe("fit locks", () => {
     expect(errors).toEqual([]);
     expect(await fitsOf(loman.id)).toHaveLength(1);
     expect((await fitJobs()).map((j) => j.status)).toEqual(["done"]);
+  });
+
+  test("retargeting queued fits while a sweep locks the same company's fit jobs does not deadlock", async () => {
+    const companyId = crypto.randomUUID();
+    const [first, second] = [`fit:${companyId}:a`, `fit:${companyId}:b`];
+    for (const key of [second, first]) {
+      await db.insert(jobs).values({
+        type: "qualify_fit",
+        payload: { companyId, provider: "ollama", model: "old" },
+        status: "queued",
+        maxAttempts: 3,
+        idempotencyKey: key,
+        requires: ["llm:ollama:old"],
+      });
+    }
+    let firstLocked = () => {};
+    const locked = new Promise<void>((resolve) => {
+      firstLocked = resolve;
+    });
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const lockInKeyOrder = db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT 1 FROM jobs WHERE idempotency_key = ${first} FOR UPDATE`);
+      firstLocked();
+      await gate;
+      await tx.execute(sql`SET LOCAL lock_timeout = '3s'`);
+      await tx.execute(sql`SELECT 1 FROM jobs WHERE idempotency_key = ${second} FOR UPDATE`);
+    });
+    await locked;
+    const retargeting = db.transaction((tx) => retargetQueuedFits(tx, t));
+    for (let i = 0; i < 100; i++) {
+      const [row] = await db.execute<{ waiting: number }>(
+        sql`SELECT count(*)::int AS waiting FROM pg_stat_activity
+            WHERE wait_event_type = 'Lock' AND datname = current_database()`,
+      );
+      if ((row?.waiting ?? 0) > 0) break;
+      await Bun.sleep(20);
+    }
+    release();
+
+    await lockInKeyOrder;
+    await retargeting;
+    expect((await fitJobs()).map((j) => j.requires)).toEqual([
+      ["llm:ollama:qwen3:32b"],
+      ["llm:ollama:qwen3:32b"],
+    ]);
   });
 });

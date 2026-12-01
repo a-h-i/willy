@@ -12,7 +12,7 @@ import type {
 import { useState } from "react";
 import { guarded } from "../api";
 import { useClient } from "../client-context";
-import { isHttpUrl } from "../format";
+import { isHttpUrl, twoDecimals } from "../format";
 import { ExternalLink } from "./company";
 import { skipLines } from "./queue";
 import { citationParts, renderSignalValue, SIGNAL_LABELS } from "./signal-render";
@@ -93,8 +93,12 @@ function FitSection({ fit, flag }: { fit: FitView; flag: Flag }) {
       <h4>{fit.serviceName}</h4>
       <p>
         Score {fit.score}
-        {fit.adjustedScore !== fit.score && ` (adjusted ${fit.adjustedScore})`} ·{" "}
-        <span>{`${fit.citationsHeld} of ${fit.citationsTotal} citations hold`}</span>
+        {fit.adjustedScore !== fit.score && ` (adjusted ${twoDecimals(fit.adjustedScore)})`} ·{" "}
+        <span>
+          {fit.citationsTotal === 0
+            ? "no citations"
+            : `${fit.citationsHeld} of ${fit.citationsTotal} citations hold`}
+        </span>
         {fit.history > 0 && ` · ${fit.history} earlier fits`}
       </p>
       {!fit.rulesPass && <p className="error">rules no longer pass</p>}
@@ -313,7 +317,7 @@ function LeadView({ id }: { id: string }) {
         <ul className="breakdown">
           {data.breakdown.map((f) => (
             <li key={f.name}>
-              <strong>{f.name}</strong> {f.value}: {f.reason}
+              <strong>{f.name}</strong> {twoDecimals(f.value)}: {f.reason}
             </li>
           ))}
         </ul>

@@ -13,6 +13,7 @@ import { startEnrichment } from "../enrich/chain";
 import type { AppliedJob } from "../jobs/appliers";
 import type { Tx } from "../jobs/queue";
 import { sameJson } from "../json";
+import { markFitsDue } from "../qualify/sweep";
 import { evaluateCompany } from "../rules/evaluate";
 import { registrableDomain } from "./domain";
 import { evaluate } from "./filters";
@@ -98,7 +99,10 @@ async function mergeCompany(
   if (company.inserted) {
     await startEnrichment(tx, company, now);
   }
-  if (factsChanged) await evaluateCompany(tx, company.id, now);
+  if (factsChanged) {
+    await evaluateCompany(tx, company.id, now);
+    await markFitsDue(tx, company.id);
+  }
   return company.inserted;
 }
 
