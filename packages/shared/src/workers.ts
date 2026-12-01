@@ -2,16 +2,17 @@ import { z } from "zod";
 import { CapabilitySchema } from "./capabilities";
 import { BasePromptSchema } from "./llm";
 
-export const CreateWorkerBodySchema = z.object({ name: z.string().trim().min(1).max(100) });
-export type CreateWorkerBody = z.infer<typeof CreateWorkerBodySchema>;
+/** How long after its last request a worker still counts as active. */
+export const ACTIVE_WORKER_MS = 10 * 60_000;
 
-export const WorkerTokenCreatedSchema = z.object({
-  id: z.uuid(),
-  name: z.string(),
-  token: z.string(),
-  createdAt: z.iso.datetime(),
-});
-export type WorkerTokenCreated = z.infer<typeof WorkerTokenCreatedSchema>;
+/** True when the worker is not revoked and was seen within ACTIVE_WORKER_MS of `now`. */
+export const isWorkerActive = (
+  worker: { lastSeenAt: Date | null; revokedAt: Date | null },
+  now: Date,
+) =>
+  !worker.revokedAt &&
+  worker.lastSeenAt !== null &&
+  worker.lastSeenAt.getTime() > now.getTime() - ACTIVE_WORKER_MS;
 
 export const WorkerSchema = z.object({
   id: z.uuid(),
@@ -19,6 +20,7 @@ export const WorkerSchema = z.object({
   createdAt: z.iso.datetime(),
   lastSeenAt: z.iso.datetime().nullable(),
   revokedAt: z.iso.datetime().nullable(),
+  active: z.boolean(),
   capabilities: z.array(CapabilitySchema),
   prompts: z.array(BasePromptSchema),
 });

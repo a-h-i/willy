@@ -37,7 +37,7 @@ export function createApp({ db, now, webOrigin, allowedHosts: hosts, leaseSecond
   app.get("/health", (c) => c.json({ ok: true }));
 
   const routed = app
-    .route("/", workerRoutes(db))
+    .route("/", workerRoutes(db, now))
     .route("/", serviceRoutes(db, now))
     .route("/", leadRoutes(db, now))
     .route("/", settingsRoutes(db, now))

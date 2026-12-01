@@ -1,4 +1,4 @@
-import type { WorkerInfo, WorkerTokenCreated } from "@willy/shared";
+import { isWorkerActive, type WorkerInfo } from "@willy/shared";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { workers } from "../db/schema";
@@ -8,12 +8,12 @@ export interface AuthenticatedWorker {
   name: string;
 }
 
-/** Thrown when a worker with the requested name already exists. */
-export class WorkerNameTakenError extends Error {
-  constructor(name: string) {
-    super(`worker name already taken: ${name}`);
-    this.name = "WorkerNameTakenError";
-  }
+/** A new worker with its plaintext token, shown only at creation. */
+export interface WorkerTokenCreated {
+  id: string;
+  name: string;
+  token: string;
+  createdAt: string;
 }
 
 const TOKEN_PREFIX = "wly_";
@@ -27,26 +27,15 @@ function hashToken(token: string): string {
   return new Bun.CryptoHasher("sha256").update(token).digest("hex");
 }
 
-function isNameConflict(err: unknown): boolean {
-  const cause = err instanceof Error ? (err.cause ?? err) : err;
-  const pg = cause as { code?: string; constraint_name?: string };
-  return pg.code === "23505" && pg.constraint_name === "workers_name_unique";
-}
-
 /** Creates a worker and returns its plaintext token; only the token's SHA-256 is stored. */
 export async function createWorkerToken(db: Db, name: string): Promise<WorkerTokenCreated> {
   const token = generateToken();
-  try {
-    const [row] = await db
-      .insert(workers)
-      .values({ name, tokenHash: hashToken(token) })
-      .returning({ id: workers.id, name: workers.name, createdAt: workers.createdAt });
-    if (!row) throw new Error("worker insert returned no row");
-    return { id: row.id, name: row.name, token, createdAt: row.createdAt.toISOString() };
-  } catch (err) {
-    if (isNameConflict(err)) throw new WorkerNameTakenError(name);
-    throw err;
-  }
+  const [row] = await db
+    .insert(workers)
+    .values({ name, tokenHash: hashToken(token) })
+    .returning({ id: workers.id, name: workers.name, createdAt: workers.createdAt });
+  if (!row) throw new Error("worker insert returned no row");
+  return { id: row.id, name: row.name, token, createdAt: row.createdAt.toISOString() };
 }
 
 /** Returns the active worker owning the token and records it as seen, or null. */
@@ -72,7 +61,7 @@ export async function revokeWorker(db: Db, id: string): Promise<boolean> {
   return rows.length > 0;
 }
 
-export async function listWorkers(db: Db): Promise<WorkerInfo[]> {
+export async function listWorkers(db: Db, now: Date): Promise<WorkerInfo[]> {
   const rows = await db.select().from(workers).orderBy(asc(workers.createdAt), asc(workers.name));
   return rows.map((row) => ({
     id: row.id,
@@ -80,6 +69,7 @@ export async function listWorkers(db: Db): Promise<WorkerInfo[]> {
     createdAt: row.createdAt.toISOString(),
     lastSeenAt: row.lastSeenAt?.toISOString() ?? null,
     revokedAt: row.revokedAt?.toISOString() ?? null,
+    active: isWorkerActive(row, now),
     capabilities: row.capabilities,
     prompts: row.prompts,
   }));

@@ -24,32 +24,24 @@ This starts Postgres, the API, the dashboard and one local worker, with prefixed
 
 The local worker's token is saved in `.env.local` (gitignored) and reused on later runs.
 
-## Extra worker on another machine
-
-Create a worker in the dashboard (Workers) to get a token, then on the other machine:
-
-```sh
-WILLY_API_URL=http://<api-host>:8787 WILLY_WORKER_TOKEN=<token> bun run worker
-```
+## Configuration
 
 The worker reads these environment variables:
 
 | Variable             | Default                  | Meaning                                                                      |
 | -------------------- | ------------------------ | ---------------------------------------------------------------------------- |
 | `WILLY_API_URL`      | `http://127.0.0.1:8787`  | Base URL of the API                                                          |
-| `WILLY_WORKER_TOKEN` | required                 | The token shown when the worker was created                                  |
+| `WILLY_WORKER_TOKEN` | from `.env.local`        | The token `bun run dev` writes to `.env.local`                               |
 | `WILLY_CAPABILITIES` | empty                    | Comma-separated extra capabilities to offer, beyond the job types it handles |
 | `WILLY_CONCURRENCY`  | `2`                      | Jobs run at once, 1 to 10                                                    |
 | `WILLY_OLLAMA_URL`   | `http://127.0.0.1:11434` | Base URL of Ollama, for `qualify_fit` jobs                                   |
 | `WILLY_LOG_LEVEL`    | unset                    | `debug` logs every claim, heartbeat and result                               |
 
-Running `bun run worker` from this checkout needs no variables: it picks up the `local` worker's token from `.env.local`.
-
 Run the worker from the same version as the API. Each worker reports the base prompts it runs with (the Workers screen shows them read-only, with their version), and a worker that reports no base prompt for a task gets none of that task's jobs: its fits stay queued until a matching worker claims them.
 
 The API listens on `127.0.0.1` by default; set `WILLY_HOST=0.0.0.0` to make it reachable. The API has no login (only worker routes need a token), so expose it only on a trusted network, or through a tunnel or VPN.
 
-The dashboard routes answer only to the hosts `127.0.0.1`, `localhost`, `[::1]` and `WILLY_HOST` (unless it is `0.0.0.0`), which blocks DNS-rebinding attacks from other websites; any other `Host` gets 403 `forbidden_host`. To open the dashboard or API under another name, list it in `WILLY_ALLOWED_HOSTS`, comma-separated, as `host` (any port) or `host:port`, for example `WILLY_ALLOWED_HOSTS=willy.lan,192.168.1.5:8787`. Worker routes need only their token, so remote workers can use any hostname.
+The dashboard routes answer only to the hosts `127.0.0.1`, `localhost`, `[::1]` and `WILLY_HOST` (unless it is `0.0.0.0`), which blocks DNS-rebinding attacks from other websites; any other `Host` gets 403 `forbidden_host`. To open the dashboard or API under another name, list it in `WILLY_ALLOWED_HOSTS`, comma-separated, as `host` (any port) or `host:port`, for example `WILLY_ALLOWED_HOSTS=willy.lan,192.168.1.5:8787`. Worker routes need only their token, so workers can use any hostname.
 
 ## Worker tools
 

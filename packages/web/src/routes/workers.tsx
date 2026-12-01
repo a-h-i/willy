@@ -1,31 +1,127 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CreateWorkerBodySchema, type WorkerInfo, type WorkerTokenCreated } from "@willy/shared";
-import { type FormEvent, Fragment, useState } from "react";
-import { failureLines, guarded, issueLine, uniq, unwrap } from "../api";
+import type { WorkerInfo } from "@willy/shared";
+import { useEffect, useState } from "react";
+import { guarded, unwrap } from "../api";
 import { useClient } from "../client-context";
+import { relativeTime } from "../format";
+
+const TICK_MS = 5000;
+
+function statusLine(w: WorkerInfo, now: number) {
+  const seen = w.lastSeenAt ? `Last seen ${relativeTime(w.lastSeenAt, now)}` : "Never seen";
+  return w.revokedAt ? `${seen} · Revoked ${w.revokedAt.slice(0, 10)}` : seen;
+}
 
 function BasePrompts({ prompts }: { prompts: WorkerInfo["prompts"] }) {
   if (prompts.length === 0) return <p className="muted">No base prompts reported</p>;
   return (
-    <details>
-      <summary>{`Base prompts (${prompts.length})`}</summary>
+    <>
+      <h4>{`Base prompts (${prompts.length})`}</h4>
       {prompts.map((p) => (
         <div key={`${p.task}:${p.version}`}>
           <p>{`${p.task} · ${p.version}`}</p>
           <pre>{p.template}</pre>
         </div>
       ))}
-    </details>
+    </>
+  );
+}
+
+function WorkerCard({
+  worker,
+  now,
+  confirming,
+  onConfirming,
+  onRevoke,
+}: {
+  worker: WorkerInfo;
+  now: number;
+  confirming: boolean;
+  onConfirming: (confirming: boolean) => void;
+  onRevoke: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const panelId = `worker-panel-${worker.id}`;
+  return (
+    <li className="worker-card">
+      <div className="worker-card-bar">
+        <button
+          type="button"
+          id={`worker-header-${worker.id}`}
+          className="worker-card-header"
+          aria-expanded={open}
+          aria-controls={open ? panelId : undefined}
+          onClick={() => setOpen(!open)}
+        >
+          <strong>{worker.name}</strong>
+          <span className="muted">{statusLine(worker, now)}</span>
+        </button>
+        {!worker.revokedAt &&
+          (confirming ? (
+            <span className="actions">
+              <button
+                type="button"
+                className="danger"
+                aria-label={`Confirm revoke ${worker.name}`}
+                onClick={onRevoke}
+              >
+                Confirm revoke
+              </button>
+              <button
+                type="button"
+                aria-label={`Keep ${worker.name}`}
+                onClick={() => onConfirming(false)}
+              >
+                Keep
+              </button>
+            </span>
+          ) : (
+            <button
+              type="button"
+              id={`worker-revoke-${worker.id}`}
+              className="danger"
+              aria-label={`Revoke ${worker.name}`}
+              onClick={() => onConfirming(true)}
+            >
+              Revoke
+            </button>
+          ))}
+      </div>
+      {open && (
+        <div id={panelId} className="worker-card-panel">
+          <h4>Capabilities</h4>
+          {worker.capabilities.length === 0 ? (
+            <p className="muted">None reported</p>
+          ) : (
+            <ul>
+              {worker.capabilities.map((c) => (
+                <li key={c}>{c}</li>
+              ))}
+            </ul>
+          )}
+          <BasePrompts prompts={worker.prompts} />
+        </div>
+      )}
+    </li>
   );
 }
 
 export function WorkersScreen() {
   const client = useClient();
   const queryClient = useQueryClient();
-  const [name, setName] = useState("");
   const [errors, setErrors] = useState<string[]>([]);
   const [confirming, setConfirming] = useState<string | null>(null);
-  const [created, setCreated] = useState<WorkerTokenCreated | null>(null);
+  const [refocus, setRefocus] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), TICK_MS);
+    return () => clearInterval(timer);
+  }, []);
+  useEffect(() => {
+    if (!refocus) return;
+    document.getElementById(refocus)?.focus();
+    setRefocus(null);
+  }, [refocus]);
 
   const workers = useQuery({
     queryKey: ["workers"],
@@ -34,29 +130,12 @@ export function WorkersScreen() {
   });
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["workers"] });
 
-  const create = (e: FormEvent) => {
-    e.preventDefault();
-    return guarded(
-      async () => {
-        setErrors([]);
-        const parsed = CreateWorkerBodySchema.safeParse({ name });
-        if (!parsed.success) return setErrors(uniq(parsed.error.issues.map(issueLine)));
-        const res = await client.workers.$post({ json: parsed.data });
-        if (res.status === 409) return setErrors(["A worker with that name already exists."]);
-        if (!res.ok) return setErrors(await failureLines(res, "Could not create the worker."));
-        setCreated(await unwrap<WorkerTokenCreated>(res));
-        setName("");
-        await refresh();
-      },
-      (msg) => setErrors([msg]),
-    );
-  };
-
   const revoke = (id: string) =>
     guarded(
       async () => {
         setErrors([]);
         setConfirming(null);
+        setRefocus(`worker-header-${id}`);
         const res = await client.workers[":id"].revoke.$post({ param: { id } });
         if (!res.ok) return setErrors(["Could not revoke the worker."]);
         await refresh();
@@ -64,83 +143,50 @@ export function WorkersScreen() {
       (msg) => setErrors([msg]),
     );
 
+  const list = workers.data ?? [];
+  const groups = [
+    { title: "Active", empty: "No active workers", items: list.filter((w) => w.active) },
+    {
+      title: "Inactive",
+      empty: "No inactive workers",
+      items: list.filter((w) => !w.active),
+    },
+  ];
+
   return (
     <section>
       <h2>Workers</h2>
-      <form className="row" onSubmit={create}>
-        <label>
-          Worker name
-          <input value={name} onChange={(e) => setName(e.target.value)} required />
-        </label>
-        <button type="submit">Create worker</button>
-      </form>
       {errors.map((msg) => (
         <p key={msg} className="error">
           {msg}
         </p>
       ))}
-      {created && (
-        <div className="token-box" role="status">
-          <p>Copy this token now. It won't be shown again.</p>
-          <input readOnly value={created.token} aria-label="Worker token" />
-          <button type="button" onClick={() => navigator.clipboard?.writeText(created.token)}>
-            Copy
-          </button>
-          <button type="button" onClick={() => setCreated(null)}>
-            Dismiss
-          </button>
-        </div>
-      )}
       {workers.isError && <p className="error">Could not load workers.</p>}
-      <table>
-        <thead>
-          <tr>
-            <th>Name</th>
-            <th>Capabilities</th>
-            <th>Last seen</th>
-            <th>Revoked</th>
-            <th />
-          </tr>
-        </thead>
-        <tbody>
-          {workers.data?.map((w) => (
-            <Fragment key={w.id}>
-              <tr>
-                <td>{w.name}</td>
-                <td>{w.capabilities.join(", ")}</td>
-                <td>{w.lastSeenAt ?? "never"}</td>
-                <td>{w.revokedAt ? "revoked" : "no"}</td>
-                <td>
-                  {!w.revokedAt &&
-                    (confirming === w.id ? (
-                      <>
-                        <button type="button" className="danger" onClick={() => revoke(w.id)}>
-                          Confirm revoke
-                        </button>
-                        <button type="button" onClick={() => setConfirming(null)}>
-                          Keep
-                        </button>
-                      </>
-                    ) : (
-                      <button
-                        type="button"
-                        aria-label={`Revoke ${w.name}`}
-                        onClick={() => setConfirming(w.id)}
-                      >
-                        Revoke
-                      </button>
-                    ))}
-                </td>
-              </tr>
-              <tr>
-                <td colSpan={5}>
-                  <BasePrompts prompts={w.prompts} />
-                </td>
-              </tr>
-            </Fragment>
-          ))}
-        </tbody>
-      </table>
+      {workers.data &&
+        groups.map((g) => (
+          <section key={g.title} aria-label={g.title}>
+            <h3>{g.title}</h3>
+            {g.items.length === 0 ? (
+              <p className="muted">{g.empty}</p>
+            ) : (
+              <ul className="worker-list">
+                {g.items.map((w) => (
+                  <WorkerCard
+                    key={w.id}
+                    worker={w}
+                    now={now}
+                    confirming={confirming === w.id}
+                    onConfirming={(on) => {
+                      setConfirming(on ? w.id : null);
+                      if (!on) setRefocus(`worker-revoke-${w.id}`);
+                    }}
+                    onRevoke={() => revoke(w.id)}
+                  />
+                ))}
+              </ul>
+            )}
+          </section>
+        ))}
     </section>
   );
 }

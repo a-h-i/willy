@@ -4,149 +4,209 @@ import userEvent from "@testing-library/user-event";
 import { WorkersScreen } from "../src/routes/workers";
 import { renderWithClient, reply } from "./helpers";
 
-const ID = "6f1c2b0e-1d6a-4a7e-9a55-0d0c2f4b8a11";
-const worker = (revokedAt: string | null) => ({
-  id: ID,
-  name: "laptop",
+type Prompt = { task: string; version: string; template: string };
+const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+let seq = 0;
+const worker = (
+  name: string,
+  over: {
+    lastSeenAt?: string | null;
+    revokedAt?: string | null;
+    active?: boolean;
+    prompts?: Prompt[];
+  } = {},
+) => ({
+  id: `6f1c2b0e-1d6a-4a7e-9a55-0d0c2f4b8a${String(++seq).padStart(2, "0")}`,
+  name,
   createdAt: "2026-01-01T00:00:00.000Z",
-  lastSeenAt: null,
-  revokedAt,
+  lastSeenAt: ago(60_000) as string | null,
+  active: true,
+  revokedAt: null as string | null,
   capabilities: ["browser"],
-  prompts: [] as { task: string; version: string; template: string }[],
+  prompts: [] as Prompt[],
+  ...over,
 });
 
-describe("workers screen", () => {
-  test("new token is shown once", async () => {
-    const list = mock(async () => reply(200, [worker(null)]));
-    const create = mock(async () =>
-      reply(201, { id: ID, name: "laptop", token: "secret-token-123", createdAt: "x" }),
-    );
-    renderWithClient(<WorkersScreen />, {
-      workers: { $get: list, $post: create },
-    });
-    const user = userEvent.setup();
-
-    await user.type(await screen.findByLabelText("Worker name"), "laptop");
-    await user.click(screen.getByRole("button", { name: "Create worker" }));
-
-    expect(await screen.findByDisplayValue("secret-token-123")).toBeTruthy();
-    expect(screen.getByText("Copy this token now. It won't be shown again.")).toBeTruthy();
-
-    await user.click(screen.getByRole("button", { name: "Dismiss" }));
-    expect(screen.queryByDisplayValue("secret-token-123")).toBeNull();
-    expect(document.body.textContent).not.toContain("secret-token-123");
-    await waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(1));
-    expect(document.body.textContent).not.toContain("secret-token-123");
+const render = (workers: object[], extra: object = {}) =>
+  renderWithClient(<WorkersScreen />, {
+    workers: { $get: mock(async () => reply(200, workers)), ...extra },
   });
 
-  test("revoke marks the worker revoked", async () => {
+const section = (name: string) => screen.getByRole("region", { name });
+
+describe("workers sections", () => {
+  test("fresh workers are active; revoked and stale ones are inactive", async () => {
+    render([
+      worker("fresh-loft"),
+      worker("revoked-loman", { revokedAt: "2026-02-01T00:00:00.000Z", active: false }),
+      worker("stale-biff", { lastSeenAt: ago(11 * 60_000), active: false }),
+      worker("never-happy", { lastSeenAt: null, active: false }),
+    ]);
+
+    await screen.findByText("fresh-loft");
+    const active = within(section("Active"));
+    const inactive = within(section("Inactive"));
+    expect(active.getByText("fresh-loft")).toBeTruthy();
+    expect(active.queryByText("revoked-loman")).toBeNull();
+    expect(active.queryByText("stale-biff")).toBeNull();
+    expect(inactive.getByText("revoked-loman")).toBeTruthy();
+    expect(inactive.getByText("stale-biff")).toBeTruthy();
+    expect(inactive.getByText("never-happy")).toBeTruthy();
+  });
+
+  test("a worker whose refetched active flag turns false moves to Inactive", async () => {
+    const w = worker("fresh-loft");
+    let alive = true;
+    const list = mock(async () => reply(200, [{ ...w, active: alive }]));
+    renderWithClient(<WorkersScreen />, { workers: { $get: list } });
+
+    await waitFor(() => expect(within(section("Active")).getByText("fresh-loft")).toBeTruthy());
+    alive = false;
+
+    await waitFor(() => expect(within(section("Inactive")).getByText("fresh-loft")).toBeTruthy(), {
+      timeout: 4000,
+    });
+    expect(within(section("Active")).queryByText("fresh-loft")).toBeNull();
+  });
+
+  test("an empty section says so", async () => {
+    render([worker("fresh-loft")]);
+
+    await screen.findByText("fresh-loft");
+    expect(within(section("Inactive")).getByText("No inactive workers")).toBeTruthy();
+    expect(within(section("Active")).queryByText("No active workers")).toBeNull();
+  });
+
+  test("the status line shows last seen and the revoked date", async () => {
+    render([worker("revoked-loman", { revokedAt: "2026-02-01T00:00:00.000Z", active: false })]);
+
+    expect(await screen.findByText(/Last seen 1m ago/)).toBeTruthy();
+    expect(screen.getByText(/Revoked 2026-02-01/)).toBeTruthy();
+  });
+
+  test("no create form or token box is rendered", async () => {
+    render([worker("fresh-loft")]);
+
+    await screen.findByText("fresh-loft");
+    expect(screen.queryByRole("button", { name: "Create worker" })).toBeNull();
+    expect(screen.queryByLabelText("Worker name")).toBeNull();
+    expect(screen.queryByLabelText("Worker token")).toBeNull();
+  });
+});
+
+describe("worker card accordion", () => {
+  test("is collapsed by default and expands to capabilities and prompts", async () => {
+    const withPrompt = worker("fresh-loft", {
+      prompts: [{ task: "qualify", version: "qualify-v2", template: "Judge {{guidance}}" }],
+    });
+    render([withPrompt]);
+    const user = userEvent.setup();
+
+    const header = await screen.findByRole("button", { name: /^fresh-loft/ });
+    expect(header.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("Judge {{guidance}}")).toBeNull();
+
+    await user.click(header);
+
+    expect(header.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("browser")).toBeTruthy();
+    expect(screen.getByText("qualify · qualify-v2")).toBeTruthy();
+    const pre = screen.getByText("Judge {{guidance}}");
+    expect(pre.tagName).toBe("PRE");
+    expect(screen.queryAllByRole("textbox")).toEqual([]);
+
+    await user.click(header);
+    expect(header.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("Judge {{guidance}}")).toBeNull();
+  });
+
+  test("a worker with no prompts says so", async () => {
+    render([worker("fresh-loft")]);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: /^fresh-loft/ }));
+
+    expect(screen.getByText("No base prompts reported")).toBeTruthy();
+  });
+});
+
+describe("revoke", () => {
+  test("only non-revoked workers have a Revoke button", async () => {
+    render([
+      worker("fresh-loft"),
+      worker("stale-biff", { lastSeenAt: ago(11 * 60_000), active: false }),
+      worker("revoked-loman", { revokedAt: "2026-02-01T00:00:00.000Z", active: false }),
+    ]);
+
+    await screen.findByText("fresh-loft");
+    expect(screen.getByRole("button", { name: "Revoke fresh-loft" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Revoke stale-biff" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Revoke revoked-loman" })).toBeNull();
+  });
+
+  test("revoking asks for confirmation, then moves the worker to Inactive", async () => {
+    const w = worker("fresh-loft");
     let revoked = false;
     const list = mock(async () =>
-      reply(200, [worker(revoked ? "2026-02-01T00:00:00.000Z" : null)]),
+      reply(200, [revoked ? { ...w, revokedAt: "2026-02-01T00:00:00.000Z", active: false } : w]),
     );
     const revoke = mock(async () => {
       revoked = true;
       return reply(204);
     });
     renderWithClient(<WorkersScreen />, {
-      workers: { $get: list, $post: mock(), ":id": { revoke: { $post: revoke } } },
+      workers: { $get: list, ":id": { revoke: { $post: revoke } } },
     });
     const user = userEvent.setup();
 
-    await user.click(await screen.findByRole("button", { name: "Revoke laptop" }));
+    await user.click(await screen.findByRole("button", { name: "Revoke fresh-loft" }));
     expect(revoke).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: "Confirm revoke" }));
+    await user.click(screen.getByRole("button", { name: "Confirm revoke fresh-loft" }));
 
-    await waitFor(() => expect(screen.getByText("revoked")).toBeTruthy());
-    expect(revoke).toHaveBeenCalledWith({ param: { id: ID } });
-    expect(screen.queryByRole("button", { name: "Revoke laptop" })).toBeNull();
+    await waitFor(() => expect(within(section("Inactive")).getByText("fresh-loft")).toBeTruthy());
+    expect(revoke).toHaveBeenCalledWith({ param: { id: w.id } });
+    expect(screen.queryByRole("button", { name: "Revoke fresh-loft" })).toBeNull();
+  });
+
+  test("focus returns to the card's Revoke button after Keep", async () => {
+    render([worker("fresh-loft")]);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Revoke fresh-loft" }));
+    await user.click(screen.getByRole("button", { name: "Keep fresh-loft" }));
+
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Revoke fresh-loft" }));
+  });
+
+  test("Keep cancels the revoke", async () => {
+    const revoke = mock(async () => reply(204));
+    render([worker("fresh-loft")], { ":id": { revoke: { $post: revoke } } });
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Revoke fresh-loft" }));
+    await user.click(screen.getByRole("button", { name: "Keep fresh-loft" }));
+
+    expect(screen.getByRole("button", { name: "Revoke fresh-loft" })).toBeTruthy();
+    expect(revoke).not.toHaveBeenCalled();
+  });
+
+  test("a failed revoke shows an error line", async () => {
+    const revoke = mock(async () => reply(500));
+    render([worker("fresh-loft")], { ":id": { revoke: { $post: revoke } } });
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Revoke fresh-loft" }));
+    await user.click(screen.getByRole("button", { name: "Confirm revoke fresh-loft" }));
+
+    expect(await screen.findByText("Could not revoke the worker.")).toBeTruthy();
   });
 });
 
 describe("workers polling", () => {
   test("the list refreshes on its own", async () => {
     const list = mock(async () => reply(200, []));
-    renderWithClient(<WorkersScreen />, { workers: { $get: list, $post: mock() } });
+    renderWithClient(<WorkersScreen />, { workers: { $get: list } });
 
     await waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(1), { timeout: 4000 });
-  });
-});
-
-describe("revoke confirmation", () => {
-  test("Keep cancels the revoke", async () => {
-    const revoke = mock(async () => reply(204));
-    renderWithClient(<WorkersScreen />, {
-      workers: {
-        $get: mock(async () => reply(200, [worker(null)])),
-        $post: mock(),
-        ":id": { revoke: { $post: revoke } },
-      },
-    });
-    const user = userEvent.setup();
-
-    await user.click(await screen.findByRole("button", { name: "Revoke laptop" }));
-    await user.click(screen.getByRole("button", { name: "Keep" }));
-
-    expect(screen.getByRole("button", { name: "Revoke laptop" })).toBeTruthy();
-    expect(revoke).not.toHaveBeenCalled();
-  });
-});
-
-describe("workers screen failures", () => {
-  test("a failed revoke shows an error line", async () => {
-    const revoke = mock(async () => reply(500));
-    renderWithClient(<WorkersScreen />, {
-      workers: {
-        $get: mock(async () => reply(200, [worker(null)])),
-        $post: mock(),
-        ":id": { revoke: { $post: revoke } },
-      },
-    });
-    const user = userEvent.setup();
-
-    await user.click(await screen.findByRole("button", { name: "Revoke laptop" }));
-    await user.click(screen.getByRole("button", { name: "Confirm revoke" }));
-
-    expect(await screen.findByText("Could not revoke the worker.")).toBeTruthy();
-  });
-
-  test("an empty worker name is rejected before posting", async () => {
-    const create = mock(async () => reply(201, {}));
-    renderWithClient(<WorkersScreen />, {
-      workers: { $get: mock(async () => reply(200, [])), $post: create },
-    });
-    const user = userEvent.setup();
-
-    await user.type(await screen.findByLabelText("Worker name"), "   ");
-    await user.click(screen.getByRole("button", { name: "Create worker" }));
-
-    expect(await screen.findByText(/^name:/)).toBeTruthy();
-    expect(create).not.toHaveBeenCalled();
-  });
-
-  test("each worker's base prompts show read-only with task and version", async () => {
-    const withPrompt = {
-      ...worker(null),
-      prompts: [{ task: "qualify", version: "qualify-v2", template: "Judge {{guidance}}" }],
-    };
-    renderWithClient(<WorkersScreen />, {
-      workers: { $get: mock(async () => reply(200, [withPrompt])), $post: mock() },
-    });
-
-    expect(await screen.findByText("Base prompts (1)")).toBeTruthy();
-    expect(screen.getByText("qualify · qualify-v2")).toBeTruthy();
-    const pre = screen.getByText("Judge {{guidance}}");
-    expect(pre.tagName).toBe("PRE");
-    const details = pre.closest("details") as HTMLElement;
-    expect(details.hasAttribute("open")).toBe(false);
-    expect(within(details).queryAllByRole("textbox")).toEqual([]);
-  });
-
-  test("a worker with no prompts says so", async () => {
-    renderWithClient(<WorkersScreen />, {
-      workers: { $get: mock(async () => reply(200, [worker(null)])), $post: mock() },
-    });
-
-    expect(await screen.findByText("No base prompts reported")).toBeTruthy();
   });
 });

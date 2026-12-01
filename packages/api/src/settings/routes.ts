@@ -1,5 +1,6 @@
 import { createRoute, type z } from "@hono/zod-openapi";
 import {
+  isWorkerActive,
   LlmSettingsSchema,
   type LlmStatus,
   LlmStatusSchema,
@@ -7,15 +8,12 @@ import {
   modelCapability,
   RankingWeightsSchema,
 } from "@willy/shared";
-import { and, count, eq, gt, isNull } from "drizzle-orm";
+import { and, count, eq } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { jobs, workers } from "../db/schema";
 import { ErrorSchema, invalidRequestResponse, newRouter } from "../http";
 import { llmResolver } from "../llm/resolve";
 import { getLlmSettings, getRankingWeights, putLlmSettings, putRankingWeights } from "./repo";
-
-/** How long after its last request a worker still counts as active. */
-const ACTIVE_WORKER_MS = 10 * 60_000;
 
 const json = <T extends z.ZodType>(description: string, schema: T) => ({
   description,
@@ -73,15 +71,16 @@ async function llmStatus(db: Db, now: Date): Promise<LlmStatus> {
     .where(and(eq(jobs.type, "qualify_fit"), eq(jobs.status, "queued")));
   const resolver = llmResolver(settings);
   const requirement = llmTaskRequirement("qualify");
-  const active = await db
-    .select({ capabilities: workers.capabilities, prompts: workers.prompts })
-    .from(workers)
-    .where(
-      and(
-        isNull(workers.revokedAt),
-        gt(workers.lastSeenAt, new Date(now.getTime() - ACTIVE_WORKER_MS)),
-      ),
-    );
+  const active = (
+    await db
+      .select({
+        capabilities: workers.capabilities,
+        prompts: workers.prompts,
+        lastSeenAt: workers.lastSeenAt,
+        revokedAt: workers.revokedAt,
+      })
+      .from(workers)
+  ).filter((w) => isWorkerActive(w, now));
   const offeredBy = active.filter((w) =>
     resolver.servableTasks(w.capabilities, w.prompts).includes(requirement),
   ).length;
