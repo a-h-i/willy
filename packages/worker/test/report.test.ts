@@ -1,0 +1,146 @@
+import { describe, expect, test } from "bun:test";
+import { WorkerReportSchema } from "@willy/shared";
+import { createLogger } from "@willy/shared/log";
+import { ApiClient } from "../src/client";
+import { discoverLlm } from "../src/llm/capabilities";
+import type { LlmProvider } from "../src/llm/provider";
+import { sendReports, startupReports } from "../src/report";
+
+const provider = (name: string, models: () => Promise<string[]>): LlmProvider => ({
+  name,
+  listModels: models,
+  generate: () => Promise.reject(new Error("unused")),
+});
+
+describe("startupReports", () => {
+  test("a missing tool becomes one tool_missing warning naming the tool", () => {
+    expect(startupReports({ missing: ["httpx", "dnsx"] }, { problems: [] })).toEqual([
+      {
+        level: "warning",
+        kind: "tool_missing",
+        message: "httpx not found on PATH or not the expected tool",
+      },
+      {
+        level: "warning",
+        kind: "tool_missing",
+        message: "dnsx not found on PATH or not the expected tool",
+      },
+    ]);
+  });
+
+  test("an unreachable provider is llm_unreachable; a reachable one without models is no_llm_models", async () => {
+    const llm = await discoverLlm(
+      [
+        provider("ollama", () => Promise.reject(new Error("connection refused"))),
+        provider("vllm", async () => []),
+        provider("odd", async () => ["has space"]),
+        provider("fine", async () => ["m"]),
+      ],
+      new AbortController().signal,
+    );
+    expect(startupReports({ missing: [] }, llm)).toEqual([
+      { level: "warning", kind: "llm_unreachable", message: "ollama unreachable" },
+      { level: "warning", kind: "no_llm_models", message: "vllm lists no models" },
+      { level: "warning", kind: "no_llm_models", message: "odd lists no models" },
+    ]);
+  });
+
+  test("every report is within the shared schema's bounds", () => {
+    const long = "x".repeat(900);
+    const reports = startupReports({ missing: [long] }, { problems: [] });
+    expect(reports.every((r) => WorkerReportSchema.safeParse(r).success)).toBe(true);
+  });
+});
+
+describe("sendReports", () => {
+  test("a failing report call is logged and the rest are still sent", async () => {
+    const lines: string[] = [];
+    const log = createLogger({
+      service: "willy-worker",
+      level: "debug",
+      write: (l) => lines.push(l),
+    });
+    const sent: string[] = [];
+    const client = {
+      report: async (r: { message: string }) => {
+        if (r.message === "b") throw new Error("api down");
+        sent.push(r.message);
+      },
+    };
+    const mk = (message: string) => ({ level: "warning", kind: "tool_missing", message }) as const;
+    await sendReports(client, [mk("a"), mk("b"), mk("c")], log);
+    expect(sent).toEqual(["a", "c"]);
+    const warns = lines.map((l) => JSON.parse(l)).filter((r) => r.level === 40);
+    expect(warns).toHaveLength(1);
+  });
+
+  test("a report the API never answers is abandoned after the timeout, and the next is still sent", async () => {
+    const log = createLogger({ service: "willy-worker", level: "debug", write: () => {} });
+    const seen: string[] = [];
+    const doFetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const req = new Request(input as Request, init);
+      const { message } = (await req.json()) as { message: string };
+      seen.push(message);
+      if (message === "hang") {
+        return new Promise<Response>((_res, reject) =>
+          req.signal.addEventListener("abort", () => reject(req.signal.reason)),
+        );
+      }
+      return new Response(null, { status: 204 });
+    }) as typeof fetch;
+    const client = new ApiClient("http://willy.example", "wly_t", doFetch);
+    const mk = (message: string) => ({ level: "warning", kind: "tool_missing", message }) as const;
+    await sendReports(client, [mk("hang"), mk("next")], log, { timeoutMs: 20 });
+    expect(seen).toEqual(["hang", "next"]);
+  });
+
+  test("a shutdown signal abandons a pending report", async () => {
+    const log = createLogger({ service: "willy-worker", level: "debug", write: () => {} });
+    const ctl = new AbortController();
+    const doFetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const req = new Request(input as Request, init);
+      return new Promise<Response>((_res, reject) =>
+        req.signal.addEventListener("abort", () => reject(req.signal.reason)),
+      );
+    }) as typeof fetch;
+    const client = new ApiClient("http://willy.example", "wly_t", doFetch);
+    const sending = sendReports(
+      client,
+      [{ level: "warning", kind: "tool_missing", message: "x" }],
+      log,
+      { signal: ctl.signal, timeoutMs: 60_000 },
+    );
+    ctl.abort();
+    await sending;
+  });
+
+  test("ApiClient.report posts to the API", async () => {
+    const calls: { url: string; body: unknown; auth: string | null }[] = [];
+    const doFetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const req = new Request(input as Request, init);
+      calls.push({
+        url: req.url,
+        body: await req.json(),
+        auth: req.headers.get("authorization"),
+      });
+      return new Response(null, { status: 204 });
+    }) as typeof fetch;
+    const client = new ApiClient("http://willy.example", "wly_t", doFetch);
+    await client.report({
+      level: "warning",
+      kind: "tool_missing",
+      message: "httpx not found on PATH or not the expected tool",
+    });
+    expect(calls).toEqual([
+      {
+        url: "http://willy.example/workers/report",
+        body: {
+          level: "warning",
+          kind: "tool_missing",
+          message: "httpx not found on PATH or not the expected tool",
+        },
+        auth: "Bearer wly_t",
+      },
+    ]);
+  });
+});

@@ -1,6 +1,6 @@
 import { createMiddleware } from "hono/factory";
 
-const WORKER_ROUTE = /^\/jobs\/(claim|[^/]+\/(heartbeat|result|fail))$/;
+const WORKER_ROUTE = /^\/(jobs\/(claim|[^/]+\/(heartbeat|result|fail))|workers\/report)$/;
 
 /** Splits `host[:port]` (IPv6 in brackets) into a lowercase host and an optional port. */
 function splitHost(value: string): { host: string; port?: string } {

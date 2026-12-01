@@ -7,7 +7,7 @@ export interface LogEnv {
 }
 
 const REQUEST_ID = /^[\w.-]{1,128}$/;
-const QUIET_ROUTE = /^\/(health|jobs\/claim|jobs\/:id\/)/;
+const QUIET_ROUTE = /^\/(health|jobs\/claim|jobs\/:id\/|workers\/report$)/;
 
 /** Sets `x-request-id`, `c.var.reqId` and `c.var.log`, and logs one `request` line per finished request. */
 export function requestLog(logger: Logger) {

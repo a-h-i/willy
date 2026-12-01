@@ -6,6 +6,7 @@ import {
   ClaimedJobSchema,
   type HeartbeatResponse,
   HeartbeatResponseSchema,
+  type WorkerReport,
 } from "@willy/shared";
 import { hc } from "hono/client";
 import { z } from "zod";
@@ -69,6 +70,14 @@ export class ApiClient {
   async fail(id: string, leaseToken: string, error: string): Promise<void> {
     await this.send("/jobs/:id/fail", () =>
       this.api.jobs[":id"].fail.$post({ param: { id }, json: { leaseToken, error } }),
+    );
+  }
+
+  async report(report: WorkerReport, signal?: AbortSignal): Promise<void> {
+    await this.send(
+      "/workers/report",
+      () => this.api.workers.report.$post({ json: report }, { init: { signal } }),
+      signal,
     );
   }
 

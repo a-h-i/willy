@@ -68,7 +68,7 @@ export function createApp({
   app.get("/health", (c) => c.json({ ok: true }));
 
   const routed = app
-    .route("/", workerRoutes(db, now))
+    .route("/", workerRoutes(db, now, { issues }))
     .route("/", serviceRoutes(db, now))
     .route("/", leadRoutes(db, now))
     .route("/", settingsRoutes(db, now))

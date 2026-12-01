@@ -46,13 +46,13 @@ async function probe(tool: ToolSpec, env: Env): Promise<boolean> {
   }
 }
 
-/** Capabilities this machine can offer: working tools on PATH, `cred:github` with a token, and `net`. */
-export async function discoverTools(env: Env): Promise<Capability[]> {
-  const found = await Promise.all(
-    TOOLS.map(async (t) => ((await probe(t, env)) ? t.capability : null)),
-  );
-  const caps = found.filter((c): c is Capability => c !== null);
-  if (env.WILLY_GITHUB_TOKEN) caps.push("cred:github");
-  caps.push("net");
-  return caps;
+/** Capabilities this machine can offer (working tools on PATH, `cred:github` with a token, `net`) and the binaries that are missing or not the expected tool. */
+export async function discoverTools(
+  env: Env,
+): Promise<{ capabilities: Capability[]; missing: string[] }> {
+  const probed = await Promise.all(TOOLS.map(async (t) => ({ tool: t, ok: await probe(t, env) })));
+  const capabilities = probed.filter((p) => p.ok).map((p) => p.tool.capability);
+  if (env.WILLY_GITHUB_TOKEN) capabilities.push("cred:github");
+  capabilities.push("net");
+  return { capabilities, missing: probed.filter((p) => !p.ok).map((p) => p.tool.bin) };
 }

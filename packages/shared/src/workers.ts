@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CapabilitySchema } from "./capabilities";
+import { IssueLevelSchema } from "./issues";
 import { BasePromptSchema } from "./llm";
 
 /** How long after its last request a worker still counts as active. */
@@ -25,3 +26,16 @@ export const WorkerSchema = z.object({
   prompts: z.array(BasePromptSchema),
 });
 export type WorkerInfo = z.infer<typeof WorkerSchema>;
+
+export const WORKER_REPORT_MAX_MESSAGE = 500;
+
+export const WorkerReportKindSchema = z.enum(["tool_missing", "llm_unreachable", "no_llm_models"]);
+export type WorkerReportKind = z.infer<typeof WorkerReportKindSchema>;
+
+/** A problem a worker found about itself, sent to the API with its token. */
+export const WorkerReportSchema = z.object({
+  level: IssueLevelSchema,
+  kind: WorkerReportKindSchema,
+  message: z.string().trim().min(1).max(WORKER_REPORT_MAX_MESSAGE),
+});
+export type WorkerReport = z.infer<typeof WorkerReportSchema>;
