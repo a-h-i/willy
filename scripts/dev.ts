@@ -84,7 +84,7 @@ try {
   await runOnce("token", ["bun", "packages/api/src/dev-worker-token.ts", envFile]);
   const token = readFileSync(envFile, "utf8").match(/^WILLY_WORKER_TOKEN=(.+)$/m)?.[1];
   if (!token) throw new Error("no worker token in .env.local");
-  start("worker", ["bun", "packages/worker/src/index.ts"], {
+  start("worker", ["mise", "exec", "--", "bun", "packages/worker/src/index.ts"], {
     WILLY_API_URL: apiUrl,
     WILLY_WORKER_TOKEN: token,
   });

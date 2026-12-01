@@ -52,6 +52,15 @@ The dashboard routes answer only to the hosts `127.0.0.1`, `localhost`, `[::1]` 
 
 `mise install` pins the tools (and prepares the trafilatura environment) the worker's enrichment steps use: `httpx`, `dnsx` and `subfinder` (ProjectDiscovery), plus `uv` for `tools/trafilatura`, a small Python project behind the `willy-trafilatura` launcher in `tools/bin` (on `PATH` through mise). At start the worker checks which of them run and offers `tool:<name>` for each, `cred:github` when `WILLY_GITHUB_TOKEN` is set, and `net`. `WILLY_LIVE_TESTS=1 bun run test` also runs a smoke test against the real tools.
 
+## Discover & enrich
+
+Sources find companies; enrichers then fill in their signals (DNS, HTTP, pages, subdomains, GitHub). Every built-in source is seeded disabled. To use one, open Sources in the dashboard, set its limits (for example "max new per run"), enable it and press Run now. Companies and their signals appear under Companies; the Jobs screen shows each enrichment step.
+
+- Tools: `mise install` prepares `httpx`, `dnsx`, `subfinder` and the trafilatura environment (see Worker tools). A step whose tool is missing on the worker stays queued until a worker that has it claims it.
+- `WILLY_GITHUB_TOKEN` (optional): a free GitHub personal access token with no scopes (public data only). Set it where the worker runs to enable the github step; without it those jobs stay queued.
+- `WILLY_LIVE_TESTS=1 bun run test` also runs opt-in smoke tests against the real tools and sites (the github one needs the token).
+- Politeness: the crawler sends an honest User-Agent, obeys `robots.txt`, fetches at most 10 pages per company and makes at most 1 request per second per host.
+
 ## Checks
 
 ```sh
