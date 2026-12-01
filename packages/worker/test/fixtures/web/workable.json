@@ -2,6 +2,12 @@
   "name": "Acme Example",
   "description": null,
   "jobs": [
-    { "title": "Platform Engineer", "city": "Exampleville", "state": "", "country": "Exampleland" }
+    {
+      "title": "Platform Engineer",
+      "url": "https://apply.workable.com/acme/j/plat1",
+      "city": "Exampleville",
+      "state": "",
+      "country": "Exampleland"
+    }
   ]
 }

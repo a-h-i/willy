@@ -2,7 +2,7 @@ import { JOBS, type Signal } from "@willy/shared";
 import type { z } from "zod";
 import type { ToolCtx } from "../../tools/ctx";
 import { dnsx } from "../../tools/dnsx";
-import { hostingFromCname, stamper } from "./common";
+import { clip, cnameEvidence, hostingFromCname, stamper } from "./common";
 import { allMatches, firstMatch, MX_RULES, NS_RULES, TXT_RULES } from "./rules";
 
 type Job = (typeof JOBS)["enrich_dns"];
@@ -23,11 +23,12 @@ export async function enrichDns(
   const once = (key: string) => !seen.has(key) && seen.add(key);
 
   for (const mx of records.mx) {
-    const rule = firstMatch(MX_RULES, mx);
+    const rule = firstMatch(MX_RULES, mx.host);
     if (rule && once(`mx:${rule.provider}`)) {
       signals.push({
         type: "mx_provider",
         ...stamp(apex, rule.strength),
+        evidence: clip(`MX ${mx.priority ? `${mx.priority} ` : ""}${mx.host}`),
         value: { provider: rule.provider },
       });
     }
@@ -38,6 +39,7 @@ export async function enrichDns(
         signals.push({
           type: "txt_vendor",
           ...stamp(apex, rule.strength),
+          evidence: clip(txt),
           value: { vendor: rule.provider },
         });
       }
@@ -49,19 +51,26 @@ export async function enrichDns(
       signals.push({
         type: "dns_host",
         ...stamp(apex, rule.strength),
+        evidence: clip(`NS ${ns}`),
         value: { provider: rule.provider },
       });
     }
   }
   for (const { host, target } of records.cname) {
     const url = `https://${host}`;
-    signals.push({ type: "cname_target", ...stamp(url, "medium"), value: { host, target } });
-    const hosting = hostingFromCname(target);
+    signals.push({
+      type: "cname_target",
+      ...stamp(url, "medium"),
+      evidence: clip(cnameEvidence(host, target)),
+      value: { host, target },
+    });
+    const hosting = hostingFromCname(host, target);
     if (hosting && once(`hosting:${hosting.provider}`)) {
       signals.push({
         type: "hosting",
         ...stamp(url, hosting.strength),
-        value: { provider: hosting.provider, evidence: hosting.evidence },
+        evidence: clip(hosting.evidence),
+        value: { provider: hosting.provider },
       });
     }
   }

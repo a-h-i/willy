@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { JOBS, type JobType, type Signal } from "@willy/shared";
 import { and, eq, getTableColumns, inArray } from "drizzle-orm";
+import { companyDetail } from "../src/companies/detail";
 import type { Db } from "../src/db/client";
 import { companies, companyPages, jobs, signalFirstSeen, signals } from "../src/db/schema";
+import { completedSteps } from "../src/enrich/appliers";
 import { appliers } from "../src/jobs/appliers";
 import { claim, complete, enqueue } from "../src/jobs/queue";
 import { createWorkerToken } from "../src/workers/tokens";
@@ -297,6 +299,28 @@ describe("enrichment appliers", () => {
     ]);
   });
 
+  test("evidence round-trips through the applier", async () => {
+    const acme = await createCompany("acme.com", "Acme");
+    await runStep(
+      "enrich_dns",
+      { domain: "acme.com" },
+      {
+        signals: [{ ...sig("dns", "mx_provider", "Google"), evidence: "MX 10 aspmx.l.google.com" }],
+      },
+    );
+
+    expect(await signalsOf(acme.id)).toMatchObject([{ evidence: "MX 10 aspmx.l.google.com" }]);
+    const detail = await companyDetail(db, acme.id);
+    expect(detail?.signals[0]?.signals[0]?.evidence).toBe("MX 10 aspmx.l.google.com");
+  });
+
+  test("a step with zero signals is recorded as completed", async () => {
+    const acme = await createCompany("acme.com", "Acme");
+    await runStep("enrich_dns", { domain: "acme.com" }, { signals: [] });
+
+    expect(await db.transaction((tx) => completedSteps(tx, acme.id))).toEqual({ dns: t });
+  });
+
   test("duplicate signals in one result store once", async () => {
     const acme = await createCompany("acme.com", "Acme");
     await runStep(
@@ -316,7 +340,8 @@ describe("enrichment appliers", () => {
     const hosting = (step: Signal["step"]): Signal => ({
       ...sig(step, "tech", ""),
       type: "hosting",
-      value: { provider: "Vercel", evidence: step },
+      evidence: step,
+      value: { provider: "Vercel" },
     });
     await runStep("enrich_dns", { domain: "acme.com" }, { signals: [hosting("dns")] });
     await runStep(

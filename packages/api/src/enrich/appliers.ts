@@ -1,6 +1,6 @@
 import { type EnrichStep, JOBS, type PageKind, type Signal, signalKey } from "@willy/shared";
 import { and, eq } from "drizzle-orm";
-import { companies, companyPages, signalFirstSeen, signals } from "../db/schema";
+import { companies, companyPages, enrichSteps, signalFirstSeen, signals } from "../db/schema";
 import type { AppliedJob } from "../jobs/appliers";
 import type { Tx } from "../jobs/queue";
 import { continueAfterHttp, continueAfterPages } from "./chain";
@@ -36,6 +36,7 @@ async function replaceSignals(
     strength: s.strength,
     observedAt: new Date(s.observedAt),
     key,
+    evidence: s.evidence ?? null,
     jobId: job.id,
   }));
   if (rows.length > 0) {
@@ -45,7 +46,23 @@ async function replaceSignals(
       .values(rows.map((r) => ({ companyId: r.companyId, key: r.key, firstSeenAt: r.observedAt })))
       .onConflictDoNothing();
   }
+  await tx
+    .insert(enrichSteps)
+    .values({ companyId: company.id, step, completedAt: now })
+    .onConflictDoUpdate({
+      target: [enrichSteps.companyId, enrichSteps.step],
+      set: { completedAt: now },
+    });
   await tx.update(companies).set({ lastEnrichedAt: now }).where(eq(companies.id, company.id));
+}
+
+/** When each enrichment step last completed for the company. */
+export async function completedSteps(
+  tx: Tx,
+  companyId: string,
+): Promise<Partial<Record<EnrichStep, Date>>> {
+  const rows = await tx.select().from(enrichSteps).where(eq(enrichSteps.companyId, companyId));
+  return Object.fromEntries(rows.map((r) => [r.step, r.completedAt]));
 }
 
 async function replacePages(

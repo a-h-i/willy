@@ -143,7 +143,10 @@ function CompanyView({ id }: { id: string }) {
                   // biome-ignore lint/suspicious/noArrayIndexKey: signals can repeat
                   <tr key={`${i}|${s.type}|${s.url}`}>
                     <td>{SIGNAL_LABELS[s.type]}</td>
-                    <td>{renderSignalValue(s)}</td>
+                    <td>
+                      {renderSignalValue(s)}
+                      {s.evidence && <small className="muted"> {s.evidence}</small>}
+                    </td>
                     <td>
                       <span className={`badge ${s.strength}`}>{s.strength}</span>
                     </td>

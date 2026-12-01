@@ -233,6 +233,54 @@ describe("jobs", () => {
     expect(requested.length).toBeLessThanOrEqual(12);
   });
 
+  test("a job post links to the posting, not the board", async () => {
+    const { fetch } = router({
+      "https://boards-api.greenhouse.io/v1/boards/acmeexample/jobs?content=true": json(
+        await fixture("greenhouse.json"),
+      ),
+    });
+    const out = await enrichJobs(jobsPayload, ctxOf(fetch));
+    expect(ofType(out.signals, "job_post").map((s) => s.url)).toEqual([
+      "https://boards.greenhouse.io/acmeexample/jobs/1",
+      "https://boards.greenhouse.io/acmeexample",
+    ]);
+    expect(ofType(out.signals, "job_post")[0]?.evidence).toBe(
+      "greenhouse board acmeexample, linked from the site",
+    );
+  });
+
+  test("a posting URL that is not http(s) falls back to the board page", async () => {
+    const body = JSON.stringify({
+      jobs: [{ title: "Engineer", absolute_url: "javascript:alert(1)", content: "" }],
+    });
+    const { fetch } = router({
+      "https://boards-api.greenhouse.io/v1/boards/acmeexample/jobs?content=true": json(body),
+    });
+    const out = await enrichJobs(jobsPayload, ctxOf(fetch));
+    expect(ofType(out.signals, "job_post").map((s) => s.url)).toEqual([
+      "https://boards.greenhouse.io/acmeexample",
+    ]);
+  });
+
+  test("a guessed-slug job post says so in its evidence", async () => {
+    const { fetch } = router({
+      "https://api.lever.co/v0/postings/acme?mode=json": json(await fixture("lever.json")),
+      "https://api.ashbyhq.com/posting-api/job-board/acme": json(await fixture("ashby.json")),
+      "https://apply.workable.com/api/v1/widget/accounts/acme": json(
+        await fixture("workable.json"),
+      ),
+    });
+    const out = await enrichJobs({ ...jobsPayload, careersLinks: [] }, ctxOf(fetch));
+    expect(ofType(out.signals, "job_post").map((s) => [s.url, s.evidence])).toEqual([
+      ["https://jobs.lever.co/acme/sre-1", "lever board acme, slug guessed from the name"],
+      ["https://jobs.ashbyhq.com/acme/sec-1", "ashby board acme, slug guessed from the name"],
+      [
+        "https://apply.workable.com/acme/j/plat1",
+        "workable board acme, slug guessed from the name",
+      ],
+    ]);
+  });
+
   test("reads lever, ashby and workable boards from guessed slugs", async () => {
     const { fetch } = router({
       "https://api.lever.co/v0/postings/acme?mode=json": json(await fixture("lever.json")),

@@ -48,15 +48,62 @@ describe("dns", () => {
     expect(values("cname_target")).toEqual([
       { host: "www.acme.example", target: "cname.vercel-dns.com" },
     ]);
-    expect(values("hosting")).toEqual([
-      { provider: "Vercel", evidence: "cname cname.vercel-dns.com" },
-    ]);
+    expect(values("hosting")).toEqual([{ provider: "Vercel" }]);
 
     const mx = out.signals.find((s) => s.type === "mx_provider");
     expect(mx).toMatchObject({ step: "dns", url: "https://acme.example", strength: "strong" });
     const spf = ofType(out.signals, "txt_vendor").find((s) => s.value.vendor === "SendGrid");
     expect(spf?.strength).toBe("medium");
     expect(new Date(mx?.observedAt ?? "").toISOString()).toBe(mx?.observedAt as string);
+  });
+
+  test("an MX signal carries its record", async () => {
+    const out = await enrichDns(
+      { domain: "acme.example" },
+      fake({ dnsx: await fixture("dnsx.jsonl") }),
+    );
+    expect(ofType(out.signals, "mx_provider")[0]?.evidence).toBe("MX 10 aspmx.l.google.com");
+    expect(ofType(out.signals, "dns_host")[0]?.evidence).toBe("NS ns1.awsdns-01.example.org");
+    expect(ofType(out.signals, "cname_target")[0]?.evidence).toBe(
+      "CNAME www.acme.example → cname.vercel-dns.com",
+    );
+    expect(ofType(out.signals, "hosting")[0]?.evidence).toBe(
+      "CNAME www.acme.example → cname.vercel-dns.com",
+    );
+  });
+
+  test("MX evidence takes the priority from the all lines", async () => {
+    const out = await enrichDns(
+      { domain: "acme.example" },
+      fake({ dnsx: await fixture("dnsx.jsonl") }),
+    );
+    expect(ofType(out.signals, "mx_provider")[0]?.evidence).toBe("MX 10 aspmx.l.google.com");
+  });
+
+  test("MX evidence without a priority has no double space", async () => {
+    const line = JSON.stringify({ host: "n.example", mx: ["aspmx.l.google.com"] });
+    const out = await enrichDns({ domain: "n.example" }, fake({ dnsx: line }));
+    expect(ofType(out.signals, "mx_provider")[0]?.evidence).toBe("MX aspmx.l.google.com");
+  });
+
+  test("a TXT vendor signal carries the matched record as evidence", async () => {
+    const out = await enrichDns(
+      { domain: "acme.example" },
+      fake({ dnsx: await fixture("dnsx.jsonl") }),
+    );
+    const evidence = (vendor: string) =>
+      ofType(out.signals, "txt_vendor").find((s) => s.value.vendor === vendor)?.evidence;
+    expect(evidence("Stripe")).toBe("stripe-verification=0f0f0f");
+    expect(evidence("SendGrid")).toBe("v=spf1 include:_spf.google.com include:sendgrid.net ~all");
+  });
+
+  test("a long TXT record is truncated to 500 characters", async () => {
+    const line = JSON.stringify({
+      host: "q.example",
+      txt: [`stripe-verification=${"a".repeat(600)}`],
+    });
+    const out = await enrichDns({ domain: "q.example" }, fake({ dnsx: line }));
+    expect(ofType(out.signals, "txt_vendor")[0]?.evidence).toHaveLength(500);
   });
 
   test("empty tool output gives no signals", async () => {
@@ -102,15 +149,20 @@ describe("http", () => {
     expect(calls[0]?.args.join(" ")).toContain("User-Agent: willy/");
 
     const hosting = ofType(out.signals, "hosting");
-    expect(hosting.map((s) => s.value)).toEqual([
-      { provider: "Vercel", evidence: "header x-vercel-id" },
-    ]);
+    expect(hosting.map((s) => s.value)).toEqual([{ provider: "Vercel" }]);
     expect(hosting[0]).toMatchObject({
       strength: "strong",
       step: "http",
       url: "https://acme.example",
     });
     expect(ofType(out.signals, "cdn").map((s) => s.value)).toEqual([{ provider: "cloudflare" }]);
+    expect(ofType(out.signals, "cdn")[0]?.evidence).toBe("cdn: cloudflare");
+    expect(ofType(out.signals, "tls_issuer")[0]?.evidence).toBe("TLS issuer: Example Trust");
+    expect(ofType(out.signals, "tech").map((s) => s.evidence)).toEqual([
+      "httpx tech: Next.js",
+      "httpx tech: React",
+      "httpx tech: Nginx:1.24.0",
+    ]);
     expect(ofType(out.signals, "tls_issuer").map((s) => s.value)).toEqual([
       { issuer: "Example Trust" },
     ]);
@@ -121,6 +173,14 @@ describe("http", () => {
     ]);
   });
 
+  test("a hosting header signal carries the header line", async () => {
+    const out = await enrichHttp(
+      { domain: "acme.example" },
+      fake({ httpx: await fixture("httpx.jsonl") }),
+    );
+    expect(ofType(out.signals, "hosting")[0]?.evidence).toBe("x-vercel-id: fra1::abcde-1");
+  });
+
   test("an http-only site is probed by bare host and reports its http url with ip-owner hosting", async () => {
     const calls: { cmd: string; args: string[]; stdin?: string }[] = [];
     const ctx = fake({ httpx: await fixture("httpx-http-only.jsonl") }, calls);
@@ -128,7 +188,7 @@ describe("http", () => {
     expect(calls[0]?.stdin).toBe("plain.example\n");
     expect(out.finalUrl).toBe("http://plain.example");
     expect(ofType(out.signals, "hosting")).toMatchObject([
-      { value: { provider: "AWS", evidence: "ip-owner aws" }, strength: "medium" },
+      { value: { provider: "AWS" }, evidence: "ip-owner aws", strength: "medium" },
     ]);
     expect(ofType(out.signals, "cdn")).toEqual([]);
   });

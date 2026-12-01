@@ -3,18 +3,14 @@ import {
   CompanyDetailSchema,
   CompanyListSchema,
   type CompanyRow,
-  type EnrichStep,
-  EnrichStepSchema,
-  SignalSchema,
   SignalTypeSchema,
 } from "@willy/shared";
 import { and, desc, eq, type SQL, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
-import { companies, companyPages, companySources, signals, sources } from "../db/schema";
+import { companies, companySources, signals, sources } from "../db/schema";
 import { startEnrichment } from "../enrich/chain";
 import { ErrorSchema, invalidRequestResponse, newRouter } from "../http";
-
-const STEP_ORDER = EnrichStepSchema.options;
+import { companyDetail } from "./detail";
 
 const ParamsSchema = z.object({ id: z.uuid() });
 const ListQuerySchema = z.object({
@@ -152,64 +148,8 @@ export function companyRoutes(db: Db, now: () => Date = () => new Date()) {
 
     .openapi(detailRoute, async (c) => {
       const { id } = c.req.valid("param");
-      const [company] = await db.select().from(companies).where(eq(companies.id, id));
-      if (!company) return c.json({ error: "not_found" }, 404);
-      const [links, signalRows, pages] = await Promise.all([
-        db
-          .select({
-            name: sources.name,
-            sourceUrl: companySources.sourceUrl,
-            facts: companySources.facts,
-          })
-          .from(companySources)
-          .innerJoin(sources, eq(sources.id, companySources.sourceId))
-          .where(eq(companySources.companyId, id))
-          .orderBy(sources.name),
-        db
-          .select()
-          .from(signals)
-          .where(eq(signals.companyId, id))
-          .orderBy(signals.observedAt, signals.id),
-        db
-          .select({
-            url: companyPages.url,
-            kind: companyPages.kind,
-            fetchedAt: companyPages.fetchedAt,
-            chars: sql<number>`char_length(${companyPages.text})`,
-          })
-          .from(companyPages)
-          .where(eq(companyPages.companyId, id))
-          .orderBy(companyPages.url),
-      ]);
-      const byStep = new Map<EnrichStep, z.infer<typeof SignalSchema>[]>();
-      for (const row of signalRows) {
-        const signal = SignalSchema.parse({
-          type: row.type,
-          step: row.step,
-          url: row.url,
-          observedAt: row.observedAt.toISOString(),
-          strength: row.strength,
-          value: row.value,
-        });
-        byStep.set(row.step, [...(byStep.get(row.step) ?? []), signal]);
-      }
-      return c.json(
-        {
-          id: company.id,
-          domain: company.domain,
-          name: company.name,
-          firstSeenAt: company.firstSeenAt.toISOString(),
-          lastSeenAt: company.lastSeenAt.toISOString(),
-          lastEnrichedAt: company.lastEnrichedAt?.toISOString() ?? null,
-          sources: links,
-          signals: STEP_ORDER.flatMap((step) => {
-            const group = byStep.get(step);
-            return group ? [{ step, signals: group }] : [];
-          }),
-          pages: pages.map((p) => ({ ...p, fetchedAt: p.fetchedAt.toISOString() })),
-        },
-        200,
-      );
+      const detail = await companyDetail(db, id);
+      return detail ? c.json(detail, 200) : c.json({ error: "not_found" }, 404);
     })
 
     .openapi(enrichRoute, async (c) => {

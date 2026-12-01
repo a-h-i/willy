@@ -14,6 +14,9 @@ export interface Hosting {
   strength: SignalStrength;
 }
 
+/** Caps evidence text at the signal schema's limit. */
+export const clip = (text: string) => text.slice(0, 500);
+
 /** Builds the fields every signal of one step and run shares. */
 export const stamper =
   (step: EnrichStep, observedAt: string) => (url: string, strength: SignalStrength) => ({
@@ -44,10 +47,18 @@ export const headerValue = (header: HttpxResult["header"], name: string): string
   return typeof value === "string" ? value : undefined;
 };
 
+export const cnameEvidence = (host: string, target: string) => `CNAME ${host} → ${target}`;
+
 /** Hosting providers evidenced by a CNAME target. */
-export const hostingFromCname = (target: string): Hosting | undefined => {
+export const hostingFromCname = (host: string, target: string): Hosting | undefined => {
   const rule = firstMatch(HOSTING_CNAME_RULES, target);
-  return rule && { provider: rule.provider, evidence: `cname ${target}`, strength: rule.strength };
+  return (
+    rule && {
+      provider: rule.provider,
+      evidence: cnameEvidence(host, target),
+      strength: rule.strength,
+    }
+  );
 };
 
 /** Hosting providers named by response headers and the server banner, deduplicated by provider. */
@@ -58,7 +69,7 @@ export function hostingFromResponse(r: HttpxResult): Hosting[] {
     if (value !== undefined && rule.match.test(value)) {
       found.push({
         provider: rule.provider,
-        evidence: `header ${rule.header.replaceAll("_", "-")}`,
+        evidence: clip(`${rule.header.replaceAll("_", "-")}: ${value}`),
         strength: rule.strength,
       });
     }
@@ -68,7 +79,7 @@ export function hostingFromResponse(r: HttpxResult): Hosting[] {
   if (byServer) {
     found.push({
       provider: byServer.provider,
-      evidence: `server ${server}`,
+      evidence: clip(`server: ${server}`),
       strength: byServer.strength,
     });
   }
@@ -76,7 +87,7 @@ export function hostingFromResponse(r: HttpxResult): Hosting[] {
     const owner = firstMatch(IP_OWNER_RULES, r.cdn_name);
     found.push({
       provider: owner?.provider ?? r.cdn_name,
-      evidence: `ip-owner ${r.cdn_name}`,
+      evidence: clip(`ip-owner ${r.cdn_name}`),
       strength: "medium",
     });
   }
@@ -90,5 +101,6 @@ export const hostingSignals = (
   hostingFromResponse(r).map((h) => ({
     type: "hosting",
     ...stamp(r.url, h.strength),
-    value: { provider: h.provider, evidence: h.evidence },
+    evidence: h.evidence,
+    value: { provider: h.provider },
   }));

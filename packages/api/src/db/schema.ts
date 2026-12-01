@@ -179,6 +179,7 @@ export const signals = pgTable(
     strength: text("strength").$type<SignalStrength>().notNull(),
     observedAt: timestamptz("observed_at").notNull().defaultNow(),
     key: text("key"),
+    evidence: text("evidence"),
     jobId: uuid("job_id"),
   },
   (t) => [
@@ -187,6 +188,18 @@ export const signals = pgTable(
       .on(t.companyId, t.step, t.key)
       .where(sql`${t.key} IS NOT NULL`),
   ],
+);
+
+export const enrichSteps = pgTable(
+  "enrich_steps",
+  {
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    step: text("step").$type<EnrichStep>().notNull(),
+    completedAt: timestamptz("completed_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.companyId, t.step] })],
 );
 
 export const signalFirstSeen = pgTable(

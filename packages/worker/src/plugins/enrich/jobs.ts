@@ -37,10 +37,13 @@ export const keywordsIn = (text: string) =>
 interface Posting {
   title: string;
   location?: string;
+  url?: string;
   text: string;
 }
 
 const str = z.string().nullish();
+const postingUrl = (url: string | null | undefined) =>
+  url && /^https?:\/\//i.test(url) ? url : undefined;
 
 const Greenhouse = z.object({
   jobs: z.array(
@@ -48,6 +51,7 @@ const Greenhouse = z.object({
       title: z.string(),
       location: z.object({ name: str }).nullish(),
       content: str,
+      absolute_url: str,
     }),
   ),
 });
@@ -55,17 +59,27 @@ const Lever = z.array(
   z.looseObject({
     text: z.string(),
     categories: z.looseObject({ location: str }).nullish(),
+    hostedUrl: str,
     descriptionPlain: str,
     additionalPlain: str,
     lists: z.array(z.looseObject({ text: str, content: str })).nullish(),
   }),
 );
 const Ashby = z.object({
-  jobs: z.array(z.looseObject({ title: z.string(), location: str, descriptionPlain: str })),
+  jobs: z.array(
+    z.looseObject({ title: z.string(), location: str, jobUrl: str, descriptionPlain: str }),
+  ),
 });
 const Workable = z.object({
   jobs: z.array(
-    z.looseObject({ title: z.string(), city: str, state: str, country: str, description: str }),
+    z.looseObject({
+      title: z.string(),
+      city: str,
+      state: str,
+      country: str,
+      url: str,
+      description: str,
+    }),
   ),
 });
 
@@ -86,6 +100,7 @@ const BOARDS: Record<
       Greenhouse.parse(json).jobs.map((j) => ({
         title: j.title,
         location: j.location?.name ?? undefined,
+        url: postingUrl(j.absolute_url),
         text: stripHtml(j.content ?? ""),
       })),
   },
@@ -96,6 +111,7 @@ const BOARDS: Record<
       Lever.parse(json).map((j) => ({
         title: j.text,
         location: j.categories?.location ?? undefined,
+        url: postingUrl(j.hostedUrl),
         text: join(
           j.descriptionPlain,
           ...(j.lists ?? []).map((l) => join(l.text, stripHtml(l.content ?? ""))),
@@ -110,6 +126,7 @@ const BOARDS: Record<
       Ashby.parse(json).jobs.map((j) => ({
         title: j.title,
         location: j.location ?? undefined,
+        url: postingUrl(j.jobUrl),
         text: j.descriptionPlain ?? "",
       })),
   },
@@ -120,6 +137,7 @@ const BOARDS: Record<
       Workable.parse(json).jobs.map((j) => ({
         title: j.title,
         location: join(j.city, j.state, j.country) || undefined,
+        url: postingUrl(j.url),
         text: stripHtml(j.description ?? ""),
       })),
   },
@@ -222,7 +240,10 @@ export async function enrichJobs(
         if (signals.length >= MAX_JOB_SIGNALS) break;
         signals.push({
           type: "job_post",
-          ...stamp(BOARDS[board].page(c.slug, c.eu), strength),
+          ...stamp(post.url ?? BOARDS[board].page(c.slug, c.eu), strength),
+          evidence: `${board} board ${c.slug}, ${
+            c.linked ? "linked from the site" : "slug guessed from the name"
+          }`,
           value: {
             board,
             title: post.title,

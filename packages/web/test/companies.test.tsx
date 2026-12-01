@@ -167,7 +167,8 @@ const detail = (overrides: Record<string, unknown> = {}) => ({
           url: "https://acme.io",
           observedAt: NOW,
           strength: "medium",
-          value: { provider: "Vercel", evidence: "header x-vercel-id" },
+          evidence: "x-vercel-id: fra1::abcde-1",
+          value: { provider: "Vercel" },
         },
         {
           type: "robots_disallowed",
@@ -209,10 +210,11 @@ describe("company detail", () => {
     expect(domain.getAttribute("target")).toBe("_blank");
 
     const http = screen.getByRole("region", { name: "http signals" });
-    expect(within(http).getByText("Vercel (header x-vercel-id)")).toBeTruthy();
+    expect(within(http).getByText("Vercel")).toBeTruthy();
+    expect(within(http).getByText("x-vercel-id: fra1::abcde-1")).toBeTruthy();
     expect(within(http).getByText("medium")).toBeTruthy();
     const link = within(http).getByRole("link", {
-      name: "evidence for Hosting: Vercel (header x-vercel-id)",
+      name: "evidence for Hosting: Vercel",
     });
     expect(link.getAttribute("href")).toBe("https://acme.io");
     expect(within(http).getByText("javascript:alert(1)").closest("a")).toBeNull();

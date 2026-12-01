@@ -11,10 +11,11 @@ const DnsxLine = z.looseObject({
   txt: list,
   ns: list,
   cname: list,
+  all: list,
 });
 
 export interface DnsxResult {
-  mx: string[];
+  mx: { priority: string; host: string }[];
   txt: string[];
   ns: string[];
   cname: { host: string; target: string }[];
@@ -30,6 +31,15 @@ const hostName = (value: string) =>
 /** A TXT value with its surrounding quotes removed and split strings joined. */
 const txtValue = (value: string) => value.replace(/"\s+"/g, "").replace(/^"|"$/g, "");
 
+/** MX priorities by host from the answer lines ("name\tttl\tIN\tMX\t10 host."). */
+const mxPriorities = (all: string[]) =>
+  new Map(
+    all.flatMap((record) => {
+      const match = /\tMX\t(\d+)\s+(\S+)$/.exec(record.trim());
+      return match?.[1] && match[2] ? [[hostName(match[2]), match[1]] as const] : [];
+    }),
+  );
+
 const unique = (values: string[]) => [...new Set(values)];
 
 /** Looks up MX, TXT, NS and CNAME records of the apex and its www host. */
@@ -43,14 +53,18 @@ export async function dnsx(domain: string, ctx: ToolCtx): Promise<DnsxResult> {
   for (const line of jsonLines(stdout, DnsxLine)) {
     const host = hostName(line.host);
     if (host === domain) {
-      out.mx.push(...(line.mx ?? []).map(hostName).filter(Boolean));
+      const priorities = mxPriorities(line.all ?? []);
+      for (const record of line.mx ?? []) {
+        const host = hostName(record);
+        if (host) out.mx.push({ priority: priorities.get(host) ?? "", host });
+      }
       out.txt.push(...(line.txt ?? []).map(txtValue));
       out.ns.push(...(line.ns ?? []).map(hostName).filter(Boolean));
     }
     for (const target of line.cname ?? []) out.cname.push({ host, target: hostName(target) });
   }
   return {
-    mx: unique(out.mx),
+    mx: [...new Map(out.mx.map((m) => [`${m.priority} ${m.host}`, m])).values()],
     txt: unique(out.txt),
     ns: unique(out.ns),
     cname: out.cname.filter((c) => c.target),

@@ -2,6 +2,7 @@
   "jobs": [
     {
       "id": 1,
+      "absolute_url": "https://boards.greenhouse.io/acmeexample/jobs/1",
       "title": "Senior DevOps Engineer",
       "location": { "name": "Remote - Example Land" },
       "content": "&lt;p&gt;Work with Kubernetes and Terraform on AWS. SOC2 experience a plus.&lt;/p&gt;"

@@ -26,6 +26,7 @@ const signal = <T extends string, V extends z.ZodType>(type: T, value: V) =>
     url: z.string(),
     observedAt: z.iso.datetime(),
     strength: SignalStrengthSchema,
+    evidence: z.string().max(500).optional(),
     value,
   });
 
@@ -34,7 +35,7 @@ export const SignalSchema = z.discriminatedUnion("type", [
   signal("txt_vendor", z.object({ vendor: z.string() })),
   signal("dns_host", z.object({ provider: z.string() })),
   signal("cname_target", z.object({ host: z.string(), target: z.string() })),
-  signal("hosting", z.object({ provider: z.string(), evidence: z.string() })),
+  signal("hosting", z.object({ provider: z.string() })),
   signal("cdn", z.object({ provider: z.string() })),
   signal("tls_issuer", z.object({ issuer: z.string() })),
   signal(
