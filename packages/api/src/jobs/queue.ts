@@ -1,11 +1,12 @@
 import {
   type Capability,
+  CapabilitySchema,
   type ClaimedJob,
   expandCapabilities,
   type JobDefinition,
   jobDefinition,
 } from "@willy/shared";
-import { and, asc, eq, gt, inArray, lte, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, lte, type SQL, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { jobs } from "../db/schema";
 
@@ -41,6 +42,7 @@ export class JobValidationError extends Error {
 
 const MAX_BACKOFF_SECONDS = 600;
 const ENQUEUE_ATTEMPTS = 3;
+const MAX_PRIORITY = 1_000_000;
 
 function definitionOf(type: string): JobDefinition<unknown, unknown> {
   const def = jobDefinition(type);
@@ -86,16 +88,37 @@ function endAttempt(error: string, now: Date) {
   };
 }
 
-/** Queues a job; an active job with the same idempotency key is returned instead and, while still queued, takes the new payload. */
+export interface EnqueueOptions extends Clock {
+  idempotencyKey?: string;
+  runAfter?: Date;
+  priority?: number;
+  /** Capabilities required on top of the job definition's. */
+  requires?: Capability[];
+  /** On conflict with a queued job, moves its `runAfter` earlier to this one's. */
+  expedite?: boolean;
+}
+
+function requiresOf(def: JobDefinition<unknown, unknown>, extra: Capability[]): Capability[] {
+  const parsed = CapabilitySchema.array().safeParse(extra);
+  if (!parsed.success) throw new JobValidationError(parsed.error.message);
+  return [...new Set([...def.requires, ...parsed.data])];
+}
+
+/** Queues a job; an active job with the same idempotency key is returned instead and, while still queued, takes the new payload, requires and any higher priority. */
 export async function enqueue(
   db: DbOrTx,
   type: string,
   payload: unknown,
-  opts: Clock & { idempotencyKey?: string; runAfter?: Date } = {},
+  opts: EnqueueOptions = {},
 ): Promise<{ id: string; created: boolean }> {
   const def = definitionOf(type);
   const parsed = def.payload.safeParse(payload);
   if (!parsed.success) throw new JobValidationError(parsed.error.message);
+  const requires = requiresOf(def, opts.requires ?? []);
+  const priority = opts.priority ?? 0;
+  if (!Number.isInteger(priority) || Math.abs(priority) > MAX_PRIORITY) {
+    throw new JobValidationError(`priority must be an integer within ±${MAX_PRIORITY}`);
+  }
   const now = opts.now ?? new Date();
   const key = opts.idempotencyKey;
   for (let attempt = 0; attempt < ENQUEUE_ATTEMPTS; attempt++) {
@@ -104,17 +127,24 @@ export async function enqueue(
       .values({
         type,
         payload: parsed.data,
-        requires: def.requires,
+        requires,
         status: "queued",
         maxAttempts: def.maxAttempts,
         idempotencyKey: key,
         runAfter: opts.runAfter ?? now,
+        priority,
         updatedAt: now,
       })
       .onConflictDoUpdate({
         target: jobs.idempotencyKey,
         targetWhere: sql`${jobs.status} IN ('queued', 'leased')`,
-        set: { payload: parsed.data, updatedAt: now },
+        set: {
+          payload: parsed.data,
+          requires,
+          priority: sql`GREATEST(${jobs.priority}, excluded.priority)`,
+          ...(opts.expedite ? { runAfter: sql`LEAST(${jobs.runAfter}, excluded.run_after)` } : {}),
+          updatedAt: now,
+        },
         setWhere: sql`${jobs.status} = 'queued'`,
       })
       .returning({ id: jobs.id, created: sql<boolean>`xmax = 0` });
@@ -129,7 +159,7 @@ export async function enqueue(
   throw new Error(`job insert for idempotency key ${key} found no row`);
 }
 
-/** Leases up to `max` due jobs whose requirements the capabilities satisfy, skipping rows other claimers hold. */
+/** Leases up to `max` due jobs whose requirements the capabilities satisfy, highest priority first, skipping rows other claimers hold. */
 export async function claim(
   db: DbOrTx,
   workerId: string,
@@ -149,7 +179,7 @@ export async function claim(
         sql`${jobs.requires} <@ ${textArray(expandCapabilities(capabilities))}`,
       ),
     )
-    .orderBy(asc(jobs.runAfter), asc(jobs.createdAt))
+    .orderBy(desc(jobs.priority), asc(jobs.runAfter), asc(jobs.createdAt))
     .limit(max)
     .for("update", { skipLocked: true });
   const rows = await db
@@ -165,7 +195,12 @@ export async function claim(
     .where(and(inArray(jobs.id, due), eq(jobs.status, "queued")))
     .returning();
   return rows
-    .sort((a, b) => a.runAfter.getTime() - b.runAfter.getTime())
+    .sort(
+      (a, b) =>
+        b.priority - a.priority ||
+        a.runAfter.getTime() - b.runAfter.getTime() ||
+        a.createdAt.getTime() - b.createdAt.getTime(),
+    )
     .map((row) => ({
       id: row.id,
       type: row.type,

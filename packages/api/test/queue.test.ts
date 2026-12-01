@@ -240,6 +240,76 @@ describe("job queue", () => {
     expect(row.result).toEqual({ candidates: [{ ...candidate, name: "a".repeat(200) }] });
   });
 
+  test("a higher-priority due job is claimed before an older lower one", async () => {
+    const low = await enqueue(db, "ping", { message: "low" }, at());
+    advance(10);
+    const high = await enqueue(db, "ping", { message: "high" }, { ...at(), priority: 5 });
+    const claimed = await claim(db, w1, ["job:ping"], 5, 60, at());
+    expect(claimed.map((j) => j.id)).toEqual([high.id, low.id]);
+  });
+
+  test("a job not yet due is not claimed whatever its priority", async () => {
+    const later = new Date(t.getTime() + 60_000);
+    await enqueue(db, "ping", { message: "later" }, { ...at(), runAfter: later, priority: 1000 });
+    const due = await enqueue(db, "ping", { message: "now" }, at());
+    const claimed = await claim(db, w1, ["job:ping"], 5, 60, at());
+    expect(claimed.map((j) => j.id)).toEqual([due.id]);
+  });
+
+  test("re-enqueue of a queued job raises its priority but never lowers it", async () => {
+    const opts = (priority: number) => ({ ...at(), idempotencyKey: "k", priority });
+    const { id } = await enqueue(db, "ping", { message: "a" }, opts(10));
+    await enqueue(db, "ping", { message: "b" }, opts(50));
+    expect(await jobRow(id)).toMatchObject({ priority: 50, payload: { message: "b" } });
+    await enqueue(db, "ping", { message: "c" }, opts(20));
+    expect(await jobRow(id)).toMatchObject({ priority: 50, payload: { message: "c" } });
+  });
+
+  test("re-enqueue of a queued job replaces its requires", async () => {
+    const opts = (model: string) => ({ ...at(), idempotencyKey: "k", requires: [model] });
+    const { id } = await enqueue(db, "ping", { message: "a" }, opts("llm:ollama:qwen3:8b"));
+    await enqueue(db, "ping", { message: "b" }, opts("llm:ollama:qwen3:32b"));
+    expect((await jobRow(id)).requires).toEqual(["job:ping", "llm:ollama:qwen3:32b"]);
+  });
+
+  test("expedited re-enqueue makes a backed-off job due now; plain re-enqueue keeps its backoff", async () => {
+    const { id } = await enqueue(db, "ping", { message: "a" }, { ...at(), idempotencyKey: "k" });
+    const job = await claimOne(w1);
+    expect(await fail(db, id, job.leaseToken, "boom", at())).toBe("ok");
+    const backedOff = (await jobRow(id)).runAfter;
+    expect(backedOff.getTime()).toBeGreaterThan(t.getTime());
+
+    await enqueue(db, "ping", { message: "b" }, { ...at(), idempotencyKey: "k" });
+    expect((await jobRow(id)).runAfter).toEqual(backedOff);
+    expect(await claim(db, w1, ["job:ping"], 5, 60, at())).toEqual([]);
+
+    await enqueue(db, "ping", { message: "c" }, { ...at(), idempotencyKey: "k", expedite: true });
+    expect((await jobRow(id)).runAfter).toEqual(t);
+    expect((await claim(db, w1, ["job:ping"], 5, 60, at())).map((j) => j.id)).toEqual([id]);
+  });
+
+  test("extra requires gate the claim", async () => {
+    const requires = ["llm:ollama:qwen3:32b"];
+    const { id } = await enqueue(db, "ping", { message: "fit" }, { ...at(), requires });
+    expect(await claim(db, w1, ["job:ping", "llm:ollama:qwen3:8b"], 5, 60, at())).toEqual([]);
+    const claimed = await claim(db, w2, ["job:ping", "llm:ollama:qwen3:32b"], 5, 60, at());
+    expect(claimed.map((j) => j.id)).toEqual([id]);
+  });
+
+  test("a fractional or out-of-range priority is refused at enqueue", async () => {
+    for (const priority of [1.5, 2_000_000, Number.NaN]) {
+      await expect(
+        enqueue(db, "ping", { message: "x" }, { ...at(), priority }),
+      ).rejects.toBeInstanceOf(JobValidationError);
+    }
+  });
+
+  test("an invalid extra capability is refused at enqueue", async () => {
+    await expect(
+      enqueue(db, "ping", { message: "x" }, { ...at(), requires: ["Not Valid"] }),
+    ).rejects.toBeInstanceOf(JobValidationError);
+  });
+
   test("payload not matching the schema is refused at enqueue", async () => {
     await expect(enqueue(db, "ping", {})).rejects.toBeInstanceOf(JobValidationError);
     await expect(enqueue(db, "no_such_job", {})).rejects.toBeInstanceOf(JobValidationError);

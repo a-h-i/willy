@@ -22,6 +22,20 @@
       "when": 1796081424645,
       "tag": "0002_dazzling_khan",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796096203097,
+      "tag": "0003_mixed_blonde_phantom",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796096544167,
+      "tag": "0004_tricky_red_skull",
+      "breakpoints": true
     }
   ]
 }

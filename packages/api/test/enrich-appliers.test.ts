@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { JOBS, type JobType, type Signal } from "@willy/shared";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, getTableColumns, inArray } from "drizzle-orm";
 import type { Db } from "../src/db/client";
-import { companies, companyPages, jobs, signals } from "../src/db/schema";
+import { companies, companyPages, jobs, signalFirstSeen, signals } from "../src/db/schema";
 import { appliers } from "../src/jobs/appliers";
 import { claim, complete, enqueue } from "../src/jobs/queue";
 import { createWorkerToken } from "../src/workers/tokens";
@@ -43,8 +43,16 @@ async function runStep<T extends JobType>(type: T, payload: unknown, result: unk
   return id;
 }
 
+/** The company's signals, each with its key's first-seen time. */
 async function signalsOf(companyId: string) {
-  const rows = await db.select().from(signals).where(eq(signals.companyId, companyId));
+  const rows = await db
+    .select({ ...getTableColumns(signals), firstSeenAt: signalFirstSeen.firstSeenAt })
+    .from(signals)
+    .leftJoin(
+      signalFirstSeen,
+      and(eq(signalFirstSeen.companyId, signals.companyId), eq(signalFirstSeen.key, signals.key)),
+    )
+    .where(eq(signals.companyId, companyId));
   return rows.sort((a, b) => a.step.localeCompare(b.step) || a.type.localeCompare(b.type));
 }
 
@@ -216,6 +224,116 @@ describe("enrichment appliers", () => {
     ]);
     const [row] = await db.select().from(companies).where(eq(companies.id, acme.id));
     expect(row?.lastEnrichedAt).toEqual(t);
+  });
+
+  test("re-enrichment keeps signal keys and first-seen while row ids change", async () => {
+    const acme = await createCompany("acme.com", "Acme");
+    const t0 = "2026-12-01T09:00:00.000Z";
+    const t1 = "2026-12-02T09:00:00.000Z";
+    const mx = (observedAt: string) => ({ ...sig("dns", "mx_provider", "Google"), observedAt });
+    await runStep("enrich_dns", { domain: "acme.com" }, { signals: [mx(t0)] });
+    const [before] = await signalsOf(acme.id);
+
+    t = new Date(t1);
+    await runStep("enrich_dns", { domain: "acme.com" }, { signals: [mx(t1)] });
+
+    const after = await signalsOf(acme.id);
+    expect(after).toMatchObject([
+      { key: "mx_provider:google", firstSeenAt: new Date(t0), observedAt: new Date(t1) },
+    ]);
+    expect(before?.key).toBe("mx_provider:google");
+    expect(after[0]?.id).not.toBe(before?.id);
+  });
+
+  test("a new key on re-enrichment gets first-seen now", async () => {
+    const acme = await createCompany("acme.com", "Acme");
+    await runStep(
+      "enrich_http",
+      { domain: "acme.com" },
+      {
+        signals: [sig("http", "tech", "Rails")],
+        finalUrl: null,
+      },
+    );
+    const later = "2026-12-03T09:00:00.000Z";
+    t = new Date(later);
+    const nextjs = { ...sig("http", "tech", "Next.js"), observedAt: later };
+    await runStep(
+      "enrich_http",
+      { domain: "acme.com" },
+      {
+        signals: [{ ...sig("http", "tech", "Rails"), observedAt: later }, nextjs],
+        finalUrl: null,
+      },
+    );
+
+    const rows = await signalsOf(acme.id);
+    expect(rows.map((r) => [r.key, r.firstSeenAt?.toISOString()]).sort()).toEqual([
+      ["tech:next.js", later],
+      ["tech:rails", OBSERVED],
+    ]);
+  });
+
+  test("first-seen survives a run where the step returns no signals", async () => {
+    const acme = await createCompany("acme.com", "Acme");
+    const payload = { domain: "acme.com", name: "Acme", careersLinks: [] };
+    const post = (observedAt: string): Signal => ({
+      step: "jobs",
+      type: "job_post",
+      url: "https://boards.example/acme/1",
+      observedAt,
+      strength: "strong",
+      value: { board: "greenhouse", title: "Platform Engineer", keywords: ["kubernetes"] },
+    });
+    await runStep("enrich_jobs", payload, { signals: [post(OBSERVED)] });
+    t = new Date("2026-12-02T10:00:00Z");
+    await runStep("enrich_jobs", payload, { signals: [] });
+    expect(await signalsOf(acme.id)).toEqual([]);
+    t = new Date("2026-12-03T10:00:00Z");
+    await runStep("enrich_jobs", payload, { signals: [post("2026-12-03T09:00:00.000Z")] });
+
+    expect(await signalsOf(acme.id)).toMatchObject([
+      { key: "job_post:greenhouse|platform engineer|", firstSeenAt: new Date(OBSERVED) },
+    ]);
+  });
+
+  test("duplicate signals in one result store once", async () => {
+    const acme = await createCompany("acme.com", "Acme");
+    await runStep(
+      "enrich_http",
+      { domain: "acme.com" },
+      {
+        signals: [sig("http", "tech", "Rails"), sig("http", "tech", " rails ")],
+        finalUrl: null,
+      },
+    );
+
+    expect(await signalsOf(acme.id)).toMatchObject([{ key: "tech:rails" }]);
+  });
+
+  test("the same hosting key from dns and http both store", async () => {
+    const acme = await createCompany("acme.com", "Acme");
+    const hosting = (step: Signal["step"]): Signal => ({
+      ...sig(step, "tech", ""),
+      type: "hosting",
+      value: { provider: "Vercel", evidence: step },
+    });
+    await runStep("enrich_dns", { domain: "acme.com" }, { signals: [hosting("dns")] });
+    await runStep(
+      "enrich_http",
+      { domain: "acme.com" },
+      {
+        signals: [hosting("http")],
+        finalUrl: null,
+      },
+    );
+    t = new Date(t.getTime() + 60_000);
+    await runStep("enrich_dns", { domain: "acme.com" }, { signals: [hosting("dns")] });
+
+    expect(await signalsOf(acme.id)).toMatchObject([
+      { step: "dns", key: "hosting:vercel" },
+      { step: "http", key: "hosting:vercel" },
+    ]);
   });
 
   test("steps that end the chain store their signals and queue nothing", async () => {

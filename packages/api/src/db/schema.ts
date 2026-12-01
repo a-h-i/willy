@@ -2,13 +2,16 @@ import type {
   CandidateFacts,
   EnrichStep,
   Filters,
+  ManualStatus,
   PageKind,
+  Rule,
+  RuleMatch,
   Signal,
   SignalStrength,
   SourceConfig,
   SourceKind,
 } from "@willy/shared";
-import { sql } from "drizzle-orm";
+import { desc, sql } from "drizzle-orm";
 import {
   boolean,
   index,
@@ -50,13 +53,14 @@ export const jobs = pgTable(
     leaseToken: uuid("lease_token"),
     leaseExpiresAt: timestamptz("lease_expires_at"),
     leasedBy: uuid("leased_by").references(() => workers.id),
+    priority: integer("priority").notNull().default(0),
     result: jsonb("result"),
     lastError: text("last_error"),
     createdAt: timestamptz("created_at").notNull().defaultNow(),
     updatedAt: timestamptz("updated_at").notNull().defaultNow(),
   },
   (t) => [
-    index("jobs_status_run_after_idx").on(t.status, t.runAfter),
+    index("jobs_status_priority_run_after_idx").on(t.status, desc(t.priority), t.runAfter),
     uniqueIndex("jobs_active_idempotency_key_idx")
       .on(t.idempotencyKey)
       .where(sql`${t.status} IN ('queued', 'leased')`),
@@ -73,6 +77,9 @@ export const services = pgTable("services", {
   disqualifiers: text("disqualifiers").array().notNull().default(sql`'{}'::text[]`),
   priorityWeight: real("priority_weight").notNull().default(1),
   active: boolean("active").notNull().default(true),
+  rules: jsonb("rules").$type<Rule[]>().notNull().default([]),
+  llmThreshold: integer("llm_threshold").notNull().default(25),
+  rulesUpdatedAt: timestamptz("rules_updated_at").notNull().defaultNow(),
   createdAt: timestamptz("created_at").notNull().defaultNow(),
   updatedAt: timestamptz("updated_at").notNull().defaultNow(),
 });
@@ -87,6 +94,7 @@ export const sources = pgTable("sources", {
   intervalMinutes: integer("interval_minutes").notNull().default(1440),
   maxNewPerRun: integer("max_new_per_run").notNull().default(200),
   enabled: boolean("enabled").notNull().default(false),
+  weight: real("weight").notNull().default(1),
   lastRunAt: timestamptz("last_run_at"),
   createdAt: timestamptz("created_at").notNull().defaultNow(),
   updatedAt: timestamptz("updated_at").notNull().defaultNow(),
@@ -170,9 +178,27 @@ export const signals = pgTable(
     url: text("url").notNull(),
     strength: text("strength").$type<SignalStrength>().notNull(),
     observedAt: timestamptz("observed_at").notNull().defaultNow(),
+    key: text("key"),
     jobId: uuid("job_id"),
   },
-  (t) => [index("signals_company_step_idx").on(t.companyId, t.step)],
+  (t) => [
+    index("signals_company_step_idx").on(t.companyId, t.step),
+    uniqueIndex("signals_company_step_key_idx")
+      .on(t.companyId, t.step, t.key)
+      .where(sql`${t.key} IS NOT NULL`),
+  ],
+);
+
+export const signalFirstSeen = pgTable(
+  "signal_first_seen",
+  {
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    key: text("key").notNull(),
+    firstSeenAt: timestamptz("first_seen_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.companyId, t.key] })],
 );
 
 export const companyPages = pgTable(
@@ -187,4 +213,128 @@ export const companyPages = pgTable(
     fetchedAt: timestamptz("fetched_at").notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.companyId, t.url] })],
+);
+
+export const leads = pgTable("leads", {
+  companyId: uuid("company_id")
+    .primaryKey()
+    .references(() => companies.id, { onDelete: "cascade" }),
+  manualStatus: text("manual_status").$type<ManualStatus>(),
+  manualReason: text("manual_reason"),
+  manualStatusAt: timestamptz("manual_status_at"),
+  rulesEvaluatedAt: timestamptz("rules_evaluated_at"),
+  fitsCheckedAt: timestamptz("fits_checked_at"),
+  createdAt: timestamptz("created_at").notNull().defaultNow(),
+});
+
+export const ruleResults = pgTable(
+  "rule_results",
+  {
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    serviceId: uuid("service_id")
+      .notNull()
+      .references(() => services.id, { onDelete: "cascade" }),
+    score: integer("score").notNull(),
+    passed: boolean("passed").notNull(),
+    disqualified: boolean("disqualified").notNull(),
+    matches: jsonb("matches").$type<RuleMatch[]>().notNull(),
+    evaluatedAt: timestamptz("evaluated_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.companyId, t.serviceId] })],
+);
+
+/** A fit sentence with the stable keys of the evidence it cites. */
+export interface FitSentence {
+  text: string;
+  citationKeys: string[];
+}
+
+/** What a cited signal or page looked like when the fit was made. */
+export type CitationSnapshot =
+  | {
+      source: "signal";
+      key: string;
+      type: Signal["type"];
+      step: EnrichStep;
+      strength: SignalStrength;
+      value: Signal["value"];
+      url: string;
+      evidence?: string;
+      observedAt: string;
+      firstSeenAt: string;
+    }
+  | {
+      source: "page";
+      key: `page:${string}`;
+      url: string;
+      kind: PageKind;
+      excerpt: string;
+      fetchedAt: string;
+    };
+
+export const fits = pgTable(
+  "fits",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    serviceId: uuid("service_id")
+      .notNull()
+      .references(() => services.id, { onDelete: "cascade" }),
+    score: integer("score").notNull(),
+    rationale: jsonb("rationale").$type<FitSentence[]>().notNull(),
+    disqualifiers: jsonb("disqualifiers").$type<FitSentence[]>().notNull(),
+    citations: jsonb("citations").$type<CitationSnapshot[]>().notNull(),
+    ruleScore: integer("rule_score").notNull(),
+    model: text("model").notNull(),
+    promptVersion: text("prompt_version").notNull(),
+    createdAt: timestamptz("created_at").notNull().defaultNow(),
+    supersededAt: timestamptz("superseded_at"),
+  },
+  (t) => [
+    uniqueIndex("fits_current_idx")
+      .on(t.companyId, t.serviceId)
+      .where(sql`${t.supersededAt} IS NULL`),
+  ],
+);
+
+export const signalFlags = pgTable(
+  "signal_flags",
+  {
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    signalKey: text("signal_key").notNull(),
+    signalType: text("signal_type").$type<Signal["type"]>().notNull(),
+    createdAt: timestamptz("created_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.companyId, t.signalKey] })],
+);
+
+export type FeedbackKind =
+  | "flag"
+  | "unflag"
+  | "not_a_fit"
+  | "do_not_contact"
+  | "clear_status"
+  | "requalify";
+
+export const feedbackEvents = pgTable(
+  "feedback_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<FeedbackKind>().notNull(),
+    signalKey: text("signal_key"),
+    serviceId: uuid("service_id"),
+    reason: text("reason"),
+    context: jsonb("context").notNull(),
+    createdAt: timestamptz("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("feedback_events_company_id_idx").on(t.companyId)],
 );

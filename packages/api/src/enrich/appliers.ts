@@ -1,6 +1,6 @@
-import { type EnrichStep, JOBS, type PageKind, type Signal } from "@willy/shared";
+import { type EnrichStep, JOBS, type PageKind, type Signal, signalKey } from "@willy/shared";
 import { and, eq } from "drizzle-orm";
-import { companies, companyPages, signals } from "../db/schema";
+import { companies, companyPages, signalFirstSeen, signals } from "../db/schema";
 import type { AppliedJob } from "../jobs/appliers";
 import type { Tx } from "../jobs/queue";
 import { continueAfterHttp, continueAfterPages } from "./chain";
@@ -12,7 +12,7 @@ async function companyFor(tx: Tx, domain: string): Promise<Company | undefined> 
   return row;
 }
 
-/** Replaces the company's signals for one step with the result's signals of that step. */
+/** Replaces the company's signals for one step with the result's signals of that step, one per key, recording first-seen for keys never seen before. */
 async function replaceSignals(
   tx: Tx,
   company: Company,
@@ -22,19 +22,29 @@ async function replaceSignals(
   now: Date,
 ): Promise<void> {
   await tx.delete(signals).where(and(eq(signals.companyId, company.id), eq(signals.step, step)));
-  const rows = results
-    .filter((s) => s.step === step)
-    .map((s) => ({
-      companyId: company.id,
-      step: s.step,
-      type: s.type,
-      value: s.value,
-      url: s.url,
-      strength: s.strength,
-      observedAt: new Date(s.observedAt),
-      jobId: job.id,
-    }));
-  if (rows.length > 0) await tx.insert(signals).values(rows);
+  const byKey = new Map<string, Signal>();
+  for (const s of results) {
+    const key = signalKey(s);
+    if (s.step === step && !byKey.has(key)) byKey.set(key, s);
+  }
+  const rows = [...byKey].map(([key, s]) => ({
+    companyId: company.id,
+    step: s.step,
+    type: s.type,
+    value: s.value,
+    url: s.url,
+    strength: s.strength,
+    observedAt: new Date(s.observedAt),
+    key,
+    jobId: job.id,
+  }));
+  if (rows.length > 0) {
+    await tx.insert(signals).values(rows);
+    await tx
+      .insert(signalFirstSeen)
+      .values(rows.map((r) => ({ companyId: r.companyId, key: r.key, firstSeenAt: r.observedAt })))
+      .onConflictDoNothing();
+  }
   await tx.update(companies).set({ lastEnrichedAt: now }).where(eq(companies.id, company.id));
 }
 

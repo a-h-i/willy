@@ -1,5 +1,5 @@
 import type { Service } from "@willy/shared";
-import { asc, desc, eq, sql } from "drizzle-orm";
+import { asc, desc, eq, type SQL, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { services } from "../db/schema";
 
@@ -15,9 +15,17 @@ function toService(row: Row): Service {
     disqualifiers: row.disqualifiers,
     priorityWeight: row.priorityWeight,
     active: row.active,
-    rules: [],
-    llmThreshold: 25,
+    rules: row.rules,
+    llmThreshold: row.llmThreshold,
   };
+}
+
+/** `rulesUpdatedAt` moved to `now` when the incoming rules, threshold or active flag differ from the stored ones. */
+function rulesUpdatedAt(input: Pick<Service, "rules" | "llmThreshold" | "active">, now: Date): SQL {
+  return sql`CASE WHEN ${services.rules} IS DISTINCT FROM ${JSON.stringify(input.rules)}::jsonb
+    OR ${services.llmThreshold} <> ${input.llmThreshold}
+    OR ${services.active} <> ${input.active}
+    THEN ${now.toISOString()}::timestamptz ELSE ${services.rulesUpdatedAt} END`;
 }
 
 export class ServiceSlugTakenError extends Error {}
@@ -42,9 +50,10 @@ export async function createService(db: Db, input: Service): Promise<Service> {
 }
 
 export async function updateService(db: Db, slug: string, input: Service): Promise<Service | null> {
+  const now = new Date();
   const [row] = await db
     .update(services)
-    .set({ ...input, updatedAt: new Date() })
+    .set({ ...input, rulesUpdatedAt: rulesUpdatedAt(input, now), updatedAt: now })
     .where(eq(services.slug, slug))
     .returning();
   return row ? toService(row) : null;
@@ -67,10 +76,14 @@ export async function importServices(
     let created = 0;
     let updated = 0;
     for (const input of list) {
+      const now = new Date();
       const [row] = await tx
         .insert(services)
         .values(input)
-        .onConflictDoUpdate({ target: services.slug, set: { ...input, updatedAt: new Date() } })
+        .onConflictDoUpdate({
+          target: services.slug,
+          set: { ...input, rulesUpdatedAt: rulesUpdatedAt(input, now), updatedAt: now },
+        })
         .returning({ inserted: sql<boolean>`(xmax = 0)` });
       if (row?.inserted) created++;
       else updated++;
