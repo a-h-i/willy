@@ -249,6 +249,7 @@ describe("runSweeps", () => {
     await db.insert(services).values(MAIL);
     const loman = await companyWithMail("loman.example");
     await db.transaction((tx) => evaluateCompany(tx, loman, fromNow(-60_000)));
+    await runSweeps(db, fromNow(-30_000), quiet);
     const jobsBefore = (await db.select().from(jobs)).length;
 
     await updateService(db, "mail", {
@@ -260,6 +261,16 @@ describe("runSweeps", () => {
     expect(swept.rulesEvaluated).toBe(1);
     expect(await scoreOf(loman)).toEqual([10]);
     expect(await db.select().from(jobs)).toHaveLength(jobsBefore);
+  });
+
+  test("a settled company gets its fit job after the rules sweep", async () => {
+    await db.insert(services).values(MAIL);
+    await companyWithMail("loman.example");
+
+    const swept = await runSweeps(db, fromNow(1_000), quiet);
+
+    expect(swept).toEqual({ rulesEvaluated: 1, fitsQueued: 1 });
+    expect(await db.select().from(jobs).where(eq(jobs.type, "qualify_fit"))).toHaveLength(1);
   });
 
   test("one company failing in the sweep does not undo another's results", async () => {

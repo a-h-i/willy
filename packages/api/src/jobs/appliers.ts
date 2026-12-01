@@ -8,6 +8,7 @@ import {
   applyPages,
   applySubdomains,
 } from "../enrich/appliers";
+import { applyQualifyFit } from "../qualify/applier";
 import type { Tx } from "./queue";
 
 export interface AppliedJob {
@@ -31,7 +32,5 @@ export const appliers: Record<JobType, Applier> = {
   enrich_subdomains: applySubdomains,
   enrich_jobs: applyJobs,
   enrich_github: applyGithub,
-  qualify_fit: async () => {
-    throw new Error("qualify_fit applier not implemented");
-  },
+  qualify_fit: applyQualifyFit,
 };

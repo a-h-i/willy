@@ -37,7 +37,7 @@ export async function completedSteps(
 }
 
 /** The company's unflagged signals, one per key at its newest observation, with the key's first-seen time. */
-async function unflaggedSignals(db: DbOrTx, companyId: string): Promise<EvalSignal[]> {
+export async function unflaggedSignals(db: DbOrTx, companyId: string): Promise<EvalSignal[]> {
   const rows = await db
     .selectDistinctOn([signals.key], {
       key: signals.key,

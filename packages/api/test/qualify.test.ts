@@ -1,0 +1,545 @@
+import { beforeEach, describe, expect, test } from "bun:test";
+import {
+  type QualifyFitPayload,
+  type QualifyFitResult,
+  type Rule,
+  type Service,
+  type Signal,
+  signalKey,
+} from "@willy/shared";
+import { and, eq, isNull } from "drizzle-orm";
+import type { Db } from "../src/db/client";
+import {
+  companies,
+  companyPages,
+  fits,
+  jobs,
+  leads,
+  services,
+  signalFirstSeen,
+  signals,
+} from "../src/db/schema";
+import { appliers } from "../src/jobs/appliers";
+import { claim, complete, enqueue } from "../src/jobs/queue";
+import { enqueueFit, HIGH_PRIORITY } from "../src/qualify/enqueue";
+import { sweepSettledFits } from "../src/qualify/sweep";
+import { evaluateCompany } from "../src/rules/evaluate";
+import { putLlmSettings } from "../src/settings/repo";
+import { createWorkerToken } from "../src/workers/tokens";
+import { resetDb, testDb } from "./helpers";
+
+let db: Db;
+let workerId: string;
+const t = new Date("2026-12-01T10:00:00Z");
+const HOUR_MS = 3_600_000;
+const quiet = { error: () => {} };
+const LLM_CAPS = ["llm:ollama:qwen3:32b", "job:qualify_fit"];
+
+function at(offsetMs: number) {
+  return new Date(t.getTime() + offsetMs);
+}
+
+const MX_GOOGLE: Rule = {
+  id: "mx-google",
+  label: "Uses Google mail",
+  kind: "signal",
+  filter: 's.type == "mx_provider" && s.value.provider == "Google"',
+  test: { op: "exists" },
+  effect: { points: 30 },
+};
+
+function service(slug: string, rules: Rule[], overrides: Partial<Service> = {}): Service {
+  return {
+    slug,
+    name: slug,
+    pitch: `${slug} pitch`,
+    priceNotes: "",
+    targetSignals: [],
+    disqualifiers: [],
+    priorityWeight: 1,
+    active: true,
+    rules,
+    llmThreshold: 25,
+    ...overrides,
+  };
+}
+
+async function createService(input: Service) {
+  const [row] = await db.insert(services).values(input).returning({ id: services.id });
+  if (!row) throw new Error("service not created");
+  return row.id;
+}
+
+const MX: Signal = {
+  step: "dns",
+  type: "mx_provider",
+  value: { provider: "Google" },
+  url: "https://loman.example",
+  strength: "medium",
+  evidence: "MX 1 aspmx.l.google.example",
+  observedAt: "2026-12-01T08:00:00.000Z",
+};
+
+const TECH: Signal = {
+  step: "http",
+  type: "tech",
+  value: { name: "Rails" },
+  url: "https://loman.example",
+  strength: "weak",
+  observedAt: "2026-12-01T08:30:00.000Z",
+};
+
+async function storeSignals(companyId: string, list: Signal[]) {
+  const rows = list.map((s) => ({
+    companyId,
+    step: s.step,
+    type: s.type,
+    value: s.value,
+    url: s.url,
+    strength: s.strength,
+    evidence: s.evidence ?? null,
+    observedAt: new Date(s.observedAt),
+    key: signalKey(s),
+  }));
+  await db.insert(signals).values(rows);
+  await db
+    .insert(signalFirstSeen)
+    .values(rows.map((r) => ({ companyId, key: r.key, firstSeenAt: r.observedAt })))
+    .onConflictDoNothing();
+}
+
+/** A company enriched two hours ago with a Google MX signal and evaluated against the services. */
+async function enrichedCompany(domain = "loman.example", list: Signal[] = [MX]) {
+  const [row] = await db
+    .insert(companies)
+    .values({ domain, name: "Loman Brothers", lastEnrichedAt: at(-2 * HOUR_MS) })
+    .returning();
+  if (!row) throw new Error("company not created");
+  await storeSignals(row.id, list);
+  await db.transaction((tx) => evaluateCompany(tx, row.id, at(-2 * HOUR_MS)));
+  return row;
+}
+
+function fitJobs() {
+  return db.select().from(jobs).where(eq(jobs.type, "qualify_fit"));
+}
+
+async function leadOf(companyId: string) {
+  const [row] = await db.select().from(leads).where(eq(leads.companyId, companyId));
+  return row;
+}
+
+function sweep(now = t) {
+  return sweepSettledFits(db, now, quiet);
+}
+
+/** Leases the company's fit job and completes it with the given model output. */
+async function runFit(output: Partial<QualifyFitResult>, now = t) {
+  const claimed = await claim(db, workerId, LLM_CAPS, 1, 60, { now });
+  const job = claimed[0];
+  if (!job) throw new Error("fit job not claimed");
+  const result: QualifyFitResult = {
+    rationale: [{ text: "Uses Google mail.", citations: ["s1"] }],
+    disqualifiers: [],
+    score: 72,
+    citedRefs: ["s1"],
+    model: "qwen3:32b",
+    promptVersion: "qualify-v1",
+    ...output,
+  };
+  const outcome = await complete(db, job.id, job.leaseToken, result, appliers.qualify_fit, {
+    now,
+  });
+  return { outcome, payload: job.payload as QualifyFitPayload };
+}
+
+function fitsOf(companyId: string) {
+  return db.select().from(fits).where(eq(fits.companyId, companyId)).orderBy(fits.createdAt);
+}
+
+beforeEach(async () => {
+  db = await testDb();
+  await resetDb(db);
+  workerId = (await createWorkerToken(db, "w1")).id;
+});
+
+describe("sweepSettledFits", () => {
+  test("settled company with a passing service gets one fit job, priority = rule score, due now, requiring llm:ollama:qwen3:32b", async () => {
+    const mail = await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+
+    expect(await sweep()).toBe(1);
+
+    const [job, ...rest] = await fitJobs();
+    expect(rest).toEqual([]);
+    expect(job?.idempotencyKey).toBe(`fit:${loman.id}:${mail}`);
+    expect(job?.priority).toBe(30);
+    expect(job?.runAfter).toEqual(t);
+    expect(job?.requires).toContain("llm:ollama:qwen3:32b");
+    const payload = job?.payload as QualifyFitPayload;
+    expect(payload.service.pitch).toBe("mail pitch");
+    expect(payload.dossier.signals.map((s) => s.key)).toEqual([signalKey(MX)]);
+    expect(payload.promptVersion).toBe("qualify-v1");
+    expect((await leadOf(loman.id))?.fitsCheckedAt).toEqual(t);
+  });
+
+  test("no fit job while an enrich step is leased or was queued within the hour", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany("loman.example");
+    const charley = await enrichedCompany("charley.example");
+    await enqueue(
+      db,
+      "enrich_dns",
+      { domain: "loman.example" },
+      { now: at(-3 * HOUR_MS), idempotencyKey: "enrich:dns:loman.example" },
+    );
+    await claim(db, workerId, ["tool:dnsx", "job:enrich_dns"], 1, 60, { now: at(-3 * HOUR_MS) });
+    await enqueue(
+      db,
+      "enrich_jobs",
+      { domain: "charley.example", name: "Charley", careersLinks: [] },
+      { now: at(-30 * 60_000), idempotencyKey: "enrich:jobs:charley.example" },
+    );
+
+    expect(await sweep()).toBe(0);
+
+    expect(await fitJobs()).toEqual([]);
+    expect((await leadOf(loman.id))?.fitsCheckedAt).toBeNull();
+    expect((await leadOf(charley.id))?.fitsCheckedAt).toBeNull();
+  });
+
+  test("an unclaimable queued step does not block fits", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
+    await enrichedCompany();
+    await enqueue(
+      db,
+      "enrich_github",
+      { domain: "loman.example", name: "Loman", githubLinks: [] },
+      { now: at(-2 * HOUR_MS), idempotencyKey: "enrich:github:loman.example" },
+    );
+
+    expect(await sweep()).toBe(1);
+    expect(await fitJobs()).toHaveLength(1);
+  });
+
+  test("a service below threshold or disqualified gets no fit job", async () => {
+    const mail = await createService(service("mail", [MX_GOOGLE]));
+    await createService(service("picky", [MX_GOOGLE], { llmThreshold: 50 }));
+    await createService(
+      service("no-google", [
+        MX_GOOGLE,
+        { ...MX_GOOGLE, id: "no-google", effect: { disqualify: true } },
+      ]),
+    );
+    const loman = await enrichedCompany();
+
+    await sweep();
+
+    expect((await fitJobs()).map((j) => j.idempotencyKey)).toEqual([`fit:${loman.id}:${mail}`]);
+  });
+
+  test("a company with a current fit gets no automatic fit job", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await sweep();
+    await runFit({});
+    await db
+      .update(companies)
+      .set({ lastEnrichedAt: at(HOUR_MS) })
+      .where(eq(companies.id, loman.id));
+
+    expect(await sweep(at(3 * HOUR_MS))).toBe(0);
+
+    expect((await fitJobs()).map((j) => j.status)).toEqual(["done"]);
+  });
+
+  test("a manual not-a-fit or do-not-contact lead gets no automatic fit job", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany("loman.example");
+    const charley = await enrichedCompany("charley.example");
+    await db
+      .update(leads)
+      .set({ manualStatus: "not_a_fit", manualStatusAt: t })
+      .where(eq(leads.companyId, loman.id));
+    await db
+      .update(leads)
+      .set({ manualStatus: "do_not_contact", manualStatusAt: t })
+      .where(eq(leads.companyId, charley.id));
+
+    expect(await sweep()).toBe(0);
+    expect(await fitJobs()).toEqual([]);
+  });
+
+  test("a later sweep refreshes a queued fit job's payload", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await sweep();
+    await storeSignals(loman.id, [TECH]);
+    await db
+      .update(companies)
+      .set({ lastEnrichedAt: at(HOUR_MS) })
+      .where(eq(companies.id, loman.id));
+    await db.transaction((tx) => evaluateCompany(tx, loman.id, at(HOUR_MS)));
+
+    await sweep(at(3 * HOUR_MS));
+
+    const [job, ...rest] = await fitJobs();
+    expect(rest).toEqual([]);
+    const payload = job?.payload as QualifyFitPayload;
+    expect(payload.dossier.signals.map((s) => s.key)).toEqual([signalKey(MX), signalKey(TECH)]);
+  });
+
+  test("rule edit alone enqueues nothing", async () => {
+    const mail = await createService(service("mail", [MX_GOOGLE], { llmThreshold: 50 }));
+    const loman = await enrichedCompany();
+    await sweep();
+    expect((await leadOf(loman.id))?.fitsCheckedAt).toEqual(t);
+    await db.update(services).set({ llmThreshold: 25 }).where(eq(services.id, mail));
+    await db.transaction((tx) => evaluateCompany(tx, loman.id, at(HOUR_MS)));
+
+    expect(await sweep(at(2 * HOUR_MS))).toBe(0);
+    expect(await fitJobs()).toEqual([]);
+  });
+
+  test("a fit skipped for a missing model capability is retried on a later sweep", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await putLlmSettings(db, { qualify: { provider: "ollama", model: "Bad Model!" } });
+
+    expect(await sweep()).toBe(0);
+    expect(await fitJobs()).toEqual([]);
+    expect((await leadOf(loman.id))?.fitsCheckedAt).toBeNull();
+
+    await putLlmSettings(db, { qualify: { provider: "ollama", model: "qwen3:32b" } });
+    expect(await sweep(at(60_000))).toBe(1);
+    expect((await fitJobs())[0]?.requires).toContain("llm:ollama:qwen3:32b");
+  });
+});
+
+describe("applyQualifyFit", () => {
+  test("applier stores score, rationale and disqualifier keys, snapshot, rule score, model and prompt version", async () => {
+    const mail = await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany("loman.example", [MX, TECH]);
+    await sweep();
+
+    const { outcome } = await runFit({
+      rationale: [{ text: "Uses Google mail.", citations: ["s1"] }],
+      disqualifiers: [{ text: "Runs Rails.", citations: ["s2"] }],
+      score: 72,
+      citedRefs: ["s1", "s2"],
+    });
+
+    expect(outcome).toBe("ok");
+    const [fit, ...rest] = await fitsOf(loman.id);
+    expect(rest).toEqual([]);
+    expect(fit).toMatchObject({
+      serviceId: mail,
+      score: 72,
+      rationale: [{ text: "Uses Google mail.", citationKeys: [signalKey(MX)] }],
+      disqualifiers: [{ text: "Runs Rails.", citationKeys: [signalKey(TECH)] }],
+      ruleScore: 30,
+      model: "qwen3:32b",
+      promptVersion: "qualify-v1",
+      supersededAt: null,
+    });
+    expect(fit?.citations).toEqual([
+      {
+        source: "signal",
+        key: signalKey(MX),
+        type: "mx_provider",
+        step: "dns",
+        strength: "medium",
+        value: { provider: "Google" },
+        url: "https://loman.example",
+        evidence: "MX 1 aspmx.l.google.example",
+        observedAt: MX.observedAt,
+        firstSeenAt: MX.observedAt,
+      },
+      {
+        source: "signal",
+        key: signalKey(TECH),
+        type: "tech",
+        step: "http",
+        strength: "weak",
+        value: { name: "Rails" },
+        url: "https://loman.example",
+        observedAt: TECH.observedAt,
+        firstSeenAt: TECH.observedAt,
+      },
+    ]);
+  });
+
+  test("a page citation stores the page snapshot", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await db.insert(companyPages).values({
+      companyId: loman.id,
+      url: "https://loman.example/security",
+      kind: "security",
+      text: "We are SOC 2 audited.",
+      fetchedAt: at(-HOUR_MS),
+    });
+    await sweep();
+
+    await runFit({ rationale: [{ text: "Audited.", citations: ["p1"] }], citedRefs: ["p1"] });
+
+    const [fit] = await fitsOf(loman.id);
+    expect(fit?.rationale).toEqual([
+      { text: "Audited.", citationKeys: ["page:https://loman.example/security"] },
+    ]);
+    expect(fit?.citations).toEqual([
+      {
+        source: "page",
+        key: "page:https://loman.example/security",
+        url: "https://loman.example/security",
+        kind: "security",
+        excerpt: "We are SOC 2 audited.",
+        fetchedAt: at(-HOUR_MS).toISOString(),
+      },
+    ]);
+  });
+
+  test("citations to refs not in the dossier are dropped and the sentence is uncited", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await sweep();
+
+    await runFit({
+      rationale: [
+        { text: "Uses Google mail.", citations: ["s999", "s1"] },
+        { text: "Invented.", citations: ["s999"] },
+      ],
+      citedRefs: ["s999", "s1"],
+    });
+
+    const [fit] = await fitsOf(loman.id);
+    expect(fit?.rationale).toEqual([
+      { text: "Uses Google mail.", citationKeys: [signalKey(MX)] },
+      { text: "Invented.", citationKeys: [] },
+    ]);
+    expect(fit?.citations.map((c) => c.key)).toEqual([signalKey(MX)]);
+  });
+
+  test("re-qualifying keeps the previous fit as superseded history", async () => {
+    const mail = await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await sweep();
+    await runFit({ score: 40 });
+    await db.transaction((tx) =>
+      enqueueFit(tx, loman.id, mail, at(HOUR_MS), { priority: HIGH_PRIORITY, expedite: true }),
+    );
+
+    await runFit({ score: 80 }, at(HOUR_MS));
+
+    const history = await fitsOf(loman.id);
+    expect(history.map((f) => [f.score, f.supersededAt])).toEqual([
+      [40, at(HOUR_MS)],
+      [80, null],
+    ]);
+    const current = await db
+      .select()
+      .from(fits)
+      .where(and(eq(fits.companyId, loman.id), isNull(fits.supersededAt)));
+    expect(current.map((f) => f.score)).toEqual([80]);
+  });
+
+  test("a fit for a deleted service is dropped silently", async () => {
+    const mail = await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await sweep();
+    const claimed = await claim(db, workerId, LLM_CAPS, 1, 60, { now: t });
+    const job = claimed[0];
+    if (!job) throw new Error("fit job not claimed");
+    await db.delete(services).where(eq(services.id, mail));
+
+    const outcome = await complete(
+      db,
+      job.id,
+      job.leaseToken,
+      {
+        rationale: [{ text: "Uses Google mail.", citations: ["s1"] }],
+        disqualifiers: [],
+        score: 72,
+        citedRefs: ["s1"],
+        model: "qwen3:32b",
+        promptVersion: "qualify-v1",
+      },
+      appliers.qualify_fit,
+      { now: t },
+    );
+
+    expect(outcome).toBe("ok");
+    expect(await fitsOf(loman.id)).toEqual([]);
+  });
+
+  test("a signal removed since enqueue still gets its snapshot from the payload dossier", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await sweep();
+    await db.delete(signals).where(eq(signals.companyId, loman.id));
+
+    await runFit({});
+
+    const [fit] = await fitsOf(loman.id);
+    expect(fit?.citations.map((c) => [c.source, c.key, c.url])).toEqual([
+      ["signal", signalKey(MX), "https://loman.example"],
+    ]);
+  });
+});
+
+describe("fit locks", () => {
+  test("a fit completing while the sweep runs for the same company does not deadlock", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await sweep();
+    const later = at(3 * HOUR_MS);
+    const [job] = await claim(db, workerId, LLM_CAPS, 1, 600, { now: later });
+    if (!job) throw new Error("fit job not claimed");
+    await db
+      .update(companies)
+      .set({ lastEnrichedAt: at(HOUR_MS) })
+      .where(eq(companies.id, loman.id));
+    let jobLocked = () => {};
+    const locked = new Promise<void>((resolve) => {
+      jobLocked = resolve;
+    });
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const result: QualifyFitResult = {
+      rationale: [{ text: "Uses Google mail.", citations: ["s1"] }],
+      disqualifiers: [],
+      score: 72,
+      citedRefs: ["s1"],
+      model: "qwen3:32b",
+      promptVersion: "qualify-v1",
+    };
+
+    const completing = complete(
+      db,
+      job.id,
+      job.leaseToken,
+      result,
+      async (tx, applied, now) => {
+        jobLocked();
+        await gate;
+        await appliers.qualify_fit(tx, applied, now);
+      },
+      { now: later },
+    );
+    await locked;
+    const errors: unknown[] = [];
+    const sweeping = sweepSettledFits(db, later, {
+      error: (...args: unknown[]) => errors.push(args),
+    });
+    await Bun.sleep(200);
+    release();
+
+    expect(await completing).toBe("ok");
+    expect(await sweeping).toBe(0);
+    expect(errors).toEqual([]);
+    expect(await fitsOf(loman.id)).toHaveLength(1);
+    expect((await fitJobs()).map((j) => j.status)).toEqual(["done"]);
+  });
+});

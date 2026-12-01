@@ -1,0 +1,160 @@
+import {
+  companyFacts,
+  type Dossier,
+  type DossierPage,
+  type DossierSignal,
+  type EvalSignal,
+  type PageKind,
+  type SignalStrength,
+} from "@willy/shared";
+import { and, asc, eq } from "drizzle-orm";
+import { companies, companyPages, companySources, ruleResults, sources } from "../db/schema";
+import type { Tx } from "../jobs/queue";
+import { unflaggedSignals } from "../rules/evaluate";
+
+export const MAX_DOSSIER_SIGNALS = 150;
+export const MAX_PER_TYPE = 30;
+export const MAX_SIGNALS_PER_RULE = 50;
+export const MAX_DOSSIER_PAGES = 8;
+export const PAGE_EXCERPT_CHARS = 1500;
+export const PAGES_TOTAL_CHARS = 8000;
+
+const STRENGTH_ORDER: Record<SignalStrength, number> = { strong: 0, medium: 1, weak: 2 };
+const PAGE_ORDER: PageKind[] = [
+  "home",
+  "about",
+  "security",
+  "trust",
+  "subprocessors",
+  "careers",
+  "team",
+  "privacy",
+  "status",
+];
+
+/** Strongest first, then newest first-seen, then newest observation, then key. */
+function byStrengthThenNewest(a: EvalSignal, b: EvalSignal): number {
+  return (
+    STRENGTH_ORDER[a.strength] - STRENGTH_ORDER[b.strength] ||
+    b.firstSeenAt.localeCompare(a.firstSeenAt) ||
+    b.observedAt.localeCompare(a.observedAt) ||
+    a.key.localeCompare(b.key)
+  );
+}
+
+/** Rule-matched signals first (each rule's capped), then the rest under the per-type cap, up to the total cap. */
+function selectSignals(all: EvalSignal[], matchedKeys: string[][]): EvalSignal[] {
+  const sorted = [...all].sort(byStrengthThenNewest);
+  const chosen = new Map<string, EvalSignal>();
+  const perType = new Map<string, number>();
+  const take = (s: EvalSignal) => {
+    chosen.set(s.key, s);
+    perType.set(s.type, (perType.get(s.type) ?? 0) + 1);
+  };
+  for (const keys of matchedKeys) {
+    const wanted = new Set(keys);
+    let taken = 0;
+    for (const s of sorted) {
+      if (chosen.size >= MAX_DOSSIER_SIGNALS || taken >= MAX_SIGNALS_PER_RULE) break;
+      if (!wanted.has(s.key)) continue;
+      taken++;
+      if (!chosen.has(s.key)) take(s);
+    }
+  }
+  for (const s of sorted) {
+    if (chosen.size >= MAX_DOSSIER_SIGNALS) break;
+    if (chosen.has(s.key) || (perType.get(s.type) ?? 0) >= MAX_PER_TYPE) continue;
+    take(s);
+  }
+  return [...chosen.values()];
+}
+
+function toDossierSignal(s: EvalSignal, ref: string): DossierSignal {
+  return {
+    ref,
+    key: s.key,
+    type: s.type,
+    step: s.step,
+    strength: s.strength,
+    url: s.url,
+    ...(s.evidence === undefined ? {} : { evidence: s.evidence }),
+    observedAt: s.observedAt,
+    firstSeenAt: s.firstSeenAt,
+    value: s.value,
+  } as DossierSignal;
+}
+
+/** The text cut to at most `max` UTF-16 units without splitting a surrogate pair. */
+function truncate(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const last = text.charCodeAt(max - 1);
+  return text.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max);
+}
+
+/** Page excerpts in kind order, each and all together within the character caps. */
+async function dossierPages(tx: Tx, companyId: string): Promise<DossierPage[]> {
+  const rows = await tx
+    .select()
+    .from(companyPages)
+    .where(eq(companyPages.companyId, companyId))
+    .orderBy(asc(companyPages.url));
+  rows.sort((a, b) => PAGE_ORDER.indexOf(a.kind) - PAGE_ORDER.indexOf(b.kind));
+  const pages: DossierPage[] = [];
+  let budget = PAGES_TOTAL_CHARS;
+  for (const row of rows) {
+    if (pages.length >= MAX_DOSSIER_PAGES || budget <= 0) break;
+    const excerpt = truncate(row.text, Math.min(PAGE_EXCERPT_CHARS, budget));
+    budget -= excerpt.length;
+    pages.push({
+      ref: `p${pages.length + 1}`,
+      url: row.url,
+      kind: row.kind,
+      excerpt,
+      fetchedAt: row.fetchedAt.toISOString(),
+    });
+  }
+  return pages;
+}
+
+/** What the LLM sees about a company for one service: facts, capped signals and pages with refs, and the service's rule matches. */
+export async function buildDossier(tx: Tx, companyId: string, serviceId: string): Promise<Dossier> {
+  const [company] = await tx
+    .select({ name: companies.name, domain: companies.domain })
+    .from(companies)
+    .where(eq(companies.id, companyId));
+  if (!company) throw new Error(`company ${companyId} not found`);
+  const sourceRows = await tx
+    .select({ source: sources.name, facts: companySources.facts })
+    .from(companySources)
+    .innerJoin(sources, eq(sources.id, companySources.sourceId))
+    .where(eq(companySources.companyId, companyId))
+    .orderBy(asc(sources.name));
+  const [result] = await tx
+    .select({ matches: ruleResults.matches })
+    .from(ruleResults)
+    .where(and(eq(ruleResults.companyId, companyId), eq(ruleResults.serviceId, serviceId)));
+  const matches = result?.matches ?? [];
+  const chosen = selectSignals(
+    await unflaggedSignals(tx, companyId),
+    matches.map((m) => m.signalKeys),
+  );
+  const refOf = new Map(chosen.map((s, i) => [s.key, `s${i + 1}`]));
+  return {
+    company: {
+      name: company.name,
+      domain: company.domain,
+      facts: companyFacts(sourceRows),
+      sourceFacts: sourceRows,
+    },
+    signals: chosen.map((s) => toDossierSignal(s, refOf.get(s.key) as string)),
+    ruleMatches: matches.map((m) => {
+      const keys = new Set(m.signalKeys);
+      return {
+        label: m.label,
+        points: m.points,
+        signalRefs: chosen.flatMap((s) => (keys.has(s.key) ? [refOf.get(s.key) as string] : [])),
+      };
+    }),
+    pages: await dossierPages(tx, companyId),
+  };
+}

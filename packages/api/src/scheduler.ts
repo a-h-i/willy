@@ -3,6 +3,7 @@ import type { Db } from "./db/client";
 import { companies, settings, sources } from "./db/schema";
 import { startEnrichment } from "./enrich/chain";
 import { enqueue, JobValidationError, reapExpired, type Tx } from "./jobs/queue";
+import { sweepSettledFits } from "./qualify/sweep";
 import { sweepRules } from "./rules/sweep";
 
 /** Advisory lock key held by the instance that runs a tick. */
@@ -107,7 +108,8 @@ export interface SweepResult {
 /** Runs the per-company sweeps that follow a tick, each company in its own transaction. */
 export async function runSweeps(db: Db, now: Date, logger: SchedulerLogger): Promise<SweepResult> {
   const rulesEvaluated = await sweepRules(db, now, logger);
-  return { rulesEvaluated, fitsQueued: 0 };
+  const fitsQueued = await sweepSettledFits(db, now, logger);
+  return { rulesEvaluated, fitsQueued };
 }
 
 /** Runs a tick and its sweeps now and then every interval, skipping a run while the previous one runs. */

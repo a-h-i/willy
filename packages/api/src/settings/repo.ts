@@ -1,0 +1,48 @@
+import {
+  DEFAULT_LLM_SETTINGS,
+  type LlmSettings,
+  LlmSettingsSchema,
+  type RankingWeights,
+  RankingWeightsSchema,
+} from "@willy/shared";
+import { eq } from "drizzle-orm";
+import { settings } from "../db/schema";
+import type { DbOrTx } from "../jobs/queue";
+
+const LLM_TASKS = "llmTasks";
+const RANKING_WEIGHTS = "rankingWeights";
+
+async function read(db: DbOrTx, key: string): Promise<unknown> {
+  const [row] = await db
+    .select({ value: settings.value })
+    .from(settings)
+    .where(eq(settings.key, key));
+  return row?.value;
+}
+
+async function write(db: DbOrTx, key: string, value: unknown): Promise<void> {
+  await db
+    .insert(settings)
+    .values({ key, value })
+    .onConflictDoUpdate({ target: settings.key, set: { value } });
+}
+
+/** The LLM task settings, or the defaults when none are stored or the stored value is invalid. */
+export async function getLlmSettings(db: DbOrTx): Promise<LlmSettings> {
+  const parsed = LlmSettingsSchema.safeParse(await read(db, LLM_TASKS));
+  return parsed.success ? parsed.data : DEFAULT_LLM_SETTINGS;
+}
+
+export async function putLlmSettings(db: DbOrTx, value: LlmSettings): Promise<void> {
+  await write(db, LLM_TASKS, LlmSettingsSchema.parse(value));
+}
+
+/** The ranking weights, with defaults for anything not stored or invalid. */
+export async function getRankingWeights(db: DbOrTx): Promise<RankingWeights> {
+  const parsed = RankingWeightsSchema.safeParse((await read(db, RANKING_WEIGHTS)) ?? {});
+  return parsed.success ? parsed.data : RankingWeightsSchema.parse({});
+}
+
+export async function putRankingWeights(db: DbOrTx, value: RankingWeights): Promise<void> {
+  await write(db, RANKING_WEIGHTS, RankingWeightsSchema.parse(value));
+}
