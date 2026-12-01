@@ -27,6 +27,22 @@ test("list source config requires name and domain columns", () => {
   );
 });
 
+test("list source config rejects blank column names", () => {
+  const config = {
+    url: "https://x.test/l.md",
+    format: "markdown" as const,
+    columns: { name: "Name", domain: "Site" },
+  };
+  for (const columns of [
+    { ...config.columns, domain: "" },
+    { ...config.columns, domain: "   " },
+    { ...config.columns, name: "" },
+    { ...config.columns, country: "" },
+  ]) {
+    expect(SourceConfigSchemas.list.safeParse({ ...config, columns }).success).toBe(false);
+  }
+});
+
 test("filters default to team size 50 and excluding inactive and acquired", () => {
   const f = FiltersSchema.parse({ regionsInclude: [], regionsExclude: [], maxAgeDays: null });
   expect(f.maxTeamSize).toBe(50);

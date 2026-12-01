@@ -8,6 +8,7 @@ import {
 } from "@tanstack/react-router";
 import { JobsScreen } from "./routes/jobs";
 import { ServicesScreen } from "./routes/services";
+import { SourcesScreen } from "./routes/sources";
 import { WorkersScreen } from "./routes/workers";
 
 function Layout() {
@@ -15,6 +16,7 @@ function Layout() {
     <div className="layout">
       <nav className="nav">
         <h1>willy</h1>
+        <Link to="/sources">Sources</Link>
         <Link to="/services">Services</Link>
         <Link to="/workers">Workers</Link>
         <Link to="/jobs">Jobs</Link>
@@ -39,6 +41,11 @@ const servicesRoute = createRoute({
   path: "/services",
   component: ServicesScreen,
 });
+const sourcesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/sources",
+  component: SourcesScreen,
+});
 const workersRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/workers",
@@ -50,7 +57,13 @@ const jobsRoute = createRoute({
   component: JobsScreen,
 });
 
-const routeTree = rootRoute.addChildren([indexRoute, servicesRoute, workersRoute, jobsRoute]);
+const routeTree = rootRoute.addChildren([
+  indexRoute,
+  sourcesRoute,
+  servicesRoute,
+  workersRoute,
+  jobsRoute,
+]);
 
 export const router = createRouter({ routeTree });
 
