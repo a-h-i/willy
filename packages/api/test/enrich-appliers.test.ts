@@ -8,7 +8,7 @@ import { appliers } from "../src/jobs/appliers";
 import { claim, complete, enqueue } from "../src/jobs/queue";
 import { completedSteps } from "../src/rules/evaluate";
 import { createWorkerToken } from "../src/workers/tokens";
-import { resetDb, testDb } from "./helpers";
+import { heldTransaction, lockWaits, resetDb, testDb } from "./helpers";
 
 let db: Db;
 let workerId: string;
@@ -440,5 +440,69 @@ describe("enrichment appliers", () => {
       .from(jobs)
       .where(and(eq(jobs.type, "enrich_pages"), inArray(jobs.status, ["done"])));
     expect(done).toHaveLength(1);
+  });
+});
+
+describe("enrichment locks", () => {
+  test("dns and http completing together with shared keys in opposite order do not deadlock", async () => {
+    const loman = await createCompany("loman.example", "Loman");
+    const hosting = (step: Signal["step"], provider: string): Signal => ({
+      ...sig(step, "tech", ""),
+      type: "hosting",
+      value: { provider },
+    });
+    const dns = await enqueue(db, "enrich_dns", { domain: "loman.example" }, { now: t });
+    const http = await enqueue(db, "enrich_http", { domain: "loman.example" }, { now: t });
+    const caps = [...JOBS.enrich_dns.requires, ...JOBS.enrich_http.requires];
+    const claimed = await claim(db, workerId, caps, 10, 60, { now: t });
+    const dnsJob = claimed.find((j) => j.id === dns.id);
+    const httpJob = claimed.find((j) => j.id === http.id);
+    if (!dnsJob || !httpJob) throw new Error("enrich jobs not claimed");
+    const gate = await heldTransaction(db, (tx) =>
+      tx
+        .insert(signalFirstSeen)
+        .values({ companyId: loman.id, key: "mx_provider:google", firstSeenAt: t }),
+    );
+
+    try {
+      const dnsCompleting = complete(
+        db,
+        dnsJob.id,
+        dnsJob.leaseToken,
+        {
+          signals: [
+            hosting("dns", "Vercel"),
+            sig("dns", "mx_provider", "Google"),
+            hosting("dns", "Fly"),
+          ],
+        },
+        appliers.enrich_dns,
+        { now: t },
+      );
+      await lockWaits(db, 1, dnsCompleting);
+      const httpCompleting = complete(
+        db,
+        httpJob.id,
+        httpJob.leaseToken,
+        { signals: [hosting("http", "Fly"), hosting("http", "Vercel")], finalUrl: null },
+        appliers.enrich_http,
+        { now: t },
+      );
+      await lockWaits(db, 2, httpCompleting);
+      gate.release();
+
+      expect(await dnsCompleting).toBe("ok");
+      expect(await httpCompleting).toBe("ok");
+      await gate.done;
+      expect((await signalsOf(loman.id)).map((s) => `${s.step} ${s.key}`).sort()).toEqual([
+        "dns hosting:fly",
+        "dns hosting:vercel",
+        "dns mx_provider:google",
+        "http hosting:fly",
+        "http hosting:vercel",
+      ]);
+    } finally {
+      gate.release();
+    }
   });
 });

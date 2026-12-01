@@ -24,8 +24,9 @@ import { claim, complete, enqueue } from "../src/jobs/queue";
 import { enqueueFit, HIGH_PRIORITY } from "../src/qualify/enqueue";
 import { sweepSettledFits } from "../src/qualify/sweep";
 import { evaluateCompany } from "../src/rules/evaluate";
+import { deleteService } from "../src/services/repo";
 import { createWorkerToken } from "../src/workers/tokens";
-import { QUALIFY_PROMPT, resetDb, testDb } from "./helpers";
+import { heldTransaction, lockWaits, QUALIFY_PROMPT, resetDb, testDb } from "./helpers";
 
 let db: Db;
 let workerId: string;
@@ -557,5 +558,68 @@ describe("fit locks", () => {
     expect(errors).toEqual([]);
     expect(await fitsOf(loman.id)).toHaveLength(1);
     expect((await fitJobs()).map((j) => j.status)).toEqual(["done"]);
+  });
+
+  test("a fit completing while its service is deleted does not deadlock", async () => {
+    const mail = await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await sweep();
+    const [job] = await claim(db, workerId, LLM_CAPS, 1, 600, {
+      now: t,
+      prompts: [QUALIFY_PROMPT],
+    });
+    if (!job) throw new Error("fit job not claimed");
+    const [wagner] = await db
+      .insert(companies)
+      .values({ domain: "wagner.example", name: "Wagner" })
+      .returning();
+    if (!wagner) throw new Error("company not created");
+    const fit = (companyId: string) => ({
+      companyId,
+      serviceId: mail,
+      score: 60,
+      rationale: [],
+      disqualifiers: [],
+      citations: [],
+      ruleScore: 30,
+      provider: "ollama",
+      model: "qwen3:32b",
+      fragments: [],
+      promptVersion: "qualify-v1",
+      createdAt: at(-HOUR_MS),
+    });
+    await db.insert(fits).values(fit(wagner.id));
+    await db.insert(fits).values(fit(loman.id));
+    const gate = await heldTransaction(db, (tx) =>
+      tx.select().from(fits).where(eq(fits.companyId, wagner.id)).for("update"),
+    );
+    const result: QualifyFitResult = {
+      rationale: [{ text: "Uses Google mail.", citations: ["s1"] }],
+      disqualifiers: [],
+      score: 72,
+      citedRefs: ["s1"],
+      provider: "ollama",
+      model: "qwen3:32b",
+      fragments: [],
+      promptVersion: "qualify-v1",
+    };
+
+    try {
+      const deleting = deleteService(db, "mail");
+      await lockWaits(db, 1, deleting);
+      const completing = complete(db, job.id, job.leaseToken, result, appliers.qualify_fit, {
+        now: t,
+      });
+      await lockWaits(db, 2, completing);
+      gate.release();
+
+      expect(await deleting).toBe(true);
+      expect(await completing).toBe("ok");
+      await gate.done;
+      expect(await db.select().from(fits)).toEqual([]);
+      expect((await fitJobs()).map((j) => j.status)).toEqual(["done"]);
+    } finally {
+      gate.release();
+    }
   });
 });

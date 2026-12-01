@@ -10,8 +10,10 @@ import { checkRules, type EvalSignal, evaluateRules } from "@willy/shared/cel";
 import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import { companies, ruleResults, services, signalFlags, signals } from "../src/db/schema";
+import { evaluateCompany } from "../src/rules/evaluate";
+import { importServices } from "../src/services/repo";
 import { STARTER_RULES, seedServices, seedStarterRules } from "../src/services/seed";
-import { testApp } from "./helpers";
+import { heldTransaction, lockWaits, testApp } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
@@ -338,5 +340,49 @@ describe("services", () => {
         expect(result.passed).toBe(false);
       }
     });
+  });
+});
+
+describe("service locks", () => {
+  test("an import running while a company is first evaluated does not deadlock", async () => {
+    const created = await db
+      .insert(services)
+      .values([svc("alpha"), svc("beta")])
+      .returning({ id: services.id, slug: services.slug });
+    const [low, high] = created.sort((a, b) => a.id.localeCompare(b.id));
+    if (!low || !high) throw new Error("services not created");
+    const [loman] = await db
+      .insert(companies)
+      .values({ domain: "loman.example", name: "Loman" })
+      .returning({ id: companies.id });
+    if (!loman) throw new Error("company not created");
+    const gate = await heldTransaction(db, (tx) =>
+      tx.select().from(services).where(eq(services.id, low.id)).for("share"),
+    );
+
+    try {
+      const importing = importServices(
+        db,
+        [svc(high.slug, { name: "High v2" }), svc(low.slug, { name: "Low v2" })],
+        2,
+      );
+      await lockWaits(db, 1, importing);
+      const evaluating = db.transaction((tx) => evaluateCompany(tx, loman.id, new Date()));
+      await lockWaits(db, 2, evaluating);
+      gate.release();
+
+      expect(await importing).toEqual({ created: 0, updated: 2 });
+      await evaluating;
+      await gate.done;
+      expect(
+        await db.select().from(ruleResults).where(eq(ruleResults.companyId, loman.id)),
+      ).toHaveLength(2);
+      expect((await db.select().from(services)).map((s) => s.name).sort()).toEqual([
+        "High v2",
+        "Low v2",
+      ]);
+    } finally {
+      gate.release();
+    }
   });
 });

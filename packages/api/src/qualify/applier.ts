@@ -51,10 +51,12 @@ export async function applyQualifyFit(tx: Tx, job: AppliedJob, now: Date): Promi
     .where(eq(companies.id, payload.companyId))
     .for("update");
   if (!company) return;
+  // The service is key-share locked before any fit row, the order a service delete cascades in.
   const [service] = await tx
     .select({ id: services.id })
     .from(services)
-    .where(eq(services.id, payload.serviceId));
+    .where(eq(services.id, payload.serviceId))
+    .for("key share");
   if (!service) return;
 
   const byRef = citables(payload.dossier);

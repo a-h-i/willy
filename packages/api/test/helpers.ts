@@ -4,6 +4,7 @@ import { sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import { createApp } from "../src/app";
 import { createDb, type Db } from "../src/db/client";
+import type { Tx } from "../src/jobs/queue";
 
 const TEST_URL =
   process.env.TEST_DATABASE_URL ?? "postgres://willy:willy@localhost:55433/willy_test";
@@ -53,4 +54,49 @@ export async function testApp(
     }),
     db,
   };
+}
+
+/** Resolves once `count` sessions of the test database wait on a lock, or as soon as `done` settles. */
+export async function lockWaits(db: Db, count: number, done?: Promise<unknown>): Promise<void> {
+  let settled = false;
+  done?.then(
+    () => {
+      settled = true;
+    },
+    () => {
+      settled = true;
+    },
+  );
+  const deadline = Date.now() + 2_000;
+  while (Date.now() < deadline) {
+    const [row] = await db.execute<{ n: number }>(
+      sql`SELECT count(*)::int AS n FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+    );
+    if (settled || (row?.n ?? 0) >= count) return;
+    await Bun.sleep(10);
+  }
+  throw new Error(`fewer than ${count} sessions waiting on a lock`);
+}
+
+/** A transaction that runs `hold`, then stays open until `release` is called. */
+export async function heldTransaction(
+  db: Db,
+  hold: (tx: Tx) => Promise<unknown>,
+): Promise<{ release: () => void; done: Promise<void> }> {
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let held = () => {};
+  const holding = new Promise<void>((resolve) => {
+    held = resolve;
+  });
+  const done = db.transaction(async (tx) => {
+    await hold(tx);
+    held();
+    await gate;
+  });
+  await Promise.race([holding, done]);
+  return { release, done };
 }

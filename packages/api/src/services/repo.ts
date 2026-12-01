@@ -84,16 +84,18 @@ export async function importServices(
     let updated = 0;
     for (const input of list) {
       const now = new Date();
+      // Leaving the key column slug out of the update keeps foreign-key checks on services unblocked.
+      const { slug: _, ...fields } = input;
       const set =
         bundleVersion === 1
           ? {
-              ...input,
+              ...fields,
               rules: sql`${services.rules}`,
               llmThreshold: sql`${services.llmThreshold}`,
               rulesUpdatedAt: activeUpdatedAt(input.active, now),
               updatedAt: now,
             }
-          : { ...input, rulesUpdatedAt: rulesUpdatedAt(input, now), updatedAt: now };
+          : { ...fields, rulesUpdatedAt: rulesUpdatedAt(input, now), updatedAt: now };
       const [row] = await tx
         .insert(services)
         .values(input)

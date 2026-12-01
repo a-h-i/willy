@@ -29,6 +29,8 @@ async function replaceSignals(
   job: AppliedJob,
   now: Date,
 ): Promise<void> {
+  // The company row lock comes first so steps of one company never interleave their key inserts.
+  await tx.update(companies).set({ lastEnrichedAt: now }).where(eq(companies.id, company.id));
   await tx.delete(signals).where(and(eq(signals.companyId, company.id), eq(signals.step, step)));
   const byKey = new Map<string, Signal>();
   for (const s of results) {
@@ -61,7 +63,6 @@ async function replaceSignals(
       target: [enrichSteps.companyId, enrichSteps.step],
       set: { completedAt: now },
     });
-  await tx.update(companies).set({ lastEnrichedAt: now }).where(eq(companies.id, company.id));
   try {
     await tx.transaction((savepoint) => evaluateCompany(savepoint, company.id, now));
   } catch (err) {
