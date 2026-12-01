@@ -1,5 +1,5 @@
 import { modelCapability, QUALIFY_PROMPT_VERSION, type QualifyFitPayload } from "@willy/shared";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { jobs, services } from "../db/schema";
 import { enqueue, type Tx } from "../jobs/queue";
 import { getLlmSettings } from "../settings/repo";
@@ -78,4 +78,19 @@ export async function enqueueFit(
     requires: [capability],
     expedite: opts.expedite,
   });
+}
+
+/** Points every queued fit job at the model and capability from the qualify setting; leased jobs keep theirs. */
+export async function retargetQueuedFits(tx: Tx, now: Date): Promise<void> {
+  const { qualify } = await getLlmSettings(tx);
+  const capability = modelCapability(qualify.provider, qualify.model);
+  if (capability === null) return;
+  await tx
+    .update(jobs)
+    .set({
+      payload: sql`${jobs.payload} || ${JSON.stringify({ provider: qualify.provider, model: qualify.model })}::jsonb`,
+      requires: sql`array(SELECT r FROM unnest(${jobs.requires}) AS r WHERE r NOT LIKE 'llm:%') || ${capability}::text`,
+      updatedAt: now,
+    })
+    .where(and(eq(jobs.type, "qualify_fit"), eq(jobs.status, "queued")));
 }

@@ -50,14 +50,14 @@ describe("service rules timestamp", () => {
 
   test("changing the threshold through an import bumps rulesUpdatedAt", async () => {
     await agedService();
-    await importServices(db, [svc({ llmThreshold: 40 })]);
+    await importServices(db, [svc({ llmThreshold: 40 })], 2);
     expect((await rulesUpdatedAt("loman-review")).getTime()).toBeGreaterThan(LONG_AGO.getTime());
   });
 
   test("an edit that leaves rules, threshold and active alone keeps rulesUpdatedAt", async () => {
     await agedService();
     await updateService(db, "loman-review", svc({ name: "Renamed", pitch: "new pitch" }));
-    await importServices(db, [svc({ name: "Renamed again" })]);
+    await importServices(db, [svc({ name: "Renamed again" })], 2);
     expect(await rulesUpdatedAt("loman-review")).toEqual(LONG_AGO);
   });
 });

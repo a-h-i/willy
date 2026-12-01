@@ -22,6 +22,7 @@ const sourceBase = {
   intervalMinutes: z.number().int(),
   maxNewPerRun: z.number().int(),
   enabled: z.boolean(),
+  weight: z.number().min(0).max(1),
   lastRun: SourceRunSummarySchema.nullable(),
 };
 
@@ -63,6 +64,7 @@ export const UpdateSourceSchema = z.object({
   intervalMinutes: sourceSettings.intervalMinutes.optional(),
   maxNewPerRun: sourceSettings.maxNewPerRun.optional(),
   enabled: sourceSettings.enabled.optional(),
+  weight: z.number().min(0).max(1).optional(),
 });
 export type UpdateSource = z.infer<typeof UpdateSourceSchema>;
 

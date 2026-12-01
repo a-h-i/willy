@@ -49,6 +49,7 @@ async function toViews(db: Db, rows: SourceRow[]): Promise<SourceView[]> {
       intervalMinutes: row.intervalMinutes,
       maxNewPerRun: row.maxNewPerRun,
       enabled: row.enabled,
+      weight: row.weight,
       lastRun: run
         ? {
             startedAt: run.startedAt.toISOString(),
@@ -119,6 +120,7 @@ export async function updateSource(
   if (patch.intervalMinutes !== undefined) set.intervalMinutes = patch.intervalMinutes;
   if (patch.maxNewPerRun !== undefined) set.maxNewPerRun = patch.maxNewPerRun;
   if (patch.enabled !== undefined) set.enabled = patch.enabled;
+  if (patch.weight !== undefined) set.weight = patch.weight;
   try {
     await db.update(sources).set(set).where(eq(sources.id, id));
   } catch (err) {

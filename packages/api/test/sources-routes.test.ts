@@ -184,4 +184,13 @@ describe("source routes", () => {
       domains: ["example.com", "foo.io"],
     });
   });
+
+  test("source weight round-trips", async () => {
+    const yc = (await list()).find((s) => s.kind === "yc") as SourceView;
+    expect(yc.weight).toBe(1);
+    const res = await send("PUT", `/sources/${yc.id}`, { weight: 0.4 });
+    expect(((await res.json()) as SourceView).weight).toBe(0.4);
+    expect((await list()).find((s) => s.id === yc.id)?.weight).toBe(0.4);
+    expect((await send("PUT", `/sources/${yc.id}`, { weight: 1.5 })).status).toBe(400);
+  });
 });

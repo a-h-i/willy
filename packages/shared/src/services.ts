@@ -1,6 +1,16 @@
 import { z } from "zod";
 import { RuleSchema } from "./rules";
 
+export const RuleListSchema = z
+  .array(RuleSchema)
+  .max(50)
+  .default([])
+  .refine((rules) => new Set(rules.map((r) => r.id)).size === rules.length, {
+    message: "duplicate rule id",
+  });
+
+const llmThreshold = z.number().int().min(0).max(1000);
+
 export const ServiceSchema = z.object({
   slug: z.string().regex(/^[a-z0-9-]{2,60}$/),
   name: z.string().trim().min(1).max(120),
@@ -10,16 +20,17 @@ export const ServiceSchema = z.object({
   disqualifiers: z.array(z.string()).max(50),
   priorityWeight: z.number().min(0).max(1),
   active: z.boolean(),
-  rules: z
-    .array(RuleSchema)
-    .max(50)
-    .default([])
-    .refine((rules) => new Set(rules.map((r) => r.id)).size === rules.length, {
-      message: "duplicate rule id",
-    }),
-  llmThreshold: z.number().int().min(0).max(1000).default(25),
+  rules: RuleListSchema,
+  llmThreshold: llmThreshold.default(25),
 });
 export type Service = z.infer<typeof ServiceSchema>;
+
+export const RulePreviewRequestSchema = z.object({
+  rules: RuleListSchema,
+  llmThreshold,
+  companyId: z.uuid(),
+});
+export type RulePreviewRequest = z.infer<typeof RulePreviewRequestSchema>;
 
 export const ServicesBundleSchema = z
   .object({

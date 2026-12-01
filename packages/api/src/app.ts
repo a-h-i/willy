@@ -6,7 +6,9 @@ import type { Db } from "./db/client";
 import { hostGuard } from "./host-guard";
 import { newRouter } from "./http";
 import { jobRoutes } from "./jobs/routes";
+import { leadRoutes } from "./leads/routes";
 import { serviceRoutes } from "./services/routes";
+import { settingsRoutes } from "./settings/routes";
 import { sourceRoutes } from "./sources/routes";
 import { workerRoutes } from "./workers/routes";
 
@@ -36,7 +38,9 @@ export function createApp({ db, now, webOrigin, allowedHosts: hosts, leaseSecond
 
   const routed = app
     .route("/", workerRoutes(db))
-    .route("/", serviceRoutes(db))
+    .route("/", serviceRoutes(db, now))
+    .route("/", leadRoutes(db, now))
+    .route("/", settingsRoutes(db, now))
     .route("/", sourceRoutes(db, now))
     .route("/", companyRoutes(db, now))
     .route("/", jobRoutes(db, now, { leaseSeconds }));

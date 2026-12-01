@@ -28,6 +28,12 @@ function rulesUpdatedAt(input: Pick<Service, "rules" | "llmThreshold" | "active"
     THEN ${now.toISOString()}::timestamptz ELSE ${services.rulesUpdatedAt} END`;
 }
 
+/** `rulesUpdatedAt` moved to `now` when the incoming active flag differs from the stored one. */
+function activeUpdatedAt(active: boolean, now: Date): SQL {
+  return sql`CASE WHEN ${services.active} <> ${active}
+    THEN ${now.toISOString()}::timestamptz ELSE ${services.rulesUpdatedAt} END`;
+}
+
 export class ServiceSlugTakenError extends Error {}
 
 export async function listServices(db: Db): Promise<Service[]> {
@@ -67,23 +73,31 @@ export async function deleteService(db: Db, slug: string): Promise<boolean> {
   return rows.length > 0;
 }
 
-/** Upserts every service by slug in one transaction. */
+/** Upserts every service by slug in one transaction; a version 1 bundle carries no rules, so existing services keep their rules and threshold. */
 export async function importServices(
   db: Db,
   list: Service[],
+  bundleVersion: 1 | 2,
 ): Promise<{ created: number; updated: number }> {
   return db.transaction(async (tx) => {
     let created = 0;
     let updated = 0;
     for (const input of list) {
       const now = new Date();
+      const set =
+        bundleVersion === 1
+          ? {
+              ...input,
+              rules: sql`${services.rules}`,
+              llmThreshold: sql`${services.llmThreshold}`,
+              rulesUpdatedAt: activeUpdatedAt(input.active, now),
+              updatedAt: now,
+            }
+          : { ...input, rulesUpdatedAt: rulesUpdatedAt(input, now), updatedAt: now };
       const [row] = await tx
         .insert(services)
         .values(input)
-        .onConflictDoUpdate({
-          target: services.slug,
-          set: { ...input, rulesUpdatedAt: rulesUpdatedAt(input, now), updatedAt: now },
-        })
+        .onConflictDoUpdate({ target: services.slug, set })
         .returning({ inserted: sql<boolean>`(xmax = 0)` });
       if (row?.inserted) created++;
       else updated++;

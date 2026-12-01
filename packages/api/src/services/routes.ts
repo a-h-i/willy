@@ -1,7 +1,16 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { ServiceSchema, ServicesBundleSchema } from "@willy/shared";
+import {
+  checkRules,
+  RulePreviewRequestSchema,
+  ServiceEvaluationViewSchema,
+  ServiceRequalifyResultSchema,
+  ServiceSchema,
+  ServicesBundleSchema,
+} from "@willy/shared";
 import type { Db } from "../db/client";
-import { ErrorSchema, invalidRequestResponse, newRouter } from "../http";
+import { ErrorSchema, invalidRequestResponse, invalidRuleResponse, newRouter } from "../http";
+import { requalifyService, ServiceNotFoundError } from "../leads/actions";
+import { previewRules } from "./preview";
 import {
   createService,
   deleteService,
@@ -10,6 +19,12 @@ import {
   ServiceSlugTakenError,
   updateService,
 } from "./repo";
+
+/** The checker's complaints about a service's rules, as an `invalid_rule` body, or null when they pass. */
+function ruleIssues(rules: Parameters<typeof checkRules>[0], prefix: (string | number)[] = []) {
+  const issues = checkRules(rules).map((i) => ({ ...i, path: [...prefix, ...i.path] }));
+  return issues.length > 0 ? { error: "invalid_rule" as const, issues } : null;
+}
 
 const SlugParamsSchema = z.object({ slug: z.string() });
 const notFound = {
@@ -36,7 +51,7 @@ const createServiceRoute = createRoute({
   },
   responses: {
     201: { description: "Created", content: { "application/json": { schema: ServiceSchema } } },
-    400: invalidRequestResponse,
+    400: invalidRuleResponse,
     409: {
       description: "Slug already taken",
       content: { "application/json": { schema: ErrorSchema } },
@@ -53,7 +68,7 @@ const updateRoute = createRoute({
   },
   responses: {
     200: { description: "Updated", content: { "application/json": { schema: ServiceSchema } } },
-    400: invalidRequestResponse,
+    400: invalidRuleResponse,
     404: notFound,
   },
 });
@@ -89,19 +104,53 @@ const importRoute = createRoute({
         "application/json": { schema: z.object({ created: z.number(), updated: z.number() }) },
       },
     },
+    400: invalidRuleResponse,
+  },
+});
+
+const previewRoute = createRoute({
+  method: "post",
+  path: "/services/{slug}/rules/preview",
+  request: {
+    params: SlugParamsSchema,
+    body: { content: { "application/json": { schema: RulePreviewRequestSchema } }, required: true },
+  },
+  responses: {
+    200: {
+      description: "The company's evaluation against the unsaved rules",
+      content: { "application/json": { schema: ServiceEvaluationViewSchema } },
+    },
+    400: invalidRuleResponse,
+    404: notFound,
+  },
+});
+
+const requalifyRoute = createRoute({
+  method: "post",
+  path: "/services/{slug}/requalify",
+  request: { params: SlugParamsSchema },
+  responses: {
+    200: {
+      description: "Fresh fits queued for the service's affected leads",
+      content: { "application/json": { schema: ServiceRequalifyResultSchema } },
+    },
     400: invalidRequestResponse,
+    404: notFound,
   },
 });
 
 /** Dashboard routes for the services leads are qualified against. */
-export function serviceRoutes(db: Db) {
+export function serviceRoutes(db: Db, now: () => Date = () => new Date()) {
   return newRouter()
 
     .openapi(listRoute, async (c) => c.json(await listServices(db), 200))
 
     .openapi(createServiceRoute, async (c) => {
+      const input = c.req.valid("json");
+      const invalid = ruleIssues(input.rules);
+      if (invalid) return c.json(invalid, 400);
       try {
-        return c.json(await createService(db, c.req.valid("json")), 201);
+        return c.json(await createService(db, input), 201);
       } catch (err) {
         if (err instanceof ServiceSlugTakenError) return c.json({ error: "slug_taken" }, 409);
         throw err;
@@ -121,9 +170,14 @@ export function serviceRoutes(db: Db) {
       );
     })
 
-    .openapi(importRoute, async (c) =>
-      c.json(await importServices(db, c.req.valid("json").services), 200),
-    )
+    .openapi(importRoute, async (c) => {
+      const bundle = c.req.valid("json");
+      for (const [i, service] of bundle.services.entries()) {
+        const invalid = ruleIssues(service.rules, ["services", i]);
+        if (invalid) return c.json(invalid, 400);
+      }
+      return c.json(await importServices(db, bundle.services, bundle.version), 200);
+    })
 
     .openapi(updateRoute, async (c) => {
       const { slug } = c.req.valid("param");
@@ -137,8 +191,32 @@ export function serviceRoutes(db: Db) {
           400,
         );
       }
+      const invalid = ruleIssues(body.rules);
+      if (invalid) return c.json(invalid, 400);
       const updated = await updateService(db, slug, body);
       return updated ? c.json(updated, 200) : c.json({ error: "not_found" }, 404);
+    })
+
+    .openapi(previewRoute, async (c) => {
+      const { slug } = c.req.valid("param");
+      const body = c.req.valid("json");
+      const invalid = ruleIssues(body.rules);
+      if (invalid) return c.json(invalid, 400);
+      const view = await previewRules(db, slug, body, now());
+      return view ? c.json(view, 200) : c.json({ error: "not_found" }, 404);
+    })
+
+    .openapi(requalifyRoute, async (c) => {
+      try {
+        const result = await requalifyService(db, c.req.valid("param").slug, now());
+        const counts = new Map<"running" | "no_model", number>();
+        for (const s of result.skipped) counts.set(s.reason, (counts.get(s.reason) ?? 0) + 1);
+        const skipped = [...counts].map(([reason, count]) => ({ reason, count }));
+        return c.json({ queued: result.queued, skipped }, 200);
+      } catch (err) {
+        if (err instanceof ServiceNotFoundError) return c.json({ error: "not_found" }, 404);
+        throw err;
+      }
     })
 
     .openapi(deleteRoute, async (c) => {
