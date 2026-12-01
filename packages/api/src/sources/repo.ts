@@ -7,9 +7,9 @@ import {
   SourceViewSchema,
   type UpdateSource,
 } from "@willy/shared";
-import { desc, eq, inArray } from "drizzle-orm";
+import { asc, desc, eq, inArray } from "drizzle-orm";
 import type { Db } from "../db/client";
-import { sourceRuns, sources } from "../db/schema";
+import { companies, sourceRuns, sources } from "../db/schema";
 import { enqueue } from "../jobs/queue";
 import { sameJson } from "../json";
 
@@ -135,7 +135,18 @@ export async function deleteSource(db: Db, id: string): Promise<"missing" | "see
   const [row] = await db.select({ kind: sources.kind }).from(sources).where(eq(sources.id, id));
   if (!row) return "missing";
   if (row.kind !== "list") return "seeded";
-  await db.delete(sources).where(eq(sources.id, id));
+  await db.transaction(async (tx) => {
+    await tx.select({ id: sources.id }).from(sources).where(eq(sources.id, id)).for("update");
+    // Domain order matches the source_run applier for the companies the cascade unlinks.
+    await tx
+      .select({ id: companies.id })
+      .from(companies)
+      .innerJoin(sourceRuns, eq(sourceRuns.id, companies.sourceRunId))
+      .where(eq(sourceRuns.sourceId, id))
+      .orderBy(asc(companies.domain))
+      .for("no key update", { of: companies });
+    await tx.delete(sources).where(eq(sources.id, id));
+  });
   return "deleted";
 }
 

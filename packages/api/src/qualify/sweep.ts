@@ -10,7 +10,7 @@ import { enqueueFit, lockFitJobs } from "./enqueue";
 export const SETTLE_QUIET_MS = 3_600_000;
 
 /** True when an enrich step for the domain is leased, or was queued within the quiet period. */
-function enrichActive(domain: SQL, now: Date): SQL {
+export function enrichActive(domain: SQL, now: Date): SQL {
   const keys = sql.join(
     EnrichStepSchema.options.map((step) => sql`${`enrich:${step}:`} || ${domain}`),
     sql`, `,

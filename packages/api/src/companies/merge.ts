@@ -59,17 +59,24 @@ async function factsChange(
   return !sameJson(companyFacts(rows), companyFacts([...others, { facts }]));
 }
 
-/** Upserts the company and its source link, gives a new company its lead, re-evaluating its rules when its facts change and refreshing its rank when the link is new; returns whether the company row was inserted. */
+/** Upserts the company and its source link, stamps a new company with its run and gives it its lead, re-evaluating its rules when its facts change and refreshing its rank when the link is new; returns whether the company row was inserted. */
 async function mergeCompany(
   tx: Tx,
-  sourceId: string,
+  run: { id: string; sourceId: string },
   { candidate, domain }: Resolved,
   hadDrop: boolean,
   now: Date,
 ): Promise<boolean> {
+  const { sourceId } = run;
   const [company] = await tx
     .insert(companies)
-    .values({ domain, name: candidate.name, firstSeenAt: now, lastSeenAt: now })
+    .values({
+      domain,
+      name: candidate.name,
+      firstSeenAt: now,
+      lastSeenAt: now,
+      sourceRunId: run.id,
+    })
     .onConflictDoUpdate({ target: companies.domain, set: { lastSeenAt: now } })
     .returning({
       id: companies.id,
@@ -110,6 +117,22 @@ async function mergeCompany(
     await refreshLead(tx, company.id, now);
   }
   return company.inserted;
+}
+
+/** The run row of a source_run job, inserted at `now` or found when the job was applied before. */
+async function startRun(tx: Tx, sourceId: string, jobId: string, now: Date): Promise<string> {
+  const [inserted] = await tx
+    .insert(sourceRuns)
+    .values({ sourceId, jobId, startedAt: now })
+    .onConflictDoNothing({ target: sourceRuns.jobId })
+    .returning({ id: sourceRuns.id });
+  if (inserted) return inserted.id;
+  const [existing] = await tx
+    .select({ id: sourceRuns.id })
+    .from(sourceRuns)
+    .where(eq(sourceRuns.jobId, jobId));
+  if (!existing) throw new Error(`source run of job ${jobId} not found`);
+  return existing.id;
 }
 
 /** Filters a source run's candidates, merges passing ones into companies and records the run. */
@@ -220,18 +243,19 @@ export async function applySourceRun(tx: Tx, job: AppliedJob, now: Date): Promis
     admitted.push(entry);
   }
 
+  const run = { id: await startRun(tx, sourceId, job.id, now), sourceId };
   // Domain order keeps concurrent runs locking company rows in the same order.
   admitted.sort((a, b) => (a.domain < b.domain ? -1 : a.domain > b.domain ? 1 : 0));
   for (const entry of admitted) {
-    const inserted = await mergeCompany(tx, sourceId, entry, priorDrops.has(entry.domain), now);
+    const inserted = await mergeCompany(tx, run, entry, priorDrops.has(entry.domain), now);
     if (inserted) stats.created++;
     else stats.merged++;
   }
 
   await tx
-    .insert(sourceRuns)
-    .values({ sourceId, jobId: job.id, startedAt: now, finishedAt: now, ...stats })
-    .onConflictDoUpdate({ target: sourceRuns.jobId, set: { finishedAt: now, ...stats } });
+    .update(sourceRuns)
+    .set({ finishedAt: now, ...stats })
+    .where(eq(sourceRuns.id, run.id));
   await tx.update(sources).set({ lastRunAt: now }).where(eq(sources.id, sourceId));
   return stats;
 }

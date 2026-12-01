@@ -119,7 +119,7 @@ export const sourceRuns = pgTable(
       .notNull()
       .references(() => sources.id, { onDelete: "cascade" }),
     jobId: uuid("job_id"),
-    startedAt: timestamptz("started_at").notNull().defaultNow(),
+    startedAt: timestamptzMs("started_at").notNull().defaultNow(),
     finishedAt: timestamptz("finished_at"),
     found: integer("found").notNull().default(0),
     dropped: integer("dropped").notNull().default(0),
@@ -135,15 +135,20 @@ export const settings = pgTable("settings", {
   value: jsonb("value").notNull(),
 });
 
-export const companies = pgTable("companies", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  domain: text("domain").notNull().unique(),
-  name: text("name").notNull(),
-  firstSeenAt: timestamptz("first_seen_at").notNull().defaultNow(),
-  lastSeenAt: timestamptz("last_seen_at").notNull().defaultNow(),
-  lastEnrichedAt: timestamptz("last_enriched_at"),
-  enrichRequestedAt: timestamptz("enrich_requested_at"),
-});
+export const companies = pgTable(
+  "companies",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    domain: text("domain").notNull().unique(),
+    name: text("name").notNull(),
+    firstSeenAt: timestamptz("first_seen_at").notNull().defaultNow(),
+    lastSeenAt: timestamptz("last_seen_at").notNull().defaultNow(),
+    lastEnrichedAt: timestamptz("last_enriched_at"),
+    enrichRequestedAt: timestamptz("enrich_requested_at"),
+    sourceRunId: uuid("source_run_id").references(() => sourceRuns.id, { onDelete: "set null" }),
+  },
+  (t) => [index("companies_source_run_id_idx").on(t.sourceRunId)],
+);
 
 export const companySources = pgTable(
   "company_sources",

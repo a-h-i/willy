@@ -169,6 +169,38 @@ describe("source run applier", () => {
     expect(source?.lastRunAt).toEqual(t);
   });
 
+  test("a source run stamps the companies it creates, not the ones it only merges", async () => {
+    const src = await createSource("yc");
+    const first = await runSource(src, [cand("Acme", "acme.com")]);
+    t = new Date(t.getTime() + DAY_MS + 123);
+    const second = await runSource(src, [cand("Acme", "acme.com"), cand("Beta", "beta.io")]);
+
+    expect(second?.startedAt).toEqual(t);
+    expect((await company("acme.com"))?.sourceRunId).toBe(first?.id ?? "");
+    expect((await company("beta.io"))?.sourceRunId).toBe(second?.id ?? "");
+  });
+
+  test("a re-applied run keeps its run row and stamps what it creates with it", async () => {
+    const src = await createSource("yc");
+    const run = await runSource(src, [cand("Acme", "acme.com")]);
+    if (!run?.jobId) throw new Error("run has no job");
+    const started = t;
+    t = new Date(t.getTime() + 60_000);
+    const job = {
+      id: run.jobId,
+      type: "source_run",
+      payload: { sourceId: src, kind: "yc", config: {} },
+      result: { candidates: [cand("Acme", "acme.com"), cand("Beta", "beta.io")] },
+    };
+
+    await db.transaction((tx) => applierOf("source_run")(tx, job, t));
+
+    const runs = await db.select().from(sourceRuns);
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({ id: run.id, startedAt: started, finishedAt: t, created: 1 });
+    expect((await company("beta.io"))?.sourceRunId).toBe(run.id);
+  });
+
   test("failing candidates are recorded with reason and counted", async () => {
     await db.insert(settings).values({ key: "domainBlocklist", value: ["spam.com"] });
     const src = await createSource("yc");

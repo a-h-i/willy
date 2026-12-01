@@ -10,6 +10,7 @@ export * from "./leads";
 export * from "./lifecycle";
 export * from "./llm";
 export * from "./pagination";
+export * from "./pipelines";
 export * from "./plugins";
 export * from "./rules";
 export * from "./services";

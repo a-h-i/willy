@@ -11,6 +11,7 @@ import { issueRoutes } from "./issues/routes";
 import { jobRoutes } from "./jobs/routes";
 import { leadRoutes } from "./leads/routes";
 import { BadCursorError } from "./pagination";
+import { pipelineRoutes } from "./pipelines/routes";
 import { requestLog } from "./request-log";
 import { serviceRoutes } from "./services/routes";
 import { settingsRoutes } from "./settings/routes";
@@ -75,6 +76,7 @@ export function createApp({
     .route("/", sourceRoutes(db, now))
     .route("/", companyRoutes(db, now))
     .route("/", issueRoutes(db, now))
+    .route("/", pipelineRoutes(db, now))
     .route("/", jobRoutes(db, now, { leaseSeconds, logger, issues }));
 
   app.doc("/openapi.json", {

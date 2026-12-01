@@ -105,7 +105,18 @@ describe("tick", () => {
 
     expect(result.sourcesQueued).toBe(1);
     expect((await sourceRuns()).map((r) => r.idempotencyKey)).toEqual([`source:${good}`]);
-    expect(logs.records()).toMatchObject([{ level: 40, sourceId: broken }]);
+    expect(logs.records().filter((r) => r.level === 40)).toMatchObject([{ sourceId: broken }]);
+  });
+
+  test("a queued source is logged at info", async () => {
+    const id = await createSource("weekly");
+    const logs = captureLogs("info");
+
+    await tick(db, t, logs.logger);
+
+    expect(logs.records()).toMatchObject([
+      { level: 30, msg: "scheduler queued a source", sourceId: id, sourceName: "weekly" },
+    ]);
   });
 
   test("a source whose run failed waits its interval", async () => {

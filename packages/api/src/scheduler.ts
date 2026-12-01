@@ -31,13 +31,18 @@ export interface TickResult {
   invalidSources: InvalidSource[];
 }
 
+interface QueuedSource {
+  id: string;
+  name: string;
+}
+
 async function queueDueSources(
   tx: Tx,
   now: Date,
   logger: Logger,
-): Promise<{ queued: number; invalid: InvalidSource[] }> {
+): Promise<{ queued: QueuedSource[]; invalid: InvalidSource[] }> {
   const due = await tx
-    .select({ id: sources.id, kind: sources.kind, config: sources.config })
+    .select({ id: sources.id, name: sources.name, kind: sources.kind, config: sources.config })
     .from(sources)
     .where(
       and(
@@ -51,7 +56,7 @@ async function queueDueSources(
         ),
       ),
     );
-  let queued = 0;
+  const queued: QueuedSource[] = [];
   const invalid: InvalidSource[] = [];
   for (const source of due) {
     try {
@@ -63,7 +68,7 @@ async function queueDueSources(
       );
       if (!created) continue;
       await tx.update(sources).set({ lastRunAt: now }).where(eq(sources.id, source.id));
-      queued++;
+      queued.push({ id: source.id, name: source.name });
     } catch (err) {
       if (!(err instanceof JobValidationError)) throw err;
       logger.warn({ err, sourceId: source.id }, "scheduler: source has an invalid run payload");
@@ -100,24 +105,30 @@ async function refreshStaleCompanies(tx: Tx, now: Date): Promise<number> {
 
 /** Runs one scheduler pass under the advisory lock; returns zeros when another instance holds it. */
 export async function tick(db: Db, now: Date, logger: Logger = silentLogger): Promise<TickResult> {
-  return db.transaction(async (tx) => {
+  const { result, queued } = await db.transaction(async (tx) => {
     const [lock] = await tx.execute<{ locked: boolean }>(
       sql`SELECT pg_try_advisory_xact_lock(${SCHEDULER_LOCK_KEY}::bigint) AS locked`,
     );
     if (!lock?.locked) {
-      return { sourcesQueued: 0, reaped: 0, refreshed: 0, expired: [], invalidSources: [] };
+      const idle = { sourcesQueued: 0, reaped: 0, refreshed: 0, expired: [], invalidSources: [] };
+      return { result: idle, queued: [] };
     }
     const sources = await queueDueSources(tx, now, logger);
     const expired = await reapExpired(tx, { now });
     const refreshed = await refreshStaleCompanies(tx, now);
-    return {
-      sourcesQueued: sources.queued,
+    const result: TickResult = {
+      sourcesQueued: sources.queued.length,
       reaped: expired.length,
       refreshed,
       expired,
       invalidSources: sources.invalid,
     };
+    return { result, queued: sources.queued };
   });
+  for (const source of queued) {
+    logger.info({ sourceId: source.id, sourceName: source.name }, "scheduler queued a source");
+  }
+  return result;
 }
 
 export interface SweepResult {
