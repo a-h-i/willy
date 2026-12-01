@@ -1,0 +1,69 @@
+import { z } from "zod";
+import { type GenerateRequest, LlmOutputError, type LlmProvider } from "./provider";
+
+export const DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434";
+
+export interface OllamaOptions {
+  baseUrl: string;
+  fetch?: typeof fetch;
+  numCtx?: number;
+  keepAlive?: string;
+  timeoutMs?: number;
+}
+
+const TagsSchema = z.object({ models: z.array(z.object({ name: z.string() })) });
+const ChatSchema = z.object({ message: z.object({ content: z.string() }) });
+
+export function ollamaProvider(opts: OllamaOptions): LlmProvider {
+  const doFetch = opts.fetch ?? fetch;
+  const baseUrl = opts.baseUrl.replace(/\/+$/, "");
+
+  const call = async (path: string, init: RequestInit) => {
+    const res = await doFetch(`${baseUrl}${path}`, init);
+    if (res.ok) return res.json();
+    throw new Error(`ollama ${path} returned ${res.status}: ${await res.text()}`);
+  };
+
+  return {
+    name: "ollama",
+
+    async listModels(signal) {
+      const body = TagsSchema.parse(await call("/api/tags", { signal }));
+      return body.models.map((m) => m.name);
+    },
+
+    async generate<T>(req: GenerateRequest<T>): Promise<T> {
+      const res = await doFetch(`${baseUrl}/api/chat`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        signal: AbortSignal.any([req.signal, AbortSignal.timeout(opts.timeoutMs ?? 900_000)]),
+        body: JSON.stringify({
+          model: req.model,
+          messages: [
+            { role: "system", content: req.system },
+            { role: "user", content: req.prompt },
+          ],
+          format: z.toJSONSchema(req.schema),
+          stream: false,
+          think: false,
+          keep_alive: opts.keepAlive ?? "30m",
+          options: { temperature: 0, num_ctx: opts.numCtx ?? 16384 },
+        }),
+      });
+      if (res.status === 404) throw new Error(`model_not_found: ${req.model}`);
+      if (!res.ok) throw new Error(`ollama /api/chat returned ${res.status}: ${await res.text()}`);
+      const content = ChatSchema.parse(await res.json()).message.content;
+      let output: unknown;
+      try {
+        output = JSON.parse(content);
+      } catch {
+        throw new LlmOutputError(`model output is not JSON: ${content.slice(0, 200)}`);
+      }
+      const parsed = req.schema.safeParse(output);
+      if (!parsed.success) {
+        throw new LlmOutputError(`model output does not match the schema: ${parsed.error.message}`);
+      }
+      return parsed.data;
+    },
+  };
+}

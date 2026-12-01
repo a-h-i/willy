@@ -1,4 +1,4 @@
-import { type ClaimedJob, jobDefinition } from "@willy/shared";
+import { type ClaimedJob, type JobType, jobDefinition } from "@willy/shared";
 import {
   ApiClient,
   ApiUnavailableError,
@@ -22,6 +22,8 @@ export interface RunOptions {
   sleep?: (ms: number) => Promise<void>;
   logger?: Logger;
   extraCapabilities?: string[];
+  /** Job types that never run two at a time on this worker. */
+  exclusive?: JobType[];
 }
 
 const CLAIM_WAIT_SECONDS = 25;
@@ -55,6 +57,12 @@ export async function runWorker(
     ]),
   ];
 
+  const exclusive = (opts.exclusive ?? ["qualify_fit"]).filter((t) =>
+    capabilities.includes(`job:${t}`),
+  );
+  const runningByType = new Map<string, number>();
+  const locks = new Map<string, Promise<unknown>>();
+
   const stop = new AbortController();
   const stopped = new Promise<void>((resolve) =>
     stop.signal.addEventListener("abort", () => resolve()),
@@ -71,28 +79,35 @@ export async function runWorker(
   };
 
   const runJob = async (job: ClaimedJob) => {
+    runningByType.set(job.type, (runningByType.get(job.type) ?? 0) + 1);
     try {
       await executeJob(client, job, {
         handlers,
         log,
         revoked: revoked.signal,
         onUnauthorized,
+        locks: exclusive.includes(job.type as JobType) ? locks : undefined,
       });
     } catch (err) {
       if (err instanceof UnauthorizedError) onUnauthorized();
       else log.error(`job ${job.id} reporting failed: ${errorMessage(err)}`);
+    } finally {
+      runningByType.set(job.type, (runningByType.get(job.type) ?? 1) - 1);
     }
   };
 
   log.info(`started, offering ${capabilities.join(", ")}`);
   while (!stop.signal.aborted) {
     const free = config.concurrency - running.size;
-    if (free <= 0) {
+    const busy = exclusive.filter((t) => (runningByType.get(t) ?? 0) > 0);
+    const offered = capabilities.filter((c) => !busy.some((t) => c === `job:${t}`));
+    if (free <= 0 || !offered.some((c) => c.startsWith("job:"))) {
       await Promise.race([...running, stopped]);
       continue;
     }
+    const max = exclusive.length > busy.length ? 1 : free;
     try {
-      const claimed = await client.claim(capabilities, free, CLAIM_WAIT_SECONDS, stop.signal);
+      const claimed = await client.claim(offered, max, CLAIM_WAIT_SECONDS, stop.signal);
       backoff = MIN_BACKOFF_MS;
       for (const job of claimed) {
         log.debug(`claimed ${job.type} job ${job.id} (attempt ${job.attempt})`);
@@ -124,6 +139,8 @@ interface JobContext {
   log: Logger;
   revoked: AbortSignal;
   onUnauthorized: () => void;
+  /** Per-type locks that serialise handlers of an exclusive job type. */
+  locks?: Map<string, Promise<unknown>>;
 }
 
 async function executeJob(client: ApiClient, job: ClaimedJob, ctx: JobContext): Promise<void> {
@@ -188,10 +205,12 @@ async function executeJob(client: ApiClient, job: ClaimedJob, ctx: JobContext): 
 
   let outcome: { ok: true; value: unknown } | { ok: false; error: string };
   try {
-    const value = await handler(job.payload, {
-      signal: abort.signal,
-      log: (msg) => log.debug(`job ${job.id}: ${msg}`),
-    });
+    const run = () =>
+      handler(job.payload, {
+        signal: abort.signal,
+        log: (msg) => log.debug(`job ${job.id}: ${msg}`),
+      });
+    const value = await (ctx.locks ? serialize(ctx.locks, job.type, run, abort.signal) : run());
     outcome = { ok: true, value };
   } catch (err) {
     outcome = { ok: false, error: errorMessage(err) };
@@ -241,6 +260,25 @@ function swallowReportError(err: unknown, job: ClaimedJob, log: Logger) {
   } else {
     throw err;
   }
+}
+
+/** Runs `fn` after every earlier call with the same key has settled; skips it if `signal` aborts first. */
+function serialize<T>(
+  locks: Map<string, Promise<unknown>>,
+  key: string,
+  fn: () => Promise<T>,
+  signal: AbortSignal,
+): Promise<T> {
+  const run = (locks.get(key) ?? Promise.resolve()).then(() => {
+    signal.throwIfAborted();
+    return fn();
+  });
+  const settled = run.catch(() => {});
+  locks.set(key, settled);
+  void settled.then(() => {
+    if (locks.get(key) === settled) locks.delete(key);
+  });
+  return run;
 }
 
 const errorMessage = (err: unknown) => (err instanceof Error ? err.message : String(err));

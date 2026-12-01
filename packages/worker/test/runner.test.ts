@@ -316,3 +316,154 @@ describe("worker runtime", () => {
     expect(beatAttempts).toBe(beatsAtAbort);
   });
 });
+
+type FakeJob = { id: string; type: string };
+type Claim = { capabilities: string[]; max: number };
+
+function fakeApi(queue: FakeJob[], opts: { leaseSeconds?: number; ignoreMax?: boolean } = {}) {
+  const claims: Claim[] = [];
+  const heartbeats: { id: string; at: number }[] = [];
+  const results: string[] = [];
+  const leaseSeconds = opts.leaseSeconds ?? 30;
+  const doFetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const url = String(input);
+    const id = url.match(/\/jobs\/([^/]+)\/(heartbeat|result|fail)$/)?.[1];
+    if (url.endsWith("/jobs/claim")) {
+      const claim = JSON.parse(String(init?.body)) as Claim;
+      claims.push(claim);
+      const offered = queue.filter((j) => claim.capabilities.includes(`job:${j.type}`));
+      const taken = opts.ignoreMax ? offered : offered.slice(0, claim.max);
+      for (const j of taken) queue.splice(queue.indexOf(j), 1);
+      if (taken.length === 0) {
+        await new Promise<void>((resolve, reject) => {
+          const t = setTimeout(resolve, 20);
+          init?.signal?.addEventListener("abort", () => {
+            clearTimeout(t);
+            reject(init.signal?.reason);
+          });
+        });
+      }
+      return Response.json(
+        taken.map((j) => ({
+          id: j.id,
+          type: j.type,
+          payload: {},
+          leaseToken: crypto.randomUUID(),
+          leaseExpiresAt: new Date(Date.now() + leaseSeconds * 1000).toISOString(),
+          leaseSeconds,
+          attempt: 1,
+        })),
+      );
+    }
+    if (url.endsWith("/heartbeat") && id) {
+      heartbeats.push({ id, at: Date.now() });
+      return Response.json({ leaseSeconds });
+    }
+    if (id) {
+      results.push(id);
+      return Response.json({ ok: true });
+    }
+    return new Response("not found", { status: 404 });
+  }) as typeof fetch;
+  return { claims, heartbeats, results, doFetch };
+}
+
+const fakeJob = (type: string): FakeJob => ({ id: crypto.randomUUID(), type });
+
+async function waitFor(check: () => boolean) {
+  const deadline = Date.now() + 4000;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error("condition not met");
+    await Bun.sleep(10);
+  }
+}
+
+const done = async () => ({ ok: true });
+
+describe("exclusive job types", () => {
+  test("claims ask for one job while a fit could be claimed", async () => {
+    const api = fakeApi([]);
+    const w = start(
+      { concurrency: 3 },
+      { fetch: api.doFetch, handlers: { ping: done, qualify_fit: done } },
+    );
+    await waitFor(() => api.claims.length > 0);
+    w.stop();
+    await w.done;
+    expect(api.claims[0]?.max).toBe(1);
+
+    const plain = fakeApi([]);
+    const p = start(
+      { concurrency: 3 },
+      { fetch: plain.doFetch, handlers: { ping: done, qualify_fit: done }, exclusive: [] },
+    );
+    await waitFor(() => plain.claims.length > 0);
+    p.stop();
+    await p.done;
+    expect(plain.claims[0]?.max).toBe(3);
+  });
+
+  test("two fits from one claim never overlap", async () => {
+    const [first, second] = [fakeJob("qualify_fit"), fakeJob("qualify_fit")];
+    const api = fakeApi([first, second] as FakeJob[], { leaseSeconds: 1, ignoreMax: true });
+    let active = 0;
+    let maxActive = 0;
+    const starts: number[] = [];
+    const w = start(
+      { concurrency: 2 },
+      {
+        fetch: api.doFetch,
+        handlers: {
+          qualify_fit: async () => {
+            starts.push(Date.now());
+            active++;
+            maxActive = Math.max(maxActive, active);
+            await Bun.sleep(600);
+            active--;
+            return { ok: true };
+          },
+        },
+      },
+    );
+    await waitFor(() => api.results.length === 2);
+    w.stop();
+    await w.done;
+    expect(maxActive).toBe(1);
+    const beatsOf = (id: string | undefined) => api.heartbeats.filter((h) => h.id === id);
+    expect(beatsOf(first?.id).length).toBeGreaterThan(0);
+    const waiting = api.results[0] === first?.id ? second : first;
+    expect(beatsOf(waiting?.id)[0]?.at).toBeLessThan(starts[1] ?? 0);
+  });
+
+  test("an enrich job runs beside a fit", async () => {
+    const api = fakeApi([fakeJob("qualify_fit"), fakeJob("enrich_dns")]);
+    let enriched: () => void = () => {};
+    const enrichDone = new Promise<void>((resolve) => {
+      enriched = resolve;
+    });
+    const w = start(
+      { concurrency: 2 },
+      {
+        fetch: api.doFetch,
+        handlers: {
+          qualify_fit: async () => {
+            await enrichDone;
+            return { ok: true };
+          },
+          enrich_dns: async () => {
+            enriched();
+            return { ok: true };
+          },
+        },
+      },
+    );
+    await waitFor(() => api.results.length === 2);
+    w.stop();
+    await w.done;
+    expect(api.claims[0]).toMatchObject({ max: 1 });
+    expect(api.claims[0]?.capabilities).toContain("job:qualify_fit");
+    expect(api.claims[1]).toMatchObject({ max: 1 });
+    expect(api.claims[1]?.capabilities).not.toContain("job:qualify_fit");
+    expect(api.claims[1]?.capabilities).toContain("job:enrich_dns");
+  });
+});
