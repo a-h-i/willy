@@ -1,5 +1,6 @@
 import type { JobType } from "@willy/shared";
 import { ping } from "./ping";
+import { sourceRun } from "./source-run";
 
 // biome-ignore lint/suspicious/noExplicitAny: handlers are stored by job type with differing payloads
 export type Handler<P = any, R = unknown> = (
@@ -9,4 +10,4 @@ export type Handler<P = any, R = unknown> = (
 
 export type Handlers = Partial<Record<JobType, Handler>>;
 
-export const handlers: Handlers = { ping };
+export const handlers: Handlers = { ping, source_run: sourceRun };

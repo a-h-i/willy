@@ -1,0 +1,29 @@
+{
+  "nbPages": 1,
+  "hits": [
+    {
+      "objectID": "1001",
+      "title": "Show HN: Gadget Forge \u2013 a made-up tool for gadgets",
+      "url": "https://gadget-forge.example",
+      "created_at": "2026-11-28T10:00:00.000Z",
+      "author": "someone",
+      "points": 3
+    },
+    {
+      "objectID": "1002",
+      "title": "Show HN: Text only post",
+      "url": null,
+      "created_at": "2026-11-28T11:00:00.000Z",
+      "author": "someone",
+      "points": 3
+    },
+    {
+      "objectID": "1003",
+      "title": "Show HN: Foo: bar baz",
+      "url": "https://example-foo.test/app",
+      "created_at": "2026-11-29T09:30:00.000Z",
+      "author": "someone",
+      "points": 3
+    }
+  ]
+}

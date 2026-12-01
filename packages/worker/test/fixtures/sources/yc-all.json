@@ -1,0 +1,42 @@
+[
+  {
+    "id": 1,
+    "name": "Alpha Labs",
+    "slug": "alpha-labs",
+    "website": "https://alpha-labs.example",
+    "batch": "Winter 2024",
+    "team_size": 12,
+    "regions": ["Europe", "Remote"],
+    "isHiring": true,
+    "status": "Active",
+    "tags": ["B2B", "Security"],
+    "url": "https://www.ycombinator.com/companies/alpha-labs",
+    "one_liner": "made up",
+    "api": "x"
+  },
+  {
+    "id": 2,
+    "name": "Beta Works",
+    "slug": "beta-works",
+    "website": "https://www.beta-works.example/",
+    "batch": "Summer 2023",
+    "team_size": null,
+    "regions": [],
+    "isHiring": false,
+    "status": "Acquired",
+    "tags": [],
+    "url": null
+  },
+  {
+    "id": 3,
+    "name": "No Site Inc",
+    "slug": "no-site",
+    "website": "",
+    "batch": "Summer 2023",
+    "team_size": 3,
+    "regions": [],
+    "isHiring": false,
+    "status": "Inactive",
+    "tags": []
+  }
+]

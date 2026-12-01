@@ -1,0 +1,28 @@
+{
+  "id": 2001,
+  "created_at": "2026-11-01T15:00:00.000Z",
+  "children": [
+    {
+      "id": 3001,
+      "created_at": "2026-11-01T16:00:00.000Z",
+      "text": "Acme Widgets | London, UK | REMOTE | Full-time<p>We build made-up widgets. Apply at <a href=\"https:&#x2F;&#x2F;acme-widgets.example&#x2F;jobs?a=1&amp;b=2\" rel=\"nofollow\">https:&#x2F;&#x2F;acme-widgets.example&#x2F;jobs</a>",
+      "children": [
+        {
+          "id": 3101,
+          "created_at": "2026-11-01T17:00:00.000Z",
+          "text": "Nested | Berlin<p><a href=\"https://nested.example\">x</a>"
+        }
+      ]
+    },
+    {
+      "id": 3002,
+      "created_at": "2026-11-02T08:00:00.000Z",
+      "text": "Globex Test | Berlin, Germany | Onsite<p>See <a href=\"https://news.ycombinator.com/item?id=1\">this</a> and <a href=\"https://globex-test.example\">site</a>"
+    },
+    {
+      "id": 3003,
+      "created_at": "2026-11-02T09:00:00.000Z",
+      "text": "No Link Co | Remote<p>Email us, no link."
+    }
+  ]
+}
