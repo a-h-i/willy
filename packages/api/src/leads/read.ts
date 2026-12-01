@@ -21,12 +21,15 @@ import {
   type FitSentence,
   fits,
   jobs,
+  leads,
+  leadTransitionServices,
+  leadTransitions,
   services,
   signalFlags,
   signals,
 } from "../db/schema";
 import type { DbOrTx } from "../jobs/queue";
-import { getRankingWeights } from "../settings/repo";
+import { getLeadSettings, getRankingWeights } from "../settings/repo";
 import {
   type Assessment,
   assess,
@@ -36,6 +39,8 @@ import {
   loadCompanies,
   snapshotOf,
 } from "./assess";
+import { lifecycleSegments } from "./history";
+import { probablyColdSql } from "./lists";
 import { type FitRow, type FitState, isPageKey, type RuleResult } from "./rank";
 
 type ServiceRow = typeof services.$inferSelect;
@@ -258,7 +263,20 @@ function matchViews(result: RuleResult, ctx: DetailContext): RuleMatchView[] {
 export async function getLead(db: Db, companyId: string, now: Date): Promise<LeadDetail | null> {
   const company = await companyDetail(db, companyId);
   if (!company) return null;
-  const [weights, catalog, [data], signalRows, history, flagRows, fitJobs] = await Promise.all([
+  const settings = getLeadSettings(db);
+  const [
+    weights,
+    catalog,
+    [data],
+    signalRows,
+    history,
+    flagRows,
+    fitJobs,
+    leadSettings,
+    lifecycle,
+    pitched,
+    [cold],
+  ] = await Promise.all([
     getRankingWeights(db),
     db.select().from(services),
     loadCompanies(db, [companyId]),
@@ -287,6 +305,35 @@ export async function getLead(db: Db, companyId: string, now: Date): Promise<Lea
           sql`${jobs.payload}->>'companyId' = ${companyId}`,
         ),
       ),
+    settings,
+    lifecycleSegments(db, companyId, now),
+    db
+      .select({ slug: services.slug, name: leadTransitionServices.serviceName })
+      .from(leadTransitionServices)
+      .leftJoin(services, eq(services.id, leadTransitionServices.serviceId))
+      .where(
+        eq(
+          leadTransitionServices.transitionId,
+          db
+            .select({ id: leadTransitions.id })
+            .from(leadTransitions)
+            .where(
+              and(
+                eq(leadTransitions.companyId, companyId),
+                eq(leadTransitions.toStatus, "contacted"),
+              ),
+            )
+            .orderBy(desc(leadTransitions.at), desc(leadTransitions.id))
+            .limit(1),
+        ),
+      )
+      .orderBy(leadTransitionServices.serviceName),
+    settings.then(({ probablyColdDays }) =>
+      db
+        .select({ probablyCold: probablyColdSql(probablyColdDays, now) })
+        .from(leads)
+        .where(eq(leads.companyId, companyId)),
+    ),
   ]);
   if (!data) return null;
   await attachLabels(db, [data]);
@@ -345,6 +392,10 @@ export async function getLead(db: Db, companyId: string, now: Date): Promise<Lea
     statusReason: reason,
     statusAt: data.stored.at.toISOString(),
     userActed: data.stored.userActedAt !== null,
+    probablyCold: cold?.probablyCold ?? false,
+    probablyColdDays: leadSettings.probablyColdDays,
+    lifecycle,
+    pitched,
     score: a.score,
     breakdown: a.breakdown,
     fits: fitViews.sort(bySlug).map((f) => f.view),

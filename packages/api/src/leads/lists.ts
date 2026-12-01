@@ -19,6 +19,7 @@ import {
 import type { DbOrTx } from "../jobs/queue";
 import { cursorDatetime, decodeCursor, takePage } from "../pagination";
 import { getLeadSettings } from "../settings/repo";
+import { DAY_MS } from "./rank";
 
 export interface ListQuery {
   q?: string;
@@ -26,10 +27,15 @@ export interface ListQuery {
   limit: number;
 }
 
-const DAY_MS = 86_400_000;
 const COLD_STATUSES: LeadStatus[] = ["ready", "contacted", "replied", "talking"];
 const CLOSED_BY_DEFAULT: LeadStatus[] = ["won", "lost", "cold"];
 const DISQUALIFIED_STATUSES: LeadStatus[] = ["disqualified", "do_not_contact"];
+
+/** Whether a lead on the board has sat in its status for more than `days` days at `now`. */
+export const probablyColdSql = (days: number, now: Date) => {
+  const coldBefore = new Date(now.getTime() - days * DAY_MS).toISOString();
+  return sql<boolean>`(${inArray(leads.status, COLD_STATUSES)} and ${leads.statusAt} < ${coldBefore}::timestamptz)`;
+};
 
 const READY = "leads.ready";
 const CONTACTED = "leads.contacted";
@@ -75,7 +81,6 @@ async function page(
   }) => (string | number)[],
 ): Promise<LeadCardPage> {
   const { probablyColdDays } = await getLeadSettings(db);
-  const coldBefore = new Date(now.getTime() - probablyColdDays * DAY_MS).toISOString();
   const rows = await db
     .select({
       companyId: leads.companyId,
@@ -84,7 +89,7 @@ async function page(
       status: leads.status,
       statusReason: leads.statusReason,
       statusAt: leads.statusAt,
-      probablyCold: sql<boolean>`(${inArray(leads.status, COLD_STATUSES)} and ${leads.statusAt} < ${coldBefore}::timestamptz)`,
+      probablyCold: probablyColdSql(probablyColdDays, now),
       score: leads.score,
       topSlug: services.slug,
       topName: services.name,

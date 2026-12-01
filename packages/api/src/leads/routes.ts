@@ -9,13 +9,14 @@ import {
   OlderIncludeSchema,
   RegionSchema,
   RequalifyResultSchema,
+  TransitionPageSchema,
   TransitionRequestSchema,
   TransitionSchema,
   VerdictSchema,
 } from "@willy/shared";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
-import { signalFlags } from "../db/schema";
+import { companies, signalFlags } from "../db/schema";
 import { ErrorSchema, invalidRequestResponse, newRouter } from "../http";
 import { cursorDatetime, PageQuerySchema } from "../pagination";
 import {
@@ -32,6 +33,7 @@ import {
   StatusConflictError,
   UnknownServiceError,
 } from "./errors";
+import { listTransitions } from "./history";
 import { transitionLead } from "./lifecycle";
 import { leadSummary, listContacted, listInTalks, listOlder, listReady } from "./lists";
 import { getLead, listLeads } from "./read";
@@ -129,6 +131,17 @@ const detailRoute = createRoute({
   },
 });
 
+const transitionsRoute = createRoute({
+  method: "get",
+  path: "/leads/{companyId}/transitions",
+  request: { params: ParamsSchema, query: PageQuerySchema },
+  responses: {
+    200: json("The lead's status history, newest first", TransitionPageSchema),
+    400: invalidRequestResponse,
+    404: notFound,
+  },
+});
+
 const transitionRoute = createRoute({
   method: "post",
   path: "/leads/{companyId}/transitions",
@@ -215,6 +228,16 @@ export function leadRoutes(db: Db, now: () => Date = () => new Date()) {
     .openapi(detailRoute, async (c) => {
       const lead = await getLead(db, c.req.valid("param").companyId, now());
       return lead ? c.json(lead, 200) : c.json({ error: "not_found" }, 404);
+    })
+
+    .openapi(transitionsRoute, async (c) => {
+      const { companyId } = c.req.valid("param");
+      const [company] = await db
+        .select({ id: companies.id })
+        .from(companies)
+        .where(eq(companies.id, companyId));
+      if (!company) return c.json({ error: "not_found" }, 404);
+      return c.json(await listTransitions(db, companyId, c.req.valid("query")), 200);
     })
 
     .openapi(transitionRoute, async (c) => {

@@ -10,7 +10,7 @@ import type { fits, ruleResults } from "../db/schema";
 export type RuleResult = typeof ruleResults.$inferSelect;
 export type FitRow = typeof fits.$inferSelect;
 
-const DAY_MS = 86_400_000;
+export const DAY_MS = 86_400_000;
 
 export interface FitState {
   serviceId: string;

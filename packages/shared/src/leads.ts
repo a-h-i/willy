@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { RegionSchema, TeamSizeBandSchema } from "./facts";
-import { LeadStatusSchema, VerdictSchema } from "./lifecycle";
+import { LeadStatusSchema, LifecycleSegmentSchema, VerdictSchema } from "./lifecycle";
 import { pageSchema } from "./pagination";
 import { EnrichStepSchema, PageKindSchema, SignalSchema } from "./signals";
 import { CompanyDetailSchema } from "./views";
@@ -136,6 +136,10 @@ export const LeadDetailSchema = z.object({
   statusReason: StatusReasonSchema,
   statusAt: z.iso.datetime(),
   userActed: z.boolean(),
+  probablyCold: z.boolean(),
+  probablyColdDays: z.number().int(),
+  lifecycle: z.array(LifecycleSegmentSchema),
+  pitched: z.array(z.object({ slug: z.string().nullable(), name: z.string() })),
   score: z.number().nullable(),
   breakdown: z.array(FactorSchema),
   fits: z.array(FitViewSchema),
