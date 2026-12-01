@@ -120,4 +120,114 @@ describe("services screen", () => {
       }),
     );
   });
+
+  test("editing a service carries its rules and threshold through unchanged", async () => {
+    const rules = [
+      {
+        id: "small-team",
+        kind: "fact",
+        label: "Small team",
+        expr: "company.teamSize <= 50",
+        effect: { points: 10 },
+      },
+    ];
+    const svc = {
+      slug: "web-design",
+      name: "Web design",
+      pitch: "",
+      priceNotes: "",
+      targetSignals: [],
+      disqualifiers: [],
+      priorityWeight: 0.5,
+      active: true,
+      rules,
+      llmThreshold: 40,
+    };
+    const fake = fakeServices({ $get: mock(async () => reply(200, [svc])) });
+    renderWithClient(<ServicesScreen />, fake);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Edit web-design" }));
+    await user.type(screen.getByLabelText("Name"), " studio");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(fake.services[":slug"].$put).toHaveBeenCalledTimes(1));
+    expect(fake.services[":slug"].$put).toHaveBeenCalledWith({
+      param: { slug: "web-design" },
+      json: { ...svc, name: "Web design studio" },
+    });
+  });
+
+  test("the rules button opens the rules editor for that service", async () => {
+    const svc = {
+      slug: "web-design",
+      name: "Web design",
+      pitch: "",
+      priceNotes: "",
+      targetSignals: [],
+      disqualifiers: [],
+      priorityWeight: 0.5,
+      active: true,
+      rules: [],
+      llmThreshold: 25,
+    };
+    const fake = fakeServices({ $get: mock(async () => reply(200, [svc])) });
+    renderWithClient(<ServicesScreen />, {
+      ...fake,
+      companies: { $get: mock(async () => reply(200, { items: [], nextCursor: null })) },
+    });
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Rules web-design" }));
+
+    expect(await screen.findByLabelText("LLM threshold")).toBeTruthy();
+  });
+
+  test("saving Edit after saving rules in the editor keeps the new rules", async () => {
+    let current = {
+      slug: "web-design",
+      name: "Web design",
+      pitch: "",
+      priceNotes: "",
+      targetSignals: [],
+      disqualifiers: [],
+      priorityWeight: 0.5,
+      active: true,
+      rules: [] as unknown[],
+      llmThreshold: 25,
+    };
+    const fake = fakeServices({
+      $get: mock(async () => reply(200, [current])),
+      ":slug": {
+        $put: mock(async ({ json }: { json: typeof current }) => {
+          current = json;
+          return reply(200, json);
+        }),
+        $delete: mock(async () => reply(204)),
+      },
+    });
+    renderWithClient(<ServicesScreen />, {
+      ...fake,
+      companies: { $get: mock(async () => reply(200, { items: [], nextCursor: null })) },
+    });
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Edit web-design" }));
+    await user.click(screen.getByRole("button", { name: "Rules web-design" }));
+    await user.click(await screen.findByRole("button", { name: "Insert example fact rule" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(fake.services[":slug"].$put).toHaveBeenCalledTimes(1));
+    await screen.findByText("Saved");
+
+    await user.click(screen.getByRole("button", { name: "Edit web-design" }));
+    await user.type(screen.getByLabelText("Name"), " studio");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(fake.services[":slug"].$put).toHaveBeenCalledTimes(2));
+    const second = fake.services[":slug"].$put.mock.calls[1] as unknown as [
+      { json: { rules: unknown[]; name: string } },
+    ];
+    expect(second[0].json.rules.length).toBe(1);
+    expect(second[0].json.name).toBe("Web design studio");
+  });
 });

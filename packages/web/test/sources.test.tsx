@@ -27,6 +27,12 @@ const source = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
+const RANKING = {
+  regions: { europe: 1, us_canada: 1, remote: 1, other: 1, unknown: 1 },
+  teamSize: { "1-10": 1, "11-50": 1, "51-200": 1, "201+": 1, unknown: 1 },
+  qualifyCutoff: 50,
+};
+
 function fakeSources(list: () => unknown[], overrides: Record<string, unknown> = {}) {
   return {
     sources: {
@@ -43,7 +49,12 @@ function fakeSources(list: () => unknown[], overrides: Record<string, unknown> =
         $get: mock(async () => reply(200, { domains: ["spam.io"] })),
         $put: mock(async () => reply(200, { domains: [] })),
       },
+      ranking: { $get: mock(async () => reply(200, RANKING)) },
+      llm: {
+        $get: mock(async () => reply(200, { qualify: { provider: "ollama", model: "qwen3:32b" } })),
+      },
     },
+    signals: { "flag-counts": { $get: mock(async () => reply(200, {})) } },
     ...overrides,
   };
 }

@@ -1,8 +1,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type Service, ServiceSchema } from "@willy/shared";
-import { type ChangeEvent, type FormEvent, useState } from "react";
+import { type ChangeEvent, type FormEvent, lazy, Suspense, useState } from "react";
 import { guarded, issueLine, uniq, unwrap } from "../api";
 import { useClient } from "../client-context";
+
+const RulesEditor = lazy(() => import("./rules-editor").then((m) => ({ default: m.RulesEditor })));
 
 interface FormState {
   slug: string;
@@ -13,6 +15,8 @@ interface FormState {
   disqualifiers: string;
   priorityWeight: string;
   active: boolean;
+  rules: Service["rules"];
+  llmThreshold: number;
 }
 
 interface Editing {
@@ -29,6 +33,8 @@ const EMPTY: FormState = {
   disqualifiers: "",
   priorityWeight: "0.5",
   active: true,
+  rules: [],
+  llmThreshold: 25,
 };
 
 const toLines = (text: string) =>
@@ -60,6 +66,7 @@ export function ServicesScreen() {
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState<Editing | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
+  const [ruling, setRuling] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [importResult, setImportResult] = useState<{ ok: boolean; lines: string[] } | null>(null);
@@ -69,16 +76,22 @@ export function ServicesScreen() {
     queryFn: async () => unwrap<Service[]>(await client.services.$get()),
   });
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["services"] });
+  const rulingService = services.data?.find((s) => s.slug === ruling);
 
   function edit(original: string | null, state: FormState) {
     setErrors([]);
+    setRuling(null);
     setEditing({ original, state });
   }
 
   async function save(e: FormEvent) {
     e.preventDefault();
     if (!editing) return;
-    const parsed = ServiceSchema.safeParse(toCandidate(editing.state));
+    const latest = services.data?.find((s) => s.slug === editing.original);
+    const parsed = ServiceSchema.safeParse({
+      ...toCandidate(editing.state),
+      ...(latest && { rules: latest.rules, llmThreshold: latest.llmThreshold }),
+    });
     if (!parsed.success) return setErrors(uniq(parsed.error.issues.map(issueLine)));
     const { original } = editing;
     const res = original
@@ -247,6 +260,16 @@ export function ServicesScreen() {
                 >
                   Edit
                 </button>
+                <button
+                  type="button"
+                  aria-label={`Rules ${s.slug}`}
+                  onClick={() => {
+                    setEditing(null);
+                    setRuling(s.slug);
+                  }}
+                >
+                  Rules
+                </button>
                 {confirming === s.slug ? (
                   <>
                     <button type="button" className="danger" onClick={() => remove(s.slug)}>
@@ -270,6 +293,15 @@ export function ServicesScreen() {
           ))}
         </tbody>
       </table>
+      {rulingService && (
+        <Suspense fallback={<p className="muted">Loading the rules editor…</p>}>
+          <RulesEditor
+            key={rulingService.slug}
+            service={rulingService}
+            onClose={() => setRuling(null)}
+          />
+        </Suspense>
+      )}
     </section>
   );
 }

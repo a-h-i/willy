@@ -94,6 +94,7 @@ button.danger {
 .error,
 .field-error {
   color: #d70015;
+  white-space: pre-wrap;
 }
 .notice {
   color: #248a3d;
@@ -158,4 +159,16 @@ button.link[aria-pressed="true"] {
 }
 .muted {
   color: #6c6c70;
+}
+fieldset.rule {
+  display: grid;
+  gap: 0.5rem;
+}
+.help {
+  font-size: 0.9rem;
+  color: #6c6c70;
+}
+.help ul {
+  columns: 2;
+  padding-left: 1rem;
 }

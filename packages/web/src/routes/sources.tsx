@@ -10,6 +10,7 @@ import { type ChangeEvent, type FormEvent, useEffect, useState } from "react";
 import { failureLines, guarded, issueLine, uniq, unwrap } from "../api";
 import { useClient } from "../client-context";
 import { relativeTime } from "../format";
+import { RankingSettings } from "./ranking-settings";
 
 const QUEUED_MS = 60_000;
 const TICK_MS = 5000;
@@ -612,6 +613,7 @@ export function SourcesScreen() {
       )}
       <AddListSource onCreated={refresh} />
       <BlocklistEditor />
+      <RankingSettings />
     </section>
   );
 }
