@@ -1,6 +1,7 @@
 import { createRoute, type z } from "@hono/zod-openapi";
 import {
   isWorkerActive,
+  LeadSettingsSchema,
   LlmSettingsSchema,
   type LlmStatus,
   LlmStatusSchema,
@@ -15,8 +16,10 @@ import { ErrorSchema, invalidRequestResponse, newRouter } from "../http";
 import { llmResolver } from "../llm/resolve";
 import {
   bumpRankEpoch,
+  getLeadSettings,
   getLlmSettings,
   getRankingWeights,
+  putLeadSettings,
   putLlmSettings,
   putRankingWeights,
 } from "./repo";
@@ -59,6 +62,19 @@ const putLlmRoute = createRoute({
   },
 });
 
+const getLeadsRoute = createRoute({
+  method: "get",
+  path: "/settings/leads",
+  responses: { 200: json("Lead settings", LeadSettingsSchema) },
+});
+
+const putLeadsRoute = createRoute({
+  method: "put",
+  path: "/settings/leads",
+  request: { body: body(LeadSettingsSchema) },
+  responses: { 200: json("Saved", LeadSettingsSchema), 400: invalidRequestResponse },
+});
+
 const getLlmStatusRoute = createRoute({
   method: "get",
   path: "/settings/llm/status",
@@ -93,7 +109,7 @@ async function llmStatus(db: Db, now: Date): Promise<LlmStatus> {
   return { qualify: { model: qualify.model, queuedFits: queued?.n ?? 0, offeredBy } };
 }
 
-/** Dashboard routes for ranking weights and the LLM task settings. */
+/** Dashboard routes for ranking weights, lead settings and the LLM task settings. */
 export function settingsRoutes(db: Db, now: () => Date = () => new Date()) {
   return newRouter()
 
@@ -114,6 +130,14 @@ export function settingsRoutes(db: Db, now: () => Date = () => new Date()) {
         return c.json({ error: "invalid_model" }, 400);
       }
       await putLlmSettings(db, value);
+      return c.json(value, 200);
+    })
+
+    .openapi(getLeadsRoute, async (c) => c.json(await getLeadSettings(db), 200))
+
+    .openapi(putLeadsRoute, async (c) => {
+      const value = c.req.valid("json");
+      await putLeadSettings(db, value);
       return c.json(value, 200);
     })
 

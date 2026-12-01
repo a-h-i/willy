@@ -1,5 +1,7 @@
 import {
   DEFAULT_LLM_SETTINGS,
+  type LeadSettings,
+  LeadSettingsSchema,
   type LlmSettings,
   LlmSettingsSchema,
   type RankingWeights,
@@ -14,6 +16,7 @@ const LLM_TASKS = "llmTasks";
 const RANKING_WEIGHTS = "rankingWeights";
 const STARTER_RULES_SEEDED = "starterRulesSeeded";
 const RANK_EPOCH = "rankEpoch";
+const LEAD_SETTINGS = "leadSettings";
 
 async function read(db: DbOrTx, key: string): Promise<unknown> {
   const [row] = await db
@@ -67,4 +70,14 @@ export async function getRankEpoch(db: DbOrTx): Promise<Date | null> {
 /** Marks every lead's rank stale as of `now`; runs on the pool after the change commits. */
 export async function bumpRankEpoch(db: Db, now: Date): Promise<void> {
   await write(db, RANK_EPOCH, now.toISOString());
+}
+
+/** The lead settings, with defaults for anything not stored or invalid. */
+export async function getLeadSettings(db: DbOrTx): Promise<LeadSettings> {
+  const parsed = LeadSettingsSchema.safeParse((await read(db, LEAD_SETTINGS)) ?? {});
+  return parsed.success ? parsed.data : LeadSettingsSchema.parse({});
+}
+
+export async function putLeadSettings(db: DbOrTx, value: LeadSettings): Promise<void> {
+  await write(db, LEAD_SETTINGS, LeadSettingsSchema.parse(value));
 }

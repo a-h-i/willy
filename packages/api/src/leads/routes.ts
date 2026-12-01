@@ -1,9 +1,12 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import {
   FlagCountsSchema,
+  LeadCardPageSchema,
   LeadDetailSchema,
   LeadListSchema,
   LeadStatusSchema,
+  LeadSummarySchema,
+  OlderIncludeSchema,
   RegionSchema,
   RequalifyResultSchema,
   TransitionRequestSchema,
@@ -14,6 +17,7 @@ import { sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { signalFlags } from "../db/schema";
 import { ErrorSchema, invalidRequestResponse, newRouter } from "../http";
+import { cursorDatetime, PageQuerySchema } from "../pagination";
 import {
   RulesDisqualifiedError,
   requalifyLead,
@@ -29,6 +33,7 @@ import {
   UnknownServiceError,
 } from "./errors";
 import { transitionLead } from "./lifecycle";
+import { leadSummary, listContacted, listInTalks, listOlder, listReady } from "./lists";
 import { getLead, listLeads } from "./read";
 
 const json = <T extends z.ZodType>(description: string, schema: T) => ({
@@ -53,6 +58,57 @@ const QuerySchema = z.object({
     .optional(),
   reason: VerdictSchema.optional(),
   cursor: z.string().optional(),
+});
+
+const SearchQuerySchema = z.object({
+  q: z.preprocess(
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    z.string().trim().optional(),
+  ),
+});
+const BoardQuerySchema = PageQuerySchema.extend(SearchQuerySchema.shape);
+const OlderQuerySchema = BoardQuerySchema.extend({
+  include: z
+    .string()
+    .transform((s) => s.split(",").filter((part) => part !== ""))
+    .pipe(z.array(OlderIncludeSchema))
+    .default([]),
+});
+const SummaryQuerySchema = SearchQuerySchema.extend({ since: cursorDatetime.optional() });
+
+const boardRoute = <P extends string, Q extends typeof BoardQuerySchema>(
+  path: P,
+  description: string,
+  query: Q,
+) =>
+  createRoute({
+    method: "get",
+    path,
+    request: { query },
+    responses: { 200: json(description, LeadCardPageSchema), 400: invalidRequestResponse },
+  });
+const readyRoute = boardRoute("/leads/ready", "Ready leads, best score first", BoardQuerySchema);
+const contactedRoute = boardRoute(
+  "/leads/contacted",
+  "Contacted leads, newest change first",
+  BoardQuerySchema,
+);
+const inTalksRoute = boardRoute(
+  "/leads/in-talks",
+  "Talking leads, then replied ones",
+  BoardQuerySchema,
+);
+const olderRoute = boardRoute(
+  "/leads/older",
+  "Closed leads and the toggled groups",
+  OlderQuerySchema,
+);
+
+const summaryRoute = createRoute({
+  method: "get",
+  path: "/leads/summary",
+  request: { query: SummaryQuerySchema },
+  responses: { 200: json("Counts for the board", LeadSummarySchema), 400: invalidRequestResponse },
 });
 
 const listRoute = createRoute({
@@ -133,6 +189,28 @@ export function leadRoutes(db: Db, now: () => Date = () => new Date()) {
   return newRouter()
 
     .openapi(listRoute, async (c) => c.json(await listLeads(db, c.req.valid("query"), now()), 200))
+
+    .openapi(readyRoute, async (c) => c.json(await listReady(db, c.req.valid("query"), now()), 200))
+
+    .openapi(contactedRoute, async (c) =>
+      c.json(await listContacted(db, c.req.valid("query"), now()), 200),
+    )
+
+    .openapi(inTalksRoute, async (c) =>
+      c.json(await listInTalks(db, c.req.valid("query"), now()), 200),
+    )
+
+    .openapi(olderRoute, async (c) => {
+      return c.json(await listOlder(db, c.req.valid("query"), now()), 200);
+    })
+
+    .openapi(summaryRoute, async (c) => {
+      const { q, since } = c.req.valid("query");
+      return c.json(
+        await leadSummary(db, { q, since: since ? new Date(since) : undefined }, now()),
+        200,
+      );
+    })
 
     .openapi(detailRoute, async (c) => {
       const lead = await getLead(db, c.req.valid("param").companyId, now());

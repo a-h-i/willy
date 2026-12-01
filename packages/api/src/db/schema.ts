@@ -237,23 +237,32 @@ export const companyPages = pgTable(
   (t) => [primaryKey({ columns: [t.companyId, t.url] })],
 );
 
-export const leads = pgTable("leads", {
-  companyId: uuid("company_id")
-    .primaryKey()
-    .references(() => companies.id, { onDelete: "cascade" }),
-  status: text("status").$type<LeadStatus>().notNull().default("new"),
-  statusReason: text("status_reason").$type<Verdict>(),
-  statusAt: timestamptzMs("status_at").notNull(),
-  userActedAt: timestamptzMs("user_acted_at"),
-  rulesEvaluatedAt: timestamptz("rules_evaluated_at"),
-  fitsCheckedAt: timestamptz("fits_checked_at"),
-  score: doublePrecision("score"),
-  topServiceId: uuid("top_service_id"),
-  breakdown: jsonb("breakdown").$type<Factor[]>().notNull().default([]),
-  why: jsonb("why").$type<Why>(),
-  rankedAt: timestamptz("ranked_at"),
-  createdAt: timestamptz("created_at").notNull().defaultNow(),
-});
+export const leads = pgTable(
+  "leads",
+  {
+    companyId: uuid("company_id")
+      .primaryKey()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    status: text("status").$type<LeadStatus>().notNull().default("new"),
+    statusReason: text("status_reason").$type<Verdict>(),
+    statusAt: timestamptzMs("status_at").notNull(),
+    userActedAt: timestamptzMs("user_acted_at"),
+    rulesEvaluatedAt: timestamptz("rules_evaluated_at"),
+    fitsCheckedAt: timestamptz("fits_checked_at"),
+    score: doublePrecision("score"),
+    topServiceId: uuid("top_service_id"),
+    breakdown: jsonb("breakdown").$type<Factor[]>().notNull().default([]),
+    why: jsonb("why").$type<Why>(),
+    rankedAt: timestamptz("ranked_at"),
+    createdAt: timestamptz("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("leads_status_at_idx").on(t.status, desc(t.statusAt), desc(t.companyId)),
+    index("leads_ready_score_idx")
+      .on(sql`(coalesce(${t.score}, -1)) DESC`, desc(t.companyId))
+      .where(sql`${t.status} = 'ready'`),
+  ],
+);
 
 export const leadTransitions = pgTable(
   "lead_transitions",

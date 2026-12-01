@@ -1,0 +1,2 @@
+CREATE INDEX "leads_status_at_idx" ON "leads" USING btree ("status","status_at" desc,"company_id" desc);--> statement-breakpoint
+CREATE INDEX "leads_ready_score_idx" ON "leads" USING btree ((coalesce("score", -1)) DESC,"company_id" desc) WHERE "leads"."status" = 'ready';

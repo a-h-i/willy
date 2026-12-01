@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { RegionSchema, TeamSizeBandSchema } from "./facts";
 import { LeadStatusSchema, VerdictSchema } from "./lifecycle";
+import { pageSchema } from "./pagination";
 import { EnrichStepSchema, PageKindSchema, SignalSchema } from "./signals";
 import { CompanyDetailSchema } from "./views";
 
@@ -158,3 +159,46 @@ export type ServiceRequalifyResult = z.infer<typeof ServiceRequalifyResultSchema
 
 export const FlagCountsSchema = z.record(z.string(), z.number().int());
 export type FlagCounts = z.infer<typeof FlagCountsSchema>;
+
+export const LeadSettingsSchema = z.object({
+  probablyColdDays: z.number().int().min(1).max(365).default(21),
+});
+export type LeadSettings = z.infer<typeof LeadSettingsSchema>;
+
+export const LeadCardSchema = z.object({
+  companyId: z.uuid(),
+  name: z.string(),
+  domain: z.string(),
+  status: LeadStatusSchema,
+  statusReason: StatusReasonSchema,
+  statusAt: z.iso.datetime(),
+  probablyCold: z.boolean(),
+  score: z.number().nullable(),
+  topService: z.object({ slug: z.string(), name: z.string(), fitScore: z.number() }).nullable(),
+  breakdown: z.array(FactorSchema),
+  why: WhySchema.nullable(),
+  pitched: z.array(z.string()),
+});
+export type LeadCard = z.infer<typeof LeadCardSchema>;
+
+export const LeadCardPageSchema = pageSchema(LeadCardSchema);
+export type LeadCardPage = z.infer<typeof LeadCardPageSchema>;
+
+export const OlderIncludeSchema = z.enum(["rejections", "disqualified", "fitting"]);
+export type OlderInclude = z.infer<typeof OlderIncludeSchema>;
+
+const count = z.number().int();
+
+export const LeadSummarySchema = z.object({
+  asOf: z.iso.datetime(),
+  ready: count,
+  newlyReady: count,
+  contacted: count,
+  inTalks: count,
+  older: count,
+  fitting: count,
+  rejections: z.object({ below_cutoff: count, llm_disqualified: count, no_service_passes: count }),
+  disqualified: count,
+  hidden: count,
+});
+export type LeadSummary = z.infer<typeof LeadSummarySchema>;
