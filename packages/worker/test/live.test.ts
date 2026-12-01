@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { JOBS } from "@willy/shared";
+import { DossierSchema, JOBS, QUALIFY_PROMPT_VERSION } from "@willy/shared";
+import { createQualifyFit } from "../src/handlers/qualify-fit";
+import { DEFAULT_OLLAMA_URL, ollamaProvider } from "../src/llm/ollama";
 import { enrichDns } from "../src/plugins/enrich/dns";
 import { enrichGithub } from "../src/plugins/enrich/github";
 import { enrichHttp } from "../src/plugins/enrich/http";
@@ -7,6 +9,7 @@ import { enrichJobs } from "../src/plugins/enrich/jobs";
 import { enrichPages } from "../src/plugins/enrich/pages";
 import { enrichSubdomains } from "../src/plugins/enrich/subdomains";
 import { runTool } from "../src/tools/spawn";
+import dossierFixture from "./fixtures/qualify/dossier.json";
 
 const live = process.env.WILLY_LIVE_TESTS === "1";
 const signal = new AbortController().signal;
@@ -92,5 +95,39 @@ describe("pinned tools (WILLY_LIVE_TESTS=1)", () => {
       expect(JOBS.enrich_github.result.safeParse(out).success).toBe(true);
     },
     60_000,
+  );
+});
+
+describe("qualify fit (WILLY_LIVE_TESTS=1)", () => {
+  test.skipIf(!live)(
+    "qwen3:32b fit on the fixture dossier returns a schema-valid result citing refs from the dossier",
+    async () => {
+      const dossier = DossierSchema.parse(dossierFixture);
+      const ollama = ollamaProvider({
+        baseUrl: process.env.WILLY_OLLAMA_URL ?? DEFAULT_OLLAMA_URL,
+      });
+      const out = await createQualifyFit({ ollama })(
+        {
+          companyId: "00000000-0000-4000-8000-000000000001",
+          serviceId: "00000000-0000-4000-8000-000000000002",
+          provider: "ollama",
+          model: "qwen3:32b",
+          promptVersion: QUALIFY_PROMPT_VERSION,
+          service: {
+            name: "SOC 2 readiness",
+            pitch: "We get small SaaS teams audit-ready.",
+            targetSignals: ["tech:kubernetes", "hosting:aws"],
+            disqualifiers: ["already has a dedicated security team"],
+          },
+          dossier,
+        },
+        { signal: AbortSignal.timeout(600_000), log: () => {} },
+      );
+      expect(JOBS.qualify_fit.result.safeParse(out).success).toBe(true);
+      const refs = new Set([...dossier.signals, ...dossier.pages].map((x) => x.ref));
+      expect(out.citedRefs.length).toBeGreaterThan(0);
+      for (const ref of out.citedRefs) expect(refs.has(ref)).toBe(true);
+    },
+    620_000,
   );
 });

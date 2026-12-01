@@ -1,4 +1,6 @@
 import { loadConfig } from "./config";
+import { handlers } from "./handlers";
+import { withQualifyFit } from "./handlers/qualify-fit";
 import { discoverLlm } from "./llm/capabilities";
 import { DEFAULT_OLLAMA_URL, ollamaProvider } from "./llm/ollama";
 import { runWorker } from "./runner";
@@ -21,6 +23,7 @@ const [tools, models] = await Promise.all([
 
 const outcome = await runWorker(loadConfig(), {
   signal: ctl.signal,
+  handlers: withQualifyFit(handlers, { ollama }, models),
   extraCapabilities: [...tools, ...models],
 });
 process.exit(outcome === "unauthorized" ? 1 : 0);
