@@ -76,6 +76,16 @@ describe("runTool", () => {
     expect(res.code).toBe(0);
   });
 
+  test("a child that writes a lot before reading stdin completes", async () => {
+    const res = await runTool("sh", ["-c", "head -c 3000000 /dev/zero; wc -c"], {
+      signal: never(),
+      stdin: "x".repeat(3_000_000),
+      timeoutMs: 5000,
+    });
+    expect(res.stdout.length).toBeGreaterThan(3_000_000);
+    expect(res.stdout.trim().endsWith("3000000")).toBe(true);
+  });
+
   test("background processes left by a successful exit are killed", async () => {
     const started = Date.now();
     await runTool("sh", ["-c", "sleep 3 & exit 0"], { signal: never(), timeoutMs: 10_000 });

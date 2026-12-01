@@ -34,7 +34,7 @@ export async function runTool(cmd: string, args: string[], opts: ToolOptions): P
   opts.signal.throwIfAborted();
   const maxBytes = opts.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
   const proc = Bun.spawn([cmd, ...args], {
-    stdin: opts.stdin === undefined ? "ignore" : "pipe",
+    stdin: opts.stdin === undefined ? "ignore" : new Blob([opts.stdin]),
     stdout: "pipe",
     stderr: "pipe",
     detached: true,
@@ -79,17 +79,10 @@ export async function runTool(cmd: string, args: string[], opts: ToolOptions): P
     return Buffer.concat(chunks).toString("utf8");
   };
 
+  const output = Promise.all([collect(proc.stdout), collect(proc.stderr)]);
+  output.catch(() => {});
+
   try {
-    if (opts.stdin !== undefined) {
-      try {
-        proc.stdin?.write(opts.stdin);
-        await proc.stdin?.end();
-      } catch {
-        // the child may exit without reading stdin; its exit code decides the outcome
-      }
-    }
-    const output = Promise.all([collect(proc.stdout), collect(proc.stderr)]);
-    output.catch(() => {});
     const code = await Promise.race([proc.exited, failed]);
     killGroup();
     const [stdout, stderr] = await Promise.race([output, failed]);
