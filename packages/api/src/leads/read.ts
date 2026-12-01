@@ -23,6 +23,7 @@ import {
   type CitationSnapshot,
   companies,
   companySources,
+  type FitSentence,
   fits,
   jobs,
   leads,
@@ -90,6 +91,8 @@ export interface FeedbackContext {
     ruleScore: number;
     model: string;
     promptVersion: string;
+    rationale: FitSentence[];
+    citations: CitationSnapshot[];
   }[];
 }
 
@@ -559,7 +562,7 @@ export async function getLead(db: Db, companyId: string, now: Date): Promise<Lea
   };
 }
 
-/** The status, score, breakdown and current fits a feedback event records. */
+/** The status, score, breakdown and current fits with their rationale and citations that a feedback event records. */
 export async function leadContext(
   db: DbOrTx,
   companyId: string,
@@ -602,6 +605,8 @@ export async function leadContext(
               ruleScore: state.ruleScore,
               model: fit.model,
               promptVersion: fit.promptVersion,
+              rationale: fit.rationale,
+              citations: fit.citations,
             },
           ]
         : [];
