@@ -11,6 +11,19 @@ import { companies, companyPages, companySources, signals, sources } from "../db
 
 const STEP_ORDER = EnrichStepSchema.options;
 
+/** A stored signal row as the typed signal the API returns. */
+export function signalFromRow(row: typeof signals.$inferSelect): Signal {
+  return SignalSchema.parse({
+    type: row.type,
+    step: row.step,
+    url: row.url,
+    observedAt: row.observedAt.toISOString(),
+    strength: row.strength,
+    evidence: row.evidence ?? undefined,
+    value: row.value,
+  });
+}
+
 /** A company with its sources, signals grouped by step and fetched pages, or undefined when it does not exist. */
 export async function companyDetail(db: Db, id: string): Promise<CompanyDetail | undefined> {
   const [company] = await db.select().from(companies).where(eq(companies.id, id));
@@ -44,15 +57,7 @@ export async function companyDetail(db: Db, id: string): Promise<CompanyDetail |
   ]);
   const byStep = new Map<EnrichStep, Signal[]>();
   for (const row of signalRows) {
-    const signal = SignalSchema.parse({
-      type: row.type,
-      step: row.step,
-      url: row.url,
-      observedAt: row.observedAt.toISOString(),
-      strength: row.strength,
-      evidence: row.evidence ?? undefined,
-      value: row.value,
-    });
+    const signal = signalFromRow(row);
     byStep.set(row.step, [...(byStep.get(row.step) ?? []), signal]);
   }
   return {
