@@ -1,12 +1,12 @@
 import { type Capability, modelCapability } from "@willy/shared";
-import { consoleLogger, type Logger } from "../runner";
+import { type Logger, silentLogger } from "@willy/shared/log";
 import type { LlmProvider } from "./provider";
 
 /** One `llm:<provider>:<model>` capability per model the providers list; an unreachable provider adds none. */
 export async function discoverLlm(
   providers: LlmProvider[],
   signal: AbortSignal,
-  log: Logger = consoleLogger,
+  log: Logger = silentLogger,
 ): Promise<Capability[]> {
   const found = await Promise.all(
     providers.map(async (provider) => {
@@ -14,12 +14,13 @@ export async function discoverLlm(
       try {
         models = await provider.listModels(signal);
       } catch (err) {
-        log.debug(`${provider.name} unreachable: ${err instanceof Error ? err.message : err}`);
+        log.debug({ err, provider: provider.name }, "provider unreachable");
         return [];
       }
       return models.flatMap((model) => {
         const cap = modelCapability(provider.name, model);
-        if (!cap) log.debug(`skipping ${provider.name} model ${model}: not a valid capability`);
+        if (!cap)
+          log.debug({ provider: provider.name, model }, "skipping model: not a valid capability");
         return cap ? [cap] : [];
       });
     }),

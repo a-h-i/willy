@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { type Rule, type Service, signalKey } from "@willy/shared";
+import { silentLogger } from "@willy/shared/log";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import {
@@ -17,12 +18,11 @@ import { evaluateCompany } from "../src/rules/evaluate";
 import { runSweeps, SCHEDULER_LOCK_KEY, startScheduler, tick } from "../src/scheduler";
 import { updateService } from "../src/services/repo";
 import { createWorkerToken } from "../src/workers/tokens";
-import { resetDb, testDb } from "./helpers";
+import { captureLogs, resetDb, testDb } from "./helpers";
 
 let db: Db;
 const t = new Date("2026-06-01T12:00:00Z");
 const DAY_MS = 86_400_000;
-const quiet = { error: () => {}, warn: () => {} };
 
 function at(offsetMs: number) {
   return new Date(t.getTime() + offsetMs);
@@ -72,8 +72,8 @@ describe("tick", () => {
     const neverRun = await createSource("never-run");
     const overdue = await createSource("overdue", { lastRunAt: at(-60 * 60_000) });
 
-    expect((await tick(db, t, quiet)).sourcesQueued).toBe(2);
-    expect((await tick(db, at(30_000), quiet)).sourcesQueued).toBe(0);
+    expect((await tick(db, t, silentLogger)).sourcesQueued).toBe(2);
+    expect((await tick(db, at(30_000), silentLogger)).sourcesQueued).toBe(0);
 
     const runs = await sourceRuns();
     expect(runs.map((r) => r.idempotencyKey).sort()).toEqual(
@@ -90,40 +90,40 @@ describe("tick", () => {
     await createSource("disabled", { enabled: false });
     await createSource("recent", { lastRunAt: at(-59 * 60_000) });
 
-    expect((await tick(db, t, quiet)).sourcesQueued).toBe(0);
+    expect((await tick(db, t, silentLogger)).sourcesQueued).toBe(0);
     expect(await sourceRuns()).toHaveLength(0);
   });
 
   test("a source with an invalid config is skipped and the rest still run", async () => {
     const broken = await createSource("broken", { kind: "list", config: {} as never });
     const good = await createSource("good");
-    const warnings: string[] = [];
+    const logs = captureLogs();
 
-    const result = await tick(db, t, { ...quiet, warn: (m: string) => warnings.push(m) });
+    const result = await tick(db, t, logs.logger);
 
     expect(result.sourcesQueued).toBe(1);
     expect((await sourceRuns()).map((r) => r.idempotencyKey)).toEqual([`source:${good}`]);
-    expect(warnings.join()).toContain(broken);
+    expect(logs.records()).toMatchObject([{ level: 40, sourceId: broken }]);
   });
 
   test("a source whose run failed waits its interval", async () => {
     const id = await createSource("flaky");
-    expect((await tick(db, t, quiet)).sourcesQueued).toBe(1);
+    expect((await tick(db, t, silentLogger)).sourcesQueued).toBe(1);
     await db
       .update(jobs)
       .set({ status: "failed" })
       .where(eq(jobs.idempotencyKey, `source:${id}`));
 
-    expect((await tick(db, at(59 * 60_000), quiet)).sourcesQueued).toBe(0);
-    expect((await tick(db, at(60 * 60_000), quiet)).sourcesQueued).toBe(1);
+    expect((await tick(db, at(59 * 60_000), silentLogger)).sourcesQueued).toBe(0);
+    expect((await tick(db, at(60 * 60_000), silentLogger)).sourcesQueued).toBe(1);
   });
 
   test("expired leases are reaped", async () => {
     const { id } = await enqueue(db, "ping", { message: "hi" }, { now: t });
     await claim(db, (await createWorkerToken(db, "w1")).id, ["job:ping"], 1, 60, { now: t });
 
-    expect((await tick(db, at(30_000), quiet)).reaped).toBe(0);
-    expect((await tick(db, at(61_000), quiet)).reaped).toBe(1);
+    expect((await tick(db, at(30_000), silentLogger)).reaped).toBe(0);
+    expect((await tick(db, at(61_000), silentLogger)).reaped).toBe(1);
 
     const [job] = await db.select().from(jobs).where(eq(jobs.id, id));
     expect(job?.status).toBe("queued");
@@ -155,12 +155,12 @@ describe("tick", () => {
       { domain: "never.example", name: "Never", firstSeenAt: at(-40 * DAY_MS) },
     ]);
 
-    expect((await tick(db, t, quiet)).refreshed).toBe(50);
+    expect((await tick(db, t, silentLogger)).refreshed).toBe(50);
     const oldest50 = ["never.example", ...stale.slice(6).map((c) => c.domain)];
     expect((await dnsJobDomains()).map((j) => j.domain).sort()).toEqual(oldest50.sort());
-    expect((await tick(db, at(60 * 60_000), quiet)).refreshed).toBe(0);
+    expect((await tick(db, at(60 * 60_000), silentLogger)).refreshed).toBe(0);
 
-    expect((await tick(db, at(DAY_MS), quiet)).refreshed).toBe(6);
+    expect((await tick(db, at(DAY_MS), silentLogger)).refreshed).toBe(6);
     const refreshed = await db
       .select({ domain: companies.domain })
       .from(companies)
@@ -185,11 +185,11 @@ describe("tick", () => {
 
     const skipped = await db.transaction(async (tx) => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(${SCHEDULER_LOCK_KEY}::bigint)`);
-      return tick(db, t, quiet);
+      return tick(db, t, silentLogger);
     });
 
     expect(skipped).toEqual({ sourcesQueued: 0, reaped: 0, refreshed: 0 });
-    expect(await tick(db, t, quiet)).toEqual({ sourcesQueued: 1, reaped: 1, refreshed: 1 });
+    expect(await tick(db, t, silentLogger)).toEqual({ sourcesQueued: 1, reaped: 1, refreshed: 1 });
   });
 });
 
@@ -249,14 +249,14 @@ describe("runSweeps", () => {
     await db.insert(services).values(MAIL);
     const loman = await companyWithMail("loman.example");
     await db.transaction((tx) => evaluateCompany(tx, loman, fromNow(-60_000)));
-    await runSweeps(db, fromNow(-30_000), quiet);
+    await runSweeps(db, fromNow(-30_000), silentLogger);
     const jobsBefore = (await db.select().from(jobs)).length;
 
     await updateService(db, "mail", {
       ...MAIL,
       rules: [{ ...MX_GOOGLE, effect: { points: 10 } }],
     });
-    const swept = await runSweeps(db, fromNow(1_000), quiet);
+    const swept = await runSweeps(db, fromNow(1_000), silentLogger);
 
     expect(swept.rulesEvaluated).toBe(1);
     expect(await scoreOf(loman)).toEqual([10]);
@@ -267,7 +267,7 @@ describe("runSweeps", () => {
     await db.insert(services).values(MAIL);
     await companyWithMail("loman.example");
 
-    const swept = await runSweeps(db, fromNow(1_000), quiet);
+    const swept = await runSweeps(db, fromNow(1_000), silentLogger);
 
     expect(swept).toEqual({ rulesEvaluated: 1, fitsQueued: 1 });
     expect(await db.select().from(jobs).where(eq(jobs.type, "qualify_fit"))).toHaveLength(1);
@@ -288,19 +288,16 @@ describe("runSweeps", () => {
       CREATE TRIGGER fail_for_broken BEFORE INSERT ON leads
       FOR EACH ROW EXECUTE FUNCTION fail_for_broken()
     `);
-    const errors: unknown[] = [];
+    const logs = captureLogs();
     try {
-      const swept = await runSweeps(db, fromNow(1_000), {
-        ...quiet,
-        error: (...args: unknown[]) => errors.push(args),
-      });
+      const swept = await runSweeps(db, fromNow(1_000), logs.logger);
       expect(swept.rulesEvaluated).toBe(1);
     } finally {
       await db.execute(sql`DROP TRIGGER fail_for_broken ON leads`);
       await db.execute(sql`DROP FUNCTION fail_for_broken()`);
     }
 
-    expect(errors).toHaveLength(1);
+    expect(logs.records()).toMatchObject([{ level: 50, domain: "aa-broken.example" }]);
     expect(await scoreOf(broken)).toEqual([]);
     expect(await scoreOf(loman)).toEqual([30]);
     expect(await db.select().from(leads).where(eq(leads.companyId, loman))).toHaveLength(1);
@@ -313,7 +310,7 @@ describe("startScheduler", () => {
     const loman = await companyWithMail("loman.example");
     const scheduler = startScheduler(db, {
       intervalMs: 60_000,
-      logger: quiet,
+      logger: silentLogger,
       now: () => fromNow(1_000),
     });
     try {
@@ -328,11 +325,11 @@ describe("startScheduler", () => {
 
   test("a failing tick is logged and the next tick still runs", async () => {
     await createSource("due");
-    const errors: unknown[] = [];
+    const logs = captureLogs();
     let calls = 0;
     const scheduler = startScheduler(db, {
       intervalMs: 5,
-      logger: { ...quiet, error: (...args: unknown[]) => errors.push(args) },
+      logger: logs.logger,
       now: () => {
         calls++;
         if (calls === 1) throw new Error("clock broke");
@@ -346,7 +343,7 @@ describe("startScheduler", () => {
       await Bun.sleep(50);
     }
 
-    expect(errors).toHaveLength(1);
+    expect(logs.records()).toMatchObject([{ level: 50, msg: "scheduler tick failed" }]);
     expect(await sourceRuns()).toHaveLength(1);
   });
 });

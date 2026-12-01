@@ -1,9 +1,11 @@
 import { join } from "node:path";
-import type { BasePrompt } from "@willy/shared";
+import type { BasePrompt, JobType } from "@willy/shared";
+import { createLogger, type Logger, silentLogger } from "@willy/shared/log";
 import { sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import { createApp } from "../src/app";
 import { createDb, type Db } from "../src/db/client";
+import { type AppliedJob, appliers } from "../src/jobs/appliers";
 import type { Tx } from "../src/jobs/queue";
 
 const TEST_URL =
@@ -15,6 +17,19 @@ export const QUALIFY_PROMPT: BasePrompt = {
   version: "qualify-v2",
   template: "Score {{company}} for {{service}}.",
 };
+
+/** A debug-level logger and the records written to it. */
+export function captureLogs(level = "debug") {
+  const lines: string[] = [];
+  const logger = createLogger({ service: "willy-api", level, write: (l) => lines.push(l) });
+  const records = () => lines.map((l) => JSON.parse(l) as Record<string, unknown>);
+  return { logger, lines, records };
+}
+
+/** The applier of a job type as a `complete()` callback that logs to `logger`. */
+export function applierOf(type: JobType, logger: Logger = silentLogger) {
+  return (tx: Tx, job: AppliedJob, now: Date) => appliers[type](tx, job, now, { logger });
+}
 
 let migrated: Promise<Db> | undefined;
 
@@ -41,7 +56,7 @@ export async function resetDb(db: Db): Promise<void> {
 }
 
 export async function testApp(
-  opts: { now?: () => Date; allowedHosts?: string[]; leaseSeconds?: number } = {},
+  opts: { now?: () => Date; allowedHosts?: string[]; leaseSeconds?: number; logger?: Logger } = {},
 ) {
   const db = await testDb();
   await resetDb(db);
@@ -51,6 +66,7 @@ export async function testApp(
       now: opts.now,
       allowedHosts: opts.allowedHosts,
       leaseSeconds: opts.leaseSeconds,
+      logger: opts.logger,
     }),
     db,
   };

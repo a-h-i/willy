@@ -9,6 +9,7 @@ import {
   JobStatusSchema,
   ResultRequestSchema,
 } from "@willy/shared";
+import { type Logger, silentLogger } from "@willy/shared/log";
 import { desc, eq, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { jobs, workers } from "../db/schema";
@@ -135,13 +136,14 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 export interface JobRouteOptions {
   apply?: Record<string, Applier>;
   leaseSeconds?: number;
+  logger?: Logger;
 }
 
 /** Worker-facing queue routes (bearer auth) and dashboard job routes. */
 export function jobRoutes(
   db: Db,
   now?: () => Date,
-  { apply = appliers, leaseSeconds = LEASE_SECONDS }: JobRouteOptions = {},
+  { apply = appliers, leaseSeconds = LEASE_SECONDS, logger = silentLogger }: JobRouteOptions = {},
 ) {
   const app = newRouter<WorkerEnv>();
   const clock = () => (now ? { now: now() } : {});
@@ -193,7 +195,7 @@ export function jobRoutes(
             try {
               const applier = apply[job.type];
               if (!applier) throw new Error(`no applier for job type ${job.type}`);
-              await applier(tx, job, appliedAt);
+              await applier(tx, job, appliedAt, { logger });
             } catch (err) {
               throw new ApplyError("apply failed", { cause: err });
             }
@@ -202,7 +204,7 @@ export function jobRoutes(
         );
       } catch (err) {
         if (!(err instanceof ApplyError)) throw err;
-        console.error(`applying result of job ${id} failed`, err.cause);
+        logger.error({ err: err.cause, jobId: id }, "applying a job result failed");
         return c.json({ error: "apply_failed" }, 500);
       }
       if (outcome === "lost") return c.json({ error: "lease_lost" }, 409);

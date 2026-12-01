@@ -1,3 +1,4 @@
+import { type Logger, silentLogger } from "@willy/shared/log";
 import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import { companyRoutes } from "./companies/routes";
@@ -8,6 +9,7 @@ import { newRouter } from "./http";
 import { jobRoutes } from "./jobs/routes";
 import { leadRoutes } from "./leads/routes";
 import { BadCursorError } from "./pagination";
+import { requestLog, requestLogger } from "./request-log";
 import { serviceRoutes } from "./services/routes";
 import { settingsRoutes } from "./settings/routes";
 import { sourceRoutes } from "./sources/routes";
@@ -21,9 +23,17 @@ export interface AppDeps {
   webOrigin?: string;
   allowedHosts?: string[];
   leaseSeconds?: number;
+  logger?: Logger;
 }
 
-export function createApp({ db, now, webOrigin, allowedHosts: hosts, leaseSeconds }: AppDeps) {
+export function createApp({
+  db,
+  now,
+  webOrigin,
+  allowedHosts: hosts,
+  leaseSeconds,
+  logger = silentLogger,
+}: AppDeps) {
   const app = newRouter();
   app.onError((err, c) => {
     if (err instanceof HTTPException) {
@@ -35,10 +45,11 @@ export function createApp({ db, now, webOrigin, allowedHosts: hosts, leaseSecond
         400,
       );
     }
-    console.error(err);
+    requestLogger(c, logger).error({ err }, "unhandled error");
     return c.json({ error: "internal" }, 500);
   });
   app.notFound((c) => c.json({ error: "not_found" }, 404));
+  app.use(requestLog(logger));
   app.use(hostGuard(hosts ?? allowedHosts()));
   app.use(cors({ origin: webOrigin ?? process.env.WILLY_WEB_ORIGIN ?? DEFAULT_WEB_ORIGIN }));
   app.get("/health", (c) => c.json({ ok: true }));
@@ -50,7 +61,7 @@ export function createApp({ db, now, webOrigin, allowedHosts: hosts, leaseSecond
     .route("/", settingsRoutes(db, now))
     .route("/", sourceRoutes(db, now))
     .route("/", companyRoutes(db, now))
-    .route("/", jobRoutes(db, now, { leaseSeconds }));
+    .route("/", jobRoutes(db, now, { leaseSeconds, logger }));
 
   app.doc("/openapi.json", {
     openapi: "3.1.0",

@@ -7,6 +7,7 @@ import {
   type Signal,
   signalKey,
 } from "@willy/shared";
+import { silentLogger } from "@willy/shared/log";
 import { and, eq, isNull } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import {
@@ -19,20 +20,26 @@ import {
   signalFirstSeen,
   signals,
 } from "../src/db/schema";
-import { appliers } from "../src/jobs/appliers";
 import { claim, complete, enqueue } from "../src/jobs/queue";
 import { enqueueFit, HIGH_PRIORITY } from "../src/qualify/enqueue";
 import { sweepSettledFits } from "../src/qualify/sweep";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { deleteService } from "../src/services/repo";
 import { createWorkerToken } from "../src/workers/tokens";
-import { heldTransaction, lockWaits, QUALIFY_PROMPT, resetDb, testDb } from "./helpers";
+import {
+  applierOf,
+  captureLogs,
+  heldTransaction,
+  lockWaits,
+  QUALIFY_PROMPT,
+  resetDb,
+  testDb,
+} from "./helpers";
 
 let db: Db;
 let workerId: string;
 const t = new Date("2026-12-01T10:00:00Z");
 const HOUR_MS = 3_600_000;
-const quiet = { error: () => {} };
 const LLM_CAPS = ["llm:ollama:qwen3:32b", "job:qualify_fit"];
 
 function at(offsetMs: number) {
@@ -130,7 +137,7 @@ async function leadOf(companyId: string) {
 }
 
 function sweep(now = t) {
-  return sweepSettledFits(db, now, quiet);
+  return sweepSettledFits(db, now, silentLogger);
 }
 
 /** Leases the company's fit job and completes it with the given model output. */
@@ -149,7 +156,7 @@ async function runFit(output: Partial<QualifyFitResult>, now = t) {
     promptVersion: "qualify-v1",
     ...output,
   };
-  const outcome = await complete(db, job.id, job.leaseToken, result, appliers.qualify_fit, {
+  const outcome = await complete(db, job.id, job.leaseToken, result, applierOf("qualify_fit"), {
     now,
   });
   return { outcome, payload: job.payload as QualifyFitPayload };
@@ -476,7 +483,7 @@ describe("applyQualifyFit", () => {
         fragments: [],
         promptVersion: "qualify-v1",
       },
-      appliers.qualify_fit,
+      applierOf("qualify_fit"),
       { now: t },
     );
 
@@ -541,21 +548,19 @@ describe("fit locks", () => {
       async (tx, applied, now) => {
         jobLocked();
         await gate;
-        await appliers.qualify_fit(tx, applied, now);
+        await applierOf("qualify_fit")(tx, applied, now);
       },
       { now: later },
     );
     await locked;
-    const errors: unknown[] = [];
-    const sweeping = sweepSettledFits(db, later, {
-      error: (...args: unknown[]) => errors.push(args),
-    });
+    const logs = captureLogs();
+    const sweeping = sweepSettledFits(db, later, logs.logger);
     await Bun.sleep(200);
     release();
 
     expect(await completing).toBe("ok");
     expect(await sweeping).toBe(0);
-    expect(errors).toEqual([]);
+    expect(logs.records()).toEqual([]);
     expect(await fitsOf(loman.id)).toHaveLength(1);
     expect((await fitJobs()).map((j) => j.status)).toEqual(["done"]);
   });
@@ -607,7 +612,7 @@ describe("fit locks", () => {
     try {
       const deleting = deleteService(db, "mail");
       await lockWaits(db, 1, deleting);
-      const completing = complete(db, job.id, job.leaseToken, result, appliers.qualify_fit, {
+      const completing = complete(db, job.id, job.leaseToken, result, applierOf("qualify_fit"), {
         now: t,
       });
       await lockWaits(db, 2, completing);

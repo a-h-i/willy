@@ -1,4 +1,5 @@
 import type { JobType } from "@willy/shared";
+import type { Logger } from "@willy/shared/log";
 import { applySourceRun } from "../companies/merge";
 import {
   applyDns,
@@ -18,7 +19,11 @@ export interface AppliedJob {
   result: unknown;
 }
 
-export type Applier = (tx: Tx, job: AppliedJob, now: Date) => Promise<void>;
+export interface ApplyContext {
+  logger: Logger;
+}
+
+export type Applier = (tx: Tx, job: AppliedJob, now: Date, ctx: ApplyContext) => Promise<void>;
 
 /** Side effects of a completed job, run inside the completing transaction. */
 export const appliers: Record<JobType, Applier> = {

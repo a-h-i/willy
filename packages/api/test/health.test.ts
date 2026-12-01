@@ -1,5 +1,5 @@
-import { describe, expect, spyOn, test } from "bun:test";
-import { testApp } from "./helpers";
+import { describe, expect, test } from "bun:test";
+import { captureLogs, testApp } from "./helpers";
 
 describe("app bootstrap", () => {
   test("GET /health reports ok", async () => {
@@ -64,18 +64,16 @@ describe("error responses", () => {
   });
 
   test("an unexpected error answers 500 JSON and is logged", async () => {
-    const { app } = await testApp();
+    const logs = captureLogs();
+    const { app } = await testApp({ logger: logs.logger });
     app.get("/boom", () => {
       throw new Error("boom");
     });
-    const log = spyOn(console, "error").mockImplementation(() => {});
-    try {
-      const res = await app.request("/boom");
-      expect(res.status).toBe(500);
-      expect(await res.json()).toEqual({ error: "internal" });
-      expect(log).toHaveBeenCalled();
-    } finally {
-      log.mockRestore();
-    }
+    const res = await app.request("/boom");
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: "internal" });
+    expect(logs.records()).toContainEqual(
+      expect.objectContaining({ level: 50, err: expect.objectContaining({ message: "boom" }) }),
+    );
   });
 });

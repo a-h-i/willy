@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { createLogger } from "@willy/shared/log";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import { createApp } from "./app";
 import { loadConfig } from "./config";
@@ -10,15 +11,20 @@ import { seedServices, seedStarterRules } from "./services/seed";
 import { seedSources } from "./sources/seed";
 
 const config = loadConfig();
+const logger = createLogger({
+  service: "willy-api",
+  level: config.logLevel,
+  pretty: config.logPretty,
+});
 const db = createDb(config.databaseUrl);
 await migrate(db, { migrationsFolder: join(import.meta.dir, "../drizzle") });
 const keyed = await backfillSignalKeys(db);
-if (keyed > 0) console.log(`keyed ${keyed} signals`);
+if (keyed > 0) logger.info({ keyed }, "keyed signals");
 
 await seedServices(db);
 await seedStarterRules(db);
 await seedSources(db);
-startScheduler(db);
-const app = createApp({ db });
+startScheduler(db, { logger });
+const app = createApp({ db, logger });
 Bun.serve(serveOptions(app, { hostname: config.host, port: config.port }));
-console.log(`willy api listening on http://${config.host}:${config.port}`);
+logger.info({ host: config.host, port: config.port }, "willy api listening");

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { type Rule, type Service, type Signal, signalKey } from "@willy/shared";
+import { silentLogger } from "@willy/shared/log";
 import { and, asc, eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import {
@@ -40,7 +41,6 @@ const now = new Date("2026-12-01T10:00:00Z");
 const MINUTE = 60_000;
 const later = (minutes: number) => new Date(now.getTime() + minutes * MINUTE);
 const LLM_CAPS = ["llm:ollama:qwen3:32b", "job:qualify_fit"];
-const quiet = { error: () => {} };
 
 const MX_GOOGLE: Rule = {
   id: "mx-google",
@@ -297,6 +297,7 @@ describe("setFlag", () => {
           result: { signals: [{ ...MX, observedAt: later(5).toISOString() }] },
         },
         later(5),
+        { logger: silentLogger },
       ),
     );
     const flags = await db.select().from(signalFlags).where(eq(signalFlags.companyId, c.id));
@@ -307,11 +308,11 @@ describe("setFlag", () => {
   test("flagging the signal a disqualify rule matched queues the service's fit on the next sweep", async () => {
     const web = await createService("web", [MX_GOOGLE, NO_RAILS]);
     const c = await company("loman.example", [MX, RAILS]);
-    expect(await sweepSettledFits(db, now, quiet)).toBe(0);
+    expect(await sweepSettledFits(db, now, silentLogger)).toBe(0);
 
     await setFlag(db, c.id, signalKey(RAILS), true, later(1));
 
-    expect(await sweepSettledFits(db, later(2), quiet)).toBe(1);
+    expect(await sweepSettledFits(db, later(2), silentLogger)).toBe(1);
     expect((await fitJobs()).map((j) => j.idempotencyKey)).toEqual([`fit:${c.id}:${web}`]);
   });
 
@@ -392,8 +393,8 @@ describe("setManualStatus", () => {
     await setManualStatus(db, c.id, "not_a_fit", "Too small", now);
     await db.transaction((tx) => evaluateCompany(tx, c.id, later(1)));
     await db.update(leads).set({ rulesEvaluatedAt: null }).where(eq(leads.companyId, c.id));
-    expect(await sweepRules(db, later(2), quiet)).toBe(1);
-    expect(await sweepSettledFits(db, later(3), quiet)).toBe(0);
+    expect(await sweepRules(db, later(2), silentLogger)).toBe(1);
+    expect(await sweepSettledFits(db, later(3), silentLogger)).toBe(0);
     const [lead] = await db.select().from(leads).where(eq(leads.companyId, c.id));
     expect(lead).toMatchObject({
       manualStatus: "not_a_fit",

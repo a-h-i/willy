@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { beforeEach, describe, expect, test } from "bun:test";
 import { JOBS, type Rule, type Service, type Signal, signalKey } from "@willy/shared";
+import { type Logger, silentLogger } from "@willy/shared/log";
 import { eq, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import {
@@ -11,18 +12,16 @@ import {
   signalFlags,
   signals,
 } from "../src/db/schema";
-import { appliers } from "../src/jobs/appliers";
 import { claim, complete, enqueue } from "../src/jobs/queue";
 import { evaluateCompany, evaluationInputs } from "../src/rules/evaluate";
 import { sweepRules } from "../src/rules/sweep";
 import { updateService } from "../src/services/repo";
 import { createWorkerToken } from "../src/workers/tokens";
-import { resetDb, testDb } from "./helpers";
+import { applierOf, captureLogs, resetDb, testDb } from "./helpers";
 
 let db: Db;
 let workerId: string;
 const t = new Date("2026-12-01T10:00:00Z");
-const quiet = { error: () => {} };
 
 /** A wall-clock time offset from now, since service edits stamp `rulesUpdatedAt` with the real clock. */
 const fromNow = (ms: number) => new Date(Date.now() + ms);
@@ -114,15 +113,22 @@ async function storeSignals(companyId: string, list: Signal[]) {
     .onConflictDoNothing();
 }
 
-async function runDns(domain: string, result: Signal[]) {
+async function runDns(domain: string, result: Signal[], logger: Logger = silentLogger) {
   const { id } = await enqueue(db, "enrich_dns", { domain }, { now: t });
   const claimed = await claim(db, workerId, [...JOBS.enrich_dns.requires], 10, 60, { now: t });
   const job = claimed.find((j) => j.id === id);
   if (!job) throw new Error("dns job not claimed");
   expect(
-    await complete(db, job.id, job.leaseToken, { signals: result }, appliers.enrich_dns, {
-      now: t,
-    }),
+    await complete(
+      db,
+      job.id,
+      job.leaseToken,
+      { signals: result },
+      applierOf("enrich_dns", logger),
+      {
+        now: t,
+      },
+    ),
   ).toBe("ok");
 }
 
@@ -240,11 +246,11 @@ describe("sweepRules", () => {
     const silent = await createCompany("silent.example", "Silent Co");
     await storeSignals(loman.id, [mx("Google")]);
 
-    expect(await sweepRules(db, fromNow(1_000), quiet)).toBe(1);
+    expect(await sweepRules(db, fromNow(1_000), silentLogger)).toBe(1);
 
     expect(await resultsOf(loman.id)).toEqual([{ serviceId: mail, score: 30, passed: true }]);
     expect(await leadOf(silent.id)).toBeUndefined();
-    expect(await sweepRules(db, fromNow(1_000), quiet)).toBe(0);
+    expect(await sweepRules(db, fromNow(1_000), silentLogger)).toBe(0);
   });
 
   test("reactivating a service evaluates it on the next sweep", async () => {
@@ -255,11 +261,11 @@ describe("sweepRules", () => {
     await evaluate(loman.id, fromNow(-60_000));
 
     await updateService(db, "mail", { ...input, active: false });
-    expect(await sweepRules(db, fromNow(-40_000), quiet)).toBe(1);
+    expect(await sweepRules(db, fromNow(-40_000), silentLogger)).toBe(1);
     expect(await resultsOf(loman.id)).toEqual([]);
 
     await updateService(db, "mail", input);
-    expect(await sweepRules(db, fromNow(-20_000), quiet)).toBe(1);
+    expect(await sweepRules(db, fromNow(-20_000), silentLogger)).toBe(1);
     expect(await resultsOf(loman.id)).toEqual([{ serviceId: mail, score: 30, passed: true }]);
   });
 
@@ -278,7 +284,7 @@ describe("sweepRules", () => {
     });
     expect((await resultsOf(loman.id))[0]?.score).toBe(30);
 
-    expect(await sweepRules(db, fromNow(120_000), quiet)).toBe(1);
+    expect(await sweepRules(db, fromNow(120_000), silentLogger)).toBe(1);
     expect((await resultsOf(loman.id))[0]?.score).toBe(5);
   });
 });
@@ -294,22 +300,19 @@ describe("evaluation failures in an applier", () => {
     await db.execute(sql`
       CREATE TRIGGER fail_lead BEFORE INSERT ON leads FOR EACH ROW EXECUTE FUNCTION fail_lead()
     `);
-    const logged: unknown[][] = [];
-    const errors = spyOn(console, "error").mockImplementation((...args) => logged.push(args));
+    const logs = captureLogs();
     try {
-      await runDns("loman.example", [mx("Google")]);
+      await runDns("loman.example", [mx("Google")], logs.logger);
     } finally {
-      errors.mockRestore();
       await db.execute(sql`DROP TRIGGER fail_lead ON leads`);
       await db.execute(sql`DROP FUNCTION fail_lead()`);
     }
 
-    expect(logged).toHaveLength(1);
-    expect(String(logged[0]?.[0])).toContain("loman.example");
+    expect(logs.records()).toMatchObject([{ level: 50, domain: "loman.example" }]);
     expect(await db.select().from(signals).where(eq(signals.companyId, loman.id))).toHaveLength(1);
     expect(await resultsOf(loman.id)).toEqual([]);
 
-    expect(await sweepRules(db, fromNow(1_000), quiet)).toBe(1);
+    expect(await sweepRules(db, fromNow(1_000), silentLogger)).toBe(1);
     expect(await resultsOf(loman.id)).toEqual([{ serviceId: mail, score: 30, passed: true }]);
   });
 
@@ -326,17 +329,15 @@ describe("evaluation failures in an applier", () => {
       CREATE TRIGGER fail_result BEFORE INSERT ON rule_results
       FOR EACH ROW EXECUTE FUNCTION fail_result()
     `);
-    const errors = spyOn(console, "error").mockImplementation(() => {});
     try {
       await runDns("loman.example", [mx("Google")]);
     } finally {
-      errors.mockRestore();
       await db.execute(sql`DROP TRIGGER fail_result ON rule_results`);
       await db.execute(sql`DROP FUNCTION fail_result()`);
     }
     expect(await resultsOf(loman.id)).toEqual([{ serviceId: mail, score: 0, passed: false }]);
 
-    expect(await sweepRules(db, fromNow(1_000), quiet)).toBe(1);
+    expect(await sweepRules(db, fromNow(1_000), silentLogger)).toBe(1);
     expect(await resultsOf(loman.id)).toEqual([{ serviceId: mail, score: 30, passed: true }]);
   });
 });

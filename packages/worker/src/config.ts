@@ -5,6 +5,8 @@ export interface WorkerConfig {
   token: string;
   capabilities: Capability[];
   concurrency: number;
+  logLevel: string;
+  logPretty: boolean;
 }
 
 type Env = Record<string, string | undefined>;
@@ -26,5 +28,7 @@ export function loadConfig(env: Env = process.env): WorkerConfig {
     token,
     capabilities,
     concurrency,
+    logLevel: env.WILLY_LOG_LEVEL || "info",
+    logPretty: env.WILLY_LOG_FORMAT === "pretty",
   };
 }

@@ -4,11 +4,10 @@ import { and, eq, getTableColumns, inArray } from "drizzle-orm";
 import { companyDetail } from "../src/companies/detail";
 import type { Db } from "../src/db/client";
 import { companies, companyPages, jobs, signalFirstSeen, signals } from "../src/db/schema";
-import { appliers } from "../src/jobs/appliers";
 import { claim, complete, enqueue } from "../src/jobs/queue";
 import { completedSteps } from "../src/rules/evaluate";
 import { createWorkerToken } from "../src/workers/tokens";
-import { heldTransaction, lockWaits, resetDb, testDb } from "./helpers";
+import { applierOf, heldTransaction, lockWaits, resetDb, testDb } from "./helpers";
 
 let db: Db;
 let workerId: string;
@@ -41,7 +40,9 @@ async function runStep<T extends JobType>(type: T, payload: unknown, result: unk
   const claimed = await claim(db, workerId, caps, 10, 60, { now: t });
   const job = claimed.find((j) => j.id === id);
   if (!job) throw new Error(`${type} not claimed`);
-  expect(await complete(db, job.id, job.leaseToken, result, appliers[type], { now: t })).toBe("ok");
+  expect(await complete(db, job.id, job.leaseToken, result, applierOf(type), { now: t })).toBe(
+    "ok",
+  );
   return id;
 }
 
@@ -476,7 +477,7 @@ describe("enrichment locks", () => {
             hosting("dns", "Fly"),
           ],
         },
-        appliers.enrich_dns,
+        applierOf("enrich_dns"),
         { now: t },
       );
       await lockWaits(db, 1, dnsCompleting);
@@ -485,7 +486,7 @@ describe("enrichment locks", () => {
         httpJob.id,
         httpJob.leaseToken,
         { signals: [hosting("http", "Fly"), hosting("http", "Vercel")], finalUrl: null },
-        appliers.enrich_http,
+        applierOf("enrich_http"),
         { now: t },
       );
       await lockWaits(db, 2, httpCompleting);

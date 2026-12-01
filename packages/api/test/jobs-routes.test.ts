@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { beforeEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import { jobs } from "../src/db/schema";
@@ -6,7 +6,7 @@ import { newRouter } from "../src/http";
 import { enqueue } from "../src/jobs/queue";
 import { jobRoutes } from "../src/jobs/routes";
 import { createWorkerToken } from "../src/workers/tokens";
-import { testApp } from "./helpers";
+import { captureLogs, testApp } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
@@ -239,10 +239,12 @@ describe("job routes", () => {
   });
 
   test("a throwing applier returns 500 apply_failed and leaves the job leased", async () => {
+    const logs = captureLogs();
     const failing = newRouter();
     failing.route(
       "/",
       jobRoutes(db, undefined, {
+        logger: logs.logger,
         apply: {
           ping: async (tx) => {
             await tx.update(jobs).set({ lastError: "partial write" });
@@ -252,14 +254,19 @@ describe("job routes", () => {
       }),
     );
     const job = await claimPing();
-    const errorLog = spyOn(console, "error").mockImplementation(() => {});
     const res = await failing.request(`/jobs/${job.id}/result`, {
       method: "POST",
       headers: headers(tokenA),
       body: JSON.stringify({ leaseToken: job.leaseToken, result: { echoed: "hi", at: "now" } }),
     });
-    errorLog.mockRestore();
     expect(res.status).toBe(500);
+    expect(logs.records()).toContainEqual(
+      expect.objectContaining({
+        level: 50,
+        jobId: job.id,
+        err: expect.objectContaining({ message: "boom" }),
+      }),
+    );
     expect(await res.json()).toEqual({ error: "apply_failed" });
     const [row] = await db.select().from(jobs).where(eq(jobs.id, job.id));
     expect(row).toMatchObject({ status: "leased", result: null, lastError: null });

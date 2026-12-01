@@ -79,7 +79,7 @@ process.on("SIGTERM", () => stop(0));
 
 try {
   await runOnce("db", ["docker", "compose", "up", "-d", "--wait", "db"]);
-  start("api", ["bun", "--watch", "packages/api/src/index.ts"]);
+  start("api", ["bun", "--watch", "packages/api/src/index.ts"], { WILLY_LOG_FORMAT: "pretty" });
   await waitForApi();
   if (stopping) throw new Error("stopped");
   await runOnce("token", ["bun", "packages/api/src/dev-worker-token.ts", envFile]);
@@ -90,6 +90,7 @@ try {
       WILLY_API_URL: apiUrl,
       WILLY_WORKER_TOKEN: token,
       WILLY_OLLAMA_URL: process.env.WILLY_OLLAMA_URL ?? "http://127.0.0.1:11434",
+      WILLY_LOG_FORMAT: "pretty",
     });
   }
   const webDir = `${root}packages/web`;

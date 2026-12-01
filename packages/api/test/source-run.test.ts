@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import type { Candidate, CandidateFacts, Rule } from "@willy/shared";
+import { silentLogger } from "@willy/shared/log";
 import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import {
@@ -14,13 +15,12 @@ import {
   sourceRuns,
   sources,
 } from "../src/db/schema";
-import { appliers } from "../src/jobs/appliers";
 import { claim, complete, enqueue } from "../src/jobs/queue";
 import { sweepSettledFits } from "../src/qualify/sweep";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { seedSources } from "../src/sources/seed";
 import { createWorkerToken } from "../src/workers/tokens";
-import { resetDb, testDb } from "./helpers";
+import { applierOf, resetDb, testDb } from "./helpers";
 
 let db: Db;
 let workerId: string;
@@ -69,7 +69,7 @@ async function startRuns(sourceIds: string[]) {
 }
 
 function finish(job: { id: string; leaseToken: string }, candidates: Candidate[]) {
-  return complete(db, job.id, job.leaseToken, { candidates }, appliers.source_run, { now: t });
+  return complete(db, job.id, job.leaseToken, { candidates }, applierOf("source_run"), { now: t });
 }
 
 async function runSource(sourceId: string, candidates: Candidate[]) {
@@ -103,8 +103,6 @@ const GROWN: Rule = {
   expr: "company.teamSize > 20",
   effect: { points: 10 },
 };
-
-const quiet = { error: () => {} };
 
 async function serviceId(slug: string) {
   const [row] = await db.select({ id: services.id }).from(services).where(eq(services.slug, slug));
@@ -289,11 +287,11 @@ describe("source run applier", () => {
     if (!loman) throw new Error("company not merged");
     await db.transaction((tx) => evaluateCompany(tx, loman.id, t));
     t = new Date(t.getTime() + DAY_MS);
-    expect(await sweepSettledFits(db, t, quiet)).toBe(0);
+    expect(await sweepSettledFits(db, t, silentLogger)).toBe(0);
 
     await runSource(yc, [cand("Loman", "loman.example", { teamSize: 30 })]);
 
-    expect(await sweepSettledFits(db, t, quiet)).toBe(1);
+    expect(await sweepSettledFits(db, t, silentLogger)).toBe(1);
     const fitKeys = (await db.select().from(jobs).where(eq(jobs.type, "qualify_fit"))).map(
       (j) => j.idempotencyKey,
     );

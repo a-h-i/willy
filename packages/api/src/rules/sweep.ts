@@ -1,15 +1,11 @@
+import type { Logger } from "@willy/shared/log";
 import { asc, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { companies, leads, ruleResults, services, signals } from "../db/schema";
 import { evaluateCompany } from "./evaluate";
 
 /** Evaluates companies with signals that were never evaluated or whose rule results don't match the services' current rules versions, one transaction each; returns how many were evaluated. */
-export async function sweepRules(
-  db: Db,
-  now: Date,
-  logger: Pick<Console, "error">,
-  limit = 200,
-): Promise<number> {
+export async function sweepRules(db: Db, now: Date, logger: Logger, limit = 200): Promise<number> {
   const due = await db
     .select({ id: companies.id, domain: companies.domain })
     .from(companies)
@@ -43,7 +39,7 @@ export async function sweepRules(
       await db.transaction((tx) => evaluateCompany(tx, company.id, now));
       evaluated++;
     } catch (err) {
-      logger.error(`rules sweep: evaluating ${company.domain} failed`, err);
+      logger.error({ err, domain: company.domain }, "rules sweep: evaluation failed");
     }
   }
   return evaluated;

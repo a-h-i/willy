@@ -1,0 +1,79 @@
+import pino from "pino";
+import { VERSION } from "./index";
+
+export type Logger = pino.Logger;
+
+export interface LoggerOptions {
+  service: "willy-api" | "willy-worker";
+  level?: string;
+  pretty?: boolean;
+  /** Receives each finished line, newline included; defaults to stdout. */
+  write?: (line: string) => void;
+}
+
+const LEVEL_NAMES: Record<number, string> = {
+  10: "TRACE",
+  20: "DEBUG",
+  30: "INFO",
+  40: "WARN",
+  50: "ERROR",
+  60: "FATAL",
+};
+
+const HIDDEN_KEYS = new Set(["level", "time", "msg", "service", "version"]);
+
+const stdout = (line: string) => {
+  process.stdout.write(line);
+};
+
+/** A logger writing one JSON line per record, synchronously. */
+export function createLogger({
+  service,
+  level = "info",
+  pretty = false,
+  write = stdout,
+}: LoggerOptions): Logger {
+  const sink = pretty ? (line: string) => write(`${prettyLine(line.trimEnd())}\n`) : write;
+  return pino(
+    {
+      level,
+      base: { service, version: VERSION },
+      timestamp: pino.stdTimeFunctions.isoTime,
+      serializers: { err: pino.stdSerializers.err },
+      redact: ["req.headers.authorization", "authorization"],
+    },
+    { write: sink },
+  );
+}
+
+/** A logger that drops every record. */
+export const silentLogger: Logger = pino({ level: "silent" });
+
+function formatValue(value: unknown): string {
+  if (value instanceof Object && "message" in value && typeof value.message === "string") {
+    return JSON.stringify(value.message);
+  }
+  if (typeof value === "string" && /^[\w./:@-]+$/.test(value)) return value;
+  return JSON.stringify(value);
+}
+
+/** Renders a pino JSON line as `HH:MM:SS.mmm LEVEL msg key=value ...`; other input comes back unchanged. */
+export function prettyLine(json: string): string {
+  let record: Record<string, unknown>;
+  try {
+    record = JSON.parse(json);
+  } catch {
+    return json;
+  }
+  if (typeof record !== "object" || record === null || typeof record.level !== "number") {
+    return json;
+  }
+  const time = typeof record.time === "string" ? record.time.slice(11, 23) : "";
+  const name = LEVEL_NAMES[record.level] ?? String(record.level);
+  const fields = Object.entries(record)
+    .filter(([key]) => !HIDDEN_KEYS.has(key))
+    .map(([key, value]) => `${key}=${formatValue(value)}`);
+  return [time, name.padEnd(5), String(record.msg ?? ""), ...fields]
+    .filter((p) => p !== "")
+    .join(" ");
+}

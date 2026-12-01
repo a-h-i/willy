@@ -1,3 +1,4 @@
+import { type Logger, silentLogger } from "@willy/shared/log";
 import { and, asc, eq, lte, or, sql } from "drizzle-orm";
 import type { Db } from "./db/client";
 import { companies, settings, sources } from "./db/schema";
@@ -19,9 +20,7 @@ export interface TickResult {
   refreshed: number;
 }
 
-export type SchedulerLogger = Pick<Console, "error" | "warn">;
-
-async function queueDueSources(tx: Tx, now: Date, logger: SchedulerLogger): Promise<number> {
+async function queueDueSources(tx: Tx, now: Date, logger: Logger): Promise<number> {
   const due = await tx
     .select({ id: sources.id, kind: sources.kind, config: sources.config })
     .from(sources)
@@ -51,7 +50,7 @@ async function queueDueSources(tx: Tx, now: Date, logger: SchedulerLogger): Prom
       queued++;
     } catch (err) {
       if (!(err instanceof JobValidationError)) throw err;
-      logger.warn(`scheduler: source ${source.id} has an invalid run payload: ${err.message}`);
+      logger.warn({ err, sourceId: source.id }, "scheduler: source has an invalid run payload");
     }
   }
   return queued;
@@ -83,11 +82,7 @@ async function refreshStaleCompanies(tx: Tx, now: Date): Promise<number> {
 }
 
 /** Runs one scheduler pass under the advisory lock; returns zeros when another instance holds it. */
-export async function tick(
-  db: Db,
-  now: Date,
-  logger: SchedulerLogger = console,
-): Promise<TickResult> {
+export async function tick(db: Db, now: Date, logger: Logger = silentLogger): Promise<TickResult> {
   return db.transaction(async (tx) => {
     const [lock] = await tx.execute<{ locked: boolean }>(
       sql`SELECT pg_try_advisory_xact_lock(${SCHEDULER_LOCK_KEY}::bigint) AS locked`,
@@ -106,7 +101,7 @@ export interface SweepResult {
 }
 
 /** Runs the per-company sweeps that follow a tick, each company in its own transaction. */
-export async function runSweeps(db: Db, now: Date, logger: SchedulerLogger): Promise<SweepResult> {
+export async function runSweeps(db: Db, now: Date, logger: Logger): Promise<SweepResult> {
   const rulesEvaluated = await sweepRules(db, now, logger);
   const fitsQueued = await sweepSettledFits(db, now, logger);
   return { rulesEvaluated, fitsQueued };
@@ -115,9 +110,9 @@ export async function runSweeps(db: Db, now: Date, logger: SchedulerLogger): Pro
 /** Runs a tick and its sweeps now and then every interval, skipping a run while the previous one runs. */
 export function startScheduler(
   db: Db,
-  opts: { intervalMs?: number; now?: () => Date; logger?: SchedulerLogger } = {},
+  opts: { intervalMs?: number; now?: () => Date; logger?: Logger } = {},
 ): { stop(): void } {
-  const { intervalMs = 30_000, now = () => new Date(), logger = console } = opts;
+  const { intervalMs = 30_000, now = () => new Date(), logger = silentLogger } = opts;
   let running = false;
   const run = async () => {
     if (running) return;
@@ -127,7 +122,7 @@ export function startScheduler(
       await tick(db, at, logger);
       await runSweeps(db, at, logger);
     } catch (err) {
-      logger.error("scheduler tick failed", err);
+      logger.error({ err }, "scheduler tick failed");
     } finally {
       running = false;
     }

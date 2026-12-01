@@ -1,4 +1,5 @@
 import { type BasePrompt, type ClaimedJob, type JobType, jobDefinition } from "@willy/shared";
+import { type Logger, silentLogger } from "@willy/shared/log";
 import {
   ApiClient,
   ApiUnavailableError,
@@ -8,12 +9,6 @@ import {
 } from "./client";
 import type { WorkerConfig } from "./config";
 import { handlers as defaultHandlers, type Handlers } from "./handlers";
-
-export interface Logger {
-  error(msg: string): void;
-  info(msg: string): void;
-  debug(msg: string): void;
-}
 
 export interface RunOptions {
   handlers?: Handlers;
@@ -33,14 +28,6 @@ const MAX_ERROR_LENGTH = 2000;
 const MIN_BACKOFF_MS = 1000;
 const MAX_BACKOFF_MS = 30_000;
 
-export const consoleLogger: Logger = {
-  error: (msg) => console.error(`[willy-worker] ${msg}`),
-  info: (msg) => console.log(`[willy-worker] ${msg}`),
-  debug: (msg) => {
-    if (process.env.WILLY_LOG_LEVEL === "debug") console.log(`[willy-worker] ${msg}`);
-  },
-};
-
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 export async function runWorker(
@@ -48,7 +35,7 @@ export async function runWorker(
   opts: RunOptions = {},
 ): Promise<"stopped" | "unauthorized"> {
   const handlers = opts.handlers ?? defaultHandlers;
-  const log = opts.logger ?? consoleLogger;
+  const log = opts.logger ?? silentLogger;
   const sleep = opts.sleep ?? defaultSleep;
   const client = new ApiClient(config.apiUrl, config.token, opts.fetch);
   const capabilities = [
@@ -92,13 +79,13 @@ export async function runWorker(
       });
     } catch (err) {
       if (err instanceof UnauthorizedError) onUnauthorized();
-      else log.error(`job ${job.id} reporting failed: ${errorMessage(err)}`);
+      else log.error({ err, jobId: job.id }, "reporting a job result failed");
     } finally {
       runningByType.set(job.type, (runningByType.get(job.type) ?? 1) - 1);
     }
   };
 
-  log.info(`started, offering ${capabilities.join(", ")}`);
+  log.info({ capabilities }, "worker started");
   while (!stop.signal.aborted) {
     const free = config.concurrency - running.size;
     const busy = exclusive.filter((t) => (runningByType.get(t) ?? 0) > 0);
@@ -118,7 +105,7 @@ export async function runWorker(
       );
       backoff = MIN_BACKOFF_MS;
       for (const job of claimed) {
-        log.debug(`claimed ${job.type} job ${job.id} (attempt ${job.attempt})`);
+        log.debug({ jobId: job.id, type: job.type, attempt: job.attempt }, "claimed job");
         const p = runJob(job).finally(() => running.delete(p));
         running.add(p);
       }
@@ -128,7 +115,7 @@ export async function runWorker(
         onUnauthorized();
         break;
       }
-      log.error(`claim failed: ${errorMessage(err)}; retrying in ${backoff} ms`);
+      log.error({ err, retryInMs: backoff }, "claim failed");
       await Promise.race([sleep(backoff), stopped]);
       backoff = Math.min(backoff * 2, MAX_BACKOFF_MS);
     }
@@ -138,7 +125,7 @@ export async function runWorker(
     log.error("worker token rejected; stopping");
     return "unauthorized";
   }
-  log.info("stopped");
+  log.info("worker stopped");
   return "stopped";
 }
 
@@ -178,7 +165,7 @@ async function executeJob(client: ApiClient, job: ClaimedJob, ctx: JobContext): 
     clearTimeout(expiry);
     expiry = setTimeout(
       () => {
-        log.debug(`job ${job.id} lease expired locally`);
+        log.debug({ jobId: job.id }, "lease expired locally");
         dropJob();
       },
       Math.max(0, at - Date.now()),
@@ -190,7 +177,7 @@ async function executeJob(client: ApiClient, job: ClaimedJob, ctx: JobContext): 
     const timeoutMs = Math.min(10_000, (leaseSeconds * 1000) / 6, deadline - sentAt);
     try {
       const res = await client.heartbeat(job.id, job.leaseToken, Math.max(1, timeoutMs));
-      log.debug(`heartbeat for job ${job.id}`);
+      log.debug({ jobId: job.id }, "heartbeat");
       if (abort.signal.aborted) return;
       leaseSeconds = res.leaseSeconds;
       setDeadline(sentAt + leaseSeconds * 1000);
@@ -202,7 +189,7 @@ async function executeJob(client: ApiClient, job: ClaimedJob, ctx: JobContext): 
       } else if (err instanceof UnauthorizedError) {
         ctx.onUnauthorized();
       } else {
-        log.debug(`heartbeat for job ${job.id} failed: ${errorMessage(err)}`);
+        log.debug({ err, jobId: job.id }, "heartbeat failed");
       }
     }
     const remainingMs = deadline - Date.now();
@@ -216,7 +203,7 @@ async function executeJob(client: ApiClient, job: ClaimedJob, ctx: JobContext): 
     const run = () =>
       handler(job.payload, {
         signal: abort.signal,
-        log: (msg) => log.debug(`job ${job.id}: ${msg}`),
+        log: (msg) => log.debug({ jobId: job.id }, msg),
         llm: job.llm,
       });
     const value = await (ctx.locks ? serialize(ctx.locks, job.type, run, abort.signal) : run());
@@ -230,11 +217,11 @@ async function executeJob(client: ApiClient, job: ClaimedJob, ctx: JobContext): 
     revoked.removeEventListener("abort", onRevoked);
   }
   if (revoked.aborted) {
-    log.debug(`job ${job.id} dropped; worker token rejected`);
+    log.debug({ jobId: job.id }, "job dropped; worker token rejected");
     return;
   }
   if (leaseLost) {
-    log.debug(`job ${job.id} lease lost; dropping`);
+    log.debug({ jobId: job.id }, "lease lost; dropping job");
     return;
   }
   if (outcome.ok) await reportResult(client, job, outcome.value, log);
@@ -244,7 +231,7 @@ async function executeJob(client: ApiClient, job: ClaimedJob, ctx: JobContext): 
 async function reportResult(client: ApiClient, job: ClaimedJob, value: unknown, log: Logger) {
   try {
     await client.result(job.id, job.leaseToken, value);
-    log.debug(`job ${job.id} done`);
+    log.debug({ jobId: job.id }, "job done");
   } catch (err) {
     swallowReportError(err, job, log);
   }
@@ -253,7 +240,7 @@ async function reportResult(client: ApiClient, job: ClaimedJob, value: unknown, 
 async function reportFail(client: ApiClient, job: ClaimedJob, error: string, log: Logger) {
   try {
     await client.fail(job.id, job.leaseToken, error.slice(0, MAX_ERROR_LENGTH));
-    log.debug(`job ${job.id} failed: ${error}`);
+    log.debug({ jobId: job.id, error }, "job failed");
   } catch (err) {
     swallowReportError(err, job, log);
   }
@@ -263,9 +250,9 @@ async function reportFail(client: ApiClient, job: ClaimedJob, error: string, log
 function swallowReportError(err: unknown, job: ClaimedJob, log: Logger) {
   if (err instanceof UnauthorizedError) throw err;
   if (err instanceof LeaseLostError || err instanceof ResultRejectedError) {
-    log.debug(`job ${job.id}: ${errorMessage(err)}`);
+    log.debug({ jobId: job.id, err }, "result not accepted");
   } else if (err instanceof ApiUnavailableError) {
-    log.debug(`job ${job.id}: API unavailable while reporting; the lease will expire`);
+    log.debug({ jobId: job.id }, "API unavailable while reporting; the lease will expire");
   } else {
     throw err;
   }

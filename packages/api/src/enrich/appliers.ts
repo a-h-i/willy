@@ -8,7 +8,7 @@ import {
   signalFirstSeen,
   signals,
 } from "../db/schema";
-import type { AppliedJob } from "../jobs/appliers";
+import type { AppliedJob, ApplyContext } from "../jobs/appliers";
 import type { Tx } from "../jobs/queue";
 import { evaluateCompany } from "../rules/evaluate";
 import { continueAfterHttp, continueAfterPages } from "./chain";
@@ -28,6 +28,7 @@ async function replaceSignals(
   results: Signal[],
   job: AppliedJob,
   now: Date,
+  { logger }: ApplyContext,
 ): Promise<void> {
   // The company row lock comes first so steps of one company never interleave their key inserts.
   await tx.update(companies).set({ lastEnrichedAt: now }).where(eq(companies.id, company.id));
@@ -66,7 +67,10 @@ async function replaceSignals(
   try {
     await tx.transaction((savepoint) => evaluateCompany(savepoint, company.id, now));
   } catch (err) {
-    console.error(`rule evaluation for ${company.domain} failed; the rules sweep retries it`, err);
+    logger.error(
+      { err, domain: company.domain },
+      "rule evaluation failed; the rules sweep retries it",
+    );
     await tx.update(leads).set({ rulesEvaluatedAt: null }).where(eq(leads.companyId, company.id));
   }
 }
@@ -90,12 +94,12 @@ function signalsOnly(
   type: "enrich_dns" | "enrich_subdomains" | "enrich_jobs" | "enrich_github",
   step: EnrichStep,
 ) {
-  return async (tx: Tx, job: AppliedJob, now: Date): Promise<void> => {
+  return async (tx: Tx, job: AppliedJob, now: Date, ctx: ApplyContext): Promise<void> => {
     const { domain } = JOBS[type].payload.parse(job.payload);
     const result = JOBS[type].result.parse(job.result);
     const company = await companyFor(tx, domain);
     if (!company) return;
-    await replaceSignals(tx, company, step, result.signals, job, now);
+    await replaceSignals(tx, company, step, result.signals, job, now, ctx);
   };
 }
 
@@ -105,22 +109,32 @@ export const applyJobs = signalsOnly("enrich_jobs", "jobs");
 export const applyGithub = signalsOnly("enrich_github", "github");
 
 /** Stores http signals and queues the pages step. */
-export async function applyHttp(tx: Tx, job: AppliedJob, now: Date): Promise<void> {
+export async function applyHttp(
+  tx: Tx,
+  job: AppliedJob,
+  now: Date,
+  ctx: ApplyContext,
+): Promise<void> {
   const { domain } = JOBS.enrich_http.payload.parse(job.payload);
   const result = JOBS.enrich_http.result.parse(job.result);
   const company = await companyFor(tx, domain);
   if (!company) return;
-  await replaceSignals(tx, company, "http", result.signals, job, now);
+  await replaceSignals(tx, company, "http", result.signals, job, now, ctx);
   await continueAfterHttp(tx, company, result.finalUrl, now);
 }
 
 /** Stores pages signals and page text, then queues subdomains, jobs and github. */
-export async function applyPages(tx: Tx, job: AppliedJob, now: Date): Promise<void> {
+export async function applyPages(
+  tx: Tx,
+  job: AppliedJob,
+  now: Date,
+  ctx: ApplyContext,
+): Promise<void> {
   const { domain } = JOBS.enrich_pages.payload.parse(job.payload);
   const result = JOBS.enrich_pages.result.parse(job.result);
   const company = await companyFor(tx, domain);
   if (!company) return;
-  await replaceSignals(tx, company, "pages", result.signals, job, now);
+  await replaceSignals(tx, company, "pages", result.signals, job, now, ctx);
   await replacePages(tx, company, result.pages, now);
   await continueAfterPages(tx, company, result.links, now);
 }

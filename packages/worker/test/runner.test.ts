@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { ResolvedLlmTask } from "@willy/shared";
+import { createLogger, silentLogger } from "@willy/shared/log";
 import { sql } from "drizzle-orm";
 import { enqueue } from "../../api/src/jobs/queue";
 import { serveOptions } from "../../api/src/serve";
 import { createWorkerToken } from "../../api/src/workers/tokens";
 import { testApp } from "../../api/test/helpers";
 import type { WorkerConfig } from "../src/config";
-import { type Logger, runWorker } from "../src/runner";
+import { runWorker } from "../src/runner";
 
 type Db = Awaited<ReturnType<typeof testApp>>["db"];
 type JobRow = {
@@ -17,8 +18,6 @@ type JobRow = {
   lastError: string | null;
   summary: string | null;
 };
-
-const silent: Logger = { error() {}, info() {}, debug() {} };
 
 let db: Db;
 let server: ReturnType<typeof Bun.serve>;
@@ -51,6 +50,8 @@ const config = (over: Partial<WorkerConfig> = {}): WorkerConfig => ({
   token,
   capabilities: [],
   concurrency: 2,
+  logLevel: "info",
+  logPretty: false,
   ...over,
 });
 
@@ -69,7 +70,7 @@ async function until(check: (jobs: JobRow[]) => boolean) {
 
 function start(over: Partial<WorkerConfig> = {}, opts: Parameters<typeof runWorker>[1] = {}) {
   const ctl = new AbortController();
-  const done = runWorker(config(over), { logger: silent, signal: ctl.signal, ...opts });
+  const done = runWorker(config(over), { logger: silentLogger, signal: ctl.signal, ...opts });
   const w = { stop: () => ctl.abort(), done };
   running.push(w);
   return w;
@@ -83,6 +84,19 @@ describe("worker runtime", () => {
     w.stop();
     expect(await w.done).toBe("stopped");
     expect(job?.summary).toBe("hello");
+  });
+
+  test("debug lines are dropped at info level", async () => {
+    await enqueue(db, "ping", { message: "hello" });
+    const lines: string[] = [];
+    const logger = createLogger({ service: "willy-worker", write: (l) => lines.push(l) });
+    const w = start({}, { logger });
+    await until((js) => js.some((j) => j.status === "done"));
+    w.stop();
+    await w.done;
+    const records = lines.map((l) => JSON.parse(l) as { level: number; msg: string });
+    expect(records.map((r) => r.msg)).toEqual(["worker started", "worker stopped"]);
+    expect(records.every((r) => r.level >= 30)).toBe(true);
   });
 
   test("worker without the capability leaves enrich_dns queued", async () => {
@@ -115,7 +129,7 @@ describe("worker runtime", () => {
 
   test("worker stops on 401", async () => {
     await fetch(`${baseUrl}/workers/${workerId}/revoke`, { method: "POST" });
-    expect(await runWorker(config(), { logger: silent })).toBe("unauthorized");
+    expect(await runWorker(config(), { logger: silentLogger })).toBe("unauthorized");
   });
 
   test("a token revoked mid-job aborts the handler and stops the worker", async () => {

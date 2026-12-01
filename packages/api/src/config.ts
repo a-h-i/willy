@@ -2,6 +2,8 @@ export interface Config {
   databaseUrl: string;
   host: string;
   port: number;
+  logLevel: string;
+  logPretty: boolean;
 }
 
 type Env = Record<string, string | undefined>;
@@ -11,6 +13,8 @@ export function loadConfig(env: Env = process.env): Config {
     databaseUrl: env.DATABASE_URL ?? "postgres://willy:willy@localhost:55433/willy",
     host: env.WILLY_HOST ?? "127.0.0.1",
     port: Number(env.WILLY_PORT ?? 8787),
+    logLevel: env.WILLY_LOG_LEVEL || "info",
+    logPretty: env.WILLY_LOG_FORMAT === "pretty",
   };
 }
 
