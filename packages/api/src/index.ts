@@ -6,7 +6,7 @@ import { backfillSignalKeys } from "./db/backfill";
 import { createDb } from "./db/client";
 import { startScheduler } from "./scheduler";
 import { serveOptions } from "./serve";
-import { seedServices } from "./services/seed";
+import { seedServices, seedStarterRules } from "./services/seed";
 import { seedSources } from "./sources/seed";
 
 const config = loadConfig();
@@ -16,6 +16,7 @@ const keyed = await backfillSignalKeys(db);
 if (keyed > 0) console.log(`keyed ${keyed} signals`);
 
 await seedServices(db);
+await seedStarterRules(db);
 await seedSources(db);
 startScheduler(db);
 const app = createApp({ db });

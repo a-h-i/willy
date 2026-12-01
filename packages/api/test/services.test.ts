@@ -1,8 +1,16 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import type { Rule, Service, ServiceEvaluationView, ServicesBundle } from "@willy/shared";
+import type {
+  CompanyFacts,
+  Rule,
+  Service,
+  ServiceEvaluationView,
+  ServicesBundle,
+} from "@willy/shared";
+import { checkRules, type EvalSignal, evaluateRules } from "@willy/shared/cel";
+import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import { companies, ruleResults, services, signalFlags, signals } from "../src/db/schema";
-import { seedServices } from "../src/services/seed";
+import { STARTER_RULES, seedServices, seedStarterRules } from "../src/services/seed";
 import { testApp } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
@@ -237,5 +245,98 @@ describe("services", () => {
       skipped: [],
     });
     expect((await json("POST", "/services/nope/requalify")).status).toBe(404);
+  });
+
+  test("every starter rule passes checkRules", () => {
+    for (const { rules } of Object.values(STARTER_RULES)) expect(checkRules(rules)).toEqual([]);
+  });
+
+  test("seeding fills empty rules, bumps rulesUpdatedAt and leaves edited rules alone", async () => {
+    await seedServices(db);
+    await db
+      .update(services)
+      .set({ rules: [MX_GOOGLE] })
+      .where(eq(services.slug, "own-your-stack"));
+    const before = await db.select().from(services);
+    await seedStarterRules(db);
+    const after = await db.select().from(services);
+    const by = (rows: typeof after, slug: string) => rows.find((r) => r.slug === slug);
+    expect(by(after, "own-your-stack")?.rules).toEqual([MX_GOOGLE]);
+    for (const slug of ["production-readiness", "data-sovereignty"]) {
+      const row = by(after, slug);
+      const old = by(before, slug);
+      if (!row || !old || !STARTER_RULES[slug]) throw new Error(`missing ${slug}`);
+      expect(row.rules).toEqual(STARTER_RULES[slug].rules);
+      expect(row.rulesUpdatedAt.getTime()).toBeGreaterThan(old.rulesUpdatedAt.getTime());
+    }
+  });
+
+  test("a service whose starter rules were cleared is not refilled", async () => {
+    await seedServices(db);
+    await seedStarterRules(db);
+    await db.update(services).set({ rules: [] }).where(eq(services.slug, "data-sovereignty"));
+    await seedStarterRules(db);
+    const [row] = await db.select().from(services).where(eq(services.slug, "data-sovereignty"));
+    expect(row?.rules).toEqual([]);
+  });
+
+  describe("starter rule evaluation", () => {
+    const at = "2026-01-01T00:00:00.000Z";
+    const base = {
+      url: "https://salesman.example",
+      observedAt: at,
+      firstSeenAt: at,
+      strength: "strong" as const,
+    };
+    const trustPage: EvalSignal = {
+      ...base,
+      key: "page:trust",
+      type: "page",
+      step: "pages",
+      value: { kind: "trust" },
+    };
+    const jobPost = (keywords: string[]): EvalSignal => ({
+      ...base,
+      key: `job_post:${keywords.join("-")}`,
+      type: "job_post",
+      step: "jobs",
+      value: { board: "lever", title: "Engineer", keywords },
+    });
+
+    const evaluate = (slug: string, signals: EvalSignal[], facts: CompanyFacts) => {
+      const starter = STARTER_RULES[slug];
+      if (!starter) throw new Error(`no starter rules for ${slug}`);
+      return evaluateRules(starter.rules, starter.llmThreshold, signals, facts, {}, new Date(at));
+    };
+
+    test("a fixture company with a SOC 2 job post and a trust page passes data-sovereignty", () => {
+      const result = evaluate("data-sovereignty", [trustPage, jobPost(["SOC 2"])], {
+        teamSize: 12,
+      });
+      expect(result.passed).toBe(true);
+      expect(result.score).toBe(45);
+    });
+
+    test("a small, recent company with no technical signal does not pass production-readiness", () => {
+      const result = evaluate("production-readiness", [], { teamSize: 8, foundedYear: 2025 });
+      expect(result.score).toBe(25);
+      expect(result.passed).toBe(false);
+    });
+
+    test("a generic platform job post alone does not pass own-your-stack", () => {
+      const result = evaluate("own-your-stack", [jobPost(["platform"])], { teamSize: 20 });
+      expect(result.passed).toBe(false);
+    });
+
+    test("a team of 60 is disqualified for every starter service", () => {
+      for (const slug of Object.keys(STARTER_RULES)) {
+        const result = evaluate(slug, [trustPage, jobPost(["SOC 2", "DevOps"])], {
+          teamSize: 60,
+          region: "europe",
+        });
+        expect(result.disqualified).toBe(true);
+        expect(result.passed).toBe(false);
+      }
+    });
   });
 });

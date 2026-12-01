@@ -1,6 +1,112 @@
-import type { Service } from "@willy/shared";
+import type { Rule, Service } from "@willy/shared";
+import { and, eq, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { services } from "../db/schema";
+import { markStarterRulesSeeded, starterRulesSeeded } from "../settings/repo";
+
+const fact = (id: string, label: string, expr: string, effect: Rule["effect"]): Rule => ({
+  id,
+  label,
+  kind: "fact",
+  expr,
+  effect,
+});
+
+const exists = (id: string, label: string, filter: string, points: number): Rule => ({
+  id,
+  label,
+  kind: "signal",
+  filter,
+  test: { op: "exists" },
+  effect: { points },
+});
+
+const TOO_BIG = fact("team-over-50", "More than 50 people", "company.teamSize > 50", {
+  disqualify: true,
+});
+
+export const STARTER_RULES: Record<string, { rules: Rule[]; llmThreshold: number }> = {
+  "production-readiness": {
+    llmThreshold: 35,
+    rules: [
+      fact("small-team", "Team of 15 or fewer", "company.teamSize <= 15", { points: 15 }),
+      TOO_BIG,
+      fact("recently-founded", "Founded in 2023 or later", "company.foundedYear >= 2023", {
+        points: 10,
+      }),
+      exists(
+        "launch-platform",
+        "Hosted on a launch platform",
+        's.type == "hosting" && s.value.provider in ["Vercel", "Netlify", "Render", "Fly.io", "Heroku", "Firebase", "Cloudflare Pages"]',
+        10,
+      ),
+      exists(
+        "uses-stripe",
+        "Uses Stripe",
+        's.type == "txt_vendor" && s.value.vendor == "Stripe"',
+        15,
+      ),
+    ],
+  },
+  "data-sovereignty": {
+    llmThreshold: 25,
+    rules: [
+      exists(
+        "trust-page",
+        "Has a trust, security or subprocessors page",
+        's.type == "page" && s.value.kind in ["trust", "security", "subprocessors"]',
+        20,
+      ),
+      exists(
+        "compliance-hiring",
+        "Job post mentions compliance",
+        's.type == "job_post" && s.value.keywords.exists(k, k in ["SOC 2", "ISO 27001", "GDPR", "compliance"])',
+        25,
+      ),
+      exists(
+        "trust-subdomain",
+        "Has a trust subdomain",
+        's.type == "subdomain" && s.value.kind == "trust"',
+        10,
+      ),
+      fact("europe", "Based in Europe", 'company.region == "europe"', { points: 10 }),
+      TOO_BIG,
+    ],
+  },
+  "own-your-stack": {
+    llmThreshold: 25,
+    rules: [
+      exists(
+        "managed-hosting",
+        "Hosted on a managed platform",
+        's.type == "hosting" && s.value.provider in ["Vercel", "Netlify", "Heroku", "Render", "Fly.io", "AWS Amplify", "Google Cloud Run", "Azure App Service"]',
+        20,
+      ),
+      {
+        id: "many-vendors",
+        label: "Five or more vendors in DNS",
+        kind: "signal",
+        filter: 's.type == "txt_vendor"',
+        test: { op: "atLeast", n: 5 },
+        effect: { points: 10 },
+      },
+      exists(
+        "platform-hiring",
+        "Hiring for DevOps or platform roles",
+        's.type == "job_post" && s.value.keywords.exists(k, k in ["DevOps", "SRE", "Kubernetes", "Terraform"])',
+        25,
+      ),
+      exists(
+        "infra-as-code",
+        "Has infrastructure files",
+        's.type == "infra_file" && s.value.kind in ["kubernetes", "helm", "terraform"]',
+        15,
+      ),
+      TOO_BIG,
+      fact("team-under-3", "Fewer than 3 people", "company.teamSize < 3", { disqualify: true }),
+    ],
+  },
+};
 
 const SEED: Service[] = [
   {
@@ -69,4 +175,18 @@ const SEED: Service[] = [
 export async function seedServices(db: Db): Promise<void> {
   const existing = await db.select({ id: services.id }).from(services).limit(1);
   if (existing.length === 0) await db.insert(services).values(SEED);
+}
+
+/** Fills the starter rules of services that have none, once: later restarts never refill them. */
+export async function seedStarterRules(db: Db): Promise<void> {
+  if (await starterRulesSeeded(db)) return;
+  await db.transaction(async (tx) => {
+    for (const [slug, { rules, llmThreshold }] of Object.entries(STARTER_RULES)) {
+      await tx
+        .update(services)
+        .set({ rules, llmThreshold, rulesUpdatedAt: sql`now()` })
+        .where(and(eq(services.slug, slug), sql`jsonb_array_length(${services.rules}) = 0`));
+    }
+    await markStarterRulesSeeded(tx);
+  });
 }

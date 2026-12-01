@@ -11,6 +11,7 @@ import type { DbOrTx } from "../jobs/queue";
 
 const LLM_TASKS = "llmTasks";
 const RANKING_WEIGHTS = "rankingWeights";
+const STARTER_RULES_SEEDED = "starterRulesSeeded";
 
 async function read(db: DbOrTx, key: string): Promise<unknown> {
   const [row] = await db
@@ -45,4 +46,12 @@ export async function getRankingWeights(db: DbOrTx): Promise<RankingWeights> {
 
 export async function putRankingWeights(db: DbOrTx, value: RankingWeights): Promise<void> {
   await write(db, RANKING_WEIGHTS, RankingWeightsSchema.parse(value));
+}
+
+export async function starterRulesSeeded(db: DbOrTx): Promise<boolean> {
+  return (await read(db, STARTER_RULES_SEEDED)) === true;
+}
+
+export async function markStarterRulesSeeded(db: DbOrTx): Promise<void> {
+  await write(db, STARTER_RULES_SEEDED, true);
 }
