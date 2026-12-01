@@ -1,10 +1,10 @@
 import {
-  evaluateRules,
   type Rule,
   type RuleMatchView,
   type ServiceEvaluationView,
   SignalSchema,
 } from "@willy/shared";
+import { evaluateRules } from "@willy/shared/cel";
 import { eq } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { companies, services } from "../db/schema";

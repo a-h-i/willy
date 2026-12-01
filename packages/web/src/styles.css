@@ -140,3 +140,22 @@ button.danger {
 .facts dd {
   margin: 0;
 }
+.evidence {
+  font-family: monospace;
+  user-select: all;
+}
+.citations {
+  margin: 0.25rem 0;
+}
+button.link {
+  background: none;
+  border: 0;
+  color: #0a60d6;
+  text-decoration: underline;
+}
+button.link[aria-pressed="true"] {
+  font-weight: 600;
+}
+.muted {
+  color: #6c6c70;
+}

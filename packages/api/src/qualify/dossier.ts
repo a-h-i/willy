@@ -3,10 +3,10 @@ import {
   type Dossier,
   type DossierPage,
   type DossierSignal,
-  type EvalSignal,
   type PageKind,
   type SignalStrength,
 } from "@willy/shared";
+import type { EvalSignal } from "@willy/shared/cel";
 import { and, asc, eq } from "drizzle-orm";
 import { companies, companyPages, companySources, ruleResults, sources } from "../db/schema";
 import type { Tx } from "../jobs/queue";

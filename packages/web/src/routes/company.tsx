@@ -10,7 +10,7 @@ import { renderSignalValue, SIGNAL_LABELS } from "./signal-render";
 const POLL_MS = 10_000;
 const QUEUED_MS = 120_000;
 
-function ExternalLink({
+export function ExternalLink({
   href,
   label,
   children,

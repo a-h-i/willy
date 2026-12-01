@@ -1,6 +1,5 @@
 export const VERSION = "0.1.0";
 export * from "./capabilities";
-export * from "./cel";
 export * from "./companies";
 export * from "./facts";
 export * from "./fits";

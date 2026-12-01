@@ -1,11 +1,5 @@
-import {
-  type CompanyFacts,
-  companyFacts,
-  type EnrichStep,
-  type EvalSignal,
-  evaluateRules,
-  type Rule,
-} from "@willy/shared";
+import { type CompanyFacts, companyFacts, type EnrichStep, type Rule } from "@willy/shared";
+import { type EvalSignal, evaluateRules } from "@willy/shared/cel";
 import { and, asc, desc, eq, isNotNull, notInArray, sql } from "drizzle-orm";
 import {
   companies,

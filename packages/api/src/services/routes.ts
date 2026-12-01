@@ -1,12 +1,12 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import {
-  checkRules,
   RulePreviewRequestSchema,
   ServiceEvaluationViewSchema,
   ServiceRequalifyResultSchema,
   ServiceSchema,
   ServicesBundleSchema,
 } from "@willy/shared";
+import { checkRules } from "@willy/shared/cel";
 import type { Db } from "../db/client";
 import { ErrorSchema, invalidRequestResponse, invalidRuleResponse, newRouter } from "../http";
 import { requalifyService, ServiceNotFoundError } from "../leads/actions";

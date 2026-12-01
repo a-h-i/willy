@@ -9,6 +9,8 @@ import {
 import { CompaniesScreen } from "./routes/companies";
 import { CompanyScreen } from "./routes/company";
 import { JobsScreen } from "./routes/jobs";
+import { LeadScreen } from "./routes/lead";
+import { QueueScreen } from "./routes/queue";
 import { ServicesScreen } from "./routes/services";
 import { SourcesScreen } from "./routes/sources";
 import { WorkersScreen } from "./routes/workers";
@@ -18,6 +20,7 @@ function Layout() {
     <div className="layout">
       <nav className="nav">
         <h1>willy</h1>
+        <Link to="/queue">Queue</Link>
         <Link to="/companies">Companies</Link>
         <Link to="/sources">Sources</Link>
         <Link to="/services">Services</Link>
@@ -36,8 +39,18 @@ const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
   beforeLoad: () => {
-    throw redirect({ to: "/companies" });
+    throw redirect({ to: "/queue" });
   },
+});
+const queueRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/queue",
+  component: QueueScreen,
+});
+const leadRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/leads/$id",
+  component: LeadScreen,
 });
 const companiesRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -72,6 +85,8 @@ const jobsRoute = createRoute({
 
 const routeTree = rootRoute.addChildren([
   indexRoute,
+  queueRoute,
+  leadRoute,
   companiesRoute,
   companyRoute,
   sourcesRoute,
