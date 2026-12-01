@@ -81,5 +81,6 @@ export async function listWorkers(db: Db): Promise<WorkerInfo[]> {
     lastSeenAt: row.lastSeenAt?.toISOString() ?? null,
     revokedAt: row.revokedAt?.toISOString() ?? null,
     capabilities: row.capabilities,
+    prompts: row.prompts,
   }));
 }

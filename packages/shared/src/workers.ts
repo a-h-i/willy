@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CapabilitySchema } from "./capabilities";
+import { BasePromptSchema } from "./llm";
 
 export const CreateWorkerBodySchema = z.object({ name: z.string().trim().min(1).max(100) });
 export type CreateWorkerBody = z.infer<typeof CreateWorkerBodySchema>;
@@ -19,5 +20,6 @@ export const WorkerSchema = z.object({
   lastSeenAt: z.iso.datetime().nullable(),
   revokedAt: z.iso.datetime().nullable(),
   capabilities: z.array(CapabilitySchema),
+  prompts: z.array(BasePromptSchema),
 });
 export type WorkerInfo = z.infer<typeof WorkerSchema>;

@@ -1,5 +1,6 @@
 import type { AppType } from "@willy/api/app";
 import {
+  type BasePrompt,
   type Capability,
   type ClaimedJob,
   ClaimedJobSchema,
@@ -35,12 +36,13 @@ export class ApiClient {
     max: number,
     waitSeconds: number,
     signal?: AbortSignal,
+    prompts: BasePrompt[] = [],
   ): Promise<ClaimedJob[]> {
     const res = await this.send(
       "/jobs/claim",
       () =>
         this.api.jobs.claim.$post(
-          { json: { capabilities, max, waitSeconds } },
+          { json: { capabilities, max, waitSeconds, prompts } },
           { init: { signal } },
         ),
       signal,

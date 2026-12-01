@@ -1,4 +1,5 @@
 import type {
+  BasePrompt,
   CandidateFacts,
   EnrichStep,
   Filters,
@@ -33,6 +34,7 @@ export const workers = pgTable("workers", {
   name: text("name").notNull().unique(),
   tokenHash: text("token_hash").notNull().unique(),
   capabilities: text("capabilities").array().notNull().default(sql`'{}'::text[]`),
+  prompts: jsonb("prompts").$type<BasePrompt[]>().notNull().default(sql`'[]'::jsonb`),
   createdAt: timestamptz("created_at").notNull().defaultNow(),
   lastSeenAt: timestamptz("last_seen_at"),
   revokedAt: timestamptz("revoked_at"),

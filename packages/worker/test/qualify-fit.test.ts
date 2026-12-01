@@ -7,8 +7,12 @@ import {
   type QualifyFitPayload,
   type ResolvedLlmTask,
 } from "@willy/shared";
-import { createQualifyFit, withQualifyFit } from "../src/handlers/qualify-fit";
-import { buildQualifyPrompt, QUALIFY_PROMPT_VERSION } from "../src/llm/prompts/qualify";
+import { basePromptsFor, createQualifyFit, withQualifyFit } from "../src/handlers/qualify-fit";
+import {
+  buildQualifyPrompt,
+  QUALIFY_PROMPT_VERSION,
+  qualifyBasePrompt,
+} from "../src/llm/prompts/qualify";
 import type { GenerateRequest, LlmProvider } from "../src/llm/provider";
 import fixture from "./fixtures/qualify/dossier.json";
 
@@ -269,5 +273,30 @@ describe("qualify_fit registration", () => {
   test("is not offered when discovery found no model", () => {
     const out = withQualifyFit(base, { ollama: provider }, ["net"]);
     expect(Object.keys(out)).not.toContain("qualify_fit");
+  });
+});
+
+describe("qualify base prompt", () => {
+  test("the qualify template is the system prompt and the built user prompt over placeholders", () => {
+    const { task, version, template } = qualifyBasePrompt();
+    expect([task, version]).toEqual(["qualify", QUALIFY_PROMPT_VERSION]);
+    expect(template).toContain(`${GUIDANCE_OPEN}\n{{fragment}}\n${GUIDANCE_CLOSE}`);
+    for (const line of [
+      "Name: {{service.name}}",
+      "- {{service.target_signal}}",
+      "Domain: {{company.domain}}",
+      "[s1] ",
+      "- {{rule.label}} (10 points): s1",
+      "[p1] ",
+    ]) {
+      expect(template).toContain(line);
+    }
+  });
+
+  test("base prompts list qualify only when qualify_fit is handled", () => {
+    expect(
+      basePromptsFor({ qualify_fit: createQualifyFit({ ollama: fakeProvider({}).provider }) }),
+    ).toEqual([qualifyBasePrompt()]);
+    expect(basePromptsFor({})).toEqual([]);
   });
 });

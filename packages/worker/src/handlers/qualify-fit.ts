@@ -1,6 +1,10 @@
-import type { QualifyFitPayload, QualifyFitResult } from "@willy/shared";
+import type { BasePrompt, QualifyFitPayload, QualifyFitResult } from "@willy/shared";
 import { dossierRefs, fitOutputSchema } from "@willy/shared";
-import { buildQualifyPrompt, QUALIFY_PROMPT_VERSION } from "../llm/prompts/qualify";
+import {
+  buildQualifyPrompt,
+  QUALIFY_PROMPT_VERSION,
+  qualifyBasePrompt,
+} from "../llm/prompts/qualify";
 import type { LlmProvider } from "../llm/provider";
 import type { Handler, Handlers } from "./index";
 
@@ -40,4 +44,8 @@ export function withQualifyFit(
 ): Handlers {
   if (!capabilities.some((c) => c.startsWith("llm:"))) return handlers;
   return { ...handlers, qualify_fit: createQualifyFit(providers) };
+}
+
+export function basePromptsFor(handlers: Handlers): BasePrompt[] {
+  return handlers.qualify_fit ? [qualifyBasePrompt()] : [];
 }

@@ -154,9 +154,9 @@ export function jobRoutes(
 
   const queue = app
     .openapi(claimRoute, async (c) => {
-      const { capabilities, max, waitSeconds } = c.req.valid("json");
+      const { capabilities, max, waitSeconds, prompts } = c.req.valid("json");
       const workerId = c.var.worker.id;
-      await db.update(workers).set({ capabilities }).where(eq(workers.id, workerId));
+      await db.update(workers).set({ capabilities, prompts }).where(eq(workers.id, workerId));
       const deadline = Date.now() + waitSeconds * 1000;
       for (;;) {
         if (c.req.raw.signal.aborted) return c.json([], 200);

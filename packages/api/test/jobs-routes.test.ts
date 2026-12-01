@@ -168,6 +168,33 @@ describe("job routes", () => {
     expect(workers.find((w) => w.name === "a")?.capabilities).toEqual(["job:ping", "llm:ollama"]);
   });
 
+  test("a claim stores the worker's base prompts and GET /workers serves them", async () => {
+    const prompts = [{ task: "qualify", version: "qualify-v2", template: "Judge {{guidance}}" }];
+    await post("/jobs/claim", tokenA, { ...claimBody, prompts });
+    const workers = (await (await app.request("/workers")).json()) as {
+      name: string;
+      prompts: unknown[];
+    }[];
+    expect(workers.find((w) => w.name === "a")?.prompts).toEqual(prompts);
+  });
+
+  test("a claim reporting the same task twice is rejected", async () => {
+    const p = { task: "qualify", version: "v1", template: "t" };
+    const res = await post("/jobs/claim", tokenA, { ...claimBody, prompts: [p, p] });
+    expect(res.status).toBe(400);
+  });
+
+  test("a later claim replaces the stored prompts", async () => {
+    const prompts = [{ task: "qualify", version: "qualify-v2", template: "Judge {{guidance}}" }];
+    await post("/jobs/claim", tokenA, { ...claimBody, prompts });
+    await post("/jobs/claim", tokenA, { ...claimBody, prompts: [] });
+    const workers = (await (await app.request("/workers")).json()) as {
+      name: string;
+      prompts: unknown[];
+    }[];
+    expect(workers.find((w) => w.name === "a")?.prompts).toEqual([]);
+  });
+
   test("POST /jobs/ping enqueues and GET /jobs lists the done ping with its echo", async () => {
     const created = await app.request("/jobs/ping", {
       method: "POST",

@@ -6,6 +6,16 @@ export const MAX_FRAGMENTS = 10;
 export const GUIDANCE_OPEN = "<guidance>";
 export const GUIDANCE_CLOSE = "</guidance>";
 
+export const BasePromptSchema = z.object({
+  task: z
+    .string()
+    .regex(/^[a-z0-9_-]+$/)
+    .max(50),
+  version: z.string().min(1).max(50),
+  template: z.string().max(20000),
+});
+export type BasePrompt = z.infer<typeof BasePromptSchema>;
+
 export const FragmentSchema = z.string().max(FRAGMENT_MAX_CHARS);
 
 export const LlmTaskSettingSchema = z.object({

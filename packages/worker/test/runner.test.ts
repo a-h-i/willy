@@ -319,7 +319,7 @@ describe("worker runtime", () => {
 });
 
 type FakeJob = { id: string; type: string; llm?: ResolvedLlmTask };
-type Claim = { capabilities: string[]; max: number };
+type Claim = { capabilities: string[]; max: number; prompts?: unknown[] };
 
 function fakeApi(queue: FakeJob[], opts: { leaseSeconds?: number; ignoreMax?: boolean } = {}) {
   const claims: Claim[] = [];
@@ -408,6 +408,18 @@ describe("lease context", () => {
     w.stop();
     await w.done;
     expect(seen).toEqual([llm]);
+  });
+});
+
+describe("base prompts", () => {
+  test("the runner reports its base prompts with each claim", async () => {
+    const prompts = [{ task: "qualify", version: "qualify-v2", template: "Judge {{guidance}}" }];
+    const api = fakeApi([]);
+    const w = start({}, { fetch: api.doFetch, handlers: { ping: done }, prompts });
+    await waitFor(() => api.claims.length > 0);
+    w.stop();
+    await w.done;
+    expect(api.claims[0]?.prompts).toEqual(prompts);
   });
 });
 

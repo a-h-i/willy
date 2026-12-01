@@ -1,4 +1,4 @@
-import { type ClaimedJob, type JobType, jobDefinition } from "@willy/shared";
+import { type BasePrompt, type ClaimedJob, type JobType, jobDefinition } from "@willy/shared";
 import {
   ApiClient,
   ApiUnavailableError,
@@ -24,6 +24,8 @@ export interface RunOptions {
   extraCapabilities?: string[];
   /** Job types that never run two at a time on this worker. */
   exclusive?: JobType[];
+  /** Base prompts reported with each claim. */
+  prompts?: BasePrompt[];
 }
 
 const CLAIM_WAIT_SECONDS = 25;
@@ -107,7 +109,13 @@ export async function runWorker(
     }
     const max = exclusive.length > busy.length ? 1 : free;
     try {
-      const claimed = await client.claim(offered, max, CLAIM_WAIT_SECONDS, stop.signal);
+      const claimed = await client.claim(
+        offered,
+        max,
+        CLAIM_WAIT_SECONDS,
+        stop.signal,
+        opts.prompts,
+      );
       backoff = MIN_BACKOFF_MS;
       for (const job of claimed) {
         log.debug(`claimed ${job.type} job ${job.id} (attempt ${job.attempt})`);

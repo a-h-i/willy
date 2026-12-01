@@ -1,4 +1,6 @@
 import {
+  type BasePrompt,
+  DEFAULT_LLM_OPTIONS,
   type DossierPage,
   type DossierSignal,
   GUIDANCE_CLOSE,
@@ -29,6 +31,57 @@ Use values between the anchors when the evidence sits between them.
 Signal strength says how much a signal proves: strong is direct proof, medium is a good indication, weak is a hint. The absence of a signal is not evidence either way. Do not infer beyond what a line states. When the evidence for the target signals is thin or only weak, score 30 or below.
 
 Answer with JSON only.`;
+
+const PLACEHOLDER_PAYLOAD: QualifyFitPayload = {
+  companyId: "00000000-0000-4000-8000-000000000000",
+  serviceId: "00000000-0000-4000-8000-000000000000",
+  service: {
+    name: "{{service.name}}",
+    pitch: "{{service.pitch}}",
+    targetSignals: ["{{service.target_signal}}"],
+    disqualifiers: ["{{service.disqualifier}}"],
+  },
+  dossier: {
+    company: {
+      name: "{{company.name}}",
+      domain: "{{company.domain}}",
+      facts: {},
+      sourceFacts: [],
+    },
+    signals: [
+      {
+        ref: "s1",
+        key: "{{signal.key}}",
+        type: "tech",
+        step: "http",
+        url: "{{signal.url}}",
+        observedAt: "2000-01-01T00:00:00.000Z",
+        firstSeenAt: "2000-01-01T00:00:00.000Z",
+        strength: "strong",
+        evidence: "{{signal.evidence}}",
+        value: { name: "{{signal.value}}" },
+      },
+    ],
+    ruleMatches: [{ label: "{{rule.label}}", points: 10, signalRefs: ["s1"] }],
+    pages: [
+      {
+        ref: "p1",
+        url: "{{page.url}}",
+        kind: "home",
+        excerpt: "{{page.excerpt}}",
+        fetchedAt: "2000-01-01T00:00:00.000Z",
+      },
+    ],
+  },
+};
+
+export function qualifyBasePrompt(): BasePrompt {
+  const { system, prompt } = buildQualifyPrompt(PLACEHOLDER_PAYLOAD, {
+    fragments: ["{{fragment}}"],
+    options: { ...DEFAULT_LLM_OPTIONS, numCtx: 1_000_000 },
+  });
+  return { task: "qualify", version: QUALIFY_PROMPT_VERSION, template: `${system}\n\n${prompt}` };
+}
 
 function guidanceBlock(fragments: string[]): string {
   if (!fragments.length) return "";
