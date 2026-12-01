@@ -34,13 +34,14 @@ WILLY_API_URL=http://<api-host>:8787 WILLY_WORKER_TOKEN=<token> bun run worker
 
 The worker reads these environment variables:
 
-| Variable             | Default                 | Meaning                                                                      |
-| -------------------- | ----------------------- | ---------------------------------------------------------------------------- |
-| `WILLY_API_URL`      | `http://127.0.0.1:8787` | Base URL of the API                                                          |
-| `WILLY_WORKER_TOKEN` | required                | The token shown when the worker was created                                  |
-| `WILLY_CAPABILITIES` | empty                   | Comma-separated extra capabilities to offer, beyond the job types it handles |
-| `WILLY_CONCURRENCY`  | `2`                     | Jobs run at once, 1 to 10                                                    |
-| `WILLY_LOG_LEVEL`    | unset                   | `debug` logs every claim, heartbeat and result                               |
+| Variable             | Default                  | Meaning                                                                      |
+| -------------------- | ------------------------ | ---------------------------------------------------------------------------- |
+| `WILLY_API_URL`      | `http://127.0.0.1:8787`  | Base URL of the API                                                          |
+| `WILLY_WORKER_TOKEN` | required                 | The token shown when the worker was created                                  |
+| `WILLY_CAPABILITIES` | empty                    | Comma-separated extra capabilities to offer, beyond the job types it handles |
+| `WILLY_CONCURRENCY`  | `2`                      | Jobs run at once, 1 to 10                                                    |
+| `WILLY_OLLAMA_URL`   | `http://127.0.0.1:11434` | Base URL of Ollama, for `qualify_fit` jobs                                   |
+| `WILLY_LOG_LEVEL`    | unset                    | `debug` logs every claim, heartbeat and result                               |
 
 Running `bun run worker` from this checkout needs no variables: it picks up the `local` worker's token from `.env.local`.
 
@@ -50,7 +51,7 @@ The dashboard routes answer only to the hosts `127.0.0.1`, `localhost`, `[::1]` 
 
 ## Worker tools
 
-`mise install` pins the tools (and prepares the trafilatura environment) the worker's enrichment steps use: `httpx`, `dnsx` and `subfinder` (ProjectDiscovery), plus `uv` for `tools/trafilatura`, a small Python project behind the `willy-trafilatura` launcher in `tools/bin` (on `PATH` through mise). At start the worker checks which of them run and offers `tool:<name>` for each, `cred:github` when `WILLY_GITHUB_TOKEN` is set, and `net`. `WILLY_LIVE_TESTS=1 bun run test` also runs a smoke test against the real tools.
+`mise install` pins the tools (and prepares the trafilatura environment) the worker's enrichment steps use: `httpx`, `dnsx` and `subfinder` (ProjectDiscovery), plus `uv` for `tools/trafilatura`, a small Python project behind the `willy-trafilatura` launcher in `tools/bin` (on `PATH` through mise). At start the worker checks which of them run and offers `tool:<name>` for each, `cred:github` when `WILLY_GITHUB_TOKEN` is set, and `net`. `WILLY_LIVE_TESTS=1 mise exec -- bun run test` (the mise tools must be on `PATH`) also runs a smoke test against the real tools.
 
 ## Discover & enrich
 
@@ -58,8 +59,22 @@ Sources find companies; enrichers then fill in their signals (DNS, HTTP, pages, 
 
 - Tools: `mise install` prepares `httpx`, `dnsx`, `subfinder` and the trafilatura environment (see Worker tools). A step whose tool is missing on the worker stays queued until a worker that has it claims it.
 - `WILLY_GITHUB_TOKEN` (optional): a free GitHub personal access token with no scopes (public data only). Set it where the worker runs to enable the github step; without it those jobs stay queued.
-- `WILLY_LIVE_TESTS=1 bun run test` also runs opt-in smoke tests against the real tools and sites (the github one needs the token).
+- `WILLY_LIVE_TESTS=1 mise exec -- bun run test` (the mise tools must be on `PATH`) also runs opt-in smoke tests against the real tools and sites (the github one needs the token).
 - Politeness: the crawler sends an honest User-Agent, obeys `robots.txt`, fetches at most 10 pages per company and makes at most 1 request per second per host.
+
+## Qualify & rank
+
+Each service carries rules (Services, rules editor): a CEL expression over a company's facts and signals, worth points or disqualifying. Rule scores are computed locally for every company and refreshed when its signals change. A company that reaches a service's threshold gets one `qualify_fit` job whose priority is its rule score.
+
+A fit is an LLM judgement of one service against one company's dossier: a 0 to 100 score, a rationale and disqualifiers, each citing signals or pages. Citations that the dossier does not contain are dropped; flagging a cited signal as wrong ("wrong?") lowers the score at once, and the lead shows how many citations hold.
+
+The Queue lists leads whose adjusted fit, weighted by service priority, region, team size, source and freshness, reaches the ranking cutoff (Ranking section at the bottom of Sources, default 50). It also counts leads below the cutoff, disqualified by the LLM or passing no service. Re-qualify queues a fresh fit at the head of the line.
+
+### Ollama
+
+Fits run on a worker that can reach Ollama, which the worker finds at `WILLY_OLLAMA_URL` (default `http://127.0.0.1:11434`) and offers as `llm:ollama:<model>` for every installed model. Pull a model (`ollama pull qwen3:32b`) and choose it in the Ranking section at the bottom of Sources. At most one fit runs at a time per worker, while other jobs keep running.
+
+Requests use a 16384-token context and `keep_alive` 30m, so the model stays loaded between fits. `qwen3:32b` at that context runs 100% on a 24 GB GPU and a fit takes about a minute; at 20480 it spills partly to CPU, so the context is not raised. On a smaller GPU use a smaller model.
 
 ## Checks
 

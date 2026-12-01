@@ -87,6 +87,7 @@ try {
   start("worker", ["mise", "exec", "--", "bun", "packages/worker/src/index.ts"], {
     WILLY_API_URL: apiUrl,
     WILLY_WORKER_TOKEN: token,
+    WILLY_OLLAMA_URL: process.env.WILLY_OLLAMA_URL ?? "http://127.0.0.1:11434",
   });
   const webDir = `${root}packages/web`;
   const vite = `${webDir}/node_modules/vite/bin/vite.js`;
