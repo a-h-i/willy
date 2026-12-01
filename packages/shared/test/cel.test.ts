@@ -1,0 +1,236 @@
+import { describe, expect, test } from "bun:test";
+import { checkExpression, checkRules, type EvalSignal, evaluateRules } from "../src/cel";
+import type { Rule } from "../src/rules";
+import { SignalSchema, signalKey } from "../src/signals";
+
+const NOW = new Date("2026-12-01T00:00:00Z");
+
+const jobPost = (title: string, keywords: string[], over: Partial<EvalSignal> = {}): EvalSignal => {
+  const value = { board: "greenhouse" as const, title, keywords };
+  return {
+    key: signalKey({ type: "job_post", value }),
+    type: "job_post",
+    step: "jobs",
+    strength: "medium",
+    url: "https://boards.example/loman",
+    observedAt: "2026-11-30T00:00:00Z",
+    firstSeenAt: "2026-11-01T00:00:00Z",
+    value,
+    ...over,
+  };
+};
+
+const mx: EvalSignal = {
+  key: "mx_provider:google",
+  type: "mx_provider",
+  step: "dns",
+  strength: "weak",
+  url: "https://loman.example",
+  observedAt: "2026-11-30T00:00:00Z",
+  firstSeenAt: "2026-11-01T00:00:00Z",
+  value: { provider: "google" },
+};
+
+const soc2: Rule = {
+  kind: "signal",
+  id: "soc2-hiring",
+  label: "Hiring for SOC 2",
+  filter: `s.type == "job_post" && s.value.keywords.exists(k, k == "SOC 2")`,
+  test: { op: "exists" },
+  effect: { points: 30 },
+};
+
+const evaluate = (
+  rules: Rule[],
+  signals: EvalSignal[],
+  facts = {},
+  completed = {},
+  threshold = 25,
+) => evaluateRules(rules, threshold, signals, facts, completed, NOW);
+
+describe("evaluateRules", () => {
+  test("spec example matches a SOC 2 job post", () => {
+    const post = jobPost("Compliance lead", ["SOC 2"]);
+    const result = evaluate([soc2], [post]);
+    expect(result.score).toBe(30);
+    expect(result.matches).toEqual([
+      {
+        ruleId: "soc2-hiring",
+        label: "Hiring for SOC 2",
+        points: 30,
+        disqualify: false,
+        signalKeys: [post.key],
+        checked: [],
+      },
+    ]);
+  });
+
+  test("filter on a field other signal types lack matches only signals that have it", () => {
+    const post = jobPost("Compliance lead", ["SOC 2"]);
+    const rule: Rule = { ...soc2, filter: `s.value.keywords.exists(k, k == "SOC 2")` };
+    const result = evaluate([rule], [mx, post]);
+    expect(result.matches[0]?.signalKeys).toEqual([post.key]);
+    expect(result.score).toBe(30);
+  });
+
+  test("unknown fact never matches, also negated", () => {
+    const rule = (expr: string): Rule => ({
+      kind: "fact",
+      id: "size",
+      label: "Size",
+      expr,
+      effect: { points: 10 },
+    });
+    expect(evaluate([rule("company.teamSize > 50")], []).matches).toEqual([]);
+    expect(evaluate([rule("!(company.teamSize > 50)")], []).matches).toEqual([]);
+    expect(evaluate([rule("company.teamSize > 50")], [], { teamSize: 60 }).score).toBe(10);
+  });
+
+  test("teamSize > 50 disqualifies", () => {
+    const big: Rule = {
+      kind: "fact",
+      id: "too-big",
+      label: "Too big",
+      expr: "company.teamSize > 50",
+      effect: { disqualify: true },
+    };
+    const result = evaluate([soc2, big], [jobPost("Lead", ["SOC 2"])], { teamSize: 80 });
+    expect(result.score).toBe(30);
+    expect(result.disqualified).toBe(true);
+    expect(result.passed).toBe(false);
+    expect(result.matches[1]).toMatchObject({ points: null, disqualify: true });
+  });
+
+  test("atLeast 3 needs three accepted signals and records all three", () => {
+    const rule: Rule = { ...soc2, id: "many", test: { op: "atLeast", n: 3 } };
+    const posts = ["a", "b", "c"].map((t) => jobPost(t, ["SOC 2"]));
+    expect(evaluate([rule], posts.slice(0, 2)).matches).toEqual([]);
+    expect(evaluate([rule], posts).matches[0]?.signalKeys).toEqual(posts.map((p) => p.key));
+  });
+
+  test("atLeast never counts one key twice", () => {
+    const rule: Rule = { ...soc2, id: "many", test: { op: "atLeast", n: 2 } };
+    const post = jobPost("a", ["SOC 2"]);
+    const again = { ...post, step: "pages" as const };
+    expect(evaluate([rule], [post, again]).matches).toEqual([]);
+    const other = jobPost("b", ["SOC 2"]);
+    expect(evaluate([rule], [post, again, other]).matches[0]?.signalKeys).toEqual([
+      post.key,
+      other.key,
+    ]);
+  });
+
+  const noStatus: Rule = {
+    kind: "signal",
+    id: "no-status",
+    label: "No status page",
+    filter: `s.type == "page" && s.value.kind == "status"`,
+    test: { op: "missing", steps: ["pages", "subdomains"] },
+    effect: { points: 15 },
+  };
+
+  test("missing does not match before its steps completed", () => {
+    const result = evaluate([noStatus], [], {}, { pages: new Date("2026-11-20T10:00:00Z") });
+    expect(result.matches).toEqual([]);
+  });
+
+  test("missing matches after its steps completed and records when they were checked", () => {
+    const completed = {
+      pages: new Date("2026-11-20T10:00:00Z"),
+      subdomains: new Date("2026-11-21T10:00:00Z"),
+    };
+    const result = evaluate([noStatus], [mx], {}, completed);
+    expect(result.matches[0]).toMatchObject({
+      signalKeys: [],
+      checked: [
+        { step: "pages", at: "2026-11-20T10:00:00.000Z" },
+        { step: "subdomains", at: "2026-11-21T10:00:00.000Z" },
+      ],
+    });
+  });
+
+  test("missing does not match when a signal passes the filter", () => {
+    const status: EvalSignal = {
+      ...mx,
+      key: "page:status",
+      type: "page",
+      step: "pages",
+      value: { kind: "status" },
+    };
+    const completed = { pages: new Date("2026-11-20T10:00:00Z"), subdomains: new Date() };
+    expect(evaluate([noStatus], [status], {}, completed).matches).toEqual([]);
+  });
+
+  test("a signal with an invalid timestamp does not break the evaluation", () => {
+    const broken = jobPost("a", ["SOC 2"], { firstSeenAt: "not a date" });
+    const result = evaluate([soc2, { ...soc2, id: "age", filter: "s.ageDays >= 0" }], [broken]);
+    expect(result.matches.map((m) => m.ruleId)).toEqual(["soc2-hiring"]);
+  });
+
+  test("points count once per rule however many signals match", () => {
+    const posts = ["a", "b", "c"].map((t) => jobPost(t, ["SOC 2"]));
+    expect(evaluate([soc2], posts).score).toBe(30);
+  });
+
+  test("score at threshold passes, one below does not", () => {
+    const small: Rule = { ...soc2, effect: { points: 25 } };
+    const post = jobPost("a", ["SOC 2"]);
+    expect(evaluate([small], [post], {}, {}, 25).passed).toBe(true);
+    expect(evaluate([{ ...small, effect: { points: 24 } }], [post], {}, {}, 25).passed).toBe(false);
+  });
+
+  test("ageDays counts from first seen", () => {
+    const rule: Rule = { ...soc2, filter: "s.ageDays >= 30", effect: { points: 5 } };
+    expect(evaluate([rule], [jobPost("a", [])]).score).toBe(5);
+    const fresh = jobPost("a", [], { firstSeenAt: "2026-11-25T00:00:00Z" });
+    expect(evaluate([rule], [fresh]).score).toBe(0);
+  });
+
+  test("an invalid expression matches nothing", () => {
+    expect(evaluate([{ ...soc2, filter: "s.value.nope ==" }], [jobPost("a", [])]).score).toBe(0);
+  });
+});
+
+describe("checkExpression", () => {
+  test("check rejects an unknown field with the checker's message", () => {
+    const result = checkExpression("signal", "s.value.nope == 1");
+    expect(result.ok).toBe(false);
+    expect(!result.ok && result.message).toContain("nope");
+  });
+
+  test("check rejects a non-boolean expression", () => {
+    expect(checkExpression("signal", "s.type")).toEqual({
+      ok: false,
+      message: "expression must be true or false",
+    });
+  });
+
+  test("check rejects an unknown variable in a fact rule", () => {
+    expect(checkExpression("fact", `s.type == "x"`).ok).toBe(false);
+  });
+
+  test("check accepts a valid fact expression", () => {
+    expect(checkExpression("fact", `company.region == "europe" && company.teamSize < 30`)).toEqual({
+      ok: true,
+    });
+  });
+
+  test("every value field of every signal type type-checks in a filter", () => {
+    for (const option of SignalSchema.options) {
+      for (const field of Object.keys(option.shape.value.shape)) {
+        const expr = `s.type == "${option.shape.type.value}" && s.value.${field} == s.value.${field}`;
+        expect(checkExpression("signal", expr)).toEqual({ ok: true });
+      }
+    }
+  });
+});
+
+test("checkRules reports each bad rule at its path", () => {
+  const bad: Rule = { ...soc2, filter: "s.type" };
+  const badFact: Rule = { kind: "fact", id: "f", label: "F", expr: "x", effect: { points: 1 } };
+  const issues = checkRules([soc2, bad, badFact]);
+  expect(issues.map((i) => i.path)).toEqual([
+    ["rules", 1, "filter"],
+    ["rules", 2, "expr"],
+  ]);
+});
