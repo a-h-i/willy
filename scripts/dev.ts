@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 const root = new URL("..", import.meta.url).pathname;
 const apiUrl = process.env.WILLY_API_URL ?? `http://127.0.0.1:${process.env.WILLY_PORT ?? 8787}`;
 const envFile = `${root}.env.local`;
+const withWorker = !process.argv.includes("--no-worker");
 
 const children: Bun.Subprocess[] = [];
 let stopping = false;
@@ -84,11 +85,13 @@ try {
   await runOnce("token", ["bun", "packages/api/src/dev-worker-token.ts", envFile]);
   const token = readFileSync(envFile, "utf8").match(/^WILLY_WORKER_TOKEN=(.+)$/m)?.[1];
   if (!token) throw new Error("no worker token in .env.local");
-  start("worker", ["mise", "exec", "--", "bun", "packages/worker/src/index.ts"], {
-    WILLY_API_URL: apiUrl,
-    WILLY_WORKER_TOKEN: token,
-    WILLY_OLLAMA_URL: process.env.WILLY_OLLAMA_URL ?? "http://127.0.0.1:11434",
-  });
+  if (withWorker) {
+    start("worker", ["mise", "exec", "--", "bun", "packages/worker/src/index.ts"], {
+      WILLY_API_URL: apiUrl,
+      WILLY_WORKER_TOKEN: token,
+      WILLY_OLLAMA_URL: process.env.WILLY_OLLAMA_URL ?? "http://127.0.0.1:11434",
+    });
+  }
   const webDir = `${root}packages/web`;
   const vite = `${webDir}/node_modules/vite/bin/vite.js`;
   start("web", [process.execPath, vite], { VITE_WILLY_API_URL: apiUrl }, webDir);

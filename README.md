@@ -24,6 +24,8 @@ This starts Postgres, the API, the dashboard and one local worker, with prefixed
 
 The local worker's token is saved in `.env.local` (gitignored) and reused on later runs.
 
+To browse without running jobs (and without loading a local LLM), start only Postgres, the API and the dashboard with `bun run server`; start the worker separately with `bun run worker` when you want it, from the repository root so it reads `.env.local`.
+
 ## Configuration
 
 The worker reads these environment variables:
@@ -31,7 +33,7 @@ The worker reads these environment variables:
 | Variable             | Default                  | Meaning                                                                      |
 | -------------------- | ------------------------ | ---------------------------------------------------------------------------- |
 | `WILLY_API_URL`      | `http://127.0.0.1:8787`  | Base URL of the API                                                          |
-| `WILLY_WORKER_TOKEN` | from `.env.local`        | The token `bun run dev` writes to `.env.local`                               |
+| `WILLY_WORKER_TOKEN` | from `.env.local`        | The token `bun run dev` or `bun run server` writes to `.env.local`           |
 | `WILLY_CAPABILITIES` | empty                    | Comma-separated extra capabilities to offer, beyond the job types it handles |
 | `WILLY_CONCURRENCY`  | `2`                      | Jobs run at once, 1 to 10                                                    |
 | `WILLY_OLLAMA_URL`   | `http://127.0.0.1:11434` | Base URL of Ollama, for `qualify_fit` jobs                                   |

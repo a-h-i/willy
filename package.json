@@ -13,7 +13,8 @@
     "web": "bun run --filter @willy/web dev",
     "web:build": "bun run --filter @willy/web build",
     "dev": "bun scripts/dev.ts",
-    "worker": "bun packages/worker/src/index.ts",
+    "server": "bun scripts/dev.ts --no-worker",
+    "worker": "mise exec -- bun packages/worker/src/index.ts",
     "db:generate": "cd packages/api && bunx drizzle-kit generate",
     "db:up": "docker compose up -d --wait db"
   },
