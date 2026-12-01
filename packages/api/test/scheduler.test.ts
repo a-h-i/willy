@@ -1,9 +1,21 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+import { type Rule, type Service, signalKey } from "@willy/shared";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
-import { companies, jobs, sources } from "../src/db/schema";
+import {
+  companies,
+  jobs,
+  leads,
+  ruleResults,
+  services,
+  signalFirstSeen,
+  signals,
+  sources,
+} from "../src/db/schema";
 import { claim, enqueue } from "../src/jobs/queue";
-import { SCHEDULER_LOCK_KEY, startScheduler, tick } from "../src/scheduler";
+import { evaluateCompany } from "../src/rules/evaluate";
+import { runSweeps, SCHEDULER_LOCK_KEY, startScheduler, tick } from "../src/scheduler";
+import { updateService } from "../src/services/repo";
 import { createWorkerToken } from "../src/workers/tokens";
 import { resetDb, testDb } from "./helpers";
 
@@ -181,7 +193,128 @@ describe("tick", () => {
   });
 });
 
+const MX_GOOGLE: Rule = {
+  id: "mx-google",
+  label: "Uses Google mail",
+  kind: "signal",
+  filter: 's.type == "mx_provider" && s.value.provider == "Google"',
+  test: { op: "exists" },
+  effect: { points: 30 },
+};
+
+const MAIL: Service = {
+  slug: "mail",
+  name: "Mail",
+  pitch: "",
+  priceNotes: "",
+  targetSignals: [],
+  disqualifiers: [],
+  priorityWeight: 1,
+  active: true,
+  rules: [MX_GOOGLE],
+  llmThreshold: 25,
+};
+
+/** A wall-clock time offset from now, since service edits stamp `rulesUpdatedAt` with the real clock. */
+const fromNow = (ms: number) => new Date(Date.now() + ms);
+
+/** Creates a company with one Google MX signal. */
+async function companyWithMail(domain: string) {
+  const [company] = await db.insert(companies).values({ domain, name: domain }).returning();
+  if (!company) throw new Error("company not created");
+  const signal = {
+    step: "dns" as const,
+    type: "mx_provider" as const,
+    value: { provider: "Google" },
+    url: `https://${domain}`,
+    strength: "medium" as const,
+    observedAt: t,
+  };
+  const key = signalKey(signal);
+  await db.insert(signals).values({ companyId: company.id, ...signal, key });
+  await db.insert(signalFirstSeen).values({ companyId: company.id, key, firstSeenAt: t });
+  return company.id;
+}
+
+async function scoreOf(companyId: string) {
+  const rows = await db
+    .select({ score: ruleResults.score })
+    .from(ruleResults)
+    .where(eq(ruleResults.companyId, companyId));
+  return rows.map((r) => r.score);
+}
+
+describe("runSweeps", () => {
+  test("rule edit re-evaluates on the next sweep without enqueuing jobs", async () => {
+    await db.insert(services).values(MAIL);
+    const loman = await companyWithMail("loman.example");
+    await db.transaction((tx) => evaluateCompany(tx, loman, fromNow(-60_000)));
+    const jobsBefore = (await db.select().from(jobs)).length;
+
+    await updateService(db, "mail", {
+      ...MAIL,
+      rules: [{ ...MX_GOOGLE, effect: { points: 10 } }],
+    });
+    const swept = await runSweeps(db, fromNow(1_000), quiet);
+
+    expect(swept.rulesEvaluated).toBe(1);
+    expect(await scoreOf(loman)).toEqual([10]);
+    expect(await db.select().from(jobs)).toHaveLength(jobsBefore);
+  });
+
+  test("one company failing in the sweep does not undo another's results", async () => {
+    await db.insert(services).values(MAIL);
+    const broken = await companyWithMail("aa-broken.example");
+    const loman = await companyWithMail("loman.example");
+    await db.execute(sql`
+      CREATE FUNCTION fail_for_broken() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.company_id = ${sql.raw(`'${broken}'`)}::uuid THEN RAISE EXCEPTION 'broken company'; END IF;
+        RETURN NEW;
+      END $$
+    `);
+    await db.execute(sql`
+      CREATE TRIGGER fail_for_broken BEFORE INSERT ON leads
+      FOR EACH ROW EXECUTE FUNCTION fail_for_broken()
+    `);
+    const errors: unknown[] = [];
+    try {
+      const swept = await runSweeps(db, fromNow(1_000), {
+        ...quiet,
+        error: (...args: unknown[]) => errors.push(args),
+      });
+      expect(swept.rulesEvaluated).toBe(1);
+    } finally {
+      await db.execute(sql`DROP TRIGGER fail_for_broken ON leads`);
+      await db.execute(sql`DROP FUNCTION fail_for_broken()`);
+    }
+
+    expect(errors).toHaveLength(1);
+    expect(await scoreOf(broken)).toEqual([]);
+    expect(await scoreOf(loman)).toEqual([30]);
+    expect(await db.select().from(leads).where(eq(leads.companyId, loman))).toHaveLength(1);
+  });
+});
+
 describe("startScheduler", () => {
+  test("a tick is followed by a rules sweep", async () => {
+    await db.insert(services).values(MAIL);
+    const loman = await companyWithMail("loman.example");
+    const scheduler = startScheduler(db, {
+      intervalMs: 60_000,
+      logger: quiet,
+      now: () => fromNow(1_000),
+    });
+    try {
+      for (let i = 0; i < 200 && (await scoreOf(loman)).length === 0; i++) await Bun.sleep(5);
+    } finally {
+      scheduler.stop();
+      await Bun.sleep(50);
+    }
+
+    expect(await scoreOf(loman)).toEqual([30]);
+  });
+
   test("a failing tick is logged and the next tick still runs", async () => {
     await createSource("due");
     const errors: unknown[] = [];

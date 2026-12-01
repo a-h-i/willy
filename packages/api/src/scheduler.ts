@@ -3,6 +3,7 @@ import type { Db } from "./db/client";
 import { companies, settings, sources } from "./db/schema";
 import { startEnrichment } from "./enrich/chain";
 import { enqueue, JobValidationError, reapExpired, type Tx } from "./jobs/queue";
+import { sweepRules } from "./rules/sweep";
 
 /** Advisory lock key held by the instance that runs a tick. */
 export const SCHEDULER_LOCK_KEY = 7_340_051;
@@ -98,7 +99,18 @@ export async function tick(
   });
 }
 
-/** Runs a tick now and then every interval, skipping a tick while the previous one runs. */
+export interface SweepResult {
+  rulesEvaluated: number;
+  fitsQueued: number;
+}
+
+/** Runs the per-company sweeps that follow a tick, each company in its own transaction. */
+export async function runSweeps(db: Db, now: Date, logger: SchedulerLogger): Promise<SweepResult> {
+  const rulesEvaluated = await sweepRules(db, now, logger);
+  return { rulesEvaluated, fitsQueued: 0 };
+}
+
+/** Runs a tick and its sweeps now and then every interval, skipping a run while the previous one runs. */
 export function startScheduler(
   db: Db,
   opts: { intervalMs?: number; now?: () => Date; logger?: SchedulerLogger } = {},
@@ -109,7 +121,9 @@ export function startScheduler(
     if (running) return;
     running = true;
     try {
-      await tick(db, now(), logger);
+      const at = now();
+      await tick(db, at, logger);
+      await runSweeps(db, at, logger);
     } catch (err) {
       logger.error("scheduler tick failed", err);
     } finally {

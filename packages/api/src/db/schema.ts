@@ -253,6 +253,7 @@ export const ruleResults = pgTable(
     passed: boolean("passed").notNull(),
     disqualified: boolean("disqualified").notNull(),
     matches: jsonb("matches").$type<RuleMatch[]>().notNull(),
+    rulesUpdatedAt: timestamptz("rules_updated_at").notNull(),
     evaluatedAt: timestamptz("evaluated_at").notNull(),
   },
   (t) => [primaryKey({ columns: [t.companyId, t.serviceId] })],

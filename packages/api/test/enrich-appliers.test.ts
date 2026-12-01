@@ -4,9 +4,9 @@ import { and, eq, getTableColumns, inArray } from "drizzle-orm";
 import { companyDetail } from "../src/companies/detail";
 import type { Db } from "../src/db/client";
 import { companies, companyPages, jobs, signalFirstSeen, signals } from "../src/db/schema";
-import { completedSteps } from "../src/enrich/appliers";
 import { appliers } from "../src/jobs/appliers";
 import { claim, complete, enqueue } from "../src/jobs/queue";
+import { completedSteps } from "../src/rules/evaluate";
 import { createWorkerToken } from "../src/workers/tokens";
 import { resetDb, testDb } from "./helpers";
 

@@ -1,8 +1,16 @@
 import { type EnrichStep, JOBS, type PageKind, type Signal, signalKey } from "@willy/shared";
 import { and, eq } from "drizzle-orm";
-import { companies, companyPages, enrichSteps, signalFirstSeen, signals } from "../db/schema";
+import {
+  companies,
+  companyPages,
+  enrichSteps,
+  leads,
+  signalFirstSeen,
+  signals,
+} from "../db/schema";
 import type { AppliedJob } from "../jobs/appliers";
 import type { Tx } from "../jobs/queue";
+import { evaluateCompany } from "../rules/evaluate";
 import { continueAfterHttp, continueAfterPages } from "./chain";
 
 type Company = typeof companies.$inferSelect;
@@ -12,7 +20,7 @@ async function companyFor(tx: Tx, domain: string): Promise<Company | undefined> 
   return row;
 }
 
-/** Replaces the company's signals for one step with the result's signals of that step, one per key, recording first-seen for keys never seen before. */
+/** Replaces the company's signals for one step with the result's signals of that step, one per key, records first-seen for keys never seen before and re-evaluates the company's rules, leaving a failed evaluation to the rules sweep. */
 async function replaceSignals(
   tx: Tx,
   company: Company,
@@ -54,15 +62,12 @@ async function replaceSignals(
       set: { completedAt: now },
     });
   await tx.update(companies).set({ lastEnrichedAt: now }).where(eq(companies.id, company.id));
-}
-
-/** When each enrichment step last completed for the company. */
-export async function completedSteps(
-  tx: Tx,
-  companyId: string,
-): Promise<Partial<Record<EnrichStep, Date>>> {
-  const rows = await tx.select().from(enrichSteps).where(eq(enrichSteps.companyId, companyId));
-  return Object.fromEntries(rows.map((r) => [r.step, r.completedAt]));
+  try {
+    await tx.transaction((savepoint) => evaluateCompany(savepoint, company.id, now));
+  } catch (err) {
+    console.error(`rule evaluation for ${company.domain} failed; the rules sweep retries it`, err);
+    await tx.update(leads).set({ rulesEvaluatedAt: null }).where(eq(leads.companyId, company.id));
+  }
 }
 
 async function replacePages(

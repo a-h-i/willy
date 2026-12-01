@@ -43,6 +43,13 @@
       "when": 1796096747534,
       "tag": "0005_daily_vargas",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796098044678,
+      "tag": "0006_tiresome_luminals",
+      "breakpoints": true
     }
   ]
 }

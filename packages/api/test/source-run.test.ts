@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import type { Candidate, CandidateFacts } from "@willy/shared";
+import type { Candidate, CandidateFacts, Rule } from "@willy/shared";
 import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import {
@@ -7,12 +7,16 @@ import {
   companySources,
   droppedCandidates,
   jobs,
+  leads,
+  ruleResults,
+  services,
   settings,
   sourceRuns,
   sources,
 } from "../src/db/schema";
 import { appliers } from "../src/jobs/appliers";
 import { claim, complete, enqueue } from "../src/jobs/queue";
+import { evaluateCompany } from "../src/rules/evaluate";
 import { seedSources } from "../src/sources/seed";
 import { createWorkerToken } from "../src/workers/tokens";
 import { resetDb, testDb } from "./helpers";
@@ -89,6 +93,27 @@ async function enrichKeys() {
     .map((r) => r.key)
     .filter((key) => key?.startsWith("enrich:"))
     .sort();
+}
+
+const GROWN: Rule = {
+  id: "grown",
+  label: "More than 20 people",
+  kind: "fact",
+  expr: "company.teamSize > 20",
+  effect: { points: 10 },
+};
+
+async function scoresOf(companyId: string) {
+  const rows = await db
+    .select({ score: ruleResults.score })
+    .from(ruleResults)
+    .where(eq(ruleResults.companyId, companyId));
+  return rows.map((r) => r.score);
+}
+
+async function evaluatedAt(companyId: string) {
+  const [row] = await db.select().from(leads).where(eq(leads.companyId, companyId));
+  return row?.rulesEvaluatedAt;
 }
 
 beforeEach(async () => {
@@ -228,6 +253,37 @@ describe("source run applier", () => {
     const links = await db.select().from(companySources);
     expect(links).toHaveLength(2);
     expect(links.find((l) => l.sourceId === hn)).toMatchObject({ facts: { teamSize: 4 } });
+  });
+
+  test("a source re-run that changes team size re-evaluates the company", async () => {
+    const yc = await createSource("yc");
+    await db.insert(services).values({ slug: "scale", name: "Scale", pitch: "", rules: [GROWN] });
+    await runSource(yc, [cand("Loman", "loman.example", { teamSize: 10 })]);
+    const loman = await company("loman.example");
+    if (!loman) throw new Error("company not merged");
+    await db.transaction((tx) => evaluateCompany(tx, loman.id, t));
+    expect(await scoresOf(loman.id)).toEqual([0]);
+
+    t = new Date(t.getTime() + DAY_MS);
+    await runSource(yc, [cand("Loman", "loman.example", { teamSize: 30 })]);
+
+    expect(await scoresOf(loman.id)).toEqual([10]);
+    expect(await evaluatedAt(loman.id)).toEqual(t);
+  });
+
+  test("a source re-run with the same facts leaves the evaluation alone", async () => {
+    const yc = await createSource("yc");
+    await db.insert(services).values({ slug: "scale", name: "Scale", pitch: "", rules: [GROWN] });
+    await runSource(yc, [cand("Loman", "loman.example", { teamSize: 30 })]);
+    const loman = await company("loman.example");
+    if (!loman) throw new Error("company not merged");
+    const evaluated = t;
+    await db.transaction((tx) => evaluateCompany(tx, loman.id, evaluated));
+
+    t = new Date(t.getTime() + DAY_MS);
+    await runSource(yc, [cand("Loman", "loman.example", { teamSize: 30 })]);
+
+    expect(await evaluatedAt(loman.id)).toEqual(evaluated);
   });
 
   test("a stale company seen again is not re-enriched", async () => {

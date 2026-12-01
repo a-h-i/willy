@@ -1,4 +1,4 @@
-import { type Candidate, JOBS } from "@willy/shared";
+import { type Candidate, type CandidateFacts, companyFacts, JOBS } from "@willy/shared";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
@@ -13,6 +13,7 @@ import { startEnrichment } from "../enrich/chain";
 import type { AppliedJob } from "../jobs/appliers";
 import type { Tx } from "../jobs/queue";
 import { sameJson } from "../json";
+import { evaluateCompany } from "../rules/evaluate";
 import { registrableDomain } from "./domain";
 import { evaluate } from "./filters";
 
@@ -40,7 +41,22 @@ async function readBlocklist(tx: Tx): Promise<string[]> {
   return parsed.success ? parsed.data : [];
 }
 
-/** Upserts the company and its source link; returns whether the company row was inserted. */
+/** Whether swapping in one source's facts changes the company's merged facts. */
+async function factsChange(
+  tx: Tx,
+  companyId: string,
+  sourceId: string,
+  facts: CandidateFacts,
+): Promise<boolean> {
+  const rows = await tx
+    .select({ sourceId: companySources.sourceId, facts: companySources.facts })
+    .from(companySources)
+    .where(eq(companySources.companyId, companyId));
+  const others = rows.filter((r) => r.sourceId !== sourceId);
+  return !sameJson(companyFacts(rows), companyFacts([...others, { facts }]));
+}
+
+/** Upserts the company and its source link, re-evaluating its rules when its facts change; returns whether the company row was inserted. */
 async function mergeCompany(
   tx: Tx,
   sourceId: string,
@@ -59,6 +75,8 @@ async function mergeCompany(
       inserted: sql<boolean>`xmax = 0`,
     });
   if (!company) throw new Error(`company upsert for ${domain} returned no row`);
+  const factsChanged =
+    !company.inserted && (await factsChange(tx, company.id, sourceId, candidate.facts));
   await tx
     .insert(companySources)
     .values({
@@ -80,6 +98,7 @@ async function mergeCompany(
   if (company.inserted) {
     await startEnrichment(tx, company, now);
   }
+  if (factsChanged) await evaluateCompany(tx, company.id, now);
   return company.inserted;
 }
 

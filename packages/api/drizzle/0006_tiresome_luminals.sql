@@ -1,0 +1,1 @@
+ALTER TABLE "rule_results" ADD COLUMN "rules_updated_at" timestamp with time zone NOT NULL;
