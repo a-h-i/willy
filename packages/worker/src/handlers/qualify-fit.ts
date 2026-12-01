@@ -8,18 +8,14 @@ export function createQualifyFit(
   providers: Record<string, LlmProvider>,
 ): Handler<QualifyFitPayload, QualifyFitResult> {
   return async (payload, ctx) => {
-    if (payload.promptVersion !== QUALIFY_PROMPT_VERSION) {
-      throw new Error(
-        `unsupported prompt version ${payload.promptVersion}, this worker runs ${QUALIFY_PROMPT_VERSION}`,
-      );
-    }
-    const provider = Object.hasOwn(providers, payload.provider)
-      ? providers[payload.provider]
-      : undefined;
-    if (!provider) throw new Error(`unknown provider ${payload.provider}`);
+    const { llm } = ctx;
+    if (!llm) throw new Error("lease carried no llm config");
+    const provider = Object.hasOwn(providers, llm.provider) ? providers[llm.provider] : undefined;
+    if (!provider) throw new Error(`unknown provider ${llm.provider}`);
 
     const output = await provider.generate({
-      model: payload.model,
+      model: llm.model,
+      options: llm.options,
       ...buildQualifyPrompt(payload),
       schema: fitOutputSchema(dossierRefs(payload.dossier)),
       signal: ctx.signal,
@@ -28,7 +24,9 @@ export function createQualifyFit(
     return {
       ...output,
       citedRefs: [...new Set(cited)],
-      model: payload.model,
+      provider: llm.provider,
+      model: llm.model,
+      fragments: llm.fragments,
       promptVersion: QUALIFY_PROMPT_VERSION,
     };
   };

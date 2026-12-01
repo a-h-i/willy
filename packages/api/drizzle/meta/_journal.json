@@ -50,6 +50,20 @@
       "when": 1796098044678,
       "tag": "0006_tiresome_luminals",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796126701917,
+      "tag": "0007_tidy_sentinel",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796126702147,
+      "tag": "0008_llm_task_requires",
+      "breakpoints": true
     }
   ]
 }

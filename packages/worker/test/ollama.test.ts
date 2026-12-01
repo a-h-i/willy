@@ -24,6 +24,7 @@ const request = (signal = new AbortController().signal) => ({
   system: "You judge fit.",
   prompt: "Loman Supply Co sells to New England.",
   schema: Verdict,
+  options: { temperature: 0, numCtx: 16384 },
   signal,
 });
 
@@ -48,18 +49,23 @@ describe("ollama provider", () => {
     });
   });
 
-  test("num_ctx and keep_alive follow the options", async () => {
+  test("chat request takes temperature and num_ctx from the request options", async () => {
+    const { calls, doFetch } = fakeFetch(() => chatReply('{"rationale":"r","score":3}'));
+    const provider = ollamaProvider({ baseUrl: "http://ollama.example:11434", fetch: doFetch });
+    await provider.generate({ ...request(), options: { temperature: 0.2, numCtx: 8192 } });
+    const body = JSON.parse(String(calls[0]?.init.body));
+    expect(body.options).toEqual({ temperature: 0.2, num_ctx: 8192 });
+  });
+
+  test("keep_alive follows the provider options", async () => {
     const { calls, doFetch } = fakeFetch(() => chatReply('{"rationale":"r","score":3}'));
     const provider = ollamaProvider({
       baseUrl: "http://ollama.example:11434",
       fetch: doFetch,
-      numCtx: 8192,
       keepAlive: "1h",
     });
     await provider.generate(request());
-    const body = JSON.parse(String(calls[0]?.init.body));
-    expect(body.keep_alive).toBe("1h");
-    expect(body.options.num_ctx).toBe(8192);
+    expect(JSON.parse(String(calls[0]?.init.body)).keep_alive).toBe("1h");
   });
 
   test("schema-invalid output throws LlmOutputError", async () => {

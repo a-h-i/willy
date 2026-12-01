@@ -32,15 +32,8 @@ async function queueFit(domain: string) {
       expedite: false,
     }),
   );
-  if (!("id" in queued)) throw new Error("fit not queued");
   return queued.id;
 }
-
-const jobOf = async (id: string) => {
-  const [row] = await db.select().from(jobs).where(eq(jobs.id, id));
-  if (!row) throw new Error("job missing");
-  return { model: (row.payload as { model: string }).model, requires: [...row.requires].sort() };
-};
 
 beforeEach(async () => {
   ({ app, db } = await testApp());
@@ -68,10 +61,11 @@ describe("settings routes", () => {
     expect(kept.qualify.model).toBe("qwen3:32b");
   });
 
-  test("saving llm settings points queued fit jobs at the new model and leaves leased ones", async () => {
+  test("saving llm settings touches no job rows", async () => {
     const queued = await queueFit("a.example");
     const leased = await queueFit("b.example");
     await db.update(jobs).set({ status: "leased" }).where(eq(jobs.id, leased));
+    const before = await db.select().from(jobs).orderBy(jobs.id);
 
     const res = await send("PUT", "/settings/llm", {
       qualify: { provider: "ollama", model: "Llama3.1" },
@@ -79,13 +73,7 @@ describe("settings routes", () => {
     expect(res.status).toBe(200);
     expect(((await res.json()) as LlmSettings).qualify.model).toBe("Llama3.1");
 
-    expect(await jobOf(queued)).toEqual({
-      model: "Llama3.1",
-      requires: ["job:qualify_fit", "llm", "llm:ollama:llama3.1:latest"],
-    });
-    expect(await jobOf(leased)).toEqual({
-      model: "qwen3:32b",
-      requires: ["job:qualify_fit", "llm", "llm:ollama:qwen3:32b"],
-    });
+    expect(await db.select().from(jobs).orderBy(jobs.id)).toEqual(before);
+    expect(before.map((j) => j.id).sort()).toEqual([queued, leased].sort());
   });
 });

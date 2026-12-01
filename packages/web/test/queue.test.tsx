@@ -64,7 +64,7 @@ function fakeQueue(pages: unknown[]) {
         status: { $put: mock(async () => reply(204)) },
         requalify: {
           $post: mock(async () =>
-            reply(200, { queued: 0, skipped: [{ service: "devops", reason: "no_model" }] }),
+            reply(200, { queued: 0, skipped: [{ service: "devops", reason: "running" }] }),
           ),
         },
       },
@@ -183,7 +183,7 @@ describe("queue", () => {
       param: { companyId: ID },
       json: {},
     });
-    expect(await screen.findByText(/devops: no worker has the model/)).toBeTruthy();
+    expect(await screen.findByText(/devops: already being qualified/)).toBeTruthy();
   });
 
   test("re-qualify on a lead that cannot be re-qualified says so", async () => {

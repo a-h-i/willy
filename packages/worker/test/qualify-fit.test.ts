@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { DossierSchema, QUALIFY_PROMPT_VERSION, type QualifyFitPayload } from "@willy/shared";
+import {
+  DEFAULT_LLM_OPTIONS,
+  DossierSchema,
+  QUALIFY_PROMPT_VERSION,
+  type QualifyFitPayload,
+  type ResolvedLlmTask,
+} from "@willy/shared";
 import { createQualifyFit, withQualifyFit } from "../src/handlers/qualify-fit";
 import { buildQualifyPrompt } from "../src/llm/prompts/qualify";
 import type { GenerateRequest, LlmProvider } from "../src/llm/provider";
@@ -10,9 +16,6 @@ const dossier = DossierSchema.parse(fixture);
 const payload: QualifyFitPayload = {
   companyId: "00000000-0000-4000-8000-000000000001",
   serviceId: "00000000-0000-4000-8000-000000000002",
-  provider: "ollama",
-  model: "qwen3:32b",
-  promptVersion: QUALIFY_PROMPT_VERSION,
   service: {
     name: "SOC 2 readiness",
     pitch: "We get small SaaS teams audit-ready.",
@@ -22,7 +25,14 @@ const payload: QualifyFitPayload = {
   dossier,
 };
 
-const ctx = { signal: new AbortController().signal, log: () => {} };
+const llm: ResolvedLlmTask = {
+  provider: "ollama",
+  model: "qwen3:32b",
+  fragments: [],
+  options: DEFAULT_LLM_OPTIONS,
+};
+
+const ctx = { signal: new AbortController().signal, log: () => {}, llm };
 
 function fakeProvider(output: unknown) {
   const requests: GenerateRequest<unknown>[] = [];
@@ -38,7 +48,7 @@ function fakeProvider(output: unknown) {
 }
 
 describe("qualify_fit handler", () => {
-  test("returns the provider's output with unique cited refs, model and prompt version", async () => {
+  test("returns the provider's output with unique cited refs, provider, model, fragments and prompt version", async () => {
     const output = {
       rationale: [
         { text: "Runs Kubernetes on AWS", citations: ["s1", "s2"] },
@@ -52,7 +62,9 @@ describe("qualify_fit handler", () => {
     expect(result).toEqual({
       ...output,
       citedRefs: ["s1", "s2", "p1", "s3"],
+      provider: "ollama",
       model: "qwen3:32b",
+      fragments: [],
       promptVersion: QUALIFY_PROMPT_VERSION,
     });
   });
@@ -95,16 +107,24 @@ describe("qualify_fit handler", () => {
     expect(system).toContain("at least one signal ref");
   });
 
-  test("stale prompt version fails without calling the model", async () => {
+  test("runs the model and options the lease hands it and echoes provider, model and fragments", async () => {
+    const { provider, requests } = fakeProvider({ rationale: [], disqualifiers: [], score: 5 });
+    const leased = { ...llm, model: "qwen3:14b", options: { temperature: 0, numCtx: 8192 } };
+    const result = await createQualifyFit({ ollama: provider })(payload, { ...ctx, llm: leased });
+    expect(requests[0]?.model).toBe("qwen3:14b");
+    expect(requests[0]?.options).toEqual({ temperature: 0, numCtx: 8192 });
+    expect(result).toMatchObject({ provider: "ollama", model: "qwen3:14b", fragments: [] });
+  });
+
+  test("a fit lease without llm config fails without calling the model", async () => {
     const { provider, requests } = fakeProvider({});
-    const handler = createQualifyFit({ ollama: provider });
-    await expect(handler({ ...payload, promptVersion: "qualify-v0" }, ctx)).rejects.toThrow(
-      /prompt version/,
-    );
+    await expect(
+      createQualifyFit({ ollama: provider })(payload, { ...ctx, llm: undefined }),
+    ).rejects.toThrow("no llm config");
     expect(requests).toHaveLength(0);
   });
 
-  test("unknown provider fails without calling the model", async () => {
+  test("an unknown provider in the lease fails without calling the model", async () => {
     const { provider, requests } = fakeProvider({});
     await expect(createQualifyFit({ other: provider })(payload, ctx)).rejects.toThrow(/provider/);
     expect(requests).toHaveLength(0);

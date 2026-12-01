@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import type { ResolvedLlmTask } from "@willy/shared";
 import { sql } from "drizzle-orm";
 import { enqueue } from "../../api/src/jobs/queue";
 import { serveOptions } from "../../api/src/serve";
@@ -317,7 +318,7 @@ describe("worker runtime", () => {
   });
 });
 
-type FakeJob = { id: string; type: string };
+type FakeJob = { id: string; type: string; llm?: ResolvedLlmTask };
 type Claim = { capabilities: string[]; max: number };
 
 function fakeApi(queue: FakeJob[], opts: { leaseSeconds?: number; ignoreMax?: boolean } = {}) {
@@ -348,6 +349,7 @@ function fakeApi(queue: FakeJob[], opts: { leaseSeconds?: number; ignoreMax?: bo
           id: j.id,
           type: j.type,
           payload: {},
+          llm: j.llm,
           leaseToken: crypto.randomUUID(),
           leaseExpiresAt: new Date(Date.now() + leaseSeconds * 1000).toISOString(),
           leaseSeconds,
@@ -379,6 +381,35 @@ async function waitFor(check: () => boolean) {
 }
 
 const done = async () => ({ ok: true });
+
+describe("lease context", () => {
+  test("the runner hands the lease's llm config to the handler", async () => {
+    const llm: ResolvedLlmTask = {
+      provider: "ollama",
+      model: "qwen3:32b",
+      fragments: ["Sells on a smile and a shoeshine."],
+      options: { temperature: 0, numCtx: 16384 },
+    };
+    const api = fakeApi([{ ...fakeJob("qualify_fit"), llm }]);
+    const seen: unknown[] = [];
+    const w = start(
+      {},
+      {
+        fetch: api.doFetch,
+        handlers: {
+          qualify_fit: async (_payload, ctx) => {
+            seen.push(ctx.llm);
+            return { ok: true };
+          },
+        },
+      },
+    );
+    await waitFor(() => api.results.length === 1);
+    w.stop();
+    await w.done;
+    expect(seen).toEqual([llm]);
+  });
+});
 
 describe("exclusive job types", () => {
   test("claims ask for one job while a fit could be claimed", async () => {

@@ -209,6 +209,7 @@ async function executeJob(client: ApiClient, job: ClaimedJob, ctx: JobContext): 
       handler(job.payload, {
         signal: abort.signal,
         log: (msg) => log.debug(`job ${job.id}: ${msg}`),
+        llm: job.llm,
       });
     const value = await (ctx.locks ? serialize(ctx.locks, job.type, run, abort.signal) : run());
     outcome = { ok: true, value };

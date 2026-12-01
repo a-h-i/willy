@@ -93,7 +93,9 @@ export async function applyQualifyFit(tx: Tx, job: AppliedJob, now: Date): Promi
     disqualifiers,
     citations: [...cited.values()],
     ruleScore: rules?.score ?? 0,
+    provider: result.provider,
     model: result.model,
+    fragments: result.fragments,
     promptVersion: result.promptVersion,
     createdAt: now,
   });

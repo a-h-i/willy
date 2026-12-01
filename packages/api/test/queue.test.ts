@@ -240,6 +240,16 @@ describe("job queue", () => {
     expect(row.result).toEqual({ candidates: [{ ...candidate, name: "a".repeat(200) }] });
   });
 
+  test("a claim for one job leases exactly one, the highest priority", async () => {
+    const low = await enqueue(db, "ping", { message: "low" }, { ...at(), priority: 0 });
+    const high = await enqueue(db, "ping", { message: "high" }, { ...at(), priority: 50 });
+
+    const claimed = await claim(db, w1, ["job:ping"], 1, 60, at());
+
+    expect(claimed.map((j) => j.id)).toEqual([high.id]);
+    expect((await jobRow(low.id)).status).toBe("queued");
+  });
+
   test("a higher-priority due job is claimed before an older lower one", async () => {
     const low = await enqueue(db, "ping", { message: "low" }, at());
     advance(10);

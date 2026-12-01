@@ -1,4 +1,4 @@
-import type { JobType } from "@willy/shared";
+import type { JobType, ResolvedLlmTask } from "@willy/shared";
 import { enrichDns } from "../plugins/enrich/dns";
 import { enrichGithub } from "../plugins/enrich/github";
 import { enrichHttp } from "../plugins/enrich/http";
@@ -11,7 +11,7 @@ import { sourceRun } from "./source-run";
 // biome-ignore lint/suspicious/noExplicitAny: handlers are stored by job type with differing payloads
 export type Handler<P = any, R = unknown> = (
   payload: P,
-  ctx: { signal: AbortSignal; log: (msg: string) => void },
+  ctx: { signal: AbortSignal; log: (msg: string) => void; llm?: ResolvedLlmTask },
 ) => Promise<R>;
 
 export type Handlers = Partial<Record<JobType, Handler>>;

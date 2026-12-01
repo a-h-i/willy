@@ -6,7 +6,6 @@ export const DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434";
 export interface OllamaOptions {
   baseUrl: string;
   fetch?: typeof fetch;
-  numCtx?: number;
   keepAlive?: string;
   timeoutMs?: number;
 }
@@ -47,7 +46,7 @@ export function ollamaProvider(opts: OllamaOptions): LlmProvider {
           stream: false,
           think: false,
           keep_alive: opts.keepAlive ?? "30m",
-          options: { temperature: 0, num_ctx: opts.numCtx ?? 16384 },
+          options: { temperature: req.options.temperature, num_ctx: req.options.numCtx },
         }),
       });
       if (res.status === 404) throw new Error(`model_not_found: ${req.model}`);

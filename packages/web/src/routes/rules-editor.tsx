@@ -72,8 +72,8 @@ function groupIssues(issues: Issue[]): { byRule: Record<number, RuleIssue[]>; ge
 }
 
 const requalifyLine = ({ queued, skipped }: ServiceRequalifyResult) => {
-  const count = (reason: string) => skipped.find((s) => s.reason === reason)?.count ?? 0;
-  return `${queued} queued; ${count("running")} already being qualified; ${count("no_model")} skipped — no worker has the model`;
+  const running = skipped.find((s) => s.reason === "running")?.count ?? 0;
+  return `${queued} queued; ${running} already being qualified`;
 };
 
 function RuleHelp() {

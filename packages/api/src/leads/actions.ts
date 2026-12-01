@@ -139,14 +139,14 @@ export async function setManualStatus(
   });
 }
 
-export type RequalifyOutcome = "queued" | "running" | "no_model";
+export type RequalifyOutcome = "queued" | "running";
 
 export interface RequalifyResult {
   queued: number;
   skipped: { service: string; reason: Exclude<RequalifyOutcome, "queued"> }[];
 }
 
-/** Queues a high-priority fit due now unless one is running or the model has no capability, and records the request with its outcome. */
+/** Queues a high-priority fit due now unless one is running, and records the request with its outcome. */
 async function queueRequalify(
   tx: Tx,
   companyId: string,
@@ -156,14 +156,13 @@ async function queueRequalify(
   context: FeedbackContext,
   now: Date,
 ): Promise<RequalifyOutcome> {
-  let outcome: RequalifyOutcome = "running";
   if (!running) {
-    const queued = await enqueueFit(tx, companyId, serviceId, now, {
+    await enqueueFit(tx, companyId, serviceId, now, {
       priority: HIGH_PRIORITY + ruleScore,
       expedite: true,
     });
-    outcome = "skipped" in queued ? "no_model" : "queued";
   }
+  const outcome: RequalifyOutcome = running ? "running" : "queued";
   await record(tx, companyId, "requalify", { ...context, outcome }, now, { serviceId });
   return outcome;
 }

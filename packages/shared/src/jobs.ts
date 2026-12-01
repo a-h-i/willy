@@ -2,6 +2,7 @@ import { z } from "zod";
 import { type Capability, CapabilitySchema } from "./capabilities";
 import { CandidateSchema } from "./companies";
 import { DossierSchema, FitOutputSchema } from "./fits";
+import { type LlmTask, llmTaskRequirement, ResolvedLlmTaskSchema } from "./llm";
 import { SourceConfigSchemas } from "./plugins";
 import { PageKindSchema, SignalSchema } from "./signals";
 
@@ -16,6 +17,8 @@ export interface JobDefinition<P, R> {
   result: z.ZodType<R>;
   requires: Capability[];
   maxAttempts: number;
+  /** The LLM task whose config the lease resolves and hands the worker. */
+  llmTask?: LlmTask;
 }
 
 export function defineJob<P, R>(def: {
@@ -24,10 +27,12 @@ export function defineJob<P, R>(def: {
   result: z.ZodType<R>;
   requires: Capability[];
   maxAttempts?: number;
+  llmTask?: LlmTask;
 }): JobDefinition<P, R> {
+  const task = def.llmTask === undefined ? [] : [llmTaskRequirement(def.llmTask)];
   return {
     ...def,
-    requires: [...def.requires, `job:${def.type}`],
+    requires: [...def.requires, ...task, `job:${def.type}`],
     maxAttempts: def.maxAttempts ?? 5,
   };
 }
@@ -96,9 +101,6 @@ export const JOBS = {
     payload: z.object({
       companyId: z.uuid(),
       serviceId: z.uuid(),
-      provider: z.enum(["ollama"]),
-      model: z.string(),
-      promptVersion: z.string(),
       service: z.object({
         name: z.string(),
         pitch: z.string(),
@@ -109,10 +111,13 @@ export const JOBS = {
     }),
     result: FitOutputSchema.extend({
       citedRefs: z.array(z.string()),
+      provider: ResolvedLlmTaskSchema.shape.provider,
       model: z.string(),
       promptVersion: z.string(),
+      fragments: z.array(z.string().max(2000)).max(10),
     }),
-    requires: ["llm"],
+    requires: [],
+    llmTask: "qualify",
     maxAttempts: 3,
   }),
 };
@@ -143,6 +148,7 @@ export const ClaimedJobSchema = z.object({
   leaseExpiresAt: z.iso.datetime(),
   leaseSeconds: z.number().int().positive(),
   attempt: z.number().int(),
+  llm: ResolvedLlmTaskSchema.optional(),
 });
 export type ClaimedJob = z.infer<typeof ClaimedJobSchema>;
 

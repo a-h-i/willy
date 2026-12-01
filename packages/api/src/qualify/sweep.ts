@@ -80,7 +80,7 @@ async function queueCompanyFits(tx: Tx, companyId: string, now: Date): Promise<n
   const lockedIds = new Set(candidates.map((c) => c.serviceId));
   const passing = await passingWithoutFit(tx, companyId);
   // A service that started passing after the job locks waits for the next sweep.
-  let skipped = passing.some((p) => !lockedIds.has(p.serviceId));
+  const skipped = passing.some((p) => !lockedIds.has(p.serviceId));
   let created = 0;
   for (const result of passing) {
     if (!lockedIds.has(result.serviceId) || leased.has(result.serviceId)) continue;
@@ -88,8 +88,7 @@ async function queueCompanyFits(tx: Tx, companyId: string, now: Date): Promise<n
       priority: result.score,
       expedite: false,
     });
-    if ("skipped" in queued) skipped = true;
-    else if (queued.created) created++;
+    if (queued.created) created++;
   }
   if (!skipped) {
     await tx.update(leads).set({ fitsCheckedAt: now }).where(eq(leads.companyId, companyId));

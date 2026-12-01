@@ -1,9 +1,20 @@
 import { createRoute, type z } from "@hono/zod-openapi";
-import { LlmSettingsSchema, modelCapability, RankingWeightsSchema } from "@willy/shared";
+import {
+  LlmSettingsSchema,
+  type LlmStatus,
+  LlmStatusSchema,
+  modelCapability,
+  RankingWeightsSchema,
+  satisfies,
+} from "@willy/shared";
+import { and, count, eq, gt, isNull } from "drizzle-orm";
 import type { Db } from "../db/client";
+import { jobs, workers } from "../db/schema";
 import { ErrorSchema, invalidRequestResponse, newRouter } from "../http";
-import { retargetQueuedFits } from "../qualify/enqueue";
 import { getLlmSettings, getRankingWeights, putLlmSettings, putRankingWeights } from "./repo";
+
+/** How long after its last request a worker still counts as active. */
+const ACTIVE_WORKER_MS = 10 * 60_000;
 
 const json = <T extends z.ZodType>(description: string, schema: T) => ({
   description,
@@ -38,10 +49,40 @@ const putLlmRoute = createRoute({
   path: "/settings/llm",
   request: { body: body(LlmSettingsSchema) },
   responses: {
-    200: json("Saved; queued fit jobs now use the new model", LlmSettingsSchema),
-    400: json("Invalid request or a model name no worker can offer", ErrorSchema),
+    200: json("Saved; applies from the next lease", LlmSettingsSchema),
+    400: json("Invalid request or not a valid model name", ErrorSchema),
   },
 });
+
+const getLlmStatusRoute = createRoute({
+  method: "get",
+  path: "/settings/llm/status",
+  responses: {
+    200: json("Queued fits and the active workers offering the model", LlmStatusSchema),
+  },
+});
+
+/** Queued fits and how many active workers offer the qualify model. */
+async function llmStatus(db: Db, now: Date): Promise<LlmStatus> {
+  const { qualify } = await getLlmSettings(db);
+  const [queued] = await db
+    .select({ n: count() })
+    .from(jobs)
+    .where(and(eq(jobs.type, "qualify_fit"), eq(jobs.status, "queued")));
+  const capability = modelCapability(qualify.provider, qualify.model);
+  const active = await db
+    .select({ capabilities: workers.capabilities })
+    .from(workers)
+    .where(
+      and(
+        isNull(workers.revokedAt),
+        gt(workers.lastSeenAt, new Date(now.getTime() - ACTIVE_WORKER_MS)),
+      ),
+    );
+  const offeredBy =
+    capability === null ? 0 : active.filter((w) => satisfies([capability], w.capabilities)).length;
+  return { qualify: { model: qualify.model, queuedFits: queued?.n ?? 0, offeredBy } };
+}
 
 /** Dashboard routes for ranking weights and the LLM task settings. */
 export function settingsRoutes(db: Db, now: () => Date = () => new Date()) {
@@ -62,10 +103,9 @@ export function settingsRoutes(db: Db, now: () => Date = () => new Date()) {
       if (modelCapability(value.qualify.provider, value.qualify.model) === null) {
         return c.json({ error: "invalid_model" }, 400);
       }
-      await db.transaction(async (tx) => {
-        await putLlmSettings(tx, value);
-        await retargetQueuedFits(tx, now());
-      });
+      await putLlmSettings(db, value);
       return c.json(value, 200);
-    });
+    })
+
+    .openapi(getLlmStatusRoute, async (c) => c.json(await llmStatus(db, now()), 200));
 }

@@ -5,10 +5,14 @@ import {
   expandCapabilities,
   type JobDefinition,
   jobDefinition,
+  LlmTaskSchema,
+  llmTaskRequirement,
 } from "@willy/shared";
 import { and, asc, desc, eq, gt, inArray, lte, type SQL, sql } from "drizzle-orm";
+import { z } from "zod";
 import type { Db } from "../db/client";
 import { jobs } from "../db/schema";
+import { loadLlmResolver } from "../llm/resolve";
 
 export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 export type DbOrTx = Db | Tx;
@@ -43,6 +47,8 @@ export class JobValidationError extends Error {
 const MAX_BACKOFF_SECONDS = 600;
 const ENQUEUE_ATTEMPTS = 3;
 const MAX_PRIORITY = 1_000_000;
+const LLM_TASK_REQUIREMENTS = new Set<Capability>(LlmTaskSchema.options.map(llmTaskRequirement));
+const LlmContextSchema = z.object({ serviceId: z.uuid() });
 
 function definitionOf(type: string): JobDefinition<unknown, unknown> {
   const def = jobDefinition(type);
@@ -159,7 +165,7 @@ export async function enqueue(
   throw new Error(`job insert for idempotency key ${key} found no row`);
 }
 
-/** Leases up to `max` due jobs whose requirements the capabilities satisfy, highest priority first, skipping rows other claimers hold. */
+/** Leases up to `max` due jobs whose requirements the capabilities satisfy, highest priority first, skipping rows other claimers hold; an LLM task is satisfied only by its resolved model. */
 export async function claim(
   db: DbOrTx,
   workerId: string,
@@ -169,20 +175,29 @@ export async function claim(
   opts: Clock = {},
 ): Promise<ClaimedJob[]> {
   const now = opts.now ?? new Date();
-  const due = db
-    .select({ id: jobs.id })
-    .from(jobs)
-    .where(
-      and(
-        eq(jobs.status, "queued"),
-        lte(jobs.runAfter, now),
-        sql`${jobs.requires} <@ ${textArray(expandCapabilities(capabilities))}`,
-      ),
-    )
-    .orderBy(desc(jobs.priority), asc(jobs.runAfter), asc(jobs.createdAt))
-    .limit(max)
-    .for("update", { skipLocked: true });
+  const resolver = await loadLlmResolver(db);
+  const offered = [
+    ...expandCapabilities(capabilities).filter((cap) => !LLM_TASK_REQUIREMENTS.has(cap)),
+    ...resolver.servableTasks(capabilities),
+  ];
+  // Postgres never inlines a CTE with FOR UPDATE, so the due ids are locked once and LIMIT holds.
+  const due = db.$with("due").as(
+    db
+      .select({ id: jobs.id })
+      .from(jobs)
+      .where(
+        and(
+          eq(jobs.status, "queued"),
+          lte(jobs.runAfter, now),
+          sql`${jobs.requires} <@ ${textArray(offered)}`,
+        ),
+      )
+      .orderBy(desc(jobs.priority), asc(jobs.runAfter), asc(jobs.createdAt))
+      .limit(max)
+      .for("update", { skipLocked: true }),
+  );
   const rows = await db
+    .with(due)
     .update(jobs)
     .set({
       status: "leased",
@@ -192,24 +207,39 @@ export async function claim(
       attempts: sql`${jobs.attempts} + 1`,
       updatedAt: now,
     })
-    .where(and(inArray(jobs.id, due), eq(jobs.status, "queued")))
+    .where(and(inArray(jobs.id, db.select({ id: due.id }).from(due)), eq(jobs.status, "queued")))
     .returning();
-  return rows
-    .sort(
-      (a, b) =>
-        b.priority - a.priority ||
-        a.runAfter.getTime() - b.runAfter.getTime() ||
-        a.createdAt.getTime() - b.createdAt.getTime(),
-    )
-    .map((row) => ({
+  rows.sort(
+    (a, b) =>
+      b.priority - a.priority ||
+      a.runAfter.getTime() - b.runAfter.getTime() ||
+      a.createdAt.getTime() - b.createdAt.getTime(),
+  );
+  const claimed: ClaimedJob[] = [];
+  for (const row of rows) {
+    const leaseToken = row.leaseToken as string;
+    const job: ClaimedJob = {
       id: row.id,
       type: row.type,
       payload: row.payload,
-      leaseToken: row.leaseToken as string,
+      leaseToken,
       leaseExpiresAt: (row.leaseExpiresAt as Date).toISOString(),
       leaseSeconds,
       attempt: row.attempts,
-    }));
+    };
+    const task = jobDefinition(row.type)?.llmTask;
+    if (task === undefined) {
+      claimed.push(job);
+      continue;
+    }
+    const context = LlmContextSchema.safeParse(row.payload);
+    if (!context.success) {
+      await fail(db, row.id, leaseToken, "llm_context_missing", { now });
+      continue;
+    }
+    claimed.push({ ...job, llm: resolver.resolve(task, { serviceId: context.data.serviceId }) });
+  }
+  return claimed;
 }
 
 export async function heartbeat(

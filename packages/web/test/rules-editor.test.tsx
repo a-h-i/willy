@@ -221,10 +221,7 @@ describe("rules editor", () => {
     fake.services[":slug"].requalify.$post = mock(async () =>
       reply(200, {
         queued: 3,
-        skipped: [
-          { reason: "running", count: 2 },
-          { reason: "no_model", count: 1 },
-        ],
+        skipped: [{ reason: "running", count: 2 }],
       }),
     );
     render(service(), fake);
@@ -232,11 +229,7 @@ describe("rules editor", () => {
 
     await user.click(screen.getByRole("button", { name: "Re-qualify affected leads" }));
 
-    expect(
-      await screen.findByText(
-        "3 queued; 2 already being qualified; 1 skipped — no worker has the model",
-      ),
-    ).toBeTruthy();
+    expect(await screen.findByText("3 queued; 2 already being qualified")).toBeTruthy();
     expect(fake.services[":slug"].requalify.$post).toHaveBeenCalledWith({
       param: { slug: "web-design" },
     });

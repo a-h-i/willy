@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { DossierSchema, JOBS, QUALIFY_PROMPT_VERSION } from "@willy/shared";
+import { DEFAULT_LLM_OPTIONS, DossierSchema, JOBS } from "@willy/shared";
 import { createQualifyFit } from "../src/handlers/qualify-fit";
 import { DEFAULT_OLLAMA_URL, ollamaProvider } from "../src/llm/ollama";
 import { enrichDns } from "../src/plugins/enrich/dns";
@@ -110,9 +110,6 @@ describe("qualify fit (WILLY_LIVE_TESTS=1)", () => {
         {
           companyId: "00000000-0000-4000-8000-000000000001",
           serviceId: "00000000-0000-4000-8000-000000000002",
-          provider: "ollama",
-          model: "qwen3:32b",
-          promptVersion: QUALIFY_PROMPT_VERSION,
           service: {
             name: "SOC 2 readiness",
             pitch: "We get small SaaS teams audit-ready.",
@@ -121,7 +118,16 @@ describe("qualify fit (WILLY_LIVE_TESTS=1)", () => {
           },
           dossier,
         },
-        { signal: AbortSignal.timeout(600_000), log: () => {} },
+        {
+          signal: AbortSignal.timeout(600_000),
+          log: () => {},
+          llm: {
+            provider: "ollama",
+            model: "qwen3:32b",
+            fragments: [],
+            options: DEFAULT_LLM_OPTIONS,
+          },
+        },
       );
       expect(JOBS.qualify_fit.result.safeParse(out).success).toBe(true);
       const refs = new Set([...dossier.signals, ...dossier.pages].map((x) => x.ref));

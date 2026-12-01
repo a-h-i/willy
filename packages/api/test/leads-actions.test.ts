@@ -32,7 +32,6 @@ import { enqueueFit, HIGH_PRIORITY } from "../src/qualify/enqueue";
 import { sweepSettledFits } from "../src/qualify/sweep";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { sweepRules } from "../src/rules/sweep";
-import { putLlmSettings } from "../src/settings/repo";
 import { createWorkerToken } from "../src/workers/tokens";
 import { resetDb, testDb } from "./helpers";
 
@@ -482,20 +481,6 @@ describe("requalifyLead", () => {
     const [event] = await eventsOf(c.id);
     expect(event).toMatchObject({ kind: "requalify", serviceId: web });
     expect(event?.context).toMatchObject({ outcome: "running", score: null });
-  });
-
-  test("re-qualify without a model capability reports it and records the request", async () => {
-    const web = await createService("web");
-    const c = await company("loman.example");
-    await putLlmSettings(db, { qualify: { provider: "ollama", model: "Bad Model!" } });
-    expect(await requalifyLead(db, c.id, undefined, now)).toEqual({
-      queued: 0,
-      skipped: [{ service: "web", reason: "no_model" }],
-    });
-    expect(await fitJobs()).toHaveLength(0);
-    const [event] = await eventsOf(c.id);
-    expect(event).toMatchObject({ kind: "requalify", serviceId: web });
-    expect(event?.context).toMatchObject({ outcome: "no_model" });
   });
 
   test("re-qualify of a do-not-contact lead is refused", async () => {

@@ -145,13 +145,13 @@ export type LeadDetail = z.infer<typeof LeadDetailSchema>;
 
 export const RequalifyResultSchema = z.object({
   queued: z.number().int(),
-  skipped: z.array(z.object({ service: z.string(), reason: z.enum(["running", "no_model"]) })),
+  skipped: z.array(z.object({ service: z.string(), reason: z.enum(["running"]) })),
 });
 export type RequalifyResult = z.infer<typeof RequalifyResultSchema>;
 
 export const ServiceRequalifyResultSchema = z.object({
   queued: z.number().int(),
-  skipped: z.array(z.object({ reason: z.enum(["running", "no_model"]), count: z.number().int() })),
+  skipped: z.array(z.object({ reason: z.enum(["running"]), count: z.number().int() })),
 });
 export type ServiceRequalifyResult = z.infer<typeof ServiceRequalifyResultSchema>;
 
