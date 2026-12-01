@@ -172,3 +172,7 @@ fieldset.rule {
   columns: 2;
   padding-left: 1rem;
 }
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

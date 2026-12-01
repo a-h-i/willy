@@ -1,8 +1,23 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CreateWorkerBodySchema, type WorkerInfo, type WorkerTokenCreated } from "@willy/shared";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, Fragment, useState } from "react";
 import { failureLines, guarded, issueLine, uniq, unwrap } from "../api";
 import { useClient } from "../client-context";
+
+function BasePrompts({ prompts }: { prompts: WorkerInfo["prompts"] }) {
+  if (prompts.length === 0) return <p className="muted">No base prompts reported</p>;
+  return (
+    <details>
+      <summary>{`Base prompts (${prompts.length})`}</summary>
+      {prompts.map((p) => (
+        <div key={`${p.task}:${p.version}`}>
+          <p>{`${p.task} · ${p.version}`}</p>
+          <pre>{p.template}</pre>
+        </div>
+      ))}
+    </details>
+  );
+}
 
 export function WorkersScreen() {
   const client = useClient();
@@ -89,33 +104,40 @@ export function WorkersScreen() {
         </thead>
         <tbody>
           {workers.data?.map((w) => (
-            <tr key={w.id}>
-              <td>{w.name}</td>
-              <td>{w.capabilities.join(", ")}</td>
-              <td>{w.lastSeenAt ?? "never"}</td>
-              <td>{w.revokedAt ? "revoked" : "no"}</td>
-              <td>
-                {!w.revokedAt &&
-                  (confirming === w.id ? (
-                    <>
-                      <button type="button" className="danger" onClick={() => revoke(w.id)}>
-                        Confirm revoke
+            <Fragment key={w.id}>
+              <tr>
+                <td>{w.name}</td>
+                <td>{w.capabilities.join(", ")}</td>
+                <td>{w.lastSeenAt ?? "never"}</td>
+                <td>{w.revokedAt ? "revoked" : "no"}</td>
+                <td>
+                  {!w.revokedAt &&
+                    (confirming === w.id ? (
+                      <>
+                        <button type="button" className="danger" onClick={() => revoke(w.id)}>
+                          Confirm revoke
+                        </button>
+                        <button type="button" onClick={() => setConfirming(null)}>
+                          Keep
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        aria-label={`Revoke ${w.name}`}
+                        onClick={() => setConfirming(w.id)}
+                      >
+                        Revoke
                       </button>
-                      <button type="button" onClick={() => setConfirming(null)}>
-                        Keep
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      aria-label={`Revoke ${w.name}`}
-                      onClick={() => setConfirming(w.id)}
-                    >
-                      Revoke
-                    </button>
-                  ))}
-              </td>
-            </tr>
+                    ))}
+                </td>
+              </tr>
+              <tr>
+                <td colSpan={5}>
+                  <BasePrompts prompts={w.prompts} />
+                </td>
+              </tr>
+            </Fragment>
           ))}
         </tbody>
       </table>

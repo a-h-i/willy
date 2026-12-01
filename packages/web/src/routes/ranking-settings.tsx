@@ -1,7 +1,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   type FlagCounts,
+  FRAGMENT_MAX_CHARS,
   type LlmSettings,
+  LlmSettingsSchema,
+  type LlmStatus,
   type RankingWeights,
   RankingWeightsSchema,
   RegionSchema,
@@ -200,10 +203,29 @@ function LlmTaskForm() {
   return llm.data && <LlmTaskFields initial={llm.data} />;
 }
 
+const FRAGMENT_HELP =
+  "Fragments add facts and priorities. A fragment that changes how strictly to score shifts this task's scores against the rest of the Queue.";
+
+function WaitingFits() {
+  const client = useClient();
+  const status = useQuery({
+    queryKey: ["settings", "llm", "status"],
+    refetchInterval: 30_000,
+    queryFn: async () => unwrap<LlmStatus>(await client.settings.llm.status.$get()),
+  });
+  const qualify = status.data?.qualify;
+  if (!qualify || qualify.offeredBy > 0 || qualify.queuedFits === 0) return null;
+  const { queuedFits, model } = qualify;
+  return (
+    <p className="field-error">{`${queuedFits} fits waiting — no active worker offers ${model}`}</p>
+  );
+}
+
 function LlmTaskFields({ initial }: { initial: LlmSettings }) {
   const client = useClient();
   const queryClient = useQueryClient();
   const [model, setModel] = useState(initial.qualify.model);
+  const [fragment, setFragment] = useState(initial.qualify.fragment);
   const [errors, setErrors] = useState<string[]>([]);
   const [saved, setSaved] = useState(false);
 
@@ -212,9 +234,11 @@ function LlmTaskFields({ initial }: { initial: LlmSettings }) {
     return guarded(
       async () => {
         setSaved(false);
-        const res = await client.settings.llm.$put({
-          json: { qualify: { provider: "ollama", model: model.trim() } },
+        const parsed = LlmSettingsSchema.safeParse({
+          qualify: { provider: "ollama", model: model.trim(), fragment },
         });
+        if (!parsed.success) return setErrors(uniq(parsed.error.issues.map(issueLine)));
+        const res = await client.settings.llm.$put({ json: parsed.data });
         if (res.status === 400) {
           const body = (await res.json()) as { error?: string; issues?: unknown[] };
           return setErrors(
@@ -223,7 +247,7 @@ function LlmTaskFields({ initial }: { initial: LlmSettings }) {
               : uniq((body.issues ?? []).map(issueLine)),
           );
         }
-        if (!res.ok) return setErrors(["Could not save the model."]);
+        if (!res.ok) return setErrors(["Could not save the qualify settings."]);
         setErrors([]);
         setSaved(true);
         await queryClient.invalidateQueries({ queryKey: ["settings", "llm"] });
@@ -240,10 +264,17 @@ function LlmTaskFields({ initial }: { initial: LlmSettings }) {
         Model
         <input value={model} onChange={(e) => setModel(e.target.value)} />
       </label>
+      <WaitingFits />
+      <label>
+        Guidance fragment
+        <textarea value={fragment} onChange={(e) => setFragment(e.target.value)} rows={5} />
+      </label>
+      <p className="muted">{`${fragment.trim().length} / ${FRAGMENT_MAX_CHARS}`}</p>
+      <p className="muted">{FRAGMENT_HELP}</p>
       <Errors lines={errors} />
       <div className="row">
-        <button type="submit">Save model</button>
-        {saved && <span className="notice">Saved; queued fits use the new model</span>}
+        <button type="submit">Save qualify settings</button>
+        {saved && <span className="notice">Saved; applies to the next fit a worker picks up</span>}
       </div>
     </form>
   );

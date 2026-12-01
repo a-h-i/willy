@@ -51,7 +51,14 @@ function fakeSources(list: () => unknown[], overrides: Record<string, unknown> =
       },
       ranking: { $get: mock(async () => reply(200, RANKING)) },
       llm: {
-        $get: mock(async () => reply(200, { qualify: { provider: "ollama", model: "qwen3:32b" } })),
+        $get: mock(async () =>
+          reply(200, { qualify: { provider: "ollama", model: "qwen3:32b", fragment: "" } }),
+        ),
+        status: {
+          $get: mock(async () =>
+            reply(200, { qualify: { model: "qwen3:32b", queuedFits: 0, offeredBy: 1 } }),
+          ),
+        },
       },
     },
     signals: { "flag-counts": { $get: mock(async () => reply(200, {})) } },

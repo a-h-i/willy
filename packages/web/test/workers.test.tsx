@@ -1,5 +1,5 @@
 import { describe, expect, mock, test } from "bun:test";
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { WorkersScreen } from "../src/routes/workers";
 import { renderWithClient, reply } from "./helpers";
@@ -12,6 +12,7 @@ const worker = (revokedAt: string | null) => ({
   lastSeenAt: null,
   revokedAt,
   capabilities: ["browser"],
+  prompts: [] as { task: string; version: string; template: string }[],
 });
 
 describe("workers screen", () => {
@@ -121,5 +122,31 @@ describe("workers screen failures", () => {
 
     expect(await screen.findByText(/^name:/)).toBeTruthy();
     expect(create).not.toHaveBeenCalled();
+  });
+
+  test("each worker's base prompts show read-only with task and version", async () => {
+    const withPrompt = {
+      ...worker(null),
+      prompts: [{ task: "qualify", version: "qualify-v2", template: "Judge {{guidance}}" }],
+    };
+    renderWithClient(<WorkersScreen />, {
+      workers: { $get: mock(async () => reply(200, [withPrompt])), $post: mock() },
+    });
+
+    expect(await screen.findByText("Base prompts (1)")).toBeTruthy();
+    expect(screen.getByText("qualify · qualify-v2")).toBeTruthy();
+    const pre = screen.getByText("Judge {{guidance}}");
+    expect(pre.tagName).toBe("PRE");
+    const details = pre.closest("details") as HTMLElement;
+    expect(details.hasAttribute("open")).toBe(false);
+    expect(within(details).queryAllByRole("textbox")).toEqual([]);
+  });
+
+  test("a worker with no prompts says so", async () => {
+    renderWithClient(<WorkersScreen />, {
+      workers: { $get: mock(async () => reply(200, [worker(null)])), $post: mock() },
+    });
+
+    expect(await screen.findByText("No base prompts reported")).toBeTruthy();
   });
 });
