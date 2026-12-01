@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CandidateFactsSchema } from "./companies";
+import { pageSchema } from "./pagination";
 import { FiltersSchema, SourceConfigSchemas } from "./plugins";
 import { EnrichStepSchema, PageKindSchema, SignalSchema } from "./signals";
 
@@ -83,10 +84,7 @@ export const CompanyRowSchema = z.object({
 });
 export type CompanyRow = z.infer<typeof CompanyRowSchema>;
 
-export const CompanyListSchema = z.object({
-  items: z.array(CompanyRowSchema),
-  nextCursor: z.string().nullable(),
-});
+export const CompanyListSchema = pageSchema(CompanyRowSchema);
 export type CompanyList = z.infer<typeof CompanyListSchema>;
 
 export const CompanyDetailSchema = z.object({

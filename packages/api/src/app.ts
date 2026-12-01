@@ -7,6 +7,7 @@ import { hostGuard } from "./host-guard";
 import { newRouter } from "./http";
 import { jobRoutes } from "./jobs/routes";
 import { leadRoutes } from "./leads/routes";
+import { BadCursorError } from "./pagination";
 import { serviceRoutes } from "./services/routes";
 import { settingsRoutes } from "./settings/routes";
 import { sourceRoutes } from "./sources/routes";
@@ -27,6 +28,12 @@ export function createApp({ db, now, webOrigin, allowedHosts: hosts, leaseSecond
   app.onError((err, c) => {
     if (err instanceof HTTPException) {
       return c.json({ error: "invalid_request", issues: [{ message: err.message }] }, err.status);
+    }
+    if (err instanceof BadCursorError) {
+      return c.json(
+        { error: "invalid_request", issues: [{ path: ["cursor"], message: "bad cursor" }] },
+        400,
+      );
     }
     console.error(err);
     return c.json({ error: "internal" }, 500);

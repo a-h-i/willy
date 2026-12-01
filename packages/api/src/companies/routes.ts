@@ -10,18 +10,17 @@ import type { Db } from "../db/client";
 import { companies, companySources, signals, sources } from "../db/schema";
 import { startEnrichment } from "../enrich/chain";
 import { ErrorSchema, invalidRequestResponse, newRouter } from "../http";
+import { cursorDatetime, decodeCursor, PageQuerySchema, takePage } from "../pagination";
 import { companyDetail } from "./detail";
 
 const ParamsSchema = z.object({ id: z.uuid() });
-const ListQuerySchema = z.object({
+const ListQuerySchema = PageQuerySchema.extend({
   source: z.uuid().optional(),
   signalType: SignalTypeSchema.optional(),
   q: z.preprocess(
     (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
     z.string().trim().optional(),
   ),
-  limit: z.coerce.number().int().min(1).max(200).default(50),
-  cursor: z.string().optional(),
 });
 const json = <T extends z.ZodType>(description: string, schema: T) => ({
   description,
@@ -63,17 +62,8 @@ const enrichRoute = createRoute({
 const companyId = sql.raw('"companies"."id"');
 const seenAtMs = sql`date_trunc('milliseconds', ${companies.lastSeenAt})`;
 
-function encodeCursor(lastSeenAt: Date, id: string): string {
-  return Buffer.from(`${lastSeenAt.toISOString()}|${id}`).toString("base64url");
-}
-
-function decodeCursor(cursor: string): { at: Date; id: string } | null {
-  const [at, id] = Buffer.from(cursor, "base64url").toString().split("|");
-  if (!id || !z.iso.datetime().safeParse(at).success || !z.uuid().safeParse(id).success) {
-    return null;
-  }
-  return { at: new Date(at ?? ""), id };
-}
+const COMPANIES_CURSOR = "companies";
+const CursorShape = z.tuple([cursorDatetime, z.uuid()]);
 
 const escapeLike = (value: string) => value.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 
@@ -101,19 +91,8 @@ export function companyRoutes(db: Db, now: () => Date = () => new Date()) {
         );
       }
       if (cursor) {
-        const decoded = decodeCursor(cursor);
-        if (!decoded) {
-          return c.json(
-            {
-              error: "invalid_request" as const,
-              issues: [{ path: ["cursor"], message: "bad cursor" }],
-            },
-            400,
-          );
-        }
-        filters.push(
-          sql`(${seenAtMs}, ${companies.id}) < (${decoded.at.toISOString()}::timestamptz, ${decoded.id}::uuid)`,
-        );
+        const [at, id] = decodeCursor(COMPANIES_CURSOR, cursor, CursorShape);
+        filters.push(sql`(${seenAtMs}, ${companies.id}) < (${at}::timestamptz, ${id}::uuid)`);
       }
       const rows = await db
         .select({
@@ -131,9 +110,11 @@ export function companyRoutes(db: Db, now: () => Date = () => new Date()) {
         .where(and(...filters))
         .orderBy(desc(seenAtMs), desc(companies.id))
         .limit(limit + 1);
-      const page = rows.slice(0, limit);
-      const last = page.at(-1);
-      const items: CompanyRow[] = page.map((r) => ({
+      const page = takePage(rows, limit, COMPANIES_CURSOR, (r) => [
+        r.lastSeenAt.toISOString(),
+        r.id,
+      ]);
+      const items: CompanyRow[] = page.items.map((r) => ({
         id: r.id,
         domain: r.domain,
         name: r.name,
@@ -141,9 +122,7 @@ export function companyRoutes(db: Db, now: () => Date = () => new Date()) {
         signalCount: r.signalCount,
         lastEnrichedAt: r.lastEnrichedAt?.toISOString() ?? null,
       }));
-      const nextCursor =
-        rows.length > limit && last ? encodeCursor(last.lastSeenAt, last.id) : null;
-      return c.json({ items, nextCursor }, 200);
+      return c.json({ items, nextCursor: page.nextCursor }, 200);
     })
 
     .openapi(detailRoute, async (c) => {

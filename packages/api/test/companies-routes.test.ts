@@ -4,6 +4,7 @@ import { DEFAULT_FILTERS } from "@willy/shared";
 import { eq, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import { companies, companyPages, companySources, jobs, signals, sources } from "../src/db/schema";
+import { encodeCursor } from "../src/pagination";
 import { testApp } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
@@ -84,10 +85,47 @@ describe("company routes", () => {
     expect((await get<CompanyList>("/companies?q=_100%25")).items).toHaveLength(1);
     expect((await get<CompanyList>("/companies?q=%25")).items).toHaveLength(1);
     expect((await app.request("/companies?cursor=nope")).status).toBe(400);
-    const crafted = Buffer.from(`+010000-01-01T00:00:00.000Z|${a.id}`).toString("base64url");
-    expect((await app.request(`/companies?cursor=${crafted}`)).status).toBe(400);
     expect((await get<CompanyList>("/companies?q=")).items).toHaveLength(3);
     expect((await get<CompanyList>("/companies?q=%20")).items).toHaveLength(3);
+  });
+
+  test("a cursor with a date Postgres cannot hold is 400", async () => {
+    const id = "6f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f";
+    for (const at of ["0000-01-01T00:00:00.000Z", "2026-02-31T00:00:00.000Z"]) {
+      const res = await app.request(`/companies?cursor=${encodeCursor("companies", [at, id])}`);
+      expect(res.status).toBe(400);
+    }
+  });
+
+  test("a bad cursor is 400 invalid_request with path cursor", async () => {
+    const res = await app.request("/companies?cursor=nonsense");
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: "invalid_request",
+      issues: [{ path: ["cursor"], message: "bad cursor" }],
+    });
+  });
+
+  test("paging /companies with limit 2 visits every company once, in order", async () => {
+    const shared = new Date(NOW.getTime() - 86_400_000);
+    await addCompany("loman.example", "Loman Brothers", NOW);
+    await addCompany("charley.example", "Charley & Sons", shared);
+    await addCompany("biff.example", "Biff Supplies", shared);
+    await addCompany("happy.example", "Happy Trading", new Date(shared.getTime() - 1000));
+    await addCompany("linda.example", "Linda Works", new Date(shared.getTime() - 2000));
+    const expected = await db
+      .select({ domain: companies.domain })
+      .from(companies)
+      .orderBy(sql`last_seen_at desc, id desc`);
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const page: CompanyList = await get(`/companies?limit=2${cursor ? `&cursor=${cursor}` : ""}`);
+      seen.push(...page.items.map((i) => i.domain));
+      cursor = page.nextCursor;
+    } while (cursor);
+    expect(seen).toEqual(expected.map((r) => r.domain));
+    expect(seen).toHaveLength(5);
   });
 
   test("pagination does not skip or repeat rows with microsecond ties", async () => {
