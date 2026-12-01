@@ -9,6 +9,7 @@ import {
 import { type ChangeEvent, type FormEvent, useEffect, useState } from "react";
 import { failureLines, guarded, issueLine, uniq, unwrap } from "../api";
 import { useClient } from "../client-context";
+import { relativeTime } from "../format";
 
 const QUEUED_MS = 60_000;
 const TICK_MS = 5000;
@@ -159,14 +160,6 @@ function validateEdit(kind: Kind, f: EditState, initial: EditState) {
   }
   if (FILTER_KEYS.some((k) => f[k] !== initial[k])) changed.filters = all.filters;
   return { body: changed };
-}
-
-/** "5m ago", "2h ago", "3d ago". */
-function relativeTime(iso: string, now: number) {
-  const minutes = Math.max(0, Math.floor((now - Date.parse(iso)) / 60_000));
-  if (minutes < 60) return `${minutes}m ago`;
-  if (minutes < 1440) return `${Math.floor(minutes / 60)}h ago`;
-  return `${Math.floor(minutes / 1440)}d ago`;
 }
 
 function LastRun({ run, now }: { run: SourceView["lastRun"]; now: number }) {

@@ -117,3 +117,26 @@ button.danger {
   flex: 1;
   font-family: monospace;
 }
+.badge {
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  background: #e5e5ea;
+}
+.badge.strong {
+  background: #d1f2d9;
+  color: #248a3d;
+}
+.badge.medium {
+  background: #fff1c2;
+}
+.facts div {
+  display: flex;
+  gap: 0.5rem;
+}
+.facts dt {
+  font-weight: 600;
+}
+.facts dd {
+  margin: 0;
+}

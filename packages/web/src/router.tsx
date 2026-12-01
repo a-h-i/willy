@@ -6,6 +6,8 @@ import {
   Outlet,
   redirect,
 } from "@tanstack/react-router";
+import { CompaniesScreen } from "./routes/companies";
+import { CompanyScreen } from "./routes/company";
 import { JobsScreen } from "./routes/jobs";
 import { ServicesScreen } from "./routes/services";
 import { SourcesScreen } from "./routes/sources";
@@ -16,6 +18,7 @@ function Layout() {
     <div className="layout">
       <nav className="nav">
         <h1>willy</h1>
+        <Link to="/companies">Companies</Link>
         <Link to="/sources">Sources</Link>
         <Link to="/services">Services</Link>
         <Link to="/workers">Workers</Link>
@@ -33,8 +36,18 @@ const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
   beforeLoad: () => {
-    throw redirect({ to: "/services" });
+    throw redirect({ to: "/companies" });
   },
+});
+const companiesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/companies",
+  component: CompaniesScreen,
+});
+const companyRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/companies/$id",
+  component: CompanyScreen,
 });
 const servicesRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -59,6 +72,8 @@ const jobsRoute = createRoute({
 
 const routeTree = rootRoute.addChildren([
   indexRoute,
+  companiesRoute,
+  companyRoute,
   sourcesRoute,
   servicesRoute,
   workersRoute,
