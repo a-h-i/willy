@@ -246,11 +246,11 @@ describe("sweepRules", () => {
     const silent = await createCompany("silent.example", "Silent Co");
     await storeSignals(loman.id, [mx("Google")]);
 
-    expect(await sweepRules(db, fromNow(1_000), silentLogger)).toBe(1);
+    expect(await sweepRules(db, fromNow(1_000))).toBe(1);
 
     expect(await resultsOf(loman.id)).toEqual([{ serviceId: mail, score: 30, passed: true }]);
     expect(await leadOf(silent.id)).toBeUndefined();
-    expect(await sweepRules(db, fromNow(1_000), silentLogger)).toBe(0);
+    expect(await sweepRules(db, fromNow(1_000))).toBe(0);
   });
 
   test("reactivating a service evaluates it on the next sweep", async () => {
@@ -261,11 +261,11 @@ describe("sweepRules", () => {
     await evaluate(loman.id, fromNow(-60_000));
 
     await updateService(db, "mail", { ...input, active: false });
-    expect(await sweepRules(db, fromNow(-40_000), silentLogger)).toBe(1);
+    expect(await sweepRules(db, fromNow(-40_000))).toBe(1);
     expect(await resultsOf(loman.id)).toEqual([]);
 
     await updateService(db, "mail", input);
-    expect(await sweepRules(db, fromNow(-20_000), silentLogger)).toBe(1);
+    expect(await sweepRules(db, fromNow(-20_000))).toBe(1);
     expect(await resultsOf(loman.id)).toEqual([{ serviceId: mail, score: 30, passed: true }]);
   });
 
@@ -284,7 +284,7 @@ describe("sweepRules", () => {
     });
     expect((await resultsOf(loman.id))[0]?.score).toBe(30);
 
-    expect(await sweepRules(db, fromNow(120_000), silentLogger)).toBe(1);
+    expect(await sweepRules(db, fromNow(120_000))).toBe(1);
     expect((await resultsOf(loman.id))[0]?.score).toBe(5);
   });
 });
@@ -312,7 +312,7 @@ describe("evaluation failures in an applier", () => {
     expect(await db.select().from(signals).where(eq(signals.companyId, loman.id))).toHaveLength(1);
     expect(await resultsOf(loman.id)).toEqual([]);
 
-    expect(await sweepRules(db, fromNow(1_000), silentLogger)).toBe(1);
+    expect(await sweepRules(db, fromNow(1_000))).toBe(1);
     expect(await resultsOf(loman.id)).toEqual([{ serviceId: mail, score: 30, passed: true }]);
   });
 
@@ -337,7 +337,7 @@ describe("evaluation failures in an applier", () => {
     }
     expect(await resultsOf(loman.id)).toEqual([{ serviceId: mail, score: 0, passed: false }]);
 
-    expect(await sweepRules(db, fromNow(1_000), silentLogger)).toBe(1);
+    expect(await sweepRules(db, fromNow(1_000))).toBe(1);
     expect(await resultsOf(loman.id)).toEqual([{ serviceId: mail, score: 30, passed: true }]);
   });
 });

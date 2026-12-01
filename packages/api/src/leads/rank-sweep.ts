@@ -1,7 +1,7 @@
-import type { Logger } from "@willy/shared/log";
 import { asc, eq, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { companies, leads } from "../db/schema";
+import { type IssueRecorder, noIssues, recordSweepFailure } from "../issues/record";
 import { getRankEpoch } from "../settings/repo";
 import { refreshLead } from "./refresh";
 
@@ -11,7 +11,7 @@ const SCORED_STALE_MS = 86_400_000;
 export async function sweepLeadRanks(
   db: Db,
   now: Date,
-  logger: Logger,
+  issues: IssueRecorder = noIssues,
   limit = 200,
 ): Promise<number> {
   const epoch = await getRankEpoch(db);
@@ -42,7 +42,7 @@ export async function sweepLeadRanks(
       });
       if (done) refreshed++;
     } catch (err) {
-      logger.error({ err, domain: company.domain }, "rank sweep: refresh failed");
+      await recordSweepFailure(issues, "sweep:rank", company.domain, err);
     }
   }
   return refreshed;

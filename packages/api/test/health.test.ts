@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { captureLogs, testApp } from "./helpers";
+import { issueRecorder } from "../src/issues/record";
+import { captureLogs, testApp, testDb } from "./helpers";
 
 describe("app bootstrap", () => {
   test("GET /health reports ok", async () => {
@@ -65,7 +66,7 @@ describe("error responses", () => {
 
   test("an unexpected error answers 500 JSON and is logged", async () => {
     const logs = captureLogs();
-    const { app } = await testApp({ logger: logs.logger });
+    const { app } = await testApp({ issues: issueRecorder(await testDb(), logs.logger) });
     app.get("/boom", () => {
       throw new Error("boom");
     });

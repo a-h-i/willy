@@ -7,7 +7,6 @@ import {
   type Signal,
   signalKey,
 } from "@willy/shared";
-import { silentLogger } from "@willy/shared/log";
 import { and, eq, isNull } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import {
@@ -20,6 +19,7 @@ import {
   signalFirstSeen,
   signals,
 } from "../src/db/schema";
+import { issueRecorder } from "../src/issues/record";
 import { claim, complete, enqueue } from "../src/jobs/queue";
 import { enqueueFit, HIGH_PRIORITY } from "../src/qualify/enqueue";
 import { sweepSettledFits } from "../src/qualify/sweep";
@@ -137,7 +137,7 @@ async function leadOf(companyId: string) {
 }
 
 function sweep(now = t) {
-  return sweepSettledFits(db, now, silentLogger);
+  return sweepSettledFits(db, now);
 }
 
 /** Leases the company's fit job and completes it with the given model output. */
@@ -554,7 +554,7 @@ describe("fit locks", () => {
     );
     await locked;
     const logs = captureLogs();
-    const sweeping = sweepSettledFits(db, later, logs.logger);
+    const sweeping = sweepSettledFits(db, later, issueRecorder(db, logs.logger));
     await Bun.sleep(200);
     release();
 

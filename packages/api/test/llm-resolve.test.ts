@@ -273,7 +273,7 @@ describe("LLM task resolved at lease time", () => {
     const leased = await oldShapeFit("leased", "fit:old:leased", serviceId);
     await runMigration0008();
 
-    expect(await reapExpired(db, { now: new Date(t.getTime() + 120_000) })).toBe(1);
+    expect(await reapExpired(db, { now: new Date(t.getTime() + 120_000) })).toHaveLength(1);
     const later = new Date(t.getTime() + 3_600_000);
     const claimed = await claim(db, workerId, LLM_CAPS, 1, 60, {
       now: later,

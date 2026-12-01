@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { captureLogs, testApp } from "./helpers";
+import { issueRecorder } from "../src/issues/record";
+import { captureLogs, testApp, testDb } from "./helpers";
 
 const UNKNOWN_ID = "00000000-0000-4000-8000-000000000000";
 
@@ -36,7 +37,10 @@ describe("request log", () => {
 
   test("a failing route logs at error with the request id, and the response carries x-request-id", async () => {
     const logs = captureLogs("info");
-    const { app } = await testApp({ logger: logs.logger });
+    const { app } = await testApp({
+      logger: logs.logger,
+      issues: issueRecorder(await testDb(), logs.logger),
+    });
     app.get("/boom", () => {
       throw new Error("boom");
     });
@@ -47,7 +51,7 @@ describe("request log", () => {
     expect(reqId).toBeTruthy();
     const records = logs.records();
     expect(records).toMatchObject([
-      { level: 50, reqId, msg: "unhandled error", err: { message: "boom" } },
+      { level: 50, reqId, kind: "http", msg: "boom", err: { message: "boom" } },
       { level: 50, reqId, msg: "request", status: 500 },
     ]);
   });

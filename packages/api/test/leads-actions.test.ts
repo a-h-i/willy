@@ -307,11 +307,11 @@ describe("setFlag", () => {
   test("flagging the signal a disqualify rule matched queues the service's fit on the next sweep", async () => {
     const web = await createService("web", [MX_GOOGLE, NO_RAILS]);
     const c = await company("loman.example", [MX, RAILS]);
-    expect(await sweepSettledFits(db, now, silentLogger)).toBe(0);
+    expect(await sweepSettledFits(db, now)).toBe(0);
 
     await setFlag(db, c.id, signalKey(RAILS), true, later(1));
 
-    expect(await sweepSettledFits(db, later(2), silentLogger)).toBe(1);
+    expect(await sweepSettledFits(db, later(2))).toBe(1);
     expect((await fitJobs()).map((j) => j.idempotencyKey)).toEqual([`fit:${c.id}:${web}`]);
   });
 

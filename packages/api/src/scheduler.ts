@@ -3,7 +3,9 @@ import { and, asc, eq, lte, or, sql } from "drizzle-orm";
 import type { Db } from "./db/client";
 import { companies, settings, sources } from "./db/schema";
 import { startEnrichment } from "./enrich/chain";
-import { enqueue, JobValidationError, reapExpired, type Tx } from "./jobs/queue";
+import { errorMessage, type IssueRecorder, noIssues, recordExpiredLeases } from "./issues/record";
+import { sweepIssues } from "./issues/sweep";
+import { type EndedAttempt, enqueue, JobValidationError, reapExpired, type Tx } from "./jobs/queue";
 import { sweepLeadRanks } from "./leads/rank-sweep";
 import { sweepSettledFits } from "./qualify/sweep";
 import { sweepRules } from "./rules/sweep";
@@ -15,13 +17,25 @@ const REFRESH_AFTER_DAYS = 30;
 const REFRESH_DAILY_CAP = 50;
 const LAST_REFRESH_DAY = "lastRefreshDay";
 
+/** A source skipped because its run payload is invalid. */
+export interface InvalidSource {
+  sourceId: string;
+  error: string;
+}
+
 export interface TickResult {
   sourcesQueued: number;
   reaped: number;
   refreshed: number;
+  expired: EndedAttempt[];
+  invalidSources: InvalidSource[];
 }
 
-async function queueDueSources(tx: Tx, now: Date, logger: Logger): Promise<number> {
+async function queueDueSources(
+  tx: Tx,
+  now: Date,
+  logger: Logger,
+): Promise<{ queued: number; invalid: InvalidSource[] }> {
   const due = await tx
     .select({ id: sources.id, kind: sources.kind, config: sources.config })
     .from(sources)
@@ -38,6 +52,7 @@ async function queueDueSources(tx: Tx, now: Date, logger: Logger): Promise<numbe
       ),
     );
   let queued = 0;
+  const invalid: InvalidSource[] = [];
   for (const source of due) {
     try {
       const { created } = await enqueue(
@@ -52,9 +67,10 @@ async function queueDueSources(tx: Tx, now: Date, logger: Logger): Promise<numbe
     } catch (err) {
       if (!(err instanceof JobValidationError)) throw err;
       logger.warn({ err, sourceId: source.id }, "scheduler: source has an invalid run payload");
+      invalid.push({ sourceId: source.id, error: err.message });
     }
   }
-  return queued;
+  return { queued, invalid };
 }
 
 async function refreshStaleCompanies(tx: Tx, now: Date): Promise<number> {
@@ -88,11 +104,19 @@ export async function tick(db: Db, now: Date, logger: Logger = silentLogger): Pr
     const [lock] = await tx.execute<{ locked: boolean }>(
       sql`SELECT pg_try_advisory_xact_lock(${SCHEDULER_LOCK_KEY}::bigint) AS locked`,
     );
-    if (!lock?.locked) return { sourcesQueued: 0, reaped: 0, refreshed: 0 };
-    const sourcesQueued = await queueDueSources(tx, now, logger);
-    const reaped = await reapExpired(tx, { now });
+    if (!lock?.locked) {
+      return { sourcesQueued: 0, reaped: 0, refreshed: 0, expired: [], invalidSources: [] };
+    }
+    const sources = await queueDueSources(tx, now, logger);
+    const expired = await reapExpired(tx, { now });
     const refreshed = await refreshStaleCompanies(tx, now);
-    return { sourcesQueued, reaped, refreshed };
+    return {
+      sourcesQueued: sources.queued,
+      reaped: expired.length,
+      refreshed,
+      expired,
+      invalidSources: sources.invalid,
+    };
   });
 }
 
@@ -100,32 +124,70 @@ export interface SweepResult {
   rulesEvaluated: number;
   fitsQueued: number;
   ranksRefreshed: number;
+  issuesResolved: number;
+  issuesDeleted: number;
 }
 
-/** Runs the per-company sweeps that follow a tick, each company in its own transaction. */
-export async function runSweeps(db: Db, now: Date, logger: Logger): Promise<SweepResult> {
-  const rulesEvaluated = await sweepRules(db, now, logger);
-  const fitsQueued = await sweepSettledFits(db, now, logger);
-  const ranksRefreshed = await sweepLeadRanks(db, now, logger);
-  return { rulesEvaluated, fitsQueued, ranksRefreshed };
+/** Runs the per-company sweeps that follow a tick, each company in its own transaction, then the issue retention sweep. */
+export async function runSweeps(
+  db: Db,
+  now: Date,
+  issues: IssueRecorder = noIssues,
+): Promise<SweepResult> {
+  const rulesEvaluated = await sweepRules(db, now, issues);
+  const fitsQueued = await sweepSettledFits(db, now, issues);
+  const ranksRefreshed = await sweepLeadRanks(db, now, issues);
+  const retention = await sweepIssues(db, now);
+  return {
+    rulesEvaluated,
+    fitsQueued,
+    ranksRefreshed,
+    issuesResolved: retention.resolved,
+    issuesDeleted: retention.deleted,
+  };
+}
+
+/** Records what a committed tick reaped or skipped. */
+async function recordTick(issues: IssueRecorder, result: TickResult): Promise<void> {
+  await recordExpiredLeases(issues, result.expired);
+  for (const { sourceId, error } of result.invalidSources) {
+    await issues.record({
+      level: "warning",
+      source: "api",
+      kind: "scheduler:source",
+      message: `source has an invalid run payload: ${error}`,
+      detail: { sourceId },
+    });
+  }
 }
 
 /** Runs a tick and its sweeps now and then every interval, skipping a run while the previous one runs. */
 export function startScheduler(
   db: Db,
-  opts: { intervalMs?: number; now?: () => Date; logger?: Logger } = {},
+  opts: { intervalMs?: number; now?: () => Date; logger?: Logger; issues?: IssueRecorder } = {},
 ): { stop(): void } {
-  const { intervalMs = 30_000, now = () => new Date(), logger = silentLogger } = opts;
+  const {
+    intervalMs = 30_000,
+    now = () => new Date(),
+    logger = silentLogger,
+    issues = noIssues,
+  } = opts;
   let running = false;
   const run = async () => {
     if (running) return;
     running = true;
     try {
       const at = now();
-      await tick(db, at, logger);
-      await runSweeps(db, at, logger);
+      await recordTick(issues, await tick(db, at, logger));
+      await runSweeps(db, at, issues);
     } catch (err) {
-      logger.error({ err }, "scheduler tick failed");
+      await issues.record({
+        level: "error",
+        source: "api",
+        kind: "scheduler",
+        message: errorMessage(err),
+        err,
+      });
     } finally {
       running = false;
     }

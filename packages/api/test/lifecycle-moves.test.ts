@@ -7,7 +7,6 @@ import {
   type Transition,
   TransitionRequestSchema,
 } from "@willy/shared";
-import { silentLogger } from "@willy/shared/log";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import type { z } from "zod";
 import type { Db } from "../src/db/client";
@@ -379,7 +378,7 @@ describe("user moves", () => {
     const wagner = await company("wagner.example");
     await move(loman, { to: "disqualified" }, at(1));
 
-    expect(await sweepSettledFits(db, at(2), silentLogger)).toBe(1);
+    expect(await sweepSettledFits(db, at(2))).toBe(1);
     const queued = await db.select({ key: jobs.idempotencyKey }).from(jobs);
     expect(queued.map((j) => j.key?.split(":")[1])).toEqual([wagner]);
 

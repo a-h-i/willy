@@ -123,7 +123,9 @@ describe("job queue", () => {
     const { id } = await enqueue(db, "ping", { message: "x" }, at());
     await claimOne(w1);
     advance(61);
-    expect(await reapExpired(db, at())).toBe(1);
+    expect(await reapExpired(db, at())).toEqual([
+      { id, type: "ping", failed: false, error: "lease expired" },
+    ]);
     expect(await jobRow(id)).toMatchObject({ status: "queued", lastError: "lease expired" });
     expect(await claim(db, w2, ["job:ping"], 5, 60, at())).toEqual([]);
     advance(20);
@@ -137,7 +139,7 @@ describe("job queue", () => {
     advance(50);
     expect(await heartbeat(db, job.id, job.leaseToken, 60, at())).toBe("ok");
     advance(50);
-    expect(await reapExpired(db, at())).toBe(0);
+    expect(await reapExpired(db, at())).toEqual([]);
     advance(11);
     expect(await heartbeat(db, job.id, job.leaseToken, 60, at())).toBe("lost");
   });
@@ -190,7 +192,12 @@ describe("job queue", () => {
   test("failed attempt is retried after backoff", async () => {
     const { id } = await enqueue(db, "ping", { message: "x" }, at());
     const job = await claimOne(w1);
-    expect(await fail(db, id, job.leaseToken, "boom", at())).toBe("ok");
+    expect(await fail(db, id, job.leaseToken, "boom", at())).toEqual({
+      id,
+      type: "ping",
+      failed: false,
+      error: "boom",
+    });
     const row = await jobRow(id);
     expect(row).toMatchObject({ status: "queued", lastError: "boom", leaseToken: null });
     expect(row.runAfter.toISOString()).toBe("2026-12-01T10:00:20.000Z");
@@ -202,7 +209,9 @@ describe("job queue", () => {
     for (let i = 1; i <= 5; i++) {
       const job = await claimOne(w1);
       expect(job.attempt).toBe(i);
-      expect(await fail(db, id, job.leaseToken, `boom ${i}`, at())).toBe("ok");
+      expect(await fail(db, id, job.leaseToken, `boom ${i}`, at())).toMatchObject({
+        failed: i === 5,
+      });
       advance(600);
     }
     expect(await jobRow(id)).toMatchObject({ status: "failed", attempts: 5, lastError: "boom 5" });
@@ -220,7 +229,8 @@ describe("job queue", () => {
   test("invalid result fails the attempt", async () => {
     const { id } = await enqueue(db, "ping", { message: "x" }, at());
     const job = await claimOne(w1);
-    expect(await complete(db, id, job.leaseToken, { echoed: 1 }, noop, at())).toBe("invalid");
+    const outcome = await complete(db, id, job.leaseToken, { echoed: 1 }, noop, at());
+    expect(outcome).toMatchObject({ invalid: { id, type: "ping", failed: false } });
     const row = await jobRow(id);
     expect(row.status).toBe("queued");
     expect(row.lastError).toContain("echoed");
@@ -285,7 +295,7 @@ describe("job queue", () => {
   test("expedited re-enqueue makes a backed-off job due now; plain re-enqueue keeps its backoff", async () => {
     const { id } = await enqueue(db, "ping", { message: "a" }, { ...at(), idempotencyKey: "k" });
     const job = await claimOne(w1);
-    expect(await fail(db, id, job.leaseToken, "boom", at())).toBe("ok");
+    expect(await fail(db, id, job.leaseToken, "boom", at())).toMatchObject({ id });
     const backedOff = (await jobRow(id)).runAfter;
     expect(backedOff.getTime()).toBeGreaterThan(t.getTime());
 

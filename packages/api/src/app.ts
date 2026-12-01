@@ -6,10 +6,12 @@ import { allowedHosts } from "./config";
 import type { Db } from "./db/client";
 import { hostGuard } from "./host-guard";
 import { newRouter } from "./http";
+import { errorMessage, type IssueRecorder, noIssues } from "./issues/record";
+import { issueRoutes } from "./issues/routes";
 import { jobRoutes } from "./jobs/routes";
 import { leadRoutes } from "./leads/routes";
 import { BadCursorError } from "./pagination";
-import { requestLog, requestLogger } from "./request-log";
+import { requestLog } from "./request-log";
 import { serviceRoutes } from "./services/routes";
 import { settingsRoutes } from "./settings/routes";
 import { sourceRoutes } from "./sources/routes";
@@ -24,6 +26,7 @@ export interface AppDeps {
   allowedHosts?: string[];
   leaseSeconds?: number;
   logger?: Logger;
+  issues?: IssueRecorder;
 }
 
 export function createApp({
@@ -33,9 +36,10 @@ export function createApp({
   allowedHosts: hosts,
   leaseSeconds,
   logger = silentLogger,
+  issues = noIssues,
 }: AppDeps) {
   const app = newRouter();
-  app.onError((err, c) => {
+  app.onError(async (err, c) => {
     if (err instanceof HTTPException) {
       return c.json({ error: "invalid_request", issues: [{ message: err.message }] }, err.status);
     }
@@ -45,7 +49,16 @@ export function createApp({
         400,
       );
     }
-    requestLogger(c, logger).error({ err }, "unhandled error");
+    const { method, routePath: route } = c.req;
+    await issues.record({
+      level: "error",
+      source: "api",
+      kind: "http",
+      message: errorMessage(err),
+      scope: `${method} ${route}`,
+      detail: { method, route, reqId: c.get("reqId" as never) ?? "" },
+      err,
+    });
     return c.json({ error: "internal" }, 500);
   });
   app.notFound((c) => c.json({ error: "not_found" }, 404));
@@ -61,7 +74,8 @@ export function createApp({
     .route("/", settingsRoutes(db, now))
     .route("/", sourceRoutes(db, now))
     .route("/", companyRoutes(db, now))
-    .route("/", jobRoutes(db, now, { leaseSeconds, logger }));
+    .route("/", issueRoutes(db, now))
+    .route("/", jobRoutes(db, now, { leaseSeconds, logger, issues }));
 
   app.doc("/openapi.json", {
     openapi: "3.1.0",

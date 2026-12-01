@@ -6,7 +6,6 @@ import {
   type Signal,
   signalKey,
 } from "@willy/shared";
-import { silentLogger } from "@willy/shared/log";
 import { eq, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import {
@@ -19,6 +18,7 @@ import {
   signals,
   sources,
 } from "../src/db/schema";
+import { issueRecorder } from "../src/issues/record";
 import { claim, complete, enqueue } from "../src/jobs/queue";
 import { setFlag } from "../src/leads/actions";
 import { sweepLeadRanks } from "../src/leads/rank-sweep";
@@ -234,7 +234,7 @@ describe("refreshLead", () => {
   test("storing a fit refreshes the lead", async () => {
     const serviceId = await createService();
     const loman = await company("loman.example");
-    await sweepSettledFits(db, t, silentLogger);
+    await sweepSettledFits(db, t);
     const { token } = await createWorkerToken(db, "w1");
     const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
     const claimed = await app.request("/jobs/claim", {
@@ -319,7 +319,7 @@ describe("sweepLeadRanks", () => {
     const logs = captureLogs();
     let refreshed: number;
     try {
-      refreshed = await sweepLeadRanks(db, t, logs.logger);
+      refreshed = await sweepLeadRanks(db, t, issueRecorder(db, logs.logger));
     } finally {
       await db.execute(sql`DROP TRIGGER fail_for_broken ON leads`);
       await db.execute(sql`DROP FUNCTION fail_for_broken()`);
@@ -335,7 +335,7 @@ describe("sweepLeadRanks", () => {
     const serviceId = await createService();
     const loman = await company("loman.example");
     await fitted(loman, serviceId);
-    expect(await sweepLeadRanks(db, new Date(t.getTime() + 30_000), silentLogger)).toBe(0);
+    expect(await sweepLeadRanks(db, new Date(t.getTime() + 30_000))).toBe(0);
 
     clock = new Date(t.getTime() + 60_000);
     const defaults = RankingWeightsSchema.parse({});
@@ -345,7 +345,7 @@ describe("sweepLeadRanks", () => {
     });
     expect(res.status).toBe(200);
 
-    expect(await sweepLeadRanks(db, new Date(t.getTime() + 120_000), silentLogger)).toBe(1);
+    expect(await sweepLeadRanks(db, new Date(t.getTime() + 120_000))).toBe(1);
     expect((await leadOf(loman)).score).toBe(40);
   });
 
@@ -358,7 +358,7 @@ describe("sweepLeadRanks", () => {
     const res = await put("/services/mail", { ...MAIL, priorityWeight: 0.5 });
     expect(res.status).toBe(200);
 
-    expect(await sweepLeadRanks(db, new Date(t.getTime() + 120_000), silentLogger)).toBe(1);
+    expect(await sweepLeadRanks(db, new Date(t.getTime() + 120_000))).toBe(1);
     expect((await leadOf(loman)).score).toBe(40);
   });
 
@@ -369,7 +369,7 @@ describe("sweepLeadRanks", () => {
     await fitted(stale, serviceId, [MX_KEY], new Date(t.getTime() - 25 * HOUR));
     await fitted(fresh, serviceId, [MX_KEY], new Date(t.getTime() - 23 * HOUR));
 
-    expect(await sweepLeadRanks(db, t, silentLogger)).toBe(1);
+    expect(await sweepLeadRanks(db, t)).toBe(1);
     expect((await leadOf(stale)).rankedAt).toEqual(t);
     expect((await leadOf(fresh)).rankedAt).toEqual(new Date(t.getTime() - 23 * HOUR));
   });
@@ -435,7 +435,7 @@ describe("rank inputs that change outside a rule evaluation", () => {
     const res = await app.request(`/sources/${light}`, { method: "DELETE" });
     expect(res.status).toBe(204);
 
-    expect(await sweepLeadRanks(db, new Date(t.getTime() + 120_000), silentLogger)).toBe(1);
+    expect(await sweepLeadRanks(db, new Date(t.getTime() + 120_000))).toBe(1);
     expect((await leadOf(loman)).score).toBe(80);
   });
 
@@ -456,7 +456,7 @@ describe("rank inputs that change outside a rule evaluation", () => {
     const res = await put(`/sources/${light}`, { weight: 1 });
     expect(res.status).toBe(200);
 
-    expect(await sweepLeadRanks(db, new Date(t.getTime() + 180_000), silentLogger)).toBe(1);
+    expect(await sweepLeadRanks(db, new Date(t.getTime() + 180_000))).toBe(1);
     expect((await leadOf(loman)).score).toBe(80);
   });
 });

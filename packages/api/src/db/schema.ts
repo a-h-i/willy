@@ -4,6 +4,8 @@ import type {
   EnrichStep,
   Factor,
   Filters,
+  IssueLevel,
+  IssueSource,
   LeadStatus,
   PageKind,
   Rule,
@@ -406,4 +408,23 @@ export const feedbackEvents = pgTable(
     createdAt: timestamptz("created_at").notNull().defaultNow(),
   },
   (t) => [index("feedback_events_company_id_idx").on(t.companyId)],
+);
+
+export const issues = pgTable(
+  "issues",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    fingerprint: text("fingerprint").notNull().unique(),
+    level: text("level").$type<IssueLevel>().notNull(),
+    source: text("source").$type<IssueSource>().notNull(),
+    kind: text("kind").notNull(),
+    title: text("title").notNull(),
+    lastMessage: text("last_message").notNull(),
+    detail: jsonb("detail").$type<Record<string, string>>().notNull().default({}),
+    count: integer("count").notNull(),
+    firstSeenAt: timestamptzMs("first_seen_at").notNull(),
+    lastSeenAt: timestamptzMs("last_seen_at").notNull(),
+    resolvedAt: timestamptzMs("resolved_at"),
+  },
+  (t) => [index("issues_resolved_last_seen_idx").on(t.resolvedAt, desc(t.lastSeenAt), desc(t.id))],
 );

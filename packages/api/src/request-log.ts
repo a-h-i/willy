@@ -1,20 +1,20 @@
 import type { Logger } from "@willy/shared/log";
-import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
 import type { WorkerEnv } from "./workers/auth";
 
 export interface LogEnv {
-  Variables: { log: Logger };
+  Variables: { log: Logger; reqId: string };
 }
 
 const REQUEST_ID = /^[\w.-]{1,128}$/;
 const QUIET_ROUTE = /^\/(health|jobs\/claim|jobs\/:id\/)/;
 
-/** Sets `x-request-id` and `c.var.log`, and logs one `request` line per finished request. */
+/** Sets `x-request-id`, `c.var.reqId` and `c.var.log`, and logs one `request` line per finished request. */
 export function requestLog(logger: Logger) {
   return createMiddleware<LogEnv>(async (c, next) => {
     const incoming = c.req.header("x-request-id");
     const reqId = incoming && REQUEST_ID.test(incoming) ? incoming : crypto.randomUUID();
+    c.set("reqId", reqId);
     c.set("log", logger.child({ reqId }));
     c.header("x-request-id", reqId);
     const started = performance.now();
@@ -36,9 +36,4 @@ export function requestLog(logger: Logger) {
       "request",
     );
   });
-}
-
-/** The request-scoped logger set by `requestLog`, or `fallback` outside a logged request. */
-export function requestLogger(c: Context, fallback: Logger): Logger {
-  return (c.get("log" as never) as Logger | undefined) ?? fallback;
 }

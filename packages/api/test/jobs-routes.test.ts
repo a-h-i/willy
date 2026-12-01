@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import { jobs } from "../src/db/schema";
 import { newRouter } from "../src/http";
+import { issueRecorder } from "../src/issues/record";
 import { enqueue } from "../src/jobs/queue";
 import { jobRoutes } from "../src/jobs/routes";
 import { createWorkerToken } from "../src/workers/tokens";
@@ -244,7 +245,7 @@ describe("job routes", () => {
     failing.route(
       "/",
       jobRoutes(db, undefined, {
-        logger: logs.logger,
+        issues: issueRecorder(db, logs.logger),
         apply: {
           ping: async (tx) => {
             await tx.update(jobs).set({ lastError: "partial write" });

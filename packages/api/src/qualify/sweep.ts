@@ -1,8 +1,8 @@
 import { EnrichStepSchema } from "@willy/shared";
-import type { Logger } from "@willy/shared/log";
 import { and, asc, eq, isNull, type SQL, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { companies, fits, jobs, leads, ruleResults, services } from "../db/schema";
+import { type IssueRecorder, noIssues, recordSweepFailure } from "../issues/record";
 import type { DbOrTx, Tx } from "../jobs/queue";
 import { enqueueFit, lockFitJobs } from "./enqueue";
 
@@ -101,7 +101,7 @@ async function queueCompanyFits(tx: Tx, companyId: string, now: Date): Promise<n
 export async function sweepSettledFits(
   db: Db,
   now: Date,
-  logger: Logger,
+  issues: IssueRecorder = noIssues,
   limit = 50,
 ): Promise<number> {
   const due = await db
@@ -116,7 +116,7 @@ export async function sweepSettledFits(
     try {
       created += await db.transaction((tx) => queueCompanyFits(tx, company.id, now));
     } catch (err) {
-      logger.error({ err, domain: company.domain }, "fit sweep: queuing fits failed");
+      await recordSweepFailure(issues, "sweep:fits", company.domain, err);
     }
   }
   return created;

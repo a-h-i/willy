@@ -25,6 +25,14 @@ export interface CompletedJob {
   result: unknown;
 }
 
+/** A job attempt that ended without a result; `failed` when the job will not be retried. */
+export interface EndedAttempt {
+  id: string;
+  type: string;
+  failed: boolean;
+  error: string;
+}
+
 /** Seconds a claim or heartbeat leases a job for. */
 export const LEASE_SECONDS = 120;
 
@@ -51,6 +59,7 @@ export class JobValidationError extends Error {
 }
 
 const MAX_BACKOFF_SECONDS = 600;
+const LEASE_EXPIRED = "lease expired";
 const ENQUEUE_ATTEMPTS = 3;
 const MAX_PRIORITY = 1_000_000;
 const LLM_TASK_REQUIREMENTS = new Set<Capability>(LlmTaskSchema.options.map(llmTaskRequirement));
@@ -99,6 +108,14 @@ function endAttempt(error: string, now: Date) {
     updatedAt: now,
   };
 }
+
+/** The ended attempt as an update's returning columns. */
+const endedAttempt = {
+  id: jobs.id,
+  type: jobs.type,
+  failed: sql<boolean>`${jobs.status} = 'failed'`,
+  error: sql<string>`${jobs.lastError}`,
+};
 
 export interface EnqueueOptions extends Clock {
   idempotencyKey?: string;
@@ -180,6 +197,18 @@ export async function claim(
   leaseSeconds = LEASE_SECONDS,
   opts: ClaimOptions = {},
 ): Promise<ClaimedJob[]> {
+  return (await claimLeases(db, workerId, capabilities, max, leaseSeconds, opts)).jobs;
+}
+
+/** `claim`, plus the attempts it ended because an LLM job lacks its service context. */
+export async function claimLeases(
+  db: DbOrTx,
+  workerId: string,
+  capabilities: Capability[],
+  max: number,
+  leaseSeconds = LEASE_SECONDS,
+  opts: ClaimOptions = {},
+): Promise<{ jobs: ClaimedJob[]; ended: EndedAttempt[] }> {
   const now = opts.now ?? new Date();
   const resolver = await loadLlmResolver(db);
   const offered = [
@@ -222,6 +251,7 @@ export async function claim(
       a.createdAt.getTime() - b.createdAt.getTime(),
   );
   const claimed: ClaimedJob[] = [];
+  const ended: EndedAttempt[] = [];
   for (const row of rows) {
     const leaseToken = row.leaseToken as string;
     const job: ClaimedJob = {
@@ -240,12 +270,13 @@ export async function claim(
     }
     const context = LlmContextSchema.safeParse(row.payload);
     if (!context.success) {
-      await fail(db, row.id, leaseToken, "llm_context_missing", { now });
+      const outcome = await fail(db, row.id, leaseToken, "llm_context_missing", { now });
+      if (outcome !== "lost") ended.push(outcome);
       continue;
     }
     claimed.push({ ...job, llm: resolver.resolve(task, { serviceId: context.data.serviceId }) });
   }
-  return claimed;
+  return { jobs: claimed, ended };
 }
 
 export async function heartbeat(
@@ -282,7 +313,7 @@ export async function complete(
   result: unknown,
   apply: (tx: Tx, job: CompletedJob, now: Date) => Promise<void>,
   opts: LeaseGuard = {},
-): Promise<"ok" | "lost" | "invalid"> {
+): Promise<"ok" | "lost" | { invalid: EndedAttempt }> {
   const now = opts.now ?? new Date();
   return db.transaction(async (tx) => {
     const [job] = await tx
@@ -293,8 +324,13 @@ export async function complete(
     if (!job) return "lost";
     const parsed = definitionOf(job.type).result.safeParse(stripNul(result));
     if (!parsed.success) {
-      await tx.update(jobs).set(endAttempt(parsed.error.message, now)).where(eq(jobs.id, id));
-      return "invalid";
+      const [ended] = await tx
+        .update(jobs)
+        .set(endAttempt(parsed.error.message, now))
+        .where(eq(jobs.id, id))
+        .returning(endedAttempt);
+      if (!ended) throw new Error(`job ${id} vanished while locked`);
+      return { invalid: ended };
     }
     const stored = parsed.data;
     await apply(tx, { ...job, result: stored }, now);
@@ -319,28 +355,27 @@ export async function fail(
   leaseToken: string,
   error: string,
   opts: LeaseGuard = {},
-): Promise<"ok" | "lost"> {
+): Promise<EndedAttempt | "lost"> {
   const now = opts.now ?? new Date();
-  const rows = await db
+  const [ended] = await db
     .update(jobs)
     .set(endAttempt(error, now))
     .where(leaseHeld(id, leaseToken, now, opts.workerId))
-    .returning({ id: jobs.id });
-  return rows.length > 0 ? "ok" : "lost";
+    .returning(endedAttempt);
+  return ended ?? "lost";
 }
 
 /** Ends the attempt of every leased job whose lease expired, skipping rows a completion holds. */
-export async function reapExpired(db: DbOrTx, opts: Clock = {}): Promise<number> {
+export async function reapExpired(db: DbOrTx, opts: Clock = {}): Promise<EndedAttempt[]> {
   const now = opts.now ?? new Date();
   const expired = db
     .select({ id: jobs.id })
     .from(jobs)
     .where(and(eq(jobs.status, "leased"), lte(jobs.leaseExpiresAt, now)))
     .for("update", { skipLocked: true });
-  const rows = await db
+  return db
     .update(jobs)
-    .set(endAttempt("lease expired", now))
+    .set(endAttempt(LEASE_EXPIRED, now))
     .where(and(inArray(jobs.id, expired), eq(jobs.status, "leased"), lte(jobs.leaseExpiresAt, now)))
-    .returning({ id: jobs.id });
-  return rows.length;
+    .returning(endedAttempt);
 }

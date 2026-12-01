@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import type { Candidate, CandidateFacts, Rule } from "@willy/shared";
-import { silentLogger } from "@willy/shared/log";
 import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import {
@@ -287,11 +286,11 @@ describe("source run applier", () => {
     if (!loman) throw new Error("company not merged");
     await db.transaction((tx) => evaluateCompany(tx, loman.id, t));
     t = new Date(t.getTime() + DAY_MS);
-    expect(await sweepSettledFits(db, t, silentLogger)).toBe(0);
+    expect(await sweepSettledFits(db, t)).toBe(0);
 
     await runSource(yc, [cand("Loman", "loman.example", { teamSize: 30 })]);
 
-    expect(await sweepSettledFits(db, t, silentLogger)).toBe(1);
+    expect(await sweepSettledFits(db, t)).toBe(1);
     const fitKeys = (await db.select().from(jobs).where(eq(jobs.type, "qualify_fit"))).map(
       (j) => j.idempotencyKey,
     );

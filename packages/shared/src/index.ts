@@ -4,6 +4,7 @@ export * from "./citations";
 export * from "./companies";
 export * from "./facts";
 export * from "./fits";
+export * from "./issues";
 export * from "./jobs";
 export * from "./leads";
 export * from "./lifecycle";

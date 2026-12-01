@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { type Rule, type Service, signalKey } from "@willy/shared";
 import { silentLogger } from "@willy/shared/log";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import {
   companies,
+  issues,
   jobs,
   leads,
   ruleResults,
@@ -13,6 +14,7 @@ import {
   signals,
   sources,
 } from "../src/db/schema";
+import { issueRecorder } from "../src/issues/record";
 import { claim, enqueue } from "../src/jobs/queue";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { runSweeps, SCHEDULER_LOCK_KEY, startScheduler, tick } from "../src/scheduler";
@@ -188,8 +190,12 @@ describe("tick", () => {
       return tick(db, t, silentLogger);
     });
 
-    expect(skipped).toEqual({ sourcesQueued: 0, reaped: 0, refreshed: 0 });
-    expect(await tick(db, t, silentLogger)).toEqual({ sourcesQueued: 1, reaped: 1, refreshed: 1 });
+    expect(skipped).toMatchObject({ sourcesQueued: 0, reaped: 0, refreshed: 0, expired: [] });
+    expect(await tick(db, t, silentLogger)).toMatchObject({
+      sourcesQueued: 1,
+      reaped: 1,
+      refreshed: 1,
+    });
   });
 });
 
@@ -249,14 +255,14 @@ describe("runSweeps", () => {
     await db.insert(services).values(MAIL);
     const loman = await companyWithMail("loman.example");
     await db.transaction((tx) => evaluateCompany(tx, loman, fromNow(-60_000)));
-    await runSweeps(db, fromNow(-30_000), silentLogger);
+    await runSweeps(db, fromNow(-30_000));
     const jobsBefore = (await db.select().from(jobs)).length;
 
     await updateService(db, "mail", {
       ...MAIL,
       rules: [{ ...MX_GOOGLE, effect: { points: 10 } }],
     });
-    const swept = await runSweeps(db, fromNow(1_000), silentLogger);
+    const swept = await runSweeps(db, fromNow(1_000));
 
     expect(swept.rulesEvaluated).toBe(1);
     expect(await scoreOf(loman)).toEqual([10]);
@@ -267,10 +273,26 @@ describe("runSweeps", () => {
     await db.insert(services).values(MAIL);
     await companyWithMail("loman.example");
 
-    const swept = await runSweeps(db, fromNow(1_000), silentLogger);
+    const swept = await runSweeps(db, fromNow(1_000));
 
-    expect(swept).toEqual({ rulesEvaluated: 1, fitsQueued: 1, ranksRefreshed: 0 });
+    expect(swept).toMatchObject({ rulesEvaluated: 1, fitsQueued: 1, ranksRefreshed: 0 });
     expect(await db.select().from(jobs).where(eq(jobs.type, "qualify_fit"))).toHaveLength(1);
+  });
+
+  test("the sweeps end by resolving issues quiet for 14 days", async () => {
+    await issueRecorder(db, silentLogger, () => at(-15 * DAY_MS)).record({
+      level: "error",
+      source: "api",
+      kind: "http",
+      message: "boom",
+    });
+
+    const swept = await runSweeps(db, t);
+
+    expect(swept).toMatchObject({ issuesResolved: 1, issuesDeleted: 0 });
+    expect(await db.select({ resolvedAt: issues.resolvedAt }).from(issues)).toEqual([
+      { resolvedAt: t },
+    ]);
   });
 
   test("the sweeps end by ranking a lead never ranked", async () => {
@@ -281,7 +303,7 @@ describe("runSweeps", () => {
     if (!company) throw new Error("company not created");
     await db.insert(leads).values({ companyId: company.id, statusAt: t });
 
-    const swept = await runSweeps(db, t, silentLogger);
+    const swept = await runSweeps(db, t);
 
     expect(swept.ranksRefreshed).toBe(1);
     const [lead] = await db.select().from(leads).where(eq(leads.companyId, company.id));
@@ -305,7 +327,7 @@ describe("runSweeps", () => {
     `);
     const logs = captureLogs();
     try {
-      const swept = await runSweeps(db, fromNow(1_000), logs.logger);
+      const swept = await runSweeps(db, fromNow(1_000), issueRecorder(db, logs.logger));
       expect(swept.rulesEvaluated).toBe(1);
     } finally {
       await db.execute(sql`DROP TRIGGER fail_for_broken ON leads`);
@@ -338,13 +360,14 @@ describe("startScheduler", () => {
     expect(await scoreOf(loman)).toEqual([30]);
   });
 
-  test("a failing tick is logged and the next tick still runs", async () => {
+  test("a failing tick is logged and recorded, and the next tick still runs", async () => {
     await createSource("due");
     const logs = captureLogs();
     let calls = 0;
     const scheduler = startScheduler(db, {
       intervalMs: 5,
-      logger: logs.logger,
+      logger: silentLogger,
+      issues: issueRecorder(db, logs.logger, () => t),
       now: () => {
         calls++;
         if (calls === 1) throw new Error("clock broke");
@@ -358,7 +381,37 @@ describe("startScheduler", () => {
       await Bun.sleep(50);
     }
 
-    expect(logs.records()).toMatchObject([{ level: 50, msg: "scheduler tick failed" }]);
+    expect(logs.records()).toMatchObject([{ level: 50, kind: "scheduler", msg: "clock broke" }]);
     expect(await sourceRuns()).toHaveLength(1);
+    expect(await db.select().from(issues)).toMatchObject([
+      { source: "api", kind: "scheduler", level: "error", lastMessage: "clock broke" },
+    ]);
+  });
+
+  test("leases a tick reaped and sources with an invalid payload are recorded after it", async () => {
+    const broken = await createSource("broken", { kind: "list", config: {} as never });
+    const worker = (await createWorkerToken(db, "w1")).id;
+    for (const message of ["a", "b"]) await enqueue(db, "ping", { message }, { now: at(-DAY_MS) });
+    await claim(db, worker, ["job:ping"], 2, 60, { now: at(-DAY_MS) });
+    const scheduler = startScheduler(db, {
+      intervalMs: 60_000,
+      logger: silentLogger,
+      issues: issueRecorder(db, silentLogger, () => t),
+      now: () => t,
+    });
+    try {
+      for (let i = 0; i < 200 && (await db.select().from(issues)).length < 2; i++) {
+        await Bun.sleep(5);
+      }
+    } finally {
+      scheduler.stop();
+      await Bun.sleep(50);
+    }
+
+    const recorded = await db.select().from(issues).orderBy(asc(issues.kind));
+    expect(recorded).toMatchObject([
+      { source: "job", kind: "ping", level: "warning", count: 2, lastMessage: "lease expired" },
+      { source: "api", kind: "scheduler:source", level: "warning", detail: { sourceId: broken } },
+    ]);
   });
 });

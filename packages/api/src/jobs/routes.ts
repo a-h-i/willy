@@ -14,9 +14,19 @@ import { desc, eq, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { jobs, workers } from "../db/schema";
 import { ErrorSchema, invalidRequestResponse, newRouter } from "../http";
+import { errorMessage, type IssueRecorder, noIssues, recordExpiredLeases } from "../issues/record";
 import { type WorkerEnv, workerAuth } from "../workers/auth";
 import { type Applier, appliers } from "./appliers";
-import { claim, complete, enqueue, fail, heartbeat, LEASE_SECONDS, reapExpired } from "./queue";
+import {
+  claimLeases,
+  complete,
+  type EndedAttempt,
+  enqueue,
+  fail,
+  heartbeat,
+  LEASE_SECONDS,
+  reapExpired,
+} from "./queue";
 
 const POLL_INTERVAL_MS = 1000;
 
@@ -129,7 +139,14 @@ const pingRoute = createRoute({
 });
 
 /** Wraps an error thrown by an applier so it is told apart from queue or database errors. */
-class ApplyError extends Error {}
+class ApplyError extends Error {
+  constructor(
+    readonly type: string,
+    cause: unknown,
+  ) {
+    super("apply failed", { cause });
+  }
+}
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -137,17 +154,31 @@ export interface JobRouteOptions {
   apply?: Record<string, Applier>;
   leaseSeconds?: number;
   logger?: Logger;
+  issues?: IssueRecorder;
 }
 
 /** Worker-facing queue routes (bearer auth) and dashboard job routes. */
 export function jobRoutes(
   db: Db,
   now?: () => Date,
-  { apply = appliers, leaseSeconds = LEASE_SECONDS, logger = silentLogger }: JobRouteOptions = {},
+  {
+    apply = appliers,
+    leaseSeconds = LEASE_SECONDS,
+    logger = silentLogger,
+    issues = noIssues,
+  }: JobRouteOptions = {},
 ) {
   const app = newRouter<WorkerEnv>();
   const clock = () => (now ? { now: now() } : {});
   const guard = (workerId: string) => ({ ...clock(), workerId });
+  const recordAttempt = (ended: EndedAttempt, worker: string, message = ended.error) =>
+    issues.record({
+      level: ended.failed ? "error" : "warning",
+      source: "job",
+      kind: ended.type,
+      message,
+      detail: { jobId: ended.id, worker },
+    });
 
   app.use("/jobs/claim", workerAuth(db));
   app.use("/jobs/:id/heartbeat", workerAuth(db));
@@ -162,11 +193,16 @@ export function jobRoutes(
       const deadline = Date.now() + waitSeconds * 1000;
       for (;;) {
         if (c.req.raw.signal.aborted) return c.json([], 200);
-        await reapExpired(db, clock());
-        const claimed = await claim(db, workerId, capabilities, max, leaseSeconds, {
-          ...clock(),
-          prompts,
-        });
+        await recordExpiredLeases(issues, await reapExpired(db, clock()));
+        const { jobs: claimed, ended } = await claimLeases(
+          db,
+          workerId,
+          capabilities,
+          max,
+          leaseSeconds,
+          { ...clock(), prompts },
+        );
+        for (const attempt of ended) await recordAttempt(attempt, c.var.worker.name);
         const remaining = deadline - Date.now();
         if (claimed.length > 0 || remaining <= 0) {
           return c.json(claimed, 200);
@@ -184,6 +220,7 @@ export function jobRoutes(
     .openapi(resultRoute, async (c) => {
       const { id } = c.req.valid("param");
       const { leaseToken, result } = c.req.valid("json");
+      const worker = c.var.worker;
       let outcome: Awaited<ReturnType<typeof complete>>;
       try {
         outcome = await complete(
@@ -197,23 +234,28 @@ export function jobRoutes(
               if (!applier) throw new Error(`no applier for job type ${job.type}`);
               await applier(tx, job, appliedAt, { logger });
             } catch (err) {
-              throw new ApplyError("apply failed", { cause: err });
+              throw new ApplyError(job.type, err);
             }
           },
-          guard(c.var.worker.id),
+          guard(worker.id),
         );
       } catch (err) {
         if (!(err instanceof ApplyError)) throw err;
-        logger.error({ err: err.cause, jobId: id }, "applying a job result failed");
+        await issues.record({
+          level: "error",
+          source: "api",
+          kind: `apply:${err.type}`,
+          message: errorMessage(err.cause),
+          detail: { jobId: id, worker: worker.name },
+          err: err.cause,
+        });
         return c.json({ error: "apply_failed" }, 500);
       }
       if (outcome === "lost") return c.json({ error: "lease_lost" }, 409);
-      if (outcome === "invalid") {
-        const [row] = await db
-          .select({ lastError: jobs.lastError })
-          .from(jobs)
-          .where(eq(jobs.id, id));
-        return c.json({ error: "invalid_result", detail: row?.lastError ?? "" }, 422);
+      if (outcome !== "ok") {
+        const { invalid } = outcome;
+        await recordAttempt(invalid, worker.name, `invalid result\n${invalid.error}`);
+        return c.json({ error: "invalid_result", detail: invalid.error }, 422);
       }
       return c.body(null, 204);
     })
@@ -222,6 +264,7 @@ export function jobRoutes(
       const { leaseToken, error } = c.req.valid("json");
       const outcome = await fail(db, id, leaseToken, error, guard(c.var.worker.id));
       if (outcome === "lost") return c.json({ error: "lease_lost" }, 409);
+      await recordAttempt(outcome, c.var.worker.name);
       return c.body(null, 204);
     });
 

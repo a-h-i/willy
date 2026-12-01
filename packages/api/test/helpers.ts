@@ -5,6 +5,7 @@ import { sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import { createApp } from "../src/app";
 import { createDb, type Db } from "../src/db/client";
+import type { IssueRecorder } from "../src/issues/record";
 import { type AppliedJob, appliers } from "../src/jobs/appliers";
 import type { Tx } from "../src/jobs/queue";
 
@@ -42,6 +43,13 @@ export function testDb(): Promise<Db> {
   return migrated;
 }
 
+/** A database handle whose pool is already closed, so every query fails. */
+export async function closedDb(): Promise<Db> {
+  const db = createDb(TEST_URL);
+  await db.$client.end();
+  return db;
+}
+
 export async function resetDb(db: Db): Promise<void> {
   const tables = await db.execute<{ tablename: string }>(
     sql`SELECT tablename FROM pg_tables WHERE schemaname = 'public'`,
@@ -56,7 +64,13 @@ export async function resetDb(db: Db): Promise<void> {
 }
 
 export async function testApp(
-  opts: { now?: () => Date; allowedHosts?: string[]; leaseSeconds?: number; logger?: Logger } = {},
+  opts: {
+    now?: () => Date;
+    allowedHosts?: string[];
+    leaseSeconds?: number;
+    logger?: Logger;
+    issues?: IssueRecorder;
+  } = {},
 ) {
   const db = await testDb();
   await resetDb(db);
@@ -67,6 +81,7 @@ export async function testApp(
       allowedHosts: opts.allowedHosts,
       leaseSeconds: opts.leaseSeconds,
       logger: opts.logger,
+      issues: opts.issues,
     }),
     db,
   };
