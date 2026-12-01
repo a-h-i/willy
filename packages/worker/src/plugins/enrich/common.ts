@@ -1,0 +1,78 @@
+import type { EnrichStep, Signal, SignalStrength } from "@willy/shared";
+import type { HttpxResult } from "../../tools/httpx";
+import {
+  firstMatch,
+  HOSTING_CNAME_RULES,
+  HOSTING_HEADER_RULES,
+  HOSTING_SERVER_RULES,
+  IP_OWNER_RULES,
+} from "./rules";
+
+export interface Hosting {
+  provider: string;
+  evidence: string;
+  strength: SignalStrength;
+}
+
+/** Builds the fields every signal of one step and run shares. */
+export const stamper =
+  (step: EnrichStep, observedAt: string) => (url: string, strength: SignalStrength) => ({
+    step,
+    url,
+    observedAt,
+    strength,
+  });
+
+export const headerValue = (header: HttpxResult["header"], name: string): string | undefined => {
+  const value = header?.[name];
+  return typeof value === "string" ? value : undefined;
+};
+
+/** Hosting providers evidenced by a CNAME target. */
+export const hostingFromCname = (target: string): Hosting | undefined => {
+  const rule = firstMatch(HOSTING_CNAME_RULES, target);
+  return rule && { provider: rule.provider, evidence: `cname ${target}`, strength: rule.strength };
+};
+
+/** Hosting providers named by response headers and the server banner, deduplicated by provider. */
+export function hostingFromResponse(r: HttpxResult): Hosting[] {
+  const found: Hosting[] = [];
+  for (const rule of HOSTING_HEADER_RULES) {
+    const value = headerValue(r.header, rule.header);
+    if (value !== undefined && rule.match.test(value)) {
+      found.push({
+        provider: rule.provider,
+        evidence: `header ${rule.header.replaceAll("_", "-")}`,
+        strength: rule.strength,
+      });
+    }
+  }
+  const server = headerValue(r.header, "server") ?? r.webserver ?? undefined;
+  const byServer = server ? firstMatch(HOSTING_SERVER_RULES, server) : undefined;
+  if (byServer) {
+    found.push({
+      provider: byServer.provider,
+      evidence: `server ${server}`,
+      strength: byServer.strength,
+    });
+  }
+  if (r.cdn_type === "cloud" && r.cdn_name) {
+    const owner = firstMatch(IP_OWNER_RULES, r.cdn_name);
+    found.push({
+      provider: owner?.provider ?? r.cdn_name,
+      evidence: `ip-owner ${r.cdn_name}`,
+      strength: "medium",
+    });
+  }
+  return found.filter((h, i) => found.findIndex((o) => o.provider === h.provider) === i);
+}
+
+export const hostingSignals = (
+  r: HttpxResult,
+  stamp: ReturnType<typeof stamper>,
+): Extract<Signal, { type: "hosting" }>[] =>
+  hostingFromResponse(r).map((h) => ({
+    type: "hosting",
+    ...stamp(r.url, h.strength),
+    value: { provider: h.provider, evidence: h.evidence },
+  }));

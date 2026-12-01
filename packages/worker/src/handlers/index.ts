@@ -1,4 +1,7 @@
 import type { JobType } from "@willy/shared";
+import { enrichDns } from "../plugins/enrich/dns";
+import { enrichHttp } from "../plugins/enrich/http";
+import { enrichSubdomains } from "../plugins/enrich/subdomains";
 import { ping } from "./ping";
 import { sourceRun } from "./source-run";
 
@@ -10,4 +13,10 @@ export type Handler<P = any, R = unknown> = (
 
 export type Handlers = Partial<Record<JobType, Handler>>;
 
-export const handlers: Handlers = { ping, source_run: sourceRun };
+export const handlers: Handlers = {
+  ping,
+  source_run: sourceRun,
+  enrich_dns: enrichDns,
+  enrich_http: enrichHttp,
+  enrich_subdomains: enrichSubdomains,
+};

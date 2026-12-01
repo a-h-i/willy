@@ -1,0 +1,3 @@
+{"url":"https://status.acme.example","status_code":200,"webserver":"Netlify","header":{"server":"Netlify","x_nf_request_id":"01ABC"},"failed":false}
+{"url":"https://docs.acme.example","status_code":200,"header":{"x_github_request_id":"AAAA:1"},"failed":false}
+{"url":"https://dead.acme.example","failed":true}

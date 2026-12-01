@@ -1,0 +1,10 @@
+{"host":"status.acme.example","input":"acme.example","source":"crtsh"}
+{"host":"docs.acme.example","input":"acme.example","source":"crtsh"}
+{"host":"www.acme.example","input":"acme.example","source":"crtsh"}
+{"host":"*.acme.example","input":"acme.example","source":"crtsh"}
+{"host":"Status.acme.example","input":"acme.example","source":"anubis"}
+{"host":"other.example","input":"acme.example","source":"anubis"}
+{"host":"app.acme.example","input":"acme.example","source":"anubis"}
+{"host":"zz-long-internal-name.acme.example","input":"acme.example","source":"anubis"}
+{"host":"x.acme.example","input":"acme.example","source":"anubis"}
+{"host":"dead.acme.example","input":"acme.example","source":"anubis"}

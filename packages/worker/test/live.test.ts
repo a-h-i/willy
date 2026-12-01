@@ -1,4 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { JOBS } from "@willy/shared";
+import { enrichDns } from "../src/plugins/enrich/dns";
+import { enrichHttp } from "../src/plugins/enrich/http";
+import { enrichSubdomains } from "../src/plugins/enrich/subdomains";
 import { runTool } from "../src/tools/spawn";
 
 const live = process.env.WILLY_LIVE_TESTS === "1";
@@ -30,4 +34,30 @@ describe("pinned tools (WILLY_LIVE_TESTS=1)", () => {
     expect(out.title).toBe("Hi");
     expect(out.text).toContain("Hello world");
   });
+
+  const ctx = { signal, log: () => {} };
+  test.skipIf(!live)(
+    "dns enricher passes the job schema on example.com",
+    async () => {
+      const out = await enrichDns({ domain: "example.com" }, ctx);
+      expect(JOBS.enrich_dns.result.safeParse(out).success).toBe(true);
+    },
+    90_000,
+  );
+  test.skipIf(!live)(
+    "http enricher passes the job schema on example.com",
+    async () => {
+      const out = await enrichHttp({ domain: "example.com" }, ctx);
+      expect(JOBS.enrich_http.result.safeParse(out).success).toBe(true);
+    },
+    120_000,
+  );
+  test.skipIf(!live)(
+    "subdomain enricher passes the job schema on example.com",
+    async () => {
+      const out = await enrichSubdomains({ domain: "example.com" }, ctx);
+      expect(JOBS.enrich_subdomains.result.safeParse(out).success).toBe(true);
+    },
+    400_000,
+  );
 });

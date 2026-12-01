@@ -1,0 +1,1 @@
+{"url":"http://plain.example","input":"plain.example","scheme":"http","port":"80","title":"Plain","webserver":"Apache/2.4.0","cdn_name":"aws","cdn_type":"cloud","status_code":200,"header":{"server":"Apache/2.4.0"},"tech":["Apache HTTP Server:2.4.0"],"failed":false}

@@ -1,0 +1,230 @@
+import { describe, expect, test } from "bun:test";
+import { JOBS, type Signal } from "@willy/shared";
+import { enrichDns } from "../src/plugins/enrich/dns";
+import { enrichHttp } from "../src/plugins/enrich/http";
+import { enrichSubdomains, pickHosts } from "../src/plugins/enrich/subdomains";
+import type { ToolRunner } from "../src/tools/ctx";
+import { runTool } from "../src/tools/spawn";
+
+const dir = `${import.meta.dir}/fixtures`;
+const fixture = (name: string) => Bun.file(`${dir}/tools/${name}`).text();
+const signal = new AbortController().signal;
+const log = () => {};
+
+/** A runner answering by tool name with canned stdout; records each call. */
+function fake(
+  outputs: Record<string, string>,
+  calls: { cmd: string; args: string[]; stdin?: string }[] = [],
+) {
+  const run: ToolRunner = async (cmd, args, opts) => {
+    calls.push({ cmd, args, stdin: opts.stdin });
+    return { stdout: outputs[cmd] ?? "", stderr: "", code: 0 };
+  };
+  return { run, signal, log };
+}
+
+const ofType = <T extends Signal["type"]>(signals: Signal[], type: T) =>
+  signals.filter((s): s is Extract<Signal, { type: T }> => s.type === type);
+
+describe("dns", () => {
+  test("dnsx output maps to mx, txt vendor and dns host signals", async () => {
+    const calls: { cmd: string; args: string[]; stdin?: string }[] = [];
+    const ctx = fake({ dnsx: await fixture("dnsx.jsonl") }, calls);
+    const out = await enrichDns({ domain: "acme.example" }, ctx);
+    expect(JOBS.enrich_dns.result.safeParse(out).success).toBe(true);
+    expect(calls[0]?.stdin).toBe("acme.example\nwww.acme.example\n");
+
+    const values = (type: Signal["type"]) =>
+      out.signals.filter((s) => s.type === type).map((s) => s.value);
+    expect(values("mx_provider")).toEqual([{ provider: "Google Workspace" }]);
+    expect(values("txt_vendor")).toEqual([
+      { vendor: "Google Workspace" },
+      { vendor: "SendGrid" },
+      { vendor: "Google" },
+      { vendor: "Atlassian" },
+      { vendor: "Stripe" },
+    ]);
+    expect(values("dns_host")).toEqual([{ provider: "AWS Route 53" }, { provider: "Cloudflare" }]);
+    expect(values("cname_target")).toEqual([
+      { host: "www.acme.example", target: "cname.vercel-dns.com" },
+    ]);
+    expect(values("hosting")).toEqual([
+      { provider: "Vercel", evidence: "cname cname.vercel-dns.com" },
+    ]);
+
+    const mx = out.signals.find((s) => s.type === "mx_provider");
+    expect(mx).toMatchObject({ step: "dns", url: "https://acme.example", strength: "strong" });
+    const spf = ofType(out.signals, "txt_vendor").find((s) => s.value.vendor === "SendGrid");
+    expect(spf?.strength).toBe("medium");
+    expect(new Date(mx?.observedAt ?? "").toISOString()).toBe(mx?.observedAt as string);
+  });
+
+  test("empty tool output gives no signals", async () => {
+    expect(await enrichDns({ domain: "gone.example" }, fake({ dnsx: "" }))).toEqual({
+      signals: [],
+    });
+  });
+
+  test("quoted and split TXT values are unquoted and joined", async () => {
+    const line = JSON.stringify({
+      host: "q.example",
+      txt: ['"v=spf1 include:servers.mcsv.net " "~all"'],
+    });
+    const out = await enrichDns({ domain: "q.example" }, fake({ dnsx: line }));
+    expect(ofType(out.signals, "txt_vendor").map((s) => s.value.vendor)).toEqual(["Mailchimp"]);
+  });
+
+  test("an SPF include only matches the whole include name", async () => {
+    const line = JSON.stringify({
+      host: "q.example",
+      txt: ["v=spf1 include:sendgrid.net.evil.test ~all"],
+    });
+    const out = await enrichDns({ domain: "q.example" }, fake({ dnsx: line }));
+    expect(out.signals).toEqual([]);
+  });
+
+  test("a null MX record gives no mx signal", async () => {
+    const line = JSON.stringify({ host: "n.example", mx: [""], ns: [], txt: [] });
+    const out = await enrichDns({ domain: "n.example" }, fake({ dnsx: line }));
+    expect(out.signals).toEqual([]);
+  });
+});
+
+describe("http", () => {
+  test("httpx output maps to hosting, cdn, tls and tech signals and final url", async () => {
+    const calls: { cmd: string; args: string[]; stdin?: string }[] = [];
+    const ctx = fake({ httpx: await fixture("httpx.jsonl") }, calls);
+    const out = await enrichHttp({ domain: "acme.example" }, ctx);
+    expect(JOBS.enrich_http.result.safeParse(out).success).toBe(true);
+    expect(out.finalUrl).toBe("https://app.acme.example/home");
+    expect(calls[0]?.args).toContain("-tech-detect");
+    expect(calls[0]?.args.join(" ")).toContain("-rl 2");
+    expect(calls[0]?.args.join(" ")).toContain("User-Agent: willy/");
+
+    const hosting = ofType(out.signals, "hosting");
+    expect(hosting.map((s) => s.value)).toEqual([
+      { provider: "Vercel", evidence: "header x-vercel-id" },
+    ]);
+    expect(hosting[0]).toMatchObject({
+      strength: "strong",
+      step: "http",
+      url: "https://acme.example",
+    });
+    expect(ofType(out.signals, "cdn").map((s) => s.value)).toEqual([{ provider: "cloudflare" }]);
+    expect(ofType(out.signals, "tls_issuer").map((s) => s.value)).toEqual([
+      { issuer: "Example Trust" },
+    ]);
+    expect(ofType(out.signals, "tech").map((s) => s.value)).toEqual([
+      { name: "Next.js" },
+      { name: "React" },
+      { name: "Nginx", version: "1.24.0" },
+    ]);
+  });
+
+  test("an http-only site is probed by bare host and reports its http url with ip-owner hosting", async () => {
+    const calls: { cmd: string; args: string[]; stdin?: string }[] = [];
+    const ctx = fake({ httpx: await fixture("httpx-http-only.jsonl") }, calls);
+    const out = await enrichHttp({ domain: "Plain.example" }, ctx);
+    expect(calls[0]?.stdin).toBe("plain.example\n");
+    expect(out.finalUrl).toBe("http://plain.example");
+    expect(ofType(out.signals, "hosting")).toMatchObject([
+      { value: { provider: "AWS", evidence: "ip-owner aws" }, strength: "medium" },
+    ]);
+    expect(ofType(out.signals, "cdn")).toEqual([]);
+  });
+
+  test("an unreachable site gives no signals and no final url", async () => {
+    const failed = JSON.stringify({ url: "https://down.example", failed: true });
+    const out = await enrichHttp({ domain: "down.example" }, fake({ httpx: failed }));
+    expect(out).toEqual({ signals: [], finalUrl: null });
+  });
+});
+
+describe("subdomains", () => {
+  test("subdomains are capped and classified", async () => {
+    const many = Array.from({ length: 40 }, (_, i) => `n${i}.acme.example`);
+    const hosts = pickHosts("acme.example", [
+      ...many,
+      "status.acme.example",
+      "zz-docs-long.acme.example",
+      "docs.acme.example",
+    ]);
+    expect(hosts).toHaveLength(20);
+    expect(hosts.slice(0, 2)).toEqual(["docs.acme.example", "status.acme.example"]);
+
+    const calls: { cmd: string; args: string[]; stdin?: string }[] = [];
+    const ctx = fake(
+      {
+        subfinder: await fixture("subfinder.jsonl"),
+        httpx: await fixture("httpx-subdomains.jsonl"),
+      },
+      calls,
+    );
+    const out = await enrichSubdomains({ domain: "acme.example" }, ctx);
+    expect(JOBS.enrich_subdomains.result.safeParse(out).success).toBe(true);
+    const sub = Object.fromEntries(
+      ofType(out.signals, "subdomain").map((s) => [s.value.host, s.value]),
+    );
+    expect(Object.keys(sub).sort()).toEqual([
+      "app.acme.example",
+      "dead.acme.example",
+      "docs.acme.example",
+      "status.acme.example",
+      "x.acme.example",
+      "zz-long-internal-name.acme.example",
+    ]);
+    expect(sub["status.acme.example"]).toEqual({
+      host: "status.acme.example",
+      kind: "status",
+      hosting: "Netlify",
+    });
+    expect(sub["docs.acme.example"]).toMatchObject({ kind: "docs", hosting: "GitHub Pages" });
+    expect(sub["app.acme.example"]).toEqual({ host: "app.acme.example", kind: "app" });
+    expect(sub["x.acme.example"]).toEqual({ host: "x.acme.example", kind: "other" });
+    expect(calls.find((c) => c.cmd === "httpx")?.args).not.toContain("-tech-detect");
+  });
+
+  test("hosts that are not plain dns names are dropped before probing", async () => {
+    const lines = [
+      "status.acme.example",
+      "x\nhttp://169.254.169.254/.acme.example",
+      "UP.acme.example",
+      "a b.acme.example",
+    ]
+      .map((host) => JSON.stringify({ host }))
+      .join("\n");
+    const calls: { cmd: string; args: string[]; stdin?: string }[] = [];
+    const out = await enrichSubdomains(
+      { domain: "acme.example" },
+      fake({ subfinder: lines }, calls),
+    );
+    expect(
+      ofType(out.signals, "subdomain")
+        .map((s) => s.value.host)
+        .sort(),
+    ).toEqual(["status.acme.example", "up.acme.example"]);
+    expect(calls.find((c) => c.cmd === "httpx")?.stdin).not.toContain("169.254");
+  });
+
+  test("no subdomains skips the probe", async () => {
+    const calls: { cmd: string; args: string[]; stdin?: string }[] = [];
+    const out = await enrichSubdomains({ domain: "acme.example" }, fake({ subfinder: "" }, calls));
+    expect(out).toEqual({ signals: [] });
+    expect(calls.map((c) => c.cmd)).toEqual(["subfinder"]);
+  });
+});
+
+describe("tool failure", () => {
+  test("tool failure fails the job", async () => {
+    const run: ToolRunner = (_cmd, args, opts) => runTool(`${dir}/bin/failer`, args, opts);
+    await expect(enrichDns({ domain: "acme.example" }, { run, signal, log })).rejects.toThrow(
+      /exited with code 3/,
+    );
+    await expect(enrichHttp({ domain: "acme.example" }, { run, signal, log })).rejects.toThrow(
+      /exited with code 3/,
+    );
+    await expect(
+      enrichSubdomains({ domain: "acme.example" }, { run, signal, log }),
+    ).rejects.toThrow(/exited with code 3/);
+  });
+});
