@@ -31,9 +31,22 @@ const JobSummarySchema = z.object({
   status: JobStatusSchema,
   attempts: z.number().int(),
   lastError: z.string().nullable(),
-  result: z.unknown(),
+  summary: z.string().nullable(),
   updatedAt: z.iso.datetime(),
 });
+
+function summarize(type: string, result: unknown): string | null {
+  if (result === null || typeof result !== "object") return null;
+  const fields = result as { echoed?: unknown; candidates?: unknown; signals?: unknown };
+  if (type === "ping") return typeof fields.echoed === "string" ? fields.echoed : null;
+  if (type === "source_run" && Array.isArray(fields.candidates)) {
+    return `${fields.candidates.length} candidates`;
+  }
+  if (type.startsWith("enrich_") && Array.isArray(fields.signals)) {
+    return `${fields.signals.length} signals`;
+  }
+  return null;
+}
 
 const body = <T extends z.ZodType>(schema: T) => ({
   content: { "application/json": { schema } },
@@ -226,7 +239,7 @@ export function jobRoutes(
           status: JobStatusSchema.parse(r.status),
           attempts: r.attempts,
           lastError: r.lastError,
-          result: r.result,
+          summary: summarize(r.type, r.result),
           updatedAt: r.updatedAt.toISOString(),
         })),
         200,

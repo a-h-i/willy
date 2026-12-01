@@ -1,11 +1,13 @@
 import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
+import { companyRoutes } from "./companies/routes";
 import { allowedHosts } from "./config";
 import type { Db } from "./db/client";
 import { hostGuard } from "./host-guard";
 import { newRouter } from "./http";
 import { jobRoutes } from "./jobs/routes";
 import { serviceRoutes } from "./services/routes";
+import { sourceRoutes } from "./sources/routes";
 import { workerRoutes } from "./workers/routes";
 
 const DEFAULT_WEB_ORIGIN = "http://127.0.0.1:5173";
@@ -35,6 +37,8 @@ export function createApp({ db, now, webOrigin, allowedHosts: hosts, leaseSecond
   const routed = app
     .route("/", workerRoutes(db))
     .route("/", serviceRoutes(db))
+    .route("/", sourceRoutes(db, now))
+    .route("/", companyRoutes(db, now))
     .route("/", jobRoutes(db, now, { leaseSeconds }));
 
   app.doc("/openapi.json", {

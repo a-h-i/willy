@@ -168,7 +168,7 @@ describe("job routes", () => {
     expect(workers.find((w) => w.name === "a")?.capabilities).toEqual(["job:ping", "llm:ollama"]);
   });
 
-  test("POST /jobs/ping enqueues and GET /jobs lists the done ping with its result", async () => {
+  test("POST /jobs/ping enqueues and GET /jobs lists the done ping with its echo", async () => {
     const created = await app.request("/jobs/ping", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -187,7 +187,13 @@ describe("job routes", () => {
     expect(res.status).toBe(200);
     const list = (await res.json()) as Record<string, unknown>[];
     expect(list).toHaveLength(1);
-    expect(list[0]).toMatchObject({ id, type: "ping", status: "done", attempts: 1, result });
+    expect(list[0]).toMatchObject({
+      id,
+      type: "ping",
+      status: "done",
+      attempts: 1,
+      summary: "hello",
+    });
   });
 
   test("GET /openapi.json includes the job routes", async () => {
@@ -245,5 +251,40 @@ describe("job routes", () => {
     expect(await res.json()).toEqual([]);
     const [row] = await db.select().from(jobs);
     expect(row?.status).toBe("queued");
+  });
+});
+
+describe("job summaries", () => {
+  test("job list returns summaries, not raw results", async () => {
+    const [run] = await db
+      .insert(jobs)
+      .values([
+        {
+          type: "source_run",
+          payload: {},
+          requires: [],
+          status: "done",
+          maxAttempts: 1,
+          result: { candidates: [{}, {}] },
+        },
+        {
+          type: "enrich_dns",
+          payload: {},
+          requires: [],
+          status: "done",
+          maxAttempts: 1,
+          result: { signals: [{}, {}, {}] },
+        },
+        { type: "ping", payload: {}, requires: [], status: "queued", maxAttempts: 1 },
+      ])
+      .returning({ id: jobs.id });
+    expect(run).toBeDefined();
+    const list = (await (await app.request("/jobs")).json()) as {
+      type: string;
+      summary: string | null;
+    }[];
+    const by = Object.fromEntries(list.map((j) => [j.type, j.summary]));
+    expect(by).toEqual({ source_run: "2 candidates", enrich_dns: "3 signals", ping: null });
+    expect(list.every((j) => !("result" in j))).toBe(true);
   });
 });

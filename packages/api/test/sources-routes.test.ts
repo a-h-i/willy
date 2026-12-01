@@ -1,0 +1,161 @@
+import { beforeEach, describe, expect, test } from "bun:test";
+import { DEFAULT_FILTERS, type SourceView } from "@willy/shared";
+import { eq } from "drizzle-orm";
+import type { Db } from "../src/db/client";
+import { jobs, sourceRuns, sources } from "../src/db/schema";
+import { seedSources } from "../src/sources/seed";
+import { testApp } from "./helpers";
+
+type App = Awaited<ReturnType<typeof testApp>>["app"];
+
+const NOW = new Date("2026-12-01T10:00:00.000Z");
+let app: App;
+let db: Db;
+
+const send = (method: string, path: string, body?: unknown) =>
+  app.request(path, {
+    method,
+    headers: { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+const list = async () => (await (await send("GET", "/sources")).json()) as SourceView[];
+
+const listConfig = {
+  url: "https://example.com/list.md",
+  format: "markdown",
+  columns: { name: "Company", domain: "Domain" },
+  extraColumns: [],
+};
+
+beforeEach(async () => {
+  ({ app, db } = await testApp({ now: () => NOW }));
+  await seedSources(db);
+});
+
+describe("source routes", () => {
+  test("seeded sources are disabled and listed", async () => {
+    const all = await list();
+    expect(all.map((s) => s.name).sort()).toEqual([
+      "EuropeanRemote",
+      "HN Who is hiring",
+      "Show HN",
+      "YC directory",
+    ]);
+    expect(all.every((s) => !s.enabled && s.filterVersion === 1 && s.lastRun === null)).toBe(true);
+    await seedSources(db);
+    expect(await list()).toHaveLength(4);
+  });
+
+  test("seeding does not overwrite a user's edits", async () => {
+    const yc = (await list()).find((s) => s.kind === "yc");
+    await send("PUT", `/sources/${yc?.id}`, { enabled: true, intervalMinutes: 60 });
+    await seedSources(db);
+    expect((await list()).find((s) => s.kind === "yc")).toMatchObject({
+      enabled: true,
+      intervalMinutes: 60,
+    });
+  });
+
+  test("editing filters bumps filterVersion only when they change", async () => {
+    const yc = (await list()).find((s) => s.kind === "yc");
+    const path = `/sources/${yc?.id}`;
+    const same = await send("PUT", path, { filters: DEFAULT_FILTERS, enabled: true });
+    expect((await same.json()) as SourceView).toMatchObject({ filterVersion: 1, enabled: true });
+    const changed = await send("PUT", path, { filters: { ...DEFAULT_FILTERS, maxTeamSize: 10 } });
+    expect(changed.status).toBe(200);
+    expect(await changed.json()).toMatchObject({
+      filterVersion: 2,
+      filters: { maxTeamSize: 10 },
+    });
+  });
+
+  test("list source config is validated", async () => {
+    const created = await send("POST", "/sources", {
+      name: "Mine",
+      config: listConfig,
+    });
+    expect(created.status).toBe(201);
+    const view = (await created.json()) as SourceView;
+    expect(view).toMatchObject({ kind: "list", enabled: false, intervalMinutes: 1440 });
+
+    const missing = await send("POST", "/sources", {
+      name: "Bad",
+      config: { ...listConfig, columns: { name: "Company" } },
+    });
+    expect(missing.status).toBe(400);
+    const badEdit = await send("PUT", `/sources/${view.id}`, {
+      config: { ...listConfig, columns: { name: "Company" } },
+    });
+    expect(badEdit.status).toBe(400);
+    expect(await badEdit.json()).toMatchObject({ error: "invalid_request" });
+    const dup = await send("POST", "/sources", { name: "Mine", config: listConfig });
+    expect(dup.status).toBe(409);
+  });
+
+  test("only list sources can be deleted", async () => {
+    const yc = (await list()).find((s) => s.kind === "yc");
+    const refused = await send("DELETE", `/sources/${yc?.id}`);
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({ error: "seeded_source" });
+    const eu = (await list()).find((s) => s.kind === "list");
+    expect((await send("DELETE", `/sources/${eu?.id}`)).status).toBe(204);
+    expect((await send("DELETE", `/sources/${eu?.id}`)).status).toBe(404);
+  });
+
+  test("run now queues a source_run once and stamps lastRunAt", async () => {
+    const hn = (await list()).find((s) => s.kind === "hn");
+    const res = await send("POST", `/sources/${hn?.id}/run`);
+    expect(res.status).toBe(202);
+    const { jobId } = (await res.json()) as { jobId: string };
+    const [job] = await db.select().from(jobs).where(eq(jobs.id, jobId));
+    expect(job).toMatchObject({ type: "source_run", status: "queued" });
+    const [row] = await db
+      .select()
+      .from(sources)
+      .where(eq(sources.id, hn?.id ?? ""));
+    expect(row?.lastRunAt?.toISOString()).toBe(NOW.toISOString());
+    const again = await send("POST", `/sources/${hn?.id}/run`);
+    expect(again.status).toBe(202);
+    expect(await again.json()).toEqual({ jobId });
+    expect(await db.select().from(jobs)).toHaveLength(1);
+    expect((await send("POST", "/sources/0197a0b2-0000-7000-8000-000000000000/run")).status).toBe(
+      404,
+    );
+  });
+
+  test("the list shows the latest run", async () => {
+    const yc = (await list()).find((s) => s.kind === "yc");
+    await db.insert(sourceRuns).values([
+      { sourceId: yc?.id ?? "", startedAt: new Date("2026-11-01T00:00:00Z"), found: 1 },
+      {
+        sourceId: yc?.id ?? "",
+        startedAt: new Date("2026-11-02T00:00:00Z"),
+        finishedAt: new Date("2026-11-02T00:01:00Z"),
+        found: 5,
+        dropped: 2,
+        created: 3,
+        dropReasons: { blocklisted: 2 },
+      },
+    ]);
+    expect((await list()).find((s) => s.kind === "yc")?.lastRun).toEqual({
+      startedAt: "2026-11-02T00:00:00.000Z",
+      finishedAt: "2026-11-02T00:01:00.000Z",
+      found: 5,
+      dropped: 2,
+      created: 3,
+      merged: 0,
+      dropReasons: { blocklisted: 2 },
+    });
+  });
+
+  test("the blocklist is replaced, normalised and deduplicated", async () => {
+    expect(await (await send("GET", "/settings/blocklist")).json()).toEqual({ domains: [] });
+    const put = await send("PUT", "/settings/blocklist", {
+      domains: [" Example.com ", "example.com", "foo.io"],
+    });
+    expect(await put.json()).toEqual({ domains: ["example.com", "foo.io"] });
+    expect(await (await send("GET", "/settings/blocklist")).json()).toEqual({
+      domains: ["example.com", "foo.io"],
+    });
+  });
+});

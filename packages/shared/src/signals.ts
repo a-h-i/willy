@@ -88,3 +88,7 @@ export const SignalSchema = z.discriminatedUnion("type", [
   ),
 ]);
 export type Signal = z.infer<typeof SignalSchema>;
+
+export const SignalTypeSchema = z.enum(
+  SignalSchema.options.map((o) => o.shape.type.value) as [Signal["type"], ...Signal["type"][]],
+);

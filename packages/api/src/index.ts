@@ -6,12 +6,14 @@ import { createDb } from "./db/client";
 import { startScheduler } from "./scheduler";
 import { serveOptions } from "./serve";
 import { seedServices } from "./services/seed";
+import { seedSources } from "./sources/seed";
 
 const config = loadConfig();
 const db = createDb(config.databaseUrl);
 await migrate(db, { migrationsFolder: join(import.meta.dir, "../drizzle") });
 
 await seedServices(db);
+await seedSources(db);
 startScheduler(db);
 const app = createApp({ db });
 Bun.serve(serveOptions(app, { hostname: config.host, port: config.port }));

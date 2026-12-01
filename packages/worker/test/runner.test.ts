@@ -14,7 +14,7 @@ type JobRow = {
   status: string;
   attempts: number;
   lastError: string | null;
-  result: unknown;
+  summary: string | null;
 };
 
 const silent: Logger = { error() {}, info() {}, debug() {} };
@@ -74,7 +74,7 @@ describe("worker runtime", () => {
     const [job] = await until((js) => js.some((j) => j.status === "done"));
     w.stop();
     expect(await w.done).toBe("stopped");
-    expect(job?.result).toMatchObject({ echoed: "hello" });
+    expect(job?.summary).toBe("hello");
   });
 
   test("worker without the capability leaves enrich_dns queued", async () => {

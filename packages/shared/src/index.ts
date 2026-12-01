@@ -5,4 +5,5 @@ export * from "./jobs";
 export * from "./plugins";
 export * from "./services";
 export * from "./signals";
+export * from "./views";
 export * from "./workers";
