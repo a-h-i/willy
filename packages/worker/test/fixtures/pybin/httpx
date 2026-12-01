@@ -1,0 +1,2 @@
+#!/bin/sh
+echo "HTTPX 0.28.1 python client"

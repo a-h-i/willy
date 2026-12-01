@@ -21,6 +21,7 @@ export interface RunOptions {
   signal?: AbortSignal;
   sleep?: (ms: number) => Promise<void>;
   logger?: Logger;
+  extraCapabilities?: string[];
 }
 
 const CLAIM_WAIT_SECONDS = 25;
@@ -47,7 +48,11 @@ export async function runWorker(
   const sleep = opts.sleep ?? defaultSleep;
   const client = new ApiClient(config.apiUrl, config.token, opts.fetch);
   const capabilities = [
-    ...new Set([...config.capabilities, ...Object.keys(handlers).map((t) => `job:${t}`)]),
+    ...new Set([
+      ...config.capabilities,
+      ...(opts.extraCapabilities ?? []),
+      ...Object.keys(handlers).map((t) => `job:${t}`),
+    ]),
   ];
 
   const stop = new AbortController();
