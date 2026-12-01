@@ -36,6 +36,7 @@ describe("source routes", () => {
   test("seeded sources are disabled and listed", async () => {
     const all = await list();
     expect(all.map((s) => s.name).sort()).toEqual([
+      "EU GovTech catalogue",
       "EuropeanRemote",
       "HN Who is hiring",
       "Show HN",
@@ -43,7 +44,32 @@ describe("source routes", () => {
     ]);
     expect(all.every((s) => !s.enabled && s.filterVersion === 1 && s.lastRun === null)).toBe(true);
     await seedSources(db);
-    expect(await list()).toHaveLength(4);
+    expect(await list()).toHaveLength(5);
+  });
+
+  test("a fresh database gets the current seeded defaults", async () => {
+    const all = await list();
+    const named = (name: string) => all.find((s) => s.name === name);
+    expect(named("EuropeanRemote")).toMatchObject({
+      intervalMinutes: 10080,
+      config: { resolver: "europeanremote", columns: { domain: "Company" } },
+    });
+    expect(named("EU GovTech catalogue")).toMatchObject({
+      enabled: false,
+      config: { format: "csv", columns: { status: "Status" } },
+    });
+    expect(named("YC directory")?.filters).toMatchObject({
+      regionsInclude: [
+        "Europe",
+        "United States of America",
+        "America / Canada",
+        "Canada",
+        "Remote",
+        "Fully Remote",
+        "Partly Remote",
+      ],
+      maxAgeDays: 730,
+    });
   });
 
   test("seeding does not overwrite a user's edits", async () => {

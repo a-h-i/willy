@@ -91,6 +91,7 @@ describe("sources screen", () => {
     await user.type(form.getByLabelText("Name column"), "Company");
     await user.type(form.getByLabelText("Domain column"), "Site");
     await user.type(form.getByLabelText("Extra columns"), "Stage, Batch");
+    await user.selectOptions(form.getByLabelText("Resolver"), "europeanremote");
     await user.click(form.getByRole("button", { name: "Add source" }));
 
     await waitFor(() => expect(fake.sources.$post).toHaveBeenCalledTimes(1));
@@ -104,6 +105,7 @@ describe("sources screen", () => {
         format: "markdown",
         columns: { name: "Company", domain: "Site" },
         extraColumns: ["Stage", "Batch"],
+        resolver: "europeanremote",
       },
     });
   });

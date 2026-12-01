@@ -29,6 +29,180 @@ const listConfig = {
   extraColumns: ["Work mode"],
 };
 
+const teamPage = (links: string) => `<html><body><h1>Team</h1><div>${links}</div></body></html>`;
+const WEBSITE = (href: string) => `<a href="${href}" rel="nofollow" class="btn"> Website </a>`;
+
+const resolverMd = [
+  "| Company | Domain | Headquarters |",
+  "| --- | --- | --- |",
+  "| [Acme Co](https://europeanremote.com/teams/acme) | SaaS | Spain |",
+  "| [Bolt Ltd](https://europeanremote.com/teams/bolt/) | SaaS | Italy |",
+  "| [No Link](https://europeanremote.com/teams/nolink) | SaaS | France |",
+  "| [Gone](https://europeanremote.com/teams/gone) | SaaS | Poland |",
+  "| [Elsewhere](https://elsewhere.example/about) | SaaS | Greece |",
+].join("\n");
+
+const resolverConfig = {
+  format: "markdown" as const,
+  url: "https://lists.example/er.md",
+  columns: { name: "Company", domain: "Company", country: "Headquarters" },
+  extraColumns: [],
+};
+
+describe("list resolver", () => {
+  const routes = () => ({
+    "er.md": resolverMd,
+    "/teams/acme/": teamPage(
+      `<a href="/careers">Careers page</a>${WEBSITE("https://acme.example")}`,
+    ),
+    "/teams/bolt/": teamPage(WEBSITE("http://bolt.example/?a=1&amp;b=2")),
+    "/teams/nolink/": teamPage('<a href="https://blog.example">Blog</a>'),
+  });
+
+  test("team links resolve to the company website; other rows are untouched", async () => {
+    const requested: string[] = [];
+    const out = await discoverList(
+      { ...resolverConfig, resolver: "europeanremote" },
+      { signal, log, fetch: stub(routes(), requested), spacingMs: 0 },
+    );
+    expect(out.map((c) => [c.name, c.url, c.domain])).toEqual([
+      ["Acme Co", "https://acme.example", "acme.example"],
+      ["Bolt Ltd", "http://bolt.example/?a=1&b=2", "bolt.example"],
+      ["No Link", null, null],
+      ["Gone", null, null],
+      ["Elsewhere", "https://elsewhere.example/about", "elsewhere.example"],
+    ]);
+    expect(requested.filter((u) => u.includes("europeanremote.com"))).toEqual([
+      "https://europeanremote.com/robots.txt",
+      "https://europeanremote.com/teams/acme/",
+      "https://europeanremote.com/teams/bolt/",
+      "https://europeanremote.com/teams/nolink/",
+      "https://europeanremote.com/teams/gone/",
+    ]);
+  });
+
+  const resolveOne = (rows: string, extra: Record<string, string>, requested: string[] = []) =>
+    discoverList(
+      {
+        ...resolverConfig,
+        columns: { name: "Company", domain: "Company" },
+        resolver: "europeanremote",
+      },
+      {
+        signal,
+        log,
+        fetch: stub({ "er.md": `| Company | Domain |\n| - | - |\n${rows}`, ...extra }, requested),
+        spacingMs: 0,
+      },
+    );
+
+  test("robots.txt disallowing /teams/ leaves the row without a url and fetches no page", async () => {
+    const requested: string[] = [];
+    const out = await resolveOne(
+      "| [Acme](https://europeanremote.com/teams/acme) | x |",
+      {
+        "robots.txt": "User-agent: *\nDisallow: /teams/\n",
+        "/teams/acme/": teamPage(WEBSITE("https://acme.example")),
+      },
+      requested,
+    );
+    expect(out[0]).toMatchObject({ url: null, domain: null });
+    expect(requested.some((u) => u.includes("/teams/"))).toBe(false);
+  });
+
+  test("a website on europeanremote.com itself is never used", async () => {
+    const out = await resolveOne("| [Acme](https://europeanremote.com/teams/acme) | x |", {
+      "/teams/acme/": teamPage(WEBSITE("https://www.europeanremote.com/jobs")),
+    });
+    expect(out[0]).toMatchObject({ url: null, domain: null });
+  });
+
+  test("other europeanremote.com links are dropped, team URL variants are resolved", async () => {
+    const out = await resolveOne(
+      [
+        "| [A](https://europeanremote.com/about) | x |",
+        "| [B](http://www.europeanremote.com/teams/bolt?ref=x#top) | x |",
+      ].join("\n"),
+      { "/teams/bolt/": teamPage(WEBSITE("https://bolt.example")) },
+    );
+    expect(out.map((c) => c.url)).toEqual([null, "https://bolt.example"]);
+  });
+
+  test("href parsing ignores data-href, accepts unquoted values and decodes entities", async () => {
+    const out = await resolveOne(
+      [
+        "| [A](https://europeanremote.com/teams/a) | x |",
+        "| [B](https://europeanremote.com/teams/b) | x |",
+        "| [C](https://europeanremote.com/teams/c) | x |",
+      ].join("\n"),
+      {
+        "/teams/a/": teamPage('<a data-href="https://wrong.example">Website</a>'),
+        "/teams/b/": teamPage("<a rel=nofollow href=https://b.example>Website</a>"),
+        "/teams/c/": teamPage('<a href="https://c.example/?x=1&#38;y=2">&nbsp;Web<b>site</b> </a>'),
+      },
+    );
+    expect(out.map((c) => c.url)).toEqual([
+      null,
+      "https://b.example",
+      "https://c.example/?x=1&y=2",
+    ]);
+  });
+
+  test("an abort between rows rejects instead of nulling the row", async () => {
+    const controller = new AbortController();
+    const fetcher = (async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes("er.md")) {
+        return new Response(
+          "| Company | Domain |\n| - | - |\n| [A](https://europeanremote.com/teams/a) | x |\n| [B](https://europeanremote.com/teams/b) | x |",
+        );
+      }
+      if (url.includes("robots.txt")) return new Response("", { status: 404 });
+      controller.abort();
+      return new Response(teamPage(WEBSITE("https://a.example")));
+    }) as unknown as typeof fetch;
+    await expect(
+      discoverList(
+        {
+          ...resolverConfig,
+          columns: { name: "Company", domain: "Company" },
+          resolver: "europeanremote",
+        },
+        { signal: controller.signal, log, fetch: fetcher, spacingMs: 0 },
+      ),
+    ).rejects.toThrow();
+  });
+
+  test("without a resolver the team links stay as captured", async () => {
+    const requested: string[] = [];
+    const out = await discoverList(resolverConfig, {
+      signal,
+      log,
+      fetch: stub(routes(), requested),
+      spacingMs: 0,
+    });
+    expect(out[0]).toMatchObject({ url: "https://europeanremote.com/teams/acme" });
+    expect(requested).toEqual(["https://lists.example/er.md"]);
+  });
+});
+
+describe("list status column", () => {
+  test("status is lower-cased and trimmed into facts", async () => {
+    const csv =
+      "Name,Website,Status\nAlpha,https://alpha.example,Acquired \nBeta,https://beta.example,\n";
+    const out = await discoverList(
+      {
+        format: "csv",
+        url: "https://lists.example/s.csv",
+        columns: { name: "Name", domain: "Website", status: "Status" },
+        extraColumns: [],
+      },
+      { signal, log, fetch: stub({ "s.csv": csv }), spacingMs: 0 },
+    );
+    expect(out.map((c) => c.facts.status)).toEqual(["acquired", undefined]);
+  });
+});
+
 describe("yc", () => {
   test("yc maps fields to candidate facts", async () => {
     const f = stub({ "all.json": await fixture("yc-all.json") });
@@ -371,7 +545,7 @@ describe("live sources (WILLY_LIVE_TESTS=1)", () => {
     60_000,
   );
   test.skipIf(!live)(
-    "list returns candidates",
+    "europeanremote list with resolver yields candidates with domains",
     async () => {
       const out = await discoverList(
         {
@@ -379,15 +553,41 @@ describe("live sources (WILLY_LIVE_TESTS=1)", () => {
           format: "markdown",
           columns: {
             name: "Company",
-            domain: "Domain",
+            domain: "Company",
             country: "Headquarters",
             tags: "Tech stack",
           },
-          extraColumns: ["Work mode", "Hiring now"],
+          extraColumns: ["Domain", "Work mode", "Hiring now"],
+          resolver: "europeanremote",
+        },
+        { signal: AbortSignal.timeout(900_000), log },
+      );
+      const withDomain = out.filter((c) => c.domain).length;
+      console.log(`live europeanremote: ${out.length} candidates, ${withDomain} with domains`);
+      expect(withDomain).toBeGreaterThanOrEqual(100);
+    },
+    900_000,
+  );
+  test.skipIf(!live)(
+    "eu govtech csv list yields candidates",
+    async () => {
+      const out = await discoverList(
+        {
+          url: "https://interoperable-europe.ec.europa.eu/sites/default/files/custom-page/attachment/2026-09/catalogue-of-eu-govtech-companies_dataset.csv",
+          format: "csv",
+          columns: { name: "Name", domain: "Website", status: "Status" },
+          extraColumns: [
+            "Status",
+            "Size (staff)",
+            "Founding Year",
+            "Geographical Coverage - Country 1",
+          ],
         },
         ctx,
       );
-      console.log(`live list: ${out.length}`);
+      console.log(
+        `live govtech: ${out.length} candidates, ${out.filter((c) => c.domain).length} with domains`,
+      );
       expect(out.length).toBeGreaterThan(0);
     },
     60_000,

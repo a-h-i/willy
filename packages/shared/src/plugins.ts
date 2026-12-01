@@ -14,8 +14,10 @@ export const SourceConfigSchemas = {
       domain: z.string().trim().min(1),
       country: z.string().trim().min(1).optional(),
       tags: z.string().trim().min(1).optional(),
+      status: z.string().trim().min(1).optional(),
     }),
     extraColumns: z.array(z.string()).default([]),
+    resolver: z.enum(["europeanremote"]).optional(),
   }),
 };
 

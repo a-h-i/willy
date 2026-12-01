@@ -1,5 +1,6 @@
 import type { Candidate, CandidateFacts, SourceConfig } from "@willy/shared";
 import { candidate, fetchOk, normaliseUrl, type SourceCtx } from "./common";
+import { resolveEuropeanRemote } from "./europeanremote";
 
 interface Cell {
   text: string;
@@ -113,6 +114,7 @@ export async function discoverList(
   const domainIdx = indexOf(config.columns.domain);
   const countryIdx = config.columns.country ? indexOf(config.columns.country) : null;
   const tagsIdx = config.columns.tags ? indexOf(config.columns.tags) : null;
+  const statusIdx = config.columns.status ? indexOf(config.columns.status) : null;
   const extras = config.extraColumns.map((c) => [c.trim(), indexOf(c)] as const);
 
   const cellAt = (row: string[], idx: number): Cell => toCell(row[idx] ?? "");
@@ -121,10 +123,15 @@ export async function discoverList(
     const name = cellAt(row, nameIdx).text;
     if (!name) continue;
     const domainCell = cellAt(row, domainIdx);
-    const url = normaliseUrl(domainCell.link ?? "") ?? normaliseUrl(domainCell.text);
+    let url = normaliseUrl(domainCell.link ?? "") ?? normaliseUrl(domainCell.text);
+    if (config.resolver === "europeanremote" && url) {
+      url = await resolveEuropeanRemote(url, ctx);
+    }
     const facts: CandidateFacts = {};
     const country = countryIdx === null ? "" : cellAt(row, countryIdx).text;
     if (country) facts.country = country;
+    const status = (statusIdx === null ? "" : cellAt(row, statusIdx).text).toLowerCase();
+    if (status) facts.status = status;
     const tags = (tagsIdx === null ? "" : cellAt(row, tagsIdx).text)
       .split(/[,;]/)
       .map((t) => t.trim())

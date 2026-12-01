@@ -2,12 +2,30 @@ import { DEFAULT_FILTERS, type Filters, type SourceConfig, type SourceKind } fro
 import type { Db } from "../db/client";
 import { sources } from "../db/schema";
 
-const SEED: { kind: SourceKind; name: string; config: SourceConfig; filters?: Filters }[] = [
+const SEED: {
+  kind: SourceKind;
+  name: string;
+  config: SourceConfig;
+  filters?: Filters;
+  intervalMinutes?: number;
+}[] = [
   {
     kind: "yc",
     name: "YC directory",
     config: {},
-    filters: { ...DEFAULT_FILTERS, maxAgeDays: 730 },
+    filters: {
+      ...DEFAULT_FILTERS,
+      regionsInclude: [
+        "Europe",
+        "United States of America",
+        "America / Canada",
+        "Canada",
+        "Remote",
+        "Fully Remote",
+        "Partly Remote",
+      ],
+      maxAgeDays: 730,
+    },
   },
   { kind: "hn", name: "Show HN", config: { mode: "show_hn" } },
   { kind: "hn", name: "HN Who is hiring", config: { mode: "who_is_hiring" } },
@@ -17,8 +35,30 @@ const SEED: { kind: SourceKind; name: string; config: SourceConfig; filters?: Fi
     config: {
       url: "https://raw.githubusercontent.com/EuropeanRemote/european-remote-software-companies/main/README.md",
       format: "markdown",
-      columns: { name: "Company", domain: "Domain", country: "Headquarters", tags: "Tech stack" },
-      extraColumns: ["Work mode", "Hiring now"],
+      columns: {
+        name: "Company",
+        domain: "Company",
+        country: "Headquarters",
+        tags: "Tech stack",
+      },
+      extraColumns: ["Domain", "Work mode", "Hiring now"],
+      resolver: "europeanremote",
+    },
+    intervalMinutes: 10080,
+  },
+  {
+    kind: "list",
+    name: "EU GovTech catalogue",
+    config: {
+      url: "https://interoperable-europe.ec.europa.eu/sites/default/files/custom-page/attachment/2026-09/catalogue-of-eu-govtech-companies_dataset.csv",
+      format: "csv",
+      columns: { name: "Name", domain: "Website", status: "Status" },
+      extraColumns: [
+        "Status",
+        "Size (staff)",
+        "Founding Year",
+        "Geographical Coverage - Country 1",
+      ],
     },
   },
 ];

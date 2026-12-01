@@ -9,8 +9,13 @@ export interface SourceCtx {
 }
 
 /** Fetches a URL politely and throws on a non-2xx response. */
-export async function fetchOk(url: string, ctx: SourceCtx): Promise<Response> {
+export async function fetchOk(
+  url: string,
+  ctx: SourceCtx,
+  opts: { timeoutMs?: number } = {},
+): Promise<Response> {
   const res = await politeFetch(url, {
+    timeoutMs: opts.timeoutMs,
     signal: ctx.signal,
     fetch: ctx.fetch,
     spacingMs: ctx.spacingMs,

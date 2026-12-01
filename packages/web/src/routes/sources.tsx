@@ -23,7 +23,9 @@ interface ListConfigState {
   domain: string;
   country: string;
   tags: string;
+  status: string;
   extraColumns: string;
+  resolver: string;
 }
 
 interface EditState {
@@ -47,7 +49,9 @@ const EMPTY_LIST: ListConfigState = {
   domain: "",
   country: "",
   tags: "",
+  status: "",
   extraColumns: "",
+  resolver: "",
 };
 
 const toCsv = (items: string[]) => items.join(", ");
@@ -69,8 +73,10 @@ function listConfigCandidate(s: ListConfigState) {
       domain: blankToUndefined(s.domain),
       country: blankToUndefined(s.country),
       tags: blankToUndefined(s.tags),
+      status: blankToUndefined(s.status),
     },
     extraColumns: fromCsv(s.extraColumns),
+    resolver: blankToUndefined(s.resolver),
   };
 }
 
@@ -89,7 +95,9 @@ function toEditState(s: SourceView): EditState {
           domain: s.config.columns.domain,
           country: s.config.columns.country ?? "",
           tags: s.config.columns.tags ?? "",
+          status: s.config.columns.status ?? "",
           extraColumns: toCsv(s.config.extraColumns),
+          resolver: s.config.resolver ?? "",
         }
       : EMPTY_LIST;
   return {
@@ -218,8 +226,19 @@ function ListConfigFields({
         <input {...field("tags")} />
       </label>
       <label>
+        Status column
+        <input {...field("status")} />
+      </label>
+      <label>
         Extra columns
         <input {...field("extraColumns")} placeholder="Comma-separated" />
+      </label>
+      <label>
+        Resolver
+        <select {...field("resolver")}>
+          <option value="">none</option>
+          <option value="europeanremote">europeanremote</option>
+        </select>
       </label>
     </>
   );
