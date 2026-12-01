@@ -1,4 +1,5 @@
 import {
+  type BasePrompt,
   type Capability,
   CapabilitySchema,
   type ClaimedJob,
@@ -29,6 +30,11 @@ export const LEASE_SECONDS = 120;
 
 export interface Clock {
   now?: Date;
+}
+
+/** Clock plus the base prompts the claiming worker reports. */
+export interface ClaimOptions extends Clock {
+  prompts?: BasePrompt[];
 }
 
 /** Clock plus an optional guard: only the worker with this id may act on the lease. */
@@ -172,13 +178,13 @@ export async function claim(
   capabilities: Capability[],
   max: number,
   leaseSeconds = LEASE_SECONDS,
-  opts: Clock = {},
+  opts: ClaimOptions = {},
 ): Promise<ClaimedJob[]> {
   const now = opts.now ?? new Date();
   const resolver = await loadLlmResolver(db);
   const offered = [
     ...expandCapabilities(capabilities).filter((cap) => !LLM_TASK_REQUIREMENTS.has(cap)),
-    ...resolver.servableTasks(capabilities),
+    ...resolver.servableTasks(capabilities, opts.prompts ?? []),
   ];
   // Postgres never inlines a CTE with FOR UPDATE, so the due ids are locked once and LIMIT holds.
   const due = db.$with("due").as(

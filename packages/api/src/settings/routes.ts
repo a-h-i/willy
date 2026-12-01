@@ -3,14 +3,15 @@ import {
   LlmSettingsSchema,
   type LlmStatus,
   LlmStatusSchema,
+  llmTaskRequirement,
   modelCapability,
   RankingWeightsSchema,
-  satisfies,
 } from "@willy/shared";
 import { and, count, eq, gt, isNull } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { jobs, workers } from "../db/schema";
 import { ErrorSchema, invalidRequestResponse, newRouter } from "../http";
+import { llmResolver } from "../llm/resolve";
 import { getLlmSettings, getRankingWeights, putLlmSettings, putRankingWeights } from "./repo";
 
 /** How long after its last request a worker still counts as active. */
@@ -62,16 +63,18 @@ const getLlmStatusRoute = createRoute({
   },
 });
 
-/** Queued fits and how many active workers offer the qualify model. */
+/** Queued fits and how many active workers can serve the qualify task. */
 async function llmStatus(db: Db, now: Date): Promise<LlmStatus> {
-  const { qualify } = await getLlmSettings(db);
+  const settings = await getLlmSettings(db);
+  const { qualify } = settings;
   const [queued] = await db
     .select({ n: count() })
     .from(jobs)
     .where(and(eq(jobs.type, "qualify_fit"), eq(jobs.status, "queued")));
-  const capability = modelCapability(qualify.provider, qualify.model);
+  const resolver = llmResolver(settings);
+  const requirement = llmTaskRequirement("qualify");
   const active = await db
-    .select({ capabilities: workers.capabilities })
+    .select({ capabilities: workers.capabilities, prompts: workers.prompts })
     .from(workers)
     .where(
       and(
@@ -79,8 +82,9 @@ async function llmStatus(db: Db, now: Date): Promise<LlmStatus> {
         gt(workers.lastSeenAt, new Date(now.getTime() - ACTIVE_WORKER_MS)),
       ),
     );
-  const offeredBy =
-    capability === null ? 0 : active.filter((w) => satisfies([capability], w.capabilities)).length;
+  const offeredBy = active.filter((w) =>
+    resolver.servableTasks(w.capabilities, w.prompts).includes(requirement),
+  ).length;
   return { qualify: { model: qualify.model, queuedFits: queued?.n ?? 0, offeredBy } };
 }
 

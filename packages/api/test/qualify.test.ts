@@ -25,7 +25,7 @@ import { enqueueFit, HIGH_PRIORITY } from "../src/qualify/enqueue";
 import { sweepSettledFits } from "../src/qualify/sweep";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { createWorkerToken } from "../src/workers/tokens";
-import { resetDb, testDb } from "./helpers";
+import { QUALIFY_PROMPT, resetDb, testDb } from "./helpers";
 
 let db: Db;
 let workerId: string;
@@ -134,7 +134,7 @@ function sweep(now = t) {
 
 /** Leases the company's fit job and completes it with the given model output. */
 async function runFit(output: Partial<QualifyFitResult>, now = t) {
-  const claimed = await claim(db, workerId, LLM_CAPS, 1, 60, { now });
+  const claimed = await claim(db, workerId, LLM_CAPS, 1, 60, { now, prompts: [QUALIFY_PROMPT] });
   const job = claimed[0];
   if (!job) throw new Error("fit job not claimed");
   const result: QualifyFitResult = {
@@ -453,7 +453,10 @@ describe("applyQualifyFit", () => {
     const mail = await createService(service("mail", [MX_GOOGLE]));
     const loman = await enrichedCompany();
     await sweep();
-    const claimed = await claim(db, workerId, LLM_CAPS, 1, 60, { now: t });
+    const claimed = await claim(db, workerId, LLM_CAPS, 1, 60, {
+      now: t,
+      prompts: [QUALIFY_PROMPT],
+    });
     const job = claimed[0];
     if (!job) throw new Error("fit job not claimed");
     await db.delete(services).where(eq(services.id, mail));
@@ -501,7 +504,10 @@ describe("fit locks", () => {
     const loman = await enrichedCompany();
     await sweep();
     const later = at(3 * HOUR_MS);
-    const [job] = await claim(db, workerId, LLM_CAPS, 1, 600, { now: later });
+    const [job] = await claim(db, workerId, LLM_CAPS, 1, 600, {
+      now: later,
+      prompts: [QUALIFY_PROMPT],
+    });
     if (!job) throw new Error("fit job not claimed");
     await db
       .update(companies)

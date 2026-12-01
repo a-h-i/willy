@@ -33,7 +33,7 @@ import { sweepSettledFits } from "../src/qualify/sweep";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { sweepRules } from "../src/rules/sweep";
 import { createWorkerToken } from "../src/workers/tokens";
-import { resetDb, testDb } from "./helpers";
+import { QUALIFY_PROMPT, resetDb, testDb } from "./helpers";
 
 let db: Db;
 const now = new Date("2026-12-01T10:00:00Z");
@@ -200,7 +200,7 @@ function fitJobs() {
 
 async function claimOne(at = now) {
   const { id: workerId } = await createWorkerToken(db, `llm-${crypto.randomUUID()}`);
-  return claim(db, workerId, LLM_CAPS, 1, 60, { now: at });
+  return claim(db, workerId, LLM_CAPS, 1, 60, { now: at, prompts: [QUALIFY_PROMPT] });
 }
 
 /** The lead context as stored in jsonb. */

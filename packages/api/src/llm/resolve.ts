@@ -1,4 +1,5 @@
 import {
+  type BasePrompt,
   type Capability,
   DEFAULT_LLM_OPTIONS,
   type LlmSettings,
@@ -20,8 +21,8 @@ export interface LlmTaskContext {
 export interface LlmResolver {
   /** The config a job of this task runs with. */
   resolve(task: LlmTask, ctx: LlmTaskContext): ResolvedLlmTask;
-  /** The task requirements whose resolved model the offered capabilities provide. */
-  servableTasks(offered: Capability[]): Capability[];
+  /** The task requirements a worker can serve: it offers the resolved model and reports the task's base prompt. */
+  servableTasks(offered: Capability[], prompts: BasePrompt[]): Capability[];
 }
 
 /** Resolves every task to its global setting. */
@@ -36,12 +37,16 @@ export function llmResolver(settings: LlmSettings): LlmResolver {
         options: { ...DEFAULT_LLM_OPTIONS },
       };
     },
-    servableTasks(offered) {
+    servableTasks(offered, prompts) {
       return LlmTaskSchema.options
         .filter((task) => {
           const { provider, model } = settings[task];
           const capability = modelCapability(provider, model);
-          return capability !== null && satisfies([capability], offered);
+          return (
+            capability !== null &&
+            satisfies([capability], offered) &&
+            prompts.some((p) => p.task === task)
+          );
         })
         .map(llmTaskRequirement);
     },

@@ -161,7 +161,10 @@ export function jobRoutes(
       for (;;) {
         if (c.req.raw.signal.aborted) return c.json([], 200);
         await reapExpired(db, clock());
-        const claimed = await claim(db, workerId, capabilities, max, leaseSeconds, clock());
+        const claimed = await claim(db, workerId, capabilities, max, leaseSeconds, {
+          ...clock(),
+          prompts,
+        });
         const remaining = deadline - Date.now();
         if (claimed.length > 0 || remaining <= 0) {
           return c.json(claimed, 200);

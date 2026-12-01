@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import type { BasePrompt } from "@willy/shared";
 import { sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import { createApp } from "../src/app";
@@ -6,6 +7,13 @@ import { createDb, type Db } from "../src/db/client";
 
 const TEST_URL =
   process.env.TEST_DATABASE_URL ?? "postgres://willy:willy@localhost:55433/willy_test";
+
+/** A qualify base prompt as a worker reports it. */
+export const QUALIFY_PROMPT: BasePrompt = {
+  task: "qualify",
+  version: "qualify-v2",
+  template: "Score {{company}} for {{service}}.",
+};
 
 let migrated: Promise<Db> | undefined;
 

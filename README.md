@@ -45,6 +45,8 @@ The worker reads these environment variables:
 
 Running `bun run worker` from this checkout needs no variables: it picks up the `local` worker's token from `.env.local`.
 
+Run the worker from the same version as the API. Each worker reports the base prompts it runs with (the Workers screen shows them read-only, with their version), and a worker that reports no base prompt for a task gets none of that task's jobs: its fits stay queued until a matching worker claims them.
+
 The API listens on `127.0.0.1` by default; set `WILLY_HOST=0.0.0.0` to make it reachable. The API has no login (only worker routes need a token), so expose it only on a trusted network, or through a tunnel or VPN.
 
 The dashboard routes answer only to the hosts `127.0.0.1`, `localhost`, `[::1]` and `WILLY_HOST` (unless it is `0.0.0.0`), which blocks DNS-rebinding attacks from other websites; any other `Host` gets 403 `forbidden_host`. To open the dashboard or API under another name, list it in `WILLY_ALLOWED_HOSTS`, comma-separated, as `host` (any port) or `host:port`, for example `WILLY_ALLOWED_HOSTS=willy.lan,192.168.1.5:8787`. Worker routes need only their token, so remote workers can use any hostname.
@@ -73,6 +75,12 @@ A lead qualifies when a fit's adjusted score (after "wrong?" flags) reaches the 
 ### Ollama
 
 Fits run on a worker that can reach Ollama, which the worker finds at `WILLY_OLLAMA_URL` (default `http://127.0.0.1:11434`) and offers as `llm:ollama:<model>` for every installed model. The worker discovers models when it starts, so restart it after pulling a model (`ollama pull qwen3:32b`); until then fits for that model wait in Jobs. Then choose it in the Ranking section at the bottom of Sources. At most one fit runs at a time per worker, while other jobs keep running.
+
+While fits are queued and no active worker both offers the chosen model and reports the qualify base prompt, the Ranking section shows "N fits waiting — no active worker offers <model>".
+
+The qualify guidance fragment (same section, up to 2000 characters) is added to the prompt's instructions, for facts and priorities the fit should weigh, such as your territory or the customers you favour. It counts against the prompt's context, so a long fragment leaves less room for the company's dossier. A fragment that changes how strictly to score shifts this task's scores against the rest of the Queue, since fits already scored keep their scores until re-qualified.
+
+A model or fragment change applies from the next fit a worker picks up; queued fits are not rewritten.
 
 Requests use a 16384-token context and `keep_alive` 30m, so the model stays loaded between fits. `qwen3:32b` at that context runs 100% on a 24 GB GPU and a fit takes about a minute; at 20480 it spills partly to CPU, so the context is not raised. On a smaller GPU use a smaller model.
 

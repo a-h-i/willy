@@ -8,7 +8,7 @@ import { claim, enqueue, reapExpired } from "../src/jobs/queue";
 import { llmResolver } from "../src/llm/resolve";
 import { enqueueFit } from "../src/qualify/enqueue";
 import { createWorkerToken } from "../src/workers/tokens";
-import { testApp } from "./helpers";
+import { QUALIFY_PROMPT, testApp } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
@@ -61,7 +61,8 @@ async function jobRow(id: string) {
   return row;
 }
 
-const lease = (caps: string[], max = 1) => claim(db, workerId, caps, max, 60, { now: t });
+const lease = (caps: string[], max = 1, prompts = [QUALIFY_PROMPT]) =>
+  claim(db, workerId, caps, max, 60, { now: t, prompts });
 
 async function runMigration0008() {
   const text = await Bun.file(
@@ -136,6 +137,13 @@ describe("LLM task resolved at lease time", () => {
     const claimed = await lease(LLM_CAPS);
     expect(claimed).toHaveLength(1);
     expect(claimed[0]?.llm).toEqual(RESOLVED);
+  });
+
+  test("a worker with the qualify model but no qualify prompt leases no fit", async () => {
+    const queued = await lomanFit(await hartford());
+    expect(await lease(LLM_CAPS, 1, [])).toEqual([]);
+    expect(await lease(LLM_CAPS, 1, [{ ...QUALIFY_PROMPT, task: "outreach" }])).toEqual([]);
+    expect(await jobRow(queued.id)).toMatchObject({ status: "queued", attempts: 0 });
   });
 
   test("a lease of a non-LLM job carries no llm config", async () => {
@@ -267,13 +275,16 @@ describe("LLM task resolved at lease time", () => {
 
     expect(await reapExpired(db, { now: new Date(t.getTime() + 120_000) })).toBe(1);
     const later = new Date(t.getTime() + 3_600_000);
-    const claimed = await claim(db, workerId, LLM_CAPS, 1, 60, { now: later });
+    const claimed = await claim(db, workerId, LLM_CAPS, 1, 60, {
+      now: later,
+      prompts: [QUALIFY_PROMPT],
+    });
 
     expect(claimed.map((j) => j.id)).toEqual([leased.id]);
     expect(claimed[0]?.llm).toEqual(RESOLVED);
   });
 
-  test("llm status counts queued fits and active workers offering the model", async () => {
+  test("llm status counts queued fits and active workers offering the model with its prompt", async () => {
     const serviceId = await hartford();
     await lomanFit(serviceId, 0, "loman.example");
     await lomanFit(serviceId, 0, "charley.example");
@@ -289,11 +300,22 @@ describe("LLM task resolved at lease time", () => {
       qualify: { model: "qwen3:32b", queuedFits: 2, offeredBy: 0 },
     });
 
+    const happy = await createWorkerToken(db, "happy");
+    const noPrompt = await send(
+      "POST",
+      "/jobs/claim",
+      { capabilities: LLM_CAPS, max: 1, waitSeconds: 0 },
+      happy.token,
+    );
+    expect(noPrompt.status).toBe(200);
+    expect(await noPrompt.json()).toEqual([]);
+    expect((await status()).qualify.offeredBy).toBe(0);
+
     const biff = await createWorkerToken(db, "biff");
     const res = await send(
       "POST",
       "/jobs/claim",
-      { capabilities: ["llm:ollama:qwen3:32b"], max: 1, waitSeconds: 0 },
+      { capabilities: ["llm:ollama:qwen3:32b"], max: 1, waitSeconds: 0, prompts: [QUALIFY_PROMPT] },
       biff.token,
     );
     expect(res.status).toBe(200);
@@ -303,11 +325,20 @@ describe("LLM task resolved at lease time", () => {
     const stale = await createWorkerToken(db, "stale");
     await db
       .update(workers)
-      .set({ capabilities: LLM_CAPS, lastSeenAt: new Date(), revokedAt: new Date() })
+      .set({
+        capabilities: LLM_CAPS,
+        prompts: [QUALIFY_PROMPT],
+        lastSeenAt: new Date(),
+        revokedAt: new Date(),
+      })
       .where(eq(workers.id, revoked.id));
     await db
       .update(workers)
-      .set({ capabilities: LLM_CAPS, lastSeenAt: new Date(Date.now() - 11 * 60_000) })
+      .set({
+        capabilities: LLM_CAPS,
+        prompts: [QUALIFY_PROMPT],
+        lastSeenAt: new Date(Date.now() - 11 * 60_000),
+      })
       .where(eq(workers.id, stale.id));
     expect((await status()).qualify.offeredBy).toBe(1);
   });
