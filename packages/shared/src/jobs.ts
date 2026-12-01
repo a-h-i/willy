@@ -114,7 +114,7 @@ export const JOBS = {
       provider: ResolvedLlmTaskSchema.shape.provider,
       model: z.string(),
       promptVersion: z.string(),
-      fragments: z.array(z.string().max(2000)).max(10),
+      fragments: ResolvedLlmTaskSchema.shape.fragments,
     }),
     requires: [],
     llmTask: "qualify",

@@ -28,8 +28,13 @@ export interface LlmResolver {
 export function llmResolver(settings: LlmSettings): LlmResolver {
   return {
     resolve(task) {
-      const { provider, model } = settings[task];
-      return { provider, model, fragments: [], options: { ...DEFAULT_LLM_OPTIONS } };
+      const { provider, model, fragment } = settings[task];
+      return {
+        provider,
+        model,
+        fragments: fragment ? [fragment] : [],
+        options: { ...DEFAULT_LLM_OPTIONS },
+      };
     },
     servableTasks(offered) {
       return LlmTaskSchema.options

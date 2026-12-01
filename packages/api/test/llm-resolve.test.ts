@@ -227,6 +227,16 @@ describe("LLM task resolved at lease time", () => {
     );
   });
 
+  test("the resolver returns the global fragment, or none when it is blank", () => {
+    const withFragment = (fragment: string) =>
+      llmResolver({ qualify: { provider: "ollama", model: "qwen3:32b", fragment } });
+    const ctx = { serviceId: crypto.randomUUID() };
+    expect(
+      withFragment("Willy's territory is New England.").resolve("qualify", ctx).fragments,
+    ).toEqual(["Willy's territory is New England."]);
+    expect(withFragment("").resolve("qualify", ctx).fragments).toEqual([]);
+  });
+
   test("migration 0008 moves queued and leased fits to llm:qualify, drops the model from queued payloads only, and is idempotent", async () => {
     const serviceId = await hartford();
     const queued = await oldShapeFit("queued", "fit:old:queued", serviceId);

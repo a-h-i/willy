@@ -61,6 +61,15 @@ describe("settings routes", () => {
     expect(kept.qualify.model).toBe("qwen3:32b");
   });
 
+  test("a fragment over the cap is refused with 400 and the setting is unchanged", async () => {
+    const res = await send("PUT", "/settings/llm", {
+      qualify: { provider: "ollama", model: "qwen3:32b", fragment: "x".repeat(2001) },
+    });
+    expect(res.status).toBe(400);
+    const kept = (await (await send("GET", "/settings/llm")).json()) as LlmSettings;
+    expect(kept.qualify.fragment).toBe("");
+  });
+
   test("saving llm settings touches no job rows", async () => {
     const queued = await queueFit("a.example");
     const leased = await queueFit("b.example");

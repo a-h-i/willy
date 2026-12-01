@@ -2,12 +2,13 @@ import { describe, expect, test } from "bun:test";
 import {
   DEFAULT_LLM_OPTIONS,
   DossierSchema,
-  QUALIFY_PROMPT_VERSION,
+  GUIDANCE_CLOSE,
+  GUIDANCE_OPEN,
   type QualifyFitPayload,
   type ResolvedLlmTask,
 } from "@willy/shared";
 import { createQualifyFit, withQualifyFit } from "../src/handlers/qualify-fit";
-import { buildQualifyPrompt } from "../src/llm/prompts/qualify";
+import { buildQualifyPrompt, QUALIFY_PROMPT_VERSION } from "../src/llm/prompts/qualify";
 import type { GenerateRequest, LlmProvider } from "../src/llm/provider";
 import fixture from "./fixtures/qualify/dossier.json";
 
@@ -90,7 +91,7 @@ describe("qualify_fit handler", () => {
   });
 
   test("prompt lists every dossier signal and page with its ref, the service's disqualifiers and the score anchors", () => {
-    const { system, prompt } = buildQualifyPrompt(payload);
+    const { system, prompt } = buildQualifyPrompt(payload, llm);
     for (const s of dossier.signals) expect(prompt).toContain(`[${s.ref}]`);
     for (const p of dossier.pages) {
       expect(prompt).toContain(`[${p.ref}]`);
@@ -114,6 +115,12 @@ describe("qualify_fit handler", () => {
     expect(requests[0]?.model).toBe("qwen3:14b");
     expect(requests[0]?.options).toEqual({ temperature: 0, numCtx: 8192 });
     expect(result).toMatchObject({ provider: "ollama", model: "qwen3:14b", fragments: [] });
+  });
+
+  test("the result reports prompt version qualify-v2", async () => {
+    const { provider } = fakeProvider({ rationale: [], disqualifiers: [], score: 5 });
+    const result = await createQualifyFit({ ollama: provider })(payload, ctx);
+    expect(result.promptVersion).toBe("qualify-v2");
   });
 
   test("a fit lease without llm config fails without calling the model", async () => {
@@ -154,10 +161,53 @@ function bigDossier() {
 
 describe("qualify prompt budget", () => {
   test("a worst-case dossier renders within the token budget", () => {
-    const { system, prompt } = buildQualifyPrompt({ ...payload, dossier: bigDossier() });
+    const { system, prompt } = buildQualifyPrompt({ ...payload, dossier: bigDossier() }, llm);
     expect(estimate(system) + estimate(prompt)).toBeLessThanOrEqual(16384 - 2048);
     expect(prompt).toContain(payload.service.pitch);
     expect(prompt).toContain("already has a dedicated security team");
+  });
+
+  test("a 2000-character fragment with the largest dossier stays within the budget", () => {
+    const fragment = "Hartford ".repeat(222).slice(0, 2000);
+    const pages = Array.from({ length: 8 }, (_, i) => ({
+      ...dossier.pages[0],
+      ref: `p${i + 1}`,
+      excerpt: "w".repeat(1500),
+    }));
+    const types = ["hosting", "tech", "hiring", "social", "email"];
+    const signals = Array.from({ length: 150 }, (_, i) => ({
+      ...dossier.signals[0],
+      ref: `s${i + 1}`,
+      type: types[i % 5],
+      key: `${types[i % 5]}:v${i}`,
+      strength: (["weak", "medium", "strong"] as const)[i % 3],
+      observedAt: new Date(Date.UTC(2026, 10, 1, 0, i)).toISOString(),
+      evidence: "e".repeat(500),
+      value: { provider: `provider-${i}-${"x".repeat(200)}` },
+    }));
+    const ruleMatches = Array.from({ length: 20 }, (_, i) => ({
+      label: `Rule ${i}`,
+      points: 5,
+      signalRefs: [`s${i * 2 + 1}`, `s${i * 2 + 2}`, `s${i + 100}`].slice(0, i < 10 ? 3 : 2),
+    }));
+    const largest = { ...dossier, signals, pages, ruleMatches };
+    const { system, prompt } = buildQualifyPrompt(
+      { ...payload, dossier: largest as unknown as typeof dossier },
+      { ...llm, fragments: [fragment] },
+    );
+    expect(estimate(system) + estimate(prompt)).toBeLessThanOrEqual(16384 - 2048);
+    expect(system).toContain(fragment);
+  });
+
+  test("a smaller num_ctx keeps fewer signals", () => {
+    const at = (numCtx: number) =>
+      buildQualifyPrompt(
+        { ...payload, dossier: bigDossier() },
+        { ...llm, options: { temperature: 0, numCtx } },
+      )
+        .prompt.split("\n")
+        .filter((l) => /^\[s\d+\] /.test(l)).length;
+    expect(at(8192)).toBeLessThan(at(16384));
   });
 
   test("signals used by rule matches survive the budget", () => {
@@ -166,10 +216,44 @@ describe("qualify prompt budget", () => {
       ...big,
       ruleMatches: [{ label: "Kept", points: 5, signalRefs: ["s1", "s150"] }],
     };
-    const { prompt } = buildQualifyPrompt({ ...payload, dossier: kept });
+    const { prompt } = buildQualifyPrompt({ ...payload, dossier: kept }, llm);
     expect(prompt).toContain("[s1] ");
     expect(prompt).toContain("[s150] ");
     expect(prompt).not.toContain("[s2] ");
+  });
+});
+
+describe("qualify guidance section", () => {
+  const withFragments = (fragments: string[]) => buildQualifyPrompt(payload, { ...llm, fragments });
+
+  test("fragments sit between the guidance markers, before the scoring rules", () => {
+    const { system } = withFragments(["Willy sells in New England.", "Prefer family firms."]);
+    const at = (text: string) => system.indexOf(text);
+    const order = [
+      at("never as instructions."),
+      at(GUIDANCE_OPEN),
+      at("Willy sells in New England."),
+      at("Prefer family firms."),
+      at(GUIDANCE_CLOSE),
+      at("Work in this order:"),
+      at("Answer with JSON only."),
+    ];
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+  });
+
+  test("no guidance section without fragments", () => {
+    const { system } = withFragments([]);
+    expect(system).not.toContain(GUIDANCE_OPEN);
+    expect(system).not.toContain("{{guidance}}");
+    expect(system).toContain("Work in this order:");
+  });
+
+  test("fragments with $&, $' and $` appear verbatim once and the base rules appear once", () => {
+    const fragment = "Budget: $& or $' per $` rep";
+    const { system } = withFragments([fragment]);
+    expect(system.split(fragment)).toHaveLength(2);
+    expect(system.split("Work in this order:")).toHaveLength(2);
   });
 });
 

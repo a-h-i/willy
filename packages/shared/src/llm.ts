@@ -1,9 +1,25 @@
 import { z } from "zod";
 import { type Capability, CapabilitySchema } from "./capabilities";
 
+export const FRAGMENT_MAX_CHARS = 2000;
+export const MAX_FRAGMENTS = 10;
+export const GUIDANCE_OPEN = "<guidance>";
+export const GUIDANCE_CLOSE = "</guidance>";
+
+export const FragmentSchema = z.string().max(FRAGMENT_MAX_CHARS);
+
 export const LlmTaskSettingSchema = z.object({
   provider: z.enum(["ollama"]),
   model: z.string().min(1).max(200),
+  fragment: z
+    .string()
+    .trim()
+    .max(FRAGMENT_MAX_CHARS)
+    .refine(
+      (f) => !/<\s*\/?\s*guidance\b[^>]*>/i.test(f),
+      "fragment must not contain a guidance tag",
+    )
+    .default(""),
 });
 export type LlmTaskSetting = z.infer<typeof LlmTaskSettingSchema>;
 
@@ -11,7 +27,7 @@ export const LlmSettingsSchema = z.object({ qualify: LlmTaskSettingSchema });
 export type LlmSettings = z.infer<typeof LlmSettingsSchema>;
 
 export const DEFAULT_LLM_SETTINGS: LlmSettings = {
-  qualify: { provider: "ollama", model: "qwen3:32b" },
+  qualify: { provider: "ollama", model: "qwen3:32b", fragment: "" },
 };
 
 /** The capability a worker offers for a model, or null when it is not a valid capability. */
@@ -41,7 +57,7 @@ export const DEFAULT_LLM_OPTIONS: LlmOptions = { temperature: 0, numCtx: 16384 }
 export const ResolvedLlmTaskSchema = z.object({
   provider: z.enum(["ollama"]),
   model: z.string(),
-  fragments: z.array(z.string()),
+  fragments: z.array(FragmentSchema).max(MAX_FRAGMENTS),
   options: LlmOptionsSchema,
 });
 export type ResolvedLlmTask = z.infer<typeof ResolvedLlmTaskSchema>;

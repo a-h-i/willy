@@ -1,6 +1,6 @@
 import type { QualifyFitPayload, QualifyFitResult } from "@willy/shared";
-import { dossierRefs, fitOutputSchema, QUALIFY_PROMPT_VERSION } from "@willy/shared";
-import { buildQualifyPrompt } from "../llm/prompts/qualify";
+import { dossierRefs, fitOutputSchema } from "@willy/shared";
+import { buildQualifyPrompt, QUALIFY_PROMPT_VERSION } from "../llm/prompts/qualify";
 import type { LlmProvider } from "../llm/provider";
 import type { Handler, Handlers } from "./index";
 
@@ -16,7 +16,7 @@ export function createQualifyFit(
     const output = await provider.generate({
       model: llm.model,
       options: llm.options,
-      ...buildQualifyPrompt(payload),
+      ...buildQualifyPrompt(payload, llm),
       schema: fitOutputSchema(dossierRefs(payload.dossier)),
       signal: ctx.signal,
     });

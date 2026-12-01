@@ -3,8 +3,6 @@ import { CandidateFactsSchema } from "./companies";
 import { CompanyFactsSchema } from "./facts";
 import { PageKindSchema, SignalSchema } from "./signals";
 
-export const QUALIFY_PROMPT_VERSION = "qualify-v1";
-
 function fitOutput<C extends z.ZodType>(cites: (max: number) => C) {
   return z.object({
     rationale: z
