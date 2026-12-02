@@ -13,7 +13,6 @@ export const WorkerSessionSchema = z.object({
   protocolVersion: z.number().int(),
   createdAt: z.iso.datetime(),
   lastHeartbeatAt: z.iso.datetime(),
-  capabilities: z.array(CapabilitySchema),
   lanes: z.array(SessionLaneSchema),
   prompts: z.array(BasePromptSchema),
   running: z.number().int().nonnegative(),

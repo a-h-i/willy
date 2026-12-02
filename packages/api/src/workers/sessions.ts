@@ -3,14 +3,15 @@ import { and, eq, isNull, sql, TransactionRollbackError } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../db/client";
 import { workerSessions, workers } from "../db/schema";
-import { type DbOrTx, extendLeases, type Tx } from "../jobs/queue";
+import { type DbOrTx, extendLeases, LEASE_SECONDS, type Tx } from "../jobs/queue";
 import { liveSession, sessionOpen } from "./live";
 
-/** How often a worker heartbeats its session. */
-export const HEARTBEAT_SECONDS = 30;
+/** A session heartbeats this many times within its lifetime, which is a lease's. */
+const HEARTBEATS_PER_LEASE = 4;
 
-/** A session lives this many heartbeats past its last one. */
-const MISSED_HEARTBEATS = 4;
+/** How often a worker heartbeats its session. */
+export const heartbeatSecondsFor = (leaseSeconds: number) =>
+  Math.max(1, Math.floor(leaseSeconds / HEARTBEATS_PER_LEASE));
 
 const PRUNE_AFTER_MS = 24 * 60 * 60_000;
 
@@ -25,8 +26,8 @@ export interface LiveSession {
 }
 
 /** When a session heartbeated at `now` expires. */
-const lifetimeFrom = (now: Date, heartbeatSeconds: number) =>
-  new Date(now.getTime() + MISSED_HEARTBEATS * heartbeatSeconds * 1000);
+const lifetimeFrom = (now: Date, leaseSeconds: number) =>
+  new Date(now.getTime() + leaseSeconds * 1000);
 
 const isUuid = (id: string) => z.uuid().safeParse(id).success;
 
@@ -38,7 +39,7 @@ export async function openSession(
   workerId: string,
   identify: IdentifyRequest,
   now: Date,
-  heartbeatSeconds = HEARTBEAT_SECONDS,
+  leaseSeconds = LEASE_SECONDS,
 ): Promise<{ id: string; expiresAt: Date } | "revoked"> {
   return db.transaction(async (tx) => {
     const seen = await tx
@@ -47,7 +48,7 @@ export async function openSession(
       .where(and(eq(workers.id, workerId), isNull(workers.revokedAt)))
       .returning({ id: workers.id });
     if (seen.length === 0) return "revoked";
-    const expiresAt = lifetimeFrom(now, heartbeatSeconds);
+    const expiresAt = lifetimeFrom(now, leaseSeconds);
     const [row] = await tx
       .insert(workerSessions)
       .values({
@@ -97,7 +98,7 @@ export async function findSession(
 export async function beatSession(
   db: Db,
   session: LiveSession,
-  opts: { now: Date; heartbeatSeconds: number; leaseSeconds: number },
+  opts: { now: Date; leaseSeconds: number },
 ): Promise<{ expiresAt: Date; held: { jobId: string; leaseToken: string }[] } | "expired"> {
   const { now } = opts;
   return db
@@ -110,7 +111,7 @@ export async function beatSession(
       if (seen.length === 0) return tx.rollback();
       const [extended] = await tx
         .update(workerSessions)
-        .set({ lastHeartbeatAt: now, expiresAt: lifetimeFrom(now, opts.heartbeatSeconds) })
+        .set({ lastHeartbeatAt: now, expiresAt: lifetimeFrom(now, opts.leaseSeconds) })
         .where(and(eq(workerSessions.id, session.id), sessionOpen(now)))
         .returning({ expiresAt: workerSessions.expiresAt });
       if (!extended) return tx.rollback();

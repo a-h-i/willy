@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { superviseWorker, watchSources } from "./worker-supervisor";
 
 const root = new URL("..", import.meta.url).pathname;
 const apiUrl = process.env.WILLY_API_URL ?? `http://127.0.0.1:${process.env.WILLY_PORT ?? 8787}`;
@@ -76,40 +77,36 @@ async function waitForApi(): Promise<void> {
   if (!stopping) throw new Error("api did not become healthy");
 }
 
-const RESTART_WINDOW_MS = 60_000;
-const MAX_RESTARTS = 3;
-const workerExits: number[] = [];
+const WORKER_SOURCES = [`${root}packages/worker/src`, `${root}packages/shared/src`];
 
-/** Runs the worker and, when it exits, starts it again once the API is healthy; three exits within a minute stop dev. */
+/** Runs the worker under supervision and restarts it, after it has closed its session, when its sources change. */
 function startWorker(token: string): void {
-  const child = start(
-    "worker",
-    ["mise", "exec", "--", "bun", "--watch", "packages/worker/src/index.ts"],
-    {
-      WILLY_API_URL: apiUrl,
-      WILLY_WORKER_TOKEN: token,
-      WILLY_OLLAMA_URL: process.env.WILLY_OLLAMA_URL ?? "http://127.0.0.1:11434",
-      WILLY_LOG_FORMAT: "pretty",
-    },
-    root,
-    (code) => {
-      const now = Date.now();
-      workerExits.push(now);
-      while (workerExits.length > 0 && now - (workerExits[0] ?? now) > RESTART_WINDOW_MS)
-        workerExits.shift();
-      if (workerExits.length >= MAX_RESTARTS) {
-        console.log(`[worker] exited ${MAX_RESTARTS} times within a minute; stopping`);
-        return stop(code === 0 ? 1 : code);
-      }
-      const index = children.indexOf(child);
-      if (index >= 0) children.splice(index, 1);
-      void waitForApi().then(() => {
-        if (stopping) return;
-        console.log("[worker] restarting");
-        startWorker(token);
+  const worker = superviseWorker({
+    spawn: () => {
+      const child = start(
+        "worker",
+        ["mise", "exec", "--", "bun", "packages/worker/src/index.ts"],
+        {
+          WILLY_API_URL: apiUrl,
+          WILLY_WORKER_TOKEN: token,
+          WILLY_OLLAMA_URL: process.env.WILLY_OLLAMA_URL ?? "http://127.0.0.1:11434",
+          WILLY_LOG_FORMAT: "pretty",
+        },
+        root,
+        () => {},
+      );
+      void child.exited.then(() => {
+        const index = children.indexOf(child);
+        if (index >= 0) children.splice(index, 1);
       });
+      return child;
     },
-  );
+    ready: waitForApi,
+    isStopping: () => stopping,
+    log: (message) => console.log(`[worker] ${message}`),
+  });
+  worker.start();
+  watchSources(WORKER_SOURCES, worker.restart);
 }
 
 process.on("SIGINT", () => stop(0));

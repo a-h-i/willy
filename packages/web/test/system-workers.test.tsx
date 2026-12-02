@@ -39,7 +39,6 @@ const session = (
   protocolVersion: 1,
   createdAt: "2026-01-01T00:00:00.000Z",
   lastHeartbeatAt: ago(30_000),
-  capabilities: ["browser"],
   lanes: [{ lane: "deterministic", limit: 10, capabilities: ["browser"] }] as Lane[],
   prompts: [] as Prompt[],
   running: 0,

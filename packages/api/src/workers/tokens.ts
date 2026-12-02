@@ -89,7 +89,6 @@ export async function listWorkers(db: Db, now: Date): Promise<WorkerInfo[]> {
       protocolVersion: workerSessions.protocolVersion,
       createdAt: workerSessions.createdAt,
       lastHeartbeatAt: workerSessions.lastHeartbeatAt,
-      capabilities: workerSessions.capabilities,
       lanes: workerSessions.lanes,
       prompts: workerSessions.prompts,
       running: sql<number>`(SELECT count(*)::int FROM ${jobs}

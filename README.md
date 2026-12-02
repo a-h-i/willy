@@ -35,21 +35,21 @@ To browse without running jobs (and without loading a local LLM), start only Pos
 
 The worker reads these environment variables:
 
-| Variable                                  | Default                  | Meaning                                                                                                      |
-| ----------------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------ |
-| `WILLY_API_URL`                           | `http://127.0.0.1:8787`  | Base URL of the API                                                                                          |
-| `WILLY_WORKER_TOKEN`                      | from `.env.local`        | The token `bun run dev` or `bun run server` writes to `.env.local`                                           |
-| `WILLY_CAPABILITIES`                      | empty                    | Comma-separated extra capabilities to offer, beyond the job types it handles                                 |
-| `WILLY_WORKER_DETERMINISTIC_MAX_PARALLEL` | `10`                     | Jobs run at once that need only local tools or the network; `-1` unlimited (runs as 500), `0` off            |
-| `WILLY_WORKER_LOCAL_LLM_MAX_PARALLEL`     | `1`                      | Jobs run at once on a local model (Ollama); `-1` unlimited (runs as 500), `0` off                            |
-| `WILLY_WORKER_REMOTE_LLM_MAX_PARALLEL`    | `2`                      | Jobs run at once on a remote model provider; `-1` unlimited (runs as 500), `0` off                           |
-| `WILLY_WORKER_METERED_API_MAX_PARALLEL`   | `4`                      | Jobs run at once against a keyed API (`cred:github`, `search:tavily`); `-1` unlimited (runs as 500), `0` off |
-| `WILLY_BUILD_VERSION`                     | the package version      | Build version the worker sends when it identifies                                                            |
-| `WILLY_OLLAMA_URL`                        | `http://127.0.0.1:11434` | Base URL of Ollama, for `qualify_fit` jobs                                                                   |
-| `WILLY_LOG_LEVEL`                         | `info`                   | `error`, `warn`, `info` or `debug`; `debug` logs every claim, heartbeat and result                           |
-| `WILLY_LOG_FORMAT`                        | JSON                     | `pretty` prints one readable line per record                                                                 |
+| Variable                                  | Default                  | Meaning                                                                                             |
+| ----------------------------------------- | ------------------------ | --------------------------------------------------------------------------------------------------- |
+| `WILLY_API_URL`                           | `http://127.0.0.1:8787`  | Base URL of the API                                                                                 |
+| `WILLY_WORKER_TOKEN`                      | from `.env.local`        | The token `bun run dev` or `bun run server` writes to `.env.local`                                  |
+| `WILLY_CAPABILITIES`                      | empty                    | Comma-separated extra capabilities to offer, beyond the job types it handles                        |
+| `WILLY_WORKER_DETERMINISTIC_MAX_PARALLEL` | `10`                     | Jobs run at once that need only local tools or the network; `-1` unlimited (runs as 500), `0` off   |
+| `WILLY_WORKER_LOCAL_LLM_MAX_PARALLEL`     | `1`                      | Jobs run at once on a local model (Ollama); `-1` unlimited (runs as 500), `0` off                   |
+| `WILLY_WORKER_REMOTE_LLM_MAX_PARALLEL`    | `2`                      | Jobs run at once on a remote model provider; `-1` unlimited (runs as 500), `0` off                  |
+| `WILLY_WORKER_METERED_API_MAX_PARALLEL`   | `4`                      | Jobs run at once against a keyed API (such as `cred:github`); `-1` unlimited (runs as 500), `0` off |
+| `WILLY_BUILD_VERSION`                     | the package version      | Build version the worker sends when it identifies                                                   |
+| `WILLY_OLLAMA_URL`                        | `http://127.0.0.1:11434` | Base URL of Ollama, for `qualify_fit` jobs                                                          |
+| `WILLY_LOG_LEVEL`                         | `info`                   | `error`, `warn`, `info` or `debug`; `debug` logs every claim, heartbeat and result                  |
+| `WILLY_LOG_FORMAT`                        | JSON                     | `pretty` prints one readable line per record                                                        |
 
-Run the worker from the same version as the API. Each worker process identifies with its capabilities and the base prompts it runs with (System, Workers shows them read-only, with their version), and a worker that identifies with no base prompt for a task gets none of that task's jobs: its fits stay queued until a matching worker claims them.
+Run the worker from the same version as the API. A worker token only authenticates; each worker process opens its own session by identifying, and several processes can share one token. A session declares the lanes the process works and lives about two minutes past its last heartbeat, which also extends the leases of its jobs. A clean stop finishes running jobs and closes the session; if a process dies, its session lapses and its jobs return to the queue with an attempt used. System lists only live sessions, and revoking a token ends its sessions at once. A process identifies with its capabilities and the base prompts it runs with (System, Workers shows them read-only, with their version), and a worker that identifies with no base prompt for a task gets none of that task's jobs: its fits stay queued until a matching worker claims them.
 
 The API listens on `127.0.0.1` by default; set `WILLY_HOST=0.0.0.0` to make it reachable. Everything the dashboard uses needs a signed-in session; only the worker routes (identify, claim, heartbeat, report and close under `/workers/session`, and complete, fail and release under `/jobs/{id}/`) open with a worker token, and `GET /health`, `GET /openapi.json`, `/auth/status`, `/auth/setup`, `/auth/login`, `/auth/logout` (plus `GET /metrics` when enabled) are open to everyone. The session is a cookie, so the dashboard and the API must be served from the same site; the cookie is `Secure` (and named `__Host-willy_session`) when `WILLY_WEB_ORIGIN` is an `https:` origin. Still expose the API only on a trusted network, or through a tunnel or VPN.
 

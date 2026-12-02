@@ -271,6 +271,17 @@ describe("revoking a worker token", () => {
   });
 });
 
+describe("session lifetime", () => {
+  test("a session lives as long as a lease, and heartbeats four times within it", async () => {
+    const env = await testApp({ now: () => T, leaseSeconds: 60 });
+    const { id, token } = await createWorkerToken(env.db, "loman");
+    const res = await identify(env.app, token);
+    expect(await res.json()).toMatchObject({ heartbeatSeconds: 15, leaseSeconds: 60 });
+    const [row] = await sessionsOf(env.db, id);
+    expect(row?.expiresAt).toEqual(later(60_000));
+  });
+});
+
 describe("findSession", () => {
   test("tells a live session from an ended or expired one, and another token's or a malformed id from none", async () => {
     const { db } = await setup();

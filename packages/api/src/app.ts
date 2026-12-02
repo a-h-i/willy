@@ -152,7 +152,7 @@ export function createApp({
     )
     .route("/", userRoutes(db, now, { passwordCost, passwords, throttle, secure }))
     .route("/", workerRoutes(db, now))
-    .route("/", sessionRoutes(db, now, { heartbeatSeconds, leaseSeconds, issues }))
+    .route("/", sessionRoutes(db, now, { leaseSeconds, heartbeatSeconds, issues }))
     .route("/", serviceRoutes(db, now))
     .route("/", leadRoutes(db, now))
     .route("/", entryRoutes(db, now, { storage, issues }))

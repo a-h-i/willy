@@ -1,8 +1,8 @@
 import type { AppType } from "@willy/api/app";
 import {
-  type Capability,
   type ClaimedJob,
   ClaimedJobSchema,
+  type ClaimRequestSchema,
   type HeartbeatResponse,
   HeartbeatResponseSchema,
   type IdentifyRequest,
@@ -25,13 +25,6 @@ interface Reply {
   ok: boolean;
   status: number;
   text(): Promise<string>;
-}
-
-export interface ClaimArgs {
-  want: Capability[];
-  with: Capability[];
-  max: number;
-  waitSeconds: number;
 }
 
 const errorCode = (body: string): string | undefined => {
@@ -63,7 +56,11 @@ export class ApiClient {
     return IdentifyResponseSchema.parse(await res.json());
   }
 
-  async claim(sessionId: string, req: ClaimArgs, signal?: AbortSignal): Promise<ClaimedJob[]> {
+  async claim(
+    sessionId: string,
+    req: z.input<typeof ClaimRequestSchema>,
+    signal?: AbortSignal,
+  ): Promise<ClaimedJob[]> {
     const res = await this.send(
       "/workers/session/:id/claim",
       () =>

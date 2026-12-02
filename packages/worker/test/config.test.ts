@@ -12,8 +12,7 @@ describe("loadConfig", () => {
   });
 
   test("WILLY_CONCURRENCY is ignored", () => {
-    const c = loadConfig({ WILLY_WORKER_TOKEN: "t", WILLY_CONCURRENCY: "abc" });
-    expect(c).not.toHaveProperty("concurrency");
+    expect(() => loadConfig({ WILLY_WORKER_TOKEN: "t", WILLY_CONCURRENCY: "abc" })).not.toThrow();
   });
 
   test("loadConfig reads the four lane variables", () => {

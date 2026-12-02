@@ -31,7 +31,13 @@ import {
   WorkerSessionEnd,
 } from "../metrics";
 import { type WorkerEnv, workerAuth } from "./auth";
-import { beatSession, closeSession, findSession, HEARTBEAT_SECONDS, openSession } from "./sessions";
+import {
+  beatSession,
+  closeSession,
+  findSession,
+  heartbeatSecondsFor,
+  openSession,
+} from "./sessions";
 
 const MAX_IDENTIFY_BODY_BYTES = 256 * 1024;
 const MAX_REPORT_BODY_BYTES = 4096;
@@ -167,10 +173,10 @@ export function sessionRoutes(
   db: Db,
   now: () => Date = () => new Date(),
   {
-    heartbeatSeconds = HEARTBEAT_SECONDS,
     leaseSeconds = LEASE_SECONDS,
+    heartbeatSeconds = heartbeatSecondsFor(leaseSeconds),
     issues = noIssues,
-  }: { heartbeatSeconds?: number; leaseSeconds?: number; issues?: IssueRecorder } = {},
+  }: { leaseSeconds?: number; heartbeatSeconds?: number; issues?: IssueRecorder } = {},
 ) {
   const tooLarge = (maxSize: number) =>
     bodyLimit({
@@ -219,7 +225,7 @@ export function sessionRoutes(
 
     .openapi(heartbeatRoute, async (c) => {
       const { session } = c.var;
-      const beat = await beatSession(db, session, { now: now(), heartbeatSeconds, leaseSeconds });
+      const beat = await beatSession(db, session, { now: now(), leaseSeconds });
       if (beat === "expired") {
         c.var.log.debug({ workerId: c.var.worker.id, sessionId: session.id }, "session_expired");
         recordProtocolRejection(ProtocolRejection.SessionExpired);
@@ -265,7 +271,7 @@ export function sessionRoutes(
     .openapi(identifyRoute, async (c) => {
       const identify = c.req.valid("json");
       const workerId = c.var.worker.id;
-      const opened = await openSession(db, workerId, identify, now(), heartbeatSeconds);
+      const opened = await openSession(db, workerId, identify, now(), leaseSeconds);
       if (opened === "revoked") return c.json({ error: "unauthorized" }, 401);
       c.var.log.info(
         {

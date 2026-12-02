@@ -436,7 +436,6 @@ describe("beatSession", () => {
     advance(10);
     const beat = await beatSession(db, live, {
       now: clock.now,
-      heartbeatSeconds: 30,
       leaseSeconds: 120,
     });
     expect(beat).toBe("expired");
@@ -528,7 +527,6 @@ describe("tokens and sessions", () => {
         protocolVersion: 1,
         createdAt: new Date(T.getTime() + 121_000).toISOString(),
         lastHeartbeatAt: new Date(T.getTime() + 121_000).toISOString(),
-        capabilities: ["job:ping"],
         lanes: [],
         prompts: [],
         running: 2,
