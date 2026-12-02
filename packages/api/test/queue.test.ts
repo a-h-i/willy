@@ -10,6 +10,7 @@ import {
   heartbeat,
   JobValidationError,
   reapExpired,
+  release,
 } from "../src/jobs/queue";
 import { createWorkerToken } from "../src/workers/tokens";
 import { resetDb, testDb } from "./helpers";
@@ -202,6 +203,72 @@ describe("job queue", () => {
     expect(row).toMatchObject({ status: "queued", lastError: "boom", leaseToken: null });
     expect(row.runAfter.toISOString()).toBe("2026-12-01T10:00:20.000Z");
     expect(await fail(db, id, job.leaseToken, "again", at())).toBe("lost");
+  });
+
+  test("a released job is queued again with its attempt given back", async () => {
+    const { id } = await enqueue(db, "ping", { message: "x" }, at());
+    const job = await claimOne(w1);
+    expect(await release(db, id, job.leaseToken, "search:tavily quota exhausted", at())).toEqual({
+      id,
+      type: "ping",
+    });
+    const row = await jobRow(id);
+    expect(row).toMatchObject({
+      status: "queued",
+      attempts: 0,
+      leaseToken: null,
+      leaseExpiresAt: null,
+      leasedBy: null,
+      lastError: "released: search:tavily quota exhausted",
+    });
+    expect(row.runAfter.getTime()).toBe(t.getTime() + 30_000);
+  });
+
+  test("a released job is not claimable for 30 seconds, then is, as attempt 1", async () => {
+    const { id } = await enqueue(db, "ping", { message: "x" }, at());
+    const job = await claimOne(w1);
+    await release(db, id, job.leaseToken, "quota", at());
+    advance(29);
+    expect(await claim(db, w1, ["job:ping"], 5, 60, at())).toEqual([]);
+    advance(1);
+    expect(await claimOne(w1)).toMatchObject({ id, attempt: 1 });
+  });
+
+  test("a job released five times never fails", async () => {
+    const { id } = await enqueue(db, "ping", { message: "x" }, at());
+    for (let i = 0; i < 6; i++) {
+      const job = await claimOne(w1);
+      expect(await release(db, id, job.leaseToken, "quota", at())).toEqual({ id, type: "ping" });
+      advance(30);
+    }
+    expect(await jobRow(id)).toMatchObject({ status: "queued", attempts: 0, maxAttempts: 5 });
+  });
+
+  test("release with a stale lease token is lost and changes nothing", async () => {
+    const { id } = await enqueue(db, "ping", { message: "x" }, at());
+    const first = await claimOne(w1);
+    advance(61);
+    await reapExpired(db, at());
+    advance(20);
+    await claimOne(w2);
+    const before = await jobRow(id);
+    expect(await release(db, id, first.leaseToken, "quota", at())).toBe("lost");
+    expect(await jobRow(id)).toEqual(before);
+  });
+
+  test("release after the lease expired is lost", async () => {
+    const { id } = await enqueue(db, "ping", { message: "x" }, at());
+    const job = await claimOne(w1);
+    advance(60);
+    expect(await release(db, id, job.leaseToken, "quota", at())).toBe("lost");
+    expect(await jobRow(id)).toMatchObject({ status: "leased", attempts: 1 });
+  });
+
+  test("release by another worker is lost", async () => {
+    const { id } = await enqueue(db, "ping", { message: "x" }, at());
+    const job = await claimOne(w1);
+    expect(await release(db, id, job.leaseToken, "quota", { ...at(), workerId: w2 })).toBe("lost");
+    expect(await jobRow(id)).toMatchObject({ status: "leased", attempts: 1, leasedBy: w1 });
   });
 
   test("max attempts ends in failed with last error", async () => {

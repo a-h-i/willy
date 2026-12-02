@@ -21,6 +21,7 @@ const WORKER_ROUTES = [
   "POST /jobs/{id}/heartbeat",
   "POST /jobs/{id}/result",
   "POST /jobs/{id}/fail",
+  "POST /jobs/{id}/release",
   "POST /workers/report",
 ];
 

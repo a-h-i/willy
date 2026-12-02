@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
-import { jobs } from "../src/db/schema";
+import { issues, jobs } from "../src/db/schema";
 import { newRouter } from "../src/http";
 import { issueRecorder } from "../src/issues/record";
 import { enqueue } from "../src/jobs/queue";
@@ -157,6 +157,67 @@ describe("job routes", () => {
     expect(row).toMatchObject({ status: "queued", lastError: "boom" });
   });
 
+  test("release answers 204 and records no issue", async () => {
+    const recording = newRouter();
+    recording.route(
+      "/",
+      jobRoutes(db, undefined, { issues: issueRecorder(db, captureLogs().logger) }),
+    );
+    const job = await claimPing();
+    const res = await recording.request(`/jobs/${job.id}/release`, {
+      method: "POST",
+      headers: headers(tokenA),
+      body: JSON.stringify({ leaseToken: job.leaseToken, reason: "search:tavily quota exhausted" }),
+    });
+    expect(res.status).toBe(204);
+    const [row] = await db.select().from(jobs).where(eq(jobs.id, job.id));
+    expect(row).toMatchObject({
+      status: "queued",
+      attempts: 0,
+      lastError: "released: search:tavily quota exhausted",
+    });
+    expect(await db.select().from(issues)).toEqual([]);
+  });
+
+  test("release with a stale lease token is 409 lease_lost and changes nothing", async () => {
+    const job = await claimPing();
+    const [before] = await db.select().from(jobs).where(eq(jobs.id, job.id));
+    const res = await post(`/jobs/${job.id}/release`, tokenA, {
+      leaseToken: crypto.randomUUID(),
+      reason: "quota",
+    });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "lease_lost" });
+    const [after] = await db.select().from(jobs).where(eq(jobs.id, job.id));
+    expect(after).toEqual(before);
+  });
+
+  test("a reason of 201 characters or with a NUL is 400", async () => {
+    const job = await claimPing();
+    for (const reason of ["x".repeat(201), "quota\u0000"]) {
+      const res = await post(`/jobs/${job.id}/release`, tokenA, {
+        leaseToken: job.leaseToken,
+        reason,
+      });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ error: "invalid_request" });
+    }
+    const [row] = await db.select().from(jobs).where(eq(jobs.id, job.id));
+    expect(row?.status).toBe("leased");
+  });
+
+  test("release needs the worker token: a session cookie alone is 401", async () => {
+    const job = await claimPing();
+    const res = await app.request(`/jobs/${job.id}/release`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ leaseToken: job.leaseToken, reason: "quota" }),
+    });
+    expect(res.status).toBe(401);
+    const [row] = await db.select().from(jobs).where(eq(jobs.id, job.id));
+    expect(row?.status).toBe("leased");
+  });
+
   test("claim records the worker's capabilities", async () => {
     await post("/jobs/claim", tokenA, { ...claimBody, capabilities: ["job:ping", "llm:ollama"] });
     const workers = (await (await app.request("/workers")).json()) as {
@@ -226,6 +287,7 @@ describe("job routes", () => {
       "/jobs/{id}/heartbeat",
       "/jobs/{id}/result",
       "/jobs/{id}/fail",
+      "/jobs/{id}/release",
     ])
       expect(spec.paths).toHaveProperty(path);
   });

@@ -365,6 +365,35 @@ export async function fail(
   return ended ?? "lost";
 }
 
+/** Seconds a released job waits before it is claimable again. */
+export const RELEASE_DELAY_SECONDS = 30;
+
+/** Requeues a held job without using an attempt, claimable again after `RELEASE_DELAY_SECONDS`. */
+export async function release(
+  db: DbOrTx,
+  id: string,
+  leaseToken: string,
+  reason: string,
+  opts: LeaseGuard = {},
+): Promise<{ id: string; type: string } | "lost"> {
+  const now = opts.now ?? new Date();
+  const [released] = await db
+    .update(jobs)
+    .set({
+      status: "queued",
+      attempts: sql`greatest(${jobs.attempts} - 1, 0)`,
+      leaseToken: null,
+      leaseExpiresAt: null,
+      leasedBy: null,
+      lastError: `released: ${reason}`,
+      runAfter: plusSeconds(now, RELEASE_DELAY_SECONDS),
+      updatedAt: now,
+    })
+    .where(leaseHeld(id, leaseToken, now, opts.workerId))
+    .returning({ id: jobs.id, type: jobs.type });
+  return released ?? "lost";
+}
+
 /** Ends the attempt of every leased job whose lease expired, skipping rows a completion holds. */
 export async function reapExpired(db: DbOrTx, opts: Clock = {}): Promise<EndedAttempt[]> {
   const now = opts.now ?? new Date();

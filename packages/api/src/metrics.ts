@@ -20,6 +20,7 @@ export const JobOutcome = {
   Failed: "failed",
   LeaseExpired: "lease_expired",
   Invalid: "invalid",
+  Released: "released",
 } as const;
 export type JobOutcome = (typeof JobOutcome)[keyof typeof JobOutcome];
 

@@ -43,6 +43,22 @@ describe("host allowlist", () => {
     expect(res.status).toBe(401);
   });
 
+  test("the release route answers on any host", async () => {
+    const { app, db } = await testApp();
+    const { token } = await createWorkerToken(db, "remote");
+    const res = await app.request(`/jobs/${crypto.randomUUID()}/release`, {
+      method: "POST",
+      headers: {
+        host: "willy.lan:8787",
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ leaseToken: crypto.randomUUID(), reason: "quota" }),
+    });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "lease_lost" });
+  });
+
   test("WILLY_ALLOWED_HOSTS entries pass, with their port when one is given", async () => {
     const hosts = allowedHosts({ WILLY_ALLOWED_HOSTS: "willy.lan:8787, nas.local" });
     const { app } = await testApp({ allowedHosts: hosts });

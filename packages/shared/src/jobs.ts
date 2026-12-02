@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { noNul } from "./accounts";
 import { type Capability, CapabilitySchema } from "./capabilities";
 import { CandidateSchema } from "./companies";
 import { DossierSchema, FitOutputSchema } from "./fits";
@@ -162,6 +163,12 @@ export type ResultRequest = z.infer<typeof ResultRequestSchema>;
 
 export const FailRequestSchema = z.object({ leaseToken: z.uuid(), error: z.string().max(2000) });
 export type FailRequest = z.infer<typeof FailRequestSchema>;
+
+export const ReleaseRequestSchema = z.object({
+  leaseToken: z.uuid(),
+  reason: z.string().trim().min(1).max(200).check(noNul),
+});
+export type ReleaseRequest = z.infer<typeof ReleaseRequestSchema>;
 
 export const HeartbeatResponseSchema = z.object({ leaseSeconds: z.number().int().positive() });
 export type HeartbeatResponse = z.infer<typeof HeartbeatResponseSchema>;

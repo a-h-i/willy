@@ -6,6 +6,7 @@ import {
   HeartbeatRequestSchema,
   HeartbeatResponseSchema,
   JOBS,
+  ReleaseRequestSchema,
   ResultRequestSchema,
 } from "@willy/shared";
 import { type Logger, silentLogger } from "@willy/shared/log";
@@ -26,6 +27,7 @@ import {
   heartbeat,
   LEASE_SECONDS,
   reapExpired,
+  release,
 } from "./queue";
 
 const POLL_INTERVAL_MS = 1000;
@@ -95,6 +97,18 @@ const failRoute = createRoute({
   },
 });
 
+const releaseRoute = createRoute({
+  method: "post",
+  path: "/jobs/{id}/release",
+  request: { params: JobParamsSchema, body: body(ReleaseRequestSchema) },
+  responses: {
+    204: { description: "Lease returned, job queued again without using an attempt" },
+    400: invalidRequestResponse,
+    401: json("Missing or invalid worker token", ErrorSchema),
+    409: leaseLost,
+  },
+});
+
 const pingRoute = createRoute({
   method: "post",
   path: "/jobs/ping",
@@ -158,6 +172,7 @@ export function jobRoutes(
   app.use("/jobs/:id/heartbeat", workerAuth(db));
   app.use("/jobs/:id/result", workerAuth(db));
   app.use("/jobs/:id/fail", workerAuth(db));
+  app.use("/jobs/:id/release", workerAuth(db));
 
   const queue = app
     .openapi(claimRoute, async (c) => {
@@ -247,6 +262,14 @@ export function jobRoutes(
       const outcome = await fail(db, id, leaseToken, error, guard(c.var.worker.id));
       if (outcome === "lost") return c.json({ error: "lease_lost" }, 409);
       await recordAttempt(outcome, c.var.worker.name);
+      return c.body(null, 204);
+    })
+    .openapi(releaseRoute, async (c) => {
+      const { id } = c.req.valid("param");
+      const { leaseToken, reason } = c.req.valid("json");
+      const outcome = await release(db, id, leaseToken, reason, guard(c.var.worker.id));
+      if (outcome === "lost") return c.json({ error: "lease_lost" }, 409);
+      if (isJobType(outcome.type)) recordJobFinished(outcome.type, JobOutcome.Released);
       return c.body(null, 204);
     });
 
