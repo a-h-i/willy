@@ -187,14 +187,17 @@ export async function documentsFor(
   });
 }
 
-/** Queues the steps a new run asks; the `pages` step only while a core kind is missing after `site` and the site has a page to read. */
+/** Queues the steps a new run asks at `priority`; the `pages` step only while a core kind is missing after `site` and the site has a page to read. */
 export async function queueFactsSteps(
   tx: Tx,
   company: { id: string; domain: string; name: string },
   now: Date,
   ctx: ApplyContext,
+  priority = 0,
 ): Promise<void> {
-  await enqueueStep(tx, company, "wikidata", "wikidata_lookup", { domain: company.domain }, now);
+  await enqueueStep(tx, company, "wikidata", "wikidata_lookup", { domain: company.domain }, now, {
+    priority,
+  });
   await enqueueStep(
     tx,
     company,
@@ -206,6 +209,7 @@ export async function queueFactsSteps(
       excludeDomains: [company.domain],
     },
     now,
+    { priority },
   );
   if ((await missingKinds(tx, company.id)).length === 0) return;
   const documents = await documentsFor(tx, company.id, "site");
@@ -220,7 +224,10 @@ export async function queueFactsSteps(
     return;
   }
   const payload = extractPayload(company, facts, documents);
-  await enqueueStep(tx, company, "pages", "llm_extract", payload, now, [capability]);
+  await enqueueStep(tx, company, "pages", "llm_extract", payload, now, {
+    requires: [capability],
+    priority,
+  });
 }
 
 /** The `llm_extract` payload that has the model read the documents for the company's facts. */
@@ -256,11 +263,15 @@ export async function queueSearchReaders(
     );
   } else {
     const payload = extractPayload(company, facts, documents);
-    await enqueueStep(tx, company, "search-local", "llm_extract", payload, now, [local]);
+    await enqueueStep(tx, company, "search-local", "llm_extract", payload, now, {
+      requires: [local],
+    });
   }
   if (factsRemote) {
     const payload = extractPayload(company, factsRemote, documents);
-    await enqueueStep(tx, company, "search-gemini", "llm_extract", payload, now, ["llm:gemini"]);
+    await enqueueStep(tx, company, "search-gemini", "llm_extract", payload, now, {
+      requires: ["llm:gemini"],
+    });
   }
 }
 

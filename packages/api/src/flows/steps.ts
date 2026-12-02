@@ -98,7 +98,7 @@ export async function stepNeeded(db: DbOrTx, job: StepJob): Promise<boolean> {
   return (await missingKinds(db, job.companyId)).length > 0;
 }
 
-/** Queues a flow node's step for the company unless one is active, at priority 0, without waiting on an active one. */
+/** Queues a flow node's step for the company unless one is active, at `priority` (0 by default), without waiting on an active one. */
 export function enqueueStep(
   tx: Tx,
   company: { id: string; domain: string },
@@ -106,12 +106,12 @@ export function enqueueStep(
   type: JobType,
   payload: unknown,
   now: Date,
-  requires?: Capability[],
+  { requires, priority = 0 }: { requires?: Capability[]; priority?: number } = {},
 ): Promise<boolean> {
   return enqueueOnce(tx, type, payload, {
     now,
     idempotencyKey: `flow:${node}:${company.domain}`,
-    priority: 0,
+    priority,
     requires,
     flow: { node, companyId: company.id },
   });

@@ -1,0 +1,84 @@
+import type { FlowIssueKind } from "@willy/shared";
+import { type Logger, silentLogger } from "@willy/shared/log";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import type { Db } from "../db/client";
+import { companies, enrichSteps } from "../db/schema";
+import { errorMessage, issueRecorder } from "../issues/record";
+import { type AfterCommit, type ApplyContext, runAfterCommit } from "../jobs/appliers";
+import { landSite, queueFactsSteps, startFacts } from "./facts";
+
+/** True for a company stamped past `pages` that has never had a facts run. */
+const unstarted = and(
+  isNull(companies.flowsRunAt),
+  sql`EXISTS (SELECT 1 FROM ${enrichSteps}
+    WHERE ${enrichSteps.companyId} = ${companies.id} AND ${enrichSteps.step} = 'pages')`,
+);
+
+export interface BackfillOutcome {
+  started: number;
+  failed: number;
+  /** Companies still waiting for a run after this pass. */
+  remaining: number;
+}
+
+const BACKFILL_FAILED: FlowIssueKind = "backfill_failed";
+
+/** Claim priority of a backfilled run's steps: after live flow steps (0). */
+export const BACKFILL_PRIORITY = -1;
+
+/** Companies past `pages` still waiting for their first run. */
+export async function countUnstarted(db: Db): Promise<number> {
+  const [row] = await db.select({ n: sql<number>`count(*)::int` }).from(companies).where(unstarted);
+  return row?.n ?? 0;
+}
+
+/** Starts a facts run for up to `limit` companies past `pages` with none yet, in domain order; a company that fails is recorded as an Issue and skipped. */
+export async function backfillRuns(
+  db: Db,
+  now: Date,
+  limit: number,
+  logger: Logger = silentLogger,
+): Promise<BackfillOutcome> {
+  const candidates = await db
+    .select({ id: companies.id, domain: companies.domain })
+    .from(companies)
+    .where(unstarted)
+    .orderBy(asc(companies.domain))
+    .limit(limit);
+  const issues = issueRecorder(db, logger);
+  let started = 0;
+  let failed = 0;
+  for (const { id, domain } of candidates) {
+    const committed: AfterCommit[] = [];
+    const ctx: ApplyContext = { logger, issues, afterCommit: (fn) => committed.push(fn) };
+    try {
+      const ran = await db.transaction(async (tx) => {
+        const [company] = await tx
+          .select({ id: companies.id, domain: companies.domain, name: companies.name })
+          .from(companies)
+          .where(and(eq(companies.id, id), unstarted))
+          .for("update", { of: companies });
+        if (!company || !(await startFacts(tx, company, now, ctx))) return false;
+        await landSite(tx, company, now, ctx);
+        await queueFactsSteps(tx, company, now, ctx, BACKFILL_PRIORITY);
+        logger.debug({ domain: company.domain }, "facts run backfilled");
+        return true;
+      });
+      if (!ran) continue;
+      started += 1;
+      await runAfterCommit(committed, logger);
+    } catch (err) {
+      failed += 1;
+      await issues.record({
+        level: "error",
+        source: "api",
+        kind: BACKFILL_FAILED,
+        scope: "flow",
+        message: errorMessage(err),
+        detail: { domain },
+        err,
+      });
+    }
+  }
+  return { started, failed, remaining: await countUnstarted(db) };
+}

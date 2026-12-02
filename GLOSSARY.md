@@ -26,6 +26,7 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 - **Lead score**: the number leads are ranked by: the best adjusted fit, weighted by service priority, region, team size, source and freshness.
 - **Flow**: the steps that collect one kind of evidence about a company (facts, posts) and the merge that turns their results into signals.
 - **Run**: one round of a company's flows; a new one starts when the last is over 90 days old, and its findings replace the previous run's.
+- **Backfill**: the one-off command (`bun run m6:backfill -- runs --limit <n>`) that starts a run for companies enriched before runs existed; their site facts fill at their next pages step.
 - **Fact**: team size, headquarters or founding year of a company, stored as a signal with its source.
 - **Facts model**: the local model that reads a company's own pages, or its search pages, for facts; a fact it gives is kept only when its quote is found in the page it cites (Settings, Ranking and LLM; the qualify model unless set).
 - **Search page**: a web search result about a company (title, snippet, text, score) stored beside its site pages as evidence; never a page on the company's own site.

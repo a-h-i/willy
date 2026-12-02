@@ -18,7 +18,8 @@
     "db:generate": "cd packages/api && bunx drizzle-kit generate",
     "db:up": "docker compose up -d --wait db",
     "storage:up": "bun scripts/storage.ts",
-    "user:password": "bun packages/api/src/cli/user-password.ts"
+    "user:password": "bun packages/api/src/cli/user-password.ts",
+    "m6:backfill": "bun packages/api/src/cli/m6-backfill.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",
