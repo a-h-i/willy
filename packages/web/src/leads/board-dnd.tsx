@@ -26,7 +26,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { STATUS_FILL, STATUS_INK, StatusChip } from "../ui/status-chip";
+import { STATUS_EDGE, STATUS_FILL, STATUS_INK, StatusChip } from "../ui/status-chip";
 import {
   acceptsDrop,
   DROP_LABELS,
@@ -145,16 +145,18 @@ export function useDropTarget(id: string) {
 function Target({ id, className = "" }: { id: DropId; className?: string }) {
   const { setNodeRef, isOver, accepts } = useDropTarget(id);
   const status = dropStatus(id);
-  const fill = STATUS_FILL[status];
+  const edge = STATUS_EDGE[status];
+  const pastel = edge === STATUS_FILL[status];
+  const over = pastel ? edge : `color-mix(in oklab, ${edge} 45%, var(--sunken))`;
   return (
     <div
       ref={setNodeRef}
       data-drop-id={id}
       style={{
-        backgroundColor: isOver ? fill : `color-mix(in oklab, ${fill} 22%, var(--sunken))`,
-        boxShadow: `inset 0 0 0 1px ${fill}`,
+        backgroundColor: isOver ? over : `color-mix(in oklab, ${edge} 22%, var(--sunken))`,
+        boxShadow: `inset 0 0 0 1px ${edge}`,
       }}
-      className={`flex min-h-12 flex-1 items-center justify-center rounded-md px-4 text-label ${accepts ? "" : "opacity-40"} ${isOver ? STATUS_INK[status] : "text-ink"} ${className}`}
+      className={`flex min-h-12 flex-1 items-center justify-center rounded-md px-4 text-label ${accepts ? "" : "opacity-40"} ${isOver && pastel ? STATUS_INK[status] : "text-ink"} ${className}`}
     >
       {DROP_LABELS[id]}
     </div>

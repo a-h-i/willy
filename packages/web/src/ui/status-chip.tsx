@@ -28,6 +28,15 @@ export const STATUS_FILL: Record<LeadStatus, string> = {
   do_not_contact: "var(--status-do-not-contact)",
 };
 
+/** A colour for each state that stands out against the dark surfaces: the fill itself, or a lighter edge for the dark fills. */
+export const STATUS_EDGE: Record<LeadStatus, string> = {
+  ...STATUS_FILL,
+  new: "var(--line-strong)",
+  cold: "var(--status-cold-edge)",
+  disqualified: "var(--status-disqualified-edge)",
+  do_not_contact: "var(--status-do-not-contact-ink)",
+};
+
 /** The text colour that reads on each state's fill. */
 export const STATUS_INK: Record<LeadStatus, string> = {
   new: "text-ink",

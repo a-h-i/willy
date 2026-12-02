@@ -19,7 +19,9 @@
   --status-won: #3ccf7f;
   --status-lost: #ffaea6;
   --status-cold: #2c3b50;
+  --status-cold-edge: #7d9cc4;
   --status-disqualified: #28242f;
+  --status-disqualified-edge: #9a92ad;
   --status-do-not-contact: #4a1d25;
   --status-do-not-contact-ink: #ffb4ab;
   --flag-probably-cold: #ffb86b;
