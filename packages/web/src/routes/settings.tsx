@@ -1,9 +1,9 @@
 import { getRouteApi } from "@tanstack/react-router";
+import { ServicesSection } from "../settings/services/services-section";
 import { SourcesSection } from "../settings/sources/sources-section";
 import { Section } from "../ui/section";
 import { Tabs } from "../ui/tabs";
 import { RankingSettings } from "./ranking-settings";
-import { ServicesScreen } from "./services";
 import { parseSection } from "./settings-sections";
 
 const route = getRouteApi("/settings");
@@ -33,11 +33,7 @@ export function SettingsScreen() {
           {
             value: "services",
             label: "Services and rules",
-            content: (
-              <div className="legacy">
-                <ServicesScreen />
-              </div>
-            ),
+            content: <ServicesSection />,
           },
           {
             value: "ranking",

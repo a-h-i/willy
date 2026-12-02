@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { SourceView } from "@willy/shared";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { guarded, unwrap } from "../../api";
 import { useClient } from "../../client-context";
 import { relativeTime } from "../../format";
@@ -10,6 +10,7 @@ import { Dialog } from "../../ui/dialog";
 import { RowCard } from "../../ui/row-card";
 import { ListWell, Section } from "../../ui/section";
 import { Switch } from "../../ui/switch";
+import { useDeleteFocus } from "../../ui/use-delete-focus";
 import { AddListSource } from "./add-list-source";
 import { Blocklist } from "./blocklist";
 import { hours, SourceForm } from "./source-form";
@@ -55,20 +56,7 @@ export function SourcesSection() {
     queryFn: async () => unwrap<SourceView[]>(await client.sources.$get()),
   });
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["sources"] });
-  const wrapper = useRef<HTMLDivElement>(null);
-  const pendingFocus = useRef<{ id: string; index: number } | null>(null);
-  const focusNear = (index: number) => {
-    const items = wrapper.current?.querySelectorAll<HTMLElement>("ul > li") ?? [];
-    const row = items[Math.min(index, items.length - 1)];
-    const target = row?.querySelector<HTMLElement>("button[aria-expanded]");
-    (target ?? wrapper.current?.querySelector<HTMLElement>("ul"))?.focus();
-  };
-  useEffect(() => {
-    const pending = pendingFocus.current;
-    if (!pending || !sources.data || sources.data.some((row) => row.id === pending.id)) return;
-    pendingFocus.current = null;
-    focusNear(pending.index);
-  });
+  const { wrapper, deleted } = useDeleteFocus(sources.data);
   const deleting = sources.data?.find((s) => s.id === confirming);
 
   const toggle = (s: SourceView, enabled: boolean) =>
@@ -97,8 +85,7 @@ export function SourcesSection() {
       if (res.status === 409) return setActionError(`${s.name} is a built-in source.`);
       if (!res.ok) return setActionError(`Could not delete ${s.name}.`);
       if (editingId === s.id) setEditingId(null);
-      const index = sources.data?.findIndex((row) => row.id === s.id) ?? -1;
-      pendingFocus.current = { id: s.id, index };
+      deleted(s.id);
       await refresh();
     }, setActionError);
 

@@ -73,7 +73,7 @@ describe("settings", () => {
 
     await user.click(await screen.findByRole("tab", { name: "Services and rules" }));
     await waitFor(() => expect(router.state.location.search).toEqual({ section: "services" }));
-    expect(await screen.findByRole("heading", { name: "Services" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Services and rules" })).toBeTruthy();
 
     await user.click(screen.getByRole("tab", { name: "Worker tokens" }));
     await waitFor(() => expect(router.state.location.search).toEqual({ section: "workers" }));

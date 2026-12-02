@@ -51,6 +51,7 @@ export function RowCard({
                 <Collapsible.Trigger asChild>
                   <Button
                     size="sm"
+                    data-row-toggle=""
                     aria-label={
                       typeof name === "string"
                         ? `${open ? openLabel : toggleLabel} ${name}`

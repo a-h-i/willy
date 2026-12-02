@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes } from "react";
+import type { ComponentPropsWithRef } from "react";
 
 export type ButtonVariant = "default" | "primary" | "pill" | "ghost" | "danger";
 export type ButtonSize = "sm" | "icon";
@@ -23,7 +23,7 @@ export function buttonClass(variant: ButtonVariant = "default", size?: ButtonSiz
   return `inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-pill border font-sans no-underline cursor-pointer transition-colors duration-160 ease-out disabled:cursor-not-allowed disabled:opacity-45 aria-disabled:cursor-not-allowed aria-disabled:opacity-45 ${sizing} ${VARIANTS[variant]}`;
 }
 
-export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+export interface ButtonProps extends ComponentPropsWithRef<"button"> {
   variant?: ButtonVariant;
   size?: ButtonSize;
 }

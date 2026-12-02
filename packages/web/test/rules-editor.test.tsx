@@ -3,7 +3,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Service } from "@willy/shared";
 import { checkExpression } from "@willy/shared/cel";
-import { RulesEditor } from "../src/routes/rules-editor";
+import { RulesEditor } from "../src/settings/services/rules-editor";
 import { renderWithClient, reply } from "./helpers";
 
 const COMPANY_ID = "6f1c2b0e-1d6a-4a7e-9a55-0d0c2f4b8a11";
@@ -112,10 +112,9 @@ describe("rules editor", () => {
     await user.type(rule.getByLabelText("Expression"), expr);
 
     expect(
-      await rule.findByText(
-        (_, el) => el?.className === "field-error" && el.textContent === expected.message,
-      ),
+      await rule.findByText((_, el) => el?.tagName === "P" && el.textContent === expected.message),
     ).toBeTruthy();
+    expect(rule.getByLabelText("Expression").getAttribute("aria-invalid")).toBe("true");
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(fake.services[":slug"].$put).not.toHaveBeenCalled();
   });
@@ -132,7 +131,10 @@ describe("rules editor", () => {
     await user.selectOptions(rule.getByLabelText("Test"), "missing");
     await user.click(screen.getByRole("button", { name: "Save" }));
 
-    expect(await rule.findByText(/steps/i, { selector: ".field-error" })).toBeTruthy();
+    await waitFor(() =>
+      expect(rule.getByLabelText("Steps").getAttribute("aria-invalid")).toBe("true"),
+    );
+    expect(document.activeElement).toBe(rule.getByLabelText("Steps"));
     expect(fake.services[":slug"].$put).not.toHaveBeenCalled();
 
     await user.selectOptions(rule.getByLabelText("Steps"), ["pages"]);
@@ -179,7 +181,7 @@ describe("rules editor", () => {
     await user.click(screen.getByRole("button", { name: "Insert example fact rule" }));
 
     expect(screen.getByRole("group", { name: "Rule 2" })).toBeTruthy();
-    expect(document.querySelectorAll(".field-error").length).toBe(0);
+    expect(document.querySelector('[aria-invalid="true"]')).toBeNull();
   });
 
   test("preview shows matches and score for the chosen company", async () => {
@@ -190,7 +192,7 @@ describe("rules editor", () => {
     await user.click(screen.getByRole("button", { name: "Test against company" }));
 
     expect(await screen.findByText(/Score 30 of 25/)).toBeTruthy();
-    expect(screen.getByText(/Small team/, { selector: ".preview li" })).toBeTruthy();
+    expect(screen.getByText(/Small team \+10/)).toBeTruthy();
     expect(fake.services[":slug"].rules.preview.$post).toHaveBeenCalledWith({
       param: { slug: "web-design" },
       json: { rules: [smallTeam], llmThreshold: 25, companyId: COMPANY_ID },
@@ -212,6 +214,7 @@ describe("rules editor", () => {
 
     const second = within(await screen.findByRole("group", { name: "Rule 2" }));
     expect(await second.findByText("Server rejects this filter")).toBeTruthy();
+    expect(second.getByLabelText("Expression").getAttribute("aria-invalid")).toBe("true");
     const first = within(screen.getByRole("group", { name: "Rule 1" }));
     expect(first.queryByText("Server rejects this filter")).toBeNull();
   });
@@ -251,8 +254,9 @@ describe("rules editor", () => {
     expect(fake.services[":slug"].requalify.$post).not.toHaveBeenCalled();
   });
 
-  test("the help explains missing facts and has()", () => {
+  test("the help explains missing facts and has()", async () => {
     render(service());
+    await userEvent.setup().click(screen.getByRole("button", { name: "How rules work" }));
 
     expect(screen.getAllByText(/!has\(company\.teamSize\)/).length).toBeGreaterThan(0);
     expect(screen.queryByText(/negated comparison on a missing fact can match/)).toBeNull();
@@ -286,5 +290,92 @@ describe("rules editor", () => {
 
     const button = screen.getByRole("button", { name: "Re-qualify affected leads" });
     expect((button as HTMLButtonElement).disabled).toBe(false);
+  });
+  test("an invalid LLM threshold shows under its field", async () => {
+    const fake = render(service());
+    const user = userEvent.setup();
+
+    await user.clear(screen.getByLabelText("LLM threshold"));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(screen.getByLabelText("LLM threshold").getAttribute("aria-invalid")).toBe("true"),
+    );
+    expect(fake.services[":slug"].$put).not.toHaveBeenCalled();
+  });
+
+  test("Remove drops that rule", async () => {
+    render(service({ rules: [smallTeam, oldSite] }));
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole("button", { name: "Remove rule 1" }));
+
+    expect(screen.queryByRole("group", { name: "Rule 2" })).toBeNull();
+    expect(
+      within(screen.getByRole("group", { name: "Rule 1" })).getByLabelText("Label"),
+    ).toHaveProperty("value", "Old site");
+  });
+
+  test("Close calls onClose", async () => {
+    const onClose = mock(() => {});
+    renderWithClient(<RulesEditor service={service()} onClose={onClose} />, fakeClient());
+
+    await userEvent.setup().click(screen.getByRole("button", { name: "Close" }));
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  test("a saved failure shows a line and keeps the rules", async () => {
+    const fake = fakeClient();
+    fake.services[":slug"].$put = mock(async () => reply(500, {}));
+    render(service({ rules: [smallTeam] }), fake);
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("Could not save the rules.")).toBeTruthy();
+    expect(screen.queryByText("Saved")).toBeNull();
+  });
+
+  test("preview with an invalid expression is not sent", async () => {
+    const fake = render(service({ rules: [{ ...smallTeam, expr: "company.nope > 1" }] }));
+    const user = userEvent.setup();
+
+    await user.selectOptions(await screen.findByLabelText("Company"), COMPANY_ID);
+    await user.click(screen.getByRole("button", { name: "Test against company" }));
+
+    expect(await screen.findByText("Fix the rules before testing.")).toBeTruthy();
+    expect(fake.services[":slug"].rules.preview.$post).not.toHaveBeenCalled();
+  });
+
+  test("a failed preview says so", async () => {
+    const fake = fakeClient();
+    fake.services[":slug"].rules.preview.$post = mock(async () => reply(500, {}));
+    render(service({ rules: [smallTeam] }), fake);
+    const user = userEvent.setup();
+
+    await user.selectOptions(await screen.findByLabelText("Company"), COMPANY_ID);
+    await user.click(screen.getByRole("button", { name: "Test against company" }));
+
+    expect(await screen.findByText("Could not preview the rules.")).toBeTruthy();
+  });
+
+  test("the test and re-qualify blocks have their own headings", () => {
+    render(service());
+
+    expect(screen.getByRole("heading", { name: "Test against a company" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Saved rules on existing leads" })).toBeTruthy();
+  });
+  test("Remove moves focus to the next rule, else to Add rule", async () => {
+    render(service({ rules: [smallTeam, oldSite] }));
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole("button", { name: "Remove rule 1" }));
+    expect(document.activeElement).toBe(
+      within(screen.getByRole("group", { name: "Rule 1" })).getByLabelText("Kind"),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Remove rule 1" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add rule" }));
   });
 });
