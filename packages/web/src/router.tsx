@@ -8,7 +8,6 @@ import {
   useRouterState,
 } from "@tanstack/react-router";
 import { Compass } from "lucide-react";
-import type { ComponentType } from "react";
 import { StatusChangeProvider } from "./leads/status-change";
 import { LeadsScreen } from "./routes/leads";
 import { buttonClass } from "./ui/button";
@@ -58,20 +57,6 @@ function NotFound() {
   );
 }
 
-/** A milestone 1–3 screen under its page title, on the token-coloured legacy stylesheet. */
-function legacy(title: string, Screen: ComponentType) {
-  return function LegacyScreen() {
-    return (
-      <div className="flex flex-col gap-6">
-        <h1 className="m-0 text-display">{title}</h1>
-        <div className="legacy">
-          <Screen />
-        </div>
-      </div>
-    );
-  };
-}
-
 const rootRoute = createRootRoute({ component: Shell, notFoundComponent: NotFound });
 const leadsRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -88,10 +73,7 @@ const leadRoute = createRoute({
 const systemRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/system",
-  component: legacy(
-    "System",
-    lazyRouteComponent(() => import("./routes/workers"), "WorkersScreen"),
-  ),
+  component: lazyRouteComponent(() => import("./routes/system"), "SystemScreen"),
 });
 const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,

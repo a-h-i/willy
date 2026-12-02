@@ -267,7 +267,7 @@ function LlmTaskForm() {
 }
 
 const FRAGMENT_HELP =
-  "Fragments add facts and priorities. A fragment that changes how strictly to score shifts this task's scores against the rest of the Queue.";
+  "Fragments add facts and priorities. A fragment that changes how strictly to score shifts this task's scores against the rest of the leads.";
 
 function WaitingFits() {
   const client = useClient();

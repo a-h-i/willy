@@ -115,40 +115,6 @@
   .legacy .notice {
     color: var(--accent);
   }
-  .legacy .worker-list {
-    list-style: none;
-    padding: 0;
-    display: grid;
-    gap: var(--space-2);
-  }
-  .legacy .worker-card {
-    border-radius: var(--radius-md);
-    background: var(--raised);
-    padding: var(--space-2) var(--space-3);
-  }
-  .legacy .worker-card-bar {
-    display: flex;
-    gap: var(--space-3);
-    align-items: center;
-    justify-content: space-between;
-  }
-  .legacy .worker-card-header {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    flex: 1;
-    height: auto;
-    padding: var(--space-1) var(--space-2);
-    border: 0;
-    border-radius: calc(var(--radius-md) - var(--space-2));
-    background: none;
-    font: inherit;
-    text-align: left;
-  }
-  .legacy .worker-card-panel {
-    border-top: 1px solid var(--line);
-    margin-top: var(--space-2);
-  }
   .legacy .badge {
     padding: 2px var(--space-2);
     border-radius: var(--radius-pill);

@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from "bun:test";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { WorkersScreen } from "../src/routes/workers";
+import { Workers } from "../src/system/workers";
 import { renderWithClient, reply } from "./helpers";
 
 type Prompt = { task: string; version: string; template: string };
@@ -14,6 +14,7 @@ const worker = (
     revokedAt?: string | null;
     active?: boolean;
     prompts?: Prompt[];
+    capabilities?: string[];
   } = {},
 ) => ({
   id: `6f1c2b0e-1d6a-4a7e-9a55-0d0c2f4b8a${String(++seq).padStart(2, "0")}`,
@@ -28,7 +29,7 @@ const worker = (
 });
 
 const render = (workers: object[], extra: object = {}) =>
-  renderWithClient(<WorkersScreen />, {
+  renderWithClient(<Workers />, {
     workers: { $get: mock(async () => reply(200, workers)), ...extra },
   });
 
@@ -58,7 +59,7 @@ describe("workers sections", () => {
     const w = worker("fresh-loft");
     let alive = true;
     const list = mock(async () => reply(200, [{ ...w, active: alive }]));
-    renderWithClient(<WorkersScreen />, { workers: { $get: list } });
+    renderWithClient(<Workers />, { workers: { $get: list } });
 
     await waitFor(() => expect(within(section("Active")).getByText("fresh-loft")).toBeTruthy());
     alive = false;
@@ -105,6 +106,7 @@ describe("worker card accordion", () => {
     const header = await screen.findByRole("button", { name: /^fresh-loft/ });
     expect(header.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByText("Judge {{guidance}}")).toBeNull();
+    expect(screen.queryByText("browser")).toBeNull();
 
     await user.click(header);
 
@@ -118,6 +120,15 @@ describe("worker card accordion", () => {
     await user.click(header);
     expect(header.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByText("Judge {{guidance}}")).toBeNull();
+  });
+
+  test("a worker with no capabilities says so when expanded", async () => {
+    render([worker("fresh-loft", { capabilities: [] })]);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: /^fresh-loft/ }));
+
+    expect(screen.getByText("None reported")).toBeTruthy();
   });
 
   test("a worker with no prompts says so", async () => {
@@ -154,7 +165,7 @@ describe("revoke", () => {
       revoked = true;
       return reply(204);
     });
-    renderWithClient(<WorkersScreen />, {
+    renderWithClient(<Workers />, {
       workers: { $get: list, ":id": { revoke: { $post: revoke } } },
     });
     const user = userEvent.setup();
@@ -205,8 +216,17 @@ describe("revoke", () => {
 describe("workers polling", () => {
   test("the list refreshes on its own", async () => {
     const list = mock(async () => reply(200, []));
-    renderWithClient(<WorkersScreen />, { workers: { $get: list } });
+    renderWithClient(<Workers />, { workers: { $get: list } });
 
     await waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(1), { timeout: 4000 });
+  });
+});
+
+describe("no workers", () => {
+  test("no workers shows how to start one", async () => {
+    render([]);
+
+    expect(await screen.findByText("No one's on the road.")).toBeTruthy();
+    expect(screen.getByText("bun run worker")).toBeTruthy();
   });
 });

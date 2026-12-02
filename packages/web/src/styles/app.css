@@ -271,3 +271,27 @@
     background: var(--line-strong);
   }
 }
+
+/* Native <progress> as a pill bar; the fill colour comes from --stage-fill. */
+.stage-bar {
+  appearance: none;
+  border: 0 solid;
+  overflow: clip;
+  inline-size: 100%;
+  block-size: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--sunken);
+  --stage-color: var(--stage-fill, var(--ink-muted));
+}
+.stage-bar::-webkit-progress-bar {
+  background: transparent;
+}
+.stage-bar::-webkit-progress-value {
+  background: var(--stage-color);
+  border-radius: var(--radius-pill);
+  transition: inline-size 160ms ease-out;
+}
+.stage-bar::-moz-progress-bar {
+  background: var(--stage-color);
+  border-radius: var(--radius-pill);
+}

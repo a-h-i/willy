@@ -189,7 +189,7 @@ describe("ranking settings", () => {
 
     expect(
       await screen.findByText(
-        "Fragments add facts and priorities. A fragment that changes how strictly to score shifts this task's scores against the rest of the Queue.",
+        "Fragments add facts and priorities. A fragment that changes how strictly to score shifts this task's scores against the rest of the leads.",
       ),
     ).toBeTruthy();
     expect(screen.getByText("0 / 2000")).toBeTruthy();
