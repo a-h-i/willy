@@ -65,10 +65,12 @@ function LeadView({ id }: { id: string }) {
         <Attachments companyId={id} />
       </div>
       <div className="flex flex-wrap items-start gap-6">
-        <Evidence lead={data} cite={cite} />
+        <div className="flex min-w-0 flex-[999_1_600px] flex-col gap-6">
+          <Evidence lead={data} cite={cite} />
+          <SignalsAndLinks company={data.company} />
+        </div>
         <DraftsPlaceholder />
       </div>
-      <SignalsAndLinks company={data.company} />
     </div>
   );
 }

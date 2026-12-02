@@ -424,10 +424,10 @@ export function Evidence({ lead, cite }: { lead: LeadDetail; cite?: string }) {
   const marks = Object.entries(lead.flagCounts);
 
   return (
-    <section aria-labelledby="ev-title" className="flex min-w-0 flex-[999_1_600px] flex-col gap-4">
+    <section aria-labelledby="ev-title" className="flex min-w-0 flex-col gap-4">
       <div className="flex flex-wrap items-baseline justify-between gap-3">
         <h2 id="ev-title" className="m-0 text-title">
-          Evidence
+          Fit evaluation
         </h2>
         <span className="text-caption text-ink-muted">
           willy's fit per service, with the signals it cites

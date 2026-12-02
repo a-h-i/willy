@@ -50,7 +50,7 @@ afterEach(() => {
   window.matchMedia = originalMatchMedia;
 });
 
-const evidence = async () => within(await screen.findByRole("region", { name: "Evidence" }));
+const evidence = async () => within(await screen.findByRole("region", { name: "Fit evaluation" }));
 const reduceMotion = () => {
   window.matchMedia = ((query: string) => ({
     matches: query.includes("reduce"),

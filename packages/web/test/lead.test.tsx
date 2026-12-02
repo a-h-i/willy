@@ -8,6 +8,17 @@ const header = async () => within(await screen.findByRole("region", { name: "Lea
 const lifecycle = () => within(screen.getByRole("region", { name: "Lifecycle" }));
 
 describe("lead page", () => {
+  test("Fit evaluation is its own section and Signals and links reads right after it", async () => {
+    renderLead(fakeLead([detail()]));
+    await screen.findByRole("region", { name: "Fit evaluation" });
+
+    const names = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
+    expect(names).not.toContain("Evidence");
+    const at = names.indexOf("Fit evaluation");
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect(names[at + 1]).toBe("Signals and links");
+  });
+
   test("the header shows name, domain link, service pill and status chip", async () => {
     renderLead(fakeLead([detail()]));
     const h = await header();
