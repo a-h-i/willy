@@ -35,7 +35,7 @@ export function Field({
   const errorId = `${id}-error`;
   const describedBy = [help && helpId, error && errorId].filter(Boolean).join(" ") || undefined;
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex max-w-[72ch] flex-col gap-2">
       <label htmlFor={id} className="text-label text-ink">
         {label}
       </label>
@@ -120,7 +120,7 @@ export function ReadField({
     ? "min-h-24 whitespace-pre-wrap break-words rounded-[var(--field-radius,var(--radius-md))] py-2.5"
     : "flex h-10 items-center rounded-pill";
   return (
-    <dl className="m-0 flex flex-col gap-2">
+    <dl className="m-0 flex max-w-[72ch] flex-col gap-2">
       <dt className="text-label text-ink">{label}</dt>
       <dd
         className={`m-0 min-w-0 px-4 text-body text-ink inset-ring inset-ring-transparent ${shape} ${mono ? "font-mono" : ""}`}
@@ -138,7 +138,7 @@ const TAG = "inline-flex h-7 items-center gap-1 rounded-pill bg-overlay px-3 tex
 /** A label above read-only tags in a box the size of `TagInput`'s. */
 export function ReadTags({ label, tags }: { label: string; tags: string[] }) {
   return (
-    <dl className="m-0 flex flex-col gap-2">
+    <dl className="m-0 flex max-w-[72ch] flex-col gap-2">
       <dt className="text-label text-ink">{label}</dt>
       <dd className="m-0">
         <ul className={`m-0 list-none ${TAG_BOX} inset-ring-transparent`}>
@@ -261,11 +261,13 @@ export function FormActions({ children, status }: { children: ReactNode; status?
   );
 }
 
-/** Fields in two columns, one column when the form is under 560px wide. */
+/** Fields in two columns with a wider gutter on wide forms, one column when the form is under 560px wide. */
 export function FieldGrid({ children }: { children: ReactNode }) {
   return (
     <div className="@container">
-      <div className="grid grid-cols-2 gap-x-4 gap-y-4 @max-[560px]:grid-cols-1">{children}</div>
+      <div className="grid grid-cols-2 gap-x-4 gap-y-4 @min-[900px]:gap-x-16 @max-[560px]:grid-cols-1">
+        {children}
+      </div>
     </div>
   );
 }
