@@ -117,12 +117,22 @@ describe("lead page", () => {
     expect(bar.getByText("8 days in contacted", { exact: false })).toBeTruthy();
   });
 
+  test("the lifecycle caption names entries and moves", async () => {
+    renderLead(fakeLead([contactedLead()]));
+    await header();
+    expect(
+      lifecycle().getByText(
+        "8 days in contacted · flagged probably cold after 21 days without an entry or a move",
+      ),
+    ).toBeTruthy();
+  });
+
   test("a probably-cold lead shows the flag and the threshold in the caption", async () => {
     renderLead(fakeLead([contactedLead({ probablyCold: true, statusAt: ago(30) })]));
     const h = await header();
     expect(h.getByText("probably cold")).toBeTruthy();
     expect(
-      lifecycle().getByText(/flagged probably cold after 21 days without a status change/),
+      lifecycle().getByText(/flagged probably cold after 21 days without an entry or a move/),
     ).toBeTruthy();
   });
 

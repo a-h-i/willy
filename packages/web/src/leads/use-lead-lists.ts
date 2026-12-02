@@ -9,8 +9,9 @@ import {
 import type { LeadCardPage, LeadSummary, OlderInclude } from "@willy/shared";
 import { useMemo, useState } from "react";
 import { unwrap } from "../api";
+import { useAuth } from "../auth/use-auth";
 import { useClient } from "../client-context";
-import { readLookedAt } from "./looked-at";
+import { legacyLookedAt } from "./looked-at";
 import { type ListName, overlayList, overlaySummary, type ShownMove } from "./optimistic";
 import { useStatusChange } from "./status-change";
 
@@ -31,7 +32,7 @@ const paging = {
   getNextPageParam: (last: LeadCardPage) => last.nextCursor ?? undefined,
 };
 
-/** The four board lists and the summary for one search with the shown moves applied, polled except while a move is held or being sent or a card is dragged; `since` is the stored time read when the page opened. */
+/** The four board lists and the summary for one search with the shown moves applied, polled except while a move is held or being sent or a card is dragged; `since` is the user's looked-at time read when the page opened. */
 export function useLeadLists(q: string, include: OlderInclude[], dragging = false) {
   const client = useClient();
   const { pending, sending, moves } = useStatusChange();
@@ -40,7 +41,8 @@ export function useLeadLists(q: string, include: OlderInclude[], dragging = fals
     refetchInterval: held ? (false as const) : REFETCH_MS,
     refetchOnWindowFocus: !held,
   };
-  const [since] = useState(readLookedAt);
+  const { user } = useAuth();
+  const [since] = useState(() => user.leadsLookedAt ?? legacyLookedAt());
   const search = q === "" ? {} : { q };
   const query = (pageParam: string | undefined) => ({
     ...search,

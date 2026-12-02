@@ -49,7 +49,7 @@ export function LifecycleBar({
         >
           {`${current.days} ${current.days === 1 ? "day" : "days"} in ${STATUS_WORDS[current.status]}`}
           {CAN_GO_COLD.has(current.status) &&
-            ` · flagged probably cold after ${days} days without a status change`}
+            ` · flagged probably cold after ${days} days without an entry or a move`}
         </p>
       )}
     </section>

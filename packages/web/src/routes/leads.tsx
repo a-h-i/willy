@@ -1,11 +1,14 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { LeadCard, OlderInclude } from "@willy/shared";
 import { Archive, List, MessageSquare } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { AUTH_KEY, useAuth, useSessionLocked } from "../auth/use-auth";
+import { useClient } from "../client-context";
 import { BoardCard } from "../leads/board-card";
 import { BoardDnd, TalkHalves, useDropTarget } from "../leads/board-dnd";
 import { LeadRow } from "../leads/lead-row";
-import { isNewSince, writeLookedAt } from "../leads/looked-at";
+import { clearLegacyLookedAt, isNewSince, legacyLookedAt } from "../leads/looked-at";
 import { OlderList } from "../leads/older-list";
 import type { ListName } from "../leads/optimistic";
 import { SearchField } from "../leads/search";
@@ -106,6 +109,61 @@ function Toggle({
   );
 }
 
+/** Sends a looked-at time for the signed-in user, unless Sign in covers the page; true when the API took it or will never take it. */
+function useLookedAtSender() {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  const locked = useSessionLocked();
+  const lockedNow = useRef(locked);
+  lockedNow.current = locked;
+  return useCallback(
+    async (at: string) => {
+      if (lockedNow.current) return false;
+      try {
+        const res = await client.auth["looked-at"].$put(
+          { json: { at } },
+          { init: { keepalive: true } },
+        );
+        void queryClient.invalidateQueries({ queryKey: AUTH_KEY });
+        return res.ok || res.status === 400;
+      } catch {
+        return false;
+      }
+    },
+    [client, queryClient],
+  );
+}
+
+/** Moves a time left in browser storage to the user once, and saves the summary's time when the page is left or hidden. */
+function useSaveLookedAt(asOf: string | null) {
+  const send = useLookedAtSender();
+  const { user } = useAuth();
+  const locked = useSessionLocked();
+  const latest = useRef<string | null>(null);
+  const moving = useRef(false);
+  useEffect(() => {
+    latest.current = asOf ?? latest.current;
+  }, [asOf]);
+  useEffect(() => {
+    const legacy = legacyLookedAt();
+    if (user.leadsLookedAt !== null || legacy === null || locked || moving.current) return;
+    moving.current = true;
+    void send(legacy).then((settled) => {
+      if (settled) clearLegacyLookedAt();
+      moving.current = false;
+    });
+  }, [user.leadsLookedAt, locked, send]);
+  useEffect(() => {
+    const store = () => latest.current && void send(latest.current);
+    const onHide = () => document.visibilityState === "hidden" && store();
+    document.addEventListener("visibilitychange", onHide);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      store();
+    };
+  }, [send]);
+}
+
 const flat = (pages: { items: LeadCard[] }[] | undefined) => pages?.flatMap((p) => p.items) ?? [];
 
 /** The Leads page: the board, Older and search. */
@@ -116,19 +174,7 @@ export function LeadsScreen() {
   const { ready, contacted, inTalks, older, summary, since } = useLeadLists(q, include, dragging);
   const data = summary.data;
 
-  const asOf = useRef<string | null>(null);
-  useEffect(() => {
-    asOf.current = data?.asOf ?? asOf.current;
-  }, [data?.asOf]);
-  useEffect(() => {
-    const store = () => asOf.current && writeLookedAt(asOf.current);
-    const onHide = () => document.visibilityState === "hidden" && store();
-    document.addEventListener("visibilitychange", onHide);
-    return () => {
-      document.removeEventListener("visibilitychange", onHide);
-      store();
-    };
-  }, []);
+  useSaveLookedAt(data?.asOf ?? null);
 
   const search = useCallback((next: string) => {
     setQ(next);
@@ -182,7 +228,7 @@ export function LeadsScreen() {
             icon={List}
             heading="h2"
             title={`No leads match "${q}".`}
-            hint="Search covers names and domains."
+            hint="Search covers names, domains and entries."
             action={
               <div className="flex flex-wrap gap-2">
                 <Button size="sm" variant="ghost" onClick={() => search("")}>

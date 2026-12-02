@@ -22,7 +22,7 @@ export function SearchField({ value, onChange }: { value: string; onChange: (q: 
         type="search"
         value={text}
         onChange={(e) => setText(e.target.value)}
-        placeholder="Search leads and domains"
+        placeholder="Search leads, domains and entries"
         className="min-w-0 flex-1 border-0 bg-transparent text-body text-ink outline-none placeholder:text-ink-muted"
       />
     </label>

@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { isNewSince, readLookedAt, writeLookedAt } from "../src/leads/looked-at";
+import { clearLegacyLookedAt, isNewSince, legacyLookedAt } from "../src/leads/looked-at";
+
+const KEY = "willy.leads.lookedAt";
 
 describe("looked-at", () => {
   beforeEach(() => localStorage.clear());
@@ -15,28 +17,37 @@ describe("looked-at", () => {
     expect(isNewSince("2026-11-19T10:00:00.000Z", since)).toBe(false);
   });
 
-  test("a written time is read back", () => {
-    expect(readLookedAt()).toBeNull();
-    writeLookedAt("2026-11-20T10:00:00.000Z");
-    expect(readLookedAt()).toBe("2026-11-20T10:00:00.000Z");
+  test("a legacy time is read back and cleared", () => {
+    expect(legacyLookedAt()).toBeNull();
+    localStorage.setItem(KEY, "2026-11-20T10:00:00.000Z");
+    expect(legacyLookedAt()).toBe("2026-11-20T10:00:00.000Z");
+    clearLegacyLookedAt();
+    expect(legacyLookedAt()).toBeNull();
+    expect(localStorage.getItem(KEY)).toBeNull();
   });
 
   test("a stored value that is not a time reads as never stored", () => {
     for (const value of ["not a time", "0000-01-01T00:00:00.000Z"]) {
-      localStorage.setItem("willy.leads.lookedAt", value);
-      expect(readLookedAt()).toBeNull();
+      localStorage.setItem(KEY, value);
+      expect(legacyLookedAt()).toBeNull();
     }
   });
 
   test("storage errors are swallowed", () => {
-    const original = Storage.prototype.setItem;
-    Storage.prototype.setItem = () => {
-      throw new Error("quota");
+    const get = Storage.prototype.getItem;
+    const remove = Storage.prototype.removeItem;
+    Storage.prototype.getItem = () => {
+      throw new Error("denied");
+    };
+    Storage.prototype.removeItem = () => {
+      throw new Error("denied");
     };
     try {
-      expect(() => writeLookedAt("2026-11-20T10:00:00.000Z")).not.toThrow();
+      expect(legacyLookedAt()).toBeNull();
+      expect(() => clearLegacyLookedAt()).not.toThrow();
     } finally {
-      Storage.prototype.setItem = original;
+      Storage.prototype.getItem = get;
+      Storage.prototype.removeItem = remove;
     }
   });
 });

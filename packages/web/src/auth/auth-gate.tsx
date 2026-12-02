@@ -36,6 +36,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const data = status.data;
   const user = data?.user ?? null;
   if (user && !held) setHeld(user);
+  const sameUser = user && held && user.id === held.id ? user : held;
   const switching = user !== null && held !== null && user.id !== held.id;
 
   const reask = useCallback(
@@ -121,7 +122,12 @@ export function AuthGate({ children }: { children: ReactNode }) {
   if (switching) return <Blank />;
 
   return (
-    <AuthProvider user={held} attachments={data.attachments} signOut={signOut} locked={locked}>
+    <AuthProvider
+      user={sameUser ?? held}
+      attachments={data.attachments}
+      signOut={signOut}
+      locked={locked}
+    >
       <div key={held.id} inert={locked} aria-hidden={locked || undefined} className="contents">
         {children}
       </div>

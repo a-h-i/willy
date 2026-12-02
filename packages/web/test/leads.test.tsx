@@ -5,18 +5,24 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  Link,
+  Outlet,
   RouterProvider,
 } from "@tanstack/react-router";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { Me } from "@willy/shared";
 import type { ApiClient } from "../src/api";
+import { AuthGate } from "../src/auth/auth-gate";
+import { AuthProvider } from "../src/auth/use-auth";
 import { ClientProvider } from "../src/client-context";
 import { StatusChangeProvider } from "../src/leads/status-change";
 import { LeadsScreen } from "../src/routes/leads";
-import { reply } from "./helpers";
+import { authStatus, OTHER_USER, reply, TEST_USER, withAuth } from "./helpers";
 
 const ASOF = "2026-11-25T12:00:00.000Z";
 const DAY = 86_400_000;
+const OTHER_ID = OTHER_USER.id;
 const ago = (days: number) => new Date(Date.now() - days * DAY).toISOString();
 
 let n = 0;
@@ -63,6 +69,10 @@ type Pages = Record<string, Page[] | ((query: Record<string, string>) => Page)>;
 const page = (items: unknown[], nextCursor: string | null = null): Page => ({ items, nextCursor });
 
 function fakeLeads(pages: Pages, sum: Record<string, unknown> | (() => unknown) = summary()) {
+  const lookedAt = mock(async (_arg: { json: { at: string } }, _opts?: unknown) => ({
+    ok: true,
+    status: 204,
+  }));
   const list = (kind: string) =>
     mock(async ({ query }: { query: Record<string, string> }) => {
       const source = pages[kind] ?? [page([])];
@@ -71,6 +81,7 @@ function fakeLeads(pages: Pages, sum: Record<string, unknown> | (() => unknown) 
       return reply(200, source[index] ?? page([]));
     });
   return {
+    auth: { "looked-at": { $put: lookedAt } },
     leads: {
       ready: { $get: list("ready") },
       contacted: { $get: list("contacted") },
@@ -81,7 +92,10 @@ function fakeLeads(pages: Pages, sum: Record<string, unknown> | (() => unknown) 
   };
 }
 
-function renderLeads(fake: object) {
+function renderLeads(
+  fake: object,
+  { user = TEST_USER, locked = false }: { user?: Me; locked?: boolean } = {},
+) {
   const root = createRootRoute({ component: LeadsScreen });
   const detail = createRoute({
     getParentRoute: () => root,
@@ -98,13 +112,21 @@ function renderLeads(fake: object) {
   return render(
     <QueryClientProvider client={queryClient}>
       <ClientProvider client={fake as ApiClient}>
-        <StatusChangeProvider>
-          <RouterProvider router={router} />
-        </StatusChangeProvider>
+        <AuthProvider user={user} attachments signOut={async () => {}} locked={locked}>
+          <StatusChangeProvider>
+            <RouterProvider router={router} />
+          </StatusChangeProvider>
+        </AuthProvider>
       </ClientProvider>
     </QueryClientProvider>,
   );
 }
+
+const Back = () => (
+  <Link to="/" aria-label="Back to leads">
+    back
+  </Link>
+);
 
 const pageStatus = () => document.querySelector<HTMLElement>('p[role="status"]');
 
@@ -138,11 +160,13 @@ describe("leads page", () => {
     expect(screen.getByText("YC directory 0.5", { exact: false })).toBeTruthy();
   });
 
-  test('rows that became ready after the stored time are marked new and the header says "5 ready · 2 new since you looked"', async () => {
-    localStorage.setItem("willy.leads.lookedAt", ago(1));
+  test('rows that became ready after the user\'s looked-at time are marked new and the header says "5 ready · 2 new since you looked"', async () => {
     const fresh = card({ name: "Fresh Ltd", statusAt: ago(0.5) });
     const stale = card({ name: "Stale Ltd", statusAt: ago(3) });
-    renderLeads(fakeLeads({ ready: [page([fresh, stale])] }, summary({ ready: 5, newlyReady: 2 })));
+    renderLeads(
+      fakeLeads({ ready: [page([fresh, stale])] }, summary({ ready: 5, newlyReady: 2 })),
+      { user: { ...TEST_USER, leadsLookedAt: ago(1) } },
+    );
     await statusText("5 ready · 2 new since you looked");
     const freshRow = screen.getByText("Fresh Ltd").closest("article") as HTMLElement;
     const staleRow = screen.getByText("Stale Ltd").closest("article") as HTMLElement;
@@ -159,16 +183,22 @@ describe("leads page", () => {
     expect(calls.every((q) => q.since === undefined)).toBe(true);
   });
 
-  test("leaving the page stores the summary's asOf", async () => {
-    const { unmount } = renderLeads(fakeLeads({}, summary({ ready: 0 })));
+  test("leaving the page saves the summary's time for the user", async () => {
+    const fake = fakeLeads({}, summary({ ready: 0 }));
+    const { unmount } = renderLeads(fake);
     await statusText("0 ready");
-    expect(localStorage.getItem("willy.leads.lookedAt")).toBeNull();
+    expect(fake.auth["looked-at"].$put).not.toHaveBeenCalled();
     unmount();
-    expect(localStorage.getItem("willy.leads.lookedAt")).toBe(ASOF);
+    expect(fake.auth["looked-at"].$put).toHaveBeenCalledTimes(1);
+    expect(fake.auth["looked-at"].$put).toHaveBeenCalledWith(
+      { json: { at: ASOF } },
+      { init: { keepalive: true } },
+    );
   });
 
-  test("hiding the tab stores the summary's asOf", async () => {
-    renderLeads(fakeLeads({}, summary()));
+  test("hiding the tab saves the summary's time for the user", async () => {
+    const fake = fakeLeads({}, summary());
+    renderLeads(fake);
     await statusText("0 ready");
     Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
     try {
@@ -176,7 +206,177 @@ describe("leads page", () => {
     } finally {
       delete (document as unknown as Record<string, unknown>).visibilityState;
     }
-    expect(localStorage.getItem("willy.leads.lookedAt")).toBe(ASOF);
+    expect(fake.auth["looked-at"].$put).toHaveBeenCalledWith(
+      { json: { at: ASOF } },
+      { init: { keepalive: true } },
+    );
+  });
+
+  test("nothing is saved while the session is locked", async () => {
+    const fake = fakeLeads({}, summary());
+    const { unmount } = renderLeads(fake, { locked: true });
+    await statusText("0 ready");
+    unmount();
+    expect(fake.auth["looked-at"].$put).not.toHaveBeenCalled();
+  });
+
+  test("a time left in localStorage is sent once and removed", async () => {
+    const legacy = ago(2);
+    localStorage.setItem("willy.leads.lookedAt", legacy);
+    const fake = fakeLeads({}, summary({ ready: 1, newlyReady: 1 }));
+    renderLeads(fake);
+    await statusText("1 ready · 1 new since you looked");
+    await waitFor(() => expect(localStorage.getItem("willy.leads.lookedAt")).toBeNull());
+    expect(fake.auth["looked-at"].$put).toHaveBeenCalledTimes(1);
+    expect(fake.auth["looked-at"].$put).toHaveBeenCalledWith(
+      { json: { at: legacy } },
+      expect.anything(),
+    );
+  });
+
+  test("a time left in localStorage is kept when the save fails", async () => {
+    const legacy = ago(2);
+    localStorage.setItem("willy.leads.lookedAt", legacy);
+    const fake = fakeLeads({}, summary());
+    fake.auth["looked-at"].$put.mockImplementation(async () => ({ ok: false, status: 500 }));
+    renderLeads(fake);
+    await statusText("0 ready");
+    await waitFor(() => expect(fake.auth["looked-at"].$put).toHaveBeenCalledTimes(1));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(localStorage.getItem("willy.leads.lookedAt")).toBe(legacy);
+  });
+
+  test("a time left in localStorage that the API refuses is removed", async () => {
+    localStorage.setItem("willy.leads.lookedAt", ago(2));
+    const fake = fakeLeads({}, summary());
+    fake.auth["looked-at"].$put.mockImplementation(async () => ({ ok: false, status: 400 }));
+    renderLeads(fake);
+    await waitFor(() => expect(localStorage.getItem("willy.leads.lookedAt")).toBeNull());
+  });
+
+  test("coming back to Leads uses the time saved when it was left", async () => {
+    let stored: string | null = null;
+    const lead = card({ name: "Altilia", status: "contacted" });
+    const fake = fakeLeads({ contacted: [page([lead])] }, summary());
+    fake.auth["looked-at"].$put.mockImplementation(async ({ json }) => {
+      stored = json.at;
+      return { ok: true, status: 204 };
+    });
+    const statusGet = mock(async () =>
+      reply(200, authStatus({ user: { ...TEST_USER, leadsLookedAt: stored } })),
+    );
+    const client = withAuth(fake, {
+      status: { $get: statusGet },
+      "looked-at": fake.auth["looked-at"],
+    });
+    const root = createRootRoute({ component: Outlet });
+    const home = createRoute({ getParentRoute: () => root, path: "/", component: LeadsScreen });
+    const detail = createRoute({ getParentRoute: () => root, path: "/leads/$id", component: Back });
+    const router = createRouter({
+      routeTree: root.addChildren([home, detail]),
+      history: createMemoryHistory({ initialEntries: ["/"] }),
+    });
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <ClientProvider client={client as ApiClient}>
+          <AuthGate>
+            <StatusChangeProvider>
+              <RouterProvider router={router} />
+            </StatusChangeProvider>
+          </AuthGate>
+        </ClientProvider>
+      </QueryClientProvider>,
+    );
+    await userEvent.click(await screen.findByRole("link", { name: "Altilia" }));
+    await userEvent.click(await screen.findByRole("link", { name: "Back to leads" }));
+    await waitFor(() => expect(statusGet).toHaveBeenCalledTimes(2));
+    await statusText("0 ready");
+    const asked = queriesOf(fake.leads.summary.$get).map((q) => q.since);
+    expect(asked[0]).toBeUndefined();
+    expect(asked.at(-1)).toBe(ASOF);
+  });
+
+  test("a time left in localStorage is ignored when the user already has one", async () => {
+    localStorage.setItem("willy.leads.lookedAt", ago(2));
+    const fake = fakeLeads({}, summary());
+    renderLeads(fake, { user: { ...TEST_USER, leadsLookedAt: ago(1) } });
+    await statusText("0 ready");
+    expect(fake.auth["looked-at"].$put).not.toHaveBeenCalled();
+  });
+
+  test("a time left in localStorage is kept while the session is locked", async () => {
+    const legacy = ago(2);
+    localStorage.setItem("willy.leads.lookedAt", legacy);
+    const fake = fakeLeads({}, summary());
+    renderLeads(fake, { locked: true });
+    await statusText("0 ready");
+    expect(fake.auth["looked-at"].$put).not.toHaveBeenCalled();
+    expect(localStorage.getItem("willy.leads.lookedAt")).toBe(legacy);
+  });
+
+  test("a card shows its latest entry with the author and age, and you for your own", async () => {
+    const mine = card({
+      name: "Altilia",
+      status: "contacted",
+      latestEntry: {
+        text: "Sent the intro deck",
+        author: { id: TEST_USER.id, name: "Linda Loman" },
+        at: new Date(Date.now() - 2 * 3_600_000).toISOString(),
+      },
+    });
+    const theirs = card({
+      name: "Doist",
+      status: "replied",
+      latestEntry: {
+        text: "<b>Asked for pricing</b>",
+        author: { id: OTHER_ID, name: "Biff Loman" },
+        at: new Date(Date.now() - 3 * 86_400_000).toISOString(),
+      },
+    });
+    renderLeads(fakeLeads({ contacted: [page([mine])], inTalks: [page([theirs])] }));
+    const a = (await screen.findByText("Altilia")).closest("article") as HTMLElement;
+    expect(within(a).getByText("Sent the intro deck")).toBeTruthy();
+    expect(within(a).getByText("you · 2h ago")).toBeTruthy();
+    const d = screen.getByText("Doist").closest("article") as HTMLElement;
+    expect(within(d).getByText("<b>Asked for pricing</b>")).toBeTruthy();
+    expect(within(d).getByText("Biff Loman · 3d ago")).toBeTruthy();
+  });
+
+  test("a card keeps the days in state beside its latest entry", async () => {
+    const lead = card({
+      name: "Altilia",
+      status: "contacted",
+      statusAt: ago(8),
+      latestEntry: {
+        text: "Call booked",
+        author: { id: OTHER_ID, name: "Biff Loman" },
+        at: ago(1),
+      },
+    });
+    renderLeads(fakeLeads({ contacted: [page([lead])] }));
+    const a = (await screen.findByText("Altilia")).closest("article") as HTMLElement;
+    expect(within(a).getByText("8 days in contacted")).toBeTruthy();
+    expect(within(a).getByText("Biff Loman · 1d ago")).toBeTruthy();
+  });
+
+  test("the search field says it covers entries", async () => {
+    renderLeads(fakeLeads({}));
+    expect(await screen.findByPlaceholderText("Search leads, domains and entries")).toBeTruthy();
+  });
+
+  test("a card without entries shows no entry line", async () => {
+    const lead = card({
+      name: "Altilia",
+      status: "contacted",
+      statusAt: ago(8),
+      latestEntry: null,
+    });
+    renderLeads(fakeLeads({ contacted: [page([lead])] }));
+    const a = (await screen.findByText("Altilia")).closest("article") as HTMLElement;
+    expect(a.querySelectorAll("p")).toHaveLength(0);
+    expect(within(a).getByText("8 days in contacted").parentElement?.children).toHaveLength(1);
   });
 
   test("contacted and in-talks cards show the pitched services and the days in state; a probably-cold card shows the flag instead of the days", async () => {
@@ -278,13 +478,13 @@ describe("leads page", () => {
     expect(queriesOf(fake.leads.ready.$get).some((q) => q.q === "h")).toBe(false);
   });
 
-  test("no results shows the search empty state and Clear search empties the field", async () => {
+  test("the no-results state says search covers entries, and Clear search empties the field", async () => {
     renderLeads(fakeLeads({}));
     await statusText("0 ready");
     const box = screen.getByRole("searchbox", { name: "Search leads" }) as HTMLInputElement;
     await userEvent.type(box, "hetzner");
     expect(await screen.findByRole("heading", { name: 'No leads match "hetzner".' })).toBeTruthy();
-    expect(screen.getByText("Search covers names and domains.")).toBeTruthy();
+    expect(screen.getByText("Search covers names, domains and entries.")).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Clear search" }));
     expect(box.value).toBe("");
     await waitFor(() =>
@@ -382,11 +582,10 @@ describe("leads page", () => {
     expect(status.isConnected).toBe(true);
   });
 
-  test("the summary is asked for the stored time", async () => {
+  test("the summary is asked for the user's looked-at time", async () => {
     const since = ago(1);
-    localStorage.setItem("willy.leads.lookedAt", since);
     const fake = fakeLeads({}, summary({ ready: 1, newlyReady: 1 }));
-    renderLeads(fake);
+    renderLeads(fake, { user: { ...TEST_USER, leadsLookedAt: since } });
     await statusText("1 ready · 1 new since you looked");
     expect(queriesOf(fake.leads.summary.$get)[0]?.since).toBe(since);
   });

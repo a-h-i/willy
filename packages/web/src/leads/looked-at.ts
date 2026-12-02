@@ -1,7 +1,7 @@
 const KEY = "willy.leads.lookedAt";
 
-/** The time the Leads page was last left, or null when never stored, not a time the API takes, or storage is unavailable. */
-export function readLookedAt(): string | null {
+/** The time the old browser-only storage holds, or null when never stored, not a time the API takes, or storage is unavailable. */
+export function legacyLookedAt(): string | null {
   try {
     const stored = localStorage.getItem(KEY);
     const at = stored === null ? Number.NaN : Date.parse(stored);
@@ -12,11 +12,11 @@ export function readLookedAt(): string | null {
   }
 }
 
-export function writeLookedAt(iso: string): void {
+export function clearLegacyLookedAt(): void {
   try {
-    localStorage.setItem(KEY, iso);
+    localStorage.removeItem(KEY);
   } catch {
-    // storage is unavailable; nothing is marked new next time
+    // storage is unavailable; nothing to clear
   }
 }
 
