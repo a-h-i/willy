@@ -8,10 +8,11 @@ import { DragHandle, useLeadDrag } from "./board-dnd";
 import { daysIn } from "./days";
 import { StatusMenu } from "./status-menu";
 
-/** A contacted or in-talks lead: name, its status menu, domain, the pitched services and the days in its state. */
+/** A contacted or in-talks lead: name, the status chip in In talks, its status menu, domain, the pitched services and the days in its state. */
 export function BoardCard({ lead }: { lead: LeadCard }) {
   const days = daysIn(lead.statusAt, Date.now());
   const drag = useLeadDrag(lead);
+  const talks = lead.status !== "contacted";
   return (
     <motion.article
       ref={drag.setNodeRef}
@@ -29,19 +30,21 @@ export function BoardCard({ lead }: { lead: LeadCard }) {
           >
             {lead.name}
           </Link>
-          <StatusMenu
-            lead={lead}
-            trigger={
-              <button
-                type="button"
-                data-move-focus={lead.companyId}
-                className="cursor-pointer rounded-pill border-0 bg-transparent p-0"
-              >
-                <StatusChip status={lead.status} />
-                <span className="sr-only">Change status</span>
-              </button>
-            }
-          />
+          {talks && (
+            <StatusMenu
+              lead={lead}
+              trigger={
+                <button
+                  type="button"
+                  data-move-focus={lead.companyId}
+                  className="cursor-pointer rounded-pill border-0 bg-transparent p-0"
+                >
+                  <StatusChip status={lead.status} />
+                  <span className="sr-only">Change status</span>
+                </button>
+              }
+            />
+          )}
         </div>
         <StatusMenu
           lead={lead}
@@ -49,6 +52,7 @@ export function BoardCard({ lead }: { lead: LeadCard }) {
             <button
               type="button"
               aria-label="More actions, including do not contact"
+              data-move-focus={talks ? undefined : lead.companyId}
               title="More actions"
               className="inline-grid size-7 shrink-0 cursor-pointer place-items-center rounded-pill border-0 bg-transparent text-ink-muted hover:bg-sunken hover:text-ink"
             >
@@ -64,7 +68,9 @@ export function BoardCard({ lead }: { lead: LeadCard }) {
           <ProbablyColdFlag />
         ) : (
           <span className="text-caption text-ink-muted">
-            {`${days} ${days === 1 ? "day" : "days"} in ${lead.status}`}
+            {days === 0
+              ? `${lead.status} today`
+              : `${days} ${days === 1 ? "day" : "days"} in ${lead.status}`}
           </span>
         )}
       </div>

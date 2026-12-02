@@ -7,7 +7,7 @@ const Provided = createContext(false);
 export function TooltipProvider({ children }: { children: ReactNode }) {
   return (
     <RadixTooltip.Provider delayDuration={300}>
-      <Provided.Provider value={true}>{children}</Provided.Provider>
+      <Provided value={true}>{children}</Provided>
     </RadixTooltip.Provider>
   );
 }

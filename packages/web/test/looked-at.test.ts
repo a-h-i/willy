@@ -21,6 +21,13 @@ describe("looked-at", () => {
     expect(readLookedAt()).toBe("2026-11-20T10:00:00.000Z");
   });
 
+  test("a stored value that is not a time reads as never stored", () => {
+    for (const value of ["not a time", "0000-01-01T00:00:00.000Z"]) {
+      localStorage.setItem("willy.leads.lookedAt", value);
+      expect(readLookedAt()).toBeNull();
+    }
+  });
+
   test("storage errors are swallowed", () => {
     const original = Storage.prototype.setItem;
     Storage.prototype.setItem = () => {

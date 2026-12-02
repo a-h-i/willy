@@ -10,7 +10,7 @@ import {
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { UserStatus } from "@willy/shared";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import type { ApiClient } from "../src/api";
 import { ClientProvider } from "../src/client-context";
 import {
@@ -51,6 +51,13 @@ const charley = card({
   domain: "charley.example",
   status: "contacted",
   pitched: ["Data sovereignty"],
+});
+
+const bernard = card({
+  companyId: "6f1c2b0e-1d6a-4a7e-9a55-0d0c2f4b8c05",
+  name: "Bernard Ltd",
+  domain: "bernard.example",
+  status: "talking",
 });
 
 const service = (slug: string, name: string) => ({
@@ -161,6 +168,51 @@ function MoveButton({ lead, to }: { lead: MovableLead; to: UserStatus }) {
   );
 }
 
+const biffDetail = {
+  company: {
+    id: BIFF,
+    domain: "biff.example",
+    name: "Biff Ltd",
+    firstSeenAt: ago(9),
+    lastSeenAt: ago(1),
+    lastEnrichedAt: ago(1),
+    sources: [],
+    signals: [],
+    pages: [],
+  },
+  status: "ready",
+  statusReason: null,
+  statusAt: ago(2),
+  userActed: false,
+  probablyCold: true,
+  probablyColdDays: 21,
+  lifecycle: [{ status: "ready", days: 2, current: true }],
+  pitched: [],
+  score: 80,
+  breakdown: [],
+  fits: [],
+  evaluations: [],
+  flagCounts: {},
+  activeFitJobs: [],
+};
+
+/** The client with a lead detail and its empty status log. */
+function withDetail(fake: ReturnType<typeof fakeClient>, detail: unknown = biffDetail) {
+  return {
+    ...fake.client,
+    leads: {
+      ...fake.client.leads,
+      ":companyId": {
+        $get: mock(async () => reply(200, detail)),
+        transitions: {
+          $post: fake.posts,
+          $get: mock(async () => reply(200, { items: [], nextCursor: null })),
+        },
+      },
+    },
+  };
+}
+
 let user: ReturnType<typeof userEvent.setup>;
 
 const scope = globalThis as { jest?: typeof jest };
@@ -194,7 +246,7 @@ async function markBiffContacted() {
 }
 
 async function openMenu(lead: string) {
-  await user.click(within(row(lead)).getByRole("button", { name: /change status/i }));
+  await user.click(within(row(lead)).getByRole("button", { name: /change status|more actions/i }));
   const menu = await screen.findByRole("menu");
   await advance(0);
   return menu;
@@ -344,47 +396,9 @@ describe("moving leads", () => {
   });
 
   test("a move from the lead detail shows in its cached status at once and Undo restores it", async () => {
-    const detail = {
-      company: {
-        id: BIFF,
-        domain: "biff.example",
-        name: "Biff Ltd",
-        firstSeenAt: ago(9),
-        lastSeenAt: ago(1),
-        lastEnrichedAt: ago(1),
-        sources: [],
-        signals: [],
-        pages: [],
-      },
-      status: "ready",
-      statusReason: null,
-      statusAt: ago(2),
-      userActed: false,
-      probablyCold: true,
-      probablyColdDays: 21,
-      lifecycle: [{ status: "ready", days: 2, current: true }],
-      pitched: [],
-      score: 80,
-      breakdown: [],
-      fits: [],
-      evaluations: [],
-      flagCounts: {},
-      activeFitJobs: [],
-    };
-    const { client, posts } = fakeClient();
-    const fake = {
-      ...client,
-      leads: {
-        ...client.leads,
-        ":companyId": {
-          $get: mock(async () => reply(200, detail)),
-          transitions: {
-            $post: posts,
-            $get: mock(async () => reply(200, { items: [], nextCursor: null })),
-          },
-        },
-      },
-    };
+    const made = fakeClient();
+    const { posts } = made;
+    const fake = withDetail(made);
     const root = createRootRoute({
       component: () => (
         <>
@@ -408,11 +422,17 @@ describe("moving leads", () => {
     expect(posts).not.toHaveBeenCalled();
   });
 
-  test("clicking a card's status chip opens the status menu", async () => {
-    renderBoard(fakeClient().client);
-    await screen.findByText("Charley Ltd");
-    const menu = await openMenu("Charley Ltd");
-    expect(within(menu).getByRole("menuitem", { name: "replied" })).toBeTruthy();
+  test("clicking an in-talks card's status chip opens the status menu", async () => {
+    const { client } = fakeClient();
+    client.leads["in-talks"].$get = mock(async () =>
+      reply(200, { items: [bernard], nextCursor: null }),
+    );
+    renderBoard(client);
+    await screen.findByText("Bernard Ltd");
+    await user.click(within(row("Bernard Ltd")).getByRole("button", { name: /change status/i }));
+    const menu = await screen.findByRole("menu");
+    await advance(0);
+    expect(within(menu).getByRole("menuitem", { name: "won" })).toBeTruthy();
   });
 
   test("the more button opens the same status menu", async () => {
@@ -672,5 +692,81 @@ describe("moving leads", () => {
     expect(gets.mock.calls.length).toBe(before);
     await advance(MARGIN);
     await waitFor(() => expect(gets.mock.calls.length).toBeGreaterThan(before));
+  });
+});
+
+/** Shows `children` until the Toggle button hides them, and again on the next click. */
+function Toggle({ children, start = true }: { children: ReactNode; start?: boolean }) {
+  const [shown, setShown] = useState(start);
+  return (
+    <>
+      <button type="button" onClick={() => setShown((v) => !v)}>
+        Toggle
+      </button>
+      {shown && children}
+    </>
+  );
+}
+
+function renderWith(fake: object, component: () => ReactNode) {
+  const root = createRootRoute({ component });
+  const router = createRouter({
+    routeTree: root.addChildren([createRoute({ getParentRoute: () => root, path: "/leads/$id" })]),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+  return render(providers(fake, <RouterProvider router={router} />));
+}
+
+describe("a held move over fresh data", () => {
+  test("the Lead page opened during the hold shows the new status", async () => {
+    const made = fakeClient();
+    renderWith(withDetail(made), () => (
+      <>
+        <MoveButton lead={biffLead} to="replied" />
+        <Toggle start={false}>
+          <LeadView id={BIFF} />
+        </Toggle>
+      </>
+    ));
+    await user.click(await screen.findByRole("button", { name: "Move" }));
+    await user.click(screen.getByRole("button", { name: "Toggle" }));
+    const header = within(await screen.findByRole("region", { name: "Lead header" }));
+    expect(header.getByText("replied")).toBeTruthy();
+    expect(header.queryByText("ready")).toBeNull();
+    expect(made.posts).not.toHaveBeenCalled();
+  });
+
+  test("leaving Leads and coming back during the hold keeps the card and the counts moved", async () => {
+    const { client } = fakeClient();
+    renderWith(client, () => (
+      <Toggle>
+        <LeadsScreen />
+      </Toggle>
+    ));
+    await screen.findByText("Biff Ltd");
+    await markBiffContacted();
+    const gets = client.leads.ready.$get.mock.calls.length;
+    await user.click(screen.getByRole("button", { name: "Toggle" }));
+    await user.click(screen.getByRole("button", { name: "Toggle" }));
+    await waitFor(() => expect(client.leads.ready.$get.mock.calls.length).toBeGreaterThan(gets));
+    await advance(0);
+    expect(inColumn("contacted", "Biff Ltd")).toBe(true);
+    expect(inColumn("Ready", "Biff Ltd")).toBe(false);
+    expect(within(column("contacted")).getByText("2")).toBeTruthy();
+    expect(within(column("Ready")).getByText("1 ready")).toBeTruthy();
+  });
+
+  test("a search typed during the hold shows the card where it moved", async () => {
+    const { client } = fakeClient();
+    renderBoard(client);
+    await screen.findByText("Biff Ltd");
+    await markBiffContacted();
+    const gets = client.leads.ready.$get.mock.calls.length;
+    await user.type(screen.getByRole("searchbox", { name: "Search leads" }), "ltd");
+    await advance(300);
+    await waitFor(() => expect(client.leads.ready.$get.mock.calls.length).toBeGreaterThan(gets));
+    await advance(0);
+    expect(inColumn("contacted", "Biff Ltd")).toBe(true);
+    expect(inColumn("Ready", "Biff Ltd")).toBe(false);
   });
 });

@@ -4,7 +4,7 @@ import { type ApiClient, client } from "./api";
 const ClientContext = createContext<ApiClient>(client);
 
 export function ClientProvider({ client, children }: { client: ApiClient; children: ReactNode }) {
-  return <ClientContext.Provider value={client}>{children}</ClientContext.Provider>;
+  return <ClientContext value={client}>{children}</ClientContext>;
 }
 
 export function useClient(): ApiClient {

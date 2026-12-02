@@ -2,8 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { etaText } from "../src/system/eta";
 
 describe("etaText", () => {
-  test("etaText reads null, 45, 2400 and 4800 seconds", () => {
-    expect(etaText(null)).toBe("no estimate yet");
+  test("etaText reads 45, 2400 and 4800 seconds", () => {
     expect(etaText(45)).toBe("about a minute left");
     expect(etaText(2400)).toBe("about 40 min left");
     expect(etaText(4800)).toBe("about 1 h 20 min left");

@@ -58,7 +58,7 @@ async function run(sourceId: string, startedAt: Date) {
 async function company(
   domain: string,
   runId: string | null,
-  lead: { status?: LeadStatus; verdict?: Verdict; evaluated?: boolean } = {},
+  lead: { status?: LeadStatus; verdict?: Verdict; evaluated?: boolean; userActed?: boolean } = {},
 ) {
   const [row] = await db
     .insert(companies)
@@ -71,6 +71,7 @@ async function company(
     statusReason: lead.verdict ?? null,
     statusAt: ago(DAY_MS),
     rulesEvaluatedAt: lead.evaluated === false ? null : ago(DAY_MS),
+    userActedAt: lead.userActed ? ago(DAY_MS) : null,
   });
   return row.id;
 }
@@ -223,6 +224,20 @@ describe("listPipelines", () => {
 
     const after = await listPipelines(db, { state: "active", limit: 50 }, now);
     expect(after.items[0]?.etaSeconds).toBe(1800);
+  });
+
+  test("a user-acted lead with an unfitted passing service counts as fitted", async () => {
+    const runId = await run(await source(), ago(30 * MIN_MS));
+    const audit = await service();
+    const acted = await company("willy.example", runId, { status: "contacted", userActed: true });
+    await passes(acted, audit);
+
+    const active = await listPipelines(db, { state: "active", limit: 50 }, now);
+    const all = await listPipelines(db, { state: "all", limit: 50 }, now);
+
+    expect(active.items).toEqual([]);
+    expect(active.totals.activeRuns).toBe(0);
+    expect(all.items[0]?.stages).toMatchObject({ admitted: 1, fitted: 1 });
   });
 
   test("totals count fitting leads and active runs", async () => {

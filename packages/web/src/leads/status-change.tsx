@@ -1,5 +1,5 @@
-import { type InfiniteData, type QueryKey, useQueryClient } from "@tanstack/react-query";
-import type { LeadCard, LeadCardPage, LeadDetail, LeadSummary, UserStatus } from "@willy/shared";
+import { type InfiniteData, useQueryClient } from "@tanstack/react-query";
+import type { LeadCard, LeadCardPage, UserStatus } from "@willy/shared";
 import {
   createContext,
   type ReactNode,
@@ -12,19 +12,14 @@ import {
 } from "react";
 import { useClient } from "../client-context";
 import { type MoveDetails, MoveDialog } from "./move-dialog";
-import {
-  applyCounts,
-  findCard,
-  type LeadListsCache,
-  type ListName,
-  listFor,
-  moveCard,
-  moveLifecycle,
-} from "./optimistic";
+import { findCard, type ListName, listFor, type ShownMove } from "./optimistic";
 import { type Notice, UndoToasts } from "./undo-toast";
 import { LEAD_KEYS } from "./use-lead-lists";
 
 export const UNDO_MS = 6000;
+
+/** How long a confirmed move stays shown over reads cached before it. */
+const CONFIRMED_SHOWN_MS = 5 * 60_000;
 
 export type MovableLead = Pick<
   LeadCard,
@@ -35,15 +30,13 @@ interface StatusChange {
   requestMove(lead: MovableLead, to: UserStatus): void;
   pending: { companyId: string; to: UserStatus } | null;
   sending: boolean;
+  moves: readonly ShownMove[];
 }
-
-type Snapshot = [QueryKey, unknown][];
 
 interface Move extends MoveDetails {
   id: number;
   lead: MovableLead;
   to: UserStatus;
-  snapshot: Snapshot;
 }
 
 const ASKS: ReadonlySet<UserStatus> = new Set([
@@ -55,14 +48,12 @@ const ASKS: ReadonlySet<UserStatus> = new Set([
 
 const StatusChangeContext = createContext<StatusChange | null>(null);
 
-/** Moves through the provider: the dialog, the optimistic patch, the held write and its undo toast. */
+/** Moves through the provider: the dialog, the shown moves, the held write and its undo toast. */
 export function useStatusChange(): StatusChange {
   const value = useContext(StatusChangeContext);
   if (!value) throw new Error("useStatusChange needs a StatusChangeProvider");
   return value;
 }
-
-type ListsData = InfiniteData<LeadCardPage>;
 
 /** Focuses a moved lead's control once the lists have rendered, else the heading of the list it left. */
 function focusLead(companyId: string, left: ListName | null) {
@@ -79,86 +70,44 @@ export function StatusChangeProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [asking, setAsking] = useState<{ lead: MovableLead; to: UserStatus } | null>(null);
   const [held, setHeld] = useState<Move | null>(null);
+  const [moves, setMoves] = useState<readonly ShownMove[]>([]);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [sending, setSending] = useState(0);
   const heldRef = useRef<Move | null>(null);
   const chain = useRef<Promise<void>>(Promise.resolve());
   const nextId = useRef(0);
 
-  const patch = useCallback(
-    (lead: MovableLead, to: UserStatus): Snapshot => {
-      void queryClient.cancelQueries({ queryKey: LEAD_KEYS.all }, { revert: false });
-      void queryClient.cancelQueries({ queryKey: ["lead", lead.companyId] }, { revert: false });
-      const snapshot: Snapshot = [
-        ...queryClient.getQueriesData({ queryKey: LEAD_KEYS.all }),
-        ...queryClient.getQueriesData({ queryKey: ["lead", lead.companyId], exact: true }),
-      ];
-      const at = new Date().toISOString();
-      const target = listFor(to);
-      const read = (key: QueryKey) => queryClient.getQueryData<ListsData>(key);
-      const searches = new Set(
-        snapshot
-          .filter(([key]) => key[0] === "leads" && key[1] !== "summary")
-          .map(([key]) => key[2]),
-      );
-      for (const q of searches) {
-        if (typeof q !== "string") continue;
-        const front: LeadListsCache = {
-          ready: read(LEAD_KEYS.ready(q)),
-          contacted: read(LEAD_KEYS.contacted(q)),
-          inTalks: read(LEAD_KEYS.inTalks(q)),
-        };
-        const olders = snapshot.filter(([key, data]) => key[1] === "older" && key[2] === q && data);
-        const from: ListName =
-          (["ready", "contacted", "inTalks"] as const).find((name) =>
-            front[name]?.pages.some((p) => p.items.some((c) => c.companyId === lead.companyId)),
-          ) ?? "older";
-        const card =
-          findCard(front, lead.companyId) ??
-          olders
-            .map(([, data]) => findCard({ older: data as ListsData }, lead.companyId))
-            .find(Boolean);
-        if (!card) continue;
-        const moved = moveCard(front, card, to, at);
-        queryClient.setQueryData(LEAD_KEYS.ready(q), moved.ready);
-        queryClient.setQueryData(LEAD_KEYS.contacted(q), moved.contacted);
-        queryClient.setQueryData(LEAD_KEYS.inTalks(q), moved.inTalks);
-        for (const [key, data] of olders) {
-          queryClient.setQueryData(key, moveCard({ older: data as ListsData }, card, to, at).older);
-        }
-        for (const [key] of snapshot) {
-          if (key[1] !== "summary" || key[2] !== q) continue;
-          queryClient.setQueryData<LeadSummary>(key, (d) => (d ? applyCounts(d, from, target) : d));
-        }
-      }
-      queryClient.setQueryData<LeadDetail | null>(["lead", lead.companyId], (d) =>
-        d
-          ? {
-              ...d,
-              status: to,
-              statusAt: at,
-              probablyCold: false,
-              lifecycle: moveLifecycle(d.lifecycle, to),
-            }
-          : d,
-      );
-      return snapshot;
+  const show = useCallback(
+    (move: Move) => {
+      const card = queryClient
+        .getQueriesData<InfiniteData<LeadCardPage>>({ queryKey: LEAD_KEYS.all })
+        .filter(([key]) => key[1] !== "summary")
+        .map(([, data]) => data && findCard({ older: data }, move.lead.companyId))
+        .find(Boolean);
+      const shown: ShownMove = {
+        id: move.id,
+        companyId: move.lead.companyId,
+        from: move.lead.status,
+        to: move.to,
+        at: new Date().toISOString(),
+        card,
+        confirmedAt: null,
+      };
+      const now = Date.now();
+      setMoves((ms) => [
+        ...ms.filter((m) => m.confirmedAt === null || now - m.confirmedAt < CONFIRMED_SHOWN_MS),
+        shown,
+      ]);
     },
     [queryClient],
   );
 
-  const restore = useCallback(
-    (snapshot: Snapshot) => {
-      for (const [key, data] of snapshot) queryClient.setQueryData(key, data);
-    },
-    [queryClient],
-  );
+  const forget = useCallback((id: number) => setMoves((ms) => ms.filter((m) => m.id !== id)), []);
 
   const refresh = useCallback(
     (companyId: string) => {
-      const refetchType = heldRef.current ? "none" : "active";
-      void queryClient.invalidateQueries({ queryKey: LEAD_KEYS.all, refetchType });
-      void queryClient.invalidateQueries({ queryKey: ["lead", companyId], refetchType });
+      void queryClient.invalidateQueries({ queryKey: LEAD_KEYS.all });
+      void queryClient.invalidateQueries({ queryKey: ["lead", companyId] });
     },
     [queryClient],
   );
@@ -188,10 +137,11 @@ export function StatusChangeProvider({ children }: { children: ReactNode }) {
       } catch {
         outcome = "failed";
       }
-      if (outcome !== "done") {
-        restore(move.snapshot);
-        const later = heldRef.current;
-        if (later) later.snapshot = patch(later.lead, later.to);
+      if (outcome === "done") {
+        const at = Date.now();
+        setMoves((ms) => ms.map((m) => (m.id === move.id ? { ...m, confirmedAt: at } : m)));
+      } else {
+        forget(move.id);
         setNotice({
           id: move.id,
           text:
@@ -202,7 +152,7 @@ export function StatusChangeProvider({ children }: { children: ReactNode }) {
       }
       refresh(lead.companyId);
     },
-    [client, patch, restore, refresh],
+    [client, forget, refresh],
   );
 
   const send = useCallback(
@@ -231,13 +181,14 @@ export function StatusChangeProvider({ children }: { children: ReactNode }) {
   const start = useCallback(
     (lead: MovableLead, to: UserStatus, details: MoveDetails) => {
       nextId.current += 1;
-      const move: Move = { id: nextId.current, lead, to, ...details, snapshot: patch(lead, to) };
+      const move: Move = { id: nextId.current, lead, to, ...details };
+      show(move);
       focusLead(lead.companyId, listFor(lead.status));
       if (to === "do_not_contact") return send(move);
       heldRef.current = move;
       setHeld(move);
     },
-    [patch, send],
+    [show, send],
   );
 
   const requestMove = useCallback(
@@ -252,10 +203,10 @@ export function StatusChangeProvider({ children }: { children: ReactNode }) {
   const undo = useCallback(() => {
     const move = release();
     if (!move) return;
-    restore(move.snapshot);
+    forget(move.id);
     focusLead(move.lead.companyId, listFor(move.lead.status));
     refresh(move.lead.companyId);
-  }, [release, restore, refresh]);
+  }, [release, forget, refresh]);
 
   useEffect(() => {
     const onHidden = () => document.visibilityState === "hidden" && commit();
@@ -273,12 +224,12 @@ export function StatusChangeProvider({ children }: { children: ReactNode }) {
     [held],
   );
   const value = useMemo(
-    () => ({ requestMove, pending, sending: sending > 0 }),
-    [requestMove, pending, sending],
+    () => ({ requestMove, pending, sending: sending > 0, moves }),
+    [requestMove, pending, sending, moves],
   );
 
   return (
-    <StatusChangeContext.Provider value={value}>
+    <StatusChangeContext value={value}>
       {children}
       <MoveDialog
         asking={asking}
@@ -297,6 +248,6 @@ export function StatusChangeProvider({ children }: { children: ReactNode }) {
         notice={notice}
         onNoticeClose={() => setNotice(null)}
       />
-    </StatusChangeContext.Provider>
+    </StatusChangeContext>
   );
 }

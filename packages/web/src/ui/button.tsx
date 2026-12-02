@@ -1,7 +1,7 @@
 import type { ButtonHTMLAttributes } from "react";
 
 export type ButtonVariant = "default" | "primary" | "pill" | "ghost" | "danger";
-export type ButtonSize = "sm";
+export type ButtonSize = "sm" | "icon";
 
 const VARIANTS: Record<ButtonVariant, string> = {
   default: "border-line-strong bg-transparent text-ink hover:bg-overlay",
@@ -11,9 +11,15 @@ const VARIANTS: Record<ButtonVariant, string> = {
   danger: "border-danger-text bg-transparent text-danger-text hover:bg-overlay",
 };
 
+const SIZES: Record<ButtonSize | "default", string> = {
+  default: "h-9 px-4 text-label",
+  sm: "h-7 px-3 text-caption font-semibold",
+  icon: "size-9 p-0",
+};
+
 /** The classes of a button, for links that look like one. */
 export function buttonClass(variant: ButtonVariant = "default", size?: ButtonSize) {
-  const sizing = size === "sm" ? "h-7 px-3 text-caption font-semibold" : "h-9 px-4 text-label";
+  const sizing = SIZES[size ?? "default"];
   return `inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-pill border font-sans no-underline cursor-pointer transition-colors duration-160 ease-out disabled:cursor-not-allowed disabled:opacity-45 aria-disabled:cursor-not-allowed aria-disabled:opacity-45 ${sizing} ${VARIANTS[variant]}`;
 }
 

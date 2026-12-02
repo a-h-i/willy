@@ -178,6 +178,7 @@ function stubRects() {
   Element.prototype.getBoundingClientRect = function (this: Element) {
     const half = HALVES[this.getAttribute("data-drop-id") ?? ""];
     if (half) return rectOf(820, half[0], 380, 300);
+    if (this.hasAttribute("data-closing-strip")) return rectOf(16, 450, 1168, 100);
     const name = this.tagName === "SECTION" ? this.getAttribute("aria-labelledby") : null;
     const column = COLUMNS[name ?? ""];
     if (column) return rectOf(column[0], 0, column[1] - column[0], 600);
@@ -212,7 +213,7 @@ describe("dragging leads", () => {
     for (const label of ["Won", "Lost", "Cold", "Disqualify"]) {
       expect(strip.getByText(label)).toBeTruthy();
     }
-    expect(strip.getByText("do not contact is in a card's menu")).toBeTruthy();
+    expect(strip.getByText("To mark do not contact, use the card's menu.")).toBeTruthy();
     expect(strip.queryByText(/^Do not contact$/i)).toBeNull();
   });
 
@@ -301,5 +302,34 @@ describe("dragging leads", () => {
     await user.keyboard(" ");
     expect(inColumn("In talks", "Biff Ltd")).toBe(true);
     expect(inColumn("Ready", "Biff Ltd")).toBe(false);
+  });
+
+  test("a keyboard drop on the middle of In talks lands on a half and moves the card", async () => {
+    stubRects();
+    const { client } = fakeClient();
+    renderBoard(client);
+    await screen.findByText("Biff Ltd");
+    await pickUp("Biff Ltd");
+    await user.keyboard("{ArrowRight}{ArrowRight}");
+    await user.keyboard(" ");
+    expect(inColumn("In talks", "Biff Ltd")).toBe(true);
+    expect(inColumn("Ready", "Biff Ltd")).toBe(false);
+  });
+
+  test("the halves cover only the part of In talks above the fold and the closing states", async () => {
+    stubRects();
+    const height = window.innerHeight;
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 500 });
+    try {
+      renderBoard(fakeClient().client);
+      await screen.findByText("Biff Ltd");
+      await pickUp("Biff Ltd");
+      await user.keyboard("{ArrowRight}{ArrowRight}");
+      const halves = screen.getByRole("group", { name: /In talks/ });
+      expect([halves.style.top, halves.style.height]).toEqual(["0px", "450px"]);
+      await user.keyboard("{Escape}");
+    } finally {
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: height });
+    }
   });
 });

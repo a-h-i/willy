@@ -44,7 +44,7 @@ export async function listPipelines(
       select c.source_run_id as run_id, c.id, c.domain,
         ${enrichActive(sql`c.domain`, now)} as enriching,
         l.status <> 'new' as ready,
-        l.rules_evaluated_at is not null and not exists (
+        l.user_acted_at is not null or l.rules_evaluated_at is not null and not exists (
           select 1 from rule_results rr
           join services s on s.id = rr.service_id
           where rr.company_id = c.id and rr.passed and not rr.disqualified and s.active

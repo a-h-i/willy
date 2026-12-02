@@ -6,7 +6,7 @@ import {
   type SourceView,
   UpdateSourceSchema,
 } from "@willy/shared";
-import { type ChangeEvent, type FormEvent, useEffect, useState } from "react";
+import { type ChangeEvent, type SubmitEvent, useEffect, useState } from "react";
 import { failureLines, guarded, issueLine, uniq, unwrap } from "../api";
 import { useClient } from "../client-context";
 import { relativeTime } from "../format";
@@ -272,7 +272,7 @@ function EditPanel({
       setState((cur) => ({ ...cur, [key]: e.target.value })),
   });
 
-  const save = (e: FormEvent) => {
+  const save = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     return guarded(
       async () => {
@@ -367,7 +367,7 @@ function AddListSource({ onCreated }: { onCreated: () => Promise<unknown> }) {
   const [list, setList] = useState(EMPTY_LIST);
   const [errors, setErrors] = useState<string[]>([]);
 
-  const submit = (e: FormEvent) => {
+  const submit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     return guarded(
       async () => {
@@ -415,7 +415,7 @@ function BlocklistEditor() {
   const loaded = blocklist.data !== undefined;
   const text = draft ?? blocklist.data?.domains.join("\n") ?? "";
 
-  const save = (e: FormEvent) => {
+  const save = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     return guarded(
       async () => {

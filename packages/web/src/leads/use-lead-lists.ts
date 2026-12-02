@@ -1,9 +1,17 @@
-import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import {
+  type InfiniteData,
+  keepPreviousData,
+  type UseInfiniteQueryResult,
+  type UseQueryResult,
+  useInfiniteQuery,
+  useQuery,
+} from "@tanstack/react-query";
 import type { LeadCardPage, LeadSummary, OlderInclude } from "@willy/shared";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { unwrap } from "../api";
 import { useClient } from "../client-context";
 import { readLookedAt } from "./looked-at";
+import { type ListName, overlayList, overlaySummary, type ShownMove } from "./optimistic";
 import { useStatusChange } from "./status-change";
 
 export const LEAD_KEYS = {
@@ -23,10 +31,10 @@ const paging = {
   getNextPageParam: (last: LeadCardPage) => last.nextCursor ?? undefined,
 };
 
-/** The four board lists and the summary for one search, polled except while a move is held or being sent or a card is dragged; `since` is the stored time read when the page opened. */
+/** The four board lists and the summary for one search with the shown moves applied, polled except while a move is held or being sent or a card is dragged; `since` is the stored time read when the page opened. */
 export function useLeadLists(q: string, include: OlderInclude[], dragging = false) {
   const client = useClient();
-  const { pending, sending } = useStatusChange();
+  const { pending, sending, moves } = useStatusChange();
   const held = pending !== null || sending || dragging;
   const polling = {
     refetchInterval: held ? (false as const) : REFETCH_MS,
@@ -81,5 +89,37 @@ export function useLeadLists(q: string, include: OlderInclude[], dragging = fals
       ),
   });
 
-  return { ready, contacted, inTalks, older, summary, since };
+  return {
+    ready: useShownList("ready", ready, moves),
+    contacted: useShownList("contacted", contacted, moves),
+    inTalks: useShownList("inTalks", inTalks, moves),
+    older: useShownList("older", older, moves),
+    summary: useShownSummary(summary, moves),
+    since,
+  };
+}
+
+type ListResult = UseInfiniteQueryResult<InfiniteData<LeadCardPage>>;
+
+/** A list query's result with the shown moves on its pages. */
+function useShownList(name: ListName, result: ListResult, moves: readonly ShownMove[]): ListResult {
+  const { data, dataUpdatedAt } = result;
+  const shown = useMemo(
+    () => overlayList(name, data, moves, dataUpdatedAt),
+    [name, data, moves, dataUpdatedAt],
+  );
+  return { ...result, data: shown } as ListResult;
+}
+
+/** The summary query's result with the shown moves counted. */
+function useShownSummary(
+  result: UseQueryResult<LeadSummary>,
+  moves: readonly ShownMove[],
+): UseQueryResult<LeadSummary> {
+  const { data, dataUpdatedAt } = result;
+  const shown = useMemo(
+    () => overlaySummary(data, moves, dataUpdatedAt),
+    [data, moves, dataUpdatedAt],
+  );
+  return { ...result, data: shown } as UseQueryResult<LeadSummary>;
 }

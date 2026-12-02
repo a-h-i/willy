@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import type { LeadDetail, UserStatus } from "@willy/shared";
+import type { LeadDetail, LeadStatus, UserStatus } from "@willy/shared";
 import { ArrowLeft, Ellipsis } from "lucide-react";
 import { BreakdownPopover } from "../leads/breakdown-popover";
 import { type MovableLead, useStatusChange } from "../leads/status-change";
@@ -10,6 +10,8 @@ import { ProbablyColdFlag } from "../ui/flag";
 import { ServicePill } from "../ui/service-pill";
 import { STATUS_WORDS, StatusChip } from "../ui/status-chip";
 import { nextStates } from "./next-states";
+
+const CLOSED: ReadonlySet<LeadStatus> = new Set(["won", "lost", "cold", "disqualified"]);
 
 const capitalised = (status: UserStatus) =>
   STATUS_WORDS[status].replace(/^./, (c) => c.toUpperCase());
@@ -53,7 +55,9 @@ export function LeadHeader({ lead }: { lead: LeadDetail }) {
           <div className="flex flex-wrap items-center gap-2">
             {primary && (
               <Button variant="primary" onClick={() => requestMove(movable, primary)}>
-                {`Mark ${STATUS_WORDS[primary]}`}
+                {primary === "ready" && CLOSED.has(lead.status)
+                  ? "Reopen"
+                  : `Mark ${STATUS_WORDS[primary]}`}
               </Button>
             )}
             {pills.map((to) => (
@@ -69,7 +73,7 @@ export function LeadHeader({ lead }: { lead: LeadDetail }) {
                   type="button"
                   aria-label="More statuses"
                   title="More statuses"
-                  className={`${buttonClass()} w-9 px-0`}
+                  className={buttonClass("default", "icon")}
                 >
                   <Ellipsis aria-hidden size={18} strokeWidth={1.75} />
                 </button>

@@ -201,14 +201,22 @@ describe("leads page", () => {
     expect(within(d).queryByText(/days in/)).toBeNull();
   });
 
-  test("contacted and in-talks cards carry their status chip", async () => {
+  test("in-talks cards carry their status chip and contacted cards do not", async () => {
     const talking = card({ name: "Pitch", status: "talking", statusAt: ago(6) });
     const contacted = card({ name: "Altilia", status: "contacted", statusAt: ago(1) });
     renderLeads(fakeLeads({ inTalks: [page([talking])], contacted: [page([contacted])] }));
     const t = (await screen.findByText("Pitch")).closest("article") as HTMLElement;
     expect(within(t).getByText("talking")).toBeTruthy();
     const c = screen.getByText("Altilia").closest("article") as HTMLElement;
-    expect(within(c).getByText("contacted")).toBeTruthy();
+    expect(within(c).queryByRole("button", { name: /change status/i })).toBeNull();
+    expect(within(c).getByRole("button", { name: /more actions/i })).toBeTruthy();
+  });
+
+  test("a card that changed state today says so instead of 0 days", async () => {
+    const contacted = card({ name: "Altilia", status: "contacted", statusAt: ago(0) });
+    renderLeads(fakeLeads({ contacted: [page([contacted])] }));
+    const c = (await screen.findByText("Altilia")).closest("article") as HTMLElement;
+    expect(within(c).getByText("contacted today")).toBeTruthy();
   });
 
   test("Load more appends a column's next page using its cursor and hides on the last page", async () => {

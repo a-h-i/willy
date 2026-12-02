@@ -13,7 +13,7 @@ import {
   type SourceView,
   TeamSizeBandSchema,
 } from "@willy/shared";
-import { type FormEvent, useState } from "react";
+import { type SubmitEvent, useState } from "react";
 import { guarded, issueLine, uniq, unwrap } from "../api";
 import { useClient } from "../client-context";
 
@@ -59,7 +59,7 @@ function RankingWeightsFields({ initial }: { initial: RankingWeights }) {
   const numbers = (rec: Record<string, string>) =>
     Object.fromEntries(Object.entries(rec).map(([k, v]) => [k, toNumber(v)]));
 
-  const save = (e: FormEvent) => {
+  const save = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     return guarded(
       async () => {
@@ -147,7 +147,7 @@ function ProbablyColdFields({ initial }: { initial: LeadSettings }) {
   const [errors, setErrors] = useState<string[]>([]);
   const [saved, setSaved] = useState(false);
 
-  const save = (e: FormEvent) => {
+  const save = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     return guarded(
       async () => {
@@ -292,7 +292,7 @@ function LlmTaskFields({ initial }: { initial: LlmSettings }) {
   const [errors, setErrors] = useState<string[]>([]);
   const [saved, setSaved] = useState(false);
 
-  const save = (e: FormEvent) => {
+  const save = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     return guarded(
       async () => {

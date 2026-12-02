@@ -1,5 +1,5 @@
 import { describe, expect, mock, test } from "bun:test";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { reply } from "./helpers";
 import { ago, contactedLead, detail, entry, fakeLead, fit, renderLead } from "./lead-fixtures";
@@ -51,6 +51,28 @@ describe("lead page", () => {
     const h = await header();
     await h.findByText("do not contact");
     expect(h.queryByRole("button", { name: /mark|talking|more statuses/i })).toBeNull();
+  });
+
+  test("a closed lead offers Reopen as its primary action", async () => {
+    for (const status of ["won", "lost", "cold", "disqualified"] as const) {
+      const view = renderLead(fakeLead([detail({ status })]));
+      const h = await header();
+      expect(h.getByRole("button", { name: "Reopen" })).toBeTruthy();
+      expect(h.queryByRole("button", { name: "Mark ready" })).toBeNull();
+      view.unmount();
+    }
+  });
+
+  test("a won entry in the status log says what they bought", async () => {
+    const page = {
+      items: [entry({ to: "won", actor: "user", services: [{ slug: "devops", name: "DevOps" }] })],
+      nextCursor: null,
+    };
+    renderLead(fakeLead([contactedLead()], [page]));
+    const log = within(await screen.findByRole("region", { name: "Status log" }));
+    const [won] = await log.findAllByRole("article");
+    expect(won?.textContent).toContain("bought DevOps");
+    expect(won?.textContent).not.toContain("pitched");
   });
 
   test("the lifecycle bar shows a segment per visited state with its days, marks the current one and hatches the next", async () => {
@@ -269,8 +291,10 @@ describe("lead page", () => {
     window.dispatchEvent(new Event("visibilitychange"));
     await waitFor(() => expect(calls).toBe(2));
     await user.click(h.getByRole("button", { name: "Mark replied" }));
-    release(reply(200, contactedLead()));
-    await new Promise((r) => setTimeout(r, 20));
+    await act(async () => {
+      release(reply(200, contactedLead()));
+      await new Promise((r) => setTimeout(r, 20));
+    });
 
     expect(h.getByText("replied")).toBeTruthy();
   });

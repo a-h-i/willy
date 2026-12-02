@@ -11,7 +11,7 @@ import {
   type SignalRule,
 } from "@willy/shared";
 import { checkExpression, RULE_FIELDS } from "@willy/shared/cel";
-import { type FormEvent, useState } from "react";
+import { type SubmitEvent, useState } from "react";
 import { guarded, uniq, unwrap } from "../api";
 import { useClient } from "../client-context";
 
@@ -342,7 +342,7 @@ export function RulesEditor({ service, onClose }: { service: Service; onClose: (
     fail([], [fallback]);
   }
 
-  const save = (e: FormEvent) => {
+  const save = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     return guarded(
       async () => {

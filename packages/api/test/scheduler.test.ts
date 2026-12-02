@@ -99,13 +99,12 @@ describe("tick", () => {
   test("a source with an invalid config is skipped and the rest still run", async () => {
     const broken = await createSource("broken", { kind: "list", config: {} as never });
     const good = await createSource("good");
-    const logs = captureLogs();
 
-    const result = await tick(db, t, logs.logger);
+    const result = await tick(db, t, silentLogger);
 
     expect(result.sourcesQueued).toBe(1);
+    expect(result.invalidSources).toMatchObject([{ sourceId: broken }]);
     expect((await sourceRuns()).map((r) => r.idempotencyKey)).toEqual([`source:${good}`]);
-    expect(logs.records().filter((r) => r.level === 40)).toMatchObject([{ sourceId: broken }]);
   });
 
   test("a queued source is logged at info", async () => {

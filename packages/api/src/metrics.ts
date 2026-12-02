@@ -10,6 +10,7 @@ import {
 import type { Logger } from "@willy/shared/log";
 import { sql } from "drizzle-orm";
 import type { MiddlewareHandler } from "hono";
+import { routePath } from "hono/route";
 import { Counter, Gauge, Histogram, Registry } from "prom-client";
 import type { Db } from "./db/client";
 
@@ -85,7 +86,7 @@ export function metricsMiddleware(): MiddlewareHandler {
     const started = performance.now();
     await next();
     const method = c.req.method;
-    const route = c.req.routePath;
+    const route = routePath(c);
     httpRequests.inc({ method, route, status: String(c.res.status) });
     httpDuration.observe({ method, route }, (performance.now() - started) / 1000);
   };

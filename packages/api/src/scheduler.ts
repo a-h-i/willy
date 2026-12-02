@@ -39,7 +39,6 @@ interface QueuedSource {
 async function queueDueSources(
   tx: Tx,
   now: Date,
-  logger: Logger,
 ): Promise<{ queued: QueuedSource[]; invalid: InvalidSource[] }> {
   const due = await tx
     .select({ id: sources.id, name: sources.name, kind: sources.kind, config: sources.config })
@@ -71,7 +70,6 @@ async function queueDueSources(
       queued.push({ id: source.id, name: source.name });
     } catch (err) {
       if (!(err instanceof JobValidationError)) throw err;
-      logger.warn({ err, sourceId: source.id }, "scheduler: source has an invalid run payload");
       invalid.push({ sourceId: source.id, error: err.message });
     }
   }
@@ -113,7 +111,7 @@ export async function tick(db: Db, now: Date, logger: Logger = silentLogger): Pr
       const idle = { sourcesQueued: 0, reaped: 0, refreshed: 0, expired: [], invalidSources: [] };
       return { result: idle, queued: [] };
     }
-    const sources = await queueDueSources(tx, now, logger);
+    const sources = await queueDueSources(tx, now);
     const expired = await reapExpired(tx, { now });
     const refreshed = await refreshStaleCompanies(tx, now);
     const result: TickResult = {

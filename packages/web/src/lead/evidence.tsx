@@ -217,7 +217,7 @@ function RuleMatches({
       <div className="flex flex-wrap items-baseline gap-3">
         <h4 className={SUBHEAD}>Rule matches</h4>
         <span className="text-caption text-ink-muted">
-          rules score {evaluation.score} of {evaluation.threshold} · {verdict}
+          rules score {evaluation.score} · passes at {evaluation.threshold} · {verdict}
         </span>
       </div>
       <ul className="m-0 flex list-none flex-col gap-2 p-0">

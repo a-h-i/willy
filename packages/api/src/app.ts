@@ -1,6 +1,7 @@
 import { type Logger, silentLogger } from "@willy/shared/log";
 import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
+import { routePath } from "hono/route";
 import { companyRoutes } from "./companies/routes";
 import { allowedHosts } from "./config";
 import type { Db } from "./db/client";
@@ -53,7 +54,8 @@ export function createApp({
         400,
       );
     }
-    const { method, routePath: route } = c.req;
+    const { method } = c.req;
+    const route = routePath(c);
     await issues.record({
       level: "error",
       source: "api",

@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams, useSearch } from "@tanstack/react-router";
 import type { LeadDetail } from "@willy/shared";
+import { useMemo } from "react";
 import { useClient } from "../client-context";
 import { DetailsCard } from "../lead/details-card";
 import { Evidence } from "../lead/evidence";
@@ -14,13 +15,14 @@ import {
 } from "../lead/placeholders";
 import { SignalsAndLinks } from "../lead/signals";
 import { StatusLog } from "../lead/status-log";
+import { overlayLead } from "../leads/optimistic";
 import { useStatusChange } from "../leads/status-change";
 import { buttonClass } from "../ui/button";
 import { Card } from "../ui/card";
 
 function LeadView({ id }: { id: string }) {
   const client = useClient();
-  const { pending, sending } = useStatusChange();
+  const { pending, sending, moves } = useStatusChange();
   const { cite } = useSearch({ strict: false });
 
   const lead = useQuery({
@@ -34,9 +36,13 @@ function LeadView({ id }: { id: string }) {
     },
   });
 
+  const data = useMemo(
+    () => overlayLead(lead.data, moves, lead.dataUpdatedAt),
+    [lead.data, moves, lead.dataUpdatedAt],
+  );
+
   if (lead.isError) return <p className="text-danger-text">Could not load the lead.</p>;
-  if (lead.data === null) return <LeadNotFound />;
-  const data = lead.data;
+  if (data === null) return <LeadNotFound />;
   if (!data) return null;
 
   return (

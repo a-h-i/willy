@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type Service, ServiceSchema } from "@willy/shared";
-import { type ChangeEvent, type FormEvent, lazy, Suspense, useState } from "react";
+import { type ChangeEvent, lazy, type SubmitEvent, Suspense, useState } from "react";
 import { guarded, issueLine, uniq, unwrap } from "../api";
 import { useClient } from "../client-context";
 
@@ -84,7 +84,7 @@ export function ServicesScreen() {
     setEditing({ original, state });
   }
 
-  async function save(e: FormEvent) {
+  async function save(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!editing) return;
     const latest = services.data?.find((s) => s.slug === editing.original);

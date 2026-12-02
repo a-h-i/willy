@@ -16,7 +16,16 @@ import {
 } from "@dnd-kit/core";
 import { GripVertical } from "lucide-react";
 import { LayoutGroup, MotionConfig, useReducedMotion } from "motion/react";
-import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  type RefObject,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { StatusChip } from "../ui/status-chip";
 import {
   acceptsDrop,
@@ -61,13 +70,33 @@ const announcements: Announcements = {
   onDragCancel: ({ active }) => `Moving ${leadOf(active)?.name} cancelled. It was not moved.`,
 };
 
-const collide: CollisionDetection = (args) => {
-  if (!args.pointerCoordinates) return closestCenter(args);
+const HALVES = ["talks:talking", "talks:replied"] as const;
+
+/** The In talks half whose centre is nearest to `y`, once the halves are measured. */
+function nearestHalf(args: Parameters<CollisionDetection>[0], y: number) {
+  const distance = (id: string) => {
+    const rect = args.droppableRects.get(id);
+    return rect ? Math.abs(rect.top + rect.height / 2 - y) : Number.POSITIVE_INFINITY;
+  };
+  const [best] = [...HALVES].sort((a, b) => distance(a) - distance(b));
+  return best && Number.isFinite(distance(best)) ? [{ id: best }] : null;
+}
+
+function pointerHits(args: Parameters<CollisionDetection>[0]) {
   const hits = pointerWithin(args);
   const closing = hits.filter((hit) => String(hit.id).startsWith("close:"));
   if (closing.length > 0) return closing;
   const specific = hits.filter((hit) => hit.id !== "talks");
   return specific.length > 0 ? specific : hits;
+}
+
+/** Closing states win over columns, and In talks itself resolves to its nearer half. */
+const collide: CollisionDetection = (args) => {
+  const hits = args.pointerCoordinates ? pointerHits(args) : closestCenter(args);
+  if (hits[0]?.id !== "talks") return hits;
+  const { collisionRect, pointerCoordinates } = args;
+  const y = pointerCoordinates?.y ?? collisionRect.top + collisionRect.height / 2;
+  return nearestHalf(args, y) ?? hits;
 };
 
 const ARROWS: Record<string, [number, number]> = {
@@ -125,14 +154,46 @@ function Target({ id, className = "" }: { id: DropId; className?: string }) {
   );
 }
 
-/** The two halves of In talks, filling the column while a card is over it. */
+/** The top and height, within its column, of the part of the column above the fold and the closing states. */
+function useVisiblePart(ref: RefObject<HTMLElement | null>) {
+  const [part, setPart] = useState<{ top: number; height: number } | null>(null);
+  useLayoutEffect(() => {
+    const column = ref.current?.parentElement;
+    if (!column) return;
+    const measure = () => {
+      const rect = column.getBoundingClientRect();
+      const strip = document.querySelector("[data-closing-strip]")?.getBoundingClientRect().top;
+      const top = Math.max(rect.top, 0);
+      const bottom = Math.min(rect.bottom, window.innerHeight, strip ?? window.innerHeight);
+      setPart({ top: top - rect.top, height: Math.max(bottom - top, 0) });
+    };
+    measure();
+    window.addEventListener("scroll", measure, { capture: true, passive: true });
+    window.addEventListener("resize", measure);
+    return () => {
+      window.removeEventListener("scroll", measure, { capture: true });
+      window.removeEventListener("resize", measure);
+    };
+  }, [ref]);
+  return part;
+}
+
+/** The two halves of In talks over the visible part of the column while a card is over it. */
 export function TalkHalves() {
   const { overId } = useBoardDrag();
   if (!isTalksId(overId)) return null;
+  return <Halves />;
+}
+
+function Halves() {
+  const ref = useRef<HTMLFieldSetElement>(null);
+  const part = useVisiblePart(ref);
   return (
     <fieldset
+      ref={ref}
       aria-label="In talks: choose talking or replied"
-      className="absolute inset-0 z-10 m-0 flex min-w-0 flex-col gap-2 rounded-lg border-0 bg-overlay p-2"
+      style={part ? { top: part.top, height: part.height } : undefined}
+      className="absolute inset-x-0 top-0 z-10 m-0 flex h-full min-w-0 flex-col gap-2 rounded-lg border-0 bg-overlay p-2"
     >
       <Target id="talks:talking" className="flex-1" />
       <Target id="talks:replied" className="flex-1" />
@@ -144,6 +205,7 @@ function ClosingStrip() {
   return (
     <fieldset
       aria-label="Closing states"
+      data-closing-strip
       className="fixed inset-x-4 bottom-4 z-20 flex flex-col gap-2 rounded-lg bg-overlay p-3 shadow-float m-0 border-0"
     >
       <div className="flex flex-wrap gap-2">
@@ -152,7 +214,7 @@ function ClosingStrip() {
         ))}
       </div>
       <p className="m-0 text-center text-caption text-ink-muted">
-        do not contact is in a card's menu
+        To mark do not contact, use the card's menu.
       </p>
     </fieldset>
   );
@@ -250,7 +312,7 @@ export function BoardDnd({
         if (lead) focusHandle(lead.companyId);
       }}
     >
-      <BoardDragContext.Provider value={drag}>
+      <BoardDragContext value={drag}>
         <MotionConfig reducedMotion="user" transition={{ duration: 0.18 }}>
           <LayoutGroup>{children}</LayoutGroup>
         </MotionConfig>
@@ -258,7 +320,7 @@ export function BoardDnd({
         <DragOverlay dropAnimation={reduced ? null : { duration: 180, easing: "ease-out" }}>
           {drag.lead && <Lifted lead={drag.lead} />}
         </DragOverlay>
-      </BoardDragContext.Provider>
+      </BoardDragContext>
     </DndContext>
   );
 }

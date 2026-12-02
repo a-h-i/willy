@@ -2,6 +2,7 @@ import type { InfiniteData } from "@tanstack/react-query";
 import type {
   LeadCard,
   LeadCardPage,
+  LeadDetail,
   LeadStatus,
   LeadSummary,
   LifecycleSegment,
@@ -76,17 +77,6 @@ export function moveCard(
   return next;
 }
 
-/** The lists with the lead moved to `to` at `at`: out of its list and first in the target's first page. */
-export function applyMove(
-  lists: LeadListsCache,
-  companyId: string,
-  to: UserStatus,
-  at: string,
-): LeadListsCache {
-  const found = findCard(lists, companyId);
-  return found ? moveCard(lists, found, to, at) : lists;
-}
-
 /** The summary with one lead counted out of `from` and into `to`. */
 export function applyCounts(
   summary: LeadSummary,
@@ -104,4 +94,65 @@ export function applyCounts(
 export function moveLifecycle(segments: LifecycleSegment[], to: LeadStatus): LifecycleSegment[] {
   const moved = segments.map((s) => ({ ...s, current: s.status === to }));
   return moved.some((s) => s.current) ? moved : [...moved, { status: to, days: 0, current: true }];
+}
+
+/** A move shown before every read has it: held, being sent, or confirmed by the server at `confirmedAt`. */
+export interface ShownMove {
+  id: number;
+  companyId: string;
+  from: LeadStatus;
+  to: UserStatus;
+  at: string;
+  card: LeadCard | undefined;
+  confirmedAt: number | null;
+}
+
+/** Whether a read last updated at `updatedAt` predates the server having `move`. */
+const shows = (move: ShownMove, updatedAt: number) =>
+  move.confirmedAt === null || updatedAt < move.confirmedAt;
+
+/** One list's pages with the shown moves on top. */
+export function overlayList(
+  name: ListName,
+  data: InfiniteData<LeadCardPage> | undefined,
+  moves: readonly ShownMove[],
+  updatedAt: number,
+): InfiniteData<LeadCardPage> | undefined {
+  let out = data;
+  for (const move of moves) {
+    if (!out || !shows(move, updatedAt)) continue;
+    const card = findCard({ [name]: out }, move.companyId) ?? move.card;
+    out = card
+      ? moveCard({ [name]: out }, card, move.to, move.at)[name]
+      : withoutCard(out, move.companyId);
+  }
+  return out;
+}
+
+/** The summary with the shown moves counted. */
+export function overlaySummary(
+  summary: LeadSummary | undefined,
+  moves: readonly ShownMove[],
+  updatedAt: number,
+): LeadSummary | undefined {
+  if (!summary) return summary;
+  return moves.reduce(
+    (s, move) =>
+      shows(move, updatedAt) ? applyCounts(s, listFor(move.from), listFor(move.to)) : s,
+    summary,
+  );
+}
+
+/** A lead's detail with its shown moves applied. */
+export function overlayLead(
+  lead: LeadDetail | null | undefined,
+  moves: readonly ShownMove[],
+  updatedAt: number,
+): LeadDetail | null | undefined {
+  if (!lead) return lead;
+  const mine = moves.filter((m) => m.companyId === lead.company.id && shows(m, updatedAt));
+  const last = mine.at(-1);
+  if (!last) return lead;
+  const lifecycle = mine.reduce((l, m) => moveLifecycle(l, m.to), lead.lifecycle);
+  return { ...lead, status: last.to, statusAt: last.at, probablyCold: false, lifecycle };
 }

@@ -2,10 +2,12 @@ import { describe, expect, test } from "bun:test";
 import type { LeadCard } from "@willy/shared";
 import {
   applyCounts,
-  applyMove,
   type LeadListsCache,
   listFor,
   moveCard,
+  overlayList,
+  overlaySummary,
+  type ShownMove,
 } from "../src/leads/optimistic";
 
 const AT = "2026-12-02T09:00:00.000Z";
@@ -57,8 +59,8 @@ describe("listFor", () => {
   });
 });
 
-describe("applyMove", () => {
-  test("applyMove takes a card from ready to the top of contacted", () => {
+describe("moveCard", () => {
+  test("moveCard takes a card from ready to the top of contacted", () => {
     const moving = card({ name: "Biff", probablyCold: true });
     const stays = card({ name: "Happy" });
     const already = card({ name: "Charley", status: "contacted" });
@@ -66,7 +68,7 @@ describe("applyMove", () => {
       ready: pages([stays, moving]),
       contacted: pages([already], [card({ name: "Howard", status: "contacted" })]),
     };
-    const next = applyMove(lists, moving.companyId, "contacted", AT);
+    const next = moveCard(lists, moving, "contacted", AT);
     expect(names(next, "ready")).toEqual([["Happy"]]);
     expect(names(next, "contacted")).toEqual([["Biff", "Charley"], ["Howard"]]);
     const moved = next.contacted?.pages[0]?.items[0];
@@ -82,7 +84,7 @@ describe("applyMove", () => {
       inTalks: pages([moving]),
       older: pages([card({ name: "Ben", status: "lost" })]),
     };
-    const next = applyMove(lists, moving.companyId, "won", AT);
+    const next = moveCard(lists, moving, "won", AT);
     expect(names(next, "inTalks")).toEqual([[]]);
     expect(names(next, "older")).toEqual([["Biff", "Ben"]]);
   });
@@ -95,7 +97,7 @@ describe("applyMove", () => {
       inTalks: pages([]),
       older: pages([]),
     };
-    const next = applyMove(lists, moving.companyId, "disqualified", AT);
+    const next = moveCard(lists, moving, "disqualified", AT);
     expect(names(next, "contacted")).toEqual([[]]);
     expect(names(next, "ready")).toEqual([["Happy"]]);
     expect(names(next, "older")).toEqual([[]]);
@@ -107,18 +109,10 @@ describe("applyMove", () => {
       ready: pages([card({ name: "High", score: 80 }), card({ name: "Low", score: 40 })]),
       contacted: pages([moving]),
     };
-    const next = applyMove(lists, moving.companyId, "ready", AT);
+    const next = moveCard(lists, moving, "ready", AT);
     expect(names(next, "ready")).toEqual([["High", "Biff", "Low"]]);
   });
 
-  test("a card in no cached list leaves the lists as they are", () => {
-    const lists: LeadListsCache = { ready: pages([card({ name: "Happy" })]) };
-    const next = applyMove(lists, "6f1c2b0e-1d6a-4a7e-9a55-0d0c2f4b8bff", "contacted", AT);
-    expect(next).toEqual(lists);
-  });
-});
-
-describe("moveCard", () => {
   test("places a card found in another cache into the target list", () => {
     const linda = card({ name: "Linda", status: "won" });
     const lists: LeadListsCache = {
@@ -152,5 +146,57 @@ describe("applyCounts", () => {
     const next = applyCounts(summary, "older", null);
     expect(next.older).toBe(1);
     expect(next.ready).toBe(3);
+  });
+});
+
+describe("overlays", () => {
+  const shown = (moving: LeadCard, confirmedAt: number | null): ShownMove => ({
+    id: 1,
+    companyId: moving.companyId,
+    from: moving.status,
+    to: "contacted",
+    at: AT,
+    card: moving,
+    confirmedAt,
+  });
+
+  test("a held move shows on lists read after it, even one that never had the card", () => {
+    const moving = card({ name: "Biff" });
+    const ready = overlayList(
+      "ready",
+      pages([moving, card({ name: "Happy" })]),
+      [shown(moving, null)],
+      5,
+    );
+    const contacted = overlayList("contacted", pages([]), [shown(moving, null)], 5);
+    expect(ready?.pages[0]?.items.map((c) => c.name)).toEqual(["Happy"]);
+    expect(contacted?.pages[0]?.items.map((c) => [c.name, c.status])).toEqual([
+      ["Biff", "contacted"],
+    ]);
+  });
+
+  test("a confirmed move shows only on reads older than its confirmation", () => {
+    const moving = card({ name: "Biff" });
+    const move = [shown(moving, 100)];
+    expect(overlayList("ready", pages([moving]), move, 99)?.pages[0]?.items).toEqual([]);
+    expect(overlayList("ready", pages([moving]), move, 100)?.pages[0]?.items).toEqual([moving]);
+  });
+
+  test("the summary counts a shown move once, and not on reads after its confirmation", () => {
+    const summary = {
+      asOf: AT,
+      ready: 3,
+      newlyReady: 0,
+      contacted: 1,
+      inTalks: 0,
+      older: 0,
+      fitting: 0,
+      rejections: { below_cutoff: 0, llm_disqualified: 0, no_service_passes: 0 },
+      disqualified: 0,
+      hidden: 0,
+    };
+    const move = [shown(card(), 100)];
+    expect(overlaySummary(summary, move, 50)).toMatchObject({ ready: 2, contacted: 2 });
+    expect(overlaySummary(summary, move, 150)).toMatchObject({ ready: 3, contacted: 1 });
   });
 });

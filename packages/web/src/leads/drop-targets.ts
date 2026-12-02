@@ -40,8 +40,6 @@ export const isDropId = (id: unknown): id is DropId =>
 export const isTalksId = (id: unknown): boolean =>
   id === "talks" || (typeof id === "string" && id.startsWith("talks:"));
 
-export const statusForDrop = (id: DropId): UserStatus => STATUS[id];
-
 /** Whether a lead in `from` can be dropped on `id`: not on its own state. */
 export const acceptsDrop = (from: LeadStatus, id: DropId): boolean => STATUS[id] !== from;
 

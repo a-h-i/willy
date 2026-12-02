@@ -23,8 +23,8 @@ function notes(t: Transition): string[] {
   if (t.actor === "willy" && t.to === "ready" && t.services.length > 0)
     out.push(`qualified for ${names(t.services)}`);
   if (t.actor === "willy" && t.to === "new" && t.verdict) out.push(VERDICT_WORDS[t.verdict]);
-  if ((t.to === "contacted" || t.to === "won") && t.services.length > 0)
-    out.push(`pitched ${names(t.services)}`);
+  if (t.to === "contacted" && t.services.length > 0) out.push(`pitched ${names(t.services)}`);
+  if (t.to === "won" && t.services.length > 0) out.push(`bought ${names(t.services)}`);
   if (t.reason) out.push(t.reason);
   return out;
 }

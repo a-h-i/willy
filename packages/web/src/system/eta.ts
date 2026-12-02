@@ -1,6 +1,5 @@
 /** A time left as words: "about 40 min left". */
-export function etaText(seconds: number | null): string {
-  if (seconds === null) return "no estimate yet";
+export function etaText(seconds: number): string {
   if (seconds < 90) return "about a minute left";
   const exact = Math.round(seconds / 60);
   const minutes = exact > 10 ? Math.round(exact / 5) * 5 : exact;

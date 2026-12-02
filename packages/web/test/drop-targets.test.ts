@@ -1,5 +1,5 @@
 import { describe, expect, mock, test } from "bun:test";
-import { acceptsDrop, type DropId, handleDragEnd, statusForDrop } from "../src/leads/drop-targets";
+import { acceptsDrop, type DropId, dropMove, handleDragEnd } from "../src/leads/drop-targets";
 import type { MovableLead } from "../src/leads/status-change";
 
 const biff: MovableLead = {
@@ -16,7 +16,8 @@ const dragged = (over: { id: string | number } | null, lead: MovableLead = biff)
 });
 
 describe("drop targets", () => {
-  test("each drop target maps to its state", () => {
+  test("a drop on each target asks for its state", () => {
+    const lead = { ...biff, status: "new" as const };
     const expected: Record<DropId, string> = {
       ready: "ready",
       contacted: "contacted",
@@ -28,7 +29,7 @@ describe("drop targets", () => {
       "close:disqualified": "disqualified",
     };
     for (const [id, status] of Object.entries(expected)) {
-      expect(statusForDrop(id as DropId)).toBe(status as never);
+      expect(dropMove(dragged({ id: id as DropId }, lead))?.to).toBe(status as never);
     }
   });
 

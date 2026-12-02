@@ -22,7 +22,7 @@ export function LifecycleBar({
   const showNext = next && !segments.some((s) => s.status === next);
   return (
     <section aria-label="Lifecycle" className="flex flex-col gap-2">
-      <ol className="m-0 flex list-none gap-1 p-0">
+      <ol className="m-0 flex list-none flex-wrap gap-1 p-0">
         {segments.map((s) => (
           <li
             key={s.status}
