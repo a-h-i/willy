@@ -4,6 +4,7 @@ import { silentLogger } from "@willy/shared/log";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import {
+  attachments,
   companies,
   issues,
   jobs,
@@ -16,13 +17,15 @@ import {
   sources,
   users,
 } from "../src/db/schema";
+import { objectKey } from "../src/entries/attachments";
 import { issueRecorder } from "../src/issues/record";
 import { claim, enqueue } from "../src/jobs/queue";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { runSweeps, SCHEDULER_LOCK_KEY, startScheduler, tick } from "../src/scheduler";
 import { updateService } from "../src/services/repo";
 import { createWorkerToken } from "../src/workers/tokens";
-import { captureLogs, resetDb, testDb } from "./helpers";
+import { captureLogs, resetDb, seedUser, testDb } from "./helpers";
+import { type MemoryStore, memoryStore } from "./memory-store";
 
 let db: Db;
 const t = new Date("2026-06-01T12:00:00Z");
@@ -262,7 +265,43 @@ async function scoreOf(companyId: string) {
   return rows.map((r) => r.score);
 }
 
+/** A deleting attachment past its upload window whose object is in `store`. */
+async function deletedAttachment(store: MemoryStore): Promise<string> {
+  const { id: uploadedBy } = await seedUser(db);
+  const id = crypto.randomUUID();
+  const companyId = crypto.randomUUID();
+  const created = at(-DAY_MS);
+  await db.insert(attachments).values({
+    id,
+    companyId,
+    uploadedBy,
+    objectKey: objectKey(companyId, id),
+    filename: "deck.pdf",
+    contentType: "application/pdf",
+    sizeBytes: 10,
+    createdAt: created,
+    deletedAt: created,
+  });
+  store.put(objectKey(companyId, id), 10);
+  return id;
+}
+
+const attachmentIds = async () =>
+  (await db.select({ id: attachments.id }).from(attachments)).map((r) => r.id);
+
 describe("runSweeps", () => {
+  test("the sweeps end by purging deleted attachments when a store is given", async () => {
+    const store = memoryStore();
+    const id = await deletedAttachment(store);
+
+    expect((await runSweeps(db, t)).attachmentsDeleted).toBe(0);
+    expect(await attachmentIds()).toEqual([id]);
+
+    expect((await runSweeps(db, t, undefined, { storage: store })).attachmentsDeleted).toBe(1);
+    expect(await attachmentIds()).toEqual([]);
+    expect(store.keys()).toEqual([]);
+  });
+
   test("rule edit re-evaluates on the next sweep without enqueuing jobs", async () => {
     await db.insert(services).values(MAIL);
     const loman = await companyWithMail("loman.example");
@@ -384,6 +423,26 @@ describe("runSweeps", () => {
 });
 
 describe("startScheduler", () => {
+  test("a tick's sweeps purge deleted attachments from the store", async () => {
+    const store = memoryStore();
+    await deletedAttachment(store);
+    const scheduler = startScheduler(db, {
+      intervalMs: 60_000,
+      logger: silentLogger,
+      now: () => t,
+      storage: store,
+    });
+    try {
+      for (let i = 0; i < 200 && (await attachmentIds()).length > 0; i++) await Bun.sleep(5);
+    } finally {
+      scheduler.stop();
+      await Bun.sleep(50);
+    }
+
+    expect(await attachmentIds()).toEqual([]);
+    expect(store.keys()).toEqual([]);
+  });
+
   test("a tick is followed by a rules sweep", async () => {
     await db.insert(services).values(MAIL);
     const loman = await companyWithMail("loman.example");

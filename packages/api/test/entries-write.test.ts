@@ -7,7 +7,7 @@ import { objectKey, purgeAttachments } from "../src/entries/attachments";
 import { deleteEntry } from "../src/entries/write";
 import { type ObjectStore, StoreUnavailableError } from "../src/storage/store";
 import { captureLogs, heldTransaction, lockWaits, testApp } from "./helpers";
-import { type MemoryStore, memoryStore } from "./memory-store";
+import { type MemoryStore, memoryStore, timed } from "./memory-store";
 
 type Setup = Awaited<ReturnType<typeof testApp>>;
 
@@ -20,22 +20,6 @@ let clock: Date;
 let store: MemoryStore;
 let setup: Setup;
 let db: Db;
-
-/** A store whose `stat` and `delete` give up after `ms`, as `s3Store` does after its timeout. */
-function timed(inner: ObjectStore, ms: number): ObjectStore {
-  const bounded = <T>(work: Promise<T>) =>
-    Promise.race([
-      work,
-      Bun.sleep(ms).then(() => {
-        throw new StoreUnavailableError("timed out");
-      }),
-    ]);
-  return {
-    ...inner,
-    stat: (key) => bounded(inner.stat(key)),
-    delete: (key) => bounded(inner.delete(key)),
-  };
-}
 
 async function start(
   storage: ObjectStore | null = store,

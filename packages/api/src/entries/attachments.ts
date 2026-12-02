@@ -1,9 +1,9 @@
 import type { NewAttachment, Upload } from "@willy/shared";
-import { and, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, type SQL, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { attachments, leads } from "../db/schema";
 import { LeadNotFoundError } from "../leads/errors";
-import type { ObjectStore } from "../storage/store";
+import { type ObjectStore, StoreTimeoutError } from "../storage/store";
 
 /** How long an upload URL can write. */
 export const UPLOAD_SECONDS = 600;
@@ -63,41 +63,61 @@ export async function discardUpload(
   return rows.length > 0;
 }
 
-/** Deletes the objects of the named deleting rows and removes each row whose object went and whose upload URL has expired. */
+/** Deletes the objects of the named deleting rows one at a time in the order given, stopping at a store timeout or, after the first, once `budgetMs` has passed; stamps each row tried and removes each whose object went and whose upload URL has expired. */
 export async function purgeAttachments(
   db: Db,
   store: ObjectStore,
   ids: string[],
   now: Date,
+  opts: { budgetMs?: number } = {},
 ): Promise<{ deleted: number; failed: number }> {
   if (ids.length === 0) return { deleted: 0, failed: 0 };
+  const deadline = performance.now() + (opts.budgetMs ?? Number.POSITIVE_INFINITY);
   const rows = await db
     .select({ id: attachments.id, key: attachments.objectKey })
     .from(attachments)
     .where(and(inArray(attachments.id, ids), isNotNull(attachments.deletedAt)));
-  if (rows.length === 0) return { deleted: 0, failed: 0 };
-  const outcomes = await Promise.allSettled(rows.map((row) => store.delete(row.key)));
-  const gone = rows.filter((_, i) => outcomes[i]?.status === "fulfilled").map((row) => row.id);
+  const keys = new Map(rows.map((row) => [row.id, row.key]));
+  const tried: string[] = [];
+  const gone: string[] = [];
+  for (const id of new Set(ids.map((id) => id.toLowerCase()))) {
+    const key = keys.get(id);
+    if (key === undefined) continue;
+    if (tried.length > 0 && performance.now() >= deadline) break;
+    tried.push(id);
+    try {
+      await store.delete(key);
+      gone.push(id);
+    } catch (err) {
+      if (err instanceof StoreTimeoutError) break;
+    }
+  }
+  if (tried.length === 0) return { deleted: 0, failed: 0 };
+  const stamped = lockDeleting(db, tried);
   await db
+    .with(stamped)
     .update(attachments)
     .set({ purgeAttemptedAt: now })
-    .where(
-      inArray(
-        attachments.id,
-        rows.map((row) => row.id),
-      ),
-    );
+    .where(inArray(attachments.id, db.select({ id: stamped.id }).from(stamped)));
   if (gone.length > 0) {
     const windowEnd = sql`${attachments.createdAt} + make_interval(secs => ${UPLOAD_SECONDS + UPLOAD_GRACE_SECONDS})`;
+    const removable = lockDeleting(db, gone, sql`${windowEnd} < ${now.toISOString()}::timestamptz`);
     await db
+      .with(removable)
       .delete(attachments)
-      .where(
-        and(
-          inArray(attachments.id, gone),
-          isNotNull(attachments.deletedAt),
-          sql`${windowEnd} < ${now.toISOString()}::timestamptz`,
-        ),
-      );
+      .where(inArray(attachments.id, db.select({ id: removable.id }).from(removable)));
   }
-  return { deleted: gone.length, failed: rows.length - gone.length };
+  return { deleted: gone.length, failed: tried.length - gone.length };
+}
+
+/** The named deleting rows that also match `extra`, locked in id order. */
+function lockDeleting(db: Db, ids: string[], extra?: SQL) {
+  return db.$with("locked").as(
+    db
+      .select({ id: attachments.id })
+      .from(attachments)
+      .where(and(inArray(attachments.id, ids), isNotNull(attachments.deletedAt), extra))
+      .orderBy(asc(attachments.id))
+      .for("update"),
+  );
 }

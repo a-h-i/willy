@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { readStorageEnv } from "../../../scripts/storage";
 import { s3Store } from "../src/storage/s3";
-import { type StorageConfig, StoreUnavailableError } from "../src/storage/store";
+import { type StorageConfig, StoreTimeoutError } from "../src/storage/store";
 
 const env = readStorageEnv(join(import.meta.dir, "../../../.env.local"));
 const requested = process.env.WILLY_LIVE_TESTS === "1";
@@ -30,7 +30,7 @@ const key = () => `live/${crypto.randomUUID()}`;
 
 describe("object store (WILLY_LIVE_TESTS=1)", () => {
   test.skipIf(!live)(
-    "a store whose endpoint drops packets fails with StoreUnavailableError within the timeout",
+    "a store whose endpoint drops packets fails with StoreTimeoutError within the timeout",
     async () => {
       const store = s3Store(
         { ...liveConfig(), endpoint: "http://10.255.255.1:9" },
@@ -38,7 +38,7 @@ describe("object store (WILLY_LIVE_TESTS=1)", () => {
       );
       for (const call of [() => store.stat("gone"), () => store.delete("gone")]) {
         const started = performance.now();
-        await expect(call()).rejects.toBeInstanceOf(StoreUnavailableError);
+        await expect(call()).rejects.toBeInstanceOf(StoreTimeoutError);
         expect(performance.now() - started).toBeLessThan(1_000);
       }
     },

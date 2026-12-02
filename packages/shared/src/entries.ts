@@ -56,12 +56,9 @@ export const EntrySchema = z.object({
 });
 export type Entry = z.infer<typeof EntrySchema>;
 
-/** True when the string holds a C0 control character or DEL. */
+/** True when the string holds a control character (C0, DEL or C1) or a bidi control. */
 const hasControlCharacter = (s: string) =>
-  [...s].some((ch) => {
-    const code = ch.charCodeAt(0);
-    return code <= 0x1f || code === 0x7f;
-  });
+  /[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u.test(s);
 
 export const NewAttachmentSchema = z.strictObject({
   filename: z

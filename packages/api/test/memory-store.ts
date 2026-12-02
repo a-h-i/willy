@@ -1,4 +1,4 @@
-import { type ObjectStore, StoreUnavailableError } from "../src/storage/store";
+import { type ObjectStore, StoreTimeoutError, StoreUnavailableError } from "../src/storage/store";
 
 export type MemoryStore = ObjectStore & {
   /** Stores an object of `size` bytes, as an upload through a presigned URL would. */
@@ -10,6 +10,8 @@ export type MemoryStore = ObjectStore & {
   failing: boolean;
   /** When set, `stat` and `delete` never settle. */
   hanging: boolean;
+  /** Keys whose `delete` rejects with `StoreUnavailableError`. */
+  undeletable: Set<string>;
 };
 
 /** An in-memory `ObjectStore` whose presigned URLs read `memory://<method>/<key>?<opts>`. */
@@ -30,6 +32,7 @@ export function memoryStore(): MemoryStore {
     stats: 0,
     failing: false,
     hanging: false,
+    undeletable: new Set(),
     put: (key, size) => {
       objects.set(key, size);
     },
@@ -44,8 +47,25 @@ export function memoryStore(): MemoryStore {
     },
     async delete(key) {
       await reachable();
+      if (store.undeletable.has(key)) throw new StoreUnavailableError("memory store refused");
       objects.delete(key);
     },
   };
   return store;
+}
+
+/** A store whose `stat` and `delete` give up after `ms` with `StoreTimeoutError`, as `s3Store` does. */
+export function timed(inner: ObjectStore, ms: number): ObjectStore {
+  const bounded = <T>(work: Promise<T>) =>
+    Promise.race([
+      work,
+      Bun.sleep(ms).then(() => {
+        throw new StoreTimeoutError("timed out");
+      }),
+    ]);
+  return {
+    ...inner,
+    stat: (key) => bounded(inner.stat(key)),
+    delete: (key) => bounded(inner.delete(key)),
+  };
 }

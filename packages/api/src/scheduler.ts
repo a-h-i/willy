@@ -4,12 +4,14 @@ import { sweepSessions } from "./auth/sessions";
 import type { Db } from "./db/client";
 import { companies, settings, sources } from "./db/schema";
 import { startEnrichment } from "./enrich/chain";
+import { sweepAttachments } from "./entries/sweep";
 import { errorMessage, type IssueRecorder, noIssues, recordExpiredLeases } from "./issues/record";
 import { sweepIssues } from "./issues/sweep";
 import { type EndedAttempt, enqueue, JobValidationError, reapExpired, type Tx } from "./jobs/queue";
 import { sweepLeadRanks } from "./leads/rank-sweep";
 import { sweepSettledFits } from "./qualify/sweep";
 import { sweepRules } from "./rules/sweep";
+import type { ObjectStore } from "./storage/store";
 
 /** Advisory lock key held by the instance that runs a tick. */
 export const SCHEDULER_LOCK_KEY = 7_340_051;
@@ -137,19 +139,22 @@ export interface SweepResult {
   issuesResolved: number;
   issuesDeleted: number;
   sessionsDeleted: number;
+  attachmentsDeleted: number;
 }
 
-/** Runs the per-company sweeps that follow a tick, each company in its own transaction, then the issue retention and expired-session sweeps. */
+/** Runs the per-company sweeps that follow a tick, each company in its own transaction, then the issue retention, expired-session and attachment sweeps. */
 export async function runSweeps(
   db: Db,
   now: Date,
   issues: IssueRecorder = noIssues,
+  opts: { storage?: ObjectStore | null } = {},
 ): Promise<SweepResult> {
   const rulesEvaluated = await sweepRules(db, now, issues);
   const fitsQueued = await sweepSettledFits(db, now, issues);
   const ranksRefreshed = await sweepLeadRanks(db, now, issues);
   const retention = await sweepIssues(db, now);
   const sessionsDeleted = await sweepSessions(db, now);
+  const purged = await sweepAttachments(db, opts.storage ?? null, now, issues);
   return {
     rulesEvaluated,
     fitsQueued,
@@ -157,6 +162,7 @@ export async function runSweeps(
     issuesResolved: retention.resolved,
     issuesDeleted: retention.deleted,
     sessionsDeleted,
+    attachmentsDeleted: purged.deleted,
   };
 }
 
@@ -177,13 +183,20 @@ async function recordTick(issues: IssueRecorder, result: TickResult): Promise<vo
 /** Runs a tick and its sweeps now and then every interval, skipping a run while the previous one runs. */
 export function startScheduler(
   db: Db,
-  opts: { intervalMs?: number; now?: () => Date; logger?: Logger; issues?: IssueRecorder } = {},
+  opts: {
+    intervalMs?: number;
+    now?: () => Date;
+    logger?: Logger;
+    issues?: IssueRecorder;
+    storage?: ObjectStore | null;
+  } = {},
 ): { stop(): void } {
   const {
     intervalMs = 30_000,
     now = () => new Date(),
     logger = silentLogger,
     issues = noIssues,
+    storage = null,
   } = opts;
   let running = false;
   const run = async () => {
@@ -192,7 +205,10 @@ export function startScheduler(
     try {
       const at = now();
       await recordTick(issues, await tick(db, at, logger));
-      await runSweeps(db, at, issues);
+      const swept = await runSweeps(db, at, issues, { storage });
+      if (swept.attachmentsDeleted > 0) {
+        logger.debug({ attachmentsDeleted: swept.attachmentsDeleted }, "attachment sweep");
+      }
     } catch (err) {
       await issues.record({
         level: "error",

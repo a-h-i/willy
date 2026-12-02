@@ -2,6 +2,7 @@ import {
   type ObjectStore,
   STORE_TIMEOUT_MS,
   type StorageConfig,
+  StoreTimeoutError,
   StoreUnavailableError,
 } from "./store";
 
@@ -17,12 +18,12 @@ export function s3Store(config: StorageConfig, opts: { timeoutMs?: number } = {}
     virtualHostedStyle: config.virtualHosted,
   });
 
-  /** Settles with `work`, or rejects with `StoreUnavailableError` when it fails or outlasts the timeout. */
+  /** Settles with `work`, or rejects with `StoreUnavailableError` when it fails and `StoreTimeoutError` when it outlasts the timeout. */
   async function bounded<T>(call: string, work: Promise<T>): Promise<T> {
     let timer: Timer | undefined;
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(
-        () => reject(new StoreUnavailableError(`object store ${call} timed out`)),
+        () => reject(new StoreTimeoutError(`object store ${call} timed out`)),
         timeoutMs,
       );
     });

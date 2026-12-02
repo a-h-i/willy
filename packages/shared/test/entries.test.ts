@@ -68,12 +68,28 @@ describe("NewAttachmentSchema", () => {
     );
   });
 
-  test("a file name with a control character is refused", () => {
-    for (const filename of ["a\u0000b", "a\nb", "a\u001fb", "a\u007fb"]) {
+  test("a file name with a bidi control character is refused", () => {
+    for (const mark of ["\u202a", "\u202e", "\u2066", "\u2069", "\u200e", "\u200f", "\u061c"]) {
+      const filename = `invoice${mark}fdp.exe`;
       expect(
         NewAttachmentSchema.safeParse({ filename, contentType: "text/plain", size: 1 }).success,
       ).toBe(false);
     }
+  });
+
+  test("a file name with a control character, C1 included, is refused", () => {
+    for (const filename of ["a\u0000b", "a\nb", "a\u001fb", "a\u007fb", "a\u0080b", "a\u009fb"]) {
+      expect(
+        NewAttachmentSchema.safeParse({ filename, contentType: "text/plain", size: 1 }).success,
+      ).toBe(false);
+    }
+    expect(
+      NewAttachmentSchema.safeParse({
+        filename: "Präsentation – Q4 ✓.pdf",
+        contentType: "text/plain",
+        size: 1,
+      }).success,
+    ).toBe(true);
   });
 });
 

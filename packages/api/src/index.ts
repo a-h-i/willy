@@ -29,14 +29,14 @@ await seedServices(db);
 await seedStarterRules(db);
 await seedSources(db);
 const issues = issueRecorder(db, logger);
-startScheduler(db, { logger, issues });
+const storage = config.storage ? s3Store(config.storage) : null;
+if (!storage) logger.info("object storage not configured");
+startScheduler(db, { logger, issues, storage });
 const setupCode = newSetupCode();
 const [anyUser] = await db.select({ id: users.id }).from(users).limit(1);
 if (!anyUser) {
   logger.info({ url: `${config.webOrigin}/?setup=${setupCode}` }, "no users yet: finish setup");
 }
-const storage = config.storage ? s3Store(config.storage) : null;
-if (!storage) logger.info("object storage not configured");
 const app = createApp({
   db,
   logger,

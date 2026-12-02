@@ -27,3 +27,8 @@ export interface StorageConfig {
 export class StoreUnavailableError extends Error {
   override name = "StoreUnavailableError";
 }
+
+/** The object store did not answer in time. */
+export class StoreTimeoutError extends StoreUnavailableError {
+  override name = "StoreTimeoutError";
+}
