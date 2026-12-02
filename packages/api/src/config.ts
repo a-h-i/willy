@@ -1,3 +1,5 @@
+const DEFAULT_WEB_ORIGIN = "http://127.0.0.1:5173";
+
 export interface Config {
   databaseUrl: string;
   host: string;
@@ -5,6 +7,7 @@ export interface Config {
   logLevel: string;
   logPretty: boolean;
   metrics: boolean;
+  webOrigin: string;
 }
 
 type Env = Record<string, string | undefined>;
@@ -17,7 +20,13 @@ export function loadConfig(env: Env = process.env): Config {
     logLevel: env.WILLY_LOG_LEVEL || "info",
     logPretty: env.WILLY_LOG_FORMAT === "pretty",
     metrics: env.WILLY_METRICS === "1",
+    webOrigin: webOrigin(env),
   };
+}
+
+/** The dashboard's origin, which CORS allows and the setup link names. */
+export function webOrigin(env: Env = process.env): string {
+  return env.WILLY_WEB_ORIGIN ?? DEFAULT_WEB_ORIGIN;
 }
 
 /** Hosts (`host` for any port, or `host:port`) the dashboard routes answer to. */

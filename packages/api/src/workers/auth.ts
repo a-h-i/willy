@@ -1,10 +1,9 @@
 import { createMiddleware } from "hono/factory";
 import type { Db } from "../db/client";
-import { type AuthenticatedWorker, authenticateWorker } from "./tokens";
+import type { WorkerEnv } from "../http";
+import { authenticateWorker } from "./tokens";
 
-export interface WorkerEnv {
-  Variables: { worker: AuthenticatedWorker };
-}
+export type { WorkerEnv };
 
 const BEARER = /^Bearer (\S+)$/i;
 

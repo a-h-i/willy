@@ -36,7 +36,9 @@ let worker: { id: string; token: string };
 const advance = (ms: number) => {
   t = new Date(t.getTime() + ms);
 };
-const post = (path: string, body: unknown, via: { request: App["request"] } = app) =>
+type Requester = { request: (path: string, init: RequestInit) => Response | Promise<Response> };
+
+const post = (path: string, body: unknown, via: Requester = app) =>
   via.request(path, {
     method: "POST",
     headers: { authorization: `Bearer ${worker.token}`, "content-type": "application/json" },

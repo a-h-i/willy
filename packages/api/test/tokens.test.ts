@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import type { OpenAPIHono } from "@hono/zod-openapi";
 import type { WorkerInfo } from "@willy/shared";
 import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
@@ -7,7 +6,7 @@ import { workers } from "../src/db/schema";
 import { authenticateWorker, createWorkerToken } from "../src/workers/tokens";
 import { testApp } from "./helpers";
 
-let app: OpenAPIHono;
+let app: Awaited<ReturnType<typeof testApp>>["app"];
 let db: Db;
 
 beforeEach(async () => {

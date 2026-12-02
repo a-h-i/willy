@@ -2,9 +2,11 @@ import { join } from "node:path";
 import { createLogger } from "@willy/shared/log";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import { createApp } from "./app";
+import { newSetupCode } from "./auth/setup-code";
 import { loadConfig } from "./config";
 import { backfillSignalKeys } from "./db/backfill";
 import { createDb } from "./db/client";
+import { users } from "./db/schema";
 import { issueRecorder } from "./issues/record";
 import { startScheduler } from "./scheduler";
 import { serveOptions } from "./serve";
@@ -27,6 +29,18 @@ await seedStarterRules(db);
 await seedSources(db);
 const issues = issueRecorder(db, logger);
 startScheduler(db, { logger, issues });
-const app = createApp({ db, logger, issues, metrics: config.metrics });
+const setupCode = newSetupCode();
+const [anyUser] = await db.select({ id: users.id }).from(users).limit(1);
+if (!anyUser) {
+  logger.info({ url: `${config.webOrigin}/?setup=${setupCode}` }, "no users yet: finish setup");
+}
+const app = createApp({
+  db,
+  logger,
+  issues,
+  metrics: config.metrics,
+  webOrigin: config.webOrigin,
+  setupCode,
+});
 Bun.serve(serveOptions(app, { hostname: config.host, port: config.port }));
 logger.info({ host: config.host, port: config.port }, "willy api listening");

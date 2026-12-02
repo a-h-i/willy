@@ -4,6 +4,8 @@ import { createLogger, type Logger, silentLogger } from "@willy/shared/log";
 import { sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import { createApp } from "../src/app";
+import type { PasswordCost, PasswordWork } from "../src/auth/passwords";
+import type { SignInThrottle } from "../src/auth/throttle";
 import { createDb, type Db } from "../src/db/client";
 import type { IssueRecorder } from "../src/issues/record";
 import { type AppliedJob, appliers } from "../src/jobs/appliers";
@@ -31,6 +33,9 @@ export function captureLogs(level = "debug") {
 export function applierOf(type: JobType, logger: Logger = silentLogger) {
   return (tx: Tx, job: AppliedJob, now: Date) => appliers[type](tx, job, now, { logger });
 }
+
+/** The cheapest argon2 parameters, for tests. */
+export const TEST_PASSWORD_COST: PasswordCost = { memoryCost: 8, timeCost: 1 };
 
 let migrated: Promise<Db> | undefined;
 
@@ -71,6 +76,10 @@ export async function testApp(
     logger?: Logger;
     issues?: IssueRecorder;
     metrics?: boolean;
+    webOrigin?: string;
+    setupCode?: string;
+    passwords?: PasswordWork;
+    throttle?: SignInThrottle;
   } = {},
 ) {
   const db = await testDb();
@@ -84,6 +93,11 @@ export async function testApp(
       logger: opts.logger,
       issues: opts.issues,
       metrics: opts.metrics,
+      webOrigin: opts.webOrigin,
+      setupCode: opts.setupCode,
+      passwordCost: TEST_PASSWORD_COST,
+      passwords: opts.passwords,
+      throttle: opts.throttle,
     }),
     db,
   };

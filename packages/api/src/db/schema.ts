@@ -21,6 +21,7 @@ import type {
 } from "@willy/shared";
 import { desc, sql } from "drizzle-orm";
 import {
+  type AnyPgColumn,
   boolean,
   doublePrecision,
   index,
@@ -37,6 +38,35 @@ import {
 
 const timestamptz = (name: string) => timestamp(name, { withTimezone: true });
 const timestamptzMs = (name: string) => timestamp(name, { withTimezone: true, precision: 3 });
+
+export const users = pgTable("users", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  email: text("email").notNull().unique(),
+  name: text("name").notNull(),
+  passwordHash: text("password_hash").notNull(),
+  createdAt: timestamptzMs("created_at").notNull(),
+  createdBy: uuid("created_by").references((): AnyPgColumn => users.id),
+  disabledAt: timestamptzMs("disabled_at"),
+  leadsLookedAt: timestamptzMs("leads_looked_at"),
+});
+
+export const sessions = pgTable(
+  "sessions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tokenHash: text("token_hash").notNull().unique(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    createdAt: timestamptzMs("created_at").notNull(),
+    lastSeenAt: timestamptzMs("last_seen_at").notNull(),
+    expiresAt: timestamptzMs("expires_at").notNull(),
+  },
+  (t) => [
+    index("sessions_user_id_idx").on(t.userId),
+    index("sessions_expires_at_idx").on(t.expiresAt),
+  ],
+);
 
 export const workers = pgTable("workers", {
   id: uuid("id").primaryKey().defaultRandom(),

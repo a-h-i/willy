@@ -1,11 +1,9 @@
 import type { Logger } from "@willy/shared/log";
 import { createMiddleware } from "hono/factory";
 import { routePath } from "hono/route";
-import type { WorkerEnv } from "./workers/auth";
+import type { AppEnv } from "./http";
 
-export interface LogEnv {
-  Variables: { log: Logger; reqId: string };
-}
+export type LogEnv = AppEnv;
 
 const REQUEST_ID = /^[\w.-]{1,128}$/;
 const QUIET_ROUTE = /^\/(health|jobs\/claim|jobs\/:id\/|workers\/report$)/;
@@ -23,7 +21,7 @@ export function requestLog(logger: Logger) {
     c.header("x-request-id", reqId);
     const route = routePath(c);
     const status = c.res.status;
-    const worker = (c.var as Partial<WorkerEnv["Variables"]>).worker?.name;
+    const worker = c.get("worker")?.name;
     const level = status >= 500 ? "error" : QUIET_ROUTE.test(route) ? "debug" : "info";
     c.var.log[level](
       {

@@ -2,11 +2,15 @@ import { type Logger, silentLogger } from "@willy/shared/log";
 import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import { routePath } from "hono/route";
+import type { PasswordCost, PasswordWork } from "./auth/passwords";
+import { authRoutes } from "./auth/routes";
+import { newSetupCode } from "./auth/setup-code";
+import { type SignInThrottle, signInThrottle } from "./auth/throttle";
 import { companyRoutes } from "./companies/routes";
-import { allowedHosts } from "./config";
+import { allowedHosts, webOrigin as configuredWebOrigin } from "./config";
 import type { Db } from "./db/client";
 import { hostGuard } from "./host-guard";
-import { newRouter } from "./http";
+import { type AppEnv, newRouter } from "./http";
 import { errorMessage, type IssueRecorder, noIssues } from "./issues/record";
 import { issueRoutes } from "./issues/routes";
 import { jobRoutes } from "./jobs/routes";
@@ -20,8 +24,6 @@ import { settingsRoutes } from "./settings/routes";
 import { sourceRoutes } from "./sources/routes";
 import { workerRoutes } from "./workers/routes";
 
-const DEFAULT_WEB_ORIGIN = "http://127.0.0.1:5173";
-
 export interface AppDeps {
   db: Db;
   now?: () => Date;
@@ -31,6 +33,10 @@ export interface AppDeps {
   logger?: Logger;
   issues?: IssueRecorder;
   metrics?: boolean;
+  setupCode?: string;
+  passwordCost?: PasswordCost;
+  passwords?: PasswordWork;
+  throttle?: SignInThrottle;
 }
 
 export function createApp({
@@ -42,8 +48,14 @@ export function createApp({
   logger = silentLogger,
   issues = noIssues,
   metrics = false,
+  setupCode = newSetupCode(),
+  passwordCost,
+  passwords,
+  throttle = signInThrottle(),
 }: AppDeps) {
-  const app = newRouter();
+  const origin = webOrigin ?? configuredWebOrigin();
+  const secure = origin.startsWith("https:");
+  const app = newRouter<AppEnv>();
   app.onError(async (err, c) => {
     if (err instanceof HTTPException) {
       return c.json({ error: "invalid_request", issues: [{ message: err.message }] }, err.status);
@@ -62,7 +74,7 @@ export function createApp({
       kind: "http",
       message: errorMessage(err),
       scope: `${method} ${route}`,
-      detail: { method, route, reqId: c.get("reqId" as never) ?? "" },
+      detail: { method, route, reqId: c.get("reqId") ?? "" },
       err,
     });
     return c.json({ error: "internal" }, 500);
@@ -71,7 +83,7 @@ export function createApp({
   if (metrics) app.use(metricsMiddleware());
   app.use(requestLog(logger));
   app.use(hostGuard(hosts ?? allowedHosts()));
-  app.use(cors({ origin: webOrigin ?? process.env.WILLY_WEB_ORIGIN ?? DEFAULT_WEB_ORIGIN }));
+  app.use(cors({ origin, credentials: true }));
   app.get("/health", (c) => c.json({ ok: true }));
   if (metrics) {
     app.get("/metrics", async (c) =>
@@ -80,6 +92,17 @@ export function createApp({
   }
 
   const routed = app
+    .route(
+      "/",
+      authRoutes(db, now, {
+        setupCode,
+        passwordCost,
+        passwords,
+        throttle,
+        secure,
+        attachments: false,
+      }),
+    )
     .route("/", workerRoutes(db, now, { issues }))
     .route("/", serviceRoutes(db, now))
     .route("/", leadRoutes(db, now))
