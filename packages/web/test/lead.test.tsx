@@ -255,6 +255,16 @@ describe("lead page", () => {
     expect(details.getByText(/European remote companies · 18 Nov/)).toBeTruthy();
   });
 
+  test("the website in details is a link that opens in a new tab", async () => {
+    renderLead(fakeLead([detail()]));
+    const details = within(await screen.findByRole("region", { name: "Details" }));
+    const domain = detail().company.domain;
+    const link = details.getByRole("link", { name: domain });
+    expect(link.getAttribute("href")).toBe(`https://${domain}`);
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+  });
+
   test("details leave out facts no source knows", async () => {
     renderLead(fakeLead([detail()]));
     const details = within(await screen.findByRole("region", { name: "Details" }));
