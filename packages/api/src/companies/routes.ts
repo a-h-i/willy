@@ -1,17 +1,11 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import {
-  CompanyDetailSchema,
-  CompanyListSchema,
-  type CompanyRow,
-  SignalTypeSchema,
-} from "@willy/shared";
+import { CompanyListSchema, type CompanyRow, SignalTypeSchema } from "@willy/shared";
 import { and, desc, eq, type SQL, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { companies, companySources, signals, sources } from "../db/schema";
 import { startEnrichment } from "../enrich/chain";
 import { ErrorSchema, invalidRequestResponse, newRouter } from "../http";
 import { cursorDatetime, decodeCursor, PageQuerySchema, takePage } from "../pagination";
-import { companyDetail } from "./detail";
 
 const ParamsSchema = z.object({ id: z.uuid() });
 const ListQuerySchema = PageQuerySchema.extend({
@@ -34,17 +28,6 @@ const listRoute = createRoute({
   responses: {
     200: json("Companies, most recently seen first", CompanyListSchema),
     400: invalidRequestResponse,
-  },
-});
-
-const detailRoute = createRoute({
-  method: "get",
-  path: "/companies/{id}",
-  request: { params: ParamsSchema },
-  responses: {
-    200: json("Company with sources, signals and pages", CompanyDetailSchema),
-    400: invalidRequestResponse,
-    404: json("Company not found", ErrorSchema),
   },
 });
 
@@ -123,12 +106,6 @@ export function companyRoutes(db: Db, now: () => Date = () => new Date()) {
         lastEnrichedAt: r.lastEnrichedAt?.toISOString() ?? null,
       }));
       return c.json({ items, nextCursor: page.nextCursor }, 200);
-    })
-
-    .openapi(detailRoute, async (c) => {
-      const { id } = c.req.valid("param");
-      const detail = await companyDetail(db, id);
-      return detail ? c.json(detail, 200) : c.json({ error: "not_found" }, 404);
     })
 
     .openapi(enrichRoute, async (c) => {

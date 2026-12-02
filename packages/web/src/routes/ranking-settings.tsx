@@ -2,6 +2,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   type FlagCounts,
   FRAGMENT_MAX_CHARS,
+  type LeadSettings,
+  LeadSettingsSchema,
   type LlmSettings,
   LlmSettingsSchema,
   type LlmStatus,
@@ -118,6 +120,67 @@ function RankingWeightsFields({ initial }: { initial: RankingWeights }) {
       <Errors lines={errors} />
       <div className="row">
         <button type="submit">Save ranking</button>
+        {saved && <span className="notice">Saved</span>}
+      </div>
+    </form>
+  );
+}
+
+function ProbablyColdForm() {
+  const client = useClient();
+  const leads = useQuery({
+    queryKey: ["settings", "leads"],
+    queryFn: async () => unwrap<LeadSettings>(await client.settings.leads.$get()),
+  });
+  return (
+    <>
+      {leads.isError && <p className="error">Could not load the probably-cold setting.</p>}
+      {leads.data && <ProbablyColdFields initial={leads.data} />}
+    </>
+  );
+}
+
+function ProbablyColdFields({ initial }: { initial: LeadSettings }) {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  const [days, setDays] = useState(String(initial.probablyColdDays));
+  const [errors, setErrors] = useState<string[]>([]);
+  const [saved, setSaved] = useState(false);
+
+  const save = (e: FormEvent) => {
+    e.preventDefault();
+    return guarded(
+      async () => {
+        setSaved(false);
+        const parsed = LeadSettingsSchema.safeParse({ probablyColdDays: toNumber(days) });
+        if (!parsed.success) return setErrors(uniq(parsed.error.issues.map(issueLine)));
+        const res = await client.settings.leads.$put({ json: parsed.data });
+        if (!res.ok) return setErrors(["Could not save the probably-cold setting."]);
+        setErrors([]);
+        setSaved(true);
+        await queryClient.invalidateQueries({ queryKey: ["settings", "leads"] });
+      },
+      (msg) => setErrors([msg]),
+    );
+  };
+
+  return (
+    <form className="form" noValidate aria-label="Probably cold" onSubmit={save}>
+      <h3>Probably cold</h3>
+      <label>
+        Flag as probably cold after (days)
+        <input
+          type="number"
+          step="1"
+          min="1"
+          max="365"
+          value={days}
+          onChange={(e) => setDays(e.target.value)}
+        />
+      </label>
+      <Errors lines={errors} />
+      <div className="row">
+        <button type="submit">Save probably cold</button>
         {saved && <span className="notice">Saved</span>}
       </div>
     </form>
@@ -306,6 +369,7 @@ export function RankingSettings() {
       <h2>Ranking</h2>
       <SourceWeights />
       <RankingWeightsForm />
+      <ProbablyColdForm />
       <LlmTaskForm />
       <FlagCountsList />
     </section>

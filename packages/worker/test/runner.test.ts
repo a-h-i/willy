@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { ResolvedLlmTask } from "@willy/shared";
 import { createLogger, silentLogger } from "@willy/shared/log";
-import { sql } from "drizzle-orm";
+import { desc, sql } from "drizzle-orm";
+import { jobs } from "../../api/src/db/schema";
 import { enqueue } from "../../api/src/jobs/queue";
 import { serveOptions } from "../../api/src/serve";
 import { createWorkerToken } from "../../api/src/workers/tokens";
@@ -16,7 +17,7 @@ type JobRow = {
   status: string;
   attempts: number;
   lastError: string | null;
-  summary: string | null;
+  result: unknown;
 };
 
 let db: Db;
@@ -55,8 +56,18 @@ const config = (over: Partial<WorkerConfig> = {}): WorkerConfig => ({
   ...over,
 });
 
-const listJobs = async (): Promise<JobRow[]> =>
-  (await (await fetch(`${baseUrl}/jobs`)).json()) as JobRow[];
+const listJobs = (): Promise<JobRow[]> =>
+  db
+    .select({
+      id: jobs.id,
+      type: jobs.type,
+      status: jobs.status,
+      attempts: jobs.attempts,
+      lastError: jobs.lastError,
+      result: jobs.result,
+    })
+    .from(jobs)
+    .orderBy(desc(jobs.updatedAt));
 
 async function until(check: (jobs: JobRow[]) => boolean) {
   const deadline = Date.now() + 4000;
@@ -83,7 +94,7 @@ describe("worker runtime", () => {
     const [job] = await until((js) => js.some((j) => j.status === "done"));
     w.stop();
     expect(await w.done).toBe("stopped");
-    expect(job?.summary).toBe("hello");
+    expect(job?.result).toMatchObject({ echoed: "hello" });
   });
 
   test("debug lines are dropped at info level", async () => {

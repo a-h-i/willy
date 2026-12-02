@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import type { CompanyDetail, CompanyList } from "@willy/shared";
+import type { CompanyList } from "@willy/shared";
 import { DEFAULT_FILTERS } from "@willy/shared";
 import { eq, sql } from "drizzle-orm";
+import { companyDetail } from "../src/companies/detail";
 import type { Db } from "../src/db/client";
 import { companies, companyPages, companySources, jobs, signals, sources } from "../src/db/schema";
 import { encodeCursor } from "../src/pagination";
@@ -157,7 +158,7 @@ describe("company routes", () => {
     ]);
   });
 
-  test("company detail groups signals by step", async () => {
+  test("companyDetail groups signals by step", async () => {
     const co = await addCompany("a.com", "Alpha", NOW);
     const src = await addSource("YC");
     await db.insert(companySources).values({
@@ -180,7 +181,8 @@ describe("company routes", () => {
       text: "hello",
       fetchedAt: NOW,
     });
-    const detail = await get<CompanyDetail>(`/companies/${co.id}`);
+    const detail = await companyDetail(db, co.id);
+    if (!detail) throw new Error("expected the company");
     expect(detail.signals.map((g) => g.step)).toEqual(["dns", "http", "github"]);
     expect(detail.signals[0]?.signals[0]).toMatchObject({
       type: "mx_provider",
@@ -193,7 +195,7 @@ describe("company routes", () => {
     expect(detail.pages).toEqual([
       { url: "https://a.com/", kind: "home", fetchedAt: NOW.toISOString(), chars: 5 },
     ]);
-    expect((await app.request("/companies/0197a0b2-0000-7000-8000-000000000000")).status).toBe(404);
+    expect(await companyDetail(db, "0197a0b2-0000-7000-8000-000000000000")).toBeUndefined();
   });
 
   test("re-enrich queues dns and http", async () => {

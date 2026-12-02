@@ -1,0 +1,228 @@
+@import "tailwindcss";
+@import "./tokens.css";
+@import "./legacy.css";
+
+/* The token font families, served from the bundled variable fonts. */
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 800;
+  src: url("@fontsource-variable/plus-jakarta-sans/files/plus-jakarta-sans-latin-wght-normal.woff2")
+    format("woff2-variations");
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 800;
+  src: url("@fontsource-variable/plus-jakarta-sans/files/plus-jakarta-sans-latin-ext-wght-normal.woff2")
+    format("woff2-variations");
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
+    U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F,
+    U+A720-A7FF;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 800;
+  src: url("@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2")
+    format("woff2-variations");
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 800;
+  src: url("@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-ext-wght-normal.woff2")
+    format("woff2-variations");
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
+    U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F,
+    U+A720-A7FF;
+}
+
+/* Utilities read the token variables at runtime; only token values exist, and no variable is re-declared. */
+@theme inline reference {
+  --color-*: initial;
+  --font-*: initial;
+  --radius-*: initial;
+  --shadow-*: initial;
+  --inset-shadow-*: initial;
+  --drop-shadow-*: initial;
+  --text-shadow-*: initial;
+  --text-*: initial;
+
+  --color-surface: var(--surface);
+  --color-sunken: var(--sunken);
+  --color-raised: var(--raised);
+  --color-overlay: var(--overlay);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-ink-muted: var(--ink-muted);
+  --color-on-pastel: var(--on-pastel);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-soft: var(--accent-soft);
+  --color-status-new: var(--status-new);
+  --color-status-ready: var(--status-ready);
+  --color-status-contacted: var(--status-contacted);
+  --color-status-replied: var(--status-replied);
+  --color-status-talking: var(--status-talking);
+  --color-status-won: var(--status-won);
+  --color-status-lost: var(--status-lost);
+  --color-status-cold: var(--status-cold);
+  --color-status-disqualified: var(--status-disqualified);
+  --color-status-do-not-contact: var(--status-do-not-contact);
+  --color-status-do-not-contact-ink: var(--status-do-not-contact-ink);
+  --color-flag-probably-cold: var(--flag-probably-cold);
+  --color-delta-up: var(--delta-up);
+  --color-delta-down: var(--delta-down);
+  --color-danger: var(--danger);
+  --color-danger-text: var(--danger-text);
+  --color-focus: var(--focus);
+
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius-md);
+  --radius-lg: var(--radius-lg);
+  --radius-pill: var(--radius-pill);
+
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+
+  --shadow-raised: var(--shadow-raised);
+  --shadow-float: var(--shadow-float);
+  --shadow-focus: var(--focus-ring);
+
+  --spacing: 4px;
+
+  --text-display: 32px;
+  --text-display--line-height: 40px;
+  --text-display--font-weight: 600;
+  --text-display--letter-spacing: -0.02em;
+  --text-title: 22px;
+  --text-title--line-height: 28px;
+  --text-title--font-weight: 600;
+  --text-title--letter-spacing: -0.01em;
+  --text-heading: 17px;
+  --text-heading--line-height: 24px;
+  --text-heading--font-weight: 600;
+  --text-body: 15px;
+  --text-body--line-height: 22px;
+  --text-label: 13px;
+  --text-label--line-height: 18px;
+  --text-label--font-weight: 600;
+  --text-caption: 12px;
+  --text-caption--line-height: 16px;
+  --text-caption--font-weight: 500;
+  --text-caption--letter-spacing: 0.01em;
+  --text-evidence: 13px;
+  --text-evidence--line-height: 20px;
+}
+
+@layer base {
+  body {
+    margin: 0;
+    font-family: var(--font-sans);
+    @apply text-body;
+    background: var(--surface);
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+  }
+  a {
+    color: inherit;
+  }
+}
+
+/* Unlayered so no utility can remove the focus ring. */
+:where(a, button, summary, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0ms;
+    animation-duration: 0ms;
+    scroll-behavior: auto;
+  }
+}
+
+/* Folder-tab card: a tab on top of its body, joined by an inverted corner. */
+.folder {
+  position: relative;
+  padding-top: 40px;
+}
+.folder-tab {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 48px;
+  padding: 0 var(--space-6);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  background: var(--tab-bg);
+  font-family: var(--font-sans);
+  @apply text-body font-semibold;
+}
+.folder-tab::after {
+  content: "";
+  position: absolute;
+  right: -24px;
+  bottom: 8px;
+  width: 24px;
+  height: 24px;
+  background: transparent;
+  border-bottom-left-radius: var(--radius-lg);
+  box-shadow: -8px 8px 0 8px var(--tab-bg);
+}
+.folder-body {
+  position: relative;
+  border-radius: 0 var(--radius-lg) var(--radius-lg) var(--radius-lg);
+  padding: var(--space-6);
+  background: var(--tab-bg);
+}
+
+/* Diagonal hatch for drop slots and the next likely state. */
+.hatch {
+  background-image: repeating-linear-gradient(135deg, var(--line) 0 2px, transparent 2px 10px);
+}
+
+/* A scroll area with a thin overlay scrollbar and fading top and bottom edges. */
+.overlay-scroll {
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 40px,
+    #000 calc(100% - 40px),
+    transparent 100%
+  );
+}
+@supports not (scrollbar-color: auto) {
+  .overlay-scroll {
+    scrollbar-width: auto;
+  }
+  .overlay-scroll::-webkit-scrollbar {
+    width: 4px;
+  }
+  .overlay-scroll::-webkit-scrollbar-thumb {
+    border-radius: var(--radius-pill);
+    background: var(--line-strong);
+  }
+}

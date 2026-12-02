@@ -6,13 +6,12 @@ import {
   HeartbeatRequestSchema,
   HeartbeatResponseSchema,
   JOBS,
-  JobStatusSchema,
   ResultRequestSchema,
 } from "@willy/shared";
 import { type Logger, silentLogger } from "@willy/shared/log";
-import { desc, eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import type { Db } from "../db/client";
-import { jobs, workers } from "../db/schema";
+import { workers } from "../db/schema";
 import { ErrorSchema, invalidRequestResponse, newRouter } from "../http";
 import { errorMessage, type IssueRecorder, noIssues, recordExpiredLeases } from "../issues/record";
 import { isJobType, JobOutcome, recordJobFinished } from "../metrics";
@@ -33,29 +32,6 @@ const POLL_INTERVAL_MS = 1000;
 
 const JobParamsSchema = z.object({ id: z.uuid() });
 const PingBodySchema = z.object({ message: z.string() });
-const ListQuerySchema = z.object({
-  status: JobStatusSchema.optional(),
-  limit: z.coerce.number().int().min(1).max(200).default(50),
-});
-const JobSummarySchema = z.object({
-  id: z.uuid(),
-  type: z.string(),
-  status: JobStatusSchema,
-  attempts: z.number().int(),
-  lastError: z.string().nullable(),
-  summary: z.string().nullable(),
-  updatedAt: z.iso.datetime(),
-});
-
-/** One line about a job's result, computed in SQL so the result value never leaves the database. */
-const summary = sql<string | null>`CASE
-  WHEN ${jobs.type} = 'ping' AND jsonb_typeof(${jobs.result} -> 'echoed') = 'string'
-    THEN ${jobs.result} ->> 'echoed'
-  WHEN ${jobs.type} = 'source_run' AND jsonb_typeof(${jobs.result} -> 'candidates') = 'array'
-    THEN jsonb_array_length(${jobs.result} -> 'candidates') || ' candidates'
-  WHEN ${jobs.type} LIKE 'enrich\_%' AND jsonb_typeof(${jobs.result} -> 'signals') = 'array'
-    THEN jsonb_array_length(${jobs.result} -> 'signals') || ' signals'
-END`;
 
 const body = <T extends z.ZodType>(schema: T) => ({
   content: { "application/json": { schema } },
@@ -116,16 +92,6 @@ const failRoute = createRoute({
     400: invalidRequestResponse,
     401: json("Missing or invalid worker token", ErrorSchema),
     409: leaseLost,
-  },
-});
-
-const listRoute = createRoute({
-  method: "get",
-  path: "/jobs",
-  request: { query: ListQuerySchema },
-  responses: {
-    200: json("Most recently updated jobs", z.array(JobSummarySchema)),
-    400: invalidRequestResponse,
   },
 });
 
@@ -284,41 +250,11 @@ export function jobRoutes(
       return c.body(null, 204);
     });
 
-  const dashboard = newRouter()
-    .openapi(listRoute, async (c) => {
-      const { status, limit } = c.req.valid("query");
-      const rows = await db
-        .select({
-          id: jobs.id,
-          type: jobs.type,
-          status: jobs.status,
-          attempts: jobs.attempts,
-          lastError: jobs.lastError,
-          summary,
-          updatedAt: jobs.updatedAt,
-        })
-        .from(jobs)
-        .where(status ? eq(jobs.status, status) : undefined)
-        .orderBy(desc(jobs.updatedAt))
-        .limit(limit);
-      return c.json(
-        rows.map((r) => ({
-          id: r.id,
-          type: r.type,
-          status: JobStatusSchema.parse(r.status),
-          attempts: r.attempts,
-          lastError: r.lastError,
-          summary: r.summary,
-          updatedAt: r.updatedAt.toISOString(),
-        })),
-        200,
-      );
-    })
-    .openapi(pingRoute, async (c) => {
-      const payload = c.req.valid("json");
-      const { id } = await enqueue(db, JOBS.ping.type, payload, clock());
-      return c.json({ id }, 201);
-    });
+  const dashboard = newRouter().openapi(pingRoute, async (c) => {
+    const payload = c.req.valid("json");
+    const { id } = await enqueue(db, JOBS.ping.type, payload, clock());
+    return c.json({ id }, 201);
+  });
 
   return queue.route("/", dashboard);
 }

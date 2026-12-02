@@ -128,8 +128,8 @@ describe("job routes", () => {
     });
     expect(res.status).toBe(422);
     expect(await res.json()).toMatchObject({ error: "invalid_result" });
-    const list = (await (await app.request("/jobs")).json()) as { status: string }[];
-    expect(list[0]?.status).toBe("queued");
+    const [row] = await db.select().from(jobs).where(eq(jobs.id, job.id));
+    expect(row?.status).toBe("queued");
   });
 
   test("another worker cannot complete, heartbeat or fail a job it didn't lease (409)", async () => {
@@ -153,11 +153,8 @@ describe("job routes", () => {
       error: "boom",
     });
     expect(res.status).toBe(204);
-    const list = (await (await app.request("/jobs")).json()) as {
-      status: string;
-      lastError: string;
-    }[];
-    expect(list[0]).toMatchObject({ status: "queued", lastError: "boom" });
+    const [row] = await db.select().from(jobs).where(eq(jobs.id, job.id));
+    expect(row).toMatchObject({ status: "queued", lastError: "boom" });
   });
 
   test("claim records the worker's capabilities", async () => {
@@ -196,7 +193,7 @@ describe("job routes", () => {
     expect(workers.find((w) => w.name === "a")?.prompts).toEqual([]);
   });
 
-  test("POST /jobs/ping enqueues and GET /jobs lists the done ping with its echo", async () => {
+  test("POST /jobs/ping enqueues a ping a worker completes with its echo", async () => {
     const created = await app.request("/jobs/ping", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -210,18 +207,13 @@ describe("job routes", () => {
     }[];
     expect(claimed[0]?.id).toBe(id);
     const result = { echoed: "hello", at: "2026-12-01T10:00:00Z" };
-    await post(`/jobs/${id}/result`, tokenA, { leaseToken: claimed[0]?.leaseToken, result });
-    const res = await app.request("/jobs?status=done&limit=10");
-    expect(res.status).toBe(200);
-    const list = (await res.json()) as Record<string, unknown>[];
-    expect(list).toHaveLength(1);
-    expect(list[0]).toMatchObject({
-      id,
-      type: "ping",
-      status: "done",
-      attempts: 1,
-      summary: "hello",
+    const done = await post(`/jobs/${id}/result`, tokenA, {
+      leaseToken: claimed[0]?.leaseToken,
+      result,
     });
+    expect(done.status).toBe(204);
+    const [row] = await db.select().from(jobs).where(eq(jobs.id, id));
+    expect(row).toMatchObject({ type: "ping", status: "done", attempts: 1, result });
   });
 
   test("GET /openapi.json includes the job routes", async () => {
@@ -229,7 +221,6 @@ describe("job routes", () => {
       paths: Record<string, unknown>;
     };
     for (const path of [
-      "/jobs",
       "/jobs/ping",
       "/jobs/claim",
       "/jobs/{id}/heartbeat",
@@ -286,40 +277,5 @@ describe("job routes", () => {
     expect(await res.json()).toEqual([]);
     const [row] = await db.select().from(jobs);
     expect(row?.status).toBe("queued");
-  });
-});
-
-describe("job summaries", () => {
-  test("job list returns summaries, not raw results", async () => {
-    const [run] = await db
-      .insert(jobs)
-      .values([
-        {
-          type: "source_run",
-          payload: {},
-          requires: [],
-          status: "done",
-          maxAttempts: 1,
-          result: { candidates: [{}, {}] },
-        },
-        {
-          type: "enrich_dns",
-          payload: {},
-          requires: [],
-          status: "done",
-          maxAttempts: 1,
-          result: { signals: [{}, {}, {}] },
-        },
-        { type: "ping", payload: {}, requires: [], status: "queued", maxAttempts: 1 },
-      ])
-      .returning({ id: jobs.id });
-    expect(run).toBeDefined();
-    const list = (await (await app.request("/jobs")).json()) as {
-      type: string;
-      summary: string | null;
-    }[];
-    const by = Object.fromEntries(list.map((j) => [j.type, j.summary]));
-    expect(by).toEqual({ source_run: "2 candidates", enrich_dns: "3 signals", ping: null });
-    expect(list.every((j) => !("result" in j))).toBe(true);
   });
 });

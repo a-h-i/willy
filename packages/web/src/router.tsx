@@ -3,97 +3,101 @@ import {
   createRoute,
   createRouter,
   Link,
+  lazyRouteComponent,
   Outlet,
-  redirect,
+  useRouterState,
 } from "@tanstack/react-router";
-import { CompaniesScreen } from "./routes/companies";
-import { CompanyScreen } from "./routes/company";
-import { JobsScreen } from "./routes/jobs";
-import { LeadScreen } from "./routes/lead";
+import { Compass } from "lucide-react";
+import type { ComponentType } from "react";
 import { QueueScreen } from "./routes/queue";
-import { ServicesScreen } from "./routes/services";
-import { SourcesScreen } from "./routes/sources";
-import { WorkersScreen } from "./routes/workers";
+import { buttonClass } from "./ui/button";
+import { Card } from "./ui/card";
+import { EmptyState } from "./ui/empty-state";
+import { NavRail, type RailPage } from "./ui/nav-rail";
+import { TooltipProvider } from "./ui/tooltip";
 
-function Layout() {
+function railPage(pathname: string): RailPage | undefined {
+  if (pathname === "/" || pathname.startsWith("/leads/")) return "leads";
+  if (pathname === "/system") return "system";
+  if (pathname === "/settings") return "settings";
+  return undefined;
+}
+
+function Shell() {
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
   return (
-    <div className="layout">
-      <nav className="nav">
-        <h1>willy</h1>
-        <Link to="/queue">Queue</Link>
-        <Link to="/companies">Companies</Link>
-        <Link to="/sources">Sources</Link>
-        <Link to="/services">Services</Link>
-        <Link to="/workers">Workers</Link>
-        <Link to="/jobs">Jobs</Link>
-      </nav>
-      <main className="main">
-        <Outlet />
-      </main>
-    </div>
+    <TooltipProvider>
+      <div className="flex min-h-dvh flex-wrap items-start gap-6 bg-surface p-6 font-sans text-ink">
+        <NavRail current={railPage(pathname)} />
+        <main className="min-w-0 flex-[999_1_560px]">
+          <Outlet />
+        </main>
+      </div>
+    </TooltipProvider>
   );
 }
 
-const rootRoute = createRootRoute({ component: Layout });
-const indexRoute = createRoute({
+function NotFound() {
+  return (
+    <Card className="max-w-md">
+      <EmptyState
+        icon={Compass}
+        heading="h1"
+        title="Nothing lives at this address."
+        hint="The page may have moved. Leads is where the work is."
+        action={
+          <Link to="/" className={buttonClass("default", "sm")}>
+            Go to Leads
+          </Link>
+        }
+      />
+    </Card>
+  );
+}
+
+/** A milestone 1–3 screen under its page title, on the token-coloured legacy stylesheet. */
+function legacy(title: string, Screen: ComponentType) {
+  return function LegacyScreen() {
+    return (
+      <div className="flex flex-col gap-6">
+        <h1 className="m-0 text-display">{title}</h1>
+        <div className="legacy">
+          <Screen />
+        </div>
+      </div>
+    );
+  };
+}
+
+const rootRoute = createRootRoute({ component: Shell, notFoundComponent: NotFound });
+const leadsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
-  beforeLoad: () => {
-    throw redirect({ to: "/queue" });
-  },
-});
-const queueRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/queue",
-  component: QueueScreen,
+  component: legacy("Leads", QueueScreen),
 });
 const leadRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/leads/$id",
-  component: LeadScreen,
+  component: legacy(
+    "Lead",
+    lazyRouteComponent(() => import("./routes/lead"), "LeadScreen"),
+  ),
 });
-const companiesRoute = createRoute({
+const systemRoute = createRoute({
   getParentRoute: () => rootRoute,
-  path: "/companies",
-  component: CompaniesScreen,
+  path: "/system",
+  component: legacy(
+    "System",
+    lazyRouteComponent(() => import("./routes/workers"), "WorkersScreen"),
+  ),
 });
-const companyRoute = createRoute({
+const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
-  path: "/companies/$id",
-  component: CompanyScreen,
-});
-const servicesRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/services",
-  component: ServicesScreen,
-});
-const sourcesRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/sources",
-  component: SourcesScreen,
-});
-const workersRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/workers",
-  component: WorkersScreen,
-});
-const jobsRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/jobs",
-  component: JobsScreen,
+  path: "/settings",
+  component: lazyRouteComponent(() => import("./routes/settings"), "SettingsScreen"),
 });
 
-const routeTree = rootRoute.addChildren([
-  indexRoute,
-  queueRoute,
-  leadRoute,
-  companiesRoute,
-  companyRoute,
-  sourcesRoute,
-  servicesRoute,
-  workersRoute,
-  jobsRoute,
-]);
+export const routeTree = rootRoute.addChildren([leadsRoute, leadRoute, systemRoute, settingsRoute]);
 
 export const router = createRouter({ routeTree });
 

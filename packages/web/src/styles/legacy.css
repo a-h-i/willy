@@ -1,0 +1,217 @@
+/* The milestone 1–3 screens, coloured by tokens until each is rebuilt. */
+@layer base {
+  .legacy {
+    max-width: 64rem;
+  }
+  .legacy h2 {
+    margin: 0 0 var(--space-4);
+    @apply text-title;
+  }
+  .legacy h3 {
+    margin: var(--space-6) 0 var(--space-2);
+    @apply text-heading;
+  }
+  .legacy h4 {
+    margin: var(--space-4) 0 var(--space-2);
+    font-weight: 600;
+  }
+  .legacy p {
+    margin: var(--space-2) 0;
+  }
+  .legacy ul {
+    list-style: disc;
+    padding-left: var(--space-6);
+  }
+  .legacy table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: var(--space-4);
+  }
+  .legacy th,
+  .legacy td {
+    text-align: left;
+    padding: var(--space-2);
+    border-bottom: 1px solid var(--line);
+  }
+  .legacy th {
+    color: var(--ink-muted);
+    font-weight: 600;
+  }
+  .legacy .row {
+    display: flex;
+    gap: var(--space-3);
+    align-items: flex-end;
+    margin: var(--space-3) 0;
+  }
+  .legacy .form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    max-width: 32rem;
+    margin: var(--space-4) 0;
+  }
+  .legacy label {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    @apply text-body;
+  }
+  .legacy label.check {
+    flex-direction: row;
+    align-items: center;
+  }
+  .legacy input:not([type="checkbox"], [type="radio"]),
+  .legacy select,
+  .legacy textarea {
+    font: inherit;
+    padding: var(--space-1) var(--space-2);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-sm);
+    background: var(--sunken);
+    color: var(--ink);
+  }
+  .legacy input[type="checkbox"],
+  .legacy input[type="radio"] {
+    accent-color: var(--accent);
+  }
+  .legacy fieldset {
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    padding: var(--space-3);
+  }
+  .legacy button {
+    font-family: var(--font-sans);
+    @apply text-label;
+    height: 32px;
+    padding: 0 var(--space-3);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: var(--ink);
+    cursor: pointer;
+    transition: background-color 160ms ease-out;
+  }
+  .legacy button:hover {
+    background: var(--overlay);
+  }
+  .legacy button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .legacy button.danger {
+    background: var(--danger);
+    border-color: var(--danger);
+    color: var(--on-pastel);
+  }
+  .legacy .actions {
+    display: flex;
+    gap: var(--space-2);
+  }
+  .legacy .error,
+  .legacy .field-error {
+    color: var(--danger-text);
+    white-space: pre-wrap;
+  }
+  .legacy .notice {
+    color: var(--accent);
+  }
+  .legacy .worker-list {
+    list-style: none;
+    padding: 0;
+    display: grid;
+    gap: var(--space-2);
+  }
+  .legacy .worker-card {
+    border-radius: var(--radius-md);
+    background: var(--raised);
+    padding: var(--space-2) var(--space-3);
+  }
+  .legacy .worker-card-bar {
+    display: flex;
+    gap: var(--space-3);
+    align-items: center;
+    justify-content: space-between;
+  }
+  .legacy .worker-card-header {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    flex: 1;
+    height: auto;
+    padding: var(--space-1) var(--space-2);
+    border: 0;
+    border-radius: calc(var(--radius-md) - var(--space-2));
+    background: none;
+    font: inherit;
+    text-align: left;
+  }
+  .legacy .worker-card-panel {
+    border-top: 1px solid var(--line);
+    margin-top: var(--space-2);
+  }
+  .legacy .badge {
+    padding: 2px var(--space-2);
+    border-radius: var(--radius-pill);
+    @apply text-caption;
+    background: var(--overlay);
+  }
+  .legacy .badge.strong {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .legacy .badge.medium {
+    background: var(--status-talking);
+    color: var(--on-pastel);
+  }
+  .legacy .facts div {
+    display: flex;
+    gap: var(--space-2);
+  }
+  .legacy .facts dt {
+    font-weight: 600;
+  }
+  .legacy .facts dd {
+    margin: 0;
+  }
+  .legacy .evidence {
+    font-family: var(--font-mono);
+    user-select: all;
+  }
+  .legacy .citations {
+    margin: var(--space-1) 0;
+  }
+  .legacy button.link {
+    height: auto;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--status-contacted);
+    font: inherit;
+    text-decoration: underline;
+  }
+  .legacy button.link[aria-pressed="true"] {
+    font-weight: 600;
+  }
+  .legacy a {
+    color: var(--status-contacted);
+  }
+  .legacy .muted,
+  .legacy .help {
+    color: var(--ink-muted);
+  }
+  .legacy fieldset.rule {
+    display: grid;
+    gap: var(--space-2);
+  }
+  .legacy .help {
+    @apply text-body;
+  }
+  .legacy .help ul {
+    columns: 2;
+    padding-left: var(--space-4);
+  }
+  .legacy pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}
