@@ -1,0 +1,305 @@
+import { Link } from "@tanstack/react-router";
+import type { LeadCard, OlderInclude } from "@willy/shared";
+import { Archive, List, MessageSquare } from "lucide-react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { BoardCard } from "../leads/board-card";
+import { LeadRow } from "../leads/lead-row";
+import { isNewSince, writeLookedAt } from "../leads/looked-at";
+import { OlderList } from "../leads/older-list";
+import { SearchField } from "../leads/search";
+import { useLeadLists } from "../leads/use-lead-lists";
+import { Button, buttonClass } from "../ui/button";
+import { Card } from "../ui/card";
+import { EmptyState } from "../ui/empty-state";
+import { StatusChip } from "../ui/status-chip";
+
+const INCLUDE_ORDER: OlderInclude[] = ["rejections", "disqualified", "fitting"];
+
+const sorted = (include: OlderInclude[]) => INCLUDE_ORDER.filter((v) => include.includes(v));
+
+const LOAD_MORE = (label: string, onClick: () => void, busy: boolean) => (
+  <Button
+    variant="ghost"
+    className="self-center"
+    aria-label={`Load more ${label}`}
+    disabled={busy}
+    onClick={onClick}
+  >
+    Load more
+  </Button>
+);
+
+/** A column of the board; the scroll area is focusable so a keyboard can reach it. */
+function Column({
+  id,
+  scrolls = false,
+  children,
+}: {
+  id: string;
+  scrolls?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <section
+      aria-labelledby={id}
+      tabIndex={scrolls ? 0 : undefined}
+      className={`flex min-w-0 flex-col gap-3 rounded-lg bg-sunken p-3 ${scrolls ? "lg:[contain:size] lg:overflow-y-auto" : ""}`}
+    >
+      {children}
+    </section>
+  );
+}
+
+function ColumnHead({ id, count, children }: { id: string; count: number; children: ReactNode }) {
+  return (
+    <div className="flex items-center justify-between px-2 py-1">
+      <h2 id={id} className="m-0 flex text-heading">
+        {children}
+      </h2>
+      <span className="text-caption text-ink-muted">{count}</span>
+    </div>
+  );
+}
+
+function Toggle({
+  pressed,
+  title,
+  onClick,
+  children,
+}: {
+  pressed: boolean;
+  title: string;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <Button aria-pressed={pressed} title={title} onClick={onClick}>
+      <span
+        aria-hidden
+        className={`relative inline-block h-[18px] w-8 rounded-pill inset-ring inset-ring-line-strong ${pressed ? "bg-accent" : "bg-sunken"} after:absolute after:top-[3px] after:size-3 after:rounded-pill after:transition-[left] after:duration-160 after:content-[''] ${pressed ? "after:left-[17px] after:bg-accent-ink" : "after:left-[3px] after:bg-ink-muted"}`}
+      />
+      {children}
+    </Button>
+  );
+}
+
+const flat = (pages: { items: LeadCard[] }[] | undefined) => pages?.flatMap((p) => p.items) ?? [];
+
+/** The Leads page: the board, Older and search. */
+export function LeadsScreen() {
+  const [q, setQ] = useState("");
+  const [include, setInclude] = useState<OlderInclude[]>([]);
+  const { ready, contacted, inTalks, older, summary, since } = useLeadLists(q, include);
+  const data = summary.data;
+
+  const asOf = useRef<string | null>(null);
+  useEffect(() => {
+    asOf.current = data?.asOf ?? asOf.current;
+  }, [data?.asOf]);
+  useEffect(() => {
+    const store = () => asOf.current && writeLookedAt(asOf.current);
+    const onHide = () => document.visibilityState === "hidden" && store();
+    document.addEventListener("visibilitychange", onHide);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      store();
+    };
+  }, []);
+
+  const search = useCallback((next: string) => {
+    setQ(next);
+    setInclude((now) => now.filter((v) => v !== "fitting"));
+  }, []);
+  const toggle = (value: OlderInclude) =>
+    setInclude((now) =>
+      now.includes(value)
+        ? now.filter((v) => v !== value && v !== "fitting")
+        : sorted([...now, value]),
+    );
+
+  const readyRows = flat(ready.data?.pages);
+  const contactedRows = flat(contacted.data?.pages);
+  const talkRows = flat(inTalks.data?.pages);
+  const olderRows = flat(older.data?.pages);
+  const loaded = [ready, contacted, inTalks, older].every((l) => l.isSuccess);
+  const nothingMatches =
+    q !== "" &&
+    loaded &&
+    readyRows.length + contactedRows.length + talkRows.length + olderRows.length === 0;
+  const hiddenOffer =
+    q !== "" && (data?.hidden ?? 0) > 0 && include.length < INCLUDE_ORDER.length ? data?.hidden : 0;
+  const showHidden = hiddenOffer ? (
+    <Button variant="pill" size="sm" onClick={() => setInclude(INCLUDE_ORDER)}>
+      {`${hiddenOffer} more in hidden leads — show`}
+    </Button>
+  ) : null;
+
+  const readyCount = data
+    ? `${data.ready} ready${since && data.newlyReady > 0 ? ` · ${data.newlyReady} new since you looked` : ""}`
+    : "";
+  const announcement = nothingMatches ? `No leads match "${q}".` : readyCount;
+  const failed = [ready, contacted, inTalks, older].some((l) => l.isError);
+
+  return (
+    <div className="flex min-w-0 flex-col gap-8">
+      <header className="flex flex-wrap items-center gap-x-4 gap-y-3">
+        <h1 className="m-0 flex-auto text-display">Leads</h1>
+        <SearchField value={q} onChange={search} />
+      </header>
+      <p role="status" className="sr-only">
+        {announcement}
+      </p>
+      {failed && <p className="m-0 text-danger-text">Could not load the leads.</p>}
+      {nothingMatches ? (
+        <Card className="max-w-md">
+          <EmptyState
+            icon={List}
+            heading="h2"
+            title={`No leads match "${q}".`}
+            hint="Search covers names and domains."
+            action={
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" variant="ghost" onClick={() => search("")}>
+                  Clear search
+                </Button>
+                {showHidden}
+              </div>
+            }
+          />
+        </Card>
+      ) : (
+        <>
+          <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)_minmax(0,1fr)]">
+            <Column id="ready-title">
+              <div className="flex items-center justify-between gap-3 rounded-pill bg-accent-soft py-2 pr-2 pl-4">
+                <h2 id="ready-title" className="m-0 text-title text-accent">
+                  Ready
+                </h2>
+                <span className="inline-flex h-8 items-center rounded-pill bg-accent px-4 text-label text-on-pastel">
+                  {readyCount}
+                </span>
+              </div>
+              {readyRows.map((lead, i) => (
+                <LeadRow
+                  key={lead.companyId}
+                  lead={lead}
+                  rank={i + 1}
+                  isNew={isNewSince(lead.statusAt, since)}
+                />
+              ))}
+              {ready.isSuccess && readyRows.length === 0 && (
+                <ReadyEmpty q={q} fitting={data?.fitting ?? 0} />
+              )}
+              {ready.hasNextPage &&
+                LOAD_MORE("ready leads", () => ready.fetchNextPage(), ready.isFetchingNextPage)}
+            </Column>
+
+            <Column id="contacted-title" scrolls>
+              <ColumnHead id="contacted-title" count={data?.contacted ?? 0}>
+                <StatusChip status="contacted" />
+              </ColumnHead>
+              {contactedRows.map((lead) => (
+                <BoardCard key={lead.companyId} lead={lead} showStatus={false} />
+              ))}
+              {contacted.isSuccess && contactedRows.length === 0 && (
+                <p className="m-0 px-2 text-caption text-ink-muted">
+                  {q ? "No matches." : "No one contacted yet."}
+                </p>
+              )}
+              {contacted.hasNextPage &&
+                LOAD_MORE(
+                  "contacted leads",
+                  () => contacted.fetchNextPage(),
+                  contacted.isFetchingNextPage,
+                )}
+            </Column>
+
+            <Column id="talks-title" scrolls>
+              <ColumnHead id="talks-title" count={data?.inTalks ?? 0}>
+                In talks
+              </ColumnHead>
+              {talkRows.map((lead) => (
+                <BoardCard key={lead.companyId} lead={lead} showStatus />
+              ))}
+              {inTalks.isSuccess && talkRows.length === 0 && (
+                <Card className="bg-transparent p-3 shadow-none">
+                  <EmptyState
+                    icon={MessageSquare}
+                    title={q ? "No matches." : "Nobody's talking yet. Keep your shoes shined."}
+                    hint={q ? undefined : "Leads you've contacted move here when they reply."}
+                  />
+                </Card>
+              )}
+              {inTalks.hasNextPage &&
+                LOAD_MORE(
+                  "in-talks leads",
+                  () => inTalks.fetchNextPage(),
+                  inTalks.isFetchingNextPage,
+                )}
+            </Column>
+          </div>
+
+          <section aria-labelledby="older-title" className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center gap-3 px-4">
+              <h2 id="older-title" className="m-0 text-title text-ink-muted">
+                Older
+              </h2>
+              <span className="flex-auto text-caption text-ink-muted">
+                closed leads, most recent first
+              </span>
+              {showHidden}
+              <div className="flex flex-wrap gap-2">
+                <Toggle
+                  pressed={include.includes("rejections")}
+                  title="Adds willy's rejections to this list"
+                  onClick={() => toggle("rejections")}
+                >
+                  Show willy's rejections
+                </Toggle>
+                <Toggle
+                  pressed={include.includes("disqualified")}
+                  title="Adds disqualified and do not contact leads to this list"
+                  onClick={() => toggle("disqualified")}
+                >
+                  Show disqualified
+                </Toggle>
+              </div>
+            </div>
+            <div className="flex flex-col gap-1 rounded-lg bg-sunken p-2">
+              <OlderList leads={olderRows} />
+              {older.isSuccess && olderRows.length === 0 && (
+                <div className="p-4">
+                  <EmptyState
+                    icon={Archive}
+                    title={q ? "No closed leads match." : "Nothing closed yet."}
+                    hint={q ? undefined : "Won, lost and cold leads collect here."}
+                  />
+                </div>
+              )}
+              {older.hasNextPage &&
+                LOAD_MORE("older leads", () => older.fetchNextPage(), older.isFetchingNextPage)}
+            </div>
+          </section>
+        </>
+      )}
+    </div>
+  );
+}
+
+function ReadyEmpty({ q, fitting }: { q: string; fitting: number }) {
+  if (q) return <p className="m-0 px-2 text-caption text-ink-muted">No matches.</p>;
+  return (
+    <Card className="bg-transparent shadow-none">
+      <EmptyState
+        icon={List}
+        title="No leads today. Even Willy took Sundays off."
+        hint={`willy is still fitting ${fitting} ${fitting === 1 ? "company" : "companies"}.`}
+        action={
+          <Link to="/system" className={buttonClass("default", "sm")}>
+            Open System
+          </Link>
+        }
+      />
+    </Card>
+  );
+}

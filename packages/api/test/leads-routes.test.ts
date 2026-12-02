@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import {
   type LeadDetail,
-  type LeadList,
   type RequalifyResult,
   type Rule,
   type Signal,
@@ -114,34 +113,6 @@ beforeEach(async () => {
 });
 
 describe("lead routes", () => {
-  test("queue lists a ready lead with breakdown and top service", async () => {
-    const svc = await service("web");
-    const good = await company("good.example");
-    await fit(good.id, svc, 80);
-    const queue = await get<LeadList>("/leads");
-    expect(queue.items).toHaveLength(1);
-    expect(queue.items[0]).toMatchObject({
-      domain: "good.example",
-      status: "ready",
-      topService: { slug: "web" },
-    });
-    expect(queue.items[0]?.breakdown.length).toBeGreaterThan(0);
-  });
-
-  test("queue filters to below-cutoff leads", async () => {
-    const svc = await service("web");
-    const good = await company("good.example");
-    await fit(good.id, svc, 80);
-    const low = await company("low.example");
-    await fit(low.id, svc, 10);
-    const below = await get<LeadList>("/leads?reason=below_cutoff");
-    expect(below.items.map((i) => i.domain)).toEqual(["low.example"]);
-    expect(below.counts.below_cutoff).toBe(1);
-    const both = await get<LeadList>("/leads?status=ready,new");
-    expect(both.items.map((i) => i.domain).sort()).toEqual(["good.example", "low.example"]);
-    expect((await send("GET", "/leads?status=bogus")).status).toBe(400);
-  });
-
   test("lead detail returns 404 for an unknown company", async () => {
     expect((await send("GET", `/leads/${crypto.randomUUID()}`)).status).toBe(404);
     const svc = await service("web");

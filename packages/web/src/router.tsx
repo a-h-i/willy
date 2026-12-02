@@ -9,7 +9,7 @@ import {
 } from "@tanstack/react-router";
 import { Compass } from "lucide-react";
 import type { ComponentType } from "react";
-import { QueueScreen } from "./routes/queue";
+import { LeadsScreen } from "./routes/leads";
 import { buttonClass } from "./ui/button";
 import { Card } from "./ui/card";
 import { EmptyState } from "./ui/empty-state";
@@ -73,11 +73,13 @@ const rootRoute = createRootRoute({ component: Shell, notFoundComponent: NotFoun
 const leadsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
-  component: legacy("Leads", QueueScreen),
+  component: LeadsScreen,
 });
 const leadRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/leads/$id",
+  validateSearch: (search: Record<string, unknown>): { cite?: string } =>
+    typeof search.cite === "string" ? { cite: search.cite } : {},
   component: legacy(
     "Lead",
     lazyRouteComponent(() => import("./routes/lead"), "LeadScreen"),

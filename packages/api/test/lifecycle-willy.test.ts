@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import type { LeadList, Rule, Service, Signal } from "@willy/shared";
+import type { LeadDetail, Rule, Service, Signal } from "@willy/shared";
 import { signalKey } from "@willy/shared";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
@@ -274,7 +274,7 @@ describe("willy's lead status", () => {
     expect(await historyOf(loman)).toHaveLength(2);
   });
 
-  test("the queue lists each lead with its stored state and verdict", async () => {
+  test("each lead reads with its stored state and verdict", async () => {
     const serviceId = await createService();
     const loman = await company("loman.example");
     await fitted(loman, serviceId, 80, later);
@@ -288,11 +288,12 @@ describe("willy's lead status", () => {
     const low = await company("low.example");
     await fitted(low, serviceId, 40, later);
 
-    const res = await app.request("/leads?status=ready,disqualified,new");
-    const queue = (await res.json()) as LeadList;
-
-    const byDomain = [...queue.items].sort((a, b) => a.domain.localeCompare(b.domain));
-    expect(byDomain.map((i) => [i.domain, i.status, i.statusReason])).toEqual([
+    const read = async (id: string) => {
+      const res = await app.request(`/leads/${id}`);
+      const lead = (await res.json()) as LeadDetail;
+      return [lead.company.domain, lead.status, lead.statusReason];
+    };
+    expect([await read(loman), await read(low), await read(wagner)]).toEqual([
       ["loman.example", "ready", null],
       ["low.example", "new", "below_cutoff"],
       ["wagner.example", "disqualified", null],

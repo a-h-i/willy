@@ -14,8 +14,17 @@ import { guarded } from "../api";
 import { useClient } from "../client-context";
 import { isHttpUrl, twoDecimals } from "../format";
 import { ExternalLink } from "../ui/external-link";
-import { skipLines } from "./queue";
-import { citationParts, renderSignalValue, SIGNAL_LABELS, STATUS_LABELS } from "./signal-render";
+import {
+  citationParts,
+  renderSignalValue,
+  SIGNAL_LABELS,
+  SKIP_REASONS,
+  STATUS_LABELS,
+} from "./signal-render";
+
+function skipLines(result: RequalifyResult): string[] {
+  return result.skipped.map((s) => `${s.service}: ${SKIP_REASONS[s.reason]}`);
+}
 
 type Flag = (key: string, flagged: boolean) => void;
 

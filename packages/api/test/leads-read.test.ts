@@ -1,22 +1,18 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { type LeadStatus, type Rule, type Service, type Signal, signalKey } from "@willy/shared";
+import { type Rule, type Service, type Signal, signalKey } from "@willy/shared";
 import { and, eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import {
   type CitationSnapshot,
   companies,
-  companySources,
   fits,
   jobs,
-  leads,
   services,
   signalFirstSeen,
   signalFlags,
   signals,
-  sources,
 } from "../src/db/schema";
-import { transitionLead } from "../src/leads/lifecycle";
-import { getLead, leadContext, listLeads } from "../src/leads/read";
+import { getLead, leadContext } from "../src/leads/read";
 import { refreshLead } from "../src/leads/refresh";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { resetDb, testDb } from "./helpers";
@@ -356,173 +352,6 @@ describe("getLead", () => {
       key: MX_KEY,
       flagged: false,
     });
-  });
-});
-
-describe("listLeads", () => {
-  async function seed() {
-    const svc = await createService("web");
-    const good = await company("good.example");
-    await insertFit(good.id, svc, { score: 60 });
-    const low = await company("low.example");
-    await insertFit(low.id, svc, { score: 40 });
-    const none = await company("none.example", []);
-    const waiting = await company("waiting.example");
-    const dnc = await company("dnc.example");
-    await insertFit(dnc.id, svc, { score: 90 });
-    await db
-      .update(leads)
-      .set({ status: "do_not_contact", userActedAt: now })
-      .where(eq(leads.companyId, dnc.id));
-    const dq = await company("dq.example");
-    await insertFit(dq.id, svc, {
-      disqualifiers: [{ text: "In-house", citationKeys: [MX_KEY] }],
-    });
-    return { good, low, none, waiting, dnc, dq };
-  }
-
-  test("lists ready and new leads, hides do not contact, counts new leads by verdict and filters to one verdict", async () => {
-    await seed();
-    const queue = await listLeads(db, {}, now);
-    expect(queue.items.map((i) => i.domain).sort()).toEqual([
-      "dq.example",
-      "good.example",
-      "low.example",
-      "none.example",
-      "waiting.example",
-    ]);
-    expect(queue.items.find((i) => i.domain === "good.example")).toMatchObject({
-      status: "ready",
-      score: 60,
-      topService: { slug: "web", name: "Service web" },
-      rationale: { text: "Runs on Google mail", uncited: false },
-    });
-    expect(queue.counts).toEqual({ below_cutoff: 1, llm_disqualified: 1, no_service_passes: 1 });
-
-    const below = await listLeads(db, { reason: "below_cutoff" }, now);
-    expect(below.items.map((i) => i.domain)).toEqual(["low.example"]);
-    expect(below.counts).toEqual(queue.counts);
-  });
-
-  test("the row's rationale is the first cited sentence, else the first one marked uncited", async () => {
-    const svc = await createService("web");
-    const cited = await company("cited.example");
-    await insertFit(cited.id, svc, {
-      rationale: [
-        { text: "A small team", citationKeys: [] },
-        { text: "Runs on Google mail", citationKeys: [MX_KEY] },
-      ],
-    });
-    const bare = await company("bare.example");
-    await insertFit(bare.id, svc, {
-      rationale: [
-        { text: "Seems busy", citationKeys: [] },
-        { text: "Sells things", citationKeys: [] },
-      ],
-    });
-    const rows = (await listLeads(db, {}, now)).items;
-    expect(rows.find((r) => r.domain === "cited.example")?.rationale).toEqual({
-      text: "Runs on Google mail",
-      uncited: false,
-    });
-    expect(rows.find((r) => r.domain === "bare.example")?.rationale).toEqual({
-      text: "Seems busy",
-      uncited: true,
-    });
-  });
-
-  test("filters by status and region and pages with a cursor", async () => {
-    const { good, dnc } = await seed();
-    const [src] = await db
-      .insert(sources)
-      .values({ kind: "yc", name: "YC directory", config: {}, filters: {}, weight: 0.5 } as never)
-      .returning();
-    if (!src) throw new Error("no source");
-    await db.insert(companySources).values({
-      companyId: good.id,
-      sourceId: src.id,
-      facts: { country: "Germany" },
-      sourceUrl: "https://yc.example/good",
-    });
-    const europe = await listLeads(db, { region: "europe" }, now);
-    expect(europe.items.map((i) => i.domain)).toEqual(["good.example"]);
-    expect(europe.items[0]?.score).toBe(30);
-    expect(europe.items[0]?.breakdown.find((f) => f.name === "source")?.reason).toBe(
-      "YC directory 0.5",
-    );
-    const banned = await listLeads(db, { status: ["do_not_contact"] }, now);
-    expect(banned.items.map((i) => i.companyId)).toEqual([dnc.id]);
-
-    const status: LeadStatus[] = ["ready", "do_not_contact"];
-    const first = await listLeads(db, { status, limit: 1 }, now);
-    expect(first.items).toHaveLength(1);
-    expect(first.nextCursor).not.toBeNull();
-    const second = await listLeads(db, { status, limit: 1, cursor: first.nextCursor ?? "" }, now);
-    expect(second.items).toHaveLength(1);
-    expect(second.items[0]?.companyId).not.toBe(first.items[0]?.companyId);
-    expect(second.nextCursor).toBeNull();
-  });
-
-  test("equal scores order by rule score, then newest fit", async () => {
-    const svc = await createService("web", [MX_GOOGLE, JOB_POST]);
-    const newer = await company("newer.example");
-    const older = await company("older.example");
-    const richer = await company("richer.example", [{ signal: MX }, { signal: JOB }]);
-    await insertFit(newer.id, svc, { createdAt: daysAgo(1) });
-    await insertFit(older.id, svc, { createdAt: daysAgo(2) });
-    await insertFit(richer.id, svc, { createdAt: daysAgo(3) });
-    const queue = await listLeads(db, {}, now);
-    expect(queue.items.map((i) => i.domain)).toEqual([
-      "richer.example",
-      "newer.example",
-      "older.example",
-    ]);
-  });
-
-  test("under a service filter score, top service and willy's status come from that service alone", async () => {
-    const a = await createService("alpha");
-    const b = await createService("beta", [JOB_POST], { llmThreshold: 5 });
-    const both = await company("both.example", [{ signal: MX }, { signal: JOB }]);
-    await insertFit(both.id, a, { score: 90 });
-    await insertFit(both.id, b, { score: 40 });
-    const onlyA = await company("onlya.example");
-    await insertFit(onlyA.id, a, { score: 70 });
-
-    const underB = await listLeads(db, { service: "beta", status: ["ready", "new"] }, now);
-    expect(underB.items.map((i) => i.domain)).toEqual(["both.example", "onlya.example"]);
-    expect(underB.items[1]).toMatchObject({
-      status: "new",
-      statusReason: "no_service_passes",
-      score: null,
-    });
-    expect(underB.items[0]).toMatchObject({
-      status: "new",
-      statusReason: "below_cutoff",
-      score: 40,
-      topService: { slug: "beta" },
-    });
-    const overall = await listLeads(db, {}, now);
-    expect(overall.items.find((i) => i.domain === "both.example")).toMatchObject({
-      status: "ready",
-      score: 90,
-      topService: { slug: "alpha" },
-    });
-    const filtered = await listLeads(db, { service: "beta", status: ["ready"] }, now);
-    expect(filtered.items).toEqual([]);
-    expect(filtered.counts).toEqual(overall.counts);
-
-    await transitionLead(db, onlyA.id, { to: "contacted", services: ["alpha"] }, now);
-    const moved = await listLeads(db, { service: "beta", status: ["contacted"] }, now);
-    expect(moved.items.map((i) => [i.domain, i.status])).toEqual([["onlya.example", "contacted"]]);
-  });
-
-  test("unscored leads sort after scored ones", async () => {
-    const svc = await createService("web");
-    const waiting = await company("waiting.example");
-    const scored = await company("scored.example");
-    await insertFit(scored.id, svc, { score: 10 });
-    const queue = await listLeads(db, { status: ["new"] }, now);
-    expect(queue.items.map((i) => i.companyId)).toEqual([scored.id, waiting.id]);
   });
 });
 

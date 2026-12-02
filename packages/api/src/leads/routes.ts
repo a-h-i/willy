@@ -3,16 +3,13 @@ import {
   FlagCountsSchema,
   LeadCardPageSchema,
   LeadDetailSchema,
-  LeadListSchema,
   LeadStatusSchema,
   LeadSummarySchema,
   OlderIncludeSchema,
-  RegionSchema,
   RequalifyResultSchema,
   TransitionPageSchema,
   TransitionRequestSchema,
   TransitionSchema,
-  VerdictSchema,
 } from "@willy/shared";
 import { eq, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
@@ -36,7 +33,7 @@ import {
 import { listTransitions } from "./history";
 import { transitionLead } from "./lifecycle";
 import { leadSummary, listContacted, listInTalks, listOlder, listReady } from "./lists";
-import { getLead, listLeads } from "./read";
+import { getLead } from "./read";
 
 const json = <T extends z.ZodType>(description: string, schema: T) => ({
   description,
@@ -49,18 +46,6 @@ const body = <T extends z.ZodType>(schema: T) => ({
 const ParamsSchema = z.object({ companyId: z.uuid() });
 const notFound = json("Lead or service not found", ErrorSchema);
 const conflict = json("The action is not allowed in the lead's state", ErrorSchema);
-
-const QuerySchema = z.object({
-  service: z.string().optional(),
-  region: RegionSchema.optional(),
-  status: z
-    .string()
-    .transform((s) => s.split(","))
-    .pipe(z.array(LeadStatusSchema).min(1))
-    .optional(),
-  reason: VerdictSchema.optional(),
-  cursor: z.string().optional(),
-});
 
 const SearchQuerySchema = z.object({
   q: z.preprocess(
@@ -111,13 +96,6 @@ const summaryRoute = createRoute({
   path: "/leads/summary",
   request: { query: SummaryQuerySchema },
   responses: { 200: json("Counts for the board", LeadSummarySchema), 400: invalidRequestResponse },
-});
-
-const listRoute = createRoute({
-  method: "get",
-  path: "/leads",
-  request: { query: QuerySchema },
-  responses: { 200: json("The queue", LeadListSchema), 400: invalidRequestResponse },
 });
 
 const detailRoute = createRoute({
@@ -200,8 +178,6 @@ const flagCountsRoute = createRoute({
 /** Dashboard routes for the lead queue, a lead's detail, its moves and its actions. */
 export function leadRoutes(db: Db, now: () => Date = () => new Date()) {
   return newRouter()
-
-    .openapi(listRoute, async (c) => c.json(await listLeads(db, c.req.valid("query"), now()), 200))
 
     .openapi(readyRoute, async (c) => c.json(await listReady(db, c.req.valid("query"), now()), 200))
 

@@ -3,15 +3,11 @@ import {
   type Factor,
   type FitView,
   type LeadDetail,
-  type LeadList,
-  type LeadRow,
   type LeadStatus,
-  type Region,
   type RuleMatchView,
   type Signal,
   SignalSchema,
   type StatusReason,
-  type Verdict,
 } from "@willy/shared";
 import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { companyDetail, signalFromRow } from "../companies/detail";
@@ -35,7 +31,6 @@ import {
   assess,
   attachLabels,
   type CompanyData,
-  headline,
   loadCompanies,
   snapshotOf,
 } from "./assess";
@@ -44,9 +39,6 @@ import { probablyColdSql } from "./lists";
 import { type FitRow, type FitState, isPageKey, type RuleResult } from "./rank";
 
 type ServiceRow = typeof services.$inferSelect;
-
-const DEFAULT_LIMIT = 50;
-const MAX_LIMIT = 100;
 
 export interface FeedbackContext {
   status: LeadStatus;
@@ -74,87 +66,6 @@ function statusOf(
 ): { status: LeadStatus; reason: StatusReason } {
   if (serviceAssessment && !data.stored.userActedAt) return serviceAssessment.verdict;
   return { status: data.stored.status, reason: data.stored.reason };
-}
-
-function toRow(
-  data: CompanyData,
-  a: Assessment,
-  { status, reason }: ReturnType<typeof statusOf>,
-  serviceOf: Map<string, ServiceRow>,
-): LeadRow {
-  const top = a.topFit ? serviceOf.get(a.topFit.serviceId) : undefined;
-  return {
-    companyId: data.id,
-    name: data.name,
-    domain: data.domain,
-    status,
-    statusReason: reason,
-    score: a.score,
-    topService: top ? { slug: top.slug, name: top.name } : null,
-    breakdown: a.breakdown,
-    rationale: a.topFit ? headline(a.topFit.rationale) : null,
-    region: data.facts.region ?? null,
-    fitAt: a.topFit?.createdAt.toISOString() ?? null,
-  };
-}
-
-export interface LeadQuery {
-  service?: string;
-  region?: Region;
-  status?: LeadStatus[];
-  reason?: Verdict;
-  cursor?: string;
-  limit?: number;
-}
-
-/** The queue: leads ordered by score and filtered by status, verdict, region and service; under a service filter the score, the top service and, while no user has acted, the status come from that service alone; `counts` of new leads by verdict stay global. */
-export async function listLeads(db: DbOrTx, q: LeadQuery, now: Date): Promise<LeadList> {
-  const [weights, catalog, all] = await Promise.all([
-    getRankingWeights(db),
-    db.select().from(services),
-    loadCompanies(db),
-  ]);
-  const serviceOf = new Map(catalog.map((s) => [s.id, s]));
-  const onlyService = q.service ? catalog.find((s) => s.slug === q.service)?.id : undefined;
-  const statuses: LeadStatus[] = q.status ?? (q.reason ? ["new"] : ["ready", "new"]);
-
-  const counts = { below_cutoff: 0, llm_disqualified: 0, no_service_passes: 0 };
-  const entries: { data: CompanyData; a: Assessment; status: ReturnType<typeof statusOf> }[] = [];
-  for (const data of all) {
-    const overall = statusOf(data);
-    if (overall.status === "new" && overall.reason) counts[overall.reason] += 1;
-    if (q.service && !(onlyService && data.results.some((r) => r.serviceId === onlyService))) {
-      continue;
-    }
-    if (q.region && data.facts.region !== q.region) continue;
-    const a = assess(data, catalog, weights, now, onlyService);
-    const status = onlyService ? statusOf(data, a) : overall;
-    if (!statuses.includes(status.status)) continue;
-    if (q.reason && status.reason !== q.reason) continue;
-    entries.push({ data, a, status });
-  }
-  entries.sort(
-    (x, y) =>
-      Number(x.a.score === null) - Number(y.a.score === null) ||
-      (y.a.score ?? 0) - (x.a.score ?? 0) ||
-      y.a.ruleScore - x.a.ruleScore ||
-      y.a.newestFitAt - x.a.newestFitAt ||
-      x.data.id.localeCompare(y.data.id),
-  );
-  const limit = Math.min(q.limit ?? DEFAULT_LIMIT, MAX_LIMIT);
-  const offset = Math.max(0, Number.parseInt(q.cursor ?? "0", 10) || 0);
-  const page = entries.slice(offset, offset + limit);
-  await attachLabels(
-    db,
-    page.map((e) => e.data),
-  );
-  return {
-    items: page.map(({ data, status }) =>
-      toRow(data, assess(data, catalog, weights, now, onlyService), status, serviceOf),
-    ),
-    nextCursor: offset + limit < entries.length ? String(offset + limit) : null,
-    counts,
-  };
 }
 
 function snapshotSignal(snap: Extract<CitationSnapshot, { source: "signal" }>): Signal {

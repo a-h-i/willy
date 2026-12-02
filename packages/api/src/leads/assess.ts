@@ -3,7 +3,6 @@ import {
   citationLabels,
   companyFacts,
   type Factor,
-  type LeadRow,
   type LeadStatus,
   type Verdict,
   type Why,
@@ -258,12 +257,6 @@ export function whyOf(rationale: FitSentence[]): Why | null {
   }
   const first = rationale[0];
   return first ? { text: first.text, uncited: true, label: null, key: null } : null;
-}
-
-/** The first cited rationale sentence, else the first sentence marked uncited. */
-export function headline(rationale: FitSentence[]): LeadRow["rationale"] {
-  const why = whyOf(rationale);
-  return why ? { text: why.text, uncited: why.uncited } : null;
 }
 
 export interface LeadAssessment {

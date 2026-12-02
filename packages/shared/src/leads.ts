@@ -104,32 +104,6 @@ export const ServiceEvaluationViewSchema = z.object({
 });
 export type ServiceEvaluationView = z.infer<typeof ServiceEvaluationViewSchema>;
 
-export const LeadRowSchema = z.object({
-  companyId: z.uuid(),
-  name: z.string(),
-  domain: z.string(),
-  status: LeadStatusSchema,
-  statusReason: StatusReasonSchema,
-  score: z.number().nullable(),
-  topService: z.object({ slug: z.string(), name: z.string() }).nullable(),
-  breakdown: z.array(FactorSchema),
-  rationale: z.object({ text: z.string(), uncited: z.boolean() }).nullable(),
-  region: RegionSchema.nullable(),
-  fitAt: z.iso.datetime().nullable(),
-});
-export type LeadRow = z.infer<typeof LeadRowSchema>;
-
-export const LeadListSchema = z.object({
-  items: z.array(LeadRowSchema),
-  nextCursor: z.string().nullable(),
-  counts: z.object({
-    below_cutoff: z.number().int(),
-    llm_disqualified: z.number().int(),
-    no_service_passes: z.number().int(),
-  }),
-});
-export type LeadList = z.infer<typeof LeadListSchema>;
-
 export const LeadDetailSchema = z.object({
   company: CompanyDetailSchema,
   status: LeadStatusSchema,
