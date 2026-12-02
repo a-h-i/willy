@@ -131,6 +131,27 @@ export async function createFirstUser(
   });
 }
 
+/** Creates a session while holding the user's row, when they are enabled and their hash is still `passwordHash`; null otherwise. */
+async function createSessionIfUnchanged(
+  db: Db,
+  userId: string,
+  passwordHash: string,
+  now: Date,
+): Promise<string | null> {
+  return db.transaction(async (tx) => {
+    const [current] = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(
+        and(eq(users.id, userId), eq(users.passwordHash, passwordHash), isNull(users.disabledAt)),
+      )
+      .for("share");
+    if (!current) return null;
+    const { token } = await createSession(tx, userId, now);
+    return token;
+  });
+}
+
 export interface AuthDeps {
   setupCode: string;
   passwordCost?: PasswordCost;
@@ -229,7 +250,11 @@ export function authRoutes(
         }
         throw err;
       }
-      if (!user || !valid || user.disabledAt) {
+      const token =
+        user && valid && !user.disabledAt
+          ? await createSessionIfUnchanged(db, user.id, user.passwordHash, at)
+          : null;
+      if (!user || !token) {
         recordSignIn(SignInOutcome.Invalid);
         throttle.failed(email, at);
         c.var.log.warn({ reason: "invalid" }, "sign-in failed");
@@ -237,7 +262,6 @@ export function authRoutes(
       }
       recordSignIn(SignInOutcome.Success);
       throttle.succeeded(email);
-      const { token } = await createSession(db, user.id, at);
       await replaceSession(c, token);
       c.var.log.info({ userId: user.id }, "signed in");
       return c.json(toMe(user), 200);

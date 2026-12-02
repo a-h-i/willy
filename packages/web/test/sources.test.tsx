@@ -243,6 +243,21 @@ describe("sources section", () => {
     const interval = form.getByLabelText("Interval (hours)");
     await waitFor(() => expect(interval.getAttribute("aria-invalid")).toBe("true"));
     expect(document.activeElement).toBe(interval);
+    expect(form.getByText("Enter hours from 0.02 to 8760.")).toBeTruthy();
+    expect(fake.sources[":id"].$put).not.toHaveBeenCalled();
+  });
+
+  test("an interval over a year is reported in hours", async () => {
+    const fake = fakeSources(() => [source()]);
+    renderWithClient(<SourcesSection />, fake);
+    const user = userEvent.setup();
+
+    const form = await openEditForm(user, "YC directory");
+    await user.clear(form.getByLabelText("Interval (hours)"));
+    await user.type(form.getByLabelText("Interval (hours)"), "9000");
+    await user.click(form.getByRole("button", { name: "Save" }));
+
+    expect(await form.findByText("Enter hours from 0.02 to 8760.")).toBeTruthy();
     expect(fake.sources[":id"].$put).not.toHaveBeenCalled();
   });
 

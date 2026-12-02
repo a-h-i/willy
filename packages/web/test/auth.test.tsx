@@ -436,7 +436,7 @@ describe("the gate keeps hold of the cache, the page and the address", () => {
     await screen.findByRole("heading", { name: "Sign in" });
     const polls = fake.status.mock.calls.length;
     const calls = ticks.mock.calls.length;
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 150)));
     expect(ticks.mock.calls.length).toBe(calls);
     expect(fake.status.mock.calls.length).toBe(polls);
   });

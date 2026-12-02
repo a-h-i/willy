@@ -15,7 +15,7 @@ import { type AppliedJob, appliers } from "../src/jobs/appliers";
 import type { Tx } from "../src/jobs/queue";
 import type { ObjectStore } from "../src/storage/store";
 
-const TEST_URL =
+export const TEST_URL =
   process.env.TEST_DATABASE_URL ?? "postgres://willy:willy@localhost:55433/willy_test";
 
 /** A qualify base prompt as a worker reports it. */

@@ -278,6 +278,58 @@ describe("sign-in", () => {
     }
   });
 
+  /** An app whose password check runs `between` after verifying and before the sign-in goes on. */
+  async function appVerifyingThen(between: () => Promise<unknown>) {
+    const real = passwordWork();
+    const passwords = {
+      ...real,
+      verifyPassword: async (password: string, hash: string) => {
+        const valid = await real.verifyPassword(password, hash);
+        await between();
+        return valid;
+      },
+    };
+    ({ app, db } = await blankApp({ setupCode: CODE, now: () => NOW, passwords }));
+    await setUp();
+    await db.delete(sessions);
+  }
+
+  test("a password reset committed between the check and the session refuses the sign-in like a wrong password", async () => {
+    await appVerifyingThen(() =>
+      db.update(users).set({ passwordHash: "$argon2id$reset-by-a-teammate" }),
+    );
+    const res = await login(LINDA.email, LINDA.password);
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ error: "invalid_credentials" });
+    expect(res.headers.get("set-cookie")).toBeNull();
+    expect(await sessionCount()).toBe(0);
+  });
+
+  test("a disable committed between the check and the session refuses the sign-in like a wrong password", async () => {
+    await appVerifyingThen(() => db.update(users).set({ disabledAt: NOW }));
+    const res = await login(LINDA.email, LINDA.password);
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ error: "invalid_credentials" });
+    expect(res.headers.get("set-cookie")).toBeNull();
+    await db.update(users).set({ disabledAt: null });
+    expect(await sessionCount()).toBe(0);
+  });
+
+  test("a sign-in waits for a password reset in flight and is refused once it commits", async () => {
+    await setUp();
+    await db.delete(sessions);
+    const held = await heldTransaction(db, (tx) =>
+      tx.update(users).set({ passwordHash: "$argon2id$reset-by-a-teammate" }),
+    );
+    const signIn = Promise.resolve(login(LINDA.email, LINDA.password));
+    await lockWaits(db, 1, signIn);
+    held.release();
+    await held.done;
+    const res = await signIn;
+    expect(res.status).toBe(401);
+    expect(await sessionCount()).toBe(0);
+  });
+
   test("signing in with an older session's cookie deletes that session", async () => {
     const older = cookieOf(await setUp());
     const res = await login(LINDA.email, LINDA.password, older);

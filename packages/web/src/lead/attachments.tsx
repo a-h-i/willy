@@ -104,7 +104,7 @@ export function Attachments({ companyId }: { companyId: string }) {
       card.focus({ preventScroll: true, focusVisible: true } as FocusOptions);
       setWanted(null);
     } else if (files.hasNextPage) {
-      void files.fetchNextPage();
+      void files.fetchNextPage({ cancelRefetch: false });
     } else {
       setWanted(null);
     }

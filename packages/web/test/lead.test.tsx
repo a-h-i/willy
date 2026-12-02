@@ -174,6 +174,31 @@ describe("lead page", () => {
     expect(fake.leads[":companyId"].log.$get.mock.calls.length).toBe(logBefore);
   });
 
+  test("a failed refetch keeps the page and the half-written note, and says the lead could not be refreshed", async () => {
+    const fake = fakeLead([detail()]);
+    renderLead(fake);
+    await header();
+    const bar = within(screen.getByRole("form", { name: "Add an entry" }));
+    const user = userEvent.setup();
+    await user.type(bar.getByRole("textbox", { name: "Note" }), "Called the CTO");
+    fake.leads[":companyId"].$get.mockImplementation(async () => reply(500));
+
+    window.dispatchEvent(new Event("visibilitychange"));
+
+    expect(await screen.findByText("Could not refresh the lead.")).toBeTruthy();
+    expect(screen.queryByText("Could not load the lead.")).toBeNull();
+    expect((bar.getByRole("textbox", { name: "Note" }) as HTMLTextAreaElement).value).toBe(
+      "Called the CTO",
+    );
+  });
+
+  test("a lead that cannot be loaded at all shows the error", async () => {
+    const fake = fakeLead([detail()]);
+    fake.leads[":companyId"].$get.mockImplementation(async () => reply(500));
+    renderLead(fake);
+    expect(await screen.findByText("Could not load the lead.")).toBeTruthy();
+  });
+
   test("the status log shows willy's and users' entries with services, verdicts and reasons, newest first, and loads more", async () => {
     const page1 = {
       items: [

@@ -287,6 +287,28 @@ describe("the attachments panel", () => {
     expect(fake.leads[":companyId"].attachments.$get).toHaveBeenCalledTimes(2);
   });
 
+  test("a slow later page is asked for once while the panel re-renders", async () => {
+    const attachment = file({ filename: "old-contract.png" });
+    const fake = fakeLead(
+      [contactedLead()],
+      [page([note({ attachments: [attachment] })])],
+      [page([file({ filename: "new.png" })], "next", 2), page([attachment], null, 2)],
+    );
+    const get = fake.leads[":companyId"].attachments.$get;
+    const calls = mock(async (request?: unknown) => {
+      const query = (request as { query?: { cursor?: string } } | undefined)?.query;
+      if (query?.cursor) await new Promise((resolve) => setTimeout(resolve, 100));
+      return get(request);
+    });
+    fake.leads[":companyId"].attachments.$get = calls;
+    renderLead(fake);
+    const user = userEvent.setup();
+    const entries = within(await screen.findByRole("region", { name: "Entries" }));
+    await user.click(await entries.findByRole("link", { name: /old-contract\.png/ }));
+    await (await panel()).findByRole("link", { name: /^old-contract\.png/ });
+    expect(calls).toHaveBeenCalledTimes(2);
+  });
+
   test("the panel stops listening for file pills once it is gone", async () => {
     const removed: string[] = [];
     const remove = window.removeEventListener;

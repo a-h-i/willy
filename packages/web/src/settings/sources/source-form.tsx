@@ -128,6 +128,8 @@ const FILTER_KEYS = [
   "excludeStatuses",
 ] as const;
 
+const INTERVAL_MESSAGE = "Enter hours from 0.02 to 8760.";
+
 /** Validates the edit form; returns a PUT body of only the changed fields, or the issues. */
 function validateEdit(kind: Kind, f: EditState, initial: EditState) {
   const config = SourceConfigSchemas[kind].safeParse(configCandidate(kind, f));
@@ -148,7 +150,11 @@ function validateEdit(kind: Kind, f: EditState, initial: EditState) {
     ...(config.success
       ? []
       : config.error.issues.map((i) => ({ ...i, path: ["config", ...i.path] }))),
-    ...(body.success ? [] : body.error.issues),
+    ...(body.success
+      ? []
+      : body.error.issues.map((i) =>
+          i.path[0] === "intervalMinutes" ? { ...i, message: INTERVAL_MESSAGE } : i,
+        )),
   ];
   if (issues.length > 0 || !body.success || !config.success) return { issues };
 

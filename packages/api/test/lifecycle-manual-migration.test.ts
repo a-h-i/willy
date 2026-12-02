@@ -1,11 +1,15 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { asc, eq, sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/postgres-js";
+import postgres from "postgres";
 import type { Db } from "../src/db/client";
+import * as schema from "../src/db/schema";
 import { companies, feedbackEvents, leads, leadTransitions } from "../src/db/schema";
-import { resetDb, testDb } from "./helpers";
+import { TEST_URL, testDb } from "./helpers";
 
+let shared: Db;
 let db: Db;
 
 const DRIZZLE = join(import.meta.dir, "../drizzle");
@@ -20,22 +24,6 @@ async function runMigration() {
   const text = await Bun.file(join(DRIZZLE, file)).text();
   for (const statement of text.split("--> statement-breakpoint")) {
     await db.execute(sql.raw(statement));
-  }
-}
-
-/** Runs `body` with the milestone-3 manual columns back on `leads`, dropping them afterwards. */
-async function withManualColumns(body: () => Promise<void>) {
-  await db.execute(sql`ALTER TABLE leads
-    ADD COLUMN IF NOT EXISTS manual_status text,
-    ADD COLUMN IF NOT EXISTS manual_reason text,
-    ADD COLUMN IF NOT EXISTS manual_status_at timestamptz`);
-  try {
-    await body();
-  } finally {
-    await db.execute(sql`ALTER TABLE leads
-      DROP COLUMN IF EXISTS manual_status,
-      DROP COLUMN IF EXISTS manual_reason,
-      DROP COLUMN IF EXISTS manual_status_at`);
   }
 }
 
@@ -72,92 +60,118 @@ const historyOf = (companyId: string) =>
     .where(eq(leadTransitions.companyId, companyId))
     .orderBy(asc(leadTransitions.at));
 
+const SCRATCH = sql.identifier(`manual_migration_${process.pid}`);
+const TABLES = ["companies", "leads", "lead_transitions", "feedback_events"].map((t) =>
+  sql.identifier(t),
+);
+
+/** Copies of the tables the migration touches in a scratch schema, with the milestone-3 manual columns back on `leads`; `db` sees them first. */
+beforeAll(async () => {
+  shared = await testDb();
+  await shared.execute(sql`DROP SCHEMA IF EXISTS ${SCRATCH} CASCADE`);
+  await shared.execute(sql`CREATE SCHEMA ${SCRATCH}`);
+  for (const table of TABLES) {
+    await shared.execute(
+      sql`CREATE TABLE ${SCRATCH}.${table} (LIKE public.${table} INCLUDING ALL)`,
+    );
+  }
+  await shared.execute(sql`ALTER TABLE ${SCRATCH}.leads
+    ADD COLUMN manual_status text,
+    ADD COLUMN manual_reason text,
+    ADD COLUMN manual_status_at timestamptz`);
+  const client = postgres(TEST_URL, {
+    onnotice: () => {},
+    connection: { search_path: `manual_migration_${process.pid}, public` },
+  });
+  db = drizzle(client, { schema });
+});
+
+afterAll(async () => {
+  await db.$client.end();
+  await shared.execute(sql`DROP SCHEMA IF EXISTS ${SCRATCH} CASCADE`);
+});
+
 beforeEach(async () => {
-  db = await testDb();
-  await resetDb(db);
+  await db.execute(sql`TRUNCATE ${sql.join(TABLES, sql`, `)}`);
 });
 
 describe("lead_lifecycle_manual migration", () => {
-  test("a manual not-a-fit lead becomes disqualified with its reason, its time and a user history row", () =>
-    withManualColumns(async () => {
-      const loman = await lead("loman.example", { status: "not_a_fit", reason: "too small" });
-      const untouched = await lead("wagner.example");
+  test("a manual not-a-fit lead becomes disqualified with its reason, its time and a user history row", async () => {
+    const loman = await lead("loman.example", { status: "not_a_fit", reason: "too small" });
+    const untouched = await lead("wagner.example");
 
-      await runMigration();
+    await runMigration();
 
-      expect(await leadOf(loman)).toMatchObject({
-        status: "disqualified",
-        statusReason: null,
-        statusAt: DECIDED,
-        userActedAt: DECIDED,
-      });
-      const history = await historyOf(loman);
-      expect(history.map((h) => [h.fromStatus, h.toStatus, h.actor, h.reason, h.at])).toEqual([
-        [null, "new", "willy", null, FIRST_SEEN],
-        ["new", "disqualified", "user", "too small", DECIDED],
-      ]);
-      expect(await leadOf(untouched)).toMatchObject({
-        status: "new",
-        statusAt: FIRST_SEEN,
-        userActedAt: null,
-      });
-      expect(await historyOf(untouched)).toHaveLength(1);
-    }));
+    expect(await leadOf(loman)).toMatchObject({
+      status: "disqualified",
+      statusReason: null,
+      statusAt: DECIDED,
+      userActedAt: DECIDED,
+    });
+    const history = await historyOf(loman);
+    expect(history.map((h) => [h.fromStatus, h.toStatus, h.actor, h.reason, h.at])).toEqual([
+      [null, "new", "willy", null, FIRST_SEEN],
+      ["new", "disqualified", "user", "too small", DECIDED],
+    ]);
+    expect(await leadOf(untouched)).toMatchObject({
+      status: "new",
+      statusAt: FIRST_SEEN,
+      userActedAt: null,
+    });
+    expect(await historyOf(untouched)).toHaveLength(1);
+  });
 
-  test("do not contact keeps its time", () =>
-    withManualColumns(async () => {
-      const loman = await lead("loman.example", { status: "do_not_contact", reason: null });
+  test("do not contact keeps its time", async () => {
+    const loman = await lead("loman.example", { status: "do_not_contact", reason: null });
 
-      await runMigration();
+    await runMigration();
 
-      expect(await leadOf(loman)).toMatchObject({
-        status: "do_not_contact",
-        statusAt: DECIDED,
-        userActedAt: DECIDED,
-      });
-      expect((await historyOf(loman)).map((h) => [h.toStatus, h.actor, h.at])).toEqual([
-        ["new", "willy", FIRST_SEEN],
-        ["do_not_contact", "user", DECIDED],
-      ]);
-    }));
+    expect(await leadOf(loman)).toMatchObject({
+      status: "do_not_contact",
+      statusAt: DECIDED,
+      userActedAt: DECIDED,
+    });
+    expect((await historyOf(loman)).map((h) => [h.toStatus, h.actor, h.at])).toEqual([
+      ["new", "willy", FIRST_SEEN],
+      ["do_not_contact", "user", DECIDED],
+    ]);
+  });
 
-  test("feedback kind not_a_fit becomes disqualified and an event's context JSON is unchanged", () =>
-    withManualColumns(async () => {
-      const loman = await lead("loman.example");
-      await db.execute(sql`INSERT INTO feedback_events (company_id, kind, reason, context)
+  test("feedback kind not_a_fit becomes disqualified and an event's context JSON is unchanged", async () => {
+    const loman = await lead("loman.example");
+    await db.execute(sql`INSERT INTO feedback_events (company_id, kind, reason, context)
         VALUES
           (${loman}, 'not_a_fit', 'too small', ${JSON.stringify(CONTEXT)}::jsonb),
           (${loman}, 'clear_status', NULL, ${JSON.stringify(CONTEXT)}::jsonb)`);
 
-      await runMigration();
+    await runMigration();
 
-      const events = await db
-        .select({ kind: feedbackEvents.kind, context: feedbackEvents.context })
-        .from(feedbackEvents)
-        .orderBy(asc(feedbackEvents.kind));
-      expect(events).toEqual([
-        { kind: "clear_status", context: CONTEXT },
-        { kind: "disqualified", context: CONTEXT },
-      ]);
-    }));
+    const events = await db
+      .select({ kind: feedbackEvents.kind, context: feedbackEvents.context })
+      .from(feedbackEvents)
+      .orderBy(asc(feedbackEvents.kind));
+    expect(events).toEqual([
+      { kind: "clear_status", context: CONTEXT },
+      { kind: "disqualified", context: CONTEXT },
+    ]);
+  });
 
-  test("running it twice changes nothing more", () =>
-    withManualColumns(async () => {
-      const loman = await lead("loman.example", { status: "not_a_fit", reason: "too small" });
-      await runMigration();
-      const later = new Date("2026-11-25T08:00:00.000Z");
-      await db
-        .update(leads)
-        .set({ status: "contacted", statusAt: later })
-        .where(eq(leads.companyId, loman));
+  test("running it twice changes nothing more", async () => {
+    const loman = await lead("loman.example", { status: "not_a_fit", reason: "too small" });
+    await runMigration();
+    const later = new Date("2026-11-25T08:00:00.000Z");
+    await db
+      .update(leads)
+      .set({ status: "contacted", statusAt: later })
+      .where(eq(leads.companyId, loman));
 
-      await runMigration();
+    await runMigration();
 
-      expect(await leadOf(loman)).toMatchObject({
-        status: "contacted",
-        statusAt: later,
-        userActedAt: DECIDED,
-      });
-      expect(await historyOf(loman)).toHaveLength(2);
-    }));
+    expect(await leadOf(loman)).toMatchObject({
+      status: "contacted",
+      statusAt: later,
+      userActedAt: DECIDED,
+    });
+    expect(await historyOf(loman)).toHaveLength(2);
+  });
 });

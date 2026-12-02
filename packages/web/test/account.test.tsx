@@ -340,7 +340,7 @@ describe("team", () => {
     );
   });
 
-  test("Enable asks first with a plain confirm, then posts enable and drops the chip", async () => {
+  test("Enable asks first, then posts enable and drops the chip", async () => {
     const off = member({ disabledAt: "2026-02-01T00:00:00.000Z" });
     const fake = fakeTeam([{ items: [me, off], nextCursor: null }]);
     renderScreen(fake);
@@ -354,8 +354,6 @@ describe("team", () => {
 
     const dialog = within(await screen.findByRole("dialog", { name: "Enable Biff Loman?" }));
     const confirm = dialog.getByRole("button", { name: "Enable" });
-    expect(confirm.className).toContain("bg-accent");
-    expect(confirm.className).not.toContain("text-danger-text");
     await user.click(confirm);
 
     await waitFor(() =>

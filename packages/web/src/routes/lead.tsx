@@ -39,12 +39,15 @@ function LeadView({ id }: { id: string }) {
     [lead.data, moves, lead.dataUpdatedAt],
   );
 
-  if (lead.isError) return <p className="text-danger-text">Could not load the lead.</p>;
+  if (lead.isError && lead.data === undefined) {
+    return <p className="text-danger-text">Could not load the lead.</p>;
+  }
   if (data === null) return <LeadNotFound />;
   if (!data) return null;
 
   return (
     <div className="flex flex-col gap-6">
+      {lead.isError && <p className="m-0 text-danger-text">Could not refresh the lead.</p>}
       <LeadHeader lead={data} />
       <LifecycleBar
         segments={data.lifecycle}
