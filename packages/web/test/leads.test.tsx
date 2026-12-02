@@ -653,10 +653,14 @@ describe("leads page", () => {
     expect(screen.getByRole("link", { name: "Open System" })).toBeTruthy();
   });
 
-  test("empty In talks and Older columns show their copy", async () => {
+  test("empty Contacted, In talks and Older columns show their copy", async () => {
     renderLeads(fakeLeads({}));
     expect(await screen.findByText("Nobody's talking yet. Keep your shoes shined.")).toBeTruthy();
-    expect(screen.getByText("Nothing closed yet.")).toBeTruthy();
+    expect(screen.getByText("No one contacted yet. The territory's wide open.")).toBeTruthy();
+    expect(screen.getByText("Mark a ready lead contacted and it moves here.")).toBeTruthy();
+    expect(
+      screen.getByText("Nothing closed yet. Every order starts with a knock on the door."),
+    ).toBeTruthy();
   });
 });
 

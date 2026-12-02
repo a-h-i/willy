@@ -7,7 +7,7 @@ import {
   ServiceSlugSchema,
   SourceIdSchema,
 } from "@willy/shared";
-import { Archive, List, MessageSquare } from "lucide-react";
+import { Archive, List, MessageSquare, Send } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { AUTH_KEY, useAuth, useSessionLocked } from "../auth/use-auth";
 import { useClient } from "../client-context";
@@ -342,9 +342,13 @@ export function LeadsScreen() {
                   <BoardCard key={lead.companyId} lead={lead} />
                 ))}
                 {contacted.isSuccess && contactedRows.length === 0 && (
-                  <p className="m-0 px-2 text-caption text-ink-muted">
-                    {q ? "No matches." : "No one contacted yet."}
-                  </p>
+                  <Card className="bg-transparent p-3 shadow-none">
+                    <EmptyState
+                      icon={Send}
+                      title={q ? "No matches." : "No one contacted yet. The territory's wide open."}
+                      hint={q ? undefined : "Mark a ready lead contacted and it moves here."}
+                    />
+                  </Card>
                 )}
                 {contacted.hasNextPage &&
                   LOAD_MORE(
@@ -417,7 +421,11 @@ export function LeadsScreen() {
                 <div className="p-4">
                   <EmptyState
                     icon={Archive}
-                    title={q ? "No closed leads match." : "Nothing closed yet."}
+                    title={
+                      q
+                        ? "No closed leads match."
+                        : "Nothing closed yet. Every order starts with a knock on the door."
+                    }
                     hint={q ? undefined : "Won, lost and cold leads collect here."}
                   />
                 </div>
