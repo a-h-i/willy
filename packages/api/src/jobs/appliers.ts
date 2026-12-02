@@ -9,6 +9,7 @@ import {
   applyPages,
   applySubdomains,
 } from "../enrich/appliers";
+import { applyStep } from "../flows/steps";
 import type { IssueRecorder } from "../issues/record";
 import { applyQualifyFit } from "../qualify/applier";
 import type { Tx } from "./queue";
@@ -18,6 +19,8 @@ export interface AppliedJob {
   type: string;
   payload: unknown;
   result: unknown;
+  flowNode: string | null;
+  companyId: string | null;
 }
 
 export type AfterCommit = () => void | Promise<void>;
@@ -55,4 +58,5 @@ export const appliers: Record<JobType, Applier> = {
   enrich_jobs: applyJobs,
   enrich_github: applyGithub,
   qualify_fit: applyQualifyFit,
+  wikidata_lookup: applyStep,
 };

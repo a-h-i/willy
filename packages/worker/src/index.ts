@@ -4,7 +4,7 @@ import { createLogger } from "@willy/shared/log";
 import { version } from "../package.json";
 import { loadConfig } from "./config";
 import { createCooldowns } from "./cooldowns";
-import { handlers } from "./handlers";
+import { handlers, withSteps } from "./handlers";
 import { basePromptsFor, withQualifyFit } from "./handlers/qualify-fit";
 import { discoverLlm } from "./llm/capabilities";
 import { DEFAULT_OLLAMA_URL, ollamaProvider } from "./llm/ollama";
@@ -41,7 +41,11 @@ const cooldowns = createCooldowns({
   onStart: (e) => void report(quotaReport(e)),
 });
 
-const qualifyHandlers = withQualifyFit(handlers, { ollama }, llm.capabilities);
+const qualifyHandlers = withQualifyFit(
+  withSteps(handlers, { cooldowns }),
+  { ollama },
+  llm.capabilities,
+);
 const outcome = await runWorker(config, {
   logger,
   signal: ctl.signal,

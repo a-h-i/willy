@@ -6,7 +6,7 @@ import { OrgDataSchema } from "./findings";
 import { DossierSchema, FitOutputSchema } from "./fits";
 import { type LlmTask, llmTaskRequirement, ResolvedLlmTaskSchema } from "./llm";
 import { SourceConfigSchemas } from "./plugins";
-import { PageKindSchema, SignalSchema } from "./signals";
+import { LeaderRoleSchema, PageKindSchema, SignalSchema } from "./signals";
 
 const SignalsSchema = z.array(SignalSchema).max(500);
 
@@ -123,7 +123,30 @@ export const JOBS = {
     llmTask: "qualify",
     maxAttempts: 3,
   }),
+  wikidata_lookup: defineJob({
+    type: "wikidata_lookup",
+    payload: z.object({ domain: z.string() }),
+    result: z.object({
+      item: z
+        .object({
+          id: z.string().regex(/^Q\d+$/),
+          employees: z.number().int().nonnegative().optional(),
+          employeesAsOf: z.iso.date().optional(),
+          inception: z.string().max(40).optional(),
+          hqCountry: z
+            .string()
+            .regex(/^[A-Z]{2}$/)
+            .optional(),
+          leaders: z.array(z.object({ name: z.string().max(120), role: LeaderRoleSchema })).max(5),
+        })
+        .nullable(),
+    }),
+    requires: ["net"],
+    maxAttempts: 3,
+  }),
 };
+
+export type WikidataLookupResult = z.infer<typeof JOBS.wikidata_lookup.result>;
 
 export type QualifyFitPayload = z.infer<typeof JOBS.qualify_fit.payload>;
 export type QualifyFitResult = z.infer<typeof JOBS.qualify_fit.result>;

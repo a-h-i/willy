@@ -191,6 +191,8 @@ describe("source run applier", () => {
       type: "source_run",
       payload: { sourceId: src, kind: "yc", config: {} },
       result: { candidates: [cand("Acme", "acme.com"), cand("Beta", "beta.io")] },
+      flowNode: null,
+      companyId: null,
     };
 
     await db.transaction((tx) => applierOf("source_run")(tx, job, t));

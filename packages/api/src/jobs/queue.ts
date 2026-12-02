@@ -24,6 +24,8 @@ export interface CompletedJob {
   type: string;
   payload: unknown;
   result: unknown;
+  flowNode: string | null;
+  companyId: string | null;
 }
 
 /** A job attempt that ended without a result; `failed` when the job will not be retried. */
@@ -127,6 +129,8 @@ export interface EnqueueOptions extends Clock {
   requires?: Capability[];
   /** On conflict with a queued job, moves its `runAfter` earlier to this one's. */
   expedite?: boolean;
+  /** Tags the job as the step of this flow node for this company. */
+  flow?: { node: string; companyId: string };
 }
 
 function requiresOf(def: JobDefinition<unknown, unknown>, extra: Capability[]): Capability[] {
@@ -135,13 +139,8 @@ function requiresOf(def: JobDefinition<unknown, unknown>, extra: Capability[]): 
   return [...new Set([...def.requires, ...parsed.data])];
 }
 
-/** Queues a job; an active job with the same idempotency key is returned instead and, while still queued, takes the new payload, requires and any higher priority. */
-export async function enqueue(
-  db: DbOrTx,
-  type: string,
-  payload: unknown,
-  opts: EnqueueOptions = {},
-): Promise<{ id: string; created: boolean }> {
+/** The validated row a new job inserts. */
+function newJob(type: string, payload: unknown, opts: EnqueueOptions) {
   const def = definitionOf(type);
   const parsed = def.payload.safeParse(payload);
   if (!parsed.success) throw new JobValidationError(parsed.error.message);
@@ -151,26 +150,40 @@ export async function enqueue(
     throw new JobValidationError(`priority must be an integer within ±${MAX_PRIORITY}`);
   }
   const now = opts.now ?? new Date();
+  return {
+    type,
+    payload: parsed.data,
+    requires,
+    status: "queued",
+    maxAttempts: def.maxAttempts,
+    idempotencyKey: opts.idempotencyKey,
+    runAfter: opts.runAfter ?? now,
+    priority,
+    updatedAt: now,
+    flowNode: opts.flow?.node ?? null,
+    companyId: opts.flow?.companyId ?? null,
+  } satisfies typeof jobs.$inferInsert;
+}
+
+/** Queues a job; an active job with the same idempotency key is returned instead and, while still queued, takes the new payload, requires and any higher priority. */
+export async function enqueue(
+  db: DbOrTx,
+  type: string,
+  payload: unknown,
+  opts: EnqueueOptions = {},
+): Promise<{ id: string; created: boolean }> {
+  const row = newJob(type, payload, opts);
+  const { payload: data, requires, updatedAt: now } = row;
   const key = opts.idempotencyKey;
   for (let attempt = 0; attempt < ENQUEUE_ATTEMPTS; attempt++) {
     const [inserted] = await db
       .insert(jobs)
-      .values({
-        type,
-        payload: parsed.data,
-        requires,
-        status: "queued",
-        maxAttempts: def.maxAttempts,
-        idempotencyKey: key,
-        runAfter: opts.runAfter ?? now,
-        priority,
-        updatedAt: now,
-      })
+      .values(row)
       .onConflictDoUpdate({
         target: jobs.idempotencyKey,
         targetWhere: sql`${jobs.status} IN ('queued', 'leased')`,
         set: {
-          payload: parsed.data,
+          payload: data,
           requires,
           priority: sql`GREATEST(${jobs.priority}, excluded.priority)`,
           ...(opts.expedite ? { runAfter: sql`LEAST(${jobs.runAfter}, excluded.run_after)` } : {}),
@@ -188,6 +201,25 @@ export async function enqueue(
     if (existing) return { id: existing.id, created: false };
   }
   throw new Error(`job insert for idempotency key ${key} found no row`);
+}
+
+/** Queues a job unless an active job has the same idempotency key, without reading or locking that job; returns whether a row was created. */
+export async function enqueueOnce(
+  db: DbOrTx,
+  type: string,
+  payload: unknown,
+  opts: EnqueueOptions = {},
+): Promise<boolean> {
+  const row = newJob(type, payload, opts);
+  const inserted = await db
+    .insert(jobs)
+    .values({ ...row, createdAt: row.updatedAt })
+    .onConflictDoNothing({
+      target: jobs.idempotencyKey,
+      where: sql`${jobs.status} IN ('queued', 'leased')`,
+    })
+    .returning({ id: jobs.id });
+  return inserted.length > 0;
 }
 
 /** The requirements a claim offering these capabilities satisfies; an LLM task only through its resolved model and the session's prompt. */
@@ -324,7 +356,13 @@ export async function complete(
   const now = opts.now ?? new Date();
   return db.transaction(async (tx) => {
     const [job] = await tx
-      .select({ id: jobs.id, type: jobs.type, payload: jobs.payload })
+      .select({
+        id: jobs.id,
+        type: jobs.type,
+        payload: jobs.payload,
+        flowNode: jobs.flowNode,
+        companyId: jobs.companyId,
+      })
       .from(jobs)
       .where(leaseHeld(id, leaseToken, now, opts.sessionId))
       .for("update");

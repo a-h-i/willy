@@ -72,6 +72,10 @@ describe("spanningLanes", () => {
     }
   });
 
+  test("wikidata_lookup names no non-deterministic lane", () => {
+    expect(spanningLanes(JOBS.wikidata_lookup.requires).size).toBe(0);
+  });
+
   test("a definition needing a model and a keyed API is flagged", () => {
     const job = defineJob({
       type: "x",

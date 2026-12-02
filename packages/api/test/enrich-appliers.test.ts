@@ -117,7 +117,7 @@ describe("enrichment appliers", () => {
     expect(row?.lastEnrichedAt).toEqual(t);
   });
 
-  test("pages result stores page text and queues the three follow-ups with links", async () => {
+  test("pages result stores page text and queues the three follow-ups with links and the run's wikidata step", async () => {
     const acme = await createCompany("acme.com", "Acme");
     await db
       .insert(companyPages)
@@ -165,6 +165,11 @@ describe("enrichment appliers", () => {
       {
         type: "enrich_subdomains",
         key: "enrich:subdomains:acme.com",
+        payload: { domain: "acme.com" },
+      },
+      {
+        type: "wikidata_lookup",
+        key: "flow:wikidata:acme.com",
         payload: { domain: "acme.com" },
       },
     ]);

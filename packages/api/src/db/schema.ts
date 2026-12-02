@@ -136,6 +136,10 @@ export const jobs = pgTable(
     lastError: text("last_error"),
     createdAt: timestamptz("created_at").notNull().defaultNow(),
     updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+    /** The flow node a step job runs for. */
+    flowNode: text("flow_node"),
+    /** The company a step job runs for; no foreign key, a deleted company's step lands without effect. */
+    companyId: uuid("company_id"),
   },
   (t) => [
     index("jobs_status_priority_run_after_idx").on(t.status, desc(t.priority), t.runAfter),
@@ -145,6 +149,9 @@ export const jobs = pgTable(
     index("jobs_leased_by_session_idx")
       .on(t.leasedBySession)
       .where(sql`${t.leasedBySession} IS NOT NULL`),
+    index("jobs_company_active_idx")
+      .on(t.companyId)
+      .where(sql`${t.status} IN ('queued', 'leased')`),
   ],
 );
 

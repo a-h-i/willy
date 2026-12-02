@@ -1,10 +1,12 @@
 import type { JobType, ResolvedLlmTask } from "@willy/shared";
+import type { Cooldowns } from "../cooldowns";
 import { enrichDns } from "../plugins/enrich/dns";
 import { enrichGithub } from "../plugins/enrich/github";
 import { enrichHttp } from "../plugins/enrich/http";
 import { enrichJobs } from "../plugins/enrich/jobs";
 import { enrichPages } from "../plugins/enrich/pages";
 import { enrichSubdomains } from "../plugins/enrich/subdomains";
+import { wikidataLookup } from "../steps/wikidata";
 import { ping } from "./ping";
 import { sourceRun } from "./source-run";
 
@@ -26,3 +28,12 @@ export const handlers: Handlers = {
   enrich_jobs: enrichJobs,
   enrich_github: enrichGithub,
 };
+
+/** Handlers of the flow steps, which report quota through the worker's cooldowns. */
+export function withSteps(handlers: Handlers, deps: { cooldowns: Cooldowns }): Handlers {
+  return {
+    ...handlers,
+    wikidata_lookup: (payload: { domain: string }, ctx) =>
+      wikidataLookup(payload.domain, { signal: ctx.signal, cooldowns: deps.cooldowns }),
+  };
+}

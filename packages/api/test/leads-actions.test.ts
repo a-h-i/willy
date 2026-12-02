@@ -296,6 +296,8 @@ describe("setFlag", () => {
           type: "enrich_dns",
           payload: { domain: "loman.example" },
           result: { signals: [{ ...MX, observedAt: later(5).toISOString() }] },
+          flowNode: null,
+          companyId: null,
         },
         later(5),
         { logger: silentLogger, issues: noIssues, afterCommit: () => {} },

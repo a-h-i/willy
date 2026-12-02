@@ -19,8 +19,9 @@ import {
   signalFirstSeen,
   signals,
 } from "../src/db/schema";
+import { enqueueStep } from "../src/flows/steps";
 import { issueRecorder } from "../src/issues/record";
-import { complete, enqueue } from "../src/jobs/queue";
+import { complete, enqueue, release } from "../src/jobs/queue";
 import { enqueueFit, HIGH_PRIORITY } from "../src/qualify/enqueue";
 import { sweepSettledFits } from "../src/qualify/sweep";
 import { evaluateCompany } from "../src/rules/evaluate";
@@ -42,6 +43,7 @@ let workerId: string;
 const t = new Date("2026-12-01T10:00:00Z");
 const HOUR_MS = 3_600_000;
 const LLM_CAPS = ["llm:ollama:qwen3:32b", "job:qualify_fit"];
+const STEP_CAPS = ["net", "job:wikidata_lookup"];
 
 function at(offsetMs: number) {
   return new Date(t.getTime() + offsetMs);
@@ -215,6 +217,39 @@ describe("sweepSettledFits", () => {
     expect(await fitJobs()).toEqual([]);
     expect((await leadOf(loman.id))?.fitsCheckedAt).toBeNull();
     expect((await leadOf(charley.id))?.fitsCheckedAt).toBeNull();
+  });
+
+  test("fits wait while a step is leased or was created within the hour, and not after", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
+    const biff = await enrichedCompany("biff.example");
+    const loman = await enrichedCompany("loman.example");
+    const charley = await enrichedCompany("charley.example");
+    const happy = await enrichedCompany("happy.example");
+    const step = (company: { id: string; domain: string }, now: Date) =>
+      db.transaction((tx) =>
+        enqueueStep(tx, company, "wikidata", "wikidata_lookup", { domain: company.domain }, now),
+      );
+    const claimStep = async (now: Date, leaseSeconds: number) => {
+      const [job] = await claimFor(db, workerId, STEP_CAPS, 1, leaseSeconds, { now });
+      if (!job) throw new Error("step not claimed");
+      return job;
+    };
+    await step(biff, at(-3 * HOUR_MS));
+    await claimStep(at(-3 * HOUR_MS), 4 * 3600);
+    await step(happy, at(-2 * HOUR_MS));
+    const released = await claimStep(at(-20 * 60_000), 3600);
+    expect(
+      await release(db, released.id, released.leaseToken, "cooling", { now: at(-10 * 60_000) }),
+    ).not.toBe("lost");
+    await step(loman, at(-59 * 60_000));
+    await step(charley, at(-61 * 60_000));
+
+    expect(await sweep()).toBe(2);
+
+    const fitFor = (await fitJobs()).map((j) => (j.payload as QualifyFitPayload).companyId);
+    expect(fitFor.sort()).toEqual([charley.id, happy.id].sort());
+    expect((await leadOf(biff.id))?.fitsCheckedAt).toBeNull();
+    expect((await leadOf(loman.id))?.fitsCheckedAt).toBeNull();
   });
 
   test("an unclaimable queued step does not block fits", async () => {

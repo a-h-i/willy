@@ -1,0 +1,153 @@
+{
+  "head": {
+    "vars": ["item", "p", "value", "asOf"]
+  },
+  "results": {
+    "bindings": [
+      {
+        "item": {
+          "type": "uri",
+          "value": "http://www.wikidata.org/entity/Q4242"
+        },
+        "p": {
+          "type": "literal",
+          "value": "employees"
+        },
+        "value": {
+          "type": "literal",
+          "value": "40",
+          "datatype": "http://www.w3.org/2001/XMLSchema#decimal"
+        },
+        "asOf": {
+          "type": "literal",
+          "value": "2021-01-01T00:00:00Z",
+          "datatype": "http://www.w3.org/2001/XMLSchema#dateTime"
+        }
+      },
+      {
+        "item": {
+          "type": "uri",
+          "value": "http://www.wikidata.org/entity/Q4242"
+        },
+        "p": {
+          "type": "literal",
+          "value": "employees"
+        },
+        "value": {
+          "type": "literal",
+          "value": "85",
+          "datatype": "http://www.w3.org/2001/XMLSchema#decimal"
+        },
+        "asOf": {
+          "type": "literal",
+          "value": "2024-06-30T00:00:00Z",
+          "datatype": "http://www.w3.org/2001/XMLSchema#dateTime"
+        }
+      },
+      {
+        "item": {
+          "type": "uri",
+          "value": "http://www.wikidata.org/entity/Q4242"
+        },
+        "p": {
+          "type": "literal",
+          "value": "inception"
+        },
+        "value": {
+          "type": "literal",
+          "value": "1949-02-10T00:00:00Z",
+          "datatype": "http://www.w3.org/2001/XMLSchema#dateTime"
+        }
+      },
+      {
+        "item": {
+          "type": "uri",
+          "value": "http://www.wikidata.org/entity/Q4242"
+        },
+        "p": {
+          "type": "literal",
+          "value": "country"
+        },
+        "value": {
+          "type": "literal",
+          "value": "US"
+        }
+      },
+      {
+        "item": {
+          "type": "uri",
+          "value": "http://www.wikidata.org/entity/Q4242"
+        },
+        "p": {
+          "type": "literal",
+          "value": "ceo"
+        },
+        "value": {
+          "type": "literal",
+          "value": "Biff Loman",
+          "xml:lang": "en"
+        }
+      },
+      {
+        "item": {
+          "type": "uri",
+          "value": "http://www.wikidata.org/entity/Q4242"
+        },
+        "p": {
+          "type": "literal",
+          "value": "founder"
+        },
+        "value": {
+          "type": "literal",
+          "value": "Willy Loman",
+          "xml:lang": "en"
+        }
+      },
+      {
+        "item": {
+          "type": "uri",
+          "value": "http://www.wikidata.org/entity/Q4242"
+        },
+        "p": {
+          "type": "literal",
+          "value": "founder"
+        },
+        "value": {
+          "type": "literal",
+          "value": "Ben Loman",
+          "xml:lang": "en"
+        }
+      },
+      {
+        "item": {
+          "type": "uri",
+          "value": "http://www.wikidata.org/entity/Q4242"
+        },
+        "p": {
+          "type": "literal",
+          "value": "founder"
+        },
+        "value": {
+          "type": "literal",
+          "value": "Biff Loman",
+          "xml:lang": "en"
+        }
+      },
+      {
+        "item": {
+          "type": "uri",
+          "value": "http://www.wikidata.org/entity/Q90001"
+        },
+        "p": {
+          "type": "literal",
+          "value": "inception"
+        },
+        "value": {
+          "type": "literal",
+          "value": "2001-01-01T00:00:00Z",
+          "datatype": "http://www.w3.org/2001/XMLSchema#dateTime"
+        }
+      }
+    ]
+  }
+}

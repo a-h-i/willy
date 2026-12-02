@@ -3,7 +3,6 @@ import {
   countryCode,
   FACTS_TIERS,
   type FactKind,
-  type FactsNodeData,
   FactsNodeDataSchema,
   type FactsProviderName,
   type Finding,
@@ -12,6 +11,7 @@ import {
   RUN_DAYS,
   type Signal,
   signalKey,
+  type WikidataLookupResult,
 } from "@willy/shared";
 import { and, eq, sql } from "drizzle-orm";
 import { companies, flowResults, signals } from "../db/schema";
@@ -20,6 +20,7 @@ import type { ApplyContext } from "../jobs/appliers";
 import type { DbOrTx, Tx } from "../jobs/queue";
 import { recordFactsFound } from "../metrics";
 import { loadResults, putResult } from "./results";
+import { enqueueStep } from "./steps";
 
 interface FactsCompany {
   id: string;
@@ -81,7 +82,7 @@ function siteFindings(org: OrgData): unknown[] {
   return out;
 }
 
-/** Lands the `site` tier from the organization data the pages step stored. */
+/** Lands the `site` tier from the organization data the pages step stored, under the company row lock, and re-merges the company's facts. */
 export async function landSite(
   tx: Tx,
   company: FactsCompany,
@@ -91,36 +92,50 @@ export async function landSite(
   const [row] = await tx
     .select({ siteData: companies.siteData })
     .from(companies)
-    .where(eq(companies.id, company.id));
-  const findings = (row?.siteData?.orgData ?? [])
-    .flatMap(siteFindings)
-    .flatMap((f) => {
-      const parsed = FindingSchema.safeParse(f);
-      return parsed.success ? [parsed.data] : [];
-    })
-    .slice(0, MAX_FINDINGS);
-  await landFacts(tx, company, "site", { findings }, null, now, ctx);
-}
-
-/** Stores a tier's findings under the company row lock and re-merges the company's facts. */
-export async function landFacts(
-  tx: Tx,
-  company: FactsCompany,
-  tier: FactsProviderName,
-  data: FactsNodeData,
-  jobId: string | null,
-  now: Date,
-  ctx: ApplyContext,
-): Promise<void> {
-  const [locked] = await tx
-    .select({ id: companies.id })
-    .from(companies)
     .where(eq(companies.id, company.id))
     .for("update");
-  if (!locked) return;
-  await putResult(tx, company.id, tier, data, jobId, now);
-  ctx.logger.debug({ domain: company.domain, node: tier, jobId }, "facts landed");
+  if (!row) return;
+  const findings = (row.siteData?.orgData ?? [])
+    .flatMap(siteFindings)
+    .flatMap(accepted)
+    .slice(0, MAX_FINDINGS);
+  await putResult(tx, company.id, "site", { findings }, null, now);
+  ctx.logger.debug({ domain: company.domain, node: "site" }, "facts landed");
   await mergeFacts(tx, company, now, ctx);
+}
+
+/** Queues the steps a new run asks. */
+export async function queueFactsSteps(
+  tx: Tx,
+  company: { id: string; domain: string },
+  now: Date,
+): Promise<void> {
+  await enqueueStep(tx, company, "wikidata", "wikidata_lookup", { domain: company.domain }, now);
+}
+
+function accepted(candidate: unknown): Finding[] {
+  const parsed = FindingSchema.safeParse(candidate);
+  return parsed.success ? [parsed.data] : [];
+}
+
+/** The findings a Wikidata item states, with the item's page as the source. */
+export function acceptWikidata(result: WikidataLookupResult): Finding[] {
+  const { item } = result;
+  if (!item) return [];
+  const base = { sources: [{ url: `https://www.wikidata.org/wiki/${item.id}` }], jobId: null };
+  const out: unknown[] = [];
+  if (item.employees !== undefined) {
+    const asOf = item.employeesAsOf ? { asOf: item.employeesAsOf } : {};
+    out.push({ ...base, kind: "team_size", value: { count: item.employees, ...asOf } });
+  }
+  if (item.hqCountry)
+    out.push({ ...base, kind: "headquarters", value: { country: item.hqCountry } });
+  const year = item.inception ? yearOf(item.inception) : undefined;
+  if (year !== undefined) out.push({ ...base, kind: "founded", value: { year } });
+  for (const leader of item.leaders) {
+    out.push({ ...base, kind: "leader", value: { name: leader.name.trim(), role: leader.role } });
+  }
+  return out.flatMap(accepted).slice(0, MAX_FINDINGS);
 }
 
 interface Chosen {

@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { JOBS, type OrgData, type Rule, type Service, type Signal } from "@willy/shared";
+import {
+  JOBS,
+  type OrgData,
+  type Rule,
+  type Service,
+  type Signal,
+  type WikidataLookupResult,
+} from "@willy/shared";
 import { silentLogger } from "@willy/shared/log";
 import { and, eq, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
@@ -14,13 +21,22 @@ import {
   services,
   signals,
 } from "../src/db/schema";
-import { landFacts, landSite, mergeFacts, missingKinds } from "../src/flows/facts";
-import { issueRecorder, noIssues } from "../src/issues/record";
-import { enqueue } from "../src/jobs/queue";
+import { acceptWikidata, landSite, mergeFacts, missingKinds } from "../src/flows/facts";
+import { putResult } from "../src/flows/results";
+import { type IssueRecorder, issueRecorder, noIssues } from "../src/issues/record";
+import { complete, enqueue } from "../src/jobs/queue";
 import { sweepSettledFits } from "../src/qualify/sweep";
 import { STARTER_RULES } from "../src/services/seed";
 import { createWorkerToken } from "../src/workers/tokens";
-import { claimFor, completeJob, resetDb, testDb } from "./helpers";
+import {
+  applierOf,
+  claimFor,
+  completeJob,
+  heldTransaction,
+  lockWaits,
+  resetDb,
+  testDb,
+} from "./helpers";
 
 let db: Db;
 let workerId: string;
@@ -76,13 +92,8 @@ async function createService(slug: string, rules: Rule[], llmThreshold = 25) {
   return row.id;
 }
 
-/** Queues, claims and completes an `enrich_pages` job for the domain with this organization data. */
-async function completePages(
-  domain: string,
-  orgData: OrgData[],
-  now: Date,
-  recorder = noIssues,
-): Promise<string> {
+/** Queues and claims an `enrich_pages` job for the domain. */
+async function claimPages(domain: string, now: Date) {
   const { id } = await enqueue(
     db,
     "enrich_pages",
@@ -92,15 +103,53 @@ async function completePages(
   const claimed = await claimFor(db, workerId, [...JOBS.enrich_pages.requires], 10, 60, { now });
   const job = claimed.find((j) => j.id === id);
   if (!job) throw new Error("pages not claimed");
-  const result = {
-    signals: [PAGE_SIGNAL],
-    pages: [{ url: ABOUT, kind: "about", text: "Loman Brothers sells to New England." }],
-    links: { careers: [], github: [] },
-    orgData,
-  };
-  expect(await completeJob(db, job, result, { now, issues: recorder })).toBe("ok");
-  return id;
+  return job;
 }
+
+const pagesResult = (orgData: OrgData[]) => ({
+  signals: [PAGE_SIGNAL],
+  pages: [{ url: ABOUT, kind: "about", text: "Loman Brothers sells to New England." }],
+  links: { careers: [], github: [] },
+  orgData,
+});
+
+/** Queues, claims and completes an `enrich_pages` job for the domain with this organization data. */
+async function completePages(
+  domain: string,
+  orgData: OrgData[],
+  now: Date,
+  recorder = noIssues,
+): Promise<string> {
+  const job = await claimPages(domain, now);
+  expect(await completeJob(db, job, pagesResult(orgData), { now, issues: recorder })).toBe("ok");
+  return job.id;
+}
+
+type WikidataItem = NonNullable<WikidataLookupResult["item"]>;
+
+const wikidata = (fields: Partial<WikidataItem> = {}): WikidataLookupResult => ({
+  item: { id: "Q4242", leaders: [], ...fields },
+});
+
+/** Claims the queued `wikidata_lookup` step. */
+async function claimWikidata(now: Date) {
+  const [job] = await claimFor(db, workerId, [...JOBS.wikidata_lookup.requires], 1, 60, { now });
+  if (!job) throw new Error("wikidata step not claimed");
+  return job;
+}
+
+/** Claims and completes the queued `wikidata_lookup` step with this result. */
+async function completeWikidata(
+  result: WikidataLookupResult,
+  now: Date,
+  recorder: IssueRecorder = noIssues,
+): Promise<string> {
+  const job = await claimWikidata(now);
+  expect(await completeJob(db, job, result, { now, issues: recorder })).toBe("ok");
+  return job.id;
+}
+
+const stepJobs = () => db.select().from(jobs).where(eq(jobs.type, "wikidata_lookup"));
 
 async function companyRow(id: string) {
   const [row] = await db.select().from(companies).where(eq(companies.id, id));
@@ -246,7 +295,8 @@ describe("facts flow: the site tier", () => {
 
   test("a same-value re-landing keeps the signal rows and lastEnrichedAt, and the next merge is same", async () => {
     const loman = await createCompany("loman.example");
-    await completePages("loman.example", [FULL], t);
+    const site = org({ addressCountry: "PT", foundingDate: "2019", founders: ["Willy Loman"] });
+    await completePages("loman.example", [site], t);
     const before = await factSignals(loman.id);
 
     const later = new Date(t.getTime() + 3_600_000);
@@ -272,7 +322,10 @@ describe("facts flow: the site tier", () => {
       jobId: null,
     });
     const data = { findings: [leader("Willy Loman"), leader(" Willy Loman ")] };
-    await db.transaction((tx) => landFacts(tx, loman, "wikidata", data, null, t, ctx));
+    await db.transaction(async (tx) => {
+      await putResult(tx, loman.id, "wikidata", data, null, t);
+      await mergeFacts(tx, loman, t, ctx);
+    });
 
     const outcome = await db.transaction((tx) => mergeFacts(tx, loman, t, ctx));
 
@@ -307,9 +360,156 @@ describe("facts flow: the site tier", () => {
   });
 });
 
+describe("facts flow: the wikidata step", () => {
+  test("a run queues one wikidata step tagged with its node and company", async () => {
+    const loman = await createCompany("loman.example");
+    await completePages("loman.example", [FULL], t);
+    await completePages("loman.example", [FULL], at(1));
+
+    expect(await stepJobs()).toMatchObject([
+      {
+        status: "queued",
+        flowNode: "wikidata",
+        companyId: loman.id,
+        idempotencyKey: "flow:wikidata:loman.example",
+        priority: 0,
+        maxAttempts: 3,
+        payload: { domain: "loman.example" },
+      },
+    ]);
+  });
+
+  test("wikidata landing merges by precedence", async () => {
+    const loman = await createCompany("loman.example");
+    await completePages("loman.example", [FULL], t);
+
+    const jobId = await completeWikidata(
+      wikidata({ hqCountry: "US", inception: "1949-02-10T00:00:00Z" }),
+      at(1),
+    );
+
+    const byKey = Object.fromEntries((await factSignals(loman.id)).map((s) => [s.key, s]));
+    expect(Object.keys(byKey).sort()).toEqual([
+      "founded:1949",
+      "headquarters:us",
+      "leader:willy loman",
+      "team_size:50",
+    ]);
+    expect(byKey["headquarters:us"]).toMatchObject({
+      jobId,
+      url: "https://www.wikidata.org/wiki/Q4242",
+      value: { country: "US", provider: "wikidata" },
+    });
+    expect(byKey["team_size:50"]?.value).toMatchObject({ provider: "site" });
+  });
+
+  test("wikidata confirming site's value is a provenance change, not a changed merge", async () => {
+    const loman = await createCompany("loman.example");
+    const site = org({ addressCountry: "PT", foundingDate: "2019", founders: ["Willy Loman"] });
+    await completePages("loman.example", [site], t);
+    const before = await factSignals(loman.id);
+
+    const jobId = await completeWikidata(
+      wikidata({ hqCountry: "PT", inception: "2019-03-01T00:00:00Z" }),
+      at(1),
+    );
+
+    expect((await companyRow(loman.id)).lastEnrichedAt).toEqual(t);
+    const after = await factSignals(loman.id);
+    expect(after.map((s) => [s.id, s.key])).toEqual(before.map((s) => [s.id, s.key]));
+    const hq = after.find((s) => s.key === "headquarters:pt");
+    expect(hq).toMatchObject({ jobId, value: { country: "PT", provider: "wikidata" } });
+  });
+
+  test("two steps of one company landing at once are both in the merge", async () => {
+    const loman = await createCompany("loman.example");
+    await completePages("loman.example", [org({ addressCountry: "PT" })], t);
+    const step = await claimWikidata(at(1));
+    const pages = await claimPages("loman.example", at(1));
+
+    const outcomes = await Promise.all([
+      completeJob(db, step, wikidata({ inception: "1949-02-10T00:00:00Z" }), { now: at(1) }),
+      completeJob(db, pages, pagesResult([org({ numberOfEmployees: { value: 12 } })]), {
+        now: at(1),
+      }),
+    ]);
+
+    expect(outcomes).toEqual(["ok", "ok"]);
+    expect(await keysOf(loman.id)).toEqual(["founded:1949", "headquarters:pt", "team_size:12"]);
+  });
+
+  test("the pages applier starts a run while that company's wikidata step completes and neither aborts", async () => {
+    const loman = await createCompany("loman.example");
+    await completePages("loman.example", [], at(-91));
+    const step = await claimWikidata(t);
+    const pages = await claimPages("loman.example", t);
+    const hold = sql`SELECT pg_advisory_xact_lock(7007)`;
+    const gate = await heldTransaction(db, (tx) => tx.execute(hold));
+    const applyStep = applierOf("wikidata_lookup");
+    const stepDone = complete(
+      db,
+      step.id,
+      step.leaseToken,
+      wikidata({ hqCountry: "US" }),
+      async (tx, job, now) => {
+        await tx.execute(hold);
+        await applyStep(tx, job, now);
+      },
+      { now: t },
+    );
+    await lockWaits(db, 1, stepDone);
+
+    const pagesDone = completeJob(db, pages, pagesResult([FULL]), { now: t });
+    await Promise.race([pagesDone.catch(() => {}), Bun.sleep(5_000)]);
+    gate.release();
+    await gate.done;
+
+    expect(await Promise.all([stepDone, pagesDone])).toEqual(["ok", "ok"]);
+    expect((await companyRow(loman.id)).flowsRunAt).toEqual(t);
+    expect(await keysOf(loman.id)).toContain("headquarters:us");
+  }, 15_000);
+
+  test("a step whose company was deleted completes without effect", async () => {
+    const loman = await createCompany("loman.example");
+    await completePages("loman.example", [], t);
+    const step = await claimWikidata(at(1));
+    await db.delete(companies).where(eq(companies.id, loman.id));
+
+    expect(await completeJob(db, step, wikidata({ hqCountry: "US" }), { now: at(1) })).toBe("ok");
+
+    expect((await stepJobs()).map((j) => j.status)).toEqual(["done"]);
+    expect(await db.select().from(flowResults)).toEqual([]);
+  });
+
+  test("an inception that is not a year from 1800 to 2100 is dropped", () => {
+    const source = [{ url: "https://www.wikidata.org/wiki/Q4242" }];
+    expect(acceptWikidata(wikidata({ inception: "1700-01-01T00:00:00Z" }))).toEqual([]);
+    expect(acceptWikidata(wikidata({ inception: "-0500-01-01T00:00:00Z" }))).toEqual([]);
+    expect(
+      acceptWikidata(
+        wikidata({
+          inception: "2003-06-20T00:00:00Z",
+          employees: 0,
+          leaders: [{ name: "Willy Loman", role: "founder" }],
+        }),
+      ),
+    ).toEqual([
+      { kind: "founded", value: { year: 2003 }, sources: source, jobId: null },
+      {
+        kind: "leader",
+        value: { name: "Willy Loman", role: "founder" },
+        sources: source,
+        jobId: null,
+      },
+    ]);
+    expect(acceptWikidata({ item: null })).toEqual([]);
+  });
+});
+
 describe("facts flow: a failing follow-up", () => {
   afterEach(async () => {
     await db.execute(sql`DROP TRIGGER IF EXISTS willy_test_fault ON companies`);
+    await db.execute(sql`DROP TRIGGER IF EXISTS willy_test_fault ON signals`);
     await db.execute(sql`DROP FUNCTION IF EXISTS willy_test_fault()`);
   });
 
@@ -345,5 +545,40 @@ describe("facts flow: a failing follow-up", () => {
 
     await completePages("fault.example", [FULL], at(1), recorder);
     expect(await db.select({ count: issues.count }).from(issues)).toEqual([{ count: 2 }]);
+  });
+
+  test("a merge that throws leaves the wikidata step done with its flow_results row and one Issue, and the next landing merges both", async () => {
+    const recorder = issueRecorder(db, silentLogger, () => t);
+    const loman = await createCompany("loman.example");
+    await completePages("loman.example", [org({ numberOfEmployees: { value: 12 } })], t);
+    await db.execute(sql`CREATE OR REPLACE FUNCTION willy_test_fault() RETURNS trigger
+      LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected fault merging facts'; END $$`);
+    await db.execute(sql`CREATE TRIGGER willy_test_fault BEFORE INSERT ON signals
+      FOR EACH ROW WHEN (NEW.step = 'facts') EXECUTE FUNCTION willy_test_fault()`);
+
+    const jobId = await completeWikidata(
+      wikidata({ inception: "1949-02-10T00:00:00Z" }),
+      at(1),
+      recorder,
+    );
+
+    expect((await stepJobs()).map((j) => [j.id, j.status])).toEqual([[jobId, "done"]]);
+    const [row] = await db
+      .select()
+      .from(flowResults)
+      .where(and(eq(flowResults.companyId, loman.id), eq(flowResults.node, "wikidata")));
+    expect(row).toMatchObject({ jobId, landedAt: at(1) });
+    expect(await keysOf(loman.id)).toEqual(["team_size:12"]);
+    expect(await db.select().from(issues)).toMatchObject([
+      {
+        kind: "follow_up_failed",
+        detail: { domain: "loman.example", step: "wikidata" },
+        count: 1,
+      },
+    ]);
+
+    await db.execute(sql`DROP TRIGGER willy_test_fault ON signals`);
+    await completePages("loman.example", [org({ numberOfEmployees: { value: 12 } })], at(2));
+    expect(await keysOf(loman.id)).toEqual(["founded:1949", "team_size:12"]);
   });
 });

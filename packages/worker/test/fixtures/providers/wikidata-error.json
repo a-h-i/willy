@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "query-too-busy",
+    "info": "The query service is busy, try again later"
+  }
+}

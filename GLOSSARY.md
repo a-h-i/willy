@@ -31,6 +31,7 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 ## Workers
 
 - **Job**: one unit of work in the queue, with a type, a payload, a priority and the capabilities it requires.
+- **Step**: a job that does one thing for a flow (one search, one model call, one lookup); the server decides what follows.
 - **Worker**: a process that claims jobs, runs them and reports the outcome. Workers are interchangeable and may come and go.
 - **Worker token**: the secret a worker authenticates with. One token may serve several workers.
 - **Session**: one running worker process as the server knows it: its instance name, build, lanes and capabilities. Heartbeats keep it and its leases alive.

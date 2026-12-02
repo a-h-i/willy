@@ -8,7 +8,7 @@ import {
   signalFirstSeen,
   signals,
 } from "../db/schema";
-import { landSite, startFacts } from "../flows/facts";
+import { landSite, queueFactsSteps, startFacts } from "../flows/facts";
 import { followUp } from "../flows/follow-up";
 import type { AppliedJob, ApplyContext } from "../jobs/appliers";
 import type { Tx } from "../jobs/queue";
@@ -169,7 +169,7 @@ export async function applyPages(
     .where(eq(companies.id, company.id));
   await continueAfterPages(tx, company, result.links, now);
   await followUp(tx, ctx, { domain, step: "pages" }, async (sp) => {
-    await startFacts(sp, company, now, ctx);
+    if (await startFacts(sp, company, now, ctx)) await queueFactsSteps(sp, company, now);
     await landSite(sp, company, now, ctx);
   });
 }

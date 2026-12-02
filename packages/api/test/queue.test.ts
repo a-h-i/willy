@@ -7,6 +7,7 @@ import {
   claimLeases,
   complete,
   enqueue,
+  enqueueOnce,
   extendLeases,
   fail,
   JobValidationError,
@@ -15,7 +16,7 @@ import {
 } from "../src/jobs/queue";
 import { closeSession } from "../src/workers/sessions";
 import { createWorkerToken, revokeWorker } from "../src/workers/tokens";
-import { claimFor, resetDb, sessionFor, testDb } from "./helpers";
+import { claimFor, heldTransaction, resetDb, sessionFor, testDb } from "./helpers";
 
 let db: Db;
 let w1: string;
@@ -463,5 +464,62 @@ describe("job queue", () => {
   test("payload not matching the schema is refused at enqueue", async () => {
     await expect(enqueue(db, "ping", {})).rejects.toBeInstanceOf(JobValidationError);
     await expect(enqueue(db, "no_such_job", {})).rejects.toBeInstanceOf(JobValidationError);
+  });
+});
+
+describe("enqueueOnce", () => {
+  const COMPANY = "00000000-0000-4000-8000-000000000001";
+
+  test("creates a tagged job once while one with its key is active", async () => {
+    const opts = {
+      ...at(),
+      idempotencyKey: "flow:wikidata:loman.example",
+      flow: { node: "wikidata", companyId: COMPANY },
+    };
+    expect(await enqueueOnce(db, "wikidata_lookup", { domain: "loman.example" }, opts)).toBe(true);
+    expect(await enqueueOnce(db, "wikidata_lookup", { domain: "other.example" }, opts)).toBe(false);
+
+    const rows = await db.select().from(jobs);
+    expect(rows).toMatchObject([
+      {
+        payload: { domain: "loman.example" },
+        flowNode: "wikidata",
+        companyId: COMPANY,
+        createdAt: t,
+        status: "queued",
+      },
+    ]);
+  });
+
+  test("enqueueOnce does not wait on a row another transaction holds FOR UPDATE", async () => {
+    const key = "flow:wikidata:loman.example";
+    await enqueueOnce(
+      db,
+      "wikidata_lookup",
+      { domain: "loman.example" },
+      { ...at(), idempotencyKey: key },
+    );
+    const job = await claimOne(w1, ["net", "job:wikidata_lookup"]);
+    const held = await heldTransaction(db, (tx) =>
+      tx.execute(sql`SELECT id FROM jobs WHERE id = ${job.id} FOR UPDATE`),
+    );
+    try {
+      const created = await db.transaction(async (tx) => {
+        await tx.execute(sql`SET LOCAL statement_timeout = '1s'`);
+        return enqueueOnce(
+          tx,
+          "wikidata_lookup",
+          { domain: "loman.example" },
+          {
+            ...at(),
+            idempotencyKey: key,
+          },
+        );
+      });
+      expect(created).toBe(false);
+    } finally {
+      held.release();
+      await held.done;
+    }
   });
 });
