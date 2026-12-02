@@ -21,3 +21,25 @@ export const PipelinePageSchema = pageSchema(PipelineSchema).extend({
   totals: z.object({ fitting: z.number().int(), activeRuns: z.number().int() }),
 });
 export type PipelinePage = z.infer<typeof PipelinePageSchema>;
+
+const QueueGroupSchema = z.object({
+  key: z.string(),
+  label: z.string(),
+  waiting: z.number().int(),
+  running: z.number().int(),
+});
+
+const QueueStageSchema = z.object({
+  waiting: z.number().int(),
+  running: z.number().int(),
+  oldestWaitingSince: z.iso.datetime().nullable(),
+  groups: z.array(QueueGroupSchema),
+});
+export type QueueStage = z.infer<typeof QueueStageSchema>;
+
+/** The job queue by pipeline stage, and the leads waiting for review. */
+export const QueueStagesSchema = z.object({
+  stages: z.object({ ingest: QueueStageSchema, enrich: QueueStageSchema, fit: QueueStageSchema }),
+  ready: z.number().int(),
+});
+export type QueueStages = z.infer<typeof QueueStagesSchema>;

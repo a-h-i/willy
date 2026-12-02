@@ -1,8 +1,9 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { PipelinePageSchema } from "@willy/shared";
+import { PipelinePageSchema, QueueStagesSchema } from "@willy/shared";
 import type { Db } from "../db/client";
 import { invalidRequestResponse, newRouter } from "../http";
 import { PageQuerySchema } from "../pagination";
+import { queueStages } from "./queue";
 import { listPipelines } from "./read";
 
 const listRoute = createRoute({
@@ -20,9 +21,22 @@ const listRoute = createRoute({
   },
 });
 
-/** Dashboard route listing pipelines. */
+const queueRoute = createRoute({
+  method: "get",
+  path: "/pipelines/queue",
+  responses: {
+    200: {
+      description: "Waiting and running jobs by pipeline stage, and the leads to review",
+      content: { "application/json": { schema: QueueStagesSchema } },
+    },
+  },
+});
+
+/** Dashboard routes listing pipelines and the job queue by stage. */
 export function pipelineRoutes(db: Db, now: () => Date = () => new Date()) {
-  return newRouter().openapi(listRoute, async (c) =>
-    c.json(await listPipelines(db, c.req.valid("query"), now()), 200),
-  );
+  return newRouter()
+    .openapi(listRoute, async (c) =>
+      c.json(await listPipelines(db, c.req.valid("query"), now()), 200),
+    )
+    .openapi(queueRoute, async (c) => c.json(await queueStages(db), 200));
 }
