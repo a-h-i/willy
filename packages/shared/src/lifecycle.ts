@@ -50,7 +50,7 @@ export const TransitionRequestSchema = z
   });
 export type TransitionRequest = z.infer<typeof TransitionRequestSchema>;
 
-/** One row of a lead's status history; a service's slug is null once the service is gone. */
+/** One row of a lead's status history; a service's slug is null once the service is gone, and `by` names the user of a user's move when known. */
 export const TransitionSchema = z.object({
   id: z.uuid(),
   from: LeadStatusSchema.nullable(),
@@ -60,6 +60,7 @@ export const TransitionSchema = z.object({
   verdict: VerdictSchema.nullable(),
   services: z.array(z.object({ slug: z.string().nullable(), name: z.string() })),
   at: z.iso.datetime(),
+  by: z.object({ id: z.uuid(), name: z.string() }).nullable(),
 });
 export type Transition = z.infer<typeof TransitionSchema>;
 

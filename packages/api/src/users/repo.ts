@@ -212,3 +212,11 @@ export async function changeOwnPassword(
     return { token };
   });
 }
+
+/** Stores when the user last looked at the leads, keeping the later of the stored and given times. */
+export async function lookedAt(db: Db, userId: string, at: Date): Promise<void> {
+  await db
+    .update(users)
+    .set({ leadsLookedAt: sql`greatest(${users.leadsLookedAt}, ${at.toISOString()}::timestamptz)` })
+    .where(eq(users.id, userId));
+}

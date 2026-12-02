@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
 import type { LeadDetail, LeadStatus, LifecycleSegment, TransitionPage } from "@willy/shared";
+import { asc, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import {
   companies,
@@ -7,17 +10,20 @@ import {
   leadTransitionServices,
   leadTransitions,
   services,
+  users,
 } from "../src/db/schema";
 import { lifecycleSegments } from "../src/leads/history";
-import { testApp } from "./helpers";
+import { resetDb, testApp } from "./helpers";
 
-type App = Awaited<ReturnType<typeof testApp>>["app"];
+type Setup = Awaited<ReturnType<typeof testApp>>;
+type App = Setup["app"];
 
 const NOW = new Date("2026-12-01T10:00:00Z");
 const DAY = 86_400_000;
 const ago = (days: number) => new Date(NOW.getTime() - days * DAY);
 let app: App;
 let db: Db;
+let linda: Setup["user"];
 
 const get = (path: string) => app.request(path);
 const json = async <T>(path: string) => (await get(path)).json() as Promise<T>;
@@ -40,6 +46,7 @@ async function move(
   extra: {
     id?: string;
     actor?: "user" | "willy";
+    userId?: string;
     reason?: string;
     services?: { id: string; name: string }[];
   } = {},
@@ -52,6 +59,7 @@ async function move(
       fromStatus: from,
       toStatus: to,
       actor: extra.actor ?? "user",
+      userId: extra.userId ?? null,
       reason: extra.reason ?? null,
       verdict: to === "new" && extra.actor === "willy" ? "below_cutoff" : null,
       at,
@@ -76,7 +84,7 @@ async function service(slug: string, name: string) {
 }
 
 beforeEach(async () => {
-  ({ app, db } = await testApp({ now: () => NOW }));
+  ({ app, db, user: linda } = await testApp({ now: () => NOW }));
 });
 
 describe("status log", () => {
@@ -149,6 +157,82 @@ describe("status log", () => {
       const res = await get(`/leads/${id}/transitions?cursor=${cursor}`);
       expect(res.status).toBe(400);
     }
+  });
+
+  test("a user's row names its user; a user row without one and willy's rows have no by", async () => {
+    const id = await company("talking", ago(1));
+    await move(id, null, "new", ago(10), { actor: "willy" });
+    await move(id, "new", "contacted", ago(5));
+    await move(id, "contacted", "talking", ago(1), { userId: linda.id });
+
+    const page = await json<TransitionPage>(`/leads/${id}/transitions`);
+    expect(page.items.map((t) => [t.to, t.by])).toEqual([
+      ["talking", { id: linda.id, name: "Linda Loman" }],
+      ["contacted", null],
+      ["new", null],
+    ]);
+  });
+});
+
+/** Runs the statement of the transition_user migration that hands earlier user moves to the first user. */
+async function runAdoption() {
+  const dir = join(import.meta.dir, "../drizzle");
+  const file = readdirSync(dir).find((f) => f.endsWith("_transition_user.sql"));
+  if (!file) throw new Error("migration file missing");
+  const text = await Bun.file(join(dir, file)).text();
+  const statements = text.split("--> statement-breakpoint").filter((s) => /^\s*UPDATE/i.test(s));
+  if (statements.length !== 1) throw new Error("adoption statement missing");
+  await db.execute(sql.raw(statements[0] as string));
+}
+
+const authors = async (companyId: string) =>
+  (
+    await db
+      .select({ to: leadTransitions.toStatus, userId: leadTransitions.userId })
+      .from(leadTransitions)
+      .where(sql`${leadTransitions.companyId} = ${companyId}`)
+      .orderBy(asc(leadTransitions.at))
+  ).map((r) => [r.to, r.userId]);
+
+describe("transition_user migration", () => {
+  test("the migration gives earlier user moves to the first user when one exists", async () => {
+    const [biff] = await db
+      .insert(users)
+      .values({
+        name: "Biff Loman",
+        email: "biff@loman.example",
+        passwordHash: "x",
+        createdAt: new Date("2026-01-01T00:00:00Z"),
+      })
+      .returning({ id: users.id });
+    const id = await company("talking", ago(1));
+    await move(id, null, "new", ago(10), { actor: "willy" });
+    await move(id, "new", "ready", ago(9), { actor: "willy" });
+    await move(id, "ready", "contacted", ago(5));
+    await move(id, "contacted", "talking", ago(1), { userId: linda.id });
+
+    await runAdoption();
+
+    expect(await authors(id)).toEqual([
+      ["new", null],
+      ["ready", null],
+      ["contacted", biff?.id ?? null],
+      ["talking", linda.id],
+    ]);
+  });
+
+  test("the migration changes nothing while there are no users", async () => {
+    await resetDb(db);
+    const id = await company("contacted", ago(1));
+    await move(id, null, "new", ago(10), { actor: "willy" });
+    await move(id, "new", "contacted", ago(5));
+
+    await runAdoption();
+
+    expect(await authors(id)).toEqual([
+      ["new", null],
+      ["contacted", null],
+    ]);
   });
 });
 

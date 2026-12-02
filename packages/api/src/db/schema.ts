@@ -314,6 +314,7 @@ export const leadTransitions = pgTable(
     reason: text("reason"),
     verdict: text("verdict").$type<Verdict>(),
     at: timestamptzMs("at").notNull(),
+    userId: uuid("user_id").references(() => users.id),
   },
   (t) => [
     index("lead_transitions_company_at_idx").on(t.companyId, desc(t.at), desc(t.id)),

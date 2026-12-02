@@ -75,6 +75,32 @@ describe("lead page", () => {
     expect(won?.textContent).not.toContain("pitched");
   });
 
+  test("a user's status line says who set it", async () => {
+    const by = { id: crypto.randomUUID(), name: "Biff Loman" };
+    const page = { items: [entry({ to: "talking", actor: "user", by })], nextCursor: null };
+    renderLead(fakeLead([contactedLead()], [page]));
+    const log = within(await screen.findByRole("region", { name: "Status log" }));
+    const [line] = await log.findAllByRole("article");
+    expect(line?.textContent).toMatch(/willy · .+ · set by Biff Loman$/);
+    expect(line?.firstElementChild?.textContent).toBe("w");
+  });
+
+  test("a user's move without a known user shows no set by", async () => {
+    const page = {
+      items: [entry({ to: "talking", actor: "user" }), entry({ to: "ready" })],
+      nextCursor: null,
+    };
+    renderLead(fakeLead([contactedLead()], [page]));
+    const log = within(await screen.findByRole("region", { name: "Status log" }));
+    const lines = await log.findAllByRole("article");
+    for (const line of lines) {
+      expect(line.firstElementChild?.textContent).toBe("w");
+      expect(line.textContent).toContain("willy · ");
+      expect(line.textContent).not.toContain("set by");
+      expect(line.textContent).not.toContain("you");
+    }
+  });
+
   test("the lifecycle bar shows a segment per visited state with its days, marks the current one and hatches the next", async () => {
     renderLead(fakeLead([contactedLead()]));
     await header();
@@ -138,7 +164,7 @@ describe("lead page", () => {
     expect(fake.leads[":companyId"].transitions.$get.mock.calls.length).toBe(logBefore);
   });
 
-  test("the status log shows willy's and your entries with services, verdicts and reasons, newest first, and loads more", async () => {
+  test("the status log shows willy's and users' entries with services, verdicts and reasons, newest first, and loads more", async () => {
     const page1 = {
       items: [
         entry({
@@ -146,6 +172,7 @@ describe("lead page", () => {
           actor: "user",
           services: [{ slug: "devops", name: "DevOps" }],
           reason: "Intro sent",
+          by: { id: crypto.randomUUID(), name: "Linda Loman" },
         }),
         entry({ to: "ready", services: [{ slug: "devops", name: "DevOps" }] }),
       ],
@@ -163,7 +190,7 @@ describe("lead page", () => {
     expect(entries).toHaveLength(2);
     expect(entries[0]?.textContent).toContain("pitched DevOps");
     expect(entries[0]?.textContent).toContain("Intro sent");
-    expect(entries[0]?.textContent).toContain("you ·");
+    expect(entries[0]?.textContent).toContain("set by Linda Loman");
     expect(entries[1]?.textContent).toContain("qualified for DevOps");
     expect(entries[1]?.textContent).toContain("willy ·");
 

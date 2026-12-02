@@ -148,6 +148,13 @@
       "when": 1796181555105,
       "tag": "0020_accounts",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796185151634,
+      "tag": "0021_transition_user",
+      "breakpoints": true
     }
   ]
 }

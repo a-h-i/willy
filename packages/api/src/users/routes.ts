@@ -18,13 +18,14 @@ import { BUSY_RETRY_SECONDS, tooManyAttemptsResponse } from "../auth/routes";
 import type { SignInThrottle } from "../auth/throttle";
 import type { Db } from "../db/client";
 import { ErrorSchema, invalidRequestResponse, newRouter, type SessionEnv } from "../http";
-import { PageQuerySchema } from "../pagination";
+import { cursorDatetime, PageQuerySchema } from "../pagination";
 import {
   ActorGoneError,
   addUser,
   changeOwnPassword,
   EmailTakenError,
   listUsers,
+  lookedAt,
   resetPassword,
   SelfError,
   setDisabled,
@@ -127,7 +128,26 @@ const changeOwnRoute = createRoute({
   },
 });
 
-/** The team list and its administration, and changing your own password. */
+/** How far ahead of the server's clock a looked-at time may be. */
+const LOOKED_AT_SKEW_MS = 60_000;
+
+const lookedAtRoute = createRoute({
+  method: "put",
+  path: "/auth/looked-at",
+  request: {
+    body: {
+      content: { "application/json": { schema: z.object({ at: cursorDatetime }) } },
+      required: true,
+    },
+  },
+  responses: {
+    204: { description: "Stored when later than the stored time" },
+    400: invalidRequestResponse,
+    401: unauthorizedResponse,
+  },
+});
+
+/** The team list and its administration, changing your own password and when you last looked at the leads. */
 export function userRoutes(
   db: Db,
   now: () => Date = () => new Date(),
@@ -245,6 +265,21 @@ export function userRoutes(
       }
       throttle.succeeded(email);
       c.var.log.info({ userId: id }, "password changed");
+      return c.body(null, 204);
+    })
+
+    .openapi(lookedAtRoute, async (c) => {
+      const at = new Date(c.req.valid("json").at);
+      if (at.getTime() > now().getTime() + LOOKED_AT_SKEW_MS) {
+        return c.json(
+          {
+            error: "invalid_request" as const,
+            issues: [{ path: ["at"], message: "in the future" }],
+          },
+          400,
+        );
+      }
+      await lookedAt(db, c.var.user.id, at);
       return c.body(null, 204);
     });
 }

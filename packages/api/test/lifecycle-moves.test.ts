@@ -7,7 +7,7 @@ import {
   type Transition,
   TransitionRequestSchema,
 } from "@willy/shared";
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
 import type { z } from "zod";
 import type { Db } from "../src/db/client";
 import {
@@ -35,10 +35,13 @@ import { evaluateCompany } from "../src/rules/evaluate";
 import { deleteService } from "../src/services/repo";
 import { heldTransaction, lockWaits, testApp } from "./helpers";
 
-type App = Awaited<ReturnType<typeof testApp>>["app"];
+type Setup = Awaited<ReturnType<typeof testApp>>;
+type App = Setup["app"];
 
 let app: App;
 let db: Db;
+let linda: Setup["user"];
+let signIn: Setup["signIn"];
 const t = new Date("2026-12-01T10:00:00.250Z");
 const MINUTE = 60_000;
 const at = (minutes: number) => new Date(t.getTime() + minutes * MINUTE);
@@ -128,7 +131,7 @@ const move = (
   companyId: string,
   request: z.input<typeof TransitionRequestSchema>,
   now: Date = at(1),
-) => transitionLead(db, companyId, TransitionRequestSchema.parse(request), now);
+) => transitionLead(db, companyId, TransitionRequestSchema.parse(request), now, linda.id);
 
 async function leadOf(companyId: string) {
   const [row] = await db.select().from(leads).where(eq(leads.companyId, companyId));
@@ -153,7 +156,7 @@ const eventsOf = (companyId: string) =>
     .orderBy(asc(feedbackEvents.createdAt));
 
 beforeEach(async () => {
-  ({ app, db } = await testApp({ now: () => at(1) }));
+  ({ app, db, user: linda, signIn } = await testApp({ now: () => at(1) }));
 });
 
 describe("user moves", () => {
@@ -174,6 +177,7 @@ describe("user moves", () => {
       verdict: null,
       services: [{ slug: "mail", name: "Mail review" }],
       at: at(1).toISOString(),
+      by: { id: linda.id, name: "Linda Loman" },
     });
     expect(await leadOf(loman)).toMatchObject({
       status: "replied",
@@ -459,5 +463,75 @@ describe("transition route", () => {
     await post(wagner, { to: "do_not_contact" });
     const leave = await post(wagner, { to: "ready" });
     expect([leave.status, await errorOf(leave)]).toEqual([409, "do_not_contact_permanent"]);
+  });
+
+  const history = async (companyId: string) => {
+    const res = await app.request(`/leads/${companyId}/transitions`);
+    const page = (await res.json()) as { items: Transition[] };
+    return page.items.map((h) => [h.to, h.actor, h.by?.name ?? null]);
+  };
+
+  test("a user's move records who made it and the history names them", async () => {
+    const mail = await createService("mail", "Mail review");
+    const loman = await company("loman.example");
+    await fitted(loman, mail, 80, at(0.5));
+
+    const created = await post(loman, { to: "contacted", services: ["mail"] });
+    const repitch = await post(loman, { to: "contacted", services: ["mail"] });
+
+    expect(await created.json()).toMatchObject({ by: { id: linda.id, name: "Linda Loman" } });
+    expect(await repitch.json()).toMatchObject({ by: { id: linda.id, name: "Linda Loman" } });
+    expect(await history(loman)).toEqual([
+      ["contacted", "user", "Linda Loman"],
+      ["contacted", "user", "Linda Loman"],
+      ["ready", "willy", null],
+      ["new", "willy", null],
+    ]);
+    const [latest] = await db
+      .select({ userId: leadTransitions.userId })
+      .from(leadTransitions)
+      .where(eq(leadTransitions.companyId, loman))
+      .orderBy(desc(leadTransitions.at))
+      .limit(1);
+    expect(latest?.userId).toBe(linda.id);
+  });
+
+  test("willy's moves have no by", async () => {
+    const mail = await createService("mail", "Mail review");
+    const loman = await company("loman.example");
+    await fitted(loman, mail, 80, at(0.5));
+    await fitted(loman, mail, 10, at(1));
+
+    expect(await history(loman)).toEqual([
+      ["new", "willy", null],
+      ["ready", "willy", null],
+      ["new", "willy", null],
+    ]);
+    const rows = await db
+      .select({ userId: leadTransitions.userId })
+      .from(leadTransitions)
+      .where(eq(leadTransitions.companyId, loman));
+    expect(rows.map((r) => r.userId)).toEqual([null, null, null]);
+  });
+
+  test("a second user's move names the second user", async () => {
+    const loman = await company("loman.example");
+    const biff = await signIn("Biff Loman", "biff@loman.example");
+    await move(loman, { to: "talking" }, at(0.5));
+
+    const res = await biff.request(`/leads/${loman}/transitions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ to: "do_not_contact" }),
+    });
+    const again = await post(loman, { to: "do_not_contact" });
+
+    expect(await res.json()).toMatchObject({ by: { id: biff.user.id, name: "Biff Loman" } });
+    expect(await again.json()).toMatchObject({ by: { id: biff.user.id, name: "Biff Loman" } });
+    expect(await history(loman)).toEqual([
+      ["do_not_contact", "user", "Biff Loman"],
+      ["talking", "user", "Linda Loman"],
+      ["new", "willy", null],
+    ]);
   });
 });

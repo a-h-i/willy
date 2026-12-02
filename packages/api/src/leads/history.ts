@@ -38,9 +38,10 @@ type TransitionRow = {
   verdict: Transition["verdict"];
   services: Transition["services"];
   at: string;
+  by: Transition["by"];
 };
 
-/** A lead's status history, newest first, each row with its services. */
+/** A lead's status history, newest first, each row with its services and the user who made it. */
 export async function listTransitions(
   db: DbOrTx,
   companyId: string,
@@ -61,8 +62,10 @@ export async function listTransitions(
          left join services s on s.id = lts.service_id
          where lts.transition_id = t.id),
         '[]'::json
-      ) as services
+      ) as services,
+      case when u.id is null then null else json_build_object('id', u.id, 'name', u.name) end as by
     from lead_transitions t
+    left join users u on u.id = t.user_id
     where t.company_id = ${companyId} ${after}
     order by t.at desc, t.id desc
     limit ${q.limit + 1}
@@ -78,6 +81,7 @@ export async function listTransitions(
       verdict: r.verdict,
       services: r.services,
       at: r.at,
+      by: r.by,
     })),
     nextCursor,
   };

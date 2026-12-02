@@ -8,6 +8,7 @@ import {
   leadTransitionServices,
   leadTransitions,
   services,
+  users,
 } from "../db/schema";
 import type { DbOrTx, Tx } from "../jobs/queue";
 import {
@@ -81,13 +82,15 @@ export async function applyWillyStatus(
 
 /** The lead's latest history row with its services, or null when it has none. */
 export async function latestTransition(db: DbOrTx, companyId: string): Promise<Transition | null> {
-  const [row] = await db
-    .select()
+  const [found] = await db
+    .select({ row: leadTransitions, by: { id: users.id, name: users.name } })
     .from(leadTransitions)
+    .leftJoin(users, eq(users.id, leadTransitions.userId))
     .where(eq(leadTransitions.companyId, companyId))
     .orderBy(desc(leadTransitions.at), desc(leadTransitions.id))
     .limit(1);
-  if (!row) return null;
+  if (!found) return null;
+  const { row, by } = found;
   const pitched = await db
     .select({ slug: services.slug, name: leadTransitionServices.serviceName })
     .from(leadTransitionServices)
@@ -103,6 +106,7 @@ export async function latestTransition(db: DbOrTx, companyId: string): Promise<T
     verdict: row.verdict,
     services: pitched,
     at: row.at.toISOString(),
+    by,
   };
 }
 
@@ -131,12 +135,13 @@ async function pitchedServices(tx: Tx, slugs: string[]) {
   return rows;
 }
 
-/** A user's move of a lead, with its history row and feedback event; a repeated do not contact returns the existing latest row. */
+/** A user's move of a lead, with its history row by that user and a feedback event; a repeated do not contact returns the existing latest row. */
 export async function transitionLead(
   db: Db,
   companyId: string,
   request: TransitionRequest,
   now: Date,
+  userId: string,
 ): Promise<Transition> {
   return db.transaction(async (tx) => {
     const [company] = await tx
@@ -163,6 +168,11 @@ export async function transitionLead(
     const repitch = to === "contacted" && request.services.length > 0;
     if (lead.status === to && !repitch) throw new NoChangeError(companyId);
     const pitched = await pitchedServices(tx, [...new Set(request.services)]);
+    const [by] = await tx
+      .select({ id: users.id, name: users.name })
+      .from(users)
+      .where(eq(users.id, userId));
+    if (!by) throw new Error("mover not found");
 
     const context = await leadContext(tx, companyId, now);
     await tx
@@ -176,6 +186,7 @@ export async function transitionLead(
         fromStatus: lead.status,
         toStatus: to,
         actor: "user",
+        userId,
         reason: request.reason ?? null,
         at: now,
       })
@@ -204,6 +215,7 @@ export async function transitionLead(
       verdict: row.verdict,
       services: pitched.map((s) => ({ slug: s.slug, name: s.name })),
       at: row.at.toISOString(),
+      by,
     };
   });
 }

@@ -5,7 +5,7 @@ import { passwordWork } from "../src/auth/passwords";
 import { USERS_LOCK_KEY } from "../src/auth/routes";
 import { signInThrottle } from "../src/auth/throttle";
 import type { Db } from "../src/db/client";
-import { issues, sessions, users } from "../src/db/schema";
+import { companies, issues, leadTransitions, sessions, users } from "../src/db/schema";
 import { issueRecorder } from "../src/issues/record";
 import { captureLogs, heldTransaction, lockWaits, resetDb, testApp } from "./helpers";
 
@@ -159,6 +159,93 @@ describe("setup", () => {
     expect(user?.email).toBe("linda@loman.example");
     const res = await login("LINDA@loman.EXAMPLE", LINDA.password);
     expect(res.status).toBe(200);
+  });
+
+  test("setup adopts user moves made before accounts and leaves willy's rows alone", async () => {
+    const [company] = await db
+      .insert(companies)
+      .values({ domain: "wagner.example", name: "Wagner" })
+      .returning({ id: companies.id });
+    const companyId = company?.id as string;
+    const row = (toStatus: "new" | "ready" | "contacted", actor: "user" | "willy", at: string) => ({
+      companyId,
+      toStatus,
+      actor,
+      at: new Date(at),
+    });
+    await db
+      .insert(leadTransitions)
+      .values([
+        row("new", "willy", "2026-11-01T00:00:00Z"),
+        row("ready", "willy", "2026-11-02T00:00:00Z"),
+        row("contacted", "user", "2026-11-03T00:00:00Z"),
+      ]);
+
+    const created = await setUp();
+    const { id } = (await created.json()) as { id: string };
+
+    const rows = await db
+      .select({ to: leadTransitions.toStatus, userId: leadTransitions.userId })
+      .from(leadTransitions)
+      .orderBy(leadTransitions.at);
+    expect(rows.map((r) => [r.to, r.userId])).toEqual([
+      ["new", null],
+      ["ready", null],
+      ["contacted", id],
+    ]);
+  });
+});
+
+describe("looked at", () => {
+  const lookAt = (cookie: string, at: unknown) =>
+    app.request("/auth/looked-at", {
+      method: "PUT",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({ at }),
+    });
+  const lookedAt = async (cookie: string) =>
+    ((await (await status(cookie)).json()) as { user: { leadsLookedAt: string | null } }).user
+      .leadsLookedAt;
+
+  test("looked-at keeps the later time and status returns it", async () => {
+    const cookie = cookieOf(await setUp());
+    const later = "2026-12-01T09:30:00.123Z";
+
+    expect((await lookAt(cookie, later)).status).toBe(204);
+    expect(await lookedAt(cookie)).toBe(later);
+    expect((await lookAt(cookie, "2026-12-01T08:00:00.000Z")).status).toBe(204);
+    expect(await lookedAt(cookie)).toBe(later);
+    const login2 = await login(LINDA.email, LINDA.password);
+    expect(await login2.json()).toMatchObject({ leadsLookedAt: later });
+  });
+
+  test("a looked-at time in the future is 400", async () => {
+    const cookie = cookieOf(await setUp());
+
+    const ahead = await lookAt(cookie, new Date(NOW.getTime() + 61_000).toISOString());
+    expect(ahead.status).toBe(400);
+    expect(await ahead.json()).toMatchObject({
+      error: "invalid_request",
+      issues: [{ path: ["at"] }],
+    });
+    for (const at of ["0000-01-01T00:00:00.000Z", "yesterday", null]) {
+      expect((await lookAt(cookie, at)).status).toBe(400);
+    }
+    expect(await lookedAt(cookie)).toBeNull();
+    const edge = new Date(NOW.getTime() + 60_000).toISOString();
+    expect((await lookAt(cookie, edge)).status).toBe(204);
+    expect(await lookedAt(cookie)).toBe(edge);
+  });
+
+  test("looked-at is per user", async () => {
+    const linda = cookieOf(await setUp());
+    const biff = { name: "Biff Loman", email: "biff@loman.example", password: LINDA.password };
+    expect((await post("/users", biff, linda)).status).toBe(201);
+    const biffCookie = cookieOf(await login(biff.email, biff.password));
+
+    expect((await lookAt(biffCookie, "2026-12-01T09:00:00.000Z")).status).toBe(204);
+    expect(await lookedAt(linda)).toBeNull();
+    expect(await lookedAt(biffCookie)).toBe("2026-12-01T09:00:00.000Z");
   });
 });
 

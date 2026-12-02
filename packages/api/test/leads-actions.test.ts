@@ -32,9 +32,10 @@ import { enqueueFit, HIGH_PRIORITY } from "../src/qualify/enqueue";
 import { sweepSettledFits } from "../src/qualify/sweep";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { createWorkerToken } from "../src/workers/tokens";
-import { QUALIFY_PROMPT, resetDb, testDb } from "./helpers";
+import { QUALIFY_PROMPT, resetDb, seedUser, testDb } from "./helpers";
 
 let db: Db;
+let userId: string;
 const now = new Date("2026-12-01T10:00:00Z");
 const MINUTE = 60_000;
 const later = (minutes: number) => new Date(now.getTime() + minutes * MINUTE);
@@ -210,6 +211,7 @@ async function shown(companyId: string) {
 beforeEach(async () => {
   db = await testDb();
   await resetDb(db);
+  userId = (await seedUser(db)).id;
 });
 
 describe("setFlag", () => {
@@ -398,7 +400,7 @@ describe("requalifyLead", () => {
   test("re-qualify of a do-not-contact lead is refused", async () => {
     await createService("web");
     const c = await company("loman.example");
-    await transitionLead(db, c.id, { to: "do_not_contact", services: [] }, now);
+    await transitionLead(db, c.id, { to: "do_not_contact", services: [] }, now, userId);
     await expect(requalifyLead(db, c.id, undefined, later(1))).rejects.toThrow(
       DoNotContactPermanentError,
     );
@@ -414,9 +416,9 @@ describe("requalifyService", () => {
     await insertFit(fitOnly.id, web);
     await company("failing.example", []);
     const dropped = await company("dropped.example");
-    await transitionLead(db, dropped.id, { to: "disqualified", services: [] }, now);
+    await transitionLead(db, dropped.id, { to: "disqualified", services: [] }, now, userId);
     const banned = await company("banned.example");
-    await transitionLead(db, banned.id, { to: "do_not_contact", services: [] }, now);
+    await transitionLead(db, banned.id, { to: "do_not_contact", services: [] }, now, userId);
     expect(await requalifyService(db, "web", later(1))).toEqual({ queued: 2, skipped: [] });
     const queued = (await fitJobs()).map((j) => (j.payload as { companyId: string }).companyId);
     expect(queued.sort()).toEqual([passing.id, fitOnly.id].sort());

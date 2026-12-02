@@ -14,7 +14,7 @@ import {
 import { eq, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { companies, signalFlags } from "../db/schema";
-import { ErrorSchema, invalidRequestResponse, newRouter } from "../http";
+import { ErrorSchema, invalidRequestResponse, newRouter, type SessionEnv } from "../http";
 import { cursorDatetime, PageQuerySchema } from "../pagination";
 import {
   RulesDisqualifiedError,
@@ -177,7 +177,7 @@ const flagCountsRoute = createRoute({
 
 /** Dashboard routes for the lead queue, a lead's detail, its moves and its actions. */
 export function leadRoutes(db: Db, now: () => Date = () => new Date()) {
-  return newRouter()
+  return newRouter<SessionEnv>()
 
     .openapi(readyRoute, async (c) => c.json(await listReady(db, c.req.valid("query"), now()), 200))
 
@@ -219,7 +219,8 @@ export function leadRoutes(db: Db, now: () => Date = () => new Date()) {
     .openapi(transitionRoute, async (c) => {
       const companyId = c.req.valid("param").companyId;
       try {
-        return c.json(await transitionLead(db, companyId, c.req.valid("json"), now()), 201);
+        const request = c.req.valid("json");
+        return c.json(await transitionLead(db, companyId, request, now(), c.var.user.id), 201);
       } catch (err) {
         if (err instanceof LeadNotFoundError) return c.json({ error: "not_found" }, 404);
         if (err instanceof UnknownServiceError) return c.json({ error: "unknown_service" }, 400);

@@ -1,6 +1,5 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import type { Transition, TransitionPage, Verdict } from "@willy/shared";
-import { User } from "lucide-react";
 import { unwrap } from "../api";
 import { useClient } from "../client-context";
 import { entryTime } from "../format";
@@ -33,14 +32,10 @@ const DOT =
   "grid size-10 shrink-0 place-items-center rounded-[calc(var(--radius-lg)-var(--space-3))]";
 
 function Entry({ transition: t }: { transition: Transition }) {
-  const willy = t.actor === "willy";
   return (
     <article className="grid grid-cols-[40px_minmax(0,1fr)] gap-3">
-      <span
-        aria-hidden
-        className={`${DOT} ${willy ? "bg-accent-soft font-bold text-accent" : "bg-overlay text-ink"}`}
-      >
-        {willy ? "w" : <User size={18} strokeWidth={1.75} />}
+      <span aria-hidden className={`${DOT} bg-accent-soft font-bold text-accent`}>
+        w
       </span>
       <div className="flex min-w-0 flex-col gap-2 rounded-[calc(var(--radius-lg)-var(--space-3))] px-4 py-3 inset-ring inset-ring-line">
         <p className="m-0">
@@ -48,7 +43,7 @@ function Entry({ transition: t }: { transition: Transition }) {
           {notes(t).map((note) => ` · ${note}`)}
         </p>
         <span className="text-caption text-ink-muted">
-          {`${willy ? "willy" : "you"} · ${entryTime(t.at)}`}
+          {`willy · ${entryTime(t.at)}${t.actor === "user" && t.by ? ` · set by ${t.by.name}` : ""}`}
         </span>
       </div>
     </article>

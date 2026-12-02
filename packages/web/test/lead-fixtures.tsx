@@ -126,6 +126,7 @@ export const entry = (overrides: Record<string, unknown>) => ({
   verdict: null,
   services: [],
   at: AT,
+  by: null,
   ...overrides,
 });
 

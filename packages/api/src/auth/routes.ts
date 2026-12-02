@@ -6,10 +6,10 @@ import {
   MeSchema,
   SetupRequestSchema,
 } from "@willy/shared";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import type { Context } from "hono";
 import type { Db } from "../db/client";
-import { users } from "../db/schema";
+import { leadTransitions, users } from "../db/schema";
 import { type AppEnv, ErrorSchema, invalidRequestResponse, newRouter } from "../http";
 import { clearSessionCookie, sessionToken, setSessionCookie } from "./middleware";
 import {
@@ -101,7 +101,7 @@ const toMe = (user: SessionUser): Me => ({
   leadsLookedAt: user.leadsLookedAt?.toISOString() ?? null,
 });
 
-/** Creates the first user and their session, or returns null when a user already exists. */
+/** Creates the first user and their session, handing them the user moves made before accounts; null when a user already exists. */
 export async function createFirstUser(
   db: Db,
   input: { name: string; email: string; passwordHash: string },
@@ -121,6 +121,10 @@ export async function createFirstUser(
         leadsLookedAt: users.leadsLookedAt,
       });
     if (!user) throw new Error("user insert returned no row");
+    await tx
+      .update(leadTransitions)
+      .set({ userId: user.id })
+      .where(and(eq(leadTransitions.actor, "user"), isNull(leadTransitions.userId)));
     const { token } = await createSession(tx, user.id, now);
     return { user, token };
   });
