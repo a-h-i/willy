@@ -11,6 +11,7 @@ export function Dialog({
   trigger,
   open,
   onOpenChange,
+  onCloseAutoFocus,
   children,
 }: {
   title: string;
@@ -18,6 +19,7 @@ export function Dialog({
   trigger?: ReactElement;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  onCloseAutoFocus?: (event: Event) => void;
   children: ReactNode;
 }) {
   const describedBy = description ? {} : { "aria-describedby": undefined };
@@ -28,6 +30,7 @@ export function Dialog({
         <RadixDialog.Overlay className="fixed inset-0 z-20 bg-sunken/70" />
         <RadixDialog.Content
           {...describedBy}
+          onCloseAutoFocus={onCloseAutoFocus}
           className="fixed top-1/2 left-1/2 z-20 flex w-[min(480px,calc(100vw-2*var(--space-4)))] -translate-x-1/2 -translate-y-1/2 flex-col gap-4 rounded-lg bg-overlay p-6 text-ink shadow-float"
         >
           <RadixDialog.Title className="m-0 text-heading">{title}</RadixDialog.Title>

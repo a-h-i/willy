@@ -9,6 +9,7 @@ import {
 } from "@tanstack/react-router";
 import { Compass } from "lucide-react";
 import type { ComponentType } from "react";
+import { StatusChangeProvider } from "./leads/status-change";
 import { LeadsScreen } from "./routes/leads";
 import { buttonClass } from "./ui/button";
 import { Card } from "./ui/card";
@@ -27,12 +28,14 @@ function Shell() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   return (
     <TooltipProvider>
-      <div className="flex min-h-dvh flex-wrap items-start gap-6 bg-surface p-6 font-sans text-ink">
-        <NavRail current={railPage(pathname)} />
-        <main className="min-w-0 flex-[999_1_560px]">
-          <Outlet />
-        </main>
-      </div>
+      <StatusChangeProvider>
+        <div className="flex min-h-dvh flex-wrap items-start gap-6 bg-surface p-6 font-sans text-ink">
+          <NavRail current={railPage(pathname)} />
+          <main className="min-w-0 flex-[999_1_560px]">
+            <Outlet />
+          </main>
+        </div>
+      </StatusChangeProvider>
     </TooltipProvider>
   );
 }

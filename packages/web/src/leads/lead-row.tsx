@@ -1,12 +1,14 @@
 import { Link } from "@tanstack/react-router";
 import type { LeadCard } from "@willy/shared";
-import { buttonClass } from "../ui/button";
+import { Button, buttonClass } from "../ui/button";
 import { ProbablyColdFlag } from "../ui/flag";
 import { BreakdownPopover } from "./breakdown-popover";
+import { useStatusChange } from "./status-change";
 
-/** A ready lead: rank, name, service with its fit score, the cited why and the score breakdown. */
+/** A ready lead: rank, name, service with its fit score, the cited why, the score breakdown and its moves. */
 export function LeadRow({ lead, rank, isNew }: { lead: LeadCard; rank: number; isNew: boolean }) {
   const { why, topService } = lead;
+  const { requestMove } = useStatusChange();
   return (
     <article className="grid grid-cols-[32px_minmax(0,1fr)] items-start gap-4 rounded-[calc(var(--radius-lg)-var(--space-3))] bg-raised p-4 transition-colors duration-160 ease-out hover:bg-overlay">
       <span className="text-right font-mono text-label text-ink-muted">{rank}</span>
@@ -55,6 +57,17 @@ export function LeadRow({ lead, rank, isNew }: { lead: LeadCard; rank: number; i
         )}
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <BreakdownPopover score={lead.score} factors={lead.breakdown} />
+          <Button
+            variant="pill"
+            size="sm"
+            data-move-focus={lead.companyId}
+            onClick={() => requestMove(lead, "contacted")}
+          >
+            Mark contacted
+          </Button>
+          <Button variant="ghost" size="sm" onClick={() => requestMove(lead, "disqualified")}>
+            Disqualify
+          </Button>
           <Link
             to="/leads/$id"
             params={{ id: lead.companyId }}

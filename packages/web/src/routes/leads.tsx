@@ -6,6 +6,7 @@ import { BoardCard } from "../leads/board-card";
 import { LeadRow } from "../leads/lead-row";
 import { isNewSince, writeLookedAt } from "../leads/looked-at";
 import { OlderList } from "../leads/older-list";
+import type { ListName } from "../leads/optimistic";
 import { SearchField } from "../leads/search";
 import { useLeadLists } from "../leads/use-lead-lists";
 import { Button, buttonClass } from "../ui/button";
@@ -50,10 +51,20 @@ function Column({
   );
 }
 
-function ColumnHead({ id, count, children }: { id: string; count: number; children: ReactNode }) {
+function ColumnHead({
+  id,
+  list,
+  count,
+  children,
+}: {
+  id: string;
+  list: ListName;
+  count: number;
+  children: ReactNode;
+}) {
   return (
     <div className="flex items-center justify-between px-2 py-1">
-      <h2 id={id} className="m-0 flex text-heading">
+      <h2 id={id} data-list-heading={list} tabIndex={-1} className="m-0 flex text-heading">
         {children}
       </h2>
       <span className="text-caption text-ink-muted">{count}</span>
@@ -121,7 +132,9 @@ export function LeadsScreen() {
   const contactedRows = flat(contacted.data?.pages);
   const talkRows = flat(inTalks.data?.pages);
   const olderRows = flat(older.data?.pages);
-  const loaded = [ready, contacted, inTalks, older].every((l) => l.isSuccess);
+  const loaded = [ready, contacted, inTalks, older].every(
+    (l) => l.isSuccess && !l.isPlaceholderData,
+  );
   const nothingMatches =
     q !== "" &&
     loaded &&
@@ -172,7 +185,12 @@ export function LeadsScreen() {
           <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)_minmax(0,1fr)]">
             <Column id="ready-title">
               <div className="flex items-center justify-between gap-3 rounded-pill bg-accent-soft py-2 pr-2 pl-4">
-                <h2 id="ready-title" className="m-0 text-title text-accent">
+                <h2
+                  id="ready-title"
+                  data-list-heading="ready"
+                  tabIndex={-1}
+                  className="m-0 text-title text-accent"
+                >
                   Ready
                 </h2>
                 <span className="inline-flex h-8 items-center rounded-pill bg-accent px-4 text-label text-on-pastel">
@@ -195,11 +213,11 @@ export function LeadsScreen() {
             </Column>
 
             <Column id="contacted-title" scrolls>
-              <ColumnHead id="contacted-title" count={data?.contacted ?? 0}>
+              <ColumnHead id="contacted-title" list="contacted" count={data?.contacted ?? 0}>
                 <StatusChip status="contacted" />
               </ColumnHead>
               {contactedRows.map((lead) => (
-                <BoardCard key={lead.companyId} lead={lead} showStatus={false} />
+                <BoardCard key={lead.companyId} lead={lead} />
               ))}
               {contacted.isSuccess && contactedRows.length === 0 && (
                 <p className="m-0 px-2 text-caption text-ink-muted">
@@ -215,11 +233,11 @@ export function LeadsScreen() {
             </Column>
 
             <Column id="talks-title" scrolls>
-              <ColumnHead id="talks-title" count={data?.inTalks ?? 0}>
+              <ColumnHead id="talks-title" list="inTalks" count={data?.inTalks ?? 0}>
                 In talks
               </ColumnHead>
               {talkRows.map((lead) => (
-                <BoardCard key={lead.companyId} lead={lead} showStatus />
+                <BoardCard key={lead.companyId} lead={lead} />
               ))}
               {inTalks.isSuccess && talkRows.length === 0 && (
                 <Card className="bg-transparent p-3 shadow-none">
@@ -241,7 +259,12 @@ export function LeadsScreen() {
 
           <section aria-labelledby="older-title" className="flex flex-col gap-3">
             <div className="flex flex-wrap items-center gap-3 px-4">
-              <h2 id="older-title" className="m-0 text-title text-ink-muted">
+              <h2
+                id="older-title"
+                data-list-heading="older"
+                tabIndex={-1}
+                className="m-0 text-title text-ink-muted"
+              >
                 Older
               </h2>
               <span className="flex-auto text-caption text-ink-muted">

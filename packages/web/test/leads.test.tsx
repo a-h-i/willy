@@ -11,6 +11,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ApiClient } from "../src/api";
 import { ClientProvider } from "../src/client-context";
+import { StatusChangeProvider } from "../src/leads/status-change";
 import { LeadsScreen } from "../src/routes/leads";
 import { reply } from "./helpers";
 
@@ -96,7 +97,9 @@ function renderLeads(fake: object) {
   return render(
     <QueryClientProvider client={queryClient}>
       <ClientProvider client={fake as ApiClient}>
-        <RouterProvider router={router} />
+        <StatusChangeProvider>
+          <RouterProvider router={router} />
+        </StatusChangeProvider>
       </ClientProvider>
     </QueryClientProvider>,
   );
@@ -197,14 +200,14 @@ describe("leads page", () => {
     expect(within(d).queryByText(/days in/)).toBeNull();
   });
 
-  test("in-talks cards carry their status chip", async () => {
+  test("contacted and in-talks cards carry their status chip", async () => {
     const talking = card({ name: "Pitch", status: "talking", statusAt: ago(6) });
     const contacted = card({ name: "Altilia", status: "contacted", statusAt: ago(1) });
     renderLeads(fakeLeads({ inTalks: [page([talking])], contacted: [page([contacted])] }));
     const t = (await screen.findByText("Pitch")).closest("article") as HTMLElement;
     expect(within(t).getByText("talking")).toBeTruthy();
     const c = screen.getByText("Altilia").closest("article") as HTMLElement;
-    expect(within(c).queryByText("contacted")).toBeNull();
+    expect(within(c).getByText("contacted")).toBeTruthy();
   });
 
   test("Load more appends a column's next page using its cursor and hides on the last page", async () => {
@@ -286,6 +289,7 @@ describe("leads page", () => {
     renderLeads(fake);
     await statusText("0 ready");
     await userEvent.type(screen.getByRole("searchbox", { name: "Search leads" }), "hidden");
+    await statusText('No leads match "hidden".');
     const show = await screen.findByRole("button", { name: "1 more in hidden leads — show" });
     await userEvent.click(show);
     expect(await screen.findByText("Hidden Ltd")).toBeTruthy();
@@ -326,11 +330,34 @@ describe("leads page", () => {
     renderLeads(fake);
     await statusText("0 ready");
     await userEvent.type(screen.getByRole("searchbox", { name: "Search leads" }), "acme");
+    await statusText('No leads match "acme".');
     await userEvent.click(await screen.findByRole("button", { name: /more in hidden leads/ }));
     await userEvent.click(await screen.findByRole("button", { name: "Show disqualified" }));
     await waitFor(() =>
       expect(queriesOf(fake.leads.older.$get).at(-1)?.include).toBe("rejections"),
     );
+  });
+
+  test("the no-results state does not show for a new search while it loads", async () => {
+    const fake = fakeLeads({});
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    fake.leads.ready.$get = mock(async ({ query }: { query: Record<string, string> }) => {
+      if (query.q === "zzy") await held;
+      return reply(200, page(query.q === "zzy" ? [card({ name: "Zzyzx Ltd" })] : []));
+    });
+    renderLeads(fake);
+    await statusText("0 ready");
+    const box = screen.getByRole("searchbox", { name: "Search leads" });
+    await userEvent.type(box, "zz");
+    await statusText('No leads match "zz".');
+    await userEvent.type(box, "y");
+    await waitFor(() => expect(queriesOf(fake.leads.ready.$get).at(-1)?.q).toBe("zzy"));
+    expect(screen.queryByText('No leads match "zzy".')).toBeNull();
+    release();
+    expect(await screen.findByText("Zzyzx Ltd")).toBeTruthy();
   });
 
   test("one status region keeps announcing across the no-results state", async () => {

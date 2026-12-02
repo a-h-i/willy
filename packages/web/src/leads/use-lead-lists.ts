@@ -4,6 +4,7 @@ import { useState } from "react";
 import { unwrap } from "../api";
 import { useClient } from "../client-context";
 import { readLookedAt } from "./looked-at";
+import { useStatusChange } from "./status-change";
 
 export const LEAD_KEYS = {
   all: ["leads"] as const,
@@ -14,7 +15,7 @@ export const LEAD_KEYS = {
   summary: (q: string, since: string | null) => ["leads", "summary", q, since] as const,
 };
 
-const SUMMARY_REFETCH_MS = 15_000;
+const REFETCH_MS = 15_000;
 
 const paging = {
   placeholderData: keepPreviousData,
@@ -22,9 +23,15 @@ const paging = {
   getNextPageParam: (last: LeadCardPage) => last.nextCursor ?? undefined,
 };
 
-/** The four board lists and the summary for one search; `since` is the stored time read when the page opened. */
+/** The four board lists and the summary for one search, polled except while a move is held or being sent; `since` is the stored time read when the page opened. */
 export function useLeadLists(q: string, include: OlderInclude[]) {
   const client = useClient();
+  const { pending, sending } = useStatusChange();
+  const held = pending !== null || sending;
+  const polling = {
+    refetchInterval: held ? (false as const) : REFETCH_MS,
+    refetchOnWindowFocus: !held,
+  };
   const [since] = useState(readLookedAt);
   const search = q === "" ? {} : { q };
   const query = (pageParam: string | undefined) => ({
@@ -35,24 +42,28 @@ export function useLeadLists(q: string, include: OlderInclude[]) {
   const ready = useInfiniteQuery({
     queryKey: LEAD_KEYS.ready(q),
     ...paging,
+    ...polling,
     queryFn: async ({ pageParam }) =>
       unwrap<LeadCardPage>(await client.leads.ready.$get({ query: query(pageParam) })),
   });
   const contacted = useInfiniteQuery({
     queryKey: LEAD_KEYS.contacted(q),
     ...paging,
+    ...polling,
     queryFn: async ({ pageParam }) =>
       unwrap<LeadCardPage>(await client.leads.contacted.$get({ query: query(pageParam) })),
   });
   const inTalks = useInfiniteQuery({
     queryKey: LEAD_KEYS.inTalks(q),
     ...paging,
+    ...polling,
     queryFn: async ({ pageParam }) =>
       unwrap<LeadCardPage>(await client.leads["in-talks"].$get({ query: query(pageParam) })),
   });
   const older = useInfiniteQuery({
     queryKey: LEAD_KEYS.older(q, include),
     ...paging,
+    ...polling,
     queryFn: async ({ pageParam }) =>
       unwrap<LeadCardPage>(
         await client.leads.older.$get({
@@ -63,7 +74,7 @@ export function useLeadLists(q: string, include: OlderInclude[]) {
   const summary = useQuery({
     queryKey: LEAD_KEYS.summary(q, since),
     placeholderData: keepPreviousData,
-    refetchInterval: SUMMARY_REFETCH_MS,
+    ...polling,
     queryFn: async () =>
       unwrap<LeadSummary>(
         await client.leads.summary.$get({ query: { ...search, ...(since && { since }) } }),
