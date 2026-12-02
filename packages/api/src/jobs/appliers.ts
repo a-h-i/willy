@@ -21,6 +21,8 @@ export interface AppliedJob {
   result: unknown;
   flowNode: string | null;
   companyId: string | null;
+  /** What `prepareStep` computed from the result before the completing transaction. */
+  prepared?: unknown;
 }
 
 export type AfterCommit = () => void | Promise<void>;
@@ -60,4 +62,5 @@ export const appliers: Record<JobType, Applier> = {
   qualify_fit: applyQualifyFit,
   wikidata_lookup: applyStep,
   search_tavily: applyStep,
+  llm_extract: applyStep,
 };

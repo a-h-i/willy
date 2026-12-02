@@ -141,7 +141,7 @@ describe("enrichment appliers", () => {
     expect(rows).toHaveLength(20);
   });
 
-  test("pages result stores page text and queues the three follow-ups with links and the run's wikidata and search steps", async () => {
+  test("pages result stores page text and queues the three follow-ups with links and the run's wikidata, search and pages steps", async () => {
     const acme = await createCompany("acme.com", "Acme");
     await db
       .insert(companyPages)
@@ -199,6 +199,13 @@ describe("enrichment appliers", () => {
         type: "enrich_subdomains",
         key: "enrich:subdomains:acme.com",
         payload: { domain: "acme.com" },
+      },
+      {
+        type: "llm_extract",
+        key: "flow:pages:acme.com",
+        payload: expect.objectContaining({
+          documents: [{ ref: "d1", url: "https://acme.com/", text: "Welcome" }],
+        }),
       },
       {
         type: "search_tavily",

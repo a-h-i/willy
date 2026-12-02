@@ -1,8 +1,17 @@
-import { type Capability, type FlowNode, JOBS, type JobType } from "@willy/shared";
+import {
+  acceptExtract,
+  type Capability,
+  FindingSchema,
+  type FlowNode,
+  JOBS,
+  type JobType,
+} from "@willy/shared";
 import { eq } from "drizzle-orm";
-import { companies } from "../db/schema";
+import { z } from "zod";
+import type { Db } from "../db/client";
+import { companies, jobs } from "../db/schema";
 import type { AppliedJob, Applier, ApplyContext } from "../jobs/appliers";
-import { enqueueOnce, type Tx } from "../jobs/queue";
+import { enqueueOnce, stripNul, type Tx } from "../jobs/queue";
 import { acceptWikidata, landSearch, mergeFacts } from "./facts";
 import { followUp } from "./follow-up";
 import { putResult } from "./results";
@@ -19,6 +28,16 @@ interface StepNode {
   /** What the landing triggers, inside a savepoint. */
   next(sp: Tx, company: StepCompany, job: AppliedJob, now: Date, ctx: ApplyContext): Promise<void>;
 }
+
+/** Facts nodes answered by a model, whose findings `prepareStep` accepts before the completion. */
+const MODEL_NODES: ReadonlySet<string> = new Set<FlowNode>([
+  "pages",
+  "search-local",
+  "search-gemini",
+]);
+
+const PreparedFindingsSchema = z.array(FindingSchema);
+const MAX_FINDINGS = 20;
 
 const NODES: Partial<Record<FlowNode, StepNode>> = {
   wikidata: {
@@ -39,7 +58,30 @@ const NODES: Partial<Record<FlowNode, StepNode>> = {
     },
     async next() {},
   },
+  pages: {
+    async store(tx, company, job, now) {
+      const parsed = PreparedFindingsSchema.safeParse(job.prepared);
+      const findings = parsed.success ? parsed.data.slice(0, MAX_FINDINGS) : [];
+      await putResult(tx, company.id, "pages", { findings }, job.id, now);
+    },
+    async next(sp, company, _job, now, ctx) {
+      await mergeFacts(sp, company, now, ctx);
+    },
+  },
 };
+
+/** Accepts a model step's findings before its completion opens a transaction: reads the job unlocked and checks each quote against the documents it was sent; undefined for any other job or a result that does not parse. */
+export async function prepareStep(db: Db, jobId: string, result: unknown): Promise<unknown> {
+  const [job] = await db
+    .select({ type: jobs.type, flowNode: jobs.flowNode, payload: jobs.payload })
+    .from(jobs)
+    .where(eq(jobs.id, jobId));
+  if (job?.type !== "llm_extract" || !MODEL_NODES.has(job.flowNode ?? "")) return undefined;
+  const parsed = JOBS.llm_extract.result.safeParse(stripNul(result));
+  const payload = JOBS.llm_extract.payload.safeParse(job.payload);
+  if (!parsed.success || !payload.success) return undefined;
+  return acceptExtract(parsed.data.output, payload.data.documents, jobId);
+}
 
 /** Queues a flow node's step for the company unless one is active, at priority 0, without waiting on an active one. */
 export function enqueueStep(

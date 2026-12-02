@@ -53,7 +53,10 @@ function fakeSources(list: () => unknown[], overrides: Record<string, unknown> =
       ranking: { $get: mock(async () => reply(200, RANKING)) },
       llm: {
         $get: mock(async () =>
-          reply(200, { qualify: { provider: "ollama", model: "qwen3:32b", fragment: "" } }),
+          reply(200, {
+            qualify: { provider: "ollama", model: "qwen3:32b", fragment: "" },
+            facts: { provider: "ollama", model: "qwen3:32b" },
+          }),
         ),
         status: {
           $get: mock(async () =>

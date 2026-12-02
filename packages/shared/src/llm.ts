@@ -35,8 +35,24 @@ export const LlmTaskSettingSchema = z.object({
 });
 export type LlmTaskSetting = z.infer<typeof LlmTaskSettingSchema>;
 
-export const LlmSettingsSchema = z.object({ qualify: LlmTaskSettingSchema });
+/** The local model the facts tiers ask. */
+export const FactsModelSettingSchema = z.object({
+  provider: z.literal("ollama"),
+  model: z.string().min(1).max(200),
+});
+export type FactsModelSetting = z.infer<typeof FactsModelSettingSchema>;
+
+export const LlmSettingsSchema = z.object({
+  qualify: LlmTaskSettingSchema,
+  facts: FactsModelSettingSchema.optional(),
+});
 export type LlmSettings = z.infer<typeof LlmSettingsSchema>;
+
+/** The LLM settings with the facts model filled in. */
+export const ResolvedLlmSettingsSchema = LlmSettingsSchema.extend({
+  facts: FactsModelSettingSchema,
+});
+export type ResolvedLlmSettings = z.infer<typeof ResolvedLlmSettingsSchema>;
 
 export const DEFAULT_LLM_SETTINGS: LlmSettings = {
   qualify: { provider: "ollama", model: "qwen3:32b", fragment: "" },
@@ -65,6 +81,14 @@ export const LlmOptionsSchema = z.object({
 export type LlmOptions = z.infer<typeof LlmOptionsSchema>;
 
 export const DEFAULT_LLM_OPTIONS: LlmOptions = { temperature: 0, numCtx: 16384 };
+
+/** The model an `llm_extract` step runs on, fixed when it is queued. */
+export const ExtractModelSchema = z.object({
+  provider: z.enum(["ollama", "gemini"]),
+  model: z.string().min(1).max(200),
+  options: LlmOptionsSchema,
+});
+export type ExtractModel = z.infer<typeof ExtractModelSchema>;
 
 export const ResolvedLlmTaskSchema = z.object({
   provider: z.enum(["ollama"]),

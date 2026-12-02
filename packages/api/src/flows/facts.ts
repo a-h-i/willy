@@ -1,13 +1,19 @@
 import {
   CORE_KINDS,
   countryCode,
+  DEFAULT_LLM_OPTIONS,
+  type ExtractDocument,
+  FACTS_OUTPUT_SCHEMA,
   FACTS_TIERS,
   type FactKind,
   FactsNodeDataSchema,
   type FactsProviderName,
   type Finding,
   FindingSchema,
+  factsPrompt,
+  modelCapability,
   type OrgData,
+  type PageKind,
   RUN_DAYS,
   type SearchPurpose,
   type SearchTavilyResult,
@@ -16,12 +22,13 @@ import {
   truncate,
   type WikidataLookupResult,
 } from "@willy/shared";
-import { and, eq, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { companies, companyPages, flowResults, signals } from "../db/schema";
 import { evaluateOrDefer, replaceSignals, stampStep } from "../enrich/appliers";
 import type { ApplyContext } from "../jobs/appliers";
 import type { DbOrTx, Tx } from "../jobs/queue";
 import { recordFactsFound } from "../metrics";
+import { getLlmSettings } from "../settings/repo";
 import { loadResults, putResult } from "./results";
 import { enqueueStep } from "./steps";
 
@@ -40,6 +47,16 @@ const MAX_QUERY_NAME = 200;
 const MAX_QUERY = 400;
 const SEARCH_RESULTS = 5;
 const MAX_SEARCH_PAGES = 10;
+const MAX_DOCUMENTS = 10;
+const DOCUMENT_PAGE_CHARS = 3000;
+const MAX_DOCUMENT_CHARS = 4500;
+const DOCUMENT_KINDS = [
+  "home",
+  "about",
+  "team",
+  "careers",
+  "sitemap",
+] as const satisfies PageKind[];
 
 type SearchHit = SearchTavilyResult["results"][number];
 
@@ -119,11 +136,62 @@ export function searchQuery(name: string, domain: string): string {
   return truncate(`"${quoted}" ${domain} company employees headquarters founded`, MAX_QUERY);
 }
 
-/** Queues the steps a new run asks. */
+/** The company's pages a model reads, at most 10 with refs `d1`…: its own `home`, `about`, `team` and `careers` pages then its sitemap pages, or its company search pages as snippet and text, each cut to 3 000 characters of page text. */
+export async function documentsFor(
+  db: DbOrTx,
+  companyId: string,
+  from: "site" | "search",
+): Promise<ExtractDocument[]> {
+  const head = sql<string>`left(${companyPages.text}, ${DOCUMENT_PAGE_CHARS})`;
+  const rows =
+    from === "site"
+      ? await db
+          .select({ url: companyPages.url, snippet: sql<null>`NULL`, text: head })
+          .from(companyPages)
+          .where(
+            and(
+              eq(companyPages.companyId, companyId),
+              eq(companyPages.source, "site"),
+              inArray(companyPages.kind, DOCUMENT_KINDS),
+              sql`btrim(${companyPages.text}) <> ''`,
+            ),
+          )
+          .orderBy(
+            sql`array_position(ARRAY[${sql.join(
+              DOCUMENT_KINDS.map((k) => sql`${k}`),
+              sql`, `,
+            )}]::text[], ${companyPages.kind})`,
+            asc(companyPages.url),
+          )
+          .limit(MAX_DOCUMENTS)
+      : await db
+          .select({ url: companyPages.url, snippet: companyPages.snippet, text: head })
+          .from(companyPages)
+          .where(
+            and(
+              eq(companyPages.companyId, companyId),
+              eq(companyPages.source, "search"),
+              eq(companyPages.purpose, "company"),
+            ),
+          )
+          .orderBy(sql`${companyPages.score} DESC NULLS LAST`, asc(companyPages.url))
+          .limit(MAX_DOCUMENTS);
+  return rows.map((r, i) => {
+    const text = truncate(r.text, DOCUMENT_PAGE_CHARS);
+    return {
+      ref: `d${i + 1}`,
+      url: r.url,
+      text: truncate(r.snippet ? `${r.snippet}\n\n${text}` : text, MAX_DOCUMENT_CHARS),
+    };
+  });
+}
+
+/** Queues the steps a new run asks; the `pages` step only while a core kind is missing after `site` and the site has a page to read. */
 export async function queueFactsSteps(
   tx: Tx,
   company: { id: string; domain: string; name: string },
   now: Date,
+  ctx: ApplyContext,
 ): Promise<void> {
   await enqueueStep(tx, company, "wikidata", "wikidata_lookup", { domain: company.domain }, now);
   await enqueueStep(
@@ -138,6 +206,25 @@ export async function queueFactsSteps(
     },
     now,
   );
+  if ((await missingKinds(tx, company.id)).length === 0) return;
+  const documents = await documentsFor(tx, company.id, "site");
+  if (documents.length === 0) return;
+  const { facts } = await getLlmSettings(tx);
+  const capability = modelCapability(facts.provider, facts.model);
+  if (capability === null) {
+    ctx.logger.debug(
+      { domain: company.domain, model: facts.model },
+      "facts model is not a capability",
+    );
+    return;
+  }
+  const payload = {
+    model: { provider: facts.provider, model: facts.model, options: { ...DEFAULT_LLM_OPTIONS } },
+    prompt: factsPrompt(company),
+    documents,
+    schema: FACTS_OUTPUT_SCHEMA,
+  };
+  await enqueueStep(tx, company, "pages", "llm_extract", payload, now, [capability]);
 }
 
 /** True when the URL is on the domain or one of its subdomains. */

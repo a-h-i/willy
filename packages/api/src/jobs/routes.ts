@@ -8,6 +8,7 @@ import {
 } from "@willy/shared";
 import { type Logger, silentLogger } from "@willy/shared/log";
 import type { Db } from "../db/client";
+import { prepareStep } from "../flows/steps";
 import { ErrorSchema, invalidRequestResponse, newRouter, type WorkerSessionEnv } from "../http";
 import { errorMessage, type IssueRecorder, noIssues } from "../issues/record";
 import { isJobType, JobOutcome, recordJobFinished } from "../metrics";
@@ -130,6 +131,7 @@ export function jobRoutes(
       let outcome: Awaited<ReturnType<typeof complete>>;
       let type = "";
       const committed: AfterCommit[] = [];
+      const prepared = await prepareStep(db, id, result);
       try {
         outcome = await complete(
           db,
@@ -141,7 +143,7 @@ export function jobRoutes(
             try {
               const applier = apply[job.type];
               if (!applier) throw new Error(`no applier for job type ${job.type}`);
-              await applier(tx, job, appliedAt, {
+              await applier(tx, { ...job, prepared }, appliedAt, {
                 logger,
                 issues,
                 afterCommit: (fn) => committed.push(fn),

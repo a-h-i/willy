@@ -48,6 +48,7 @@ function fakeProvider(output: unknown) {
       requests.push(req as GenerateRequest<unknown>);
       return output as T;
     },
+    generateJson: async () => output,
   };
   return { provider, requests };
 }

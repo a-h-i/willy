@@ -1,6 +1,7 @@
 import type { Capability, JobType, ResolvedLlmTask, SearchTavilyPayload } from "@willy/shared";
 import type { TavilyConfig } from "../config";
 import type { Cooldowns } from "../cooldowns";
+import type { LlmProvider } from "../llm/provider";
 import { enrichDns } from "../plugins/enrich/dns";
 import { enrichGithub } from "../plugins/enrich/github";
 import { enrichHttp } from "../plugins/enrich/http";
@@ -8,6 +9,7 @@ import { enrichJobs } from "../plugins/enrich/jobs";
 import { enrichPages } from "../plugins/enrich/pages";
 import { enrichSubdomains } from "../plugins/enrich/subdomains";
 import { createTavilyLimiter, tavilySearch } from "../search/tavily";
+import { createLlmExtract } from "../steps/llm-extract";
 import { wikidataLookup } from "../steps/wikidata";
 import { ping } from "./ping";
 import { sourceRun } from "./source-run";
@@ -31,10 +33,15 @@ export const handlers: Handlers = {
   enrich_github: enrichGithub,
 };
 
-/** Handlers of the flow steps, which report quota through the worker's cooldowns; `search_tavily` only with a Tavily token. */
+/** Handlers of the flow steps, which report quota through the worker's cooldowns; `search_tavily` only with a Tavily token, `llm_extract` only with model providers. */
 export function withSteps(
   handlers: Handlers,
-  deps: { cooldowns: Cooldowns; tavily?: TavilyConfig | null; fetch?: typeof fetch },
+  deps: {
+    cooldowns: Cooldowns;
+    tavily?: TavilyConfig | null;
+    fetch?: typeof fetch;
+    providers?: Record<string, LlmProvider>;
+  },
 ): Handlers {
   const steps: Handlers = {
     ...handlers,
@@ -53,6 +60,7 @@ export function withSteps(
         cooldowns: deps.cooldowns,
       });
   }
+  if (deps.providers) steps.llm_extract = createLlmExtract(deps.providers);
   return steps;
 }
 

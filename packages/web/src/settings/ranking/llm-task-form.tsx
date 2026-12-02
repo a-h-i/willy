@@ -1,9 +1,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  FactsModelSettingSchema,
   FRAGMENT_MAX_CHARS,
-  type LlmSettings,
   LlmSettingsSchema,
   type LlmStatus,
+  modelCapability,
+  type ResolvedLlmSettings,
 } from "@willy/shared";
 import { type SubmitEvent, useState } from "react";
 import { guarded, unwrap } from "../../api";
@@ -33,14 +35,43 @@ function useWaitingFits() {
   return `${qualify.queuedFits} fits waiting — no active worker offers ${qualify.model}`;
 }
 
-/** The qualify task's model and guidance fragment. */
-export function LlmTaskForm() {
+function useLlmSettings() {
   const client = useClient();
-  const llm = useQuery({
+  return useQuery({
     queryKey: ["settings", "llm"],
-    queryFn: async () => unwrap<LlmSettings>(await client.settings.llm.$get()),
+    queryFn: async () => unwrap<ResolvedLlmSettings>(await client.settings.llm.$get()),
   });
+}
+
+/** The qualify task's model and guidance fragment, and the facts model. */
+export function LlmTaskForm() {
+  const llm = useLlmSettings();
   const waiting = useWaitingFits();
+  return (
+    <>
+      <QualifySection llm={llm} waiting={waiting} />
+      <Section
+        title="Facts model"
+        caption="The local model that reads a company's own pages for its team size, headquarters, founding year and leaders."
+      >
+        {llm.isError && (
+          <p role="alert" className="m-0 text-caption text-danger-text">
+            Could not load the facts model.
+          </p>
+        )}
+        {llm.data && <FactsModelFields key={llm.data.facts.model} initial={llm.data} />}
+      </Section>
+    </>
+  );
+}
+
+function QualifySection({
+  llm,
+  waiting,
+}: {
+  llm: ReturnType<typeof useLlmSettings>;
+  waiting: string;
+}) {
   return (
     <Section
       title="Qualify LLM task"
@@ -60,7 +91,7 @@ export function LlmTaskForm() {
   );
 }
 
-function LlmTaskFields({ initial }: { initial: LlmSettings }) {
+function LlmTaskFields({ initial }: { initial: ResolvedLlmSettings }) {
   const client = useClient();
   const queryClient = useQueryClient();
   const [model, setModel] = useState(initial.qualify.model);
@@ -110,6 +141,59 @@ function LlmTaskFields({ initial }: { initial: LlmSettings }) {
       <FormErrors lines={problems.lines} attempt={problems.attempt} />
       <FormActions status={saved ? "Saved; applies to the next fit a worker picks up" : undefined}>
         <Button type="submit">Save qualify settings</Button>
+      </FormActions>
+    </Form>
+  );
+}
+
+function FactsModelFields({ initial }: { initial: ResolvedLlmSettings }) {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  const [model, setModel] = useState(initial.facts.model);
+  const problems = useProblems(["facts.model"]);
+  const [saved, setSaved] = useState(false);
+
+  const save = (e: SubmitEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    return guarded(
+      async () => {
+        setSaved(false);
+        const parsed = FactsModelSettingSchema.safeParse({
+          provider: "ollama",
+          model: model.trim(),
+        });
+        if (!parsed.success) {
+          return problems.issues(
+            parsed.error.issues.map((i) => ({ ...i, path: ["facts", ...i.path] })),
+          );
+        }
+        if (modelCapability(parsed.data.provider, parsed.data.model) === null)
+          return problems.fieldError("facts.model", "That is not a valid model name.");
+        const res = await client.settings.llm.$put({ json: { facts: parsed.data } });
+        if (!res.ok) {
+          const body = res.status === 400 ? ((await res.json()) as LlmRejection) : null;
+          if (body?.error === "invalid_model")
+            return problems.fieldError("facts.model", "That is not a valid model name.");
+          if (body?.issues?.length) return problems.issues(body.issues);
+          return problems.reject("Could not save the facts model.");
+        }
+        problems.clear();
+        setSaved(true);
+        await queryClient.invalidateQueries({ queryKey: ["settings", "llm"] });
+      },
+      (msg) => problems.reject(msg),
+    );
+  };
+
+  return (
+    <Form aria-label="Facts model setting" onSubmit={save}>
+      <p className="m-0 text-caption text-ink-muted">Provider: ollama</p>
+      <Field label="Facts model" error={problems.fields["facts.model"]}>
+        <TextInput value={model} onChange={(e) => setModel(e.target.value)} />
+      </Field>
+      <FormErrors lines={problems.lines} attempt={problems.attempt} />
+      <FormActions status={saved ? "Saved; applies to facts steps queued from now on" : undefined}>
+        <Button type="submit">Save facts model</Button>
       </FormActions>
     </Form>
   );

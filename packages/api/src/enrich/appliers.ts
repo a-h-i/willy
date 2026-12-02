@@ -167,7 +167,7 @@ export async function applyHttp(
   await continueAfterHttp(tx, company, result.finalUrl, now);
 }
 
-/** Stores pages signals, page text and the site's organization data and queues subdomains, jobs and github; then starts a facts run when one is due and lands the `site` tier. */
+/** Stores pages signals, page text and the site's organization data and queues subdomains, jobs and github; then starts a facts run when one is due, lands the `site` tier and queues the new run's steps. */
 export async function applyPages(
   tx: Tx,
   job: AppliedJob,
@@ -186,7 +186,8 @@ export async function applyPages(
     .where(eq(companies.id, company.id));
   await continueAfterPages(tx, company, result.links, now);
   await followUp(tx, ctx, { domain, step: "pages" }, async (sp) => {
-    if (await startFacts(sp, company, now, ctx)) await queueFactsSteps(sp, company, now);
+    const started = await startFacts(sp, company, now, ctx);
     await landSite(sp, company, now, ctx);
+    if (started) await queueFactsSteps(sp, company, now, ctx);
   });
 }

@@ -13,8 +13,19 @@ export interface GenerateRequest<T> {
   signal: AbortSignal;
 }
 
+export interface JsonRequest {
+  model: string;
+  options: LlmOptions;
+  system: string;
+  prompt: string;
+  jsonSchema: Record<string, unknown>;
+  signal: AbortSignal;
+}
+
 export interface LlmProvider {
   name: string;
   listModels(signal: AbortSignal): Promise<string[]>;
   generate<T>(req: GenerateRequest<T>): Promise<T>;
+  /** The answer to a request constrained by a JSON Schema, parsed as JSON but not validated; non-JSON throws `LlmOutputError`. */
+  generateJson(req: JsonRequest): Promise<unknown>;
 }

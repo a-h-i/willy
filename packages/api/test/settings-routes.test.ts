@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import type { LlmSettings, RankingWeights } from "@willy/shared";
+import type { LlmSettings, RankingWeights, ResolvedLlmSettings } from "@willy/shared";
 import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import { companies, jobs, services } from "../src/db/schema";
@@ -75,6 +75,45 @@ describe("settings routes", () => {
     expect(res.status).toBe(400);
     const kept = (await (await send("GET", "/settings/llm")).json()) as LlmSettings;
     expect(kept.qualify.fragment).toBe("");
+  });
+
+  const llm = async () =>
+    (await (await send("GET", "/settings/llm")).json()) as ResolvedLlmSettings;
+
+  test("the facts model defaults to the stored qualify model", async () => {
+    expect((await llm()).facts).toEqual({ provider: "ollama", model: "qwen3:32b" });
+    const qualify = { provider: "ollama", model: "qwen3:14b" };
+    expect((await send("PUT", "/settings/llm", { qualify })).status).toBe(200);
+    expect((await llm()).facts).toEqual({ provider: "ollama", model: "qwen3:14b" });
+  });
+
+  test("saving the qualify model keeps the facts model", async () => {
+    const facts = { provider: "ollama" as const, model: "gemma3:27b" };
+    const saved = await send("PUT", "/settings/llm", { facts });
+    expect(saved.status).toBe(200);
+    expect(((await saved.json()) as ResolvedLlmSettings).facts).toEqual(facts);
+
+    const qualify = { provider: "ollama" as const, model: "qwen3:14b", fragment: "Hartford only." };
+    expect((await send("PUT", "/settings/llm", { qualify })).status).toBe(200);
+    expect(await llm()).toEqual({ qualify, facts });
+
+    expect(
+      (await send("PUT", "/settings/llm", { facts: { ...facts, model: "qwen3:8b" } })).status,
+    ).toBe(200);
+    expect(await llm()).toEqual({ qualify, facts: { ...facts, model: "qwen3:8b" } });
+  });
+
+  test("an invalid facts model is refused with invalid_model", async () => {
+    const res = await send("PUT", "/settings/llm", {
+      facts: { provider: "ollama", model: "bad name!" },
+    });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toBe("invalid_model");
+    expect((await llm()).facts.model).toBe("qwen3:32b");
+    const remote = await send("PUT", "/settings/llm", {
+      facts: { provider: "gemini", model: "gemini-2.5-flash" },
+    });
+    expect(remote.status).toBe(400);
   });
 
   test("saving llm settings touches no job rows", async () => {

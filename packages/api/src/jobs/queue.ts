@@ -145,6 +145,9 @@ function newJob(type: string, payload: unknown, opts: EnqueueOptions) {
   const parsed = def.payload.safeParse(payload);
   if (!parsed.success) throw new JobValidationError(parsed.error.message);
   const requires = requiresOf(def, opts.requires ?? []);
+  if (def.needsOneLlm && requires.filter((c) => c.startsWith("llm:")).length !== 1) {
+    throw new JobValidationError(`${type} needs exactly one llm capability`);
+  }
   const priority = opts.priority ?? 0;
   if (!Number.isInteger(priority) || Math.abs(priority) > MAX_PRIORITY) {
     throw new JobValidationError(`priority must be an integer within ±${MAX_PRIORITY}`);
@@ -335,7 +338,7 @@ export async function extendLeases(
 }
 
 /** Copies a JSON value with every NUL character removed from its strings, since Postgres text and jsonb reject them. */
-function stripNul(value: unknown): unknown {
+export function stripNul(value: unknown): unknown {
   if (typeof value === "string") return value.replaceAll("\u0000", "");
   if (Array.isArray(value)) return value.map(stripNul);
   if (value !== null && typeof value === "object") {

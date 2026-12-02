@@ -17,6 +17,7 @@ import type { SignInThrottle } from "../src/auth/throttle";
 import { webOrigin } from "../src/config";
 import { createDb, type Db } from "../src/db/client";
 import { sessions, users } from "../src/db/schema";
+import { prepareStep } from "../src/flows/steps";
 import { type IssueRecorder, noIssues } from "../src/issues/record";
 import { type AfterCommit, type AppliedJob, appliers, runAfterCommit } from "../src/jobs/appliers";
 import { claimLeases, complete, type Tx } from "../src/jobs/queue";
@@ -78,7 +79,7 @@ export function applierOf(
     appliers[type](tx, job, now, { logger, issues, afterCommit: (fn) => committed.push(fn) });
 }
 
-/** Completes a leased job with its type's applier and runs the applier's after-commit work once it committed. */
+/** Completes a leased job with its type's applier, after `prepareStep` as the route does, and runs the applier's after-commit work once it committed. */
 export async function completeJob(
   db: Db,
   job: { id: string; type: string; leaseToken: string },
@@ -87,7 +88,9 @@ export async function completeJob(
 ) {
   const logger = opts.logger ?? silentLogger;
   const committed: AfterCommit[] = [];
-  const apply = applierOf(job.type as JobType, logger, opts.issues, committed);
+  const applier = applierOf(job.type as JobType, logger, opts.issues, committed);
+  const prepared = await prepareStep(db, job.id, result);
+  const apply = (tx: Tx, done: AppliedJob, now: Date) => applier(tx, { ...done, prepared }, now);
   const outcome = await complete(db, job.id, job.leaseToken, result, apply, { now: opts.now });
   if (outcome === "ok") await runAfterCommit(committed, logger);
   return outcome;

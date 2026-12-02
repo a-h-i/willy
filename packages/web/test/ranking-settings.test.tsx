@@ -13,6 +13,11 @@ const RANKING = {
   qualifyCutoff: 50,
 };
 
+const LLM = {
+  qualify: { provider: "ollama", model: "qwen3:32b", fragment: "" },
+  facts: { provider: "ollama", model: "qwen3:32b" },
+};
+
 const STATUS_OFFERED = { qualify: { model: "qwen3:32b", queuedFits: 0, offeredBy: 1 } };
 
 function fakeClient() {
@@ -27,10 +32,8 @@ function fakeClient() {
         $put: mock(async () => reply(200, RANKING)),
       },
       llm: {
-        $get: mock(async () =>
-          reply(200, { qualify: { provider: "ollama", model: "qwen3:32b", fragment: "" } }),
-        ),
-        $put: mock(async () => reply(200, {})),
+        $get: mock(async () => reply(200, LLM)),
+        $put: mock(async () => reply(200, LLM)),
         status: { $get: mock(async () => reply(200, STATUS_OFFERED)) },
       },
     },
@@ -155,7 +158,10 @@ describe("ranking settings", () => {
   test("saving only the model keeps the stored fragment", async () => {
     const fake = fakeClient();
     fake.settings.llm.$get = mock(async () =>
-      reply(200, { qualify: { provider: "ollama", model: "qwen3:32b", fragment: "Keep me." } }),
+      reply(200, {
+        ...LLM,
+        qualify: { provider: "ollama", model: "qwen3:32b", fragment: "Keep me." },
+      }),
     );
     renderWithClient(<RankingSection />, fake);
     const user = userEvent.setup();
@@ -170,6 +176,76 @@ describe("ranking settings", () => {
     expect(fake.settings.llm.$put).toHaveBeenCalledWith({
       json: { qualify: { provider: "ollama", model: "llama3.3:70b", fragment: "Keep me." } },
     });
+  });
+
+  test("the facts model saves without sending the qualify fields", async () => {
+    const fake = fakeClient();
+    fake.settings.llm.$get = mock(async () =>
+      reply(200, { ...LLM, facts: { provider: "ollama", model: "gemma3:27b" } }),
+    );
+    renderWithClient(<RankingSection />, fake);
+    const user = userEvent.setup();
+
+    const input = await screen.findByLabelText("Facts model");
+    await waitFor(() => expect((input as HTMLInputElement).value).toBe("gemma3:27b"));
+    await user.clear(input);
+    await user.type(input, " qwen3:14b ");
+    await user.click(screen.getByRole("button", { name: "Save facts model" }));
+
+    await waitFor(() => expect(fake.settings.llm.$put).toHaveBeenCalledTimes(1));
+    expect(fake.settings.llm.$put).toHaveBeenCalledWith({
+      json: { facts: { provider: "ollama", model: "qwen3:14b" } },
+    });
+    expect(
+      await screen.findByText("Saved; applies to facts steps queued from now on"),
+    ).toBeTruthy();
+
+    fake.settings.llm.$put = mock(async () => reply(400, { error: "invalid_model" }));
+    await user.clear(input);
+    await user.type(input, "not a model");
+    await user.click(screen.getByRole("button", { name: "Save facts model" }));
+    expect(await screen.findByText(/not a valid model/i)).toBeTruthy();
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByLabelText("Model").getAttribute("aria-invalid")).not.toBe("true");
+  });
+
+  test("a facts model that is not a valid model name is refused before saving", async () => {
+    const fake = fakeClient();
+    renderWithClient(<RankingSection />, fake);
+    const user = userEvent.setup();
+
+    const input = await screen.findByLabelText("Facts model");
+    await waitFor(() => expect((input as HTMLInputElement).value).toBe("qwen3:32b"));
+    await user.clear(input);
+    await user.type(input, "bad name!");
+    await user.click(screen.getByRole("button", { name: "Save facts model" }));
+
+    expect(await screen.findByText(/not a valid model/i)).toBeTruthy();
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(fake.settings.llm.$put).not.toHaveBeenCalled();
+  });
+
+  test("the facts model field follows the saved settings after the qualify model is saved", async () => {
+    const fake = fakeClient();
+    renderWithClient(<RankingSection />, fake);
+    const user = userEvent.setup();
+
+    const facts = await screen.findByLabelText("Facts model");
+    await waitFor(() => expect((facts as HTMLInputElement).value).toBe("qwen3:32b"));
+    const saved = {
+      qualify: { provider: "ollama", model: "llama3.3:70b", fragment: "" },
+      facts: { provider: "ollama", model: "llama3.3:70b" },
+    };
+    fake.settings.llm.$get = mock(async () => reply(200, saved));
+    fake.settings.llm.$put = mock(async () => reply(200, saved));
+    const model = screen.getByLabelText("Model");
+    await user.clear(model);
+    await user.type(model, "llama3.3:70b");
+    await user.click(screen.getByRole("button", { name: "Save qualify settings" }));
+
+    await waitFor(() =>
+      expect((screen.getByLabelText("Facts model") as HTMLInputElement).value).toBe("llama3.3:70b"),
+    );
   });
 
   test("a fragment over 2000 characters is refused before saving and the count shows it", async () => {

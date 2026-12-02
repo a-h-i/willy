@@ -2,9 +2,9 @@ import { z } from "zod";
 import { noNul } from "./accounts";
 import type { Capability } from "./capabilities";
 import { CandidateSchema } from "./companies";
-import { OrgDataSchema } from "./findings";
+import { ExtractDocumentSchema, OrgDataSchema } from "./findings";
 import { DossierSchema, FitOutputSchema } from "./fits";
-import { type LlmTask, llmTaskRequirement, ResolvedLlmTaskSchema } from "./llm";
+import { ExtractModelSchema, type LlmTask, llmTaskRequirement, ResolvedLlmTaskSchema } from "./llm";
 import { SourceConfigSchemas } from "./plugins";
 import { LeaderRoleSchema, PageKindSchema, SignalSchema } from "./signals";
 
@@ -21,6 +21,8 @@ export interface JobDefinition<P, R> {
   maxAttempts: number;
   /** The LLM task whose config the lease resolves and hands the worker. */
   llmTask?: LlmTask;
+  /** Queued only with exactly one `llm:` capability in its enqueue requirements. */
+  needsOneLlm?: boolean;
 }
 
 export function defineJob<P, R>(def: {
@@ -30,6 +32,7 @@ export function defineJob<P, R>(def: {
   requires: Capability[];
   maxAttempts?: number;
   llmTask?: LlmTask;
+  needsOneLlm?: boolean;
 }): JobDefinition<P, R> {
   const task = def.llmTask === undefined ? [] : [llmTaskRequirement(def.llmTask)];
   return {
@@ -170,11 +173,34 @@ export const JOBS = {
     requires: ["net", "search:tavily"],
     maxAttempts: 3,
   }),
+  llm_extract: defineJob({
+    type: "llm_extract",
+    payload: z.object({
+      model: ExtractModelSchema,
+      prompt: z.object({
+        version: z.string().max(50),
+        system: z.string().max(20000),
+        user: z.string().max(4000),
+      }),
+      documents: z.array(ExtractDocumentSchema).max(10),
+      schema: z.record(z.string(), z.unknown()),
+    }),
+    result: z.object({
+      output: z.unknown(),
+      provider: z.enum(["ollama", "gemini"]),
+      model: z.string(),
+    }),
+    requires: [],
+    maxAttempts: 3,
+    needsOneLlm: true,
+  }),
 };
 
 export type WikidataLookupResult = z.infer<typeof JOBS.wikidata_lookup.result>;
 export type SearchTavilyPayload = z.infer<typeof JOBS.search_tavily.payload>;
 export type SearchTavilyResult = z.infer<typeof JOBS.search_tavily.result>;
+export type LlmExtractPayload = z.infer<typeof JOBS.llm_extract.payload>;
+export type LlmExtractResult = z.infer<typeof JOBS.llm_extract.result>;
 
 export type QualifyFitPayload = z.infer<typeof JOBS.qualify_fit.payload>;
 export type QualifyFitResult = z.infer<typeof JOBS.qualify_fit.result>;

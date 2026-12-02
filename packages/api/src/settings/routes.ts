@@ -8,6 +8,7 @@ import {
   llmTaskRequirement,
   modelCapability,
   RankingWeightsSchema,
+  ResolvedLlmSettingsSchema,
 } from "@willy/shared";
 import { and, count, eq, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
@@ -52,15 +53,18 @@ const putRankingRoute = createRoute({
 const getLlmRoute = createRoute({
   method: "get",
   path: "/settings/llm",
-  responses: { 200: json("LLM task settings", LlmSettingsSchema) },
+  responses: { 200: json("LLM settings", ResolvedLlmSettingsSchema) },
 });
 
 const putLlmRoute = createRoute({
   method: "put",
   path: "/settings/llm",
-  request: { body: body(LlmSettingsSchema) },
+  request: { body: body(LlmSettingsSchema.partial()) },
   responses: {
-    200: json("Saved; applies from the next lease", LlmSettingsSchema),
+    200: json(
+      "Saved, merged into the stored settings; applies from the next lease",
+      ResolvedLlmSettingsSchema,
+    ),
     400: json("Invalid request or not a valid model name", ErrorSchema),
   },
 });
@@ -125,12 +129,12 @@ export function settingsRoutes(db: Db, now: () => Date = () => new Date()) {
     .openapi(getLlmRoute, async (c) => c.json(await getLlmSettings(db), 200))
 
     .openapi(putLlmRoute, async (c) => {
-      const value = c.req.valid("json");
-      if (modelCapability(value.qualify.provider, value.qualify.model) === null) {
+      const patch = c.req.valid("json");
+      const models = [patch.qualify, patch.facts].filter((m) => m !== undefined);
+      if (models.some((m) => modelCapability(m.provider, m.model) === null)) {
         return c.json({ error: "invalid_model" }, 400);
       }
-      await putLlmSettings(db, value);
-      return c.json(value, 200);
+      return c.json(await putLlmSettings(db, patch), 200);
     })
 
     .openapi(getLeadsRoute, async (c) => c.json(await getLeadSettings(db), 200))

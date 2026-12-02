@@ -80,6 +80,14 @@ describe("spanningLanes", () => {
     expect([...spanningLanes(JOBS.search_tavily.requires)]).toEqual(["metered_api"]);
   });
 
+  test("llm_extract requiring an ollama model names only the local lane", () => {
+    const requires: Capability[] = [...JOBS.llm_extract.requires, "llm:ollama:qwen3:32b"];
+    expect([...spanningLanes(requires)]).toEqual(["local_llm"]);
+    expect([...spanningLanes([...JOBS.llm_extract.requires, "llm:gemini"])]).toEqual([
+      "remote_llm",
+    ]);
+  });
+
   test("a definition needing a model and a keyed API is flagged", () => {
     const job = defineJob({
       type: "x",

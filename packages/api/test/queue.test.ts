@@ -461,6 +461,29 @@ describe("job queue", () => {
     ).rejects.toBeInstanceOf(JobValidationError);
   });
 
+  test("enqueue refuses an llm_extract with no llm capability, and with two", async () => {
+    const payload = {
+      model: { provider: "ollama", model: "qwen3:32b", options: { temperature: 0, numCtx: 16384 } },
+      prompt: { version: "facts-v1", system: "s", user: "u" },
+      documents: [],
+      schema: { type: "object" },
+    };
+    const refused = "llm_extract needs exactly one llm capability";
+    for (const requires of [[], ["net"], ["llm:ollama:qwen3:32b", "llm:gemini"]]) {
+      await expect(enqueue(db, "llm_extract", payload, { ...at(), requires })).rejects.toThrow(
+        refused,
+      );
+      await expect(
+        enqueueOnce(db, "llm_extract", payload, { ...at(), requires, idempotencyKey: "x" }),
+      ).rejects.toBeInstanceOf(JobValidationError);
+    }
+    const { id } = await enqueue(db, "llm_extract", payload, {
+      ...at(),
+      requires: ["llm:ollama:qwen3:32b"],
+    });
+    expect((await jobRow(id)).requires.sort()).toEqual(["job:llm_extract", "llm:ollama:qwen3:32b"]);
+  });
+
   test("payload not matching the schema is refused at enqueue", async () => {
     await expect(enqueue(db, "ping", {})).rejects.toBeInstanceOf(JobValidationError);
     await expect(enqueue(db, "no_such_job", {})).rejects.toBeInstanceOf(JobValidationError);

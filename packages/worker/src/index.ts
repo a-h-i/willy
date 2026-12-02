@@ -42,7 +42,7 @@ const cooldowns = createCooldowns({
 });
 
 const qualifyHandlers = withQualifyFit(
-  withSteps(handlers, { cooldowns, tavily: config.tavily }),
+  withSteps(handlers, { cooldowns, tavily: config.tavily, providers: { ollama } }),
   { ollama },
   llm.capabilities,
 );

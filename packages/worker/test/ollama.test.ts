@@ -119,6 +119,57 @@ describe("ollama provider", () => {
   });
 });
 
+describe("ollama generateJson", () => {
+  const jsonRequest = (signal = new AbortController().signal) => ({
+    model: "qwen3:32b",
+    system: "You read documents.",
+    prompt: "Loman Brothers, loman.example.",
+    jsonSchema: { type: "object", properties: { founded: { type: "integer" } } },
+    options: { temperature: 0, numCtx: 16384 },
+    signal,
+  });
+
+  test("ollama generateJson passes the JSON schema as format", async () => {
+    const { calls, doFetch } = fakeFetch(() => chatReply('{"founded":"in 1950"}'));
+    const provider = ollamaProvider({ baseUrl: "http://ollama.example:11434", fetch: doFetch });
+    expect(await provider.generateJson(jsonRequest())).toEqual({ founded: "in 1950" });
+    expect(calls[0]?.url).toBe("http://ollama.example:11434/api/chat");
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
+      model: "qwen3:32b",
+      messages: [
+        { role: "system", content: "You read documents." },
+        { role: "user", content: "Loman Brothers, loman.example." },
+      ],
+      format: { type: "object", properties: { founded: { type: "integer" } } },
+      stream: false,
+      think: false,
+      keep_alive: "30m",
+      options: { temperature: 0, num_ctx: 16384 },
+    });
+  });
+
+  test("a non-JSON answer throws LlmOutputError", async () => {
+    const { doFetch } = fakeFetch(() => chatReply("Founded in 1950."));
+    const provider = ollamaProvider({ baseUrl: "http://ollama.example:11434", fetch: doFetch });
+    await expect(provider.generateJson(jsonRequest())).rejects.toBeInstanceOf(LlmOutputError);
+  });
+
+  test("abort signal reaches fetch", async () => {
+    const { calls, doFetch } = fakeFetch(
+      ({ init }) =>
+        new Promise<Response>((_resolve, reject) =>
+          init.signal?.addEventListener("abort", () => reject(init.signal?.reason)),
+        ),
+    );
+    const provider = ollamaProvider({ baseUrl: "http://ollama.example:11434", fetch: doFetch });
+    const ctl = new AbortController();
+    const pending = provider.generateJson(jsonRequest(ctl.signal));
+    ctl.abort(new Error("job aborted"));
+    await expect(pending).rejects.toThrow("job aborted");
+    expect(calls[0]?.init.signal?.aborted).toBe(true);
+  });
+});
+
 describe("llm capabilities", () => {
   test("listed models become capabilities", async () => {
     const { calls, doFetch } = fakeFetch(() =>

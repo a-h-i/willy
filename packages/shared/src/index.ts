@@ -6,6 +6,7 @@ export * from "./companies";
 export * from "./countries";
 export * from "./entries";
 export * from "./facts";
+export * from "./facts-read";
 export * from "./findings";
 export * from "./fits";
 export * from "./flows";

@@ -6,6 +6,7 @@ import {
   LlmSettingsSchema,
   type RankingWeights,
   RankingWeightsSchema,
+  type ResolvedLlmSettings,
 } from "@willy/shared";
 import { eq } from "drizzle-orm";
 import type { Db } from "../db/client";
@@ -33,14 +34,39 @@ async function write(db: DbOrTx, key: string, value: unknown): Promise<void> {
     .onConflictDoUpdate({ target: settings.key, set: { value } });
 }
 
-/** The LLM task settings, or the defaults when none are stored or the stored value is invalid. */
-export async function getLlmSettings(db: DbOrTx): Promise<LlmSettings> {
-  const parsed = LlmSettingsSchema.safeParse(await read(db, LLM_TASKS));
+function storedLlmSettings(value: unknown): LlmSettings {
+  const parsed = LlmSettingsSchema.safeParse(value);
   return parsed.success ? parsed.data : DEFAULT_LLM_SETTINGS;
 }
 
-export async function putLlmSettings(db: DbOrTx, value: LlmSettings): Promise<void> {
-  await write(db, LLM_TASKS, LlmSettingsSchema.parse(value));
+function resolveLlm(value: LlmSettings): ResolvedLlmSettings {
+  return { ...value, facts: value.facts ?? { provider: "ollama", model: value.qualify.model } };
+}
+
+/** The LLM settings, or the defaults when none are stored or the stored value is invalid; the facts model is the qualify model unless set. */
+export async function getLlmSettings(db: DbOrTx): Promise<ResolvedLlmSettings> {
+  return resolveLlm(storedLlmSettings(await read(db, LLM_TASKS)));
+}
+
+/** Merges the patch's top-level keys into the stored LLM settings under the row lock; returns the result. */
+export async function putLlmSettings(
+  db: DbOrTx,
+  patch: Partial<LlmSettings>,
+): Promise<ResolvedLlmSettings> {
+  return db.transaction(async (tx) => {
+    await tx
+      .insert(settings)
+      .values({ key: LLM_TASKS, value: DEFAULT_LLM_SETTINGS })
+      .onConflictDoNothing({ target: settings.key });
+    const [row] = await tx
+      .select({ value: settings.value })
+      .from(settings)
+      .where(eq(settings.key, LLM_TASKS))
+      .for("update");
+    const merged = LlmSettingsSchema.parse({ ...storedLlmSettings(row?.value), ...patch });
+    await write(tx, LLM_TASKS, merged);
+    return resolveLlm(merged);
+  });
 }
 
 /** The ranking weights, with defaults for anything not stored or invalid. */

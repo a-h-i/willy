@@ -1,5 +1,8 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import * as shared from "@willy/shared";
 import {
+  FACTS_OUTPUT_SCHEMA,
+  factsPrompt,
   JOBS,
   type OrgData,
   type Rule,
@@ -43,7 +46,9 @@ import {
   heldTransaction,
   lockWaits,
   resetDb,
+  testApp,
   testDb,
+  workerApi,
 } from "./helpers";
 
 let db: Db;
@@ -731,6 +736,264 @@ describe("facts flow: the search step", () => {
       .orderBy(flowResults.node);
     expect(nodes.map((n) => n.node)).toEqual(["search", "site", "wikidata"]);
     expect((await pagesOf(loman.id)).map((p) => p.url)).toContain("https://dir.example/loman");
+  });
+});
+
+describe("facts flow: the pages tier", () => {
+  const LOCAL = "llm:ollama:qwen3:32b";
+  const PT_2019 = org({ addressCountry: "PT", foundingDate: "2019" });
+  type Page = { url: string; kind: string; text: string };
+  const page = (kind: string, text: string): Page => ({
+    url: `https://loman.example/${kind}`,
+    kind,
+    text,
+  });
+  const ABOUT_40 =
+    "Loman Brothers was founded in 1950 in the United States. Today 40 people work at Loman Brothers.";
+
+  /** Completes an `enrich_pages` job for loman.example with these organizations and pages. */
+  async function completeSite(orgData: OrgData[], pages: Page[], now: Date) {
+    const job = await claimPages("loman.example", now);
+    const result = { ...pagesResult(orgData), pages };
+    expect(await completeJob(db, job, result, { now })).toBe("ok");
+  }
+
+  const extractJobs = () =>
+    db.select().from(jobs).where(eq(jobs.type, "llm_extract")).orderBy(jobs.createdAt);
+
+  const output = (fields: Record<string, unknown> = {}) => ({
+    team_size: null,
+    headquarters: null,
+    founded: null,
+    leaders: [],
+    ...fields,
+  });
+
+  /** Claims the queued `llm_extract` step with the default facts model. */
+  async function claimExtract(now: Date) {
+    const caps = [...JOBS.llm_extract.requires, LOCAL] as const;
+    const [job] = await claimFor(db, workerId, [...caps], 1, 60, { now });
+    if (!job) throw new Error("pages step not claimed");
+    return job;
+  }
+
+  /** Claims and completes the queued `llm_extract` step with this model output. */
+  async function completeExtract(answer: unknown, now: Date): Promise<string> {
+    const job = await claimExtract(now);
+    const result = { output: answer, provider: "ollama", model: "qwen3:32b" };
+    expect(await completeJob(db, job, result, { now })).toBe("ok");
+    return job.id;
+  }
+
+  test("a run queues the pages step for the facts model when a core kind is missing after site", async () => {
+    const loman = await createCompany("loman.example");
+    await completeSite(
+      [PT_2019],
+      [
+        page("home", "Loman Brothers, New England."),
+        page("privacy", "We keep your data."),
+        page("about", ABOUT_40),
+        page("careers", "Join the road."),
+        page("team", "Willy Loman, founder."),
+      ],
+      t,
+    );
+
+    const [step, ...rest] = await extractJobs();
+    expect(rest).toEqual([]);
+    expect(step).toMatchObject({
+      status: "queued",
+      flowNode: "pages",
+      companyId: loman.id,
+      idempotencyKey: "flow:pages:loman.example",
+      priority: 0,
+      maxAttempts: 3,
+    });
+    expect(step?.requires).toContain(LOCAL);
+    expect(step?.requires).toContain("job:llm_extract");
+    const payload = JOBS.llm_extract.payload.parse(step?.payload);
+    expect(payload.model).toEqual({
+      provider: "ollama",
+      model: "qwen3:32b",
+      options: { temperature: 0, numCtx: 16384 },
+    });
+    expect(payload.prompt).toEqual(
+      factsPrompt({ name: "Loman Brothers", domain: "loman.example" }),
+    );
+    expect(payload.schema).toEqual(FACTS_OUTPUT_SCHEMA);
+    expect(payload.documents.map((d) => [d.ref, d.url])).toEqual([
+      ["d1", "https://loman.example/home"],
+      ["d2", "https://loman.example/about"],
+      ["d3", "https://loman.example/team"],
+      ["d4", "https://loman.example/careers"],
+    ]);
+    for (const d of payload.documents) expect(d.text.length).toBeLessThanOrEqual(3000);
+  });
+
+  test("sitemap pages are read after the named pages, up to 10 documents", async () => {
+    await createCompany("loman.example");
+    const sitemap = Array.from({ length: 12 }, (_, i) => ({
+      url: `https://loman.example/s${String(i).padStart(2, "0")}`,
+      kind: "sitemap",
+      text: `Sitemap page ${i}.`,
+    }));
+    await completeSite([PT_2019], [...sitemap, page("about", ABOUT_40)], t);
+
+    const [step] = await extractJobs();
+    const payload = JOBS.llm_extract.payload.parse(step?.payload);
+    expect(payload.documents.map((d) => d.url)).toEqual([
+      "https://loman.example/about",
+      ...sitemap.slice(0, 9).map((p) => p.url),
+    ]);
+  });
+
+  test("a site with only sitemap pages still gets the pages step", async () => {
+    await createCompany("loman.example");
+    const only = { url: "https://loman.example/story", kind: "sitemap", text: ABOUT_40 };
+    await completeSite([PT_2019], [only], t);
+    expect((await extractJobs()).map((j) => j.flowNode)).toEqual(["pages"]);
+  });
+
+  test("a long page is cut to 3 000 characters in the payload", async () => {
+    await createCompany("loman.example");
+    await completeSite([PT_2019], [page("about", `${"Loman ".repeat(8333)}12`)], t);
+
+    const [step] = await extractJobs();
+    const payload = JOBS.llm_extract.payload.parse(step?.payload);
+    expect(payload.documents.map((d) => d.text.length)).toEqual([3000]);
+  });
+
+  test("no pages step when site gave all three", async () => {
+    await createCompany("loman.example");
+    await completeSite([FULL], [page("about", ABOUT_40)], t);
+    expect(await extractJobs()).toEqual([]);
+  });
+
+  test("no pages step when the site has no page to read", async () => {
+    await createCompany("loman.example");
+    await completeSite([PT_2019], [page("privacy", "We keep your data.")], t);
+    expect(await extractJobs()).toEqual([]);
+  });
+
+  test("pages landing fills the missing kind and a better tier's value still wins", async () => {
+    const loman = await createCompany("loman.example");
+    await completeSite([PT_2019], [page("about", ABOUT_40)], t);
+
+    const jobId = await completeExtract(
+      output({
+        team_size: { count: 40, ref: "d1", quote: "Today 40 people work at Loman Brothers" },
+        founded: { year: 1950, ref: "d1", quote: "was founded in 1950" },
+        headquarters: { country: "United States", ref: "d1", quote: "in the United States" },
+      }),
+      at(1),
+    );
+
+    const byKey = Object.fromEntries((await factSignals(loman.id)).map((s) => [s.key, s]));
+    expect(Object.keys(byKey).sort()).toEqual(["founded:2019", "headquarters:pt", "team_size:40"]);
+    expect(byKey["team_size:40"]).toMatchObject({
+      jobId,
+      url: "https://loman.example/about",
+      evidence: "Today 40 people work at Loman Brothers",
+      value: { count: 40, provider: "pages" },
+    });
+    expect(byKey["founded:2019"]?.value).toMatchObject({ provider: "site" });
+  });
+
+  test("a new run asks the model tier again and its value replaces the previous run's", async () => {
+    const loman = await createCompany("loman.example");
+    await completeSite([PT_2019], [page("about", ABOUT_40)], t);
+    await completeExtract(
+      output({ team_size: { count: 40, ref: "d1", quote: "Today 40 people work" } }),
+      at(1),
+    );
+    expect(await keysOf(loman.id)).toContain("team_size:40");
+
+    await completeSite(
+      [PT_2019],
+      [page("about", "Today 55 people work at Loman Brothers.")],
+      at(91),
+    );
+    expect((await extractJobs()).map((j) => j.status)).toEqual(["done", "queued"]);
+    await completeExtract(
+      output({ team_size: { count: 55, ref: "d1", quote: "Today 55 people work" } }),
+      at(92),
+    );
+
+    const keys = await keysOf(loman.id);
+    expect(keys).toContain("team_size:55");
+    expect(keys).not.toContain("team_size:40");
+  });
+
+  test("the same team size re-landed with another quote is a provenance change", async () => {
+    const loman = await createCompany("loman.example");
+    await completeSite([PT_2019], [page("about", ABOUT_40)], t);
+    await completeExtract(
+      output({ team_size: { count: 40, ref: "d1", quote: "Today 40 people work" } }),
+      at(1),
+    );
+    const before = (await factSignals(loman.id)).find((s) => s.key === "team_size:40");
+
+    await completeSite(
+      [PT_2019],
+      [page("about", "A crew of 40 people at Loman Brothers.")],
+      at(91),
+    );
+    const jobId = await completeExtract(
+      output({ team_size: { count: 40, ref: "d1", quote: "A crew of 40 people" } }),
+      at(92),
+    );
+
+    const after = (await factSignals(loman.id)).find((s) => s.key === "team_size:40");
+    expect(after?.id).toBe(before?.id as string);
+    expect(after).toMatchObject({ jobId, evidence: "A crew of 40 people" });
+  });
+
+  test("an output that is not the schema lands with no findings", async () => {
+    const loman = await createCompany("loman.example");
+    await completeSite([PT_2019], [page("about", ABOUT_40)], t);
+
+    const jobId = await completeExtract({ answer: "Loman Brothers has 40 staff" }, at(1));
+
+    const [row] = await db
+      .select()
+      .from(flowResults)
+      .where(and(eq(flowResults.companyId, loman.id), eq(flowResults.node, "pages")));
+    expect(row).toMatchObject({ jobId, data: { findings: [] } });
+    expect(await keysOf(loman.id)).toEqual(["founded:2019", "headquarters:pt"]);
+    const [step] = await extractJobs();
+    expect(step?.status).toBe("done");
+  });
+
+  test("the quote check runs before the completing transaction", async () => {
+    const { app, db: appDb } = await testApp();
+    db = appDb;
+    workerId = (await createWorkerToken(db, "w1")).id;
+    const { token } = await createWorkerToken(db, "gpu");
+    await createCompany("loman.example");
+    await completeSite([PT_2019], [page("about", ABOUT_40)], t);
+    const api = workerApi(app, token, { capabilities: [...JOBS.llm_extract.requires, LOCAL] });
+    const [job] = (await (await api.claim()).json()) as { id: string; leaseToken: string }[];
+    if (!job) throw new Error("pages step not claimed");
+
+    const accept = spyOn(shared, "acceptExtract");
+    const gate = await heldTransaction(db, (tx) =>
+      tx.execute(sql`SELECT id FROM jobs WHERE id = ${job.id} FOR UPDATE`),
+    );
+    const answer = output({ team_size: { count: 40, ref: "d1", quote: "Today 40 people work" } });
+    const completing = api.complete(job.id, job.leaseToken, {
+      output: answer,
+      provider: "ollama",
+      model: "qwen3:32b",
+    });
+    try {
+      await lockWaits(db, 1, completing);
+      expect(accept).toHaveBeenCalledTimes(1);
+    } finally {
+      gate.release();
+      await gate.done;
+      accept.mockRestore();
+    }
+    expect((await completing).status).toBe(204);
   });
 });
 

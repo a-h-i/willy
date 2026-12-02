@@ -12,6 +12,7 @@ const provider = (name: string, models: () => Promise<string[]>): LlmProvider =>
   name,
   listModels: models,
   generate: () => Promise.reject(new Error("unused")),
+  generateJson: () => Promise.reject(new Error("unused")),
 });
 
 describe("startupReports", () => {
