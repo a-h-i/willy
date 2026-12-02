@@ -110,15 +110,15 @@ export function workerRoutes(
     }),
   );
   return app.route("/", dashboard).openapi(reportWorkerRoute, async (c) => {
-    const { level, kind, message } = c.req.valid("json");
+    const { level, kind, message, capability } = c.req.valid("json");
     const { id, name } = c.var.worker;
     await issues.record({
       level,
       source: "worker",
       kind,
-      scope: id,
+      scope: capability ? `${id}:${capability}` : id,
       message: `worker ${name}: ${message}`,
-      detail: { worker: name },
+      detail: capability ? { worker: name, capability } : { worker: name },
     });
     return c.body(null, 204);
   });

@@ -27,6 +27,13 @@ const report = (token: string | null, body: unknown, host = "willy.lan:8787") =>
 
 const missingTool = { level: "warning", kind: "tool_missing", message: "httpx not found on PATH" };
 
+const quota = (time: string, capability = "search:tavily") => ({
+  level: "warning",
+  kind: "quota_exhausted",
+  capability,
+  message: `${capability} quota exhausted; cooling until ${time} UTC`,
+});
+
 const rows = (db: Awaited<ReturnType<typeof testDb>>) =>
   db.select().from(issues).orderBy(asc(issues.title));
 
@@ -59,6 +66,73 @@ describe("POST /workers/report", () => {
       { detail: { worker: "worker-a" }, count: 2 },
       { detail: { worker: "worker-b" }, count: 1 },
     ]);
+  });
+
+  test("a quota_exhausted report with a capability records one warning issue with the worker and the capability in its detail", async () => {
+    const { app, db } = await setup();
+    const { token } = await createWorkerToken(db, "w");
+    const res = await app.request("/workers/report", report(token, quota("14:32")));
+    expect(res.status).toBe(204);
+    expect(await rows(db)).toMatchObject([
+      {
+        level: "warning",
+        source: "worker",
+        kind: "quota_exhausted",
+        title: "quota_exhausted: worker w: search:tavily quota exhausted; cooling until 14:32 UTC",
+        detail: { worker: "w", capability: "search:tavily" },
+        count: 1,
+      },
+    ]);
+  });
+
+  test("repeats with different times count up on one issue", async () => {
+    const { app, db } = await setup();
+    const { token } = await createWorkerToken(db, "w");
+    await app.request("/workers/report", report(token, quota("14:32")));
+    await app.request("/workers/report", report(token, quota("15:07")));
+    expect(await rows(db)).toMatchObject([{ count: 2 }]);
+  });
+
+  test("the same report for another capability is a second issue", async () => {
+    const { app, db } = await setup();
+    const { token } = await createWorkerToken(db, "w");
+    await app.request("/workers/report", report(token, quota("14:32")));
+    await app.request("/workers/report", report(token, quota("14:32", "search:brave")));
+    expect(await rows(db)).toMatchObject([
+      { detail: { capability: "search:brave" }, count: 1 },
+      { detail: { capability: "search:tavily" }, count: 1 },
+    ]);
+  });
+
+  test("the same report from another worker is a second issue", async () => {
+    const { app, db } = await setup();
+    const a = await createWorkerToken(db, "w");
+    const b = await createWorkerToken(db, "x");
+    await app.request("/workers/report", report(a.token, quota("14:32")));
+    await app.request("/workers/report", report(b.token, quota("14:32")));
+    expect(await rows(db)).toMatchObject([
+      { detail: { worker: "w" }, count: 1 },
+      { detail: { worker: "x" }, count: 1 },
+    ]);
+  });
+
+  test("a capability that is not a valid capability is 400", async () => {
+    const { app, db } = await setup();
+    const { token } = await createWorkerToken(db, "w");
+    const res = await app.request("/workers/report", report(token, quota("14:32", "Not A Cap!")));
+    expect(res.status).toBe(400);
+    expect(await rows(db)).toEqual([]);
+  });
+
+  test("a report without a capability keeps its scope", async () => {
+    const { app, db } = await setup();
+    const { token } = await createWorkerToken(db, "w");
+    await app.request("/workers/report", report(token, missingTool));
+    await app.request("/workers/report", report(token, missingTool));
+    const all = await rows(db);
+    expect(all).toHaveLength(1);
+    expect(all[0]).toMatchObject({ count: 2, detail: { worker: "w" } });
+    expect(all[0]?.detail).toEqual({ worker: "w" });
   });
 
   test("no token and a revoked token are 401", async () => {
