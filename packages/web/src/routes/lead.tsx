@@ -3,17 +3,14 @@ import { Link, useParams, useSearch } from "@tanstack/react-router";
 import type { LeadDetail } from "@willy/shared";
 import { useMemo } from "react";
 import { useClient } from "../client-context";
+import { Attachments } from "../lead/attachments";
 import { DetailsCard } from "../lead/details-card";
 import { EntryLog } from "../lead/entry-log";
 import { Evidence } from "../lead/evidence";
 import { LeadHeader } from "../lead/header";
 import { LifecycleBar } from "../lead/lifecycle-bar";
 import { nextStates } from "../lead/next-states";
-import {
-  AttachmentsPlaceholder,
-  ContactsPlaceholder,
-  DraftsPlaceholder,
-} from "../lead/placeholders";
+import { ContactsPlaceholder, DraftsPlaceholder } from "../lead/placeholders";
 import { QuickEntry } from "../lead/quick-entry";
 import { SignalsAndLinks } from "../lead/signals";
 import { overlayLead } from "../leads/optimistic";
@@ -61,7 +58,7 @@ function LeadView({ id }: { id: string }) {
           <ContactsPlaceholder />
         </div>
         <EntryLog companyId={id} footer={<QuickEntry companyId={id} />} />
-        <AttachmentsPlaceholder />
+        <Attachments companyId={id} />
       </div>
       <div className="flex flex-wrap items-start gap-6">
         <Evidence lead={data} cite={cite} />

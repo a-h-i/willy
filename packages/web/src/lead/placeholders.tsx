@@ -2,7 +2,6 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "../ui/button";
 import { Card } from "../ui/card";
 import { FolderCard } from "../ui/folder-card";
-import { ScrollPanel } from "../ui/scroll-panel";
 
 /** The contacts folder, paged like sheets; it holds nothing until contacts are found. */
 export function ContactsPlaceholder() {
@@ -36,25 +35,5 @@ export function DraftsPlaceholder() {
       </h2>
       <p className="m-0 text-ink-muted">Drafts arrive once contacts are found.</p>
     </Card>
-  );
-}
-
-/** The attachments panel; files arrive with entries. */
-export function AttachmentsPlaceholder() {
-  return (
-    <section
-      aria-labelledby="attachments-title"
-      className="flex min-w-0 flex-[1_1_240px] flex-col gap-4"
-    >
-      <div className="flex items-baseline justify-between gap-3">
-        <h2 id="attachments-title" className="m-0 text-title">
-          Your attachments
-        </h2>
-        <span className="text-caption text-ink-muted">0 files</span>
-      </div>
-      <ScrollPanel label="Attachments">
-        <p className="m-0 text-ink-muted">Files you attach to entries show here.</p>
-      </ScrollPanel>
-    </section>
   );
 }

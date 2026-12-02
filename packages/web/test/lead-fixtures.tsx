@@ -162,13 +162,16 @@ export const file = (overrides: Record<string, unknown> = {}) => ({
 });
 
 type LogPageFixture = { items: unknown[]; nextCursor: string | null; entryCount?: number };
+type FilesPageFixture = { items: unknown[]; nextCursor: string | null; total?: number };
 
 export function fakeLead(
   responses: unknown[],
   log: LogPageFixture[] = [{ items: [], nextCursor: null }],
+  files: FilesPageFixture[] = [{ items: [], nextCursor: null }],
 ) {
   let call = 0;
   let logCall = 0;
+  let filesCall = 0;
   return {
     leads: {
       ":companyId": {
@@ -188,6 +191,10 @@ export function fakeLead(
           ":entryId": { $delete: mock(async () => reply(204)) },
         },
         attachments: {
+          $get: mock(async (_request?: unknown) => {
+            const page = files[Math.min(filesCall++, files.length - 1)] as FilesPageFixture;
+            return reply(200, { ...page, total: page.total ?? page.items.length });
+          }),
           $post: mock(async (_request?: unknown) => {
             const id = crypto.randomUUID();
             return reply(201, {

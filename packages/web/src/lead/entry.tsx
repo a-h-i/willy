@@ -71,7 +71,10 @@ export function UserEntry({
               <a
                 key={file.id}
                 href={`#att-${file.id}`}
-                onClick={() => onFile(file.id)}
+                onClick={(e) => {
+                  e.preventDefault();
+                  onFile(file.id);
+                }}
                 className="inline-flex h-8 min-w-0 items-center gap-2 rounded-pill bg-sunken px-3 text-caption font-medium text-ink no-underline"
               >
                 <Paperclip aria-hidden size={14} strokeWidth={1.75} className="shrink-0" />

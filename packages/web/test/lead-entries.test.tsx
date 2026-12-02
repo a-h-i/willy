@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { reply } from "./helpers";
 import { contactedLead, fakeLead, file, ID, note, renderLead, status } from "./lead-fixtures";
@@ -60,6 +60,12 @@ describe("the entry log", () => {
       window.removeEventListener("willy:lead-file", listener);
     }
     expect(heard).toEqual([attachment.id]);
+  });
+
+  test("a file pill does not follow its fragment link", async () => {
+    renderLead(fakeLead([contactedLead()], [page([note({ attachments: [file()] })])]));
+    const pill = await (await log()).findByRole("link", { name: /trust-page\.png/ });
+    expect(fireEvent.click(pill)).toBe(false);
   });
 
   test("the empty state shows while there are no user entries and the status lines stay", async () => {
