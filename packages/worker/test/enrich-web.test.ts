@@ -202,6 +202,23 @@ describe("pages", () => {
     const out = await enrichPages(payload, ctxOf(fetch));
     expect(out.pages.map((p) => p.kind)).not.toContain("security");
   });
+
+  test("enrich_pages returns orgData", async () => {
+    const routes = await siteRoutes();
+    routes["https://acme.example/company/team"] = html(await fixture("org-jsonld.html"));
+    const { fetch } = router(routes);
+    const out = await enrichPages(payload, ctxOf(fetch));
+    expect(out.orgData).toEqual([
+      {
+        url: "https://acme.example/company/team",
+        numberOfEmployees: { min: 11, max: 50 },
+        foundingDate: "2019-03-01",
+        addressCountry: "PT",
+        addressLocality: "Lisbon",
+        founders: ["Willy Loman", "Biff Loman"],
+      },
+    ]);
+  });
 });
 
 describe("jobs", () => {

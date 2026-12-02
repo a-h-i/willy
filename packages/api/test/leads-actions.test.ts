@@ -16,6 +16,7 @@ import {
   signals,
 } from "../src/db/schema";
 import { applyDns } from "../src/enrich/appliers";
+import { noIssues } from "../src/issues/record";
 import {
   RulesDisqualifiedError,
   requalifyLead,
@@ -297,7 +298,7 @@ describe("setFlag", () => {
           result: { signals: [{ ...MX, observedAt: later(5).toISOString() }] },
         },
         later(5),
-        { logger: silentLogger },
+        { logger: silentLogger, issues: noIssues, afterCommit: () => {} },
       ),
     );
     const flags = await db.select().from(signalFlags).where(eq(signalFlags.companyId, c.id));

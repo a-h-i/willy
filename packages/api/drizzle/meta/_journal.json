@@ -204,6 +204,13 @@
       "when": 1796234183775,
       "tag": "0028_worker_protocol",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1796246636611,
+      "tag": "0029_public_callisto",
+      "breakpoints": true
     }
   ]
 }

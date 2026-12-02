@@ -1,4 +1,6 @@
 import {
+  type FactKind,
+  type FactsProviderName,
   type IssueLevel,
   type IssueSource,
   JOBS,
@@ -163,6 +165,18 @@ const protocolRejections = new Counter({
   labelNames: ["reason"],
   registers: [registry],
 });
+
+const factsFound = new Counter({
+  name: "willy_facts_found_total",
+  help: "Fact signals a facts merge added, by kind and the tier that found them",
+  labelNames: ["kind", "provider"],
+  registers: [registry],
+});
+
+/** Counts a fact signal a merge added. */
+export function recordFactsFound(kind: FactKind, provider: FactsProviderName): void {
+  factsFound.inc({ kind, provider });
+}
 
 export const isJobType = (type: string): type is JobType => Object.hasOwn(JOBS, type);
 

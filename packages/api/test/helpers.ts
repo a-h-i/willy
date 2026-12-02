@@ -17,9 +17,9 @@ import type { SignInThrottle } from "../src/auth/throttle";
 import { webOrigin } from "../src/config";
 import { createDb, type Db } from "../src/db/client";
 import { sessions, users } from "../src/db/schema";
-import type { IssueRecorder } from "../src/issues/record";
-import { type AppliedJob, appliers } from "../src/jobs/appliers";
-import { claimLeases, type Tx } from "../src/jobs/queue";
+import { type IssueRecorder, noIssues } from "../src/issues/record";
+import { type AfterCommit, type AppliedJob, appliers, runAfterCommit } from "../src/jobs/appliers";
+import { claimLeases, complete, type Tx } from "../src/jobs/queue";
 import type { ObjectStore } from "../src/storage/store";
 import { openSession } from "../src/workers/sessions";
 
@@ -67,9 +67,30 @@ export function captureLogs(level = "debug") {
   return { logger, lines, records };
 }
 
-/** The applier of a job type as a `complete()` callback that logs to `logger`. */
-export function applierOf(type: JobType, logger: Logger = silentLogger) {
-  return (tx: Tx, job: AppliedJob, now: Date) => appliers[type](tx, job, now, { logger });
+/** The applier of a job type as a `complete()` callback that logs to `logger`, records Issues to `issues` and collects its after-commit work into `committed`. */
+export function applierOf(
+  type: JobType,
+  logger: Logger = silentLogger,
+  issues: IssueRecorder = noIssues,
+  committed: AfterCommit[] = [],
+) {
+  return (tx: Tx, job: AppliedJob, now: Date) =>
+    appliers[type](tx, job, now, { logger, issues, afterCommit: (fn) => committed.push(fn) });
+}
+
+/** Completes a leased job with its type's applier and runs the applier's after-commit work once it committed. */
+export async function completeJob(
+  db: Db,
+  job: { id: string; type: string; leaseToken: string },
+  result: unknown,
+  opts: { now: Date; logger?: Logger; issues?: IssueRecorder },
+) {
+  const logger = opts.logger ?? silentLogger;
+  const committed: AfterCommit[] = [];
+  const apply = applierOf(job.type as JobType, logger, opts.issues, committed);
+  const outcome = await complete(db, job.id, job.leaseToken, result, apply, { now: opts.now });
+  if (outcome === "ok") await runAfterCommit(committed, logger);
+  return outcome;
 }
 
 /** The cheapest argon2 parameters, for tests. */

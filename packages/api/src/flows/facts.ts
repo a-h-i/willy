@@ -1,0 +1,313 @@
+import {
+  CORE_KINDS,
+  countryCode,
+  FACTS_TIERS,
+  type FactKind,
+  type FactsNodeData,
+  FactsNodeDataSchema,
+  type FactsProviderName,
+  type Finding,
+  FindingSchema,
+  type OrgData,
+  RUN_DAYS,
+  type Signal,
+  signalKey,
+} from "@willy/shared";
+import { and, eq, sql } from "drizzle-orm";
+import { companies, flowResults, signals } from "../db/schema";
+import { evaluateOrDefer, replaceSignals, stampStep } from "../enrich/appliers";
+import type { ApplyContext } from "../jobs/appliers";
+import type { DbOrTx, Tx } from "../jobs/queue";
+import { recordFactsFound } from "../metrics";
+import { loadResults, putResult } from "./results";
+
+interface FactsCompany {
+  id: string;
+  domain: string;
+  name: string;
+}
+
+type FactSignal = Extract<Signal, { type: FactKind }>;
+
+const RUN_MS = RUN_DAYS * 86_400_000;
+const MAX_FINDINGS = 20;
+const MAX_LEADERS = 5;
+
+/** Starts a facts run when the company has none or its last one is over `RUN_DAYS` old; the caller holds the company row lock. */
+export async function startFacts(
+  tx: Tx,
+  company: FactsCompany,
+  now: Date,
+  _ctx: ApplyContext,
+): Promise<boolean> {
+  const [row] = await tx
+    .select({ flowsRunAt: companies.flowsRunAt })
+    .from(companies)
+    .where(eq(companies.id, company.id));
+  if (!row) return false;
+  if (row.flowsRunAt && now.getTime() - row.flowsRunAt.getTime() <= RUN_MS) return false;
+  await tx.update(companies).set({ flowsRunAt: now }).where(eq(companies.id, company.id));
+  return true;
+}
+
+function yearOf(date: string): number | undefined {
+  const match = /^\s*(\d{4})(?!\d)/.exec(date);
+  return match ? Number(match[1]) : undefined;
+}
+
+/** The findings one organization of the site's JSON-LD states, with its page as the source. */
+function siteFindings(org: OrgData): unknown[] {
+  const base = { sources: [{ url: org.url }], jobId: null };
+  const out: unknown[] = [];
+  const staff = org.numberOfEmployees;
+  const count = staff?.value ?? staff?.max ?? staff?.min;
+  if (staff && count !== undefined) {
+    const { min, max } = staff;
+    out.push({ ...base, kind: "team_size", value: { count, min, max } });
+  }
+  const country = org.addressCountry && countryCode(org.addressCountry);
+  if (country) {
+    out.push({
+      ...base,
+      kind: "headquarters",
+      value: { country, ...(org.addressLocality ? { city: org.addressLocality } : {}) },
+    });
+  }
+  const year = org.foundingDate ? yearOf(org.foundingDate) : undefined;
+  if (year !== undefined) out.push({ ...base, kind: "founded", value: { year } });
+  for (const name of org.founders) {
+    out.push({ ...base, kind: "leader", value: { name: name.trim(), role: "founder" } });
+  }
+  return out;
+}
+
+/** Lands the `site` tier from the organization data the pages step stored. */
+export async function landSite(
+  tx: Tx,
+  company: FactsCompany,
+  now: Date,
+  ctx: ApplyContext,
+): Promise<void> {
+  const [row] = await tx
+    .select({ siteData: companies.siteData })
+    .from(companies)
+    .where(eq(companies.id, company.id));
+  const findings = (row?.siteData?.orgData ?? [])
+    .flatMap(siteFindings)
+    .flatMap((f) => {
+      const parsed = FindingSchema.safeParse(f);
+      return parsed.success ? [parsed.data] : [];
+    })
+    .slice(0, MAX_FINDINGS);
+  await landFacts(tx, company, "site", { findings }, null, now, ctx);
+}
+
+/** Stores a tier's findings under the company row lock and re-merges the company's facts. */
+export async function landFacts(
+  tx: Tx,
+  company: FactsCompany,
+  tier: FactsProviderName,
+  data: FactsNodeData,
+  jobId: string | null,
+  now: Date,
+  ctx: ApplyContext,
+): Promise<void> {
+  const [locked] = await tx
+    .select({ id: companies.id })
+    .from(companies)
+    .where(eq(companies.id, company.id))
+    .for("update");
+  if (!locked) return;
+  await putResult(tx, company.id, tier, data, jobId, now);
+  ctx.logger.debug({ domain: company.domain, node: tier, jobId }, "facts landed");
+  await mergeFacts(tx, company, now, ctx);
+}
+
+interface Chosen {
+  tier: FactsProviderName;
+  finding: Finding;
+  landedAt: Date;
+}
+
+function toSignal({ tier, finding, landedAt }: Chosen): FactSignal {
+  const urls = finding.sources.map((s) => s.url);
+  const evidence = finding.sources.find((s) => s.quote)?.quote;
+  return {
+    type: finding.kind,
+    step: "facts",
+    url: urls[0] as string,
+    observedAt: landedAt.toISOString(),
+    strength: tier === "site" ? "strong" : "medium",
+    ...(evidence ? { evidence } : {}),
+    value: { ...finding.value, provider: tier, sources: urls },
+  } as FactSignal;
+}
+
+/** Per core kind the first finding in tier order, from current rows else the rest; leaders as the union by name, current rows else the rest. */
+function pickFindings(
+  rows: { tier: FactsProviderName; findings: Finding[]; landedAt: Date; current: boolean }[],
+) {
+  const picks = new Map<FactKind, Chosen[]>();
+  for (const current of [true, false]) {
+    const pool = rows.filter((r) => r.current === current);
+    for (const kind of CORE_KINDS) {
+      if (picks.has(kind)) continue;
+      for (const row of pool) {
+        const finding = row.findings.find((f) => f.kind === kind);
+        if (finding) {
+          picks.set(kind, [{ tier: row.tier, finding, landedAt: row.landedAt }]);
+          break;
+        }
+      }
+    }
+    if (!picks.has("leader")) {
+      const leaders = new Map<string, Chosen>();
+      for (const row of pool) {
+        for (const finding of row.findings) {
+          if (finding.kind !== "leader") continue;
+          const key = signalKey({ type: "leader", value: finding.value, url: "" } as Signal);
+          if (!leaders.has(key))
+            leaders.set(key, { tier: row.tier, finding, landedAt: row.landedAt });
+        }
+      }
+      if (leaders.size > 0) picks.set("leader", [...leaders.values()].slice(0, MAX_LEADERS));
+    }
+  }
+  return picks;
+}
+
+type StoredSignal = typeof signals.$inferSelect;
+
+function storedAsSignal(s: StoredSignal): FactSignal {
+  return {
+    type: s.type,
+    step: "facts",
+    url: s.url,
+    observedAt: s.observedAt.toISOString(),
+    strength: s.strength,
+    ...(s.evidence === null ? {} : { evidence: s.evidence }),
+    value: s.value,
+  } as FactSignal;
+}
+
+/** JSON with object keys sorted, so a value read back from jsonb compares equal to the one written. */
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_key, v: unknown) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b)))
+      : v,
+  );
+}
+
+/** A fact signal's type and value without its provenance. */
+function identity(type: string, value: unknown): string {
+  const { provider: _p, sources: _s, ...rest } = value as Record<string, unknown>;
+  return canonical([type, rest]);
+}
+
+/** Re-merges the company's `facts` signals from its stored tier results: a changed value replaces them, a changed source updates them in place; stamps `facts` either way. */
+export async function mergeFacts(
+  tx: Tx,
+  company: FactsCompany,
+  now: Date,
+  ctx: ApplyContext,
+): Promise<"changed" | "provenance" | "same"> {
+  const rows = (await loadResults(tx, company.id, FACTS_TIERS)).map((r) => {
+    const parsed = FactsNodeDataSchema.safeParse(r.data);
+    return {
+      tier: r.node as FactsProviderName,
+      findings: parsed.success ? parsed.data.findings : [],
+      landedAt: r.landedAt,
+      current: r.current,
+    };
+  });
+  const stored = await tx
+    .select()
+    .from(signals)
+    .where(and(eq(signals.companyId, company.id), eq(signals.step, "facts")));
+  const picks = pickFindings(rows);
+  const merged: FactSignal[] = [];
+  const jobIds = new Map<string, string | null>();
+  for (const kind of [...CORE_KINDS, "leader"] as const) {
+    const picked = picks.get(kind);
+    if (picked) {
+      for (const pick of picked) {
+        const signal = toSignal(pick);
+        merged.push(signal);
+        jobIds.set(signalKey(signal), pick.finding.jobId);
+      }
+      continue;
+    }
+    // A kind no stored result has keeps the signals it has.
+    for (const s of stored.filter((s) => s.type === kind)) {
+      merged.push(storedAsSignal(s));
+      if (s.key) jobIds.set(s.key, s.jobId);
+    }
+  }
+
+  const storedByKey = new Map(stored.map((s) => [s.key, s]));
+  const changed =
+    merged.length !== stored.length ||
+    merged.some((m) => {
+      const s = storedByKey.get(signalKey(m));
+      return !s || identity(s.type, s.value) !== identity(m.type, m.value);
+    });
+  if (changed) {
+    await replaceSignals(tx, company, "facts", merged, null, now, ctx, jobIds);
+    const found = merged.filter((m) => !storedByKey.has(signalKey(m)));
+    ctx.afterCommit(() => {
+      for (const f of found) recordFactsFound(f.type, f.value.provider);
+    });
+    ctx.logger.debug({ domain: company.domain, outcome: "changed" }, "facts merged");
+    return "changed";
+  }
+  let outcome: "provenance" | "same" = "same";
+  for (const m of merged) {
+    const key = signalKey(m);
+    const s = storedByKey.get(key);
+    if (!s) continue;
+    const next = {
+      value: m.value,
+      url: m.url,
+      strength: m.strength,
+      evidence: m.evidence ?? null,
+      observedAt: new Date(m.observedAt),
+      jobId: jobIds.get(key) ?? null,
+    };
+    const same =
+      canonical(s.value) === canonical(next.value) &&
+      s.url === next.url &&
+      s.strength === next.strength &&
+      s.evidence === next.evidence &&
+      s.observedAt.getTime() === next.observedAt.getTime() &&
+      s.jobId === next.jobId;
+    if (same) continue;
+    await tx.update(signals).set(next).where(eq(signals.id, s.id));
+    outcome = "provenance";
+  }
+  if (await stampStep(tx, company.id, "facts", now)) await evaluateOrDefer(tx, company, now, ctx);
+  ctx.logger.debug({ domain: company.domain, outcome }, "facts merged");
+  return outcome;
+}
+
+/** Core kinds no tier has found in the company's current run. */
+export async function missingKinds(db: DbOrTx, companyId: string): Promise<FactKind[]> {
+  const tiers = sql.join(
+    FACTS_TIERS.map((t) => sql`${t}`),
+    sql`, `,
+  );
+  const found = await db.execute<{ kind: string }>(sql`
+    SELECT DISTINCT finding->>'kind' AS kind
+    FROM ${flowResults}
+    JOIN ${companies} ON ${companies.id} = ${flowResults.companyId}
+    CROSS JOIN LATERAL jsonb_array_elements(
+      CASE WHEN jsonb_typeof(${flowResults.data}->'findings') = 'array'
+        THEN ${flowResults.data}->'findings' ELSE '[]'::jsonb END
+    ) AS finding
+    WHERE ${flowResults.companyId} = ${companyId}
+      AND ${flowResults.node} IN (${tiers})
+      AND ${flowResults.landedAt} >= ${companies.flowsRunAt}
+  `);
+  const kinds = new Set(found.map((f) => f.kind));
+  return CORE_KINDS.filter((k) => !kinds.has(k));
+}

@@ -24,6 +24,9 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 - **Fit**: an LLM judgement of one service against one company: a 0 to 100 score, a rationale and disqualifiers, each citing signals or pages.
 - **Ranking cutoff**: the fit score a lead needs to become `ready` (Settings, Ranking and LLM).
 - **Lead score**: the number leads are ranked by: the best adjusted fit, weighted by service priority, region, team size, source and freshness.
+- **Flow**: the steps that collect one kind of evidence about a company (facts, posts) and the merge that turns their results into signals.
+- **Run**: one round of a company's flows; a new one starts when the last is over 90 days old, and its findings replace the previous run's.
+- **Fact**: team size, headquarters or founding year of a company, stored as a signal with its source.
 
 ## Workers
 

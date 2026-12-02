@@ -1,0 +1,22 @@
+import type { FactsProviderName } from "./signals";
+
+/** The facts tiers in precedence order, best first. */
+export const FACTS_TIERS = [
+  "search-gemini",
+  "search-local",
+  "wikidata",
+  "site",
+  "pages",
+] as const satisfies readonly FactsProviderName[];
+
+/** Every node of the facts flow. */
+export const FACTS_NODES = [...FACTS_TIERS, "search"] as const;
+
+export type FlowNode = (typeof FACTS_NODES)[number];
+
+/** The fact kinds a run looks for. */
+export const CORE_KINDS = ["team_size", "headquarters", "founded"] as const;
+export type CoreKind = (typeof CORE_KINDS)[number];
+
+/** Days a run lasts before the next pages completion starts a new one. */
+export const RUN_DAYS = 90;

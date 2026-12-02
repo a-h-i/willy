@@ -1,0 +1,57 @@
+import { z } from "zod";
+import { LeaderRoleSchema } from "./signals";
+
+const int = () => z.number().int();
+
+/** A schema.org Organization as a site's own JSON-LD states it, cut to these limits. */
+export const OrgDataSchema = z.object({
+  url: z.string(),
+  numberOfEmployees: z
+    .object({ value: int().optional(), min: int().optional(), max: int().optional() })
+    .optional(),
+  foundingDate: z.string().max(40).optional(),
+  addressCountry: z.string().max(100).optional(),
+  addressLocality: z.string().max(100).optional(),
+  founders: z.array(z.string().max(120)).max(5),
+});
+export type OrgData = z.infer<typeof OrgDataSchema>;
+
+const FindingSourcesSchema = z
+  .array(z.object({ url: z.url(), quote: z.string().min(10).max(300).optional() }))
+  .min(1)
+  .max(5);
+
+const finding = <K extends string, V extends z.ZodType>(kind: K, value: V) =>
+  z.object({
+    kind: z.literal(kind),
+    value,
+    sources: FindingSourcesSchema,
+    jobId: z.uuid().nullable(),
+  });
+
+/** One fact a flow node found about a company, with its sources. */
+export const FindingSchema = z.discriminatedUnion("kind", [
+  finding(
+    "team_size",
+    z.object({
+      count: int().min(1),
+      min: int().optional(),
+      max: int().optional(),
+      asOf: z.iso.date().optional(),
+    }),
+  ),
+  finding(
+    "headquarters",
+    z.object({
+      country: z.string().regex(/^[A-Z]{2}$/),
+      city: z.string().max(100).optional(),
+    }),
+  ),
+  finding("founded", z.object({ year: int().min(1800).max(2100) })),
+  finding("leader", z.object({ name: z.string().min(1).max(120), role: LeaderRoleSchema })),
+]);
+export type Finding = z.infer<typeof FindingSchema>;
+
+/** What a facts node stores in `flow_results`. */
+export const FactsNodeDataSchema = z.object({ findings: z.array(FindingSchema).max(20) });
+export type FactsNodeData = z.infer<typeof FactsNodeDataSchema>;

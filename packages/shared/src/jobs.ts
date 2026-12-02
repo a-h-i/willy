@@ -2,6 +2,7 @@ import { z } from "zod";
 import { noNul } from "./accounts";
 import type { Capability } from "./capabilities";
 import { CandidateSchema } from "./companies";
+import { OrgDataSchema } from "./findings";
 import { DossierSchema, FitOutputSchema } from "./fits";
 import { type LlmTask, llmTaskRequirement, ResolvedLlmTaskSchema } from "./llm";
 import { SourceConfigSchemas } from "./plugins";
@@ -76,6 +77,7 @@ export const JOBS = {
         .array(z.object({ url: z.string(), kind: PageKindSchema, text: z.string().max(50_000) }))
         .max(10),
       links: z.object({ careers: z.array(z.string()), github: z.array(z.string()) }),
+      orgData: z.array(OrgDataSchema).max(10).default([]),
     }),
     requires: ["tool:httpx", "tool:trafilatura"],
   }),

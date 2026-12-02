@@ -1,5 +1,5 @@
 import { type EnrichStep, JOBS, type PageKind, type Signal, signalKey } from "@willy/shared";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import {
   companies,
   companyPages,
@@ -8,6 +8,8 @@ import {
   signalFirstSeen,
   signals,
 } from "../db/schema";
+import { landSite, startFacts } from "../flows/facts";
+import { followUp } from "../flows/follow-up";
 import type { AppliedJob, ApplyContext } from "../jobs/appliers";
 import type { Tx } from "../jobs/queue";
 import { evaluateCompany } from "../rules/evaluate";
@@ -15,20 +17,59 @@ import { continueAfterHttp, continueAfterPages } from "./chain";
 
 type Company = typeof companies.$inferSelect;
 
+const MAX_ORG_DATA = 10;
+
 async function companyFor(tx: Tx, domain: string): Promise<Company | undefined> {
   const [row] = await tx.select().from(companies).where(eq(companies.domain, domain));
   return row;
 }
 
-/** Replaces the company's signals for one step with the result's signals of that step, one per key, records first-seen for keys never seen before and re-evaluates the company's rules, leaving a failed evaluation to the rules sweep. */
-async function replaceSignals(
+/** Stamps a step as completed for the company; true when it had no stamp before. */
+export async function stampStep(
   tx: Tx,
-  company: Company,
+  companyId: string,
+  step: EnrichStep,
+  now: Date,
+): Promise<boolean> {
+  const [row] = await tx
+    .insert(enrichSteps)
+    .values({ companyId, step, completedAt: now })
+    .onConflictDoUpdate({
+      target: [enrichSteps.companyId, enrichSteps.step],
+      set: { completedAt: now },
+    })
+    .returning({ created: sql<boolean>`xmax = 0` });
+  return row?.created === true;
+}
+
+/** Re-evaluates the company's rules in a savepoint, leaving a failed evaluation to the rules sweep. */
+export async function evaluateOrDefer(
+  tx: Tx,
+  company: { id: string; domain: string },
+  now: Date,
+  { logger }: Pick<ApplyContext, "logger">,
+): Promise<void> {
+  try {
+    await tx.transaction((savepoint) => evaluateCompany(savepoint, company.id, now));
+  } catch (err) {
+    logger.error(
+      { err, domain: company.domain },
+      "rule evaluation failed; the rules sweep retries it",
+    );
+    await tx.update(leads).set({ rulesEvaluatedAt: null }).where(eq(leads.companyId, company.id));
+  }
+}
+
+/** Replaces the company's signals for one step with the result's signals of that step, one per key, each with its job id from `jobIds` (else `jobId`), records first-seen for keys never seen before, stamps the step and re-evaluates the company's rules. */
+export async function replaceSignals(
+  tx: Tx,
+  company: { id: string; domain: string },
   step: EnrichStep,
   results: Signal[],
-  job: AppliedJob,
+  jobId: string | null,
   now: Date,
-  { logger }: ApplyContext,
+  ctx: Pick<ApplyContext, "logger">,
+  jobIds?: Map<string, string | null>,
 ): Promise<void> {
   // The company row lock comes first so steps of one company never interleave their key inserts.
   await tx.update(companies).set({ lastEnrichedAt: now }).where(eq(companies.id, company.id));
@@ -48,7 +89,7 @@ async function replaceSignals(
     observedAt: new Date(s.observedAt),
     key,
     evidence: s.evidence ?? null,
-    jobId: job.id,
+    jobId: jobIds?.has(key) ? (jobIds.get(key) ?? null) : jobId,
   }));
   if (rows.length > 0) {
     await tx.insert(signals).values(rows);
@@ -57,22 +98,8 @@ async function replaceSignals(
       .values(rows.map((r) => ({ companyId: r.companyId, key: r.key, firstSeenAt: r.observedAt })))
       .onConflictDoNothing();
   }
-  await tx
-    .insert(enrichSteps)
-    .values({ companyId: company.id, step, completedAt: now })
-    .onConflictDoUpdate({
-      target: [enrichSteps.companyId, enrichSteps.step],
-      set: { completedAt: now },
-    });
-  try {
-    await tx.transaction((savepoint) => evaluateCompany(savepoint, company.id, now));
-  } catch (err) {
-    logger.error(
-      { err, domain: company.domain },
-      "rule evaluation failed; the rules sweep retries it",
-    );
-    await tx.update(leads).set({ rulesEvaluatedAt: null }).where(eq(leads.companyId, company.id));
-  }
+  await stampStep(tx, company.id, step, now);
+  await evaluateOrDefer(tx, company, now, ctx);
 }
 
 async function replacePages(
@@ -99,7 +126,7 @@ function signalsOnly(
     const result = JOBS[type].result.parse(job.result);
     const company = await companyFor(tx, domain);
     if (!company) return;
-    await replaceSignals(tx, company, step, result.signals, job, now, ctx);
+    await replaceSignals(tx, company, step, result.signals, job.id, now, ctx);
   };
 }
 
@@ -119,11 +146,11 @@ export async function applyHttp(
   const result = JOBS.enrich_http.result.parse(job.result);
   const company = await companyFor(tx, domain);
   if (!company) return;
-  await replaceSignals(tx, company, "http", result.signals, job, now, ctx);
+  await replaceSignals(tx, company, "http", result.signals, job.id, now, ctx);
   await continueAfterHttp(tx, company, result.finalUrl, now);
 }
 
-/** Stores pages signals and page text, then queues subdomains, jobs and github. */
+/** Stores pages signals, page text and the site's organization data and queues subdomains, jobs and github; then starts a facts run when one is due and lands the `site` tier. */
 export async function applyPages(
   tx: Tx,
   job: AppliedJob,
@@ -134,7 +161,15 @@ export async function applyPages(
   const result = JOBS.enrich_pages.result.parse(job.result);
   const company = await companyFor(tx, domain);
   if (!company) return;
-  await replaceSignals(tx, company, "pages", result.signals, job, now, ctx);
+  await replaceSignals(tx, company, "pages", result.signals, job.id, now, ctx);
   await replacePages(tx, company, result.pages, now);
+  await tx
+    .update(companies)
+    .set({ siteData: { orgData: result.orgData.slice(0, MAX_ORG_DATA) } })
+    .where(eq(companies.id, company.id));
   await continueAfterPages(tx, company, result.links, now);
+  await followUp(tx, ctx, { domain, step: "pages" }, async (sp) => {
+    await startFacts(sp, company, now, ctx);
+    await landSite(sp, company, now, ctx);
+  });
 }

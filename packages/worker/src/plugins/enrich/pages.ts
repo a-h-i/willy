@@ -6,12 +6,14 @@ import type { ToolCtx } from "../../tools/ctx";
 import { ToolError } from "../../tools/spawn";
 import { trafilatura } from "../../tools/trafilatura";
 import { extractLinks, type Link } from "../html";
+import { orgDataOf } from "../jsonld";
 import { stamper } from "./common";
 
 type Job = (typeof JOBS)["enrich_pages"];
 export type PagesCtx = ToolCtx & FetchCtx;
 
 const MAX_PAGES = 10;
+const MAX_ORG_DATA = 10;
 const HTML = /^(text\/html|application\/xhtml\+xml)\b/i;
 const MAX_TEXT = 50_000;
 const MAX_LINK_TEXT = 40;
@@ -86,7 +88,7 @@ const githubOrg = (url: URL): string | undefined => {
 
 const unique = (values: string[]) => [...new Set(values)];
 
-/** Fetches a company's key pages politely and returns their text, page signals and careers and GitHub links. */
+/** Fetches a company's key pages politely and returns their text, page signals, careers and GitHub links and the organizations their JSON-LD describes. */
 export async function enrichPages(
   payload: z.infer<Job["payload"]>,
   ctx: PagesCtx,
@@ -96,6 +98,7 @@ export async function enrichPages(
   const pages: z.infer<Job["result"]>["pages"] = [];
   const allLinks: Link[] = [];
   const careersPages: string[] = [];
+  const orgData: z.infer<Job["result"]>["orgData"] = [];
 
   const guard = async (url: string) => {
     const { pathname, search } = new URL(url);
@@ -122,6 +125,7 @@ export async function enrichPages(
     if (!res?.ok) return [];
     if (!HTML.test(res.contentType)) return [];
     const links = extractLinks(res.text, res.url);
+    orgData.push(...orgDataOf(res.text, res.url));
     try {
       const { title, text } = await trafilatura(res.text, ctx);
       pages.push({ url: res.url, kind, text: text.slice(0, MAX_TEXT) });
@@ -158,5 +162,6 @@ export async function enrichPages(
     signals: signals.slice(0, 500),
     pages,
     links: { careers: unique(careers), github: unique(github) },
+    orgData: orgData.slice(0, MAX_ORG_DATA),
   });
 }

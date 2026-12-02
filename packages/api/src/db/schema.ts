@@ -4,9 +4,11 @@ import type {
   EnrichStep,
   Factor,
   Filters,
+  FlowNode,
   IssueLevel,
   IssueSource,
   LeadStatus,
+  OrgData,
   PageKind,
   Rule,
   RuleMatch,
@@ -214,6 +216,8 @@ export const companies = pgTable(
     lastEnrichedAt: timestamptz("last_enriched_at"),
     enrichRequestedAt: timestamptz("enrich_requested_at"),
     sourceRunId: uuid("source_run_id").references(() => sourceRuns.id, { onDelete: "set null" }),
+    siteData: jsonb("site_data").$type<{ orgData: OrgData[] }>(),
+    flowsRunAt: timestamptzMs("flows_run_at"),
   },
   (t) => [index("companies_source_run_id_idx").on(t.sourceRunId)],
 );
@@ -285,6 +289,20 @@ export const enrichSteps = pgTable(
     completedAt: timestamptz("completed_at").notNull(),
   },
   (t) => [primaryKey({ columns: [t.companyId, t.step] })],
+);
+
+export const flowResults = pgTable(
+  "flow_results",
+  {
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    node: text("node").$type<FlowNode>().notNull(),
+    data: jsonb("data").notNull(),
+    jobId: uuid("job_id"),
+    landedAt: timestamptzMs("landed_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.companyId, t.node] })],
 );
 
 export const signalFirstSeen = pgTable(
