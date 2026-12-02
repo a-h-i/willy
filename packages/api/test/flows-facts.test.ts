@@ -751,9 +751,14 @@ describe("facts flow: the pages tier", () => {
   const ABOUT_40 =
     "Loman Brothers was founded in 1950 in the United States. Today 40 people work at Loman Brothers.";
 
-  /** Completes an `enrich_pages` job for loman.example with these organizations and pages. */
-  async function completeSite(orgData: OrgData[], pages: Page[], now: Date) {
-    const job = await claimPages("loman.example", now);
+  /** Completes an `enrich_pages` job for the domain (loman.example by default) with these organizations and pages. */
+  async function completeSite(
+    orgData: OrgData[],
+    pages: Page[],
+    now: Date,
+    domain = "loman.example",
+  ) {
+    const job = await claimPages(domain, now);
     const result = { ...pagesResult(orgData), pages };
     expect(await completeJob(db, job, result, { now })).toBe("ok");
   }
@@ -994,6 +999,65 @@ describe("facts flow: the pages tier", () => {
       accept.mockRestore();
     }
     expect((await completing).status).toBe(204);
+  });
+
+  /** A test app sharing `db`, and a worker's API that wants the pages step. */
+  async function extractApi() {
+    const { app, db: appDb } = await testApp();
+    db = appDb;
+    workerId = (await createWorkerToken(db, "w1")).id;
+    const { token } = await createWorkerToken(db, "gpu");
+    return workerApi(app, token, { capabilities: [...JOBS.llm_extract.requires, LOCAL] });
+  }
+
+  test("a model step claimed after its kinds were filled is done without being handed out", async () => {
+    const api = await extractApi();
+    const loman = await createCompany("loman.example");
+    await completeSite([PT_2019], [page("about", ABOUT_40)], t);
+    await completeWikidata(wikidata({ employees: 40 }), at(1));
+
+    const res = await api.claim();
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual([]);
+    const [step, ...rest] = await extractJobs();
+    expect(rest).toEqual([]);
+    expect(step).toMatchObject({ status: "done", result: null, attempts: 1, leaseToken: null });
+    const pages = await db
+      .select()
+      .from(flowResults)
+      .where(and(eq(flowResults.companyId, loman.id), eq(flowResults.node, "pages")));
+    expect(pages).toEqual([]);
+  });
+
+  test("a model step is handed out while a kind is missing", async () => {
+    const api = await extractApi();
+    await createCompany("loman.example");
+    await completeSite([PT_2019], [page("about", ABOUT_40)], t);
+    await completeWikidata(wikidata({ hqCountry: "US" }), at(1));
+
+    const handed = (await (await api.claim()).json()) as { id: string }[];
+    const [step] = await extractJobs();
+    expect(handed.map((j) => j.id)).toEqual([step?.id as string]);
+    expect(step?.status).toBe("leased");
+  });
+
+  test("a step behind a skipped one is handed out in the same claim", async () => {
+    const api = await extractApi();
+    await createCompany("loman.example");
+    await completeSite([PT_2019], [page("about", ABOUT_40)], t);
+    await completeWikidata(wikidata({ employees: 40 }), at(1));
+    const biff = await createCompany("biff.example", "Biff Sporting Goods");
+    const about = { url: "https://biff.example/about", kind: "about", text: ABOUT_40 };
+    await completeSite([PT_2019], [about], at(1), "biff.example");
+
+    const res = await api.claim(1, 0);
+    const handed = (await res.json()) as { id: string }[];
+    const steps = await extractJobs();
+    expect(steps.map((s) => [s.companyId, s.status])).toEqual([
+      [expect.any(String), "done"],
+      [biff.id, "leased"],
+    ]);
+    expect(handed.map((j) => j.id)).toEqual([steps[1]?.id as string]);
   });
 });
 

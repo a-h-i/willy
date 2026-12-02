@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
+import { createLogger, silentLogger } from "@willy/shared/log";
 import { eq, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
-import { jobs } from "../src/db/schema";
+import { companies, jobs } from "../src/db/schema";
 import {
   claimLeases,
   complete,
@@ -544,5 +545,97 @@ describe("enqueueOnce", () => {
       held.release();
       await held.done;
     }
+  });
+});
+
+describe("the check at claim", () => {
+  /** Queues a step job the way a flow does, stamped with the clock; returns its id. */
+  const queueStep = async (flow: { node: string; companyId: string }) => {
+    expect(await enqueueOnce(db, "ping", { message: "x" }, { ...at(), flow })).toBe(true);
+    const [row] = await db
+      .select({ id: jobs.id })
+      .from(jobs)
+      .where(eq(jobs.companyId, flow.companyId));
+    if (!row) throw new Error("step not queued");
+    return row.id;
+  };
+
+  const claimChecked = async (needed: () => Promise<boolean>, logger = silentLogger) => {
+    const session = await sessionFor(db, w1, ["job:ping"], at());
+    return claimLeases(db, session, ["job:ping"], [], 5, 60, { ...at(), needed, logger });
+  };
+
+  test("a job nobody needs is done at claim without being handed out", async () => {
+    const { id } = await enqueue(db, "ping", { message: "x" }, at());
+    const claimed = await claimChecked(async () => false);
+    expect(claimed.jobs).toEqual([]);
+    expect(claimed.skipped).toEqual([{ id, type: "ping" }]);
+    expect(await jobRow(id)).toMatchObject({
+      status: "done",
+      result: null,
+      attempts: 1,
+      leaseToken: null,
+      leaseExpiresAt: null,
+      leasedBySession: null,
+    });
+  });
+
+  test("an error in the check is logged and the job is handed out", async () => {
+    const { id } = await enqueue(db, "ping", { message: "x" }, at());
+    const lines: string[] = [];
+    const logger = createLogger({ service: "willy-api", write: (l) => lines.push(l) });
+    const claimed = await claimChecked(async () => {
+      throw new Error("check broke");
+    }, logger);
+    expect(claimed.jobs.map((j) => j.id)).toEqual([id]);
+    expect(claimed.skipped).toEqual([]);
+    expect((await jobRow(id)).status).toBe("leased");
+    expect(lines.map((l) => JSON.parse(l))).toEqual([
+      expect.objectContaining({ level: 50, jobId: id, msg: "step check failed" }),
+    ]);
+  });
+
+  test("the skip does not touch a job whose lease was lost in between", async () => {
+    const { id } = await enqueue(db, "ping", { message: "x" }, at());
+    const claimed = await claimChecked(async () => {
+      await db
+        .update(jobs)
+        .set({ status: "queued", leaseToken: null, leaseExpiresAt: null, leasedBySession: null })
+        .where(eq(jobs.id, id));
+      return false;
+    });
+    expect(claimed).toMatchObject({ jobs: [], skipped: [] });
+    expect(await jobRow(id)).toMatchObject({ status: "queued", attempts: 1, result: null });
+  });
+
+  test("a step whose company started a new run after the check is handed out, not skipped", async () => {
+    const [company] = await db
+      .insert(companies)
+      .values({ domain: "loman.example", name: "Loman Brothers", flowsRunAt: t })
+      .returning({ id: companies.id });
+    if (!company) throw new Error("company not created");
+    const flow = { node: "pages", companyId: company.id } as const;
+    const id = await queueStep(flow);
+    advance(1);
+    const claimed = await claimChecked(async () => {
+      await db.update(companies).set({ flowsRunAt: t }).where(eq(companies.id, company.id));
+      return false;
+    });
+    expect(claimed.jobs.map((j) => j.id)).toEqual([id]);
+    expect(claimed.skipped).toEqual([]);
+    expect(await jobRow(id)).toMatchObject({ status: "leased", attempts: 1 });
+  });
+
+  test("a step of the company's current run is skipped", async () => {
+    const [company] = await db
+      .insert(companies)
+      .values({ domain: "loman.example", name: "Loman Brothers", flowsRunAt: t })
+      .returning({ id: companies.id });
+    if (!company) throw new Error("company not created");
+    const flow = { node: "pages", companyId: company.id } as const;
+    const id = await queueStep(flow);
+    advance(1);
+    const claimed = await claimChecked(async () => false);
+    expect(claimed).toMatchObject({ jobs: [], skipped: [{ id, type: "ping" }] });
   });
 });

@@ -9,10 +9,11 @@ import {
   LlmTaskSchema,
   llmTaskRequirement,
 } from "@willy/shared";
-import { and, asc, desc, eq, gt, inArray, lte, type SQL, sql } from "drizzle-orm";
+import { type Logger, silentLogger } from "@willy/shared/log";
+import { and, asc, type Column, desc, eq, gt, inArray, lte, type SQL, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../db/client";
-import { jobs, workerSessions, workers } from "../db/schema";
+import { companies, jobs, workerSessions, workers } from "../db/schema";
 import { type LlmResolver, loadLlmResolver } from "../llm/resolve";
 import { liveSession } from "../workers/live";
 
@@ -233,7 +234,66 @@ function offer(resolver: LlmResolver, capabilities: Capability[], prompts: BaseP
   ];
 }
 
-/** Leases up to `max` due jobs whose requirements `want` and `with_` satisfy and at least one of which `want` does, highest priority first, skipping rows other claimers hold, while the session is live; also returns the attempts it ended because an LLM job lacks its service context. */
+/** The flow fields a claim-time check reads. */
+export interface StepJob {
+  type: string;
+  flowNode: string | null;
+  companyId: string | null;
+}
+
+export interface ClaimOptions extends Clock {
+  /** Answers whether a leased job is still needed; one it answers false for ends done at claim. */
+  needed?: (job: StepJob) => Promise<boolean>;
+  logger?: Logger;
+}
+
+/** True unless `needed` answers false; an error in it is logged and counts as needed. */
+async function stillNeeded(job: StepJob & { id: string }, opts: ClaimOptions): Promise<boolean> {
+  if (!opts.needed) return true;
+  try {
+    return await opts.needed(job);
+  } catch (err) {
+    (opts.logger ?? silentLogger).error(
+      { err, jobId: job.id, type: job.type },
+      "step check failed",
+    );
+    return true;
+  }
+}
+
+/** True unless the job's company started a run after the job was queued. */
+const ofCurrentRun = sql`NOT EXISTS (SELECT 1 FROM ${companies}
+  WHERE ${companies.id} = ${jobs.companyId} AND ${companies.flowsRunAt} > ${jobs.createdAt})`;
+
+/** The value for a skipped job of the current run; the column unchanged otherwise. */
+const ifCurrentRun = (value: SQL, column: Column) =>
+  sql`CASE WHEN ${ofCurrentRun} THEN ${value} ELSE ${column} END`;
+
+/** Ends a held job of its company's current run as done with no result; "kept" when a newer run began, "lost" when the lease was. */
+async function skip(
+  db: DbOrTx,
+  id: string,
+  leaseToken: string,
+  now: Date,
+  sessionId: string,
+): Promise<{ id: string; type: string } | "kept" | "lost"> {
+  const [row] = await db
+    .update(jobs)
+    .set({
+      status: ifCurrentRun(sql`'done'`, jobs.status),
+      result: ifCurrentRun(sql`NULL`, jobs.result),
+      leaseToken: ifCurrentRun(sql`NULL`, jobs.leaseToken),
+      leaseExpiresAt: ifCurrentRun(sql`NULL`, jobs.leaseExpiresAt),
+      leasedBySession: ifCurrentRun(sql`NULL`, jobs.leasedBySession),
+      updatedAt: now,
+    })
+    .where(leaseHeld(id, leaseToken, now, sessionId))
+    .returning({ id: jobs.id, type: jobs.type, status: jobs.status });
+  if (!row) return "lost";
+  return row.status === "done" ? { id: row.id, type: row.type } : "kept";
+}
+
+/** Leases up to `max` due jobs whose requirements `want` and `with_` satisfy and at least one of which `want` does, highest priority first, skipping rows other claimers hold, while the session is live; ends at once a job `opts.needed` answers false for; also returns the jobs it ended so and the attempts it ended because an LLM job lacks its service context. */
 export async function claimLeases(
   db: DbOrTx,
   session: ClaimingSession,
@@ -241,8 +301,12 @@ export async function claimLeases(
   with_: Capability[],
   max: number,
   leaseSeconds = LEASE_SECONDS,
-  opts: Clock = {},
-): Promise<{ jobs: ClaimedJob[]; ended: EndedAttempt[] }> {
+  opts: ClaimOptions = {},
+): Promise<{
+  jobs: ClaimedJob[];
+  ended: EndedAttempt[];
+  skipped: { id: string; type: string }[];
+}> {
   const now = opts.now ?? new Date();
   const resolver = await loadLlmResolver(db);
   const offered = offer(resolver, [...want, ...with_], session.prompts);
@@ -290,8 +354,17 @@ export async function claimLeases(
   );
   const claimed: ClaimedJob[] = [];
   const ended: EndedAttempt[] = [];
+  const skipped: { id: string; type: string }[] = [];
   for (const row of rows) {
     const leaseToken = row.leaseToken as string;
+    if (!(await stillNeeded(row, opts))) {
+      const done = await skip(db, row.id, leaseToken, now, session.id);
+      if (done === "lost") continue;
+      if (done !== "kept") {
+        skipped.push(done);
+        continue;
+      }
+    }
     const job: ClaimedJob = {
       id: row.id,
       type: row.type,
@@ -314,7 +387,7 @@ export async function claimLeases(
     }
     claimed.push({ ...job, llm: resolver.resolve(task, { serviceId: context.data.serviceId }) });
   }
-  return { jobs: claimed, ended };
+  return { jobs: claimed, ended, skipped };
 }
 
 /** Extends every unexpired lease the session holds to `now + leaseSeconds`, locking the rows by id; returns each job with its lease token. */

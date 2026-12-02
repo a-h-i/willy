@@ -11,8 +11,8 @@ import { z } from "zod";
 import type { Db } from "../db/client";
 import { companies, jobs } from "../db/schema";
 import type { AppliedJob, Applier, ApplyContext } from "../jobs/appliers";
-import { enqueueOnce, stripNul, type Tx } from "../jobs/queue";
-import { acceptWikidata, landSearch, mergeFacts } from "./facts";
+import { type DbOrTx, enqueueOnce, type StepJob, stripNul, type Tx } from "../jobs/queue";
+import { acceptWikidata, landSearch, mergeFacts, missingKinds } from "./facts";
 import { followUp } from "./follow-up";
 import { putResult } from "./results";
 
@@ -81,6 +81,12 @@ export async function prepareStep(db: Db, jobId: string, result: unknown): Promi
   const payload = JOBS.llm_extract.payload.safeParse(job.payload);
   if (!parsed.success || !payload.success) return undefined;
   return acceptExtract(parsed.data.output, payload.data.documents, jobId);
+}
+
+/** False for a facts model step whose company's current run has every core kind. */
+export async function stepNeeded(db: DbOrTx, job: StepJob): Promise<boolean> {
+  if (job.companyId === null || !MODEL_NODES.has(job.flowNode ?? "")) return true;
+  return (await missingKinds(db, job.companyId)).length > 0;
 }
 
 /** Queues a flow node's step for the company unless one is active, at priority 0, without waiting on an active one. */
