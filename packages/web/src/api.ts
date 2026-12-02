@@ -3,8 +3,50 @@ import { hc } from "hono/client";
 
 const baseUrl = import.meta.env.VITE_WILLY_API_URL ?? "http://127.0.0.1:8787";
 
-export const client = hc<AppType>(baseUrl);
+const listeners = new Set<() => void>();
+
+/** Calls `listener` whenever a request is refused for lack of a session; returns the way to stop. */
+export function onUnauthorized(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+/** Tells every listener that the session is gone. */
+export function notifyUnauthorized() {
+  for (const listener of [...listeners]) listener();
+}
+
+const SIGN_IN_PATHS = ["/auth/login", "/auth/setup"];
+
+function isSignInRequest(input: RequestInfo | URL, init?: RequestInit): boolean {
+  const request = input instanceof Request ? input : undefined;
+  const method = (init?.method ?? request?.method ?? "GET").toUpperCase();
+  const href = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  const { pathname } = new URL(href, baseUrl);
+  return method === "POST" && SIGN_IN_PATHS.some((path) => pathname.endsWith(path));
+}
+
+/** An API client that sends the session cookie and reports a 401 to `onUnauthorized` listeners. */
+export function createClient(
+  fetchImpl: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> = fetch,
+) {
+  return hc<AppType>(baseUrl, {
+    init: { credentials: "include" },
+    fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+      const res = await fetchImpl(input, init);
+      if (res.status === 401 && !isSignInRequest(input, init)) notifyUnauthorized();
+      return res;
+    },
+  });
+}
+
+export const client = createClient();
 export type ApiClient = typeof client;
+
+/** The API's base URL joined with a path, for links and `<img>` sources. */
+export function apiUrl(path: string): string {
+  return `${baseUrl.replace(/\/+$/, "")}${path.startsWith("/") ? path : `/${path}`}`;
+}
 
 /** Minimal response shape the screens rely on. */
 interface Reply {

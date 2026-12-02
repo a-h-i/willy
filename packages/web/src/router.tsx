@@ -8,6 +8,8 @@ import {
   useRouterState,
 } from "@tanstack/react-router";
 import { Compass } from "lucide-react";
+import { AuthGate } from "./auth/auth-gate";
+import { useAuth } from "./auth/use-auth";
 import { StatusChangeProvider } from "./leads/status-change";
 import { LeadsScreen } from "./routes/leads";
 import { buttonClass } from "./ui/button";
@@ -24,12 +26,13 @@ function railPage(pathname: string): RailPage | undefined {
 }
 
 function Shell() {
+  const { user } = useAuth();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   return (
     <TooltipProvider>
       <StatusChangeProvider>
         <div className="flex min-h-dvh flex-wrap items-start gap-6 bg-surface p-6 font-sans text-ink">
-          <NavRail current={railPage(pathname)} />
+          <NavRail current={railPage(pathname)} user={user} />
           <main className="min-w-0 flex-[999_1_560px]">
             <Outlet />
           </main>
@@ -57,7 +60,15 @@ function NotFound() {
   );
 }
 
-const rootRoute = createRootRoute({ component: Shell, notFoundComponent: NotFound });
+function Root() {
+  return (
+    <AuthGate>
+      <Shell />
+    </AuthGate>
+  );
+}
+
+const rootRoute = createRootRoute({ component: Root, notFoundComponent: NotFound });
 const leadsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",

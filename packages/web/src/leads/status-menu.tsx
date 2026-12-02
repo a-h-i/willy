@@ -1,6 +1,7 @@
 import * as RadixMenu from "@radix-ui/react-dropdown-menu";
 import type { UserStatus } from "@willy/shared";
-import { type ReactElement, useRef } from "react";
+import { type ReactElement, useRef, useState } from "react";
+import { useSessionLocked } from "../auth/use-auth";
 import { STATUS_WORDS } from "../ui/status-chip";
 import { type MovableLead, useStatusChange } from "./status-change";
 
@@ -29,6 +30,8 @@ export function StatusMenu({
   omit?: UserStatus[];
 }) {
   const { requestMove } = useStatusChange();
+  const locked = useSessionLocked();
+  const [open, setOpen] = useState(false);
   const chosen = useRef(false);
   const choose = (to: UserStatus) => {
     chosen.current = true;
@@ -38,7 +41,7 @@ export function StatusMenu({
     (s) => !omit.includes(s) && (s !== lead.status || s === "contacted"),
   );
   return (
-    <RadixMenu.Root>
+    <RadixMenu.Root open={open && !locked} onOpenChange={setOpen}>
       <RadixMenu.Trigger asChild>{trigger}</RadixMenu.Trigger>
       <RadixMenu.Portal>
         <RadixMenu.Content

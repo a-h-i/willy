@@ -1,5 +1,6 @@
 import * as RadixDialog from "@radix-ui/react-dialog";
-import type { ReactElement, ReactNode } from "react";
+import { type ReactElement, type ReactNode, useState } from "react";
+import { useSessionLocked } from "../auth/use-auth";
 
 /** Closes the surrounding dialog; wrap a Button with it. */
 export const DialogClose = RadixDialog.Close;
@@ -23,8 +24,15 @@ export function Dialog({
   children: ReactNode;
 }) {
   const describedBy = description ? {} : { "aria-describedby": undefined };
+  const locked = useSessionLocked();
+  const [opened, setOpened] = useState(false);
+  const shown = (open ?? opened) && !locked;
+  const change = (next: boolean) => {
+    if (open === undefined) setOpened(next);
+    onOpenChange?.(next);
+  };
   return (
-    <RadixDialog.Root open={open} onOpenChange={onOpenChange}>
+    <RadixDialog.Root open={shown} onOpenChange={change}>
       {trigger && <RadixDialog.Trigger asChild>{trigger}</RadixDialog.Trigger>}
       <RadixDialog.Portal>
         <RadixDialog.Overlay className="fixed inset-0 z-20 bg-sunken/70" />

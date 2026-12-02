@@ -11,10 +11,11 @@ export interface Notice {
 const TOAST =
   "flex max-w-[calc(100vw-2*var(--space-4))] items-center gap-3 rounded-pill bg-overlay py-2 pr-2 pl-6 text-ink shadow-float";
 
-/** The held move's toast with Undo, closing after `duration`, and a failure notice that stays until dismissed. */
+/** The held move's toast with Undo, closing after `duration` (never while `paused`), and a failure notice that stays until dismissed. */
 export function UndoToasts({
   held,
   duration,
+  paused,
   onUndo,
   onClose,
   notice,
@@ -22,6 +23,7 @@ export function UndoToasts({
 }: {
   held: { id: number; name: string; to: UserStatus } | null;
   duration: number;
+  paused: boolean;
   onUndo: () => void;
   onClose: (id: number) => void;
   notice: Notice | null;
@@ -31,8 +33,9 @@ export function UndoToasts({
     <RadixToast.Provider label="Notifications" duration={duration}>
       {held && (
         <RadixToast.Root
-          key={held.id}
+          key={`${held.id}-${paused}`}
           open
+          duration={paused ? Number.POSITIVE_INFINITY : duration}
           onOpenChange={(open) => !open && onClose(held.id)}
           className={TOAST}
         >

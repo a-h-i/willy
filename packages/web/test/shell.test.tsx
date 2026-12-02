@@ -3,7 +3,7 @@ import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/rea
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { routeTree } from "../src/router";
-import { renderWithClient } from "./helpers";
+import { renderWithClient, signedIn } from "./helpers";
 
 /** A client whose every call stays pending, for screens whose data these tests ignore. */
 function pendingClient(): object {
@@ -19,7 +19,10 @@ function renderAt(path: string) {
     routeTree,
     history: createMemoryHistory({ initialEntries: [path] }),
   });
-  const { unmount } = renderWithClient(<RouterProvider router={router} />, pendingClient());
+  const { unmount } = renderWithClient(
+    <RouterProvider router={router} />,
+    signedIn(pendingClient()),
+  );
   return { router, unmount };
 }
 
@@ -67,7 +70,7 @@ describe("shell", () => {
     const labels = [...rail.querySelectorAll("[aria-label]")].map((el) =>
       el.getAttribute("aria-label"),
     );
-    expect(labels).toEqual(["Leads", "System", "Insights", "Settings"]);
+    expect(labels).toEqual(["Leads", "System", "Insights", "Signed in as Linda Loman", "Settings"]);
 
     expect(within(rail).queryByRole("link", { name: "Insights" })).toBeNull();
     const insights = within(rail).getByRole("button", { name: "Insights" });

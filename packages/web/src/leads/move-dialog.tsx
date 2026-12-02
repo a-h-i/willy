@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { type Service, transitionIssue, type UserStatus } from "@willy/shared";
-import { type SubmitEvent, useId, useRef, useState } from "react";
+import { type SubmitEvent, useId, useRef } from "react";
 import { unwrap } from "../api";
 import { useClient } from "../client-context";
 import { Button } from "../ui/button";
@@ -11,6 +11,13 @@ export interface MoveDetails {
   services: string[];
   reason?: string;
 }
+
+export interface MoveDraft {
+  reason: string;
+  picked: string[] | null;
+}
+
+export const EMPTY_DRAFT: MoveDraft = { reason: "", picked: null };
 
 type Asking = { lead: MovableLead; to: UserStatus };
 
@@ -40,10 +47,14 @@ const DESCRIPTION: Partial<Record<UserStatus, string>> = {
 /** The dialog a move asks before it is made: services, a reason or a confirmation. */
 export function MoveDialog({
   asking,
+  draft,
+  onDraft,
   onConfirm,
   onCancel,
 }: {
   asking: Asking | null;
+  draft: MoveDraft;
+  onDraft: (draft: MoveDraft) => void;
   onConfirm: (details: MoveDetails) => void;
   onCancel: () => void;
 }) {
@@ -63,6 +74,8 @@ export function MoveDialog({
         <MoveForm
           key={`${asking.lead.companyId}-${asking.to}`}
           {...asking}
+          draft={draft}
+          onDraft={onDraft}
           onConfirm={(details) => {
             confirmed.current = true;
             onConfirm(details);
@@ -76,12 +89,16 @@ export function MoveDialog({
 function MoveForm({
   lead,
   to,
+  draft: { reason, picked },
+  onDraft,
   onConfirm,
 }: Asking & {
+  draft: MoveDraft;
+  onDraft: (draft: MoveDraft) => void;
   onConfirm: (details: MoveDetails) => void;
 }) {
-  const [reason, setReason] = useState("");
-  const [picked, setPicked] = useState<string[] | null>(null);
+  const setReason = (next: string) => onDraft({ reason: next, picked });
+  const setPicked = (next: string[]) => onDraft({ reason, picked: next });
   const asksServices = to === "contacted" || to === "won";
   const services = useServices(asksServices);
   const preselected =

@@ -2,8 +2,8 @@ import { z } from "zod";
 
 export const PASSWORD_MIN = 12;
 export const PASSWORD_MAX = 128;
-const EMAIL_MAX = 254;
-const USER_NAME_MAX = 80;
+export const EMAIL_MAX = 254;
+export const USER_NAME_MAX = 80;
 
 /** Refuses a string containing a NUL character. */
 export const noNul = z.refine<string>((s) => !s.includes("\u0000"), "must not contain NUL");

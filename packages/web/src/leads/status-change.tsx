@@ -10,8 +10,9 @@ import {
   useRef,
   useState,
 } from "react";
+import { useSessionLocked } from "../auth/use-auth";
 import { useClient } from "../client-context";
-import { type MoveDetails, MoveDialog } from "./move-dialog";
+import { EMPTY_DRAFT, type MoveDetails, MoveDialog, type MoveDraft } from "./move-dialog";
 import { findCard, type ListName, listFor, type ShownMove } from "./optimistic";
 import { type Notice, UndoToasts } from "./undo-toast";
 import { LEAD_KEYS } from "./use-lead-lists";
@@ -69,7 +70,11 @@ export function StatusChangeProvider({ children }: { children: ReactNode }) {
   const client = useClient();
   const queryClient = useQueryClient();
   const [asking, setAsking] = useState<{ lead: MovableLead; to: UserStatus } | null>(null);
+  const [draft, setDraft] = useState<MoveDraft>(EMPTY_DRAFT);
   const [held, setHeld] = useState<Move | null>(null);
+  const locked = useSessionLocked();
+  const lockedRef = useRef(locked);
+  lockedRef.current = locked;
   const [moves, setMoves] = useState<readonly ShownMove[]>([]);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [sending, setSending] = useState(0);
@@ -115,7 +120,7 @@ export function StatusChangeProvider({ children }: { children: ReactNode }) {
   const post = useCallback(
     async (move: Move) => {
       const { lead, to, services, reason } = move;
-      let outcome: "done" | "conflict" | "failed" = "failed";
+      let outcome: "done" | "conflict" | "failed" | "signed_out" = "failed";
       try {
         const res = await client.leads[":companyId"].transitions.$post(
           {
@@ -125,6 +130,7 @@ export function StatusChangeProvider({ children }: { children: ReactNode }) {
           { init: { keepalive: true } },
         );
         if (res.ok) outcome = "done";
+        else if ((res.status as number) === 401) outcome = "signed_out";
         else if (res.status === 409) {
           const body = (await res.json()) as { error: string };
           outcome =
@@ -136,6 +142,11 @@ export function StatusChangeProvider({ children }: { children: ReactNode }) {
         }
       } catch {
         outcome = "failed";
+      }
+      if (outcome === "signed_out" && heldRef.current === null) {
+        heldRef.current = move;
+        setHeld(move);
+        return;
       }
       if (outcome === "done") {
         const at = Date.now();
@@ -174,6 +185,7 @@ export function StatusChangeProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const commit = useCallback(() => {
+    if (lockedRef.current) return;
     const move = release();
     if (move) send(move);
   }, [release, send]);
@@ -194,8 +206,10 @@ export function StatusChangeProvider({ children }: { children: ReactNode }) {
   const requestMove = useCallback(
     (lead: MovableLead, to: UserStatus) => {
       commit();
-      if (ASKS.has(to)) setAsking({ lead, to });
-      else start(lead, to, { services: [] });
+      if (ASKS.has(to)) {
+        setDraft(EMPTY_DRAFT);
+        setAsking({ lead, to });
+      } else start(lead, to, { services: [] });
     },
     [commit, start],
   );
@@ -233,6 +247,8 @@ export function StatusChangeProvider({ children }: { children: ReactNode }) {
       {children}
       <MoveDialog
         asking={asking}
+        draft={draft}
+        onDraft={setDraft}
         onCancel={() => setAsking(null)}
         onConfirm={(details) => {
           if (!asking) return;
@@ -243,6 +259,7 @@ export function StatusChangeProvider({ children }: { children: ReactNode }) {
       <UndoToasts
         held={held && { id: held.id, name: held.lead.name, to: held.to }}
         duration={UNDO_MS}
+        paused={locked}
         onUndo={undo}
         onClose={(id) => heldRef.current?.id === id && commit()}
         notice={notice}
