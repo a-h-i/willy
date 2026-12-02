@@ -2,8 +2,8 @@ import { z } from "zod";
 import { EnrichStepSchema } from "./signals";
 
 export const RuleEffectSchema = z.union([
-  z.object({ points: z.number().int().min(1).max(100) }).strict(),
-  z.object({ disqualify: z.literal(true) }).strict(),
+  z.strictObject({ points: z.number().int().min(1).max(100) }),
+  z.strictObject({ disqualify: z.literal(true) }),
 ]);
 export type RuleEffect = z.infer<typeof RuleEffectSchema>;
 

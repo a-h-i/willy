@@ -6,7 +6,7 @@ A dashboard and an API drive pull-based workers that do the jobs, here or on oth
 ## Prerequisites
 
 - [mise](https://mise.jdx.dev) (installs the pinned Bun version)
-- Docker (runs Postgres)
+- Docker (runs Postgres and the object store)
 
 ## Run
 
@@ -14,17 +14,22 @@ A dashboard and an API drive pull-based workers that do the jobs, here or on oth
 mise install && bun install && bun run dev
 ```
 
-This starts Postgres, the API, the dashboard and one local worker, with prefixed output. Ctrl-C stops them all except Postgres, which keeps running; stop it with `docker compose stop`.
+This starts Postgres and the object store, then the API, the dashboard and one local worker, with prefixed output. Ctrl-C stops them all except Postgres and the object store, which keep running; stop Postgres with `docker compose stop` and the object store with `docker compose --profile storage stop`.
 
-| What      | Where                             |
-| --------- | --------------------------------- |
-| Dashboard | http://127.0.0.1:5173             |
-| API       | http://127.0.0.1:8787             |
-| Postgres  | localhost:55433 (`WILLY_DB_PORT`) |
+| What         | Where                             |
+| ------------ | --------------------------------- |
+| Dashboard    | http://127.0.0.1:5173             |
+| API          | http://127.0.0.1:8787             |
+| Postgres     | localhost:55433 (`WILLY_DB_PORT`) |
+| Object store | 127.0.0.1:55434 (`WILLY_S3_PORT`) |
 
 The local worker's token is saved in `.env.local` (gitignored) and reused on later runs.
 
-To browse without running jobs (and without loading a local LLM), start only Postgres, the API and the dashboard with `bun run server`; start the worker separately with `bun run worker` when you want it, from the repository root so it reads `.env.local`.
+### First run
+
+A fresh database has no accounts. The API logs a setup link (`no users yet: finish setup`, with a URL ending in `/?setup=<code>`); open it, then create the first account with a name, an email and a password of 12 to 128 characters. The code is one-time and held in memory, so restarting the API before setup makes a new code and the old link stops working. Once an account exists the dashboard shows Sign in.
+
+To browse without running jobs (and without loading a local LLM), start only Postgres, the object store, the API and the dashboard with `bun run server`; start the worker separately with `bun run worker` when you want it, from the repository root so it reads `.env.local`.
 
 ## Configuration
 
@@ -42,16 +47,34 @@ The worker reads these environment variables:
 
 Run the worker from the same version as the API. Each worker reports the base prompts it runs with (System, Workers shows them read-only, with their version), and a worker that reports no base prompt for a task gets none of that task's jobs: its fits stay queued until a matching worker claims them.
 
-The API listens on `127.0.0.1` by default; set `WILLY_HOST=0.0.0.0` to make it reachable. The API has no login (only worker routes need a token), so expose it only on a trusted network, or through a tunnel or VPN.
+The API listens on `127.0.0.1` by default; set `WILLY_HOST=0.0.0.0` to make it reachable. Everything the dashboard uses needs a signed-in session; only the worker routes (claiming jobs, heartbeats, results and the worker's report) open with a worker token, and `GET /health`, `GET /openapi.json`, `/auth/status`, `/auth/setup`, `/auth/login`, `/auth/logout` (plus `GET /metrics` when enabled) are open to everyone. The session is a cookie, so the dashboard and the API must be served from the same site; the cookie is `Secure` (and named `__Host-willy_session`) when `WILLY_WEB_ORIGIN` is an `https:` origin. Still expose the API only on a trusted network, or through a tunnel or VPN.
 
 The dashboard routes answer only to the hosts `127.0.0.1`, `localhost`, `[::1]` and `WILLY_HOST` (unless it is `0.0.0.0`), which blocks DNS-rebinding attacks from other websites; any other `Host` gets 403 `forbidden_host`. To open the dashboard or API under another name, list it in `WILLY_ALLOWED_HOSTS`, comma-separated, as `host` (any port) or `host:port`, for example `WILLY_ALLOWED_HOSTS=willy.lan,192.168.1.5:8787`. Worker routes need only their token, so workers can use any hostname.
+
+## Accounts
+
+Everyone with an account has equal rights. In Settings, Account and team, any user can add a teammate (name, email and an initial password, passed on outside willy), disable or re-enable a teammate and set a new password for one; nobody can disable or reset themselves there, and accounts are never deleted. Disabling or resetting ends that person's sessions at once. Change your own password in the same section; your other sessions end.
+
+A locked-out user can be given a new password from the machine that runs the API:
+
+```sh
+bun run user:password -- <email>
+```
+
+It prints the new password once and ends that user's sessions; it refuses a disabled user. Sessions last 30 days and are renewed while in use; signing out or changing a password ends them.
 
 ## Dashboard
 
 - **Leads** is the work list: the leads ready to contact in rank order, and a board of the leads in progress, with closed leads in the Older list below it. Move a lead between states by dragging it or from its menu; a move can be undone from its toast for a few seconds; do not contact asks to confirm and cannot be undone.
-- **Lead** shows one lead's evidence, signals, fit and links, its history of moves and the actions that apply.
+- **Lead** shows one lead's evidence, signals, fit and links, its history of moves and the actions that apply, and its log of entries.
 - **System** shows the backlog of work by pipeline with an estimate of the time left, the issues willy and its workers raised (open and resolved) and the workers.
-- **Settings** holds Sources, Services and rules, and Ranking and LLM.
+- **Settings** holds Sources, Services and rules, Ranking and LLM, Account and team, and Worker tokens (create a token for a worker here, revoke it, and pass it to the worker as `WILLY_WORKER_TOKEN`).
+
+### Entries and attachments
+
+The quick-entry bar on a lead writes an entry to its log: a note of up to 10,000 characters and up to 20 attachments, each up to 50 MiB. Entries carry their author and time, any signed-in user can delete any entry, and deleting an entry deletes its attachments. Attachments go to a private bucket: the browser uploads straight to the object store through a presigned URL, and opening one from the attachments panel uses a short-lived presigned download URL. When the API runs without object storage, entries stay text-only.
+
+Objects that lose their entry, uploads never attached to an entry (after 24 hours) and objects the store could not delete are removed by a background sweep, which retries until the store accepts the delete.
 
 ### Lead lifecycle
 
@@ -59,9 +82,40 @@ A company becomes a lead (`new`) when a source finds it. When a fit for one of y
 
 You take it from there: `contacted` (name the services you pitched), `replied`, `talking`, then `won`, `lost` or `cold`; `disqualified` and `do_not_contact` close a lead for your own reasons. Every move is recorded in the lead's history with who made it.
 
+## Object storage
+
+`bun run dev` and `bun run server` start the local object store (Garage, in Docker) through `bun run storage:up`. Start it only that way, never with a bare `docker compose up`: the command generates the keys, writes the `WILLY_S3_*` values to `.env.local` (gitignored, mode 0600), creates the bucket and sets its CORS rule for the dashboard origin. To remove the store and its data:
+
+```sh
+docker compose --profile storage down -v
+```
+
+After changing `WILLY_S3_PORT`, update `WILLY_S3_ENDPOINT` in `.env.local` to match; the endpoint is not rewritten for you.
+
+### In production
+
+Point the API at any S3-compatible store with these variables:
+
+| Variable                                               | Meaning                                          |
+| ------------------------------------------------------ | ------------------------------------------------ |
+| `WILLY_S3_ENDPOINT`                                    | Endpoint the API and browsers both reach         |
+| `WILLY_S3_REGION`                                      | Region (default `garage`)                        |
+| `WILLY_S3_BUCKET`                                      | Bucket for attachments                           |
+| `WILLY_S3_ACCESS_KEY_ID`, `WILLY_S3_SECRET_ACCESS_KEY` | A key with read, write and delete on that bucket |
+| `WILLY_S3_VIRTUAL_HOSTED`                              | `1` for providers that want bucket-in-host URLs  |
+
+Without the endpoint, bucket and both keys the API runs without attachments. Set up the store as follows:
+
+- A private bucket, with a key limited to it.
+- An endpoint the users' browsers can reach, over https when the dashboard is served over https.
+- A CORS rule on the bucket that allows `PUT` from the dashboard's origin.
+- Hetzner Object Storage, for example: endpoint `https://<location>.your-objectstorage.com`, the location (for example `fsn1`) as the region, and `WILLY_S3_VIRTUAL_HOSTED=1`.
+
+An upload URL lets whoever holds it write an object of any size and type at that one key until it expires, 10 minutes after it is issued. The URL goes only to the signed-in user who asked for it, and the size is checked on the stored object when the entry is written. `WILLY_S3_RPC_SECRET`, `WILLY_S3_ADMIN_TOKEN` and `WILLY_S3_ADMIN_PORT` configure only the local Garage.
+
 ## Logs and metrics
 
-The API and the worker log JSON, one record per line. `WILLY_LOG_LEVEL` sets the level (default `info`) and `WILLY_LOG_FORMAT=pretty` prints readable lines for the terminal. Set `WILLY_METRICS=1` on the API to serve Prometheus metrics at `GET /metrics`.
+The API and the worker log JSON, one record per line. `WILLY_LOG_LEVEL` sets the level (default `info`) and `WILLY_LOG_FORMAT=pretty` prints readable lines for the terminal. Set `WILLY_METRICS=1` on the API to serve Prometheus metrics at `GET /metrics`: `willy_http_requests_total`, `willy_http_request_duration_seconds`, `willy_jobs_finished_total`, `willy_jobs`, `willy_lead_transitions_total`, `willy_issues_recorded_total`, `willy_sign_ins_total` (by outcome), `willy_entries_total` (created or deleted), `willy_attachment_objects_deleted_total` (deleted or failed), `willy_attachments` (by state) and `willy_sessions` (sessions not yet expired).
 
 At start the worker reports a warning to the API (`POST /workers/report`) for each enrichment tool it did not find and each LLM provider that is unreachable or lists no models; they appear under System, Issues.
 
