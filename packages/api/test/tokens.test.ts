@@ -114,6 +114,31 @@ describe("creating a worker token over the API", () => {
     expect(await again.json()).toEqual({ error: "name_taken" });
   });
 
+  test("a revoked worker's name can be used again and both rows are listed", async () => {
+    const first = (await (await post("/workers", { name: "desk" })).json()) as { id: string };
+    expect((await post(`/workers/${first.id}/revoke`, {})).status).toBe(204);
+    const again = await post("/workers", { name: "desk" });
+    expect(again.status).toBe(201);
+    const second = (await again.json()) as { id: string };
+
+    const list = (await (await app.request("/workers")).json()) as WorkerInfo[];
+    expect(
+      list.map(({ id, name, revokedAt }) => ({ id, name, revoked: revokedAt !== null })),
+    ).toEqual([
+      { id: first.id, name: "desk", revoked: true },
+      { id: second.id, name: "desk", revoked: false },
+    ]);
+  });
+
+  test("a name revoked and reused is still refused while its new token is active", async () => {
+    const first = (await (await post("/workers", { name: "desk" })).json()) as { id: string };
+    await post(`/workers/${first.id}/revoke`, {});
+    expect((await post("/workers", { name: "desk" })).status).toBe(201);
+    const third = await post("/workers", { name: "desk" });
+    expect(third.status).toBe(409);
+    expect(await third.json()).toEqual({ error: "name_taken" });
+  });
+
   test("a blank or 61-character name is 400", async () => {
     expect((await post("/workers", { name: "   " })).status).toBe(400);
     expect((await post("/workers", { name: "x".repeat(61) })).status).toBe(400);

@@ -87,13 +87,13 @@ function ShownToken({ token }: { token: string }) {
         aria-label="Worker environment"
         className="m-0 outline-none"
       >
-        <pre className="m-0 select-all overflow-x-auto whitespace-pre-wrap break-all rounded-md bg-sunken p-4 font-mono text-evidence">
-          {`WILLY_API_URL=${apiUrl("").replace(/\/+$/, "")}\nWILLY_WORKER_TOKEN=${token}\nbun run worker`}
+        <pre className="m-0 overflow-x-auto whitespace-pre-wrap break-all rounded-md bg-sunken p-4 font-mono text-evidence">
+          {`WILLY_API_URL=${apiUrl("").replace(/\/+$/, "")} WILLY_WORKER_TOKEN=${token} bun run worker`}
         </pre>
       </figure>
       <p className="m-0 text-caption text-ink-muted">willy will not show this token again.</p>
       <div className="flex flex-wrap items-center gap-3">
-        <Button onClick={() => void copy()}>Copy</Button>
+        <Button onClick={() => void copy()}>Copy token</Button>
         <DialogClose asChild>
           <Button variant="primary">Done</Button>
         </DialogClose>

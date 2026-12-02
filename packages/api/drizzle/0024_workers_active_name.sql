@@ -1,0 +1,2 @@
+ALTER TABLE "workers" DROP CONSTRAINT "workers_name_unique";--> statement-breakpoint
+CREATE UNIQUE INDEX "workers_active_name_idx" ON "workers" USING btree ("name") WHERE "workers"."revoked_at" IS NULL;

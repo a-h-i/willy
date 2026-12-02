@@ -1,6 +1,6 @@
 import { describe, expect, mock, test } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
-import { screen, waitFor, within } from "@testing-library/react";
+import { getDefaultNormalizer, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { WorkerTokensSection } from "../src/settings/worker-tokens";
 import { renderWithClient, reply } from "./helpers";
@@ -54,7 +54,7 @@ async function createToken(user: ReturnType<typeof userEvent.setup>, name: strin
 }
 
 describe("worker tokens", () => {
-  test("creating a token shows it once with the lines to start a worker", async () => {
+  test("creating a token shows it once with one shell line to start a worker", async () => {
     const fake = fakeWorkers([]);
     renderWithClient(<WorkerTokensSection />, fake.client);
     const user = userEvent.setup();
@@ -63,9 +63,12 @@ describe("worker tokens", () => {
 
     const shown = within(await screen.findByRole("dialog", { name: "Worker token created" }));
     expect(fake.create).toHaveBeenCalledWith({ json: { name: "loft-worker" } });
-    expect(shown.getByText(/WILLY_WORKER_TOKEN=willy_wk_3f9a1c7e5b2d4a60/)).toBeTruthy();
-    expect(shown.getByText(/WILLY_API_URL=http/)).toBeTruthy();
-    expect(shown.getByText(/bun run worker/)).toBeTruthy();
+    expect(
+      shown.getByText(
+        /^WILLY_API_URL=http\S+[^/] WILLY_WORKER_TOKEN=willy_wk_3f9a1c7e5b2d4a60 bun run worker$/,
+        { normalizer: getDefaultNormalizer({ trim: false, collapseWhitespace: false }) },
+      ),
+    ).toBeTruthy();
     expect(shown.getByText("willy will not show this token again.")).toBeTruthy();
     expect(shown.getByRole("button", { name: "Done" })).toBeTruthy();
   });
@@ -110,13 +113,13 @@ describe("worker tokens", () => {
     await waitFor(() => expect(document.activeElement).toBe(block));
   });
 
-  test("Copy writes the token to the clipboard", async () => {
+  test("Copy token writes only the token to the clipboard", async () => {
     const fake = fakeWorkers([]);
     renderWithClient(<WorkerTokensSection />, fake.client);
     const user = userEvent.setup();
     await createToken(user, "loft-worker");
 
-    await user.click(await screen.findByRole("button", { name: "Copy" }));
+    await user.click(await screen.findByRole("button", { name: "Copy token" }));
 
     expect(await navigator.clipboard.readText()).toBe(TOKEN);
     expect(within(await screen.findByRole("status")).getByText("Copied.")).toBeTruthy();

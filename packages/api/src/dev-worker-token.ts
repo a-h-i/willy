@@ -1,5 +1,5 @@
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { loadConfig } from "./config";
 import { createDb, type Db } from "./db/client";
 import { workers } from "./db/schema";
@@ -35,11 +35,8 @@ export async function ensureLocalWorkerToken(db: Db, envFile: string): Promise<s
   }
   await db
     .update(workers)
-    .set({
-      name: `local-replaced-${Date.now()}`,
-      revokedAt: sql`coalesce(${workers.revokedAt}, now())`,
-    })
-    .where(eq(workers.name, LOCAL_NAME));
+    .set({ revokedAt: sql`now()` })
+    .where(and(eq(workers.name, LOCAL_NAME), isNull(workers.revokedAt)));
   const { token } = await createWorkerToken(db, LOCAL_NAME);
   storeToken(envFile, token);
   return token;

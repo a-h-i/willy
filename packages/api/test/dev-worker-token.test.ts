@@ -22,6 +22,7 @@ beforeEach(async () => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 const localRows = () => db.select().from(workers).where(eq(workers.name, "local"));
+const activeLocalRows = async () => (await localRows()).filter((row) => row.revokedAt === null);
 
 describe("ensureLocalWorkerToken", () => {
   test("first run creates the local worker and stores its token", async () => {
@@ -43,7 +44,8 @@ describe("ensureLocalWorkerToken", () => {
     expect(second).not.toBe(first);
     expect(await authenticateWorker(db, first)).toBeNull();
     expect(await authenticateWorker(db, second)).not.toBeNull();
-    expect(await localRows()).toHaveLength(1);
+    expect(await activeLocalRows()).toHaveLength(1);
+    expect(await localRows()).toHaveLength(2);
   });
 
   test("a stored token the database does not know is replaced and other settings are kept", async () => {
