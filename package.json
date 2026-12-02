@@ -16,7 +16,8 @@
     "server": "bun scripts/dev.ts --no-worker",
     "worker": "mise exec -- bun packages/worker/src/index.ts",
     "db:generate": "cd packages/api && bunx drizzle-kit generate",
-    "db:up": "docker compose up -d --wait db"
+    "db:up": "docker compose up -d --wait db",
+    "user:password": "bun packages/api/src/cli/user-password.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",

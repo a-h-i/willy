@@ -25,7 +25,8 @@ import type { SignInThrottle } from "./throttle";
 /** The advisory lock every change to the set of users or their access takes first. */
 export const USERS_LOCK_KEY = 7_340_052;
 
-const BUSY_RETRY_SECONDS = 1;
+/** How long a request refused for busy password work is told to wait. */
+export const BUSY_RETRY_SECONDS = 1;
 
 const TooManyAttemptsSchema = z.object({
   error: z.literal("too_many_attempts"),
@@ -42,7 +43,7 @@ const meResponse = (description: string) => ({
   content: { "application/json": { schema: MeSchema } },
 });
 
-const tooManyAttemptsResponse = {
+export const tooManyAttemptsResponse = {
   description: "Too many attempts for this email, or too many sign-ins at once",
   content: { "application/json": { schema: TooManyAttemptsSchema } },
 };

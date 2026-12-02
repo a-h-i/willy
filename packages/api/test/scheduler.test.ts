@@ -10,9 +10,11 @@ import {
   leads,
   ruleResults,
   services,
+  sessions,
   signalFirstSeen,
   signals,
   sources,
+  users,
 } from "../src/db/schema";
 import { issueRecorder } from "../src/issues/record";
 import { claim, enqueue } from "../src/jobs/queue";
@@ -318,6 +320,36 @@ describe("runSweeps", () => {
     expect(swept.ranksRefreshed).toBe(1);
     const [lead] = await db.select().from(leads).where(eq(leads.companyId, company.id));
     expect(lead?.rankedAt).toEqual(t);
+  });
+
+  test("expired sessions are deleted by the sweep and live ones stay", async () => {
+    const [user] = await db
+      .insert(users)
+      .values({
+        name: "Linda Loman",
+        email: "linda@loman.example",
+        passwordHash: "x",
+        createdAt: t,
+      })
+      .returning({ id: users.id });
+    if (!user) throw new Error("user not created");
+    const session = (tokenHash: string, expiresAt: Date) => ({
+      tokenHash,
+      userId: user.id,
+      createdAt: at(-DAY_MS),
+      lastSeenAt: at(-DAY_MS),
+      expiresAt,
+    });
+    await db
+      .insert(sessions)
+      .values([session("expired", at(-1)), session("at-now", t), session("live", at(1))]);
+
+    const swept = await runSweeps(db, t);
+
+    expect(swept.sessionsDeleted).toBe(2);
+    expect(await db.select({ tokenHash: sessions.tokenHash }).from(sessions)).toEqual([
+      { tokenHash: "live" },
+    ]);
   });
 
   test("one company failing in the sweep does not undo another's results", async () => {

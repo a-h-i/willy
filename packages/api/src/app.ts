@@ -24,6 +24,7 @@ import { requestLog } from "./request-log";
 import { serviceRoutes } from "./services/routes";
 import { settingsRoutes } from "./settings/routes";
 import { sourceRoutes } from "./sources/routes";
+import { userRoutes } from "./users/routes";
 import { workerRoutes } from "./workers/routes";
 
 /** Paths that answer without a session (`/metrics` only when enabled); worker routes have their own auth. */
@@ -142,6 +143,7 @@ export function createApp({
         attachments: false,
       }),
     )
+    .route("/", userRoutes(db, now, { passwordCost, passwords, throttle, secure }))
     .route("/", workerRoutes(db, now, { issues }))
     .route("/", serviceRoutes(db, now))
     .route("/", leadRoutes(db, now))

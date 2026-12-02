@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { pageSchema } from "./pagination";
 
 export const PASSWORD_MIN = 12;
 export const PASSWORD_MAX = 128;
@@ -48,3 +49,31 @@ export const LoginRequestSchema = z.strictObject({
   email: EmailSchema,
   password: z.string().min(1).max(PASSWORD_MAX).check(noNul),
 });
+
+/** A user as the team list shows them; `you` marks the signed-in user. */
+export const UserSchema = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  email: z.string(),
+  createdAt: z.iso.datetime(),
+  disabledAt: z.iso.datetime().nullable(),
+  you: z.boolean(),
+});
+export type User = z.infer<typeof UserSchema>;
+
+export const UserPageSchema = pageSchema(UserSchema);
+export type UserPage = z.infer<typeof UserPageSchema>;
+
+export const NewUserSchema = z.strictObject({
+  name: UserNameSchema,
+  email: EmailSchema,
+  password: PasswordSchema,
+});
+export type NewUser = z.infer<typeof NewUserSchema>;
+
+export const ChangePasswordSchema = z.strictObject({
+  current: z.string().min(1).max(PASSWORD_MAX).check(noNul),
+  next: PasswordSchema,
+});
+
+export const ResetPasswordSchema = z.strictObject({ password: PasswordSchema });

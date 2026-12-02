@@ -1,5 +1,6 @@
 import { type Logger, silentLogger } from "@willy/shared/log";
 import { and, asc, eq, lte, or, sql } from "drizzle-orm";
+import { sweepSessions } from "./auth/sessions";
 import type { Db } from "./db/client";
 import { companies, settings, sources } from "./db/schema";
 import { startEnrichment } from "./enrich/chain";
@@ -135,9 +136,10 @@ export interface SweepResult {
   ranksRefreshed: number;
   issuesResolved: number;
   issuesDeleted: number;
+  sessionsDeleted: number;
 }
 
-/** Runs the per-company sweeps that follow a tick, each company in its own transaction, then the issue retention sweep. */
+/** Runs the per-company sweeps that follow a tick, each company in its own transaction, then the issue retention and expired-session sweeps. */
 export async function runSweeps(
   db: Db,
   now: Date,
@@ -147,12 +149,14 @@ export async function runSweeps(
   const fitsQueued = await sweepSettledFits(db, now, issues);
   const ranksRefreshed = await sweepLeadRanks(db, now, issues);
   const retention = await sweepIssues(db, now);
+  const sessionsDeleted = await sweepSessions(db, now);
   return {
     rulesEvaluated,
     fitsQueued,
     ranksRefreshed,
     issuesResolved: retention.resolved,
     issuesDeleted: retention.deleted,
+    sessionsDeleted,
   };
 }
 
