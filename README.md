@@ -1,9 +1,9 @@
 # willy
 
 A local AI SDR tool: it keeps your services, leads and outreach work in one place on your own machine.
+A dashboard and an API drive pull-based workers that do the jobs, here or on other machines.
 
 [GLOSSARY.md](GLOSSARY.md) defines the words willy uses.
-A dashboard and an API drive pull-based workers that do the jobs, here or on other machines.
 
 ## Prerequisites
 
