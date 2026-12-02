@@ -1,11 +1,16 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { WorkerReportSchema, WorkerSchema } from "@willy/shared";
+import {
+  NewWorkerSchema,
+  WorkerReportSchema,
+  WorkerSchema,
+  WorkerTokenSchema,
+} from "@willy/shared";
 import { bodyLimit } from "hono/body-limit";
 import type { Db } from "../db/client";
-import { ErrorSchema, invalidRequestResponse, newRouter } from "../http";
+import { ErrorSchema, invalidRequestResponse, newRouter, type SessionEnv } from "../http";
 import { type IssueRecorder, noIssues } from "../issues/record";
 import { type WorkerEnv, workerAuth } from "./auth";
-import { listWorkers, revokeWorker } from "./tokens";
+import { createWorkerToken, listWorkers, revokeWorker, WorkerNameTakenError } from "./tokens";
 
 const WorkerIdParamsSchema = z.object({ id: z.uuid() });
 
@@ -16,6 +21,25 @@ const listWorkersRoute = createRoute({
     200: {
       description: "All workers, revoked included",
       content: { "application/json": { schema: z.array(WorkerSchema) } },
+    },
+  },
+});
+
+const createWorkerRoute = createRoute({
+  method: "post",
+  path: "/workers",
+  request: {
+    body: { content: { "application/json": { schema: NewWorkerSchema } }, required: true },
+  },
+  responses: {
+    201: {
+      description: "The worker and its token, shown once",
+      content: { "application/json": { schema: WorkerTokenSchema } },
+    },
+    400: invalidRequestResponse,
+    409: {
+      description: "A worker with this name exists",
+      content: { "application/json": { schema: ErrorSchema } },
     },
   },
 });
@@ -56,6 +80,26 @@ export function workerRoutes(
   now: () => Date = () => new Date(),
   { issues = noIssues }: { issues?: IssueRecorder } = {},
 ) {
+  const dashboard = newRouter<SessionEnv>()
+    .openapi(listWorkersRoute, async (c) => c.json(await listWorkers(db, now()), 200))
+
+    .openapi(createWorkerRoute, async (c) => {
+      try {
+        const created = await createWorkerToken(db, c.req.valid("json").name);
+        c.var.log.info({ userId: c.var.user.id, workerId: created.id }, "worker token created");
+        return c.json(created, 201);
+      } catch (err) {
+        if (err instanceof WorkerNameTakenError) return c.json({ error: "name_taken" }, 409);
+        throw err;
+      }
+    })
+
+    .openapi(revokeWorkerRoute, async (c) => {
+      const { id } = c.req.valid("param");
+      if (!(await revokeWorker(db, id))) return c.json({ error: "not_found" }, 404);
+      return c.body(null, 204);
+    });
+
   const app = newRouter<WorkerEnv>();
   app.use(
     "/workers/report",
@@ -65,27 +109,17 @@ export function workerRoutes(
       onError: (c) => c.json({ error: "invalid_request", issues: [{ message: "too large" }] }, 400),
     }),
   );
-  return app
-
-    .openapi(listWorkersRoute, async (c) => c.json(await listWorkers(db, now()), 200))
-
-    .openapi(revokeWorkerRoute, async (c) => {
-      const { id } = c.req.valid("param");
-      if (!(await revokeWorker(db, id))) return c.json({ error: "not_found" }, 404);
-      return c.body(null, 204);
-    })
-
-    .openapi(reportWorkerRoute, async (c) => {
-      const { level, kind, message } = c.req.valid("json");
-      const { id, name } = c.var.worker;
-      await issues.record({
-        level,
-        source: "worker",
-        kind,
-        scope: id,
-        message: `worker ${name}: ${message}`,
-        detail: { worker: name },
-      });
-      return c.body(null, 204);
+  return app.route("/", dashboard).openapi(reportWorkerRoute, async (c) => {
+    const { level, kind, message } = c.req.valid("json");
+    const { id, name } = c.var.worker;
+    await issues.record({
+      level,
+      source: "worker",
+      kind,
+      scope: id,
+      message: `worker ${name}: ${message}`,
+      detail: { worker: name },
     });
+    return c.body(null, 204);
+  });
 }

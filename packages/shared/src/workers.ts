@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { noNul } from "./accounts";
 import { CapabilitySchema } from "./capabilities";
 import { IssueLevelSchema } from "./issues";
 import { BasePromptSchema } from "./llm";
@@ -39,3 +40,19 @@ export const WorkerReportSchema = z.object({
   message: z.string().trim().min(1).max(WORKER_REPORT_MAX_MESSAGE),
 });
 export type WorkerReport = z.infer<typeof WorkerReportSchema>;
+
+export const WORKER_NAME_MAX = 60;
+
+export const NewWorkerSchema = z.object({
+  name: z.string().trim().min(1).max(WORKER_NAME_MAX).check(noNul),
+});
+export type NewWorker = z.infer<typeof NewWorkerSchema>;
+
+/** A new worker with its token, shown once. */
+export const WorkerTokenSchema = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  token: z.string(),
+  createdAt: z.iso.datetime(),
+});
+export type WorkerToken = z.infer<typeof WorkerTokenSchema>;

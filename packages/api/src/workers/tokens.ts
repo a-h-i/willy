@@ -1,4 +1,4 @@
-import { isWorkerActive, type WorkerInfo } from "@willy/shared";
+import { isWorkerActive, type WorkerInfo, type WorkerToken } from "@willy/shared";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { workers } from "../db/schema";
@@ -8,13 +8,18 @@ export interface AuthenticatedWorker {
   name: string;
 }
 
-/** A new worker with its plaintext token, shown only at creation. */
-export interface WorkerTokenCreated {
-  id: string;
-  name: string;
-  token: string;
-  createdAt: string;
+/** A worker with this name exists. */
+export class WorkerNameTakenError extends Error {
+  constructor() {
+    super("worker name taken");
+  }
 }
+
+const isUniqueViolation = (err: unknown) =>
+  typeof err === "object" &&
+  err !== null &&
+  ((err as { code?: string }).code === "23505" ||
+    (err as { cause?: { code?: string } }).cause?.code === "23505");
 
 const TOKEN_PREFIX = "wly_";
 
@@ -28,12 +33,15 @@ function hashToken(token: string): string {
 }
 
 /** Creates a worker and returns its plaintext token; only the token's SHA-256 is stored. */
-export async function createWorkerToken(db: Db, name: string): Promise<WorkerTokenCreated> {
+export async function createWorkerToken(db: Db, name: string): Promise<WorkerToken> {
   const token = generateToken();
   const [row] = await db
     .insert(workers)
     .values({ name, tokenHash: hashToken(token) })
-    .returning({ id: workers.id, name: workers.name, createdAt: workers.createdAt });
+    .returning({ id: workers.id, name: workers.name, createdAt: workers.createdAt })
+    .catch((err) => {
+      throw isUniqueViolation(err) ? new WorkerNameTakenError() : err;
+    });
   if (!row) throw new Error("worker insert returned no row");
   return { id: row.id, name: row.name, token, createdAt: row.createdAt.toISOString() };
 }
