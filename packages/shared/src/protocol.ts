@@ -68,3 +68,35 @@ export const UnsupportedVersionSchema = z.object({
   error: z.literal("unsupported_version"),
   supported: z.array(z.number().int()),
 });
+
+/** The header that names the session on `/jobs/{id}/…` routes. */
+export const SESSION_HEADER = "Willy-Session";
+
+export const ClaimRequestSchema = z.object({
+  want: z.array(CapabilitySchema).min(1).max(500),
+  with: z.array(CapabilitySchema).max(500).default([]),
+  max: z.number().int().min(1).max(100),
+  waitSeconds: z.number().int().min(0).max(30),
+});
+export type ClaimRequest = z.infer<typeof ClaimRequestSchema>;
+
+export const HeldLeaseSchema = z.object({ jobId: z.uuid(), leaseToken: z.uuid() });
+export type HeldLease = z.infer<typeof HeldLeaseSchema>;
+
+export const HeartbeatResponseSchema = z.object({
+  expiresAt: z.iso.datetime(),
+  heartbeatSeconds: z.number().int().positive(),
+  leaseSeconds: z.number().int().positive(),
+  held: z.array(HeldLeaseSchema),
+});
+export type HeartbeatResponse = z.infer<typeof HeartbeatResponseSchema>;
+
+export const WrongPhaseSchema = z.object({
+  error: z.literal("wrong_phase"),
+  current_phase: z.literal("identification"),
+});
+
+export const UndeclaredCapabilitySchema = z.object({
+  error: z.literal("undeclared_capability"),
+  capabilities: z.array(CapabilitySchema),
+});

@@ -35,19 +35,20 @@ To browse without running jobs (and without loading a local LLM), start only Pos
 
 The worker reads these environment variables:
 
-| Variable             | Default                  | Meaning                                                                            |
-| -------------------- | ------------------------ | ---------------------------------------------------------------------------------- |
-| `WILLY_API_URL`      | `http://127.0.0.1:8787`  | Base URL of the API                                                                |
-| `WILLY_WORKER_TOKEN` | from `.env.local`        | The token `bun run dev` or `bun run server` writes to `.env.local`                 |
-| `WILLY_CAPABILITIES` | empty                    | Comma-separated extra capabilities to offer, beyond the job types it handles       |
-| `WILLY_CONCURRENCY`  | `2`                      | Jobs run at once, 1 to 10                                                          |
-| `WILLY_OLLAMA_URL`   | `http://127.0.0.1:11434` | Base URL of Ollama, for `qualify_fit` jobs                                         |
-| `WILLY_LOG_LEVEL`    | `info`                   | `error`, `warn`, `info` or `debug`; `debug` logs every claim, heartbeat and result |
-| `WILLY_LOG_FORMAT`   | JSON                     | `pretty` prints one readable line per record                                       |
+| Variable              | Default                  | Meaning                                                                            |
+| --------------------- | ------------------------ | ---------------------------------------------------------------------------------- |
+| `WILLY_API_URL`       | `http://127.0.0.1:8787`  | Base URL of the API                                                                |
+| `WILLY_WORKER_TOKEN`  | from `.env.local`        | The token `bun run dev` or `bun run server` writes to `.env.local`                 |
+| `WILLY_CAPABILITIES`  | empty                    | Comma-separated extra capabilities to offer, beyond the job types it handles       |
+| `WILLY_CONCURRENCY`   | `2`                      | Jobs run at once, 1 to 10                                                          |
+| `WILLY_BUILD_VERSION` | the package version      | Build version the worker sends when it identifies                                  |
+| `WILLY_OLLAMA_URL`    | `http://127.0.0.1:11434` | Base URL of Ollama, for `qualify_fit` jobs                                         |
+| `WILLY_LOG_LEVEL`     | `info`                   | `error`, `warn`, `info` or `debug`; `debug` logs every claim, heartbeat and result |
+| `WILLY_LOG_FORMAT`    | JSON                     | `pretty` prints one readable line per record                                       |
 
-Run the worker from the same version as the API. Each worker reports the base prompts it runs with (System, Workers shows them read-only, with their version), and a worker that reports no base prompt for a task gets none of that task's jobs: its fits stay queued until a matching worker claims them.
+Run the worker from the same version as the API. Each worker process identifies with its capabilities and the base prompts it runs with (System, Workers shows them read-only, with their version), and a worker that identifies with no base prompt for a task gets none of that task's jobs: its fits stay queued until a matching worker claims them.
 
-The API listens on `127.0.0.1` by default; set `WILLY_HOST=0.0.0.0` to make it reachable. Everything the dashboard uses needs a signed-in session; only the worker routes (claiming jobs, heartbeats, results and the worker's report) open with a worker token, and `GET /health`, `GET /openapi.json`, `/auth/status`, `/auth/setup`, `/auth/login`, `/auth/logout` (plus `GET /metrics` when enabled) are open to everyone. The session is a cookie, so the dashboard and the API must be served from the same site; the cookie is `Secure` (and named `__Host-willy_session`) when `WILLY_WEB_ORIGIN` is an `https:` origin. Still expose the API only on a trusted network, or through a tunnel or VPN.
+The API listens on `127.0.0.1` by default; set `WILLY_HOST=0.0.0.0` to make it reachable. Everything the dashboard uses needs a signed-in session; only the worker routes (identify, claim, heartbeat, report and close under `/workers/session`, and complete, fail and release under `/jobs/{id}/`) open with a worker token, and `GET /health`, `GET /openapi.json`, `/auth/status`, `/auth/setup`, `/auth/login`, `/auth/logout` (plus `GET /metrics` when enabled) are open to everyone. The session is a cookie, so the dashboard and the API must be served from the same site; the cookie is `Secure` (and named `__Host-willy_session`) when `WILLY_WEB_ORIGIN` is an `https:` origin. Still expose the API only on a trusted network, or through a tunnel or VPN.
 
 `WILLY_WEB_ORIGIN` (default `http://127.0.0.1:5173`) is the one origin the dashboard is opened at, scheme, host and port exactly as in the browser's address bar: `http://localhost:5173` is a different origin from the default. It decides the API's CORS rule, the `Origin` every dashboard write must carry (any other answers 403 `forbidden_origin`), the setup link the API logs, the session cookie's `Secure` flag and name, and the CORS rule `bun run storage:up` sets on the local bucket (run it again after changing the variable). A dashboard built with `bun run web:build` calls the API at `VITE_WILLY_API_URL` (default `http://127.0.0.1:8787`), which must point at the same API.
 
@@ -119,7 +120,7 @@ An upload URL lets whoever holds it write an object of any size and type at that
 
 The API and the worker log JSON, one record per line. `WILLY_LOG_LEVEL` sets the level (default `info`) and `WILLY_LOG_FORMAT=pretty` prints readable lines for the terminal. Set `WILLY_METRICS=1` on the API to serve Prometheus metrics at `GET /metrics`: `willy_http_requests_total`, `willy_http_request_duration_seconds`, `willy_jobs_finished_total`, `willy_jobs`, `willy_lead_transitions_total`, `willy_issues_recorded_total`, `willy_sign_ins_total` (by outcome), `willy_entries_total` (created or deleted), `willy_attachment_objects_deleted_total` (deleted or failed), `willy_attachments` (by state), `willy_sessions` (sessions not yet expired), `willy_worker_sessions` (live worker sessions), `willy_worker_sessions_ended_total` (by reason) and `willy_worker_protocol_rejections_total` (by reason).
 
-At start the worker reports a warning to the API (`POST /workers/report`) for each enrichment tool it did not find and each LLM provider that is unreachable or lists no models; they appear under System, Issues.
+At start the worker reports a warning to the API (`POST /workers/session/{id}/report`) for each enrichment tool it did not find and each LLM provider that is unreachable or lists no models; they appear under System, Issues.
 
 ## Worker tools
 
@@ -146,7 +147,7 @@ A lead qualifies when a fit's adjusted score (after "wrong?" flags) reaches the 
 
 Fits run on a worker that can reach Ollama, which the worker finds at `WILLY_OLLAMA_URL` (default `http://127.0.0.1:11434`) and offers as `llm:ollama:<model>` for every installed model. The worker discovers models when it starts, so restart it after pulling a model (`ollama pull qwen3:32b`); until then fits for that model wait in the backlog. Then choose it in Settings, Ranking and LLM. At most one fit runs at a time per worker, while other jobs keep running.
 
-While fits are queued and no active worker both offers the chosen model and reports the qualify base prompt, the Ranking and LLM tab shows "N fits waiting — no active worker offers <model>".
+While fits are queued and no worker with a live session both offers the chosen model and reports the qualify base prompt, the Ranking and LLM tab shows "N fits waiting — no active worker offers <model>".
 
 The qualify guidance fragment (same section, up to 2000 characters) is added to the prompt's instructions, for facts and priorities the fit should weigh, such as your territory or the customers you favour. It counts against the prompt's context, so a long fragment leaves less room for the company's dossier. A fragment that changes how strictly to score shifts this task's scores against the rest of the leads, since fits already scored keep their scores until re-qualified.
 

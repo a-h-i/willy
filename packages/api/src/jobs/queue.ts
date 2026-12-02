@@ -12,8 +12,9 @@ import {
 import { and, asc, desc, eq, gt, inArray, lte, type SQL, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../db/client";
-import { jobs } from "../db/schema";
-import { loadLlmResolver } from "../llm/resolve";
+import { jobs, workerSessions, workers } from "../db/schema";
+import { type LlmResolver, loadLlmResolver } from "../llm/resolve";
+import { liveSession } from "../workers/live";
 
 export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 export type DbOrTx = Db | Tx;
@@ -40,14 +41,15 @@ export interface Clock {
   now?: Date;
 }
 
-/** Clock plus the base prompts the claiming worker reports. */
-export interface ClaimOptions extends Clock {
-  prompts?: BasePrompt[];
+/** Clock plus an optional guard: only the session with this id may act on the lease. */
+export interface LeaseGuard extends Clock {
+  sessionId?: string;
 }
 
-/** Clock plus an optional guard: only the worker with this id may act on the lease. */
-export interface LeaseGuard extends Clock {
-  workerId?: string;
+/** The session a claim leases for: its id and the base prompts it identified. */
+export interface ClaimingSession {
+  id: string;
+  prompts: BasePrompt[];
 }
 
 /** Thrown when a job type is unknown or its payload does not match the job's schema. */
@@ -82,10 +84,10 @@ function plusSeconds(now: Date, seconds: number): Date {
   return new Date(now.getTime() + seconds * 1000);
 }
 
-/** Lease is held: token (and worker, when given) matches, job is leased and the lease has not expired at `now`. */
-function leaseHeld(id: string, leaseToken: string, now: Date, workerId?: string): SQL | undefined {
+/** Lease is held: token (and session, when given) matches, job is leased and the lease has not expired at `now`. */
+function leaseHeld(id: string, leaseToken: string, now: Date, sessionId?: string): SQL | undefined {
   return and(
-    workerId === undefined ? undefined : eq(jobs.leasedBy, workerId),
+    sessionId === undefined ? undefined : eq(jobs.leasedBySession, sessionId),
     eq(jobs.id, id),
     eq(jobs.leaseToken, leaseToken),
     eq(jobs.status, "leased"),
@@ -104,7 +106,7 @@ function endAttempt(error: string, now: Date) {
     lastError: error,
     leaseToken: null,
     leaseExpiresAt: null,
-    leasedBy: null,
+    leasedBySession: null,
     updatedAt: now,
   };
 }
@@ -188,33 +190,28 @@ export async function enqueue(
   throw new Error(`job insert for idempotency key ${key} found no row`);
 }
 
-/** Leases up to `max` due jobs whose requirements the capabilities satisfy, highest priority first, skipping rows other claimers hold; an LLM task is satisfied only by its resolved model. */
-export async function claim(
-  db: DbOrTx,
-  workerId: string,
-  capabilities: Capability[],
-  max: number,
-  leaseSeconds = LEASE_SECONDS,
-  opts: ClaimOptions = {},
-): Promise<ClaimedJob[]> {
-  return (await claimLeases(db, workerId, capabilities, max, leaseSeconds, opts)).jobs;
+/** The requirements a claim offering these capabilities satisfies; an LLM task only through its resolved model and the session's prompt. */
+function offer(resolver: LlmResolver, capabilities: Capability[], prompts: BasePrompt[]) {
+  return [
+    ...expandCapabilities(capabilities).filter((cap) => !LLM_TASK_REQUIREMENTS.has(cap)),
+    ...resolver.servableTasks(capabilities, prompts),
+  ];
 }
 
-/** `claim`, plus the attempts it ended because an LLM job lacks its service context. */
+/** Leases up to `max` due jobs whose requirements `want` and `with_` satisfy and at least one of which `want` does, highest priority first, skipping rows other claimers hold, while the session is live; also returns the attempts it ended because an LLM job lacks its service context. */
 export async function claimLeases(
   db: DbOrTx,
-  workerId: string,
-  capabilities: Capability[],
+  session: ClaimingSession,
+  want: Capability[],
+  with_: Capability[],
   max: number,
   leaseSeconds = LEASE_SECONDS,
-  opts: ClaimOptions = {},
+  opts: Clock = {},
 ): Promise<{ jobs: ClaimedJob[]; ended: EndedAttempt[] }> {
   const now = opts.now ?? new Date();
   const resolver = await loadLlmResolver(db);
-  const offered = [
-    ...expandCapabilities(capabilities).filter((cap) => !LLM_TASK_REQUIREMENTS.has(cap)),
-    ...resolver.servableTasks(capabilities, opts.prompts ?? []),
-  ];
+  const offered = offer(resolver, [...want, ...with_], session.prompts);
+  const wanted = offer(resolver, want, session.prompts);
   // Postgres never inlines a CTE with FOR UPDATE, so the due ids are locked once and LIMIT holds.
   const due = db.$with("due").as(
     db
@@ -225,6 +222,12 @@ export async function claimLeases(
           eq(jobs.status, "queued"),
           lte(jobs.runAfter, now),
           sql`${jobs.requires} <@ ${textArray(offered)}`,
+          sql`${jobs.requires} && ${textArray(wanted)}`,
+          sql`EXISTS (${db
+            .select({ one: sql`1` })
+            .from(workerSessions)
+            .innerJoin(workers, eq(workers.id, workerSessions.workerId))
+            .where(and(eq(workerSessions.id, session.id), liveSession(now)))})`,
         ),
       )
       .orderBy(desc(jobs.priority), asc(jobs.runAfter), asc(jobs.createdAt))
@@ -238,7 +241,7 @@ export async function claimLeases(
       status: "leased",
       leaseToken: sql`gen_random_uuid()`,
       leaseExpiresAt: plusSeconds(now, leaseSeconds),
-      leasedBy: workerId,
+      leasedBySession: session.id,
       attempts: sql`${jobs.attempts} + 1`,
       updatedAt: now,
     })
@@ -279,20 +282,24 @@ export async function claimLeases(
   return { jobs: claimed, ended };
 }
 
-export async function heartbeat(
-  db: DbOrTx,
-  id: string,
-  leaseToken: string,
-  leaseSeconds = LEASE_SECONDS,
-  opts: LeaseGuard = {},
-): Promise<"ok" | "lost"> {
-  const now = opts.now ?? new Date();
-  const rows = await db
-    .update(jobs)
-    .set({ leaseExpiresAt: plusSeconds(now, leaseSeconds), updatedAt: now })
-    .where(leaseHeld(id, leaseToken, now, opts.workerId))
-    .returning({ id: jobs.id });
-  return rows.length > 0 ? "ok" : "lost";
+/** Extends every unexpired lease the session holds to `now + leaseSeconds`, locking the rows by id; returns each job with its lease token. */
+export async function extendLeases(
+  tx: DbOrTx,
+  sessionId: string,
+  leaseSeconds: number,
+  now: Date,
+): Promise<{ jobId: string; leaseToken: string }[]> {
+  const at = sql`${now.toISOString()}::timestamptz`;
+  const rows = await tx.execute<{ jobId: string; leaseToken: string }>(sql`
+    WITH held AS (
+      SELECT id FROM jobs
+      WHERE leased_by_session = ${sessionId} AND status = 'leased' AND lease_expires_at > ${at}
+      ORDER BY id FOR UPDATE)
+    UPDATE jobs SET lease_expires_at = ${plusSeconds(now, leaseSeconds).toISOString()}::timestamptz,
+      updated_at = ${at}
+    FROM held WHERE jobs.id = held.id
+    RETURNING jobs.id AS "jobId", jobs.lease_token AS "leaseToken"`);
+  return [...rows];
 }
 
 /** Copies a JSON value with every NUL character removed from its strings, since Postgres text and jsonb reject them. */
@@ -319,7 +326,7 @@ export async function complete(
     const [job] = await tx
       .select({ id: jobs.id, type: jobs.type, payload: jobs.payload })
       .from(jobs)
-      .where(leaseHeld(id, leaseToken, now, opts.workerId))
+      .where(leaseHeld(id, leaseToken, now, opts.sessionId))
       .for("update");
     if (!job) return "lost";
     const parsed = definitionOf(job.type).result.safeParse(stripNul(result));
@@ -341,7 +348,7 @@ export async function complete(
         result: stored,
         leaseToken: null,
         leaseExpiresAt: null,
-        leasedBy: null,
+        leasedBySession: null,
         updatedAt: now,
       })
       .where(eq(jobs.id, id));
@@ -360,7 +367,7 @@ export async function fail(
   const [ended] = await db
     .update(jobs)
     .set(endAttempt(error, now))
-    .where(leaseHeld(id, leaseToken, now, opts.workerId))
+    .where(leaseHeld(id, leaseToken, now, opts.sessionId))
     .returning(endedAttempt);
   return ended ?? "lost";
 }
@@ -384,12 +391,12 @@ export async function release(
       attempts: sql`greatest(${jobs.attempts} - 1, 0)`,
       leaseToken: null,
       leaseExpiresAt: null,
-      leasedBy: null,
+      leasedBySession: null,
       lastError: `released: ${reason}`,
       runAfter: plusSeconds(now, RELEASE_DELAY_SECONDS),
       updatedAt: now,
     })
-    .where(leaseHeld(id, leaseToken, now, opts.workerId))
+    .where(leaseHeld(id, leaseToken, now, opts.sessionId))
     .returning({ id: jobs.id, type: jobs.type });
   return released ?? "lost";
 }

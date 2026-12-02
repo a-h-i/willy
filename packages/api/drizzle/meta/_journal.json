@@ -197,6 +197,13 @@
       "when": 1796233344239,
       "tag": "0027_rule_misses",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1796234183775,
+      "tag": "0028_worker_protocol",
+      "breakpoints": true
     }
   ]
 }

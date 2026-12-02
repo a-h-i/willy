@@ -14,7 +14,8 @@ import { routePath } from "hono/route";
 import { Counter, Gauge, Histogram, Registry } from "prom-client";
 import type { Db } from "./db/client";
 import { workerSessions, workers } from "./db/schema";
-import { liveSession, type SessionEndReason } from "./workers/sessions";
+import { liveSession } from "./workers/live";
+import type { SessionEndReason } from "./workers/sessions";
 
 export const JobOutcome = {
   Done: "done",

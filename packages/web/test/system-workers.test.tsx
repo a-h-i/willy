@@ -14,14 +14,26 @@ import { renderWithClient, reply } from "./helpers";
 type Prompt = { task: string; version: string; template: string };
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 let seq = 0;
+const session = (over: { capabilities?: string[]; prompts?: Prompt[] } = {}) => ({
+  id: `7a2d3c1f-2e7b-4b8f-8b66-1e1d3a5c9b${String(++seq).padStart(2, "0")}`,
+  instance: "loman-host:4242",
+  buildVersion: "0.1.0",
+  protocolVersion: 1,
+  createdAt: "2026-01-01T00:00:00.000Z",
+  lastHeartbeatAt: ago(30_000),
+  capabilities: ["browser"],
+  lanes: [],
+  prompts: [] as Prompt[],
+  running: 0,
+  ...over,
+});
 const worker = (
   name: string,
   over: {
     lastSeenAt?: string | null;
     revokedAt?: string | null;
     active?: boolean;
-    prompts?: Prompt[];
-    capabilities?: string[];
+    sessions?: ReturnType<typeof session>[];
   } = {},
 ) => ({
   id: `6f1c2b0e-1d6a-4a7e-9a55-0d0c2f4b8a${String(++seq).padStart(2, "0")}`,
@@ -30,8 +42,7 @@ const worker = (
   lastSeenAt: ago(60_000) as string | null,
   active: true,
   revokedAt: null as string | null,
-  capabilities: ["browser"],
-  prompts: [] as Prompt[],
+  sessions: [session()],
   ...over,
 });
 
@@ -112,7 +123,11 @@ describe("workers sections", () => {
 describe("worker card accordion", () => {
   test("is collapsed by default and expands to capabilities and prompts", async () => {
     const withPrompt = worker("fresh-loft", {
-      prompts: [{ task: "qualify", version: "qualify-v2", template: "Judge {{guidance}}" }],
+      sessions: [
+        session({
+          prompts: [{ task: "qualify", version: "qualify-v2", template: "Judge {{guidance}}" }],
+        }),
+      ],
     });
     render([withPrompt]);
     const user = userEvent.setup();
@@ -137,12 +152,35 @@ describe("worker card accordion", () => {
   });
 
   test("a worker with no capabilities says so when expanded", async () => {
-    render([worker("fresh-loft", { capabilities: [] })]);
+    render([worker("fresh-loft", { sessions: [] })]);
     const user = userEvent.setup();
 
     await user.click(await screen.findByRole("button", { name: /^fresh-loft/ }));
 
     expect(screen.getByText("None reported")).toBeTruthy();
+  });
+
+  test("two sessions show each capability and prompt once", async () => {
+    const qualify = { task: "qualify", version: "qualify-v2", template: "Judge {{guidance}}" };
+    render([
+      worker("fresh-loft", {
+        sessions: [
+          session({ capabilities: ["browser", "net"], prompts: [qualify] }),
+          session({ capabilities: ["net", "dns"], prompts: [qualify] }),
+        ],
+      }),
+    ]);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: /^fresh-loft/ }));
+
+    expect(screen.getAllByText(/^(browser|net|dns)$/).map((e) => e.textContent)).toEqual([
+      "browser",
+      "net",
+      "dns",
+    ]);
+    expect(screen.getAllByText("Judge {{guidance}}")).toHaveLength(1);
+    expect(screen.getByText("Base prompts (1)")).toBeTruthy();
   });
 
   test("a worker with no prompts says so", async () => {

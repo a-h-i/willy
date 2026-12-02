@@ -24,15 +24,18 @@ describe("request log", () => {
   });
 
   test("worker routes log at debug", async () => {
+    const CLAIM = `/workers/session/${crypto.randomUUID()}/claim`;
     const info = captureLogs("info");
     const infoApp = await testApp({ logger: info.logger });
-    await infoApp.app.request("/jobs/claim", { method: "POST" });
+    await infoApp.app.request(CLAIM, { method: "POST" });
     expect(info.records()).toEqual([]);
 
     const debug = captureLogs("debug");
     const debugApp = await testApp({ logger: debug.logger });
-    await debugApp.app.request("/jobs/claim", { method: "POST" });
-    expect(debug.records()).toMatchObject([{ level: 20, route: "/jobs/claim", status: 401 }]);
+    await debugApp.app.request(CLAIM, { method: "POST" });
+    expect(debug.records()).toMatchObject([
+      { level: 20, route: "/workers/session/:id/claim", status: 401 },
+    ]);
   });
 
   test("a failing route logs at error with the request id, and the response carries x-request-id", async () => {

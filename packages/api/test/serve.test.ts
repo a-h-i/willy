@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { serveOptions } from "../src/serve";
 import { createWorkerToken } from "../src/workers/tokens";
-import { testApp } from "./helpers";
+import { testApp, workerApi } from "./helpers";
 
 async function withServer<T>(
   app: { fetch: (request: Request) => Response | Promise<Response> },
@@ -18,11 +18,12 @@ async function withServer<T>(
 test("requests that stay silent past Bun's default 10 s idle timeout still complete", async () => {
   const { app, db } = await testApp();
   const { token } = await createWorkerToken(db, "slow");
+  const session = await workerApi(app, token, { capabilities: ["job:ping"] }).sessionId();
   const claim = withServer(app, async (url) => {
-    const res = await fetch(`${url}/jobs/claim`, {
+    const res = await fetch(`${url}/workers/session/${session}/claim`, {
       method: "POST",
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ capabilities: ["job:ping"], max: 1, waitSeconds: 12 }),
+      body: JSON.stringify({ want: ["job:ping"], max: 1, waitSeconds: 12 }),
     });
     return { status: res.status, body: await res.json() };
   });

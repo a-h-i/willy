@@ -1,11 +1,10 @@
 import { z } from "zod";
 import { noNul } from "./accounts";
-import { type Capability, CapabilitySchema } from "./capabilities";
+import type { Capability } from "./capabilities";
 import { CandidateSchema } from "./companies";
 import { DossierSchema, FitOutputSchema } from "./fits";
 import { type LlmTask, llmTaskRequirement, ResolvedLlmTaskSchema } from "./llm";
 import { SourceConfigSchemas } from "./plugins";
-import { BasePromptsSchema } from "./protocol";
 import { PageKindSchema, SignalSchema } from "./signals";
 
 const SignalsSchema = z.array(SignalSchema).max(500);
@@ -135,14 +134,6 @@ export function jobDefinition(type: string): JobDefinition<unknown, unknown> | u
     : undefined;
 }
 
-export const ClaimRequestSchema = z.object({
-  capabilities: z.array(CapabilitySchema),
-  max: z.number().int().min(1).max(10),
-  waitSeconds: z.number().int().min(0).max(30),
-  prompts: BasePromptsSchema.default([]),
-});
-export type ClaimRequest = z.infer<typeof ClaimRequestSchema>;
-
 export const ClaimedJobSchema = z.object({
   id: z.uuid(),
   type: z.string(),
@@ -166,9 +157,3 @@ export const ReleaseRequestSchema = z.object({
   reason: z.string().trim().min(1).max(200).check(noNul),
 });
 export type ReleaseRequest = z.infer<typeof ReleaseRequestSchema>;
-
-export const HeartbeatResponseSchema = z.object({ leaseSeconds: z.number().int().positive() });
-export type HeartbeatResponse = z.infer<typeof HeartbeatResponseSchema>;
-
-export const HeartbeatRequestSchema = z.object({ leaseToken: z.uuid() });
-export type HeartbeatRequest = z.infer<typeof HeartbeatRequestSchema>;

@@ -1,5 +1,12 @@
 import { join } from "node:path";
-import type { BasePrompt, Capability, ClaimedJob, IdentifyRequest, JobType } from "@willy/shared";
+import {
+  type BasePrompt,
+  type Capability,
+  type ClaimedJob,
+  type IdentifyRequest,
+  type JobType,
+  SESSION_HEADER,
+} from "@willy/shared";
 import { createLogger, type Logger, silentLogger } from "@willy/shared/log";
 import { sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
@@ -12,8 +19,9 @@ import { createDb, type Db } from "../src/db/client";
 import { sessions, users } from "../src/db/schema";
 import type { IssueRecorder } from "../src/issues/record";
 import { type AppliedJob, appliers } from "../src/jobs/appliers";
-import { claim, type Tx } from "../src/jobs/queue";
+import { claimLeases, type Tx } from "../src/jobs/queue";
 import type { ObjectStore } from "../src/storage/store";
+import { openSession } from "../src/workers/sessions";
 
 export const TEST_URL =
   process.env.TEST_DATABASE_URL ?? "postgres://willy:willy@localhost:55433/willy_test";
@@ -237,8 +245,22 @@ export async function heldTransaction(
   return { release, done };
 }
 
-/** Leases jobs for a worker offering these capabilities. */
-export function claimFor(
+/** Opens a session of the token that declares these capabilities and prompts. */
+export async function sessionFor(
+  db: Db,
+  workerId: string,
+  capabilities: Capability[],
+  opts: { now?: Date; prompts?: BasePrompt[] } = {},
+): Promise<{ id: string; prompts: BasePrompt[] }> {
+  const prompts = opts.prompts ?? [];
+  const identify = { ...IDENTIFY, capabilities, lanes: [], prompts };
+  const opened = await openSession(db, workerId, identify, opts.now ?? new Date());
+  if (opened === "revoked") throw new Error(`worker ${workerId} is revoked`);
+  return { id: opened.id, prompts };
+}
+
+/** Leases jobs for a new session of the token that declares and wants these capabilities. */
+export async function claimFor(
   db: Db,
   workerId: string,
   capabilities: Capability[],
@@ -246,30 +268,59 @@ export function claimFor(
   leaseSeconds = 60,
   opts: { now?: Date; prompts?: BasePrompt[] } = {},
 ): Promise<ClaimedJob[]> {
-  return claim(db, workerId, capabilities, max, leaseSeconds, opts);
+  const session = await sessionFor(db, workerId, capabilities, opts);
+  return (await claimLeases(db, session, capabilities, [], max, leaseSeconds, opts)).jobs;
 }
 
-/** A worker's HTTP calls with its token. */
+/** A worker's HTTP calls with its token, under a session it identifies on first use. */
 export function workerApi(
   app: { request: (path: string, init: RequestInit) => Response | Promise<Response> },
   token: string,
   offer: { capabilities: Capability[]; prompts?: BasePrompt[] },
 ) {
-  const post = (path: string, body: unknown) =>
+  const send = (path: string, init: { method?: string; body?: unknown; session?: string }) =>
     Promise.resolve(
       app.request(path, {
-        method: "POST",
-        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-        body: JSON.stringify(body),
+        method: init.method ?? "POST",
+        headers: {
+          authorization: `Bearer ${token}`,
+          ...(init.body === undefined ? {} : { "content-type": "application/json" }),
+          ...(init.session === undefined ? {} : { [SESSION_HEADER]: init.session }),
+        },
+        body: init.body === undefined ? undefined : JSON.stringify(init.body),
       }),
     );
+  let session: Promise<string> | undefined;
+  const sessionId = () => {
+    session ??= send("/workers/session", {
+      body: {
+        ...IDENTIFY,
+        capabilities: offer.capabilities,
+        lanes: [],
+        prompts: offer.prompts ?? [],
+      },
+    }).then(async (res) =>
+      res.status === 201
+        ? ((await res.json()) as { sessionId: string }).sessionId
+        : crypto.randomUUID(),
+    );
+    return session;
+  };
+  const onSession = async (suffix: string, body?: unknown) =>
+    send(`/workers/session/${await sessionId()}${suffix}`, { body });
+  const onJob = async (jobId: string, action: string, body: unknown) =>
+    send(`/jobs/${jobId}/${action}`, { body, session: await sessionId() });
   return {
-    claim: (max = 1, waitSeconds = 0) => post("/jobs/claim", { ...offer, max, waitSeconds }),
+    sessionId,
+    claim: (max = 1, waitSeconds = 0) =>
+      onSession("/claim", { want: offer.capabilities, with: [], max, waitSeconds }),
+    heartbeat: () => onSession("/heartbeat"),
+    report: (body: unknown) => onSession("/report", body),
     complete: (jobId: string, leaseToken: string, result: unknown) =>
-      post(`/jobs/${jobId}/result`, { leaseToken, result }),
+      onJob(jobId, "complete", { leaseToken, result }),
     fail: (jobId: string, leaseToken: string, error: string) =>
-      post(`/jobs/${jobId}/fail`, { leaseToken, error }),
+      onJob(jobId, "fail", { leaseToken, error }),
     release: (jobId: string, leaseToken: string, reason: string) =>
-      post(`/jobs/${jobId}/release`, { leaseToken, reason }),
+      onJob(jobId, "release", { leaseToken, reason }),
   };
 }

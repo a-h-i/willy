@@ -1,27 +1,48 @@
 import type { AppType } from "@willy/api/app";
 import {
-  type BasePrompt,
   type Capability,
   type ClaimedJob,
   ClaimedJobSchema,
   type HeartbeatResponse,
   HeartbeatResponseSchema,
+  type IdentifyRequest,
+  type IdentifyResponse,
+  IdentifyResponseSchema,
+  SESSION_HEADER,
   type WorkerReport,
 } from "@willy/shared";
 import { hc } from "hono/client";
 import { z } from "zod";
 
 export class UnauthorizedError extends Error {}
+export class UnsupportedVersionError extends Error {}
+export class SessionGoneError extends Error {}
 export class LeaseLostError extends Error {}
 export class ApiUnavailableError extends Error {}
 export class ResultRejectedError extends Error {}
-export class ReleaseUnsupportedError extends Error {}
 
 interface Reply {
   ok: boolean;
   status: number;
   text(): Promise<string>;
 }
+
+export interface ClaimArgs {
+  want: Capability[];
+  with: Capability[];
+  max: number;
+  waitSeconds: number;
+}
+
+const errorCode = (body: string): string | undefined => {
+  try {
+    const parsed: unknown = JSON.parse(body);
+    const code = (parsed as { error?: unknown } | null)?.error;
+    return typeof code === "string" ? code : undefined;
+  } catch {
+    return undefined;
+  }
+};
 
 export class ApiClient {
   private readonly api: ReturnType<typeof hc<AppType>>;
@@ -33,18 +54,21 @@ export class ApiClient {
     });
   }
 
-  async claim(
-    capabilities: Capability[],
-    max: number,
-    waitSeconds: number,
-    signal?: AbortSignal,
-    prompts: BasePrompt[] = [],
-  ): Promise<ClaimedJob[]> {
+  async identify(body: IdentifyRequest, signal?: AbortSignal): Promise<IdentifyResponse> {
     const res = await this.send(
-      "/jobs/claim",
+      "/workers/session",
+      () => this.api.workers.session.$post({ json: body }, { init: { signal } }),
+      signal,
+    );
+    return IdentifyResponseSchema.parse(await res.json());
+  }
+
+  async claim(sessionId: string, req: ClaimArgs, signal?: AbortSignal): Promise<ClaimedJob[]> {
+    const res = await this.send(
+      "/workers/session/:id/claim",
       () =>
-        this.api.jobs.claim.$post(
-          { json: { capabilities, max, waitSeconds, prompts } },
+        this.api.workers.session[":id"].claim.$post(
+          { param: { id: sessionId }, json: req },
           { init: { signal } },
         ),
       signal,
@@ -52,39 +76,61 @@ export class ApiClient {
     return z.array(ClaimedJobSchema).parse(await res.json());
   }
 
-  async heartbeat(id: string, leaseToken: string, timeoutMs: number): Promise<HeartbeatResponse> {
-    const res = await this.send("/jobs/:id/heartbeat", () =>
-      this.api.jobs[":id"].heartbeat.$post(
-        { param: { id }, json: { leaseToken } },
+  async heartbeat(sessionId: string, timeoutMs: number): Promise<HeartbeatResponse> {
+    const res = await this.send("/workers/session/:id/heartbeat", () =>
+      this.api.workers.session[":id"].heartbeat.$post(
+        { param: { id: sessionId } },
         { init: { signal: AbortSignal.timeout(timeoutMs) } },
       ),
     );
     return HeartbeatResponseSchema.parse(await res.json());
   }
 
-  async result(id: string, leaseToken: string, result: unknown): Promise<void> {
-    await this.send("/jobs/:id/result", () =>
-      this.api.jobs[":id"].result.$post({ param: { id }, json: { leaseToken, result } }),
+  async complete(sessionId: string, id: string, leaseToken: string, result: unknown) {
+    await this.send("/jobs/:id/complete", () =>
+      this.api.jobs[":id"].complete.$post(
+        { param: { id }, json: { leaseToken, result } },
+        { headers: { [SESSION_HEADER]: sessionId } },
+      ),
     );
   }
 
-  async fail(id: string, leaseToken: string, error: string): Promise<void> {
+  async fail(sessionId: string, id: string, leaseToken: string, error: string): Promise<void> {
     await this.send("/jobs/:id/fail", () =>
-      this.api.jobs[":id"].fail.$post({ param: { id }, json: { leaseToken, error } }),
+      this.api.jobs[":id"].fail.$post(
+        { param: { id }, json: { leaseToken, error } },
+        { headers: { [SESSION_HEADER]: sessionId } },
+      ),
     );
   }
 
-  async release(id: string, leaseToken: string, reason: string): Promise<void> {
+  async release(sessionId: string, id: string, leaseToken: string, reason: string): Promise<void> {
     await this.send("/jobs/:id/release", () =>
-      this.api.jobs[":id"].release.$post({ param: { id }, json: { leaseToken, reason } }),
+      this.api.jobs[":id"].release.$post(
+        { param: { id }, json: { leaseToken, reason } },
+        { headers: { [SESSION_HEADER]: sessionId } },
+      ),
     );
   }
 
-  async report(report: WorkerReport, signal?: AbortSignal): Promise<void> {
+  async report(sessionId: string, report: WorkerReport, signal?: AbortSignal): Promise<void> {
     await this.send(
-      "/workers/report",
-      () => this.api.workers.report.$post({ json: report }, { init: { signal } }),
+      "/workers/session/:id/report",
+      () =>
+        this.api.workers.session[":id"].report.$post(
+          { param: { id: sessionId }, json: report },
+          { init: { signal } },
+        ),
       signal,
+    );
+  }
+
+  async close(sessionId: string, timeoutMs: number): Promise<void> {
+    await this.send("/workers/session/:id", () =>
+      this.api.workers.session[":id"].$delete(
+        { param: { id: sessionId } },
+        { init: { signal: AbortSignal.timeout(timeoutMs) } },
+      ),
     );
   }
 
@@ -101,15 +147,20 @@ export class ApiClient {
       throw new ApiUnavailableError(`request to ${path} failed`, { cause: err });
     }
     if (res.ok) return res;
-    if (path.endsWith("/release") && [401, 403, 404].includes(res.status)) {
-      throw new ReleaseUnsupportedError(`${path} returned ${res.status}`);
-    }
     if (res.status === 401) throw new UnauthorizedError("worker token rejected");
-    if (res.status === 409) throw new LeaseLostError("lease lost");
-    if (res.status === 422 || (res.status === 500 && path.endsWith("/result"))) {
-      throw new ResultRejectedError(`result rejected (${res.status}): ${await res.text()}`);
+    if (res.status === 426) throw new UnsupportedVersionError("protocol version not served");
+    if (res.status > 500 || (res.status === 500 && !path.endsWith("/complete"))) {
+      throw new ApiUnavailableError(`${path} returned ${res.status}`);
     }
-    if (res.status >= 500) throw new ApiUnavailableError(`${path} returned ${res.status}`);
-    throw new Error(`${path} returned ${res.status}: ${await res.text()}`);
+    const body = await res.text();
+    const code = errorCode(body);
+    if (res.status === 410 || code === "unknown_session" || code === "wrong_phase") {
+      throw new SessionGoneError(`${path} returned ${res.status} ${code ?? ""}`.trim());
+    }
+    if (code === "lease_lost") throw new LeaseLostError("lease lost");
+    if (res.status === 422 || res.status === 500) {
+      throw new ResultRejectedError(`result rejected (${res.status}): ${body}`);
+    }
+    throw new Error(`${path} returned ${res.status}: ${body}`);
   }
 }

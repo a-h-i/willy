@@ -15,8 +15,7 @@ const worker = (name: string, over: Record<string, unknown> = {}) => ({
   lastSeenAt: ago(5 * 60_000) as string | null,
   revokedAt: null as string | null,
   active: true,
-  capabilities: [],
-  prompts: [],
+  sessions: [],
   ...over,
 });
 

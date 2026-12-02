@@ -77,8 +77,6 @@ export const workers = pgTable(
     id: uuid("id").primaryKey().defaultRandom(),
     name: text("name").notNull(),
     tokenHash: text("token_hash").notNull().unique(),
-    capabilities: text("capabilities").array().notNull().default(sql`'{}'::text[]`),
-    prompts: jsonb("prompts").$type<BasePrompt[]>().notNull().default(sql`'[]'::jsonb`),
     createdAt: timestamptz("created_at").notNull().defaultNow(),
     lastSeenAt: timestamptz("last_seen_at"),
     revokedAt: timestamptz("revoked_at"),
@@ -128,7 +126,9 @@ export const jobs = pgTable(
     runAfter: timestamptz("run_after").notNull().defaultNow(),
     leaseToken: uuid("lease_token"),
     leaseExpiresAt: timestamptz("lease_expires_at"),
-    leasedBy: uuid("leased_by").references(() => workers.id),
+    leasedBySession: uuid("leased_by_session").references(() => workerSessions.id, {
+      onDelete: "set null",
+    }),
     priority: integer("priority").notNull().default(0),
     result: jsonb("result"),
     lastError: text("last_error"),
@@ -140,6 +140,9 @@ export const jobs = pgTable(
     uniqueIndex("jobs_active_idempotency_key_idx")
       .on(t.idempotencyKey)
       .where(sql`${t.status} IN ('queued', 'leased')`),
+    index("jobs_leased_by_session_idx")
+      .on(t.leasedBySession)
+      .where(sql`${t.leasedBySession} IS NOT NULL`),
   ],
 );
 

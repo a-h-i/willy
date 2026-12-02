@@ -1,7 +1,7 @@
 import { createMiddleware } from "hono/factory";
 
 const WORKER_ROUTE =
-  /^\/(jobs\/(claim|[^/]+\/(heartbeat|result|fail|release))|workers\/(report|session(\/[^/]+)?))$/;
+  /^\/(jobs\/[^/]+\/(complete|fail|release)|workers\/session(\/[^/]+(\/(claim|heartbeat|report))?)?)$/;
 
 /** Whether the path is a worker route, authenticated by its bearer token alone. */
 export const isWorkerRoute = (path: string): boolean => WORKER_ROUTE.test(path);

@@ -1,9 +1,10 @@
 import type { BasePrompt, Capability, IdentifyRequest } from "@willy/shared";
-import { and, eq, isNull, type SQL, sql } from "drizzle-orm";
+import { and, eq, isNull, sql, TransactionRollbackError } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../db/client";
 import { workerSessions, workers } from "../db/schema";
-import type { DbOrTx, Tx } from "../jobs/queue";
+import { type DbOrTx, extendLeases, type Tx } from "../jobs/queue";
+import { liveSession, sessionOpen } from "./live";
 
 /** How often a worker heartbeats its session. */
 export const HEARTBEAT_SECONDS = 30;
@@ -23,17 +24,13 @@ export interface LiveSession {
   prompts: BasePrompt[];
 }
 
+/** When a session heartbeated at `now` expires. */
+const lifetimeFrom = (now: Date, heartbeatSeconds: number) =>
+  new Date(now.getTime() + MISSED_HEARTBEATS * heartbeatSeconds * 1000);
+
 const isUuid = (id: string) => z.uuid().safeParse(id).success;
 
 const at = (now: Date) => sql`${now.toISOString()}::timestamptz`;
-
-/** A session not ended or expired at `now`, whatever its token. */
-const sessionOpen = (now: Date): SQL =>
-  sql`${workerSessions.endedAt} IS NULL AND ${workerSessions.expiresAt} > ${at(now)}`;
-
-/** A session not ended or expired at `now`, of a token not revoked; the query joins `workers`. */
-export const liveSession = (now: Date): SQL =>
-  sql`${sessionOpen(now)} AND ${workers.revokedAt} IS NULL`;
 
 /** Opens a session for a token that is not revoked, waiting for a revoke in flight. */
 export async function openSession(
@@ -50,7 +47,7 @@ export async function openSession(
       .where(and(eq(workers.id, workerId), isNull(workers.revokedAt)))
       .returning({ id: workers.id });
     if (seen.length === 0) return "revoked";
-    const expiresAt = new Date(now.getTime() + MISSED_HEARTBEATS * heartbeatSeconds * 1000);
+    const expiresAt = lifetimeFrom(now, heartbeatSeconds);
     const [row] = await tx
       .insert(workerSessions)
       .values({
@@ -94,6 +91,38 @@ export async function findSession(
   if (!row) return "unknown";
   const { live, ...session } = row;
   return live ? session : "expired";
+}
+
+/** Heartbeats the session in one transaction, in lock order: the token's `last_seen_at`, the session's expiry, then every lease it holds; `"expired"` when the token is revoked or the session no longer live. */
+export async function beatSession(
+  db: Db,
+  session: LiveSession,
+  opts: { now: Date; heartbeatSeconds: number; leaseSeconds: number },
+): Promise<{ expiresAt: Date; held: { jobId: string; leaseToken: string }[] } | "expired"> {
+  const { now } = opts;
+  return db
+    .transaction(async (tx) => {
+      const seen = await tx
+        .update(workers)
+        .set({ lastSeenAt: now })
+        .where(and(eq(workers.id, session.workerId), isNull(workers.revokedAt)))
+        .returning({ id: workers.id });
+      if (seen.length === 0) return tx.rollback();
+      const [extended] = await tx
+        .update(workerSessions)
+        .set({ lastHeartbeatAt: now, expiresAt: lifetimeFrom(now, opts.heartbeatSeconds) })
+        .where(and(eq(workerSessions.id, session.id), sessionOpen(now)))
+        .returning({ expiresAt: workerSessions.expiresAt });
+      if (!extended) return tx.rollback();
+      return {
+        expiresAt: extended.expiresAt,
+        held: await extendLeases(tx, session.id, opts.leaseSeconds, now),
+      };
+    })
+    .catch((err: unknown) => {
+      if (err instanceof TransactionRollbackError) return "expired" as const;
+      throw err;
+    });
 }
 
 /** Ends the token's live session; `"ended"` when it had already ended or expired. */

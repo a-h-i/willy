@@ -6,6 +6,8 @@ import { discoverLlm } from "../src/llm/capabilities";
 import type { LlmProvider } from "../src/llm/provider";
 import { quotaReport, sendReports, startupReports } from "../src/report";
 
+const SESSION = "5b1d0e3a-7c4f-4e2a-9d81-3f6a2b9c0e17";
+
 const provider = (name: string, models: () => Promise<string[]>): LlmProvider => ({
   name,
   listModels: models,
@@ -61,14 +63,12 @@ describe("sendReports", () => {
       write: (l) => lines.push(l),
     });
     const sent: string[] = [];
-    const client = {
-      report: async (r: { message: string }) => {
-        if (r.message === "b") throw new Error("api down");
-        sent.push(r.message);
-      },
+    const send = async (r: { message: string }) => {
+      if (r.message === "b") throw new Error("api down");
+      sent.push(r.message);
     };
     const mk = (message: string) => ({ level: "warning", kind: "tool_missing", message }) as const;
-    await sendReports(client, [mk("a"), mk("b"), mk("c")], log);
+    await sendReports(send, [mk("a"), mk("b"), mk("c")], log);
     expect(sent).toEqual(["a", "c"]);
     const warns = lines.map((l) => JSON.parse(l)).filter((r) => r.level === 40);
     expect(warns).toHaveLength(1);
@@ -90,7 +90,14 @@ describe("sendReports", () => {
     }) as typeof fetch;
     const client = new ApiClient("http://willy.example", "wly_t", doFetch);
     const mk = (message: string) => ({ level: "warning", kind: "tool_missing", message }) as const;
-    await sendReports(client, [mk("hang"), mk("next")], log, { timeoutMs: 20 });
+    await sendReports(
+      (r, signal) => client.report(SESSION, r, signal),
+      [mk("hang"), mk("next")],
+      log,
+      {
+        timeoutMs: 20,
+      },
+    );
     expect(seen).toEqual(["hang", "next"]);
   });
 
@@ -105,7 +112,7 @@ describe("sendReports", () => {
     }) as typeof fetch;
     const client = new ApiClient("http://willy.example", "wly_t", doFetch);
     const sending = sendReports(
-      client,
+      (r, signal) => client.report(SESSION, r, signal),
       [{ level: "warning", kind: "tool_missing", message: "x" }],
       log,
       { signal: ctl.signal, timeoutMs: 60_000 },
@@ -114,7 +121,7 @@ describe("sendReports", () => {
     await sending;
   });
 
-  test("ApiClient.report posts to the API", async () => {
+  test("ApiClient.report posts to the session's report route", async () => {
     const calls: { url: string; body: unknown; auth: string | null }[] = [];
     const doFetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
       const req = new Request(input as Request, init);
@@ -126,14 +133,14 @@ describe("sendReports", () => {
       return new Response(null, { status: 204 });
     }) as typeof fetch;
     const client = new ApiClient("http://willy.example", "wly_t", doFetch);
-    await client.report({
+    await client.report(SESSION, {
       level: "warning",
       kind: "tool_missing",
       message: "httpx not found on PATH or not the expected tool",
     });
     expect(calls).toEqual([
       {
-        url: "http://willy.example/workers/report",
+        url: `http://willy.example/workers/session/${SESSION}/report`,
         body: {
           level: "warning",
           kind: "tool_missing",

@@ -1,7 +1,8 @@
-import { isWorkerActive, type WorkerInfo, type WorkerToken } from "@willy/shared";
+import type { WorkerInfo, WorkerToken } from "@willy/shared";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
-import { workers } from "../db/schema";
+import { jobs, workerSessions, workers } from "../db/schema";
+import { liveSession } from "./live";
 import { endSessionsOf } from "./sessions";
 
 export interface AuthenticatedWorker {
@@ -47,16 +48,15 @@ export async function createWorkerToken(db: Db, name: string): Promise<WorkerTok
   return { id: row.id, name: row.name, token, createdAt: row.createdAt.toISOString() };
 }
 
-/** Returns the active worker owning the token and records it as seen, or null. */
+/** Returns the worker owning the token while it is not revoked, or null. */
 export async function authenticateWorker(
   db: Db,
   token: string,
 ): Promise<AuthenticatedWorker | null> {
   const [row] = await db
-    .update(workers)
-    .set({ lastSeenAt: sql`now()` })
-    .where(and(eq(workers.tokenHash, hashToken(token)), isNull(workers.revokedAt)))
-    .returning({ id: workers.id, name: workers.name });
+    .select({ id: workers.id, name: workers.name })
+    .from(workers)
+    .where(and(eq(workers.tokenHash, hashToken(token)), isNull(workers.revokedAt)));
   return row ?? null;
 }
 
@@ -77,16 +77,48 @@ export async function revokeWorker(
   });
 }
 
+/** Every token with its live sessions, oldest first, each with the number of jobs it holds leased; a token is active when it has one. */
 export async function listWorkers(db: Db, now: Date): Promise<WorkerInfo[]> {
-  const rows = await db.select().from(workers).orderBy(asc(workers.createdAt), asc(workers.name));
-  return rows.map((row) => ({
-    id: row.id,
-    name: row.name,
-    createdAt: row.createdAt.toISOString(),
-    lastSeenAt: row.lastSeenAt?.toISOString() ?? null,
-    revokedAt: row.revokedAt?.toISOString() ?? null,
-    active: isWorkerActive(row, now),
-    capabilities: row.capabilities,
-    prompts: row.prompts,
-  }));
+  const tokens = await db.select().from(workers).orderBy(asc(workers.createdAt), asc(workers.name));
+  const live = await db
+    .select({
+      id: workerSessions.id,
+      workerId: workerSessions.workerId,
+      instance: workerSessions.instance,
+      buildVersion: workerSessions.buildVersion,
+      protocolVersion: workerSessions.protocolVersion,
+      createdAt: workerSessions.createdAt,
+      lastHeartbeatAt: workerSessions.lastHeartbeatAt,
+      capabilities: workerSessions.capabilities,
+      lanes: workerSessions.lanes,
+      prompts: workerSessions.prompts,
+      running: sql<number>`(SELECT count(*)::int FROM ${jobs}
+        WHERE ${jobs.leasedBySession} = ${workerSessions.id} AND ${jobs.status} = 'leased')`,
+    })
+    .from(workerSessions)
+    .innerJoin(workers, eq(workers.id, workerSessions.workerId))
+    .where(liveSession(now))
+    .orderBy(asc(workerSessions.createdAt), asc(workerSessions.id));
+  const byWorker = new Map<string, WorkerInfo["sessions"]>();
+  for (const { workerId, createdAt, lastHeartbeatAt, ...session } of live) {
+    const sessions = byWorker.get(workerId) ?? [];
+    sessions.push({
+      ...session,
+      createdAt: createdAt.toISOString(),
+      lastHeartbeatAt: lastHeartbeatAt.toISOString(),
+    });
+    byWorker.set(workerId, sessions);
+  }
+  return tokens.map((row) => {
+    const sessions = byWorker.get(row.id) ?? [];
+    return {
+      id: row.id,
+      name: row.name,
+      createdAt: row.createdAt.toISOString(),
+      lastSeenAt: row.lastSeenAt?.toISOString() ?? null,
+      revokedAt: row.revokedAt?.toISOString() ?? null,
+      active: sessions.length > 0,
+      sessions,
+    };
+  });
 }

@@ -18,7 +18,20 @@ function statusLine(w: WorkerInfo, now: number) {
   return w.revokedAt ? `${seen} · Revoked ${w.revokedAt.slice(0, 10)}` : seen;
 }
 
-function BasePrompts({ prompts }: { prompts: WorkerInfo["prompts"] }) {
+type Prompt = WorkerInfo["sessions"][number]["prompts"][number];
+
+/** The capabilities and base prompts of every session, each once, in first-seen order. */
+function declared(worker: WorkerInfo) {
+  const capabilities = [...new Set(worker.sessions.flatMap((s) => s.capabilities))];
+  const prompts = new Map<string, Prompt>();
+  for (const p of worker.sessions.flatMap((s) => s.prompts)) {
+    const key = `${p.task}:${p.version}`;
+    if (!prompts.has(key)) prompts.set(key, p);
+  }
+  return { capabilities, prompts: [...prompts.values()] };
+}
+
+function BasePrompts({ prompts }: { prompts: Prompt[] }) {
   if (prompts.length === 0) return <p className="m-0 text-ink-muted">No base prompts reported</p>;
   return (
     <>
@@ -49,6 +62,7 @@ function WorkerCard({
   onRevoke: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const { capabilities, prompts } = declared(worker);
   const panelId = `worker-panel-${worker.id}`;
   return (
     <li
@@ -108,11 +122,11 @@ function WorkerCard({
       {open && (
         <div id={panelId} className="flex flex-col gap-2 bg-sunken px-6 pt-4 pb-6">
           <h4 className="m-0 text-caption text-ink-muted">Capabilities</h4>
-          {worker.capabilities.length === 0 ? (
+          {capabilities.length === 0 ? (
             <p className="m-0 text-ink-muted">None reported</p>
           ) : (
             <ul className="m-0 flex list-none flex-wrap gap-2 p-0">
-              {worker.capabilities.map((c) => (
+              {capabilities.map((c) => (
                 <li
                   key={c}
                   className="inline-flex h-6 items-center rounded-pill bg-raised px-3 font-mono text-caption"
@@ -122,7 +136,7 @@ function WorkerCard({
               ))}
             </ul>
           )}
-          <BasePrompts prompts={worker.prompts} />
+          <BasePrompts prompts={prompts} />
         </div>
       )}
     </li>

@@ -1,12 +1,14 @@
+import { hostname } from "node:os";
+import type { WorkerReport } from "@willy/shared";
 import { createLogger } from "@willy/shared/log";
-import { ApiClient } from "./client";
+import { version } from "../package.json";
 import { loadConfig } from "./config";
 import { createCooldowns } from "./cooldowns";
 import { handlers } from "./handlers";
 import { basePromptsFor, withQualifyFit } from "./handlers/qualify-fit";
 import { discoverLlm } from "./llm/capabilities";
 import { DEFAULT_OLLAMA_URL, ollamaProvider } from "./llm/ollama";
-import { quotaReport, sendReports, startupReports } from "./report";
+import { quotaReport, startupReports } from "./report";
 import { runWorker } from "./runner";
 import { discoverTools } from "./tools/discover";
 
@@ -33,12 +35,10 @@ const [tools, llm] = await Promise.all([
   ),
 ]);
 
-const reporter = new ApiClient(config.apiUrl, config.token);
-await sendReports(reporter, startupReports(tools, llm), logger, { signal: ctl.signal });
-
+let report: (r: WorkerReport) => Promise<void> = async () => {};
 const cooldowns = createCooldowns({
   log: logger,
-  onStart: (e) => void sendReports(reporter, [quotaReport(e)], logger, { signal: ctl.signal }),
+  onStart: (e) => void report(quotaReport(e)),
 });
 
 const qualifyHandlers = withQualifyFit(handlers, { ollama }, llm.capabilities);
@@ -49,5 +49,11 @@ const outcome = await runWorker(config, {
   prompts: basePromptsFor(qualifyHandlers),
   extraCapabilities: [...tools.capabilities, ...llm.capabilities],
   cooldowns,
+  instance: `${hostname()}:${process.pid}`,
+  buildVersion: process.env.WILLY_BUILD_VERSION || version,
+  startupReports: startupReports(tools, llm),
+  bindReport: (send) => {
+    report = send;
+  },
 });
-process.exit(outcome === "unauthorized" ? 1 : 0);
+process.exit(outcome === "stopped" ? 0 : 1);

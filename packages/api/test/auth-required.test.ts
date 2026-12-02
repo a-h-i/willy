@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createWorkerToken } from "../src/workers/tokens";
-import { captureLogs, TEST_USER, testApp } from "./helpers";
+import { captureLogs, TEST_USER, testApp, workerApi } from "./helpers";
 
 const WEB_ORIGIN = "http://localhost:5173";
 
@@ -17,14 +17,14 @@ const PUBLIC_ROUTES = [
 
 /** The worker routes, which take the bearer token instead (design §5). */
 const WORKER_ROUTES = [
-  "POST /jobs/claim",
-  "POST /jobs/{id}/heartbeat",
-  "POST /jobs/{id}/result",
+  "POST /jobs/{id}/complete",
   "POST /jobs/{id}/fail",
   "POST /jobs/{id}/release",
-  "POST /workers/report",
   "POST /workers/session",
   "DELETE /workers/session/{id}",
+  "POST /workers/session/{id}/claim",
+  "POST /workers/session/{id}/heartbeat",
+  "POST /workers/session/{id}/report",
 ];
 
 type Anon = Awaited<ReturnType<typeof testApp>>["anon"];
@@ -132,11 +132,7 @@ describe("the session gate", () => {
       expect({ path, status: res.status }).toEqual({ path, status: 401 });
     }
     const { token } = await createWorkerToken(db, "loman");
-    const claim = await app.request("/jobs/claim", {
-      method: "POST",
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ capabilities: ["job:ping"], max: 1, waitSeconds: 0 }),
-    });
+    const claim = await workerApi(app, token, { capabilities: ["job:ping"] }).claim();
     expect(claim.status).toBe(200);
     expect(await claim.json()).toEqual([]);
   });
@@ -183,11 +179,11 @@ describe("cross-site requests", () => {
     const { token } = await createWorkerToken(db, "loman");
     const origin = "https://evil.example";
     expect((await app.request("/workers", { headers: { origin } })).status).toBe(200);
-    const claim = await app.request("/jobs/claim", {
-      method: "POST",
-      headers: { origin, authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ capabilities: ["job:ping"], max: 1, waitSeconds: 0 }),
-    });
+    const withOrigin = {
+      request: (path: string, init: RequestInit) =>
+        app.request(path, { ...init, headers: { ...init.headers, origin } }),
+    };
+    const claim = await workerApi(withOrigin, token, { capabilities: ["job:ping"] }).claim();
     expect(claim.status).toBe(200);
   });
 

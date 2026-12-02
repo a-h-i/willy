@@ -2,6 +2,7 @@ import { OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Logger } from "@willy/shared/log";
 import type { Env } from "hono";
 import type { SessionUser } from "./auth/sessions";
+import type { LiveSession } from "./workers/sessions";
 import type { AuthenticatedWorker } from "./workers/tokens";
 
 /** Context variables the API's middleware sets; `user`, `sessionId` and `worker` only behind their auth. */
@@ -23,6 +24,11 @@ export interface SessionEnv {
 /** Context variables of a route behind `workerAuth`. */
 export interface WorkerEnv {
   Variables: AppEnv["Variables"] & { worker: AuthenticatedWorker };
+}
+
+/** Context variables of a route behind `workerAuth` and `workerSession`. */
+export interface WorkerSessionEnv {
+  Variables: WorkerEnv["Variables"] & { session: LiveSession };
 }
 
 export const ErrorSchema = z.object({ error: z.string() });

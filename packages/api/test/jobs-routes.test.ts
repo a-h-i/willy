@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+import { SESSION_HEADER } from "@willy/shared";
 import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import { issues, jobs } from "../src/db/schema";
@@ -7,7 +8,7 @@ import { issueRecorder } from "../src/issues/record";
 import { enqueue } from "../src/jobs/queue";
 import { jobRoutes } from "../src/jobs/routes";
 import { createWorkerToken } from "../src/workers/tokens";
-import { captureLogs, testApp } from "./helpers";
+import { captureLogs, testApp, workerApi } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
@@ -16,13 +17,12 @@ let db: Db;
 let tokenA: string;
 let tokenB: string;
 
-const headers = (token: string) => ({
+const headers = (token: string, session: string) => ({
   authorization: `Bearer ${token}`,
   "content-type": "application/json",
+  [SESSION_HEADER]: session,
 });
-const post = (path: string, token: string, body: unknown) =>
-  app.request(path, { method: "POST", headers: headers(token), body: JSON.stringify(body) });
-const claimBody = { capabilities: ["job:ping"], max: 1, waitSeconds: 0 };
+const pinger = (token = tokenA) => workerApi(app, token, { capabilities: ["job:ping"] });
 
 beforeEach(async () => {
   ({ app, db } = await testApp());
@@ -30,9 +30,9 @@ beforeEach(async () => {
   tokenB = (await createWorkerToken(db, "b")).token;
 });
 
-async function claimPing(token = tokenA) {
+async function claimPing(api = pinger()) {
   await enqueue(db, "ping", { message: "hi" });
-  const res = await post("/jobs/claim", token, claimBody);
+  const res = await api.claim();
   const [job] = (await res.json()) as { id: string; leaseToken: string }[];
   if (!job) throw new Error("expected a job");
   return job;
@@ -41,7 +41,7 @@ async function claimPing(token = tokenA) {
 describe("job routes", () => {
   test("claim returns leased jobs for an authenticated worker", async () => {
     await enqueue(db, "ping", { message: "hi" });
-    const res = await post("/jobs/claim", tokenA, claimBody);
+    const res = await pinger().claim();
     expect(res.status).toBe(200);
     const jobs = (await res.json()) as { type: string; payload: unknown; attempt: number }[];
     expect(jobs).toHaveLength(1);
@@ -54,104 +54,84 @@ describe("job routes", () => {
   });
 
   test("claim without a valid token is 401", async () => {
-    expect((await post("/jobs/claim", "nope", claimBody)).status).toBe(401);
+    expect((await pinger("nope").claim()).status).toBe(401);
   });
 
   test("invalid claim body is 400 with issues", async () => {
-    const res = await post("/jobs/claim", tokenA, { max: 0 });
+    const api = pinger();
+    const res = await app.request(`/workers/session/${await api.sessionId()}/claim`, {
+      method: "POST",
+      headers: headers(tokenA, await api.sessionId()),
+      body: JSON.stringify({ max: 0 }),
+    });
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({ error: "invalid_request" });
   });
 
   test("malformed job id is 400", async () => {
-    const res = await post("/jobs/not-a-uuid/heartbeat", tokenA, {
-      leaseToken: crypto.randomUUID(),
-    });
+    const res = await pinger().fail("not-a-uuid", crypto.randomUUID(), "boom");
     expect(res.status).toBe(400);
   });
 
   test("empty queue with waitSeconds 0 returns []", async () => {
-    const res = await post("/jobs/claim", tokenA, claimBody);
+    const res = await pinger().claim();
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual([]);
   });
 
   test("long-poll returns a job enqueued during the wait", async () => {
+    const api = pinger();
+    await api.sessionId();
     setTimeout(() => void enqueue(db, "ping", { message: "late" }), 300);
     const started = Date.now();
-    const res = await post("/jobs/claim", tokenA, { ...claimBody, waitSeconds: 2 });
+    const res = await api.claim(1, 2);
     expect(((await res.json()) as unknown[]).length).toBe(1);
     expect(Date.now() - started).toBeLessThan(2500);
   });
 
   test("long-poll gives up with [] after waitSeconds", async () => {
-    const res = await post("/jobs/claim", tokenA, { ...claimBody, waitSeconds: 1 });
+    const res = await pinger().claim(1, 1);
     expect(await res.json()).toEqual([]);
   });
 
-  test("heartbeat extends a held lease and 409s on a lost one", async () => {
-    const job = await claimPing();
-    const ok = await post(`/jobs/${job.id}/heartbeat`, tokenA, { leaseToken: job.leaseToken });
-    expect(ok.status).toBe(200);
-    expect(await ok.json()).toEqual({ leaseSeconds: 120 });
-    const lost = await post(`/jobs/${job.id}/heartbeat`, tokenA, {
-      leaseToken: crypto.randomUUID(),
-    });
-    expect(lost.status).toBe(409);
-    expect(await lost.json()).toEqual({ error: "lease_lost" });
-  });
-
   test("a valid result completes the job", async () => {
-    const job = await claimPing();
-    const res = await post(`/jobs/${job.id}/result`, tokenA, {
-      leaseToken: job.leaseToken,
-      result: { echoed: "hi", at: "now" },
-    });
+    const api = pinger();
+    const job = await claimPing(api);
+    const res = await api.complete(job.id, job.leaseToken, { echoed: "hi", at: "now" });
     expect(res.status).toBe(204);
   });
 
-  test("POST /jobs/:id/result with an old lease returns 409", async () => {
-    const job = await claimPing();
-    const res = await post(`/jobs/${job.id}/result`, tokenA, {
-      leaseToken: crypto.randomUUID(),
-      result: { echoed: "hi", at: "now" },
-    });
+  test("POST /jobs/:id/complete with an old lease returns 409", async () => {
+    const api = pinger();
+    const job = await claimPing(api);
+    const res = await api.complete(job.id, crypto.randomUUID(), { echoed: "hi", at: "now" });
     expect(res.status).toBe(409);
     expect(await res.json()).toEqual({ error: "lease_lost" });
   });
 
   test("invalid result fails the job with 422", async () => {
-    const job = await claimPing();
-    const res = await post(`/jobs/${job.id}/result`, tokenA, {
-      leaseToken: job.leaseToken,
-      result: { wrong: true },
-    });
+    const api = pinger();
+    const job = await claimPing(api);
+    const res = await api.complete(job.id, job.leaseToken, { wrong: true });
     expect(res.status).toBe(422);
     expect(await res.json()).toMatchObject({ error: "invalid_result" });
     const [row] = await db.select().from(jobs).where(eq(jobs.id, job.id));
     expect(row?.status).toBe("queued");
   });
 
-  test("another worker cannot complete, heartbeat or fail a job it didn't lease (409)", async () => {
-    const job = await claimPing(tokenA);
-    const result = await post(`/jobs/${job.id}/result`, tokenB, {
-      leaseToken: job.leaseToken,
-      result: { echoed: "hi", at: "now" },
-    });
-    const beat = await post(`/jobs/${job.id}/heartbeat`, tokenB, { leaseToken: job.leaseToken });
-    const failed = await post(`/jobs/${job.id}/fail`, tokenB, {
-      leaseToken: job.leaseToken,
-      error: "x",
-    });
-    expect([result.status, beat.status, failed.status]).toEqual([409, 409, 409]);
+  test("another worker cannot complete, fail or release a job it didn't lease (409)", async () => {
+    const job = await claimPing(pinger(tokenA));
+    const other = pinger(tokenB);
+    const result = await other.complete(job.id, job.leaseToken, { echoed: "hi", at: "now" });
+    const failed = await other.fail(job.id, job.leaseToken, "x");
+    const released = await other.release(job.id, job.leaseToken, "quota");
+    expect([result.status, failed.status, released.status]).toEqual([409, 409, 409]);
   });
 
   test("fail returns the job to the queue", async () => {
-    const job = await claimPing();
-    const res = await post(`/jobs/${job.id}/fail`, tokenA, {
-      leaseToken: job.leaseToken,
-      error: "boom",
-    });
+    const api = pinger();
+    const job = await claimPing(api);
+    const res = await api.fail(job.id, job.leaseToken, "boom");
     expect(res.status).toBe(204);
     const [row] = await db.select().from(jobs).where(eq(jobs.id, job.id));
     expect(row).toMatchObject({ status: "queued", lastError: "boom" });
@@ -163,10 +143,11 @@ describe("job routes", () => {
       "/",
       jobRoutes(db, undefined, { issues: issueRecorder(db, captureLogs().logger) }),
     );
-    const job = await claimPing();
+    const api = pinger();
+    const job = await claimPing(api);
     const res = await recording.request(`/jobs/${job.id}/release`, {
       method: "POST",
-      headers: headers(tokenA),
+      headers: headers(tokenA, await api.sessionId()),
       body: JSON.stringify({ leaseToken: job.leaseToken, reason: "search:tavily quota exhausted" }),
     });
     expect(res.status).toBe(204);
@@ -180,12 +161,10 @@ describe("job routes", () => {
   });
 
   test("release with a stale lease token is 409 lease_lost and changes nothing", async () => {
-    const job = await claimPing();
+    const api = pinger();
+    const job = await claimPing(api);
     const [before] = await db.select().from(jobs).where(eq(jobs.id, job.id));
-    const res = await post(`/jobs/${job.id}/release`, tokenA, {
-      leaseToken: crypto.randomUUID(),
-      reason: "quota",
-    });
+    const res = await api.release(job.id, crypto.randomUUID(), "quota");
     expect(res.status).toBe(409);
     expect(await res.json()).toEqual({ error: "lease_lost" });
     const [after] = await db.select().from(jobs).where(eq(jobs.id, job.id));
@@ -193,12 +172,10 @@ describe("job routes", () => {
   });
 
   test("a reason of 201 characters or with a NUL is 400", async () => {
-    const job = await claimPing();
+    const api = pinger();
+    const job = await claimPing(api);
     for (const reason of ["x".repeat(201), "quota\u0000"]) {
-      const res = await post(`/jobs/${job.id}/release`, tokenA, {
-        leaseToken: job.leaseToken,
-        reason,
-      });
+      const res = await api.release(job.id, job.leaseToken, reason);
       expect(res.status).toBe(400);
       expect(await res.json()).toMatchObject({ error: "invalid_request" });
     }
@@ -207,51 +184,16 @@ describe("job routes", () => {
   });
 
   test("release needs the worker token: a session cookie alone is 401", async () => {
-    const job = await claimPing();
+    const api = pinger();
+    const job = await claimPing(api);
     const res = await app.request(`/jobs/${job.id}/release`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", [SESSION_HEADER]: await api.sessionId() },
       body: JSON.stringify({ leaseToken: job.leaseToken, reason: "quota" }),
     });
     expect(res.status).toBe(401);
     const [row] = await db.select().from(jobs).where(eq(jobs.id, job.id));
     expect(row?.status).toBe("leased");
-  });
-
-  test("claim records the worker's capabilities", async () => {
-    await post("/jobs/claim", tokenA, { ...claimBody, capabilities: ["job:ping", "llm:ollama"] });
-    const workers = (await (await app.request("/workers")).json()) as {
-      name: string;
-      capabilities: string[];
-    }[];
-    expect(workers.find((w) => w.name === "a")?.capabilities).toEqual(["job:ping", "llm:ollama"]);
-  });
-
-  test("a claim stores the worker's base prompts and GET /workers serves them", async () => {
-    const prompts = [{ task: "qualify", version: "qualify-v2", template: "Judge {{guidance}}" }];
-    await post("/jobs/claim", tokenA, { ...claimBody, prompts });
-    const workers = (await (await app.request("/workers")).json()) as {
-      name: string;
-      prompts: unknown[];
-    }[];
-    expect(workers.find((w) => w.name === "a")?.prompts).toEqual(prompts);
-  });
-
-  test("a claim reporting the same task twice is rejected", async () => {
-    const p = { task: "qualify", version: "v1", template: "t" };
-    const res = await post("/jobs/claim", tokenA, { ...claimBody, prompts: [p, p] });
-    expect(res.status).toBe(400);
-  });
-
-  test("a later claim replaces the stored prompts", async () => {
-    const prompts = [{ task: "qualify", version: "qualify-v2", template: "Judge {{guidance}}" }];
-    await post("/jobs/claim", tokenA, { ...claimBody, prompts });
-    await post("/jobs/claim", tokenA, { ...claimBody, prompts: [] });
-    const workers = (await (await app.request("/workers")).json()) as {
-      name: string;
-      prompts: unknown[];
-    }[];
-    expect(workers.find((w) => w.name === "a")?.prompts).toEqual([]);
   });
 
   test("POST /jobs/ping enqueues a ping a worker completes with its echo", async () => {
@@ -262,32 +204,30 @@ describe("job routes", () => {
     });
     expect(created.status).toBe(201);
     const { id } = (await created.json()) as { id: string };
-    const claimed = (await (await post("/jobs/claim", tokenA, claimBody)).json()) as {
-      id: string;
-      leaseToken: string;
-    }[];
+    const api = pinger();
+    const claimed = (await (await api.claim()).json()) as { id: string; leaseToken: string }[];
     expect(claimed[0]?.id).toBe(id);
     const result = { echoed: "hello", at: "2026-12-01T10:00:00Z" };
-    const done = await post(`/jobs/${id}/result`, tokenA, {
-      leaseToken: claimed[0]?.leaseToken,
-      result,
-    });
+    const done = await api.complete(id, claimed[0]?.leaseToken ?? "", result);
     expect(done.status).toBe(204);
     const [row] = await db.select().from(jobs).where(eq(jobs.id, id));
     expect(row).toMatchObject({ type: "ping", status: "done", attempts: 1, result });
   });
 
-  test("GET /openapi.json includes the job routes", async () => {
+  test("GET /openapi.json includes the job and session routes", async () => {
     const spec = (await (await app.request("/openapi.json")).json()) as {
       paths: Record<string, unknown>;
     };
     for (const path of [
       "/jobs/ping",
-      "/jobs/claim",
-      "/jobs/{id}/heartbeat",
-      "/jobs/{id}/result",
+      "/jobs/{id}/complete",
       "/jobs/{id}/fail",
       "/jobs/{id}/release",
+      "/workers/session",
+      "/workers/session/{id}",
+      "/workers/session/{id}/claim",
+      "/workers/session/{id}/heartbeat",
+      "/workers/session/{id}/report",
     ])
       expect(spec.paths).toHaveProperty(path);
   });
@@ -307,10 +247,11 @@ describe("job routes", () => {
         },
       }),
     );
-    const job = await claimPing();
-    const res = await failing.request(`/jobs/${job.id}/result`, {
+    const api = pinger();
+    const job = await claimPing(api);
+    const res = await failing.request(`/jobs/${job.id}/complete`, {
       method: "POST",
-      headers: headers(tokenA),
+      headers: headers(tokenA, await api.sessionId()),
       body: JSON.stringify({ leaseToken: job.leaseToken, result: { echoed: "hi", at: "now" } }),
     });
     expect(res.status).toBe(500);
@@ -328,12 +269,13 @@ describe("job routes", () => {
 
   test("an aborted poll leases nothing", async () => {
     await enqueue(db, "ping", { message: "hi" });
+    const api = pinger();
     const controller = new AbortController();
     controller.abort();
-    const res = await app.request("/jobs/claim", {
+    const res = await app.request(`/workers/session/${await api.sessionId()}/claim`, {
       method: "POST",
-      headers: headers(tokenA),
-      body: JSON.stringify(claimBody),
+      headers: headers(tokenA, await api.sessionId()),
+      body: JSON.stringify({ want: ["job:ping"], max: 1, waitSeconds: 0 }),
       signal: controller.signal,
     });
     expect(await res.json()).toEqual([]);

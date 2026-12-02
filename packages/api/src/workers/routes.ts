@@ -1,16 +1,8 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import {
-  NewWorkerSchema,
-  WorkerReportSchema,
-  WorkerSchema,
-  WorkerTokenSchema,
-} from "@willy/shared";
-import { bodyLimit } from "hono/body-limit";
+import { NewWorkerSchema, WorkerSchema, WorkerTokenSchema } from "@willy/shared";
 import type { Db } from "../db/client";
 import { ErrorSchema, invalidRequestResponse, newRouter, type SessionEnv } from "../http";
-import { type IssueRecorder, noIssues } from "../issues/record";
 import { recordWorkerSessionsEnded, WorkerSessionEnd } from "../metrics";
-import { type WorkerEnv, workerAuth } from "./auth";
 import { createWorkerToken, listWorkers, revokeWorker, WorkerNameTakenError } from "./tokens";
 
 const WorkerIdParamsSchema = z.object({ id: z.uuid() });
@@ -59,29 +51,9 @@ const revokeWorkerRoute = createRoute({
   },
 });
 
-const reportWorkerRoute = createRoute({
-  method: "post",
-  path: "/workers/report",
-  request: { body: { content: { "application/json": { schema: WorkerReportSchema } } } },
-  responses: {
-    204: { description: "Report recorded" },
-    400: invalidRequestResponse,
-    401: {
-      description: "Missing, unknown or revoked worker token",
-      content: { "application/json": { schema: ErrorSchema } },
-    },
-  },
-});
-
-const MAX_REPORT_BODY_BYTES = 4096;
-
-/** Dashboard routes for managing worker tokens, and the worker-facing report route (bearer auth). */
-export function workerRoutes(
-  db: Db,
-  now: () => Date = () => new Date(),
-  { issues = noIssues }: { issues?: IssueRecorder } = {},
-) {
-  const dashboard = newRouter<SessionEnv>()
+/** Dashboard routes for managing worker tokens. */
+export function workerRoutes(db: Db, now: () => Date = () => new Date()) {
+  return newRouter<SessionEnv>()
     .openapi(listWorkersRoute, async (c) => c.json(await listWorkers(db, now()), 200))
 
     .openapi(createWorkerRoute, async (c) => {
@@ -108,27 +80,4 @@ export function workerRoutes(
       }
       return c.body(null, 204);
     });
-
-  const app = newRouter<WorkerEnv>();
-  app.use(
-    "/workers/report",
-    workerAuth(db),
-    bodyLimit({
-      maxSize: MAX_REPORT_BODY_BYTES,
-      onError: (c) => c.json({ error: "invalid_request", issues: [{ message: "too large" }] }, 400),
-    }),
-  );
-  return app.route("/", dashboard).openapi(reportWorkerRoute, async (c) => {
-    const { level, kind, message, capability } = c.req.valid("json");
-    const { id, name } = c.var.worker;
-    await issues.record({
-      level,
-      source: "worker",
-      kind,
-      scope: capability ? `${id}:${capability}` : id,
-      message: `worker ${name}: ${message}`,
-      detail: capability ? { worker: name, capability } : { worker: name },
-    });
-    return c.body(null, 204);
-  });
 }

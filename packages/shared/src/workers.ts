@@ -3,19 +3,24 @@ import { noNul } from "./accounts";
 import { CapabilitySchema } from "./capabilities";
 import { IssueLevelSchema } from "./issues";
 import { BasePromptSchema } from "./llm";
+import { SessionLaneSchema } from "./protocol";
 
-/** How long after its last request a worker still counts as active. */
-export const ACTIVE_WORKER_MS = 10 * 60_000;
+/** A live session of a worker token, as the dashboard lists it. */
+export const WorkerSessionSchema = z.object({
+  id: z.uuid(),
+  instance: z.string(),
+  buildVersion: z.string(),
+  protocolVersion: z.number().int(),
+  createdAt: z.iso.datetime(),
+  lastHeartbeatAt: z.iso.datetime(),
+  capabilities: z.array(CapabilitySchema),
+  lanes: z.array(SessionLaneSchema),
+  prompts: z.array(BasePromptSchema),
+  running: z.number().int().nonnegative(),
+});
+export type WorkerSessionInfo = z.infer<typeof WorkerSessionSchema>;
 
-/** True when the worker is not revoked and was seen within ACTIVE_WORKER_MS of `now`. */
-export const isWorkerActive = (
-  worker: { lastSeenAt: Date | null; revokedAt: Date | null },
-  now: Date,
-) =>
-  !worker.revokedAt &&
-  worker.lastSeenAt !== null &&
-  worker.lastSeenAt.getTime() > now.getTime() - ACTIVE_WORKER_MS;
-
+/** A worker token; `active` when it has a live session. */
 export const WorkerSchema = z.object({
   id: z.uuid(),
   name: z.string(),
@@ -23,8 +28,7 @@ export const WorkerSchema = z.object({
   lastSeenAt: z.iso.datetime().nullable(),
   revokedAt: z.iso.datetime().nullable(),
   active: z.boolean(),
-  capabilities: z.array(CapabilitySchema),
-  prompts: z.array(BasePromptSchema),
+  sessions: z.array(WorkerSessionSchema),
 });
 export type WorkerInfo = z.infer<typeof WorkerSchema>;
 

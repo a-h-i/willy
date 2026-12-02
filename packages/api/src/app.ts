@@ -151,8 +151,8 @@ export function createApp({
       }),
     )
     .route("/", userRoutes(db, now, { passwordCost, passwords, throttle, secure }))
-    .route("/", workerRoutes(db, now, { issues }))
-    .route("/", sessionRoutes(db, now, { heartbeatSeconds, leaseSeconds, logger, issues }))
+    .route("/", workerRoutes(db, now))
+    .route("/", sessionRoutes(db, now, { heartbeatSeconds, leaseSeconds, issues }))
     .route("/", serviceRoutes(db, now))
     .route("/", leadRoutes(db, now))
     .route("/", entryRoutes(db, now, { storage, issues }))
@@ -161,7 +161,7 @@ export function createApp({
     .route("/", companyRoutes(db, now))
     .route("/", issueRoutes(db, now))
     .route("/", pipelineRoutes(db, now))
-    .route("/", jobRoutes(db, now, { leaseSeconds, logger, issues }));
+    .route("/", jobRoutes(db, now, { logger, issues }));
 
   app.doc("/openapi.json", {
     openapi: "3.1.0",

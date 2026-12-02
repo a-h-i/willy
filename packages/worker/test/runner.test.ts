@@ -1,18 +1,17 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import type { ResolvedLlmTask } from "@willy/shared";
+import type { ResolvedLlmTask, WorkerReport } from "@willy/shared";
 import { createLogger, silentLogger } from "@willy/shared/log";
-import { desc, eq, sql } from "drizzle-orm";
-import { issues, jobs, workers } from "../../api/src/db/schema";
+import { asc, desc, eq, sql } from "drizzle-orm";
+import { issues, jobs, workerSessions } from "../../api/src/db/schema";
 import { issueRecorder } from "../../api/src/issues/record";
-import { enqueue } from "../../api/src/jobs/queue";
+import { claimLeases, enqueue } from "../../api/src/jobs/queue";
 import { serveOptions } from "../../api/src/serve";
 import { createWorkerToken } from "../../api/src/workers/tokens";
 import { testApp, testDb } from "../../api/test/helpers";
-import { ApiClient } from "../src/client";
 import type { WorkerConfig } from "../src/config";
 import { type Cooldowns, createCooldowns } from "../src/cooldowns";
 import { QuotaExhausted } from "../src/quota";
-import { quotaReport, sendReports } from "../src/report";
+import { quotaReport } from "../src/report";
 import { runWorker } from "../src/runner";
 
 type Db = Awaited<ReturnType<typeof testApp>>["db"];
@@ -24,6 +23,16 @@ type JobRow = {
   lastError: string | null;
   result: unknown;
 };
+type Call =
+  | "identify"
+  | "claim"
+  | "heartbeat"
+  | "report"
+  | "close"
+  | "complete"
+  | "fail"
+  | "release";
+type FetchArgs = Parameters<typeof fetch>;
 
 let db: Db;
 let server: ReturnType<typeof Bun.serve>;
@@ -33,9 +42,9 @@ let token: string;
 let running: { stop: () => void; done: Promise<unknown> }[] = [];
 let revoke: () => Promise<Response>;
 
-async function serve(leaseSeconds?: number) {
+async function serve(lifetimes: { heartbeatSeconds?: number; leaseSeconds?: number } = {}) {
   const { app, db: appDb } = await testApp({
-    leaseSeconds,
+    ...lifetimes,
     issues: issueRecorder(await testDb(), silentLogger),
   });
   db = appDb;
@@ -43,6 +52,11 @@ async function serve(leaseSeconds?: number) {
   baseUrl = `http://localhost:${server.port}`;
   ({ id: workerId, token } = await createWorkerToken(db, "w"));
   revoke = async () => app.request(`/workers/${workerId}/revoke`, { method: "POST" });
+}
+
+async function reserve(lifetimes: { heartbeatSeconds?: number; leaseSeconds?: number }) {
+  await server.stop(true);
+  await serve(lifetimes);
 }
 
 beforeEach(async () => {
@@ -66,6 +80,38 @@ const config = (over: Partial<WorkerConfig> = {}): WorkerConfig => ({
   ...over,
 });
 
+/** The protocol call a request makes, from its path and method. */
+function callOf(input: FetchArgs[0], init?: FetchArgs[1]): Call | undefined {
+  const path = new URL(String(input)).pathname;
+  if (path === "/workers/session") return "identify";
+  const session = path.match(/^\/workers\/session\/[^/]+(?:\/(claim|heartbeat|report))?$/);
+  if (session)
+    return (session[1] as Call | undefined) ?? (init?.method === "DELETE" ? "close" : undefined);
+  return path.match(/^\/jobs\/[^/]+\/(complete|fail|release)$/)?.[1] as Call | undefined;
+}
+
+/** A fetch that lets `on` answer a call, or passes it to the API when `on` returns undefined. */
+const intercept = (
+  on: (
+    call: Call | undefined,
+    input: FetchArgs[0],
+    init?: FetchArgs[1],
+  ) => Promise<Response> | undefined,
+): typeof fetch =>
+  ((input: FetchArgs[0], init?: FetchArgs[1]) =>
+    on(callOf(input, init), input, init) ?? fetch(input, init)) as typeof fetch;
+
+/** A fetch that records each call and its JSON body. */
+function recording() {
+  const calls: { call: Call | undefined; body: unknown }[] = [];
+  const doFetch = intercept((call, _input, init) => {
+    calls.push({ call, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    return undefined;
+  });
+  const of = (call: Call) => calls.filter((c) => c.call === call);
+  return { calls, of, doFetch };
+}
+
 const listJobs = (): Promise<JobRow[]> =>
   db
     .select({
@@ -79,8 +125,15 @@ const listJobs = (): Promise<JobRow[]> =>
     .from(jobs)
     .orderBy(desc(jobs.updatedAt));
 
-async function until(check: (jobs: JobRow[]) => boolean) {
-  const deadline = Date.now() + 4000;
+const sessionRows = () =>
+  db
+    .select()
+    .from(workerSessions)
+    .where(eq(workerSessions.workerId, workerId))
+    .orderBy(asc(workerSessions.createdAt));
+
+async function until(check: (jobs: JobRow[]) => boolean, ms = 4000) {
+  const deadline = Date.now() + ms;
   while (Date.now() < deadline) {
     const jobs = await listJobs();
     if (check(jobs)) return jobs;
@@ -89,12 +142,46 @@ async function until(check: (jobs: JobRow[]) => boolean) {
   throw new Error("condition not met");
 }
 
+async function waitFor(check: () => boolean | Promise<boolean>, ms = 4000) {
+  const deadline = Date.now() + ms;
+  while (!(await check())) {
+    if (Date.now() > deadline) throw new Error("condition not met");
+    await Bun.sleep(10);
+  }
+}
+
 function start(over: Partial<WorkerConfig> = {}, opts: Parameters<typeof runWorker>[1] = {}) {
   const ctl = new AbortController();
   const done = runWorker(config(over), { logger: silentLogger, signal: ctl.signal, ...opts });
   const w = { stop: () => ctl.abort(), done };
   running.push(w);
   return w;
+}
+
+/** A handler that waits for its signal to abort, then reports it through `onAbort`. */
+const untilAborted =
+  (onAbort: () => void, before: () => Promise<unknown> = async () => {}) =>
+  async (_p: unknown, ctx: { signal: AbortSignal }) => {
+    await before();
+    await new Promise<void>((resolve) => {
+      if (ctx.signal.aborted) resolve();
+      ctx.signal.addEventListener("abort", () => resolve());
+    }).then(onAbort);
+    return { echoed: "", at: "" };
+  };
+
+const endSessions = () =>
+  db.execute(
+    sql`UPDATE worker_sessions SET ended_at = now(), end_reason = 'expired' WHERE ended_at IS NULL`,
+  );
+
+/** A promise with its resolver. */
+function gate() {
+  let open: () => void = () => {};
+  const opened = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { open, opened };
 }
 
 describe("worker runtime", () => {
@@ -148,87 +235,45 @@ describe("worker runtime", () => {
     expect(job).toMatchObject({ status: "queued", attempts: 1, lastError: "boom" });
   });
 
-  test("worker stops on 401", async () => {
-    await revoke();
-    expect(await runWorker(config(), { logger: silentLogger })).toBe("unauthorized");
-  });
-
-  test("a token revoked mid-job aborts the handler and stops the worker", async () => {
-    await server.stop(true);
-    await serve(1);
+  test("the worker identifies once with its capabilities, prompts, instance and build version", async () => {
+    const prompts = [{ task: "qualify", version: "qualify-v2", template: "Judge {{guidance}}" }];
     await enqueue(db, "ping", { message: "p" });
-    let aborted = false;
-    const { done } = start(
-      {},
-      {
-        handlers: {
-          ping: async (_p, ctx) => {
-            await revoke();
-            await new Promise((resolve) =>
-              ctx.signal.addEventListener("abort", () => {
-                aborted = true;
-                resolve(null);
-              }),
-            );
-            return { echoed: "", at: "" };
-          },
-        },
-      },
-    );
-    const outcome = await Promise.race([done, Bun.sleep(2000).then(() => "timed out")]);
-    expect(outcome).toBe("unauthorized");
-    expect(aborted).toBe(true);
-    expect((await listJobs())[0]?.status).toBe("leased");
-  });
-
-  test("a slow heartbeat is never overlapped by the next one", async () => {
-    await server.stop(true);
-    await serve(3);
-    await enqueue(db, "ping", { message: "p" });
-    let inFlight = 0;
-    let maxInFlight = 0;
-    let beats = 0;
-    const slowHeartbeats: typeof fetch = (async (
-      input: Parameters<typeof fetch>[0],
-      init?: Parameters<typeof fetch>[1],
-    ) => {
-      if (!String(input).endsWith("/heartbeat")) return fetch(input, init);
-      inFlight++;
-      beats++;
-      maxInFlight = Math.max(maxInFlight, inFlight);
-      await Bun.sleep(100);
-      inFlight--;
-      return fetch(input, init);
-    }) as typeof fetch;
+    const api = recording();
     const w = start(
-      {},
+      { capabilities: ["net"], concurrency: 3 },
       {
-        fetch: slowHeartbeats,
-        handlers: {
-          ping: async () => {
-            await Bun.sleep(2500);
-            return { echoed: "", at: "" };
-          },
-        },
+        fetch: api.doFetch,
+        prompts,
+        instance: "loman-host:4242",
+        buildVersion: "0.9.1-salesman",
       },
     );
     await until((js) => js.some((j) => j.status === "done"));
     w.stop();
     await w.done;
-    expect(beats).toBeGreaterThan(1);
-    expect(maxInFlight).toBe(1);
-  }, 10_000);
+    const capabilities = ["net", "job:ping", "job:enrich_dns"];
+    expect(api.of("identify")).toHaveLength(1);
+    const [row] = await sessionRows();
+    expect(row).toMatchObject({
+      instance: "loman-host:4242",
+      buildVersion: "0.9.1-salesman",
+      protocolVersion: 1,
+      prompts,
+    });
+    expect(row?.capabilities).toEqual(expect.arrayContaining(capabilities));
+    expect(row?.lanes).toEqual([
+      { lane: "deterministic", limit: 3, capabilities: row?.capabilities ?? [] },
+    ]);
+  });
 
-  test("worker retries claim with backoff when the API is down", async () => {
+  test("identify is retried with backoff while the API is unreachable, then the worker runs", async () => {
     await enqueue(db, "ping", { message: "p" });
     let failures = 2;
-    const flaky: typeof fetch = ((
-      input: Parameters<typeof fetch>[0],
-      init?: Parameters<typeof fetch>[1],
-    ) => {
-      if (failures-- > 0) return Promise.reject(new TypeError("connection refused"));
-      return fetch(input, init);
-    }) as typeof fetch;
+    const flaky = intercept((call) =>
+      call === "identify" && failures-- > 0
+        ? Promise.reject(new TypeError("connection refused"))
+        : undefined,
+    );
     const sleeps: number[] = [];
     const w = start({}, { fetch: flaky, sleep: async (ms) => void sleeps.push(ms) });
     await until((js) => js.some((j) => j.status === "done"));
@@ -237,137 +282,541 @@ describe("worker runtime", () => {
     expect(sleeps.slice(0, 2)).toEqual([1000, 2000]);
   });
 
-  test("a heartbeat on a lost lease aborts the running handler", async () => {
-    await server.stop(true);
-    await serve(1);
+  test("worker retries claim with backoff when the API is down", async () => {
+    await enqueue(db, "ping", { message: "p" });
+    let failures = 2;
+    const flaky = intercept((call) =>
+      call === "claim" && failures-- > 0
+        ? Promise.reject(new TypeError("connection refused"))
+        : undefined,
+    );
+    const sleeps: number[] = [];
+    const w = start({}, { fetch: flaky, sleep: async (ms) => void sleeps.push(ms) });
+    await until((js) => js.some((j) => j.status === "done"));
+    w.stop();
+    await w.done;
+    expect(sleeps.slice(0, 2)).toEqual([1000, 2000]);
+  });
+
+  test("an identify the API refuses with 400 stops the worker as rejected after one try", async () => {
+    let identifies = 0;
+    const counting = intercept((call) => {
+      if (call !== "identify") return undefined;
+      identifies++;
+      return Promise.resolve(
+        Response.json({ error: "invalid_request", issues: [] }, { status: 400 }),
+      );
+    });
+    const outcome = await Promise.race([
+      runWorker(config(), { logger: silentLogger, fetch: counting }),
+      Bun.sleep(3000).then(() => "timed out"),
+    ]);
+    expect(outcome).toBe("rejected");
+    expect(identifies).toBe(1);
+  });
+
+  test("a re-identify the API refuses with 400 stops the worker as rejected", async () => {
+    await reserve({ heartbeatSeconds: 1, leaseSeconds: 5 });
+    let identifies = 0;
+    const refuseSecond = intercept((call) => {
+      if (call !== "identify" || identifies++ === 0) return undefined;
+      return Promise.resolve(
+        Response.json({ error: "invalid_request", issues: [] }, { status: 400 }),
+      );
+    });
+    const { done } = start({}, { fetch: refuseSecond });
+    await waitFor(async () => (await sessionRows()).length === 1);
+    await endSessions();
+    const outcome = await Promise.race([done, Bun.sleep(4000).then(() => "timed out")]);
+    expect(outcome).toBe("rejected");
+    expect(identifies).toBe(2);
+  });
+
+  test("401 stops the worker as unauthorized; 426 stops it as unsupported_version", async () => {
+    await revoke();
+    expect(await runWorker(config(), { logger: silentLogger })).toBe("unauthorized");
+    const old = intercept((call) =>
+      call === "identify"
+        ? Promise.resolve(
+            Response.json({ error: "unsupported_version", supported: [2] }, { status: 426 }),
+          )
+        : undefined,
+    );
+    expect(await runWorker(config(), { logger: silentLogger, fetch: old })).toBe(
+      "unsupported_version",
+    );
+  });
+
+  test("a token revoked mid-job aborts the handler and stops the worker", async () => {
+    await reserve({ heartbeatSeconds: 1, leaseSeconds: 3 });
     await enqueue(db, "ping", { message: "p" });
     let aborted = false;
+    const { done } = start(
+      {},
+      {
+        handlers: {
+          ping: untilAborted(
+            () => (aborted = true),
+            () => revoke(),
+          ),
+        },
+      },
+    );
+    const outcome = await Promise.race([done, Bun.sleep(3000).then(() => "timed out")]);
+    expect(outcome).toBe("unauthorized");
+    expect(aborted).toBe(true);
+    expect((await listJobs())[0]?.status).toBe("leased");
+  });
+
+  test("a clean stop closes the session after its jobs finish", async () => {
+    await enqueue(db, "ping", { message: "p" });
+    const started = gate();
     const w = start(
       {},
       {
         handlers: {
-          ping: async (_p, ctx) => {
-            await db.execute(sql`UPDATE jobs SET lease_token = gen_random_uuid()`);
-            await new Promise((resolve) =>
-              ctx.signal.addEventListener("abort", () => {
-                aborted = true;
-                resolve(null);
-              }),
-            );
+          ping: async () => {
+            started.open();
+            await Bun.sleep(300);
             return { echoed: "", at: "" };
           },
         },
       },
     );
-    for (let i = 0; i < 100 && !aborted; i++) await Bun.sleep(50);
+    await started.opened;
     w.stop();
-    await w.done;
-    expect(aborted).toBe(true);
+    expect(await w.done).toBe("stopped");
+    expect((await listJobs())[0]?.status).toBe("done");
+    const rows = await sessionRows();
+    expect(rows.map((r) => r.endReason)).toEqual(["closed"]);
   });
 
-  test("a job survives one hung heartbeat when the retry succeeds", async () => {
-    await server.stop(true);
-    await serve(3);
+  test("a stop while the API is unreachable still ends as stopped", async () => {
+    const down = intercept(() => Promise.reject(new TypeError("connection refused")));
+    const w = start({}, { fetch: down });
+    await Bun.sleep(50);
+    w.stop();
+    expect(await w.done).toBe("stopped");
+  });
+
+  test("with every capability cooling no claim is sent", async () => {
+    let clock = Date.now();
+    const cooldowns = createCooldowns({ now: () => clock });
+    cooldowns.start("search:tavily");
     await enqueue(db, "ping", { message: "p" });
-    let beats = 0;
-    const hanging: typeof fetch = ((
-      input: Parameters<typeof fetch>[0],
-      init?: Parameters<typeof fetch>[1],
-    ) => {
-      if (!String(input).endsWith("/heartbeat")) return fetch(input, init);
-      beats++;
-      if (beats > 1) return fetch(input, init);
-      return new Promise<Response>((_resolve, reject) =>
-        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason)),
-      );
-    }) as typeof fetch;
+    const api = recording();
+    const w = start(
+      { concurrency: 1 },
+      {
+        fetch: api.doFetch,
+        handlers: { ping: async () => ({ echoed: "", at: "" }) },
+        tiers: { ping: ["search:tavily"] },
+        cooldowns,
+      },
+    );
+    await waitFor(() => api.of("identify").length === 1);
+    await Bun.sleep(300);
+    expect(api.of("claim")).toEqual([]);
+    clock += 2 * 3_600_000;
+    await until((js) => js.some((j) => j.status === "done"));
+    w.stop();
+    await w.done;
+  });
+});
+
+describe("session heartbeats", () => {
+  test("a running job not in the heartbeat's held is aborted and not reported", async () => {
+    await reserve({ heartbeatSeconds: 1, leaseSeconds: 5 });
+    await enqueue(db, "ping", { message: "p" });
+    const api = recording();
     let aborted = false;
     const w = start(
       {},
       {
-        fetch: hanging,
+        fetch: api.doFetch,
+        handlers: {
+          ping: untilAborted(
+            () => (aborted = true),
+            () => db.execute(sql`UPDATE jobs SET leased_by_session = NULL`),
+          ),
+        },
+      },
+    );
+    await waitFor(() => aborted, 4000);
+    await Bun.sleep(100);
+    w.stop();
+    await w.done;
+    expect([...api.of("complete"), ...api.of("fail"), ...api.of("release")]).toEqual([]);
+    expect((await listJobs())[0]?.lastError).toBeNull();
+  });
+
+  test("a job held in one reply while its claim response is on the way is not released", async () => {
+    await reserve({ heartbeatSeconds: 1, leaseSeconds: 5 });
+    await enqueue(db, "ping", { message: "p" });
+    const api = recording();
+    const replied = gate();
+    const deliver = gate();
+    const leased = gate();
+    let claims = 0;
+    let leasedInClaim = 0;
+    let heldBeat = false;
+    const ordered = intercept((call, input, init) => {
+      if (call === "claim" && claims++ === 0) {
+        return fetch(input, { ...init, signal: undefined }).then(async (res) => {
+          leasedInClaim = ((await res.clone().json()) as unknown[]).length;
+          leased.open();
+          await deliver.opened;
+          return res;
+        });
+      }
+      if (call === "heartbeat" && !heldBeat && claims > 0) {
+        heldBeat = true;
+        return leased.opened
+          .then(() => api.doFetch(input, init))
+          .then((res) => {
+            setTimeout(replied.open, 0);
+            return res;
+          });
+      }
+      return api.doFetch(input, init);
+    });
+    const w = start({}, { fetch: ordered });
+    await replied.opened;
+    await Bun.sleep(0);
+    deliver.open();
+    const [job] = await until((js) => js[0]?.status === "done", 5000);
+    w.stop();
+    await w.done;
+    expect(leasedInClaim).toBe(1);
+    expect(job?.attempts).toBe(1);
+    expect(api.of("release")).toEqual([]);
+  }, 10_000);
+
+  test("a held job the worker is not running is released", async () => {
+    await reserve({ heartbeatSeconds: 1, leaseSeconds: 5 });
+    const { id } = await enqueue(db, "enrich_dns", { domain: "acme.io" });
+    const api = recording();
+    const w = start({}, { fetch: api.doFetch, handlers: { ping: done } });
+    await waitFor(async () => (await sessionRows()).length === 1);
+    const [session] = await sessionRows();
+    const { jobs: leased } = await claimLeases(
+      db,
+      { id: session?.id ?? "", prompts: [] },
+      ["job:enrich_dns", "tool:dnsx"],
+      [],
+      1,
+      5,
+    );
+    expect(leased.map((j) => j.id)).toEqual([id]);
+    const [job] = await until((js) => js[0]?.status === "queued", 5000);
+    const heartbeats = api.of("heartbeat").length;
+    w.stop();
+    await w.done;
+    expect(job).toMatchObject({
+      attempts: 0,
+      lastError: "released: not running on this worker",
+    });
+    expect(heartbeats).toBeGreaterThanOrEqual(2);
+    expect(api.of("release")).toHaveLength(1);
+  }, 10_000);
+
+  test("a job claimed after the heartbeat was sent is not aborted by that heartbeat's reply", async () => {
+    await reserve({ heartbeatSeconds: 1, leaseSeconds: 5 });
+    const answered = gate();
+    const deliver = gate();
+    let beats = 0;
+    const holding = intercept((call, input, init) => {
+      if (call !== "heartbeat" || beats++ > 0) return undefined;
+      return fetch(input, init).then(async (res) => {
+        answered.open();
+        await deliver.opened;
+        return res;
+      });
+    });
+    const started = gate();
+    let aborted = false;
+    const w = start(
+      {},
+      {
+        fetch: holding,
         handlers: {
           ping: async (_p, ctx) => {
-            await Bun.sleep(3500);
+            started.open();
+            await Bun.sleep(1500);
             aborted = ctx.signal.aborted;
             return { echoed: "", at: "" };
           },
         },
       },
     );
-    await until((js) => js.some((j) => j.status === "done"));
+    await answered.opened;
+    await enqueue(db, "ping", { message: "p" });
+    await started.opened;
+    deliver.open();
+    await until((js) => js[0]?.status === "done");
     w.stop();
     await w.done;
-    expect(beats).toBeGreaterThanOrEqual(2);
     expect(aborted).toBe(false);
   }, 10_000);
 
-  test("a job whose heartbeats keep failing past the lease is aborted and dropped", async () => {
-    await server.stop(true);
-    await serve(1);
-    await enqueue(db, "ping", { message: "p" });
-    const noHeartbeats: typeof fetch = ((
-      input: Parameters<typeof fetch>[0],
-      init?: Parameters<typeof fetch>[1],
-    ) => {
-      if (String(input).endsWith("/heartbeat")) return Promise.reject(new TypeError("down"));
-      return fetch(input, init);
-    }) as typeof fetch;
+  test("a 410 on any call aborts running jobs, the worker identifies again and keeps working", async () => {
+    await reserve({ heartbeatSeconds: 1, leaseSeconds: 5 });
+    await enqueue(db, "ping", { message: "first" });
     let aborted = false;
-    let resultPosts = 0;
-    let beatsAtAbort = -1;
-    let beatAttempts = 0;
-    const counting: typeof fetch = ((
-      input: Parameters<typeof fetch>[0],
-      init?: Parameters<typeof fetch>[1],
-    ) => {
-      if (String(input).endsWith("/result")) resultPosts++;
-      if (String(input).endsWith("/heartbeat")) beatAttempts++;
-      return noHeartbeats(input, init);
-    }) as typeof fetch;
+    let calls = 0;
     const w = start(
       {},
       {
-        fetch: counting,
         handlers: {
-          ping: async (_p, ctx) => {
-            await new Promise((resolve) =>
-              ctx.signal.addEventListener("abort", () => {
-                aborted = true;
-                beatsAtAbort = beatAttempts;
-                resolve(null);
-              }),
-            );
+          ping: async (p, ctx) => {
+            if (calls++ > 0) return { echoed: p.message, at: "" };
+            return untilAborted(() => (aborted = true), endSessions)(p, ctx);
+          },
+        },
+      },
+    );
+    await waitFor(() => aborted, 4000);
+    await enqueue(db, "ping", { message: "second" });
+    await until((js) => js.some((j) => j.status === "done"));
+    w.stop();
+    await w.done;
+    expect(await sessionRows()).toHaveLength(2);
+  }, 10_000);
+
+  test("concurrent 410s open exactly one new session", async () => {
+    await reserve({ heartbeatSeconds: 1, leaseSeconds: 5 });
+    await enqueue(db, "ping", { message: "p" });
+    const ended = gate();
+    const refused: Promise<unknown>[] = [];
+    const both = gate();
+    const held = intercept((call, input, init) => {
+      if (call !== "complete" && call !== "heartbeat") return undefined;
+      return ended.opened.then(async () => {
+        const res = await fetch(input, init);
+        if (res.status !== 410) return res;
+        refused.push(Promise.resolve());
+        if (refused.length >= 2) both.open();
+        await both.opened;
+        return res;
+      });
+    });
+    const w = start({}, { fetch: held, handlers: { ping: done } });
+    await waitFor(async () => (await sessionRows()).length === 1);
+    await until((js) => js[0]?.status === "leased");
+    await Bun.sleep(200);
+    await endSessions();
+    ended.open();
+    await waitFor(() => refused.length >= 2, 4000);
+    await waitFor(async () => (await sessionRows()).length === 2);
+    await Bun.sleep(500);
+    w.stop();
+    await w.done;
+    expect(await sessionRows()).toHaveLength(2);
+  }, 10_000);
+
+  test("heartbeats failing past the local deadline abort every job and the worker identifies again", async () => {
+    await reserve({ heartbeatSeconds: 2, leaseSeconds: 3 });
+    await enqueue(db, "ping", { message: "p" });
+    let down = true;
+    const api = recording();
+    const failing = intercept((call, input, init) => {
+      if (call === "heartbeat" && down) return Promise.reject(new TypeError("down"));
+      return api.doFetch(input, init);
+    });
+    let aborted = false;
+    const w = start(
+      {},
+      {
+        fetch: failing,
+        handlers: {
+          ping: untilAborted(() => {
+            aborted = true;
+            down = false;
+          }),
+        },
+      },
+    );
+    await waitFor(() => aborted, 5000);
+    await waitFor(async () => (await sessionRows()).length === 2);
+    await Bun.sleep(100);
+    w.stop();
+    await w.done;
+    expect(api.of("complete")).toEqual([]);
+  }, 10_000);
+
+  test("a worker whose clock is 10 minutes ahead of the API keeps its session", async () => {
+    await reserve({ heartbeatSeconds: 1, leaseSeconds: 2 });
+    await enqueue(db, "ping", { message: "p" });
+    const api = recording();
+    const w = start(
+      {},
+      {
+        fetch: api.doFetch,
+        now: () => Date.now() + 600_000,
+        handlers: {
+          ping: async () => {
+            await Bun.sleep(3500);
             return { echoed: "", at: "" };
           },
         },
       },
     );
-    for (let i = 0; i < 100 && !aborted; i++) await Bun.sleep(50);
-    await Bun.sleep(100);
+    await until((js) => js[0]?.status === "done", 6000);
     w.stop();
     await w.done;
-    expect(aborted).toBe(true);
-    expect(resultPosts).toBe(0);
-    expect(beatAttempts).toBe(beatsAtAbort);
-  });
+    expect(api.of("heartbeat").length).toBeGreaterThanOrEqual(3);
+    expect(await sessionRows()).toHaveLength(1);
+  }, 10_000);
+
+  test("a long-poll that returns after a renew starts no handler", async () => {
+    await reserve({ heartbeatSeconds: 1, leaseSeconds: 10 });
+    await enqueue(db, "ping", { message: "p" });
+    const renewed = gate();
+    const api = recording();
+    let first = true;
+    const holding = intercept((call, input, init) => {
+      if (call !== "claim" || !first) return api.doFetch(input, init);
+      first = false;
+      return fetch(input, { ...init, signal: undefined }).then(async (res) => {
+        await renewed.opened;
+        return res;
+      });
+    });
+    let handled = 0;
+    const w = start(
+      {},
+      {
+        fetch: holding,
+        handlers: {
+          ping: async () => {
+            handled++;
+            return { echoed: "", at: "" };
+          },
+        },
+      },
+    );
+    await until((js) => js[0]?.status === "leased");
+    await endSessions();
+    await waitFor(async () => (await sessionRows()).length === 2);
+    renewed.open();
+    await Bun.sleep(300);
+    w.stop();
+    await w.done;
+    expect(handled).toBe(0);
+    expect([...api.of("complete"), ...api.of("fail")]).toEqual([]);
+  }, 10_000);
+
+  test("a job whose handler has settled is neither aborted nor released while its complete is in flight", async () => {
+    await reserve({ heartbeatSeconds: 1, leaseSeconds: 5 });
+    await enqueue(db, "ping", { message: "p" });
+    const api = recording();
+    const slowComplete = intercept((call, input, init) => {
+      if (call !== "complete") return api.doFetch(input, init);
+      return Bun.sleep(2500).then(() => api.doFetch(input, init));
+    });
+    const w = start({}, { fetch: slowComplete });
+    const [job] = await until((js) => js[0]?.status === "done", 6000);
+    w.stop();
+    await w.done;
+    expect(job?.result).toMatchObject({ echoed: "p" });
+    expect(api.of("heartbeat").length).toBeGreaterThanOrEqual(2);
+    expect(api.of("release")).toEqual([]);
+  }, 10_000);
+
+  test("a slow heartbeat is never overlapped by the next one", async () => {
+    await reserve({ heartbeatSeconds: 1, leaseSeconds: 3 });
+    await enqueue(db, "ping", { message: "p" });
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let beats = 0;
+    const slowHeartbeats = intercept((call, input, init) => {
+      if (call !== "heartbeat") return undefined;
+      inFlight++;
+      beats++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      return Bun.sleep(1100).then(() => {
+        inFlight--;
+        return fetch(input, init);
+      });
+    });
+    const w = start(
+      {},
+      {
+        fetch: slowHeartbeats,
+        handlers: {
+          ping: async () => {
+            await Bun.sleep(3500);
+            return { echoed: "", at: "" };
+          },
+        },
+      },
+    );
+    await until((js) => js.some((j) => j.status === "done"), 6000);
+    w.stop();
+    await w.done;
+    expect(beats).toBeGreaterThan(1);
+    expect(maxInFlight).toBe(1);
+  }, 10_000);
+
+  test("a job survives one failed heartbeat when the retry succeeds", async () => {
+    await reserve({ heartbeatSeconds: 2, leaseSeconds: 10 });
+    await enqueue(db, "ping", { message: "p" });
+    let beats = 0;
+    const failOnce = intercept((call) =>
+      call === "heartbeat" && beats++ === 0 ? Promise.reject(new TypeError("down")) : undefined,
+    );
+    let aborted = false;
+    const w = start(
+      {},
+      {
+        fetch: failOnce,
+        handlers: {
+          ping: async (_p, ctx) => {
+            await waitFor(() => beats >= 2, 9000);
+            await Bun.sleep(100);
+            aborted = ctx.signal.aborted;
+            return { echoed: "", at: "" };
+          },
+        },
+      },
+    );
+    await until((js) => js.some((j) => j.status === "done"), 12_000);
+    w.stop();
+    await w.done;
+    expect(beats).toBeGreaterThanOrEqual(2);
+    expect(aborted).toBe(false);
+    expect(await sessionRows()).toHaveLength(1);
+  }, 15_000);
 });
 
 type FakeJob = { id: string; type: string; llm?: ResolvedLlmTask };
-type Claim = { capabilities: string[]; max: number; prompts?: unknown[] };
+type Claim = { want: string[]; with: string[]; max: number };
 
-function fakeApi(queue: FakeJob[], opts: { leaseSeconds?: number; ignoreMax?: boolean } = {}) {
+/** An API that identifies, leases from `queue` by claim, and reports every unreported lease as held. */
+function fakeApi(queue: FakeJob[], opts: { ignoreMax?: boolean } = {}) {
   const claims: Claim[] = [];
-  const heartbeats: { id: string; at: number }[] = [];
   const results: string[] = [];
-  const leaseSeconds = opts.leaseSeconds ?? 30;
-  const doFetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-    const url = String(input);
-    const id = url.match(/\/jobs\/([^/]+)\/(heartbeat|result|fail)$/)?.[1];
-    if (url.endsWith("/jobs/claim")) {
+  const leased = new Map<string, string>();
+  const sessionId = crypto.randomUUID();
+  const doFetch = (async (input: FetchArgs[0], init?: FetchArgs[1]) => {
+    const call = callOf(input, init);
+    const id = String(input).match(/\/jobs\/([^/]+)\//)?.[1];
+    if (call === "identify") {
+      return Response.json(
+        {
+          sessionId,
+          protocolVersion: 1,
+          heartbeatSeconds: 30,
+          leaseSeconds: 120,
+          expiresAt: new Date(Date.now() + 120_000).toISOString(),
+        },
+        { status: 201 },
+      );
+    }
+    if (call === "claim") {
       const claim = JSON.parse(String(init?.body)) as Claim;
       claims.push(claim);
-      const offered = queue.filter((j) => claim.capabilities.includes(`job:${j.type}`));
+      const offered = queue.filter((j) => claim.want.includes(`job:${j.type}`));
       const taken = opts.ignoreMax ? offered : offered.slice(0, claim.max);
       for (const j of taken) queue.splice(queue.indexOf(j), 1);
       if (taken.length === 0) {
@@ -380,40 +829,42 @@ function fakeApi(queue: FakeJob[], opts: { leaseSeconds?: number; ignoreMax?: bo
         });
       }
       return Response.json(
-        taken.map((j) => ({
-          id: j.id,
-          type: j.type,
-          payload: {},
-          llm: j.llm,
-          leaseToken: crypto.randomUUID(),
-          leaseExpiresAt: new Date(Date.now() + leaseSeconds * 1000).toISOString(),
-          leaseSeconds,
-          attempt: 1,
-        })),
+        taken.map((j) => {
+          const leaseToken = crypto.randomUUID();
+          leased.set(j.id, leaseToken);
+          return {
+            id: j.id,
+            type: j.type,
+            payload: {},
+            llm: j.llm,
+            leaseToken,
+            leaseExpiresAt: new Date(Date.now() + 120_000).toISOString(),
+            leaseSeconds: 120,
+            attempt: 1,
+          };
+        }),
       );
     }
-    if (url.endsWith("/heartbeat") && id) {
-      heartbeats.push({ id, at: Date.now() });
-      return Response.json({ leaseSeconds });
+    if (call === "heartbeat") {
+      return Response.json({
+        expiresAt: new Date(Date.now() + 120_000).toISOString(),
+        heartbeatSeconds: 30,
+        leaseSeconds: 120,
+        held: [...leased].map(([jobId, leaseToken]) => ({ jobId, leaseToken })),
+      });
     }
-    if (id) {
+    if (call === "close") return new Response(null, { status: 204 });
+    if (id && (call === "complete" || call === "fail" || call === "release")) {
+      leased.delete(id);
       results.push(id);
       return Response.json({ ok: true });
     }
     return new Response("not found", { status: 404 });
   }) as typeof fetch;
-  return { claims, heartbeats, results, doFetch };
+  return { claims, results, doFetch };
 }
 
 const fakeJob = (type: string): FakeJob => ({ id: crypto.randomUUID(), type });
-
-async function waitFor(check: () => boolean) {
-  const deadline = Date.now() + 4000;
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error("condition not met");
-    await Bun.sleep(10);
-  }
-}
 
 const done = async () => ({ ok: true });
 
@@ -446,18 +897,6 @@ describe("lease context", () => {
   });
 });
 
-describe("base prompts", () => {
-  test("the runner reports its base prompts with each claim", async () => {
-    const prompts = [{ task: "qualify", version: "qualify-v2", template: "Judge {{guidance}}" }];
-    const api = fakeApi([]);
-    const w = start({}, { fetch: api.doFetch, handlers: { ping: done }, prompts });
-    await waitFor(() => api.claims.length > 0);
-    w.stop();
-    await w.done;
-    expect(api.claims[0]?.prompts).toEqual(prompts);
-  });
-});
-
 describe("exclusive job types", () => {
   test("claims ask for one job while a fit could be claimed", async () => {
     const api = fakeApi([]);
@@ -482,21 +921,18 @@ describe("exclusive job types", () => {
   });
 
   test("two fits from one claim never overlap", async () => {
-    const [first, second] = [fakeJob("qualify_fit"), fakeJob("qualify_fit")];
-    const api = fakeApi([first, second] as FakeJob[], { leaseSeconds: 1, ignoreMax: true });
+    const api = fakeApi([fakeJob("qualify_fit"), fakeJob("qualify_fit")], { ignoreMax: true });
     let active = 0;
     let maxActive = 0;
-    const starts: number[] = [];
     const w = start(
       { concurrency: 2 },
       {
         fetch: api.doFetch,
         handlers: {
           qualify_fit: async () => {
-            starts.push(Date.now());
             active++;
             maxActive = Math.max(maxActive, active);
-            await Bun.sleep(600);
+            await Bun.sleep(300);
             active--;
             return { ok: true };
           },
@@ -507,10 +943,6 @@ describe("exclusive job types", () => {
     w.stop();
     await w.done;
     expect(maxActive).toBe(1);
-    const beatsOf = (id: string | undefined) => api.heartbeats.filter((h) => h.id === id);
-    expect(beatsOf(first?.id).length).toBeGreaterThan(0);
-    const waiting = api.results[0] === first?.id ? second : first;
-    expect(beatsOf(waiting?.id)[0]?.at).toBeLessThan(starts[1] ?? 0);
   });
 
   test("an enrich job runs beside a fit", async () => {
@@ -538,11 +970,11 @@ describe("exclusive job types", () => {
     await waitFor(() => api.results.length === 2);
     w.stop();
     await w.done;
-    expect(api.claims[0]).toMatchObject({ max: 1 });
-    expect(api.claims[0]?.capabilities).toContain("job:qualify_fit");
+    expect(api.claims[0]).toMatchObject({ max: 1, with: [] });
+    expect(api.claims[0]?.want).toContain("job:qualify_fit");
     expect(api.claims[1]).toMatchObject({ max: 1 });
-    expect(api.claims[1]?.capabilities).not.toContain("job:qualify_fit");
-    expect(api.claims[1]?.capabilities).toContain("job:enrich_dns");
+    expect(api.claims[1]?.want).not.toContain("job:qualify_fit");
+    expect(api.claims[1]?.want).toContain("job:enrich_dns");
   });
 });
 
@@ -561,31 +993,38 @@ describe("quota cooldowns", () => {
     };
   };
 
-  const storedCapabilities = async () => {
-    const [row] = await db
-      .select({ capabilities: workers.capabilities })
-      .from(workers)
-      .where(eq(workers.id, workerId));
-    return row?.capabilities ?? [];
-  };
+  /** Passes every call to the API and keeps the `want` of each claim. */
+  const wants: string[][] = [];
+  const claimsRecorded = intercept((call, _input, init) => {
+    if (call === "claim") wants.push((JSON.parse(String(init?.body)) as { want: string[] }).want);
+    return undefined;
+  });
+
+  beforeEach(() => {
+    wants.length = 0;
+  });
 
   async function offeredUntil(check: (caps: string[]) => boolean) {
-    const deadline = Date.now() + 4000;
-    while (Date.now() < deadline) {
-      const caps = await storedCapabilities();
-      if (check(caps)) return caps;
-      await Bun.sleep(50);
-    }
-    throw new Error("condition not met");
+    let caps: string[] = [];
+    await waitFor(() => {
+      caps = wants.at(-1) ?? [];
+      return wants.length > 0 && check(caps);
+    });
+    return caps;
   }
 
   const released = (js: JobRow[]) => js.some((j) => j.lastError?.startsWith("released:"));
 
-  const reportingCooldowns = (): Cooldowns => {
-    const client = new ApiClient(baseUrl, token);
-    return createCooldowns({
-      onStart: (e) => void sendReports(client, [quotaReport(e)], silentLogger),
-    });
+  /** Cooldowns that send each start's report through the worker's bound sender. */
+  const reportingCooldowns = () => {
+    let send: (r: WorkerReport) => Promise<void> = async () => {};
+    const cooldowns: Cooldowns = createCooldowns({ onStart: (e) => void send(quotaReport(e)) });
+    return {
+      cooldowns,
+      bindReport: (s: typeof send) => {
+        send = s;
+      },
+    };
   };
 
   test("a handler that throws QuotaExhausted releases the job: status queued, attempts 0, no job issue", async () => {
@@ -607,6 +1046,7 @@ describe("quota cooldowns", () => {
     const w = start(
       { concurrency: 1, capabilities: ["net", "search:tavily"] },
       {
+        fetch: claimsRecorded,
         handlers: { ping: quota("search:tavily"), enrich_jobs: done },
         tiers: { enrich_jobs: ["search:tavily"] },
       },
@@ -625,6 +1065,7 @@ describe("quota cooldowns", () => {
     const w = start(
       { concurrency: 1, capabilities: ["net", "search:tavily", "llm:ollama:qwen3"] },
       {
+        fetch: claimsRecorded,
         handlers: { ping: quota("search:tavily"), enrich_jobs: done },
         tiers: { enrich_jobs: ["search:tavily", "llm:ollama"] },
       },
@@ -645,6 +1086,7 @@ describe("quota cooldowns", () => {
         capabilities: ["llm:gemini:gemini-3.8-flash", "facts:search-gemini", "facts:search-local"],
       },
       {
+        fetch: claimsRecorded,
         handlers: { ping: quota("llm:gemini") },
         hiddenBy: { "facts:search-gemini": "llm:gemini" },
       },
@@ -664,7 +1106,7 @@ describe("quota cooldowns", () => {
     await enqueue(db, "ping", { message: "first" });
     const w = start(
       { concurrency: 1, capabilities: ["search:tavily"] },
-      { handlers: { ping: quotaOnce("search:tavily") }, cooldowns },
+      { fetch: claimsRecorded, handlers: { ping: quotaOnce("search:tavily") }, cooldowns },
     );
     await until(released);
     await offeredUntil((c) => !c.includes("search:tavily"));
@@ -704,7 +1146,7 @@ describe("quota cooldowns", () => {
     await enqueue(db, "ping", { message: "b" });
     const w = start(
       { concurrency: 2 },
-      { handlers: { ping: quota("search:tavily") }, cooldowns: reportingCooldowns() },
+      { handlers: { ping: quota("search:tavily") }, ...reportingCooldowns() },
     );
     await until((js) => js.filter((j) => j.lastError?.startsWith("released:")).length === 2);
     const deadline = Date.now() + 2000;
@@ -732,7 +1174,7 @@ describe("quota cooldowns", () => {
             });
           },
         },
-        cooldowns: reportingCooldowns(),
+        ...reportingCooldowns(),
       },
     );
     const [job] = await until(released);
@@ -747,34 +1189,6 @@ describe("quota cooldowns", () => {
     expect(issue?.lastMessage).toBe("worker w: llm:gemini key rejected");
     expect(issue?.detail).toMatchObject({ capability: "llm:gemini" });
     expect(JSON.stringify(issue)).not.toContain("wly-secret-project");
-  });
-
-  test("an API without the release route gets fail with the same text", async () => {
-    for (const status of [404, 401]) {
-      await db.delete(jobs);
-      await enqueue(db, "ping", { message: "p" });
-      const oldApi: typeof fetch = ((
-        input: Parameters<typeof fetch>[0],
-        init?: Parameters<typeof fetch>[1],
-      ) => {
-        if (String(input).endsWith("/release")) {
-          return Promise.resolve(Response.json({ error: "not_found" }, { status }));
-        }
-        return fetch(input, init);
-      }) as typeof fetch;
-      const w = start(
-        { concurrency: 1 },
-        { fetch: oldApi, handlers: { ping: quota("search:tavily") } },
-      );
-      const [job] = await until(released);
-      w.stop();
-      expect(await w.done).toBe("stopped");
-      expect(job).toMatchObject({
-        status: "queued",
-        attempts: 1,
-        lastError: "released: search:tavily quota exhausted",
-      });
-    }
   });
 
   test("a release that loses its lease is dropped and the worker carries on", async () => {

@@ -60,10 +60,12 @@ function allIssues() {
   return db.select().from(issues).orderBy(asc(issues.kind), asc(issues.lastSeenAt));
 }
 
-async function claimOne(type: "ping" | "enrich_dns" = "ping") {
-  const [job] = await claimFor(db, worker.id, [...JOBS[type].requires], 1, 60, { now: t });
+/** Claims one job over HTTP under a new session; `api` acts on it under that session. */
+async function claimOne(type: "ping" | "enrich_dns" = "ping", via: Requester = app) {
+  const api = workerApi(via, worker.token, { capabilities: [...JOBS[type].requires] });
+  const [job] = (await (await api.claim()).json()) as { id: string; leaseToken: string }[];
   if (!job) throw new Error(`${type} not claimed`);
-  return job;
+  return { ...job, api };
 }
 
 async function page(query = ""): Promise<IssuePage> {
@@ -209,11 +211,7 @@ describe("recording job failures", () => {
     const levels: string[] = [];
     for (let attempt = 1; attempt <= 5; attempt++) {
       const job = await claimOne();
-      const res = await pingWorker().fail(
-        job.id,
-        job.leaseToken,
-        `echo of attempt ${attempt} failed`,
-      );
+      const res = await job.api.fail(job.id, job.leaseToken, `echo of attempt ${attempt} failed`);
       expect(res.status).toBe(204);
       levels.push((await allIssues())[0]?.level ?? "none");
       advance(700_000);
@@ -222,7 +220,7 @@ describe("recording job failures", () => {
 
     await enqueue(db, "ping", { message: "again" }, { now: t });
     const job = await claimOne();
-    await pingWorker().fail(job.id, job.leaseToken, "echo of attempt 1 failed");
+    await job.api.fail(job.id, job.leaseToken, "echo of attempt 1 failed");
 
     const [issue] = await allIssues();
     expect(issue).toMatchObject({
@@ -283,7 +281,7 @@ describe("recording job failures", () => {
     await enqueue(db, "ping", { message: "hi" }, { now: t });
     const job = await claimOne();
 
-    const res = await pingWorker().complete(job.id, job.leaseToken, { wrong: true });
+    const res = await job.api.complete(job.id, job.leaseToken, { wrong: true });
 
     expect(res.status).toBe(422);
     const [issue] = await allIssues();
@@ -310,9 +308,13 @@ describe("recording job failures", () => {
       }),
     );
     await enqueue(db, "ping", { message: "hi" }, { now: t });
-    const job = await claimOne();
+    const viaFailing: Requester = {
+      request: (path, init) =>
+        path.startsWith("/jobs/") ? failing.request(path, init) : app.request(path, init),
+    };
+    const job = await claimOne("ping", viaFailing);
 
-    const res = await pingWorker(failing).complete(job.id, job.leaseToken, {
+    const res = await job.api.complete(job.id, job.leaseToken, {
       echoed: "hi",
       at: "now",
     });
@@ -432,7 +434,7 @@ describe("recording api failures", () => {
     const job = await claimOne("enrich_dns");
 
     await withBrokenLead("loman.example", async () => {
-      const res = await pingWorker().complete(job.id, job.leaseToken, {
+      const res = await job.api.complete(job.id, job.leaseToken, {
         signals: [{ ...GOOGLE_MX, observedAt: t.toISOString() }],
       });
       expect(res.status).toBe(204);

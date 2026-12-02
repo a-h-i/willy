@@ -1,36 +1,21 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import {
-  ClaimedJobSchema,
-  ClaimRequestSchema,
   FailRequestSchema,
-  HeartbeatRequestSchema,
-  HeartbeatResponseSchema,
   JOBS,
   ReleaseRequestSchema,
   ResultRequestSchema,
+  WrongPhaseSchema,
 } from "@willy/shared";
 import { type Logger, silentLogger } from "@willy/shared/log";
-import { eq } from "drizzle-orm";
 import type { Db } from "../db/client";
-import { workers } from "../db/schema";
-import { ErrorSchema, invalidRequestResponse, newRouter } from "../http";
-import { errorMessage, type IssueRecorder, noIssues, recordExpiredLeases } from "../issues/record";
+import { ErrorSchema, invalidRequestResponse, newRouter, type WorkerSessionEnv } from "../http";
+import { errorMessage, type IssueRecorder, noIssues } from "../issues/record";
 import { isJobType, JobOutcome, recordJobFinished } from "../metrics";
-import { type WorkerEnv, workerAuth } from "../workers/auth";
+import { workerAuth } from "../workers/auth";
+import { workerSession } from "../workers/session-routes";
 import { type Applier, appliers } from "./appliers";
-import {
-  claimLeases,
-  complete,
-  type EndedAttempt,
-  enqueue,
-  fail,
-  heartbeat,
-  LEASE_SECONDS,
-  reapExpired,
-  release,
-} from "./queue";
-
-const POLL_INTERVAL_MS = 1000;
+import { recordAttempt } from "./attempts";
+import { complete, enqueue, fail, release } from "./queue";
 
 const JobParamsSchema = z.object({ id: z.uuid() });
 const PingBodySchema = z.object({ message: z.string() });
@@ -43,39 +28,23 @@ const json = <T extends z.ZodType>(description: string, schema: T) => ({
   description,
   content: { "application/json": { schema } },
 });
-const leaseLost = json("Lease lost or held by another worker", ErrorSchema);
+const leaseLost = json(
+  "The lease is not held by this session, or the request names no session",
+  z.union([ErrorSchema, WrongPhaseSchema]),
+);
+const unauthorized = json("Missing or invalid worker token", ErrorSchema);
+const unknownSession = json("No session of this token has this id", ErrorSchema);
+const sessionExpired = json("The session has ended or expired", ErrorSchema);
+const sessionErrors = { 401: unauthorized, 404: unknownSession, 410: sessionExpired };
 
-const claimRoute = createRoute({
+const completeRoute = createRoute({
   method: "post",
-  path: "/jobs/claim",
-  request: { body: body(ClaimRequestSchema) },
-  responses: {
-    200: json("Leased jobs, possibly none", z.array(ClaimedJobSchema)),
-    400: invalidRequestResponse,
-    401: json("Missing or invalid worker token", ErrorSchema),
-  },
-});
-
-const heartbeatRoute = createRoute({
-  method: "post",
-  path: "/jobs/{id}/heartbeat",
-  request: { params: JobParamsSchema, body: body(HeartbeatRequestSchema) },
-  responses: {
-    200: json("Lease extended", HeartbeatResponseSchema),
-    400: invalidRequestResponse,
-    401: json("Missing or invalid worker token", ErrorSchema),
-    409: leaseLost,
-  },
-});
-
-const resultRoute = createRoute({
-  method: "post",
-  path: "/jobs/{id}/result",
+  path: "/jobs/{id}/complete",
   request: { params: JobParamsSchema, body: body(ResultRequestSchema) },
   responses: {
     204: { description: "Result applied, job done" },
     400: invalidRequestResponse,
-    401: json("Missing or invalid worker token", ErrorSchema),
+    ...sessionErrors,
     409: leaseLost,
     422: json(
       "Result does not match the job's schema",
@@ -92,7 +61,7 @@ const failRoute = createRoute({
   responses: {
     204: { description: "Attempt ended" },
     400: invalidRequestResponse,
-    401: json("Missing or invalid worker token", ErrorSchema),
+    ...sessionErrors,
     409: leaseLost,
   },
 });
@@ -104,7 +73,7 @@ const releaseRoute = createRoute({
   responses: {
     204: { description: "Lease returned, job queued again without using an attempt" },
     400: invalidRequestResponse,
-    401: json("Missing or invalid worker token", ErrorSchema),
+    ...sessionErrors,
     409: leaseLost,
   },
 });
@@ -129,87 +98,35 @@ class ApplyError extends Error {
   }
 }
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
 export interface JobRouteOptions {
   apply?: Record<string, Applier>;
-  leaseSeconds?: number;
   logger?: Logger;
   issues?: IssueRecorder;
 }
 
-/** Worker-facing queue routes (bearer auth) and dashboard job routes. */
+/** Worker-facing job routes (bearer auth and the `Willy-Session` header) and dashboard job routes. */
 export function jobRoutes(
   db: Db,
   now?: () => Date,
-  {
-    apply = appliers,
-    leaseSeconds = LEASE_SECONDS,
-    logger = silentLogger,
-    issues = noIssues,
-  }: JobRouteOptions = {},
+  { apply = appliers, logger = silentLogger, issues = noIssues }: JobRouteOptions = {},
 ) {
-  const app = newRouter<WorkerEnv>();
+  const app = newRouter<WorkerSessionEnv>();
   const clock = () => (now ? { now: now() } : {});
-  const guard = (workerId: string) => ({ ...clock(), workerId });
-  const recordAttempt = (
-    ended: EndedAttempt,
-    worker: string,
-    message = ended.error,
-    outcome: JobOutcome = ended.failed ? JobOutcome.Failed : JobOutcome.Retried,
-  ) => {
-    if (isJobType(ended.type)) recordJobFinished(ended.type, outcome);
-    return issues.record({
-      level: ended.failed ? "error" : "warning",
-      source: "job",
-      kind: ended.type,
-      message,
-      detail: { jobId: ended.id, worker },
-    });
-  };
+  const guard = (sessionId: string) => ({ ...clock(), sessionId });
 
-  app.use("/jobs/claim", workerAuth(db));
-  app.use("/jobs/:id/heartbeat", workerAuth(db));
-  app.use("/jobs/:id/result", workerAuth(db));
-  app.use("/jobs/:id/fail", workerAuth(db));
-  app.use("/jobs/:id/release", workerAuth(db));
+  for (const action of ["complete", "fail", "release"]) {
+    app.use(
+      `/jobs/:id/${action}`,
+      workerAuth(db),
+      workerSession(db, now ?? (() => new Date()), "header"),
+    );
+  }
 
   const queue = app
-    .openapi(claimRoute, async (c) => {
-      const { capabilities, max, waitSeconds, prompts } = c.req.valid("json");
-      const workerId = c.var.worker.id;
-      await db.update(workers).set({ capabilities, prompts }).where(eq(workers.id, workerId));
-      const deadline = Date.now() + waitSeconds * 1000;
-      for (;;) {
-        if (c.req.raw.signal.aborted) return c.json([], 200);
-        await recordExpiredLeases(issues, await reapExpired(db, clock()));
-        const { jobs: claimed, ended } = await claimLeases(
-          db,
-          workerId,
-          capabilities,
-          max,
-          leaseSeconds,
-          { ...clock(), prompts },
-        );
-        for (const attempt of ended) await recordAttempt(attempt, c.var.worker.name);
-        const remaining = deadline - Date.now();
-        if (claimed.length > 0 || remaining <= 0) {
-          return c.json(claimed, 200);
-        }
-        await sleep(Math.min(POLL_INTERVAL_MS, remaining));
-      }
-    })
-    .openapi(heartbeatRoute, async (c) => {
-      const { id } = c.req.valid("param");
-      const { leaseToken } = c.req.valid("json");
-      const outcome = await heartbeat(db, id, leaseToken, leaseSeconds, guard(c.var.worker.id));
-      if (outcome === "lost") return c.json({ error: "lease_lost" }, 409);
-      return c.json({ leaseSeconds }, 200);
-    })
-    .openapi(resultRoute, async (c) => {
+    .openapi(completeRoute, async (c) => {
       const { id } = c.req.valid("param");
       const { leaseToken, result } = c.req.valid("json");
-      const worker = c.var.worker;
+      const { worker, session } = c.var;
       let outcome: Awaited<ReturnType<typeof complete>>;
       let type = "";
       try {
@@ -228,7 +145,7 @@ export function jobRoutes(
               throw new ApplyError(job.type, err);
             }
           },
-          guard(worker.id),
+          guard(session.id),
         );
       } catch (err) {
         if (!(err instanceof ApplyError)) throw err;
@@ -242,10 +159,12 @@ export function jobRoutes(
         });
         return c.json({ error: "apply_failed" }, 500);
       }
+      logger.debug({ jobId: id, sessionId: session.id, lost: outcome === "lost" }, "complete");
       if (outcome === "lost") return c.json({ error: "lease_lost" }, 409);
       if (outcome !== "ok") {
         const { invalid } = outcome;
         await recordAttempt(
+          issues,
           invalid,
           worker.name,
           `invalid result\n${invalid.error}`,
@@ -259,15 +178,17 @@ export function jobRoutes(
     .openapi(failRoute, async (c) => {
       const { id } = c.req.valid("param");
       const { leaseToken, error } = c.req.valid("json");
-      const outcome = await fail(db, id, leaseToken, error, guard(c.var.worker.id));
+      const outcome = await fail(db, id, leaseToken, error, guard(c.var.session.id));
+      logger.debug({ jobId: id, sessionId: c.var.session.id, lost: outcome === "lost" }, "fail");
       if (outcome === "lost") return c.json({ error: "lease_lost" }, 409);
-      await recordAttempt(outcome, c.var.worker.name);
+      await recordAttempt(issues, outcome, c.var.worker.name);
       return c.body(null, 204);
     })
     .openapi(releaseRoute, async (c) => {
       const { id } = c.req.valid("param");
       const { leaseToken, reason } = c.req.valid("json");
-      const outcome = await release(db, id, leaseToken, reason, guard(c.var.worker.id));
+      const outcome = await release(db, id, leaseToken, reason, guard(c.var.session.id));
+      logger.debug({ jobId: id, sessionId: c.var.session.id, lost: outcome === "lost" }, "release");
       if (outcome === "lost") return c.json({ error: "lease_lost" }, 409);
       if (isJobType(outcome.type)) recordJobFinished(outcome.type, JobOutcome.Released);
       return c.body(null, 204);

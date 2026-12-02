@@ -1,17 +1,27 @@
 import { describe, expect, test } from "bun:test";
+import { SESSION_HEADER } from "@willy/shared";
 import { allowedHosts } from "../src/config";
 import { createWorkerToken } from "../src/workers/tokens";
 import { IDENTIFY, testApp } from "./helpers";
 
-const claim = (token: string, host: string) => ({
+const FOREIGN = "willy.lan:8787";
+
+const asWorker = (token: string, body?: unknown, session?: string) => ({
   method: "POST",
   headers: {
-    host,
+    host: FOREIGN,
     authorization: `Bearer ${token}`,
     "content-type": "application/json",
+    ...(session ? { [SESSION_HEADER]: session } : {}),
   },
-  body: JSON.stringify({ capabilities: ["job:ping"], max: 1, waitSeconds: 0 }),
+  body: body === undefined ? undefined : JSON.stringify(body),
 });
+
+async function identified(app: Awaited<ReturnType<typeof testApp>>["app"], token: string) {
+  const res = await app.request("/workers/session", asWorker(token, IDENTIFY));
+  expect(res.status).toBe(201);
+  return ((await res.json()) as { sessionId: string }).sessionId;
+}
 
 describe("host allowlist", () => {
   test("a foreign Host gets 403 on a dashboard route", async () => {
@@ -29,54 +39,59 @@ describe("host allowlist", () => {
     }
   });
 
-  test("a worker route with a valid token works under a foreign Host", async () => {
+  test("claim, heartbeat and report work with a valid token under a foreign Host", async () => {
     const { app, db } = await testApp();
     const { token } = await createWorkerToken(db, "remote");
-    const res = await app.request("/jobs/claim", claim(token, "willy.lan:8787"));
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual([]);
+    const session = await identified(app, token);
+    const claim = { want: ["job:ping"], max: 1, waitSeconds: 0 };
+    const claimed = await app.request(`/workers/session/${session}/claim`, asWorker(token, claim));
+    expect(claimed.status).toBe(200);
+    expect(await claimed.json()).toEqual([]);
+    const beat = await app.request(`/workers/session/${session}/heartbeat`, asWorker(token));
+    expect(beat.status).toBe(200);
+    const report = { level: "warning", kind: "tool_missing", message: "httpx not found" };
+    const reported = await app.request(
+      `/workers/session/${session}/report`,
+      asWorker(token, report),
+    );
+    expect(reported.status).toBe(204);
   });
 
   test("a worker route still needs its token under a foreign Host", async () => {
     const { app } = await testApp();
-    const res = await app.request("/jobs/claim", claim("wly_wrong", "willy.lan:8787"));
+    const res = await app.request(
+      `/workers/session/${crypto.randomUUID()}/claim`,
+      asWorker("wly_wrong", { want: ["job:ping"], max: 1, waitSeconds: 0 }),
+    );
     expect(res.status).toBe(401);
   });
 
-  test("the release route answers on any host", async () => {
+  test("complete, fail and release answer on any host", async () => {
     const { app, db } = await testApp();
     const { token } = await createWorkerToken(db, "remote");
-    const res = await app.request(`/jobs/${crypto.randomUUID()}/release`, {
-      method: "POST",
-      headers: {
-        host: "willy.lan:8787",
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({ leaseToken: crypto.randomUUID(), reason: "quota" }),
-    });
-    expect(res.status).toBe(409);
-    expect(await res.json()).toEqual({ error: "lease_lost" });
+    const session = await identified(app, token);
+    const leaseToken = crypto.randomUUID();
+    for (const [action, body] of [
+      ["complete", { leaseToken, result: {} }],
+      ["fail", { leaseToken, error: "boom" }],
+      ["release", { leaseToken, reason: "quota" }],
+    ] as const) {
+      const res = await app.request(
+        `/jobs/${crypto.randomUUID()}/${action}`,
+        asWorker(token, body, session),
+      );
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: "lease_lost" });
+    }
   });
 
   test("identify and close answer on any host with a token", async () => {
     const { app, db } = await testApp();
     const { token } = await createWorkerToken(db, "remote");
-    const headers = {
-      host: "willy.lan:8787",
-      authorization: `Bearer ${token}`,
-      "content-type": "application/json",
-    };
-    const opened = await app.request("/workers/session", {
-      method: "POST",
-      headers,
-      body: JSON.stringify(IDENTIFY),
-    });
-    expect(opened.status).toBe(201);
-    const { sessionId } = (await opened.json()) as { sessionId: string };
+    const sessionId = await identified(app, token);
     const closed = await app.request(`/workers/session/${sessionId}`, {
+      ...asWorker(token),
       method: "DELETE",
-      headers,
     });
     expect(closed.status).toBe(204);
   });

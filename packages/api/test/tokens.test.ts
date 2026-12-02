@@ -3,8 +3,9 @@ import type { WorkerInfo } from "@willy/shared";
 import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import { workers } from "../src/db/schema";
-import { authenticateWorker, createWorkerToken } from "../src/workers/tokens";
-import { captureLogs, testApp } from "./helpers";
+import { closeSession } from "../src/workers/sessions";
+import { authenticateWorker, createWorkerToken, revokeWorker } from "../src/workers/tokens";
+import { captureLogs, sessionFor, testApp, workerApi } from "./helpers";
 
 let app: Awaited<ReturnType<typeof testApp>>["app"];
 let anon: Awaited<ReturnType<typeof testApp>>["anon"];
@@ -45,11 +46,11 @@ describe("worker tokens", () => {
     });
   });
 
-  test("successful authentication records last seen", async () => {
+  test("authentication alone leaves last seen unset", async () => {
     const created = await createWorker("seen");
     await authenticateWorker(db, created.token);
     const [listed] = (await (await app.request("/workers")).json()) as WorkerInfo[];
-    expect(listed?.lastSeenAt).toBeString();
+    expect(listed?.lastSeenAt).toBeNull();
   });
 
   test("revoked token is rejected", async () => {
@@ -85,11 +86,7 @@ describe("creating a worker token over the API", () => {
     const [row] = await db.select().from(workers).where(eq(workers.id, created.id));
     expect(row?.tokenHash).not.toBe(created.token);
 
-    const claim = await app.request("/jobs/claim", {
-      method: "POST",
-      headers: { authorization: `Bearer ${created.token}`, "content-type": "application/json" },
-      body: JSON.stringify({ capabilities: ["job:ping"], max: 1, waitSeconds: 0 }),
-    });
+    const claim = await workerApi(app, created.token, { capabilities: ["job:ping"] }).claim();
     expect(claim.status).toBe(200);
 
     const record = logs.records().find((r) => r.msg === "worker token created");
@@ -154,15 +151,17 @@ describe("creating a worker token over the API", () => {
   });
 });
 
+const CLAIM = `/workers/session/${crypto.randomUUID()}/claim`;
+
 describe("worker auth", () => {
   test("missing bearer gets 401 on a worker route", async () => {
-    const res = await app.request("/jobs/claim", { method: "POST" });
+    const res = await app.request(CLAIM, { method: "POST" });
     expect(res.status).toBe(401);
     expect(await res.json()).toEqual({ error: "unauthorized" });
   });
 
   test("unknown bearer gets 401 on a worker route", async () => {
-    const res = await app.request("/jobs/claim", {
+    const res = await app.request(CLAIM, {
       method: "POST",
       headers: { authorization: "Bearer wly_unknown" },
     });
@@ -172,7 +171,7 @@ describe("worker auth", () => {
   test("revoked bearer gets 401 on a worker route", async () => {
     const created = await createWorker("gone");
     await post(`/workers/${created.id}/revoke`, {});
-    const res = await app.request("/jobs/claim", {
+    const res = await app.request(CLAIM, {
       method: "POST",
       headers: { authorization: `Bearer ${created.token}` },
     });
@@ -181,7 +180,7 @@ describe("worker auth", () => {
 
   test("valid bearer passes worker auth and reaches validation", async () => {
     const created = await createWorker("ok");
-    const res = await app.request("/jobs/claim", {
+    const res = await app.request("/workers/session", {
       method: "POST",
       headers: { authorization: `Bearer ${created.token}` },
     });
@@ -199,20 +198,30 @@ test("worker routes are published in the OpenAPI spec", async () => {
 describe("worker active flag", () => {
   const NOW = new Date("2026-03-01T12:00:00.000Z");
 
-  test("GET /workers marks fresh workers active and stale or revoked ones not", async () => {
+  test("GET /workers marks a token active only while it has a live session", async () => {
     ({ app, db } = await testApp({ now: () => NOW }));
-    const seen = async (name: string, lastSeenAt: Date | null, revokedAt: Date | null = null) => {
+    const opened = async (name: string, at: Date | null) => {
       const { id } = await createWorkerToken(db, name);
-      await db.update(workers).set({ lastSeenAt, revokedAt }).where(eq(workers.id, id));
+      if (at) await sessionFor(db, id, ["job:ping"], { now: at });
+      return id;
     };
-    await seen("fresh", new Date(NOW.getTime() - 60_000));
-    await seen("stale", new Date(NOW.getTime() - 11 * 60_000));
-    await seen("revoked", new Date(NOW.getTime() - 60_000), NOW);
-    await seen("never", null);
+    await opened("live", new Date(NOW.getTime() - 60_000));
+    await opened("expired", new Date(NOW.getTime() - 121_000));
+    await revokeWorker(db, await opened("revoked", new Date(NOW.getTime() - 60_000)), NOW);
+    await opened("never", null);
+    const closed = await opened("closed", null);
+    const { id: session } = await sessionFor(db, closed, ["job:ping"], { now: NOW });
+    await closeSession(db, closed, session, NOW);
 
     const list = (await (await app.request("/workers")).json()) as WorkerInfo[];
 
     const active = Object.fromEntries(list.map((w) => [w.name, w.active]));
-    expect(active).toEqual({ fresh: true, stale: false, revoked: false, never: false });
+    expect(active).toEqual({
+      live: true,
+      expired: false,
+      revoked: false,
+      never: false,
+      closed: false,
+    });
   });
 });

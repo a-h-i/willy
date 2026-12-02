@@ -1,18 +1,21 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
+import { join } from "node:path";
+import { eq, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import { jobs } from "../src/db/schema";
 import {
+  claimLeases,
   complete,
   enqueue,
+  extendLeases,
   fail,
-  heartbeat,
   JobValidationError,
   reapExpired,
   release,
 } from "../src/jobs/queue";
-import { createWorkerToken } from "../src/workers/tokens";
-import { claimFor, resetDb, testDb } from "./helpers";
+import { closeSession } from "../src/workers/sessions";
+import { createWorkerToken, revokeWorker } from "../src/workers/tokens";
+import { claimFor, resetDb, sessionFor, testDb } from "./helpers";
 
 let db: Db;
 let w1: string;
@@ -133,15 +136,57 @@ describe("job queue", () => {
     expect(retried).toMatchObject({ id, attempt: 2 });
   });
 
-  test("heartbeat extends the lease while it is held", async () => {
+  test("extending a session's leases keeps each lease while it is held", async () => {
     await enqueue(db, "ping", { message: "x" }, at());
-    const job = await claimOne(w1);
+    const session = await sessionFor(db, w1, ["job:ping"], at());
+    const [job] = (await claimLeases(db, session, ["job:ping"], [], 1, 60, at())).jobs;
+    if (!job) throw new Error("expected a claimable job");
     advance(50);
-    expect(await heartbeat(db, job.id, job.leaseToken, 60, at())).toBe("ok");
+    expect(await extendLeases(db, session.id, 60, t)).toEqual([
+      { jobId: job.id, leaseToken: job.leaseToken },
+    ]);
     advance(50);
     expect(await reapExpired(db, at())).toEqual([]);
     advance(11);
-    expect(await heartbeat(db, job.id, job.leaseToken, 60, at())).toBe("lost");
+    expect(await extendLeases(db, session.id, 60, t)).toEqual([]);
+  });
+
+  test("a claim for an ended session leases nothing", async () => {
+    const { id } = await enqueue(db, "ping", { message: "x" }, at());
+    const closed = await sessionFor(db, w1, ["job:ping"], at());
+    expect(await closeSession(db, w1, closed.id, t)).toBe("closed");
+    const expired = await sessionFor(db, w1, ["job:ping"], {
+      now: new Date(t.getTime() - 120_000),
+    });
+    const revoked = await sessionFor(db, w2, ["job:ping"], at());
+    await revokeWorker(db, w2, t);
+    for (const session of [closed, expired, revoked]) {
+      expect((await claimLeases(db, session, ["job:ping"], [], 5, 60, at())).jobs).toEqual([]);
+    }
+    expect((await jobRow(id)).status).toBe("queued");
+  });
+
+  test("the cutover requeues a leased job with its attempt given back", async () => {
+    const leased = await enqueue(db, "ping", { message: "leased" }, at());
+    await claimOne(w1);
+    const done = await enqueue(db, "ping", { message: "done" }, at());
+    const job = await claimOne(w1);
+    expect(
+      await complete(db, done.id, job.leaseToken, { echoed: "done", at: "now" }, noop, at()),
+    ).toBe("ok");
+    const before = await jobRow(done.id);
+    const text = await Bun.file(
+      join(import.meta.dir, "../drizzle/0028_worker_protocol.sql"),
+    ).text();
+    const [requeue] = text.split("--> statement-breakpoint");
+    await db.execute(sql.raw(requeue ?? ""));
+    expect(await jobRow(leased.id)).toMatchObject({
+      status: "queued",
+      attempts: 0,
+      leaseToken: null,
+      leaseExpiresAt: null,
+    });
+    expect(await jobRow(done.id)).toEqual(before);
   });
 
   test("result after the lease expired is lost even before reaping", async () => {
@@ -217,7 +262,7 @@ describe("job queue", () => {
       attempts: 0,
       leaseToken: null,
       leaseExpiresAt: null,
-      leasedBy: null,
+      leasedBySession: null,
       lastError: "released: search:tavily quota exhausted",
     });
     expect(row.runAfter.getTime()).toBe(t.getTime() + 30_000);
@@ -263,11 +308,23 @@ describe("job queue", () => {
     expect(await jobRow(id)).toMatchObject({ status: "leased", attempts: 1 });
   });
 
-  test("release by another worker is lost", async () => {
+  test("release by another session is lost", async () => {
     const { id } = await enqueue(db, "ping", { message: "x" }, at());
-    const job = await claimOne(w1);
-    expect(await release(db, id, job.leaseToken, "quota", { ...at(), workerId: w2 })).toBe("lost");
-    expect(await jobRow(id)).toMatchObject({ status: "leased", attempts: 1, leasedBy: w1 });
+    const holder = await sessionFor(db, w1, ["job:ping"], at());
+    const [job] = (await claimLeases(db, holder, ["job:ping"], [], 1, 60, at())).jobs;
+    if (!job) throw new Error("expected a claimable job");
+    const other = await sessionFor(db, w1, ["job:ping"], at());
+    const guard = { ...at(), sessionId: other.id };
+    expect(await release(db, id, job.leaseToken, "quota", guard)).toBe("lost");
+    expect(await complete(db, id, job.leaseToken, { echoed: "x", at: "now" }, noop, guard)).toBe(
+      "lost",
+    );
+    expect(await fail(db, id, job.leaseToken, "boom", guard)).toBe("lost");
+    expect(await jobRow(id)).toMatchObject({
+      status: "leased",
+      attempts: 1,
+      leasedBySession: holder.id,
+    });
   });
 
   test("max attempts ends in failed with last error", async () => {

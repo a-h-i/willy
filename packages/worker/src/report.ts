@@ -1,6 +1,5 @@
 import { WORKER_REPORT_MAX_MESSAGE, type WorkerReport } from "@willy/shared";
 import type { Logger } from "@willy/shared/log";
-import type { ApiClient } from "./client";
 import type { CooldownEvent } from "./cooldowns";
 import type { LlmProblem } from "./llm/capabilities";
 
@@ -32,7 +31,7 @@ export function startupReports(
 
 /** Sends each report in turn, each bounded by `timeoutMs` and `signal`; a failed send is logged at warn and skipped. */
 export async function sendReports(
-  client: Pick<ApiClient, "report">,
+  send: (report: WorkerReport, signal: AbortSignal) => Promise<void>,
   reports: WorkerReport[],
   log: Logger,
   { signal, timeoutMs = REPORT_TIMEOUT_MS }: { signal?: AbortSignal; timeoutMs?: number } = {},
@@ -40,7 +39,7 @@ export async function sendReports(
   for (const report of reports) {
     try {
       const bound = AbortSignal.timeout(timeoutMs);
-      await client.report(report, signal ? AbortSignal.any([signal, bound]) : bound);
+      await send(report, signal ? AbortSignal.any([signal, bound]) : bound);
     } catch (err) {
       log.warn({ err, kind: report.kind }, "sending a report failed");
     }

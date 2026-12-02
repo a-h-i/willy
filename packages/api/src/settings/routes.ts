@@ -1,6 +1,6 @@
 import { createRoute, type z } from "@hono/zod-openapi";
 import {
-  isWorkerActive,
+  JOBS,
   LeadSettingsSchema,
   LlmSettingsSchema,
   type LlmStatus,
@@ -9,11 +9,12 @@ import {
   modelCapability,
   RankingWeightsSchema,
 } from "@willy/shared";
-import { and, count, eq } from "drizzle-orm";
+import { and, count, eq, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
-import { jobs, workers } from "../db/schema";
+import { jobs, workerSessions, workers } from "../db/schema";
 import { ErrorSchema, invalidRequestResponse, newRouter } from "../http";
 import { llmResolver } from "../llm/resolve";
+import { liveSession } from "../workers/live";
 import {
   bumpRankEpoch,
   getLeadSettings,
@@ -32,6 +33,8 @@ const body = <T extends z.ZodType>(schema: T) => ({
   content: { "application/json": { schema } },
   required: true as const,
 });
+
+const QUALIFY_FIT = `job:${JOBS.qualify_fit.type}`;
 
 const getRankingRoute = createRoute({
   method: "get",
@@ -79,11 +82,11 @@ const getLlmStatusRoute = createRoute({
   method: "get",
   path: "/settings/llm/status",
   responses: {
-    200: json("Queued fits and the active workers offering the model", LlmStatusSchema),
+    200: json("Queued fits and the live sessions offering the model", LlmStatusSchema),
   },
 });
 
-/** Queued fits and how many active workers can serve the qualify task. */
+/** Queued fits and how many live sessions can serve the qualify task. */
 async function llmStatus(db: Db, now: Date): Promise<LlmStatus> {
   const settings = await getLlmSettings(db);
   const { qualify } = settings;
@@ -93,18 +96,15 @@ async function llmStatus(db: Db, now: Date): Promise<LlmStatus> {
     .where(and(eq(jobs.type, "qualify_fit"), eq(jobs.status, "queued")));
   const resolver = llmResolver(settings);
   const requirement = llmTaskRequirement("qualify");
-  const active = (
-    await db
-      .select({
-        capabilities: workers.capabilities,
-        prompts: workers.prompts,
-        lastSeenAt: workers.lastSeenAt,
-        revokedAt: workers.revokedAt,
-      })
-      .from(workers)
-  ).filter((w) => isWorkerActive(w, now));
-  const offeredBy = active.filter((w) =>
-    resolver.servableTasks(w.capabilities, w.prompts).includes(requirement),
+  const fitSessions = await db
+    .select({ capabilities: workerSessions.capabilities, prompts: workerSessions.prompts })
+    .from(workerSessions)
+    .innerJoin(workers, eq(workers.id, workerSessions.workerId))
+    .where(
+      and(liveSession(now), sql`${workerSessions.capabilities} @> ARRAY[${QUALIFY_FIT}]::text[]`),
+    );
+  const offeredBy = fitSessions.filter((s) =>
+    resolver.servableTasks(s.capabilities, s.prompts).includes(requirement),
   ).length;
   return { qualify: { model: qualify.model, queuedFits: queued?.n ?? 0, offeredBy } };
 }

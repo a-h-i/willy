@@ -3,12 +3,13 @@ import { join } from "node:path";
 import { DEFAULT_LLM_SETTINGS, type LlmStatus, type ResolvedLlmTask } from "@willy/shared";
 import { eq, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
-import { companies, jobs, services, settings, workers } from "../src/db/schema";
+import { companies, jobs, services, settings } from "../src/db/schema";
 import { enqueue, reapExpired } from "../src/jobs/queue";
 import { llmResolver } from "../src/llm/resolve";
 import { enqueueFit } from "../src/qualify/enqueue";
+import { closeSession } from "../src/workers/sessions";
 import { createWorkerToken } from "../src/workers/tokens";
-import { claimFor, QUALIFY_PROMPT, testApp, workerApi } from "./helpers";
+import { claimFor, QUALIFY_PROMPT, sessionFor, testApp } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
@@ -95,7 +96,6 @@ async function oldShapeFit(status: "queued" | "leased", key: string, serviceId: 
       ? {
           leaseToken: crypto.randomUUID(),
           leaseExpiresAt: new Date(t.getTime() + 60_000),
-          leasedBy: workerId,
           attempts: 1,
         }
       : {};
@@ -284,55 +284,27 @@ describe("LLM task resolved at lease time", () => {
     expect(claimed[0]?.llm).toEqual(RESOLVED);
   });
 
-  test("llm status counts queued fits and active workers offering the model with its prompt", async () => {
+  test("offeredBy counts live sessions that declare job:qualify_fit, hold the resolved model and identified the prompt", async () => {
     const serviceId = await hartford();
     await lomanFit(serviceId, 0, "loman.example");
     await lomanFit(serviceId, 0, "charley.example");
-    const other = await createWorkerToken(db, "other-model");
-    await db
-      .update(workers)
-      .set({ capabilities: ["llm:ollama:llama3.3:70b", "job:qualify_fit"], lastSeenAt: new Date() })
-      .where(eq(workers.id, other.id));
     const status = async () =>
       (await (await send("GET", "/settings/llm/status")).json()) as LlmStatus;
+    const prompts = [QUALIFY_PROMPT];
 
     expect(await status()).toEqual({
       qualify: { model: "qwen3:32b", queuedFits: 2, offeredBy: 0 },
     });
 
-    const happy = await createWorkerToken(db, "happy");
-    const noPrompt = await workerApi(app, happy.token, { capabilities: LLM_CAPS }).claim();
-    expect(noPrompt.status).toBe(200);
-    expect(await noPrompt.json()).toEqual([]);
+    await sessionFor(db, workerId, ["llm:ollama:llama3.3:70b", "job:qualify_fit"], { prompts });
+    await sessionFor(db, workerId, LLM_CAPS);
+    await sessionFor(db, workerId, ["llm:ollama:qwen3:32b"], { prompts });
+    const ended = await sessionFor(db, workerId, LLM_CAPS, { prompts });
+    await closeSession(db, workerId, ended.id, new Date());
     expect((await status()).qualify.offeredBy).toBe(0);
 
-    const biff = await createWorkerToken(db, "biff");
-    const res = await workerApi(app, biff.token, {
-      capabilities: ["llm:ollama:qwen3:32b"],
-      prompts: [QUALIFY_PROMPT],
-    }).claim();
-    expect(res.status).toBe(200);
-    expect((await status()).qualify.offeredBy).toBe(1);
-
-    const revoked = await createWorkerToken(db, "revoked");
-    const stale = await createWorkerToken(db, "stale");
-    await db
-      .update(workers)
-      .set({
-        capabilities: LLM_CAPS,
-        prompts: [QUALIFY_PROMPT],
-        lastSeenAt: new Date(),
-        revokedAt: new Date(),
-      })
-      .where(eq(workers.id, revoked.id));
-    await db
-      .update(workers)
-      .set({
-        capabilities: LLM_CAPS,
-        prompts: [QUALIFY_PROMPT],
-        lastSeenAt: new Date(Date.now() - 11 * 60_000),
-      })
-      .where(eq(workers.id, stale.id));
-    expect((await status()).qualify.offeredBy).toBe(1);
+    await sessionFor(db, workerId, LLM_CAPS, { prompts });
+    await sessionFor(db, workerId, LLM_CAPS, { prompts });
+    expect((await status()).qualify.offeredBy).toBe(2);
   });
 });
