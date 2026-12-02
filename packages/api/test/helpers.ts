@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import type { BasePrompt, Capability, ClaimedJob, JobType } from "@willy/shared";
+import type { BasePrompt, Capability, ClaimedJob, IdentifyRequest, JobType } from "@willy/shared";
 import { createLogger, type Logger, silentLogger } from "@willy/shared/log";
 import { sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
@@ -23,6 +23,32 @@ export const QUALIFY_PROMPT: BasePrompt = {
   task: "qualify",
   version: "qualify-v2",
   template: "Score {{company}} for {{service}}.",
+};
+
+/** An identify body for a worker with every lane, the qualify prompt and one lane off. */
+export const IDENTIFY: IdentifyRequest = {
+  protocolVersion: 1,
+  buildVersion: "0.1.0",
+  instance: "salesman-box:4242",
+  capabilities: [
+    "net",
+    "tool:httpx",
+    "job:ping",
+    "job:qualify_fit",
+    "llm:ollama:qwen3:14b",
+    "cred:github",
+  ],
+  lanes: [
+    {
+      lane: "deterministic",
+      limit: 10,
+      capabilities: ["net", "tool:httpx", "job:ping", "job:qualify_fit"],
+    },
+    { lane: "local_llm", limit: 1, capabilities: ["llm:ollama:qwen3:14b"] },
+    { lane: "remote_llm", limit: 0, capabilities: [] },
+    { lane: "metered_api", limit: 4, capabilities: ["cred:github"] },
+  ],
+  prompts: [QUALIFY_PROMPT],
 };
 
 /** A debug-level logger and the records written to it. */
@@ -126,6 +152,7 @@ export async function testApp(
     now?: () => Date;
     allowedHosts?: string[];
     leaseSeconds?: number;
+    heartbeatSeconds?: number;
     logger?: Logger;
     issues?: IssueRecorder;
     metrics?: boolean;
@@ -144,6 +171,7 @@ export async function testApp(
     now: opts.now,
     allowedHosts: opts.allowedHosts,
     leaseSeconds: opts.leaseSeconds,
+    heartbeatSeconds: opts.heartbeatSeconds,
     logger: opts.logger,
     issues: opts.issues,
     metrics: opts.metrics,

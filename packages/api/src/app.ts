@@ -28,6 +28,7 @@ import { sourceRoutes } from "./sources/routes";
 import type { ObjectStore } from "./storage/store";
 import { userRoutes } from "./users/routes";
 import { workerRoutes } from "./workers/routes";
+import { sessionRoutes } from "./workers/session-routes";
 
 /** Paths that answer without a session (`/metrics` only when enabled); worker routes have their own auth. */
 export const PUBLIC_PATHS: ReadonlySet<string> = new Set([
@@ -64,6 +65,7 @@ export interface AppDeps {
   webOrigin?: string;
   allowedHosts?: string[];
   leaseSeconds?: number;
+  heartbeatSeconds?: number;
   logger?: Logger;
   issues?: IssueRecorder;
   metrics?: boolean;
@@ -80,6 +82,7 @@ export function createApp({
   webOrigin,
   allowedHosts: hosts,
   leaseSeconds,
+  heartbeatSeconds,
   logger = silentLogger,
   issues = noIssues,
   metrics = false,
@@ -149,6 +152,7 @@ export function createApp({
     )
     .route("/", userRoutes(db, now, { passwordCost, passwords, throttle, secure }))
     .route("/", workerRoutes(db, now, { issues }))
+    .route("/", sessionRoutes(db, now, { heartbeatSeconds, leaseSeconds, logger, issues }))
     .route("/", serviceRoutes(db, now))
     .route("/", leadRoutes(db, now))
     .route("/", entryRoutes(db, now, { storage, issues }))

@@ -2,6 +2,7 @@ import { isWorkerActive, type WorkerInfo, type WorkerToken } from "@willy/shared
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { workers } from "../db/schema";
+import { endSessionsOf } from "./sessions";
 
 export interface AuthenticatedWorker {
   id: string;
@@ -59,14 +60,21 @@ export async function authenticateWorker(
   return row ?? null;
 }
 
-/** Revokes the worker, keeping the first revocation time; false when it does not exist. */
-export async function revokeWorker(db: Db, id: string): Promise<boolean> {
-  const rows = await db
-    .update(workers)
-    .set({ revokedAt: sql`coalesce(${workers.revokedAt}, now())` })
-    .where(eq(workers.id, id))
-    .returning({ id: workers.id });
-  return rows.length > 0;
+/** Revokes the worker, keeping the first revocation time, and ends its live sessions; null when it does not exist. */
+export async function revokeWorker(
+  db: Db,
+  id: string,
+  now: Date,
+): Promise<{ sessionsEnded: number } | null> {
+  return db.transaction(async (tx) => {
+    const rows = await tx
+      .update(workers)
+      .set({ revokedAt: sql`coalesce(${workers.revokedAt}, ${now.toISOString()}::timestamptz)` })
+      .where(eq(workers.id, id))
+      .returning({ id: workers.id });
+    if (rows.length === 0) return null;
+    return { sessionsEnded: await endSessionsOf(tx, id, now) };
+  });
 }
 
 export async function listWorkers(db: Db, now: Date): Promise<WorkerInfo[]> {

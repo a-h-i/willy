@@ -9,6 +9,7 @@ import { bodyLimit } from "hono/body-limit";
 import type { Db } from "../db/client";
 import { ErrorSchema, invalidRequestResponse, newRouter, type SessionEnv } from "../http";
 import { type IssueRecorder, noIssues } from "../issues/record";
+import { recordWorkerSessionsEnded, WorkerSessionEnd } from "../metrics";
 import { type WorkerEnv, workerAuth } from "./auth";
 import { createWorkerToken, listWorkers, revokeWorker, WorkerNameTakenError } from "./tokens";
 
@@ -96,7 +97,15 @@ export function workerRoutes(
 
     .openapi(revokeWorkerRoute, async (c) => {
       const { id } = c.req.valid("param");
-      if (!(await revokeWorker(db, id))) return c.json({ error: "not_found" }, 404);
+      const revoked = await revokeWorker(db, id, now());
+      if (!revoked) return c.json({ error: "not_found" }, 404);
+      if (revoked.sessionsEnded > 0) {
+        recordWorkerSessionsEnded(WorkerSessionEnd.Revoked, revoked.sessionsEnded);
+        c.var.log.info(
+          { workerId: id, sessionsEnded: revoked.sessionsEnded },
+          "worker sessions ended by revoke",
+        );
+      }
       return c.body(null, 204);
     });
 

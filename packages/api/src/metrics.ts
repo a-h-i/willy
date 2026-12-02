@@ -8,11 +8,13 @@ import {
   TransitionActorSchema,
 } from "@willy/shared";
 import type { Logger } from "@willy/shared/log";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import type { MiddlewareHandler } from "hono";
 import { routePath } from "hono/route";
 import { Counter, Gauge, Histogram, Registry } from "prom-client";
 import type { Db } from "./db/client";
+import { workerSessions, workers } from "./db/schema";
+import { liveSession, type SessionEndReason } from "./workers/sessions";
 
 export const JobOutcome = {
   Done: "done",
@@ -44,6 +46,22 @@ export const AttachmentState = {
   Deleting: "deleting",
 } as const;
 export type AttachmentState = (typeof AttachmentState)[keyof typeof AttachmentState];
+
+export const WorkerSessionEnd = {
+  Closed: "closed",
+  Revoked: "revoked",
+  Expired: "expired",
+} as const satisfies Record<string, SessionEndReason>;
+export type WorkerSessionEnd = (typeof WorkerSessionEnd)[keyof typeof WorkerSessionEnd];
+
+export const ProtocolRejection = {
+  WrongPhase: "wrong_phase",
+  UnsupportedVersion: "unsupported_version",
+  UnknownSession: "unknown_session",
+  SessionExpired: "session_expired",
+  UndeclaredCapability: "undeclared_capability",
+} as const;
+export type ProtocolRejection = (typeof ProtocolRejection)[keyof typeof ProtocolRejection];
 
 const GAUGED_STATUSES = ["queued", "leased"] as const satisfies readonly JobStatus[];
 
@@ -125,6 +143,26 @@ const sessionsGauge = new Gauge({
   registers: [registry],
 });
 
+const workerSessionsGauge = new Gauge({
+  name: "willy_worker_sessions",
+  help: "Live worker sessions",
+  registers: [registry],
+});
+
+const workerSessionsEnded = new Counter({
+  name: "willy_worker_sessions_ended_total",
+  help: "Worker sessions that ended, by reason",
+  labelNames: ["reason"],
+  registers: [registry],
+});
+
+const protocolRejections = new Counter({
+  name: "willy_worker_protocol_rejections_total",
+  help: "Worker requests refused by the protocol, by reason",
+  labelNames: ["reason"],
+  registers: [registry],
+});
+
 export const isJobType = (type: string): type is JobType => Object.hasOwn(JOBS, type);
 
 /** Counts one ended job attempt. */
@@ -142,6 +180,14 @@ export function recordEntry(action: EntryAction): void {
 
 export function recordObjectDeletes(outcome: ObjectDeleteOutcome, count: number): void {
   if (count > 0) objectsDeleted.inc({ outcome }, count);
+}
+
+export function recordWorkerSessionsEnded(reason: WorkerSessionEnd, count: number): void {
+  if (count > 0) workerSessionsEnded.inc({ reason }, count);
+}
+
+export function recordProtocolRejection(reason: ProtocolRejection): void {
+  protocolRejections.inc({ reason });
 }
 
 export function recordIssueMetric(level: IssueLevel, source: IssueSource): void {
@@ -202,6 +248,12 @@ export async function metricsText(db: Db, logger: Logger): Promise<string> {
   const [live] = await db.execute<{ count: number }>(sql`
     SELECT count(*)::int AS count FROM sessions WHERE expires_at > now()`);
   sessionsGauge.set(live?.count ?? 0);
+  const [liveWorkers] = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(workerSessions)
+    .innerJoin(workers, eq(workers.id, workerSessions.workerId))
+    .where(liveSession(new Date()));
+  workerSessionsGauge.set(liveWorkers?.count ?? 0);
   return registry.metrics();
 }
 

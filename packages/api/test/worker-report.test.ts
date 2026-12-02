@@ -142,7 +142,7 @@ describe("POST /workers/report", () => {
     expect((await app.request("/workers/report", report("wly_nope", missingTool))).status).toBe(
       401,
     );
-    await revokeWorker(db, id);
+    await revokeWorker(db, id, new Date());
     expect((await app.request("/workers/report", report(token, missingTool))).status).toBe(401);
     expect(await rows(db)).toEqual([]);
   });

@@ -9,10 +9,12 @@ import { errorMessage, type IssueRecorder, noIssues, recordExpiredLeases } from 
 import { sweepIssues } from "./issues/sweep";
 import { type EndedAttempt, enqueue, JobValidationError, reapExpired, type Tx } from "./jobs/queue";
 import { sweepLeadRanks } from "./leads/rank-sweep";
+import { recordWorkerSessionsEnded, WorkerSessionEnd } from "./metrics";
 import { sweepSettledFits } from "./qualify/sweep";
 import { sweepRules } from "./rules/sweep";
 import { SOURCE_RUN_PRIORITY } from "./sources/repo";
 import type { ObjectStore } from "./storage/store";
+import { sweepWorkerSessions } from "./workers/sessions";
 
 /** Advisory lock key held by the instance that runs a tick. */
 export const SCHEDULER_LOCK_KEY = 7_340_051;
@@ -33,6 +35,8 @@ export interface TickResult {
   refreshed: number;
   expired: EndedAttempt[];
   invalidSources: InvalidSource[];
+  sessionsExpired: number;
+  sessionsPruned: number;
 }
 
 interface QueuedSource {
@@ -112,18 +116,29 @@ export async function tick(db: Db, now: Date, logger: Logger = silentLogger): Pr
       sql`SELECT pg_try_advisory_xact_lock(${SCHEDULER_LOCK_KEY}::bigint) AS locked`,
     );
     if (!lock?.locked) {
-      const idle = { sourcesQueued: 0, reaped: 0, refreshed: 0, expired: [], invalidSources: [] };
+      const idle = {
+        sourcesQueued: 0,
+        reaped: 0,
+        refreshed: 0,
+        expired: [],
+        invalidSources: [],
+        sessionsExpired: 0,
+        sessionsPruned: 0,
+      };
       return { result: idle, queued: [] };
     }
+    const swept = await sweepWorkerSessions(tx, now);
     const sources = await queueDueSources(tx, now);
-    const expired = await reapExpired(tx, { now });
     const refreshed = await refreshStaleCompanies(tx, now);
+    const expired = await reapExpired(tx, { now });
     const result: TickResult = {
       sourcesQueued: sources.queued.length,
       reaped: expired.length,
       refreshed,
       expired,
       invalidSources: sources.invalid,
+      sessionsExpired: swept.expired,
+      sessionsPruned: swept.pruned,
     };
     return { result, queued: sources.queued };
   });
@@ -205,7 +220,13 @@ export function startScheduler(
     running = true;
     try {
       const at = now();
-      await recordTick(issues, await tick(db, at, logger));
+      const ticked = await tick(db, at, logger);
+      await recordTick(issues, ticked);
+      const { sessionsExpired, sessionsPruned } = ticked;
+      recordWorkerSessionsEnded(WorkerSessionEnd.Expired, sessionsExpired);
+      if (sessionsExpired > 0 || sessionsPruned > 0) {
+        logger.debug({ sessionsExpired, sessionsPruned }, "worker session sweep");
+      }
       const swept = await runSweeps(db, at, issues, { storage });
       if (swept.attachmentsDeleted > 0) {
         logger.debug({ attachmentsDeleted: swept.attachmentsDeleted }, "attachment sweep");

@@ -3,8 +3,9 @@ import { noNul } from "./accounts";
 import { type Capability, CapabilitySchema } from "./capabilities";
 import { CandidateSchema } from "./companies";
 import { DossierSchema, FitOutputSchema } from "./fits";
-import { BasePromptSchema, type LlmTask, llmTaskRequirement, ResolvedLlmTaskSchema } from "./llm";
+import { type LlmTask, llmTaskRequirement, ResolvedLlmTaskSchema } from "./llm";
 import { SourceConfigSchemas } from "./plugins";
+import { BasePromptsSchema } from "./protocol";
 import { PageKindSchema, SignalSchema } from "./signals";
 
 const SignalsSchema = z.array(SignalSchema).max(500);
@@ -138,11 +139,7 @@ export const ClaimRequestSchema = z.object({
   capabilities: z.array(CapabilitySchema),
   max: z.number().int().min(1).max(10),
   waitSeconds: z.number().int().min(0).max(30),
-  prompts: z
-    .array(BasePromptSchema)
-    .max(10)
-    .refine((ps) => new Set(ps.map((p) => p.task)).size === ps.length, "duplicate task")
-    .default([]),
+  prompts: BasePromptsSchema.default([]),
 });
 export type ClaimRequest = z.infer<typeof ClaimRequestSchema>;
 

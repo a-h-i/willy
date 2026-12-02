@@ -117,7 +117,7 @@ An upload URL lets whoever holds it write an object of any size and type at that
 
 ## Logs and metrics
 
-The API and the worker log JSON, one record per line. `WILLY_LOG_LEVEL` sets the level (default `info`) and `WILLY_LOG_FORMAT=pretty` prints readable lines for the terminal. Set `WILLY_METRICS=1` on the API to serve Prometheus metrics at `GET /metrics`: `willy_http_requests_total`, `willy_http_request_duration_seconds`, `willy_jobs_finished_total`, `willy_jobs`, `willy_lead_transitions_total`, `willy_issues_recorded_total`, `willy_sign_ins_total` (by outcome), `willy_entries_total` (created or deleted), `willy_attachment_objects_deleted_total` (deleted or failed), `willy_attachments` (by state) and `willy_sessions` (sessions not yet expired).
+The API and the worker log JSON, one record per line. `WILLY_LOG_LEVEL` sets the level (default `info`) and `WILLY_LOG_FORMAT=pretty` prints readable lines for the terminal. Set `WILLY_METRICS=1` on the API to serve Prometheus metrics at `GET /metrics`: `willy_http_requests_total`, `willy_http_request_duration_seconds`, `willy_jobs_finished_total`, `willy_jobs`, `willy_lead_transitions_total`, `willy_issues_recorded_total`, `willy_sign_ins_total` (by outcome), `willy_entries_total` (created or deleted), `willy_attachment_objects_deleted_total` (deleted or failed), `willy_attachments` (by state), `willy_sessions` (sessions not yet expired), `willy_worker_sessions` (live worker sessions), `willy_worker_sessions_ended_total` (by reason) and `willy_worker_protocol_rejections_total` (by reason).
 
 At start the worker reports a warning to the API (`POST /workers/report`) for each enrichment tool it did not find and each LLM provider that is unreachable or lists no models; they appear under System, Issues.
 

@@ -176,6 +176,13 @@
       "when": 1796223595416,
       "tag": "0024_workers_active_name",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1796230980777,
+      "tag": "0025_worker_sessions",
+      "breakpoints": true
     }
   ]
 }

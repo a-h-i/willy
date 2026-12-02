@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { allowedHosts } from "../src/config";
 import { createWorkerToken } from "../src/workers/tokens";
-import { testApp } from "./helpers";
+import { IDENTIFY, testApp } from "./helpers";
 
 const claim = (token: string, host: string) => ({
   method: "POST",
@@ -57,6 +57,28 @@ describe("host allowlist", () => {
     });
     expect(res.status).toBe(409);
     expect(await res.json()).toEqual({ error: "lease_lost" });
+  });
+
+  test("identify and close answer on any host with a token", async () => {
+    const { app, db } = await testApp();
+    const { token } = await createWorkerToken(db, "remote");
+    const headers = {
+      host: "willy.lan:8787",
+      authorization: `Bearer ${token}`,
+      "content-type": "application/json",
+    };
+    const opened = await app.request("/workers/session", {
+      method: "POST",
+      headers,
+      body: JSON.stringify(IDENTIFY),
+    });
+    expect(opened.status).toBe(201);
+    const { sessionId } = (await opened.json()) as { sessionId: string };
+    const closed = await app.request(`/workers/session/${sessionId}`, {
+      method: "DELETE",
+      headers,
+    });
+    expect(closed.status).toBe(204);
   });
 
   test("WILLY_ALLOWED_HOSTS entries pass, with their port when one is given", async () => {

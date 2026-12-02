@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { type Rule, type Service, signalKey } from "@willy/shared";
 import { silentLogger } from "@willy/shared/log";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import {
   attachments,
@@ -16,6 +16,7 @@ import {
   signals,
   sources,
   users,
+  workerSessions,
 } from "../src/db/schema";
 import { objectKey } from "../src/entries/attachments";
 import { issueRecorder } from "../src/issues/record";
@@ -23,8 +24,9 @@ import { enqueue } from "../src/jobs/queue";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { runSweeps, SCHEDULER_LOCK_KEY, startScheduler, tick } from "../src/scheduler";
 import { updateService } from "../src/services/repo";
+import { openSession } from "../src/workers/sessions";
 import { createWorkerToken } from "../src/workers/tokens";
-import { captureLogs, claimFor, resetDb, seedUser, testDb } from "./helpers";
+import { captureLogs, claimFor, IDENTIFY, resetDb, seedUser, testDb } from "./helpers";
 import { type MemoryStore, memoryStore } from "./memory-store";
 
 let db: Db;
@@ -164,6 +166,47 @@ describe("tick", () => {
     const [job] = await db.select().from(jobs).where(eq(jobs.id, id));
     expect(job?.status).toBe("queued");
     expect(job?.lastError).toBe("lease expired");
+  });
+
+  test("the tick marks a session past expires_at ended as expired", async () => {
+    const { id } = await createWorkerToken(db, "w1");
+    const stale = await openSession(db, id, IDENTIFY, at(-121_000));
+    const live = await openSession(db, id, IDENTIFY, at(-60_000));
+    if (stale === "revoked" || live === "revoked") throw new Error("session not opened");
+
+    expect(await tick(db, t, silentLogger)).toMatchObject({
+      sessionsExpired: 1,
+      sessionsPruned: 0,
+    });
+
+    const rows = await db
+      .select({ id: workerSessions.id, endReason: workerSessions.endReason })
+      .from(workerSessions)
+      .where(isNotNull(workerSessions.endedAt));
+    expect(rows).toEqual([{ id: stale.id, endReason: "expired" }]);
+  });
+
+  test("the tick deletes sessions ended over a day ago and keeps one ended 23 hours ago", async () => {
+    const { id } = await createWorkerToken(db, "w1");
+    const ended = async (agoMs: number) => {
+      const opened = await openSession(db, id, IDENTIFY, at(-agoMs - 1_000));
+      if (opened === "revoked") throw new Error("session not opened");
+      await db
+        .update(workerSessions)
+        .set({ endedAt: at(-agoMs), endReason: "closed" })
+        .where(eq(workerSessions.id, opened.id));
+      return opened.id;
+    };
+    await ended(25 * 60 * 60_000);
+    const recent = await ended(23 * 60 * 60_000);
+
+    expect(await tick(db, t, silentLogger)).toMatchObject({
+      sessionsExpired: 0,
+      sessionsPruned: 1,
+    });
+
+    const kept = await db.select({ id: workerSessions.id }).from(workerSessions);
+    expect(kept).toEqual([{ id: recent }]);
   });
 
   test("stale companies are refreshed once per day, at most 50", async () => {

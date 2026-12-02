@@ -10,6 +10,7 @@ import type {
   PageKind,
   Rule,
   RuleMatch,
+  SessionLane,
   Signal,
   SignalStrength,
   SourceConfig,
@@ -82,6 +83,34 @@ export const workers = pgTable(
     revokedAt: timestamptz("revoked_at"),
   },
   (t) => [uniqueIndex("workers_active_name_idx").on(t.name).where(sql`${t.revokedAt} IS NULL`)],
+);
+
+export type SessionEndReason = "closed" | "revoked" | "expired";
+
+/** One running worker process, opened by identify under a worker token. */
+export const workerSessions = pgTable(
+  "worker_sessions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    workerId: uuid("worker_id")
+      .notNull()
+      .references(() => workers.id),
+    protocolVersion: integer("protocol_version").notNull(),
+    buildVersion: text("build_version").notNull(),
+    instance: text("instance").notNull(),
+    capabilities: text("capabilities").array().notNull(),
+    lanes: jsonb("lanes").$type<SessionLane[]>().notNull(),
+    prompts: jsonb("prompts").$type<BasePrompt[]>().notNull(),
+    createdAt: timestamptz("created_at").notNull(),
+    lastHeartbeatAt: timestamptz("last_heartbeat_at").notNull(),
+    expiresAt: timestamptz("expires_at").notNull(),
+    endedAt: timestamptz("ended_at"),
+    endReason: text("end_reason").$type<SessionEndReason>(),
+  },
+  (t) => [
+    index("worker_sessions_worker_id_idx").on(t.workerId),
+    index("worker_sessions_expires_at_idx").on(t.expiresAt),
+  ],
 );
 
 export const jobs = pgTable(

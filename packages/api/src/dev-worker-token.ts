@@ -1,9 +1,9 @@
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { loadConfig } from "./config";
 import { createDb, type Db } from "./db/client";
 import { workers } from "./db/schema";
-import { authenticateWorker, createWorkerToken } from "./workers/tokens";
+import { authenticateWorker, createWorkerToken, revokeWorker } from "./workers/tokens";
 
 const LOCAL_NAME = "local";
 const TOKEN_KEY = "WILLY_WORKER_TOKEN";
@@ -33,10 +33,11 @@ export async function ensureLocalWorkerToken(db: Db, envFile: string): Promise<s
     const worker = await authenticateWorker(db, stored);
     if (worker?.name === LOCAL_NAME) return stored;
   }
-  await db
-    .update(workers)
-    .set({ revokedAt: sql`now()` })
+  const active = await db
+    .select({ id: workers.id })
+    .from(workers)
     .where(and(eq(workers.name, LOCAL_NAME), isNull(workers.revokedAt)));
+  for (const { id } of active) await revokeWorker(db, id, new Date());
   const { token } = await createWorkerToken(db, LOCAL_NAME);
   storeToken(envFile, token);
   return token;

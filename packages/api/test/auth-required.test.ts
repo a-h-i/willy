@@ -23,6 +23,8 @@ const WORKER_ROUTES = [
   "POST /jobs/{id}/fail",
   "POST /jobs/{id}/release",
   "POST /workers/report",
+  "POST /workers/session",
+  "DELETE /workers/session/{id}",
 ];
 
 type Anon = Awaited<ReturnType<typeof testApp>>["anon"];

@@ -4,10 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
-import { workers } from "../src/db/schema";
+import { workerSessions, workers } from "../src/db/schema";
 import { ensureLocalWorkerToken } from "../src/dev-worker-token";
+import { openSession } from "../src/workers/sessions";
 import { authenticateWorker } from "../src/workers/tokens";
-import { testApp } from "./helpers";
+import { IDENTIFY, testApp } from "./helpers";
 
 let db: Db;
 let dir: string;
@@ -61,6 +62,20 @@ describe("ensureLocalWorkerToken", () => {
     writeFileSync(envFile, "OTHER=1\n", { mode: 0o644 });
     await ensureLocalWorkerToken(db, envFile);
     expect(statSync(envFile).mode & 0o777).toBe(0o600);
+  });
+
+  test("replacing the local token ends the old token's sessions", async () => {
+    const first = await ensureLocalWorkerToken(db, envFile);
+    const worker = await authenticateWorker(db, first);
+    if (!worker) throw new Error("local worker missing");
+    await openSession(db, worker.id, IDENTIFY, new Date());
+    rmSync(envFile);
+    await ensureLocalWorkerToken(db, envFile);
+    const rows = await db
+      .select({ endedAt: workerSessions.endedAt, endReason: workerSessions.endReason })
+      .from(workerSessions)
+      .where(eq(workerSessions.workerId, worker.id));
+    expect(rows).toEqual([{ endedAt: expect.any(Date), endReason: "revoked" }]);
   });
 
   test("a revoked local worker is replaced", async () => {
