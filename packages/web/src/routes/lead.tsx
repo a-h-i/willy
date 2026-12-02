@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useParams } from "@tanstack/react-router";
+import { Link, useParams } from "@tanstack/react-router";
 import type {
   CitationView,
   FitView,
@@ -13,26 +13,27 @@ import { useState } from "react";
 import { guarded } from "../api";
 import { useClient } from "../client-context";
 import { isHttpUrl, twoDecimals } from "../format";
-import { ExternalLink } from "../ui/external-link";
+import { DetailsCard } from "../lead/details-card";
+import { LeadHeader } from "../lead/header";
+import { LifecycleBar } from "../lead/lifecycle-bar";
+import { nextStates } from "../lead/next-states";
 import {
-  citationParts,
-  renderSignalValue,
-  SIGNAL_LABELS,
-  SKIP_REASONS,
-  STATUS_LABELS,
-} from "./signal-render";
+  AttachmentsPlaceholder,
+  ContactsPlaceholder,
+  DraftsPlaceholder,
+} from "../lead/placeholders";
+import { StatusLog } from "../lead/status-log";
+import { useStatusChange } from "../leads/status-change";
+import { buttonClass } from "../ui/button";
+import { Card } from "../ui/card";
+import { ExternalLink } from "../ui/external-link";
+import { citationParts, renderSignalValue, SIGNAL_LABELS, SKIP_REASONS } from "./signal-render";
 
 function skipLines(result: RequalifyResult): string[] {
   return result.skipped.map((s) => `${s.service}: ${SKIP_REASONS[s.reason]}`);
 }
 
 type Flag = (key: string, flagged: boolean) => void;
-
-const REASON_TEXT = {
-  below_cutoff: "below cutoff",
-  llm_disqualified: "LLM disqualified",
-  no_service_passes: "no service passes",
-} as const;
 
 function SourceLink({ url }: { url: string }) {
   if (!isHttpUrl(url)) return <small className="muted">{url}</small>;
@@ -206,40 +207,18 @@ function SignalLine({ signal }: { signal: Signal }) {
   );
 }
 
-type Confirming = "disqualified" | "do_not_contact" | null;
-
-function Actions({ lead, onChanged }: { lead: LeadDetail; onChanged: () => Promise<void> }) {
+function Requalify({ lead, onChanged }: { lead: LeadDetail; onChanged: () => Promise<void> }) {
   const client = useClient();
-  const [confirming, setConfirming] = useState<Confirming>(null);
-  const [reason, setReason] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const param = { companyId: lead.company.id };
-
-  const move = (to: "disqualified" | "do_not_contact") =>
-    guarded(async () => {
-      setError(null);
-      const res = await client.leads[":companyId"].transitions.$post({
-        param,
-        json: { to, ...(reason.trim() && { reason: reason.trim() }) },
-      });
-      if (res.status === 409) {
-        const { error } = await res.json();
-        return setError(
-          error === "do_not_contact_permanent"
-            ? "This company is permanently do not contact."
-            : "The lead is already in that state.",
-        );
-      }
-      if (!res.ok) return setError("Could not change the status.");
-      setConfirming(null);
-      await onChanged();
-    }, setError);
 
   const requalify = () =>
     guarded(async () => {
       setError(null);
-      const res = await client.leads[":companyId"].requalify.$post({ param, json: {} });
+      const res = await client.leads[":companyId"].requalify.$post({
+        param: { companyId: lead.company.id },
+        json: {},
+      });
       if (res.status === 409) return setError("Re-qualifying is not allowed in this state.");
       if (!res.ok) return setError("Could not re-qualify the lead.");
       const result = (await res.json()) as RequalifyResult;
@@ -250,30 +229,11 @@ function Actions({ lead, onChanged }: { lead: LeadDetail; onChanged: () => Promi
   return (
     <>
       <div className="actions">
-        <button type="button" onClick={() => setConfirming("disqualified")}>
-          Not a fit
-        </button>
-        <button type="button" onClick={() => setConfirming("do_not_contact")}>
-          Do not contact
-        </button>
         <button type="button" onClick={requalify}>
           Re-qualify
         </button>
+        {lead.activeFitJobs.length > 0 && <span className="badge">re-qualify queued</span>}
       </div>
-      {confirming && (
-        <div className="row">
-          <label>
-            Reason
-            <input value={reason} onChange={(e) => setReason(e.target.value)} />
-          </label>
-          <button type="button" className="danger" onClick={() => move(confirming)}>
-            {confirming === "disqualified" ? "Confirm not a fit" : "Confirm do not contact"}
-          </button>
-          <button type="button" onClick={() => setConfirming(null)}>
-            Cancel
-          </button>
-        </div>
-      )}
       {notice && <p className="notice">{notice}</p>}
       {error && <p className="error">{error}</p>}
     </>
@@ -283,10 +243,12 @@ function Actions({ lead, onChanged }: { lead: LeadDetail; onChanged: () => Promi
 function LeadView({ id }: { id: string }) {
   const client = useClient();
   const queryClient = useQueryClient();
+  const { pending, sending } = useStatusChange();
   const [error, setError] = useState<string | null>(null);
 
   const lead = useQuery({
     queryKey: ["lead", id],
+    refetchOnWindowFocus: pending === null && !sending,
     queryFn: async () => {
       const res = await client.leads[":companyId"].$get({ param: { companyId: id } });
       if (res.status === 404) return null;
@@ -310,65 +272,77 @@ function LeadView({ id }: { id: string }) {
     }, setError);
 
   if (lead.isError) return <p className="error">Could not load the lead.</p>;
-  if (lead.data === null) return <p>Lead not found</p>;
+  if (lead.data === null) return <LeadNotFound />;
   const data = lead.data;
   if (!data) return null;
   const flags = Object.entries(data.flagCounts);
-  const reasonText = data.statusReason && REASON_TEXT[data.statusReason];
 
   return (
-    <section>
-      <h2>{data.company.name}</h2>
-      <p>
-        <ExternalLink href={`https://${data.company.domain}`}>{data.company.domain}</ExternalLink>
-      </p>
-      <p>
-        Status {STATUS_LABELS[data.status]}
-        {reasonText && ` (${reasonText})`}
-        {data.score !== null && ` · score ${data.score}`}
-        {data.activeFitJobs.length > 0 && <span className="badge">re-qualify queued</span>}
-      </p>
-      {data.breakdown.length > 0 && (
-        <ul className="breakdown">
-          {data.breakdown.map((f) => (
-            <li key={f.name}>
-              <strong>{f.name}</strong> {twoDecimals(f.value)}: {f.reason}
-            </li>
+    <div className="flex flex-col gap-6">
+      <LeadHeader lead={data} />
+      <LifecycleBar
+        segments={data.lifecycle}
+        next={nextStates(data.status)[0]}
+        probablyCold={data.probablyCold}
+        days={data.probablyColdDays}
+      />
+      <div className="flex flex-wrap items-start gap-6">
+        <div className="flex min-w-0 flex-[1_1_280px] flex-col gap-6">
+          <DetailsCard lead={data} />
+          <ContactsPlaceholder />
+        </div>
+        <StatusLog companyId={id} />
+        <AttachmentsPlaceholder />
+      </div>
+      <DraftsPlaceholder />
+
+      <div className="legacy">
+        <section>
+          {flags.length > 0 && (
+            <p className="muted">Wrong? marks: {flags.map(([t, n]) => `${t} ${n}`).join(", ")}</p>
+          )}
+          <Requalify lead={data} onChanged={refresh} />
+          {error && <p className="error">{error}</p>}
+
+          <h3>Fits</h3>
+          {data.fits.length === 0 && <p>No fits yet.</p>}
+          {data.fits.map((f) => (
+            <FitSection key={f.serviceSlug} fit={f} flag={flag} />
           ))}
-        </ul>
-      )}
-      {flags.length > 0 && (
-        <p className="muted">Wrong? marks: {flags.map(([t, n]) => `${t} ${n}`).join(", ")}</p>
-      )}
-      <Actions lead={data} onChanged={refresh} />
-      {error && <p className="error">{error}</p>}
 
-      <h3>Fits</h3>
-      {data.fits.length === 0 && <p>No fits yet.</p>}
-      {data.fits.map((f) => (
-        <FitSection key={f.serviceSlug} fit={f} flag={flag} />
-      ))}
+          <h3>Rules</h3>
+          {data.evaluations.map((e) => (
+            <Evaluation key={e.serviceSlug} evaluation={e} flag={flag} />
+          ))}
 
-      <h3>Rules</h3>
-      {data.evaluations.map((e) => (
-        <Evaluation key={e.serviceSlug} evaluation={e} flag={flag} />
-      ))}
+          <h3>Signals</h3>
+          {data.company.signals
+            .filter((g) => g.signals.length > 0)
+            .map((g) => (
+              <section key={g.step} aria-label={`${g.step} signals`}>
+                <h4>{g.step}</h4>
+                <ul>
+                  {g.signals.map((s, i) => (
+                    // biome-ignore lint/suspicious/noArrayIndexKey: signals can repeat
+                    <SignalLine key={i} signal={s} />
+                  ))}
+                </ul>
+              </section>
+            ))}
+        </section>
+      </div>
+    </div>
+  );
+}
 
-      <h3>Signals</h3>
-      {data.company.signals
-        .filter((g) => g.signals.length > 0)
-        .map((g) => (
-          <section key={g.step} aria-label={`${g.step} signals`}>
-            <h4>{g.step}</h4>
-            <ul>
-              {g.signals.map((s, i) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: signals can repeat
-                <SignalLine key={i} signal={s} />
-              ))}
-            </ul>
-          </section>
-        ))}
-    </section>
+function LeadNotFound() {
+  return (
+    <Card className="flex max-w-md flex-col items-start gap-4">
+      <p className="m-0">Lead not found</p>
+      <Link to="/" className={buttonClass("default", "sm")}>
+        Leads
+      </Link>
+    </Card>
   );
 }
 

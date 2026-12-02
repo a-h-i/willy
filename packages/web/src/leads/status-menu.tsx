@@ -18,15 +18,25 @@ const ORDER: UserStatus[] = [
 const ITEM =
   "flex h-8 cursor-pointer items-center rounded-sm px-3 text-label outline-none data-[highlighted]:bg-raised";
 
-/** A lead's status menu: every state but the current one, do not contact last and set apart. */
-export function StatusMenu({ lead, trigger }: { lead: MovableLead; trigger: ReactElement }) {
+/** A lead's status menu: every state but the current one and any in `omit`, do not contact last and set apart. */
+export function StatusMenu({
+  lead,
+  trigger,
+  omit = [],
+}: {
+  lead: MovableLead;
+  trigger: ReactElement;
+  omit?: UserStatus[];
+}) {
   const { requestMove } = useStatusChange();
   const chosen = useRef(false);
   const choose = (to: UserStatus) => {
     chosen.current = true;
     requestMove(lead, to);
   };
-  const targets = ORDER.filter((s) => s !== lead.status || s === "contacted");
+  const targets = ORDER.filter(
+    (s) => !omit.includes(s) && (s !== lead.status || s === "contacted"),
+  );
   return (
     <RadixMenu.Root>
       <RadixMenu.Trigger asChild>{trigger}</RadixMenu.Trigger>

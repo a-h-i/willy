@@ -83,10 +83,7 @@ const leadRoute = createRoute({
   path: "/leads/$id",
   validateSearch: (search: Record<string, unknown>): { cite?: string } =>
     typeof search.cite === "string" ? { cite: search.cite } : {},
-  component: legacy(
-    "Lead",
-    lazyRouteComponent(() => import("./routes/lead"), "LeadScreen"),
-  ),
+  component: lazyRouteComponent(() => import("./routes/lead"), "LeadScreen"),
 });
 const systemRoute = createRoute({
   getParentRoute: () => rootRoute,

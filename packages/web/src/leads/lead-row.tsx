@@ -3,6 +3,7 @@ import type { LeadCard } from "@willy/shared";
 import { motion } from "motion/react";
 import { Button, buttonClass } from "../ui/button";
 import { ProbablyColdFlag } from "../ui/flag";
+import { ServicePill } from "../ui/service-pill";
 import { DragHandle, useLeadDrag } from "./board-dnd";
 import { BreakdownPopover } from "./breakdown-popover";
 import { useStatusChange } from "./status-change";
@@ -33,14 +34,7 @@ export function LeadRow({ lead, rank, isNew }: { lead: LeadCard; rank: number; i
             {lead.name}
           </Link>
           <span className="font-mono text-evidence text-ink-muted">{lead.domain}</span>
-          {topService && (
-            <span className="inline-flex h-6 items-center gap-2 rounded-pill bg-sunken py-0 pr-1 pl-3 text-caption font-semibold">
-              {topService.name}
-              <span className="inline-grid h-5 min-w-7 place-items-center rounded-pill bg-accent px-1.5 font-mono text-caption font-medium text-accent-ink">
-                {topService.fitScore}
-              </span>
-            </span>
-          )}
+          {topService && <ServicePill name={topService.name} score={topService.fitScore} />}
           {isNew && (
             <span className="inline-flex items-center gap-1 text-caption font-semibold text-accent">
               <span aria-hidden className="size-2 rounded-pill bg-accent" />

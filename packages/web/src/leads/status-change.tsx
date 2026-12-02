@@ -19,6 +19,7 @@ import {
   type ListName,
   listFor,
   moveCard,
+  moveLifecycle,
 } from "./optimistic";
 import { type Notice, UndoToasts } from "./undo-toast";
 import { LEAD_KEYS } from "./use-lead-lists";
@@ -86,6 +87,8 @@ export function StatusChangeProvider({ children }: { children: ReactNode }) {
 
   const patch = useCallback(
     (lead: MovableLead, to: UserStatus): Snapshot => {
+      void queryClient.cancelQueries({ queryKey: LEAD_KEYS.all }, { revert: false });
+      void queryClient.cancelQueries({ queryKey: ["lead", lead.companyId] }, { revert: false });
       const snapshot: Snapshot = [
         ...queryClient.getQueriesData({ queryKey: LEAD_KEYS.all }),
         ...queryClient.getQueriesData({ queryKey: ["lead", lead.companyId], exact: true }),
@@ -129,7 +132,15 @@ export function StatusChangeProvider({ children }: { children: ReactNode }) {
         }
       }
       queryClient.setQueryData<LeadDetail | null>(["lead", lead.companyId], (d) =>
-        d ? { ...d, status: to, statusAt: at, probablyCold: false } : d,
+        d
+          ? {
+              ...d,
+              status: to,
+              statusAt: at,
+              probablyCold: false,
+              lifecycle: moveLifecycle(d.lifecycle, to),
+            }
+          : d,
       );
       return snapshot;
     },
@@ -147,7 +158,7 @@ export function StatusChangeProvider({ children }: { children: ReactNode }) {
     (companyId: string) => {
       const refetchType = heldRef.current ? "none" : "active";
       void queryClient.invalidateQueries({ queryKey: LEAD_KEYS.all, refetchType });
-      void queryClient.invalidateQueries({ queryKey: ["lead", companyId] });
+      void queryClient.invalidateQueries({ queryKey: ["lead", companyId], refetchType });
     },
     [queryClient],
   );

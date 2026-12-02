@@ -8,6 +8,9 @@ import { CompanyDetailSchema } from "./views";
 export const StatusReasonSchema = VerdictSchema.nullable();
 export type StatusReason = z.infer<typeof StatusReasonSchema>;
 
+/** The service a lead ranks by, with its fit score. */
+const TopServiceSchema = z.object({ slug: z.string(), name: z.string(), fitScore: z.number() });
+
 export const FactorSchema = z.object({
   name: z.enum(["fit", "priority", "source", "freshness", "region", "team_size"]),
   value: z.number(),
@@ -115,6 +118,7 @@ export const LeadDetailSchema = z.object({
   lifecycle: z.array(LifecycleSegmentSchema),
   pitched: z.array(z.object({ slug: z.string().nullable(), name: z.string() })),
   score: z.number().nullable(),
+  topService: TopServiceSchema.nullable(),
   breakdown: z.array(FactorSchema),
   fits: z.array(FitViewSchema),
   evaluations: z.array(ServiceEvaluationViewSchema),
@@ -152,7 +156,7 @@ export const LeadCardSchema = z.object({
   statusAt: z.iso.datetime(),
   probablyCold: z.boolean(),
   score: z.number().nullable(),
-  topService: z.object({ slug: z.string(), name: z.string(), fitScore: z.number() }).nullable(),
+  topService: TopServiceSchema.nullable(),
   breakdown: z.array(FactorSchema),
   why: WhySchema.nullable(),
   pitched: z.array(z.string()),

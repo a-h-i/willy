@@ -361,6 +361,9 @@ describe("moving leads", () => {
       statusAt: ago(2),
       userActed: false,
       probablyCold: true,
+      probablyColdDays: 21,
+      lifecycle: [{ status: "ready", days: 2, current: true }],
+      pitched: [],
       score: 80,
       breakdown: [],
       fits: [],
@@ -373,23 +376,34 @@ describe("moving leads", () => {
       ...client,
       leads: {
         ...client.leads,
-        ":companyId": { $get: mock(async () => reply(200, detail)), transitions: { $post: posts } },
+        ":companyId": {
+          $get: mock(async () => reply(200, detail)),
+          transitions: {
+            $post: posts,
+            $get: mock(async () => reply(200, { items: [], nextCursor: null })),
+          },
+        },
       },
     };
-    render(
-      providers(
-        fake,
+    const root = createRootRoute({
+      component: () => (
         <>
           <MoveButton lead={biffLead} to="replied" />
           <LeadView id={BIFF} />
-        </>,
+        </>
       ),
-    );
-    await screen.findByText(/Status Ready/);
+    });
+    const router = createRouter({
+      routeTree: root,
+      history: createMemoryHistory({ initialEntries: ["/"] }),
+    });
+    render(providers(fake, <RouterProvider router={router} />));
+    const header = within(await screen.findByRole("region", { name: "Lead header" }));
+    expect(header.getByText("ready")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Move" }));
-    expect(screen.getByText(/Status Replied/)).toBeTruthy();
+    expect(header.getByText("replied")).toBeTruthy();
     await user.click(within(toasts()).getByRole("button", { name: "Undo" }));
-    expect(screen.getByText(/Status Ready/)).toBeTruthy();
+    expect(header.getByText("ready")).toBeTruthy();
     await advance(UNDO_MS * 2);
     expect(posts).not.toHaveBeenCalled();
   });

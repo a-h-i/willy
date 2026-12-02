@@ -241,7 +241,10 @@ export async function getLead(db: Db, companyId: string, now: Date): Promise<Lea
       .orderBy(leadTransitionServices.serviceName),
     settings.then(({ probablyColdDays }) =>
       db
-        .select({ probablyCold: probablyColdSql(probablyColdDays, now) })
+        .select({
+          probablyCold: probablyColdSql(probablyColdDays, now),
+          topServiceId: leads.topServiceId,
+        })
         .from(leads)
         .where(eq(leads.companyId, companyId)),
     ),
@@ -293,6 +296,8 @@ export async function getLead(db: Db, companyId: string, now: Date): Promise<Lea
         ]
       : [];
   });
+  const topService = serviceOf.get(cold?.topServiceId ?? "");
+  const topFit = data.fits.find((f) => f.serviceId === topService?.id);
   const jobSlugs = fitJobs.flatMap((j) => {
     const service = serviceOf.get((j.payload as { serviceId: string }).serviceId);
     return service ? [service.slug] : [];
@@ -308,6 +313,10 @@ export async function getLead(db: Db, companyId: string, now: Date): Promise<Lea
     lifecycle,
     pitched,
     score: a.score,
+    topService:
+      topService && topFit
+        ? { slug: topService.slug, name: topService.name, fitScore: topFit.score }
+        : null,
     breakdown: a.breakdown,
     fits: fitViews.sort(bySlug).map((f) => f.view),
     evaluations: evaluations.sort(bySlug).map((e) => e.view),

@@ -168,6 +168,25 @@ beforeEach(async () => {
 });
 
 describe("getLead", () => {
+  test("the top service is the one the board ranks first, with its fit score", async () => {
+    const plain = await createService("plain");
+    const heavy = await createService("heavy", [MX_GOOGLE], { priorityWeight: 2 });
+    const c = await company("loman.example");
+    await insertFit(c.id, plain, { score: 80 });
+    await insertFit(c.id, heavy, { score: 60 });
+    expect((await getLead(db, c.id, now))?.topService).toEqual({
+      slug: "heavy",
+      name: "Service heavy",
+      fitScore: 60,
+    });
+  });
+
+  test("a lead without a ranked fit has no top service", async () => {
+    await createService("web");
+    const c = await company("loman.example");
+    expect((await getLead(db, c.id, now))?.topService).toBeNull();
+  });
+
   test("is null for an unknown company", async () => {
     expect(await getLead(db, crypto.randomUUID(), now)).toBeNull();
   });

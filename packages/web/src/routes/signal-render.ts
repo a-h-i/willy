@@ -1,4 +1,4 @@
-import type { CitationView, LeadStatus, Signal } from "@willy/shared";
+import type { CitationView, Signal } from "@willy/shared";
 
 type SignalOf<T extends Signal["type"]> = Extract<Signal, { type: T }>["value"];
 type Renderers = { [T in Signal["type"]]: (value: SignalOf<T>) => string };
@@ -67,20 +67,6 @@ export function citationParts(c: Citation) {
     dateLabel: "first seen",
   };
 }
-
-/** The name of each lead state as the screens show it. */
-export const STATUS_LABELS: Record<LeadStatus, string> = {
-  new: "New",
-  ready: "Ready",
-  contacted: "Contacted",
-  replied: "Replied",
-  talking: "Talking",
-  won: "Won",
-  lost: "Lost",
-  cold: "Cold",
-  disqualified: "Disqualified",
-  do_not_contact: "Do not contact",
-};
 
 /** Sentence for why a re-qualify request skipped a service. */
 export const SKIP_REASONS = {

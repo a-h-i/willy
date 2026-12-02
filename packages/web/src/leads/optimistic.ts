@@ -1,5 +1,12 @@
 import type { InfiniteData } from "@tanstack/react-query";
-import type { LeadCard, LeadCardPage, LeadStatus, LeadSummary, UserStatus } from "@willy/shared";
+import type {
+  LeadCard,
+  LeadCardPage,
+  LeadStatus,
+  LeadSummary,
+  LifecycleSegment,
+  UserStatus,
+} from "@willy/shared";
 
 export type ListName = "ready" | "contacted" | "inTalks" | "older";
 
@@ -91,4 +98,10 @@ export function applyCounts(
   if (from) next[from] = Math.max(0, next[from] - 1);
   if (to) next[to] += 1;
   return next;
+}
+
+/** A lifecycle with `to` as the current segment: the visited one, else a new segment with no days. */
+export function moveLifecycle(segments: LifecycleSegment[], to: LeadStatus): LifecycleSegment[] {
+  const moved = segments.map((s) => ({ ...s, current: s.status === to }));
+  return moved.some((s) => s.current) ? moved : [...moved, { status: to, days: 0, current: true }];
 }

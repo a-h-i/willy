@@ -11,3 +11,16 @@ export const isHttpUrl = (url: string) => /^https?:\/\//i.test(url);
 
 /** A number with at most two decimals, trailing zeros dropped. */
 export const twoDecimals = (n: number) => String(Math.round(n * 100) / 100);
+
+/** A day and month, "18 Nov". */
+export const shortDate = (iso: string) =>
+  new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+
+/** A day, month and time, "1 Dec, 10:42". */
+export const entryTime = (iso: string) =>
+  new Date(iso).toLocaleString("en-GB", {
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
