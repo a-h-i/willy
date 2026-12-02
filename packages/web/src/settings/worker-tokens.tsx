@@ -105,14 +105,21 @@ function ShownToken({ token }: { token: string }) {
   );
 }
 
+const sessionCount = (n: number) => `${n} live ${n === 1 ? "session" : "sessions"}`;
+
 function facts(worker: WorkerInfo) {
-  const seen = worker.lastSeenAt
-    ? `Last seen ${relativeTime(worker.lastSeenAt, Date.now())}`
-    : "Never seen";
-  return [`Created ${worker.createdAt.slice(0, 10)}`, seen];
+  const used = worker.lastSeenAt
+    ? `Last used ${relativeTime(worker.lastSeenAt, Date.now())}`
+    : "Never used";
+  const live = worker.sessions.length;
+  return [
+    `Created ${worker.createdAt.slice(0, 10)}`,
+    used,
+    ...(live > 0 ? [sessionCount(live)] : []),
+  ];
 }
 
-/** Worker tokens: create one (shown once), see when each was last used, revoke. */
+/** Worker tokens: create one (shown once), see when each was last used and its live sessions, revoke. */
 export function WorkerTokensSection() {
   const client = useClient();
   const queryClient = useQueryClient();
@@ -234,7 +241,11 @@ export function WorkerTokensSection() {
       {confirmed && (
         <ConfirmDialog
           title={`Revoke ${confirmed.name}?`}
-          description="The worker with this token stops claiming jobs. This cannot be undone."
+          description={`Every worker using this token stops claiming jobs. This cannot be undone.${
+            confirmed.sessions.length > 0
+              ? ` Revoking ends its ${sessionCount(confirmed.sessions.length)}.`
+              : ""
+          }`}
           confirmLabel="Revoke"
           danger
           open

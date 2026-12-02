@@ -6,6 +6,9 @@ import { WorkerTokensSection } from "../src/settings/worker-tokens";
 import { renderWithClient, reply } from "./helpers";
 
 const TOKEN = "willy_wk_3f9a1c7e5b2d4a60";
+const liveSession = (n: number) => ({
+  id: `0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c${String(n).padStart(2, "0")}`,
+});
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 let seq = 0;
 const worker = (name: string, over: Record<string, unknown> = {}) => ({
@@ -178,10 +181,19 @@ describe("worker tokens", () => {
     expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
     const list = await screen.findByRole("list", { name: "Worker tokens" });
     expect(await within(list).findByText("loft-worker")).toBeTruthy();
-    expect(within(list).getByText(/Last seen/)).toBeTruthy();
+    expect(within(list).getByText(/Last used/)).toBeTruthy();
   });
 
-  test("the list shows when each worker was last seen and which are revoked", async () => {
+  test("a row shows when the token was created and last used, or Never used", async () => {
+    const fake = fakeWorkers([worker("loft-worker"), worker("fresh", { lastSeenAt: null })]);
+    renderWithClient(<WorkerTokensSection />, fake.client);
+    const list = await screen.findByRole("list", { name: "Worker tokens" });
+    expect(await within(list).findAllByText("Created 2026-01-01")).toHaveLength(2);
+    expect(within(list).getByText(/Last used 5m ago/)).toBeTruthy();
+    expect(within(list).getByText("Never used")).toBeTruthy();
+  });
+
+  test("the list marks revoked tokens and has no revoke button for them", async () => {
     const fake = fakeWorkers([
       worker("loft-worker"),
       worker("never-called", { lastSeenAt: null, active: false }),
@@ -195,10 +207,44 @@ describe("worker tokens", () => {
       if (!item) throw new Error(name);
       return within(item);
     };
-    expect((await row("loft-worker")).getByText(/Last seen 5m ago/)).toBeTruthy();
-    expect((await row("never-called")).getByText("Never seen")).toBeTruthy();
+    expect((await row("loft-worker")).getByText(/Last used 5m ago/)).toBeTruthy();
+    expect((await row("never-called")).getByText("Never used")).toBeTruthy();
     expect((await row("old-biff")).getByText("revoked")).toBeTruthy();
     expect((await row("old-biff")).queryByRole("button", { name: "Revoke old-biff" })).toBeNull();
+  });
+
+  test("a row shows its live session count only when it has one", async () => {
+    const fake = fakeWorkers([
+      worker("one-session", { sessions: [liveSession(1)] }),
+      worker("two-sessions", { sessions: [liveSession(2), liveSession(3)] }),
+      worker("idle"),
+    ]);
+    renderWithClient(<WorkerTokensSection />, fake.client);
+    const list = await screen.findByRole("list", { name: "Worker tokens" });
+    expect(await within(list).findByText("1 live session")).toBeTruthy();
+    expect(within(list).getByText("2 live sessions")).toBeTruthy();
+    expect(within(list).getAllByText(/live session/)).toHaveLength(2);
+  });
+
+  test("the revoke confirm names the sessions it ends", async () => {
+    const fake = fakeWorkers([
+      worker("busy", { sessions: [liveSession(1), liveSession(2)] }),
+      worker("solo", { sessions: [liveSession(3)] }),
+      worker("idle"),
+    ]);
+    renderWithClient(<WorkerTokensSection />, fake.client);
+    const user = userEvent.setup();
+    const confirmFor = async (name: string) => {
+      await user.click(await screen.findByRole("button", { name: `Revoke ${name}` }));
+      const dialog = await screen.findByRole("dialog", { name: `Revoke ${name}?` });
+      const text = dialog.textContent ?? "";
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      return text;
+    };
+    expect(await confirmFor("busy")).toContain("Revoking ends its 2 live sessions.");
+    expect(await confirmFor("solo")).toContain("Revoking ends its 1 live session.");
+    expect(await confirmFor("idle")).not.toContain("Revoking ends");
   });
 
   test("Revoke asks first and the row shows revoked", async () => {
