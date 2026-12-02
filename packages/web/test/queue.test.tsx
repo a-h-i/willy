@@ -47,7 +47,7 @@ describe("queue", () => {
       within(row)
         .getAllByRole("cell")
         .map((c) => c.textContent),
-    ).toEqual(["114", "2"]);
+    ).toEqual(["114", "2", ""]);
     expect(within(row).getByRole("rowheader", { name: "Subdomains" })).toBeTruthy();
     const stageRow = within(table).getByRole("row", { name: /Enrich/ });
     expect(within(stageRow).getByText("20 h")).toBeTruthy();
@@ -93,7 +93,7 @@ describe("queue", () => {
       within(row)
         .getAllByRole("cell")
         .map((c) => c.textContent),
-    ).toEqual(["0", "1"]);
+    ).toEqual(["0", "1", ""]);
     const stageRow = within(table).getByRole("row", { name: /Fit/ });
     expect(within(stageRow).queryByText(/\d+ (min|h|d)|under a minute/)).toBeNull();
   });
