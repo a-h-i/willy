@@ -3,6 +3,7 @@ import type { LeadCard, OlderInclude } from "@willy/shared";
 import { Archive, List, MessageSquare } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { BoardCard } from "../leads/board-card";
+import { BoardDnd, TalkHalves, useDropTarget } from "../leads/board-dnd";
 import { LeadRow } from "../leads/lead-row";
 import { isNewSince, writeLookedAt } from "../leads/looked-at";
 import { OlderList } from "../leads/older-list";
@@ -33,20 +34,31 @@ const LOAD_MORE = (label: string, onClick: () => void, busy: boolean) => (
 /** A column of the board; the scroll area is focusable so a keyboard can reach it. */
 function Column({
   id,
+  dropId,
   scrolls = false,
+  overlay,
   children,
 }: {
   id: string;
+  dropId: string;
   scrolls?: boolean;
+  overlay?: ReactNode;
   children: ReactNode;
 }) {
+  const { setNodeRef, isOver } = useDropTarget(dropId);
   return (
     <section
+      ref={setNodeRef}
       aria-labelledby={id}
-      tabIndex={scrolls ? 0 : undefined}
-      className={`flex min-w-0 flex-col gap-3 rounded-lg bg-sunken p-3 ${scrolls ? "lg:[contain:size] lg:overflow-y-auto" : ""}`}
+      className={`relative flex min-w-0 flex-col rounded-lg bg-sunken ${isOver && dropId !== "talks" ? "ring-2 ring-accent" : ""} ${scrolls ? "lg:[contain:size]" : ""}`}
     >
-      {children}
+      <div
+        tabIndex={scrolls ? 0 : undefined}
+        className={`flex min-w-0 flex-col gap-3 rounded-lg p-3 ${scrolls ? "lg:min-h-0 lg:flex-1 lg:overflow-y-auto" : ""}`}
+      >
+        {children}
+      </div>
+      {overlay}
     </section>
   );
 }
@@ -100,7 +112,8 @@ const flat = (pages: { items: LeadCard[] }[] | undefined) => pages?.flatMap((p) 
 export function LeadsScreen() {
   const [q, setQ] = useState("");
   const [include, setInclude] = useState<OlderInclude[]>([]);
-  const { ready, contacted, inTalks, older, summary, since } = useLeadLists(q, include);
+  const [dragging, setDragging] = useState(false);
+  const { ready, contacted, inTalks, older, summary, since } = useLeadLists(q, include, dragging);
   const data = summary.data;
 
   const asOf = useRef<string | null>(null);
@@ -182,80 +195,82 @@ export function LeadsScreen() {
         </Card>
       ) : (
         <>
-          <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)_minmax(0,1fr)]">
-            <Column id="ready-title">
-              <div className="flex items-center justify-between gap-3 rounded-pill bg-accent-soft py-2 pr-2 pl-4">
-                <h2
-                  id="ready-title"
-                  data-list-heading="ready"
-                  tabIndex={-1}
-                  className="m-0 text-title text-accent"
-                >
-                  Ready
-                </h2>
-                <span className="inline-flex h-8 items-center rounded-pill bg-accent px-4 text-label text-on-pastel">
-                  {readyCount}
-                </span>
-              </div>
-              {readyRows.map((lead, i) => (
-                <LeadRow
-                  key={lead.companyId}
-                  lead={lead}
-                  rank={i + 1}
-                  isNew={isNewSince(lead.statusAt, since)}
-                />
-              ))}
-              {ready.isSuccess && readyRows.length === 0 && (
-                <ReadyEmpty q={q} fitting={data?.fitting ?? 0} />
-              )}
-              {ready.hasNextPage &&
-                LOAD_MORE("ready leads", () => ready.fetchNextPage(), ready.isFetchingNextPage)}
-            </Column>
-
-            <Column id="contacted-title" scrolls>
-              <ColumnHead id="contacted-title" list="contacted" count={data?.contacted ?? 0}>
-                <StatusChip status="contacted" />
-              </ColumnHead>
-              {contactedRows.map((lead) => (
-                <BoardCard key={lead.companyId} lead={lead} />
-              ))}
-              {contacted.isSuccess && contactedRows.length === 0 && (
-                <p className="m-0 px-2 text-caption text-ink-muted">
-                  {q ? "No matches." : "No one contacted yet."}
-                </p>
-              )}
-              {contacted.hasNextPage &&
-                LOAD_MORE(
-                  "contacted leads",
-                  () => contacted.fetchNextPage(),
-                  contacted.isFetchingNextPage,
-                )}
-            </Column>
-
-            <Column id="talks-title" scrolls>
-              <ColumnHead id="talks-title" list="inTalks" count={data?.inTalks ?? 0}>
-                In talks
-              </ColumnHead>
-              {talkRows.map((lead) => (
-                <BoardCard key={lead.companyId} lead={lead} />
-              ))}
-              {inTalks.isSuccess && talkRows.length === 0 && (
-                <Card className="bg-transparent p-3 shadow-none">
-                  <EmptyState
-                    icon={MessageSquare}
-                    title={q ? "No matches." : "Nobody's talking yet. Keep your shoes shined."}
-                    hint={q ? undefined : "Leads you've contacted move here when they reply."}
+          <BoardDnd onDraggingChange={setDragging}>
+            <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)_minmax(0,1fr)]">
+              <Column id="ready-title" dropId="ready">
+                <div className="flex items-center justify-between gap-3 rounded-pill bg-accent-soft py-2 pr-2 pl-4">
+                  <h2
+                    id="ready-title"
+                    data-list-heading="ready"
+                    tabIndex={-1}
+                    className="m-0 text-title text-accent"
+                  >
+                    Ready
+                  </h2>
+                  <span className="inline-flex h-8 items-center rounded-pill bg-accent px-4 text-label text-on-pastel">
+                    {readyCount}
+                  </span>
+                </div>
+                {readyRows.map((lead, i) => (
+                  <LeadRow
+                    key={lead.companyId}
+                    lead={lead}
+                    rank={i + 1}
+                    isNew={isNewSince(lead.statusAt, since)}
                   />
-                </Card>
-              )}
-              {inTalks.hasNextPage &&
-                LOAD_MORE(
-                  "in-talks leads",
-                  () => inTalks.fetchNextPage(),
-                  inTalks.isFetchingNextPage,
+                ))}
+                {ready.isSuccess && readyRows.length === 0 && (
+                  <ReadyEmpty q={q} fitting={data?.fitting ?? 0} />
                 )}
-            </Column>
-          </div>
+                {ready.hasNextPage &&
+                  LOAD_MORE("ready leads", () => ready.fetchNextPage(), ready.isFetchingNextPage)}
+              </Column>
+
+              <Column id="contacted-title" dropId="contacted" scrolls>
+                <ColumnHead id="contacted-title" list="contacted" count={data?.contacted ?? 0}>
+                  <StatusChip status="contacted" />
+                </ColumnHead>
+                {contactedRows.map((lead) => (
+                  <BoardCard key={lead.companyId} lead={lead} />
+                ))}
+                {contacted.isSuccess && contactedRows.length === 0 && (
+                  <p className="m-0 px-2 text-caption text-ink-muted">
+                    {q ? "No matches." : "No one contacted yet."}
+                  </p>
+                )}
+                {contacted.hasNextPage &&
+                  LOAD_MORE(
+                    "contacted leads",
+                    () => contacted.fetchNextPage(),
+                    contacted.isFetchingNextPage,
+                  )}
+              </Column>
+
+              <Column id="talks-title" dropId="talks" scrolls overlay={<TalkHalves />}>
+                <ColumnHead id="talks-title" list="inTalks" count={data?.inTalks ?? 0}>
+                  In talks
+                </ColumnHead>
+                {talkRows.map((lead) => (
+                  <BoardCard key={lead.companyId} lead={lead} />
+                ))}
+                {inTalks.isSuccess && talkRows.length === 0 && (
+                  <Card className="bg-transparent p-3 shadow-none">
+                    <EmptyState
+                      icon={MessageSquare}
+                      title={q ? "No matches." : "Nobody's talking yet. Keep your shoes shined."}
+                      hint={q ? undefined : "Leads you've contacted move here when they reply."}
+                    />
+                  </Card>
+                )}
+                {inTalks.hasNextPage &&
+                  LOAD_MORE(
+                    "in-talks leads",
+                    () => inTalks.fetchNextPage(),
+                    inTalks.isFetchingNextPage,
+                  )}
+              </Column>
+            </div>
+          </BoardDnd>
 
           <section aria-labelledby="older-title" className="flex flex-col gap-3">
             <div className="flex flex-wrap items-center gap-3 px-4">

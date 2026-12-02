@@ -23,11 +23,11 @@ const paging = {
   getNextPageParam: (last: LeadCardPage) => last.nextCursor ?? undefined,
 };
 
-/** The four board lists and the summary for one search, polled except while a move is held or being sent; `since` is the stored time read when the page opened. */
-export function useLeadLists(q: string, include: OlderInclude[]) {
+/** The four board lists and the summary for one search, polled except while a move is held or being sent or a card is dragged; `since` is the stored time read when the page opened. */
+export function useLeadLists(q: string, include: OlderInclude[], dragging = false) {
   const client = useClient();
   const { pending, sending } = useStatusChange();
-  const held = pending !== null || sending;
+  const held = pending !== null || sending || dragging;
   const polling = {
     refetchInterval: held ? (false as const) : REFETCH_MS,
     refetchOnWindowFocus: !held,

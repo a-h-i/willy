@@ -1,17 +1,26 @@
 import { Link } from "@tanstack/react-router";
 import type { LeadCard } from "@willy/shared";
 import { Ellipsis } from "lucide-react";
+import { motion } from "motion/react";
 import { ProbablyColdFlag } from "../ui/flag";
 import { StatusChip } from "../ui/status-chip";
+import { DragHandle, useLeadDrag } from "./board-dnd";
 import { daysIn } from "./days";
 import { StatusMenu } from "./status-menu";
 
 /** A contacted or in-talks lead: name, its status menu, domain, the pitched services and the days in its state. */
 export function BoardCard({ lead }: { lead: LeadCard }) {
   const days = daysIn(lead.statusAt, Date.now());
+  const drag = useLeadDrag(lead);
   return (
-    <article className="flex flex-col gap-3 rounded-[calc(var(--radius-lg)-var(--space-3))] bg-raised p-4 shadow-raised transition-colors duration-160 ease-out hover:bg-overlay">
+    <motion.article
+      ref={drag.setNodeRef}
+      layout="position"
+      layoutId={lead.companyId}
+      className={`${drag.isDragging ? "opacity-40 " : ""}flex flex-col gap-3 rounded-[calc(var(--radius-lg)-var(--space-3))] bg-raised p-4 shadow-raised transition-colors duration-160 ease-out hover:bg-overlay`}
+    >
       <div className="flex items-start gap-2">
+        <DragHandle lead={lead} drag={drag} />
         <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-1">
           <Link
             to="/leads/$id"
@@ -59,6 +68,6 @@ export function BoardCard({ lead }: { lead: LeadCard }) {
           </span>
         )}
       </div>
-    </article>
+    </motion.article>
   );
 }

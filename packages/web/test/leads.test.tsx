@@ -105,8 +105,9 @@ function renderLeads(fake: object) {
   );
 }
 
-const statusText = (text: string) =>
-  waitFor(() => expect(screen.getByRole("status").textContent).toBe(text));
+const pageStatus = () => document.querySelector<HTMLElement>('p[role="status"]');
+
+const statusText = (text: string) => waitFor(() => expect(pageStatus()?.textContent).toBe(text));
 
 const queriesOf = (fn: unknown) =>
   (fn as { mock: { calls: { query: Record<string, string> }[][] } }).mock.calls.map(
@@ -362,11 +363,11 @@ describe("leads page", () => {
 
   test("one status region keeps announcing across the no-results state", async () => {
     renderLeads(fakeLeads({}, summary({ ready: 3 })));
-    const status = await screen.findByRole("status");
-    await waitFor(() => expect(status.textContent).toBe("3 ready"));
+    await waitFor(() => expect(pageStatus()?.textContent).toBe("3 ready"));
+    const status = pageStatus() as HTMLElement;
     await userEvent.type(screen.getByRole("searchbox", { name: "Search leads" }), "hetzner");
     await waitFor(() => expect(status.textContent).toBe('No leads match "hetzner".'));
-    expect(screen.getAllByRole("status")).toHaveLength(1);
+    expect(document.querySelectorAll('p[role="status"]')).toHaveLength(1);
     expect(status.isConnected).toBe(true);
   });
 
