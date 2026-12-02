@@ -7,9 +7,16 @@ import { signInThrottle } from "../src/auth/throttle";
 import type { Db } from "../src/db/client";
 import { issues, sessions, users } from "../src/db/schema";
 import { issueRecorder } from "../src/issues/record";
-import { captureLogs, heldTransaction, lockWaits, testApp } from "./helpers";
+import { captureLogs, heldTransaction, lockWaits, resetDb, testApp } from "./helpers";
 
-type App = Awaited<ReturnType<typeof testApp>>["app"];
+type App = Awaited<ReturnType<typeof testApp>>["anon"];
+
+/** The bare app over a database without users. */
+async function blankApp(opts: Parameters<typeof testApp>[0]) {
+  const { anon, db } = await testApp(opts);
+  await resetDb(db);
+  return { app: anon, db };
+}
 
 const CODE = "ABCDEFGHIJKLMNOPQRST";
 const NOW = new Date("2026-12-01T10:00:00Z");
@@ -50,7 +57,7 @@ async function sessionCount(): Promise<number> {
 }
 
 beforeEach(async () => {
-  ({ app, db } = await testApp({ setupCode: CODE, now: () => NOW }));
+  ({ app, db } = await blankApp({ setupCode: CODE, now: () => NOW }));
 });
 
 describe("setup", () => {
@@ -85,14 +92,14 @@ describe("setup", () => {
   });
 
   test("the cookie is Secure when the web origin is https", async () => {
-    ({ app } = await testApp({ setupCode: CODE, webOrigin: "https://willy.example" }));
+    ({ app } = await blankApp({ setupCode: CODE, webOrigin: "https://willy.example" }));
     const res = await setUp();
     expect(res.status).toBe(201);
     expect(res.headers.get("set-cookie")).toContain("Secure");
   });
 
   test("under an https web origin the cookie is named __Host-willy_session", async () => {
-    ({ app } = await testApp({ setupCode: CODE, webOrigin: "https://willy.example" }));
+    ({ app } = await blankApp({ setupCode: CODE, webOrigin: "https://willy.example" }));
     const cookie = cookieOf(await setUp());
     expect(cookie).toStartWith("__Host-willy_session=");
     const res = await status(cookie);
@@ -224,7 +231,7 @@ describe("sign-in", () => {
 
   test("sign-in logs carry the user id and never the email", async () => {
     const logs = captureLogs();
-    ({ app } = await testApp({ setupCode: CODE, logger: logs.logger }));
+    ({ app } = await blankApp({ setupCode: CODE, logger: logs.logger }));
     const { id } = (await (await setUp()).json()) as { id: string };
     await login(LINDA.email, "the woman in boston");
     const cookie = cookieOf(await login(LINDA.email, LINDA.password));
@@ -243,7 +250,7 @@ describe("sign-in", () => {
 
 describe("requests", () => {
   test("a setup or sign-in without a body is 400 and records no issue", async () => {
-    ({ app } = await testApp({ setupCode: CODE, issues: issueRecorder(db, silentLogger) }));
+    ({ app } = await blankApp({ setupCode: CODE, issues: issueRecorder(db, silentLogger) }));
     for (const path of ["/auth/setup", "/auth/login"]) {
       const res = await app.request(path, { method: "POST" });
       expect(res.status).toBe(400);
@@ -254,7 +261,7 @@ describe("requests", () => {
 
   test("setup after a user exists is 409 without waiting for password work", async () => {
     const passwords = passwordWork({ slots: 1, waitMs: 20 });
-    ({ app } = await testApp({ setupCode: CODE, passwords }));
+    ({ app } = await blankApp({ setupCode: CODE, passwords }));
     expect((await setUp()).status).toBe(201);
     let release = () => {};
     const held = passwords.withSlot(
@@ -272,7 +279,7 @@ describe("requests", () => {
   test("a busy setup is logged as setup failed, not as a sign-in", async () => {
     const logs = captureLogs();
     const passwords = passwordWork({ slots: 1, waitMs: 20 });
-    ({ app } = await testApp({ setupCode: CODE, passwords, logger: logs.logger }));
+    ({ app } = await blankApp({ setupCode: CODE, passwords, logger: logs.logger }));
     let release = () => {};
     const held = passwords.withSlot(
       () =>
@@ -294,7 +301,7 @@ describe("sign-in throttle", () => {
 
   beforeEach(async () => {
     clock = NOW;
-    ({ app, db } = await testApp({ setupCode: CODE, now: () => clock }));
+    ({ app, db } = await blankApp({ setupCode: CODE, now: () => clock }));
     await setUp();
   });
 
@@ -344,7 +351,7 @@ describe("sign-in throttle", () => {
 
   test("when the throttle is full of locked emails a new email is refused, and an unlocked entry is evicted before a locked one", async () => {
     const throttle = signInThrottle({ max: 2 });
-    ({ app } = await testApp({ setupCode: CODE, now: () => NOW, throttle }));
+    ({ app } = await blankApp({ setupCode: CODE, now: () => NOW, throttle }));
     for (let i = 0; i < 5; i++) throttle.failed("willy@loman.example", NOW);
     throttle.failed("happy@loman.example", NOW);
     throttle.failed("biff@loman.example", NOW);
@@ -359,7 +366,7 @@ describe("sign-in throttle", () => {
 
   test("sign-ins beyond the concurrent limit are refused with 429, not queued without bound", async () => {
     const passwords = passwordWork({ slots: 1, waitMs: 20 });
-    ({ app } = await testApp({ setupCode: CODE, now: () => NOW, passwords }));
+    ({ app } = await blankApp({ setupCode: CODE, now: () => NOW, passwords }));
     await setUp();
     let release = () => {};
     const held = passwords.withSlot(

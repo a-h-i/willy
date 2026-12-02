@@ -24,9 +24,15 @@ export function loadConfig(env: Env = process.env): Config {
   };
 }
 
-/** The dashboard's origin, which CORS allows and the setup link names. */
+/** The dashboard's origin, which CORS allows and the setup link names; throws when it is not a bare http(s) origin. */
 export function webOrigin(env: Env = process.env): string {
-  return env.WILLY_WEB_ORIGIN ?? DEFAULT_WEB_ORIGIN;
+  const value = env.WILLY_WEB_ORIGIN ?? DEFAULT_WEB_ORIGIN;
+  const url = URL.parse(value);
+  const bare = url?.pathname === "/" && url.search === "" && url.hash === "" && !url.username;
+  if (!url || !bare || (url.protocol !== "http:" && url.protocol !== "https:")) {
+    throw new Error(`WILLY_WEB_ORIGIN must be an http(s) origin without a path: ${value}`);
+  }
+  return url.origin;
 }
 
 /** Hosts (`host` for any port, or `host:port`) the dashboard routes answer to. */

@@ -26,6 +26,14 @@ const stdout = (line: string) => {
   process.stdout.write(line);
 };
 
+const SECRET_HEADERS = ["authorization", "cookie", '["set-cookie"]'];
+
+/** Where the secret headers are redacted: top level, `headers`, and one level down (`req.headers`, `res.headers`). */
+const REDACT_PATHS = SECRET_HEADERS.flatMap((name) => {
+  const member = name.startsWith("[") ? name : `.${name}`;
+  return [name, `headers${member}`, `*.headers${member}`];
+});
+
 /** A logger writing one JSON line per record, synchronously. */
 export function createLogger({
   service,
@@ -40,7 +48,7 @@ export function createLogger({
       base: { service, version: VERSION },
       timestamp: pino.stdTimeFunctions.isoTime,
       serializers: { err: pino.stdSerializers.err },
-      redact: ["req.headers.authorization", "authorization"],
+      redact: REDACT_PATHS,
     },
     { write: sink },
   );

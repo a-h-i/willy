@@ -4,9 +4,12 @@ import { createLogger, type Logger, silentLogger } from "@willy/shared/log";
 import { sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import { createApp } from "../src/app";
-import type { PasswordCost, PasswordWork } from "../src/auth/passwords";
+import { hashPassword, type PasswordCost, type PasswordWork } from "../src/auth/passwords";
+import { hashToken, sessionCookieName } from "../src/auth/sessions";
 import type { SignInThrottle } from "../src/auth/throttle";
+import { webOrigin } from "../src/config";
 import { createDb, type Db } from "../src/db/client";
+import { sessions, users } from "../src/db/schema";
 import type { IssueRecorder } from "../src/issues/record";
 import { type AppliedJob, appliers } from "../src/jobs/appliers";
 import type { Tx } from "../src/jobs/queue";
@@ -68,6 +71,55 @@ export async function resetDb(db: Db): Promise<void> {
   `);
 }
 
+/** The user `testApp` signs in. */
+export const TEST_USER = { name: "Linda Loman", email: "linda@loman.example" };
+const TEST_USER_ID = "00000000-0000-4000-8000-00000000a11d";
+const TEST_TOKEN = "linda-loman-test-session-token";
+const FAR = new Date("9999-12-31T00:00:00Z");
+
+let testPasswordHash: Promise<string> | undefined;
+
+/** Inserts a user with a session that neither expires nor refreshes. */
+async function addUser(
+  db: Db,
+  user: { id?: string; name: string; email: string },
+  token: string,
+): Promise<{ id: string; name: string }> {
+  testPasswordHash ??= hashPassword("attention must be paid", TEST_PASSWORD_COST);
+  const [row] = await db
+    .insert(users)
+    .values({ ...user, passwordHash: await testPasswordHash, createdAt: new Date() })
+    .returning({ id: users.id, name: users.name });
+  if (!row) throw new Error("user insert returned no row");
+  await db.insert(sessions).values({
+    tokenHash: hashToken(token),
+    userId: row.id,
+    createdAt: FAR,
+    lastSeenAt: FAR,
+    expiresAt: FAR,
+  });
+  return row;
+}
+
+/** Seeds `TEST_USER` and the session `testApp`'s `app` sends; call it again after `resetDb`. */
+export const seedUser = (db: Db) => addUser(db, { id: TEST_USER_ID, ...TEST_USER }, TEST_TOKEN);
+
+type App = ReturnType<typeof createApp>;
+
+/** The app whose `request` sends `cookie` unless the request sets its own. */
+function withCookie(app: App, cookie: string): App {
+  const request: App["request"] = (input, init, ...rest) => {
+    const headers = new Headers(input instanceof Request ? input.headers : undefined);
+    new Headers(init?.headers).forEach((value, key) => {
+      headers.set(key, value);
+    });
+    if (!headers.has("cookie")) headers.set("cookie", cookie);
+    return app.request(input, { ...init, headers }, ...rest);
+  };
+  return Object.assign(Object.create(app) as App, { request });
+}
+
+/** An app over a reset database with `TEST_USER` signed in: `app` sends the session cookie, `anon` is the bare app. */
 export async function testApp(
   opts: {
     now?: () => Date;
@@ -84,23 +136,29 @@ export async function testApp(
 ) {
   const db = await testDb();
   await resetDb(db);
-  return {
-    app: createApp({
-      db,
-      now: opts.now,
-      allowedHosts: opts.allowedHosts,
-      leaseSeconds: opts.leaseSeconds,
-      logger: opts.logger,
-      issues: opts.issues,
-      metrics: opts.metrics,
-      webOrigin: opts.webOrigin,
-      setupCode: opts.setupCode,
-      passwordCost: TEST_PASSWORD_COST,
-      passwords: opts.passwords,
-      throttle: opts.throttle,
-    }),
+  const user = await seedUser(db);
+  const anon = createApp({
     db,
+    now: opts.now,
+    allowedHosts: opts.allowedHosts,
+    leaseSeconds: opts.leaseSeconds,
+    logger: opts.logger,
+    issues: opts.issues,
+    metrics: opts.metrics,
+    webOrigin: opts.webOrigin,
+    setupCode: opts.setupCode,
+    passwordCost: TEST_PASSWORD_COST,
+    passwords: opts.passwords,
+    throttle: opts.throttle,
+  });
+  const cookieName = sessionCookieName((opts.webOrigin ?? webOrigin()).startsWith("https:"));
+  const cookieFor = (token: string) => `${cookieName}=${token}`;
+  const signIn = async (name: string, email: string) => {
+    const token = crypto.randomUUID();
+    const other = await addUser(db, { name, email }, token);
+    return { user: other, request: withCookie(anon, cookieFor(token)).request };
   };
+  return { app: withCookie(anon, cookieFor(TEST_TOKEN)), anon, db, user, signIn };
 }
 
 /** Resolves once `count` sessions of the test database wait on a lock, or as soon as `done` settles. */

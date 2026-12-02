@@ -19,7 +19,9 @@ export interface SessionUser {
 
 const expiryFrom = (now: Date) => new Date(now.getTime() + SESSION_SECONDS * 1000);
 
-const hashToken = (token: string) => new Bun.CryptoHasher("sha256").update(token).digest("hex");
+/** The SHA-256 a session token is stored as. */
+export const hashToken = (token: string) =>
+  new Bun.CryptoHasher("sha256").update(token).digest("hex");
 
 /** Creates a session for the user; only the token's SHA-256 is stored. */
 export async function createSession(

@@ -26,6 +26,7 @@ let baseUrl: string;
 let workerId: string;
 let token: string;
 let running: { stop: () => void; done: Promise<unknown> }[] = [];
+let revoke: () => Promise<Response>;
 
 async function serve(leaseSeconds?: number) {
   const { app, db: testDb } = await testApp({ leaseSeconds });
@@ -33,6 +34,7 @@ async function serve(leaseSeconds?: number) {
   server = Bun.serve(serveOptions(app, { port: 0 }));
   baseUrl = `http://localhost:${server.port}`;
   ({ id: workerId, token } = await createWorkerToken(db, "w"));
+  revoke = async () => app.request(`/workers/${workerId}/revoke`, { method: "POST" });
 }
 
 beforeEach(async () => {
@@ -139,7 +141,7 @@ describe("worker runtime", () => {
   });
 
   test("worker stops on 401", async () => {
-    await fetch(`${baseUrl}/workers/${workerId}/revoke`, { method: "POST" });
+    await revoke();
     expect(await runWorker(config(), { logger: silentLogger })).toBe("unauthorized");
   });
 
@@ -153,7 +155,7 @@ describe("worker runtime", () => {
       {
         handlers: {
           ping: async (_p, ctx) => {
-            await fetch(`${baseUrl}/workers/${workerId}/revoke`, { method: "POST" });
+            await revoke();
             await new Promise((resolve) =>
               ctx.signal.addEventListener("abort", () => {
                 aborted = true;

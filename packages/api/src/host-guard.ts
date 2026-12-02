@@ -2,6 +2,9 @@ import { createMiddleware } from "hono/factory";
 
 const WORKER_ROUTE = /^\/(jobs\/(claim|[^/]+\/(heartbeat|result|fail))|workers\/report)$/;
 
+/** Whether the path is a worker route, authenticated by its bearer token alone. */
+export const isWorkerRoute = (path: string): boolean => WORKER_ROUTE.test(path);
+
 /** Splits `host[:port]` (IPv6 in brackets) into a lowercase host and an optional port. */
 function splitHost(value: string): { host: string; port?: string } {
   const match = /^(\[[^\]]+\]|[^:]+)(?::(\d+))?$/.exec(value.trim().toLowerCase());
@@ -16,7 +19,7 @@ export function hostGuard(allowed: string[]) {
     return entries.some((e) => e.host === host && (e.port === undefined || e.port === port));
   };
   return createMiddleware(async (c, next) => {
-    if (WORKER_ROUTE.test(c.req.path)) return next();
+    if (isWorkerRoute(c.req.path)) return next();
     const host = c.req.header("host") ?? new URL(c.req.url).host;
     if (!isAllowed(host)) return c.json({ error: "forbidden_host" }, 403);
     await next();

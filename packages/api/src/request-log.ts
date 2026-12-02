@@ -31,6 +31,7 @@ export function requestLog(logger: Logger) {
         status,
         durationMs: Math.round(performance.now() - started),
         worker,
+        userId: c.get("user")?.id,
       },
       "request",
     );

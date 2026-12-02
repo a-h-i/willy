@@ -445,11 +445,15 @@ describe("recording api failures", () => {
   });
 
   test("an unhandled route error is recorded as http, one issue per route", async () => {
-    const failing = createApp({ db: await closedDb(), issues: recorder });
+    for (const route of ["/boom/ready", "/boom/contacted"]) {
+      app.get(route, () => {
+        throw new Error("boom");
+      });
+    }
 
-    const res = await failing.request("/leads/ready");
-    await failing.request("/leads/contacted");
-    await failing.request("/leads/ready");
+    const res = await app.request("/boom/ready");
+    await app.request("/boom/contacted");
+    await app.request("/boom/ready");
 
     expect(res.status).toBe(500);
     const rows = await db.select().from(issues).orderBy(asc(issues.title), asc(issues.count));
@@ -458,9 +462,18 @@ describe("recording api failures", () => {
         kind: "http",
         level: "error",
         count: 1,
-        detail: { method: "GET", route: "/leads/contacted" },
+        detail: { method: "GET", route: "/boom/contacted" },
       },
-      { kind: "http", level: "error", count: 2, detail: { method: "GET", route: "/leads/ready" } },
+      { kind: "http", level: "error", count: 2, detail: { method: "GET", route: "/boom/ready" } },
+    ]);
+  });
+
+  test("a session lookup that fails answers 500 and is recorded", async () => {
+    const failing = createApp({ db: await closedDb(), issues: recorder });
+    const res = await failing.request("/leads/ready", { headers: { cookie: "willy_session=x" } });
+    expect(res.status).toBe(500);
+    expect(await db.select().from(issues)).toMatchObject([
+      { kind: "http", level: "error", detail: { method: "GET", route: "/*" } },
     ]);
   });
 

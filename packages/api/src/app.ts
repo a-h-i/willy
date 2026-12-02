@@ -1,7 +1,9 @@
 import { type Logger, silentLogger } from "@willy/shared/log";
 import { cors } from "hono/cors";
+import { createMiddleware } from "hono/factory";
 import { HTTPException } from "hono/http-exception";
 import { routePath } from "hono/route";
+import { sessionAuth } from "./auth/middleware";
 import type { PasswordCost, PasswordWork } from "./auth/passwords";
 import { authRoutes } from "./auth/routes";
 import { newSetupCode } from "./auth/setup-code";
@@ -9,8 +11,8 @@ import { type SignInThrottle, signInThrottle } from "./auth/throttle";
 import { companyRoutes } from "./companies/routes";
 import { allowedHosts, webOrigin as configuredWebOrigin } from "./config";
 import type { Db } from "./db/client";
-import { hostGuard } from "./host-guard";
-import { type AppEnv, newRouter } from "./http";
+import { hostGuard, isWorkerRoute } from "./host-guard";
+import { type AppEnv, newRouter, type SessionEnv } from "./http";
 import { errorMessage, type IssueRecorder, noIssues } from "./issues/record";
 import { issueRoutes } from "./issues/routes";
 import { jobRoutes } from "./jobs/routes";
@@ -23,6 +25,35 @@ import { serviceRoutes } from "./services/routes";
 import { settingsRoutes } from "./settings/routes";
 import { sourceRoutes } from "./sources/routes";
 import { workerRoutes } from "./workers/routes";
+
+/** Paths that answer without a session (`/metrics` only when enabled); worker routes have their own auth. */
+export const PUBLIC_PATHS: ReadonlySet<string> = new Set([
+  "/health",
+  "/openapi.json",
+  "/metrics",
+  "/auth/status",
+  "/auth/setup",
+  "/auth/login",
+  "/auth/logout",
+]);
+
+const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+/** Refuses an unsafe method on a non-worker route whose `Origin` is present and not the web origin. */
+export function originCheck(webOrigin: string) {
+  return createMiddleware(async (c, next) => {
+    const origin = c.req.header("origin");
+    if (
+      origin !== undefined &&
+      origin !== webOrigin &&
+      UNSAFE_METHODS.has(c.req.method) &&
+      !isWorkerRoute(c.req.path)
+    ) {
+      return c.json({ error: "forbidden_origin" }, 403);
+    }
+    await next();
+  });
+}
 
 export interface AppDeps {
   db: Db;
@@ -84,6 +115,14 @@ export function createApp({
   app.use(requestLog(logger));
   app.use(hostGuard(hosts ?? allowedHosts()));
   app.use(cors({ origin, credentials: true }));
+  app.use(originCheck(origin));
+  const isPublic = (path: string) => PUBLIC_PATHS.has(path) && (metrics || path !== "/metrics");
+  const requireSession = sessionAuth(db, now ?? (() => new Date()), secure);
+  app.use(
+    createMiddleware<SessionEnv>((c, next) =>
+      isPublic(c.req.path) || isWorkerRoute(c.req.path) ? next() : requireSession(c, next),
+    ),
+  );
   app.get("/health", (c) => c.json({ ok: true }));
   if (metrics) {
     app.get("/metrics", async (c) =>
