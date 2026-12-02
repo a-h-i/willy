@@ -2,7 +2,7 @@ name: willy
 
 services:
   db:
-    image: postgres:17
+    image: postgres:19
     environment:
       POSTGRES_USER: willy
       POSTGRES_PASSWORD: willy
@@ -10,7 +10,7 @@ services:
     ports:
       - "${WILLY_DB_PORT:-55433}:5432"
     volumes:
-      - willy-db:/var/lib/postgresql/data
+      - willy-db-19:/var/lib/postgresql
       - ./db/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U willy -d willy"]
@@ -41,5 +41,5 @@ services:
       retries: 30
 
 volumes:
-  willy-db:
+  willy-db-19:
   willy-storage:
