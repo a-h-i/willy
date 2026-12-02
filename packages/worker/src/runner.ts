@@ -19,6 +19,7 @@ import {
 import type { WorkerConfig } from "./config";
 import { type Cooldowns, createCooldowns } from "./cooldowns";
 import { handlers as defaultHandlers, type Handlers } from "./handlers";
+import { type LaneName, laneClaim, planLanes } from "./lanes";
 import { QuotaExhausted } from "./quota";
 import { sendReports } from "./report";
 import { createSessionHost, type Fatal } from "./session";
@@ -32,8 +33,6 @@ export interface RunOptions {
   now?: () => number;
   logger?: Logger;
   extraCapabilities?: string[];
-  /** Job types that never run two at a time on this worker. */
-  exclusive?: JobType[];
   /** Base prompts sent when identifying. */
   prompts?: BasePrompt[];
   /** Capabilities left out of claims while their quota cools. */
@@ -51,6 +50,7 @@ export interface RunOptions {
 }
 
 const CLAIM_WAIT_SECONDS = 25;
+const MAX_CLAIM = 100;
 const MAX_ERROR_LENGTH = 2000;
 const MIN_BACKOFF_MS = 1000;
 const MAX_BACKOFF_MS = 30_000;
@@ -89,12 +89,7 @@ export async function runWorker(
       ...Object.keys(handlers).map((t) => `job:${t}`),
     ]),
   ];
-
-  const exclusive = (opts.exclusive ?? ["qualify_fit"]).filter((t) =>
-    capabilities.includes(`job:${t}`),
-  );
-  const runningByType = new Map<string, number>();
-  const locks = new Map<string, Promise<unknown>>();
+  const plan = planLanes(capabilities, config.lanes);
 
   const stop = new AbortController();
   const stopped = new Promise<void>((resolve) =>
@@ -121,8 +116,8 @@ export async function runWorker(
       protocolVersion: WORKER_PROTOCOL_VERSION,
       buildVersion: opts.buildVersion ?? "dev",
       instance: opts.instance ?? "worker",
-      capabilities,
-      lanes: [{ lane: "deterministic", limit: config.concurrency, capabilities }],
+      capabilities: plan.declared,
+      lanes: plan.lanes,
       prompts: opts.prompts ?? [],
     }),
     {
@@ -185,14 +180,8 @@ export async function runWorker(
 
   const runJob = async (t: Tracked) => {
     const { job } = t;
-    runningByType.set(job.type, (runningByType.get(job.type) ?? 0) + 1);
     try {
-      const outcome = await executeJob(t, {
-        handlers,
-        cooldowns,
-        log,
-        locks: exclusive.includes(job.type as JobType) ? locks : undefined,
-      });
+      const outcome = await executeJob(t, { handlers, cooldowns, log });
       t.settled = true;
       if (fatal) {
         log.debug({ jobId: job.id }, "job dropped; worker stopping");
@@ -207,7 +196,6 @@ export async function runWorker(
       onReportError(err, job.id, t.generation);
     } finally {
       tracked.delete(job.id);
-      runningByType.set(job.type, (runningByType.get(job.type) ?? 1) - 1);
     }
   };
 
@@ -216,74 +204,90 @@ export async function runWorker(
     if (opened !== "stopped") log.error({ outcome: opened }, "worker refused; stopping");
     return opened;
   }
-  log.info({ capabilities }, "worker started");
+  log.info({ sessionId: host.current()?.id, lanes: plan.lanes }, "worker started");
+  for (const { lane, limit, capabilities } of plan.lanes) {
+    if (limit === 0) log.info({ lane }, "lane off");
+    else if (capabilities.length === 0) log.info({ lane, limit }, "lane has no capabilities");
+  }
   await sendReports(sendReport, opts.startupReports ?? [], log, { signal: stop.signal });
   opts.bindReport?.((r) => sendReports(sendReport, [r], log, { signal: stop.signal }));
 
-  let backoff = MIN_BACKOFF_MS;
-  let seen = 1;
-  while (!stop.signal.aborted) {
-    const session = host.current();
-    if (!session) {
-      // An older generation joins the renew in flight and never starts one.
-      await Promise.race([host.renew(seen - 1), stopped]);
-      continue;
-    }
-    seen = session.generation;
-    const free = config.concurrency - running.size;
-    const busy = exclusive.filter((t) => (runningByType.get(t) ?? 0) > 0);
-    const unhidden = capabilities.filter((c) => !isHidden(c));
-    const offered = unhidden.filter((c) => !busy.some((t) => c === `job:${t}`));
-    if (free <= 0 || !offered.some((c) => c.startsWith("job:"))) {
-      const cooling = free > 0 && unhidden.length < capabilities.length;
-      await Promise.race([...running, stopped, ...(cooling ? [sleep(COOLING_RECHECK_MS)] : [])]);
-      continue;
-    }
-    const max = exclusive.length > busy.length ? 1 : free;
-    const signal = AbortSignal.any([stop.signal, claims.signal]);
-    try {
-      const claimed = await client.claim(
-        session.id,
-        { want: offered, with: [], max, waitSeconds: CLAIM_WAIT_SECONDS },
-        signal,
-      );
-      backoff = MIN_BACKOFF_MS;
-      const claimedAt = now();
-      if (host.current()?.generation !== session.generation) {
-        log.debug({ leased: claimed.length }, "claim answered after the session ended");
+  /** Claims and runs the jobs of one lane, never more at once than its limit. */
+  const claimLoop = async (lane: LaneName, limit: number) => {
+    const inLane = new Set<Promise<void>>();
+    let backoff = MIN_BACKOFF_MS;
+    let seen = 1;
+    while (!stop.signal.aborted) {
+      const session = host.current();
+      if (!session) {
+        // Joins the renew in flight: `seen - 1` is older than the renewing generation.
+        await Promise.race([host.renew(seen - 1), stopped]);
         continue;
       }
-      for (const job of claimed) {
-        log.debug({ jobId: job.id, type: job.type, attempt: job.attempt }, "claimed job");
-        const t: Tracked = {
-          job,
-          sessionId: session.id,
-          generation: session.generation,
-          claimedAt,
-          abort: new AbortController(),
-          lost: false,
-          settled: false,
-        };
-        tracked.set(job.id, t);
-        const p = runJob(t).finally(() => running.delete(p));
-        running.add(p);
-      }
-    } catch (err) {
-      if (stop.signal.aborted) break;
-      if (signal.aborted) continue;
-      if (err instanceof UnauthorizedError) {
-        onFatal("unauthorized");
-        break;
-      }
-      if (err instanceof SessionGoneError) {
-        await host.renew(session.generation);
+      seen = session.generation;
+      const free = limit - inLane.size;
+      const claim = laneClaim(plan, lane, isHidden);
+      if (free <= 0 || claim.want.length === 0) {
+        const recheck = free > 0 ? [sleep(COOLING_RECHECK_MS)] : [];
+        await Promise.race([...inLane, stopped, ...recheck]);
         continue;
       }
-      log.error({ err, retryInMs: backoff }, "claim failed");
-      await Promise.race([sleep(backoff), stopped]);
-      backoff = Math.min(backoff * 2, MAX_BACKOFF_MS);
+      const signal = AbortSignal.any([stop.signal, claims.signal]);
+      try {
+        const claimed = await client.claim(
+          session.id,
+          { ...claim, max: Math.min(free, MAX_CLAIM), waitSeconds: CLAIM_WAIT_SECONDS },
+          signal,
+        );
+        backoff = MIN_BACKOFF_MS;
+        const claimedAt = now();
+        if (host.current()?.generation !== session.generation) {
+          log.debug({ lane, leased: claimed.length }, "claim answered after the session ended");
+          continue;
+        }
+        for (const job of claimed) {
+          log.debug({ lane, jobId: job.id, type: job.type, attempt: job.attempt }, "claimed job");
+          const t: Tracked = {
+            job,
+            sessionId: session.id,
+            generation: session.generation,
+            claimedAt,
+            abort: new AbortController(),
+            lost: false,
+            settled: false,
+          };
+          tracked.set(job.id, t);
+          const p = runJob(t).finally(() => {
+            inLane.delete(p);
+            running.delete(p);
+          });
+          inLane.add(p);
+          running.add(p);
+        }
+      } catch (err) {
+        if (stop.signal.aborted) break;
+        if (signal.aborted) continue;
+        if (err instanceof UnauthorizedError) {
+          onFatal("unauthorized");
+          break;
+        }
+        if (err instanceof SessionGoneError) {
+          await host.renew(session.generation);
+          continue;
+        }
+        log.error({ err, lane, retryInMs: backoff }, "claim failed");
+        await Promise.race([sleep(backoff), stopped]);
+        backoff = Math.min(backoff * 2, MAX_BACKOFF_MS);
+      }
     }
-  }
+  };
+
+  await Promise.all([
+    stopped,
+    ...plan.lanes
+      .filter((l) => l.limit > 0 && l.capabilities.length > 0)
+      .map((l) => claimLoop(l.lane, l.limit)),
+  ]);
   await Promise.all(running);
   if (fatal) {
     log.error({ outcome: fatal }, "worker refused; stopping");
@@ -303,8 +307,6 @@ interface JobContext {
   handlers: Handlers;
   cooldowns: Cooldowns;
   log: Logger;
-  /** Per-type locks that serialise handlers of an exclusive job type. */
-  locks?: Map<string, Promise<unknown>>;
 }
 
 async function executeJob({ job, abort }: Tracked, ctx: JobContext): Promise<Outcome> {
@@ -312,13 +314,11 @@ async function executeJob({ job, abort }: Tracked, ctx: JobContext): Promise<Out
   const handler = jobDefinition(job.type) && handlers[job.type as keyof Handlers];
   if (!handler) return { ok: false, error: `no handler for job type ${job.type}` };
   try {
-    const run = () =>
-      handler(job.payload, {
-        signal: abort.signal,
-        log: (msg) => log.debug({ jobId: job.id }, msg),
-        llm: job.llm,
-      });
-    const value = await (ctx.locks ? serialize(ctx.locks, job.type, run, abort.signal) : run());
+    const value = await handler(job.payload, {
+      signal: abort.signal,
+      log: (msg) => log.debug({ jobId: job.id }, msg),
+      llm: job.llm,
+    });
     return { ok: true, value };
   } catch (err) {
     if (err instanceof QuotaExhausted) {
@@ -364,25 +364,6 @@ function hiddenByCooldowns(
     const keys = type !== undefined && Object.hasOwn(tiers, type) ? tiers[type as JobType] : [];
     return keys !== undefined && keys.length > 0 && keys.every((k) => cooldowns.isCooling(k));
   };
-}
-
-/** Runs `fn` after every earlier call with the same key has settled; skips it if `signal` aborts first. */
-function serialize<T>(
-  locks: Map<string, Promise<unknown>>,
-  key: string,
-  fn: () => Promise<T>,
-  signal: AbortSignal,
-): Promise<T> {
-  const run = (locks.get(key) ?? Promise.resolve()).then(() => {
-    signal.throwIfAborted();
-    return fn();
-  });
-  const settled = run.catch(() => {});
-  locks.set(key, settled);
-  void settled.then(() => {
-    if (locks.get(key) === settled) locks.delete(key);
-  });
-  return run;
 }
 
 const errorMessage = (err: unknown) => (err instanceof Error ? err.message : String(err));

@@ -4,11 +4,16 @@ import { loadConfig } from "../src/config";
 describe("loadConfig", () => {
   test("reads env with defaults", () => {
     const c = loadConfig({ WILLY_WORKER_TOKEN: "t", WILLY_CAPABILITIES: "llm:ollama, gpu" });
-    expect(c).toMatchObject({ token: "t", capabilities: ["llm:ollama", "gpu"], concurrency: 2 });
+    expect(c).toMatchObject({ token: "t", capabilities: ["llm:ollama", "gpu"] });
   });
 
   test("requires a token", () => {
     expect(() => loadConfig({})).toThrow("WILLY_WORKER_TOKEN");
+  });
+
+  test("WILLY_CONCURRENCY is ignored", () => {
+    const c = loadConfig({ WILLY_WORKER_TOKEN: "t", WILLY_CONCURRENCY: "abc" });
+    expect(c).not.toHaveProperty("concurrency");
   });
 
   test("loadConfig reads the four lane variables", () => {

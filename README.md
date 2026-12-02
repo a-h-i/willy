@@ -35,16 +35,19 @@ To browse without running jobs (and without loading a local LLM), start only Pos
 
 The worker reads these environment variables:
 
-| Variable              | Default                  | Meaning                                                                            |
-| --------------------- | ------------------------ | ---------------------------------------------------------------------------------- |
-| `WILLY_API_URL`       | `http://127.0.0.1:8787`  | Base URL of the API                                                                |
-| `WILLY_WORKER_TOKEN`  | from `.env.local`        | The token `bun run dev` or `bun run server` writes to `.env.local`                 |
-| `WILLY_CAPABILITIES`  | empty                    | Comma-separated extra capabilities to offer, beyond the job types it handles       |
-| `WILLY_CONCURRENCY`   | `2`                      | Jobs run at once, 1 to 10                                                          |
-| `WILLY_BUILD_VERSION` | the package version      | Build version the worker sends when it identifies                                  |
-| `WILLY_OLLAMA_URL`    | `http://127.0.0.1:11434` | Base URL of Ollama, for `qualify_fit` jobs                                         |
-| `WILLY_LOG_LEVEL`     | `info`                   | `error`, `warn`, `info` or `debug`; `debug` logs every claim, heartbeat and result |
-| `WILLY_LOG_FORMAT`    | JSON                     | `pretty` prints one readable line per record                                       |
+| Variable                                  | Default                  | Meaning                                                                                                      |
+| ----------------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `WILLY_API_URL`                           | `http://127.0.0.1:8787`  | Base URL of the API                                                                                          |
+| `WILLY_WORKER_TOKEN`                      | from `.env.local`        | The token `bun run dev` or `bun run server` writes to `.env.local`                                           |
+| `WILLY_CAPABILITIES`                      | empty                    | Comma-separated extra capabilities to offer, beyond the job types it handles                                 |
+| `WILLY_WORKER_DETERMINISTIC_MAX_PARALLEL` | `10`                     | Jobs run at once that need only local tools or the network; `-1` unlimited (runs as 500), `0` off            |
+| `WILLY_WORKER_LOCAL_LLM_MAX_PARALLEL`     | `1`                      | Jobs run at once on a local model (Ollama); `-1` unlimited (runs as 500), `0` off                            |
+| `WILLY_WORKER_REMOTE_LLM_MAX_PARALLEL`    | `2`                      | Jobs run at once on a remote model provider; `-1` unlimited (runs as 500), `0` off                           |
+| `WILLY_WORKER_METERED_API_MAX_PARALLEL`   | `4`                      | Jobs run at once against a keyed API (`cred:github`, `search:tavily`); `-1` unlimited (runs as 500), `0` off |
+| `WILLY_BUILD_VERSION`                     | the package version      | Build version the worker sends when it identifies                                                            |
+| `WILLY_OLLAMA_URL`                        | `http://127.0.0.1:11434` | Base URL of Ollama, for `qualify_fit` jobs                                                                   |
+| `WILLY_LOG_LEVEL`                         | `info`                   | `error`, `warn`, `info` or `debug`; `debug` logs every claim, heartbeat and result                           |
+| `WILLY_LOG_FORMAT`                        | JSON                     | `pretty` prints one readable line per record                                                                 |
 
 Run the worker from the same version as the API. Each worker process identifies with its capabilities and the base prompts it runs with (System, Workers shows them read-only, with their version), and a worker that identifies with no base prompt for a task gets none of that task's jobs: its fits stay queued until a matching worker claims them.
 
@@ -145,7 +148,7 @@ A lead qualifies when a fit's adjusted score (after "wrong?" flags) reaches the 
 
 ### Ollama
 
-Fits run on a worker that can reach Ollama, which the worker finds at `WILLY_OLLAMA_URL` (default `http://127.0.0.1:11434`) and offers as `llm:ollama:<model>` for every installed model. The worker discovers models when it starts, so restart it after pulling a model (`ollama pull qwen3:32b`); until then fits for that model wait in the backlog. Then choose it in Settings, Ranking and LLM. At most one fit runs at a time per worker, while other jobs keep running.
+Fits run on a worker that can reach Ollama, which the worker finds at `WILLY_OLLAMA_URL` (default `http://127.0.0.1:11434`) and offers as `llm:ollama:<model>` for every installed model. The worker discovers models when it starts, so restart it after pulling a model (`ollama pull qwen3:32b`); until then fits for that model wait in the backlog. Then choose it in Settings, Ranking and LLM. A worker runs at most `WILLY_WORKER_LOCAL_LLM_MAX_PARALLEL` fits on Ollama at once (default 1), while other jobs keep running.
 
 While fits are queued and no worker with a live session both offers the chosen model and reports the qualify base prompt, the Ranking and LLM tab shows "N fits waiting — no active worker offers <model>".
 

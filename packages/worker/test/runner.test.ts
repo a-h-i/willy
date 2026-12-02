@@ -41,6 +41,8 @@ let baseUrl: string;
 let workerId: string;
 let token: string;
 let running: { stop: () => void; done: Promise<unknown> }[] = [];
+/** Gates of held handlers, opened in teardown so a failed test never leaves a job waiting. */
+let gates: (() => void)[] = [];
 let revoke: () => Promise<Response>;
 
 async function serve(lifetimes: { heartbeatSeconds?: number; leaseSeconds?: number } = {}) {
@@ -65,6 +67,8 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  for (const open of gates) open();
+  gates = [];
   for (const w of running) w.stop();
   await Promise.all(running.map((w) => w.done));
   running = [];
@@ -75,7 +79,6 @@ const config = (over: Partial<WorkerConfig> = {}): WorkerConfig => ({
   apiUrl: baseUrl,
   token,
   capabilities: [],
-  concurrency: 2,
   lanes: LANE_DEFAULTS,
   logLevel: "info",
   logPretty: false,
@@ -205,7 +208,13 @@ describe("worker runtime", () => {
     w.stop();
     await w.done;
     const records = lines.map((l) => JSON.parse(l) as { level: number; msg: string });
-    expect(records.map((r) => r.msg)).toEqual(["worker started", "worker stopped"]);
+    expect(records.map((r) => r.msg)).toEqual([
+      "worker started",
+      "lane has no capabilities",
+      "lane has no capabilities",
+      "lane has no capabilities",
+      "worker stopped",
+    ]);
     expect(records.every((r) => r.level >= 30)).toBe(true);
   });
 
@@ -242,7 +251,7 @@ describe("worker runtime", () => {
     await enqueue(db, "ping", { message: "p" });
     const api = recording();
     const w = start(
-      { capabilities: ["net"], concurrency: 3 },
+      { capabilities: ["net"], lanes: { ...LANE_DEFAULTS, deterministic: 3 } },
       {
         fetch: api.doFetch,
         prompts,
@@ -265,6 +274,9 @@ describe("worker runtime", () => {
     expect(row?.capabilities).toEqual(expect.arrayContaining(capabilities));
     expect(row?.lanes).toEqual([
       { lane: "deterministic", limit: 3, capabilities: row?.capabilities ?? [] },
+      { lane: "local_llm", limit: 1, capabilities: [] },
+      { lane: "remote_llm", limit: 2, capabilities: [] },
+      { lane: "metered_api", limit: 4, capabilities: [] },
     ]);
   });
 
@@ -408,7 +420,7 @@ describe("worker runtime", () => {
     await enqueue(db, "ping", { message: "p" });
     const api = recording();
     const w = start(
-      { concurrency: 1 },
+      { lanes: { ...LANE_DEFAULTS, deterministic: 1 } },
       {
         fetch: api.doFetch,
         handlers: { ping: async () => ({ echoed: "", at: "" }) },
@@ -791,11 +803,18 @@ describe("session heartbeats", () => {
   }, 15_000);
 });
 
-type FakeJob = { id: string; type: string; llm?: ResolvedLlmTask };
+type FakeJob = { id: string; type: string; llm?: ResolvedLlmTask; requires?: string[] };
 type Claim = { want: string[]; with: string[]; max: number };
 
+/** Whether a claim takes a job: `want` and `with` cover its requirements and `want` names one of them. */
+const takes = (claim: Claim, job: FakeJob) => {
+  const requires = job.requires ?? [`job:${job.type}`];
+  const offered = [...claim.want, ...claim.with];
+  return requires.every((r) => offered.includes(r)) && requires.some((r) => claim.want.includes(r));
+};
+
 /** An API that identifies, leases from `queue` by claim, and reports every unreported lease as held. */
-function fakeApi(queue: FakeJob[], opts: { ignoreMax?: boolean } = {}) {
+function fakeApi(queue: FakeJob[]) {
   const claims: Claim[] = [];
   const results: string[] = [];
   const leased = new Map<string, string>();
@@ -818,8 +837,7 @@ function fakeApi(queue: FakeJob[], opts: { ignoreMax?: boolean } = {}) {
     if (call === "claim") {
       const claim = JSON.parse(String(init?.body)) as Claim;
       claims.push(claim);
-      const offered = queue.filter((j) => claim.want.includes(`job:${j.type}`));
-      const taken = opts.ignoreMax ? offered : offered.slice(0, claim.max);
+      const taken = queue.filter((j) => takes(claim, j)).slice(0, claim.max);
       for (const j of taken) queue.splice(queue.indexOf(j), 1);
       if (taken.length === 0) {
         await new Promise<void>((resolve, reject) => {
@@ -899,42 +917,134 @@ describe("lease context", () => {
   });
 });
 
-describe("exclusive job types", () => {
-  test("claims ask for one job while a fit could be claimed", async () => {
-    const api = fakeApi([]);
+/** Handlers held until `release`, counting the most jobs of each type running at once. */
+function heldHandlers(results: Record<string, unknown>) {
+  const release = gate();
+  gates.push(release.open);
+  const active = new Map<string, number>();
+  const most = new Map<string, number>();
+  const handlers = Object.fromEntries(
+    Object.entries(results).map(([type, result]) => [
+      type,
+      async () => {
+        const now = (active.get(type) ?? 0) + 1;
+        active.set(type, now);
+        most.set(type, Math.max(most.get(type) ?? 0, now));
+        await release.opened;
+        active.set(type, now - 1);
+        return result;
+      },
+    ]),
+  );
+  return { handlers, release: release.open, active: (t: string) => active.get(t) ?? 0, most };
+}
+
+const pinged = { echoed: "", at: "" };
+const github = { domain: "loman.example", name: "Loman", githubLinks: [] };
+const noSignals = { signals: [] };
+const githubRequires = ["net", "cred:github", "job:enrich_github"];
+
+describe("lanes", () => {
+  test("the GitHub job counts against metered_api, never deterministic", async () => {
+    const queue: FakeJob[] = [{ ...fakeJob("enrich_github"), requires: githubRequires }];
+    const api = fakeApi(queue);
+    const held = heldHandlers({ enrich_jobs: noSignals, enrich_github: noSignals });
     const w = start(
-      { concurrency: 3 },
-      { fetch: api.doFetch, handlers: { ping: done, qualify_fit: done } },
+      {
+        capabilities: ["net", "cred:github"],
+        lanes: { ...LANE_DEFAULTS, deterministic: 1, metered_api: 1 },
+      },
+      { fetch: api.doFetch, handlers: held.handlers },
     );
-    await waitFor(() => api.claims.length > 0);
+    await waitFor(() => held.active("enrich_github") === 1);
+    queue.push({ ...fakeJob("enrich_jobs"), requires: ["net", "job:enrich_jobs"] });
+    await waitFor(() => held.active("enrich_jobs") === 1);
+    held.release();
+    await waitFor(() => api.results.length === 2);
     w.stop();
     await w.done;
-    expect(api.claims[0]?.max).toBe(1);
-
-    const plain = fakeApi([]);
-    const p = start(
-      { concurrency: 3 },
-      { fetch: plain.doFetch, handlers: { ping: done, qualify_fit: done }, exclusive: [] },
-    );
-    await waitFor(() => plain.claims.length > 0);
-    p.stop();
-    await p.done;
-    expect(plain.claims[0]?.max).toBe(3);
   });
 
-  test("two fits from one claim never overlap", async () => {
-    const api = fakeApi([fakeJob("qualify_fit"), fakeJob("qualify_fit")], { ignoreMax: true });
-    let active = 0;
-    let maxActive = 0;
+  test("no lane runs more than its limit", async () => {
+    for (let i = 0; i < 5; i++) await enqueue(db, "ping", { message: `p${i}` });
+    const held = heldHandlers({ ping: pinged });
+    const w = start({ lanes: { ...LANE_DEFAULTS, deterministic: 2 } }, { handlers: held.handlers });
+    await waitFor(() => held.active("ping") === 2);
+    await Bun.sleep(300);
+    held.release();
+    await until((js) => js.length === 5 && js.every((j) => j.status === "done"));
+    w.stop();
+    await w.done;
+    expect(held.most.get("ping")).toBe(2);
+  });
+
+  test("a full lane does not stop another lane claiming", async () => {
+    const queue = [fakeJob("ping")];
+    const api = fakeApi(queue);
+    const held = heldHandlers({ ping: pinged });
     const w = start(
-      { concurrency: 2 },
+      {
+        capabilities: ["net", "cred:github"],
+        lanes: { ...LANE_DEFAULTS, deterministic: 1, metered_api: 1 },
+      },
+      { fetch: api.doFetch, handlers: { ...held.handlers, enrich_github: async () => noSignals } },
+    );
+    await waitFor(() => held.active("ping") === 1);
+    const githubJob = { ...fakeJob("enrich_github"), requires: githubRequires };
+    queue.push(githubJob);
+    await waitFor(() => api.results.includes(githubJob.id));
+    held.release();
+    w.stop();
+    await w.done;
+  });
+
+  test("an off lane's capabilities are not declared and its jobs are never run", async () => {
+    await enqueue(db, "enrich_github", github);
+    await enqueue(db, "ping", { message: "p" });
+    const w = start(
+      { capabilities: ["net", "cred:github"], lanes: { ...LANE_DEFAULTS, metered_api: 0 } },
+      { handlers: { ping: async () => pinged, enrich_github: async () => noSignals } },
+    );
+    await until((js) => js.some((j) => j.type === "ping" && j.status === "done"));
+    await Bun.sleep(300);
+    w.stop();
+    await w.done;
+    const [row] = await sessionRows();
+    expect(row?.capabilities).not.toContain("cred:github");
+    expect(row?.lanes).toContainEqual({ lane: "metered_api", limit: 0, capabilities: [] });
+    expect((await listJobs()).find((j) => j.type === "enrich_github")?.status).toBe("queued");
+  });
+
+  test("with deterministic off the other lanes still run their jobs", async () => {
+    await enqueue(db, "ping", { message: "p" });
+    await enqueue(db, "enrich_github", github);
+    const w = start(
+      { capabilities: ["net", "cred:github"], lanes: { ...LANE_DEFAULTS, deterministic: 0 } },
+      { handlers: { ping: async () => pinged, enrich_github: async () => noSignals } },
+    );
+    await until((js) => js.some((j) => j.type === "enrich_github" && j.status === "done"));
+    await Bun.sleep(300);
+    w.stop();
+    await w.done;
+    expect((await listJobs()).find((j) => j.type === "ping")?.status).toBe("queued");
+  });
+
+  test("a second fit waits while one runs with the default local_llm limit", async () => {
+    const fit = (): FakeJob => ({
+      ...fakeJob("qualify_fit"),
+      requires: ["llm:ollama:m", "job:qualify_fit"],
+    });
+    const api = fakeApi([fit(), fit()]);
+    let active = 0;
+    let most = 0;
+    const w = start(
+      { capabilities: ["llm:ollama:m"] },
       {
         fetch: api.doFetch,
         handlers: {
           qualify_fit: async () => {
-            active++;
-            maxActive = Math.max(maxActive, active);
-            await Bun.sleep(300);
+            most = Math.max(most, ++active);
+            await Bun.sleep(200);
             active--;
             return { ok: true };
           },
@@ -944,39 +1054,53 @@ describe("exclusive job types", () => {
     await waitFor(() => api.results.length === 2);
     w.stop();
     await w.done;
-    expect(maxActive).toBe(1);
+    expect(most).toBe(1);
+    expect(
+      api.claims.filter((c) => c.want.includes("llm:ollama:m")).every((c) => c.max === 1),
+    ).toBe(true);
   });
 
-  test("an enrich job runs beside a fit", async () => {
-    const api = fakeApi([fakeJob("qualify_fit"), fakeJob("enrich_dns")]);
-    let enriched: () => void = () => {};
-    const enrichDone = new Promise<void>((resolve) => {
-      enriched = resolve;
-    });
+  test("a session lost while four lanes poll is replaced once", async () => {
+    await reserve({ heartbeatSeconds: 1, leaseSeconds: 5 });
+    const api = recording();
+    const lanes = ["job:ping", "llm:ollama:m", "llm:gemini:m", "cred:github"];
+    const claimed = (c: string) =>
+      api.of("claim").some((r) => (r.body as { want: string[] }).want.includes(c));
     const w = start(
-      { concurrency: 2 },
-      {
-        fetch: api.doFetch,
-        handlers: {
-          qualify_fit: async () => {
-            await enrichDone;
-            return { ok: true };
-          },
-          enrich_dns: async () => {
-            enriched();
-            return { ok: true };
-          },
-        },
-      },
+      { capabilities: ["net", "cred:github", "llm:ollama:m", "llm:gemini:m"] },
+      { fetch: api.doFetch, handlers: { ping: async () => pinged } },
     );
-    await waitFor(() => api.results.length === 2);
+    await waitFor(() => lanes.every(claimed));
+    const before = api.of("claim").length;
+    await endSessions();
+    await waitFor(async () => (await sessionRows()).length === 2);
+    await waitFor(() =>
+      lanes.every((c) =>
+        api
+          .of("claim")
+          .slice(before)
+          .some((r) => (r.body as { want: string[] }).want.includes(c)),
+      ),
+    );
+    await Bun.sleep(1500);
     w.stop();
     await w.done;
-    expect(api.claims[0]).toMatchObject({ max: 1, with: [] });
-    expect(api.claims[0]?.want).toContain("job:qualify_fit");
-    expect(api.claims[1]).toMatchObject({ max: 1 });
-    expect(api.claims[1]?.want).not.toContain("job:qualify_fit");
-    expect(api.claims[1]?.want).toContain("job:enrich_dns");
+    expect(await sessionRows()).toHaveLength(2);
+  }, 10_000);
+
+  test("a clean stop closes the session after the jobs of every lane finish", async () => {
+    await enqueue(db, "ping", { message: "p" });
+    await enqueue(db, "enrich_github", github);
+    const held = heldHandlers({ ping: pinged, enrich_github: noSignals });
+    const w = start({ capabilities: ["net", "cred:github"] }, { handlers: held.handlers });
+    await waitFor(() => held.active("ping") === 1 && held.active("enrich_github") === 1);
+    w.stop();
+    await Bun.sleep(200);
+    expect(await sessionRows()).toMatchObject([{ endedAt: null }]);
+    held.release();
+    expect(await w.done).toBe("stopped");
+    expect((await listJobs()).map((j) => j.status)).toEqual(["done", "done"]);
+    expect((await sessionRows()).map((r) => r.endReason)).toEqual(["closed"]);
   });
 });
 
@@ -995,25 +1119,26 @@ describe("quota cooldowns", () => {
     };
   };
 
-  /** Passes every call to the API and keeps the `want` of each claim. */
-  const wants: string[][] = [];
+  /** Passes every call to the API and keeps each claim's `want` and `with`. */
+  const claims: Claim[] = [];
   const claimsRecorded = intercept((call, _input, init) => {
-    if (call === "claim") wants.push((JSON.parse(String(init?.body)) as { want: string[] }).want);
+    if (call === "claim") claims.push(JSON.parse(String(init?.body)) as Claim);
     return undefined;
   });
 
   beforeEach(() => {
-    wants.length = 0;
+    claims.length = 0;
   });
 
-  async function offeredUntil(check: (caps: string[]) => boolean) {
-    let caps: string[] = [];
-    await waitFor(() => {
-      caps = wants.at(-1) ?? [];
-      return wants.length > 0 && check(caps);
-    });
-    return caps;
+  /** The `n`th claim (from 0) of the deterministic lane, the one wanting `job:ping`. */
+  async function pingClaim(n: number) {
+    const ofLane = () => claims.filter((c) => c.want.includes("job:ping"));
+    await waitFor(() => ofLane().length > n);
+    return ofLane()[n] as Claim;
   }
+
+  const naming = (capability: string) => (c: Claim) =>
+    c.want.includes(capability) || c.with.includes(capability);
 
   const released = (js: JobRow[]) => js.some((j) => j.lastError?.startsWith("released:"));
 
@@ -1031,7 +1156,10 @@ describe("quota cooldowns", () => {
 
   test("a handler that throws QuotaExhausted releases the job: status queued, attempts 0, no job issue", async () => {
     await enqueue(db, "ping", { message: "p" });
-    const w = start({ concurrency: 1 }, { handlers: { ping: quota("search:tavily") } });
+    const w = start(
+      { lanes: { ...LANE_DEFAULTS, deterministic: 1 } },
+      { handlers: { ping: quota("search:tavily") } },
+    );
     const [job] = await until(released);
     w.stop();
     await w.done;
@@ -1046,7 +1174,7 @@ describe("quota cooldowns", () => {
   test("the capability and its job type are left out of the next claim while cooling", async () => {
     await enqueue(db, "ping", { message: "p" });
     const w = start(
-      { concurrency: 1, capabilities: ["net", "search:tavily"] },
+      { capabilities: ["net", "search:tavily"], lanes: { ...LANE_DEFAULTS, deterministic: 1 } },
       {
         fetch: claimsRecorded,
         handlers: { ping: quota("search:tavily"), enrich_jobs: done },
@@ -1054,71 +1182,111 @@ describe("quota cooldowns", () => {
       },
     );
     await until(released);
-    const caps = await offeredUntil((c) => !c.includes("search:tavily"));
+    const next = await pingClaim(1);
     w.stop();
     await w.done;
-    expect(caps).not.toContain("job:enrich_jobs");
-    expect(caps).toContain("job:ping");
-    expect(caps).toContain("net");
+    expect(next.want).not.toContain("job:enrich_jobs");
+    expect(next.want).toContain("net");
   });
 
   test("a job type stays offered while one of its tiers is not cooling", async () => {
-    await enqueue(db, "ping", { message: "p" });
+    const cooldowns = createCooldowns();
+    cooldowns.start("search:tavily");
     const w = start(
-      { concurrency: 1, capabilities: ["net", "search:tavily", "llm:ollama:qwen3"] },
+      { capabilities: ["net", "search:tavily", "llm:ollama:qwen3"] },
       {
         fetch: claimsRecorded,
-        handlers: { ping: quota("search:tavily"), enrich_jobs: done },
+        handlers: { ping: done, enrich_jobs: done },
         tiers: { enrich_jobs: ["search:tavily", "llm:ollama"] },
+        cooldowns,
       },
     );
-    await until(released);
-    const caps = await offeredUntil((c) => !c.includes("search:tavily"));
+    const deterministic = await pingClaim(0);
+    await waitFor(() => claims.some((c) => c.want.includes("llm:ollama:qwen3")));
+    await Bun.sleep(300);
     w.stop();
     await w.done;
-    expect(caps).toContain("job:enrich_jobs");
-    expect(caps).toContain("llm:ollama:qwen3");
+    expect(deterministic.want).toContain("job:enrich_jobs");
+    expect(claims.find((c) => c.want.includes("llm:ollama:qwen3"))?.with).toContain(
+      "job:enrich_jobs",
+    );
+    expect(claims.some(naming("search:tavily"))).toBe(false);
   });
 
   test("a cooling prefix hides its model capability and the tier that depends on it", async () => {
-    await enqueue(db, "ping", { message: "p" });
+    const cooldowns = createCooldowns();
+    cooldowns.start("llm:gemini");
     const w = start(
       {
-        concurrency: 1,
         capabilities: ["llm:gemini:gemini-3.8-flash", "facts:search-gemini", "facts:search-local"],
       },
       {
         fetch: claimsRecorded,
-        handlers: { ping: quota("llm:gemini") },
+        handlers: { ping: done },
         hiddenBy: { "facts:search-gemini": "llm:gemini" },
+        cooldowns,
       },
     );
-    await until(released);
-    const caps = await offeredUntil((c) => !c.includes("llm:gemini:gemini-3.8-flash"));
+    const deterministic = await pingClaim(0);
+    await Bun.sleep(300);
     w.stop();
     await w.done;
-    expect(caps).not.toContain("facts:search-gemini");
-    expect(caps).toContain("facts:search-local");
-    expect(caps).toContain("job:ping");
+    expect(deterministic.want).not.toContain("facts:search-gemini");
+    expect(deterministic.want).toContain("facts:search-local");
+    expect(claims.some(naming("llm:gemini:gemini-3.8-flash"))).toBe(false);
   });
 
   test("after the cooldown ends the capability is offered again", async () => {
     let clock = Date.now();
     const cooldowns = createCooldowns({ now: () => clock });
-    await enqueue(db, "ping", { message: "first" });
+    const metered = { requires: ["search:tavily"] };
+    await enqueue(db, "ping", { message: "first" }, metered);
     const w = start(
-      { concurrency: 1, capabilities: ["search:tavily"] },
+      { capabilities: ["search:tavily"], lanes: { ...LANE_DEFAULTS, metered_api: 1 } },
       { fetch: claimsRecorded, handlers: { ping: quotaOnce("search:tavily") }, cooldowns },
     );
     await until(released);
-    await offeredUntil((c) => !c.includes("search:tavily"));
+    await Bun.sleep(300);
+    const whileCooling = claims.filter((c) => c.want.includes("search:tavily")).length;
     clock += 2 * 3_600_000;
-    await enqueue(db, "ping", { message: "second" });
+    await enqueue(db, "ping", { message: "second" }, metered);
     await until((js) => js.some((j) => j.status === "done"));
-    const caps = await offeredUntil((c) => c.includes("search:tavily"));
     w.stop();
     await w.done;
-    expect(caps).toContain("search:tavily");
+    expect(whileCooling).toBe(1);
+    expect(claims.filter((c) => c.want.includes("search:tavily")).length).toBeGreaterThan(1);
+  });
+
+  test("a cooling capability is left out of every lane's claim and returns when the cooldown ends, while another lane keeps claiming jobs of the same type", async () => {
+    let clock = Date.now();
+    const cooldowns = createCooldowns({ now: () => clock });
+    cooldowns.start("llm:gemini");
+    for (const model of ["llm:gemini:m", "llm:ollama:m", "llm:gemini:m", "llm:ollama:m"]) {
+      await enqueue(db, "ping", { message: model }, { requires: [model] });
+    }
+    const w = start(
+      {},
+      {
+        fetch: claimsRecorded,
+        extraCapabilities: ["llm:gemini:m", "llm:ollama:m"],
+        handlers: { ping: async (p) => ({ echoed: p.message, at: "" }) },
+        cooldowns,
+      },
+    );
+    const local = await until((js) => js.filter((j) => j.status === "done").length === 2);
+    await Bun.sleep(300);
+    const queued = (await listJobs()).filter((j) => j.status === "queued").length;
+    const gemini = claims.some(naming("llm:gemini:m"));
+    clock += 2 * 3_600_000;
+    await until((js) => js.every((j) => j.status === "done"), 5000);
+    w.stop();
+    await w.done;
+    expect(local.filter((j) => j.status === "done").map((j) => j.result)).toEqual([
+      { echoed: "llm:ollama:m", at: "" },
+      { echoed: "llm:ollama:m", at: "" },
+    ]);
+    expect(queued).toBe(2);
+    expect(gemini).toBe(false);
   });
 
   test("a worker whose every job type is cooling claims again once the cooldown ends", async () => {
@@ -1126,7 +1294,7 @@ describe("quota cooldowns", () => {
     const cooldowns = createCooldowns({ now: () => clock });
     await enqueue(db, "ping", { message: "first" });
     const w = start(
-      { concurrency: 1 },
+      { lanes: { ...LANE_DEFAULTS, deterministic: 1 } },
       {
         handlers: { ping: quotaOnce("search:tavily") },
         tiers: { ping: ["search:tavily"] },
@@ -1147,7 +1315,7 @@ describe("quota cooldowns", () => {
     await enqueue(db, "ping", { message: "a" });
     await enqueue(db, "ping", { message: "b" });
     const w = start(
-      { concurrency: 2 },
+      { lanes: { ...LANE_DEFAULTS, deterministic: 2 } },
       { handlers: { ping: quota("search:tavily") }, ...reportingCooldowns() },
     );
     await until((js) => js.filter((j) => j.lastError?.startsWith("released:")).length === 2);
@@ -1167,7 +1335,7 @@ describe("quota cooldowns", () => {
     const body = '{"error":{"message":"Quota exceeded for wly-secret-project"}}';
     await enqueue(db, "ping", { message: "p" });
     const w = start(
-      { concurrency: 1 },
+      { lanes: { ...LANE_DEFAULTS, deterministic: 1 } },
       {
         handlers: {
           ping: async () => {
@@ -1197,7 +1365,7 @@ describe("quota cooldowns", () => {
     await enqueue(db, "ping", { message: "lost" });
     let calls = 0;
     const w = start(
-      { concurrency: 1 },
+      { lanes: { ...LANE_DEFAULTS, deterministic: 1 } },
       {
         handlers: {
           ping: async () => {
