@@ -1,8 +1,9 @@
 import { describe, expect, mock, test } from "bun:test";
-import { screen, waitFor } from "@testing-library/react";
+import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { SettingsScreen } from "../src/routes/settings";
-import { renderWithClient, reply } from "./helpers";
+import { routeTree } from "../src/router";
+import { renderWithClient, reply, signedIn } from "./helpers";
 
 const RANKING = {
   regions: { europe: 1, us_canada: 1, remote: 1, other: 1, unknown: 1 },
@@ -39,31 +40,84 @@ function fakeClient() {
   };
 }
 
+function renderAt(path: string, fake = fakeClient()) {
+  const router = createRouter({
+    routeTree,
+    history: createMemoryHistory({ initialEntries: [path] }),
+  });
+  renderWithClient(<RouterProvider router={router} />, signedIn(fake));
+  return { router, fake };
+}
+
 describe("settings", () => {
-  test("settings shows three tabs and switches between them", async () => {
-    renderWithClient(<SettingsScreen />, fakeClient());
+  test("Settings shows five sections and opens the one named in the URL", async () => {
+    renderAt("/settings?section=ranking");
+
+    const tabs = await screen.findAllByRole("tab");
+    expect(tabs.map((t) => t.textContent)).toEqual([
+      "Sources",
+      "Services and rules",
+      "Ranking and LLM",
+      "Account and team",
+      "Worker tokens",
+    ]);
+    expect(screen.getByRole("tab", { name: "Ranking and LLM" }).getAttribute("aria-selected")).toBe(
+      "true",
+    );
+    expect(await screen.findByRole("heading", { name: "Ranking" })).toBeTruthy();
+  });
+
+  test("choosing a section changes the URL", async () => {
+    const { router } = renderAt("/settings?section=sources");
     const user = userEvent.setup();
 
-    const tabs = screen.getAllByRole("tab").map((t) => t.textContent);
-    expect(tabs).toEqual(["Sources", "Services and rules", "Ranking and LLM"]);
-    expect(screen.getByRole("tab", { name: "Sources" }).getAttribute("aria-selected")).toBe("true");
-    expect(await screen.findByRole("heading", { name: "Sources" })).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "Ranking" })).toBeNull();
-
-    await user.click(screen.getByRole("tab", { name: "Services and rules" }));
+    await user.click(await screen.findByRole("tab", { name: "Services and rules" }));
+    await waitFor(() => expect(router.state.location.search).toEqual({ section: "services" }));
     expect(await screen.findByRole("heading", { name: "Services" })).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "Sources" })).toBeNull();
 
-    await user.click(screen.getByRole("tab", { name: "Ranking and LLM" }));
-    expect(await screen.findByRole("heading", { name: "Ranking" })).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "Services" })).toBeNull();
+    await user.click(screen.getByRole("tab", { name: "Worker tokens" }));
+    await waitFor(() => expect(router.state.location.search).toEqual({ section: "workers" }));
+    expect(screen.getByRole("heading", { name: "Worker tokens" })).toBeTruthy();
+  });
+
+  test("the arrow keys move between sections", async () => {
+    const { router } = renderAt("/settings?section=sources");
+    const user = userEvent.setup();
+
+    const first = await screen.findByRole("tab", { name: "Sources" });
+    await act(async () => first.focus());
+    await user.keyboard("{ArrowRight}");
+    await waitFor(() => expect(router.state.location.search).toEqual({ section: "services" }));
+  });
+
+  test("an unknown section falls back to Sources", async () => {
+    renderAt("/settings?section=bogus");
+
+    expect(await screen.findByRole("heading", { name: "Sources" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Sources" }).getAttribute("aria-selected")).toBe("true");
+  });
+
+  test("search values that are not valid are dropped, not passed on", async () => {
+    const section = createRouter({
+      routeTree,
+      history: createMemoryHistory({ initialEntries: ["/settings?section=bogus"] }),
+    });
+    await section.load();
+    expect(section.state.matches.at(-1)?.search).toEqual({ section: undefined });
+
+    const cite = createRouter({
+      routeTree,
+      history: createMemoryHistory({
+        initialEntries: ["/leads/6f1c2b0e-1d6a-4a7e-9a55-0d0c2f4b8a11?cite=1"],
+      }),
+    });
+    await cite.load();
+    expect(cite.state.matches.at(-1)?.search).toEqual({ cite: undefined });
   });
 
   test("the probably-cold field shows the saved days, saves a new value, and refuses 0 without calling the API", async () => {
-    const fake = fakeClient();
-    renderWithClient(<SettingsScreen />, fake);
+    const { fake } = renderAt("/settings?section=ranking");
     const user = userEvent.setup();
-    await user.click(screen.getByRole("tab", { name: "Ranking and LLM" }));
 
     const days = (await screen.findByLabelText(
       "Flag as probably cold after (days)",

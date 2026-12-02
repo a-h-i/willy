@@ -57,6 +57,7 @@ function UserTile({ user }: { user: Me }) {
     <Tooltip label={label} side="right">
       <Link
         to="/settings"
+        search={{ section: "account" }}
         aria-label={label}
         className={`${ITEM} bg-raised text-label text-ink no-underline hover:bg-overlay`}
       >

@@ -295,3 +295,27 @@
   background: var(--stage-color);
   border-radius: var(--radius-pill);
 }
+
+/* A row card's in-place form opens and closes over 180 ms. */
+.collapse-content[data-state="open"] {
+  animation: collapse-down 180ms ease-out;
+}
+.collapse-content[data-state="closed"] {
+  animation: collapse-up 180ms ease-out;
+}
+@keyframes collapse-down {
+  from {
+    height: 0;
+  }
+  to {
+    height: var(--radix-collapsible-content-height);
+  }
+}
+@keyframes collapse-up {
+  from {
+    height: var(--radix-collapsible-content-height);
+  }
+  to {
+    height: 0;
+  }
+}

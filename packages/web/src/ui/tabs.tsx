@@ -12,13 +12,21 @@ export function Tabs({
   label,
   items,
   defaultValue = items[0]?.value,
+  value,
+  onValueChange,
 }: {
   label: string;
   items: TabItem[];
   defaultValue?: string;
+  value?: string;
+  onValueChange?: (value: string) => void;
 }) {
   return (
-    <RadixTabs.Root defaultValue={defaultValue} className="flex flex-col gap-6">
+    <RadixTabs.Root
+      {...(value === undefined ? { defaultValue } : { value })}
+      onValueChange={onValueChange}
+      className="flex flex-col gap-6"
+    >
       <RadixTabs.List
         aria-label={label}
         className="inline-flex max-w-full gap-1 self-start overflow-x-auto rounded-pill bg-sunken p-1"

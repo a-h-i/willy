@@ -245,7 +245,7 @@ describe("sign in", () => {
     const rail = await screen.findByRole("navigation", { name: "Main" });
     const tile = within(rail).getByRole("link", { name: "Signed in as Linda Loman" });
     expect(tile.textContent).toBe("LL");
-    expect(tile.getAttribute("href")).toBe("/settings");
+    expect(tile.getAttribute("href")).toBe("/settings?section=account");
   });
 });
 

@@ -12,6 +12,7 @@ import { AuthGate } from "./auth/auth-gate";
 import { useAuth } from "./auth/use-auth";
 import { StatusChangeProvider } from "./leads/status-change";
 import { LeadsScreen } from "./routes/leads";
+import { parseSection, type SettingsSection } from "./routes/settings-sections";
 import { buttonClass } from "./ui/button";
 import { Card } from "./ui/card";
 import { EmptyState } from "./ui/empty-state";
@@ -77,8 +78,9 @@ const leadsRoute = createRoute({
 const leadRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/leads/$id",
-  validateSearch: (search: Record<string, unknown>): { cite?: string } =>
-    typeof search.cite === "string" ? { cite: search.cite } : {},
+  validateSearch: (search: Record<string, unknown>): { cite?: string | undefined } => ({
+    cite: typeof search.cite === "string" ? search.cite : undefined,
+  }),
   component: lazyRouteComponent(() => import("./routes/lead"), "LeadScreen"),
 });
 const systemRoute = createRoute({
@@ -89,6 +91,9 @@ const systemRoute = createRoute({
 const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/settings",
+  validateSearch: (search: Record<string, unknown>): { section?: SettingsSection | undefined } => ({
+    section: parseSection(search.section),
+  }),
   component: lazyRouteComponent(() => import("./routes/settings"), "SettingsScreen"),
 });
 
