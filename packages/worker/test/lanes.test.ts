@@ -76,6 +76,10 @@ describe("spanningLanes", () => {
     expect(spanningLanes(JOBS.wikidata_lookup.requires).size).toBe(0);
   });
 
+  test("search_tavily names only the metered lane", () => {
+    expect([...spanningLanes(JOBS.search_tavily.requires)]).toEqual(["metered_api"]);
+  });
+
   test("a definition needing a model and a keyed API is flagged", () => {
     const job = defineJob({
       type: "x",

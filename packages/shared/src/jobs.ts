@@ -144,9 +144,37 @@ export const JOBS = {
     requires: ["net"],
     maxAttempts: 3,
   }),
+  search_tavily: defineJob({
+    type: "search_tavily",
+    payload: z.object({
+      query: z.string().max(400),
+      maxResults: z.number().int().min(1).max(10),
+      excludeDomains: z.array(z.string()).max(150),
+      timeRange: z.literal("year").optional(),
+    }),
+    result: z.object({
+      results: z
+        .array(
+          z.object({
+            url: z.url({ protocol: /^https?$/ }),
+            title: z.string().max(300),
+            snippet: z.string().max(1500),
+            text: z.string().max(20000).nullable(),
+            score: z.number(),
+            publishedAt: z.string().optional(),
+          }),
+        )
+        .max(10),
+      credits: z.number().int(),
+    }),
+    requires: ["net", "search:tavily"],
+    maxAttempts: 3,
+  }),
 };
 
 export type WikidataLookupResult = z.infer<typeof JOBS.wikidata_lookup.result>;
+export type SearchTavilyPayload = z.infer<typeof JOBS.search_tavily.payload>;
+export type SearchTavilyResult = z.infer<typeof JOBS.search_tavily.result>;
 
 export type QualifyFitPayload = z.infer<typeof JOBS.qualify_fit.payload>;
 export type QualifyFitResult = z.infer<typeof JOBS.qualify_fit.result>;

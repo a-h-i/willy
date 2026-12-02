@@ -25,4 +25,28 @@ describe("loadConfig", () => {
     });
     expect(c.lanes).toEqual({ deterministic: 3, local_llm: 0, remote_llm: 500, metered_api: 700 });
   });
+
+  test("without WILLY_TAVILY_API_TOKEN tavily is null", () => {
+    expect(loadConfig({ WILLY_WORKER_TOKEN: "t", WILLY_TAVILY_RPM: "10" }).tavily).toBeNull();
+  });
+
+  test("reads the Tavily token and its local limits", () => {
+    const c = loadConfig({
+      WILLY_WORKER_TOKEN: "t",
+      WILLY_TAVILY_API_TOKEN: "tvly-x",
+      WILLY_TAVILY_RPM: "20",
+      WILLY_TAVILY_RPD: "",
+    });
+    expect(c.tavily).toEqual({ token: "tvly-x", rpm: 20, rpd: null });
+  });
+
+  test.each([
+    ["WILLY_TAVILY_RPM", "abc"],
+    ["WILLY_TAVILY_RPM", "0"],
+    ["WILLY_TAVILY_RPD", "1.5"],
+  ])("%s=%s stops the worker", (name, value) => {
+    expect(() =>
+      loadConfig({ WILLY_WORKER_TOKEN: "t", WILLY_TAVILY_API_TOKEN: "tvly-x", [name]: value }),
+    ).toThrow(name);
+  });
 });

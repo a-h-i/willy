@@ -20,3 +20,9 @@ export type CoreKind = (typeof CORE_KINDS)[number];
 
 /** Days a run lasts before the next pages completion starts a new one. */
 export const RUN_DAYS = 90;
+
+/** Where a stored company page came from: the company's own site or a web search. */
+export type PageSource = "site" | "search";
+
+/** What a web search for a company looked for. */
+export type SearchPurpose = "company" | "posts";

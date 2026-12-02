@@ -21,5 +21,6 @@ export * from "./protocol";
 export * from "./rules";
 export * from "./services";
 export * from "./signals";
+export * from "./text";
 export * from "./views";
 export * from "./workers";

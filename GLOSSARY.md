@@ -27,6 +27,7 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 - **Flow**: the steps that collect one kind of evidence about a company (facts, posts) and the merge that turns their results into signals.
 - **Run**: one round of a company's flows; a new one starts when the last is over 90 days old, and its findings replace the previous run's.
 - **Fact**: team size, headquarters or founding year of a company, stored as a signal with its source.
+- **Search page**: a web search result about a company (title, snippet, text, score) stored beside its site pages as evidence; never a page on the company's own site.
 
 ## Workers
 

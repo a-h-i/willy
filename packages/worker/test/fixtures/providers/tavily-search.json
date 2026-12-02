@@ -1,0 +1,32 @@
+{
+  "query": "\"Loman Brothers\" loman.example company employees headquarters founded",
+  "answer": null,
+  "images": [],
+  "results": [
+    {
+      "title": "Loman Brothers - Company Profile",
+      "url": "https://directory.example/companies/loman-brothers",
+      "content": "Loman Brothers is a New England sales company founded in 1949 with about 85 employees, headquartered in Boston.",
+      "score": 0.91,
+      "raw_content": "Loman Brothers\nFounded: 1949\nEmployees: 85\nHeadquarters: Boston, Massachusetts",
+      "published_date": "2025-06-30"
+    },
+    {
+      "title": "Willy Loman joins Loman Brothers board",
+      "url": "https://news.example/2025/loman-board",
+      "content": "Willy Loman, a travelling salesman for 34 years, joins the board.",
+      "score": 0.62,
+      "raw_content": null
+    },
+    {
+      "title": "An FTP mirror",
+      "url": "ftp://files.example/loman.txt",
+      "content": "Not a web page.",
+      "score": 0.4,
+      "raw_content": null
+    }
+  ],
+  "response_time": 1.21,
+  "usage": { "credits": 1 },
+  "request_id": "00000000-0000-4000-8000-000000000000"
+}

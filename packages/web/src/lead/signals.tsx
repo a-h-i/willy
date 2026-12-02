@@ -56,6 +56,8 @@ export function SignalsAndLinks({ company }: { company: CompanyDetail }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const groups = company.signals.filter((g) => g.signals.length > 0);
+  const fetched = company.pages.filter((p) => p.kind !== "search");
+  const searched = company.pages.filter((p) => p.kind === "search");
   const subdomains = company.signals
     .flatMap((g) => g.signals)
     .flatMap((s) => (s.type === "subdomain" ? [s.value.host] : []));
@@ -120,9 +122,18 @@ export function SignalsAndLinks({ company }: { company: CompanyDetail }) {
               ))}
             </LinkRow>
           )}
-          {company.pages.length > 0 && (
+          {fetched.length > 0 && (
             <LinkRow label="fetched">
-              {company.pages.map((p) => (
+              {fetched.map((p) => (
+                <span key={p.url} className={LINK}>
+                  <ExternalLink href={p.url}>{pathless(p.url)}</ExternalLink>
+                </span>
+              ))}
+            </LinkRow>
+          )}
+          {searched.length > 0 && (
+            <LinkRow label="search results">
+              {searched.map((p) => (
                 <span key={p.url} className={LINK}>
                   <ExternalLink href={p.url}>{pathless(p.url)}</ExternalLink>
                 </span>

@@ -1,4 +1,5 @@
-import type { JobType, ResolvedLlmTask } from "@willy/shared";
+import type { Capability, JobType, ResolvedLlmTask, SearchTavilyPayload } from "@willy/shared";
+import type { TavilyConfig } from "../config";
 import type { Cooldowns } from "../cooldowns";
 import { enrichDns } from "../plugins/enrich/dns";
 import { enrichGithub } from "../plugins/enrich/github";
@@ -6,6 +7,7 @@ import { enrichHttp } from "../plugins/enrich/http";
 import { enrichJobs } from "../plugins/enrich/jobs";
 import { enrichPages } from "../plugins/enrich/pages";
 import { enrichSubdomains } from "../plugins/enrich/subdomains";
+import { createTavilyLimiter, tavilySearch } from "../search/tavily";
 import { wikidataLookup } from "../steps/wikidata";
 import { ping } from "./ping";
 import { sourceRun } from "./source-run";
@@ -29,11 +31,32 @@ export const handlers: Handlers = {
   enrich_github: enrichGithub,
 };
 
-/** Handlers of the flow steps, which report quota through the worker's cooldowns. */
-export function withSteps(handlers: Handlers, deps: { cooldowns: Cooldowns }): Handlers {
-  return {
+/** Handlers of the flow steps, which report quota through the worker's cooldowns; `search_tavily` only with a Tavily token. */
+export function withSteps(
+  handlers: Handlers,
+  deps: { cooldowns: Cooldowns; tavily?: TavilyConfig | null; fetch?: typeof fetch },
+): Handlers {
+  const steps: Handlers = {
     ...handlers,
     wikidata_lookup: (payload: { domain: string }, ctx) =>
       wikidataLookup(payload.domain, { signal: ctx.signal, cooldowns: deps.cooldowns }),
   };
+  const tavily = deps.tavily;
+  if (tavily) {
+    const limiter = createTavilyLimiter(tavily);
+    steps.search_tavily = (payload: SearchTavilyPayload, ctx) =>
+      tavilySearch(payload, {
+        token: tavily.token,
+        fetch: deps.fetch ?? fetch,
+        signal: ctx.signal,
+        limiter,
+        cooldowns: deps.cooldowns,
+      });
+  }
+  return steps;
+}
+
+/** The capabilities the flow steps add to the worker's offer. */
+export function stepCapabilities(tavily: TavilyConfig | null): Capability[] {
+  return tavily ? ["search:tavily"] : [];
 }

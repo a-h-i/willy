@@ -53,7 +53,7 @@ export async function companyDetail(db: Db, id: string): Promise<CompanyDetail |
       })
       .from(companyPages)
       .where(eq(companyPages.companyId, id))
-      .orderBy(companyPages.url),
+      .orderBy(sql`${companyPages.source} = 'search'`, companyPages.url),
   ]);
   const byStep = new Map<EnrichStep, Signal[]>();
   for (const row of signalRows) {

@@ -3,6 +3,7 @@ import {
   JOBS,
   type OrgData,
   type Rule,
+  type SearchTavilyResult,
   type Service,
   type Signal,
   type WikidataLookupResult,
@@ -21,7 +22,14 @@ import {
   services,
   signals,
 } from "../src/db/schema";
-import { acceptWikidata, landSite, mergeFacts, missingKinds } from "../src/flows/facts";
+import {
+  acceptWikidata,
+  landSearch,
+  landSite,
+  mergeFacts,
+  missingKinds,
+  searchQuery,
+} from "../src/flows/facts";
 import { putResult } from "../src/flows/results";
 import { type IssueRecorder, issueRecorder, noIssues } from "../src/issues/record";
 import { complete, enqueue } from "../src/jobs/queue";
@@ -147,6 +155,38 @@ async function completeWikidata(
   const job = await claimWikidata(now);
   expect(await completeJob(db, job, result, { now, issues: recorder })).toBe("ok");
   return job.id;
+}
+
+type SearchHit = SearchTavilyResult["results"][number];
+
+const hit = (url: string, score = 0.5): SearchHit => ({
+  url,
+  title: `About ${url}`,
+  snippet: `Loman Brothers at ${url}`,
+  text: `Loman Brothers employs 85 people. ${url}`,
+  score,
+});
+
+/** Claims the queued `search_tavily` step. */
+async function claimSearch(now: Date) {
+  const [job] = await claimFor(db, workerId, [...JOBS.search_tavily.requires], 1, 60, { now });
+  if (!job) throw new Error("search step not claimed");
+  return job;
+}
+
+/** Claims and completes the queued `search_tavily` step with these results. */
+async function completeSearch(results: SearchHit[], now: Date): Promise<string> {
+  const job = await claimSearch(now);
+  expect(await completeJob(db, job, { results, credits: 1 }, { now })).toBe("ok");
+  return job.id;
+}
+
+async function pagesOf(companyId: string) {
+  return db
+    .select()
+    .from(companyPages)
+    .where(eq(companyPages.companyId, companyId))
+    .orderBy(companyPages.url);
 }
 
 const stepJobs = () => db.select().from(jobs).where(eq(jobs.type, "wikidata_lookup"));
@@ -421,23 +461,6 @@ describe("facts flow: the wikidata step", () => {
     expect(hq).toMatchObject({ jobId, value: { country: "PT", provider: "wikidata" } });
   });
 
-  test("two steps of one company landing at once are both in the merge", async () => {
-    const loman = await createCompany("loman.example");
-    await completePages("loman.example", [org({ addressCountry: "PT" })], t);
-    const step = await claimWikidata(at(1));
-    const pages = await claimPages("loman.example", at(1));
-
-    const outcomes = await Promise.all([
-      completeJob(db, step, wikidata({ inception: "1949-02-10T00:00:00Z" }), { now: at(1) }),
-      completeJob(db, pages, pagesResult([org({ numberOfEmployees: { value: 12 } })]), {
-        now: at(1),
-      }),
-    ]);
-
-    expect(outcomes).toEqual(["ok", "ok"]);
-    expect(await keysOf(loman.id)).toEqual(["founded:1949", "headquarters:pt", "team_size:12"]);
-  });
-
   test("the pages applier starts a run while that company's wikidata step completes and neither aborts", async () => {
     const loman = await createCompany("loman.example");
     await completePages("loman.example", [], at(-91));
@@ -503,6 +526,211 @@ describe("facts flow: the wikidata step", () => {
       },
     ]);
     expect(acceptWikidata({ item: null })).toEqual([]);
+  });
+});
+
+describe("facts flow: the search step", () => {
+  test("a run queues the search step with the company query", async () => {
+    const loman = await createCompany("loman.example");
+    await completePages("loman.example", [FULL], t);
+
+    const queued = await db.select().from(jobs).where(eq(jobs.type, "search_tavily"));
+    expect(queued).toMatchObject([
+      {
+        status: "queued",
+        flowNode: "search",
+        companyId: loman.id,
+        idempotencyKey: "flow:search:loman.example",
+        priority: 0,
+        maxAttempts: 3,
+        payload: {
+          query: '"Loman Brothers" loman.example company employees headquarters founded',
+          maxResults: 5,
+          excludeDomains: ["loman.example"],
+        },
+      },
+    ]);
+    expect(queued[0]?.requires).toContain("search:tavily");
+  });
+
+  test("a 300-character name with quotes still queues the search", async () => {
+    const name = `"Loman" ${"Brothers ".repeat(33)}`.slice(0, 300);
+    await createCompany("loman.example", name);
+
+    await completePages("loman.example", [FULL], t);
+
+    const [job] = await db.select().from(jobs).where(eq(jobs.type, "search_tavily"));
+    const { query } = JOBS.search_tavily.payload.parse(job?.payload);
+    expect(query.length).toBeLessThanOrEqual(400);
+    const quoted = /^"([^"]*)" loman\.example company/.exec(query);
+    expect(quoted?.[1]).toHaveLength(200);
+    expect(searchQuery('Biff "the" Loman', "b.example")).toBe(
+      '"Biff the Loman" b.example company employees headquarters founded',
+    );
+  });
+
+  test("a name with an emoji at the 200-character cut still queues the search", async () => {
+    await createCompany("loman.example", `${"W".repeat(199)}\u{1F4BC} Loman`);
+
+    await completePages("loman.example", [FULL], t);
+
+    const [job] = await db.select().from(jobs).where(eq(jobs.type, "search_tavily"));
+    const { query } = JOBS.search_tavily.payload.parse(job?.payload);
+    expect(query).toBe(`"${"W".repeat(199)}" loman.example company employees headquarters founded`);
+  });
+
+  test("search landing stores at most 10 search pages of kind search, stamps search and keeps site pages", async () => {
+    const loman = await createCompany("loman.example");
+    await completePages("loman.example", [FULL], t);
+    const results = Array.from({ length: 10 }, (_, i) => hit(`https://dir${i}.example/loman`));
+
+    const jobId = await completeSearch(results, at(1));
+
+    const pages = await pagesOf(loman.id);
+    expect(pages.filter((p) => p.source === "site").map((p) => p.url)).toEqual([ABOUT]);
+    const found = pages.filter((p) => p.source === "search");
+    expect(found).toHaveLength(10);
+    expect(found[0]).toMatchObject({
+      url: "https://dir0.example/loman",
+      kind: "search",
+      purpose: "company",
+      title: "About https://dir0.example/loman",
+      snippet: "Loman Brothers at https://dir0.example/loman",
+      text: "Loman Brothers employs 85 people. https://dir0.example/loman",
+      score: 0.5,
+      fetchedAt: at(1),
+    });
+    const [stamp] = await db
+      .select()
+      .from(enrichSteps)
+      .where(and(eq(enrichSteps.companyId, loman.id), eq(enrichSteps.step, "search")));
+    expect(stamp?.completedAt).toEqual(at(1));
+    const [row] = await db
+      .select()
+      .from(flowResults)
+      .where(and(eq(flowResults.companyId, loman.id), eq(flowResults.node, "search")));
+    expect(row).toMatchObject({ data: { pages: 10 }, jobId, landedAt: at(1) });
+
+    const twelve = Array.from({ length: 12 }, (_, i) => hit(`https://new${i}.example/`));
+    const stored = await db.transaction((tx) =>
+      landSearch(tx, loman, "company", twelve, jobId, at(2), ctx),
+    );
+    expect(stored).toBe(10);
+    const after = (await pagesOf(loman.id)).filter((p) => p.source === "search");
+    expect(after.map((p) => p.url).every((u) => u.startsWith("https://new"))).toBe(true);
+    expect(after).toHaveLength(10);
+  });
+
+  test("a published date is kept and a search result at a site page's URL keeps the site row", async () => {
+    const loman = await createCompany("loman.example");
+    await completePages("loman.example", [FULL], t);
+    await db.insert(companyPages).values({
+      companyId: loman.id,
+      url: "https://loman-cdn.example/about",
+      kind: "about",
+      text: "Site copy",
+    });
+
+    await completeSearch(
+      [
+        hit("https://loman-cdn.example/about"),
+        { ...hit("https://news.example/loman"), publishedAt: "2025-06-30" },
+        { ...hit("https://news.example/odd"), publishedAt: "last spring" },
+      ],
+      at(1),
+    );
+
+    const pages = await pagesOf(loman.id);
+    expect(pages.find((p) => p.url === "https://loman-cdn.example/about")).toMatchObject({
+      source: "site",
+      text: "Site copy",
+    });
+    expect(pages.find((p) => p.url === "https://news.example/loman")?.publishedAt).toEqual(
+      new Date("2025-06-30T00:00:00.000Z"),
+    );
+    expect(pages.find((p) => p.url === "https://news.example/odd")?.publishedAt).toBeNull();
+  });
+
+  test("a result on the company's own site is not stored", async () => {
+    const loman = await createCompany("loman.example");
+    await completePages("loman.example", [FULL], t);
+
+    await completeSearch(
+      [
+        hit("https://loman.example/careers"),
+        hit("https://www.loman.example/"),
+        hit("https://blog.LOMAN.example/post"),
+        hit("https://notloman.example/"),
+      ],
+      at(1),
+    );
+
+    const found = (await pagesOf(loman.id)).filter((p) => p.source === "search");
+    expect(found.map((p) => p.url)).toEqual(["https://notloman.example/"]);
+  });
+
+  test("a later pages completion leaves search pages in place", async () => {
+    const loman = await createCompany("loman.example");
+    await completePages("loman.example", [FULL], t);
+    await completeSearch([hit("https://dir.example/loman")], at(1));
+
+    await completePages("loman.example", [FULL], at(2));
+
+    const pages = await pagesOf(loman.id);
+    expect(pages.map((p) => [p.url, p.source])).toEqual([
+      ["https://dir.example/loman", "search"],
+      [ABOUT, "site"],
+    ]);
+  });
+
+  test("a site page fetched at a search page's URL takes its place", async () => {
+    const loman = await createCompany("loman.example");
+    await completePages("loman.example", [FULL], t);
+    await completeSearch([hit("https://loman-cdn.example/about")], at(1));
+    const job = await claimPages("loman.example", at(2));
+    const result = pagesResult([FULL]);
+    result.pages.push(
+      { url: "https://loman-cdn.example/about", kind: "about", text: "Site copy" },
+      { url: "https://loman-cdn.example/about", kind: "team", text: "Second copy" },
+    );
+
+    expect(await completeJob(db, job, result, { now: at(2) })).toBe("ok");
+
+    expect(
+      (await pagesOf(loman.id)).map((p) => [p.url, p.source, p.kind, p.text, p.title]),
+    ).toEqual([
+      ["https://loman-cdn.example/about", "site", "about", "Site copy", null],
+      [ABOUT, "site", "about", "Loman Brothers sells to New England.", null],
+    ]);
+  });
+
+  test("two steps of one company landing at once are both in the merge", async () => {
+    const loman = await createCompany("loman.example");
+    await completePages("loman.example", [org({ addressCountry: "PT" })], t);
+    const wiki = await claimWikidata(at(1));
+    const search = await claimSearch(at(1));
+
+    const outcomes = await Promise.all([
+      completeJob(db, wiki, wikidata({ inception: "1949-02-10T00:00:00Z" }), { now: at(1) }),
+      completeJob(
+        db,
+        search,
+        { results: [hit("https://dir.example/loman")], credits: 1 },
+        {
+          now: at(1),
+        },
+      ),
+    ]);
+
+    expect(outcomes).toEqual(["ok", "ok"]);
+    expect(await keysOf(loman.id)).toEqual(["founded:1949", "headquarters:pt"]);
+    const nodes = await db
+      .select({ node: flowResults.node })
+      .from(flowResults)
+      .where(eq(flowResults.companyId, loman.id))
+      .orderBy(flowResults.node);
+    expect(nodes.map((n) => n.node)).toEqual(["search", "site", "wikidata"]);
+    expect((await pagesOf(loman.id)).map((p) => p.url)).toContain("https://dir.example/loman");
   });
 });
 

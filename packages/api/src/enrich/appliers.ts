@@ -102,18 +102,35 @@ export async function replaceSignals(
   await evaluateOrDefer(tx, company, now, ctx);
 }
 
+/** Replaces the company's site pages, first of each URL; a site page takes over a search page at its URL. */
 async function replacePages(
   tx: Tx,
   company: Company,
   pages: { url: string; kind: PageKind; text: string }[],
   now: Date,
 ): Promise<void> {
-  await tx.delete(companyPages).where(eq(companyPages.companyId, company.id));
-  if (pages.length === 0) return;
+  await tx
+    .delete(companyPages)
+    .where(and(eq(companyPages.companyId, company.id), eq(companyPages.source, "site")));
+  const byUrl = new Map(pages.map((p) => [p.url, p] as const).reverse());
+  if (byUrl.size === 0) return;
   await tx
     .insert(companyPages)
-    .values(pages.map((p) => ({ companyId: company.id, ...p, fetchedAt: now })))
-    .onConflictDoNothing({ target: [companyPages.companyId, companyPages.url] });
+    .values([...byUrl.values()].map((p) => ({ companyId: company.id, ...p, fetchedAt: now })))
+    .onConflictDoUpdate({
+      target: [companyPages.companyId, companyPages.url],
+      set: {
+        kind: sql`excluded.kind`,
+        text: sql`excluded.text`,
+        fetchedAt: now,
+        source: "site",
+        title: null,
+        snippet: null,
+        score: null,
+        publishedAt: null,
+        purpose: null,
+      },
+    });
 }
 
 /** Builds an applier for a step that only stores signals. */

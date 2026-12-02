@@ -449,6 +449,38 @@ describe("applyQualifyFit", () => {
     ]);
   });
 
+  test("a search page is citable: a fit citing its p ref stores a page snapshot of kind search", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await db.insert(companyPages).values({
+      companyId: loman.id,
+      url: "https://directory.example/loman",
+      kind: "search",
+      source: "search",
+      purpose: "company",
+      title: "Loman Brothers profile",
+      snippet: "Loman Brothers employs 85 salesmen.",
+      text: "Loman Brothers, New England. Employees: 85.",
+      score: 0.9,
+      fetchedAt: at(-HOUR_MS),
+    });
+    await sweep();
+
+    await runFit({ rationale: [{ text: "85 people.", citations: ["p1"] }], citedRefs: ["p1"] });
+
+    const [fit] = await fitsOf(loman.id);
+    expect(fit?.citations).toEqual([
+      {
+        source: "page",
+        key: "page:https://directory.example/loman",
+        url: "https://directory.example/loman",
+        kind: "search",
+        excerpt: "Loman Brothers employs 85 salesmen.",
+        fetchedAt: at(-HOUR_MS).toISOString(),
+      },
+    ]);
+  });
+
   test("citations to refs not in the dossier are dropped and the sentence is uncited", async () => {
     await createService(service("mail", [MX_GOOGLE]));
     const loman = await enrichedCompany();

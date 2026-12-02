@@ -117,7 +117,7 @@ describe("enrichment appliers", () => {
     expect(row?.lastEnrichedAt).toEqual(t);
   });
 
-  test("pages result stores page text and queues the three follow-ups with links and the run's wikidata step", async () => {
+  test("pages result stores page text and queues the three follow-ups with links and the run's wikidata and search steps", async () => {
     const acme = await createCompany("acme.com", "Acme");
     await db
       .insert(companyPages)
@@ -139,7 +139,16 @@ describe("enrichment appliers", () => {
       },
     );
 
-    const pages = await db.select().from(companyPages).where(eq(companyPages.companyId, acme.id));
+    const pages = await db
+      .select({
+        companyId: companyPages.companyId,
+        url: companyPages.url,
+        kind: companyPages.kind,
+        text: companyPages.text,
+        fetchedAt: companyPages.fetchedAt,
+      })
+      .from(companyPages)
+      .where(eq(companyPages.companyId, acme.id));
     expect(pages.sort((a, b) => a.url.localeCompare(b.url))).toEqual([
       { companyId: acme.id, url: "https://acme.com/", kind: "home", text: "Welcome", fetchedAt: t },
       {
@@ -166,6 +175,15 @@ describe("enrichment appliers", () => {
         type: "enrich_subdomains",
         key: "enrich:subdomains:acme.com",
         payload: { domain: "acme.com" },
+      },
+      {
+        type: "search_tavily",
+        key: "flow:search:acme.com",
+        payload: {
+          query: '"Acme" acme.com company employees headquarters founded',
+          maxResults: 5,
+          excludeDomains: ["acme.com"],
+        },
       },
       {
         type: "wikidata_lookup",

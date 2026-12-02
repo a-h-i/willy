@@ -57,4 +57,110 @@ describe("politeFetch", () => {
       await server.stop(true);
     }
   });
+
+  test("politeFetch refuses linkedin.com, x.com, twitter.com and their subdomains without a request", async () => {
+    let requested = 0;
+    const fake = (async () => {
+      requested++;
+      return new Response("ok");
+    }) as unknown as typeof fetch;
+    const signal = new AbortController().signal;
+    for (const url of [
+      "https://linkedin.com/company/loman",
+      "https://www.linkedin.com/in/willy-loman",
+      "http://de.LinkedIn.com./posts",
+      "https://x.com/loman",
+      "https://mobile.x.com/loman",
+      "https://twitter.com/loman",
+      "https://www.twitter.com/loman",
+    ]) {
+      await expect(politeFetch(url, { signal, fetch: fake, spacingMs: 0 })).rejects.toThrow(
+        "willy does not fetch",
+      );
+    }
+    expect(requested).toBe(0);
+    await politeFetch("https://notlinkedin.com.example/", { signal, fetch: fake, spacingMs: 0 });
+    await politeFetch("https://box.com/", { signal, fetch: fake, spacingMs: 0 });
+    expect(requested).toBe(2);
+  });
+
+  test.each([
+    "https://www.linkedin.com/company/loman",
+    "https://x.com/loman",
+    "https://twitter.com/loman",
+  ])("a redirect to %s is not followed", async (target) => {
+    const requested: string[] = [];
+    const fake = (async (url: string | URL | Request) => {
+      requested.push(String(url));
+      return new Response(null, { status: 302, headers: { Location: target } });
+    }) as typeof fetch;
+    const signal = new AbortController().signal;
+
+    await expect(
+      politeFetch("https://loman.example/social", { signal, fetch: fake, spacingMs: 0 }),
+    ).rejects.toThrow("willy does not fetch");
+    expect(requested).toEqual(["https://loman.example/social"]);
+  });
+
+  test("a redirect to another host is followed hop by hop", async () => {
+    const requested: { url: string; redirect: string | undefined }[] = [];
+    const fake = (async (url: string | URL | Request, init?: RequestInit) => {
+      requested.push({ url: String(url), redirect: init?.redirect });
+      return String(url).startsWith("https://old.example")
+        ? new Response(null, { status: 301, headers: { Location: "https://new.example/moved" } })
+        : new Response("here");
+    }) as typeof fetch;
+    const signal = new AbortController().signal;
+
+    const res = await politeFetch("https://old.example/page", {
+      signal,
+      fetch: fake,
+      spacingMs: 0,
+    });
+
+    expect(await res.text()).toBe("here");
+    expect(requested).toEqual([
+      { url: "https://old.example/page", redirect: "manual" },
+      { url: "https://new.example/moved", redirect: "manual" },
+    ]);
+  });
+  test("a redirect to another origin arrives without the credentials, a same-origin one keeps them", async () => {
+    const seen: {
+      url: string;
+      auth: string | null;
+      cookie: string | null;
+      proxy: string | null;
+    }[] = [];
+    const hops: Record<string, string> = {
+      "https://api.example/a": "https://api.example/b",
+      "https://api.example/b": "https://api.example:8443/c",
+    };
+    const fake = (async (url: string | URL | Request, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      seen.push({
+        url: String(url),
+        auth: headers.get("authorization"),
+        cookie: headers.get("cookie"),
+        proxy: headers.get("proxy-authorization"),
+      });
+      const next = hops[String(url)];
+      return next
+        ? new Response(null, { status: 302, headers: { Location: next } })
+        : new Response("done");
+    }) as typeof fetch;
+    const signal = new AbortController().signal;
+
+    await politeFetch("https://api.example/a", {
+      signal,
+      fetch: fake,
+      spacingMs: 0,
+      headers: { Authorization: "Bearer secret", Cookie: "s=1", "Proxy-Authorization": "Basic p" },
+    });
+
+    expect(seen).toEqual([
+      { url: "https://api.example/a", auth: "Bearer secret", cookie: "s=1", proxy: "Basic p" },
+      { url: "https://api.example/b", auth: "Bearer secret", cookie: "s=1", proxy: "Basic p" },
+      { url: "https://api.example:8443/c", auth: null, cookie: null, proxy: null },
+    ]);
+  });
 });

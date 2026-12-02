@@ -218,6 +218,37 @@ describe("company routes", () => {
     expect(await companyDetail(db, "0197a0b2-0000-7000-8000-000000000000")).toBeUndefined();
   });
 
+  test("the company view marks search pages", async () => {
+    const co = await addCompany("a.com", "Alpha", NOW);
+    await db.insert(companyPages).values([
+      {
+        companyId: co.id,
+        url: "https://directory.example/alpha",
+        kind: "search",
+        source: "search",
+        purpose: "company",
+        title: "Alpha on the directory",
+        snippet: "Alpha has 12 staff.",
+        text: "Alpha, 12 staff",
+        score: 0.4,
+        fetchedAt: NOW,
+      },
+      { companyId: co.id, url: "https://a.com/", kind: "home", text: "hello", fetchedAt: NOW },
+    ]);
+
+    const detail = await companyDetail(db, co.id);
+
+    expect(detail?.pages).toEqual([
+      { url: "https://a.com/", kind: "home", fetchedAt: NOW.toISOString(), chars: 5 },
+      {
+        url: "https://directory.example/alpha",
+        kind: "search",
+        fetchedAt: NOW.toISOString(),
+        chars: 15,
+      },
+    ]);
+  });
+
   test("re-enrich queues dns and http", async () => {
     const co = await addCompany("a.com", "Alpha", NOW);
     const res = await app.request(`/companies/${co.id}/enrich`, { method: "POST" });

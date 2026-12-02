@@ -4,7 +4,7 @@ import { createLogger } from "@willy/shared/log";
 import { version } from "../package.json";
 import { loadConfig } from "./config";
 import { createCooldowns } from "./cooldowns";
-import { handlers, withSteps } from "./handlers";
+import { handlers, stepCapabilities, withSteps } from "./handlers";
 import { basePromptsFor, withQualifyFit } from "./handlers/qualify-fit";
 import { discoverLlm } from "./llm/capabilities";
 import { DEFAULT_OLLAMA_URL, ollamaProvider } from "./llm/ollama";
@@ -42,7 +42,7 @@ const cooldowns = createCooldowns({
 });
 
 const qualifyHandlers = withQualifyFit(
-  withSteps(handlers, { cooldowns }),
+  withSteps(handlers, { cooldowns, tavily: config.tavily }),
   { ollama },
   llm.capabilities,
 );
@@ -51,7 +51,11 @@ const outcome = await runWorker(config, {
   signal: ctl.signal,
   handlers: qualifyHandlers,
   prompts: basePromptsFor(qualifyHandlers),
-  extraCapabilities: [...tools.capabilities, ...llm.capabilities],
+  extraCapabilities: [
+    ...tools.capabilities,
+    ...llm.capabilities,
+    ...stepCapabilities(config.tavily),
+  ],
   cooldowns,
   instance: `${hostname()}:${process.pid}`,
   buildVersion: process.env.WILLY_BUILD_VERSION || version,

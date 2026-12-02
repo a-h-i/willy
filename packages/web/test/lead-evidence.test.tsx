@@ -567,4 +567,31 @@ describe("signals and links", () => {
     );
     expect(await sig.findByText("Enrichment queued")).toBeTruthy();
   });
+
+  test("search pages are listed apart from fetched pages", async () => {
+    const pages = [
+      { url: "https://loman.example/trust", kind: "trust", fetchedAt: AT, chars: 1200 },
+      {
+        url: "https://directory.example/loman",
+        kind: "search",
+        fetchedAt: AT,
+        chars: 900,
+      },
+    ];
+    renderLead(fakeLead([detail({ company: company({ pages }) })]));
+    const sig = within(await screen.findByRole("region", { name: "Signals and links" }));
+
+    const fetched = sig.getByText("fetched").parentElement as HTMLElement;
+    const searched = sig.getByText("search results").parentElement as HTMLElement;
+    expect(
+      within(fetched)
+        .getAllByRole("link")
+        .map((l) => l.textContent),
+    ).toEqual(["loman.example/trust"]);
+    expect(
+      within(searched)
+        .getAllByRole("link")
+        .map((l) => l.getAttribute("href")),
+    ).toEqual(["https://directory.example/loman"]);
+  });
 });

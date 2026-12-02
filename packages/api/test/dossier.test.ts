@@ -104,6 +104,21 @@ async function storeSignals(companyId: string, list: Signal[]) {
   }
 }
 
+function searchPage(companyId: string, url: string, score: number) {
+  return {
+    companyId,
+    url,
+    kind: "search" as const,
+    source: "search" as const,
+    purpose: "company" as const,
+    title: "Wagner Company profile",
+    snippet: "Wagner Company has 120 employees.",
+    text: "t".repeat(5000),
+    score,
+    fetchedAt: t,
+  };
+}
+
 async function dossierOf(companyId: string, serviceId: string) {
   await db.transaction((tx) => evaluateCompany(tx, companyId, t));
   return db.transaction((tx) => buildDossier(tx, companyId, serviceId));
@@ -292,5 +307,93 @@ describe("buildDossier", () => {
     const dossier = await dossierOf(companyId, serviceId);
 
     expect(dossier.pages[0]?.excerpt).toBe("x".repeat(1499));
+  });
+
+  test("site pages come first, then at most three company search pages by score, within eight pages and 8 000 characters", async () => {
+    const serviceId = await createService();
+    const companyId = await createCompany();
+    const kinds = ["team", "home", "careers", "about", "privacy", "security"] as const;
+    const long = "s".repeat(1500);
+    await db.insert(companyPages).values([
+      ...kinds.map((kind) => ({
+        companyId,
+        url: `https://wagner.example/${kind}`,
+        kind,
+        text: "x".repeat(1000),
+      })),
+      ...[0.2, 0.9, 0.5, 0.7].map((score, i) => ({
+        ...searchPage(companyId, `https://dir${i}.example/`, score),
+        snippet: long,
+      })),
+      { ...searchPage(companyId, "https://posts.example/", 1), purpose: "posts" as const },
+    ]);
+
+    const dossier = await dossierOf(companyId, serviceId);
+
+    expect(dossier.pages.map((p) => [p.ref, p.kind, p.url])).toEqual([
+      ["p1", "home", "https://wagner.example/home"],
+      ["p2", "about", "https://wagner.example/about"],
+      ["p3", "security", "https://wagner.example/security"],
+      ["p4", "careers", "https://wagner.example/careers"],
+      ["p5", "team", "https://wagner.example/team"],
+      ["p6", "privacy", "https://wagner.example/privacy"],
+      ["p7", "search", "https://dir1.example/"],
+      ["p8", "search", "https://dir3.example/"],
+    ]);
+    expect(dossier.pages.map((p) => p.excerpt.length)).toEqual([
+      1000, 1000, 1000, 1000, 1000, 1000, 1500, 500,
+    ]);
+  });
+
+  test("a search page never sorts before a site page, whatever its score", async () => {
+    const serviceId = await createService();
+    const companyId = await createCompany();
+    await db
+      .insert(companyPages)
+      .values([
+        searchPage(companyId, "https://a.example/", 1),
+        { companyId, url: "https://wagner.example/status", kind: "status", text: "All good" },
+      ]);
+
+    const dossier = await dossierOf(companyId, serviceId);
+
+    expect(dossier.pages.map((p) => p.url)).toEqual([
+      "https://wagner.example/status",
+      "https://a.example/",
+    ]);
+  });
+
+  test("search pages tied on score sort by URL, and at most three are taken", async () => {
+    const serviceId = await createService();
+    const companyId = await createCompany();
+    await db
+      .insert(companyPages)
+      .values(["d", "b", "c", "a"].map((x) => searchPage(companyId, `https://${x}.example/`, 0.5)));
+
+    const dossier = await dossierOf(companyId, serviceId);
+
+    expect(dossier.pages.map((p) => p.url)).toEqual([
+      "https://a.example/",
+      "https://b.example/",
+      "https://c.example/",
+    ]);
+  });
+
+  test("a search page's excerpt is its snippet and its kind is search", async () => {
+    const serviceId = await createService();
+    const companyId = await createCompany();
+    await db.insert(companyPages).values(searchPage(companyId, "https://dir.example/wagner", 0.8));
+
+    const dossier = await dossierOf(companyId, serviceId);
+
+    expect(dossier.pages).toEqual([
+      {
+        ref: "p1",
+        url: "https://dir.example/wagner",
+        kind: "search",
+        excerpt: "Wagner Company has 120 employees.",
+        fetchedAt: t.toISOString(),
+      },
+    ]);
   });
 });

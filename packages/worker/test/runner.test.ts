@@ -82,6 +82,7 @@ const config = (over: Partial<WorkerConfig> = {}): WorkerConfig => ({
   lanes: LANE_DEFAULTS,
   logLevel: "info",
   logPretty: false,
+  tavily: null,
   ...over,
 });
 

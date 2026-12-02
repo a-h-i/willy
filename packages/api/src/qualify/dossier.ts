@@ -6,9 +6,10 @@ import {
   factSignalsOf,
   type PageKind,
   type SignalStrength,
+  truncate,
 } from "@willy/shared";
 import type { EvalSignal } from "@willy/shared/cel";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { companies, companyPages, companySources, ruleResults, sources } from "../db/schema";
 import type { Tx } from "../jobs/queue";
 import { unflaggedSignals } from "../rules/evaluate";
@@ -17,6 +18,7 @@ export const MAX_DOSSIER_SIGNALS = 150;
 export const MAX_PER_TYPE = 30;
 export const MAX_SIGNALS_PER_RULE = 50;
 export const MAX_DOSSIER_PAGES = 8;
+export const MAX_DOSSIER_SEARCH_PAGES = 3;
 export const PAGE_EXCERPT_CHARS = 1500;
 export const PAGES_TOTAL_CHARS = 8000;
 
@@ -86,24 +88,39 @@ function toDossierSignal(s: EvalSignal, ref: string): DossierSignal {
   } as DossierSignal;
 }
 
-/** The text cut to at most `max` UTF-16 units without splitting a surrogate pair. */
-function truncate(text: string, max: number): string {
-  if (text.length <= max) return text;
-  const last = text.charCodeAt(max - 1);
-  return text.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max);
-}
-
-/** Page excerpts in kind order, each and all together within the character caps. */
+/** Site pages in kind order, then the company search pages with the best scores; each excerpt and all together within the character caps. */
 async function dossierPages(tx: Tx, companyId: string): Promise<DossierPage[]> {
-  const rows = await tx
-    .select()
+  const site = await tx
+    .select({
+      url: companyPages.url,
+      kind: companyPages.kind,
+      text: companyPages.text,
+      fetchedAt: companyPages.fetchedAt,
+    })
     .from(companyPages)
-    .where(eq(companyPages.companyId, companyId))
+    .where(and(eq(companyPages.companyId, companyId), eq(companyPages.source, "site")))
     .orderBy(asc(companyPages.url));
-  rows.sort((a, b) => PAGE_ORDER.indexOf(a.kind) - PAGE_ORDER.indexOf(b.kind));
+  site.sort((a, b) => PAGE_ORDER.indexOf(a.kind) - PAGE_ORDER.indexOf(b.kind));
+  const search = await tx
+    .select({
+      url: companyPages.url,
+      kind: companyPages.kind,
+      text: sql<string>`coalesce(${companyPages.snippet}, '')`,
+      fetchedAt: companyPages.fetchedAt,
+    })
+    .from(companyPages)
+    .where(
+      and(
+        eq(companyPages.companyId, companyId),
+        eq(companyPages.source, "search"),
+        eq(companyPages.purpose, "company"),
+      ),
+    )
+    .orderBy(sql`${companyPages.score} DESC NULLS LAST`, asc(companyPages.url))
+    .limit(MAX_DOSSIER_SEARCH_PAGES);
   const pages: DossierPage[] = [];
   let budget = PAGES_TOTAL_CHARS;
-  for (const row of rows) {
+  for (const row of [...site, ...search]) {
     if (pages.length >= MAX_DOSSIER_PAGES || budget <= 0) break;
     const excerpt = truncate(row.text, Math.min(PAGE_EXCERPT_CHARS, budget));
     budget -= excerpt.length;

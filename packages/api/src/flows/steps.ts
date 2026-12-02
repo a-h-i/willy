@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { companies } from "../db/schema";
 import type { AppliedJob, Applier, ApplyContext } from "../jobs/appliers";
 import { enqueueOnce, type Tx } from "../jobs/queue";
-import { acceptWikidata, mergeFacts } from "./facts";
+import { acceptWikidata, landSearch, mergeFacts } from "./facts";
 import { followUp } from "./follow-up";
 import { putResult } from "./results";
 
@@ -15,7 +15,7 @@ interface StepCompany {
 
 interface StepNode {
   /** The step's own write: its accepted result. */
-  store(tx: Tx, company: StepCompany, job: AppliedJob, now: Date): Promise<void>;
+  store(tx: Tx, company: StepCompany, job: AppliedJob, now: Date, ctx: ApplyContext): Promise<void>;
   /** What the landing triggers, inside a savepoint. */
   next(sp: Tx, company: StepCompany, job: AppliedJob, now: Date, ctx: ApplyContext): Promise<void>;
 }
@@ -30,6 +30,14 @@ const NODES: Partial<Record<FlowNode, StepNode>> = {
     async next(sp, company, _job, now, ctx) {
       await mergeFacts(sp, company, now, ctx);
     },
+  },
+  search: {
+    async store(tx, company, job, now, ctx) {
+      const { results } = JOBS.search_tavily.result.parse(job.result);
+      const pages = await landSearch(tx, company, "company", results, job.id, now, ctx);
+      await putResult(tx, company.id, "search", { pages }, job.id, now);
+    },
+    async next() {},
   },
 };
 
@@ -63,7 +71,7 @@ export const applyStep: Applier = async (tx, job, now, ctx) => {
     .where(eq(companies.id, job.companyId))
     .for("update");
   if (!company) return;
-  await node.store(tx, company, job, now);
+  await node.store(tx, company, job, now, ctx);
   ctx.logger.debug({ domain: company.domain, node: job.flowNode, jobId: job.id }, "step landed");
   await followUp(tx, ctx, { domain: company.domain, step: job.flowNode }, (sp) =>
     node.next(sp, company, job, now, ctx),

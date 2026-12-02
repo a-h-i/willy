@@ -9,12 +9,15 @@ import {
   FindingSchema,
   type OrgData,
   RUN_DAYS,
+  type SearchPurpose,
+  type SearchTavilyResult,
   type Signal,
   signalKey,
+  truncate,
   type WikidataLookupResult,
 } from "@willy/shared";
 import { and, eq, sql } from "drizzle-orm";
-import { companies, flowResults, signals } from "../db/schema";
+import { companies, companyPages, flowResults, signals } from "../db/schema";
 import { evaluateOrDefer, replaceSignals, stampStep } from "../enrich/appliers";
 import type { ApplyContext } from "../jobs/appliers";
 import type { DbOrTx, Tx } from "../jobs/queue";
@@ -33,6 +36,12 @@ type FactSignal = Extract<Signal, { type: FactKind }>;
 const RUN_MS = RUN_DAYS * 86_400_000;
 const MAX_FINDINGS = 20;
 const MAX_LEADERS = 5;
+const MAX_QUERY_NAME = 200;
+const MAX_QUERY = 400;
+const SEARCH_RESULTS = 5;
+const MAX_SEARCH_PAGES = 10;
+
+type SearchHit = SearchTavilyResult["results"][number];
 
 /** Starts a facts run when the company has none or its last one is over `RUN_DAYS` old; the caller holds the company row lock. */
 export async function startFacts(
@@ -104,13 +113,102 @@ export async function landSite(
   await mergeFacts(tx, company, now, ctx);
 }
 
+/** The web search for a company: its name without double quotes, cut to 200 chars, quoted, then its domain and what to look for. */
+export function searchQuery(name: string, domain: string): string {
+  const quoted = truncate(name.replaceAll('"', ""), MAX_QUERY_NAME);
+  return truncate(`"${quoted}" ${domain} company employees headquarters founded`, MAX_QUERY);
+}
+
 /** Queues the steps a new run asks. */
 export async function queueFactsSteps(
   tx: Tx,
-  company: { id: string; domain: string },
+  company: { id: string; domain: string; name: string },
   now: Date,
 ): Promise<void> {
   await enqueueStep(tx, company, "wikidata", "wikidata_lookup", { domain: company.domain }, now);
+  await enqueueStep(
+    tx,
+    company,
+    "search",
+    "search_tavily",
+    {
+      query: searchQuery(company.name, company.domain),
+      maxResults: SEARCH_RESULTS,
+      excludeDomains: [company.domain],
+    },
+    now,
+  );
+}
+
+/** True when the URL is on the domain or one of its subdomains. */
+function onSite(url: string, domain: string): boolean {
+  const host = new URL(url).hostname.toLowerCase().replace(/\.$/, "");
+  const site = domain.toLowerCase();
+  return host === site || host.endsWith(`.${site}`);
+}
+
+/** A search result's publication date, when it reads as one. */
+function publishedOf(value: string | undefined): Date | null {
+  if (!value) return null;
+  const at = new Date(value);
+  const year = at.getUTCFullYear();
+  return Number.isNaN(at.getTime()) || year < 1 || year > 9999 ? null : at;
+}
+
+/** Replaces the company's search pages of this purpose with the results off its own site, at most 10, under the company row lock; a URL stored as a site page keeps the site row. Returns the number stored. */
+export async function landSearch(
+  tx: Tx,
+  company: FactsCompany,
+  purpose: SearchPurpose,
+  results: SearchHit[],
+  jobId: string,
+  now: Date,
+  ctx: ApplyContext,
+): Promise<number> {
+  await tx
+    .select({ id: companies.id })
+    .from(companies)
+    .where(eq(companies.id, company.id))
+    .for("update");
+  await tx
+    .delete(companyPages)
+    .where(
+      and(
+        eq(companyPages.companyId, company.id),
+        eq(companyPages.source, "search"),
+        eq(companyPages.purpose, purpose),
+      ),
+    );
+  const pages = results
+    .filter((r) => !onSite(r.url, company.domain))
+    .slice(0, MAX_SEARCH_PAGES)
+    .map((r) => ({
+      companyId: company.id,
+      url: r.url,
+      kind: "search" as const,
+      source: "search" as const,
+      purpose,
+      title: r.title,
+      snippet: r.snippet,
+      text: r.text ?? "",
+      score: r.score,
+      publishedAt: publishedOf(r.publishedAt),
+      fetchedAt: now,
+    }));
+  const stored =
+    pages.length === 0
+      ? []
+      : await tx
+          .insert(companyPages)
+          .values(pages)
+          .onConflictDoNothing({ target: [companyPages.companyId, companyPages.url] })
+          .returning({ url: companyPages.url });
+  if (purpose === "company") await stampStep(tx, company.id, "search", now);
+  ctx.logger.debug(
+    { domain: company.domain, purpose, pages: stored.length, jobId },
+    "search landed",
+  );
+  return stored.length;
 }
 
 function accepted(candidate: unknown): Finding[] {
