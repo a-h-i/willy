@@ -10,6 +10,7 @@ import {
 import { createLogger, type Logger, silentLogger } from "@willy/shared/log";
 import { sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
+import postgres from "postgres";
 import { createApp } from "../src/app";
 import { hashPassword, type PasswordCost, type PasswordWork } from "../src/auth/passwords";
 import { hashToken, sessionCookieName } from "../src/auth/sessions";
@@ -100,6 +101,12 @@ export async function completeJob(
 export const TEST_PASSWORD_COST: PasswordCost = { memoryCost: 8, timeCost: 1 };
 
 let migrated: Promise<Db> | undefined;
+
+const TEST_DB_LOCK = 5_827_301;
+
+/** Holds a session advisory lock until the process exits, so test processes sharing one database run one at a time. */
+const holder = postgres(TEST_URL, { max: 1, onnotice: () => {} });
+await holder`SELECT pg_advisory_lock(${TEST_DB_LOCK})`;
 
 export function testDb(): Promise<Db> {
   migrated ??= (async () => {
