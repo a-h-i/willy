@@ -7,6 +7,8 @@ import {
   companies,
   fits,
   jobs,
+  leadEntries,
+  leads,
   services,
   signalFirstSeen,
   signalFlags,
@@ -15,7 +17,7 @@ import {
 import { getLead, leadContext } from "../src/leads/read";
 import { refreshLead } from "../src/leads/refresh";
 import { evaluateCompany } from "../src/rules/evaluate";
-import { resetDb, testDb } from "./helpers";
+import { resetDb, seedUser, testDb } from "./helpers";
 
 let db: Db;
 const now = new Date("2026-12-01T10:00:00Z");
@@ -168,6 +170,27 @@ beforeEach(async () => {
 });
 
 describe("getLead", () => {
+  test("a lead contacted 30 days ago with an entry yesterday is not probably cold; without it, it is", async () => {
+    const user = await seedUser(db);
+    const warm = await company("warm.example");
+    const cold = await company("cold.example");
+    for (const c of [warm, cold]) {
+      await db
+        .update(leads)
+        .set({ status: "contacted", statusAt: daysAgo(30), userActedAt: daysAgo(30) })
+        .where(eq(leads.companyId, c.id));
+    }
+    await db
+      .insert(leadEntries)
+      .values({ companyId: warm.id, userId: user.id, text: "Called back.", createdAt: daysAgo(1) });
+    await db
+      .update(leads)
+      .set({ lastEntryAt: daysAgo(1) })
+      .where(eq(leads.companyId, warm.id));
+    expect((await getLead(db, warm.id, now))?.probablyCold).toBe(false);
+    expect((await getLead(db, cold.id, now))?.probablyCold).toBe(true);
+  });
+
   test("the top service is the one the board ranks first, with its fit score", async () => {
     const plain = await createService("plain");
     const heavy = await createService("heavy", [MX_GOOGLE], { priorityWeight: 2 });

@@ -11,10 +11,12 @@ import { z } from "zod";
 import {
   companies,
   fits,
+  leadEntries,
   leads,
   leadTransitionServices,
   leadTransitions,
   services,
+  users,
 } from "../db/schema";
 import type { DbOrTx } from "../jobs/queue";
 import { cursorDatetime, decodeCursor, takePage } from "../pagination";
@@ -31,10 +33,15 @@ const COLD_STATUSES: LeadStatus[] = ["ready", "contacted", "replied", "talking"]
 const CLOSED_BY_DEFAULT: LeadStatus[] = ["won", "lost", "cold"];
 const DISQUALIFIED_STATUSES: LeadStatus[] = ["disqualified", "do_not_contact"];
 
-/** Whether a lead on the board has sat in its status for more than `days` days at `now`. */
+/** The later of the lead's last status change and its last entry. */
+export const lastActivitySql = sql`greatest(${leads.statusAt}, ${leads.lastEntryAt})`.mapWith(
+  leads.statusAt,
+);
+
+/** Whether a lead on the board has had no status change or entry for more than `days` days at `now`. */
 export const probablyColdSql = (days: number, now: Date) => {
   const coldBefore = new Date(now.getTime() - days * DAY_MS).toISOString();
-  return sql<boolean>`(${inArray(leads.status, COLD_STATUSES)} and ${leads.statusAt} < ${coldBefore}::timestamptz)`;
+  return sql<boolean>`(${inArray(leads.status, COLD_STATUSES)} and ${lastActivitySql} < ${coldBefore}::timestamptz)`;
 };
 
 const READY = "leads.ready";
@@ -51,11 +58,26 @@ const escapeLike = (value: string) => value.replace(/[\\%_]/g, (ch) => `\\${ch}`
 function matches(q: string | undefined): SQL | undefined {
   if (!q) return undefined;
   const pattern = `%${escapeLike(q)}%`;
-  return sql`(${companies.name} ILIKE ${pattern} ESCAPE '\\' OR ${companies.domain} ILIKE ${pattern} ESCAPE '\\')`;
+  return sql`(${companies.name} ILIKE ${pattern} ESCAPE '\\' OR ${companies.domain} ILIKE ${pattern} ESCAPE '\\'
+    OR EXISTS (SELECT 1 FROM ${leadEntries} e WHERE e.company_id = ${leads.companyId} AND e.text ILIKE ${pattern} ESCAPE '\\'))`;
 }
 
 const readyScore = sql`coalesce(${leads.score}, -1)`;
 const talking = sql`(${leads.status} = 'talking')::int`;
+
+/** The newest entry with text: its first 280 characters, author and time. */
+const latestEntry = sql<LeadCard["latestEntry"]>`(
+  select json_build_object(
+    'text', left(e.text, 280),
+    'author', json_build_object('id', u.id, 'name', u.name),
+    'at', to_char(e.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+  )
+  from ${leadEntries} e
+  join ${users} u on u.id = e.user_id
+  where e.company_id = ${leads.companyId} and e.text <> ''
+  order by e.created_at desc, e.id desc
+  limit 1
+)`;
 
 /** The services of the lead's latest move to contacted, by name. */
 const pitchedNames = sql<string[]>`coalesce((
@@ -77,6 +99,7 @@ async function page(
     score: number | null;
     status: LeadStatus;
     statusAt: Date;
+    lastActivity: Date;
     companyId: string;
   }) => (string | number)[],
 ): Promise<LeadCardPage> {
@@ -89,6 +112,7 @@ async function page(
       status: leads.status,
       statusReason: leads.statusReason,
       statusAt: leads.statusAt,
+      lastActivity: lastActivitySql,
       probablyCold: probablyColdSql(probablyColdDays, now),
       score: leads.score,
       topSlug: services.slug,
@@ -97,6 +121,7 @@ async function page(
       breakdown: leads.breakdown,
       why: leads.why,
       pitched: pitchedNames,
+      latestEntry,
     })
     .from(leads)
     .innerJoin(companies, eq(companies.id, leads.companyId))
@@ -129,6 +154,7 @@ async function page(
     breakdown: r.breakdown,
     why: r.why,
     pitched: r.pitched,
+    latestEntry: r.latestEntry,
   }));
   return { items: cards, nextCursor };
 }
@@ -180,7 +206,7 @@ export function listContacted(db: DbOrTx, q: ListQuery, now: Date): Promise<Lead
   );
 }
 
-/** Talking leads, then replied ones, each the newest status change first. */
+/** Talking leads, then replied ones, each the latest activity (status change or entry) first. */
 export function listInTalks(db: DbOrTx, q: ListQuery, now: Date): Promise<LeadCardPage> {
   return page(
     db,
@@ -191,11 +217,11 @@ export function listInTalks(db: DbOrTx, q: ListQuery, now: Date): Promise<LeadCa
       filter: inArray(leads.status, ["replied", "talking"]),
       after: (cursor) => {
         const [flag, at, id] = decodeCursor(IN_TALKS, cursor, InTalksShape);
-        return sql`(${talking}, ${leads.statusAt}, ${leads.companyId}) < (${flag}::int, ${at}::timestamptz, ${id}::uuid)`;
+        return sql`(${talking}, ${lastActivitySql}, ${leads.companyId}) < (${flag}::int, ${at}::timestamptz, ${id}::uuid)`;
       },
-      order: [desc(talking), ...byStatusAt],
+      order: [desc(talking), desc(lastActivitySql), desc(leads.companyId)],
     },
-    (r) => [r.status === "talking" ? 1 : 0, r.statusAt.toISOString(), r.companyId],
+    (r) => [r.status === "talking" ? 1 : 0, r.lastActivity.toISOString(), r.companyId],
   );
 }
 

@@ -297,6 +297,13 @@ export const leads = pgTable(
   },
   (t) => [
     index("leads_status_at_idx").on(t.status, desc(t.statusAt), desc(t.companyId)),
+    index("leads_in_talks_idx")
+      .on(
+        sql`((${t.status} = 'talking')::int) DESC`,
+        sql`(greatest(${t.statusAt}, ${t.lastEntryAt})) DESC`,
+        desc(t.companyId),
+      )
+      .where(sql`${t.status} in ('replied', 'talking')`),
     index("leads_ready_score_idx")
       .on(sql`(coalesce(${t.score}, -1)) DESC`, desc(t.companyId))
       .where(sql`${t.status} = 'ready'`),

@@ -33,6 +33,7 @@ const card = (overrides: Record<string, unknown>) => ({
   breakdown: [],
   why: null,
   pitched: [],
+  latestEntry: null,
   ...overrides,
 });
 
@@ -44,6 +45,7 @@ const charley = card({
   domain: "charley.example",
   status: "contacted",
   pitched: ["Data sovereignty"],
+  latestEntry: null,
 });
 
 const service = (slug: string, name: string) => ({

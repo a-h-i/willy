@@ -38,6 +38,7 @@ const card = (overrides: Record<string, unknown> = {}) => {
     ],
     why: { text: "Runs Kubernetes on AWS.", uncited: false, label: "s2", key: "hosting:aws" },
     pitched: [],
+    latestEntry: null,
     ...overrides,
   };
 };
@@ -184,6 +185,7 @@ describe("leads page", () => {
       status: "contacted",
       statusAt: ago(8),
       pitched: ["DevOps", "Data sovereignty"],
+      latestEntry: null,
     });
     const cold = card({
       name: "Doist",
@@ -191,6 +193,7 @@ describe("leads page", () => {
       statusAt: ago(23),
       probablyCold: true,
       pitched: ["DevOps"],
+      latestEntry: null,
     });
     renderLeads(fakeLeads({ contacted: [page([contacted])], inTalks: [page([cold])] }, summary()));
     const a = (await screen.findByText("Altilia")).closest("article") as HTMLElement;

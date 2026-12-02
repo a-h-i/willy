@@ -162,6 +162,13 @@
       "when": 1796200956502,
       "tag": "0022_entries",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796203113916,
+      "tag": "0023_in_talks_activity_idx",
+      "breakpoints": true
     }
   ]
 }

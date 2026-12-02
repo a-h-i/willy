@@ -40,6 +40,7 @@ const card = (overrides: Record<string, unknown>) => ({
   breakdown: [],
   why: null,
   pitched: [],
+  latestEntry: null,
   ...overrides,
 });
 
@@ -51,6 +52,7 @@ const charley = card({
   domain: "charley.example",
   status: "contacted",
   pitched: ["Data sovereignty"],
+  latestEntry: null,
 });
 
 const bernard = card({
@@ -188,6 +190,7 @@ const biffDetail = {
   probablyColdDays: 21,
   lifecycle: [{ status: "ready", days: 2, current: true }],
   pitched: [],
+  latestEntry: null,
   score: 80,
   breakdown: [],
   fits: [],

@@ -168,6 +168,13 @@ export const LeadCardSchema = z.object({
   breakdown: z.array(FactorSchema),
   why: WhySchema.nullable(),
   pitched: z.array(z.string()),
+  latestEntry: z
+    .object({
+      text: z.string(),
+      author: z.object({ id: z.uuid(), name: z.string() }),
+      at: z.iso.datetime(),
+    })
+    .nullable(),
 });
 export type LeadCard = z.infer<typeof LeadCardSchema>;
 

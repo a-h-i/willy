@@ -9,11 +9,12 @@ import {
   signalKey,
   type Verdict,
 } from "@willy/shared";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import {
   companies,
   fits,
+  leadEntries,
   leads,
   leadTransitionServices,
   leadTransitions,
@@ -31,6 +32,7 @@ const NOW = new Date("2026-12-01T10:00:00Z");
 const DAY = 86_400_000;
 let app: App;
 let db: Db;
+let userId: string;
 let seq = 0;
 
 const send = (method: string, path: string, body?: unknown) =>
@@ -180,8 +182,21 @@ async function fitted(domain: string, serviceId: string, score: number) {
 
 beforeEach(async () => {
   seq = 0;
-  ({ app, db } = await testApp({ now: () => NOW }));
+  let user: { id: string };
+  ({ app, db, user } = await testApp({ now: () => NOW }));
+  userId = user.id;
 });
+
+/** An entry on the lead; `last_entry_at` follows as the write path keeps it. */
+async function entry(companyId: string, text: string, at: Date) {
+  await db.insert(leadEntries).values({ companyId, userId, text, createdAt: at });
+  await db
+    .update(leads)
+    .set({
+      lastEntryAt: sql`(select max(created_at) from lead_entries where company_id = ${companyId})`,
+    })
+    .where(eq(leads.companyId, companyId));
+}
 
 describe("ready list", () => {
   test("ready lists ready leads by score, ties by company id descending, and pages without repeats or gaps", async () => {
@@ -478,5 +493,108 @@ describe("lead settings", () => {
     expect((await send("PUT", "/settings/leads", { probablyColdDays: 0 })).status).toBe(400);
     expect((await send("PUT", "/settings/leads", { probablyColdDays: 366 })).status).toBe(400);
     expect(await get("/settings/leads")).toEqual({ probablyColdDays: 21 });
+  });
+});
+
+describe("entries on the board", () => {
+  test("a card carries the newest entry's text, author and time, and null without entries", async () => {
+    const a = await lead("a.example", { status: "contacted" });
+    await lead("b.example", { status: "contacted", at: ago(1) });
+    await entry(a, "Called Howard.", mins(60));
+    await entry(a, "x".repeat(300), mins(30));
+    const [first, second] = (await get<LeadCardPage>("/leads/contacted")).items;
+    expect(first?.latestEntry).toEqual({
+      text: "x".repeat(280),
+      author: { id: userId, name: "Linda Loman" },
+      at: mins(30).toISOString(),
+    });
+    expect(second?.latestEntry).toBeNull();
+  });
+
+  test("an entry of files only is skipped for the latest entry", async () => {
+    const a = await lead("a.example", { status: "contacted" });
+    await entry(a, "Called Howard.", mins(60));
+    await entry(a, "", mins(30));
+    const item = (await get<LeadCardPage>("/leads/contacted")).items[0];
+    expect(item?.latestEntry?.text).toBe("Called Howard.");
+  });
+
+  test("a lead contacted 30 days ago with an entry yesterday is not probably cold; without it, it is", async () => {
+    const warm = await lead("warm.example", { status: "contacted", at: ago(30) });
+    await lead("cold.example", { status: "contacted", at: ago(30) });
+    await entry(warm, "Spoke to Willy's office.", ago(1));
+    const items = (await get<LeadCardPage>("/leads/contacted")).items;
+    expect(Object.fromEntries(items.map((i) => [i.domain, i.probablyCold]))).toEqual({
+      "warm.example": false,
+      "cold.example": true,
+    });
+  });
+
+  test("in talks: talking before replied, then the lead with the newest entry first", async () => {
+    const t1 = await lead("t1.example", { status: "talking", at: mins(30) });
+    await lead("t2.example", { status: "talking", at: mins(20) });
+    const r1 = await lead("r1.example", { status: "replied", at: mins(40) });
+    await lead("r2.example", { status: "replied", at: mins(10) });
+    await entry(t1, "Follow-up booked.", mins(5));
+    await entry(r1, "Reminded him.", mins(1));
+    expect(domains(await get<LeadCardPage>("/leads/in-talks"))).toEqual([
+      "t1.example",
+      "t2.example",
+      "r1.example",
+      "r2.example",
+    ]);
+  });
+
+  test("paging in-talks by last activity visits every lead once", async () => {
+    const ids: string[] = [];
+    for (let i = 1; i <= 7; i++) {
+      ids.push(await lead(`l${i}.example`, { status: i % 2 ? "talking" : "replied", at: mins(i) }));
+    }
+    await entry(ids[0] as string, "a", mins(0));
+    await entry(ids[3] as string, "b", mins(2));
+    await entry(ids[4] as string, "c", mins(1));
+    const order = ["l1", "l5", "l3", "l7", "l4", "l2", "l6"].map((d) => `${d}.example`);
+    for (const limit of [1, 2, 3]) {
+      expect((await pages("/leads/in-talks", limit)).flat()).toEqual(order);
+    }
+  });
+
+  test("search finds a lead by a word in an entry, in the lists and in the summary counts", async () => {
+    const a = await lead("a.example", { status: "contacted" });
+    await lead("b.example", { status: "contacted" });
+    await entry(a, "Mentioned the Hartford account.", mins(5));
+    expect(domains(await get<LeadCardPage>("/leads/contacted?q=hartford"))).toEqual(["a.example"]);
+    expect((await get<LeadSummary>("/leads/summary?q=hartford")).contacted).toBe(1);
+  });
+
+  test("a search for % matches only entries containing a percent sign", async () => {
+    const a = await lead("a.example", { status: "contacted" });
+    const b = await lead("b.example", { status: "contacted" });
+    await entry(a, "Discount of 15% agreed.", mins(5));
+    await entry(b, "No discount.", mins(5));
+    expect(domains(await get<LeadCardPage>("/leads/contacted?q=%25"))).toEqual(["a.example"]);
+  });
+
+  test("a search for _ and \\ matches only entries containing them literally", async () => {
+    const a = await lead("a.example", { status: "contacted" });
+    const b = await lead("b.example", { status: "contacted" });
+    const c = await lead("c.example", { status: "contacted" });
+    await entry(a, "Sent plan_b to Howard.", mins(5));
+    await entry(b, "Sent planXb to Howard.", mins(5));
+    await entry(c, "Saved to C:\\deals.", mins(5));
+    const search = async (q: string) =>
+      domains(await get<LeadCardPage>(`/leads/contacted?q=${encodeURIComponent(q)}`));
+    expect(await search("plan_b")).toEqual(["a.example"]);
+    expect(await search("C:\\d")).toEqual(["c.example"]);
+  });
+
+  test("a deleted entry no longer matches a search and the lead is cold again", async () => {
+    const a = await lead("a.example", { status: "contacted", at: ago(30) });
+    await entry(a, "Mentioned the Hartford account.", ago(1));
+    const [row] = await db.select({ id: leadEntries.id }).from(leadEntries);
+    const res = await send("DELETE", `/leads/${a}/entries/${row?.id}`);
+    expect(res.status).toBe(204);
+    expect(domains(await get<LeadCardPage>("/leads/contacted?q=hartford"))).toEqual([]);
+    expect((await get<LeadCardPage>("/leads/contacted")).items[0]?.probablyCold).toBe(true);
   });
 });
