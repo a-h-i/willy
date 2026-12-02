@@ -6,7 +6,7 @@ import { useAuth } from "../auth/use-auth";
 import { relativeTime } from "../format";
 import { ProbablyColdFlag } from "../ui/flag";
 import { StatusChip } from "../ui/status-chip";
-import { DragHandle, useLeadDrag } from "./board-dnd";
+import { cardDragListeners, DragHandle, useLeadDrag } from "./board-dnd";
 import { daysIn } from "./days";
 import { FoundIn } from "./found-in";
 import { StatusMenu } from "./status-menu";
@@ -21,9 +21,10 @@ export function BoardCard({ lead }: { lead: LeadCard }) {
   return (
     <motion.article
       ref={drag.setNodeRef}
+      {...cardDragListeners(drag)}
       layout="position"
       layoutId={lead.companyId}
-      className={`${drag.isDragging ? "opacity-40 " : ""}flex flex-col gap-3 rounded-[calc(var(--radius-lg)-var(--space-3))] bg-raised p-4 shadow-raised transition-colors duration-160 ease-out hover:bg-overlay`}
+      className={`${drag.isDragging ? "opacity-40 " : ""}flex flex-col gap-3 cursor-grab rounded-[calc(var(--radius-lg)-var(--space-3))] bg-raised p-4 shadow-raised transition-colors duration-160 ease-out hover:bg-overlay`}
     >
       <div className="flex items-start gap-2">
         <DragHandle lead={lead} drag={drag} />

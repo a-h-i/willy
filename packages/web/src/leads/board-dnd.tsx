@@ -16,6 +16,7 @@ import {
 } from "@dnd-kit/core";
 import { GripVertical } from "lucide-react";
 import { LayoutGroup, MotionConfig, useReducedMotion } from "motion/react";
+import type { PointerEvent as ReactPointerEvent } from "react";
 import {
   createContext,
   type ReactNode,
@@ -229,6 +230,36 @@ function ClosingStrip() {
   );
 }
 
+const INTERACTIVE = "a, button, input, textarea, select, [role='menuitem']";
+
+/** Whether a pointer press picks a card up: the handle always; with a mouse or pen also the card's text and empty space, never a link or button on it. */
+export function startsCardDrag(event: PointerEvent): boolean {
+  if (!event.isPrimary || event.button !== 0) return false;
+  const target = event.target instanceof Element ? event.target : null;
+  if (!target) return false;
+  if (target.closest("[data-drag-handle]")) return true;
+  if (event.pointerType === "touch") return false;
+  return target.closest(INTERACTIVE) === null;
+}
+
+/** The pointer sensor for cards, started by `startsCardDrag`. */
+class CardPointerSensor extends PointerSensor {
+  static activators = [
+    {
+      eventName: "onPointerDown" as const,
+      handler: ({ nativeEvent }: { nativeEvent: PointerEvent }) => startsCardDrag(nativeEvent),
+    },
+  ];
+}
+
+/** The pointer listeners that let a card be picked up by its body, spread on the card. */
+export function cardDragListeners(drag: ReturnType<typeof useLeadDrag>): {
+  onPointerDown?: (event: ReactPointerEvent) => void;
+} {
+  const onPointerDown = drag.listeners?.onPointerDown;
+  return onPointerDown ? { onPointerDown: (event) => onPointerDown(event) } : {};
+}
+
 export function useLeadDrag(lead: MovableLead) {
   return useDraggable({ id: lead.companyId, data: { lead } });
 }
@@ -286,7 +317,7 @@ export function BoardDnd({
   const reduced = useReducedMotion();
   const [drag, setDrag] = useState<BoardDrag>({ lead: null, overId: null });
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(CardPointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(KeyboardSensor, { coordinateGetter: jumpToTarget }),
   );
   const dragging = drag.lead !== null;

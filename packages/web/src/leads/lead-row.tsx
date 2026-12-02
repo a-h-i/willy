@@ -4,7 +4,7 @@ import { motion } from "motion/react";
 import { Button, buttonClass } from "../ui/button";
 import { ProbablyColdFlag } from "../ui/flag";
 import { ServicePill } from "../ui/service-pill";
-import { DragHandle, useLeadDrag } from "./board-dnd";
+import { cardDragListeners, DragHandle, useLeadDrag } from "./board-dnd";
 import { BreakdownPopover } from "./breakdown-popover";
 import { FoundIn } from "./found-in";
 import { useStatusChange } from "./status-change";
@@ -17,9 +17,10 @@ export function LeadRow({ lead, rank, isNew }: { lead: LeadCard; rank: number; i
   return (
     <motion.article
       ref={drag.setNodeRef}
+      {...cardDragListeners(drag)}
       layout="position"
       layoutId={lead.companyId}
-      className={`${drag.isDragging ? "opacity-40 " : ""}grid grid-cols-[32px_minmax(0,1fr)] items-start gap-4 rounded-[calc(var(--radius-lg)-var(--space-3))] bg-raised p-4 transition-colors duration-160 ease-out hover:bg-overlay`}
+      className={`${drag.isDragging ? "opacity-40 " : ""}grid grid-cols-[32px_minmax(0,1fr)] items-start gap-4 cursor-grab rounded-[calc(var(--radius-lg)-var(--space-3))] bg-raised p-4 transition-colors duration-160 ease-out hover:bg-overlay`}
     >
       <span className="flex flex-col items-end gap-1 font-mono text-label text-ink-muted">
         {rank}
