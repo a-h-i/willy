@@ -1,6 +1,5 @@
 @import "tailwindcss";
 @import "./tokens.css";
-@import "./legacy.css";
 
 /* The token font families, served from the bundled variable fonts. */
 @font-face {

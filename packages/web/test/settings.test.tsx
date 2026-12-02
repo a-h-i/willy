@@ -64,7 +64,7 @@ describe("settings", () => {
     expect(screen.getByRole("tab", { name: "Ranking and LLM" }).getAttribute("aria-selected")).toBe(
       "true",
     );
-    expect(await screen.findByRole("heading", { name: "Ranking" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Ranking weights" })).toBeTruthy();
   });
 
   test("choosing a section changes the URL", async () => {
@@ -128,7 +128,7 @@ describe("settings", () => {
     await user.clear(days);
     await user.type(days, "0");
     await user.click(save);
-    expect(await screen.findByText(/probablyColdDays/)).toBeTruthy();
+    await waitFor(() => expect(days.getAttribute("aria-invalid")).toBe("true"));
     expect(fake.settings.leads.$put).not.toHaveBeenCalled();
 
     await user.clear(days);
@@ -136,7 +136,7 @@ describe("settings", () => {
     await user.click(save);
     await waitFor(() => expect(fake.settings.leads.$put).toHaveBeenCalledTimes(1));
     expect(fake.settings.leads.$put).toHaveBeenCalledWith({ json: { probablyColdDays: 30 } });
-    expect(await screen.findByText("Saved")).toBeTruthy();
-    expect(screen.queryByText(/probablyColdDays/)).toBeNull();
+    expect(await screen.findByText("Probably cold saved")).toBeTruthy();
+    await waitFor(() => expect(days.getAttribute("aria-invalid")).toBeNull());
   });
 });

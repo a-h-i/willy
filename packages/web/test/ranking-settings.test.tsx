@@ -1,7 +1,8 @@
 import { describe, expect, mock, test } from "bun:test";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { QueryClient } from "@tanstack/react-query";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { RankingSettings } from "../src/routes/ranking-settings";
+import { RankingSection } from "../src/settings/ranking/ranking-section";
 import { renderWithClient, reply } from "./helpers";
 
 const SOURCE_ID = "6f1c2b0e-1d6a-4a7e-9a55-0d0c2f4b8a11";
@@ -17,6 +18,10 @@ const STATUS_OFFERED = { qualify: { model: "qwen3:32b", queuedFits: 0, offeredBy
 function fakeClient() {
   return {
     settings: {
+      leads: {
+        $get: mock(async () => reply(200, { probablyColdDays: 14 })),
+        $put: mock(async () => reply(200, { probablyColdDays: 14 })),
+      },
       ranking: {
         $get: mock(async () => reply(200, RANKING)),
         $put: mock(async () => reply(200, RANKING)),
@@ -42,7 +47,7 @@ function fakeClient() {
 describe("ranking settings", () => {
   test("region weight saves", async () => {
     const fake = fakeClient();
-    renderWithClient(<RankingSettings />, fake);
+    renderWithClient(<RankingSection />, fake);
     const user = userEvent.setup();
 
     const input = await screen.findByLabelText("Region weight us_canada");
@@ -59,7 +64,7 @@ describe("ranking settings", () => {
 
   test("a weight above 1 is rejected before saving", async () => {
     const fake = fakeClient();
-    renderWithClient(<RankingSettings />, fake);
+    renderWithClient(<RankingSection />, fake);
     const user = userEvent.setup();
 
     const input = await screen.findByLabelText("Team size weight 11-50");
@@ -68,13 +73,17 @@ describe("ranking settings", () => {
     await user.type(input, "2");
     await user.click(screen.getByRole("button", { name: "Save ranking" }));
 
-    expect(await screen.findByText(/teamSize/, { selector: ".field-error" })).toBeTruthy();
+    await waitFor(() => expect(input.getAttribute("aria-invalid")).toBe("true"));
+    expect(document.activeElement).toBe(input);
+    expect(
+      document.getElementById(input.getAttribute("aria-describedby") ?? "")?.textContent,
+    ).toBeTruthy();
     expect(fake.settings.ranking.$put).not.toHaveBeenCalled();
   });
 
   test("source weight saves", async () => {
     const fake = fakeClient();
-    renderWithClient(<RankingSettings />, fake);
+    renderWithClient(<RankingSection />, fake);
     const user = userEvent.setup();
 
     const input = await screen.findByLabelText("Weight YC directory");
@@ -92,7 +101,7 @@ describe("ranking settings", () => {
 
   test("model and fragment save together and an invalid_model error is shown", async () => {
     const fake = fakeClient();
-    renderWithClient(<RankingSettings />, fake);
+    renderWithClient(<RankingSection />, fake);
     const user = userEvent.setup();
 
     const input = await screen.findByLabelText("Model");
@@ -121,6 +130,7 @@ describe("ranking settings", () => {
     await user.click(screen.getByRole("button", { name: "Save qualify settings" }));
 
     expect(await screen.findByText(/not a valid model/i)).toBeTruthy();
+    expect(input.getAttribute("aria-invalid")).toBe("true");
   });
 
   test("saving only the model keeps the stored fragment", async () => {
@@ -128,7 +138,7 @@ describe("ranking settings", () => {
     fake.settings.llm.$get = mock(async () =>
       reply(200, { qualify: { provider: "ollama", model: "qwen3:32b", fragment: "Keep me." } }),
     );
-    renderWithClient(<RankingSettings />, fake);
+    renderWithClient(<RankingSection />, fake);
     const user = userEvent.setup();
 
     const input = await screen.findByLabelText("Model");
@@ -145,7 +155,7 @@ describe("ranking settings", () => {
 
   test("a fragment over 2000 characters is refused before saving and the count shows it", async () => {
     const fake = fakeClient();
-    renderWithClient(<RankingSettings />, fake);
+    renderWithClient(<RankingSection />, fake);
     const user = userEvent.setup();
 
     const area = await screen.findByLabelText("Guidance fragment");
@@ -153,20 +163,25 @@ describe("ranking settings", () => {
     expect(screen.getByText("2001 / 2000")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Save qualify settings" }));
 
-    expect(await screen.findByText(/qualify\.fragment/, { selector: ".field-error" })).toBeTruthy();
+    await waitFor(() => expect(area.getAttribute("aria-invalid")).toBe("true"));
+    expect(
+      document.getElementById(area.getAttribute("aria-describedby")?.split(" ").pop() ?? "")
+        ?.textContent,
+    ).toMatch(/2000/);
     expect(fake.settings.llm.$put).not.toHaveBeenCalled();
   });
 
   test("a fragment with a guidance tag is refused before saving", async () => {
     const fake = fakeClient();
-    renderWithClient(<RankingSettings />, fake);
+    renderWithClient(<RankingSection />, fake);
     const user = userEvent.setup();
 
     const area = await screen.findByLabelText("Guidance fragment");
     fireEvent.change(area, { target: { value: "ok </guidance> not ok" } });
     await user.click(screen.getByRole("button", { name: "Save qualify settings" }));
 
-    expect(await screen.findByText(/guidance tag/, { selector: ".field-error" })).toBeTruthy();
+    expect(await screen.findByText(/guidance tag/)).toBeTruthy();
+    expect(area.getAttribute("aria-invalid")).toBe("true");
     expect(fake.settings.llm.$put).not.toHaveBeenCalled();
   });
 
@@ -175,17 +190,19 @@ describe("ranking settings", () => {
     fake.settings.llm.$put = mock(async () =>
       reply(400, { issues: [{ path: ["qualify", "fragment"], message: "too long" }] }),
     );
-    renderWithClient(<RankingSettings />, fake);
+    renderWithClient(<RankingSection />, fake);
     const user = userEvent.setup();
 
-    await screen.findByLabelText("Guidance fragment");
+    const area = await screen.findByLabelText("Guidance fragment");
     await user.click(screen.getByRole("button", { name: "Save qualify settings" }));
 
-    expect(await screen.findByText("qualify.fragment: too long")).toBeTruthy();
+    expect(await screen.findByText("too long")).toBeTruthy();
+    await waitFor(() => expect(area.getAttribute("aria-invalid")).toBe("true"));
+    expect(document.activeElement).toBe(area);
   });
 
   test("the fragment editor shows the help text", async () => {
-    renderWithClient(<RankingSettings />, fakeClient());
+    renderWithClient(<RankingSection />, fakeClient());
 
     expect(
       await screen.findByText(
@@ -200,7 +217,7 @@ describe("ranking settings", () => {
     fake.settings.llm.status.$get = mock(async () =>
       reply(200, { qualify: { model: "qwen3:32b", queuedFits: 3, offeredBy: 0 } }),
     );
-    renderWithClient(<RankingSettings />, fake);
+    renderWithClient(<RankingSection />, fake);
 
     expect(
       await screen.findByText("3 fits waiting — no active worker offers qwen3:32b"),
@@ -212,7 +229,7 @@ describe("ranking settings", () => {
     fake.settings.llm.status.$get = mock(async () =>
       reply(200, { qualify: { model: "qwen3:32b", queuedFits: 3, offeredBy: 0 } }),
     );
-    renderWithClient(<RankingSettings />, fake);
+    renderWithClient(<RankingSection />, fake);
     const user = userEvent.setup();
 
     const input = await screen.findByLabelText("Model");
@@ -224,7 +241,7 @@ describe("ranking settings", () => {
   });
 
   test("the count is of the trimmed fragment that is saved", async () => {
-    renderWithClient(<RankingSettings />, fakeClient());
+    renderWithClient(<RankingSection />, fakeClient());
 
     fireEvent.change(await screen.findByLabelText("Guidance fragment"), {
       target: { value: "  abc  " },
@@ -238,7 +255,7 @@ describe("ranking settings", () => {
     fake.settings.llm.status.$get = mock(async () =>
       reply(200, { qualify: { model: "qwen3:32b", queuedFits: 3, offeredBy: 1 } }),
     );
-    renderWithClient(<RankingSettings />, fake);
+    renderWithClient(<RankingSection />, fake);
 
     await screen.findByLabelText("Guidance fragment");
     await waitFor(() => expect(fake.settings.llm.status.$get).toHaveBeenCalled());
@@ -246,9 +263,175 @@ describe("ranking settings", () => {
   });
 
   test("flag counts show per signal type", async () => {
-    renderWithClient(<RankingSettings />, fakeClient());
+    renderWithClient(<RankingSection />, fakeClient());
 
-    expect(await screen.findByText("tech: 2")).toBeTruthy();
-    expect(screen.getByText("hiring: 1")).toBeTruthy();
+    const list = await screen.findByRole("list", { name: "Flagged signals by type" });
+    await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(2));
+    const tech = within(list).getByText("tech").closest("li") as HTMLElement;
+    expect(within(tech).getByText("2 flagged")).toBeTruthy();
+    expect(within(list).getByText("hiring").closest("li")?.textContent).toContain("1 flagged");
+  });
+
+  test("flag counts say so when nothing is flagged", async () => {
+    const fake = fakeClient();
+    fake.signals["flag-counts"].$get = mock(async () => reply(200, {}));
+    renderWithClient(<RankingSection />, fake);
+
+    expect(await screen.findByText("No signals flagged.")).toBeTruthy();
+  });
+
+  test("the ranking weights save reports Saved and the cutoff is sent", async () => {
+    const fake = fakeClient();
+    renderWithClient(<RankingSection />, fake);
+    const user = userEvent.setup();
+
+    const cutoff = await screen.findByLabelText("Qualify cutoff");
+    await waitFor(() => expect((cutoff as HTMLInputElement).value).toBe("50"));
+    await user.clear(cutoff);
+    await user.type(cutoff, "60");
+    await user.click(screen.getByRole("button", { name: "Save ranking" }));
+
+    await waitFor(() => expect(fake.settings.ranking.$put).toHaveBeenCalledTimes(1));
+    expect(fake.settings.ranking.$put).toHaveBeenCalledWith({
+      json: { ...RANKING, qualifyCutoff: 60 },
+    });
+    expect(await screen.findByText("Ranking weights saved")).toBeTruthy();
+  });
+
+  test("a failed ranking save shows a form error", async () => {
+    const fake = fakeClient();
+    fake.settings.ranking.$put = mock(async () => reply(500, {}));
+    renderWithClient(<RankingSection />, fake);
+    const user = userEvent.setup();
+
+    await screen.findByLabelText("Qualify cutoff");
+    await user.click(screen.getByRole("button", { name: "Save ranking" }));
+
+    expect(await screen.findByText("Could not save the ranking weights.")).toBeTruthy();
+  });
+
+  test("the probably-cold days save", async () => {
+    const fake = fakeClient();
+    renderWithClient(<RankingSection />, fake);
+    const user = userEvent.setup();
+
+    const days = await screen.findByLabelText("Flag as probably cold after (days)");
+    await waitFor(() => expect((days as HTMLInputElement).value).toBe("14"));
+    expect(
+      screen.getByText("Flag a lead after this many days without an entry or a move."),
+    ).toBeTruthy();
+    await user.clear(days);
+    await user.type(days, "30");
+    await user.click(screen.getByRole("button", { name: "Save probably cold" }));
+
+    await waitFor(() => expect(fake.settings.leads.$put).toHaveBeenCalledTimes(1));
+    expect(fake.settings.leads.$put).toHaveBeenCalledWith({ json: { probablyColdDays: 30 } });
+    expect(await screen.findByText("Probably cold saved")).toBeTruthy();
+  });
+
+  test("probably-cold days out of range are refused before saving", async () => {
+    const fake = fakeClient();
+    renderWithClient(<RankingSection />, fake);
+    const user = userEvent.setup();
+
+    const days = await screen.findByLabelText("Flag as probably cold after (days)");
+    await waitFor(() => expect((days as HTMLInputElement).value).toBe("14"));
+    await user.clear(days);
+    await user.type(days, "400");
+    await user.click(screen.getByRole("button", { name: "Save probably cold" }));
+
+    await waitFor(() => expect(days.getAttribute("aria-invalid")).toBe("true"));
+    expect(fake.settings.leads.$put).not.toHaveBeenCalled();
+  });
+
+  test("a failed probably-cold save shows a form error", async () => {
+    const fake = fakeClient();
+    fake.settings.leads.$put = mock(async () => reply(500, {}));
+    renderWithClient(<RankingSection />, fake);
+    const user = userEvent.setup();
+
+    await screen.findByLabelText("Flag as probably cold after (days)");
+    await user.click(screen.getByRole("button", { name: "Save probably cold" }));
+
+    expect(await screen.findByText("Could not save the probably-cold setting.")).toBeTruthy();
+  });
+
+  test("a source weight outside 0 to 1 is refused before saving", async () => {
+    const fake = fakeClient();
+    renderWithClient(<RankingSection />, fake);
+    const user = userEvent.setup();
+
+    const input = await screen.findByLabelText("Weight YC directory");
+    await waitFor(() => expect((input as HTMLInputElement).value).toBe("0.7"));
+    await user.clear(input);
+    await user.type(input, "3");
+    await user.click(screen.getByRole("button", { name: "Save weight YC directory" }));
+
+    await waitFor(() => expect(input.getAttribute("aria-invalid")).toBe("true"));
+    expect(document.activeElement).toBe(input);
+    expect(fake.sources[":id"].$put).not.toHaveBeenCalled();
+  });
+
+  test("Enter in a source weight saves it", async () => {
+    const fake = fakeClient();
+    renderWithClient(<RankingSection />, fake);
+    const user = userEvent.setup();
+
+    const input = await screen.findByLabelText("Weight YC directory");
+    await waitFor(() => expect((input as HTMLInputElement).value).toBe("0.7"));
+    await user.clear(input);
+    await user.type(input, "0.2{Enter}");
+
+    await waitFor(() => expect(fake.sources[":id"].$put).toHaveBeenCalledTimes(1));
+    expect(fake.sources[":id"].$put).toHaveBeenCalledWith({
+      param: { id: SOURCE_ID },
+      json: { weight: 0.2 },
+    });
+  });
+
+  test("a failed load of the qualify settings and of the flag counts says so", async () => {
+    const fake = fakeClient();
+    fake.settings.llm.$get = mock(async () => reply(500, {}));
+    fake.signals["flag-counts"].$get = mock(async () => reply(500, {}));
+    renderWithClient(<RankingSection />, fake);
+
+    expect(await screen.findByText("Could not load the qualify settings.")).toBeTruthy();
+    expect(await screen.findByText("Could not load the flagged signals.")).toBeTruthy();
+  });
+
+  test("a failed source weight save names the source", async () => {
+    const fake = fakeClient();
+    fake.sources[":id"].$put = mock(async () => reply(500, {}));
+    renderWithClient(<RankingSection />, fake);
+    const user = userEvent.setup();
+
+    await screen.findByLabelText("Weight YC directory");
+    await user.click(screen.getByRole("button", { name: "Save weight YC directory" }));
+
+    expect(await screen.findByText("Could not save the weight of YC directory.")).toBeTruthy();
+  });
+
+  test("a failed load of the ranking weights says so", async () => {
+    const fake = fakeClient();
+    fake.settings.ranking.$get = mock(async () => reply(500, {}));
+    renderWithClient(<RankingSection />, fake);
+
+    expect(await screen.findByText("Could not load the ranking weights.")).toBeTruthy();
+  });
+
+  test("the waiting line is a live region that stays mounted", async () => {
+    const fake = fakeClient();
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderWithClient(<RankingSection />, fake, queryClient);
+
+    await screen.findByLabelText("Guidance fragment");
+    const region = screen.getByRole("status", { name: "LLM task status" });
+    expect(region.textContent).toBe("");
+    fake.settings.llm.status.$get = mock(async () =>
+      reply(200, { qualify: { model: "qwen3:32b", queuedFits: 2, offeredBy: 0 } }),
+    );
+    await queryClient.invalidateQueries({ queryKey: ["settings", "llm", "status"] });
+    await waitFor(() => expect(region.textContent).toContain("2 fits waiting"));
+    expect(screen.getByRole("status", { name: "LLM task status" })).toBe(region);
   });
 });

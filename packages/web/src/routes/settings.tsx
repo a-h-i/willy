@@ -1,9 +1,9 @@
 import { getRouteApi } from "@tanstack/react-router";
+import { RankingSection } from "../settings/ranking/ranking-section";
 import { ServicesSection } from "../settings/services/services-section";
 import { SourcesSection } from "../settings/sources/sources-section";
 import { Section } from "../ui/section";
 import { Tabs } from "../ui/tabs";
-import { RankingSettings } from "./ranking-settings";
 import { parseSection } from "./settings-sections";
 
 const route = getRouteApi("/settings");
@@ -38,11 +38,7 @@ export function SettingsScreen() {
           {
             value: "ranking",
             label: "Ranking and LLM",
-            content: (
-              <div className="legacy">
-                <RankingSettings />
-              </div>
-            ),
+            content: <RankingSection />,
           },
           {
             value: "account",
