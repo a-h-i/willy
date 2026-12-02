@@ -16,6 +16,12 @@ export const SourceRunSummarySchema = z.object({
 });
 export type SourceRunSummary = z.infer<typeof SourceRunSummarySchema>;
 
+export const PendingRunSchema = z.object({
+  state: z.enum(["queued", "running"]),
+  since: z.iso.datetime(),
+});
+export type PendingRun = z.infer<typeof PendingRunSchema>;
+
 const sourceBase = {
   id: z.uuid(),
   name: z.string(),
@@ -26,6 +32,7 @@ const sourceBase = {
   enabled: z.boolean(),
   weight: numberBetween(0, 1),
   lastRun: SourceRunSummarySchema.nullable(),
+  pendingRun: PendingRunSchema.nullable(),
 };
 
 export const SourceViewSchema = z.discriminatedUnion("kind", [

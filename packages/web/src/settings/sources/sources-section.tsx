@@ -15,7 +15,6 @@ import { AddListSource } from "./add-list-source";
 import { Blocklist } from "./blocklist";
 import { hours, SourceForm } from "./source-form";
 
-const QUEUED_MS = 60_000;
 const TICK_MS = 5000;
 
 function LastRun({ run, now }: { run: SourceView["lastRun"]; now: number }) {
@@ -32,6 +31,11 @@ function LastRun({ run, now }: { run: SourceView["lastRun"]; now: number }) {
   );
 }
 
+function pendingText(run: SourceView["pendingRun"]) {
+  if (!run) return "";
+  return run.state === "queued" ? "Queued" : "Running";
+}
+
 /** The sources list with its add dialog, then the domain blocklist. */
 export function SourcesSection() {
   const client = useClient();
@@ -40,10 +44,6 @@ export function SourcesSection() {
   const [confirming, setConfirming] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  // Source id -> the lastRun.startedAt seen and the time Run now was clicked.
-  const [queued, setQueued] = useState<Record<string, { startedAt: string | null; at: number }>>(
-    {},
-  );
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), TICK_MS);
@@ -72,9 +72,7 @@ export function SourcesSection() {
       setActionError(null);
       const res = await client.sources[":id"].run.$post({ param: { id: s.id } });
       if (!res.ok) return setActionError(`Could not queue ${s.name}.`);
-      const at = Date.now();
-      setNow(at);
-      setQueued((cur) => ({ ...cur, [s.id]: { startedAt: s.lastRun?.startedAt ?? null, at } }));
+      await refresh();
     }, setActionError);
 
   const remove = (s: SourceView) =>
@@ -88,15 +86,6 @@ export function SourcesSection() {
       deleted(s.id);
       await refresh();
     }, setActionError);
-
-  const isQueued = (s: SourceView) => {
-    const entry = queued[s.id];
-    return (
-      entry !== undefined &&
-      entry.startedAt === (s.lastRun?.startedAt ?? null) &&
-      now - entry.at < QUEUED_MS
-    );
-  };
 
   return (
     <div ref={wrapper} className="flex flex-col gap-8">
@@ -140,7 +129,7 @@ export function SourcesSection() {
               ]}
               chips={
                 <span role="status" className="text-caption text-ink-muted">
-                  {isQueued(s) ? "queued" : ""}
+                  {pendingText(s.pendingRun)}
                 </span>
               }
               open={editingId === s.id}

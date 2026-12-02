@@ -24,6 +24,7 @@ const source = (overrides: Record<string, unknown> = {}) => ({
   maxNewPerRun: 200,
   enabled: false,
   lastRun: null,
+  pendingRun: null,
   ...overrides,
 });
 
@@ -147,8 +148,13 @@ describe("sources section", () => {
     });
   });
 
-  test("run now shows the queued state", async () => {
-    const fake = fakeSources(() => [source()]);
+  test("run now shows Queued from the refreshed list", async () => {
+    let pendingRun: unknown = null;
+    const fake = fakeSources(() => [source({ pendingRun })]);
+    fake.sources[":id"].run.$post = mock(async () => {
+      pendingRun = { state: "queued", since: new Date().toISOString() };
+      return reply(202, { jobId: ID });
+    });
     renderWithClient(<SourcesSection />, fake);
     const user = userEvent.setup();
 
@@ -156,8 +162,28 @@ describe("sources section", () => {
       (await rowOf("YC directory")).getByRole("button", { name: "Run YC directory now" }),
     );
 
-    expect(await screen.findByText("queued")).toBeTruthy();
+    expect(await screen.findByText("Queued")).toBeTruthy();
     expect(fake.sources[":id"].run.$post).toHaveBeenCalledWith({ param: { id: ID } });
+  });
+
+  test("a queued source shows Queued on a fresh render", async () => {
+    const since = new Date().toISOString();
+    renderWithClient(
+      <SourcesSection />,
+      fakeSources(() => [source({ pendingRun: { state: "queued", since } })]),
+    );
+
+    expect(await screen.findByText("Queued")).toBeTruthy();
+  });
+
+  test("a running source shows Running", async () => {
+    const since = new Date(Date.now() - 3 * 60_000).toISOString();
+    renderWithClient(
+      <SourcesSection />,
+      fakeSources(() => [source({ pendingRun: { state: "running", since } })]),
+    );
+
+    expect(await screen.findByText("Running")).toBeTruthy();
   });
 
   test("last run shows top drop reasons", async () => {
@@ -259,34 +285,6 @@ describe("sources section", () => {
 
     expect(await form.findByText("Enter hours from 0.02 to 8760.")).toBeTruthy();
     expect(fake.sources[":id"].$put).not.toHaveBeenCalled();
-  });
-
-  test("the queued marker clears when a newer run starts", async () => {
-    let lastRun: unknown = null;
-    const fake = fakeSources(() => [source({ lastRun })]);
-    renderWithClient(<SourcesSection />, fake);
-    const user = userEvent.setup();
-
-    await user.click(
-      (await rowOf("YC directory")).getByRole("button", { name: "Run YC directory now" }),
-    );
-    expect(await screen.findByText("queued")).toBeTruthy();
-
-    const startedAt = new Date().toISOString();
-    lastRun = {
-      startedAt,
-      finishedAt: null,
-      found: 0,
-      dropped: 0,
-      created: 0,
-      merged: 0,
-      dropReasons: {},
-    };
-    await user.click(
-      (await rowOf("YC directory")).getByRole("switch", { name: "Enabled YC directory" }),
-    );
-
-    await waitFor(() => expect(screen.queryByText("queued")).toBeNull());
   });
 
   test("a request that throws shows the unreachable message", async () => {

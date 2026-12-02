@@ -1,15 +1,16 @@
 import {
   type CreateSource,
   type Filters,
+  type PendingRun,
   SourceConfigSchemas,
   type SourceKind,
   type SourceView,
   SourceViewSchema,
   type UpdateSource,
 } from "@willy/shared";
-import { asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
-import { companies, sourceRuns, sources } from "../db/schema";
+import { companies, jobs, sourceRuns, sources } from "../db/schema";
 import { enqueue } from "../jobs/queue";
 import { sameJson } from "../json";
 
@@ -32,11 +33,44 @@ async function lastRuns(db: Db, ids: string[]) {
   return new Map(rows.map((r) => [r.sourceId, r]));
 }
 
+/** The active source_run job of each source: queued since it was due, running since its lease began. */
+async function pendingRuns(db: Db, ids: string[]) {
+  const pending = new Map<string, PendingRun>();
+  if (ids.length === 0) return pending;
+  const rows = await db
+    .select({
+      key: jobs.idempotencyKey,
+      state: sql<
+        "queued" | "running"
+      >`CASE WHEN ${jobs.status} = 'leased' THEN 'running' ELSE 'queued' END`,
+      since:
+        sql<Date>`CASE WHEN ${jobs.status} = 'leased' THEN ${jobs.updatedAt} ELSE ${jobs.runAfter} END`.mapWith(
+          jobs.updatedAt,
+        ),
+    })
+    .from(jobs)
+    .where(
+      and(
+        eq(jobs.type, "source_run"),
+        inArray(jobs.status, ["queued", "leased"]),
+        inArray(
+          jobs.idempotencyKey,
+          ids.map((id) => `source:${id}`),
+        ),
+      ),
+    );
+  for (const row of rows) {
+    pending.set(String(row.key).slice("source:".length), {
+      state: row.state,
+      since: row.since.toISOString(),
+    });
+  }
+  return pending;
+}
+
 async function toViews(db: Db, rows: SourceRow[]): Promise<SourceView[]> {
-  const runs = await lastRuns(
-    db,
-    rows.map((r) => r.id),
-  );
+  const ids = rows.map((r) => r.id);
+  const [runs, pending] = await Promise.all([lastRuns(db, ids), pendingRuns(db, ids)]);
   return rows.map((row) => {
     const run = runs.get(row.id);
     return SourceViewSchema.parse({
@@ -61,6 +95,7 @@ async function toViews(db: Db, rows: SourceRow[]): Promise<SourceView[]> {
             dropReasons: run.dropReasons,
           }
         : null,
+      pendingRun: pending.get(row.id) ?? null,
     });
   });
 }

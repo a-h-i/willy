@@ -149,6 +149,40 @@ describe("source routes", () => {
     );
   });
 
+  describe("pendingRun", () => {
+    const LATER = new Date("2026-12-01T10:05:00.000Z");
+    const runNow = async (name: string) => {
+      const source = (await list()).find((s) => s.name === name);
+      await send("POST", `/sources/${source?.id}/run`);
+    };
+    const pendingOf = async (name: string) =>
+      (await list()).find((s) => s.name === name)?.pendingRun;
+
+    test("a queued run shows queued since it was queued", async () => {
+      await runNow("Show HN");
+      expect(await pendingOf("Show HN")).toEqual({ state: "queued", since: NOW.toISOString() });
+    });
+
+    test("a leased run shows running since the lease started", async () => {
+      await runNow("Show HN");
+      await db.update(jobs).set({ status: "leased", updatedAt: LATER });
+      expect(await pendingOf("Show HN")).toEqual({ state: "running", since: LATER.toISOString() });
+    });
+
+    test("a finished or failed run shows null", async () => {
+      await runNow("Show HN");
+      await db.update(jobs).set({ status: "done" });
+      expect(await pendingOf("Show HN")).toBeNull();
+      await db.update(jobs).set({ status: "failed" });
+      expect(await pendingOf("Show HN")).toBeNull();
+    });
+
+    test("other sources are unaffected", async () => {
+      await runNow("Show HN");
+      expect(await pendingOf("YC directory")).toBeNull();
+    });
+  });
+
   test("the list shows the latest run", async () => {
     const yc = (await list()).find((s) => s.kind === "yc");
     await db.insert(sourceRuns).values([
