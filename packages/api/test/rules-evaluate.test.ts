@@ -14,14 +14,14 @@ import {
   signals,
   sources,
 } from "../src/db/schema";
-import { claim, complete, enqueue } from "../src/jobs/queue";
+import { complete, enqueue } from "../src/jobs/queue";
 import { setFlag } from "../src/leads/actions";
 import { evaluateCompany, evaluationInputs } from "../src/rules/evaluate";
 import { sweepRules } from "../src/rules/sweep";
 import { updateService } from "../src/services/repo";
 import { STARTER_RULES } from "../src/services/seed";
 import { createWorkerToken } from "../src/workers/tokens";
-import { applierOf, captureLogs, resetDb, testDb } from "./helpers";
+import { applierOf, captureLogs, claimFor, resetDb, testDb } from "./helpers";
 
 let db: Db;
 let workerId: string;
@@ -119,7 +119,7 @@ async function storeSignals(companyId: string, list: Signal[]) {
 
 async function runDns(domain: string, result: Signal[], logger: Logger = silentLogger) {
   const { id } = await enqueue(db, "enrich_dns", { domain }, { now: t });
-  const claimed = await claim(db, workerId, [...JOBS.enrich_dns.requires], 10, 60, { now: t });
+  const claimed = await claimFor(db, workerId, [...JOBS.enrich_dns.requires], 10, 60, { now: t });
   const job = claimed.find((j) => j.id === id);
   if (!job) throw new Error("dns job not claimed");
   expect(

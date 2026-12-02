@@ -20,7 +20,7 @@ import {
   signals,
 } from "../src/db/schema";
 import { issueRecorder } from "../src/issues/record";
-import { claim, complete, enqueue } from "../src/jobs/queue";
+import { complete, enqueue } from "../src/jobs/queue";
 import { enqueueFit, HIGH_PRIORITY } from "../src/qualify/enqueue";
 import { sweepSettledFits } from "../src/qualify/sweep";
 import { evaluateCompany } from "../src/rules/evaluate";
@@ -29,6 +29,7 @@ import { createWorkerToken } from "../src/workers/tokens";
 import {
   applierOf,
   captureLogs,
+  claimFor,
   heldTransaction,
   lockWaits,
   QUALIFY_PROMPT,
@@ -142,7 +143,7 @@ function sweep(now = t) {
 
 /** Leases the company's fit job and completes it with the given model output. */
 async function runFit(output: Partial<QualifyFitResult>, now = t) {
-  const claimed = await claim(db, workerId, LLM_CAPS, 1, 60, { now, prompts: [QUALIFY_PROMPT] });
+  const claimed = await claimFor(db, workerId, LLM_CAPS, 1, 60, { now, prompts: [QUALIFY_PROMPT] });
   const job = claimed[0];
   if (!job) throw new Error("fit job not claimed");
   const result: QualifyFitResult = {
@@ -201,7 +202,7 @@ describe("sweepSettledFits", () => {
       { domain: "loman.example" },
       { now: at(-3 * HOUR_MS), idempotencyKey: "enrich:dns:loman.example" },
     );
-    await claim(db, workerId, ["tool:dnsx", "job:enrich_dns"], 1, 60, { now: at(-3 * HOUR_MS) });
+    await claimFor(db, workerId, ["tool:dnsx", "job:enrich_dns"], 1, 60, { now: at(-3 * HOUR_MS) });
     await enqueue(
       db,
       "enrich_jobs",
@@ -461,7 +462,7 @@ describe("applyQualifyFit", () => {
     const mail = await createService(service("mail", [MX_GOOGLE]));
     const loman = await enrichedCompany();
     await sweep();
-    const claimed = await claim(db, workerId, LLM_CAPS, 1, 60, {
+    const claimed = await claimFor(db, workerId, LLM_CAPS, 1, 60, {
       now: t,
       prompts: [QUALIFY_PROMPT],
     });
@@ -512,7 +513,7 @@ describe("fit locks", () => {
     const loman = await enrichedCompany();
     await sweep();
     const later = at(3 * HOUR_MS);
-    const [job] = await claim(db, workerId, LLM_CAPS, 1, 600, {
+    const [job] = await claimFor(db, workerId, LLM_CAPS, 1, 600, {
       now: later,
       prompts: [QUALIFY_PROMPT],
     });
@@ -569,7 +570,7 @@ describe("fit locks", () => {
     const mail = await createService(service("mail", [MX_GOOGLE]));
     const loman = await enrichedCompany();
     await sweep();
-    const [job] = await claim(db, workerId, LLM_CAPS, 1, 600, {
+    const [job] = await claimFor(db, workerId, LLM_CAPS, 1, 600, {
       now: t,
       prompts: [QUALIFY_PROMPT],
     });

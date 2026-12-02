@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import type { BasePrompt, JobType } from "@willy/shared";
+import type { BasePrompt, Capability, ClaimedJob, JobType } from "@willy/shared";
 import { createLogger, type Logger, silentLogger } from "@willy/shared/log";
 import { sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
@@ -12,7 +12,7 @@ import { createDb, type Db } from "../src/db/client";
 import { sessions, users } from "../src/db/schema";
 import type { IssueRecorder } from "../src/issues/record";
 import { type AppliedJob, appliers } from "../src/jobs/appliers";
-import type { Tx } from "../src/jobs/queue";
+import { claim, type Tx } from "../src/jobs/queue";
 import type { ObjectStore } from "../src/storage/store";
 
 export const TEST_URL =
@@ -207,4 +207,41 @@ export async function heldTransaction(
   });
   await Promise.race([holding, done]);
   return { release, done };
+}
+
+/** Leases jobs for a worker offering these capabilities. */
+export function claimFor(
+  db: Db,
+  workerId: string,
+  capabilities: Capability[],
+  max = 1,
+  leaseSeconds = 60,
+  opts: { now?: Date; prompts?: BasePrompt[] } = {},
+): Promise<ClaimedJob[]> {
+  return claim(db, workerId, capabilities, max, leaseSeconds, opts);
+}
+
+/** A worker's HTTP calls with its token. */
+export function workerApi(
+  app: { request: (path: string, init: RequestInit) => Response | Promise<Response> },
+  token: string,
+  offer: { capabilities: Capability[]; prompts?: BasePrompt[] },
+) {
+  const post = (path: string, body: unknown) =>
+    Promise.resolve(
+      app.request(path, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    );
+  return {
+    claim: (max = 1, waitSeconds = 0) => post("/jobs/claim", { ...offer, max, waitSeconds }),
+    complete: (jobId: string, leaseToken: string, result: unknown) =>
+      post(`/jobs/${jobId}/result`, { leaseToken, result }),
+    fail: (jobId: string, leaseToken: string, error: string) =>
+      post(`/jobs/${jobId}/fail`, { leaseToken, error }),
+    release: (jobId: string, leaseToken: string, reason: string) =>
+      post(`/jobs/${jobId}/release`, { leaseToken, reason }),
+  };
 }

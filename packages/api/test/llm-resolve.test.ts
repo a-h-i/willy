@@ -4,11 +4,11 @@ import { DEFAULT_LLM_SETTINGS, type LlmStatus, type ResolvedLlmTask } from "@wil
 import { eq, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import { companies, jobs, services, settings, workers } from "../src/db/schema";
-import { claim, enqueue, reapExpired } from "../src/jobs/queue";
+import { enqueue, reapExpired } from "../src/jobs/queue";
 import { llmResolver } from "../src/llm/resolve";
 import { enqueueFit } from "../src/qualify/enqueue";
 import { createWorkerToken } from "../src/workers/tokens";
-import { QUALIFY_PROMPT, testApp } from "./helpers";
+import { claimFor, QUALIFY_PROMPT, testApp, workerApi } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
@@ -62,7 +62,7 @@ async function jobRow(id: string) {
 }
 
 const lease = (caps: string[], max = 1, prompts = [QUALIFY_PROMPT]) =>
-  claim(db, workerId, caps, max, 60, { now: t, prompts });
+  claimFor(db, workerId, caps, max, 60, { now: t, prompts });
 
 async function runMigration0008() {
   const text = await Bun.file(
@@ -275,7 +275,7 @@ describe("LLM task resolved at lease time", () => {
 
     expect(await reapExpired(db, { now: new Date(t.getTime() + 120_000) })).toHaveLength(1);
     const later = new Date(t.getTime() + 3_600_000);
-    const claimed = await claim(db, workerId, LLM_CAPS, 1, 60, {
+    const claimed = await claimFor(db, workerId, LLM_CAPS, 1, 60, {
       now: later,
       prompts: [QUALIFY_PROMPT],
     });
@@ -301,23 +301,16 @@ describe("LLM task resolved at lease time", () => {
     });
 
     const happy = await createWorkerToken(db, "happy");
-    const noPrompt = await send(
-      "POST",
-      "/jobs/claim",
-      { capabilities: LLM_CAPS, max: 1, waitSeconds: 0 },
-      happy.token,
-    );
+    const noPrompt = await workerApi(app, happy.token, { capabilities: LLM_CAPS }).claim();
     expect(noPrompt.status).toBe(200);
     expect(await noPrompt.json()).toEqual([]);
     expect((await status()).qualify.offeredBy).toBe(0);
 
     const biff = await createWorkerToken(db, "biff");
-    const res = await send(
-      "POST",
-      "/jobs/claim",
-      { capabilities: ["llm:ollama:qwen3:32b"], max: 1, waitSeconds: 0, prompts: [QUALIFY_PROMPT] },
-      biff.token,
-    );
+    const res = await workerApi(app, biff.token, {
+      capabilities: ["llm:ollama:qwen3:32b"],
+      prompts: [QUALIFY_PROMPT],
+    }).claim();
     expect(res.status).toBe(200);
     expect((await status()).qualify.offeredBy).toBe(1);
 

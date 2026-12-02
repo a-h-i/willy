@@ -3,7 +3,6 @@ import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import { jobs } from "../src/db/schema";
 import {
-  claim,
   complete,
   enqueue,
   fail,
@@ -13,7 +12,7 @@ import {
   release,
 } from "../src/jobs/queue";
 import { createWorkerToken } from "../src/workers/tokens";
-import { resetDb, testDb } from "./helpers";
+import { claimFor, resetDb, testDb } from "./helpers";
 
 let db: Db;
 let w1: string;
@@ -33,7 +32,7 @@ async function jobRow(id: string) {
 }
 
 async function claimOne(workerId: string, capabilities = ["job:ping"]) {
-  const [job] = await claim(db, workerId, capabilities, 1, 60, at());
+  const [job] = await claimFor(db, workerId, capabilities, 1, 60, at());
   if (!job) throw new Error("expected a claimable job");
   return job;
 }
@@ -50,8 +49,8 @@ describe("job queue", () => {
   test("two concurrent claims never get the same job", async () => {
     for (let i = 0; i < 5; i++) await enqueue(db, "ping", { message: String(i) }, at());
     const [a, b] = await Promise.all([
-      claim(db, w1, ["job:ping"], 5, 60, at()),
-      claim(db, w2, ["job:ping"], 5, 60, at()),
+      claimFor(db, w1, ["job:ping"], 5, 60, at()),
+      claimFor(db, w2, ["job:ping"], 5, 60, at()),
     ]);
     const ids = [...a, ...b].map((j) => j.id);
     expect(new Set(ids).size).toBe(ids.length);
@@ -68,13 +67,13 @@ describe("job queue", () => {
       attempt: 1,
       leaseExpiresAt: "2026-12-01T10:01:00.000Z",
     });
-    expect(await claim(db, w2, ["job:ping"], 5, 60, at())).toEqual([]);
+    expect(await claimFor(db, w2, ["job:ping"], 5, 60, at())).toEqual([]);
   });
 
   test("jobs needing capabilities go only to workers offering them", async () => {
     await enqueue(db, "enrich_dns", { domain: "acme.io" }, at());
-    expect(await claim(db, w1, ["job:enrich_dns"], 5, 60, at())).toEqual([]);
-    const got = await claim(db, w1, ["job:enrich_dns", "tool:dnsx:1.0"], 5, 60, at());
+    expect(await claimFor(db, w1, ["job:enrich_dns"], 5, 60, at())).toEqual([]);
+    const got = await claimFor(db, w1, ["job:enrich_dns", "tool:dnsx:1.0"], 5, 60, at());
     expect(got).toHaveLength(1);
   });
 
@@ -85,9 +84,9 @@ describe("job queue", () => {
       { message: "later" },
       { now: t, runAfter: new Date(t.getTime() + 30_000) },
     );
-    expect(await claim(db, w1, ["job:ping"], 5, 60, at())).toEqual([]);
+    expect(await claimFor(db, w1, ["job:ping"], 5, 60, at())).toEqual([]);
     advance(30);
-    expect(await claim(db, w1, ["job:ping"], 5, 60, at())).toHaveLength(1);
+    expect(await claimFor(db, w1, ["job:ping"], 5, 60, at())).toHaveLength(1);
   });
 
   test("idempotency key returns the existing job", async () => {
@@ -128,7 +127,7 @@ describe("job queue", () => {
       { id, type: "ping", failed: false, error: "lease expired" },
     ]);
     expect(await jobRow(id)).toMatchObject({ status: "queued", lastError: "lease expired" });
-    expect(await claim(db, w2, ["job:ping"], 5, 60, at())).toEqual([]);
+    expect(await claimFor(db, w2, ["job:ping"], 5, 60, at())).toEqual([]);
     advance(20);
     const retried = await claimOne(w2);
     expect(retried).toMatchObject({ id, attempt: 2 });
@@ -229,7 +228,7 @@ describe("job queue", () => {
     const job = await claimOne(w1);
     await release(db, id, job.leaseToken, "quota", at());
     advance(29);
-    expect(await claim(db, w1, ["job:ping"], 5, 60, at())).toEqual([]);
+    expect(await claimFor(db, w1, ["job:ping"], 5, 60, at())).toEqual([]);
     advance(1);
     expect(await claimOne(w1)).toMatchObject({ id, attempt: 1 });
   });
@@ -282,14 +281,21 @@ describe("job queue", () => {
       advance(600);
     }
     expect(await jobRow(id)).toMatchObject({ status: "failed", attempts: 5, lastError: "boom 5" });
-    expect(await claim(db, w1, ["job:ping"], 5, 60, at())).toEqual([]);
+    expect(await claimFor(db, w1, ["job:ping"], 5, 60, at())).toEqual([]);
   });
 
   test("only a worker offering cred:github claims enrich_github", async () => {
     const payload = { domain: "acme.example", name: "Acme", githubLinks: [] };
     const { id } = await enqueue(db, "enrich_github", payload, at());
-    expect(await claim(db, w1, ["net", "job:enrich_github"], 5, 60, at())).toEqual([]);
-    const claimed = await claim(db, w2, ["net", "cred:github", "job:enrich_github"], 5, 60, at());
+    expect(await claimFor(db, w1, ["net", "job:enrich_github"], 5, 60, at())).toEqual([]);
+    const claimed = await claimFor(
+      db,
+      w2,
+      ["net", "cred:github", "job:enrich_github"],
+      5,
+      60,
+      at(),
+    );
     expect(claimed.map((j) => j.id)).toEqual([id]);
   });
 
@@ -306,7 +312,7 @@ describe("job queue", () => {
   test("a result is validated after NUL characters are stripped", async () => {
     const sourceId = "00000000-0000-4000-8000-000000000001";
     const { id } = await enqueue(db, "source_run", { sourceId, kind: "yc", config: {} }, at());
-    const [job] = await claim(db, w1, ["net", "job:source_run"], 1, 60, at());
+    const [job] = await claimFor(db, w1, ["net", "job:source_run"], 1, 60, at());
     if (!job) throw new Error("expected a claimable job");
     const name = `${"a".repeat(100)}\u0000${"a".repeat(100)}`;
     const candidate = { name, url: null, domain: null, sourceUrl: "https://s.example", facts: {} };
@@ -321,7 +327,7 @@ describe("job queue", () => {
     const low = await enqueue(db, "ping", { message: "low" }, { ...at(), priority: 0 });
     const high = await enqueue(db, "ping", { message: "high" }, { ...at(), priority: 50 });
 
-    const claimed = await claim(db, w1, ["job:ping"], 1, 60, at());
+    const claimed = await claimFor(db, w1, ["job:ping"], 1, 60, at());
 
     expect(claimed.map((j) => j.id)).toEqual([high.id]);
     expect((await jobRow(low.id)).status).toBe("queued");
@@ -331,7 +337,7 @@ describe("job queue", () => {
     const low = await enqueue(db, "ping", { message: "low" }, at());
     advance(10);
     const high = await enqueue(db, "ping", { message: "high" }, { ...at(), priority: 5 });
-    const claimed = await claim(db, w1, ["job:ping"], 5, 60, at());
+    const claimed = await claimFor(db, w1, ["job:ping"], 5, 60, at());
     expect(claimed.map((j) => j.id)).toEqual([high.id, low.id]);
   });
 
@@ -339,7 +345,7 @@ describe("job queue", () => {
     const later = new Date(t.getTime() + 60_000);
     await enqueue(db, "ping", { message: "later" }, { ...at(), runAfter: later, priority: 1000 });
     const due = await enqueue(db, "ping", { message: "now" }, at());
-    const claimed = await claim(db, w1, ["job:ping"], 5, 60, at());
+    const claimed = await claimFor(db, w1, ["job:ping"], 5, 60, at());
     expect(claimed.map((j) => j.id)).toEqual([due.id]);
   });
 
@@ -368,18 +374,18 @@ describe("job queue", () => {
 
     await enqueue(db, "ping", { message: "b" }, { ...at(), idempotencyKey: "k" });
     expect((await jobRow(id)).runAfter).toEqual(backedOff);
-    expect(await claim(db, w1, ["job:ping"], 5, 60, at())).toEqual([]);
+    expect(await claimFor(db, w1, ["job:ping"], 5, 60, at())).toEqual([]);
 
     await enqueue(db, "ping", { message: "c" }, { ...at(), idempotencyKey: "k", expedite: true });
     expect((await jobRow(id)).runAfter).toEqual(t);
-    expect((await claim(db, w1, ["job:ping"], 5, 60, at())).map((j) => j.id)).toEqual([id]);
+    expect((await claimFor(db, w1, ["job:ping"], 5, 60, at())).map((j) => j.id)).toEqual([id]);
   });
 
   test("extra requires gate the claim", async () => {
     const requires = ["llm:ollama:qwen3:32b"];
     const { id } = await enqueue(db, "ping", { message: "fit" }, { ...at(), requires });
-    expect(await claim(db, w1, ["job:ping", "llm:ollama:qwen3:8b"], 5, 60, at())).toEqual([]);
-    const claimed = await claim(db, w2, ["job:ping", "llm:ollama:qwen3:32b"], 5, 60, at());
+    expect(await claimFor(db, w1, ["job:ping", "llm:ollama:qwen3:8b"], 5, 60, at())).toEqual([]);
+    const claimed = await claimFor(db, w2, ["job:ping", "llm:ollama:qwen3:32b"], 5, 60, at());
     expect(claimed.map((j) => j.id)).toEqual([id]);
   });
 

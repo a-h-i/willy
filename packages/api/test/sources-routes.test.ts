@@ -3,10 +3,10 @@ import { DEFAULT_FILTERS, type SourceView } from "@willy/shared";
 import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import { jobs, sourceRuns, sources } from "../src/db/schema";
-import { claim, enqueue } from "../src/jobs/queue";
+import { enqueue } from "../src/jobs/queue";
 import { seedSources } from "../src/sources/seed";
 import { createWorkerToken } from "../src/workers/tokens";
-import { testApp } from "./helpers";
+import { claimFor, testApp } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
@@ -162,7 +162,7 @@ describe("source routes", () => {
     await send("POST", `/sources/${hn?.id}/run`);
 
     const worker = (await createWorkerToken(db, "w1")).id;
-    const [first] = await claim(
+    const [first] = await claimFor(
       db,
       worker,
       ["net", "tool:dnsx", "job:source_run", "job:enrich_dns"],

@@ -16,7 +16,6 @@ import {
   signals,
 } from "../src/db/schema";
 import { applyDns } from "../src/enrich/appliers";
-import { claim } from "../src/jobs/queue";
 import {
   RulesDisqualifiedError,
   requalifyLead,
@@ -32,7 +31,7 @@ import { enqueueFit, HIGH_PRIORITY } from "../src/qualify/enqueue";
 import { sweepSettledFits } from "../src/qualify/sweep";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { createWorkerToken } from "../src/workers/tokens";
-import { QUALIFY_PROMPT, resetDb, seedUser, testDb } from "./helpers";
+import { claimFor, QUALIFY_PROMPT, resetDb, seedUser, testDb } from "./helpers";
 
 let db: Db;
 let userId: string;
@@ -200,7 +199,7 @@ function fitJobs() {
 
 async function claimOne(at = now) {
   const { id: workerId } = await createWorkerToken(db, `llm-${crypto.randomUUID()}`);
-  return claim(db, workerId, LLM_CAPS, 1, 60, { now: at, prompts: [QUALIFY_PROMPT] });
+  return claimFor(db, workerId, LLM_CAPS, 1, 60, { now: at, prompts: [QUALIFY_PROMPT] });
 }
 
 /** The lead context as stored in jsonb. */

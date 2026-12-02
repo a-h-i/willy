@@ -19,7 +19,7 @@ import {
   sources,
 } from "../src/db/schema";
 import { issueRecorder } from "../src/issues/record";
-import { claim, complete, enqueue } from "../src/jobs/queue";
+import { complete, enqueue } from "../src/jobs/queue";
 import { setFlag } from "../src/leads/actions";
 import { sweepLeadRanks } from "../src/leads/rank-sweep";
 import { getLead } from "../src/leads/read";
@@ -27,7 +27,7 @@ import { refreshLead } from "../src/leads/refresh";
 import { sweepSettledFits } from "../src/qualify/sweep";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { createWorkerToken } from "../src/workers/tokens";
-import { applierOf, captureLogs, QUALIFY_PROMPT, testApp } from "./helpers";
+import { applierOf, captureLogs, claimFor, QUALIFY_PROMPT, testApp, workerApi } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
@@ -236,37 +236,23 @@ describe("refreshLead", () => {
     const loman = await company("loman.example");
     await sweepSettledFits(db, t);
     const { token } = await createWorkerToken(db, "w1");
-    const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
-    const claimed = await app.request("/jobs/claim", {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        capabilities: ["llm:ollama:qwen3:32b", "job:qualify_fit"],
-        max: 1,
-        waitSeconds: 0,
-        prompts: [QUALIFY_PROMPT],
-      }),
+    const api = workerApi(app, token, {
+      capabilities: ["llm:ollama:qwen3:32b", "job:qualify_fit"],
+      prompts: [QUALIFY_PROMPT],
     });
-    const [job] = (await claimed.json()) as { id: string; leaseToken: string }[];
+    const [job] = (await (await api.claim()).json()) as { id: string; leaseToken: string }[];
     if (!job) throw new Error("fit job not claimed");
     clock = new Date(t.getTime() + 60_000);
 
-    const res = await app.request(`/jobs/${job.id}/result`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        leaseToken: job.leaseToken,
-        result: {
-          rationale: [{ text: "Mail runs on Google.", citations: ["s1"] }],
-          disqualifiers: [],
-          score: 72,
-          citedRefs: ["s1"],
-          provider: "ollama",
-          model: "qwen3:32b",
-          fragments: [],
-          promptVersion: "qualify-v2",
-        },
-      }),
+    const res = await api.complete(job.id, job.leaseToken, {
+      rationale: [{ text: "Mail runs on Google.", citations: ["s1"] }],
+      disqualifiers: [],
+      score: 72,
+      citedRefs: ["s1"],
+      provider: "ollama",
+      model: "qwen3:32b",
+      fragments: [],
+      promptVersion: "qualify-v2",
     });
 
     expect(res.status).toBe(204);
@@ -398,7 +384,7 @@ describe("rank inputs that change outside a rule evaluation", () => {
     const heavy = await createSource("Heavy list", 1);
     await enqueue(db, "source_run", { sourceId: heavy, kind: "yc", config: {} }, { now: t });
     const { id: workerId } = await createWorkerToken(db, "w1");
-    const [job] = await claim(db, workerId, ["net", "job:source_run"], 1, 60, { now: t });
+    const [job] = await claimFor(db, workerId, ["net", "job:source_run"], 1, 60, { now: t });
     if (!job) throw new Error("source run not claimed");
     const candidate = {
       name: "Loman",

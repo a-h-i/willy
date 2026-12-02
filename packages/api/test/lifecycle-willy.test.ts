@@ -14,11 +14,11 @@ import {
   signals,
   sources,
 } from "../src/db/schema";
-import { claim, complete, enqueue } from "../src/jobs/queue";
+import { complete, enqueue } from "../src/jobs/queue";
 import { refreshLead } from "../src/leads/refresh";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { createWorkerToken } from "../src/workers/tokens";
-import { applierOf, testApp } from "./helpers";
+import { applierOf, claimFor, testApp } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
@@ -160,7 +160,7 @@ describe("willy's lead status", () => {
     if (!source) throw new Error("source not created");
     const worker = await createWorkerToken(db, "w1");
     await enqueue(db, "source_run", { sourceId: source.id, kind: "yc", config: {} }, { now: t });
-    const [job] = await claim(db, worker.id, ["net", "job:source_run"], 1, 60, { now: t });
+    const [job] = await claimFor(db, worker.id, ["net", "job:source_run"], 1, 60, { now: t });
     if (!job) throw new Error("run not claimed");
     const candidates = [
       {

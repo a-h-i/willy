@@ -19,12 +19,12 @@ import {
 } from "../src/db/schema";
 import { objectKey } from "../src/entries/attachments";
 import { issueRecorder } from "../src/issues/record";
-import { claim, enqueue } from "../src/jobs/queue";
+import { enqueue } from "../src/jobs/queue";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { runSweeps, SCHEDULER_LOCK_KEY, startScheduler, tick } from "../src/scheduler";
 import { updateService } from "../src/services/repo";
 import { createWorkerToken } from "../src/workers/tokens";
-import { captureLogs, resetDb, seedUser, testDb } from "./helpers";
+import { captureLogs, claimFor, resetDb, seedUser, testDb } from "./helpers";
 import { type MemoryStore, memoryStore } from "./memory-store";
 
 let db: Db;
@@ -99,7 +99,7 @@ describe("tick", () => {
     await tick(db, t, silentLogger);
 
     const worker = (await createWorkerToken(db, "w1")).id;
-    const [first] = await claim(
+    const [first] = await claimFor(
       db,
       worker,
       ["net", "tool:dnsx", "job:source_run", "job:enrich_dns"],
@@ -156,7 +156,7 @@ describe("tick", () => {
 
   test("expired leases are reaped", async () => {
     const { id } = await enqueue(db, "ping", { message: "hi" }, { now: t });
-    await claim(db, (await createWorkerToken(db, "w1")).id, ["job:ping"], 1, 60, { now: t });
+    await claimFor(db, (await createWorkerToken(db, "w1")).id, ["job:ping"], 1, 60, { now: t });
 
     expect((await tick(db, at(30_000), silentLogger)).reaped).toBe(0);
     expect((await tick(db, at(61_000), silentLogger)).reaped).toBe(1);
@@ -212,7 +212,7 @@ describe("tick", () => {
   test("a tick skips while another connection holds the lock", async () => {
     await createSource("due");
     await enqueue(db, "ping", { message: "hi" }, { now: at(-DAY_MS) });
-    await claim(db, (await createWorkerToken(db, "w1")).id, ["job:ping"], 1, 60, {
+    await claimFor(db, (await createWorkerToken(db, "w1")).id, ["job:ping"], 1, 60, {
       now: at(-DAY_MS),
     });
     await db
@@ -512,7 +512,7 @@ describe("startScheduler", () => {
     const broken = await createSource("broken", { kind: "list", config: {} as never });
     const worker = (await createWorkerToken(db, "w1")).id;
     for (const message of ["a", "b"]) await enqueue(db, "ping", { message }, { now: at(-DAY_MS) });
-    await claim(db, worker, ["job:ping"], 2, 60, { now: at(-DAY_MS) });
+    await claimFor(db, worker, ["job:ping"], 2, 60, { now: at(-DAY_MS) });
     const scheduler = startScheduler(db, {
       intervalMs: 60_000,
       logger: silentLogger,

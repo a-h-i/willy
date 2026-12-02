@@ -4,10 +4,10 @@ import { and, eq, getTableColumns, inArray } from "drizzle-orm";
 import { companyDetail } from "../src/companies/detail";
 import type { Db } from "../src/db/client";
 import { companies, companyPages, jobs, signalFirstSeen, signals } from "../src/db/schema";
-import { claim, complete, enqueue } from "../src/jobs/queue";
+import { complete, enqueue } from "../src/jobs/queue";
 import { completedSteps } from "../src/rules/evaluate";
 import { createWorkerToken } from "../src/workers/tokens";
-import { applierOf, heldTransaction, lockWaits, resetDb, testDb } from "./helpers";
+import { applierOf, claimFor, heldTransaction, lockWaits, resetDb, testDb } from "./helpers";
 
 let db: Db;
 let workerId: string;
@@ -37,7 +37,7 @@ async function runStep<T extends JobType>(type: T, payload: unknown, result: unk
     idempotencyKey: `enrich:${step}:${domain}`,
   });
   const caps = [...JOBS[type].requires];
-  const claimed = await claim(db, workerId, caps, 10, 60, { now: t });
+  const claimed = await claimFor(db, workerId, caps, 10, 60, { now: t });
   const job = claimed.find((j) => j.id === id);
   if (!job) throw new Error(`${type} not claimed`);
   expect(await complete(db, job.id, job.leaseToken, result, applierOf(type), { now: t })).toBe(
@@ -455,7 +455,7 @@ describe("enrichment locks", () => {
     const dns = await enqueue(db, "enrich_dns", { domain: "loman.example" }, { now: t });
     const http = await enqueue(db, "enrich_http", { domain: "loman.example" }, { now: t });
     const caps = [...JOBS.enrich_dns.requires, ...JOBS.enrich_http.requires];
-    const claimed = await claim(db, workerId, caps, 10, 60, { now: t });
+    const claimed = await claimFor(db, workerId, caps, 10, 60, { now: t });
     const dnsJob = claimed.find((j) => j.id === dns.id);
     const httpJob = claimed.find((j) => j.id === http.id);
     if (!dnsJob || !httpJob) throw new Error("enrich jobs not claimed");

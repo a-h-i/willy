@@ -18,11 +18,19 @@ import { fingerprint, normaliseMessage } from "../src/issues/fingerprint";
 import { type IssueRecorder, issueRecorder } from "../src/issues/record";
 import { resolveIssue } from "../src/issues/routes";
 import { sweepIssues } from "../src/issues/sweep";
-import { claim, enqueue } from "../src/jobs/queue";
+import { enqueue } from "../src/jobs/queue";
 import { jobRoutes } from "../src/jobs/routes";
 import { sweepRules } from "../src/rules/sweep";
 import { createWorkerToken } from "../src/workers/tokens";
-import { captureLogs, closedDb, QUALIFY_PROMPT, testApp, testDb } from "./helpers";
+import {
+  captureLogs,
+  claimFor,
+  closedDb,
+  QUALIFY_PROMPT,
+  testApp,
+  testDb,
+  workerApi,
+} from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
@@ -38,19 +46,22 @@ const advance = (ms: number) => {
 };
 type Requester = { request: (path: string, init: RequestInit) => Response | Promise<Response> };
 
-const post = (path: string, body: unknown, via: Requester = app) =>
-  via.request(path, {
+const post = (path: string, body: unknown) =>
+  app.request(path, {
     method: "POST",
     headers: { authorization: `Bearer ${worker.token}`, "content-type": "application/json" },
     body: JSON.stringify(body),
   });
+
+const pingWorker = (via: Requester = app) =>
+  workerApi(via, worker.token, { capabilities: ["job:ping"] });
 
 function allIssues() {
   return db.select().from(issues).orderBy(asc(issues.kind), asc(issues.lastSeenAt));
 }
 
 async function claimOne(type: "ping" | "enrich_dns" = "ping") {
-  const [job] = await claim(db, worker.id, [...JOBS[type].requires], 1, 60, { now: t });
+  const [job] = await claimFor(db, worker.id, [...JOBS[type].requires], 1, 60, { now: t });
   if (!job) throw new Error(`${type} not claimed`);
   return job;
 }
@@ -198,10 +209,11 @@ describe("recording job failures", () => {
     const levels: string[] = [];
     for (let attempt = 1; attempt <= 5; attempt++) {
       const job = await claimOne();
-      const res = await post(`/jobs/${job.id}/fail`, {
-        leaseToken: job.leaseToken,
-        error: `echo of attempt ${attempt} failed`,
-      });
+      const res = await pingWorker().fail(
+        job.id,
+        job.leaseToken,
+        `echo of attempt ${attempt} failed`,
+      );
       expect(res.status).toBe(204);
       levels.push((await allIssues())[0]?.level ?? "none");
       advance(700_000);
@@ -210,10 +222,7 @@ describe("recording job failures", () => {
 
     await enqueue(db, "ping", { message: "again" }, { now: t });
     const job = await claimOne();
-    await post(`/jobs/${job.id}/fail`, {
-      leaseToken: job.leaseToken,
-      error: "echo of attempt 1 failed",
-    });
+    await pingWorker().fail(job.id, job.leaseToken, "echo of attempt 1 failed");
 
     const [issue] = await allIssues();
     expect(issue).toMatchObject({
@@ -230,11 +239,11 @@ describe("recording job failures", () => {
     for (const domain of ["loman.example", "oliver.example"]) {
       await enqueue(db, "enrich_dns", { domain }, { now: t });
     }
-    await claim(db, worker.id, ["job:ping"], 3, 60, { now: t });
-    await claim(db, worker.id, [...JOBS.enrich_dns.requires], 2, 60, { now: t });
+    await claimFor(db, worker.id, ["job:ping"], 3, 60, { now: t });
+    await claimFor(db, worker.id, [...JOBS.enrich_dns.requires], 2, 60, { now: t });
     advance(120_000);
 
-    const res = await post("/jobs/claim", { capabilities: ["job:ping"], max: 1, waitSeconds: 0 });
+    const res = await pingWorker().claim();
 
     expect(res.status).toBe(200);
     expect((await allIssues()).map((r) => [r.kind, r.count, r.level, r.lastMessage])).toEqual([
@@ -253,12 +262,10 @@ describe("recording job failures", () => {
       runAfter: t,
     });
 
-    const res = await post("/jobs/claim", {
+    const res = await workerApi(app, worker.token, {
       capabilities: ["llm:ollama:qwen3:32b", "job:qualify_fit"],
-      max: 1,
-      waitSeconds: 0,
       prompts: [QUALIFY_PROMPT],
-    });
+    }).claim();
 
     expect(await res.json()).toEqual([]);
     expect(await allIssues()).toMatchObject([
@@ -276,10 +283,7 @@ describe("recording job failures", () => {
     await enqueue(db, "ping", { message: "hi" }, { now: t });
     const job = await claimOne();
 
-    const res = await post(`/jobs/${job.id}/result`, {
-      leaseToken: job.leaseToken,
-      result: { wrong: true },
-    });
+    const res = await pingWorker().complete(job.id, job.leaseToken, { wrong: true });
 
     expect(res.status).toBe(422);
     const [issue] = await allIssues();
@@ -308,11 +312,10 @@ describe("recording job failures", () => {
     await enqueue(db, "ping", { message: "hi" }, { now: t });
     const job = await claimOne();
 
-    const res = await post(
-      `/jobs/${job.id}/result`,
-      { leaseToken: job.leaseToken, result: { echoed: "hi", at: "now" } },
-      failing,
-    );
+    const res = await pingWorker(failing).complete(job.id, job.leaseToken, {
+      echoed: "hi",
+      at: "now",
+    });
 
     expect(res.status).toBe(500);
     expect(await allIssues()).toMatchObject([
@@ -429,9 +432,8 @@ describe("recording api failures", () => {
     const job = await claimOne("enrich_dns");
 
     await withBrokenLead("loman.example", async () => {
-      const res = await post(`/jobs/${job.id}/result`, {
-        leaseToken: job.leaseToken,
-        result: { signals: [{ ...GOOGLE_MX, observedAt: t.toISOString() }] },
+      const res = await pingWorker().complete(job.id, job.leaseToken, {
+        signals: [{ ...GOOGLE_MX, observedAt: t.toISOString() }],
       });
       expect(res.status).toBe(204);
       expect(await allIssues()).toEqual([]);

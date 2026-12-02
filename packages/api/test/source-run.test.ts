@@ -14,12 +14,12 @@ import {
   sourceRuns,
   sources,
 } from "../src/db/schema";
-import { claim, complete, enqueue } from "../src/jobs/queue";
+import { complete, enqueue } from "../src/jobs/queue";
 import { sweepSettledFits } from "../src/qualify/sweep";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { seedSources } from "../src/sources/seed";
 import { createWorkerToken } from "../src/workers/tokens";
-import { applierOf, resetDb, testDb } from "./helpers";
+import { applierOf, claimFor, resetDb, testDb } from "./helpers";
 
 let db: Db;
 let workerId: string;
@@ -56,7 +56,7 @@ async function startRuns(sourceIds: string[]) {
   for (const sourceId of sourceIds) {
     await enqueue(db, "source_run", { sourceId, kind: "yc", config: {} }, { now: t });
   }
-  const claimed = await claim(db, workerId, ["net", "job:source_run"], sourceIds.length, 60, {
+  const claimed = await claimFor(db, workerId, ["net", "job:source_run"], sourceIds.length, 60, {
     now: t,
   });
   if (claimed.length !== sourceIds.length) throw new Error("expected every run to be claimed");
