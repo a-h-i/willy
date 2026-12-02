@@ -33,6 +33,9 @@ export const DROP_LABELS: Record<DropId, string> = {
   "close:disqualified": "Disqualify",
 };
 
+/** The status a drop on `id` moves a lead to. */
+export const dropStatus = (id: DropId): UserStatus => STATUS[id];
+
 export const isDropId = (id: unknown): id is DropId =>
   typeof id === "string" && Object.hasOwn(STATUS, id);
 

@@ -26,12 +26,13 @@ import {
   useRef,
   useState,
 } from "react";
-import { StatusChip } from "../ui/status-chip";
+import { STATUS_FILL, STATUS_INK, StatusChip } from "../ui/status-chip";
 import {
   acceptsDrop,
   DROP_LABELS,
   type DropId,
   dropMove,
+  dropStatus,
   handleDragEnd,
   isDropId,
   isTalksId,
@@ -143,11 +144,17 @@ export function useDropTarget(id: string) {
 
 function Target({ id, className = "" }: { id: DropId; className?: string }) {
   const { setNodeRef, isOver, accepts } = useDropTarget(id);
+  const status = dropStatus(id);
+  const fill = STATUS_FILL[status];
   return (
     <div
       ref={setNodeRef}
       data-drop-id={id}
-      className={`flex min-h-12 flex-1 items-center justify-center rounded-md px-4 text-label ${accepts ? "" : "opacity-40"} ${isOver ? "bg-accent text-accent-ink" : "bg-sunken text-ink"} inset-ring inset-ring-line-strong ${className}`}
+      style={{
+        backgroundColor: isOver ? fill : `color-mix(in oklab, ${fill} 22%, var(--sunken))`,
+        boxShadow: `inset 0 0 0 1px ${fill}`,
+      }}
+      className={`flex min-h-12 flex-1 items-center justify-center rounded-md px-4 text-label ${accepts ? "" : "opacity-40"} ${isOver ? STATUS_INK[status] : "text-ink"} ${className}`}
     >
       {DROP_LABELS[id]}
     </div>
