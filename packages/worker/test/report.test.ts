@@ -4,7 +4,7 @@ import { createLogger } from "@willy/shared/log";
 import { ApiClient } from "../src/client";
 import { discoverLlm } from "../src/llm/capabilities";
 import type { LlmProvider } from "../src/llm/provider";
-import { sendReports, startupReports } from "../src/report";
+import { quotaReport, sendReports, startupReports } from "../src/report";
 
 const provider = (name: string, models: () => Promise<string[]>): LlmProvider => ({
   name,
@@ -142,5 +142,27 @@ describe("sendReports", () => {
         auth: "Bearer wly_t",
       },
     ]);
+  });
+});
+
+describe("quotaReport", () => {
+  test('a quota report reads "search:tavily quota exhausted; cooling until 14:32 UTC"', () => {
+    const until = new Date("2026-12-02T14:32:41Z");
+    expect(quotaReport({ capability: "search:tavily", until, rejectedKey: false })).toEqual({
+      level: "warning",
+      kind: "quota_exhausted",
+      capability: "search:tavily",
+      message: "search:tavily quota exhausted; cooling until 14:32 UTC",
+    });
+  });
+
+  test('a rejected key reads "llm:gemini key rejected"', () => {
+    const until = new Date("2026-12-02T14:32:41Z");
+    expect(quotaReport({ capability: "llm:gemini", until, rejectedKey: true })).toEqual({
+      level: "warning",
+      kind: "quota_exhausted",
+      capability: "llm:gemini",
+      message: "llm:gemini key rejected",
+    });
   });
 });

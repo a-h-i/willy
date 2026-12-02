@@ -1,14 +1,23 @@
-import { type BasePrompt, type ClaimedJob, type JobType, jobDefinition } from "@willy/shared";
+import {
+  type BasePrompt,
+  type Capability,
+  type ClaimedJob,
+  type JobType,
+  jobDefinition,
+} from "@willy/shared";
 import { type Logger, silentLogger } from "@willy/shared/log";
 import {
   ApiClient,
   ApiUnavailableError,
   LeaseLostError,
+  ReleaseUnsupportedError,
   ResultRejectedError,
   UnauthorizedError,
 } from "./client";
 import type { WorkerConfig } from "./config";
+import { type Cooldowns, createCooldowns } from "./cooldowns";
 import { handlers as defaultHandlers, type Handlers } from "./handlers";
+import { QuotaExhausted } from "./quota";
 
 export interface RunOptions {
   handlers?: Handlers;
@@ -21,12 +30,20 @@ export interface RunOptions {
   exclusive?: JobType[];
   /** Base prompts reported with each claim. */
   prompts?: BasePrompt[];
+  /** Capabilities left out of claims while their quota cools. */
+  cooldowns?: Cooldowns;
+  /** An offered capability mapped to the cooldown key that also hides it. */
+  hiddenBy?: Record<Capability, Capability>;
+  /** Per job type, the cooldown keys any one of which lets that job type run. */
+  tiers?: Partial<Record<JobType, Capability[]>>;
 }
 
 const CLAIM_WAIT_SECONDS = 25;
 const MAX_ERROR_LENGTH = 2000;
 const MIN_BACKOFF_MS = 1000;
 const MAX_BACKOFF_MS = 30_000;
+const COOLING_RECHECK_MS = 1000;
+const MAX_RELEASE_REASON_LENGTH = 200;
 
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -36,6 +53,8 @@ export async function runWorker(
 ): Promise<"stopped" | "unauthorized"> {
   const handlers = opts.handlers ?? defaultHandlers;
   const log = opts.logger ?? silentLogger;
+  const cooldowns = opts.cooldowns ?? createCooldowns({ log });
+  const isHidden = hiddenByCooldowns(cooldowns, opts.hiddenBy ?? {}, opts.tiers ?? {});
   const sleep = opts.sleep ?? defaultSleep;
   const client = new ApiClient(config.apiUrl, config.token, opts.fetch);
   const capabilities = [
@@ -73,6 +92,7 @@ export async function runWorker(
       await executeJob(client, job, {
         handlers,
         log,
+        cooldowns,
         revoked: revoked.signal,
         onUnauthorized,
         locks: exclusive.includes(job.type as JobType) ? locks : undefined,
@@ -89,9 +109,11 @@ export async function runWorker(
   while (!stop.signal.aborted) {
     const free = config.concurrency - running.size;
     const busy = exclusive.filter((t) => (runningByType.get(t) ?? 0) > 0);
-    const offered = capabilities.filter((c) => !busy.some((t) => c === `job:${t}`));
+    const unhidden = capabilities.filter((c) => !isHidden(c));
+    const offered = unhidden.filter((c) => !busy.some((t) => c === `job:${t}`));
     if (free <= 0 || !offered.some((c) => c.startsWith("job:"))) {
-      await Promise.race([...running, stopped]);
+      const cooling = free > 0 && unhidden.length < capabilities.length;
+      await Promise.race([...running, stopped, ...(cooling ? [sleep(COOLING_RECHECK_MS)] : [])]);
       continue;
     }
     const max = exclusive.length > busy.length ? 1 : free;
@@ -132,6 +154,7 @@ export async function runWorker(
 interface JobContext {
   handlers: Handlers;
   log: Logger;
+  cooldowns: Cooldowns;
   revoked: AbortSignal;
   onUnauthorized: () => void;
   /** Per-type locks that serialise handlers of an exclusive job type. */
@@ -198,7 +221,10 @@ async function executeJob(client: ApiClient, job: ClaimedJob, ctx: JobContext): 
   setDeadline(deadline);
   scheduleBeat((leaseSeconds * 1000) / 3);
 
-  let outcome: { ok: true; value: unknown } | { ok: false; error: string };
+  let outcome:
+    | { ok: true; value: unknown }
+    | { ok: false; error: string }
+    | { ok: false; released: string };
   try {
     const run = () =>
       handler(job.payload, {
@@ -209,7 +235,12 @@ async function executeJob(client: ApiClient, job: ClaimedJob, ctx: JobContext): 
     const value = await (ctx.locks ? serialize(ctx.locks, job.type, run, abort.signal) : run());
     outcome = { ok: true, value };
   } catch (err) {
-    outcome = { ok: false, error: errorMessage(err) };
+    if (err instanceof QuotaExhausted) {
+      ctx.cooldowns.start(err.capability, err.opts);
+      outcome = { ok: false, released: err.message };
+    } else {
+      outcome = { ok: false, error: errorMessage(err) };
+    }
   } finally {
     abort.abort();
     clearTimeout(timer);
@@ -225,7 +256,27 @@ async function executeJob(client: ApiClient, job: ClaimedJob, ctx: JobContext): 
     return;
   }
   if (outcome.ok) await reportResult(client, job, outcome.value, log);
+  else if ("released" in outcome) await reportRelease(client, job, outcome.released, log);
   else await reportFail(client, job, outcome.error, log);
+}
+
+/** Whether a capability is left out of claims: it or a segment prefix cools, its `hiddenBy` key cools, or every tier of its job type cools. */
+function hiddenByCooldowns(
+  cooldowns: Cooldowns,
+  hiddenBy: Record<Capability, Capability>,
+  tiers: Partial<Record<JobType, Capability[]>>,
+): (capability: Capability) => boolean {
+  return (capability) => {
+    const segments = capability.split(":");
+    for (let i = 1; i <= segments.length; i++) {
+      if (cooldowns.isCooling(segments.slice(0, i).join(":"))) return true;
+    }
+    const key = Object.hasOwn(hiddenBy, capability) ? hiddenBy[capability] : undefined;
+    if (key !== undefined && cooldowns.isCooling(key)) return true;
+    const type = capability.startsWith("job:") ? capability.slice(4) : undefined;
+    const keys = type !== undefined && Object.hasOwn(tiers, type) ? tiers[type as JobType] : [];
+    return keys !== undefined && keys.length > 0 && keys.every((k) => cooldowns.isCooling(k));
+  };
 }
 
 async function reportResult(client: ApiClient, job: ClaimedJob, value: unknown, log: Logger) {
@@ -243,6 +294,18 @@ async function reportFail(client: ApiClient, job: ClaimedJob, error: string, log
     log.debug({ jobId: job.id, error }, "job failed");
   } catch (err) {
     swallowReportError(err, job, log);
+  }
+}
+
+async function reportRelease(client: ApiClient, job: ClaimedJob, reason: string, log: Logger) {
+  const text = reason.slice(0, MAX_RELEASE_REASON_LENGTH);
+  try {
+    await client.release(job.id, job.leaseToken, text);
+    log.debug({ jobId: job.id, reason: text }, "job released");
+  } catch (err) {
+    if (err instanceof ReleaseUnsupportedError)
+      await reportFail(client, job, `released: ${text}`, log);
+    else swallowReportError(err, job, log);
   }
 }
 

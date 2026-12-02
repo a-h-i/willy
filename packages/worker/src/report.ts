@@ -1,6 +1,7 @@
 import { WORKER_REPORT_MAX_MESSAGE, type WorkerReport } from "@willy/shared";
 import type { Logger } from "@willy/shared/log";
 import type { ApiClient } from "./client";
+import type { CooldownEvent } from "./cooldowns";
 import type { LlmProblem } from "./llm/capabilities";
 
 const REPORT_TIMEOUT_MS = 5000;
@@ -44,4 +45,12 @@ export async function sendReports(
       log.warn({ err, kind: report.kind }, "sending a report failed");
     }
   }
+}
+
+/** The warning filed once when a capability starts cooling. */
+export function quotaReport({ capability, until, rejectedKey }: CooldownEvent): WorkerReport {
+  const message = rejectedKey
+    ? `${capability} key rejected`
+    : `${capability} quota exhausted; cooling until ${until.toISOString().slice(11, 16)} UTC`;
+  return { ...warning("quota_exhausted", message), capability };
 }

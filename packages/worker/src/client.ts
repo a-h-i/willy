@@ -15,6 +15,7 @@ export class UnauthorizedError extends Error {}
 export class LeaseLostError extends Error {}
 export class ApiUnavailableError extends Error {}
 export class ResultRejectedError extends Error {}
+export class ReleaseUnsupportedError extends Error {}
 
 interface Reply {
   ok: boolean;
@@ -73,6 +74,12 @@ export class ApiClient {
     );
   }
 
+  async release(id: string, leaseToken: string, reason: string): Promise<void> {
+    await this.send("/jobs/:id/release", () =>
+      this.api.jobs[":id"].release.$post({ param: { id }, json: { leaseToken, reason } }),
+    );
+  }
+
   async report(report: WorkerReport, signal?: AbortSignal): Promise<void> {
     await this.send(
       "/workers/report",
@@ -94,6 +101,9 @@ export class ApiClient {
       throw new ApiUnavailableError(`request to ${path} failed`, { cause: err });
     }
     if (res.ok) return res;
+    if (path.endsWith("/release") && [401, 403, 404].includes(res.status)) {
+      throw new ReleaseUnsupportedError(`${path} returned ${res.status}`);
+    }
     if (res.status === 401) throw new UnauthorizedError("worker token rejected");
     if (res.status === 409) throw new LeaseLostError("lease lost");
     if (res.status === 422 || (res.status === 500 && path.endsWith("/result"))) {

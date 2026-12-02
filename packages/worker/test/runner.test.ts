@@ -1,13 +1,18 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { ResolvedLlmTask } from "@willy/shared";
 import { createLogger, silentLogger } from "@willy/shared/log";
-import { desc, sql } from "drizzle-orm";
-import { jobs } from "../../api/src/db/schema";
+import { desc, eq, sql } from "drizzle-orm";
+import { issues, jobs, workers } from "../../api/src/db/schema";
+import { issueRecorder } from "../../api/src/issues/record";
 import { enqueue } from "../../api/src/jobs/queue";
 import { serveOptions } from "../../api/src/serve";
 import { createWorkerToken } from "../../api/src/workers/tokens";
-import { testApp } from "../../api/test/helpers";
+import { testApp, testDb } from "../../api/test/helpers";
+import { ApiClient } from "../src/client";
 import type { WorkerConfig } from "../src/config";
+import { type Cooldowns, createCooldowns } from "../src/cooldowns";
+import { QuotaExhausted } from "../src/quota";
+import { quotaReport, sendReports } from "../src/report";
 import { runWorker } from "../src/runner";
 
 type Db = Awaited<ReturnType<typeof testApp>>["db"];
@@ -29,8 +34,11 @@ let running: { stop: () => void; done: Promise<unknown> }[] = [];
 let revoke: () => Promise<Response>;
 
 async function serve(leaseSeconds?: number) {
-  const { app, db: testDb } = await testApp({ leaseSeconds });
-  db = testDb;
+  const { app, db: appDb } = await testApp({
+    leaseSeconds,
+    issues: issueRecorder(await testDb(), silentLogger),
+  });
+  db = appDb;
   server = Bun.serve(serveOptions(app, { port: 0 }));
   baseUrl = `http://localhost:${server.port}`;
   ({ id: workerId, token } = await createWorkerToken(db, "w"));
@@ -535,5 +543,262 @@ describe("exclusive job types", () => {
     expect(api.claims[1]).toMatchObject({ max: 1 });
     expect(api.claims[1]?.capabilities).not.toContain("job:qualify_fit");
     expect(api.claims[1]?.capabilities).toContain("job:enrich_dns");
+  });
+});
+
+describe("quota cooldowns", () => {
+  const quota =
+    (capability: string, opts?: ConstructorParameters<typeof QuotaExhausted>[1]) => async () => {
+      throw new QuotaExhausted(capability, opts);
+    };
+
+  /** Throws QuotaExhausted on the first call and answers every later one. */
+  const quotaOnce = (capability: string) => {
+    let calls = 0;
+    return async () => {
+      if (calls++ === 0) throw new QuotaExhausted(capability);
+      return { echoed: "", at: "" };
+    };
+  };
+
+  const storedCapabilities = async () => {
+    const [row] = await db
+      .select({ capabilities: workers.capabilities })
+      .from(workers)
+      .where(eq(workers.id, workerId));
+    return row?.capabilities ?? [];
+  };
+
+  async function offeredUntil(check: (caps: string[]) => boolean) {
+    const deadline = Date.now() + 4000;
+    while (Date.now() < deadline) {
+      const caps = await storedCapabilities();
+      if (check(caps)) return caps;
+      await Bun.sleep(50);
+    }
+    throw new Error("condition not met");
+  }
+
+  const released = (js: JobRow[]) => js.some((j) => j.lastError?.startsWith("released:"));
+
+  const reportingCooldowns = (): Cooldowns => {
+    const client = new ApiClient(baseUrl, token);
+    return createCooldowns({
+      onStart: (e) => void sendReports(client, [quotaReport(e)], silentLogger),
+    });
+  };
+
+  test("a handler that throws QuotaExhausted releases the job: status queued, attempts 0, no job issue", async () => {
+    await enqueue(db, "ping", { message: "p" });
+    const w = start({ concurrency: 1 }, { handlers: { ping: quota("search:tavily") } });
+    const [job] = await until(released);
+    w.stop();
+    await w.done;
+    expect(job).toMatchObject({
+      status: "queued",
+      attempts: 0,
+      lastError: "released: search:tavily quota exhausted",
+    });
+    expect(await db.select().from(issues)).toEqual([]);
+  });
+
+  test("the capability and its job type are left out of the next claim while cooling", async () => {
+    await enqueue(db, "ping", { message: "p" });
+    const w = start(
+      { concurrency: 1, capabilities: ["net", "search:tavily"] },
+      {
+        handlers: { ping: quota("search:tavily"), enrich_jobs: done },
+        tiers: { enrich_jobs: ["search:tavily"] },
+      },
+    );
+    await until(released);
+    const caps = await offeredUntil((c) => !c.includes("search:tavily"));
+    w.stop();
+    await w.done;
+    expect(caps).not.toContain("job:enrich_jobs");
+    expect(caps).toContain("job:ping");
+    expect(caps).toContain("net");
+  });
+
+  test("a job type stays offered while one of its tiers is not cooling", async () => {
+    await enqueue(db, "ping", { message: "p" });
+    const w = start(
+      { concurrency: 1, capabilities: ["net", "search:tavily", "llm:ollama:qwen3"] },
+      {
+        handlers: { ping: quota("search:tavily"), enrich_jobs: done },
+        tiers: { enrich_jobs: ["search:tavily", "llm:ollama"] },
+      },
+    );
+    await until(released);
+    const caps = await offeredUntil((c) => !c.includes("search:tavily"));
+    w.stop();
+    await w.done;
+    expect(caps).toContain("job:enrich_jobs");
+    expect(caps).toContain("llm:ollama:qwen3");
+  });
+
+  test("a cooling prefix hides its model capability and the tier that depends on it", async () => {
+    await enqueue(db, "ping", { message: "p" });
+    const w = start(
+      {
+        concurrency: 1,
+        capabilities: ["llm:gemini:gemini-3.8-flash", "facts:search-gemini", "facts:search-local"],
+      },
+      {
+        handlers: { ping: quota("llm:gemini") },
+        hiddenBy: { "facts:search-gemini": "llm:gemini" },
+      },
+    );
+    await until(released);
+    const caps = await offeredUntil((c) => !c.includes("llm:gemini:gemini-3.8-flash"));
+    w.stop();
+    await w.done;
+    expect(caps).not.toContain("facts:search-gemini");
+    expect(caps).toContain("facts:search-local");
+    expect(caps).toContain("job:ping");
+  });
+
+  test("after the cooldown ends the capability is offered again", async () => {
+    let clock = Date.now();
+    const cooldowns = createCooldowns({ now: () => clock });
+    await enqueue(db, "ping", { message: "first" });
+    const w = start(
+      { concurrency: 1, capabilities: ["search:tavily"] },
+      { handlers: { ping: quotaOnce("search:tavily") }, cooldowns },
+    );
+    await until(released);
+    await offeredUntil((c) => !c.includes("search:tavily"));
+    clock += 2 * 3_600_000;
+    await enqueue(db, "ping", { message: "second" });
+    await until((js) => js.some((j) => j.status === "done"));
+    const caps = await offeredUntil((c) => c.includes("search:tavily"));
+    w.stop();
+    await w.done;
+    expect(caps).toContain("search:tavily");
+  });
+
+  test("a worker whose every job type is cooling claims again once the cooldown ends", async () => {
+    let clock = Date.now();
+    const cooldowns = createCooldowns({ now: () => clock });
+    await enqueue(db, "ping", { message: "first" });
+    const w = start(
+      { concurrency: 1 },
+      {
+        handlers: { ping: quotaOnce("search:tavily") },
+        tiers: { ping: ["search:tavily"] },
+        cooldowns,
+      },
+    );
+    await until(released);
+    await enqueue(db, "ping", { message: "second" });
+    await Bun.sleep(300);
+    expect((await listJobs()).some((j) => j.status === "done")).toBe(false);
+    clock += 2 * 3_600_000;
+    await until((js) => js.some((j) => j.status === "done"));
+    w.stop();
+    await w.done;
+  });
+
+  test("exactly one quota_exhausted report reaches the API for two jobs failing on the same capability", async () => {
+    await enqueue(db, "ping", { message: "a" });
+    await enqueue(db, "ping", { message: "b" });
+    const w = start(
+      { concurrency: 2 },
+      { handlers: { ping: quota("search:tavily") }, cooldowns: reportingCooldowns() },
+    );
+    await until((js) => js.filter((j) => j.lastError?.startsWith("released:")).length === 2);
+    const deadline = Date.now() + 2000;
+    while (Date.now() < deadline && (await db.select().from(issues)).length === 0) {
+      await Bun.sleep(50);
+    }
+    await Bun.sleep(200);
+    w.stop();
+    await w.done;
+    expect(await db.select().from(issues)).toMatchObject([
+      { kind: "quota_exhausted", source: "worker", count: 1 },
+    ]);
+  });
+
+  test("the release reason and the report carry the capability and never the provider's response body", async () => {
+    const body = '{"error":{"message":"Quota exceeded for wly-secret-project"}}';
+    await enqueue(db, "ping", { message: "p" });
+    const w = start(
+      { concurrency: 1 },
+      {
+        handlers: {
+          ping: async () => {
+            throw Object.assign(new QuotaExhausted("llm:gemini", { rejectedKey: true }), {
+              cause: new Error(body),
+            });
+          },
+        },
+        cooldowns: reportingCooldowns(),
+      },
+    );
+    const [job] = await until(released);
+    const deadline = Date.now() + 2000;
+    while (Date.now() < deadline && (await db.select().from(issues)).length === 0) {
+      await Bun.sleep(50);
+    }
+    w.stop();
+    await w.done;
+    expect(job?.lastError).toBe("released: llm:gemini key rejected");
+    const [issue] = await db.select().from(issues);
+    expect(issue?.lastMessage).toBe("worker w: llm:gemini key rejected");
+    expect(issue?.detail).toMatchObject({ capability: "llm:gemini" });
+    expect(JSON.stringify(issue)).not.toContain("wly-secret-project");
+  });
+
+  test("an API without the release route gets fail with the same text", async () => {
+    for (const status of [404, 401]) {
+      await db.delete(jobs);
+      await enqueue(db, "ping", { message: "p" });
+      const oldApi: typeof fetch = ((
+        input: Parameters<typeof fetch>[0],
+        init?: Parameters<typeof fetch>[1],
+      ) => {
+        if (String(input).endsWith("/release")) {
+          return Promise.resolve(Response.json({ error: "not_found" }, { status }));
+        }
+        return fetch(input, init);
+      }) as typeof fetch;
+      const w = start(
+        { concurrency: 1 },
+        { fetch: oldApi, handlers: { ping: quota("search:tavily") } },
+      );
+      const [job] = await until(released);
+      w.stop();
+      expect(await w.done).toBe("stopped");
+      expect(job).toMatchObject({
+        status: "queued",
+        attempts: 1,
+        lastError: "released: search:tavily quota exhausted",
+      });
+    }
+  });
+
+  test("a release that loses its lease is dropped and the worker carries on", async () => {
+    await enqueue(db, "ping", { message: "lost" });
+    let calls = 0;
+    const w = start(
+      { concurrency: 1 },
+      {
+        handlers: {
+          ping: async () => {
+            if (calls++ > 0) return { echoed: "", at: "" };
+            await db.execute(sql`UPDATE jobs SET lease_token = gen_random_uuid()`);
+            throw new QuotaExhausted("search:tavily");
+          },
+        },
+      },
+    );
+    await until((js) => js.length === 1 && calls === 1);
+    await Bun.sleep(100);
+    await enqueue(db, "ping", { message: "next" });
+    const after = await until((js) => js.some((j) => j.status === "done"));
+    w.stop();
+    expect(await w.done).toBe("stopped");
+    expect(after.map((j) => j.status).sort()).toEqual(["done", "leased"]);
+    expect(after.find((j) => j.status === "leased")?.lastError).toBeNull();
   });
 });
