@@ -11,12 +11,15 @@ export const LANE_ENV: Record<LaneName, string> = {
   metered_api: "WILLY_WORKER_METERED_API_MAX_PARALLEL",
 };
 
-export const LANE_DEFAULTS: LaneLimits = {
+export const LANE_DEFAULTS: Readonly<LaneLimits> = Object.freeze({
   deterministic: 10,
   local_llm: 1,
   remote_llm: 2,
   metered_api: 4,
-};
+});
+
+/** LLM providers that run on the worker's own hardware; every other `llm:<provider>` capability runs in `remote_llm`. */
+export const LOCAL_LLM_PROVIDERS: ReadonlySet<string> = new Set(["ollama"]);
 
 export const UNLIMITED = 500;
 
@@ -29,7 +32,7 @@ export function parseLaneLimits(env: Record<string, string | undefined>): LaneLi
     const raw = env[LANE_ENV[lane]];
     if (raw === undefined || raw.trim() === "") continue;
     const value = Number(raw);
-    if (!Number.isInteger(value) || value < -1) {
+    if (!/^-?\d+$/.test(raw) || value < -1) {
       throw new Error(`${LANE_ENV[lane]} must be an integer: -1 (unlimited), 0 (off) or a limit`);
     }
     limits[lane] = value === -1 ? UNLIMITED : value;
@@ -39,8 +42,10 @@ export function parseLaneLimits(env: Record<string, string | undefined>): LaneLi
 
 export function laneOf(capability: Capability): LaneName {
   if (capability.startsWith("cred:") || capability.startsWith("search:")) return "metered_api";
-  if (capability === "llm:ollama" || capability.startsWith("llm:ollama:")) return "local_llm";
-  if (capability.startsWith("llm:")) return "remote_llm";
+  if (capability.startsWith("llm:")) {
+    const provider = capability.split(":")[1] ?? "";
+    return LOCAL_LLM_PROVIDERS.has(provider) ? "local_llm" : "remote_llm";
+  }
   return "deterministic";
 }
 

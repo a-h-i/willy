@@ -3,6 +3,7 @@ import { type Capability, defineJob, JOBS } from "@willy/shared";
 import { z } from "zod";
 import {
   LANE_DEFAULTS,
+  LOCAL_LLM_PROVIDERS,
   laneClaim,
   laneOf,
   parseLaneLimits,
@@ -22,6 +23,14 @@ describe("parseLaneLimits", () => {
       metered_api: 4,
     });
     expect(LANE_DEFAULTS).toEqual(parseLaneLimits({}));
+  });
+
+  test("the shared defaults cannot be changed", () => {
+    expect(Object.isFrozen(LANE_DEFAULTS)).toBe(true);
+    const limits = parseLaneLimits({});
+    limits.local_llm = 9;
+    expect(LANE_DEFAULTS.local_llm).toBe(1);
+    expect(parseLaneLimits({}).local_llm).toBe(1);
   });
 
   test("-1 is 500", () => {
@@ -45,11 +54,14 @@ describe("parseLaneLimits", () => {
     expect(parseLaneLimits({ WILLY_WORKER_LOCAL_LLM_MAX_PARALLEL: "" }).local_llm).toBe(1);
   });
 
-  test.each(["-2", "1.5", "abc"])("%s refuses to start naming the variable", (value) => {
-    expect(() => parseLaneLimits({ WILLY_WORKER_LOCAL_LLM_MAX_PARALLEL: value })).toThrow(
-      "WILLY_WORKER_LOCAL_LLM_MAX_PARALLEL",
-    );
-  });
+  test.each(["-2", "1.5", "abc", "0x10", "1e2", " 3 ", "+3", "3.0", "--1"])(
+    "%s refuses to start naming the variable",
+    (value) => {
+      expect(() => parseLaneLimits({ WILLY_WORKER_LOCAL_LLM_MAX_PARALLEL: value })).toThrow(
+        "WILLY_WORKER_LOCAL_LLM_MAX_PARALLEL",
+      );
+    },
+  );
 });
 
 describe("laneOf", () => {
@@ -60,8 +72,19 @@ describe("laneOf", () => {
     expect(laneOf("llm:ollama:qwen3:32b")).toBe("local_llm");
     expect(laneOf("llm:ollama")).toBe("local_llm");
     expect(laneOf("llm:gemini:gemini-2.5-flash")).toBe("remote_llm");
+    expect(laneOf("llm:ollamax:m")).toBe("remote_llm");
     expect(laneOf("cred:github")).toBe("metered_api");
     expect(laneOf("search:tavily")).toBe("metered_api");
+  });
+});
+
+describe("local providers", () => {
+  test("LOCAL_LLM_PROVIDERS decides which llm providers run in local_llm", () => {
+    expect(LOCAL_LLM_PROVIDERS.has("ollama")).toBe(true);
+    for (const provider of LOCAL_LLM_PROVIDERS) {
+      expect(laneOf(`llm:${provider}:m` as Capability)).toBe("local_llm");
+      expect(laneOf(`llm:${provider}` as Capability)).toBe("local_llm");
+    }
   });
 });
 
@@ -98,6 +121,10 @@ describe("spanningLanes", () => {
     });
     expect(spanningLanes(job.requires).size).toBe(2);
     expect(spanningLanes(["llm:ollama:m", "llm:gemini:m"]).size).toBe(2);
+  });
+
+  test("an llm:<task> requirement counts as one llm class beside a lane", () => {
+    expect(spanningLanes(["llm:qualify", "llm:gemini:m"] as Capability[]).size).toBe(2);
   });
 });
 

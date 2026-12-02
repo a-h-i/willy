@@ -114,6 +114,30 @@ describe("sitemap discovery", () => {
     expect(requested).not.toContain(`${ORIGIN}/s2.xml`);
   });
 
+  test("an index whose first child is .xml.gz reads the first other child", async () => {
+    const index = `<sitemapindex><sitemap><loc>${ORIGIN}/s1.xml.gz</loc></sitemap><sitemap><loc>${ORIGIN}/s2.xml</loc></sitemap><sitemap><loc>${ORIGIN}/s3.xml</loc></sitemap></sitemapindex>`;
+    const { fetch, requested } = router(
+      site(index, {
+        [`${ORIGIN}/s2.xml`]: xml(urlset([`${ORIGIN}/two`])),
+        [`${ORIGIN}/s3.xml`]: xml(urlset([`${ORIGIN}/three`])),
+        [`${ORIGIN}/two`]: page("Two"),
+        [`${ORIGIN}/three`]: page("Three"),
+      }),
+    );
+    const out = await enrichPages(payload, ctxOf(fetch));
+    expect(sitemapPages(out).map((p) => p.url)).toEqual([`${ORIGIN}/two`]);
+    expect(requested).not.toContain(`${ORIGIN}/s1.xml.gz`);
+    expect(requested).not.toContain(`${ORIGIN}/s3.xml`);
+  });
+
+  test("an index listing only .gz children yields no pages and requests none", async () => {
+    const index = `<sitemapindex><sitemap><loc>${ORIGIN}/s1.xml.gz</loc></sitemap></sitemapindex>`;
+    const { fetch, requested } = router(site(index));
+    const out = await enrichPages(payload, ctxOf(fetch));
+    expect(sitemapPages(out)).toHaveLength(0);
+    expect(requested).not.toContain(`${ORIGIN}/s1.xml.gz`);
+  });
+
   test("takes ten pages of any kind, skipping those the home page already gave", async () => {
     const urls = Array.from({ length: 15 }, (_, i) => `${ORIGIN}/p${i}`);
     const routes = site(urlset([`${ORIGIN}/`, `${ORIGIN}/security`, ...urls]), {
@@ -285,6 +309,22 @@ describe("sitemap discovery", () => {
     const out = await enrichPages(payload, ctxOf(fetch));
     expect(out.pages.filter((p) => p.url === `${ORIGIN}/security`)).toHaveLength(1);
     expect(sitemapPages(out)).toHaveLength(10);
+  });
+
+  test("a sitemap entry redirecting into an already fetched page does not request it again", async () => {
+    const { fetch, requested } = router(
+      site(urlset([`${ORIGIN}/about-us`]), {
+        [`${ORIGIN}/`]: html(`<title>Home</title><p>h</p><a href="/security">Security</a>`),
+        [`${ORIGIN}/security`]: page("Security"),
+        [`${ORIGIN}/about-us`]: new Response(null, {
+          status: 301,
+          headers: { location: "/security" },
+        }),
+      }),
+    );
+    const out = await enrichPages(payload, ctxOf(fetch));
+    expect(requested.filter((u) => u === `${ORIGIN}/security`)).toHaveLength(1);
+    expect(sitemapPages(out)).toHaveLength(0);
   });
 
   test("a home-linked page that failed is not tried again from the sitemap", async () => {

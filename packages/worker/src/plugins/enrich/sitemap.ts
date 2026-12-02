@@ -49,7 +49,7 @@ export function neverFetched(url: string): boolean {
   }
 }
 
-/** The page URLs of a sitemap or the first child of a sitemap index, in file order, at most `MAX_SITEMAP_URLS`. */
+/** The page URLs of a sitemap or the child sitemaps of a sitemap index, in file order, at most `MAX_SITEMAP_URLS`. */
 export function parseSitemap(xml: string): { kind: "index" | "urlset"; entries: SitemapEntry[] } {
   const index = /<sitemapindex[\s>]/i.test(xml);
   const block = index ? /<sitemap[\s>][\s\S]*?<\/sitemap>/gi : /<url[\s>][\s\S]*?<\/url>/gi;
@@ -63,7 +63,7 @@ export function parseSitemap(xml: string): { kind: "index" | "urlset"; entries: 
       url: decode(loc),
       priority: priority >= 0 && priority <= 1 ? priority : DEFAULT_PRIORITY,
     });
-    if (index || entries.length >= MAX_SITEMAP_URLS) break;
+    if (entries.length >= MAX_SITEMAP_URLS) break;
   }
   return { kind: index ? "index" : "urlset", entries };
 }
@@ -113,7 +113,7 @@ export async function sitemapCandidates(
   const start = first ?? new URL("/sitemap.xml", home).href;
   let parsed = await readSitemap(start, home, ctx);
   if (parsed?.kind === "index") {
-    const child = parsed.entries[0];
+    const child = parsed.entries.find((e) => !isGzip(e.url));
     parsed = child ? await readSitemap(child.url, home, ctx) : undefined;
   }
   const picked: string[] = [];

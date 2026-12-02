@@ -123,7 +123,11 @@ export async function enrichPages(
     attempted.add(normalizeUrl(url));
     let res: Awaited<ReturnType<typeof fetchFollowing>>;
     try {
-      res = await fetchFollowing(url, ctx, { beforeHop: guard, accept: HTML });
+      const beforeHop =
+        kind === "sitemap"
+          ? async (hop: string) => (hop === url || !attempted.has(normalizeUrl(hop))) && guard(hop)
+          : guard;
+      res = await fetchFollowing(url, ctx, { beforeHop, accept: HTML });
     } catch (err) {
       ctx.signal.throwIfAborted();
       ctx.log(`skipping ${url}: ${err instanceof Error ? err.message : err}`);
@@ -131,7 +135,6 @@ export async function enrichPages(
     }
     if (!res?.ok) return [];
     if (!HTML.test(res.contentType)) return [];
-    if (kind === "sitemap" && attempted.has(normalizeUrl(res.url)) && res.url !== url) return [];
     attempted.add(normalizeUrl(res.url));
     const links = extractLinks(res.text, res.url);
     orgData.push(...orgDataOf(res.text, res.url));
