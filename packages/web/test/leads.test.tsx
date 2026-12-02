@@ -16,8 +16,9 @@ import type { ApiClient } from "../src/api";
 import { AuthGate } from "../src/auth/auth-gate";
 import { AuthProvider } from "../src/auth/use-auth";
 import { ClientProvider } from "../src/client-context";
+import { BoardLink } from "../src/leads/board-link";
 import { StatusChangeProvider } from "../src/leads/status-change";
-import { LeadsScreen } from "../src/routes/leads";
+import { LeadsScreen, parseLeadsSearch } from "../src/routes/leads";
 import { authStatus, OTHER_USER, reply, TEST_USER, withAuth } from "./helpers";
 
 const ASOF = "2026-11-25T12:00:00.000Z";
@@ -68,6 +69,18 @@ type Pages = Record<string, Page[] | ((query: Record<string, string>) => Page)>;
 
 const page = (items: unknown[], nextCursor: string | null = null): Page => ({ items, nextCursor });
 
+const SOURCES = [
+  { id: "7d5c1a90-2b6e-4f3a-8c10-1a2b3c4d5e01", name: "EuropeanRemote" },
+  { id: "7d5c1a90-2b6e-4f3a-8c10-1a2b3c4d5e02", name: "HackerNews" },
+];
+const [ER, HN] = SOURCES.map((s) => s.id) as [string, string];
+
+const SERVICES = [
+  { slug: "devops", name: "DevOps", active: true },
+  { slug: "web", name: "Web", active: true },
+  { slug: "legacy", name: "Legacy", active: false },
+];
+
 function fakeLeads(pages: Pages, sum: Record<string, unknown> | (() => unknown) = summary()) {
   const lookedAt = mock(async (_arg: { json: { at: string } }, _opts?: unknown) => ({
     ok: true,
@@ -82,6 +95,8 @@ function fakeLeads(pages: Pages, sum: Record<string, unknown> | (() => unknown) 
     });
   return {
     auth: { "looked-at": { $put: lookedAt } },
+    services: { $get: mock(async () => reply(200, SERVICES)) },
+    sources: { $get: mock(async () => reply(200, SOURCES)) },
     leads: {
       ready: { $get: list("ready") },
       contacted: { $get: list("contacted") },
@@ -94,22 +109,33 @@ function fakeLeads(pages: Pages, sum: Record<string, unknown> | (() => unknown) 
 
 function renderLeads(
   fake: object,
-  { user = TEST_USER, locked = false }: { user?: Me; locked?: boolean } = {},
+  {
+    user = TEST_USER,
+    locked = false,
+    url = "/",
+  }: { user?: Me; locked?: boolean; url?: string } = {},
 ) {
-  const root = createRootRoute({ component: LeadsScreen });
+  const root = createRootRoute({ component: Outlet });
+  const board = createRoute({
+    getParentRoute: () => root,
+    path: "/",
+    component: LeadsScreen,
+    validateSearch: parseLeadsSearch,
+  });
   const detail = createRoute({
     getParentRoute: () => root,
     path: "/leads/$id",
+    component: () => <BoardLink aria-label="Back to the board">back</BoardLink>,
     validateSearch: (s: Record<string, unknown>) => ({
       cite: typeof s.cite === "string" ? s.cite : undefined,
     }),
   });
   const router = createRouter({
-    routeTree: root.addChildren([detail]),
-    history: createMemoryHistory({ initialEntries: ["/"] }),
+    routeTree: root.addChildren([board, detail]),
+    history: createMemoryHistory({ initialEntries: [url] }),
   });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  const rendered = render(
     <QueryClientProvider client={queryClient}>
       <ClientProvider client={fake as ApiClient}>
         <AuthProvider user={user} attachments signOut={async () => {}} locked={locked}>
@@ -120,6 +146,7 @@ function renderLeads(
       </ClientProvider>
     </QueryClientProvider>,
   );
+  return { ...rendered, router };
 }
 
 const Back = () => (
@@ -601,5 +628,180 @@ describe("leads page", () => {
     renderLeads(fakeLeads({}));
     expect(await screen.findByText("Nobody's talking yet. Keep your shoes shined.")).toBeTruthy();
     expect(screen.getByText("Nothing closed yet.")).toBeTruthy();
+  });
+});
+
+describe("ready service filter", () => {
+  const filterButton = () => screen.findByRole("button", { name: /^Filter by service/ });
+  const openMenu = async () => userEvent.click(await filterButton());
+  const lastReady = (fake: ReturnType<typeof fakeLeads>) => queriesOf(fake.leads.ready.$get).at(-1);
+
+  test("the filter menu lists the active services and All services, nothing selected", async () => {
+    renderLeads(fakeLeads({}));
+    await openMenu();
+    const items = await screen.findAllByRole("menuitemcheckbox");
+    expect(items.map((i) => i.textContent)).toEqual(["All services", "DevOps", "Web"]);
+    expect(items.map((i) => i.getAttribute("aria-checked"))).toEqual(["true", "false", "false"]);
+  });
+
+  test("choosing services filters Ready and its count, keeps the menu open and names them on the button", async () => {
+    const fake = fakeLeads({}, summary({ ready: 3 }));
+    const { router } = renderLeads(fake);
+    await statusText("3 ready");
+    await openMenu();
+    await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "DevOps" }));
+    await userEvent.click(screen.getByRole("menuitemcheckbox", { name: "Web" }));
+    expect(
+      screen.getByRole("menuitemcheckbox", { name: "DevOps" }).getAttribute("aria-checked"),
+    ).toBe("true");
+    await waitFor(() => expect(lastReady(fake)?.services).toBe("devops,web"));
+    expect(queriesOf(fake.leads.summary.$get).at(-1)?.services).toBe("devops,web");
+    for (const other of [fake.leads.contacted, fake.leads["in-talks"], fake.leads.older]) {
+      expect(queriesOf(other.$get).every((q) => q.services === undefined)).toBe(true);
+    }
+    expect(router.state.location.search).toEqual({ services: ["devops", "web"] });
+    expect(
+      await screen.findByRole("button", { name: "Filter by service: DevOps, Web", hidden: true }),
+    ).toBeTruthy();
+  });
+
+  test("All services clears the filter", async () => {
+    const fake = fakeLeads({});
+    const { router } = renderLeads(fake, { url: '/?services=["devops"]' });
+    await openMenu();
+    await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "All services" }));
+    await waitFor(() => expect(lastReady(fake)?.services).toBeUndefined());
+    expect(router.state.location.search).toEqual({});
+    expect(
+      await screen.findByRole("button", { name: "Filter by service", hidden: true }),
+    ).toBeTruthy();
+  });
+
+  test("a filter in the URL is applied and shown selected on first load", async () => {
+    const fake = fakeLeads({});
+    renderLeads(fake, { url: '/?services=["web"]' });
+    await openMenu();
+    expect(
+      (await screen.findByRole("menuitemcheckbox", { name: "Web" })).getAttribute("aria-checked"),
+    ).toBe("true");
+    expect(queriesOf(fake.leads.ready.$get)[0]?.services).toBe("web");
+    expect(
+      await screen.findByRole("button", { name: "Filter by service: Web", hidden: true }),
+    ).toBeTruthy();
+  });
+
+  test("a filter with no ready lead says so and offers to clear it", async () => {
+    const fake = fakeLeads({}, summary({ fitting: 5 }));
+    renderLeads(fake, { url: '/?services=["web"]' });
+    expect(await screen.findByText("No ready leads match the filter.")).toBeTruthy();
+    expect(screen.queryByText("No leads today. Even Willy took Sundays off.")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Clear filter" }));
+    await waitFor(() => expect(lastReady(fake)?.services).toBeUndefined());
+    expect(await screen.findByText("No leads today. Even Willy took Sundays off.")).toBeTruthy();
+  });
+});
+
+describe("ready source filter", () => {
+  const openMenu = async () =>
+    userEvent.click(await screen.findByRole("button", { name: /^Filter by source/ }));
+  const lastReady = (fake: ReturnType<typeof fakeLeads>) => queriesOf(fake.leads.ready.$get).at(-1);
+
+  test("the source menu lists every source and All sources, nothing selected", async () => {
+    renderLeads(fakeLeads({}));
+    await openMenu();
+    const items = await screen.findAllByRole("menuitemcheckbox");
+    expect(items.map((i) => i.textContent)).toEqual([
+      "All sources",
+      "EuropeanRemote",
+      "HackerNews",
+    ]);
+    expect(items.map((i) => i.getAttribute("aria-checked"))).toEqual(["true", "false", "false"]);
+  });
+
+  test("choosing sources filters Ready and its count with the service filter, and names them on the button", async () => {
+    const fake = fakeLeads({}, summary({ ready: 3 }));
+    const { router } = renderLeads(fake, { url: '/?services=["web"]' });
+    await statusText("3 ready");
+    await openMenu();
+    await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "EuropeanRemote" }));
+    await userEvent.click(screen.getByRole("menuitemcheckbox", { name: "HackerNews" }));
+    await waitFor(() => expect(lastReady(fake)?.sources).toBe(`${ER},${HN}`));
+    expect(lastReady(fake)?.services).toBe("web");
+    expect(queriesOf(fake.leads.summary.$get).at(-1)?.sources).toBe(`${ER},${HN}`);
+    for (const other of [fake.leads.contacted, fake.leads["in-talks"], fake.leads.older]) {
+      expect(queriesOf(other.$get).every((q) => q.sources === undefined)).toBe(true);
+    }
+    expect(router.state.location.search).toEqual({ services: ["web"], sources: [ER, HN] });
+    expect(
+      await screen.findByRole("button", {
+        name: "Filter by source: EuropeanRemote, HackerNews",
+        hidden: true,
+      }),
+    ).toBeTruthy();
+  });
+
+  test("All sources clears only the source filter", async () => {
+    const fake = fakeLeads({});
+    const { router } = renderLeads(fake, { url: `/?services=["web"]&sources=["${ER}"]` });
+    await openMenu();
+    await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "All sources" }));
+    await waitFor(() => expect(lastReady(fake)?.sources).toBeUndefined());
+    expect(lastReady(fake)?.services).toBe("web");
+    expect(router.state.location.search).toEqual({ services: ["web"] });
+  });
+
+  test("an empty Ready under a source filter says so and Clear filter clears both filters", async () => {
+    const fake = fakeLeads({});
+    renderLeads(fake, { url: `/?services=["web"]&sources=["${HN}"]` });
+    expect(await screen.findByText("No ready leads match the filter.")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Clear filter" }));
+    await waitFor(() => expect(lastReady(fake)?.sources).toBeUndefined());
+    expect(lastReady(fake)?.services).toBeUndefined();
+  });
+});
+
+describe("ready filter URL", () => {
+  const lastReady = (fake: ReturnType<typeof fakeLeads>) => queriesOf(fake.leads.ready.$get).at(-1);
+
+  test("values the API would refuse are dropped and the board loads unfiltered", async () => {
+    const fake = fakeLeads({}, summary({ ready: 2 }));
+    renderLeads(fake, { url: `/?services=["Not A Slug"]&sources=["nope"]` });
+    await statusText("2 ready");
+    expect(lastReady(fake)?.services).toBeUndefined();
+    expect(lastReady(fake)?.sources).toBeUndefined();
+    expect(screen.queryByText("Could not load the leads.")).toBeNull();
+  });
+
+  test("valid values stay and the selection is sent in a stable order", async () => {
+    const fake = fakeLeads({});
+    renderLeads(fake, { url: `/?services=["web","bad slug","devops"]` });
+    await waitFor(() => expect(lastReady(fake)?.services).toBe("devops,web"));
+  });
+
+  test("a selection past 50 is cut to 50", async () => {
+    const fake = fakeLeads({});
+    const slugs = JSON.stringify(
+      Array.from({ length: 60 }, (_, i) => `svc-${String(i).padStart(2, "0")}`),
+    );
+    renderLeads(fake, { url: `/?services=${slugs}` });
+    await waitFor(() => expect(lastReady(fake)?.services?.split(",")).toHaveLength(50));
+  });
+
+  test("both filter buttons carry a tooltip title", async () => {
+    renderLeads(fakeLeads({}));
+    expect((await screen.findByRole("button", { name: "Filter by service" })).title).toBe(
+      "Filter by service",
+    );
+    expect(screen.getByRole("button", { name: "Filter by source" }).title).toBe("Filter by source");
+  });
+
+  test("the link back to the board from a lead keeps the board's filters", async () => {
+    const fake = fakeLeads({});
+    const { router } = renderLeads(fake, { url: `/?services=["web"]&sources=["${HN}"]` });
+    await waitFor(() => expect(lastReady(fake)?.services).toBe("web"));
+    await router.navigate({ to: "/leads/$id", params: { id: "x" } });
+    await userEvent.click(await screen.findByRole("link", { name: "Back to the board" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/"));
+    expect(router.state.location.search).toEqual({ services: ["web"], sources: [HN] });
   });
 });

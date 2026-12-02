@@ -13,6 +13,7 @@ import { eq, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import {
   companies,
+  companySources,
   fits,
   leadEntries,
   leads,
@@ -21,6 +22,7 @@ import {
   services,
   signalFirstSeen,
   signals,
+  sources,
 } from "../src/db/schema";
 import { refreshLead } from "../src/leads/refresh";
 import { evaluateCompany } from "../src/rules/evaluate";
@@ -237,6 +239,136 @@ describe("ready list", () => {
     });
     const [card] = (await get<LeadCardPage>("/leads/ready")).items;
     expect(card).toMatchObject({ domain: "orphan.example", topService: null });
+  });
+});
+
+describe("ready list service filter", () => {
+  async function filtered() {
+    const web = await service("web");
+    const ops = await service("ops");
+    const data = await service("data");
+    await lead("w1.example", { status: "ready", score: 90, topServiceId: web });
+    await lead("o1.example", { status: "ready", score: 80, topServiceId: ops });
+    await lead("w2.example", { status: "ready", score: 70, topServiceId: web });
+    await lead("d1.example", { status: "ready", score: 60, topServiceId: data });
+    await lead("n1.example", { status: "ready", score: 50 });
+    await lead("c1.example", { status: "contacted", topServiceId: web });
+  }
+
+  test("services keeps ready leads whose top service is one of them, paging without gaps", async () => {
+    await filtered();
+    expect(domains(await get<LeadCardPage>("/leads/ready?services=web,ops"))).toEqual([
+      "w1.example",
+      "o1.example",
+      "w2.example",
+    ]);
+    expect(await pages("/leads/ready?services=web,ops", 2)).toEqual([
+      ["w1.example", "o1.example"],
+      ["w2.example"],
+    ]);
+  });
+
+  test("without services every ready lead lists, and a service nobody tops lists none", async () => {
+    await filtered();
+    expect((await get<LeadCardPage>("/leads/ready")).items).toHaveLength(5);
+    expect((await get<LeadCardPage>("/leads/ready?services=nobody")).items).toEqual([]);
+  });
+
+  test("services combines with q", async () => {
+    await filtered();
+    expect(domains(await get<LeadCardPage>("/leads/ready?services=web&q=w2"))).toEqual([
+      "w2.example",
+    ]);
+  });
+
+  test("an empty services or sources value is no filter", async () => {
+    await filtered();
+    expect((await get<LeadCardPage>("/leads/ready?services=&sources=")).items).toHaveLength(5);
+    expect((await get<LeadSummary>("/leads/summary?services=")).ready).toBe(5);
+  });
+
+  test("more than 50 services or sources is 400", async () => {
+    const slugs = Array.from({ length: 51 }, (_, i) => `svc-${i}`).join(",");
+    const ids = Array.from({ length: 51 }, () => crypto.randomUUID()).join(",");
+    expect((await send("GET", `/leads/ready?services=${slugs}`)).status).toBe(400);
+    expect((await send("GET", `/leads/ready?sources=${ids}`)).status).toBe(400);
+    const fifty = Array.from({ length: 50 }, (_, i) => `svc-${i}`).join(",");
+    expect((await send("GET", `/leads/ready?services=${fifty}`)).status).toBe(200);
+  });
+
+  test("a malformed services value is 400", async () => {
+    expect((await send("GET", "/leads/ready?services=Not%20A%20Slug")).status).toBe(400);
+  });
+
+  test("summary with services counts only the ready leads topped by them", async () => {
+    await filtered();
+    const since = encodeURIComponent(ago(1).toISOString());
+    expect(await get<LeadSummary>(`/leads/summary?services=web,data&since=${since}`)).toMatchObject(
+      { ready: 3, newlyReady: 3, contacted: 1 },
+    );
+    expect((await get<LeadSummary>("/leads/summary")).ready).toBe(5);
+  });
+});
+
+describe("ready list source filter", () => {
+  async function source(name: string) {
+    const [row] = await db
+      .insert(sources)
+      .values({ kind: "yc", name, config: {}, filters: {} } as typeof sources.$inferInsert)
+      .returning({ id: sources.id });
+    return row?.id as string;
+  }
+  const seenIn = (companyId: string, sourceId: string) =>
+    db.insert(companySources).values({
+      companyId,
+      sourceId,
+      facts: {} as typeof companySources.$inferInsert.facts,
+      sourceUrl: "https://loman.example",
+    });
+
+  async function sourced() {
+    const er = await source("EuropeanRemote");
+    const hn = await source("HackerNews");
+    const yc = await source("YC");
+    const web = await service("web");
+    const a = await lead("a.example", { status: "ready", score: 90, topServiceId: web });
+    const b = await lead("b.example", { status: "ready", score: 80 });
+    const c = await lead("c.example", { status: "ready", score: 70, topServiceId: web });
+    const d = await lead("d.example", { status: "ready", score: 60 });
+    await lead("e.example", { status: "ready", score: 50 });
+    await seenIn(a, er);
+    await seenIn(b, hn);
+    await seenIn(b, er);
+    await seenIn(c, hn);
+    await seenIn(d, yc);
+    return { er, hn, yc };
+  }
+
+  test("sources keeps ready leads seen in any of them once, paging without gaps", async () => {
+    const { er, hn } = await sourced();
+    const path = `/leads/ready?sources=${er},${hn}`;
+    expect(domains(await get<LeadCardPage>(path))).toEqual(["a.example", "b.example", "c.example"]);
+    expect(await pages(path, 2)).toEqual([["a.example", "b.example"], ["c.example"]]);
+  });
+
+  test("sources combines with services and q", async () => {
+    const { er, hn } = await sourced();
+    expect(domains(await get<LeadCardPage>(`/leads/ready?sources=${hn}&services=web`))).toEqual([
+      "c.example",
+    ]);
+    expect(domains(await get<LeadCardPage>(`/leads/ready?sources=${er}&q=b.example`))).toEqual([
+      "b.example",
+    ]);
+  });
+
+  test("a sources value that is not a list of ids is 400", async () => {
+    expect((await send("GET", "/leads/ready?sources=nope")).status).toBe(400);
+  });
+
+  test("summary with sources counts only the ready leads seen in them", async () => {
+    const { yc } = await sourced();
+    expect(await get<LeadSummary>(`/leads/summary?sources=${yc}`)).toMatchObject({ ready: 1 });
+    expect((await get<LeadSummary>("/leads/summary")).ready).toBe(5);
   });
 });
 

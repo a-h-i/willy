@@ -183,6 +183,9 @@ export type LeadCard = z.infer<typeof LeadCardSchema>;
 export const LeadCardPageSchema = pageSchema(LeadCardSchema);
 export type LeadCardPage = z.infer<typeof LeadCardPageSchema>;
 
+/** The most services or sources the Ready filter takes. */
+export const READY_FILTER_MAX = 50;
+
 export const OlderIncludeSchema = z.enum(["rejections", "disqualified", "fitting"]);
 export type OlderInclude = z.infer<typeof OlderIncludeSchema>;
 

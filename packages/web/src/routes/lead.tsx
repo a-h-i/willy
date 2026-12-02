@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link, useParams, useSearch } from "@tanstack/react-router";
+import { useParams, useSearch } from "@tanstack/react-router";
 import type { LeadDetail } from "@willy/shared";
 import { useMemo } from "react";
 import { useClient } from "../client-context";
@@ -13,6 +13,7 @@ import { nextStates } from "../lead/next-states";
 import { ContactsPlaceholder, DraftsPlaceholder } from "../lead/placeholders";
 import { QuickEntry } from "../lead/quick-entry";
 import { SignalsAndLinks } from "../lead/signals";
+import { BoardLink } from "../leads/board-link";
 import { overlayLead } from "../leads/optimistic";
 import { useStatusChange } from "../leads/status-change";
 import { buttonClass } from "../ui/button";
@@ -76,9 +77,7 @@ function LeadNotFound() {
   return (
     <Card className="flex max-w-md flex-col items-start gap-4">
       <p className="m-0">Lead not found</p>
-      <Link to="/" className={buttonClass("default", "sm")}>
-        Leads
-      </Link>
+      <BoardLink className={buttonClass("default", "sm")}>Leads</BoardLink>
     </Card>
   );
 }

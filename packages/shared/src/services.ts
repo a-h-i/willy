@@ -12,8 +12,10 @@ export const RuleListSchema = z
 
 const llmThreshold = numberBetween(0, 1000, { whole: true });
 
+export const ServiceSlugSchema = z.string().regex(/^[a-z0-9-]{2,60}$/);
+
 export const ServiceSchema = z.object({
-  slug: z.string().regex(/^[a-z0-9-]{2,60}$/),
+  slug: ServiceSlugSchema,
   name: z.string().trim().min(1).max(120),
   pitch: z.string().max(4000),
   priceNotes: z.string().max(2000),

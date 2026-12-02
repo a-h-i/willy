@@ -10,6 +10,7 @@ import { and, desc, eq, inArray, isNull, or, type SQL, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   companies,
+  companySources,
   fits,
   leadEntries,
   leads,
@@ -27,6 +28,12 @@ export interface ListQuery {
   q?: string;
   cursor?: string;
   limit: number;
+}
+
+/** What narrows the ready leads: slugs one of which is the top service, ids one of which is a source of the company. */
+export interface ReadyFilter {
+  services?: string[] | undefined;
+  sources?: string[] | undefined;
 }
 
 const COLD_STATUSES: LeadStatus[] = ["ready", "contacted", "replied", "talking"];
@@ -171,15 +178,27 @@ const statusAtKey = (r: { statusAt: Date; companyId: string }) => [
   r.companyId,
 ];
 
-/** Ready leads, highest score first; a lead without a score sorts last. */
-export function listReady(db: DbOrTx, q: ListQuery, now: Date): Promise<LeadCardPage> {
+const readyMatches = (f: ReadyFilter): SQL | undefined =>
+  and(
+    f.services ? inArray(services.slug, f.services) : undefined,
+    f.sources
+      ? sql`exists (select 1 from ${companySources} cs where cs.company_id = ${leads.companyId} and ${inArray(sql`cs.source_id`, f.sources)})`
+      : undefined,
+  );
+
+/** Ready leads, highest score first; a lead without a score sorts last; `services` and `sources` keep the matching ones. */
+export function listReady(
+  db: DbOrTx,
+  q: ListQuery & ReadyFilter,
+  now: Date,
+): Promise<LeadCardPage> {
   return page(
     db,
     q,
     now,
     {
       kind: READY,
-      filter: eq(leads.status, "ready"),
+      filter: and(eq(leads.status, "ready"), readyMatches(q)),
       after: (cursor) => {
         const [score, id] = decodeCursor(READY, cursor, ReadyShape);
         return sql`(${readyScore}, ${leads.companyId}) < (${score}::float8, ${id}::uuid)`;
@@ -253,21 +272,22 @@ const verdictCount = (verdict: Verdict) =>
 const statusCount = (...statuses: LeadStatus[]) =>
   sql<number>`count(*) filter (where ${inArray(leads.status, statuses)})::int`;
 
-/** The board's counts in one statement; `hidden` counts the matches of `q` that no list shows by default. */
+/** The board's counts in one statement; `hidden` counts the matches of `q` that no list shows by default; `services` and `sources` narrow the ready counts. */
 export async function leadSummary(
   db: DbOrTx,
-  q: { q?: string; since?: Date },
+  q: { q?: string; since?: Date } & ReadyFilter,
   now: Date,
 ): Promise<LeadSummary> {
+  const readyTopped = sql`${leads.status} = 'ready' and ${readyMatches(q) ?? sql`true`}`;
   const sinceFilter = q.since
-    ? sql<number>`count(*) filter (where ${leads.status} = 'ready' and ${leads.statusAt} > ${q.since.toISOString()}::timestamptz)::int`
+    ? sql<number>`count(*) filter (where ${readyTopped} and ${leads.statusAt} > ${q.since.toISOString()}::timestamptz)::int`
     : sql<number>`0`;
   const hidden = q.q
     ? sql<number>`count(*) filter (where ${leads.status} in ('new', 'disqualified', 'do_not_contact'))::int`
     : sql<number>`0`;
   const [row] = await db
     .select({
-      ready: statusCount("ready"),
+      ready: sql<number>`count(*) filter (where ${readyTopped})::int`,
       newlyReady: sinceFilter,
       contacted: statusCount("contacted"),
       inTalks: statusCount("replied", "talking"),
@@ -281,6 +301,7 @@ export async function leadSummary(
     })
     .from(leads)
     .innerJoin(companies, eq(companies.id, leads.companyId))
+    .leftJoin(services, eq(services.id, leads.topServiceId))
     .where(matches(q.q));
   const counts = row as NonNullable<typeof row>;
   return {

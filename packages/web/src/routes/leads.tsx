@@ -1,22 +1,52 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
-import type { LeadCard, OlderInclude } from "@willy/shared";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import {
+  type LeadCard,
+  type OlderInclude,
+  READY_FILTER_MAX,
+  ServiceSlugSchema,
+} from "@willy/shared";
 import { Archive, List, MessageSquare } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { AUTH_KEY, useAuth, useSessionLocked } from "../auth/use-auth";
 import { useClient } from "../client-context";
 import { BoardCard } from "../leads/board-card";
 import { BoardDnd, TalkHalves, useDropTarget } from "../leads/board-dnd";
+import { rememberBoardSearch } from "../leads/board-link";
 import { LeadRow } from "../leads/lead-row";
 import { clearLegacyLookedAt, isNewSince, legacyLookedAt } from "../leads/looked-at";
 import { OlderList } from "../leads/older-list";
 import type { ListName } from "../leads/optimistic";
+import { ServiceFilter, SourceFilter } from "../leads/ready-filters";
 import { SearchField } from "../leads/search";
 import { useLeadLists } from "../leads/use-lead-lists";
 import { Button, buttonClass } from "../ui/button";
 import { Card } from "../ui/card";
 import { EmptyState } from "../ui/empty-state";
 import { StatusChip } from "../ui/status-chip";
+
+export interface LeadsSearch {
+  services?: string[] | undefined;
+  sources?: string[] | undefined;
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+const valid = (value: unknown, ok: (v: string) => boolean) => {
+  const list = Array.isArray(value)
+    ? value.filter((v): v is string => typeof v === "string" && ok(v))
+    : [];
+  const sortedList = [...new Set(list)].sort().slice(0, READY_FILTER_MAX);
+  return sortedList.length > 0 ? sortedList : undefined;
+};
+
+/** The Leads page's URL search: the service slugs and source ids the Ready column is filtered by, invalid ones dropped. */
+export function parseLeadsSearch(search: Record<string, unknown>): LeadsSearch {
+  return {
+    services: valid(search.services, (v) => ServiceSlugSchema.safeParse(v).success),
+    sources: valid(search.sources, (v) => UUID.test(v)),
+  };
+}
 
 const INCLUDE_ORDER: OlderInclude[] = ["rejections", "disqualified", "fitting"];
 
@@ -171,7 +201,27 @@ export function LeadsScreen() {
   const [q, setQ] = useState("");
   const [include, setInclude] = useState<OlderInclude[]>([]);
   const [dragging, setDragging] = useState(false);
-  const { ready, contacted, inTalks, older, summary, since } = useLeadLists(q, include, dragging);
+  const { services = [], sources = [] } = useSearch({ strict: false, select: parseLeadsSearch });
+  const navigate = useNavigate();
+  const setFilter = (key: keyof LeadsSearch) => (next: string[]) =>
+    void navigate({
+      to: ".",
+      search: (prev: Record<string, unknown>) => ({
+        ...prev,
+        [key]: next.length > 0 ? next : undefined,
+      }),
+      replace: true,
+    });
+  const setServices = setFilter("services");
+  const setSources = setFilter("sources");
+  useEffect(() => rememberBoardSearch({ services, sources }), [services, sources]);
+  const filtered = services.length > 0 || sources.length > 0;
+  const { ready, contacted, inTalks, older, summary, since } = useLeadLists(
+    q,
+    include,
+    { services, sources },
+    dragging,
+  );
   const data = summary.data;
 
   useSaveLookedAt(data?.asOf ?? null);
@@ -196,6 +246,7 @@ export function LeadsScreen() {
   );
   const nothingMatches =
     q !== "" &&
+    !filtered &&
     loaded &&
     readyRows.length + contactedRows.length + talkRows.length + olderRows.length === 0;
   const hiddenOffer =
@@ -253,8 +304,12 @@ export function LeadsScreen() {
                   >
                     Ready
                   </h2>
-                  <span className="inline-flex h-8 items-center rounded-pill bg-accent px-4 text-label text-on-pastel">
-                    {readyCount}
+                  <span className="flex items-center gap-2">
+                    <ServiceFilter selected={services} onChange={setServices} />
+                    <SourceFilter selected={sources} onChange={setSources} />
+                    <span className="inline-flex h-8 items-center rounded-pill bg-accent px-4 text-label text-on-pastel">
+                      {readyCount}
+                    </span>
                   </span>
                 </div>
                 {readyRows.map((lead, i) => (
@@ -266,7 +321,15 @@ export function LeadsScreen() {
                   />
                 ))}
                 {ready.isSuccess && readyRows.length === 0 && (
-                  <ReadyEmpty q={q} fitting={data?.fitting ?? 0} />
+                  <ReadyEmpty
+                    q={q}
+                    filtered={filtered}
+                    onClearFilter={() => {
+                      setServices([]);
+                      setSources([]);
+                    }}
+                    fitting={data?.fitting ?? 0}
+                  />
                 )}
                 {ready.hasNextPage &&
                   LOAD_MORE("ready leads", () => ready.fetchNextPage(), ready.isFetchingNextPage)}
@@ -370,7 +433,31 @@ export function LeadsScreen() {
   );
 }
 
-function ReadyEmpty({ q, fitting }: { q: string; fitting: number }) {
+function ReadyEmpty({
+  q,
+  filtered,
+  onClearFilter,
+  fitting,
+}: {
+  q: string;
+  filtered: boolean;
+  onClearFilter: () => void;
+  fitting: number;
+}) {
+  if (filtered)
+    return (
+      <Card className="bg-transparent shadow-none">
+        <EmptyState
+          icon={List}
+          title="No ready leads match the filter."
+          action={
+            <Button size="sm" variant="ghost" onClick={onClearFilter}>
+              Clear filter
+            </Button>
+          }
+        />
+      </Card>
+    );
   if (q) return <p className="m-0 px-2 text-caption text-ink-muted">No matches.</p>;
   return (
     <Card className="bg-transparent shadow-none">

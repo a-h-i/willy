@@ -11,7 +11,7 @@ import { Compass } from "lucide-react";
 import { AuthGate } from "./auth/auth-gate";
 import { useAuth } from "./auth/use-auth";
 import { StatusChangeProvider } from "./leads/status-change";
-import { LeadsScreen } from "./routes/leads";
+import { LeadsScreen, parseLeadsSearch } from "./routes/leads";
 import { parseSection, type SettingsSection } from "./routes/settings-sections";
 import { buttonClass } from "./ui/button";
 import { Card } from "./ui/card";
@@ -73,6 +73,7 @@ const rootRoute = createRootRoute({ component: Root, notFoundComponent: NotFound
 const leadsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
+  validateSearch: parseLeadsSearch,
   component: LeadsScreen,
 });
 const leadRoute = createRoute({

@@ -6,7 +6,9 @@ import {
   LeadStatusSchema,
   LeadSummarySchema,
   OlderIncludeSchema,
+  READY_FILTER_MAX,
   RequalifyResultSchema,
+  ServiceSlugSchema,
   TransitionRequestSchema,
   TransitionSchema,
 } from "@willy/shared";
@@ -52,6 +54,16 @@ const SearchQuerySchema = z.object({
   ),
 });
 const BoardQuerySchema = PageQuerySchema.extend(SearchQuerySchema.shape);
+const commaList = z.string().transform((s) => s.split(",").filter((part) => part !== ""));
+const orNone = (list: string[] | undefined) => (list?.length ? list : undefined);
+const ReadyFilterSchema = z.object({
+  services: commaList
+    .pipe(z.array(ServiceSlugSchema).max(READY_FILTER_MAX))
+    .transform(orNone)
+    .optional(),
+  sources: commaList.pipe(z.array(z.uuid()).max(READY_FILTER_MAX)).transform(orNone).optional(),
+});
+const ReadyQuerySchema = BoardQuerySchema.extend(ReadyFilterSchema.shape);
 const OlderQuerySchema = BoardQuerySchema.extend({
   include: z
     .string()
@@ -59,7 +71,10 @@ const OlderQuerySchema = BoardQuerySchema.extend({
     .pipe(z.array(OlderIncludeSchema))
     .default([]),
 });
-const SummaryQuerySchema = SearchQuerySchema.extend({ since: cursorDatetime.optional() });
+const SummaryQuerySchema = SearchQuerySchema.extend({
+  ...ReadyFilterSchema.shape,
+  since: cursorDatetime.optional(),
+});
 
 const boardRoute = <P extends string, Q extends typeof BoardQuerySchema>(
   path: P,
@@ -72,7 +87,7 @@ const boardRoute = <P extends string, Q extends typeof BoardQuerySchema>(
     request: { query },
     responses: { 200: json(description, LeadCardPageSchema), 400: invalidRequestResponse },
   });
-const readyRoute = boardRoute("/leads/ready", "Ready leads, best score first", BoardQuerySchema);
+const readyRoute = boardRoute("/leads/ready", "Ready leads, best score first", ReadyQuerySchema);
 const contactedRoute = boardRoute(
   "/leads/contacted",
   "Contacted leads, newest change first",
@@ -181,9 +196,13 @@ export function leadRoutes(db: Db, now: () => Date = () => new Date()) {
     })
 
     .openapi(summaryRoute, async (c) => {
-      const { q, since } = c.req.valid("query");
+      const { q, since, services, sources } = c.req.valid("query");
       return c.json(
-        await leadSummary(db, { q, since: since ? new Date(since) : undefined }, now()),
+        await leadSummary(
+          db,
+          { q, services, sources, since: since ? new Date(since) : undefined },
+          now(),
+        ),
         200,
       );
     })

@@ -1,6 +1,6 @@
-import { Link } from "@tanstack/react-router";
 import type { LeadDetail, LeadStatus, UserStatus } from "@willy/shared";
 import { ArrowLeft, Ellipsis } from "lucide-react";
+import { BoardLink } from "../leads/board-link";
 import { BreakdownPopover } from "../leads/breakdown-popover";
 import { type MovableLead, useStatusChange } from "../leads/status-change";
 import { StatusMenu } from "../leads/status-menu";
@@ -31,10 +31,10 @@ export function LeadHeader({ lead }: { lead: LeadDetail }) {
   return (
     <section aria-label="Lead header" className="flex flex-col gap-3">
       <div className="flex items-center gap-3">
-        <Link to="/" className={`${buttonClass("ghost", "sm")} pl-2`}>
+        <BoardLink className={`${buttonClass("ghost", "sm")} pl-2`}>
           <ArrowLeft aria-hidden size={16} strokeWidth={1.75} />
           Leads
-        </Link>
+        </BoardLink>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
