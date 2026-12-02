@@ -1,6 +1,16 @@
 import { z } from "zod";
 
-export const EnrichStepSchema = z.enum(["dns", "http", "pages", "subdomains", "jobs", "github"]);
+export const EnrichStepSchema = z.enum([
+  "dns",
+  "http",
+  "pages",
+  "subdomains",
+  "jobs",
+  "github",
+  "search",
+  "facts",
+  "posts",
+]);
 export type EnrichStep = z.infer<typeof EnrichStepSchema>;
 
 export const SignalStrengthSchema = z.enum(["strong", "medium", "weak"]);
@@ -16,8 +26,39 @@ export const PageKindSchema = z.enum([
   "about",
   "team",
   "status",
+  "search",
 ]);
 export type PageKind = z.infer<typeof PageKindSchema>;
+
+export const FactKindSchema = z.enum(["team_size", "headquarters", "founded", "leader"]);
+export type FactKind = z.infer<typeof FactKindSchema>;
+
+export const FactsProviderNameSchema = z.enum([
+  "search-gemini",
+  "search-local",
+  "wikidata",
+  "site",
+  "pages",
+]);
+export type FactsProviderName = z.infer<typeof FactsProviderNameSchema>;
+
+export const LeaderRoleSchema = z.enum(["founder", "ceo", "cto", "other"]);
+export type LeaderRole = z.infer<typeof LeaderRoleSchema>;
+
+export const PostRoleSchema = z.enum(["founder", "ceo", "cto", "team", "company", "unknown"]);
+export type PostRole = z.infer<typeof PostRoleSchema>;
+
+export const PostPlatformSchema = z.enum([
+  "blog",
+  "hn",
+  "bluesky",
+  "mastodon",
+  "substack",
+  "search",
+]);
+export type PostPlatform = z.infer<typeof PostPlatformSchema>;
+
+const FactSourcesSchema = z.array(z.string()).min(1).max(5);
 
 const signal = <T extends string, V extends z.ZodType>(type: T, value: V) =>
   z.object({
@@ -87,6 +128,53 @@ export const SignalSchema = z.discriminatedUnion("type", [
       ]),
     }),
   ),
+  signal(
+    "team_size",
+    z.object({
+      count: z.number().int().min(1),
+      min: z.number().int().min(1).optional(),
+      max: z.number().int().min(1).optional(),
+      asOf: z.iso.date().optional(),
+      provider: FactsProviderNameSchema,
+      sources: FactSourcesSchema,
+    }),
+  ),
+  signal(
+    "headquarters",
+    z.object({
+      country: z.string().regex(/^[A-Z]{2}$/),
+      city: z.string().max(100).optional(),
+      provider: FactsProviderNameSchema,
+      sources: FactSourcesSchema,
+    }),
+  ),
+  signal(
+    "founded",
+    z.object({
+      year: z.number().int().min(1800).max(2100),
+      provider: FactsProviderNameSchema,
+      sources: FactSourcesSchema,
+    }),
+  ),
+  signal(
+    "leader",
+    z.object({
+      name: z.string().min(1).max(120),
+      role: LeaderRoleSchema,
+      provider: FactsProviderNameSchema,
+      sources: FactSourcesSchema,
+    }),
+  ),
+  signal(
+    "post",
+    z.object({
+      platform: PostPlatformSchema,
+      title: z.string().max(300),
+      author: z.string().max(120).optional(),
+      role: PostRoleSchema,
+      publishedAt: z.iso.datetime().optional(),
+    }),
+  ),
 ]);
 export type Signal = z.infer<typeof SignalSchema>;
 
@@ -111,10 +199,19 @@ const IDENTITY: { [T in Signal["type"]]: (v: SignalValue<T>) => (string | undefi
   job_post: (v) => [v.board, v.title, v.location ?? ""],
   github_org: (v) => [v.login],
   infra_file: (v) => [v.repo, v.path],
+  team_size: (v) => [String(v.count)],
+  headquarters: (v) => [v.country],
+  founded: (v) => [String(v.year)],
+  leader: (v) => [v.name],
+  post: () => [],
 };
 
-/** Stable identity of a signal: its type plus the trimmed, lower-cased identity fields. */
-export function signalKey(s: Pick<Signal, "type" | "value">): string {
+export const FACT_SIGNAL_TYPES = ["team_size", "headquarters", "founded"] as const;
+export const PERSON_SIGNAL_TYPES = ["leader"] as const;
+
+/** Stable identity of a signal: its type plus the trimmed, lower-cased identity fields; a post is keyed by its trimmed URL. */
+export function signalKey(s: Pick<Signal, "type" | "value" | "url">): string {
+  if (s.type === "post") return `post:${s.url.trim()}`;
   const parts = (IDENTITY[s.type] as (v: unknown) => (string | undefined)[])(s.value);
   return `${s.type}:${parts.map((p) => (p ?? "").trim().toLowerCase()).join("|")}`;
 }

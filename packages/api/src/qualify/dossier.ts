@@ -3,6 +3,7 @@ import {
   type Dossier,
   type DossierPage,
   type DossierSignal,
+  factSignalsOf,
   type PageKind,
   type SignalStrength,
 } from "@willy/shared";
@@ -30,6 +31,7 @@ const PAGE_ORDER: PageKind[] = [
   "team",
   "privacy",
   "status",
+  "search",
 ];
 
 /** Strongest first, then newest first-seen, then newest observation, then key. */
@@ -134,8 +136,9 @@ export async function buildDossier(tx: Tx, companyId: string, serviceId: string)
     .from(ruleResults)
     .where(and(eq(ruleResults.companyId, companyId), eq(ruleResults.serviceId, serviceId)));
   const matches = result?.matches ?? [];
+  const unflagged = await unflaggedSignals(tx, companyId);
   const chosen = selectSignals(
-    await unflaggedSignals(tx, companyId),
+    unflagged,
     matches.map((m) => m.signalKeys),
   );
   const refOf = new Map(chosen.map((s, i) => [s.key, `s${i + 1}`]));
@@ -143,7 +146,7 @@ export async function buildDossier(tx: Tx, companyId: string, serviceId: string)
     company: {
       name: company.name,
       domain: company.domain,
-      facts: companyFacts(sourceRows),
+      facts: companyFacts(sourceRows, factSignalsOf(unflagged)),
       sourceFacts: sourceRows,
     },
     signals: chosen.map((s) => toDossierSignal(s, refOf.get(s.key) as string)),

@@ -71,6 +71,7 @@ export const detail = (overrides: Record<string, unknown> = {}) => ({
     signals: [{ step: "http", signals: [hosting] }],
     pages: [],
   },
+  facts: {},
   status: "ready",
   statusReason: null,
   statusAt: ago(2),

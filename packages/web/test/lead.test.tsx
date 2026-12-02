@@ -2,7 +2,7 @@ import { describe, expect, mock, test } from "bun:test";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { reply } from "./helpers";
-import { ago, contactedLead, detail, fakeLead, fit, renderLead, status } from "./lead-fixtures";
+import { AT, ago, contactedLead, detail, fakeLead, fit, renderLead, status } from "./lead-fixtures";
 
 const header = async () => within(await screen.findByRole("region", { name: "Lead header" }));
 const lifecycle = () => within(screen.getByRole("region", { name: "Lifecycle" }));
@@ -244,7 +244,8 @@ describe("lead page", () => {
         facts: { teamSize: 120, country: "Italy", isHiring: true },
       },
     ];
-    renderLead(fakeLead([detail({ company: { ...detail().company, sources } })]));
+    const facts = { teamSize: 120, region: "europe", isHiring: true };
+    renderLead(fakeLead([detail({ company: { ...detail().company, sources }, facts })]));
     const details = within(await screen.findByRole("region", { name: "Details" }));
 
     const terms = details.getAllByRole("term").map((t) => t.textContent);
@@ -253,6 +254,83 @@ describe("lead page", () => {
     expect(details.getByText("120 people")).toBeTruthy();
     expect(details.getByText("Yes")).toBeTruthy();
     expect(details.getByText(/European remote companies · 18 Nov/)).toBeTruthy();
+  });
+
+  test("the details card shows size, headquarters and founding year from the lead's facts", async () => {
+    const facts = { teamSize: 2000, hqCountry: "PT", foundedYear: 2019, region: "europe" };
+    renderLead(fakeLead([detail({ facts })]));
+    const details = within(await screen.findByRole("region", { name: "Details" }));
+
+    expect(details.getAllByRole("term").map((t) => t.textContent)).toEqual([
+      "Company",
+      "Website",
+      "Region",
+      "Size",
+      "Headquarters",
+      "Founded",
+    ]);
+    expect(details.getByText("2,000 people")).toBeTruthy();
+    expect(details.getByText("Portugal")).toBeTruthy();
+    expect(details.getByText("2019")).toBeTruthy();
+  });
+
+  describe("fact signals", () => {
+    const provenance = { provider: "wikidata", sources: ["https://wikidata.example/Q1"] };
+    const fact = (type: string, value: Record<string, unknown>) => ({
+      type,
+      step: "facts",
+      url: "https://wikidata.example/Q1",
+      observedAt: AT,
+      strength: "medium",
+      value,
+    });
+    const withSignals = (signals: ReturnType<typeof fact>[]) =>
+      detail({
+        company: { ...detail().company, signals: [{ step: "facts", signals }] },
+      });
+
+    test("a team size shows its value, its provider chip and its source link", async () => {
+      renderLead(fakeLead([withSignals([fact("team_size", { count: 2000, ...provenance })])]));
+      const list = within(await screen.findByRole("region", { name: "Signals and links" }));
+
+      expect(list.getByText("2,000 people")).toBeTruthy();
+      expect(list.getByText("Wikidata")).toBeTruthy();
+      expect(list.getByRole("link", { name: /Source of Team size/ }).getAttribute("href")).toBe(
+        "https://wikidata.example/Q1",
+      );
+    });
+
+    test("a range above a thousand uses separators", async () => {
+      const value = { count: 5000, min: 1001, max: 5000, ...provenance };
+      renderLead(fakeLead([withSignals([fact("team_size", value)])]));
+      const list = within(await screen.findByRole("region", { name: "Signals and links" }));
+
+      expect(list.getByText("1,001–5,000 people")).toBeTruthy();
+    });
+
+    test("a range shows 11–50 people", async () => {
+      const value = { count: 50, min: 11, max: 50, ...provenance };
+      renderLead(fakeLead([withSignals([fact("team_size", value)])]));
+      const list = within(await screen.findByRole("region", { name: "Signals and links" }));
+
+      expect(list.getByText("11–50 people")).toBeTruthy();
+    });
+
+    test("a leader and a post render their line", async () => {
+      renderLead(
+        fakeLead([
+          withSignals([
+            fact("leader", { name: "Ada Lovelace", role: "founder", ...provenance }),
+            fact("post", { platform: "hn", title: "Launch", author: "ada", role: "founder" }),
+          ]),
+        ]),
+      );
+      const list = within(await screen.findByRole("region", { name: "Signals and links" }));
+
+      expect(list.getByText("Ada Lovelace — founder")).toBeTruthy();
+      expect(list.getByRole("link", { name: /Source of Leader Ada Lovelace/i })).toBeTruthy();
+      expect(list.getByText("Launch — ada (founder), hn")).toBeTruthy();
+    });
   });
 
   test("the website in details is a link that opens in a new tab", async () => {

@@ -16,7 +16,7 @@ import {
 } from "../src/db/schema";
 import { getLead, leadContext } from "../src/leads/read";
 import { refreshLead } from "../src/leads/refresh";
-import { evaluateCompany } from "../src/rules/evaluate";
+import { evaluateCompany, evaluationInputs } from "../src/rules/evaluate";
 import { resetDb, seedUser, testDb } from "./helpers";
 
 let db: Db;
@@ -408,6 +408,48 @@ describe("getLead", () => {
       key: MX_KEY,
       flagged: false,
     });
+  });
+});
+
+describe("getLead facts", () => {
+  const SIZE = sig({
+    step: "facts",
+    type: "team_size",
+    value: { count: 2000, provider: "wikidata", sources: ["https://wikidata.example/Q1"] },
+  });
+  const HQ = sig({
+    step: "facts",
+    type: "headquarters",
+    value: { country: "PT", provider: "wikidata", sources: ["https://wikidata.example/Q1"] },
+  });
+
+  test("the lead's facts are merged from its fact signals", async () => {
+    const c = await company("loman.example", [{ signal: SIZE }, { signal: HQ }]);
+    expect((await getLead(db, c.id, now))?.facts).toEqual({
+      teamSize: 2000,
+      hqCountry: "PT",
+      region: "europe",
+    });
+  });
+
+  test("two headquarters signals give the lead and the rules the same country", async () => {
+    const other = sig({
+      step: "facts",
+      type: "headquarters",
+      value: { country: "DE", provider: "site", sources: ["https://loman.example/about"] },
+    });
+    const c = await company("loman.example", [{ signal: HQ }, { signal: other }]);
+    expect((await getLead(db, c.id, now))?.facts.hqCountry).toBe(
+      (await evaluationInputs(db, c.id)).facts.hqCountry,
+    );
+  });
+
+  test("the lead's facts leave out a flagged fact", async () => {
+    const c = await company("loman.example", [{ signal: SIZE }, { signal: HQ }]);
+    await db
+      .insert(signalFlags)
+      .values({ companyId: c.id, signalKey: signalKey(SIZE), signalType: "team_size" });
+    expect((await getLead(db, c.id, now))?.facts).toEqual({ hqCountry: "PT", region: "europe" });
   });
 });
 

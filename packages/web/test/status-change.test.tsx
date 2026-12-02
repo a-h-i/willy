@@ -185,6 +185,7 @@ const biffDetail = {
     signals: [],
     pages: [],
   },
+  facts: {},
   status: "ready",
   statusReason: null,
   statusAt: ago(2),

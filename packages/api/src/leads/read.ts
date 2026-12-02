@@ -313,6 +313,7 @@ export async function getLead(db: Db, companyId: string, now: Date): Promise<Lea
   });
   return {
     company,
+    facts: data.facts,
     status,
     statusReason: reason,
     statusAt: data.stored.at.toISOString(),

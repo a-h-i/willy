@@ -8,7 +8,7 @@ const NOW = new Date("2026-12-01T00:00:00Z");
 const jobPost = (title: string, keywords: string[], over: Partial<EvalSignal> = {}): EvalSignal => {
   const value = { board: "greenhouse" as const, title, keywords };
   return {
-    key: signalKey({ type: "job_post", value }),
+    key: signalKey({ type: "job_post", url: "https://boards.example/loman", value }),
     type: "job_post",
     step: "jobs",
     strength: "medium",
@@ -188,6 +188,53 @@ describe("evaluateRules", () => {
 
   test("an invalid expression matches nothing", () => {
     expect(evaluate([{ ...soc2, filter: "s.value.nope ==" }], [jobPost("a", [])]).score).toBe(0);
+  });
+});
+
+describe("fact and leader signals", () => {
+  const teamSize = (count: number): EvalSignal => ({
+    key: `team_size:${count}`,
+    type: "team_size",
+    step: "facts",
+    strength: "medium",
+    url: "https://loman.example/about",
+    observedAt: "2026-11-30T00:00:00Z",
+    firstSeenAt: "2026-11-30T00:00:00Z",
+    value: { count, provider: "site", sources: ["https://loman.example/about"] },
+  });
+  const rule = (filter: string): Rule => ({ ...soc2, filter });
+
+  test("a team size filter on the count evaluates", () => {
+    const over50 = rule(`s.type == "team_size" && s.value.count > 50`);
+    expect(evaluate([over50], [teamSize(80)]).matches).toHaveLength(1);
+    expect(evaluate([over50], [teamSize(20)]).matches).toHaveLength(0);
+  });
+
+  test("a leader role filter evaluates", () => {
+    const leader: EvalSignal = {
+      ...teamSize(1),
+      key: "leader:ada lovelace",
+      type: "leader",
+      value: {
+        name: "Ada Lovelace",
+        role: "founder",
+        provider: "site",
+        sources: ["https://loman.example/about"],
+      },
+    };
+    expect(evaluate([rule(`s.value.role == "founder"`)], [leader]).matches).toHaveLength(1);
+  });
+
+  test("the company HQ country is a fact field", () => {
+    const fact: Rule = {
+      kind: "fact",
+      id: "de",
+      label: "DE",
+      expr: `company.hqCountry == "DE"`,
+      effect: { points: 10 },
+    };
+    expect(evaluate([fact], [], { hqCountry: "DE" }).score).toBe(10);
+    expect(evaluate([fact], [], { hqCountry: "PT" }).score).toBe(0);
   });
 });
 

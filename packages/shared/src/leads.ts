@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { RegionSchema, TeamSizeBandSchema } from "./facts";
+import { CompanyFactsSchema, RegionSchema, TeamSizeBandSchema } from "./facts";
 import { LeadStatusSchema, LifecycleSegmentSchema, VerdictSchema } from "./lifecycle";
 import { numberBetween } from "./numbers";
 import { pageSchema } from "./pagination";
@@ -117,6 +117,7 @@ export type ServiceEvaluationView = z.infer<typeof ServiceEvaluationViewSchema>;
 
 export const LeadDetailSchema = z.object({
   company: CompanyDetailSchema,
+  facts: CompanyFactsSchema,
   status: LeadStatusSchema,
   statusReason: StatusReasonSchema,
   statusAt: z.iso.datetime(),

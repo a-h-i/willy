@@ -4,10 +4,12 @@ import type { Db } from "../src/db/client";
 import {
   companies,
   companyPages,
+  companySources,
   services,
   signalFirstSeen,
   signalFlags,
   signals,
+  sources,
 } from "../src/db/schema";
 import { buildDossier } from "../src/qualify/dossier";
 import { evaluateCompany } from "../src/rules/evaluate";
@@ -217,6 +219,48 @@ describe("buildDossier", () => {
     const dossier = await dossierOf(companyId, serviceId);
 
     expect(dossier.signals.map((s) => s.key)).toEqual([signalKey(fromHttp)]);
+  });
+
+  test("the company facts are the merged facts and fact signals carry s refs", async () => {
+    const serviceId = await createService();
+    const companyId = await createCompany();
+    const [source] = await db
+      .insert(sources)
+      .values({
+        kind: "yc",
+        name: "yc",
+        config: {},
+        filters: {
+          maxTeamSize: null,
+          regionsInclude: [],
+          regionsExclude: [],
+          maxAgeDays: null,
+          excludeStatuses: [],
+        },
+      })
+      .returning({ id: sources.id });
+    if (!source) throw new Error("source not created");
+    await db.insert(companySources).values({
+      companyId,
+      sourceId: source.id,
+      facts: { teamSize: 12 },
+      sourceUrl: "https://yc.example/wagner",
+    });
+    const size: Signal = {
+      step: "facts",
+      type: "team_size",
+      value: { count: 2000, provider: "wikidata", sources: ["https://wikidata.example/Q1"] },
+      url: "https://wikidata.example/Q1",
+      strength: "medium",
+      observedAt: minutesBefore(1),
+    };
+    await storeSignals(companyId, [size]);
+
+    const dossier = await dossierOf(companyId, serviceId);
+
+    expect(dossier.company.facts.teamSize).toBe(2000);
+    expect(dossier.company.sourceFacts).toEqual([{ source: "yc", facts: { teamSize: 12 } }]);
+    expect(dossier.signals.map((s) => [s.ref, s.type])).toEqual([["s1", "team_size"]]);
   });
 
   test("pages carry refs p1…", async () => {

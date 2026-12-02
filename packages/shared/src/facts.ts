@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { CandidateFacts } from "./companies";
+import { FACT_SIGNAL_TYPES, type Signal } from "./signals";
 
 export const RegionSchema = z.enum(["europe", "us_canada", "remote", "other"]);
 export type Region = z.infer<typeof RegionSchema>;
@@ -9,6 +10,10 @@ export const CompanyFactsSchema = z.object({
   region: RegionSchema.optional(),
   isHiring: z.boolean().optional(),
   foundedYear: z.number().int().optional(),
+  hqCountry: z
+    .string()
+    .regex(/^[A-Z]{2}$/)
+    .optional(),
 });
 export type CompanyFacts = z.infer<typeof CompanyFactsSchema>;
 
@@ -56,6 +61,7 @@ const US_CANADA = new Set([
   "usa",
   "us",
   "canada",
+  "ca",
   "america / canada",
 ]);
 
@@ -81,18 +87,45 @@ export function regionOf(facts: CandidateFacts): Region | undefined {
   );
 }
 
-/** Merges the facts of every source of one company. */
-export function companyFacts(sources: { facts: CandidateFacts }[]): CompanyFacts {
+/** The region of an ISO country code. */
+export function regionOfCountry(code: string): Region {
+  return classify(code) ?? "other";
+}
+
+type PickSignal<S> = S extends Signal ? Pick<S, "type" | "value"> : never;
+export type FactSignal = PickSignal<Extract<Signal, { type: (typeof FACT_SIGNAL_TYPES)[number] }>>;
+
+/** The fact signals among a company's signals. */
+export function factSignalsOf(list: { type: string; value: unknown }[]): FactSignal[] {
+  return list.filter((s): s is FactSignal =>
+    (FACT_SIGNAL_TYPES as readonly string[]).includes(s.type),
+  );
+}
+
+/** Merges the facts of every source of one company; fact signals win over the source columns. */
+export function companyFacts(
+  sources: { facts: CandidateFacts }[],
+  factSignals: FactSignal[] = [],
+): CompanyFacts {
   const out: CompanyFacts = {};
-  const sizes = sources.flatMap((s) => (s.facts.teamSize === undefined ? [] : [s.facts.teamSize]));
-  if (sizes.length) out.teamSize = Math.max(...sizes);
+  const sizes = factSignals.flatMap((f) => (f.type === "team_size" ? [f.value.count] : []));
+  const sourceSizes = sources.flatMap((s) =>
+    s.facts.teamSize === undefined ? [] : [s.facts.teamSize],
+  );
+  const size = sizes.length ? sizes : sourceSizes;
+  if (size.length) out.teamSize = Math.max(...size);
+  const hq = factSignals.find((f) => f.type === "headquarters");
+  if (hq?.type === "headquarters") out.hqCountry = hq.value.country;
   const region = bestRegion(sources.map((s) => regionOf(s.facts)));
   if (region) out.region = region;
+  else if (out.hqCountry) out.region = regionOfCountry(out.hqCountry);
   const hiring = sources.flatMap((s) => (s.facts.isHiring === undefined ? [] : [s.facts.isHiring]));
   if (hiring.length) out.isHiring = hiring.some(Boolean);
-  const years = sources.flatMap((s) =>
+  const signalYears = factSignals.flatMap((f) => (f.type === "founded" ? [f.value.year] : []));
+  const batchYears = sources.flatMap((s) =>
     s.facts.batch && s.facts.postedAt ? [new Date(s.facts.postedAt).getUTCFullYear()] : [],
   );
+  const years = signalYears.length ? signalYears : batchYears;
   if (years.length) out.foundedYear = Math.min(...years);
   return out;
 }

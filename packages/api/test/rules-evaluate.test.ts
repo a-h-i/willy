@@ -5,17 +5,21 @@ import { eq, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import {
   companies,
+  companySources,
   leads,
   ruleResults,
   services,
   signalFirstSeen,
   signalFlags,
   signals,
+  sources,
 } from "../src/db/schema";
 import { claim, complete, enqueue } from "../src/jobs/queue";
+import { setFlag } from "../src/leads/actions";
 import { evaluateCompany, evaluationInputs } from "../src/rules/evaluate";
 import { sweepRules } from "../src/rules/sweep";
 import { updateService } from "../src/services/repo";
+import { STARTER_RULES } from "../src/services/seed";
 import { createWorkerToken } from "../src/workers/tokens";
 import { applierOf, captureLogs, resetDb, testDb } from "./helpers";
 
@@ -236,6 +240,119 @@ describe("evaluateCompany", () => {
       userActedAt: decidedAt,
       rulesEvaluatedAt: t,
     });
+  });
+});
+
+const TEAM_OVER_50 = STARTER_RULES["production-readiness"]?.rules ?? [];
+
+function teamSize(count: number, extra: { min?: number; max?: number } = {}): Signal {
+  return {
+    step: "facts",
+    type: "team_size",
+    value: { count, ...extra, provider: "site", sources: ["https://loman.example/about"] },
+    url: "https://loman.example/about",
+    strength: "medium",
+    observedAt: "2026-12-01T09:00:00.000Z",
+  };
+}
+
+/** A company whose one source reports the given team size. */
+async function companyWithSourceSize(size: number) {
+  const loman = await createCompany("loman.example", "Loman Brothers");
+  const [source] = await db
+    .insert(sources)
+    .values({
+      kind: "yc",
+      name: "yc",
+      config: {},
+      filters: {
+        maxTeamSize: null,
+        regionsInclude: [],
+        regionsExclude: [],
+        maxAgeDays: null,
+        excludeStatuses: [],
+      },
+    })
+    .returning({ id: sources.id });
+  if (!source) throw new Error("source not created");
+  await db.insert(companySources).values({
+    companyId: loman.id,
+    sourceId: source.id,
+    facts: { teamSize: size },
+    sourceUrl: "https://yc.example/loman",
+  });
+  return loman;
+}
+
+describe("fact signals", () => {
+  test("a team_size signal over 50 disqualifies through the starter rule", async () => {
+    const svc = await createService(service("starter", TEAM_OVER_50));
+    const loman = await companyWithSourceSize(12);
+    await storeSignals(loman.id, [teamSize(2000)]);
+
+    await evaluate(loman.id);
+
+    expect(await resultsOf(loman.id)).toEqual([{ serviceId: svc, score: 0, passed: false }]);
+    const [result] = await db.select().from(ruleResults).where(eq(ruleResults.companyId, loman.id));
+    expect(result?.disqualified).toBe(true);
+  });
+
+  test("a published range 11-50 is not over 50 and 51-200 is", async () => {
+    await createService(service("starter", TEAM_OVER_50));
+    const small = await companyWithSourceSize(12);
+    await storeSignals(small.id, [teamSize(50, { min: 11, max: 50 })]);
+    const [big] = await db
+      .insert(companies)
+      .values({ domain: "big.example", name: "Big" })
+      .returning();
+    if (!big) throw new Error("company not created");
+    await storeSignals(big.id, [teamSize(200, { min: 51, max: 200 })]);
+
+    await evaluate(small.id);
+    await evaluate(big.id);
+
+    const disqualified = async (id: string) =>
+      (await db.select().from(ruleResults).where(eq(ruleResults.companyId, id)))[0]?.disqualified;
+    expect(await disqualified(small.id)).toBe(false);
+    expect(await disqualified(big.id)).toBe(true);
+  });
+
+  test("flagging the team size falls back to the source column and re-evaluates", async () => {
+    await createService(service("starter", TEAM_OVER_50));
+    const loman = await companyWithSourceSize(12);
+    await storeSignals(loman.id, [teamSize(2000)]);
+    await evaluate(loman.id);
+    const disqualified = async () =>
+      (await db.select().from(ruleResults).where(eq(ruleResults.companyId, loman.id)))[0]
+        ?.disqualified;
+    expect(await disqualified()).toBe(true);
+
+    await setFlag(db, loman.id, signalKey(teamSize(2000)), true, t);
+
+    expect(await disqualified()).toBe(false);
+    expect((await evaluationInputs(db, loman.id)).facts.teamSize).toBe(12);
+  });
+
+  test("a flagged team size does not hide a different value found later", async () => {
+    const loman = await companyWithSourceSize(12);
+    await storeSignals(loman.id, [teamSize(2000)]);
+    await setFlag(db, loman.id, signalKey(teamSize(2000)), true, t);
+    await db.delete(signals).where(eq(signals.companyId, loman.id));
+
+    await storeSignals(loman.id, [teamSize(40)]);
+
+    expect((await evaluationInputs(db, loman.id)).facts.teamSize).toBe(40);
+  });
+
+  test("the same value found again stays flagged", async () => {
+    const loman = await companyWithSourceSize(12);
+    await storeSignals(loman.id, [teamSize(2000)]);
+    await setFlag(db, loman.id, signalKey(teamSize(2000)), true, t);
+    await db.delete(signals).where(eq(signals.companyId, loman.id));
+
+    await storeSignals(loman.id, [teamSize(2000)]);
+
+    expect((await evaluationInputs(db, loman.id)).facts.teamSize).toBe(12);
   });
 });
 

@@ -26,6 +26,18 @@ const SIGNAL_VALUE_FIELDS: FieldTable = {
   publicRepos: "int",
   languages: "list<string>",
   repo: "string",
+  count: "int",
+  min: "int",
+  max: "int",
+  asOf: "string",
+  country: "string",
+  city: "string",
+  year: "int",
+  role: "string",
+  author: "string",
+  platform: "string",
+  publishedAt: "string",
+  sources: "list<string>",
 };
 
 const SIGNAL_FIELDS: FieldTable = {
@@ -42,6 +54,7 @@ const COMPANY_FIELDS: FieldTable = {
   region: "string",
   isHiring: "bool",
   foundedYear: "int",
+  hqCountry: "string",
 };
 
 const LIMITS = { maxAstNodes: 1000, maxDepth: 50, maxListElements: 200 };

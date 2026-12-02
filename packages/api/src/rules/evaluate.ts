@@ -1,4 +1,10 @@
-import { type CompanyFacts, companyFacts, type EnrichStep, type Rule } from "@willy/shared";
+import {
+  type CompanyFacts,
+  companyFacts,
+  type EnrichStep,
+  factSignalsOf,
+  type Rule,
+} from "@willy/shared";
 import { type EvalSignal, evaluateRules } from "@willy/shared/cel";
 import { and, asc, desc, eq, isNotNull, notInArray, sql } from "drizzle-orm";
 import {
@@ -78,9 +84,10 @@ export async function evaluationInputs(db: DbOrTx, companyId: string): Promise<E
     .select({ facts: companySources.facts })
     .from(companySources)
     .where(eq(companySources.companyId, companyId));
+  const unflagged = await unflaggedSignals(db, companyId);
   return {
-    signals: await unflaggedSignals(db, companyId),
-    facts: companyFacts(sources),
+    signals: unflagged,
+    facts: companyFacts(sources, factSignalsOf(unflagged)),
     completed: await completedSteps(db, companyId),
     services: await db
       .select({

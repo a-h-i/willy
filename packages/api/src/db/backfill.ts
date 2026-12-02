@@ -13,6 +13,7 @@ export async function backfillSignalKeys(db: Db): Promise<number> {
         step: signals.step,
         type: signals.type,
         value: signals.value,
+        url: signals.url,
       })
       .from(signals)
       .where(isNull(signals.key))

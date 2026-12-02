@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import type { CompanyDetail } from "@willy/shared";
+import type { CompanyDetail, Signal } from "@willy/shared";
 import { useState } from "react";
 import { guarded } from "../api";
 import { useClient } from "../client-context";
@@ -7,7 +7,7 @@ import { shortDate } from "../format";
 import { Button } from "../ui/button";
 import { Card } from "../ui/card";
 import { ExternalLink } from "../ui/external-link";
-import { renderSignalValue, SIGNAL_LABELS } from "./signal-render";
+import { providerLabel, renderSignalValue, SIGNAL_LABELS } from "./signal-render";
 
 const CAPTION = "text-caption text-ink-muted";
 const GROUP =
@@ -22,6 +22,30 @@ function LinkRow({ label, children }: { label: string; children: React.ReactNode
       <span className={CAPTION}>{label}</span>
       {children}
     </div>
+  );
+}
+
+function SignalChip({ signal: s }: { signal: Signal }) {
+  const provider = providerLabel(s);
+  return (
+    <span className="inline-flex h-7 max-w-full items-center gap-2 rounded-pill bg-sunken px-3 font-mono text-evidence ring-1 ring-line ring-inset">
+      <span className="shrink-0 text-ink-muted">{SIGNAL_LABELS[s.type]}</span>
+      <span className="truncate">{renderSignalValue(s)}</span>
+      {provider && (
+        <>
+          <span className="shrink-0 font-sans text-caption text-ink-muted">{provider}</span>
+          <ExternalLink
+            href={s.url}
+            label={`Source of ${SIGNAL_LABELS[s.type]} ${renderSignalValue(s)}`}
+          >
+            source
+          </ExternalLink>
+        </>
+      )}
+      <time dateTime={s.observedAt} className="shrink-0 font-sans text-caption text-ink-muted">
+        {shortDate(s.observedAt)}
+      </time>
+    </span>
   );
 }
 
@@ -69,20 +93,8 @@ export function SignalsAndLinks({ company }: { company: CompanyDetail }) {
           <span className={`${CAPTION} leading-7`}>{g.step}</span>
           <div className="flex min-w-0 flex-wrap gap-2">
             {g.signals.map((s, i) => (
-              <span
-                // biome-ignore lint/suspicious/noArrayIndexKey: signals can repeat
-                key={i}
-                className="inline-flex h-7 max-w-full items-center gap-2 rounded-pill bg-sunken px-3 font-mono text-evidence ring-1 ring-line ring-inset"
-              >
-                <span className="shrink-0 text-ink-muted">{SIGNAL_LABELS[s.type]}</span>
-                <span className="truncate">{renderSignalValue(s)}</span>
-                <time
-                  dateTime={s.observedAt}
-                  className="shrink-0 font-sans text-caption text-ink-muted"
-                >
-                  {shortDate(s.observedAt)}
-                </time>
-              </span>
+              // biome-ignore lint/suspicious/noArrayIndexKey: signals can repeat
+              <SignalChip key={i} signal={s} />
             ))}
           </div>
         </div>

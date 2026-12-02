@@ -2,12 +2,14 @@ import {
   type CompanyFacts,
   citationLabels,
   companyFacts,
+  FACT_SIGNAL_TYPES,
   type Factor,
+  factSignalsOf,
   type LeadStatus,
   type Verdict,
   type Why,
 } from "@willy/shared";
-import { and, desc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import {
   type CitationSnapshot,
@@ -76,7 +78,7 @@ function group<T>(rows: T[], keyOf: (row: T) => string): Map<string, T[]> {
 export async function loadCompanies(db: DbOrTx, ids?: string[]): Promise<CompanyData[]> {
   if (ids?.length === 0) return [];
   const scoped = (column: PgColumn) => (ids ? inArray(column, ids) : undefined);
-  const [rows, results, currentFits, flags, firstSeen, links] = await Promise.all([
+  const [rows, results, currentFits, flags, firstSeen, links, factRows] = await Promise.all([
     db
       .select({ company: companies, lead: leads })
       .from(companies)
@@ -100,7 +102,20 @@ export async function loadCompanies(db: DbOrTx, ids?: string[]): Promise<Company
       .innerJoin(sources, eq(sources.id, companySources.sourceId))
       .where(scoped(companySources.companyId))
       .orderBy(desc(sources.weight), sources.name),
+    db
+      .select({ companyId: signals.companyId, type: signals.type, value: signals.value })
+      .from(signals)
+      .where(
+        and(
+          scoped(signals.companyId),
+          inArray(signals.type, [...FACT_SIGNAL_TYPES]),
+          isNotNull(signals.key),
+          sql`NOT EXISTS (SELECT 1 FROM ${signalFlags} WHERE ${signalFlags.companyId} = ${signals.companyId} AND ${signalFlags.signalKey} = ${signals.key})`,
+        ),
+      )
+      .orderBy(asc(signals.key), desc(signals.observedAt)),
   ]);
+  const factsBy = group(factRows, (r) => r.companyId);
   const resultsBy = group(results, (r) => r.companyId);
   const fitsBy = group(currentFits, (f) => f.companyId);
   const flagsBy = group(flags, (f) => f.companyId);
@@ -120,7 +135,10 @@ export async function loadCompanies(db: DbOrTx, ids?: string[]): Promise<Company
     fits: fitsBy.get(company.id) ?? [],
     flagged: new Set((flagsBy.get(company.id) ?? []).map((f) => f.signalKey)),
     firstSeen: new Map((seenBy.get(company.id) ?? []).map((s) => [s.key, s.firstSeenAt])),
-    facts: companyFacts(linksBy.get(company.id) ?? []),
+    facts: companyFacts(
+      linksBy.get(company.id) ?? [],
+      factSignalsOf(factsBy.get(company.id) ?? []),
+    ),
     sources: (linksBy.get(company.id) ?? []).map((l) => ({ name: l.name, weight: l.weight })),
     labels: new Map(),
   }));
