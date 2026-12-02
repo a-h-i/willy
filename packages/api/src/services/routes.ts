@@ -2,6 +2,7 @@ import { createRoute, z } from "@hono/zod-openapi";
 import {
   RulePreviewRequestSchema,
   ServiceEvaluationViewSchema,
+  ServicePatchSchema,
   ServiceRequalifyResultSchema,
   ServiceSchema,
   ServicesBundleSchema,
@@ -17,8 +18,8 @@ import {
   deleteService,
   importServices,
   listServices,
+  patchService,
   ServiceSlugTakenError,
-  updateService,
 } from "./repo";
 
 /** The checker's complaints about a service's rules, as an `invalid_rule` body, or null when they pass. */
@@ -60,12 +61,12 @@ const createServiceRoute = createRoute({
   },
 });
 
-const updateRoute = createRoute({
-  method: "put",
+const patchRoute = createRoute({
+  method: "patch",
   path: "/services/{slug}",
   request: {
     params: SlugParamsSchema,
-    body: { content: { "application/json": { schema: ServiceSchema } }, required: true },
+    body: { content: { "application/json": { schema: ServicePatchSchema } }, required: true },
   },
   responses: {
     200: { description: "Updated", content: { "application/json": { schema: ServiceSchema } } },
@@ -184,21 +185,12 @@ export function serviceRoutes(db: Db, now: () => Date = () => new Date()) {
       return c.json(imported, 200);
     })
 
-    .openapi(updateRoute, async (c) => {
+    .openapi(patchRoute, async (c) => {
       const { slug } = c.req.valid("param");
-      const body = c.req.valid("json");
-      if (body.slug !== slug) {
-        return c.json(
-          {
-            error: "invalid_request" as const,
-            issues: [{ path: ["slug"], message: "slug in body must match the path" }],
-          },
-          400,
-        );
-      }
-      const invalid = ruleIssues(body.rules);
+      const patch = c.req.valid("json");
+      const invalid = patch.rules ? ruleIssues(patch.rules) : null;
       if (invalid) return c.json(invalid, 400);
-      const updated = await updateService(db, slug, body);
+      const updated = await patchService(db, slug, patch);
       if (!updated) return c.json({ error: "not_found" }, 404);
       await bumpRankEpoch(db, now());
       return c.json(updated, 200);

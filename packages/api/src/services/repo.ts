@@ -1,4 +1,4 @@
-import type { Service } from "@willy/shared";
+import type { Service, ServicePatch } from "@willy/shared";
 import { asc, desc, eq, type SQL, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { services } from "../db/schema";
@@ -55,11 +55,28 @@ export async function createService(db: Db, input: Service): Promise<Service> {
   }
 }
 
-export async function updateService(db: Db, slug: string, input: Service): Promise<Service | null> {
+/** `rulesUpdatedAt` moved to `now` when a sent rules, threshold or active value differs from the stored one. */
+function patchRulesUpdatedAt(patch: ServicePatch, now: Date): SQL {
+  const changed = [
+    patch.rules !== undefined &&
+      sql`${services.rules} IS DISTINCT FROM ${JSON.stringify(patch.rules)}::jsonb`,
+    patch.llmThreshold !== undefined && sql`${services.llmThreshold} <> ${patch.llmThreshold}`,
+    patch.active !== undefined && sql`${services.active} <> ${patch.active}`,
+  ].filter((c): c is SQL => c !== false);
+  if (changed.length === 0) return sql`${services.rulesUpdatedAt}`;
+  return sql`CASE WHEN ${sql.join(changed, sql` OR `)}
+    THEN ${now.toISOString()}::timestamptz ELSE ${services.rulesUpdatedAt} END`;
+}
+
+export async function patchService(
+  db: Db,
+  slug: string,
+  patch: ServicePatch,
+): Promise<Service | null> {
   const now = new Date();
   const [row] = await db
     .update(services)
-    .set({ ...input, rulesUpdatedAt: rulesUpdatedAt(input, now), updatedAt: now })
+    .set({ ...patch, rulesUpdatedAt: patchRulesUpdatedAt(patch, now), updatedAt: now })
     .where(eq(services.slug, slug))
     .returning();
   return row ? toService(row) : null;

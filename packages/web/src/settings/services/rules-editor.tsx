@@ -1,11 +1,12 @@
+import * as Collapsible from "@radix-ui/react-collapsible";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   type CompanyList,
   type Rule,
   type Service,
   type ServiceEvaluationView,
+  ServicePatchSchema,
   type ServiceRequalifyResult,
-  ServiceSchema,
 } from "@willy/shared";
 import { checkExpression } from "@willy/shared/cel";
 import { type ReactNode, type SubmitEvent, useEffect, useId, useRef, useState } from "react";
@@ -14,14 +15,16 @@ import { useClient } from "../../client-context";
 import { Button } from "../../ui/button";
 import {
   Field,
+  FieldGrid,
   Form,
-  FormActions,
   FormErrors,
   NumberInput,
+  ReadField,
   Select,
   TextInput,
 } from "../../ui/field";
 import { type FormIssue, useProblems } from "../../ui/form-problems";
+import { EditBar, useEditFocus } from "./edit-bar";
 import {
   type Draft,
   EXAMPLE_FACT,
@@ -30,6 +33,9 @@ import {
   newId,
   RULE_ERROR_KEYS,
   RuleCard,
+  type RulesDraft,
+  rulesDirty,
+  toRulesDraft,
 } from "./rule-fields";
 import { RuleHelp } from "./rule-help";
 
@@ -78,17 +84,24 @@ function Block({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-/** Edits a service's rules and LLM threshold in place, then tests them against a company and re-qualifies leads. */
-export function RulesEditor({ service, onClose }: { service: Service; onClose: () => void }) {
+/** The Rules tab: threshold and rules read-only until Edit, with the rule test and re-qualify in a collapsed section. */
+export function RulesEditor({
+  service,
+  draft,
+  setDraft,
+  onDelete,
+}: {
+  service: Service;
+  draft: RulesDraft | null;
+  setDraft: (draft: RulesDraft | null) => void;
+  onDelete: () => void;
+}) {
   const client = useClient();
   const queryClient = useQueryClient();
-  const [rules, setRules] = useState<Rule[]>(service.rules);
-  const [threshold, setThreshold] = useState(String(service.llmThreshold));
+  const editing = draft !== null;
+  const rules = draft?.rules ?? service.rules;
+  const threshold = draft?.threshold ?? String(service.llmThreshold);
   const [saved, setSaved] = useState(false);
-  const [baseline, setBaseline] = useState({
-    rules: service.rules,
-    threshold: String(service.llmThreshold),
-  });
   const [companyQuery, setCompanyQuery] = useState("");
   const [companyId, setCompanyId] = useState("");
   const [preview, setPreview] = useState<ServiceEvaluationView | null>(null);
@@ -100,7 +113,7 @@ export function RulesEditor({ service, onClose }: { service: Service; onClose: (
     ...rules.flatMap((_, i) => RULE_ERROR_KEYS.map((k) => `rules.${i}.${k}`)),
   ]);
 
-  const root = useRef<HTMLDivElement>(null);
+  const root = useEditFocus(editing);
   const addRule = useRef<HTMLButtonElement>(null);
   const focusAfterRemove = useRef<number | null>(null);
   useEffect(() => {
@@ -111,8 +124,7 @@ export function RulesEditor({ service, onClose }: { service: Service; onClose: (
     (next?.querySelector<HTMLElement>("select, input, textarea") ?? addRule.current)?.focus();
   });
 
-  const dirty =
-    JSON.stringify(rules) !== JSON.stringify(baseline.rules) || threshold !== baseline.threshold;
+  const dirty = rulesDirty(service, draft);
 
   const companies = useQuery({
     queryKey: ["companies", "picker", companyQuery],
@@ -122,10 +134,10 @@ export function RulesEditor({ service, onClose }: { service: Service; onClose: (
       ),
   });
 
+  const update = (change: Partial<RulesDraft>) => draft && setDraft({ ...draft, ...change });
+
   function validate() {
-    setSaved(false);
-    const parsed = ServiceSchema.safeParse({
-      ...service,
+    const parsed = ServicePatchSchema.safeParse({
       rules,
       llmThreshold: threshold.trim() === "" ? Number.NaN : Number(threshold),
     });
@@ -138,18 +150,22 @@ export function RulesEditor({ service, onClose }: { service: Service; onClose: (
       return null;
     }
     problems.clear();
-    return parsed.data;
+    return {
+      rules: parsed.data.rules ?? rules,
+      llmThreshold: parsed.data.llmThreshold ?? Number(threshold),
+    };
   }
 
   const save = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!draft) return;
     return guarded(
       async () => {
         const next = validate();
         if (!next) return;
-        const res = await client.services[":slug"].$put({
+        const res = await client.services[":slug"].$patch({
           param: { slug: service.slug },
-          json: next,
+          json: { rules: next.rules, llmThreshold: next.llmThreshold },
         });
         if (!res.ok) {
           const issues = await issuesOf(res);
@@ -157,9 +173,9 @@ export function RulesEditor({ service, onClose }: { service: Service; onClose: (
             ? problems.issues(issues)
             : problems.reject("Could not save the rules.");
         }
-        setSaved(true);
-        setBaseline({ rules, threshold: String(next.llmThreshold) });
         await queryClient.invalidateQueries({ queryKey: ["services"] });
+        setDraft(null);
+        setSaved(true);
       },
       (msg) => problems.reject(msg),
     );
@@ -195,10 +211,10 @@ export function RulesEditor({ service, onClose }: { service: Service; onClose: (
 
   const add = (rule: Draft<Rule>) => {
     problems.clear();
-    setRules((cur) => [...cur, { ...rule, id: newId(cur) } as Rule]);
+    update({ rules: [...rules, { ...rule, id: newId(rules) } as Rule] });
   };
   const replace = (index: number, rule: Rule) =>
-    setRules((cur) => cur.map((r, i) => (i === index ? rule : r)));
+    update({ rules: rules.map((r, i) => (i === index ? rule : r)) });
   const errorsOf = (index: number) =>
     Object.fromEntries(
       RULE_ERROR_KEYS.flatMap((k) => {
@@ -208,80 +224,167 @@ export function RulesEditor({ service, onClose }: { service: Service; onClose: (
     );
 
   return (
-    <div ref={root} className="flex max-w-[560px] flex-col gap-6">
-      <Form aria-label={`Rules for ${service.name}`} onSubmit={save}>
-        <RuleHelp />
-        <Field label="LLM threshold" error={problems.fields.llmThreshold}>
-          <NumberInput value={threshold} onChange={(e) => setThreshold(e.target.value)} />
-        </Field>
-        {rules.map((rule, i) => (
-          <RuleCard
-            key={rule.id}
-            rule={rule}
-            position={i + 1}
-            errors={errorsOf(i)}
-            onChange={(next) => replace(i, next)}
-            onRemove={() => {
-              problems.clear();
-              focusAfterRemove.current = i;
-              setRules((cur) => cur.filter((_, j) => j !== i));
-            }}
+    <div ref={root}>
+      <Form wide aria-label={`Rules for ${service.name}`} onSubmit={save} className="gap-0">
+        <div className="flex flex-col gap-6 p-6">
+          <RuleHelp />
+          <FieldGrid>
+            {editing ? (
+              <Field label="LLM threshold" error={problems.fields.llmThreshold}>
+                <NumberInput
+                  className="font-mono"
+                  value={threshold}
+                  onChange={(e) => update({ threshold: e.target.value })}
+                />
+              </Field>
+            ) : (
+              <ReadField label="LLM threshold" mono>
+                {threshold}
+              </ReadField>
+            )}
+          </FieldGrid>
+          {rules.map((rule, i) => (
+            <RuleCard
+              key={rule.id}
+              rule={rule}
+              position={i + 1}
+              errors={errorsOf(i)}
+              editing={editing}
+              onChange={(next) => replace(i, next)}
+              onRemove={() => {
+                problems.clear();
+                focusAfterRemove.current = i;
+                update({ rules: rules.filter((_, j) => j !== i) });
+              }}
+            />
+          ))}
+          <FormErrors lines={problems.lines} attempt={problems.attempt} />
+          <TestTool
+            companyQuery={companyQuery}
+            setCompanyQuery={setCompanyQuery}
+            companyId={companyId}
+            setCompanyId={setCompanyId}
+            companies={companies.data}
+            onTest={runPreview}
+            testError={testError}
+            preview={preview}
+            dirty={dirty}
+            onRequalify={requalify}
+            requalifyError={requalifyError}
+            requalified={requalified}
           />
-        ))}
-        <div className="flex flex-wrap gap-2">
-          <Button
-            ref={addRule}
-            onClick={() => add({ kind: "fact", label: "", expr: "", effect: { points: 10 } })}
-          >
-            Add rule
-          </Button>
-          <Button onClick={() => add(EXAMPLE_SIGNAL)}>Insert example signal rule</Button>
-          <Button onClick={() => add(EXAMPLE_FACT)}>Insert example fact rule</Button>
         </div>
-        <FormErrors lines={problems.lines} attempt={problems.attempt} />
-        <FormActions status={saved ? "Saved" : ""}>
-          <Button type="submit">Save</Button>
-          <Button onClick={onClose}>Close</Button>
-        </FormActions>
+        <EditBar
+          editing={editing}
+          editLabel={`Edit rules of ${service.name}`}
+          deleteLabel={`Delete service ${service.name}`}
+          status={saved && !editing ? "Saved" : ""}
+          extra={
+            <>
+              <Button
+                size="sm"
+                ref={addRule}
+                onClick={() => add({ kind: "fact", label: "", expr: "", effect: { points: 10 } })}
+              >
+                Add rule
+              </Button>
+              <Button size="sm" onClick={() => add(EXAMPLE_SIGNAL)}>
+                Insert example signal rule
+              </Button>
+              <Button size="sm" onClick={() => add(EXAMPLE_FACT)}>
+                Insert example fact rule
+              </Button>
+            </>
+          }
+          onEdit={() => {
+            problems.clear();
+            setSaved(false);
+            setDraft(toRulesDraft(service));
+          }}
+          onCancel={() => {
+            problems.clear();
+            setDraft(null);
+          }}
+          onDelete={onDelete}
+        />
       </Form>
-
-      <Block title="Test against a company">
-        <Field label="Find company">
-          <TextInput value={companyQuery} onChange={(e) => setCompanyQuery(e.target.value)} />
-        </Field>
-        <Field label="Company">
-          <Select value={companyId} onChange={(e) => setCompanyId(e.target.value)}>
-            <option value="">Choose…</option>
-            {companies.data?.items.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name} ({c.domain})
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <div className="flex flex-wrap items-center gap-3">
-          <Button disabled={companyId === ""} onClick={runPreview}>
-            Test against company
-          </Button>
-        </div>
-        <FormErrors lines={testError ? [testError] : []} />
-        <div role="status" className="empty:hidden">
-          {preview && <PreviewResult result={preview} />}
-        </div>
-      </Block>
-
-      <Block title="Saved rules on existing leads">
-        <div className="flex flex-wrap items-center gap-3">
-          <Button disabled={dirty} onClick={requalify}>
-            Re-qualify affected leads
-          </Button>
-          {dirty && <span className="text-caption text-ink-muted">Save the rules first</span>}
-        </div>
-        <FormErrors lines={requalifyError ? [requalifyError] : []} />
-        <p role="status" className="m-0 text-caption text-ink-muted empty:hidden">
-          {requalified}
-        </p>
-      </Block>
     </div>
+  );
+}
+
+function TestTool({
+  companyQuery,
+  setCompanyQuery,
+  companyId,
+  setCompanyId,
+  companies,
+  onTest,
+  testError,
+  preview,
+  dirty,
+  onRequalify,
+  requalifyError,
+  requalified,
+}: {
+  companyQuery: string;
+  setCompanyQuery: (q: string) => void;
+  companyId: string;
+  setCompanyId: (id: string) => void;
+  companies: CompanyList | undefined;
+  onTest: () => void;
+  testError: string | null;
+  preview: ServiceEvaluationView | null;
+  dirty: boolean;
+  onRequalify: () => void;
+  requalifyError: string | null;
+  requalified: string | null;
+}) {
+  return (
+    <Collapsible.Root className="flex flex-col gap-3">
+      <Collapsible.Trigger asChild>
+        <Button size="sm" className="self-start">
+          Test the rules against a company
+        </Button>
+      </Collapsible.Trigger>
+      <Collapsible.Content className="flex flex-col gap-4">
+        <Block title="Test against a company">
+          <Field label="Find company">
+            <TextInput value={companyQuery} onChange={(e) => setCompanyQuery(e.target.value)} />
+          </Field>
+          <Field label="Company">
+            <Select value={companyId} onChange={(e) => setCompanyId(e.target.value)}>
+              <option value="">Choose…</option>
+              {companies?.items.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name} ({c.domain})
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button disabled={companyId === ""} onClick={onTest}>
+              Test against company
+            </Button>
+          </div>
+          <FormErrors lines={testError ? [testError] : []} />
+          <div role="status" className="empty:hidden">
+            {preview && <PreviewResult result={preview} />}
+          </div>
+        </Block>
+
+        <Block title="Saved rules on existing leads">
+          <div className="flex flex-wrap items-center gap-3">
+            <Button disabled={dirty} onClick={onRequalify}>
+              Re-qualify affected leads
+            </Button>
+            {dirty && <span className="text-caption text-ink-muted">Save the rules first</span>}
+          </div>
+          <FormErrors lines={requalifyError ? [requalifyError] : []} />
+          <p role="status" className="m-0 text-caption text-ink-muted empty:hidden">
+            {requalified}
+          </p>
+        </Block>
+      </Collapsible.Content>
+    </Collapsible.Root>
   );
 }

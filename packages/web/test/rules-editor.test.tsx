@@ -3,6 +3,8 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Service } from "@willy/shared";
 import { checkExpression } from "@willy/shared/cel";
+import { useState } from "react";
+import { type RulesDraft, toRulesDraft } from "../src/settings/services/rule-fields";
 import { RulesEditor } from "../src/settings/services/rules-editor";
 import { renderWithClient, reply } from "./helpers";
 
@@ -59,7 +61,7 @@ function fakeClient(overrides: Record<string, unknown> = {}) {
     },
     services: {
       ":slug": {
-        $put: mock(async () => reply(200, {})),
+        $patch: mock(async () => reply(200, {})),
         rules: {
           preview: {
             $post: mock(async () =>
@@ -93,10 +95,26 @@ function fakeClient(overrides: Record<string, unknown> = {}) {
   };
 }
 
-const render = (svc: Service, fake = fakeClient()) => {
-  renderWithClient(<RulesEditor service={svc} onClose={() => {}} />, fake);
+function Harness({
+  service: svc,
+  editing,
+  onDelete,
+}: {
+  service: Service;
+  editing: boolean;
+  onDelete: () => void;
+}) {
+  const [draft, setDraft] = useState<RulesDraft | null>(editing ? toRulesDraft(svc) : null);
+  return <RulesEditor service={svc} draft={draft} setDraft={setDraft} onDelete={onDelete} />;
+}
+
+const render = (svc: Service, fake = fakeClient(), editing = true, onDelete = () => {}) => {
+  renderWithClient(<Harness service={svc} editing={editing} onDelete={onDelete} />, fake);
   return fake;
 };
+
+const openTestTool = (user: ReturnType<typeof userEvent.setup>) =>
+  user.click(screen.getByRole("button", { name: "Test the rules against a company" }));
 
 describe("rules editor", () => {
   test("an invalid expression shows the checker message before saving and blocks save", async () => {
@@ -116,7 +134,7 @@ describe("rules editor", () => {
     ).toBeTruthy();
     expect(rule.getByLabelText("Expression").getAttribute("aria-invalid")).toBe("true");
     await user.click(screen.getByRole("button", { name: "Save" }));
-    expect(fake.services[":slug"].$put).not.toHaveBeenCalled();
+    expect(fake.services[":slug"].$patch).not.toHaveBeenCalled();
   });
 
   test("a missing rule cannot be saved without a step", async () => {
@@ -135,11 +153,11 @@ describe("rules editor", () => {
       expect(rule.getByLabelText("Steps").getAttribute("aria-invalid")).toBe("true"),
     );
     expect(document.activeElement).toBe(rule.getByLabelText("Steps"));
-    expect(fake.services[":slug"].$put).not.toHaveBeenCalled();
+    expect(fake.services[":slug"].$patch).not.toHaveBeenCalled();
 
     await user.selectOptions(rule.getByLabelText("Steps"), ["pages"]);
     await user.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(fake.services[":slug"].$put).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(fake.services[":slug"].$patch).toHaveBeenCalledTimes(1));
   });
 
   test("a valid rule saves with the service", async () => {
@@ -154,11 +172,10 @@ describe("rules editor", () => {
     await user.type(screen.getByLabelText("LLM threshold"), "30");
     await user.click(screen.getByRole("button", { name: "Save" }));
 
-    await waitFor(() => expect(fake.services[":slug"].$put).toHaveBeenCalledTimes(1));
-    expect(fake.services[":slug"].$put).toHaveBeenCalledWith({
+    await waitFor(() => expect(fake.services[":slug"].$patch).toHaveBeenCalledTimes(1));
+    expect(fake.services[":slug"].$patch).toHaveBeenCalledWith({
       param: { slug: "web-design" },
       json: {
-        ...service(),
         llmThreshold: 30,
         rules: [
           {
@@ -188,6 +205,7 @@ describe("rules editor", () => {
     const fake = render(service({ rules: [smallTeam] }));
     const user = userEvent.setup();
 
+    await openTestTool(user);
     await user.selectOptions(await screen.findByLabelText("Company"), COMPANY_ID);
     await user.click(screen.getByRole("button", { name: "Test against company" }));
 
@@ -201,7 +219,7 @@ describe("rules editor", () => {
 
   test("the API's invalid_rule issue appears on the matching rule", async () => {
     const fake = fakeClient();
-    fake.services[":slug"].$put = mock(async () =>
+    fake.services[":slug"].$patch = mock(async () =>
       reply(400, {
         error: "invalid_rule",
         issues: [{ path: ["rules", 1, "filter"], message: "Server rejects this filter" }],
@@ -230,6 +248,7 @@ describe("rules editor", () => {
     render(service(), fake);
     const user = userEvent.setup();
 
+    await openTestTool(user);
     await user.click(screen.getByRole("button", { name: "Re-qualify affected leads" }));
 
     expect(await screen.findByText("3 queued; 2 already being qualified")).toBeTruthy();
@@ -241,6 +260,7 @@ describe("rules editor", () => {
   test("re-qualify is disabled while the rules have unsaved changes", async () => {
     const fake = render(service({ rules: [smallTeam] }));
     const user = userEvent.setup();
+    await openTestTool(user);
     const button = screen.getByRole("button", { name: "Re-qualify affected leads" });
     expect((button as HTMLButtonElement).disabled).toBe(false);
 
@@ -264,7 +284,7 @@ describe("rules editor", () => {
 
   test("re-qualify is enabled after a save even when the API returns reordered rules", async () => {
     const fake = fakeClient();
-    fake.services[":slug"].$put = mock(async () =>
+    fake.services[":slug"].$patch = mock(async () =>
       reply(200, {
         ...service(),
         rules: [
@@ -288,6 +308,7 @@ describe("rules editor", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByText("Saved");
 
+    await openTestTool(user);
     const button = screen.getByRole("button", { name: "Re-qualify affected leads" });
     expect((button as HTMLButtonElement).disabled).toBe(false);
   });
@@ -301,7 +322,7 @@ describe("rules editor", () => {
     await waitFor(() =>
       expect(screen.getByLabelText("LLM threshold").getAttribute("aria-invalid")).toBe("true"),
     );
-    expect(fake.services[":slug"].$put).not.toHaveBeenCalled();
+    expect(fake.services[":slug"].$patch).not.toHaveBeenCalled();
   });
 
   test("Remove drops that rule", async () => {
@@ -316,18 +337,74 @@ describe("rules editor", () => {
     ).toHaveProperty("value", "Old site");
   });
 
-  test("Close calls onClose", async () => {
-    const onClose = mock(() => {});
-    renderWithClient(<RulesEditor service={service()} onClose={onClose} />, fakeClient());
+  test("Cancel discards the edits and returns to the read-only view", async () => {
+    render(service({ rules: [smallTeam] }));
+    const user = userEvent.setup();
 
-    await userEvent.setup().click(screen.getByRole("button", { name: "Close" }));
+    await user.type(
+      within(screen.getByRole("group", { name: "Rule 1" })).getByLabelText("Label"),
+      "!",
+    );
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
 
-    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.queryByLabelText("Label")).toBeNull();
+    expect(
+      within(screen.getByRole("group", { name: "Rule 1" })).getByText("Small team"),
+    ).toBeTruthy();
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Edit rules of Web design" }),
+    );
+  });
+
+  test("the view shows the rules as text, and Edit makes them editable with focus on the first field", async () => {
+    render(service({ rules: [smallTeam, oldSite] }), fakeClient(), false);
+    const user = userEvent.setup();
+
+    expect(screen.queryByLabelText("LLM threshold")).toBeNull();
+    const second = within(screen.getByRole("group", { name: "Rule 2" }));
+    expect(second.getByText("Old site")).toBeTruthy();
+    expect(second.getByText('s.strength == "strong"')).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Add rule" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Edit rules of Web design" }));
+
+    expect(document.activeElement).toBe(screen.getByLabelText("LLM threshold"));
+    expect(screen.getByRole("button", { name: "Add rule" })).toBeTruthy();
+  });
+
+  test("a missing rule's steps are the same list in view and edit, read-only in view", async () => {
+    const missing = {
+      ...oldSite,
+      test: { op: "missing" as const, steps: ["pages" as const] },
+    };
+    render(service({ rules: [missing] }), fakeClient(), false);
+    const user = userEvent.setup();
+
+    const view = screen.getByLabelText("Steps") as HTMLSelectElement;
+    expect(view.disabled).toBe(true);
+    expect(Array.from(view.selectedOptions, (o) => o.value)).toEqual(["pages"]);
+
+    await user.click(screen.getByRole("button", { name: "Edit rules of Web design" }));
+
+    const edit = screen.getByLabelText("Steps") as HTMLSelectElement;
+    expect(edit.disabled).toBe(false);
+    expect(Array.from(edit.selectedOptions, (o) => o.value)).toEqual(["pages"]);
+  });
+
+  test("Delete service in the bar asks the caller to delete", async () => {
+    const onDelete = mock(() => {});
+    render(service(), fakeClient(), true, onDelete);
+
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Delete service Web design" }));
+
+    expect(onDelete).toHaveBeenCalledTimes(1);
   });
 
   test("a saved failure shows a line and keeps the rules", async () => {
     const fake = fakeClient();
-    fake.services[":slug"].$put = mock(async () => reply(500, {}));
+    fake.services[":slug"].$patch = mock(async () => reply(500, {}));
     render(service({ rules: [smallTeam] }), fake);
     const user = userEvent.setup();
 
@@ -341,6 +418,7 @@ describe("rules editor", () => {
     const fake = render(service({ rules: [{ ...smallTeam, expr: "company.nope > 1" }] }));
     const user = userEvent.setup();
 
+    await openTestTool(user);
     await user.selectOptions(await screen.findByLabelText("Company"), COMPANY_ID);
     await user.click(screen.getByRole("button", { name: "Test against company" }));
 
@@ -354,14 +432,16 @@ describe("rules editor", () => {
     render(service({ rules: [smallTeam] }), fake);
     const user = userEvent.setup();
 
+    await openTestTool(user);
     await user.selectOptions(await screen.findByLabelText("Company"), COMPANY_ID);
     await user.click(screen.getByRole("button", { name: "Test against company" }));
 
     expect(await screen.findByText("Could not preview the rules.")).toBeTruthy();
   });
 
-  test("the test and re-qualify blocks have their own headings", () => {
+  test("the test and re-qualify blocks have their own headings", async () => {
     render(service());
+    await openTestTool(userEvent.setup());
 
     expect(screen.getByRole("heading", { name: "Test against a company" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Saved rules on existing leads" })).toBeTruthy();

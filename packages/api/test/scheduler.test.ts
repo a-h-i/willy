@@ -23,7 +23,7 @@ import { issueRecorder } from "../src/issues/record";
 import { enqueue } from "../src/jobs/queue";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { runSweeps, SCHEDULER_LOCK_KEY, startScheduler, tick } from "../src/scheduler";
-import { updateService } from "../src/services/repo";
+import { patchService } from "../src/services/repo";
 import { openSession } from "../src/workers/sessions";
 import { createWorkerToken } from "../src/workers/tokens";
 import { captureLogs, claimFor, IDENTIFY, resetDb, seedUser, testDb } from "./helpers";
@@ -371,7 +371,7 @@ describe("runSweeps", () => {
     await runSweeps(db, fromNow(-30_000));
     const jobsBefore = (await db.select().from(jobs)).length;
 
-    await updateService(db, "mail", {
+    await patchService(db, "mail", {
       ...MAIL,
       rules: [{ ...MX_GOOGLE, effect: { points: 10 } }],
     });

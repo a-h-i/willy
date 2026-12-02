@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, mock, test } from "bun:test";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { routeTree } from "../src/router";
 import { renderWithClient, reply, signedIn } from "./helpers";
@@ -109,6 +109,57 @@ describe("settings", () => {
     await user.click(screen.getByRole("tab", { name: "Worker tokens" }));
     await waitFor(() => expect(router.state.location.search).toEqual({ section: "workers" }));
     expect(screen.getByRole("heading", { name: "Worker tokens" })).toBeTruthy();
+  });
+
+  test("leaving Settings with unsaved service edits asks first", async () => {
+    const fake = fakeClient();
+    fake.services.$get = mock(async () =>
+      reply(200, [
+        {
+          slug: "web-design",
+          name: "Web design",
+          pitch: "",
+          priceNotes: "",
+          targetSignals: [],
+          disqualifiers: [],
+          priorityWeight: 0.5,
+          active: true,
+          rules: [],
+          llmThreshold: 25,
+        },
+      ]),
+    );
+    const { router } = renderAt("/settings?section=services", fake);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Web design" }));
+    await user.click(await screen.findByRole("button", { name: "Edit Web design" }));
+    await user.type(screen.getByLabelText("Name"), " studio");
+    await user.click(screen.getByRole("tab", { name: "Sources" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    expect(router.state.location.search).toEqual({ section: "services" });
+    await user.click(within(dialog).getByRole("button", { name: "Stay" }));
+    expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Web design studio");
+
+    await user.click(screen.getByRole("tab", { name: "Sources" }));
+    await user.click(
+      within(await screen.findByRole("dialog", { name: "Leave without saving?" })).getByRole(
+        "button",
+        { name: "Leave" },
+      ),
+    );
+    await waitFor(() => expect(router.state.location.search).toEqual({ section: "sources" }));
+  });
+
+  test("leaving Settings without unsaved edits does not ask", async () => {
+    const { router } = renderAt("/settings?section=services");
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("tab", { name: "Sources" }));
+
+    await waitFor(() => expect(router.state.location.search).toEqual({ section: "sources" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   test("the arrow keys move between sections", async () => {

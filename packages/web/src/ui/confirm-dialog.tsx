@@ -6,6 +6,7 @@ export function ConfirmDialog({
   title,
   description,
   confirmLabel,
+  cancelLabel = "Cancel",
   danger,
   open,
   onOpenChange,
@@ -15,6 +16,7 @@ export function ConfirmDialog({
   title: string;
   description: string;
   confirmLabel: string;
+  cancelLabel?: string;
   danger?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -31,7 +33,7 @@ export function ConfirmDialog({
     >
       <div className="flex flex-wrap justify-end gap-2">
         <DialogClose asChild>
-          <Button>Cancel</Button>
+          <Button>{cancelLabel}</Button>
         </DialogClose>
         <Button
           variant={danger ? "danger" : "primary"}

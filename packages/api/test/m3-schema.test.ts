@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { backfillSignalKeys } from "../src/db/backfill";
 import type { Db } from "../src/db/client";
 import { companies, services, signalFirstSeen, signals } from "../src/db/schema";
-import { createService, importServices, updateService } from "../src/services/repo";
+import { createService, importServices, patchService } from "../src/services/repo";
 import { resetDb, testDb } from "./helpers";
 
 let db: Db;
@@ -44,7 +44,7 @@ beforeEach(async () => {
 describe("service rules timestamp", () => {
   test("deactivating a service bumps rulesUpdatedAt", async () => {
     await agedService();
-    await updateService(db, "loman-review", svc({ active: false }));
+    await patchService(db, "loman-review", svc({ active: false }));
     expect((await rulesUpdatedAt("loman-review")).getTime()).toBeGreaterThan(LONG_AGO.getTime());
   });
 
@@ -56,7 +56,7 @@ describe("service rules timestamp", () => {
 
   test("an edit that leaves rules, threshold and active alone keeps rulesUpdatedAt", async () => {
     await agedService();
-    await updateService(db, "loman-review", svc({ name: "Renamed", pitch: "new pitch" }));
+    await patchService(db, "loman-review", svc({ name: "Renamed", pitch: "new pitch" }));
     await importServices(db, [svc({ name: "Renamed again" })], 2);
     expect(await rulesUpdatedAt("loman-review")).toEqual(LONG_AGO);
   });

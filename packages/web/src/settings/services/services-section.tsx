@@ -1,31 +1,32 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Service } from "@willy/shared";
-import { type ChangeEvent, lazy, Suspense, useRef, useState } from "react";
+import { type ChangeEvent, useRef, useState } from "react";
 import { guarded, issueLine, uniq, unwrap } from "../../api";
 import { useClient } from "../../client-context";
 import { Button } from "../../ui/button";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Dialog, DialogClose } from "../../ui/dialog";
 import { FormErrors } from "../../ui/field";
-import { RowCard } from "../../ui/row-card";
 import { ListWell, Section } from "../../ui/section";
-import { Switch } from "../../ui/switch";
 import { useDeleteFocus } from "../../ui/use-delete-focus";
 import { ServiceForm } from "./service-form";
-
-const RulesEditor = lazy(() => import("./rules-editor").then((m) => ({ default: m.RulesEditor })));
-
-interface Panel {
-  slug: string;
-  kind: "edit" | "rules";
-}
+import { ServiceRow } from "./service-row";
 
 /** The services list with its add dialog, import and export, and each row's form and rules editor. */
-export function ServicesSection() {
+export function ServicesSection({
+  onUnsavedChange,
+}: {
+  onUnsavedChange?: (unsaved: boolean) => void;
+}) {
   const client = useClient();
   const queryClient = useQueryClient();
-  const [panel, setPanel] = useState<Panel | null>(null);
-  const [lastKinds, setLastKinds] = useState<Record<string, Panel["kind"]>>({});
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const unsavedSlugs = useRef(new Set<string>());
+  const markUnsaved = (slug: string, unsaved: boolean) => {
+    if (unsaved) unsavedSlugs.current.add(slug);
+    else unsavedSlugs.current.delete(slug);
+    onUnsavedChange?.(unsavedSlugs.current.size > 0);
+  };
   const [importAttempt, setImportAttempt] = useState(0);
   const [adding, setAdding] = useState(false);
   const [confirming, setConfirming] = useState<string | null>(null);
@@ -37,10 +38,6 @@ export function ServicesSection() {
     queryKey: ["services"],
     queryFn: async () => unwrap<Service[]>(await client.services.$get()),
   });
-  const openPanel = (next: Panel | null) => {
-    setPanel(next);
-    if (next) setLastKinds((cur) => ({ ...cur, [next.slug]: next.kind }));
-  };
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["services"] });
   const { wrapper, deleted } = useDeleteFocus(services.data?.map((s) => ({ id: s.slug })));
   const deleting = services.data?.find((s) => s.slug === confirming);
@@ -48,9 +45,9 @@ export function ServicesSection() {
   const toggle = (s: Service, active: boolean) =>
     guarded(async () => {
       setActionError(null);
-      const res = await client.services[":slug"].$put({
+      const res = await client.services[":slug"].$patch({
         param: { slug: s.slug },
-        json: { ...s, active },
+        json: { active },
       });
       if (!res.ok) return setActionError(`Could not update ${s.name}.`);
       await refresh();
@@ -62,7 +59,7 @@ export function ServicesSection() {
       const res = await client.services[":slug"].$delete({ param: { slug: s.slug } });
       setConfirming(null);
       if (!res.ok) return setActionError(`Could not delete ${s.name}.`);
-      if (panel?.slug === s.slug) openPanel(null);
+      if (expanded === s.slug) setExpanded(null);
       deleted(s.slug);
       await refresh();
     }, setActionError);
@@ -164,74 +161,16 @@ export function ServicesSection() {
         </p>
         <ListWell label="Services">
           {services.data?.map((s) => (
-            <RowCard
+            <ServiceRow
               key={s.slug}
-              name={s.name}
-              facts={[
-                <code key="slug" className="font-mono">
-                  {s.slug}
-                </code>,
-                `priority ${s.priorityWeight}`,
-              ]}
-              open={panel?.slug === s.slug}
-              openLabel={panel?.kind === "rules" ? "Edit" : "Close"}
-              onOpenChange={(open) =>
-                openPanel(open || panel?.kind === "rules" ? { slug: s.slug, kind: "edit" } : null)
-              }
-              actions={
-                <>
-                  <Switch
-                    label="Active"
-                    aria-label={`Active ${s.name}`}
-                    checked={s.active}
-                    onCheckedChange={(active) => toggle(s, active)}
-                  />
-                  <Button
-                    size="sm"
-                    aria-label={`Rules ${s.name}`}
-                    aria-expanded={panel?.slug === s.slug && panel.kind === "rules"}
-                    onClick={() =>
-                      openPanel(
-                        panel?.slug === s.slug && panel.kind === "rules"
-                          ? null
-                          : { slug: s.slug, kind: "rules" },
-                      )
-                    }
-                  >
-                    Rules
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="danger"
-                    aria-label={`Delete ${s.name}`}
-                    onClick={() => setConfirming(s.slug)}
-                  >
-                    Delete
-                  </Button>
-                </>
-              }
-            >
-              {lastKinds[s.slug] === "rules" ? (
-                <Suspense
-                  fallback={
-                    <p className="m-0 text-caption text-ink-muted">Loading the rules editor…</p>
-                  }
-                >
-                  <RulesEditor service={s} onClose={() => openPanel(null)} />
-                </Suspense>
-              ) : (
-                <ServiceForm
-                  aria-label={`Edit ${s.name}`}
-                  service={s}
-                  submitLabel="Save"
-                  cancel={<Button onClick={() => openPanel(null)}>Cancel</Button>}
-                  onSaved={async () => {
-                    await refresh();
-                    openPanel(null);
-                  }}
-                />
-              )}
-            </RowCard>
+              service={s}
+              open={expanded === s.slug}
+              onOpenChange={(open) => setExpanded(open ? s.slug : null)}
+              onToggleActive={(active) => toggle(s, active)}
+              onDelete={() => setConfirming(s.slug)}
+              onSaved={refresh}
+              onUnsavedChange={(unsaved) => markUnsaved(s.slug, unsaved)}
+            />
           ))}
         </ListWell>
       </Section>

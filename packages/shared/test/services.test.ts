@@ -53,3 +53,31 @@ test("services bundle accepts timestamps with an offset", () => {
     ServicesBundleSchema.safeParse({ ...base, exportedAt: "2026-01-01T02:00:00+02:00" }).success,
   ).toBe(true);
 });
+
+const withTags = (targetSignals: string[], disqualifiers: string[] = []) => ({
+  slug: "aa",
+  name: "A",
+  pitch: "",
+  priceNotes: "",
+  targetSignals,
+  disqualifiers,
+  priorityWeight: 0.5,
+  active: true,
+});
+
+test("service tags are trimmed", () => {
+  const parsed = ServiceSchema.parse(withTags(["  old site "], ["  big "]));
+  expect(parsed.targetSignals).toEqual(["old site"]);
+  expect(parsed.disqualifiers).toEqual(["big"]);
+});
+
+test("service tags reject blank items, duplicates, long items and more than 50", () => {
+  expect(ServiceSchema.safeParse(withTags(["a", "  "])).success).toBe(false);
+  expect(ServiceSchema.safeParse(withTags([], ["a", "a"])).success).toBe(false);
+  expect(ServiceSchema.safeParse(withTags(["a", " a "])).success).toBe(false);
+  expect(ServiceSchema.safeParse(withTags(["x".repeat(201)])).success).toBe(false);
+  expect(ServiceSchema.safeParse(withTags(["x".repeat(200)])).success).toBe(true);
+  expect(
+    ServiceSchema.safeParse(withTags(Array.from({ length: 51 }, (_, i) => `t${i}`))).success,
+  ).toBe(false);
+});

@@ -180,12 +180,13 @@ async function link(companyId: string, sourceId: string) {
   });
 }
 
-const put = (path: string, body: unknown) =>
+const send = (method: "PUT" | "PATCH", path: string, body: unknown) =>
   app.request(path, {
-    method: "PUT",
+    method,
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
+const put = (path: string, body: unknown) => send("PUT", path, body);
 
 beforeEach(async () => {
   clock = t;
@@ -341,7 +342,7 @@ describe("sweepLeadRanks", () => {
     await fitted(loman, serviceId);
 
     clock = new Date(t.getTime() + 60_000);
-    const res = await put("/services/mail", { ...MAIL, priorityWeight: 0.5 });
+    const res = await send("PATCH", "/services/mail", { priorityWeight: 0.5 });
     expect(res.status).toBe(200);
 
     expect(await sweepLeadRanks(db, new Date(t.getTime() + 120_000))).toBe(1);

@@ -1,8 +1,23 @@
-import { EnrichStepSchema, type FactRule, type Rule, type SignalRule } from "@willy/shared";
+import {
+  type EnrichStep,
+  EnrichStepSchema,
+  type FactRule,
+  type Rule,
+  type Service,
+  type SignalRule,
+} from "@willy/shared";
 import { checkExpression } from "@willy/shared/cel";
 import { uniq } from "../../api";
 import { Button } from "../../ui/button";
-import { Field, FieldGrid, NumberInput, Select, Textarea, TextInput } from "../../ui/field";
+import {
+  Field,
+  FieldGrid,
+  NumberInput,
+  ReadField,
+  Select,
+  Textarea,
+  TextInput,
+} from "../../ui/field";
 
 type Test = SignalRule["test"];
 export type Draft<R> = R extends unknown ? Omit<R, "id"> : never;
@@ -56,17 +71,19 @@ function withTest(rule: Rule, op: Test["op"]): Rule {
   return { ...rule, test };
 }
 
-/** One rule as a card nested in its row; `errors` maps a field key to its message. */
+/** One rule as a card nested in its tab; `errors` maps a field key to its message. */
 export function RuleCard({
   rule,
   position,
   errors,
+  editing,
   onChange,
   onRemove,
 }: {
   rule: Rule;
   position: number;
   errors: Record<string, string>;
+  editing: boolean;
   onChange: (rule: Rule) => void;
   onRemove: () => void;
 }) {
@@ -77,6 +94,8 @@ export function RuleCard({
     uniq([...(check && !check.ok ? [check.message] : []), ...(issue ? [issue] : [])]).join(" ") ||
     undefined;
   const points = "points" in rule.effect ? rule.effect.points : null;
+
+  if (!editing) return <RuleView rule={rule} position={position} />;
 
   return (
     <fieldset
@@ -115,6 +134,7 @@ export function RuleCard({
         <Field label="Expression" error={expressionError}>
           <Textarea
             mono
+            className="field-sizing-content"
             value={text}
             onChange={(e) =>
               onChange(
@@ -139,28 +159,10 @@ export function RuleCard({
             </Field>
             {rule.test.op === "missing" && (
               <Field label="Steps" error={errors["test.steps"]}>
-                <Select
-                  multiple
-                  className="h-auto! rounded-[var(--field-radius)]! py-2"
-                  value={rule.test.steps}
-                  onChange={(e) =>
-                    onChange({
-                      ...rule,
-                      test: {
-                        op: "missing",
-                        steps: Array.from(e.target.selectedOptions, (o) =>
-                          EnrichStepSchema.parse(o.value),
-                        ),
-                      },
-                    })
-                  }
-                >
-                  {EnrichStepSchema.options.map((step) => (
-                    <option key={step} value={step}>
-                      {step}
-                    </option>
-                  ))}
-                </Select>
+                <StepsSelect
+                  steps={rule.test.steps}
+                  onChange={(steps) => onChange({ ...rule, test: { op: "missing", steps } })}
+                />
               </Field>
             )}
             {rule.test.op === "atLeast" && (
@@ -203,3 +205,85 @@ export function RuleCard({
     </fieldset>
   );
 }
+
+/** The step list of a missing rule; the same list, disabled, when viewing. */
+function StepsSelect({
+  steps,
+  disabled,
+  onChange,
+}: {
+  steps: EnrichStep[];
+  disabled?: boolean;
+  onChange?: (steps: EnrichStep[]) => void;
+}) {
+  return (
+    <Select
+      multiple
+      disabled={disabled}
+      className="h-auto! rounded-[var(--field-radius)]! py-2"
+      value={steps}
+      onChange={(e) =>
+        onChange?.(Array.from(e.target.selectedOptions, (o) => EnrichStepSchema.parse(o.value)))
+      }
+    >
+      {EnrichStepSchema.options.map((step) => (
+        <option key={step} value={step}>
+          {step}
+        </option>
+      ))}
+    </Select>
+  );
+}
+
+const TEST_WORDS = { exists: "exists", missing: "missing", atLeast: "at least n" } as const;
+
+/** A rule read-only, laid out like its `RuleCard` so toggling Edit moves nothing. */
+function RuleView({ rule, position }: { rule: Rule; position: number }) {
+  return (
+    <fieldset
+      aria-label={`Rule ${position}`}
+      className="m-0 min-w-0 rounded-[var(--field-radius,var(--radius-md))] border-0 bg-sunken p-0 [--rule-radius:var(--field-radius,var(--radius-md))]"
+    >
+      <div className="flex flex-col gap-4 p-3 [--field-radius:max(4px,calc(var(--rule-radius)-var(--space-3)))]">
+        <div className="flex h-7 items-center justify-between gap-2">
+          <span className="text-label text-ink">Rule {position}</span>
+        </div>
+        <FieldGrid>
+          <ReadField label="Kind">{rule.kind}</ReadField>
+          <ReadField label="Label">{rule.label}</ReadField>
+        </FieldGrid>
+        <ReadField label="Expression" block mono>
+          {expressionOf(rule)}
+        </ReadField>
+        {rule.kind === "signal" && (
+          <FieldGrid>
+            <ReadField label="Test">{TEST_WORDS[rule.test.op]}</ReadField>
+            {rule.test.op === "missing" && (
+              <Field label="Steps">
+                <StepsSelect steps={rule.test.steps} disabled />
+              </Field>
+            )}
+            {rule.test.op === "atLeast" && <ReadField label="Count">{rule.test.n}</ReadField>}
+          </FieldGrid>
+        )}
+        <FieldGrid>
+          <ReadField label="Effect">{"points" in rule.effect ? "points" : "disqualify"}</ReadField>
+          {"points" in rule.effect && <ReadField label="Points">{rule.effect.points}</ReadField>}
+        </FieldGrid>
+      </div>
+    </fieldset>
+  );
+}
+
+export interface RulesDraft {
+  rules: Rule[];
+  threshold: string;
+}
+
+export const toRulesDraft = (s: Service): RulesDraft => ({
+  rules: s.rules,
+  threshold: String(s.llmThreshold),
+});
+
+export const rulesDirty = (s: Service, draft: RulesDraft | null) =>
+  draft !== null && JSON.stringify(draft) !== JSON.stringify(toRulesDraft(s));

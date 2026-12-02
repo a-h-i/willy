@@ -104,6 +104,138 @@ export function Textarea({
   return <textarea {...useControlProps()} className={join(classes, className)} {...props} />;
 }
 
+/** A label above a read-only value that takes the size of the matching input, so toggling to edit moves nothing. */
+export function ReadField({
+  label,
+  block,
+  mono,
+  children,
+}: {
+  label: string;
+  block?: boolean;
+  mono?: boolean;
+  children?: ReactNode;
+}) {
+  const shape = block
+    ? "min-h-24 whitespace-pre-wrap break-words rounded-[var(--field-radius,var(--radius-md))] py-2.5"
+    : "flex h-10 items-center rounded-pill";
+  return (
+    <dl className="m-0 flex flex-col gap-2">
+      <dt className="text-label text-ink">{label}</dt>
+      <dd
+        className={`m-0 min-w-0 px-4 text-body text-ink inset-ring inset-ring-transparent ${shape} ${mono ? "font-mono" : ""}`}
+      >
+        {block ? children : <span className="min-w-0 truncate">{children}</span>}
+      </dd>
+    </dl>
+  );
+}
+
+const TAG_BOX =
+  "flex min-h-24 min-w-0 flex-wrap content-start items-start gap-2 rounded-[var(--field-radius,var(--radius-md))] px-4 py-2.5 inset-ring";
+const TAG = "inline-flex h-7 items-center gap-1 rounded-pill bg-overlay px-3 text-label text-ink";
+
+/** A label above read-only tags in a box the size of `TagInput`'s. */
+export function ReadTags({ label, tags }: { label: string; tags: string[] }) {
+  return (
+    <dl className="m-0 flex flex-col gap-2">
+      <dt className="text-label text-ink">{label}</dt>
+      <dd className="m-0">
+        <ul className={`m-0 list-none ${TAG_BOX} inset-ring-transparent`}>
+          {tags.map((tag, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: stored tags may repeat
+            <li key={`${i}:${tag}`} className={TAG}>
+              {tag}
+            </li>
+          ))}
+        </ul>
+      </dd>
+    </dl>
+  );
+}
+
+/** Tags with a remove button each and a trailing input; Enter or a comma adds, Backspace on an empty input removes the last. */
+export function TagInput({
+  tags,
+  onChange,
+  maxLength,
+  placeholder = "Add…",
+}: {
+  tags: string[];
+  maxLength?: number;
+  onChange: (tags: string[]) => void;
+  placeholder?: string;
+}) {
+  const [text, setText] = useState("");
+  const [announcement, setAnnouncement] = useState("");
+  const control = useControlProps();
+
+  const add = () => {
+    const tag = text.trim();
+    setText("");
+    if (tag === "" || tags.includes(tag)) return;
+    onChange([...tags, tag]);
+    setAnnouncement(`Added ${tag}`);
+  };
+  const remove = (index: number) => {
+    onChange(tags.filter((_, i) => i !== index));
+    setAnnouncement(`Removed ${tags[index]}`);
+  };
+
+  return (
+    <div className={`${TAG_BOX} bg-sunken inset-ring-line-strong focus-within:shadow-focus`}>
+      {tags.map((tag, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: stored tags may repeat
+        <span key={`${i}:${tag}`} className={TAG}>
+          {tag}
+          <button
+            type="button"
+            aria-label={`Remove ${tag}`}
+            onClick={() => remove(i)}
+            className="grid size-5 cursor-pointer place-items-center rounded-pill border-0 bg-transparent p-0 text-ink-muted hover:text-ink"
+          >
+            <span aria-hidden="true">×</span>
+          </button>
+        </span>
+      ))}
+      <input
+        {...control}
+        value={text}
+        placeholder={placeholder}
+        maxLength={maxLength}
+        onChange={(e) => {
+          const value = e.target.value;
+          if (!value.includes(",")) return setText(value);
+          const parts = value.split(",");
+          const last = parts.pop() ?? "";
+          const added = [...new Set(parts.map((p) => p.trim()).filter(Boolean))].filter(
+            (p) => !tags.includes(p),
+          );
+          if (added.length > 0) {
+            onChange([...tags, ...added]);
+            setAnnouncement(`Added ${added.join(", ")}`);
+          }
+          setText(last);
+        }}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === "Enter") {
+            e.preventDefault();
+            add();
+          } else if (e.key === "Backspace" && text === "" && tags.length > 0) {
+            remove(tags.length - 1);
+          }
+        }}
+        onBlur={add}
+        className="h-7 min-w-24 flex-1 border-0 bg-transparent p-0 text-body text-ink outline-none placeholder:text-ink-muted"
+      />
+      <span role="status" className="sr-only">
+        {announcement}
+      </span>
+    </div>
+  );
+}
+
 /** A form-level error list in a live region; a new `attempt` announces the same lines again. */
 export function FormErrors({ lines, attempt = 0 }: { lines: string[]; attempt?: number }) {
   return (
@@ -142,13 +274,15 @@ function isThenable(value: unknown): value is PromiseLike<unknown> {
   return typeof (value as { then?: unknown } | undefined)?.then === "function";
 }
 
-/** A one-column form, 560px wide at most; after a submit, and again once an async submit settles, it focuses the first invalid field. */
+/** A one-column form, 560px wide at most unless `wide`; after a submit, and again once an async submit settles, it focuses the first invalid field. */
 export function Form({
   onSubmit,
   className,
+  wide,
   ...props
 }: Omit<ComponentProps<"form">, "onSubmit"> & {
   onSubmit?: (event: SubmitEvent<HTMLFormElement>) => unknown;
+  wide?: boolean;
 }) {
   const ref = useRef<HTMLFormElement>(null);
   const [submits, setSubmits] = useState(0);
@@ -168,7 +302,10 @@ export function Form({
             .catch(() => {});
         }
       }}
-      className={join("flex max-w-[560px] flex-col gap-4", className)}
+      className={join(
+        wide ? "flex flex-col gap-4" : "flex max-w-[560px] flex-col gap-4",
+        className,
+      )}
       {...props}
     />
   );

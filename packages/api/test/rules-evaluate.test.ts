@@ -18,7 +18,7 @@ import { complete, enqueue } from "../src/jobs/queue";
 import { setFlag } from "../src/leads/actions";
 import { evaluateCompany, evaluationInputs } from "../src/rules/evaluate";
 import { sweepRules } from "../src/rules/sweep";
-import { updateService } from "../src/services/repo";
+import { patchService } from "../src/services/repo";
 import { STARTER_RULES } from "../src/services/seed";
 import { createWorkerToken } from "../src/workers/tokens";
 import { applierOf, captureLogs, claimFor, resetDb, testDb } from "./helpers";
@@ -377,11 +377,11 @@ describe("sweepRules", () => {
     await storeSignals(loman.id, [mx("Google")]);
     await evaluate(loman.id, fromNow(-60_000));
 
-    await updateService(db, "mail", { ...input, active: false });
+    await patchService(db, "mail", { ...input, active: false });
     expect(await sweepRules(db, fromNow(-40_000))).toBe(1);
     expect(await resultsOf(loman.id)).toEqual([]);
 
-    await updateService(db, "mail", input);
+    await patchService(db, "mail", input);
     expect(await sweepRules(db, fromNow(-20_000))).toBe(1);
     expect(await resultsOf(loman.id)).toEqual([{ serviceId: mail, score: 30, passed: true }]);
   });
@@ -394,7 +394,7 @@ describe("sweepRules", () => {
 
     await db.transaction(async (tx) => {
       await evaluateCompany(tx, loman.id, fromNow(60_000));
-      await updateService(db, "mail", {
+      await patchService(db, "mail", {
         ...input,
         rules: [{ ...MX_GOOGLE, effect: { points: 5 } }],
       });

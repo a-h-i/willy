@@ -82,15 +82,93 @@ describe("services", () => {
     expect(created.status).toBe(201);
     expect((await json("POST", "/services", svc("alpha"))).status).toBe(409);
 
-    const updated = await json("PUT", "/services/alpha", svc("alpha", { name: "Renamed" }));
+    const updated = await json("PATCH", "/services/alpha", { name: "Renamed" });
     expect(updated.status).toBe(200);
     expect(((await updated.json()) as Service).name).toBe("Renamed");
-    expect((await json("PUT", "/services/alpha", svc("beta"))).status).toBe(400);
-    expect((await json("PUT", "/services/nope", svc("nope"))).status).toBe(404);
 
     expect((await json("DELETE", "/services/alpha")).status).toBe(204);
     expect(await count()).toBe(0);
     expect((await json("DELETE", "/services/alpha")).status).toBe(404);
+  });
+
+  test("saving and importing reject blank and duplicate tags, and trim the rest", async () => {
+    for (const bad of [{ targetSignals: ["a", " "] }, { disqualifiers: ["b", "b"] }]) {
+      expect((await json("POST", "/services", svc("tagged", bad))).status).toBe(400);
+      expect((await json("POST", "/services/import", bundle([svc("tagged", bad)]))).status).toBe(
+        400,
+      );
+    }
+    expect(await count()).toBe(0);
+
+    const created = await json("POST", "/services", svc("tagged", { targetSignals: [" a "] }));
+    expect(((await created.json()) as Service).targetSignals).toEqual(["a"]);
+  });
+
+  describe("PATCH /services/{slug}", () => {
+    const STORED_BAD = { targetSignals: ["x".repeat(300), "dup", "dup"] };
+
+    test("changes only the fields it sends", async () => {
+      await json("POST", "/services", svc("alpha", { pitch: "keep me" }));
+
+      const res = await json("PATCH", "/services/alpha", { name: "Renamed" });
+
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual(svc("alpha", { name: "Renamed", pitch: "keep me" }));
+    });
+
+    test("fields it leaves out keep their stored values, including rules and threshold", async () => {
+      await json("POST", "/services", svc("alpha", { rules: [MX_GOOGLE], llmThreshold: 40 }));
+
+      const res = await json("PATCH", "/services/alpha", { name: "Renamed" });
+
+      expect(await res.json()).toEqual(
+        svc("alpha", { name: "Renamed", rules: [MX_GOOGLE], llmThreshold: 40 }),
+      );
+    });
+
+    test("a service with stored tags that break the tag rules can still be toggled and have its rules saved", async () => {
+      await json("POST", "/services", svc("alpha"));
+      await db.update(services).set(STORED_BAD).where(eq(services.slug, "alpha"));
+
+      const toggled = await json("PATCH", "/services/alpha", { active: false });
+      const ruled = await json("PATCH", "/services/alpha", {
+        rules: [MX_GOOGLE],
+        llmThreshold: 40,
+      });
+
+      expect(toggled.status).toBe(200);
+      expect(ruled.status).toBe(200);
+      const [row] = await db.select().from(services).where(eq(services.slug, "alpha"));
+      expect(row).toMatchObject({ active: false, llmThreshold: 40, ...STORED_BAD });
+    });
+
+    test("the tag rules still apply to tags it sends, and rules are checked", async () => {
+      await json("POST", "/services", svc("alpha"));
+
+      expect((await json("PATCH", "/services/alpha", { targetSignals: ["a", "a"] })).status).toBe(
+        400,
+      );
+      const bad = await json("PATCH", "/services/alpha", {
+        rules: [{ ...MX_GOOGLE, label: "" }],
+      });
+      expect(bad.status).toBe(400);
+      expect((await json("PATCH", "/services/alpha", { slug: "beta" })).status).toBe(400);
+      expect((await json("PATCH", "/services/nope", { active: false })).status).toBe(404);
+    });
+
+    test("stamps rulesUpdatedAt only when rules, threshold or active change", async () => {
+      await json("POST", "/services", svc("alpha"));
+      const LONG_AGO = new Date("2020-01-01T00:00:00Z");
+      const stamp = async () =>
+        (await db.select().from(services).where(eq(services.slug, "alpha")))[0]?.rulesUpdatedAt;
+      await db.update(services).set({ rulesUpdatedAt: LONG_AGO });
+
+      await json("PATCH", "/services/alpha", { name: "Renamed", active: true, llmThreshold: 25 });
+      expect(await stamp()).toEqual(LONG_AGO);
+      await json("PATCH", "/services/alpha", { active: false });
+
+      expect((await stamp())?.getTime()).toBeGreaterThan(LONG_AGO.getTime());
+    });
   });
 
   test("export then import into an empty db round-trips", async () => {
@@ -154,7 +232,11 @@ describe("services", () => {
     expect(err.issues[0]?.message).toContain("nonsense");
 
     await json("POST", "/services", svc("beta"));
-    expect((await json("PUT", "/services/beta", { ...bad, slug: "beta" })).status).toBe(400);
+    const patched = await json("PATCH", "/services/beta", { rules: bad.rules });
+    expect(patched.status).toBe(400);
+    const patchErr = (await patched.json()) as { error: string; issues: { path: unknown[] }[] };
+    expect(patchErr.error).toBe("invalid_rule");
+    expect(patchErr.issues[0]?.path).toEqual(["rules", 0, "filter"]);
     const imported = await json("POST", "/services/import", bundle([bad], { version: 2 }));
     expect(imported.status).toBe(400);
     expect(((await imported.json()) as { error: string }).error).toBe("invalid_rule");
