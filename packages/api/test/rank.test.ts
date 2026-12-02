@@ -37,6 +37,7 @@ function result(serviceId: string, over: Partial<RuleResult> = {}): RuleResult {
     passed: true,
     disqualified: false,
     matches: [],
+    misses: [],
     rulesUpdatedAt: now,
     evaluatedAt: now,
     ...over,

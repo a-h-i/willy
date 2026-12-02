@@ -44,10 +44,29 @@ export const RuleMatchSchema = z.object({
 });
 export type RuleMatch = z.infer<typeof RuleMatchSchema>;
 
+export const RuleMissReasonSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("none") }),
+  z.object({ kind: z.literal("fact"), known: z.boolean() }),
+  z.object({ kind: z.literal("short"), needed: z.number(), signalKeys: z.array(z.string()) }),
+  z.object({ kind: z.literal("present"), signalKeys: z.array(z.string()) }),
+  z.object({ kind: z.literal("pending"), steps: z.array(EnrichStepSchema) }),
+]);
+export type RuleMissReason = z.infer<typeof RuleMissReasonSchema>;
+
+export const RuleMissSchema = z.object({
+  ruleId: z.string(),
+  label: z.string(),
+  points: z.number().nullable(),
+  disqualify: z.boolean(),
+  reason: RuleMissReasonSchema,
+});
+export type RuleMiss = z.infer<typeof RuleMissSchema>;
+
 export const ServiceEvaluationSchema = z.object({
   score: z.number(),
   passed: z.boolean(),
   disqualified: z.boolean(),
   matches: z.array(RuleMatchSchema),
+  misses: z.array(RuleMissSchema).default([]),
 });
 export type ServiceEvaluation = z.infer<typeof ServiceEvaluationSchema>;

@@ -1,0 +1,1 @@
+ALTER TABLE "rule_results" ADD COLUMN "misses" jsonb DEFAULT '[]'::jsonb NOT NULL;

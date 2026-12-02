@@ -191,6 +191,97 @@ describe("evaluateRules", () => {
   });
 });
 
+describe("evaluateRules misses", () => {
+  const post = jobPost("Compliance lead", ["SOC 2"]);
+  const noStatus: Rule = {
+    kind: "signal",
+    id: "no-status",
+    label: "No status page",
+    filter: `s.type == "page" && s.value.kind == "status"`,
+    test: { op: "missing", steps: ["pages", "subdomains"] },
+    effect: { points: 15 },
+  };
+  const status: EvalSignal = {
+    ...mx,
+    key: "page:status",
+    type: "page",
+    step: "pages",
+    value: { kind: "status" },
+  };
+
+  test("a rule with no signal is a miss that scores nothing", () => {
+    const result = evaluate([soc2], [mx]);
+    expect(result.matches).toEqual([]);
+    expect(result.score).toBe(0);
+    expect(result.misses).toEqual([
+      {
+        ruleId: "soc2-hiring",
+        label: "Hiring for SOC 2",
+        points: 30,
+        disqualify: false,
+        reason: { kind: "none" },
+      },
+    ]);
+  });
+
+  test("atLeast short of n reports how many signals it found", () => {
+    const rule: Rule = { ...soc2, id: "many", test: { op: "atLeast", n: 3 } };
+    const posts = ["a", "b"].map((t) => jobPost(t, ["SOC 2"]));
+    expect(evaluate([rule], posts).misses[0]?.reason).toEqual({
+      kind: "short",
+      needed: 3,
+      signalKeys: posts.map((p) => p.key),
+    });
+  });
+
+  test("an absence rule with a signal present names the offending signals", () => {
+    const completed = { pages: new Date("2026-11-20T10:00:00Z"), subdomains: new Date() };
+    expect(evaluate([noStatus], [status], {}, completed).misses[0]?.reason).toEqual({
+      kind: "present",
+      signalKeys: [status.key],
+    });
+  });
+
+  test("an absence rule whose steps have not all completed is pending on the rest", () => {
+    const result = evaluate([noStatus], [], {}, { pages: new Date("2026-11-20T10:00:00Z") });
+    expect(result.misses[0]?.reason).toEqual({ kind: "pending", steps: ["subdomains"] });
+  });
+
+  test("a fact rule says whether the fact was false or unknown", () => {
+    const rule = (expr: string): Rule => ({
+      kind: "fact",
+      id: "size",
+      label: "Size",
+      expr,
+      effect: { points: 10 },
+    });
+    expect(
+      evaluate([rule("company.teamSize > 50")], [], { teamSize: 5 }).misses[0]?.reason,
+    ).toEqual({ kind: "fact", known: true });
+    expect(evaluate([rule("company.teamSize > 50")], []).misses[0]?.reason).toEqual({
+      kind: "fact",
+      known: false,
+    });
+  });
+
+  test("a disqualify rule that did not fire is a miss and changes no verdict", () => {
+    const big: Rule = {
+      kind: "fact",
+      id: "too-big",
+      label: "Too big",
+      expr: "company.teamSize > 50",
+      effect: { disqualify: true },
+    };
+    const result = evaluate([soc2, big], [post], { teamSize: 5 });
+    expect(result.misses).toMatchObject([{ ruleId: "too-big", points: null, disqualify: true }]);
+    expect(result).toMatchObject({ score: 30, passed: true, disqualified: false });
+  });
+
+  test("matched rules are not misses", () => {
+    expect(evaluate([soc2], [post]).misses).toEqual([]);
+  });
+});
+
 describe("fact and leader signals", () => {
   const teamSize = (count: number): EvalSignal => ({
     key: `team_size:${count}`,

@@ -7,9 +7,10 @@ import {
   type LeadDetail,
   type RequalifyResult,
   type RuleMatchView,
+  type RuleMissView,
   type ServiceEvaluationView,
 } from "@willy/shared";
-import { Check, ChevronDown, X } from "lucide-react";
+import { Check, ChevronDown, Clock, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { guarded } from "../api";
 import { useClient } from "../client-context";
@@ -140,62 +141,105 @@ function Rationale({
 
 const SUBHEAD = "m-0 text-label text-ink-muted";
 
-function MatchItem({
+type RuleSignal = RuleMatchView["signals"][number];
+
+function SignalChips({
   slug,
-  match,
+  ruleId,
+  signals,
   openChips,
   setChipOpen,
   onFlag,
 }: {
   slug: string;
-  match: RuleMatchView;
+  ruleId: string;
+  signals: RuleSignal[];
   openChips: Set<string>;
   setChipOpen: (id: string, open: boolean) => void;
   onFlag: Flag;
 }) {
-  const missed = match.signals.length === 0 && match.checked.length > 0;
+  return signals.map((s, i) => {
+    const id = `ev-${slug}-rule-${ruleId}-${i}`;
+    return (
+      <EvidenceChip
+        key={s.key}
+        id={id}
+        label=""
+        citation={{
+          source: "signal",
+          key: s.key,
+          signal: s.signal,
+          firstSeenAt: s.firstSeenAt,
+          seen: "current",
+          flagged: s.flagged,
+        }}
+        open={openChips.has(id)}
+        onOpenChange={(o) => setChipOpen(id, o)}
+        onFlag={onFlag}
+      />
+    );
+  });
+}
+
+interface ChipProps {
+  slug: string;
+  openChips: Set<string>;
+  setChipOpen: (id: string, open: boolean) => void;
+  onFlag: Flag;
+}
+
+function MatchItem({ match, ...chips }: { match: RuleMatchView } & ChipProps) {
   const steps = match.checked.map((c) => c.step).join(", ");
   const at = match.checked
     .map((c) => c.at)
     .sort()
     .at(-1);
-  const Icon = missed ? X : Check;
+  return (
+    <li className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <Check aria-hidden size={16} strokeWidth={1.75} className="text-accent" />
+      <code className="font-mono text-evidence">{match.label}</code>
+      <span className="text-caption text-ink-muted">
+        matched
+        {match.points !== null && ` · ${match.points} points`}
+        {match.disqualify && " · disqualifies"}
+        {match.checked.length > 0 &&
+          ` · none found after ${steps}${at ? ` (checked ${at.slice(0, 10)})` : ""}`}
+      </span>
+      <SignalChips ruleId={match.ruleId} signals={match.signals} {...chips} />
+    </li>
+  );
+}
+
+function missText(miss: RuleMissView): string {
+  const { reason } = miss;
+  if (reason.kind === "pending") return `not checked yet · waiting on ${reason.steps.join(", ")}`;
+  if (miss.disqualify)
+    return reason.kind === "fact" && !reason.known
+      ? "fact unknown · not triggered · disqualifies"
+      : "not triggered · disqualifies";
+  const lost = `no match · 0 of ${miss.points} points`;
+  if (reason.kind === "short") return `${lost} · found ${reason.found} of ${reason.needed}`;
+  if (reason.kind === "present") return `${lost} · present, expected absent`;
+  if (reason.kind === "fact") return `${lost} · ${reason.known ? "fact is false" : "fact unknown"}`;
+  return lost;
+}
+
+function MissItem({ miss, ...chips }: { miss: RuleMissView } & ChipProps) {
+  const pending = miss.reason.kind === "pending";
+  const notFired = miss.disqualify && !pending;
+  const Icon = pending ? Clock : notFired ? Check : X;
+  const signals = "signals" in miss.reason ? miss.reason.signals : [];
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-2">
       <Icon
         aria-hidden
         size={16}
         strokeWidth={1.75}
-        className={missed ? "text-ink-muted" : "text-accent"}
+        className={pending || notFired ? "text-ink-muted" : "text-danger-text"}
       />
-      <code className="font-mono text-evidence">{match.label}</code>
-      <span className="text-caption text-ink-muted">
-        {missed ? "not matched" : "matched"}
-        {match.points !== null && ` · ${match.points} points`}
-        {match.disqualify && " · disqualifies"}
-        {missed && ` · checked ${steps}${at ? ` on ${at.slice(0, 10)}` : ""}, none found`}
-      </span>
-      {match.signals.map((s, i) => {
-        const id = `ev-${slug}-rule-${match.ruleId}-${i}`;
-        return (
-          <EvidenceChip
-            key={s.key}
-            id={id}
-            label=""
-            citation={{
-              source: "signal",
-              key: s.key,
-              signal: s.signal,
-              firstSeenAt: s.firstSeenAt,
-              seen: "current",
-              flagged: s.flagged,
-            }}
-            open={openChips.has(id)}
-            onOpenChange={(o) => setChipOpen(id, o)}
-            onFlag={onFlag}
-          />
-        );
-      })}
+      <code className="font-mono text-evidence">{miss.label}</code>
+      <span className="text-caption text-ink-muted">{missText(miss)}</span>
+      <SignalChips ruleId={miss.ruleId} signals={signals} {...chips} />
     </li>
   );
 }
@@ -211,6 +255,7 @@ function RuleMatches({
   setChipOpen: (id: string, open: boolean) => void;
   onFlag: Flag;
 }) {
+  const chips = { slug: evaluation.serviceSlug, openChips, setChipOpen, onFlag };
   const verdict = evaluation.disqualified ? "disqualified" : evaluation.passed ? "passes" : "fails";
   return (
     <>
@@ -222,14 +267,10 @@ function RuleMatches({
       </div>
       <ul className="m-0 flex list-none flex-col gap-2 p-0">
         {evaluation.matches.map((m) => (
-          <MatchItem
-            key={m.ruleId}
-            slug={evaluation.serviceSlug}
-            match={m}
-            openChips={openChips}
-            setChipOpen={setChipOpen}
-            onFlag={onFlag}
-          />
+          <MatchItem key={m.ruleId} match={m} {...chips} />
+        ))}
+        {evaluation.misses.map((m) => (
+          <MissItem key={m.ruleId} miss={m} {...chips} />
         ))}
       </ul>
     </>

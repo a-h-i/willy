@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { type Rule, type Service, type Signal, signalKey } from "@willy/shared";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import {
   type CitationSnapshot,
@@ -9,6 +9,7 @@ import {
   jobs,
   leadEntries,
   leads,
+  ruleResults,
   services,
   signalFirstSeen,
   signalFlags,
@@ -408,6 +409,55 @@ describe("getLead", () => {
       key: MX_KEY,
       flagged: false,
     });
+  });
+});
+
+describe("getLead rule misses", () => {
+  test("lists missed rules with the near-miss signals and what is still unchecked", async () => {
+    const two: Rule = {
+      id: "two-mail",
+      label: "Two mail signals",
+      kind: "signal",
+      filter: 's.type == "mx_provider"',
+      test: { op: "atLeast", n: 2 },
+      effect: { points: 20 },
+    };
+    const noJobs: Rule = {
+      id: "no-jobs",
+      label: "Not hiring",
+      kind: "signal",
+      filter: 's.type == "job_post"',
+      test: { op: "missing", steps: ["jobs"] },
+      effect: { disqualify: true },
+    };
+    await createService("web", [MX_GOOGLE, JOB_POST, two, noJobs]);
+    const c = await company("loman.example");
+    const lead = await getLead(db, c.id, now);
+    const evaluation = lead?.evaluations[0];
+    expect(evaluation?.matches.map((m) => m.ruleId)).toEqual(["mx-google"]);
+    const misses = evaluation?.misses ?? [];
+    expect(misses.map((m) => [m.ruleId, m.reason.kind])).toEqual([
+      ["job-post", "none"],
+      ["two-mail", "short"],
+      ["no-jobs", "pending"],
+    ]);
+    const short = misses[1]?.reason;
+    expect(short?.kind === "short" && short.signals.map((s) => s.key)).toEqual([MX_KEY]);
+    expect(short).toMatchObject({ needed: 2, found: 1 });
+    expect(misses[2]).toMatchObject({ disqualify: true, reason: { steps: ["jobs"] } });
+    expect(evaluation).toMatchObject({ score: 30, passed: true, disqualified: false });
+  });
+
+  test("a result stored without misses still lists its matches", async () => {
+    const svc = await createService("web", [MX_GOOGLE, JOB_POST]);
+    const c = await company("loman.example");
+    await db
+      .update(ruleResults)
+      .set({ misses: sql`'[]'::jsonb` })
+      .where(eq(ruleResults.serviceId, svc));
+    const evaluation = (await getLead(db, c.id, now))?.evaluations[0];
+    expect(evaluation?.matches.map((m) => m.ruleId)).toEqual(["mx-google"]);
+    expect(evaluation?.misses).toEqual([]);
   });
 });
 

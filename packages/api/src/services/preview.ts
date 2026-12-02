@@ -1,6 +1,7 @@
 import {
   type Rule,
   type RuleMatchView,
+  type RuleMissView,
   type ServiceEvaluationView,
   SignalSchema,
 } from "@willy/shared";
@@ -36,12 +37,8 @@ export async function previewRules(
     now,
   );
   const byKey = new Map(inputs.signals.map((s) => [s.key, s]));
-  const matches: RuleMatchView[] = evaluation.matches.map((m) => ({
-    ruleId: m.ruleId,
-    label: m.label,
-    points: m.points,
-    disqualify: m.disqualify,
-    signals: m.signalKeys.flatMap((key) => {
+  const signalViews = (keys: string[]) =>
+    keys.flatMap((key) => {
       const found = byKey.get(key);
       if (!found) return [];
       const firstSeen = found.firstSeenAt ?? found.observedAt;
@@ -53,9 +50,30 @@ export async function previewRules(
           flagged: false,
         },
       ];
-    }),
+    });
+  const matches: RuleMatchView[] = evaluation.matches.map((m) => ({
+    ruleId: m.ruleId,
+    label: m.label,
+    points: m.points,
+    disqualify: m.disqualify,
+    signals: signalViews(m.signalKeys),
     checked: m.checked,
   }));
+  const misses: RuleMissView[] = evaluation.misses.map(({ reason, ...rule }) => {
+    if (reason.kind === "short")
+      return {
+        ...rule,
+        reason: {
+          kind: "short",
+          needed: reason.needed,
+          found: reason.signalKeys.length,
+          signals: signalViews(reason.signalKeys),
+        },
+      };
+    if (reason.kind === "present")
+      return { ...rule, reason: { kind: "present", signals: signalViews(reason.signalKeys) } };
+    return { ...rule, reason };
+  });
   return {
     serviceSlug: service.slug,
     serviceName: service.name,
@@ -64,5 +82,6 @@ export async function previewRules(
     passed: evaluation.passed,
     disqualified: evaluation.disqualified,
     matches,
+    misses,
   };
 }

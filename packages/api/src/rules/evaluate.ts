@@ -145,6 +145,7 @@ export async function evaluateCompany(tx: Tx, companyId: string, now: Date): Pro
           passed: sql`excluded.passed`,
           disqualified: sql`excluded.disqualified`,
           matches: sql`excluded.matches`,
+          misses: sql`excluded.misses`,
           rulesUpdatedAt: sql`excluded.rules_updated_at`,
           evaluatedAt: sql`excluded.evaluated_at`,
         },

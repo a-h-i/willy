@@ -87,22 +87,42 @@ export const FitViewSchema = z.object({
 });
 export type FitView = z.infer<typeof FitViewSchema>;
 
+const RuleSignalViewSchema = z.object({
+  key: z.string(),
+  signal: SignalSchema,
+  firstSeenAt: z.iso.datetime(),
+  flagged: z.boolean(),
+});
+
 export const RuleMatchViewSchema = z.object({
   ruleId: z.string(),
   label: z.string(),
   points: z.number().nullable(),
   disqualify: z.boolean(),
-  signals: z.array(
-    z.object({
-      key: z.string(),
-      signal: SignalSchema,
-      firstSeenAt: z.iso.datetime(),
-      flagged: z.boolean(),
-    }),
-  ),
+  signals: z.array(RuleSignalViewSchema),
   checked: z.array(z.object({ step: EnrichStepSchema, at: z.iso.datetime() })),
 });
 export type RuleMatchView = z.infer<typeof RuleMatchViewSchema>;
+
+export const RuleMissViewSchema = z.object({
+  ruleId: z.string(),
+  label: z.string(),
+  points: z.number().nullable(),
+  disqualify: z.boolean(),
+  reason: z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("none") }),
+    z.object({ kind: z.literal("fact"), known: z.boolean() }),
+    z.object({
+      kind: z.literal("short"),
+      needed: z.number(),
+      found: z.number(),
+      signals: z.array(RuleSignalViewSchema),
+    }),
+    z.object({ kind: z.literal("present"), signals: z.array(RuleSignalViewSchema) }),
+    z.object({ kind: z.literal("pending"), steps: z.array(EnrichStepSchema) }),
+  ]),
+});
+export type RuleMissView = z.infer<typeof RuleMissViewSchema>;
 
 export const ServiceEvaluationViewSchema = z.object({
   serviceSlug: z.string(),
@@ -112,6 +132,7 @@ export const ServiceEvaluationViewSchema = z.object({
   passed: z.boolean(),
   disqualified: z.boolean(),
   matches: z.array(RuleMatchViewSchema),
+  misses: z.array(RuleMissViewSchema),
 });
 export type ServiceEvaluationView = z.infer<typeof ServiceEvaluationViewSchema>;
 

@@ -5,6 +5,7 @@ import {
   type LeadDetail,
   type LeadStatus,
   type RuleMatchView,
+  type RuleMissView,
   type Signal,
   SignalSchema,
   type StatusReason,
@@ -156,27 +157,52 @@ function fitView(
   };
 }
 
+function ruleSignalViews(keys: string[], ctx: DetailContext) {
+  return keys.flatMap((key) => {
+    const current = ctx.current.get(key);
+    if (!current) return [];
+    const firstSeen = ctx.data.firstSeen.get(key) ?? current.observedAt;
+    return [
+      {
+        key,
+        signal: current.signal,
+        firstSeenAt: firstSeen.toISOString(),
+        flagged: ctx.data.flagged.has(key),
+      },
+    ];
+  });
+}
+
 function matchViews(result: RuleResult, ctx: DetailContext): RuleMatchView[] {
   return result.matches.map((m) => ({
     ruleId: m.ruleId,
     label: m.label,
     points: m.points,
     disqualify: m.disqualify,
-    signals: m.signalKeys.flatMap((key) => {
-      const current = ctx.current.get(key);
-      if (!current) return [];
-      const firstSeen = ctx.data.firstSeen.get(key) ?? current.observedAt;
-      return [
-        {
-          key,
-          signal: current.signal,
-          firstSeenAt: firstSeen.toISOString(),
-          flagged: ctx.data.flagged.has(key),
-        },
-      ];
-    }),
+    signals: ruleSignalViews(m.signalKeys, ctx),
     checked: m.checked,
   }));
+}
+
+function missViews(result: RuleResult, ctx: DetailContext): RuleMissView[] {
+  return result.misses.map(({ reason, ...rule }) => {
+    if (reason.kind === "short")
+      return {
+        ...rule,
+        reason: {
+          kind: "short",
+          needed: reason.needed,
+          found: reason.signalKeys.length,
+          signals: ruleSignalViews(reason.signalKeys, ctx),
+        },
+      };
+    if (reason.kind === "present")
+      return {
+        ...rule,
+        reason: { kind: "present", signals: ruleSignalViews(reason.signalKeys, ctx) },
+      };
+    return { ...rule, reason };
+  });
 }
 
 /** One lead with its ranking, fits and citations, rule evaluations and flag counts, or null when the company does not exist. */
@@ -300,6 +326,7 @@ export async function getLead(db: Db, companyId: string, now: Date): Promise<Lea
               passed: result.passed,
               disqualified: result.disqualified,
               matches: matchViews(result, ctx),
+              misses: missViews(result, ctx),
             },
           },
         ]

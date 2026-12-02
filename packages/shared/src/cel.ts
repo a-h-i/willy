@@ -1,6 +1,13 @@
 import { Environment, EvaluationError } from "@marcbachmann/cel-js";
 import type { CompanyFacts } from "./facts";
-import type { Rule, RuleMatch, ServiceEvaluation, SignalRule } from "./rules";
+import type {
+  Rule,
+  RuleMatch,
+  RuleMiss,
+  RuleMissReason,
+  ServiceEvaluation,
+  SignalRule,
+} from "./rules";
 import type { EnrichStep, Signal } from "./signals";
 
 type RuleKind = "signal" | "fact";
@@ -206,24 +213,41 @@ function dedupeByKey(signals: EvalSignal[]): EvalSignal[] {
   return [...byKey.values()];
 }
 
-function signalRuleMatch(
+type Outcome = { match: Pick<RuleMatch, "signalKeys" | "checked"> } | { miss: RuleMissReason };
+
+function signalRuleOutcome(
   rule: SignalRule,
   accepted: string[],
   completed: Partial<Record<EnrichStep, Date>>,
-): Pick<RuleMatch, "signalKeys" | "checked"> | null {
+): Outcome {
   const { test } = rule;
   if (test.op === "exists")
-    return accepted.length >= 1 ? { signalKeys: accepted, checked: [] } : null;
+    return accepted.length >= 1
+      ? { match: { signalKeys: accepted, checked: [] } }
+      : { miss: { kind: "none" } };
   if (test.op === "atLeast")
-    return accepted.length >= test.n ? { signalKeys: accepted, checked: [] } : null;
-  if (accepted.length > 0) return null;
-  const checked: RuleMatch["checked"] = [];
-  for (const step of test.steps) {
+    return accepted.length >= test.n
+      ? { match: { signalKeys: accepted, checked: [] } }
+      : { miss: { kind: "short", needed: test.n, signalKeys: accepted } };
+  if (accepted.length > 0) return { miss: { kind: "present", signalKeys: accepted } };
+  const pending = test.steps.filter((step) => !completed[step]);
+  if (pending.length > 0) return { miss: { kind: "pending", steps: pending } };
+  const checked = test.steps.flatMap((step) => {
     const at = completed[step];
-    if (!at) return null;
-    checked.push({ step, at: at.toISOString() });
+    return at ? [{ step, at: at.toISOString() }] : [];
+  });
+  return { match: { signalKeys: [], checked } };
+}
+
+function factOutcome(expr: string, company: Record<string, unknown>): Outcome {
+  try {
+    const result = compile("fact", expr)?.(company);
+    if (result === true) return { match: { signalKeys: [], checked: [] } };
+    return { miss: { kind: "fact", known: result === false } };
+  } catch (error) {
+    if (error instanceof EvaluationError) return { miss: { kind: "fact", known: false } };
+    throw error;
   }
-  return { signalKeys: [], checked };
 }
 
 /** Scores a company's signals and facts against a service's rules. */
@@ -239,28 +263,26 @@ export function evaluateRules(
   const bound = unique.map((s) => ({ key: s.key, context: { s: bindSignal(s, now) } }));
   const company = { company: bindFacts(facts) };
   const matches: RuleMatch[] = [];
+  const misses: RuleMiss[] = [];
   for (const rule of rules) {
-    const found =
+    const outcome =
       rule.kind === "fact"
-        ? isTrue("fact", rule.expr, company)
-          ? { signalKeys: [], checked: [] }
-          : null
-        : signalRuleMatch(
+        ? factOutcome(rule.expr, company)
+        : signalRuleOutcome(
             rule,
             bound.filter((b) => isTrue("signal", rule.filter, b.context)).map((b) => b.key),
             completed,
           );
-    if (!found) continue;
-    const points = "points" in rule.effect ? rule.effect.points : null;
-    matches.push({
+    const head = {
       ruleId: rule.id,
       label: rule.label,
-      points,
+      points: "points" in rule.effect ? rule.effect.points : null,
       disqualify: "disqualify" in rule.effect,
-      ...found,
-    });
+    };
+    if ("match" in outcome) matches.push({ ...head, ...outcome.match });
+    else misses.push({ ...head, reason: outcome.miss });
   }
   const score = matches.reduce((sum, m) => sum + (m.points ?? 0), 0);
   const disqualified = matches.some((m) => m.disqualify);
-  return { score, passed: !disqualified && score >= threshold, disqualified, matches };
+  return { score, passed: !disqualified && score >= threshold, disqualified, matches, misses };
 }

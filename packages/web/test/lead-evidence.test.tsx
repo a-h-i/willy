@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { type RuleMissView, SignalSchema } from "@willy/shared";
 import {
   AT,
   detail,
@@ -86,7 +87,13 @@ const devopsRules = {
       checked: [{ step: "http", at: AT }],
     },
   ],
+  misses: [] as RuleMissView[],
 };
+
+const missed = (over: Partial<RuleMissView> & Pick<RuleMissView, "ruleId" | "label" | "reason">) =>
+  ({ points: 15, disqualify: false, ...over }) as RuleMissView;
+
+const withMisses = (...misses: RuleMissView[]) => ({ ...devopsRules, misses });
 
 describe("evidence", () => {
   test("each service is an accordion item with its score and cutoff line, the top one open", async () => {
@@ -332,7 +339,98 @@ describe("evidence", () => {
     expect(within(matched).getByRole("button", { name: /CNAME target/ })).toBeTruthy();
     const dq = ev.getByText("Is an agency").closest("li") as HTMLElement;
     expect(dq.textContent).toContain("disqualifies");
-    expect(dq.textContent).toContain("checked http on 2026-11-20, none found");
+    expect(dq.textContent).toContain("matched");
+    expect(dq.textContent).toContain("none found after http");
+    expect(dq.textContent).not.toContain("not matched");
+  });
+
+  test("a missed points rule says no match and how many points it would give", async () => {
+    const rules = withMisses(
+      missed({ ruleId: "m1", label: "Hiring for SOC 2", points: 30, reason: { kind: "none" } }),
+    );
+    renderLead(fakeLead([detail({ evaluations: [rules] })]));
+    const ev = await evidence();
+    const item = ev.getByText("Hiring for SOC 2").closest("li") as HTMLElement;
+    expect(item.textContent).toContain("no match · 0 of 30 points");
+  });
+
+  test("an atLeast near miss shows the signals it found out of those needed", async () => {
+    const found = {
+      key: "cname:api",
+      signal: SignalSchema.parse(dns),
+      firstSeenAt: "2026-11-10T10:00:00.000Z",
+      flagged: false,
+    };
+    const rules = withMisses(
+      missed({
+        ruleId: "m1",
+        label: "Many mail hosts",
+        points: 20,
+        reason: { kind: "short", needed: 3, found: 2, signals: [found] },
+      }),
+    );
+    renderLead(fakeLead([detail({ evaluations: [rules] })]));
+    const ev = await evidence();
+    const item = ev.getByText("Many mail hosts").closest("li") as HTMLElement;
+    expect(item.textContent).toContain("found 2 of 3");
+    expect(within(item).getByRole("button", { name: /CNAME target/ })).toBeTruthy();
+  });
+
+  test("a rule waiting on enrichment says it is not checked yet, not that it missed", async () => {
+    const rules = withMisses(
+      missed({
+        ruleId: "m1",
+        label: "No status page",
+        reason: { kind: "pending", steps: ["pages"] },
+      }),
+    );
+    renderLead(fakeLead([detail({ evaluations: [rules] })]));
+    const ev = await evidence();
+    const item = ev.getByText("No status page").closest("li") as HTMLElement;
+    expect(item.textContent).toContain("not checked yet");
+    expect(item.textContent).not.toContain("no match");
+  });
+
+  test("a disqualify rule that did not fire says not triggered", async () => {
+    const rules = withMisses(
+      missed({
+        ruleId: "m1",
+        label: "Too big",
+        points: null,
+        disqualify: true,
+        reason: { kind: "fact", known: true },
+      }),
+    );
+    renderLead(fakeLead([detail({ evaluations: [rules] })]));
+    const ev = await evidence();
+    const item = ev.getByText("Too big").closest("li") as HTMLElement;
+    expect(item.textContent).toContain("not triggered");
+  });
+
+  test("a disqualify rule on an unknown fact says the fact is unknown", async () => {
+    const rules = withMisses(
+      missed({
+        ruleId: "m1",
+        label: "Too big",
+        points: null,
+        disqualify: true,
+        reason: { kind: "fact", known: false },
+      }),
+    );
+    renderLead(fakeLead([detail({ evaluations: [rules] })]));
+    const item = (await evidence()).getByText("Too big").closest("li") as HTMLElement;
+    expect(item.textContent).toContain("fact unknown · not triggered");
+  });
+
+  test("matches are listed before misses", async () => {
+    const rules = withMisses(
+      missed({ ruleId: "m1", label: "Hiring for SOC 2", reason: { kind: "none" } }),
+    );
+    renderLead(fakeLead([detail({ evaluations: [rules] })]));
+    const ev = await evidence();
+    const labels = ev.getAllByRole("listitem").map((li) => li.textContent ?? "");
+    const at = (text: string) => labels.findIndex((t) => t.includes(text));
+    expect(at("Hiring for SOC 2")).toBeGreaterThan(at("Is an agency"));
   });
 
   test("a rule match's chip opens to the signal's first-seen date", async () => {
