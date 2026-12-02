@@ -164,7 +164,16 @@ function matchViews(result: RuleResult, ctx: DetailContext): RuleMatchView[] {
     disqualify: m.disqualify,
     signals: m.signalKeys.flatMap((key) => {
       const current = ctx.current.get(key);
-      return current ? [{ key, signal: current.signal, flagged: ctx.data.flagged.has(key) }] : [];
+      if (!current) return [];
+      const firstSeen = ctx.data.firstSeen.get(key) ?? current.observedAt;
+      return [
+        {
+          key,
+          signal: current.signal,
+          firstSeenAt: firstSeen.toISOString(),
+          flagged: ctx.data.flagged.has(key),
+        },
+      ];
     }),
     checked: m.checked,
   }));
@@ -318,6 +327,7 @@ export async function getLead(db: Db, companyId: string, now: Date): Promise<Lea
         ? { slug: topService.slug, name: topService.name, fitScore: topFit.score }
         : null,
     breakdown: a.breakdown,
+    qualifyCutoff: weights.qualifyCutoff,
     fits: fitViews.sort(bySlug).map((f) => f.view),
     evaluations: evaluations.sort(bySlug).map((e) => e.view),
     flagCounts: Object.fromEntries(flagRows.map((f) => [f.type, f.n])),

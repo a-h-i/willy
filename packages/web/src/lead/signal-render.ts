@@ -1,4 +1,4 @@
-import type { CitationView, Signal } from "@willy/shared";
+import type { Signal } from "@willy/shared";
 
 type SignalOf<T extends Signal["type"]> = Extract<Signal, { type: T }>["value"];
 type Renderers = { [T in Signal["type"]]: (value: SignalOf<T>) => string };
@@ -44,28 +44,6 @@ const RENDERERS: Renderers = {
 /** Human-readable value of a signal. */
 export function renderSignalValue(signal: Signal): string {
   return (RENDERERS[signal.type] as (value: Signal["value"]) => string)(signal.value);
-}
-
-type Citation = CitationView;
-
-/** What a citation shows: its value or excerpt, evidence line, source link and first-seen date. */
-export function citationParts(c: Citation) {
-  if (c.source === "page") {
-    return {
-      value: `${c.kind} page`,
-      evidence: c.excerpt,
-      url: c.url,
-      date: c.fetchedAt.slice(0, 10),
-      dateLabel: "fetched",
-    };
-  }
-  return {
-    value: renderSignalValue(c.signal),
-    evidence: c.signal.evidence,
-    url: c.signal.url,
-    date: c.firstSeenAt.slice(0, 10),
-    dateLabel: "first seen",
-  };
 }
 
 /** Sentence for why a re-qualify request skipped a service. */

@@ -1,0 +1,179 @@
+import { mock } from "bun:test";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
+import { render } from "@testing-library/react";
+import type { ApiClient } from "../src/api";
+import { ClientProvider } from "../src/client-context";
+import { StatusChangeProvider } from "../src/leads/status-change";
+import { LeadView } from "../src/routes/lead";
+import { reply } from "./helpers";
+
+export const ID = "6f1c2b0e-1d6a-4a7e-9a55-0d0c2f4b8a11";
+export const DAY = 86_400_000;
+export const AT = "2026-11-20T10:00:00.000Z";
+export const ago = (days: number) => new Date(Date.now() - days * DAY).toISOString();
+
+export const hosting = {
+  type: "hosting",
+  step: "http",
+  url: "https://loman.example/",
+  observedAt: AT,
+  strength: "strong",
+  evidence: "Server: Vercel",
+  value: { provider: "Vercel" },
+};
+
+export const signalCitation = (overrides: Record<string, unknown> = {}) => ({
+  source: "signal",
+  key: "hosting:vercel",
+  signal: hosting,
+  firstSeenAt: AT,
+  seen: "current",
+  flagged: false,
+  ...overrides,
+});
+
+export const fit = (overrides: Record<string, unknown> = {}) => ({
+  serviceSlug: "devops",
+  serviceName: "DevOps",
+  score: 80,
+  adjustedScore: 80,
+  citationsHeld: 2,
+  citationsTotal: 3,
+  rationale: [{ text: "Hosts on Vercel.", citations: [signalCitation()], uncited: false }],
+  disqualifiers: [],
+  rulesPass: true,
+  ranks: true,
+  model: "qwen3",
+  promptVersion: "1",
+  createdAt: AT,
+  history: 2,
+  ...overrides,
+});
+
+export const detail = (overrides: Record<string, unknown> = {}) => ({
+  company: {
+    id: ID,
+    domain: "loman.example",
+    name: "Loman Logistics",
+    firstSeenAt: "2026-11-18T12:00:00.000Z",
+    lastSeenAt: AT,
+    lastEnrichedAt: AT,
+    sources: [],
+    signals: [{ step: "http", signals: [hosting] }],
+    pages: [],
+  },
+  status: "ready",
+  statusReason: null,
+  statusAt: ago(2),
+  userActed: false,
+  probablyCold: false,
+  probablyColdDays: 21,
+  lifecycle: [
+    { status: "new", days: 3, current: false },
+    { status: "ready", days: 2, current: true },
+  ],
+  pitched: [],
+  score: 80,
+  topService: { slug: "devops", name: "DevOps", fitScore: 80 },
+  breakdown: [{ name: "source", value: 0.5, reason: "YC directory 0.5" }],
+  qualifyCutoff: 50,
+  fits: [fit()],
+  evaluations: [],
+  flagCounts: { hosting: 2 },
+  activeFitJobs: [],
+  ...overrides,
+});
+
+export const contactedLead = (overrides: Record<string, unknown> = {}) =>
+  detail({
+    status: "contacted",
+    statusAt: ago(8),
+    pitched: [{ slug: "devops", name: "DevOps" }],
+    lifecycle: [
+      { status: "new", days: 3, current: false },
+      { status: "ready", days: 2, current: false },
+      { status: "contacted", days: 8, current: true },
+    ],
+    ...overrides,
+  });
+
+export const service = (slug: string, name: string) => ({
+  slug,
+  name,
+  pitch: "",
+  priceNotes: "",
+  targetSignals: [],
+  disqualifiers: [],
+  priorityWeight: 1,
+  active: true,
+  rules: [],
+  llmThreshold: 25,
+});
+
+export const entry = (overrides: Record<string, unknown>) => ({
+  id: crypto.randomUUID(),
+  from: null,
+  to: "ready",
+  actor: "willy",
+  reason: null,
+  verdict: null,
+  services: [],
+  at: AT,
+  ...overrides,
+});
+
+export function fakeLead(
+  responses: unknown[],
+  log: { items: unknown[]; nextCursor: string | null }[] = [{ items: [], nextCursor: null }],
+) {
+  let call = 0;
+  let logCall = 0;
+  return {
+    leads: {
+      ":companyId": {
+        $get: mock(async () => reply(200, responses[Math.min(call++, responses.length - 1)])),
+        flags: { $post: mock(async () => reply(204)) },
+        transitions: {
+          $get: mock(async () => reply(200, log[Math.min(logCall++, log.length - 1)])),
+          $post: mock(async () => reply(201, {})),
+        },
+        requalify: { $post: mock(async () => reply(200, { queued: 1, skipped: [] })) },
+      },
+    },
+    companies: {
+      ":id": { enrich: { $post: mock(async () => reply(202, { queued: true })) } },
+    },
+    services: {
+      $get: mock(async () =>
+        reply(200, [service("devops", "DevOps"), service("web", "Web performance")]),
+      ),
+    },
+  };
+}
+
+export function renderLead(fake: object, search = "") {
+  const root = createRootRoute({ component: () => <LeadView id={ID} /> });
+  const leads = createRoute({ getParentRoute: () => root, path: "/leads/$id" });
+  const home = createRoute({ getParentRoute: () => root, path: "/leads" });
+  const router = createRouter({
+    routeTree: root.addChildren([leads, home]),
+    history: createMemoryHistory({ initialEntries: [`/leads/${ID}${search}`] }),
+  });
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <ClientProvider client={fake as ApiClient}>
+        <StatusChangeProvider>
+          <RouterProvider router={router} />
+        </StatusChangeProvider>
+      </ClientProvider>
+    </QueryClientProvider>,
+  );
+}

@@ -1,0 +1,472 @@
+import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import {
+  AT,
+  detail,
+  fakeLead,
+  fit,
+  hosting,
+  ID,
+  renderLead,
+  signalCitation,
+} from "./lead-fixtures";
+
+const page = {
+  source: "page",
+  url: "https://loman.example/security",
+  kind: "security",
+  excerpt: "We are SOC 2 Type II certified.",
+  fetchedAt: AT,
+};
+
+const dns = {
+  type: "cname_target",
+  step: "dns",
+  url: "dns://api.loman.example",
+  observedAt: "2026-11-18T10:00:00.000Z",
+  strength: "medium",
+  value: { host: "api.loman.example", target: "x.eu-central-1.elb.amazonaws.com" },
+};
+const dnsCitation = signalCitation({ key: "cname:api", signal: dns });
+
+const twoSentences = [
+  { text: "Hosts on Vercel.", citations: [signalCitation()], uncited: false },
+  { text: "Promises SOC 2.", citations: [page], uncited: false },
+];
+
+const scrollIntoView = mock();
+const original = Element.prototype.scrollIntoView;
+const originalMatchMedia = window.matchMedia;
+
+beforeEach(() => {
+  scrollIntoView.mockClear();
+  Element.prototype.scrollIntoView = scrollIntoView;
+});
+
+afterEach(() => {
+  Element.prototype.scrollIntoView = original;
+  window.matchMedia = originalMatchMedia;
+});
+
+const evidence = async () => within(await screen.findByRole("region", { name: "Evidence" }));
+const reduceMotion = () => {
+  window.matchMedia = ((query: string) => ({
+    matches: query.includes("reduce"),
+    media: query,
+    addEventListener() {},
+    removeEventListener() {},
+  })) as unknown as typeof window.matchMedia;
+};
+
+const devopsRules = {
+  serviceSlug: "devops",
+  serviceName: "DevOps",
+  score: 30,
+  threshold: 25,
+  passed: true,
+  disqualified: false,
+  matches: [
+    {
+      ruleId: "r1",
+      label: "Runs Kubernetes",
+      points: 20,
+      disqualify: false,
+      signals: [
+        { key: "cname:api", signal: dns, firstSeenAt: "2026-11-10T10:00:00.000Z", flagged: false },
+      ],
+      checked: [{ step: "dns", at: AT }],
+    },
+    {
+      ruleId: "r2",
+      label: "Is an agency",
+      points: null,
+      disqualify: true,
+      signals: [],
+      checked: [{ step: "http", at: AT }],
+    },
+  ],
+};
+
+describe("evidence", () => {
+  test("each service is an accordion item with its score and cutoff line, the top one open", async () => {
+    const web = fit({
+      serviceSlug: "web",
+      serviceName: "Web performance",
+      score: 40,
+      adjustedScore: 40,
+      rationale: [{ text: "Slow pages.", citations: [], uncited: true }],
+    });
+    renderLead(fakeLead([detail({ fits: [fit(), web], qualifyCutoff: 50 })]));
+    const ev = await evidence();
+
+    const top = ev.getByRole("button", { name: /DevOps/ });
+    expect(top.getAttribute("aria-expanded")).toBe("true");
+    expect(top.textContent).toContain("80");
+    expect(top.textContent).toContain("ready · cutoff 50");
+    const other = ev.getByRole("button", { name: /Web performance/ });
+    expect(other.getAttribute("aria-expanded")).toBe("false");
+    expect(other.textContent).toContain("below cutoff 50");
+    expect(ev.queryByText("Slow pages.")).toBeNull();
+
+    await userEvent.setup().click(other);
+    expect(await ev.findByText("Slow pages.")).toBeTruthy();
+  });
+
+  test("a fit whose rules stopped passing, or an LLM disqualifier, says so in the header", async () => {
+    const bad = fit({ serviceSlug: "a", serviceName: "Alpha", rulesPass: false, ranks: false });
+    const dq = fit({
+      serviceSlug: "b",
+      serviceName: "Beta",
+      ranks: false,
+      disqualifiers: [{ text: "Agency.", citations: [signalCitation()], counts: true }],
+    });
+    renderLead(fakeLead([detail({ fits: [bad, dq], topService: null })]));
+    const ev = await evidence();
+    expect(ev.getByRole("button", { name: /Alpha/ }).textContent).toContain("rules no longer pass");
+    expect(ev.getByRole("button", { name: /Beta/ }).textContent).toContain("LLM disqualified");
+  });
+
+  test("rationale sentences carry labels that match their chips, and an uncited sentence is marked", async () => {
+    const rationale = [
+      ...twoSentences,
+      { text: "Probably growing fast.", citations: [], uncited: true },
+    ];
+    renderLead(fakeLead([detail({ fits: [fit({ rationale })] })]));
+    const ev = await evidence();
+
+    expect(ev.getByRole("link", { name: "[s1]" })).toBeTruthy();
+    expect(ev.getByRole("link", { name: "[p1]" })).toBeTruthy();
+    expect(ev.getByRole("button", { name: /^s1 Hosting/ })).toBeTruthy();
+    expect(ev.getByRole("button", { name: /^p1 security/ })).toBeTruthy();
+    const sentence = ev.getByText("Probably growing fast.").closest("span") as HTMLElement;
+    expect(within(sentence).getByText("uncited")).toBeTruthy();
+  });
+
+  test("clicking a label opens its chip and scrolls it into view", async () => {
+    renderLead(fakeLead([detail({ fits: [fit({ rationale: twoSentences })] })]));
+    const ev = await evidence();
+    const user = userEvent.setup();
+
+    await user.click(ev.getByRole("link", { name: "[s1]" }));
+
+    expect(ev.getByRole("button", { name: /^s1 Hosting/ }).getAttribute("aria-expanded")).toBe(
+      "true",
+    );
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
+    expect(scrollIntoView.mock.calls[0]?.[0]).toMatchObject({ behavior: "smooth" });
+  });
+
+  test("scrolling does not animate under reduced motion", async () => {
+    reduceMotion();
+    renderLead(fakeLead([detail({ fits: [fit({ rationale: twoSentences })] })]));
+    await userEvent.setup().click((await evidence()).getByRole("link", { name: "[s1]" }));
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+    expect(scrollIntoView.mock.calls[0]?.[0]).toMatchObject({ behavior: "auto" });
+  });
+
+  test("arriving with cite opens that chip and scrolls to it", async () => {
+    renderLead(
+      fakeLead([detail({ fits: [fit({ rationale: twoSentences })] })]),
+      "?cite=hosting:vercel",
+    );
+    const ev = await evidence();
+    expect(ev.getByRole("button", { name: /^s1 Hosting/ }).getAttribute("aria-expanded")).toBe(
+      "true",
+    );
+    expect(ev.getByRole("button", { name: /^p1 security/ }).getAttribute("aria-expanded")).toBe(
+      "false",
+    );
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
+  });
+
+  test("a page citation can be the cite target", async () => {
+    renderLead(
+      fakeLead([detail({ fits: [fit({ rationale: twoSentences })] })]),
+      `?cite=${encodeURIComponent(`page:${page.url}`)}`,
+    );
+    const ev = await evidence();
+    await waitFor(() =>
+      expect(ev.getByRole("button", { name: /^p1 security/ }).getAttribute("aria-expanded")).toBe(
+        "true",
+      ),
+    );
+  });
+
+  test("a chip opens to the raw evidence, the source link, first seen and wrong?", async () => {
+    renderLead(fakeLead([detail()]));
+    const ev = await evidence();
+    const chip = ev.getByRole("button", { name: /^s1 Hosting/ });
+    expect(chip.textContent).toContain("Vercel");
+    expect(ev.queryByText("Server: Vercel")).toBeNull();
+
+    await userEvent.setup().click(chip);
+
+    expect(ev.getByText("Server: Vercel").tagName).toBe("CODE");
+    expect(ev.getByRole("link", { name: /loman\.example/ }).getAttribute("href")).toBe(
+      "https://loman.example/",
+    );
+    expect(ev.getByText("first seen 20 Nov")).toBeTruthy();
+    expect(ev.getByRole("button", { name: "Flag Hosting Vercel as wrong" })).toBeTruthy();
+  });
+
+  test("a non-http source renders no link", async () => {
+    const bad = signalCitation({ signal: { ...hosting, url: "javascript:alert(1)" } });
+    renderLead(
+      fakeLead([
+        detail({ fits: [fit({ rationale: [{ text: "x", citations: [bad], uncited: false }] })] }),
+      ]),
+    );
+    const ev = await evidence();
+    await userEvent.setup().click(ev.getByRole("button", { name: /^s1 Hosting/ }));
+    expect(ev.queryByRole("link", { name: /javascript/ })).toBeNull();
+    expect(ev.getByText("javascript:alert(1)")).toBeTruthy();
+  });
+
+  test("wrong? posts the flag and the chip reads as flagged; pressing again unflags", async () => {
+    const flagged = detail({
+      fits: [
+        fit({
+          rationale: [
+            {
+              text: "Hosts on Vercel.",
+              citations: [signalCitation({ flagged: true })],
+              uncited: false,
+            },
+          ],
+        }),
+      ],
+    });
+    const fake = fakeLead([detail(), flagged, detail()]);
+    renderLead(fake);
+    const ev = await evidence();
+    const user = userEvent.setup();
+    await user.click(ev.getByRole("button", { name: /^s1 Hosting/ }));
+
+    await user.click(ev.getByRole("button", { name: "Flag Hosting Vercel as wrong" }));
+    await waitFor(() =>
+      expect(fake.leads[":companyId"].flags.$post).toHaveBeenLastCalledWith({
+        param: { companyId: ID },
+        json: { signalKey: "hosting:vercel", flagged: true },
+      }),
+    );
+    const pressed = await ev.findByRole("button", {
+      name: "Flag Hosting Vercel as wrong",
+      pressed: true,
+    });
+    expect(ev.getByRole("button", { name: /^s1 Hosting/ }).className).toContain("line-through");
+
+    await user.click(pressed);
+    await waitFor(() =>
+      expect(fake.leads[":companyId"].flags.$post).toHaveBeenLastCalledWith({
+        param: { companyId: ID },
+        json: { signalKey: "hosting:vercel", flagged: false },
+      }),
+    );
+    expect(
+      await ev.findByRole("button", { name: "Flag Hosting Vercel as wrong", pressed: false }),
+    ).toBeTruthy();
+  });
+
+  test("a citation no longer seen says so", async () => {
+    const gone = signalCitation({ seen: "no_longer_seen" });
+    renderLead(
+      fakeLead([
+        detail({ fits: [fit({ rationale: [{ text: "x", citations: [gone], uncited: false }] })] }),
+      ]),
+    );
+    const ev = await evidence();
+    await userEvent.setup().click(ev.getByRole("button", { name: /^s1 Hosting/ }));
+    expect(ev.getAllByText("no longer seen").length).toBeGreaterThan(0);
+  });
+
+  test("a page citation has no wrong? and shows its excerpt and fetched date", async () => {
+    renderLead(fakeLead([detail({ fits: [fit({ rationale: [twoSentences[1]] })] })]));
+    const ev = await evidence();
+    await userEvent.setup().click(ev.getByRole("button", { name: /^p1 security/ }));
+    expect(ev.getByText("We are SOC 2 Type II certified.")).toBeTruthy();
+    expect(ev.getByText("fetched 20 Nov")).toBeTruthy();
+    expect(ev.queryByRole("button", { name: /wrong/ })).toBeNull();
+  });
+
+  test("claims list each cited sentence once with its chips, disqualifiers show not counted", async () => {
+    const disqualifiers = [
+      { text: "Agency, not a product company.", citations: [], counts: false },
+      { text: "Only hires interns.", citations: [dnsCitation], counts: true },
+    ];
+    renderLead(
+      fakeLead([detail({ fits: [fit({ rationale: twoSentences, disqualifiers, ranks: false })] })]),
+    );
+    const ev = await evidence();
+    expect(ev.getAllByRole("button", { name: /^s1 Hosting/ })).toHaveLength(1);
+    const uncounted = ev.getByText("Agency, not a product company.").closest("li") as HTMLElement;
+    expect(within(uncounted).getByText("not counted")).toBeTruthy();
+    const counted = ev.getByText("Only hires interns.").closest("li") as HTMLElement;
+    expect(within(counted).getByRole("button", { name: /^s2 CNAME target/ })).toBeTruthy();
+  });
+
+  test("a fit's citation count and adjusted score are summarised", async () => {
+    renderLead(fakeLead([detail({ fits: [fit({ adjustedScore: 53.333333333333336 })] })]));
+    const ev = await evidence();
+    expect(ev.getByText(/2 of 3 citations hold/)).toBeTruthy();
+    expect(ev.getByText(/adjusted 53\.33/)).toBeTruthy();
+    expect(ev.getByText(/2 earlier fits/)).toBeTruthy();
+  });
+
+  test("a fit citing only pages says so", async () => {
+    renderLead(
+      fakeLead([
+        detail({
+          fits: [fit({ citationsHeld: 0, citationsTotal: 0, rationale: [twoSentences[1]] })],
+        }),
+      ]),
+    );
+    expect(await (await evidence()).findByText(/cites pages only/)).toBeTruthy();
+  });
+
+  test("rule matches list label, points and signals", async () => {
+    renderLead(fakeLead([detail({ evaluations: [devopsRules] })]));
+    const ev = await evidence();
+    const matched = ev.getByText("Runs Kubernetes").closest("li") as HTMLElement;
+    expect(matched.textContent).toContain("20 points");
+    expect(within(matched).getByRole("button", { name: /CNAME target/ })).toBeTruthy();
+    const dq = ev.getByText("Is an agency").closest("li") as HTMLElement;
+    expect(dq.textContent).toContain("disqualifies");
+    expect(dq.textContent).toContain("checked http on 2026-11-20, none found");
+  });
+
+  test("a rule match's chip opens to the signal's first-seen date", async () => {
+    renderLead(fakeLead([detail({ evaluations: [devopsRules] })]));
+    const ev = await evidence();
+    await userEvent.setup().click(ev.getByRole("button", { name: /CNAME target/ }));
+    expect(ev.getByText("first seen 10 Nov")).toBeTruthy();
+  });
+
+  test("each service trigger sits inside a heading", async () => {
+    renderLead(fakeLead([detail()]));
+    const ev = await evidence();
+    const heading = ev.getByRole("heading", { name: /DevOps/ });
+    expect(within(heading).getByRole("button", { name: /DevOps/ })).toBeTruthy();
+  });
+
+  test("focus moves to the chip a citation link opened", async () => {
+    renderLead(fakeLead([detail({ fits: [fit({ rationale: twoSentences })] })]));
+    const ev = await evidence();
+    await userEvent.setup().click(ev.getByRole("link", { name: "[s1]" }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(ev.getByRole("button", { name: /^s1 Hosting/ })),
+    );
+  });
+
+  test("a flagged chip says flagged in text while closed", async () => {
+    const flagged = signalCitation({ flagged: true });
+    renderLead(
+      fakeLead([
+        detail({
+          fits: [fit({ rationale: [{ text: "x", citations: [flagged], uncited: false }] })],
+        }),
+      ]),
+    );
+    const ev = await evidence();
+    expect(ev.getByRole("button", { name: /^s1 Hosting.*flagged/ })).toBeTruthy();
+  });
+
+  test("a service with rules and no fit shows its rule matches only", async () => {
+    renderLead(
+      fakeLead([
+        detail({
+          fits: [],
+          topService: null,
+          evaluations: [{ ...devopsRules, serviceSlug: "sec", serviceName: "Security" }],
+        }),
+      ]),
+    );
+    const ev = await evidence();
+    const item = ev.getByRole("button", { name: /Security/ });
+    await userEvent.setup().click(item);
+    expect(ev.getByText("Runs Kubernetes")).toBeTruthy();
+    expect(ev.queryByText("Claims")).toBeNull();
+  });
+
+  test("re-qualify posts and reports what was queued and skipped", async () => {
+    const fake = fakeLead([detail({ activeFitJobs: ["devops"] })]);
+    fake.leads[":companyId"].requalify.$post.mockImplementation(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ queued: 1, skipped: [{ service: "web", reason: "running" }] }),
+    }));
+    renderLead(fake);
+    const ev = await evidence();
+    expect(ev.getByText("re-qualify queued")).toBeTruthy();
+
+    await userEvent.setup().click(ev.getByRole("button", { name: "Re-qualify" }));
+
+    expect(await ev.findByText("1 queued; web: already being qualified")).toBeTruthy();
+    expect(fake.leads[":companyId"].requalify.$post).toHaveBeenCalledWith({
+      param: { companyId: ID },
+      json: {},
+    });
+  });
+
+  test("the drafts placeholder sits beside the evidence", async () => {
+    renderLead(fakeLead([detail()]));
+    const ev = await evidence();
+    expect(ev.queryByText("Drafts")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Drafts" })).toBeTruthy();
+  });
+});
+
+describe("signals and links", () => {
+  const company = (overrides: Record<string, unknown> = {}) => ({
+    ...detail().company,
+    sources: [{ name: "YC directory", sourceUrl: "https://yc.example/loman", facts: {} }],
+    signals: [
+      { step: "dns", signals: [dns] },
+      { step: "http", signals: [hosting] },
+      { step: "pages", signals: [] },
+      {
+        step: "subdomains",
+        signals: [
+          {
+            type: "subdomain",
+            step: "subdomains",
+            url: "https://status.loman.example/",
+            observedAt: "2026-11-25T10:00:00.000Z",
+            strength: "weak",
+            value: { host: "status.loman.example", kind: "status" },
+          },
+        ],
+      },
+    ],
+    pages: [{ url: "https://loman.example/trust", kind: "trust", fetchedAt: AT, chars: 1200 }],
+    ...overrides,
+  });
+
+  test("signals are grouped by step with dates, links and pages are listed, and Re-enrich posts", async () => {
+    const fake = fakeLead([detail({ company: company() })]);
+    renderLead(fake);
+    const sig = within(await screen.findByRole("region", { name: "Signals and links" }));
+
+    const dnsGroup = sig.getByText("dns").closest("div") as HTMLElement;
+    expect(within(dnsGroup).getByText(/api\.loman\.example → x\.eu-central-1/)).toBeTruthy();
+    expect(within(dnsGroup).getByText("18 Nov")).toBeTruthy();
+    expect(sig.getByText("Vercel")).toBeTruthy();
+    expect(sig.queryByText("pages")).toBeNull();
+
+    expect(sig.getByRole("link", { name: "YC directory" }).getAttribute("href")).toBe(
+      "https://yc.example/loman",
+    );
+    expect(sig.getByRole("link", { name: "status.loman.example" }).getAttribute("href")).toBe(
+      "https://status.loman.example/",
+    );
+    expect(sig.getByRole("link", { name: "loman.example/trust" }).getAttribute("href")).toBe(
+      "https://loman.example/trust",
+    );
+
+    await userEvent.setup().click(sig.getByRole("button", { name: "Re-enrich" }));
+    await waitFor(() =>
+      expect(fake.companies[":id"].enrich.$post).toHaveBeenCalledWith({ param: { id: ID } }),
+    );
+    expect(await sig.findByText("Enrichment queued")).toBeTruthy();
+  });
+});

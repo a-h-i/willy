@@ -91,7 +91,14 @@ export const RuleMatchViewSchema = z.object({
   label: z.string(),
   points: z.number().nullable(),
   disqualify: z.boolean(),
-  signals: z.array(z.object({ key: z.string(), signal: SignalSchema, flagged: z.boolean() })),
+  signals: z.array(
+    z.object({
+      key: z.string(),
+      signal: SignalSchema,
+      firstSeenAt: z.iso.datetime(),
+      flagged: z.boolean(),
+    }),
+  ),
   checked: z.array(z.object({ step: EnrichStepSchema, at: z.iso.datetime() })),
 });
 export type RuleMatchView = z.infer<typeof RuleMatchViewSchema>;
@@ -120,6 +127,7 @@ export const LeadDetailSchema = z.object({
   score: z.number().nullable(),
   topService: TopServiceSchema.nullable(),
   breakdown: z.array(FactorSchema),
+  qualifyCutoff: z.number(),
   fits: z.array(FitViewSchema),
   evaluations: z.array(ServiceEvaluationViewSchema),
   flagCounts: z.record(z.string(), z.number().int()),

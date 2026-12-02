@@ -187,6 +187,11 @@ describe("getLead", () => {
     expect((await getLead(db, c.id, now))?.topService).toBeNull();
   });
 
+  test("carries the qualify cutoff the fits are judged against", async () => {
+    const c = await company("loman.example");
+    expect((await getLead(db, c.id, now))?.qualifyCutoff).toBe(50);
+  });
+
   test("is null for an unknown company", async () => {
     expect(await getLead(db, crypto.randomUUID(), now)).toBeNull();
   });
@@ -348,6 +353,15 @@ describe("getLead", () => {
     expect(lead?.fits).toHaveLength(1);
     expect(lead?.fits[0]).toMatchObject({ score: 60, history: 1 });
     expect(lead?.breakdown[0]?.value).toBe(60);
+  });
+
+  test("a rule match's signal carries the time it was first seen", async () => {
+    await createService("web");
+    const c = await company("loman.example", [{ signal: MX, firstSeenAt: daysAgo(40) }]);
+    const lead = await getLead(db, c.id, now);
+    expect(lead?.evaluations[0]?.matches[0]?.signals[0]?.firstSeenAt).toBe(
+      daysAgo(40).toISOString(),
+    );
   });
 
   test("lists rule matches with their signals, flag counts and queued fit jobs", async () => {

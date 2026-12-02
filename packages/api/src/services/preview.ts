@@ -35,15 +35,24 @@ export async function previewRules(
     inputs.completed,
     now,
   );
-  const byKey = new Map(inputs.signals.map((s) => [s.key, SignalSchema.parse(s)]));
+  const byKey = new Map(inputs.signals.map((s) => [s.key, s]));
   const matches: RuleMatchView[] = evaluation.matches.map((m) => ({
     ruleId: m.ruleId,
     label: m.label,
     points: m.points,
     disqualify: m.disqualify,
     signals: m.signalKeys.flatMap((key) => {
-      const signal = byKey.get(key);
-      return signal ? [{ key, signal, flagged: false }] : [];
+      const found = byKey.get(key);
+      if (!found) return [];
+      const firstSeen = found.firstSeenAt ?? found.observedAt;
+      return [
+        {
+          key,
+          signal: SignalSchema.parse(found),
+          firstSeenAt: new Date(firstSeen).toISOString(),
+          flagged: false,
+        },
+      ];
     }),
     checked: m.checked,
   }));

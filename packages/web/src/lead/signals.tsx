@@ -1,0 +1,124 @@
+import { useQueryClient } from "@tanstack/react-query";
+import type { CompanyDetail } from "@willy/shared";
+import { useState } from "react";
+import { guarded } from "../api";
+import { useClient } from "../client-context";
+import { shortDate } from "../format";
+import { Button } from "../ui/button";
+import { Card } from "../ui/card";
+import { ExternalLink } from "../ui/external-link";
+import { renderSignalValue, SIGNAL_LABELS } from "./signal-render";
+
+const CAPTION = "text-caption text-ink-muted";
+const GROUP =
+  "grid items-start gap-x-4 gap-y-2 border-line border-t pt-3 sm:grid-cols-[112px_minmax(0,1fr)]";
+const LINK = "font-mono text-evidence text-status-contacted";
+
+const pathless = (url: string) => url.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/$/, "");
+
+function LinkRow({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-wrap gap-x-4 gap-y-2">
+      <span className={CAPTION}>{label}</span>
+      {children}
+    </div>
+  );
+}
+
+/** What enrichment found, by step, with the links it came from and a Re-enrich button. */
+export function SignalsAndLinks({ company }: { company: CompanyDetail }) {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const groups = company.signals.filter((g) => g.signals.length > 0);
+  const subdomains = company.signals
+    .flatMap((g) => g.signals)
+    .flatMap((s) => (s.type === "subdomain" ? [s.value.host] : []));
+
+  const enrich = () =>
+    guarded(async () => {
+      setError(null);
+      setNotice(null);
+      const res = await client.companies[":id"].enrich.$post({ param: { id: company.id } });
+      if (!res.ok) return setError("Could not queue enrichment.");
+      setNotice("Enrichment queued");
+      await queryClient.invalidateQueries({ queryKey: ["lead", company.id] });
+    }, setError);
+
+  return (
+    <Card id="signals" aria-label="Signals and links" className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-3">
+        <h2 className="m-0 text-title">Signals and links</h2>
+        <div className="flex flex-wrap items-center gap-3">
+          <span className={CAPTION}>everything enrichment found, by step</span>
+          <Button size="sm" onClick={enrich}>
+            Re-enrich
+          </Button>
+        </div>
+      </div>
+      {notice && <p className={`m-0 ${CAPTION}`}>{notice}</p>}
+      {error && (
+        <p role="alert" className="m-0 text-danger-text">
+          {error}
+        </p>
+      )}
+      {groups.length === 0 && <p className="m-0 text-ink-muted">No signals yet.</p>}
+      {groups.map((g) => (
+        <div key={g.step} className={GROUP}>
+          <span className={`${CAPTION} leading-7`}>{g.step}</span>
+          <div className="flex min-w-0 flex-wrap gap-2">
+            {g.signals.map((s, i) => (
+              <span
+                // biome-ignore lint/suspicious/noArrayIndexKey: signals can repeat
+                key={i}
+                className="inline-flex h-7 max-w-full items-center gap-2 rounded-pill bg-sunken px-3 font-mono text-evidence ring-1 ring-line ring-inset"
+              >
+                <span className="shrink-0 text-ink-muted">{SIGNAL_LABELS[s.type]}</span>
+                <span className="truncate">{renderSignalValue(s)}</span>
+                <time
+                  dateTime={s.observedAt}
+                  className="shrink-0 font-sans text-caption text-ink-muted"
+                >
+                  {shortDate(s.observedAt)}
+                </time>
+              </span>
+            ))}
+          </div>
+        </div>
+      ))}
+      <div className={GROUP}>
+        <span className={`${CAPTION} leading-5`}>source links</span>
+        <div className="flex min-w-0 flex-col gap-2">
+          {company.sources.length > 0 && (
+            <LinkRow label="source">
+              {company.sources.map((s) => (
+                <span key={`${s.name}${s.sourceUrl}`} className={LINK}>
+                  <ExternalLink href={s.sourceUrl}>{s.name}</ExternalLink>
+                </span>
+              ))}
+            </LinkRow>
+          )}
+          {subdomains.length > 0 && (
+            <LinkRow label="subdomains">
+              {subdomains.map((host) => (
+                <span key={host} className={LINK}>
+                  <ExternalLink href={`https://${host}/`}>{host}</ExternalLink>
+                </span>
+              ))}
+            </LinkRow>
+          )}
+          {company.pages.length > 0 && (
+            <LinkRow label="fetched">
+              {company.pages.map((p) => (
+                <span key={p.url} className={LINK}>
+                  <ExternalLink href={p.url}>{pathless(p.url)}</ExternalLink>
+                </span>
+              ))}
+            </LinkRow>
+          )}
+        </div>
+      </div>
+    </Card>
+  );
+}
