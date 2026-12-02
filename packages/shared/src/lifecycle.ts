@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { pageSchema } from "./pagination";
 
 export const LeadStatusSchema = z.enum([
   "new",
@@ -63,9 +62,6 @@ export const TransitionSchema = z.object({
   by: z.object({ id: z.uuid(), name: z.string() }).nullable(),
 });
 export type Transition = z.infer<typeof TransitionSchema>;
-
-export const TransitionPageSchema = pageSchema(TransitionSchema);
-export type TransitionPage = z.infer<typeof TransitionPageSchema>;
 
 /** The days a lead has spent in one state, summed over its visits. */
 export const LifecycleSegmentSchema = z.object({

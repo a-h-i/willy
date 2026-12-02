@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
-import type { LeadDetail, LeadStatus, LifecycleSegment, TransitionPage } from "@willy/shared";
+import type { LeadDetail, LeadStatus, LifecycleSegment, LogPage, Transition } from "@willy/shared";
 import { asc, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import {
@@ -26,6 +26,8 @@ let db: Db;
 let linda: Setup["user"];
 
 const get = (path: string) => app.request(path);
+const statusItems = (page: LogPage): Transition[] =>
+  page.items.flatMap((i) => (i.kind === "status" ? [i.transition] : []));
 const json = async <T>(path: string) => (await get(path)).json() as Promise<T>;
 
 async function company(status: LeadStatus = "new", statusAt: Date = NOW) {
@@ -87,76 +89,15 @@ beforeEach(async () => {
   ({ app, db, user: linda } = await testApp({ now: () => NOW }));
 });
 
-describe("status log", () => {
-  test("the status log lists history newest first with actor, reason, verdict and services, and pages with a cursor", async () => {
-    const id = await company("contacted", ago(1));
-    const audit = await service("audit", "Audit");
-    await move(id, null, "new", ago(10), { actor: "willy" });
-    await move(id, "new", "ready", ago(8), { actor: "willy", services: [audit] });
-    await move(id, "ready", "contacted", ago(1), { reason: "emailed Willy", services: [audit] });
-
-    const first = await json<TransitionPage>(`/leads/${id}/transitions?limit=2`);
-    expect(first.items.map((t) => t.to)).toEqual(["contacted", "ready"]);
-    expect(first.items[0]).toMatchObject({
-      from: "ready",
-      actor: "user",
-      reason: "emailed Willy",
-      verdict: null,
-      services: [{ slug: "audit", name: "Audit" }],
-      at: ago(1).toISOString(),
-    });
-    expect(first.nextCursor).not.toBeNull();
-
-    const second = await json<TransitionPage>(
-      `/leads/${id}/transitions?limit=2&cursor=${first.nextCursor}`,
-    );
-    expect(second.items).toHaveLength(1);
-    expect(second.items[0]).toMatchObject({ to: "new", actor: "willy", verdict: "below_cutoff" });
-    expect(second.nextCursor).toBeNull();
-  });
-
-  test("rows at the same instant keep a stable order across pages", async () => {
-    const id = await company("ready", ago(1));
-    for (let i = 0; i < 3; i += 1) await move(id, "new", "ready", ago(1));
-    const seen: string[] = [];
-    let cursor: string | null = null;
-    do {
-      const page: TransitionPage = await json(
-        `/leads/${id}/transitions?limit=1${cursor ? `&cursor=${cursor}` : ""}`,
-      );
-      seen.push(...page.items.map((t) => t.id));
-      cursor = page.nextCursor;
-    } while (cursor);
-    expect(new Set(seen).size).toBe(3);
-  });
-
+describe("status items in the log", () => {
   test("a service deleted since the move shows with a null slug", async () => {
     const id = await company("contacted", ago(1));
     await move(id, "ready", "contacted", ago(1), {
       services: [{ id: crypto.randomUUID(), name: "Retired" }],
     });
-    const page = await json<TransitionPage>(`/leads/${id}/transitions`);
-    expect(page.items[0]?.services).toEqual([{ slug: null, name: "Retired" }]);
-  });
-
-  test("the log of an unknown company is 404", async () => {
-    const res = await get(`/leads/${crypto.randomUUID()}/transitions`);
-    expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({ error: "not_found" });
-  });
-
-  test("a bad cursor, or a cursor with a year 0000 timestamp, is 400", async () => {
-    const id = await company();
-    const forge = (key: unknown[]) =>
-      Buffer.from(JSON.stringify({ k: "lead.transitions", v: key })).toString("base64url");
-    for (const cursor of [
-      "nonsense",
-      forge(["0000-01-01T00:00:00.000Z", crypto.randomUUID()]),
-      forge(["2026-01-01T00:00:00.000Z", "not-a-uuid"]),
-    ]) {
-      const res = await get(`/leads/${id}/transitions?cursor=${cursor}`);
-      expect(res.status).toBe(400);
-    }
+    expect(statusItems(await json<LogPage>(`/leads/${id}/log`))[0]?.services).toEqual([
+      { slug: null, name: "Retired" },
+    ]);
   });
 
   test("a user's row names its user; a user row without one and willy's rows have no by", async () => {
@@ -165,8 +106,8 @@ describe("status log", () => {
     await move(id, "new", "contacted", ago(5));
     await move(id, "contacted", "talking", ago(1), { userId: linda.id });
 
-    const page = await json<TransitionPage>(`/leads/${id}/transitions`);
-    expect(page.items.map((t) => [t.to, t.by])).toEqual([
+    const page = statusItems(await json<LogPage>(`/leads/${id}/log`));
+    expect(page.map((t) => [t.to, t.by])).toEqual([
       ["talking", { id: linda.id, name: "Linda Loman" }],
       ["contacted", null],
       ["new", null],

@@ -466,9 +466,11 @@ describe("transition route", () => {
   });
 
   const history = async (companyId: string) => {
-    const res = await app.request(`/leads/${companyId}/transitions`);
-    const page = (await res.json()) as { items: Transition[] };
-    return page.items.map((h) => [h.to, h.actor, h.by?.name ?? null]);
+    const res = await app.request(`/leads/${companyId}/log`);
+    const page = (await res.json()) as { items: { kind: string; transition?: Transition }[] };
+    return page.items.flatMap((i) =>
+      i.transition ? [[i.transition.to, i.transition.actor, i.transition.by?.name ?? null]] : [],
+    );
   };
 
   test("a user's move records who made it and the history names them", async () => {

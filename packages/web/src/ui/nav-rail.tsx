@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import type { Me } from "@willy/shared";
 import { Activity, ChartLine, List, type LucideIcon, SlidersVertical } from "lucide-react";
+import { initials } from "../format";
 import { LogoTile } from "./logo-tile";
 import { Tooltip } from "./tooltip";
 
@@ -38,16 +39,6 @@ function RailLink({
       </Link>
     </Tooltip>
   );
-}
-
-/** The first letters of the first and last word of a name. */
-function initials(name: string): string {
-  const words = name.trim().split(/\s+/);
-  const letters = [words[0], words.length > 1 ? words.at(-1) : undefined];
-  return letters
-    .map((word) => (word ? [...word][0] : ""))
-    .join("")
-    .toUpperCase();
 }
 
 /** The user's initials, linking to Settings. */

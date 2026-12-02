@@ -117,22 +117,53 @@ export const service = (slug: string, name: string) => ({
   llmThreshold: 25,
 });
 
-export const entry = (overrides: Record<string, unknown>) => ({
+/** A status line of the log. */
+export const status = (overrides: Record<string, unknown> = {}) => {
+  const transition = {
+    id: crypto.randomUUID(),
+    from: null,
+    to: "ready",
+    actor: "willy",
+    reason: null,
+    verdict: null,
+    services: [],
+    at: AT,
+    by: null,
+    ...overrides,
+  };
+  return { kind: "status", at: transition.at, transition };
+};
+
+/** A user entry of the log. */
+export const note = (overrides: Record<string, unknown> = {}) => {
+  const entry = {
+    id: crypto.randomUUID(),
+    text: "Called the CTO.",
+    author: { id: crypto.randomUUID(), name: "Linda Loman" },
+    createdAt: AT,
+    attachments: [],
+    ...overrides,
+  };
+  return { kind: "entry", at: entry.createdAt, entry };
+};
+
+export const file = (overrides: Record<string, unknown> = {}) => ({
   id: crypto.randomUUID(),
-  from: null,
-  to: "ready",
-  actor: "willy",
-  reason: null,
-  verdict: null,
-  services: [],
-  at: AT,
-  by: null,
+  entryId: null,
+  filename: "trust-page.png",
+  contentType: "image/png",
+  size: 1_258_291,
+  createdAt: AT,
+  preview: "image",
+  inline: true,
   ...overrides,
 });
 
+type LogPageFixture = { items: unknown[]; nextCursor: string | null; entryCount?: number };
+
 export function fakeLead(
   responses: unknown[],
-  log: { items: unknown[]; nextCursor: string | null }[] = [{ items: [], nextCursor: null }],
+  log: LogPageFixture[] = [{ items: [], nextCursor: null }],
 ) {
   let call = 0;
   let logCall = 0;
@@ -141,10 +172,17 @@ export function fakeLead(
       ":companyId": {
         $get: mock(async () => reply(200, responses[Math.min(call++, responses.length - 1)])),
         flags: { $post: mock(async () => reply(204)) },
-        transitions: {
-          $get: mock(async () => reply(200, log[Math.min(logCall++, log.length - 1)])),
-          $post: mock(async () => reply(201, {})),
+        log: {
+          $get: mock(async () => {
+            const page = log[Math.min(logCall++, log.length - 1)] as LogPageFixture;
+            const entryCount =
+              page.entryCount ??
+              page.items.filter((i) => (i as { kind: string }).kind === "entry").length;
+            return reply(200, { ...page, entryCount });
+          }),
         },
+        entries: { ":entryId": { $delete: mock(async () => reply(204)) } },
+        transitions: { $post: mock(async () => reply(201, {})) },
         requalify: { $post: mock(async () => reply(200, { queued: 1, skipped: [] })) },
       },
     },

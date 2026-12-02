@@ -4,6 +4,7 @@ import type { LeadDetail } from "@willy/shared";
 import { useMemo } from "react";
 import { useClient } from "../client-context";
 import { DetailsCard } from "../lead/details-card";
+import { EntryLog } from "../lead/entry-log";
 import { Evidence } from "../lead/evidence";
 import { LeadHeader } from "../lead/header";
 import { LifecycleBar } from "../lead/lifecycle-bar";
@@ -12,9 +13,9 @@ import {
   AttachmentsPlaceholder,
   ContactsPlaceholder,
   DraftsPlaceholder,
+  QuickEntryPlaceholder,
 } from "../lead/placeholders";
 import { SignalsAndLinks } from "../lead/signals";
-import { StatusLog } from "../lead/status-log";
 import { overlayLead } from "../leads/optimistic";
 import { useStatusChange } from "../leads/status-change";
 import { buttonClass } from "../ui/button";
@@ -59,7 +60,7 @@ function LeadView({ id }: { id: string }) {
           <DetailsCard lead={data} />
           <ContactsPlaceholder />
         </div>
-        <StatusLog companyId={id} />
+        <EntryLog companyId={id} footer={<QuickEntryPlaceholder />} />
         <AttachmentsPlaceholder />
       </div>
       <div className="flex flex-wrap items-start gap-6">

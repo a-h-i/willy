@@ -199,7 +199,7 @@ const biffDetail = {
   activeFitJobs: [],
 };
 
-/** The client with a lead detail and its empty status log. */
+/** The client with a lead detail and its empty log. */
 function withDetail(fake: ReturnType<typeof fakeClient>, detail: unknown = biffDetail) {
   return {
     ...fake.client,
@@ -207,10 +207,8 @@ function withDetail(fake: ReturnType<typeof fakeClient>, detail: unknown = biffD
       ...fake.client.leads,
       ":companyId": {
         $get: mock(async () => reply(200, detail)),
-        transitions: {
-          $post: fake.posts,
-          $get: mock(async () => reply(200, { items: [], nextCursor: null })),
-        },
+        transitions: { $post: fake.posts },
+        log: { $get: mock(async () => reply(200, { items: [], nextCursor: null, entryCount: 0 })) },
       },
     },
   };

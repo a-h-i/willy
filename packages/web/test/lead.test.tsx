@@ -2,7 +2,7 @@ import { describe, expect, mock, test } from "bun:test";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { reply } from "./helpers";
-import { ago, contactedLead, detail, entry, fakeLead, fit, renderLead } from "./lead-fixtures";
+import { ago, contactedLead, detail, fakeLead, fit, renderLead, status } from "./lead-fixtures";
 
 const header = async () => within(await screen.findByRole("region", { name: "Lead header" }));
 const lifecycle = () => within(screen.getByRole("region", { name: "Lifecycle" }));
@@ -63,13 +63,13 @@ describe("lead page", () => {
     }
   });
 
-  test("a won entry in the status log says what they bought", async () => {
+  test("a won entry in the log says what they bought", async () => {
     const page = {
-      items: [entry({ to: "won", actor: "user", services: [{ slug: "devops", name: "DevOps" }] })],
+      items: [status({ to: "won", actor: "user", services: [{ slug: "devops", name: "DevOps" }] })],
       nextCursor: null,
     };
     renderLead(fakeLead([contactedLead()], [page]));
-    const log = within(await screen.findByRole("region", { name: "Status log" }));
+    const log = within(await screen.findByRole("region", { name: "Entries" }));
     const [won] = await log.findAllByRole("article");
     expect(won?.textContent).toContain("bought DevOps");
     expect(won?.textContent).not.toContain("pitched");
@@ -77,9 +77,9 @@ describe("lead page", () => {
 
   test("a user's status line says who set it", async () => {
     const by = { id: crypto.randomUUID(), name: "Biff Loman" };
-    const page = { items: [entry({ to: "talking", actor: "user", by })], nextCursor: null };
+    const page = { items: [status({ to: "talking", actor: "user", by })], nextCursor: null };
     renderLead(fakeLead([contactedLead()], [page]));
-    const log = within(await screen.findByRole("region", { name: "Status log" }));
+    const log = within(await screen.findByRole("region", { name: "Entries" }));
     const [line] = await log.findAllByRole("article");
     expect(line?.textContent).toMatch(/willy · .+ · set by Biff Loman$/);
     expect(line?.firstElementChild?.textContent).toBe("w");
@@ -87,11 +87,11 @@ describe("lead page", () => {
 
   test("a user's move without a known user shows no set by", async () => {
     const page = {
-      items: [entry({ to: "talking", actor: "user" }), entry({ to: "ready" })],
+      items: [status({ to: "talking", actor: "user" }), status({ to: "ready" })],
       nextCursor: null,
     };
     renderLead(fakeLead([contactedLead()], [page]));
-    const log = within(await screen.findByRole("region", { name: "Status log" }));
+    const log = within(await screen.findByRole("region", { name: "Entries" }));
     const lines = await log.findAllByRole("article");
     for (const line of lines) {
       expect(line.firstElementChild?.textContent).toBe("w");
@@ -155,36 +155,36 @@ describe("lead page", () => {
     await user.click((await header()).getByRole("button", { name: "Mark replied" }));
     const before = fake.leads[":companyId"].$get.mock.calls.length;
 
-    const logBefore = fake.leads[":companyId"].transitions.$get.mock.calls.length;
+    const logBefore = fake.leads[":companyId"].log.$get.mock.calls.length;
 
     window.dispatchEvent(new Event("visibilitychange"));
     await new Promise((r) => setTimeout(r, 20));
 
     expect(fake.leads[":companyId"].$get.mock.calls.length).toBe(before);
-    expect(fake.leads[":companyId"].transitions.$get.mock.calls.length).toBe(logBefore);
+    expect(fake.leads[":companyId"].log.$get.mock.calls.length).toBe(logBefore);
   });
 
   test("the status log shows willy's and users' entries with services, verdicts and reasons, newest first, and loads more", async () => {
     const page1 = {
       items: [
-        entry({
+        status({
           to: "contacted",
           actor: "user",
           services: [{ slug: "devops", name: "DevOps" }],
           reason: "Intro sent",
           by: { id: crypto.randomUUID(), name: "Linda Loman" },
         }),
-        entry({ to: "ready", services: [{ slug: "devops", name: "DevOps" }] }),
+        status({ to: "ready", services: [{ slug: "devops", name: "DevOps" }] }),
       ],
       nextCursor: "c1",
     };
     const page2 = {
-      items: [entry({ to: "new", verdict: "below_cutoff" })],
+      items: [status({ to: "new", verdict: "below_cutoff" })],
       nextCursor: null,
     };
     renderLead(fakeLead([contactedLead()], [page1, page2]));
     const user = userEvent.setup();
-    const log = within(await screen.findByRole("region", { name: "Status log" }));
+    const log = within(await screen.findByRole("region", { name: "Entries" }));
 
     const entries = await log.findAllByRole("article");
     expect(entries).toHaveLength(2);
@@ -355,9 +355,9 @@ describe("lead page", () => {
     }
   });
 
-  test("the status log scrolls inside its panel with the quick-entry bar below it", async () => {
+  test("the entry log scrolls inside its panel with the quick-entry bar below it", async () => {
     renderLead(fakeLead([detail()]));
-    const log = await screen.findByRole("region", { name: "Status log" });
+    const log = await screen.findByRole("region", { name: "Entries" });
     const bar = screen.getByRole("form", { name: "Add an entry" });
 
     expect(log.contains(bar)).toBe(false);

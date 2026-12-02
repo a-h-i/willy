@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import type { AttachmentPage, LeadStatus, LogItem, LogPage, TransitionPage } from "@willy/shared";
+import type { AttachmentPage, LeadStatus, LogItem, LogPage } from "@willy/shared";
 import type { Db } from "../src/db/client";
 import {
   attachments,
@@ -307,23 +307,6 @@ describe("the log", () => {
     const page = await logPage(id, "?limit=1");
     expect(page.entryCount).toBe(2);
     expect((await logPage(await lead("oliver.example"))).entryCount).toBe(0);
-  });
-
-  test("a cursor from the transitions list is rejected", async () => {
-    const id = await lead();
-    await move(id, "new", at(0));
-    await move(id, "ready", at(1));
-    const transitions = (await (
-      await get(`/leads/${id}/transitions?limit=1`)
-    ).json()) as TransitionPage;
-    expect(transitions.nextCursor).not.toBeNull();
-
-    const res = await get(`/leads/${id}/log?cursor=${transitions.nextCursor}`);
-    expect(res.status).toBe(400);
-    expect(await res.json()).toMatchObject({
-      error: "invalid_request",
-      issues: [{ path: ["cursor"] }],
-    });
   });
 
   test("a cursor outside years 1 to 9999 is rejected", async () => {

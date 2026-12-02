@@ -24,3 +24,21 @@ export const entryTime = (iso: string) =>
     hour: "2-digit",
     minute: "2-digit",
   });
+
+/** The first letters of the first and last word of a name. */
+export function initials(name: string): string {
+  const words = name.trim().split(/\s+/);
+  const letters = [words[0], words.length > 1 ? words.at(-1) : undefined];
+  return letters
+    .map((word) => (word ? [...word][0] : ""))
+    .join("")
+    .toUpperCase();
+}
+
+/** A file size in KiB or MiB, "214 KB", "1.2 MB". */
+export function fileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = Math.round(bytes / 1024);
+  if (kb < 1024) return `${kb} KB`;
+  return `${Math.round((bytes / 1_048_576) * 10) / 10} MB`;
+}
