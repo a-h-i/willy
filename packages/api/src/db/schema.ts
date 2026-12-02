@@ -22,6 +22,7 @@ import type {
 import { desc, sql } from "drizzle-orm";
 import {
   type AnyPgColumn,
+  bigint,
   boolean,
   doublePrecision,
   index,
@@ -292,6 +293,7 @@ export const leads = pgTable(
     why: jsonb("why").$type<Why>(),
     rankedAt: timestamptz("ranked_at"),
     createdAt: timestamptz("created_at").notNull().defaultNow(),
+    lastEntryAt: timestamptzMs("last_entry_at"),
   },
   (t) => [
     index("leads_status_at_idx").on(t.status, desc(t.statusAt), desc(t.companyId)),
@@ -334,6 +336,51 @@ export const leadTransitionServices = pgTable(
   (t) => [
     primaryKey({ columns: [t.transitionId, t.serviceId] }),
     index("lead_transition_services_service_id_idx").on(t.serviceId),
+  ],
+);
+
+export const leadEntries = pgTable(
+  "lead_entries",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id),
+    text: text("text").notNull(),
+    createdAt: timestamptzMs("created_at").notNull(),
+  },
+  (t) => [index("lead_entries_company_created_idx").on(t.companyId, desc(t.createdAt), desc(t.id))],
+);
+
+/** An uploaded file: pending (no entry), attached (an entry) or deleting (`deleted_at` set). */
+export const attachments = pgTable(
+  "attachments",
+  {
+    id: uuid("id").primaryKey(),
+    companyId: uuid("company_id").notNull(),
+    entryId: uuid("entry_id").references(() => leadEntries.id, { onDelete: "set null" }),
+    uploadedBy: uuid("uploaded_by")
+      .notNull()
+      .references(() => users.id),
+    objectKey: text("object_key").notNull().unique(),
+    filename: text("filename").notNull(),
+    contentType: text("content_type").notNull(),
+    sizeBytes: bigint("size_bytes", { mode: "number" }).notNull(),
+    createdAt: timestamptzMs("created_at").notNull(),
+    deletedAt: timestamptzMs("deleted_at"),
+    purgeAttemptedAt: timestamptzMs("purge_attempted_at"),
+  },
+  (t) => [
+    index("attachments_company_created_idx")
+      .on(t.companyId, desc(t.createdAt), desc(t.id))
+      .where(sql`${t.entryId} IS NOT NULL AND ${t.deletedAt} IS NULL`),
+    index("attachments_entry_id_idx").on(t.entryId),
+    index("attachments_sweep_idx")
+      .on(t.createdAt)
+      .where(sql`${t.entryId} IS NULL OR ${t.deletedAt} IS NOT NULL`),
   ],
 );
 

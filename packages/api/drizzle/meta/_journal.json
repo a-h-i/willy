@@ -155,6 +155,13 @@
       "when": 1796185151634,
       "tag": "0021_transition_user",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796200956502,
+      "tag": "0022_entries",
+      "breakpoints": true
     }
   ]
 }

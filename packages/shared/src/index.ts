@@ -3,6 +3,7 @@ export * from "./accounts";
 export * from "./capabilities";
 export * from "./citations";
 export * from "./companies";
+export * from "./entries";
 export * from "./facts";
 export * from "./fits";
 export * from "./issues";
