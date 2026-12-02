@@ -9,6 +9,11 @@ describe("etaText", () => {
     expect(etaText(4800)).toBe("about 1 h 20 min left");
   });
 
+  test("a whole hour drops the minutes", () => {
+    expect(etaText(3600)).toBe("about 1 h left");
+    expect(etaText(7200)).toBe("about 2 h left");
+  });
+
   test("minutes round to five above ten and stay exact below", () => {
     expect(etaText(7 * 60)).toBe("about 7 min left");
     expect(etaText(13 * 60)).toBe("about 15 min left");

@@ -101,7 +101,7 @@ function IssueList({ state, onError }: { state: State; onError: (msg: string | n
           title={
             state === "open"
               ? "Attention must be paid — and right now nothing needs it."
-              : "Nothing closed yet."
+              : "Nothing resolved yet."
           }
           hint={
             state === "open"
