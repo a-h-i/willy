@@ -10,6 +10,7 @@ import { createWorkerToken } from "../../api/src/workers/tokens";
 import { testApp, testDb } from "../../api/test/helpers";
 import type { WorkerConfig } from "../src/config";
 import { type Cooldowns, createCooldowns } from "../src/cooldowns";
+import { LANE_DEFAULTS } from "../src/lanes";
 import { QuotaExhausted } from "../src/quota";
 import { quotaReport } from "../src/report";
 import { runWorker } from "../src/runner";
@@ -75,6 +76,7 @@ const config = (over: Partial<WorkerConfig> = {}): WorkerConfig => ({
   token,
   capabilities: [],
   concurrency: 2,
+  lanes: LANE_DEFAULTS,
   logLevel: "info",
   logPretty: false,
   ...over,

@@ -1,0 +1,135 @@
+import { describe, expect, test } from "bun:test";
+import { type Capability, defineJob, JOBS } from "@willy/shared";
+import { z } from "zod";
+import {
+  LANE_DEFAULTS,
+  laneClaim,
+  laneOf,
+  parseLaneLimits,
+  planLanes,
+  spanningLanes,
+  UNLIMITED,
+} from "../src/lanes";
+
+const limits = { deterministic: 10, local_llm: 1, remote_llm: 2, metered_api: 4 };
+
+describe("parseLaneLimits", () => {
+  test("defaults are 10, 1, 2 and 4", () => {
+    expect(parseLaneLimits({})).toEqual({
+      deterministic: 10,
+      local_llm: 1,
+      remote_llm: 2,
+      metered_api: 4,
+    });
+    expect(LANE_DEFAULTS).toEqual(parseLaneLimits({}));
+  });
+
+  test("-1 is 500", () => {
+    expect(parseLaneLimits({ WILLY_WORKER_REMOTE_LLM_MAX_PARALLEL: "-1" }).remote_llm).toBe(
+      UNLIMITED,
+    );
+    expect(UNLIMITED).toBe(500);
+  });
+
+  test("0 is off", () => {
+    expect(parseLaneLimits({ WILLY_WORKER_METERED_API_MAX_PARALLEL: "0" }).metered_api).toBe(0);
+  });
+
+  test("700 is kept", () => {
+    expect(parseLaneLimits({ WILLY_WORKER_DETERMINISTIC_MAX_PARALLEL: "700" }).deterministic).toBe(
+      700,
+    );
+  });
+
+  test("an empty value uses the default", () => {
+    expect(parseLaneLimits({ WILLY_WORKER_LOCAL_LLM_MAX_PARALLEL: "" }).local_llm).toBe(1);
+  });
+
+  test.each(["-2", "1.5", "abc"])("%s refuses to start naming the variable", (value) => {
+    expect(() => parseLaneLimits({ WILLY_WORKER_LOCAL_LLM_MAX_PARALLEL: value })).toThrow(
+      "WILLY_WORKER_LOCAL_LLM_MAX_PARALLEL",
+    );
+  });
+});
+
+describe("laneOf", () => {
+  test("classifies capabilities", () => {
+    for (const c of ["net", "tool:httpx", "job:ping", "gpu", "llm"] as Capability[]) {
+      expect(laneOf(c)).toBe("deterministic");
+    }
+    expect(laneOf("llm:ollama:qwen3:32b")).toBe("local_llm");
+    expect(laneOf("llm:ollama")).toBe("local_llm");
+    expect(laneOf("llm:gemini:gemini-2.5-flash")).toBe("remote_llm");
+    expect(laneOf("cred:github")).toBe("metered_api");
+    expect(laneOf("search:tavily")).toBe("metered_api");
+  });
+});
+
+describe("spanningLanes", () => {
+  test("every job definition requires capabilities of at most one non-deterministic lane", () => {
+    for (const job of Object.values(JOBS)) {
+      expect(spanningLanes(job.requires).size).toBeLessThanOrEqual(1);
+    }
+  });
+
+  test("a definition needing a model and a keyed API is flagged", () => {
+    const job = defineJob({
+      type: "x",
+      payload: z.object({}),
+      result: z.object({}),
+      requires: ["cred:github"],
+      llmTask: "qualify",
+    });
+    expect(spanningLanes(job.requires).size).toBe(2);
+    expect(spanningLanes(["llm:ollama:m", "llm:gemini:m"]).size).toBe(2);
+  });
+});
+
+describe("planLanes", () => {
+  const caps: Capability[] = ["net", "llm:ollama:m", "llm:gemini:m", "cred:github"];
+
+  test("an off lane's capabilities are not declared and it is listed with limit 0 and none", () => {
+    const plan = planLanes(caps, { ...limits, remote_llm: 0 });
+    expect(plan.lanes.map((l) => l.lane)).toEqual([
+      "deterministic",
+      "local_llm",
+      "remote_llm",
+      "metered_api",
+    ]);
+    expect(plan.lanes[2]).toEqual({ lane: "remote_llm", limit: 0, capabilities: [] });
+    expect(plan.declared).not.toContain("llm:gemini:m");
+    expect(plan.declared).toContain("llm:ollama:m");
+  });
+
+  test("with deterministic off its capabilities are still declared", () => {
+    const plan = planLanes(caps, { ...limits, deterministic: 0 });
+    expect(plan.declared).toContain("net");
+    expect(plan.lanes[0]).toEqual({ lane: "deterministic", limit: 0, capabilities: [] });
+  });
+});
+
+describe("laneClaim", () => {
+  const plan = planLanes(["net", "tool:httpx", "llm:ollama:m", "cred:github"], limits);
+  const none = () => false;
+
+  test("deterministic wants its capabilities with nothing; another lane wants its own with the deterministic ones", () => {
+    expect(laneClaim(plan, "deterministic", none)).toEqual({
+      want: ["net", "tool:httpx"],
+      with: [],
+    });
+    expect(laneClaim(plan, "local_llm", none)).toEqual({
+      want: ["llm:ollama:m"],
+      with: ["net", "tool:httpx"],
+    });
+  });
+
+  test("a hidden capability is left out of want and of with", () => {
+    const hidden = (c: Capability) => c === "tool:httpx";
+    expect(laneClaim(plan, "deterministic", hidden).want).toEqual(["net"]);
+    expect(laneClaim(plan, "metered_api", hidden).with).toEqual(["net"]);
+  });
+
+  test("a lane whose capabilities are all hidden wants nothing", () => {
+    expect(laneClaim(plan, "metered_api", (c) => c === "cred:github").want).toEqual([]);
+  });
+});

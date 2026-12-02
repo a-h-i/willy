@@ -1,10 +1,12 @@
 import { type Capability, CapabilitySchema } from "@willy/shared";
+import { type LaneLimits, parseLaneLimits } from "./lanes";
 
 export interface WorkerConfig {
   apiUrl: string;
   token: string;
   capabilities: Capability[];
   concurrency: number;
+  lanes: LaneLimits;
   logLevel: string;
   logPretty: boolean;
 }
@@ -28,6 +30,7 @@ export function loadConfig(env: Env = process.env): WorkerConfig {
     token,
     capabilities,
     concurrency,
+    lanes: parseLaneLimits(env),
     logLevel: env.WILLY_LOG_LEVEL || "info",
     logPretty: env.WILLY_LOG_FORMAT === "pretty",
   };
