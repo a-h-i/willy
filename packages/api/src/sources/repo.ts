@@ -14,6 +14,9 @@ import { companies, jobs, sourceRuns, sources } from "../db/schema";
 import { enqueue } from "../jobs/queue";
 import { sameJson } from "../json";
 
+/** Source runs are claimed before the enrich jobs they lead to, which queue at 0. */
+export const SOURCE_RUN_PRIORITY = 10;
+
 type SourceRow = typeof sources.$inferSelect;
 
 export class SourceNameTakenError extends Error {}
@@ -194,7 +197,7 @@ export async function runSourceNow(db: Db, id: string, now: Date): Promise<strin
       tx,
       "source_run",
       { sourceId: row.id, kind: row.kind, config: row.config },
-      { now, idempotencyKey: `source:${row.id}` },
+      { now, idempotencyKey: `source:${row.id}`, priority: SOURCE_RUN_PRIORITY },
     );
     if (created) await tx.update(sources).set({ lastRunAt: now }).where(eq(sources.id, row.id));
     return jobId;

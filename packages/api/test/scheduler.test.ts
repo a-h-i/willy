@@ -93,6 +93,25 @@ describe("tick", () => {
     });
   });
 
+  test("a scheduled source run is claimed before older enrich jobs", async () => {
+    await enqueue(db, "enrich_dns", { domain: "older.example" }, { now: at(-DAY_MS) });
+    const source = await createSource("fresh");
+    await tick(db, t, silentLogger);
+
+    const worker = (await createWorkerToken(db, "w1")).id;
+    const [first] = await claim(
+      db,
+      worker,
+      ["net", "tool:dnsx", "job:source_run", "job:enrich_dns"],
+      1,
+      60,
+      { now: at(1000) },
+    );
+
+    expect(first?.type).toBe("source_run");
+    expect(first?.payload).toMatchObject({ sourceId: source });
+  });
+
   test("disabled or not-yet-due source is not queued", async () => {
     await createSource("disabled", { enabled: false });
     await createSource("recent", { lastRunAt: at(-59 * 60_000) });

@@ -3,7 +3,9 @@ import { DEFAULT_FILTERS, type SourceView } from "@willy/shared";
 import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import { jobs, sourceRuns, sources } from "../src/db/schema";
+import { claim, enqueue } from "../src/jobs/queue";
 import { seedSources } from "../src/sources/seed";
+import { createWorkerToken } from "../src/workers/tokens";
 import { testApp } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
@@ -147,6 +149,31 @@ describe("source routes", () => {
     expect((await send("POST", "/sources/0197a0b2-0000-7000-8000-000000000000/run")).status).toBe(
       404,
     );
+  });
+
+  test("a source run started by hand is claimed before older enrich jobs", async () => {
+    await enqueue(
+      db,
+      "enrich_dns",
+      { domain: "older.example" },
+      { now: new Date(NOW.getTime() - 86_400_000) },
+    );
+    const hn = (await list()).find((s) => s.kind === "hn");
+    await send("POST", `/sources/${hn?.id}/run`);
+
+    const worker = (await createWorkerToken(db, "w1")).id;
+    const [first] = await claim(
+      db,
+      worker,
+      ["net", "tool:dnsx", "job:source_run", "job:enrich_dns"],
+      1,
+      60,
+      {
+        now: new Date(NOW.getTime() + 1000),
+      },
+    );
+
+    expect(first?.type).toBe("source_run");
   });
 
   describe("pendingRun", () => {

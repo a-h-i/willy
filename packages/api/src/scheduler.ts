@@ -11,6 +11,7 @@ import { type EndedAttempt, enqueue, JobValidationError, reapExpired, type Tx } 
 import { sweepLeadRanks } from "./leads/rank-sweep";
 import { sweepSettledFits } from "./qualify/sweep";
 import { sweepRules } from "./rules/sweep";
+import { SOURCE_RUN_PRIORITY } from "./sources/repo";
 import type { ObjectStore } from "./storage/store";
 
 /** Advisory lock key held by the instance that runs a tick. */
@@ -66,7 +67,7 @@ async function queueDueSources(
         tx,
         "source_run",
         { sourceId: source.id, kind: source.kind, config: source.config },
-        { now, idempotencyKey: `source:${source.id}` },
+        { now, idempotencyKey: `source:${source.id}`, priority: SOURCE_RUN_PRIORITY },
       );
       if (!created) continue;
       await tx.update(sources).set({ lastRunAt: now }).where(eq(sources.id, source.id));
