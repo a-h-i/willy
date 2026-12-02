@@ -5,6 +5,7 @@ import {
   type OlderInclude,
   READY_FILTER_MAX,
   ServiceSlugSchema,
+  SourceIdSchema,
 } from "@willy/shared";
 import { Archive, List, MessageSquare } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
@@ -30,8 +31,6 @@ export interface LeadsSearch {
   sources?: string[] | undefined;
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
 const valid = (value: unknown, ok: (v: string) => boolean) => {
   const list = Array.isArray(value)
     ? value.filter((v): v is string => typeof v === "string" && ok(v))
@@ -44,7 +43,7 @@ const valid = (value: unknown, ok: (v: string) => boolean) => {
 export function parseLeadsSearch(search: Record<string, unknown>): LeadsSearch {
   return {
     services: valid(search.services, (v) => ServiceSlugSchema.safeParse(v).success),
-    sources: valid(search.sources, (v) => UUID.test(v)),
+    sources: valid(search.sources, (v) => SourceIdSchema.safeParse(v).success),
   };
 }
 

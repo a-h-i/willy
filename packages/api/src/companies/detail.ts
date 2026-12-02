@@ -38,7 +38,7 @@ export async function companyDetail(db: Db, id: string): Promise<CompanyDetail |
       .from(companySources)
       .innerJoin(sources, eq(sources.id, companySources.sourceId))
       .where(eq(companySources.companyId, id))
-      .orderBy(sources.name),
+      .orderBy(companySources.firstSeenAt, sources.name),
     db
       .select()
       .from(signals)

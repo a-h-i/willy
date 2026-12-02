@@ -94,6 +94,7 @@ async function mergeCompany(
       sourceId,
       facts: candidate.facts,
       sourceUrl: candidate.sourceUrl,
+      firstSeenAt: now,
       seenAt: now,
     })
     .onConflictDoUpdate({

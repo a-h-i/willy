@@ -8,6 +8,7 @@ import { ProbablyColdFlag } from "../ui/flag";
 import { StatusChip } from "../ui/status-chip";
 import { DragHandle, useLeadDrag } from "./board-dnd";
 import { daysIn } from "./days";
+import { FoundIn } from "./found-in";
 import { StatusMenu } from "./status-menu";
 
 /** A contacted or in-talks lead: name, the status chip in In talks, its status menu, domain, the pitched services, its latest entry with author and age, and the days in its state. */
@@ -66,6 +67,7 @@ export function BoardCard({ lead }: { lead: LeadCard }) {
         />
       </div>
       <span className="font-mono text-evidence text-ink-muted">{lead.domain}</span>
+      <FoundIn lead={lead} />
       {lead.pitched.length > 0 && <p className="m-0">{lead.pitched.join(", ")}</p>}
       {entry && (
         <p dir="auto" className="m-0 line-clamp-2 break-words">

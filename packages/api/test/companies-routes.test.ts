@@ -158,6 +158,26 @@ describe("company routes", () => {
     ]);
   });
 
+  test("companyDetail lists the sources first seen first", async () => {
+    const co = await addCompany("b.com", "Beta", NOW);
+    const late = await addSource("Alpha");
+    const early = await addSource("Zeta");
+    for (const [src, at] of [
+      [late, new Date(NOW.getTime() - 1000)],
+      [early, new Date(NOW.getTime() - 5000)],
+    ] as const) {
+      await db.insert(companySources).values({
+        companyId: co.id,
+        sourceId: src.id,
+        facts: {},
+        sourceUrl: "https://yc/b",
+        firstSeenAt: at,
+      });
+    }
+    const detail = await companyDetail(db, co.id);
+    expect(detail?.sources.map((s) => s.name)).toEqual(["Zeta", "Alpha"]);
+  });
+
   test("companyDetail groups signals by step", async () => {
     const co = await addCompany("a.com", "Alpha", NOW);
     const src = await addSource("YC");

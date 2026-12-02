@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import type { LeadCard } from "@willy/shared";
 import { StatusChip } from "../ui/status-chip";
 import { closedText } from "./days";
+import { FoundIn } from "./found-in";
 
 /** Closed leads, most recent first, each with when it closed. */
 export function OlderList({ leads }: { leads: LeadCard[] }) {
@@ -18,6 +19,7 @@ export function OlderList({ leads }: { leads: LeadCard[] }) {
             <span className="text-body font-semibold">{lead.name}</span>
             <span className="font-mono text-evidence text-ink-muted">{lead.domain}</span>
             <StatusChip status={lead.status} />
+            <FoundIn lead={lead} />
           </span>
           <span className="text-caption text-ink-muted">
             {closedText(lead.status, lead.statusAt, Date.now())}

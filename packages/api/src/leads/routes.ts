@@ -9,6 +9,7 @@ import {
   READY_FILTER_MAX,
   RequalifyResultSchema,
   ServiceSlugSchema,
+  SourceIdSchema,
   TransitionRequestSchema,
   TransitionSchema,
 } from "@willy/shared";
@@ -61,7 +62,10 @@ const ReadyFilterSchema = z.object({
     .pipe(z.array(ServiceSlugSchema).max(READY_FILTER_MAX))
     .transform(orNone)
     .optional(),
-  sources: commaList.pipe(z.array(z.uuid()).max(READY_FILTER_MAX)).transform(orNone).optional(),
+  sources: commaList
+    .pipe(z.array(SourceIdSchema).max(READY_FILTER_MAX))
+    .transform(orNone)
+    .optional(),
 });
 const ReadyQuerySchema = BoardQuerySchema.extend(ReadyFilterSchema.shape);
 const OlderQuerySchema = BoardQuerySchema.extend({

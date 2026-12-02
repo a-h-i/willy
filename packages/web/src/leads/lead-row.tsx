@@ -6,6 +6,7 @@ import { ProbablyColdFlag } from "../ui/flag";
 import { ServicePill } from "../ui/service-pill";
 import { DragHandle, useLeadDrag } from "./board-dnd";
 import { BreakdownPopover } from "./breakdown-popover";
+import { FoundIn } from "./found-in";
 import { useStatusChange } from "./status-change";
 
 /** A ready lead: rank, name, service with its fit score, the cited why, the score breakdown and its moves. */
@@ -34,6 +35,7 @@ export function LeadRow({ lead, rank, isNew }: { lead: LeadCard; rank: number; i
             {lead.name}
           </Link>
           <span className="font-mono text-evidence text-ink-muted">{lead.domain}</span>
+          <FoundIn lead={lead} />
           {topService && <ServicePill name={topService.name} score={topService.fitScore} />}
           {isNew && (
             <span className="inline-flex items-center gap-1 text-caption font-semibold text-accent">

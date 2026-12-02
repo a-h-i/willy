@@ -9,7 +9,7 @@ import {
   Outlet,
   RouterProvider,
 } from "@tanstack/react-router";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Me } from "@willy/shared";
 import type { ApiClient } from "../src/api";
@@ -45,6 +45,8 @@ const card = (overrides: Record<string, unknown> = {}) => {
     ],
     why: { text: "Runs Kubernetes on AWS.", uncited: false, label: "s2", key: "hosting:aws" },
     pitched: [],
+    firstSource: null,
+    otherSources: 0,
     latestEntry: null,
     ...overrides,
   };
@@ -431,6 +433,33 @@ describe("leads page", () => {
     expect(within(d).queryByText(/days in/)).toBeNull();
   });
 
+  test("every card in every column says where the lead was found", async () => {
+    const found = (
+      name: string,
+      status: string,
+      firstSource: string | null,
+      otherSources: number,
+    ) => card({ name, status, statusAt: ago(3), firstSource, otherSources });
+    renderLeads(
+      fakeLeads({
+        ready: [page([found("Alpha", "ready", "EuropeanRemote", 0)])],
+        contacted: [page([found("Bravo", "contacted", "EuropeanRemote", 1)])],
+        inTalks: [page([found("Charlie", "talking", "HackerNews", 2)])],
+        older: [page([found("Delta", "lost", "YC", 3)])],
+      }),
+    );
+    expect(await screen.findByText("Found in EuropeanRemote")).toBeTruthy();
+    expect(await screen.findByText("Found in EuropeanRemote + 1 other")).toBeTruthy();
+    expect(await screen.findByText("Found in HackerNews + 2 others")).toBeTruthy();
+    expect(await screen.findByText("Found in YC + 3 others")).toBeTruthy();
+  });
+
+  test("a card without a source says nothing about where it was found", async () => {
+    renderLeads(fakeLeads({ ready: [page([card({ name: "Echo" })])] }));
+    const echo = (await screen.findByText("Echo")).closest("article") as HTMLElement;
+    expect(within(echo).queryByText(/Found in/)).toBeNull();
+  });
+
   test("in-talks cards carry their status chip and contacted cards do not", async () => {
     const talking = card({ name: "Pitch", status: "talking", statusAt: ago(6) });
     const contacted = card({ name: "Altilia", status: "contacted", statusAt: ago(1) });
@@ -795,11 +824,21 @@ describe("ready filter URL", () => {
     expect(screen.getByRole("button", { name: "Filter by source" }).title).toBe("Filter by source");
   });
 
+  test("the link back from an unfiltered board carries no empty filters", async () => {
+    const fake = fakeLeads({});
+    const { router } = renderLeads(fake);
+    await waitFor(() => expect(fake.leads.ready.$get).toHaveBeenCalled());
+    await act(() => router.navigate({ to: "/leads/$id", params: { id: "x" } }));
+    expect(
+      (await screen.findByRole("link", { name: "Back to the board" })).getAttribute("href"),
+    ).toBe("/");
+  });
+
   test("the link back to the board from a lead keeps the board's filters", async () => {
     const fake = fakeLeads({});
     const { router } = renderLeads(fake, { url: `/?services=["web"]&sources=["${HN}"]` });
     await waitFor(() => expect(lastReady(fake)?.services).toBe("web"));
-    await router.navigate({ to: "/leads/$id", params: { id: "x" } });
+    await act(() => router.navigate({ to: "/leads/$id", params: { id: "x" } }));
     await userEvent.click(await screen.findByRole("link", { name: "Back to the board" }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/"));
     expect(router.state.location.search).toEqual({ services: ["web"], sources: [HN] });

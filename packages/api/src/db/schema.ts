@@ -225,6 +225,7 @@ export const companySources = pgTable(
       .references(() => sources.id, { onDelete: "cascade" }),
     facts: jsonb("facts").$type<CandidateFacts>().notNull(),
     sourceUrl: text("source_url").notNull(),
+    firstSeenAt: timestamptz("first_seen_at").notNull().defaultNow(),
     seenAt: timestamptz("seen_at").notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.companyId, t.sourceId] })],

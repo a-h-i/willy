@@ -372,6 +372,60 @@ describe("ready list source filter", () => {
   });
 });
 
+describe("found in", () => {
+  async function source(name: string) {
+    const [row] = await db
+      .insert(sources)
+      .values({ kind: "yc", name, config: {}, filters: {} } as typeof sources.$inferInsert)
+      .returning({ id: sources.id });
+    return row?.id as string;
+  }
+  const seenIn = (companyId: string, sourceId: string, firstSeenAt: Date) =>
+    db.insert(companySources).values({
+      companyId,
+      sourceId,
+      facts: {} as typeof companySources.$inferInsert.facts,
+      sourceUrl: "https://loman.example",
+      firstSeenAt,
+      seenAt: NOW,
+    });
+  const found = async (path: string) =>
+    Object.fromEntries(
+      (await get<LeadCardPage>(path)).items.map((i) => [i.domain, [i.firstSource, i.otherSources]]),
+    );
+
+  test("every list names the earliest source and counts the others", async () => {
+    const er = await source("EuropeanRemote");
+    const hn = await source("HackerNews");
+    const yc = await source("YC");
+    const ready = await lead("ready.example", { status: "ready" });
+    const contacted = await lead("contacted.example", { status: "contacted" });
+    const talking = await lead("talking.example", { status: "talking" });
+    const closed = await lead("closed.example", { status: "won" });
+    await lead("none.example", { status: "ready" });
+    for (const id of [ready, contacted, talking, closed]) {
+      await seenIn(id, hn, ago(5));
+      await seenIn(id, er, ago(9));
+      await seenIn(id, yc, ago(2));
+    }
+    const expected = ["EuropeanRemote", 2];
+    expect((await found("/leads/ready"))["ready.example"]).toEqual(expected);
+    expect((await found("/leads/contacted"))["contacted.example"]).toEqual(expected);
+    expect((await found("/leads/in-talks"))["talking.example"]).toEqual(expected);
+    expect((await found("/leads/older"))["closed.example"]).toEqual(expected);
+    expect((await found("/leads/ready"))["none.example"]).toEqual([null, 0]);
+  });
+
+  test("a tie on first sighting goes to the source name", async () => {
+    const zeta = await source("Zeta");
+    const alpha = await source("Alpha");
+    const id = await lead("tie.example", { status: "ready" });
+    await seenIn(id, zeta, ago(3));
+    await seenIn(id, alpha, ago(3));
+    expect((await found("/leads/ready"))["tie.example"]).toEqual(["Alpha", 1]);
+  });
+});
+
 describe("contacted and in talks", () => {
   test("contacted lists the newest status change first", async () => {
     await lead("old.example", { status: "contacted", at: ago(5) });

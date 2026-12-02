@@ -17,6 +17,7 @@ import {
   leadTransitionServices,
   leadTransitions,
   services,
+  sources,
   users,
 } from "../db/schema";
 import type { DbOrTx } from "../jobs/queue";
@@ -97,6 +98,12 @@ const pitchedNames = sql<string[]>`coalesce((
   )
 ), '{}')`;
 
+/** The company's sources, the one that saw it first (ties by name) leading. */
+const firstSource = sql<
+  string | null
+>`(select s.name from ${companySources} cs join ${sources} s on s.id = cs.source_id where cs.company_id = ${leads.companyId} order by cs.first_seen_at, s.name limit 1)`;
+const otherSources = sql<number>`greatest((select count(*) from ${companySources} cs where cs.company_id = ${leads.companyId}) - 1, 0)::int`;
+
 async function page(
   db: DbOrTx,
   query: ListQuery,
@@ -129,6 +136,8 @@ async function page(
       why: leads.why,
       pitched: pitchedNames,
       latestEntry,
+      firstSource,
+      otherSources,
     })
     .from(leads)
     .innerJoin(companies, eq(companies.id, leads.companyId))
@@ -162,6 +171,8 @@ async function page(
     why: r.why,
     pitched: r.pitched,
     latestEntry: r.latestEntry,
+    firstSource: r.firstSource,
+    otherSources: r.otherSources,
   }));
   return { items: cards, nextCursor };
 }

@@ -170,6 +170,8 @@ export const LeadCardSchema = z.object({
   breakdown: z.array(FactorSchema),
   why: WhySchema.nullable(),
   pitched: z.array(z.string()),
+  firstSource: z.string().nullable(),
+  otherSources: z.number().int().min(0),
   latestEntry: z
     .object({
       text: z.string(),
@@ -185,6 +187,9 @@ export type LeadCardPage = z.infer<typeof LeadCardPageSchema>;
 
 /** The most services or sources the Ready filter takes. */
 export const READY_FILTER_MAX = 50;
+
+/** A source id in the Ready filter. */
+export const SourceIdSchema = z.uuid();
 
 export const OlderIncludeSchema = z.enum(["rejections", "disqualified", "fitting"]);
 export type OlderInclude = z.infer<typeof OlderIncludeSchema>;

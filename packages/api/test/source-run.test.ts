@@ -292,6 +292,17 @@ describe("source run applier", () => {
     expect(links.find((l) => l.sourceId === hn)).toMatchObject({ facts: { teamSize: 4 } });
   });
 
+  test("a source sighting records when the source first saw the company and keeps it on later sightings", async () => {
+    const yc = await createSource("yc");
+    const first = t;
+    await runSource(yc, [cand("Acme", "acme.com")]);
+    t = new Date(t.getTime() + DAY_MS);
+    await runSource(yc, [cand("Acme", "acme.com")]);
+    const [link] = await db.select().from(companySources);
+    expect(link?.firstSeenAt).toEqual(first);
+    expect(link?.seenAt).toEqual(t);
+  });
+
   test("a source re-run that changes team size re-evaluates the company", async () => {
     const yc = await createSource("yc");
     await db.insert(services).values({ slug: "scale", name: "Scale", pitch: "", rules: [GROWN] });
