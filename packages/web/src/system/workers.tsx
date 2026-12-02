@@ -1,13 +1,15 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import type { WorkerInfo } from "@willy/shared";
 import { ChevronDown, Truck } from "lucide-react";
 import { useEffect, useState } from "react";
-import { guarded, unwrap } from "../api";
+import { guarded } from "../api";
 import { useClient } from "../client-context";
 import { relativeTime } from "../format";
 import { Button } from "../ui/button";
 import { Card } from "../ui/card";
 import { EmptyState } from "../ui/empty-state";
+import { useWorkers, WORKERS_KEY } from "./use-workers";
 
 const TICK_MS = 5000;
 
@@ -145,12 +147,8 @@ export function Workers() {
     setRefocus(null);
   }, [refocus]);
 
-  const workers = useQuery({
-    queryKey: ["workers"],
-    refetchInterval: 2000,
-    queryFn: async () => unwrap<WorkerInfo[]>(await client.workers.$get()),
-  });
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ["workers"] });
+  const workers = useWorkers({ refetchInterval: 2000 });
+  const refresh = () => queryClient.invalidateQueries({ queryKey: WORKERS_KEY });
 
   const revoke = (id: string) =>
     guarded(
@@ -231,6 +229,15 @@ export function Workers() {
               <>
                 Start a worker with <code className="font-mono">bun run worker</code>.
               </>
+            }
+            action={
+              <Link
+                to="/settings"
+                search={{ section: "workers" }}
+                className="text-label text-ink underline"
+              >
+                Create a worker token
+              </Link>
             }
           />
         </Card>

@@ -1,6 +1,13 @@
 import { describe, expect, mock, test } from "bun:test";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactElement } from "react";
 import { Workers } from "../src/system/workers";
 import { renderWithClient, reply } from "./helpers";
 
@@ -28,10 +35,17 @@ const worker = (
   ...over,
 });
 
-const render = (workers: object[], extra: object = {}) =>
-  renderWithClient(<Workers />, {
-    workers: { $get: mock(async () => reply(200, workers)), ...extra },
+const inRouter = (ui: ReactElement, client: object) => {
+  const router = createRouter({
+    routeTree: createRootRoute({ component: () => ui }),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
   });
+  renderWithClient(<RouterProvider router={router} />, client);
+  return router;
+};
+
+const render = (workers: object[], extra: object = {}) =>
+  inRouter(<Workers />, { workers: { $get: mock(async () => reply(200, workers)), ...extra } });
 
 const section = (name: string) => screen.getByRole("region", { name });
 
@@ -59,7 +73,7 @@ describe("workers sections", () => {
     const w = worker("fresh-loft");
     let alive = true;
     const list = mock(async () => reply(200, [{ ...w, active: alive }]));
-    renderWithClient(<Workers />, { workers: { $get: list } });
+    inRouter(<Workers />, { workers: { $get: list } });
 
     await waitFor(() => expect(within(section("Active")).getByText("fresh-loft")).toBeTruthy());
     alive = false;
@@ -165,7 +179,7 @@ describe("revoke", () => {
       revoked = true;
       return reply(204);
     });
-    renderWithClient(<Workers />, {
+    inRouter(<Workers />, {
       workers: { $get: list, ":id": { revoke: { $post: revoke } } },
     });
     const user = userEvent.setup();
@@ -216,7 +230,7 @@ describe("revoke", () => {
 describe("workers polling", () => {
   test("the list refreshes on its own", async () => {
     const list = mock(async () => reply(200, []));
-    renderWithClient(<Workers />, { workers: { $get: list } });
+    inRouter(<Workers />, { workers: { $get: list } });
 
     await waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(1), { timeout: 4000 });
   });
@@ -228,5 +242,15 @@ describe("no workers", () => {
 
     expect(await screen.findByText("No one's on the road.")).toBeTruthy();
     expect(screen.getByText("bun run worker")).toBeTruthy();
+  });
+
+  test("System's empty workers state links to the worker tokens section", async () => {
+    const router = render([]);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("link", { name: "Create a worker token" }));
+
+    await waitFor(() => expect(router.state.location.pathname).toBe("/settings"));
+    expect(router.state.location.search).toEqual({ section: "workers" });
   });
 });

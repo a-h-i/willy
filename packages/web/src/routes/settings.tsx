@@ -4,7 +4,7 @@ import { RankingSection } from "../settings/ranking/ranking-section";
 import { ServicesSection } from "../settings/services/services-section";
 import { SourcesSection } from "../settings/sources/sources-section";
 import { TeamSection } from "../settings/team";
-import { Section } from "../ui/section";
+import { WorkerTokensSection } from "../settings/worker-tokens";
 import { Tabs } from "../ui/tabs";
 import { parseSection } from "./settings-sections";
 
@@ -55,7 +55,7 @@ export function SettingsScreen() {
           {
             value: "workers",
             label: "Worker tokens",
-            content: <Section title="Worker tokens" caption="Nothing to set here yet." />,
+            content: <WorkerTokensSection />,
           },
         ]}
       />
