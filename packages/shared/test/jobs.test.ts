@@ -24,8 +24,8 @@ test("enrichment results cap pages and signals", () => {
     pages: Array.from({ length: pages }, () => page),
     links: { careers: [], github: [] },
   });
-  expect(JOBS.enrich_pages.result.safeParse(result(10)).success).toBe(true);
-  expect(JOBS.enrich_pages.result.safeParse(result(11)).success).toBe(false);
+  expect(JOBS.enrich_pages.result.safeParse(result(20)).success).toBe(true);
+  expect(JOBS.enrich_pages.result.safeParse(result(21)).success).toBe(false);
   const signal = {
     type: "tech",
     step: "dns",

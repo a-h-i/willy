@@ -75,7 +75,7 @@ export const JOBS = {
       signals: SignalsSchema,
       pages: z
         .array(z.object({ url: z.string(), kind: PageKindSchema, text: z.string().max(50_000) }))
-        .max(10),
+        .max(20),
       links: z.object({ careers: z.array(z.string()), github: z.array(z.string()) }),
       orgData: z.array(OrgDataSchema).max(10).default([]),
     }),

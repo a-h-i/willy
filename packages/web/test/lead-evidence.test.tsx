@@ -567,6 +567,49 @@ describe("signals and links", () => {
     );
     expect(await sig.findByText("Enrichment queued")).toBeTruthy();
   });
+  test("a sitemap page is shown as its title and relative path", async () => {
+    const page = (url: string, title?: string) => ({
+      type: "page",
+      step: "pages",
+      url,
+      observedAt: AT,
+      strength: "strong",
+      value: { kind: "sitemap", ...(title ? { title } : {}) },
+    });
+    const base = company();
+    renderLead(
+      fakeLead([
+        detail({
+          company: {
+            ...base,
+            signals: [
+              ...base.signals.filter((g) => g.step !== "pages"),
+              {
+                step: "pages",
+                signals: [
+                  page("https://loman.example/blog/hello", "Hello post"),
+                  page("https://loman.example/untitled"),
+                  page("https://blog.loman.example/x"),
+                ],
+              },
+            ],
+            pages: [
+              { url: "https://loman.example/blog/hello", kind: "sitemap", fetchedAt: AT, chars: 9 },
+              { url: "https://loman.example/untitled", kind: "sitemap", fetchedAt: AT, chars: 9 },
+              { url: "https://blog.loman.example/x", kind: "sitemap", fetchedAt: AT, chars: 9 },
+            ],
+          },
+        }),
+      ]),
+    );
+    const sig = within(await screen.findByRole("region", { name: "Signals and links" }));
+    const titled = sig.getByRole("link", { name: "Hello post /blog/hello" });
+    expect(titled.getAttribute("href")).toBe("https://loman.example/blog/hello");
+    expect(sig.getByRole("link", { name: "/untitled" })).toBeTruthy();
+    expect(sig.getByRole("link", { name: "blog.loman.example/x" }).getAttribute("href")).toBe(
+      "https://blog.loman.example/x",
+    );
+  });
 
   test("search pages are listed apart from fetched pages", async () => {
     const pages = [

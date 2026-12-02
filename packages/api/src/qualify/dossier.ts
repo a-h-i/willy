@@ -34,6 +34,7 @@ const PAGE_ORDER: PageKind[] = [
   "privacy",
   "status",
   "search",
+  "sitemap",
 ];
 
 /** Strongest first, then newest first-seen, then newest observation, then key. */

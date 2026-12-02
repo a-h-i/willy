@@ -27,6 +27,7 @@ export const PageKindSchema = z.enum([
   "team",
   "status",
   "search",
+  "sitemap",
 ]);
 export type PageKind = z.infer<typeof PageKindSchema>;
 

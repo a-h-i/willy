@@ -117,6 +117,30 @@ describe("enrichment appliers", () => {
     expect(row?.lastEnrichedAt).toEqual(t);
   });
 
+  test("pages result stores sitemap pages beside the home page's", async () => {
+    const acme = await createCompany("acme.com", "Acme");
+    const home = Array.from({ length: 10 }, (_, i) => ({
+      url: `https://acme.com/h${i}`,
+      kind: "home" as const,
+      text: "h",
+    }));
+    const sitemap = Array.from({ length: 10 }, (_, i) => ({
+      url: `https://acme.com/s${i}`,
+      kind: "sitemap" as const,
+      text: "s",
+    }));
+
+    await runStep(
+      "enrich_pages",
+      { domain: "acme.com", baseUrl: "https://acme.com" },
+      { signals: [], pages: [...home, ...sitemap], links: { careers: [], github: [] } },
+    );
+
+    const rows = await db.select().from(companyPages).where(eq(companyPages.companyId, acme.id));
+    expect(rows.filter((r) => r.kind === "sitemap")).toHaveLength(10);
+    expect(rows).toHaveLength(20);
+  });
+
   test("pages result stores page text and queues the three follow-ups with links and the run's wikidata and search steps", async () => {
     const acme = await createCompany("acme.com", "Acme");
     await db

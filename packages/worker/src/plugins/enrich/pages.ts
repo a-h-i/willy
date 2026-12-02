@@ -8,11 +8,14 @@ import { trafilatura } from "../../tools/trafilatura";
 import { extractLinks, type Link } from "../html";
 import { orgDataOf } from "../jsonld";
 import { stamper } from "./common";
+import { neverFetched, normalizeUrl, sitemapCandidates } from "./sitemap";
 
 type Job = (typeof JOBS)["enrich_pages"];
 export type PagesCtx = ToolCtx & FetchCtx;
 
 const MAX_PAGES = 10;
+const MAX_SITEMAP_PAGES = 10;
+const MAX_SITEMAP_ATTEMPTS = 20;
 const MAX_ORG_DATA = 10;
 const HTML = /^(text\/html|application\/xhtml\+xml)\b/i;
 const MAX_TEXT = 50_000;
@@ -101,6 +104,7 @@ export async function enrichPages(
   const orgData: z.infer<Job["result"]>["orgData"] = [];
 
   const guard = async (url: string) => {
+    if (neverFetched(url)) return false;
     const { pathname, search } = new URL(url);
     const allowed = await robotsAllows(url, pathname + search, ctx);
     if (!allowed) {
@@ -113,7 +117,10 @@ export async function enrichPages(
     return allowed;
   };
 
+  const attempted = new Set<string>();
+
   const fetchPage = async (url: string, kind: PageKind): Promise<Link[]> => {
+    attempted.add(normalizeUrl(url));
     let res: Awaited<ReturnType<typeof fetchFollowing>>;
     try {
       res = await fetchFollowing(url, ctx, { beforeHop: guard, accept: HTML });
@@ -124,6 +131,8 @@ export async function enrichPages(
     }
     if (!res?.ok) return [];
     if (!HTML.test(res.contentType)) return [];
+    if (kind === "sitemap" && attempted.has(normalizeUrl(res.url)) && res.url !== url) return [];
+    attempted.add(normalizeUrl(res.url));
     const links = extractLinks(res.text, res.url);
     orgData.push(...orgDataOf(res.text, res.url));
     try {
@@ -148,6 +157,15 @@ export async function enrichPages(
   const homePage = pages[0]?.url ?? payload.baseUrl;
   for (const { url, kind } of classifyLinks(homePage, homeLinks).slice(0, MAX_PAGES - 1)) {
     await fetchPage(url, kind);
+  }
+
+  const sitemapStored = () => pages.filter((p) => p.kind === "sitemap").length;
+  let attempts = 0;
+  for (const url of await sitemapCandidates(homePage, attempted, ctx)) {
+    if (sitemapStored() >= MAX_SITEMAP_PAGES || attempts >= MAX_SITEMAP_ATTEMPTS) break;
+    if (attempted.has(normalizeUrl(url))) continue;
+    attempts++;
+    await fetchPage(url, "sitemap");
   }
 
   const careers = [...careersPages];

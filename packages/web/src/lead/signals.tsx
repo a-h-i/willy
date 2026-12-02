@@ -14,6 +14,12 @@ const GROUP =
   "grid items-start gap-x-4 gap-y-2 border-line border-t pt-3 sm:grid-cols-[112px_minmax(0,1fr)]";
 const LINK = "font-mono text-evidence text-status-contacted";
 
+const relativePath = (url: string, domain: string) => {
+  const { hostname, pathname, search } = new URL(url);
+  const own = hostname.replace(/^www\./, "") === domain.replace(/^www\./, "");
+  return (own ? "" : hostname) + pathname + search;
+};
+
 const pathless = (url: string) => url.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/$/, "");
 
 function LinkRow({ label, children }: { label: string; children: React.ReactNode }) {
@@ -56,6 +62,13 @@ export function SignalsAndLinks({ company }: { company: CompanyDetail }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const groups = company.signals.filter((g) => g.signals.length > 0);
+  const titles = new Map(
+    company.signals
+      .flatMap((g) => g.signals)
+      .flatMap((s) =>
+        s.type === "page" && s.value.title ? [[s.url, s.value.title] as const] : [],
+      ),
+  );
   const fetched = company.pages.filter((p) => p.kind !== "search");
   const searched = company.pages.filter((p) => p.kind === "search");
   const subdomains = company.signals
@@ -126,7 +139,11 @@ export function SignalsAndLinks({ company }: { company: CompanyDetail }) {
             <LinkRow label="fetched">
               {fetched.map((p) => (
                 <span key={p.url} className={LINK}>
-                  <ExternalLink href={p.url}>{pathless(p.url)}</ExternalLink>
+                  <ExternalLink href={p.url}>
+                    {p.kind === "sitemap"
+                      ? `${titles.get(p.url) ?? ""} ${relativePath(p.url, company.domain)}`.trim()
+                      : pathless(p.url)}
+                  </ExternalLink>
                 </span>
               ))}
             </LinkRow>

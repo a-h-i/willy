@@ -294,6 +294,20 @@ describe("buildDossier", () => {
     ]);
   });
 
+  test("sitemap pages come after every other kind", async () => {
+    const serviceId = await createService();
+    const companyId = await createCompany();
+    await db.insert(companyPages).values([
+      { companyId, url: "https://wagner.example/a-post", kind: "sitemap", text: "Post" },
+      { companyId, url: "https://wagner.example/search", kind: "search", text: "Found" },
+      { companyId, url: "https://wagner.example/", kind: "home", text: "Welcome" },
+    ]);
+
+    const dossier = await dossierOf(companyId, serviceId);
+
+    expect(dossier.pages.map((p) => p.kind)).toEqual(["home", "search", "sitemap"]);
+  });
+
   test("an excerpt cut never splits a character", async () => {
     const serviceId = await createService();
     const companyId = await createCompany();

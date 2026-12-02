@@ -8,6 +8,21 @@ interface Rule {
 
 export type RobotsRules = Rule[] | "allow-all" | "deny-all";
 
+interface Robots {
+  rules: RobotsRules;
+  sitemaps: string[];
+}
+
+/** The URLs of the `Sitemap:` lines, which apply whatever the user-agent groups say. */
+export function parseSitemaps(text: string): string[] {
+  const urls: string[] = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const match = /^\s*sitemap\s*:\s*(\S+)/i.exec(raw.replace(/#.*/, ""));
+    if (match?.[1]) urls.push(match[1]);
+  }
+  return urls;
+}
+
 const AGENT = "willy";
 
 const compile = (path: string): RegExp => {
@@ -68,37 +83,46 @@ export function ruleAllows(rules: Rule[], path: string): boolean {
   return best ? best.allow : true;
 }
 
-const cache = new WeakMap<object, Map<string, Promise<RobotsRules>>>();
+const cache = new WeakMap<object, Map<string, Promise<Robots>>>();
 
-async function loadRules(origin: string, ctx: FetchCtx): Promise<RobotsRules> {
+async function loadRobots(origin: string, ctx: FetchCtx): Promise<Robots> {
   try {
     const res = await fetchFollowing(`${origin}/robots.txt`, ctx);
-    if (!res) return "deny-all";
-    if (res.status >= 500 || res.status === 429) return "deny-all";
-    if (!res.ok) return "allow-all";
-    return parseRobots(res.text);
+    if (!res) return { rules: "deny-all", sitemaps: [] };
+    if (res.status >= 500 || res.status === 429) return { rules: "deny-all", sitemaps: [] };
+    if (!res.ok) return { rules: "allow-all", sitemaps: [] };
+    return { rules: parseRobots(res.text), sitemaps: parseSitemaps(res.text) };
   } catch (err) {
     ctx.signal.throwIfAborted();
     ctx.log(`robots.txt for ${origin} unavailable: ${err instanceof Error ? err.message : err}`);
-    return "deny-all";
+    return { rules: "deny-all", sitemaps: [] };
   }
 }
 
-/** Whether willy may fetch `path` on the site's origin; robots.txt is fetched once per ctx and origin. */
-export async function robotsAllows(baseUrl: string, path: string, ctx: FetchCtx): Promise<boolean> {
+function robotsOf(baseUrl: string, ctx: FetchCtx): Promise<Robots> {
   const origin = new URL(baseUrl).origin;
   let perOrigin = cache.get(ctx);
   if (!perOrigin) {
     perOrigin = new Map();
     cache.set(ctx, perOrigin);
   }
-  let rules = perOrigin.get(origin);
-  if (!rules) {
-    rules = loadRules(origin, ctx);
-    perOrigin.set(origin, rules);
+  let robots = perOrigin.get(origin);
+  if (!robots) {
+    robots = loadRobots(origin, ctx);
+    perOrigin.set(origin, robots);
   }
-  const resolved = await rules;
-  if (resolved === "allow-all") return true;
-  if (resolved === "deny-all") return false;
-  return ruleAllows(resolved, path);
+  return robots;
+}
+
+/** The sitemap URLs robots.txt on the site's origin lists. */
+export async function robotsSitemaps(baseUrl: string, ctx: FetchCtx): Promise<string[]> {
+  return (await robotsOf(baseUrl, ctx)).sitemaps;
+}
+
+/** Whether willy may fetch `path` on the site's origin; robots.txt is fetched once per ctx and origin. */
+export async function robotsAllows(baseUrl: string, path: string, ctx: FetchCtx): Promise<boolean> {
+  const { rules } = await robotsOf(baseUrl, ctx);
+  if (rules === "allow-all") return true;
+  if (rules === "deny-all") return false;
+  return ruleAllows(rules, path);
 }

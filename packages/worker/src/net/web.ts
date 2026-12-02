@@ -52,7 +52,7 @@ export async function readCapped(
 export async function fetchFollowing(
   url: string,
   ctx: FetchCtx,
-  opts: { beforeHop?: (url: string) => Promise<boolean>; accept?: RegExp } = {},
+  opts: { beforeHop?: (url: string) => Promise<boolean>; accept?: RegExp; maxBytes?: number } = {},
 ): Promise<Fetched | null> {
   let current = url;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
@@ -68,7 +68,7 @@ export async function fetchFollowing(
       const contentType = res.headers.get("content-type") ?? "";
       const wanted = !opts.accept || opts.accept.test(contentType);
       if (!wanted) await res.body?.cancel().catch(() => {});
-      const text = wanted ? (await readCapped(res, MAX_BODY_BYTES)).text : "";
+      const text = wanted ? (await readCapped(res, opts.maxBytes ?? MAX_BODY_BYTES)).text : "";
       return { url: current, status: res.status, ok: res.ok, contentType, text };
     }
     await res.body?.cancel().catch(() => {});
