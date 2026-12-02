@@ -14,7 +14,25 @@ import { renderWithClient, reply } from "./helpers";
 type Prompt = { task: string; version: string; template: string };
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 let seq = 0;
-const session = (over: { capabilities?: string[]; prompts?: Prompt[] } = {}) => ({
+type Lane = { lane: string; limit: number; capabilities: string[] };
+const lanes: Lane[] = [
+  { lane: "deterministic", limit: 10, capabilities: ["browser", "net"] },
+  { lane: "local_llm", limit: 1, capabilities: ["llm:qualify"] },
+  { lane: "remote_llm", limit: 0, capabilities: [] },
+  { lane: "metered_api", limit: 4, capabilities: ["search"] },
+];
+const session = (
+  over: {
+    instance?: string;
+    buildVersion?: string;
+    protocolVersion?: number;
+    createdAt?: string;
+    lastHeartbeatAt?: string;
+    running?: number;
+    lanes?: Lane[];
+    prompts?: Prompt[];
+  } = {},
+) => ({
   id: `7a2d3c1f-2e7b-4b8f-8b66-1e1d3a5c9b${String(++seq).padStart(2, "0")}`,
   instance: "loman-host:4242",
   buildVersion: "0.1.0",
@@ -22,7 +40,7 @@ const session = (over: { capabilities?: string[]; prompts?: Prompt[] } = {}) => 
   createdAt: "2026-01-01T00:00:00.000Z",
   lastHeartbeatAt: ago(30_000),
   capabilities: ["browser"],
-  lanes: [],
+  lanes: [{ lane: "deterministic", limit: 10, capabilities: ["browser"] }] as Lane[],
   prompts: [] as Prompt[],
   running: 0,
   ...over,
@@ -104,7 +122,13 @@ describe("workers sections", () => {
   });
 
   test("the status line shows last seen and the revoked date", async () => {
-    render([worker("revoked-loman", { revokedAt: "2026-02-01T00:00:00.000Z", active: false })]);
+    render([
+      worker("revoked-loman", {
+        sessions: [],
+        revokedAt: "2026-02-01T00:00:00.000Z",
+        active: false,
+      }),
+    ]);
 
     expect(await screen.findByText(/Last seen 1m ago/)).toBeTruthy();
     expect(screen.getByText(/Revoked 2026-02-01/)).toBeTruthy();
@@ -151,45 +175,141 @@ describe("worker card accordion", () => {
     expect(screen.queryByText("Judge {{guidance}}")).toBeNull();
   });
 
-  test("a worker with no capabilities says so when expanded", async () => {
-    render([worker("fresh-loft", { sessions: [] })]);
+  test("a token with no live session expands to No live sessions", async () => {
+    render([worker("stale-biff", { sessions: [], active: false })]);
     const user = userEvent.setup();
 
-    await user.click(await screen.findByRole("button", { name: /^fresh-loft/ }));
+    await user.click(await screen.findByRole("button", { name: /^stale-biff/ }));
 
-    expect(screen.getByText("None reported")).toBeTruthy();
+    expect(screen.getByText("No live sessions")).toBeTruthy();
   });
 
-  test("two sessions show each capability and prompt once", async () => {
-    const qualify = { task: "qualify", version: "qualify-v2", template: "Judge {{guidance}}" };
-    render([
-      worker("fresh-loft", {
-        sessions: [
-          session({ capabilities: ["browser", "net"], prompts: [qualify] }),
-          session({ capabilities: ["net", "dns"], prompts: [qualify] }),
-        ],
-      }),
-    ]);
-    const user = userEvent.setup();
-
-    await user.click(await screen.findByRole("button", { name: /^fresh-loft/ }));
-
-    expect(screen.getAllByText(/^(browser|net|dns)$/).map((e) => e.textContent)).toEqual([
-      "browser",
-      "net",
-      "dns",
-    ]);
-    expect(screen.getAllByText("Judge {{guidance}}")).toHaveLength(1);
-    expect(screen.getByText("Base prompts (1)")).toBeTruthy();
-  });
-
-  test("a worker with no prompts says so", async () => {
+  test("a session with no prompts says so", async () => {
     render([worker("fresh-loft")]);
     const user = userEvent.setup();
 
     await user.click(await screen.findByRole("button", { name: /^fresh-loft/ }));
 
     expect(screen.getByText("No base prompts reported")).toBeTruthy();
+  });
+});
+
+describe("worker sessions", () => {
+  const expand = async (...workers: object[]) => {
+    render(workers);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /^fresh-loft/ }));
+  };
+
+  test("the header counts active and inactive tokens", async () => {
+    render([
+      worker("fresh-loft"),
+      worker("stale-biff", { sessions: [], active: false }),
+      worker("never-happy", { sessions: [], lastSeenAt: null, active: false }),
+    ]);
+
+    expect(await screen.findByText("1 active · 2 inactive")).toBeTruthy();
+  });
+
+  test("the card header shows 1 session and 3 sessions", async () => {
+    render([
+      worker("fresh-loft"),
+      worker("busy-happy", { sessions: [session(), session(), session()] }),
+    ]);
+
+    expect(await screen.findByRole("button", { name: /^fresh-loft.*1 session$/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^busy-happy.*3 sessions$/ })).toBeTruthy();
+  });
+
+  test("a token with no session shows when it was last seen, or Never seen", async () => {
+    render([
+      worker("stale-biff", { sessions: [], active: false }),
+      worker("never-happy", { sessions: [], lastSeenAt: null, active: false }),
+    ]);
+
+    expect(await screen.findByText("Last seen 1m ago")).toBeTruthy();
+    expect(screen.getByText("Never seen")).toBeTruthy();
+  });
+
+  test("expanding shows one block per session with its facts", async () => {
+    await expand(
+      worker("fresh-loft", {
+        sessions: [
+          session({
+            instance: "loman-host:4242",
+            buildVersion: "0.3.1",
+            protocolVersion: 1,
+            createdAt: ago(2 * 3_600_000),
+            lastHeartbeatAt: ago(30_000),
+            running: 3,
+          }),
+          session({ instance: "biff-host:7", running: 0 }),
+        ],
+      }),
+    );
+
+    expect(screen.getAllByRole("listitem", { name: /host:/ })).toHaveLength(2);
+    const block = within(screen.getByRole("listitem", { name: "loman-host:4242" }));
+    expect(block.getByText("build 0.3.1")).toBeTruthy();
+    expect(block.getByText("protocol v1")).toBeTruthy();
+    expect(block.getByText("started 2h ago")).toBeTruthy();
+    expect(block.getByText("heartbeat 0m ago")).toBeTruthy();
+    expect(block.getByText("3 running")).toBeTruthy();
+  });
+
+  test("the lanes line reads deterministic 10 · local LLM 1 · remote LLM off · metered API 4", async () => {
+    await expand(worker("fresh-loft", { sessions: [session({ lanes })] }));
+
+    expect(
+      screen.getByText("deterministic 10 · local LLM 1 · remote LLM off · metered API 4"),
+    ).toBeTruthy();
+  });
+
+  test("an unknown lane name is shown as sent", async () => {
+    await expand(
+      worker("fresh-loft", {
+        sessions: [session({ lanes: [{ lane: "gpu_farm", limit: 2, capabilities: [] }] })],
+      }),
+    );
+
+    expect(screen.getByText("gpu_farm 2")).toBeTruthy();
+  });
+
+  test("each lane's capabilities are listed under it, and an empty lane says so", async () => {
+    await expand(worker("fresh-loft", { sessions: [session({ lanes })] }));
+
+    const det = within(screen.getByRole("listitem", { name: "deterministic" }));
+    expect(det.getAllByRole("listitem").map((e) => e.textContent)).toEqual(["browser", "net"]);
+    const remote = within(screen.getByRole("listitem", { name: "remote LLM" }));
+    expect(remote.getByText("No capabilities")).toBeTruthy();
+    expect(remote.queryAllByRole("listitem")).toEqual([]);
+  });
+
+  test("a session with no lanes shows no lanes line", async () => {
+    await expand(worker("fresh-loft", { sessions: [session({ lanes: [] })] }));
+
+    expect(screen.getByRole("listitem", { name: "loman-host:4242" }).textContent).not.toContain(
+      "·",
+    );
+    expect(screen.queryByText("No lanes")).toBeNull();
+  });
+
+  test("headings nest: token, session, base prompts", async () => {
+    const qualify = { task: "qualify", version: "qualify-v2", template: "Judge" };
+    await expand(worker("fresh-loft", { sessions: [session({ prompts: [qualify] })] }));
+    expect(screen.getByRole("heading", { level: 4, name: /^fresh-loft/ })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 5, name: "loman-host:4242" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 6, name: "Base prompts (1)" })).toBeTruthy();
+  });
+
+  test("a session's base prompts are shown read-only with their version", async () => {
+    const qualify = { task: "qualify", version: "qualify-v2", template: "Judge {{guidance}}" };
+    await expand(worker("fresh-loft", { sessions: [session({ prompts: [qualify] })] }));
+
+    expect(screen.getByText("Base prompts (1)")).toBeTruthy();
+    expect(screen.getByText("qualify · qualify-v2")).toBeTruthy();
+    expect(screen.getByText("Judge {{guidance}}").tagName).toBe("PRE");
+    expect(screen.queryAllByRole("textbox")).toEqual([]);
   });
 });
 

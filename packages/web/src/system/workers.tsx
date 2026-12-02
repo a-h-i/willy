@@ -9,43 +9,20 @@ import { relativeTime } from "../format";
 import { Button } from "../ui/button";
 import { Card } from "../ui/card";
 import { EmptyState } from "../ui/empty-state";
+import { SessionBlock } from "./session-block";
 import { useWorkers, WORKERS_KEY } from "./use-workers";
 
 const TICK_MS = 5000;
 
 function statusLine(w: WorkerInfo, now: number) {
-  const seen = w.lastSeenAt ? `Last seen ${relativeTime(w.lastSeenAt, now)}` : "Never seen";
+  const n = w.sessions.length;
+  const seen =
+    n > 0
+      ? `${n} ${n === 1 ? "session" : "sessions"}`
+      : w.lastSeenAt
+        ? `Last seen ${relativeTime(w.lastSeenAt, now)}`
+        : "Never seen";
   return w.revokedAt ? `${seen} · Revoked ${w.revokedAt.slice(0, 10)}` : seen;
-}
-
-type Prompt = WorkerInfo["sessions"][number]["prompts"][number];
-
-/** The capabilities and base prompts of every session, each once, in first-seen order. */
-function declared(worker: WorkerInfo) {
-  const capabilities = [...new Set(worker.sessions.flatMap((s) => s.capabilities))];
-  const prompts = new Map<string, Prompt>();
-  for (const p of worker.sessions.flatMap((s) => s.prompts)) {
-    const key = `${p.task}:${p.version}`;
-    if (!prompts.has(key)) prompts.set(key, p);
-  }
-  return { capabilities, prompts: [...prompts.values()] };
-}
-
-function BasePrompts({ prompts }: { prompts: Prompt[] }) {
-  if (prompts.length === 0) return <p className="m-0 text-ink-muted">No base prompts reported</p>;
-  return (
-    <>
-      <h4 className="m-0 text-caption text-ink-muted">{`Base prompts (${prompts.length})`}</h4>
-      {prompts.map((p) => (
-        <div key={`${p.task}:${p.version}`} className="flex flex-col gap-2">
-          <p className="m-0 text-caption text-ink-muted">{`${p.task} · ${p.version}`}</p>
-          <pre className="m-0 whitespace-pre-wrap break-words font-mono text-evidence">
-            {p.template}
-          </pre>
-        </div>
-      ))}
-    </>
-  );
 }
 
 function WorkerCard({
@@ -62,7 +39,6 @@ function WorkerCard({
   onRevoke: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const { capabilities, prompts } = declared(worker);
   const panelId = `worker-panel-${worker.id}`;
   return (
     <li
@@ -70,22 +46,24 @@ function WorkerCard({
     >
       <div className="flex flex-col gap-4 p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <button
-            type="button"
-            id={`worker-header-${worker.id}`}
-            className="flex min-w-0 cursor-pointer flex-wrap items-baseline gap-x-3 gap-y-2 rounded-sm border-0 bg-transparent p-0 text-left font-sans text-ink"
-            aria-expanded={open}
-            aria-controls={open ? panelId : undefined}
-            onClick={() => setOpen(!open)}
-          >
-            <ChevronDown
-              aria-hidden
-              size={16}
-              className={`self-center transition-transform duration-160 ease-out ${open ? "rotate-180" : ""}`}
-            />
-            <strong className="text-heading">{worker.name}</strong>
-            <span className="text-caption text-ink-muted">{statusLine(worker, now)}</span>
-          </button>
+          <h4 className="m-0 min-w-0">
+            <button
+              type="button"
+              id={`worker-header-${worker.id}`}
+              className="flex min-w-0 cursor-pointer flex-wrap items-baseline gap-x-3 gap-y-2 rounded-sm border-0 bg-transparent p-0 text-left font-sans text-ink"
+              aria-expanded={open}
+              aria-controls={open ? panelId : undefined}
+              onClick={() => setOpen(!open)}
+            >
+              <ChevronDown
+                aria-hidden
+                size={16}
+                className={`self-center transition-transform duration-160 ease-out ${open ? "rotate-180" : ""}`}
+              />
+              <strong className="text-heading">{worker.name}</strong>
+              <span className="text-caption text-ink-muted">{statusLine(worker, now)}</span>
+            </button>
+          </h4>
           {!worker.revokedAt &&
             (confirming ? (
               <span className="flex gap-2">
@@ -120,23 +98,16 @@ function WorkerCard({
         </div>
       </div>
       {open && (
-        <div id={panelId} className="flex flex-col gap-2 bg-sunken px-6 pt-4 pb-6">
-          <h4 className="m-0 text-caption text-ink-muted">Capabilities</h4>
-          {capabilities.length === 0 ? (
-            <p className="m-0 text-ink-muted">None reported</p>
+        <div id={panelId} className="flex flex-col gap-4 bg-sunken px-6 pt-4 pb-6">
+          {worker.sessions.length === 0 ? (
+            <p className="m-0 text-ink-muted">No live sessions</p>
           ) : (
-            <ul className="m-0 flex list-none flex-wrap gap-2 p-0">
-              {capabilities.map((c) => (
-                <li
-                  key={c}
-                  className="inline-flex h-6 items-center rounded-pill bg-raised px-3 font-mono text-caption"
-                >
-                  {c}
-                </li>
+            <ul className="m-0 flex list-none flex-col gap-4 p-0">
+              {worker.sessions.map((s) => (
+                <SessionBlock key={s.id} session={s} now={now} />
               ))}
             </ul>
           )}
-          <BasePrompts prompts={prompts} />
         </div>
       )}
     </li>
