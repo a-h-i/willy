@@ -39,7 +39,7 @@ export function Dialog({
         <RadixDialog.Content
           {...describedBy}
           onCloseAutoFocus={onCloseAutoFocus}
-          className="fixed top-1/2 left-1/2 z-20 flex w-[min(480px,calc(100vw-2*var(--space-4)))] -translate-x-1/2 -translate-y-1/2 flex-col gap-4 rounded-lg bg-overlay p-6 text-ink shadow-float"
+          className="fixed top-1/2 left-1/2 z-20 flex max-h-[calc(100dvh-2*var(--space-4))] w-[min(480px,calc(100vw-2*var(--space-4)))] -translate-x-1/2 -translate-y-1/2 flex-col gap-4 overflow-y-auto rounded-lg bg-overlay p-6 text-ink shadow-float"
         >
           <RadixDialog.Title className="m-0 text-heading">{title}</RadixDialog.Title>
           {description && (

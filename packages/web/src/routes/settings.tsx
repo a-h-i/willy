@@ -1,10 +1,10 @@
 import { getRouteApi } from "@tanstack/react-router";
+import { SourcesSection } from "../settings/sources/sources-section";
 import { Section } from "../ui/section";
 import { Tabs } from "../ui/tabs";
 import { RankingSettings } from "./ranking-settings";
 import { ServicesScreen } from "./services";
 import { parseSection } from "./settings-sections";
-import { SourcesScreen } from "./sources";
 
 const route = getRouteApi("/settings");
 
@@ -28,11 +28,7 @@ export function SettingsScreen() {
           {
             value: "sources",
             label: "Sources",
-            content: (
-              <div className="legacy">
-                <SourcesScreen />
-              </div>
-            ),
+            content: <SourcesSection />,
           },
           {
             value: "services",

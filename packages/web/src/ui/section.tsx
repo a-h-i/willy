@@ -31,7 +31,8 @@ export function ListWell({ label, children }: { label: string; children: ReactNo
   return (
     <ul
       aria-label={label}
-      className="m-0 flex list-none flex-col gap-3 rounded-lg bg-sunken p-3 [--field-radius:var(--radius-md)]"
+      tabIndex={-1}
+      className="m-0 flex list-none flex-col gap-3 outline-none rounded-lg bg-sunken p-3 [--field-radius:var(--radius-md)]"
     >
       {children}
     </ul>

@@ -133,7 +133,7 @@ describe("form primitives", () => {
     const user = userEvent.setup();
 
     expect(screen.queryByLabelText("Name")).toBeNull();
-    const toggle = screen.getByRole("button", { name: "Edit" });
+    const toggle = screen.getByRole("button", { name: "Edit Acme Co" });
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     await user.click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("true");

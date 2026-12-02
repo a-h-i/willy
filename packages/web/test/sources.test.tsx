@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from "bun:test";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { SourcesScreen } from "../src/routes/sources";
+import { SourcesSection } from "../src/settings/sources/sources-section";
 import { renderWithClient, reply } from "./helpers";
 
 const ID = "6f1c2b0e-1d6a-4a7e-9a55-0d0c2f4b8a11";
@@ -66,13 +66,31 @@ function fakeSources(list: () => unknown[], overrides: Record<string, unknown> =
   };
 }
 
-describe("sources screen", () => {
+async function rowOf(name: string) {
+  const item = (await screen.findByText(name)).closest("li");
+  if (!item) throw new Error(`no row for ${name}`);
+  return within(item);
+}
+
+async function openAddDialog(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole("button", { name: "Add source" }));
+  return within(await screen.findByRole("dialog", { name: "Add list source" }));
+}
+
+async function openEditForm(user: ReturnType<typeof userEvent.setup>, name: string) {
+  await user.click((await rowOf(name)).getByRole("button", { name: `Edit ${name}` }));
+  return within(await screen.findByRole("form", { name: `Edit ${name}` }));
+}
+
+describe("sources section", () => {
   test("toggling enabled saves the source", async () => {
     const fake = fakeSources(() => [source()]);
-    renderWithClient(<SourcesScreen />, fake);
+    renderWithClient(<SourcesSection />, fake);
     const user = userEvent.setup();
 
-    await user.click(await screen.findByRole("checkbox", { name: "Enable YC directory" }));
+    await user.click(
+      (await rowOf("YC directory")).getByRole("switch", { name: "Enabled YC directory" }),
+    );
 
     await waitFor(() => expect(fake.sources[":id"].$put).toHaveBeenCalledTimes(1));
     expect(fake.sources[":id"].$put).toHaveBeenCalledWith({
@@ -83,26 +101,27 @@ describe("sources screen", () => {
 
   test("list source form rejects a missing domain column before posting", async () => {
     const fake = fakeSources(() => []);
-    renderWithClient(<SourcesScreen />, fake);
+    renderWithClient(<SourcesSection />, fake);
     const user = userEvent.setup();
-    const form = within(await screen.findByRole("form", { name: "Add list source" }));
+    const form = await openAddDialog(user);
 
     await user.type(form.getByLabelText("Source name"), "Awesome list");
     await user.type(form.getByLabelText("URL"), "https://example.com/list.md");
     await user.type(form.getByLabelText("Name column"), "Company");
     await user.click(form.getByRole("button", { name: "Add source" }));
 
-    expect(
-      await screen.findByText(/config\.columns\.domain/, { selector: ".field-error" }),
-    ).toBeTruthy();
+    const domain = form.getByLabelText("Domain column");
+    await waitFor(() => expect(domain.getAttribute("aria-invalid")).toBe("true"));
+    expect(document.activeElement).toBe(domain);
+    expect(domain.getAttribute("aria-describedby")).toBeTruthy();
     expect(fake.sources.$post).not.toHaveBeenCalled();
   });
 
   test("a valid list source form posts the source", async () => {
     const fake = fakeSources(() => []);
-    renderWithClient(<SourcesScreen />, fake);
+    renderWithClient(<SourcesSection />, fake);
     const user = userEvent.setup();
-    const form = within(await screen.findByRole("form", { name: "Add list source" }));
+    const form = await openAddDialog(user);
 
     await user.type(form.getByLabelText("Source name"), "Awesome list");
     await user.type(form.getByLabelText("URL"), "https://example.com/list.md");
@@ -130,10 +149,12 @@ describe("sources screen", () => {
 
   test("run now shows the queued state", async () => {
     const fake = fakeSources(() => [source()]);
-    renderWithClient(<SourcesScreen />, fake);
+    renderWithClient(<SourcesSection />, fake);
     const user = userEvent.setup();
 
-    await user.click(await screen.findByRole("button", { name: "Run YC directory now" }));
+    await user.click(
+      (await rowOf("YC directory")).getByRole("button", { name: "Run YC directory now" }),
+    );
 
     expect(await screen.findByText("queued")).toBeTruthy();
     expect(fake.sources[":id"].run.$post).toHaveBeenCalledWith({ param: { id: ID } });
@@ -154,7 +175,7 @@ describe("sources screen", () => {
         },
       }),
     ]);
-    renderWithClient(<SourcesScreen />, fake);
+    renderWithClient(<SourcesSection />, fake);
 
     const text = (await screen.findByText(/found 40/)).textContent ?? "";
     expect(text).toContain("2h ago");
@@ -165,11 +186,10 @@ describe("sources screen", () => {
 
   test("edit panel saves hours as minutes and an empty team size as no limit", async () => {
     const fake = fakeSources(() => [source()]);
-    renderWithClient(<SourcesScreen />, fake);
+    renderWithClient(<SourcesSection />, fake);
     const user = userEvent.setup();
 
-    await user.click(await screen.findByRole("button", { name: "Edit YC directory" }));
-    const form = within(screen.getByRole("form", { name: "Edit YC directory" }));
+    const form = await openEditForm(user, "YC directory");
     await user.clear(form.getByLabelText("Interval (hours)"));
     await user.type(form.getByLabelText("Interval (hours)"), "6");
     await user.clear(form.getByLabelText("Max team size"));
@@ -184,11 +204,10 @@ describe("sources screen", () => {
 
   test("saving only the name sends only the name", async () => {
     const fake = fakeSources(() => [source({ intervalMinutes: 100 })]);
-    renderWithClient(<SourcesScreen />, fake);
+    renderWithClient(<SourcesSection />, fake);
     const user = userEvent.setup();
 
-    await user.click(await screen.findByRole("button", { name: "Edit YC directory" }));
-    const form = within(screen.getByRole("form", { name: "Edit YC directory" }));
+    const form = await openEditForm(user, "YC directory");
     await user.type(form.getByLabelText("Name"), " 2");
     await user.click(form.getByRole("button", { name: "Save" }));
 
@@ -201,15 +220,11 @@ describe("sources screen", () => {
 
   test("saving without changes sends nothing", async () => {
     const fake = fakeSources(() => [source()]);
-    renderWithClient(<SourcesScreen />, fake);
+    renderWithClient(<SourcesSection />, fake);
     const user = userEvent.setup();
 
-    await user.click(await screen.findByRole("button", { name: "Edit YC directory" }));
-    await user.click(
-      within(screen.getByRole("form", { name: "Edit YC directory" })).getByRole("button", {
-        name: "Save",
-      }),
-    );
+    const form = await openEditForm(user, "YC directory");
+    await user.click(form.getByRole("button", { name: "Save" }));
 
     expect(await screen.findByText("No changes")).toBeTruthy();
     expect(fake.sources[":id"].$put).not.toHaveBeenCalled();
@@ -217,26 +232,29 @@ describe("sources screen", () => {
 
   test("an invalid interval is reported against the interval field", async () => {
     const fake = fakeSources(() => [source()]);
-    renderWithClient(<SourcesScreen />, fake);
+    renderWithClient(<SourcesSection />, fake);
     const user = userEvent.setup();
 
-    await user.click(await screen.findByRole("button", { name: "Edit YC directory" }));
-    const form = within(screen.getByRole("form", { name: "Edit YC directory" }));
+    const form = await openEditForm(user, "YC directory");
     await user.clear(form.getByLabelText("Interval (hours)"));
     await user.type(form.getByLabelText("Interval (hours)"), "0");
     await user.click(form.getByRole("button", { name: "Save" }));
 
-    expect(await screen.findByText(/^Interval \(hours\):/)).toBeTruthy();
+    const interval = form.getByLabelText("Interval (hours)");
+    await waitFor(() => expect(interval.getAttribute("aria-invalid")).toBe("true"));
+    expect(document.activeElement).toBe(interval);
     expect(fake.sources[":id"].$put).not.toHaveBeenCalled();
   });
 
   test("the queued marker clears when a newer run starts", async () => {
     let lastRun: unknown = null;
     const fake = fakeSources(() => [source({ lastRun })]);
-    renderWithClient(<SourcesScreen />, fake);
+    renderWithClient(<SourcesSection />, fake);
     const user = userEvent.setup();
 
-    await user.click(await screen.findByRole("button", { name: "Run YC directory now" }));
+    await user.click(
+      (await rowOf("YC directory")).getByRole("button", { name: "Run YC directory now" }),
+    );
     expect(await screen.findByText("queued")).toBeTruthy();
 
     const startedAt = new Date().toISOString();
@@ -249,7 +267,9 @@ describe("sources screen", () => {
       merged: 0,
       dropReasons: {},
     };
-    await user.click(screen.getByRole("checkbox", { name: "Enable YC directory" }));
+    await user.click(
+      (await rowOf("YC directory")).getByRole("switch", { name: "Enabled YC directory" }),
+    );
 
     await waitFor(() => expect(screen.queryByText("queued")).toBeNull());
   });
@@ -259,10 +279,12 @@ describe("sources screen", () => {
     fake.sources[":id"].run.$post = mock(async () => {
       throw new Error("network");
     });
-    renderWithClient(<SourcesScreen />, fake);
+    renderWithClient(<SourcesSection />, fake);
     const user = userEvent.setup();
 
-    await user.click(await screen.findByRole("button", { name: "Run YC directory now" }));
+    await user.click(
+      (await rowOf("YC directory")).getByRole("button", { name: "Run YC directory now" }),
+    );
 
     expect(await screen.findByText("Could not reach the API.")).toBeTruthy();
   });
@@ -274,22 +296,23 @@ describe("sources screen", () => {
       enabled = true;
       return reply(200, {});
     });
-    renderWithClient(<SourcesScreen />, fake);
+    renderWithClient(<SourcesSection />, fake);
     const user = userEvent.setup();
 
-    await user.click(await screen.findByRole("checkbox", { name: "Enable YC directory" }));
-
-    await waitFor(() =>
-      expect(
-        (screen.getByRole("checkbox", { name: "Enable YC directory" }) as HTMLInputElement).checked,
-      ).toBe(true),
+    await user.click(
+      (await rowOf("YC directory")).getByRole("switch", { name: "Enabled YC directory" }),
     );
+
+    const toggle = (await rowOf("YC directory")).getByRole("switch", {
+      name: "Enabled YC directory",
+    });
+    await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("true"));
   });
 
   test("blocklist save is disabled while the list has not loaded", async () => {
     const fake = fakeSources(() => []);
     fake.settings.blocklist.$get = mock(async () => reply(500, {}));
-    renderWithClient(<SourcesScreen />, fake);
+    renderWithClient(<SourcesSection />, fake);
 
     expect(await screen.findByText("Could not load the blocklist.")).toBeTruthy();
     expect(
@@ -308,7 +331,7 @@ describe("sources screen", () => {
       await pending;
       return reply(200, { domains: ["spam.io"] });
     });
-    renderWithClient(<SourcesScreen />, fake);
+    renderWithClient(<SourcesSection />, fake);
     const box = (await screen.findByLabelText("Blocked domains")) as HTMLTextAreaElement;
     expect(box.disabled).toBe(true);
 
@@ -320,18 +343,16 @@ describe("sources screen", () => {
   test("a taken name shows an inline error", async () => {
     const fake = fakeSources(() => [source()]);
     fake.sources[":id"].$put = mock(async () => reply(409, { error: "name_taken" }));
-    renderWithClient(<SourcesScreen />, fake);
+    renderWithClient(<SourcesSection />, fake);
     const user = userEvent.setup();
 
-    await user.click(await screen.findByRole("button", { name: "Edit YC directory" }));
-    await user.type(screen.getByLabelText("Name"), " 2");
-    await user.click(
-      within(screen.getByRole("form", { name: "Edit YC directory" })).getByRole("button", {
-        name: "Save",
-      }),
-    );
+    const form = await openEditForm(user, "YC directory");
+    await user.type(form.getByLabelText("Name"), " 2");
+    await user.click(form.getByRole("button", { name: "Save" }));
 
-    expect(await screen.findByText("name: already taken")).toBeTruthy();
+    const name = form.getByLabelText("Name");
+    await waitFor(() => expect(name.getAttribute("aria-invalid")).toBe("true"));
+    expect(await screen.findByText("Name is already taken.")).toBeTruthy();
   });
 
   test("only list sources can be deleted", async () => {
@@ -347,20 +368,194 @@ describe("sources screen", () => {
       },
     });
     const fake = fakeSources(() => [source(), list]);
-    renderWithClient(<SourcesScreen />, fake);
+    renderWithClient(<SourcesSection />, fake);
     const user = userEvent.setup();
 
-    await user.click(await screen.findByRole("button", { name: "Delete Awesome list" }));
+    await user.click(
+      (await rowOf("Awesome list")).getByRole("button", { name: "Delete Awesome list" }),
+    );
     expect(fake.sources[":id"].$delete).not.toHaveBeenCalled();
-    expect(screen.queryByRole("button", { name: "Delete YC directory" })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Confirm delete Awesome list" }));
+    expect(
+      (await rowOf("YC directory")).queryByRole("button", { name: "Delete YC directory" }),
+    ).toBeNull();
+    await user.click(
+      within(await screen.findByRole("dialog", { name: "Delete Awesome list" })).getByRole(
+        "button",
+        { name: "Delete source" },
+      ),
+    );
 
     await waitFor(() => expect(fake.sources[":id"].$delete).toHaveBeenCalledTimes(1));
   });
 
+  test("Add source opens a dialog and a created source appears in the list", async () => {
+    let created = false;
+    const fake = fakeSources(() =>
+      created ? [source({ name: "Awesome list", kind: "list" })] : [],
+    );
+    fake.sources.$post = mock(async () => {
+      created = true;
+      return reply(201, {});
+    });
+    renderWithClient(<SourcesSection />, fake);
+    const user = userEvent.setup();
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const form = await openAddDialog(user);
+    await user.type(form.getByLabelText("Source name"), "Awesome list");
+    await user.type(form.getByLabelText("URL"), "https://example.com/list.md");
+    await user.type(form.getByLabelText("Name column"), "Company");
+    await user.type(form.getByLabelText("Domain column"), "Site");
+    await user.click(form.getByRole("button", { name: "Add source" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await rowOf("Awesome list")).toBeTruthy();
+  });
+
+  test("a failed add keeps the dialog open and shows the API's lines", async () => {
+    const fake = fakeSources(() => []);
+    fake.sources.$post = mock(async () => reply(409, { error: "name_taken" }));
+    renderWithClient(<SourcesSection />, fake);
+    const user = userEvent.setup();
+
+    const form = await openAddDialog(user);
+    await user.type(form.getByLabelText("Source name"), "Awesome list");
+    await user.type(form.getByLabelText("URL"), "https://example.com/list.md");
+    await user.type(form.getByLabelText("Name column"), "Company");
+    await user.type(form.getByLabelText("Domain column"), "Site");
+    await user.click(form.getByRole("button", { name: "Add source" }));
+
+    expect(await screen.findByText("Name is already taken.")).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Add list source" })).toBeTruthy();
+  });
+
+  test("Edit opens the form inside the row and Cancel closes it", async () => {
+    const fake = fakeSources(() => [source()]);
+    renderWithClient(<SourcesSection />, fake);
+    const user = userEvent.setup();
+
+    const row = await rowOf("YC directory");
+    expect(screen.queryByRole("form", { name: "Edit YC directory" })).toBeNull();
+    await user.click(row.getByRole("button", { name: "Edit YC directory" }));
+    const form = row.getByRole("form", { name: "Edit YC directory" });
+    expect(form).toBeTruthy();
+
+    await user.click(within(form).getByRole("button", { name: "Cancel" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("form", { name: "Edit YC directory" })).toBeNull(),
+    );
+  });
+
+  test("a row lists its kind and interval", async () => {
+    const fake = fakeSources(() => [source()]);
+    renderWithClient(<SourcesSection />, fake);
+
+    const row = await rowOf("YC directory");
+    expect(row.getByText("yc")).toBeTruthy();
+    expect(row.getByText("every 24 h")).toBeTruthy();
+    expect(row.getByText("never")).toBeTruthy();
+  });
+
+  test("Cancel closes the Add source dialog without posting", async () => {
+    const fake = fakeSources(() => []);
+    renderWithClient(<SourcesSection />, fake);
+    const user = userEvent.setup();
+
+    const form = await openAddDialog(user);
+    await user.click(form.getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(fake.sources.$post).not.toHaveBeenCalled();
+  });
+
+  test("Cancel in the delete dialog keeps the source", async () => {
+    const list = source({ name: "Awesome list", kind: "list" });
+    const fake = fakeSources(() => [list]);
+    renderWithClient(<SourcesSection />, fake);
+    const user = userEvent.setup();
+
+    await user.click(
+      (await rowOf("Awesome list")).getByRole("button", { name: "Delete Awesome list" }),
+    );
+    await user.click(
+      within(await screen.findByRole("dialog", { name: "Delete Awesome list" })).getByRole(
+        "button",
+        { name: "Cancel" },
+      ),
+    );
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(fake.sources[":id"].$delete).not.toHaveBeenCalled();
+  });
+
+  test("deleting a built-in source reports it", async () => {
+    const list = source({ name: "Awesome list", kind: "list" });
+    const fake = fakeSources(() => [list]);
+    fake.sources[":id"].$delete = mock(async () => reply(409, {}));
+    renderWithClient(<SourcesSection />, fake);
+    const user = userEvent.setup();
+
+    await user.click(
+      (await rowOf("Awesome list")).getByRole("button", { name: "Delete Awesome list" }),
+    );
+    await user.click(
+      within(await screen.findByRole("dialog", { name: "Delete Awesome list" })).getByRole(
+        "button",
+        { name: "Delete source" },
+      ),
+    );
+
+    expect(await screen.findByText("Awesome list is a built-in source.")).toBeTruthy();
+  });
+
+  test("after a delete, focus moves to the next row's toggle, else the previous, else the list", async () => {
+    const list = (name: string, id: string) =>
+      source({
+        id,
+        name,
+        kind: "list",
+        config: {
+          url: "https://example.com/l.md",
+          format: "markdown",
+          columns: { name: "n", domain: "d" },
+          extraColumns: [],
+        },
+      });
+    let rows = [list("Alpha list", "a"), list("Beta list", "b"), list("Gamma list", "c")];
+    const fake = fakeSources(() => rows);
+    fake.sources[":id"].$delete = mock(async (...args: unknown[]) => {
+      const { param } = args[0] as { param: { id: string } };
+      rows = rows.filter((r) => r.id !== param.id);
+      return reply(204);
+    });
+    renderWithClient(<SourcesSection />, fake);
+    const user = userEvent.setup();
+    const remove = async (name: string) => {
+      await user.click((await rowOf(name)).getByRole("button", { name: `Delete ${name}` }));
+      await user.click(
+        within(await screen.findByRole("dialog", { name: `Delete ${name}` })).getByRole("button", {
+          name: "Delete source",
+        }),
+      );
+    };
+
+    await remove("Beta list");
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit Gamma list" })),
+    );
+    await remove("Gamma list");
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit Alpha list" })),
+    );
+    await remove("Alpha list");
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("list", { name: "Sources" })),
+    );
+  });
+
   test("blocklist saves one trimmed domain per line", async () => {
     const fake = fakeSources(() => []);
-    renderWithClient(<SourcesScreen />, fake);
+    renderWithClient(<SourcesSection />, fake);
     const user = userEvent.setup();
 
     const box = await screen.findByLabelText("Blocked domains");
