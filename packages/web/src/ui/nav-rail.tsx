@@ -1,4 +1,4 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import type { Me } from "@willy/shared";
 import { Activity, ChartLine, List, type LucideIcon, SlidersVertical } from "lucide-react";
 import { initials } from "../format";
@@ -41,6 +41,26 @@ function RailLink({
   );
 }
 
+/** The wordmark tile as a link to the Leads board; never marked current, since the Leads item is. */
+function HomeMark() {
+  const navigate = useNavigate();
+  return (
+    <a
+      href="/"
+      aria-label="willy home"
+      onClick={(event) => {
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+          return;
+        event.preventDefault();
+        void navigate({ to: "/" });
+      }}
+      className="mb-3 rounded-[calc(var(--radius-lg)-var(--space-3))] focus-visible:shadow-focus focus-visible:outline-none max-[720px]:mr-3 max-[720px]:mb-0"
+    >
+      <LogoTile />
+    </a>
+  );
+}
+
 /** The user's initials, linking to Settings. */
 function UserTile({ user }: { user: Me }) {
   const label = `Signed in as ${user.name}`;
@@ -58,14 +78,14 @@ function UserTile({ user }: { user: Me }) {
   );
 }
 
-/** The icon rail: the wordmark tile, Leads, System, Insights, and the user and Settings at the foot. */
+/** The icon rail: the wordmark tile (a link home), Leads, System, Insights, and the user and Settings at the foot. */
 export function NavRail({ current, user }: { current?: RailPage; user: Me }) {
   return (
     <nav
       aria-label="Main"
       className="sticky top-6 flex h-[calc(100dvh-2*var(--space-6))] w-16 shrink-0 flex-col items-center gap-2 rounded-lg bg-sunken py-3 max-[720px]:static max-[720px]:h-auto max-[720px]:w-full max-[720px]:flex-row max-[720px]:px-3 max-[720px]:py-2.5"
     >
-      <LogoTile className="mb-3 max-[720px]:mr-3 max-[720px]:mb-0" />
+      <HomeMark />
       <RailLink to="/" label="Leads" icon={List} current={current === "leads"} />
       <RailLink to="/system" label="System" icon={Activity} current={current === "system"} />
       <Tooltip label="Insights arrive in a later version" side="right">

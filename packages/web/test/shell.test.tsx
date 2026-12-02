@@ -47,6 +47,15 @@ describe("shell", () => {
     expect(system.getAttribute("aria-current")).toBeNull();
   });
 
+  test("the w mark takes you to the Leads board", async () => {
+    const { router } = renderAt("/settings");
+    const rail = await screen.findByRole("navigation", { name: "Main" });
+    const home = within(rail).getByRole("link", { name: "willy home" });
+
+    await userEvent.setup().click(home);
+    await waitFor(() => expect(router.state.location.pathname).toBe("/"));
+  });
+
   test("on the Leads page only Leads is the current page", async () => {
     renderAt("/");
     const rail = await screen.findByRole("navigation", { name: "Main" });
@@ -70,7 +79,14 @@ describe("shell", () => {
     const labels = [...rail.querySelectorAll("[aria-label]")].map((el) =>
       el.getAttribute("aria-label"),
     );
-    expect(labels).toEqual(["Leads", "System", "Insights", "Signed in as Linda Loman", "Settings"]);
+    expect(labels).toEqual([
+      "willy home",
+      "Leads",
+      "System",
+      "Insights",
+      "Signed in as Linda Loman",
+      "Settings",
+    ]);
 
     expect(within(rail).queryByRole("link", { name: "Insights" })).toBeNull();
     const insights = within(rail).getByRole("button", { name: "Insights" });
