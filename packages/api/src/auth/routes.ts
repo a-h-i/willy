@@ -11,6 +11,7 @@ import type { Context } from "hono";
 import type { Db } from "../db/client";
 import { leadTransitions, users } from "../db/schema";
 import { type AppEnv, ErrorSchema, invalidRequestResponse, newRouter } from "../http";
+import { recordSignIn, SignInOutcome } from "../metrics";
 import { clearSessionCookie, sessionToken, setSessionCookie } from "./middleware";
 import {
   defaultPasswords,
@@ -209,6 +210,7 @@ export function authRoutes(
       const at = now();
       const retryAfterSeconds = throttle.retryAfterSeconds(email, at);
       if (retryAfterSeconds > 0) {
+        recordSignIn(SignInOutcome.Throttled);
         c.var.log.warn({ reason: "throttled" }, "sign-in failed");
         return c.json({ error: "too_many_attempts" as const, retryAfterSeconds }, 429);
       }
@@ -221,14 +223,19 @@ export function authRoutes(
           valid = false;
         }
       } catch (err) {
-        if (err instanceof PasswordBusyError) return busy(c, "sign-in failed");
+        if (err instanceof PasswordBusyError) {
+          recordSignIn(SignInOutcome.Busy);
+          return busy(c, "sign-in failed");
+        }
         throw err;
       }
       if (!user || !valid || user.disabledAt) {
+        recordSignIn(SignInOutcome.Invalid);
         throttle.failed(email, at);
         c.var.log.warn({ reason: "invalid" }, "sign-in failed");
         return c.json({ error: "invalid_credentials" }, 401);
       }
+      recordSignIn(SignInOutcome.Success);
       throttle.succeeded(email);
       const { token } = await createSession(db, user.id, at);
       await replaceSession(c, token);

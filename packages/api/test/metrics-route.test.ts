@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
+import { createSession } from "../src/auth/sessions";
+import { attachments, companies, leadEntries } from "../src/db/schema";
+import { objectKey } from "../src/entries/attachments";
 import { testApp } from "./helpers";
 
 describe("GET /metrics", () => {
@@ -30,6 +34,47 @@ describe("GET /metrics", () => {
       WITH c AS (INSERT INTO companies (domain, name) VALUES ('loman.example', 'Loman Trading') RETURNING id)
       INSERT INTO lead_transitions (company_id, to_status, actor, at)
       SELECT id, 'retired', 'ghost', now() FROM c`);
+    const res = await app.request("/metrics");
+    expect(res.status).toBe(200);
+  });
+
+  test("the metrics route answers 200 while attachments exist in every state and a session is live", async () => {
+    const setup = await testApp({ metrics: true });
+    const { app, db } = setup;
+    const now = new Date();
+    const [company] = await db
+      .insert(companies)
+      .values({ domain: "loman.example", name: "Loman Trading" })
+      .returning({ id: companies.id });
+    if (!company) throw new Error("no company");
+    const [entry] = await db
+      .insert(leadEntries)
+      .values({
+        companyId: company.id,
+        userId: setup.user.id,
+        text: "Called Howard.",
+        createdAt: now,
+      })
+      .returning({ id: leadEntries.id });
+    await createSession(db, setup.user.id, now);
+    const row = (entryId: string | null, deletedAt: Date | null) => {
+      const id = randomUUID();
+      return {
+        id,
+        companyId: company.id,
+        entryId,
+        uploadedBy: setup.user.id,
+        objectKey: objectKey(company.id, id),
+        filename: "pitch.pdf",
+        contentType: "application/pdf",
+        sizeBytes: 1,
+        createdAt: now,
+        deletedAt,
+      };
+    };
+    await db
+      .insert(attachments)
+      .values([row(null, null), row(entry?.id ?? null, null), row(null, now)]);
     const res = await app.request("/metrics");
     expect(res.status).toBe(200);
   });

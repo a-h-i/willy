@@ -19,6 +19,7 @@ import {
 } from "../http";
 import { errorMessage, type IssueRecorder } from "../issues/record";
 import { LeadNotFoundError } from "../leads/errors";
+import { EntryAction, recordEntry } from "../metrics";
 import { PageQuerySchema } from "../pagination";
 import type { ObjectStore } from "../storage/store";
 import { createUpload, discardUpload, purgeAttachments } from "./attachments";
@@ -265,6 +266,7 @@ export function entryRoutes(
           { entryId: entry.id, attachments: entry.attachments.length },
           "entry written",
         );
+        recordEntry(EntryAction.Created);
         return c.json(entry, 201);
       } catch (err) {
         if (err instanceof LeadNotFoundError) return c.json({ error: "not_found" }, 404);
@@ -290,6 +292,7 @@ export function entryRoutes(
       const at = now();
       const ids = await deleteEntry(db, companyId, entryId, at);
       if (ids === null) return c.json({ error: "not_found" }, 404);
+      recordEntry(EntryAction.Deleted);
       c.var.log.debug({ entryId, attachments: ids.length }, "entry deleted");
       purgeLater(ids, at, c.var.log, "DELETE /leads/{companyId}/entries/{entryId}");
       return c.body(null, 204);

@@ -3,6 +3,7 @@ import { and, asc, eq, inArray, isNotNull, isNull, type SQL, sql } from "drizzle
 import type { Db } from "../db/client";
 import { attachments, leads } from "../db/schema";
 import { LeadNotFoundError } from "../leads/errors";
+import { ObjectDeleteOutcome, recordObjectDeletes } from "../metrics";
 import { type ObjectStore, StoreTimeoutError } from "../storage/store";
 
 /** How long an upload URL can write. */
@@ -107,7 +108,10 @@ export async function purgeAttachments(
       .delete(attachments)
       .where(inArray(attachments.id, db.select({ id: removable.id }).from(removable)));
   }
-  return { deleted: gone.length, failed: tried.length - gone.length };
+  const failed = tried.length - gone.length;
+  recordObjectDeletes(ObjectDeleteOutcome.Deleted, gone.length);
+  recordObjectDeletes(ObjectDeleteOutcome.Failed, failed);
+  return { deleted: gone.length, failed };
 }
 
 /** The named deleting rows that also match `extra`, locked in id order. */

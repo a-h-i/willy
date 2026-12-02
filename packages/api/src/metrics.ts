@@ -23,6 +23,27 @@ export const JobOutcome = {
 } as const;
 export type JobOutcome = (typeof JobOutcome)[keyof typeof JobOutcome];
 
+export const SignInOutcome = {
+  Success: "success",
+  Invalid: "invalid",
+  Throttled: "throttled",
+  Busy: "busy",
+} as const;
+export type SignInOutcome = (typeof SignInOutcome)[keyof typeof SignInOutcome];
+
+export const EntryAction = { Created: "created", Deleted: "deleted" } as const;
+export type EntryAction = (typeof EntryAction)[keyof typeof EntryAction];
+
+export const ObjectDeleteOutcome = { Deleted: "deleted", Failed: "failed" } as const;
+export type ObjectDeleteOutcome = (typeof ObjectDeleteOutcome)[keyof typeof ObjectDeleteOutcome];
+
+export const AttachmentState = {
+  Pending: "pending",
+  Attached: "attached",
+  Deleting: "deleting",
+} as const;
+export type AttachmentState = (typeof AttachmentState)[keyof typeof AttachmentState];
+
 const GAUGED_STATUSES = ["queued", "leased"] as const satisfies readonly JobStatus[];
 
 const registry = new Registry();
@@ -69,11 +90,57 @@ const issuesRecorded = new Counter({
   registers: [registry],
 });
 
+const signIns = new Counter({
+  name: "willy_sign_ins_total",
+  help: "Sign-in attempts by outcome",
+  labelNames: ["outcome"],
+  registers: [registry],
+});
+
+const entriesWritten = new Counter({
+  name: "willy_entries_total",
+  help: "Lead entries created and deleted",
+  labelNames: ["action"],
+  registers: [registry],
+});
+
+const objectsDeleted = new Counter({
+  name: "willy_attachment_objects_deleted_total",
+  help: "Attachment objects the purge deleted or failed to delete",
+  labelNames: ["outcome"],
+  registers: [registry],
+});
+
+const attachmentsGauge = new Gauge({
+  name: "willy_attachments",
+  help: "Attachment rows by state",
+  labelNames: ["state"],
+  registers: [registry],
+});
+
+const sessionsGauge = new Gauge({
+  name: "willy_sessions",
+  help: "Sessions that have not expired",
+  registers: [registry],
+});
+
 export const isJobType = (type: string): type is JobType => Object.hasOwn(JOBS, type);
 
 /** Counts one ended job attempt. */
 export function recordJobFinished(type: JobType, outcome: JobOutcome): void {
   jobsFinished.inc({ type, outcome });
+}
+
+export function recordSignIn(outcome: SignInOutcome): void {
+  signIns.inc({ outcome });
+}
+
+export function recordEntry(action: EntryAction): void {
+  entriesWritten.inc({ action });
+}
+
+export function recordObjectDeletes(outcome: ObjectDeleteOutcome, count: number): void {
+  if (count > 0) objectsDeleted.inc({ outcome }, count);
 }
 
 export function recordIssueMetric(level: IssueLevel, source: IssueSource): void {
@@ -119,6 +186,21 @@ export async function metricsText(db: Db, logger: Logger): Promise<string> {
   for (const { type, status, count } of rows) {
     if (isJobType(type)) jobsGauge.set({ type, status }, count);
   }
+  const attachmentRows = await db.execute<{ state: string; count: number }>(sql`
+    SELECT CASE WHEN deleted_at IS NOT NULL THEN 'deleting'
+                WHEN entry_id IS NULL THEN 'pending'
+                ELSE 'attached' END AS state,
+           count(*)::int AS count
+    FROM attachments GROUP BY 1`);
+  attachmentsGauge.reset();
+  for (const state of Object.values(AttachmentState)) attachmentsGauge.set({ state }, 0);
+  for (const { state, count } of attachmentRows) {
+    const known = Object.values(AttachmentState).find((value) => value === state);
+    if (known) attachmentsGauge.set({ state: known }, count);
+  }
+  const [live] = await db.execute<{ count: number }>(sql`
+    SELECT count(*)::int AS count FROM sessions WHERE expires_at > now()`);
+  sessionsGauge.set(live?.count ?? 0);
   return registry.metrics();
 }
 
