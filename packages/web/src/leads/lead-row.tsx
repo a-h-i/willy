@@ -20,7 +20,7 @@ export function LeadRow({ lead, isNew }: { lead: LeadCard; isNew: boolean }) {
       {...cardDragListeners(drag)}
       layout="position"
       layoutId={lead.companyId}
-      className={`${drag.isDragging ? "opacity-40 " : ""}grid grid-cols-[32px_minmax(0,1fr)] items-start gap-4 cursor-grab rounded-[calc(var(--radius-lg)-var(--space-3))] bg-raised p-4 transition-colors duration-160 ease-out hover:bg-overlay`}
+      className={`${drag.isDragging ? "opacity-40 " : ""}grid grid-cols-[32px_minmax(0,1fr)] items-center gap-4 cursor-grab rounded-[calc(var(--radius-lg)-var(--space-3))] bg-raised p-4 transition-colors duration-160 ease-out hover:bg-overlay`}
     >
       <DragHandle lead={lead} drag={drag} />
       <div className="min-w-0">
