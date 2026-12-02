@@ -169,11 +169,11 @@ const queriesOf = (fn: unknown) =>
 beforeEach(() => localStorage.clear());
 
 describe("leads page", () => {
-  test("ready rows show rank, name, domain, the service with its fit score and the cited why with its label", async () => {
+  test("ready rows show name, domain, the service with its fit score and the cited why with its label", async () => {
     const lead = card({ name: "Taxfix", domain: "taxfix.example" });
     renderLeads(fakeLeads({ ready: [page([lead])] }, summary({ ready: 1 })));
     const row = (await screen.findByText("Taxfix")).closest("article") as HTMLElement;
-    expect(within(row).getByText("1")).toBeTruthy();
+    expect(within(row).queryByText("1")).toBeNull();
     expect(within(row).getByText("taxfix.example")).toBeTruthy();
     expect(within(row).getByText("DevOps")).toBeTruthy();
     expect(within(row).getByText("86")).toBeTruthy();

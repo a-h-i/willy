@@ -9,8 +9,8 @@ import { BreakdownPopover } from "./breakdown-popover";
 import { FoundIn } from "./found-in";
 import { useStatusChange } from "./status-change";
 
-/** A ready lead: rank, name, service with its fit score, the cited why, the score breakdown and its moves. */
-export function LeadRow({ lead, rank, isNew }: { lead: LeadCard; rank: number; isNew: boolean }) {
+/** A ready lead: name, service with its fit score, the cited why, the score breakdown and its moves. */
+export function LeadRow({ lead, isNew }: { lead: LeadCard; isNew: boolean }) {
   const { why, topService } = lead;
   const { requestMove } = useStatusChange();
   const drag = useLeadDrag(lead);
@@ -22,10 +22,7 @@ export function LeadRow({ lead, rank, isNew }: { lead: LeadCard; rank: number; i
       layoutId={lead.companyId}
       className={`${drag.isDragging ? "opacity-40 " : ""}grid grid-cols-[32px_minmax(0,1fr)] items-start gap-4 cursor-grab rounded-[calc(var(--radius-lg)-var(--space-3))] bg-raised p-4 transition-colors duration-160 ease-out hover:bg-overlay`}
     >
-      <span className="flex flex-col items-end gap-1 font-mono text-label text-ink-muted">
-        {rank}
-        <DragHandle lead={lead} drag={drag} />
-      </span>
+      <DragHandle lead={lead} drag={drag} />
       <div className="min-w-0">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-2">
           <Link

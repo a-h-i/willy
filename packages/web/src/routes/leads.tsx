@@ -311,11 +311,10 @@ export function LeadsScreen() {
                     </span>
                   </span>
                 </div>
-                {readyRows.map((lead, i) => (
+                {readyRows.map((lead) => (
                   <LeadRow
                     key={lead.companyId}
                     lead={lead}
-                    rank={i + 1}
                     isNew={isNewSince(lead.statusAt, since)}
                   />
                 ))}
