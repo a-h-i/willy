@@ -1,4 +1,4 @@
-import { describe, expect, mock, test } from "bun:test";
+import { afterEach, describe, expect, mock, test } from "bun:test";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -49,22 +49,53 @@ function renderAt(path: string, fake = fakeClient()) {
   return { router, fake };
 }
 
-describe("settings", () => {
-  test("Settings shows five sections and opens the one named in the URL", async () => {
-    renderAt("/settings?section=ranking");
+const scrolled: Array<{ options: unknown }> = [];
+let intoView = 0;
+const originalScrollTo = Element.prototype.scrollTo;
+const originalIntoView = Element.prototype.scrollIntoView;
+const originalMatchMedia = window.matchMedia;
+function trackScrolling(reduced = false) {
+  scrolled.length = 0;
+  intoView = 0;
+  Element.prototype.scrollTo = function (this: Element, options?: unknown) {
+    if (this.getAttribute("role") === "tablist") scrolled.push({ options });
+  } as typeof Element.prototype.scrollTo;
+  Element.prototype.scrollIntoView = () => {
+    intoView += 1;
+  };
+  window.matchMedia = ((query: string) => ({
+    matches: reduced && query.includes("reduce"),
+    media: query,
+    addEventListener() {},
+    removeEventListener() {},
+  })) as unknown as typeof window.matchMedia;
+}
+afterEach(() => {
+  Element.prototype.scrollTo = originalScrollTo;
+  Element.prototype.scrollIntoView = originalIntoView;
+  window.matchMedia = originalMatchMedia;
+});
 
-    const tabs = await screen.findAllByRole("tab");
-    expect(tabs.map((t) => t.textContent)).toEqual([
-      "Sources",
-      "Services and rules",
-      "Ranking and LLM",
-      "Account and team",
-      "Worker tokens",
-    ]);
-    expect(screen.getByRole("tab", { name: "Ranking and LLM" }).getAttribute("aria-selected")).toBe(
-      "true",
-    );
-    expect(await screen.findByRole("heading", { name: "Ranking weights" })).toBeTruthy();
+describe("settings", () => {
+  test("the tab strip scrolls to the active tab on load and on change, never the page", async () => {
+    trackScrolling();
+    renderAt("/settings?section=workers");
+    await screen.findByRole("heading", { name: "Worker tokens" });
+    expect(scrolled.length).toBeGreaterThan(0);
+
+    const before = scrolled.length;
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("tab", { name: "Sources" }));
+    await waitFor(() => expect(scrolled.length).toBeGreaterThan(before));
+    expect(scrolled.at(-1)?.options).toMatchObject({ behavior: "smooth" });
+    expect(intoView).toBe(0);
+  });
+
+  test("the tab strip scrolls without animation under reduced motion", async () => {
+    trackScrolling(true);
+    renderAt("/settings?section=workers");
+    await screen.findByRole("heading", { name: "Worker tokens" });
+    expect(scrolled.at(-1)?.options).toMatchObject({ behavior: "auto" });
   });
 
   test("choosing a section changes the URL", async () => {

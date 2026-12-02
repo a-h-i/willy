@@ -120,7 +120,7 @@ describe("the quick-entry bar", () => {
     });
     expect(waiting[0]?.url).toMatch(/^https:\/\/store\.example\/put\//);
     expect(bar.getByText("trust-page.png")).toBeTruthy();
-    expect(bar.getByText("1.2 MB")).toBeTruthy();
+    expect(bar.getByText("1.2 MiB")).toBeTruthy();
     act(() => waiting[0]?.progress(0.4));
     const progress = bar.getByRole("progressbar", { name: "Uploading trust-page.png" });
     expect(progress.getAttribute("value")).toBe("0.4");
@@ -136,6 +136,7 @@ describe("the quick-entry bar", () => {
     const { fake, bar, form } = await open();
     await pick(form, png("big.mov", MAX_ATTACHMENT_BYTES + 1));
     expect(bar.getByText("Over 50 MiB")).toBeTruthy();
+    expect(bar.getByText("50 MiB")).toBeTruthy();
     expect(lead(fake).attachments.$post).not.toHaveBeenCalled();
     expect(bar.getByRole("status").textContent).toContain("big.mov: Over 50 MiB");
     expect((bar.getByRole("button", { name: "Add entry" }) as HTMLButtonElement).disabled).toBe(

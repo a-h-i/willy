@@ -40,10 +40,10 @@ describe("the entry log", () => {
     expect(article?.textContent).toMatch(/Linda Loman · 1 Dec, 10:42/);
     expect(article?.textContent).toContain("LL");
     expect(
-      within(article as HTMLElement).getByRole("link", { name: "trust-page.png · 1.2 MB" }),
+      within(article as HTMLElement).getByRole("link", { name: "trust-page.png · 1.2 MiB" }),
     ).toBeTruthy();
     expect(
-      within(article as HTMLElement).getByRole("link", { name: "checklist.pdf · 214 KB" }),
+      within(article as HTMLElement).getByRole("link", { name: "checklist.pdf · 214 KiB" }),
     ).toBeTruthy();
   });
 
@@ -72,10 +72,19 @@ describe("the entry log", () => {
     renderLead(fakeLead([contactedLead()], [page([status({ to: "ready" })])]));
     const panel = await log();
     expect(
-      await panel.findByText("No entries yet. Every sale starts with a first note."),
+      await panel.findByText("No notes yet. Every sale starts with a first note."),
     ).toBeTruthy();
+    expect(panel.queryByText(/No entries yet/)).toBeNull();
     expect(panel.getByText("Write one in the bar below, or drop files on it.")).toBeTruthy();
     expect(panel.getAllByRole("article")).toHaveLength(1);
+  });
+
+  test("a log with nothing in it says there are no entries yet", async () => {
+    renderLead(fakeLead([contactedLead()], [page([])]));
+    const panel = await log();
+    expect(
+      await panel.findByText("No entries yet. Every sale starts with a first note."),
+    ).toBeTruthy();
   });
 
   test("the empty state is gone once there is an entry", async () => {
@@ -83,6 +92,45 @@ describe("the entry log", () => {
     const panel = await log();
     await panel.findByRole("article");
     expect(panel.queryByText(/No entries yet/)).toBeNull();
+  });
+
+  test("Delete names the start of the entry so same-minute entries differ", async () => {
+    const at = "2026-12-02T12:40:10.000Z";
+    const author = { id: crypto.randomUUID(), name: "Walker One" };
+    const items = [
+      note({
+        text: "Half-written note about the hosting move that goes on",
+        author,
+        createdAt: at,
+      }),
+      note({ text: "Short one", author, createdAt: at }),
+      note({ text: "", author, createdAt: at, attachments: [file({ filename: "quote.pdf" })] }),
+    ];
+    renderLead(fakeLead([contactedLead()], [page(items)]));
+    const names = (await (await log()).findAllByRole("button", { name: /^Delete entry/ })).map(
+      (b) => b.getAttribute("aria-label"),
+    );
+    const when = /by Walker One, 2 Dec, 12:40:10$/;
+    expect(names).toHaveLength(3);
+    expect(names[0]).toMatch(/^Delete entry \u2068“Half-written note about the ho…”\u2069 /);
+    expect(names[1]).toMatch(/^Delete entry \u2068“Short one”\u2069 /);
+    expect(names[2]).toMatch(/^Delete entry \u2068“quote\.pdf”\u2069 /);
+    for (const name of names) expect(name).toMatch(when);
+  });
+
+  test("Delete names differ for identical text a few seconds apart, and never split a character", async () => {
+    const author = { id: crypto.randomUUID(), name: "Walker One" };
+    const text = `${"a".repeat(29)}😀 and more`;
+    const items = [
+      note({ text, author, createdAt: "2026-12-02T12:40:10.000Z" }),
+      note({ text, author, createdAt: "2026-12-02T12:40:45.000Z" }),
+    ];
+    renderLead(fakeLead([contactedLead()], [page(items)]));
+    const names = (await (await log()).findAllByRole("button", { name: /^Delete entry/ })).map(
+      (b) => b.getAttribute("aria-label") ?? "",
+    );
+    expect(new Set(names).size).toBe(2);
+    expect(names[0]).toContain(`${"a".repeat(29)}😀…`);
   });
 
   test("a status line has no Delete", async () => {
@@ -100,7 +148,7 @@ describe("the entry log", () => {
     renderLead(fake);
     const user = userEvent.setup();
     await user.click(
-      await (await log()).findByRole("button", { name: /^Delete entry by Linda Loman/ }),
+      await (await log()).findByRole("button", { name: /^Delete entry .* by Linda Loman/ }),
     );
 
     const dialog = await screen.findByRole("dialog", { name: "Delete this entry?" });
@@ -117,7 +165,7 @@ describe("the entry log", () => {
   test("an entry without files says only that it cannot be undone", async () => {
     renderLead(fakeLead([contactedLead()], [page([note()])]));
     const user = userEvent.setup();
-    await user.click(await (await log()).findByRole("button", { name: /^Delete entry by/ }));
+    await user.click(await (await log()).findByRole("button", { name: /^Delete entry .* by/ }));
     expect(await screen.findByText("This cannot be undone.")).toBeTruthy();
   });
 
@@ -128,7 +176,7 @@ describe("the entry log", () => {
     renderLead(fake);
     const user = userEvent.setup();
     const panel = await log();
-    const [firstDelete] = await panel.findAllByRole("button", { name: /^Delete entry by/ });
+    const [firstDelete] = await panel.findAllByRole("button", { name: /^Delete entry .* by/ });
     await user.click(firstDelete as HTMLElement);
     await user.click(
       within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete entry" }),
@@ -139,7 +187,7 @@ describe("the entry log", () => {
     });
     await waitFor(() => expect(panel.queryByText("First")).toBeNull());
     expect(panel.getByText("Second")).toBeTruthy();
-    const remaining = panel.getByRole("button", { name: /^Delete entry by/ });
+    const remaining = panel.getByRole("button", { name: /^Delete entry .* by/ });
     await waitFor(() => expect(document.activeElement).toBe(remaining));
   });
 
@@ -148,7 +196,7 @@ describe("the entry log", () => {
     renderLead(fakeLead([contactedLead()], [page([only]), page([])]));
     const user = userEvent.setup();
     const panel = await log();
-    await user.click(await panel.findByRole("button", { name: /^Delete entry by/ }));
+    await user.click(await panel.findByRole("button", { name: /^Delete entry .* by/ }));
     await user.click(
       within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete entry" }),
     );
@@ -164,7 +212,7 @@ describe("the entry log", () => {
     renderLead(fake);
     const user = userEvent.setup();
     const panel = await log();
-    await user.click(await panel.findByRole("button", { name: /^Delete entry by/ }));
+    await user.click(await panel.findByRole("button", { name: /^Delete entry .* by/ }));
     await user.click(
       within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete entry" }),
     );

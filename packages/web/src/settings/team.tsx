@@ -207,7 +207,7 @@ export function TeamSection() {
             title="Add user"
             open={adding}
             onOpenChange={setAdding}
-            trigger={<Button variant="primary">Add user</Button>}
+            trigger={<Button>Add user</Button>}
           >
             <AddUserForm
               onAdded={async () => {

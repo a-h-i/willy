@@ -153,7 +153,11 @@ export function EntryLog({ companyId, footer }: { companyId: string; footer: Rea
             {empty && (
               <EmptyState
                 icon={PenLine}
-                title="No entries yet. Every sale starts with a first note."
+                title={
+                  items.length === 0
+                    ? "No entries yet. Every sale starts with a first note."
+                    : "No notes yet. Every sale starts with a first note."
+                }
                 hint="Write one in the bar below, or drop files on it."
               />
             )}

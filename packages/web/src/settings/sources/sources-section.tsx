@@ -107,7 +107,7 @@ export function SourcesSection() {
             title="Add list source"
             open={adding}
             onOpenChange={setAdding}
-            trigger={<Button variant="primary">Add source</Button>}
+            trigger={<Button>Add source</Button>}
           >
             <AddListSource
               onCreated={async () => {

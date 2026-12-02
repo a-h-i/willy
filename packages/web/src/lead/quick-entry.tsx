@@ -125,7 +125,7 @@ export function QuickEntry({ companyId }: { companyId: string }) {
         file.size === 0
           ? "Empty file"
           : file.size > MAX_ATTACHMENT_BYTES
-            ? "Over 50 MiB"
+            ? `Over ${fileSize(MAX_ATTACHMENT_BYTES)}`
             : count >= MAX_ENTRY_ATTACHMENTS
               ? `At most ${MAX_ENTRY_ATTACHMENTS} files per entry`
               : null;

@@ -1,5 +1,5 @@
 import * as RadixTabs from "@radix-ui/react-tabs";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 export interface TabItem {
   value: string;
@@ -21,15 +21,33 @@ export function Tabs({
   value?: string;
   onValueChange?: (value: string) => void;
 }) {
+  const list = useRef<HTMLDivElement>(null);
+  const [own, setOwn] = useState(defaultValue);
+  const active = value ?? own;
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the active tab changes
+  useEffect(() => {
+    const strip = list.current;
+    const tab = strip?.querySelector<HTMLElement>('[role="tab"][data-state="active"]');
+    if (!strip || !tab) return;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const left = tab.offsetLeft - (strip.clientWidth - tab.offsetWidth) / 2;
+    strip.scrollTo({ left: Math.max(0, left), behavior: reduced ? "auto" : "smooth" });
+  }, [active]);
+
   return (
     <RadixTabs.Root
-      {...(value === undefined ? { defaultValue } : { value })}
-      onValueChange={onValueChange}
+      value={active}
+      onValueChange={(next) => {
+        setOwn(next);
+        onValueChange?.(next);
+      }}
       className="flex flex-col gap-6"
     >
       <RadixTabs.List
+        ref={list}
         aria-label={label}
-        className="inline-flex max-w-full gap-1 self-start overflow-x-auto rounded-pill bg-sunken p-1"
+        className="relative inline-flex max-w-full gap-1 self-start overflow-x-auto scroll-hidden rounded-pill bg-sunken p-1"
       >
         {items.map((item) => (
           <RadixTabs.Trigger

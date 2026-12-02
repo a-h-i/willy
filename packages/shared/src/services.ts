@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { numberBetween } from "./numbers";
 import { RuleSchema } from "./rules";
 
 export const RuleListSchema = z
@@ -9,7 +10,7 @@ export const RuleListSchema = z
     message: "duplicate rule id",
   });
 
-const llmThreshold = z.number().int().min(0).max(1000);
+const llmThreshold = numberBetween(0, 1000, { whole: true });
 
 export const ServiceSchema = z.object({
   slug: z.string().regex(/^[a-z0-9-]{2,60}$/),
@@ -18,7 +19,7 @@ export const ServiceSchema = z.object({
   priceNotes: z.string().max(2000),
   targetSignals: z.array(z.string()).max(50),
   disqualifiers: z.array(z.string()).max(50),
-  priorityWeight: z.number().min(0).max(1),
+  priorityWeight: numberBetween(0, 1),
   active: z.boolean(),
   rules: RuleListSchema,
   llmThreshold: llmThreshold.default(25),

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CandidateFactsSchema } from "./companies";
+import { numberBetween } from "./numbers";
 import { pageSchema } from "./pagination";
 import { FiltersSchema, SourceConfigSchemas } from "./plugins";
 import { EnrichStepSchema, PageKindSchema, SignalSchema } from "./signals";
@@ -23,7 +24,7 @@ const sourceBase = {
   intervalMinutes: z.number().int(),
   maxNewPerRun: z.number().int(),
   enabled: z.boolean(),
-  weight: z.number().min(0).max(1),
+  weight: numberBetween(0, 1),
   lastRun: SourceRunSummarySchema.nullable(),
 };
 
@@ -36,8 +37,8 @@ export type SourceView = z.infer<typeof SourceViewSchema>;
 
 const sourceSettings = {
   filters: FiltersSchema,
-  intervalMinutes: z.number().int().min(1).max(525_600),
-  maxNewPerRun: z.number().int().min(1).max(10_000),
+  intervalMinutes: numberBetween(1, 525_600, { whole: true }),
+  maxNewPerRun: numberBetween(1, 10_000, { whole: true }),
   enabled: z.boolean(),
 };
 
@@ -65,7 +66,7 @@ export const UpdateSourceSchema = z.object({
   intervalMinutes: sourceSettings.intervalMinutes.optional(),
   maxNewPerRun: sourceSettings.maxNewPerRun.optional(),
   enabled: sourceSettings.enabled.optional(),
-  weight: z.number().min(0).max(1).optional(),
+  weight: numberBetween(0, 1).optional(),
 });
 export type UpdateSource = z.infer<typeof UpdateSourceSchema>;
 

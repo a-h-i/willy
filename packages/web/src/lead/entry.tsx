@@ -47,6 +47,20 @@ export function StatusEntry({ transition: t }: { transition: Transition }) {
   );
 }
 
+const NAME_CHARS = 30;
+
+/** The start of an entry's text, or its first file's name, for naming its controls. */
+function entryStart(entry: Entry): string {
+  const chars = [...entry.text.replace(/\s+/g, " ").trim()];
+  const start =
+    chars.length > NAME_CHARS
+      ? `${chars.slice(0, NAME_CHARS).join("").trimEnd()}…`
+      : chars.join("") || entry.attachments[0]?.filename;
+  return start ? `\u2068“${start}”\u2069 ` : "";
+}
+
+const seconds = (iso: string) => String(new Date(iso).getSeconds()).padStart(2, "0");
+
 /** A note a person wrote, with its files; `onFile` hears which file pill was used. */
 export function UserEntry({
   entry,
@@ -58,6 +72,7 @@ export function UserEntry({
   onFile: (id: string) => void;
 }) {
   const time = entryTime(entry.createdAt);
+  const start = entryStart(entry);
   return (
     <article className="grid grid-cols-[40px_minmax(0,1fr)] gap-3">
       <span aria-hidden className={`${TILE} bg-overlay font-semibold text-ink`}>
@@ -90,7 +105,7 @@ export function UserEntry({
             size="sm"
             className="ml-auto"
             data-entry-delete={entry.id}
-            aria-label={`Delete entry by ${entry.author.name}, ${time}`}
+            aria-label={`Delete entry ${start}by ${entry.author.name}, ${time}:${seconds(entry.createdAt)}`}
             onClick={() => onDelete(entry)}
           >
             Delete

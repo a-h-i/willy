@@ -44,6 +44,12 @@ function fakeClient() {
   };
 }
 
+const described = (el: HTMLElement) =>
+  (el.getAttribute("aria-describedby") ?? "")
+    .split(" ")
+    .map((id) => document.getElementById(id)?.textContent)
+    .join(" ");
+
 describe("ranking settings", () => {
   test("region weight saves", async () => {
     const fake = fakeClient();
@@ -75,9 +81,22 @@ describe("ranking settings", () => {
 
     await waitFor(() => expect(input.getAttribute("aria-invalid")).toBe("true"));
     expect(document.activeElement).toBe(input);
-    expect(
-      document.getElementById(input.getAttribute("aria-describedby") ?? "")?.textContent,
-    ).toBeTruthy();
+    expect(described(input)).toContain("Use a number from 0 to 1");
+    expect(fake.settings.ranking.$put).not.toHaveBeenCalled();
+  });
+
+  test("an emptied cutoff asks for a number, in plain words", async () => {
+    const fake = fakeClient();
+    renderWithClient(<RankingSection />, fake);
+    const user = userEvent.setup();
+
+    const input = await screen.findByLabelText(/cutoff/i);
+    await waitFor(() => expect((input as HTMLInputElement).value).not.toBe(""));
+    await user.clear(input);
+    await user.click(screen.getByRole("button", { name: "Save ranking" }));
+
+    await waitFor(() => expect(input.getAttribute("aria-invalid")).toBe("true"));
+    expect(described(input)).toContain("Use a whole number from 0 to 100");
     expect(fake.settings.ranking.$put).not.toHaveBeenCalled();
   });
 
@@ -341,6 +360,7 @@ describe("ranking settings", () => {
     await user.click(screen.getByRole("button", { name: "Save probably cold" }));
 
     await waitFor(() => expect(days.getAttribute("aria-invalid")).toBe("true"));
+    expect(described(days)).toContain("Use a whole number from 1 to 365");
     expect(fake.settings.leads.$put).not.toHaveBeenCalled();
   });
 
@@ -368,6 +388,7 @@ describe("ranking settings", () => {
     await user.click(screen.getByRole("button", { name: "Save weight YC directory" }));
 
     await waitFor(() => expect(input.getAttribute("aria-invalid")).toBe("true"));
+    expect(described(input)).toContain("Use a number from 0 to 1");
     expect(document.activeElement).toBe(input);
     expect(fake.sources[":id"].$put).not.toHaveBeenCalled();
   });

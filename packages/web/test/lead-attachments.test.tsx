@@ -49,7 +49,7 @@ describe("the attachments panel", () => {
     expect(card.getAttribute("href")).toEndWith(`/attachments/${image.id}/content`);
     expect(card.getAttribute("target")).toBe("_blank");
     expect(card.textContent).toContain("20 Nov");
-    expect(card.textContent).toContain("1.2 MB");
+    expect(card.textContent).toContain("1.2 MiB");
   });
 
   test("a pdf shows a type tile and opens in a new tab", async () => {

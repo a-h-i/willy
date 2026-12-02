@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { type Capability, CapabilitySchema } from "./capabilities";
+import { numberBetween } from "./numbers";
 
 export const FRAGMENT_MAX_CHARS = 2000;
 export const MAX_FRAGMENTS = 10;
@@ -57,8 +58,8 @@ export function llmTaskRequirement(task: LlmTask): Capability {
 }
 
 export const LlmOptionsSchema = z.object({
-  temperature: z.number().min(0).max(2),
-  numCtx: z.number().int().min(8192).max(262144),
+  temperature: numberBetween(0, 2),
+  numCtx: numberBetween(8192, 262144, { whole: true }),
 });
 export type LlmOptions = z.infer<typeof LlmOptionsSchema>;
 

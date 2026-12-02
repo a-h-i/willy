@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { RegionSchema, TeamSizeBandSchema } from "./facts";
 import { LeadStatusSchema, LifecycleSegmentSchema, VerdictSchema } from "./lifecycle";
+import { numberBetween } from "./numbers";
 import { pageSchema } from "./pagination";
 import { EnrichStepSchema, PageKindSchema, SignalSchema } from "./signals";
 import { CompanyDetailSchema } from "./views";
@@ -27,7 +28,7 @@ export const WhySchema = z.object({
 });
 export type Why = z.infer<typeof WhySchema>;
 
-const weight = z.number().min(0).max(1);
+const weight = numberBetween(0, 1);
 
 const regionWeights = z.record(z.enum([...RegionSchema.options, "unknown"]), weight);
 const teamSizeWeights = z.record(TeamSizeBandSchema, weight);
@@ -41,7 +42,7 @@ export const RankingWeightsSchema = z.object({
     "201+": 1,
     unknown: 1,
   }),
-  qualifyCutoff: z.number().int().min(0).max(100).default(50),
+  qualifyCutoff: numberBetween(0, 100, { whole: true }).default(50),
 });
 export type RankingWeights = z.infer<typeof RankingWeightsSchema>;
 
@@ -151,7 +152,7 @@ export const FlagCountsSchema = z.record(z.string(), z.number().int());
 export type FlagCounts = z.infer<typeof FlagCountsSchema>;
 
 export const LeadSettingsSchema = z.object({
-  probablyColdDays: z.number().int().min(1).max(365).default(21),
+  probablyColdDays: numberBetween(1, 365, { whole: true }).default(21),
 });
 export type LeadSettings = z.infer<typeof LeadSettingsSchema>;
 

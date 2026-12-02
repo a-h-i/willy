@@ -127,7 +127,7 @@ export function ServicesSection() {
             title="Add service"
             open={adding}
             onOpenChange={setAdding}
-            trigger={<Button variant="primary">Add service</Button>}
+            trigger={<Button>Add service</Button>}
           >
             <ServiceForm
               aria-label="Add service"

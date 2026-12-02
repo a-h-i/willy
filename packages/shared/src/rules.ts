@@ -1,8 +1,9 @@
 import { z } from "zod";
+import { numberBetween } from "./numbers";
 import { EnrichStepSchema } from "./signals";
 
 export const RuleEffectSchema = z.union([
-  z.strictObject({ points: z.number().int().min(1).max(100) }),
+  z.strictObject({ points: numberBetween(1, 100, { whole: true }) }),
   z.strictObject({ disqualify: z.literal(true) }),
 ]);
 export type RuleEffect = z.infer<typeof RuleEffectSchema>;
@@ -10,7 +11,7 @@ export type RuleEffect = z.infer<typeof RuleEffectSchema>;
 export const SignalTestSchema = z.discriminatedUnion("op", [
   z.object({ op: z.literal("exists") }),
   z.object({ op: z.literal("missing"), steps: z.array(EnrichStepSchema).min(1) }),
-  z.object({ op: z.literal("atLeast"), n: z.number().int().min(2).max(50) }),
+  z.object({ op: z.literal("atLeast"), n: numberBetween(2, 50, { whole: true }) }),
 ]);
 export type SignalTest = z.infer<typeof SignalTestSchema>;
 

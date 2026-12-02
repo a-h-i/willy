@@ -170,7 +170,7 @@ export function WorkerTokensSection() {
             open={creating}
             dismissible={!created}
             onOpenChange={closeCreate}
-            trigger={<Button variant="primary">Create token</Button>}
+            trigger={<Button>Create token</Button>}
           >
             {created ? (
               <ShownToken token={created.token} />
