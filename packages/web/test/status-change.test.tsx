@@ -12,6 +12,7 @@ import userEvent from "@testing-library/user-event";
 import type { UserStatus } from "@willy/shared";
 import { type ReactNode, useState } from "react";
 import type { ApiClient } from "../src/api";
+import { AuthProvider } from "../src/auth/use-auth";
 import { ClientProvider } from "../src/client-context";
 import {
   type MovableLead,
@@ -21,7 +22,7 @@ import {
 } from "../src/leads/status-change";
 import { LeadView } from "../src/routes/lead";
 import { LeadsScreen } from "../src/routes/leads";
-import { reply } from "./helpers";
+import { reply, TEST_USER } from "./helpers";
 
 const DAY = 86_400_000;
 const ago = (days: number) => new Date(Date.now() - days * DAY).toISOString();
@@ -124,7 +125,9 @@ function providers(fake: object, children: ReactNode) {
   return (
     <QueryClientProvider client={queryClient}>
       <ClientProvider client={fake as ApiClient}>
-        <StatusChangeProvider>{children}</StatusChangeProvider>
+        <AuthProvider user={TEST_USER} attachments signOut={async () => {}} locked={false}>
+          <StatusChangeProvider>{children}</StatusChangeProvider>
+        </AuthProvider>
       </ClientProvider>
     </QueryClientProvider>
   );

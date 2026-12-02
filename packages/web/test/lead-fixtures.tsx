@@ -9,10 +9,12 @@ import {
 } from "@tanstack/react-router";
 import { render } from "@testing-library/react";
 import type { ApiClient } from "../src/api";
+import { AuthProvider } from "../src/auth/use-auth";
 import { ClientProvider } from "../src/client-context";
+import { type Uploader, UploaderProvider } from "../src/lead/upload";
 import { StatusChangeProvider } from "../src/leads/status-change";
 import { LeadView } from "../src/routes/lead";
-import { reply } from "./helpers";
+import { reply, TEST_USER } from "./helpers";
 
 export const ID = "6f1c2b0e-1d6a-4a7e-9a55-0d0c2f4b8a11";
 export const DAY = 86_400_000;
@@ -181,7 +183,21 @@ export function fakeLead(
             return reply(200, { ...page, entryCount });
           }),
         },
-        entries: { ":entryId": { $delete: mock(async () => reply(204)) } },
+        entries: {
+          $post: mock(async (_request?: unknown) => reply(201, note().entry)),
+          ":entryId": { $delete: mock(async () => reply(204)) },
+        },
+        attachments: {
+          $post: mock(async (_request?: unknown) => {
+            const id = crypto.randomUUID();
+            return reply(201, {
+              id,
+              uploadUrl: `https://store.example/put/${id}`,
+              expiresAt: "2026-12-02T10:10:00.000Z",
+            });
+          }),
+          ":id": { $delete: mock(async (_request?: unknown) => reply(204)) },
+        },
         transitions: { $post: mock(async () => reply(201, {})) },
         requalify: { $post: mock(async () => reply(200, { queued: 1, skipped: [] })) },
       },
@@ -197,7 +213,11 @@ export function fakeLead(
   };
 }
 
-export function renderLead(fake: object, search = "") {
+export function renderLead(
+  fake: object,
+  search = "",
+  { attachments = true, uploader }: { attachments?: boolean; uploader?: Uploader } = {},
+) {
   const root = createRootRoute({ component: () => <LeadView id={ID} /> });
   const leads = createRoute({ getParentRoute: () => root, path: "/leads/$id" });
   const home = createRoute({ getParentRoute: () => root, path: "/leads" });
@@ -209,9 +229,18 @@ export function renderLead(fake: object, search = "") {
   return render(
     <QueryClientProvider client={queryClient}>
       <ClientProvider client={fake as ApiClient}>
-        <StatusChangeProvider>
-          <RouterProvider router={router} />
-        </StatusChangeProvider>
+        <AuthProvider
+          user={TEST_USER}
+          attachments={attachments}
+          signOut={async () => {}}
+          locked={false}
+        >
+          <UploaderProvider uploader={uploader ?? (async () => {})}>
+            <StatusChangeProvider>
+              <RouterProvider router={router} />
+            </StatusChangeProvider>
+          </UploaderProvider>
+        </AuthProvider>
       </ClientProvider>
     </QueryClientProvider>,
   );

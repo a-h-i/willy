@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Paperclip } from "lucide-react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "../ui/button";
 import { Card } from "../ui/card";
 import { FolderCard } from "../ui/folder-card";
@@ -56,28 +56,5 @@ export function AttachmentsPlaceholder() {
         <p className="m-0 text-ink-muted">Files you attach to entries show here.</p>
       </ScrollPanel>
     </section>
-  );
-}
-
-/** The entry bar, disabled until entries exist. */
-export function QuickEntryPlaceholder() {
-  return (
-    <form
-      aria-label="Add an entry"
-      onSubmit={(e) => e.preventDefault()}
-      className="flex items-center gap-2 rounded-pill bg-overlay py-2 pr-2 pl-4 shadow-float"
-    >
-      <Paperclip aria-hidden size={18} strokeWidth={1.75} className="shrink-0 text-ink-muted" />
-      <input
-        type="text"
-        disabled
-        aria-label="Note"
-        placeholder="Notes and files arrive with entries"
-        className="min-w-0 flex-1 border-0 bg-transparent text-body text-ink outline-none placeholder:text-ink-muted"
-      />
-      <Button type="submit" disabled>
-        Add entry
-      </Button>
-    </form>
   );
 }

@@ -372,7 +372,7 @@ describe("lead page", () => {
     expect(thumb[0]?.style.top).toBe("37.5px");
   });
 
-  test("contacts, drafts, attachments and the quick-entry bar are present and inert", async () => {
+  test("contacts, drafts and attachments are present and inert", async () => {
     renderLead(fakeLead([detail()]));
     const contacts = within(await screen.findByRole("region", { name: "Contacts" }));
     expect(contacts.getByRole("button", { name: "Next sheet" }).hasAttribute("disabled")).toBe(
@@ -380,12 +380,6 @@ describe("lead page", () => {
     );
     expect(screen.getByRole("heading", { name: "Drafts" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Your attachments" })).toBeTruthy();
-
-    const bar = within(screen.getByRole("form", { name: "Add an entry" }));
-    expect(
-      bar.getByPlaceholderText("Notes and files arrive with entries").hasAttribute("disabled"),
-    ).toBe(true);
-    expect(bar.getByRole("button", { name: "Add entry" }).hasAttribute("disabled")).toBe(true);
   });
 
   test("an unknown lead says so and links back to Leads", async () => {

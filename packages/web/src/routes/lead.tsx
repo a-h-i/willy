@@ -13,8 +13,8 @@ import {
   AttachmentsPlaceholder,
   ContactsPlaceholder,
   DraftsPlaceholder,
-  QuickEntryPlaceholder,
 } from "../lead/placeholders";
+import { QuickEntry } from "../lead/quick-entry";
 import { SignalsAndLinks } from "../lead/signals";
 import { overlayLead } from "../leads/optimistic";
 import { useStatusChange } from "../leads/status-change";
@@ -60,7 +60,7 @@ function LeadView({ id }: { id: string }) {
           <DetailsCard lead={data} />
           <ContactsPlaceholder />
         </div>
-        <EntryLog companyId={id} footer={<QuickEntryPlaceholder />} />
+        <EntryLog companyId={id} footer={<QuickEntry companyId={id} />} />
         <AttachmentsPlaceholder />
       </div>
       <div className="flex flex-wrap items-start gap-6">
