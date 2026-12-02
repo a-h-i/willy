@@ -1,0 +1,37 @@
+# Glossary
+
+The words willy uses, with one meaning each. When code, docs or a conversation use one of these words, it means what is written here.
+
+## Leads
+
+- **Company**: an organisation willy knows of, identified by its domain.
+- **Source**: a place willy finds companies (a job board, a launch list, a hiring thread). A source run is one pass over it.
+- **Lead**: a company you might sell to, with a status, a score and a history.
+- **Lead status**: where a lead stands: `new`, `ready`, `contacted`, `replied`, `talking`, `won`, `lost`, `cold`, `disqualified`, `do_not_contact`.
+- **Prospect**: a lead nobody has contacted yet and that is not ruled out: status `new` or `ready`, or `cold` without ever having been `contacted`.
+- **Ready**: a lead with a fit at or above the ranking cutoff, kept in rank order on the board.
+- **Transition**: one change of a lead's status, recorded with who made it, when, and for `contacted` and `won` which services.
+- **Entry**: something logged on a lead by a team member, optionally with attachments.
+
+## Assessment
+
+- **Service**: something you sell: a name, a pitch, target signals, disqualifiers, rules, an LLM threshold and a priority weight.
+- **Signal**: one observed fact about a company, with where it was seen and how strong it is (a DNS record, a technology, a job post, a page).
+- **Enrichment**: the jobs that collect a company's signals after a source finds it.
+- **Rule**: a CEL expression over a company's signals or facts, worth points or disqualifying, belonging to one service.
+- **Rule score**: the points a company's signals earn against one service's rules. Reaching the service's LLM threshold makes the company due a fit.
+- **Rule miss**: a rule that did not match, kept with the reason, shown in a lead's evidence.
+- **Fit**: an LLM judgement of one service against one company: a 0 to 100 score, a rationale and disqualifiers, each citing signals or pages.
+- **Ranking cutoff**: the fit score a lead needs to become `ready` (Settings, Ranking and LLM).
+- **Lead score**: the number leads are ranked by: the best adjusted fit, weighted by service priority, region, team size, source and freshness.
+
+## Workers
+
+- **Job**: one unit of work in the queue, with a type, a payload, a priority and the capabilities it requires.
+- **Worker**: a process that claims jobs, runs them and reports the outcome. Workers are interchangeable and may come and go.
+- **Worker token**: the secret a worker authenticates with. One token may serve several workers.
+- **Session**: one running worker process as the server knows it: its instance name, build, lanes and capabilities. Heartbeats keep it and its leases alive.
+- **Capability**: something a worker can do (`tool:httpx`, `net`, `cred:github`, `llm:ollama:<model>`). A job is claimed only by a session that declares every capability it requires.
+- **Lane**: a group of capabilities with its own concurrency limit on a worker: deterministic local, local LLM, remote LLM, metered API.
+- **Lease**: a session's hold on a claimed job; it expires unless heartbeats extend it, and the job then returns to the queue.
+- **Issue**: a problem willy recorded for you to look at, shown under System.
