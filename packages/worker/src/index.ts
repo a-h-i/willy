@@ -7,6 +7,7 @@ import { createCooldowns } from "./cooldowns";
 import { handlers, stepCapabilities, withSteps } from "./handlers";
 import { basePromptsFor, withQualifyFit } from "./handlers/qualify-fit";
 import { discoverLlm } from "./llm/capabilities";
+import { createGeminiLimiter, geminiProvider } from "./llm/gemini";
 import { DEFAULT_OLLAMA_URL, ollamaProvider } from "./llm/ollama";
 import { quotaReport, startupReports } from "./report";
 import { runWorker } from "./runner";
@@ -41,8 +42,19 @@ const cooldowns = createCooldowns({
   onStart: (e) => void report(quotaReport(e)),
 });
 
+const gemini = config.gemini;
+const providers = {
+  ollama,
+  ...(gemini && {
+    gemini: geminiProvider({
+      token: gemini.token,
+      limiter: createGeminiLimiter(gemini),
+      cooldowns,
+    }),
+  }),
+};
 const qualifyHandlers = withQualifyFit(
-  withSteps(handlers, { cooldowns, tavily: config.tavily, providers: { ollama } }),
+  withSteps(handlers, { cooldowns, tavily: config.tavily, providers }),
   { ollama },
   llm.capabilities,
 );
@@ -54,7 +66,7 @@ const outcome = await runWorker(config, {
   extraCapabilities: [
     ...tools.capabilities,
     ...llm.capabilities,
-    ...stepCapabilities(config.tavily),
+    ...stepCapabilities(config.tavily, config.gemini),
   ],
   cooldowns,
   instance: `${hostname()}:${process.pid}`,

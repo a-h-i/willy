@@ -38,6 +38,7 @@ import { type IssueRecorder, issueRecorder, noIssues } from "../src/issues/recor
 import { complete, enqueue } from "../src/jobs/queue";
 import { sweepSettledFits } from "../src/qualify/sweep";
 import { STARTER_RULES } from "../src/services/seed";
+import { putLlmSettings } from "../src/settings/repo";
 import { createWorkerToken } from "../src/workers/tokens";
 import {
   applierOf,
@@ -1058,6 +1059,178 @@ describe("facts flow: the pages tier", () => {
       [biff.id, "leased"],
     ]);
     expect(handed.map((j) => j.id)).toEqual([steps[1]?.id as string]);
+  });
+});
+
+describe("facts flow: the search readers", () => {
+  const LOCAL = "llm:ollama:qwen3:32b";
+  const REMOTE = { provider: "gemini" as const, model: "gemini-test-flash" };
+  const PT_2019 = org({ addressCountry: "PT", foundingDate: "2019" });
+  const about = { url: ABOUT, kind: "about", text: "Loman Brothers sells to New England." };
+  const forty = {
+    ...hit("https://directory.example/loman", 0.9),
+    text: "Today 40 people work at Loman Brothers.",
+  };
+  const fortyFive = {
+    ...hit("https://news.example/loman", 0.5),
+    text: "About 45 people work at Loman Brothers.",
+  };
+
+  const readerJobs = async () =>
+    (
+      await db.select().from(jobs).where(eq(jobs.type, "llm_extract")).orderBy(jobs.createdAt)
+    ).filter((j) => j.flowNode?.startsWith("search-"));
+
+  /** A run whose site gave headquarters and founding year, with the search step still to land. */
+  async function startRun() {
+    const loman = await createCompany("loman.example");
+    const job = await claimPages("loman.example", t);
+    const result = { ...pagesResult([PT_2019]), pages: [about] };
+    expect(await completeJob(db, job, result, { now: t })).toBe("ok");
+    return loman;
+  }
+
+  /** Claims every queued llm_extract the capabilities fit, completes the one of this node. */
+  async function completeReader(node: string, capabilities: string[], answer: unknown, now: Date) {
+    const caps = [...JOBS.llm_extract.requires, ...capabilities];
+    const claimed = await claimFor(db, workerId, caps, 10, 60, { now });
+    const wanted = (await readerJobs()).find((j) => j.flowNode === node);
+    const job = claimed.find((j) => j.id === wanted?.id);
+    if (!job) throw new Error(`${node} not claimed`);
+    const provider = node === "search-gemini" ? REMOTE : { provider: "ollama", model: "qwen3:32b" };
+    expect(await completeJob(db, job, { output: answer, ...provider }, { now })).toBe("ok");
+    return job.id;
+  }
+
+  const answerOf = (count: number, ref: string, quote: string) => ({
+    team_size: { count, ref, quote },
+    headquarters: null,
+    founded: null,
+    leaders: [],
+  });
+
+  test("search landing queues the local reader over the search pages when a core kind is missing", async () => {
+    const loman = await startRun();
+    await completeSearch([forty, fortyFive], at(1));
+
+    const [step, ...rest] = await readerJobs();
+    expect(rest).toEqual([]);
+    expect(step).toMatchObject({
+      status: "queued",
+      flowNode: "search-local",
+      companyId: loman.id,
+      idempotencyKey: "flow:search-local:loman.example",
+      priority: 0,
+    });
+    expect(step?.requires).toContain(LOCAL);
+    expect(step?.requires).toContain("job:llm_extract");
+    const payload = JOBS.llm_extract.payload.parse(step?.payload);
+    expect(payload.model).toEqual({
+      provider: "ollama",
+      model: "qwen3:32b",
+      options: { temperature: 0, numCtx: 16384 },
+    });
+    expect(payload.prompt).toEqual(
+      factsPrompt({ name: "Loman Brothers", domain: "loman.example" }),
+    );
+    expect(payload.schema).toEqual(FACTS_OUTPUT_SCHEMA);
+    expect(payload.documents.map((d) => [d.ref, d.url])).toEqual([
+      ["d1", forty.url],
+      ["d2", fortyFive.url],
+    ]);
+    expect(payload.documents[0]?.text).toContain(forty.snippet);
+    expect(payload.documents[0]?.text).toContain("Today 40 people work");
+  });
+
+  test("with a remote facts model set it also queues the gemini reader requiring llm:gemini", async () => {
+    await putLlmSettings(db, { factsRemote: REMOTE });
+    await startRun();
+    await completeSearch([forty, fortyFive], at(1));
+
+    const steps = await readerJobs();
+    expect(steps.map((s) => s.flowNode).sort()).toEqual(["search-gemini", "search-local"]);
+    const gemini = steps.find((s) => s.flowNode === "search-gemini");
+    expect(gemini?.requires).toContain("llm:gemini");
+    expect(gemini?.requires.some((r) => r.startsWith("llm:ollama"))).toBe(false);
+    const payload = JOBS.llm_extract.payload.parse(gemini?.payload);
+    expect(payload.model).toEqual({
+      provider: "gemini",
+      model: "gemini-test-flash",
+      options: { temperature: 0, numCtx: 16384 },
+    });
+    expect(payload.documents.map((d) => d.url)).toEqual([forty.url, fortyFive.url]);
+  });
+
+  test("clearing the remote facts model stops the gemini reader from being queued", async () => {
+    await putLlmSettings(db, { factsRemote: REMOTE });
+    await putLlmSettings(db, { factsRemote: null });
+    await startRun();
+    await completeSearch([forty], at(1));
+    expect((await readerJobs()).map((s) => s.flowNode)).toEqual(["search-local"]);
+  });
+
+  test("no reader is queued when the search found nothing", async () => {
+    await putLlmSettings(db, { factsRemote: REMOTE });
+    await startRun();
+    await completeSearch([], at(1));
+    expect(await readerJobs()).toEqual([]);
+  });
+
+  test("no reader is queued when the other tiers already found every core kind", async () => {
+    await putLlmSettings(db, { factsRemote: REMOTE });
+    await startRun();
+    await completeWikidata(wikidata({ employees: 38 }), at(1));
+    await completeSearch([forty], at(1));
+    expect(await readerJobs()).toEqual([]);
+  });
+
+  test("the gemini reader's value wins over the local reader's and over wikidata's, whatever order they land in", async () => {
+    for (const order of [
+      ["local", "wikidata", "gemini"],
+      ["gemini", "wikidata", "local"],
+    ]) {
+      await resetDb(db);
+      workerId = (await createWorkerToken(db, "w1")).id;
+      await putLlmSettings(db, { factsRemote: REMOTE });
+      const loman = await startRun();
+      await completeSearch([forty, fortyFive], at(1));
+      const land = {
+        local: () =>
+          completeReader(
+            "search-local",
+            [LOCAL],
+            answerOf(40, "d1", "Today 40 people work"),
+            at(2),
+          ),
+        gemini: () =>
+          completeReader(
+            "search-gemini",
+            ["llm:gemini"],
+            answerOf(45, "d2", "About 45 people work"),
+            at(2),
+          ),
+        wikidata: () => completeWikidata(wikidata({ employees: 38 }), at(2)),
+      };
+      for (const who of order) await land[who as keyof typeof land]();
+      const keys = (await keysOf(loman.id)).filter((k) => k?.startsWith("team_size"));
+      expect(keys).toEqual(["team_size:45"]);
+    }
+  });
+
+  test("a gemini step nobody serves leaves the other tiers' facts in place", async () => {
+    await putLlmSettings(db, { factsRemote: REMOTE });
+    const loman = await startRun();
+    await completeSearch([forty], at(1));
+    await completeReader(
+      "search-local",
+      [LOCAL],
+      answerOf(40, "d1", "Today 40 people work"),
+      at(2),
+    );
+
+    expect(await keysOf(loman.id)).toContain("team_size:40");
+    const gemini = (await readerJobs()).find((s) => s.flowNode === "search-gemini");
+    expect(gemini?.status).toBe("queued");
   });
 });
 

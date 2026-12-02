@@ -1,5 +1,5 @@
 import type { Capability, JobType, ResolvedLlmTask, SearchTavilyPayload } from "@willy/shared";
-import type { TavilyConfig } from "../config";
+import type { GeminiConfig, TavilyConfig } from "../config";
 import type { Cooldowns } from "../cooldowns";
 import type { LlmProvider } from "../llm/provider";
 import { enrichDns } from "../plugins/enrich/dns";
@@ -64,7 +64,10 @@ export function withSteps(
   return steps;
 }
 
-/** The capabilities the flow steps add to the worker's offer. */
-export function stepCapabilities(tavily: TavilyConfig | null): Capability[] {
-  return tavily ? ["search:tavily"] : [];
+/** The capabilities the flow steps add to the worker's offer: `search:tavily` with a Tavily token, bare `llm:gemini` with a Gemini token. */
+export function stepCapabilities(
+  tavily: TavilyConfig | null,
+  gemini: GeminiConfig | null = null,
+): Capability[] {
+  return [...(tavily ? ["search:tavily"] : []), ...(gemini ? ["llm:gemini"] : [])];
 }

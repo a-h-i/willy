@@ -83,6 +83,7 @@ const config = (over: Partial<WorkerConfig> = {}): WorkerConfig => ({
   logLevel: "info",
   logPretty: false,
   tavily: null,
+  gemini: null,
   ...over,
 });
 

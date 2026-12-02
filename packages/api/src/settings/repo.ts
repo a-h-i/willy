@@ -3,6 +3,7 @@ import {
   type LeadSettings,
   LeadSettingsSchema,
   type LlmSettings,
+  type LlmSettingsPatch,
   LlmSettingsSchema,
   type RankingWeights,
   RankingWeightsSchema,
@@ -51,7 +52,7 @@ export async function getLlmSettings(db: DbOrTx): Promise<ResolvedLlmSettings> {
 /** Merges the patch's top-level keys into the stored LLM settings under the row lock; returns the result. */
 export async function putLlmSettings(
   db: DbOrTx,
-  patch: Partial<LlmSettings>,
+  patch: LlmSettingsPatch,
 ): Promise<ResolvedLlmSettings> {
   return db.transaction(async (tx) => {
     await tx

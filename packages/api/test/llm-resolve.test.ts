@@ -237,7 +237,10 @@ describe("LLM task resolved at lease time", () => {
 
   test("the resolver returns the global fragment, or none when it is blank", () => {
     const withFragment = (fragment: string) =>
-      llmResolver({ qualify: { provider: "ollama", model: "qwen3:32b", fragment } });
+      llmResolver({
+        qualify: { provider: "ollama", model: "qwen3:32b", fragment },
+        factsRemote: null,
+      });
     const ctx = { serviceId: crypto.randomUUID() };
     expect(
       withFragment("Willy's territory is New England.").resolve("qualify", ctx).fragments,

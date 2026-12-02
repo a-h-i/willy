@@ -12,7 +12,7 @@ import type { Db } from "../db/client";
 import { companies, jobs } from "../db/schema";
 import type { AppliedJob, Applier, ApplyContext } from "../jobs/appliers";
 import { type DbOrTx, enqueueOnce, type StepJob, stripNul, type Tx } from "../jobs/queue";
-import { acceptWikidata, landSearch, mergeFacts, missingKinds } from "./facts";
+import { acceptWikidata, landSearch, mergeFacts, missingKinds, queueSearchReaders } from "./facts";
 import { followUp } from "./follow-up";
 import { putResult } from "./results";
 
@@ -39,6 +39,20 @@ const MODEL_NODES: ReadonlySet<string> = new Set<FlowNode>([
 const PreparedFindingsSchema = z.array(FindingSchema);
 const MAX_FINDINGS = 20;
 
+/** A facts node answered by a model: stores the findings `prepareStep` accepted under its own name, then re-merges. */
+function modelNode(node: FlowNode): StepNode {
+  return {
+    async store(tx, company, job, now) {
+      const parsed = PreparedFindingsSchema.safeParse(job.prepared);
+      const findings = parsed.success ? parsed.data.slice(0, MAX_FINDINGS) : [];
+      await putResult(tx, company.id, node, { findings }, job.id, now);
+    },
+    async next(sp, company, _job, now, ctx) {
+      await mergeFacts(sp, company, now, ctx);
+    },
+  };
+}
+
 const NODES: Partial<Record<FlowNode, StepNode>> = {
   wikidata: {
     async store(tx, company, job, now) {
@@ -56,18 +70,13 @@ const NODES: Partial<Record<FlowNode, StepNode>> = {
       const pages = await landSearch(tx, company, "company", results, job.id, now, ctx);
       await putResult(tx, company.id, "search", { pages }, job.id, now);
     },
-    async next() {},
-  },
-  pages: {
-    async store(tx, company, job, now) {
-      const parsed = PreparedFindingsSchema.safeParse(job.prepared);
-      const findings = parsed.success ? parsed.data.slice(0, MAX_FINDINGS) : [];
-      await putResult(tx, company.id, "pages", { findings }, job.id, now);
-    },
     async next(sp, company, _job, now, ctx) {
-      await mergeFacts(sp, company, now, ctx);
+      await queueSearchReaders(sp, company, now, ctx);
     },
   },
+  pages: modelNode("pages"),
+  "search-local": modelNode("search-local"),
+  "search-gemini": modelNode("search-gemini"),
 };
 
 /** Accepts a model step's findings before its completion opens a transaction: reads the job unlocked and checks each quote against the documents it was sent; undefined for any other job or a result that does not parse. */

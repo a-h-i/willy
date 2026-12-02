@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": 400,
+    "message": "Gemini API free tier is not available in your country. Please enable billing on your project in Google AI Studio.",
+    "status": "FAILED_PRECONDITION"
+  }
+}

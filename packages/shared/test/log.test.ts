@@ -49,6 +49,14 @@ describe("createLogger", () => {
     expect(lines.join()).not.toContain("secret");
   });
 
+  test("the Gemini key header never appears in a line", () => {
+    const { log, lines } = capture();
+    log.info({ headers: { "x-goog-api-key": "secret-1" } }, "x");
+    log.info({ req: { headers: { "x-goog-api-key": "secret-2" } } }, "x");
+    log.info({ "x-goog-api-key": "secret-3" }, "x");
+    expect(lines.join()).not.toContain("secret");
+  });
+
   test("a cyclic payload logs without throwing", () => {
     const { log, lines } = capture();
     const payload: Record<string, unknown> = { name: "loman" };

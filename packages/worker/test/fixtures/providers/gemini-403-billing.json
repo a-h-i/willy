@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": 403,
+    "message": "The free tier is not available for this project: billing must be enabled.",
+    "status": "PERMISSION_DENIED"
+  }
+}

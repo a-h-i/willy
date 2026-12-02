@@ -40,6 +40,29 @@ describe("loadConfig", () => {
     expect(c.tavily).toEqual({ token: "tvly-x", rpm: 20, rpd: null });
   });
 
+  test("without WILLY_GEMINI_API_TOKEN gemini is null", () => {
+    expect(loadConfig({ WILLY_WORKER_TOKEN: "t", WILLY_GEMINI_RPM: "10" }).gemini).toBeNull();
+  });
+
+  test("reads the Gemini token and its local limits", () => {
+    const c = loadConfig({
+      WILLY_WORKER_TOKEN: "t",
+      WILLY_GEMINI_API_TOKEN: "AIza-x",
+      WILLY_GEMINI_RPM: "5",
+      WILLY_GEMINI_RPD: "100",
+    });
+    expect(c.gemini).toEqual({ token: "AIza-x", rpm: 5, rpd: 100 });
+  });
+
+  test.each([
+    ["WILLY_GEMINI_RPM", "0"],
+    ["WILLY_GEMINI_RPD", "1.5"],
+  ])("%s=%s stops the worker", (name, value) => {
+    expect(() =>
+      loadConfig({ WILLY_WORKER_TOKEN: "t", WILLY_GEMINI_API_TOKEN: "AIza-x", [name]: value }),
+    ).toThrow(name);
+  });
+
   test.each([
     ["WILLY_TAVILY_RPM", "abc"],
     ["WILLY_TAVILY_RPM", "0"],

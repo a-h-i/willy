@@ -4,9 +4,11 @@ import type { Capability } from "@willy/shared";
 export class QuotaExhausted extends Error {
   constructor(
     readonly capability: Capability,
-    readonly opts: { retryAfter?: Date; rejectedKey?: boolean } = {},
+    readonly opts: { retryAfter?: Date; rejectedKey?: boolean; reason?: string } = {},
   ) {
-    super(`${capability} ${opts.rejectedKey ? "key rejected" : "quota exhausted"}`);
+    super(
+      `${capability} ${opts.rejectedKey ? "key rejected" : "quota exhausted"}${opts.reason ? `: ${opts.reason}` : ""}`,
+    );
     this.name = "QuotaExhausted";
   }
 }

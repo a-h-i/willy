@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { createLimiter, nextLocalMidnight } from "../src/net/limits";
+import { createLimiter, nextLocalMidnight, nextMidnightPacific } from "../src/net/limits";
 import { QuotaExhausted } from "../src/quota";
 
 const signal = new AbortController().signal;
@@ -100,5 +100,34 @@ describe("nextLocalMidnight", () => {
   test("is the coming local midnight", () => {
     expect(nextLocalMidnight(new Date(2026, 11, 31, 23, 59))).toEqual(new Date(2027, 0, 1));
     expect(nextLocalMidnight(new Date(2026, 11, 2, 0, 0))).toEqual(new Date(2026, 11, 3));
+  });
+});
+
+describe("nextMidnightPacific", () => {
+  test("is the coming midnight in Los Angeles, in winter and in summer time", () => {
+    expect(nextMidnightPacific(new Date("2026-12-02T20:00:00Z")).toISOString()).toBe(
+      "2026-12-03T08:00:00.000Z",
+    );
+    expect(nextMidnightPacific(new Date("2026-07-02T20:00:00Z")).toISOString()).toBe(
+      "2026-07-03T07:00:00.000Z",
+    );
+  });
+
+  test("the instant after midnight Pacific is the next day's midnight", () => {
+    expect(nextMidnightPacific(new Date("2026-12-03T08:00:00Z")).toISOString()).toBe(
+      "2026-12-04T08:00:00.000Z",
+    );
+    expect(nextMidnightPacific(new Date("2026-12-03T07:59:59Z")).toISOString()).toBe(
+      "2026-12-03T08:00:00.000Z",
+    );
+  });
+
+  test("a day with a clock change is 23 or 25 hours long", () => {
+    expect(nextMidnightPacific(new Date("2026-03-08T09:00:00Z")).toISOString()).toBe(
+      "2026-03-09T07:00:00.000Z",
+    );
+    expect(nextMidnightPacific(new Date("2026-11-01T08:00:00Z")).toISOString()).toBe(
+      "2026-11-02T08:00:00.000Z",
+    );
   });
 });

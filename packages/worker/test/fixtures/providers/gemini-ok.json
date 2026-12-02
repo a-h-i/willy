@@ -1,0 +1,22 @@
+{
+  "candidates": [
+    {
+      "content": {
+        "role": "model",
+        "parts": [
+          {
+            "text": "{\"team_size\": {\"count\": 85, \"ref\": \"d1\", \"quote\": \"about 85 employees\"}, \"headquarters\": {\"country\": \"US\", \"city\": \"Boston\", \"ref\": \"d1\", \"quote\": \"headquartered in Boston\"}, \"founded\": {\"year\": 1949, \"ref\": \"d1\", \"quote\": \"founded in 1949\"}, \"leaders\": [{\"name\": \"Willy Loman\", \"role\": \"founder\", \"ref\": \"d2\", \"quote\": \"Willy Loman, a travelling salesman\"}]}"
+          }
+        ]
+      },
+      "finishReason": "STOP",
+      "index": 0
+    }
+  ],
+  "usageMetadata": {
+    "promptTokenCount": 812,
+    "candidatesTokenCount": 96,
+    "totalTokenCount": 908
+  },
+  "modelVersion": "gemini-test-flash"
+}

@@ -2,7 +2,7 @@ import { createRoute, type z } from "@hono/zod-openapi";
 import {
   JOBS,
   LeadSettingsSchema,
-  LlmSettingsSchema,
+  LlmSettingsPatchSchema,
   type LlmStatus,
   LlmStatusSchema,
   llmTaskRequirement,
@@ -59,7 +59,7 @@ const getLlmRoute = createRoute({
 const putLlmRoute = createRoute({
   method: "put",
   path: "/settings/llm",
-  request: { body: body(LlmSettingsSchema.partial()) },
+  request: { body: body(LlmSettingsPatchSchema) },
   responses: {
     200: json(
       "Saved, merged into the stored settings; applies from the next lease",

@@ -1,8 +1,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   FactsModelSettingSchema,
+  FactsRemoteSettingSchema,
   FRAGMENT_MAX_CHARS,
-  LlmSettingsSchema,
+  LlmSettingsPatchSchema,
   type LlmStatus,
   modelCapability,
   type ResolvedLlmSettings,
@@ -61,6 +62,14 @@ export function LlmTaskForm() {
         )}
         {llm.data && <FactsModelFields key={llm.data.facts.model} initial={llm.data} />}
       </Section>
+      <Section
+        title="Remote facts model"
+        caption="A Gemini model that also reads a company's search results when a worker has a Gemini key. Leave empty to use only the local model."
+      >
+        {llm.data && (
+          <FactsRemoteFields key={llm.data.factsRemote?.model ?? ""} initial={llm.data} />
+        )}
+      </Section>
     </>
   );
 }
@@ -104,7 +113,7 @@ function LlmTaskFields({ initial }: { initial: ResolvedLlmSettings }) {
     return guarded(
       async () => {
         setSaved(false);
-        const parsed = LlmSettingsSchema.safeParse({
+        const parsed = LlmSettingsPatchSchema.safeParse({
           qualify: { provider: "ollama", model: model.trim(), fragment },
         });
         if (!parsed.success) return problems.issues(parsed.error.issues);
@@ -194,6 +203,54 @@ function FactsModelFields({ initial }: { initial: ResolvedLlmSettings }) {
       <FormErrors lines={problems.lines} attempt={problems.attempt} />
       <FormActions status={saved ? "Saved; applies to facts steps queued from now on" : undefined}>
         <Button type="submit">Save facts model</Button>
+      </FormActions>
+    </Form>
+  );
+}
+
+function FactsRemoteFields({ initial }: { initial: ResolvedLlmSettings }) {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  const [model, setModel] = useState(initial.factsRemote?.model ?? "");
+  const problems = useProblems(["factsRemote.model"]);
+  const [saved, setSaved] = useState(false);
+
+  const save = (e: SubmitEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    return guarded(
+      async () => {
+        setSaved(false);
+        const name = model.trim();
+        const parsed = name
+          ? FactsRemoteSettingSchema.safeParse({ provider: "gemini", model: name })
+          : null;
+        if (parsed && !parsed.success)
+          return problems.fieldError("factsRemote.model", "That is not a valid model name.");
+        const res = await client.settings.llm.$put({
+          json: { factsRemote: parsed ? parsed.data : null },
+        });
+        if (!res.ok) {
+          const body = res.status === 400 ? ((await res.json()) as LlmRejection) : null;
+          if (body?.issues?.length) return problems.issues(body.issues);
+          return problems.reject("Could not save the remote facts model.");
+        }
+        problems.clear();
+        setSaved(true);
+        await queryClient.invalidateQueries({ queryKey: ["settings", "llm"] });
+      },
+      (msg) => problems.reject(msg),
+    );
+  };
+
+  return (
+    <Form aria-label="Remote facts model setting" onSubmit={save}>
+      <p className="m-0 text-caption text-ink-muted">Provider: gemini</p>
+      <Field label="Remote facts model" error={problems.fields["factsRemote.model"]}>
+        <TextInput value={model} onChange={(e) => setModel(e.target.value)} />
+      </Field>
+      <FormErrors lines={problems.lines} attempt={problems.attempt} />
+      <FormActions status={saved ? "Saved; applies to facts steps queued from now on" : undefined}>
+        <Button type="submit">Save remote facts model</Button>
       </FormActions>
     </Form>
   );

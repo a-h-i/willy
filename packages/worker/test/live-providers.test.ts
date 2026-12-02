@@ -1,12 +1,21 @@
 import { describe, expect, test } from "bun:test";
-import { JOBS } from "@willy/shared";
+import {
+  FACTS_OUTPUT_SCHEMA,
+  FactsOutputSchema,
+  factsPrompt,
+  JOBS,
+  renderDocuments,
+} from "@willy/shared";
 import { createCooldowns } from "../src/cooldowns";
+import { createGeminiLimiter, geminiProvider } from "../src/llm/gemini";
 import { createLimiter, nextLocalMidnight } from "../src/net/limits";
 import { tavilySearch } from "../src/search/tavily";
 import { wikidataLookup } from "../src/steps/wikidata";
 
 const live = process.env.WILLY_LIVE_TESTS === "1";
 const tavilyToken = process.env.WILLY_TAVILY_API_TOKEN;
+const geminiToken = process.env.WILLY_GEMINI_API_TOKEN;
+const geminiModel = process.env.WILLY_LIVE_GEMINI_MODEL ?? "gemini-3.5-flash-lite";
 
 describe("live providers (WILLY_LIVE_TESTS=1)", () => {
   test.skipIf(!live)(
@@ -49,5 +58,34 @@ describe("live providers (WILLY_LIVE_TESTS=1)", () => {
       expect(result.credits).toBeGreaterThanOrEqual(0);
     },
     60_000,
+  );
+
+  test.skipIf(!live || !geminiToken)(
+    "one ungrounded Gemini call answers with the documented shape",
+    async () => {
+      const prompt = factsPrompt({ name: "Loman Brothers", domain: "loman.example" });
+      const documents = [
+        {
+          ref: "d1",
+          url: "https://directory.example/loman",
+          text: "Loman Brothers was founded in 1949 and has about 85 employees.",
+        },
+      ];
+      const provider = geminiProvider({
+        token: geminiToken ?? "",
+        cooldowns: createCooldowns(),
+        limiter: createGeminiLimiter({ rpm: null, rpd: 1 }),
+      });
+      const output = await provider.generateJson({
+        model: geminiModel,
+        options: { temperature: 0, numCtx: 16384 },
+        system: prompt.system,
+        prompt: `${prompt.user}\n\n${renderDocuments(documents)}`,
+        jsonSchema: FACTS_OUTPUT_SCHEMA,
+        signal: AbortSignal.timeout(90_000),
+      });
+      expect(FactsOutputSchema.safeParse(output).success).toBe(true);
+    },
+    120_000,
   );
 });

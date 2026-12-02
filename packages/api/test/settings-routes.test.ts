@@ -95,12 +95,53 @@ describe("settings routes", () => {
 
     const qualify = { provider: "ollama" as const, model: "qwen3:14b", fragment: "Hartford only." };
     expect((await send("PUT", "/settings/llm", { qualify })).status).toBe(200);
-    expect(await llm()).toEqual({ qualify, facts });
+    expect(await llm()).toEqual({ qualify, facts, factsRemote: null });
 
     expect(
       (await send("PUT", "/settings/llm", { facts: { ...facts, model: "qwen3:8b" } })).status,
     ).toBe(200);
-    expect(await llm()).toEqual({ qualify, facts: { ...facts, model: "qwen3:8b" } });
+    expect(await llm()).toEqual({
+      qualify,
+      facts: { ...facts, model: "qwen3:8b" },
+      factsRemote: null,
+    });
+  });
+
+  test("the remote facts model is unset by default", async () => {
+    expect((await llm()).factsRemote).toBeNull();
+  });
+
+  test("saving the facts model keeps the remote model", async () => {
+    const factsRemote = { provider: "gemini" as const, model: "gemini-2.5-flash" };
+    const saved = await send("PUT", "/settings/llm", { factsRemote });
+    expect(saved.status).toBe(200);
+    expect(((await saved.json()) as ResolvedLlmSettings).factsRemote).toEqual(factsRemote);
+
+    const facts = { provider: "ollama" as const, model: "qwen3:8b" };
+    expect((await send("PUT", "/settings/llm", { facts })).status).toBe(200);
+    const qualify = { provider: "ollama" as const, model: "qwen3:14b", fragment: "" };
+    expect((await send("PUT", "/settings/llm", { qualify })).status).toBe(200);
+    expect(await llm()).toEqual({ qualify, facts, factsRemote });
+  });
+
+  test("clearing the remote facts model unsets it", async () => {
+    const factsRemote = { provider: "gemini" as const, model: "gemini-2.5-flash" };
+    await send("PUT", "/settings/llm", { factsRemote });
+    expect((await send("PUT", "/settings/llm", { factsRemote: null })).status).toBe(200);
+    expect((await llm()).factsRemote).toBeNull();
+  });
+
+  test("a remote facts model that is not a model name is refused and the setting is unchanged", async () => {
+    const factsRemote = { provider: "gemini" as const, model: "gemini-2.5-flash" };
+    await send("PUT", "/settings/llm", { factsRemote });
+    for (const bad of [
+      { provider: "gemini", model: "Bad Model!" },
+      { provider: "gemini", model: "" },
+      { provider: "ollama", model: "qwen3:8b" },
+    ]) {
+      expect((await send("PUT", "/settings/llm", { factsRemote: bad })).status).toBe(400);
+    }
+    expect((await llm()).factsRemote).toEqual(factsRemote);
   });
 
   test("an invalid facts model is refused with invalid_model", async () => {

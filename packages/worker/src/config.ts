@@ -7,6 +7,8 @@ export interface TavilyConfig {
   rpd: number | null;
 }
 
+export type GeminiConfig = TavilyConfig;
+
 export interface WorkerConfig {
   apiUrl: string;
   token: string;
@@ -15,6 +17,7 @@ export interface WorkerConfig {
   logLevel: string;
   logPretty: boolean;
   tavily: TavilyConfig | null;
+  gemini: GeminiConfig | null;
 }
 
 type Env = Record<string, string | undefined>;
@@ -38,6 +41,16 @@ function tavilyOf(env: Env): TavilyConfig | null {
   };
 }
 
+function geminiOf(env: Env): GeminiConfig | null {
+  const token = env.WILLY_GEMINI_API_TOKEN?.trim();
+  if (!token) return null;
+  return {
+    token,
+    rpm: limitOf(env, "WILLY_GEMINI_RPM"),
+    rpd: limitOf(env, "WILLY_GEMINI_RPD"),
+  };
+}
+
 export function loadConfig(env: Env = process.env): WorkerConfig {
   const token = env.WILLY_WORKER_TOKEN;
   if (!token) throw new Error("WILLY_WORKER_TOKEN is required");
@@ -54,5 +67,6 @@ export function loadConfig(env: Env = process.env): WorkerConfig {
     logLevel: env.WILLY_LOG_LEVEL || "info",
     logPretty: env.WILLY_LOG_FORMAT === "pretty",
     tavily: tavilyOf(env),
+    gemini: geminiOf(env),
   };
 }

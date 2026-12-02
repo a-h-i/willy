@@ -26,6 +26,33 @@ export function nextLocalMidnight(now: Date): Date {
   return new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
 }
 
+const PACIFIC = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Los_Angeles",
+  hourCycle: "h23",
+  year: "numeric",
+  month: "numeric",
+  day: "numeric",
+  hour: "numeric",
+  minute: "numeric",
+  second: "numeric",
+});
+
+/** Pacific wall-clock time minus UTC at the instant, in ms. */
+function pacificOffsetMs(at: Date): number {
+  const p = Object.fromEntries(PACIFIC.formatToParts(at).map((x) => [x.type, Number(x.value)]));
+  const wall = Date.UTC(p.year ?? 0, (p.month ?? 1) - 1, p.day, p.hour, p.minute, p.second);
+  return wall - Math.floor(at.getTime() / 1000) * 1000;
+}
+
+/** The coming midnight in Los Angeles after `now`, when Google's daily quotas reset. */
+export function nextMidnightPacific(now: Date): Date {
+  const offset = pacificOffsetMs(now);
+  const local = new Date(now.getTime() + offset);
+  const wall = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate() + 1);
+  const guess = new Date(wall - offset);
+  return new Date(wall - pacificOffsetMs(guess));
+}
+
 /** A provider's local limits in this process: starts spaced `60 000 / rpm` ms apart and at most `rpd` starts until `resetAt`. */
 export function createLimiter(opts: {
   capability: Capability;

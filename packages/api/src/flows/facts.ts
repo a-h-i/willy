@@ -3,6 +3,7 @@ import {
   countryCode,
   DEFAULT_LLM_OPTIONS,
   type ExtractDocument,
+  type ExtractModel,
   FACTS_OUTPUT_SCHEMA,
   FACTS_TIERS,
   type FactKind,
@@ -218,13 +219,49 @@ export async function queueFactsSteps(
     );
     return;
   }
-  const payload = {
-    model: { provider: facts.provider, model: facts.model, options: { ...DEFAULT_LLM_OPTIONS } },
+  const payload = extractPayload(company, facts, documents);
+  await enqueueStep(tx, company, "pages", "llm_extract", payload, now, [capability]);
+}
+
+/** The `llm_extract` payload that has the model read the documents for the company's facts. */
+function extractPayload(
+  company: { name: string; domain: string },
+  model: { provider: ExtractModel["provider"]; model: string },
+  documents: ExtractDocument[],
+) {
+  return {
+    model: { provider: model.provider, model: model.model, options: { ...DEFAULT_LLM_OPTIONS } },
     prompt: factsPrompt(company),
     documents,
     schema: FACTS_OUTPUT_SCHEMA,
   };
-  await enqueueStep(tx, company, "pages", "llm_extract", payload, now, [capability]);
+}
+
+/** Queues the readers of the company's search pages once they are stored: the local model, and the remote one when set; only while a core kind is missing and a company search page has something to read. */
+export async function queueSearchReaders(
+  tx: Tx,
+  company: { id: string; domain: string; name: string },
+  now: Date,
+  ctx: ApplyContext,
+): Promise<void> {
+  if ((await missingKinds(tx, company.id)).length === 0) return;
+  const documents = await documentsFor(tx, company.id, "search");
+  if (documents.length === 0) return;
+  const { facts, factsRemote } = await getLlmSettings(tx);
+  const local = modelCapability(facts.provider, facts.model);
+  if (local === null) {
+    ctx.logger.debug(
+      { domain: company.domain, model: facts.model },
+      "facts model is not a capability",
+    );
+  } else {
+    const payload = extractPayload(company, facts, documents);
+    await enqueueStep(tx, company, "search-local", "llm_extract", payload, now, [local]);
+  }
+  if (factsRemote) {
+    const payload = extractPayload(company, factsRemote, documents);
+    await enqueueStep(tx, company, "search-gemini", "llm_extract", payload, now, ["llm:gemini"]);
+  }
 }
 
 /** True when the URL is on the domain or one of its subdomains. */

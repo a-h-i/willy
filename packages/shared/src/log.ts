@@ -26,7 +26,7 @@ const stdout = (line: string) => {
   process.stdout.write(line);
 };
 
-const SECRET_HEADERS = ["authorization", "cookie", '["set-cookie"]'];
+const SECRET_HEADERS = ["authorization", "cookie", '["set-cookie"]', '["x-goog-api-key"]'];
 
 /** Where the secret headers are redacted: top level, `headers`, and one level down (`req.headers`, `res.headers`). */
 const REDACT_PATHS = SECRET_HEADERS.flatMap((name) => {

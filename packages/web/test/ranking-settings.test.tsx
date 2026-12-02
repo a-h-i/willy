@@ -16,6 +16,7 @@ const RANKING = {
 const LLM = {
   qualify: { provider: "ollama", model: "qwen3:32b", fragment: "" },
   facts: { provider: "ollama", model: "qwen3:32b" },
+  factsRemote: null,
 };
 
 const STATUS_OFFERED = { qualify: { model: "qwen3:32b", queuedFits: 0, offeredBy: 1 } };
@@ -207,6 +208,46 @@ describe("ranking settings", () => {
     expect(await screen.findByText(/not a valid model/i)).toBeTruthy();
     expect(input.getAttribute("aria-invalid")).toBe("true");
     expect(screen.getByLabelText("Model").getAttribute("aria-invalid")).not.toBe("true");
+  });
+
+  test("the remote facts model saves on its own and an empty field unsets it", async () => {
+    const fake = fakeClient();
+    const remote = { provider: "gemini", model: "gemini-2.5-flash" };
+    fake.settings.llm.$get = mock(async () => reply(200, { ...LLM, factsRemote: remote }));
+    renderWithClient(<RankingSection />, fake);
+    const user = userEvent.setup();
+
+    const input = await screen.findByLabelText("Remote facts model");
+    await waitFor(() => expect((input as HTMLInputElement).value).toBe("gemini-2.5-flash"));
+    await user.clear(input);
+    await user.type(input, " gemini-3.5-flash ");
+    await user.click(screen.getByRole("button", { name: "Save remote facts model" }));
+    await waitFor(() => expect(fake.settings.llm.$put).toHaveBeenCalledTimes(1));
+    expect(fake.settings.llm.$put).toHaveBeenCalledWith({
+      json: { factsRemote: { provider: "gemini", model: "gemini-3.5-flash" } },
+    });
+    expect(
+      await screen.findByText("Saved; applies to facts steps queued from now on"),
+    ).toBeTruthy();
+
+    await user.clear(input);
+    await user.click(screen.getByRole("button", { name: "Save remote facts model" }));
+    await waitFor(() => expect(fake.settings.llm.$put).toHaveBeenCalledTimes(2));
+    expect(fake.settings.llm.$put).toHaveBeenLastCalledWith({ json: { factsRemote: null } });
+  });
+
+  test("a remote model name with spaces or capitals is refused before saving", async () => {
+    const fake = fakeClient();
+    renderWithClient(<RankingSection />, fake);
+    const user = userEvent.setup();
+
+    const input = await screen.findByLabelText("Remote facts model");
+    await user.type(input, "Gemini Flash");
+    await user.click(screen.getByRole("button", { name: "Save remote facts model" }));
+
+    expect(await screen.findByText(/not a valid model/i)).toBeTruthy();
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(fake.settings.llm.$put).not.toHaveBeenCalled();
   });
 
   test("a facts model that is not a valid model name is refused before saving", async () => {
