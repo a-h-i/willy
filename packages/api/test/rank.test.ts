@@ -25,6 +25,7 @@ function fit(serviceId: string, over: Partial<FitRow> = {}, keys: string[] = [])
     promptVersion: "qualify-v1",
     createdAt: now,
     supersededAt: null,
+    staleAt: null,
     ...over,
   };
 }

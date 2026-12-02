@@ -297,7 +297,7 @@ describe("sweepSettledFits", () => {
     expect((await fitJobs()).map((j) => j.status)).toEqual(["done"]);
   });
 
-  test("a lead a user moved gets no automatic fit job", async () => {
+  test("a disqualified or won lead gets no fit job on new enrichment", async () => {
     await createService(service("mail", [MX_GOOGLE]));
     const loman = await enrichedCompany("loman.example");
     const charley = await enrichedCompany("charley.example");
@@ -307,11 +307,27 @@ describe("sweepSettledFits", () => {
       .where(eq(leads.companyId, loman.id));
     await db
       .update(leads)
-      .set({ status: "do_not_contact", userActedAt: t })
+      .set({ status: "won", userActedAt: t })
       .where(eq(leads.companyId, charley.id));
 
     expect(await sweep()).toBe(0);
     expect(await fitJobs()).toEqual([]);
+  });
+
+  test("a newly enriched prospect the user already moved gets its first fit", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await db
+      .update(leads)
+      .set({ status: "ready", userActedAt: at(-HOUR_MS) })
+      .where(eq(leads.companyId, loman.id));
+
+    expect(await sweep()).toBe(1);
+
+    expect((await fitJobs()).map((j) => (j.payload as QualifyFitPayload).companyId)).toEqual([
+      loman.id,
+    ]);
+    expect((await leadOf(loman.id))?.fitsCheckedAt).toEqual(t);
   });
 
   test("a later sweep refreshes a queued fit job's payload", async () => {

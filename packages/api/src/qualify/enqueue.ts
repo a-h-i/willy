@@ -1,6 +1,6 @@
 import type { QualifyFitPayload } from "@willy/shared";
 import { and, asc, eq, inArray } from "drizzle-orm";
-import { jobs, services } from "../db/schema";
+import { companies, jobs, services } from "../db/schema";
 import { enqueue, type Tx } from "../jobs/queue";
 import { buildDossier } from "./dossier";
 
@@ -39,7 +39,7 @@ export async function lockFitJobs(
   );
 }
 
-/** Queues (or refreshes) the fit job for a company and service. */
+/** Queues (or refreshes) the fit job for a company and service, with the company's merge count; the caller holds the company row lock. */
 export async function enqueueFit(
   tx: Tx,
   companyId: string,
@@ -57,11 +57,16 @@ export async function enqueueFit(
     .from(services)
     .where(eq(services.id, serviceId));
   if (!service) throw new Error(`service ${serviceId} not found`);
+  const [company] = await tx
+    .select({ mergeSeq: companies.mergeSeq })
+    .from(companies)
+    .where(eq(companies.id, companyId));
   const payload: QualifyFitPayload = {
     companyId,
     serviceId,
     service,
     dossier: await buildDossier(tx, companyId, serviceId),
+    mergeSeq: company?.mergeSeq ?? 0,
   };
   return enqueue(tx, "qualify_fit", payload, {
     now,

@@ -114,6 +114,8 @@ export const JOBS = {
         disqualifiers: z.array(z.string()),
       }),
       dossier: DossierSchema,
+      /** The company's merge count when the dossier was built. */
+      mergeSeq: z.number().int().optional(),
     }),
     result: FitOutputSchema.extend({
       citedRefs: z.array(z.string()),

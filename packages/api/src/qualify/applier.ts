@@ -42,12 +42,12 @@ function citables(dossier: Dossier): Map<string, CitationSnapshot> {
   return out;
 }
 
-/** Stores the fit as the current one for its company and service, keeping the previous one as superseded history, and refreshes the lead's rank. */
+/** Stores the fit as the current one for its company and service, stale when the facts changed since its dossier, keeping the previous one as superseded history, and refreshes the lead's rank. */
 export async function applyQualifyFit(tx: Tx, job: AppliedJob, now: Date): Promise<void> {
   const payload = JOBS.qualify_fit.payload.parse(job.payload);
   const result = JOBS.qualify_fit.result.parse(job.result);
   const [company] = await tx
-    .select({ id: companies.id })
+    .select({ id: companies.id, mergeSeq: companies.mergeSeq })
     .from(companies)
     .where(eq(companies.id, payload.companyId))
     .for("update");
@@ -101,6 +101,7 @@ export async function applyQualifyFit(tx: Tx, job: AppliedJob, now: Date): Promi
     fragments: result.fragments,
     promptVersion: result.promptVersion,
     createdAt: now,
+    staleAt: company.mergeSeq > (payload.mergeSeq ?? company.mergeSeq) ? now : null,
   });
   await refreshLead(tx, company.id, now);
 }

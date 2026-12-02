@@ -433,6 +433,24 @@ describe("requalifyService", () => {
     expect(event?.context).toMatchObject({ outcome: "queued" });
   });
 
+  test("the service-wide requalify queues fits for prospects only", async () => {
+    await createService("web");
+    const ready = await company("ready.example");
+    await transitionLead(db, ready.id, { to: "ready", services: [] }, now, userId);
+    const cold = await company("cold.example");
+    await transitionLead(db, cold.id, { to: "cold", services: [] }, now, userId);
+    const contacted = await company("contacted.example");
+    await transitionLead(db, contacted.id, { to: "contacted", services: ["web"] }, now, userId);
+    const lapsed = await company("lapsed.example");
+    await transitionLead(db, lapsed.id, { to: "contacted", services: ["web"] }, now, userId);
+    await transitionLead(db, lapsed.id, { to: "cold", services: [] }, later(1), userId);
+
+    expect(await requalifyService(db, "web", later(2))).toEqual({ queued: 2, skipped: [] });
+
+    const queued = (await fitJobs()).map((j) => (j.payload as { companyId: string }).companyId);
+    expect(queued.sort()).toEqual([ready.id, cold.id].sort());
+  });
+
   test("re-qualify affected leads reports leads whose fit is running", async () => {
     const web = await createService("web");
     const running = await company("running.example");

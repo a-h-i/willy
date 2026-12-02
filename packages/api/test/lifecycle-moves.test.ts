@@ -297,20 +297,30 @@ describe("user moves", () => {
     );
   });
 
-  test("a move expecting ready lands on a lead willy just moved back to new; the same on a lead a user moved is a conflict", async () => {
+  test("a move expecting ready lands on a prospect in new, whoever moved it last; expecting new on a lead once contacted is a conflict", async () => {
     const mail = await createService("mail", "Mail review");
     const loman = await company("loman.example");
     await fitted(loman, mail, 80, t);
     await fitted(loman, mail, 40, at(1));
     const wagner = await company("wagner.example");
     await move(wagner, { to: "ready" }, at(1));
+    const biff = await company("biff.example");
+    await move(biff, { to: "contacted", services: ["mail"] }, at(1));
+    const happy = await company("happy.example");
+    await move(happy, { to: "contacted", services: ["mail"] }, at(1));
+    await move(happy, { to: "ready" }, at(2));
 
     await move(loman, { to: "disqualified", expectedFrom: "ready" }, at(2));
+    await move(wagner, { to: "disqualified", expectedFrom: "new" }, at(2));
     await expect(
-      move(wagner, { to: "disqualified", expectedFrom: "new" }, at(2)),
+      move(biff, { to: "disqualified", expectedFrom: "new" }, at(2)),
+    ).rejects.toMatchObject({ current: "contacted" });
+    await expect(
+      move(happy, { to: "disqualified", expectedFrom: "new" }, at(3)),
     ).rejects.toMatchObject({ current: "ready" });
 
     expect(await leadOf(loman)).toMatchObject({ status: "disqualified", statusAt: at(2) });
+    expect(await leadOf(wagner)).toMatchObject({ status: "disqualified", statusAt: at(2) });
   });
 
   test("two moves of one lead at once: one lands, the other is a status conflict", async () => {
@@ -389,7 +399,7 @@ describe("user moves", () => {
     expect(await requalifyLead(db, loman, undefined, at(3))).toEqual({ queued: 1, skipped: [] });
   });
 
-  test("a lead a user moved back to ready is not demoted when its fit drops below the cutoff", async () => {
+  test("a contacted lead a user dragged back to ready keeps its status when its fit drops below the cutoff", async () => {
     const mail = await createService("mail", "Mail review");
     const loman = await company("loman.example");
     await fitted(loman, mail, 80, t);

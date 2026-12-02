@@ -97,7 +97,13 @@ async function company(domain: string) {
 }
 
 /** Replaces the company's current fit with one of the given score and refreshes the lead at `now`. */
-async function fitted(companyId: string, serviceId: string, score: number, now: Date) {
+async function fitted(
+  companyId: string,
+  serviceId: string,
+  score: number,
+  now: Date,
+  disqualifiers: { text: string; citationKeys: string[] }[] = [],
+) {
   await db
     .update(fits)
     .set({ supersededAt: now })
@@ -107,7 +113,7 @@ async function fitted(companyId: string, serviceId: string, score: number, now: 
     serviceId,
     score,
     rationale: [{ text: "Mail runs on Google.", citationKeys: [MX_KEY] }],
-    disqualifiers: [],
+    disqualifiers,
     citations: [],
     ruleScore: 30,
     provider: "ollama",
@@ -131,6 +137,16 @@ function historyOf(companyId: string) {
     .from(leadTransitions)
     .where(eq(leadTransitions.companyId, companyId))
     .orderBy(asc(leadTransitions.at), sql`${leadTransitions.fromStatus} IS NOT NULL`);
+}
+
+/** A user's move of the lead through the API. */
+async function userMove(companyId: string, to: string) {
+  const res = await app.request(`/leads/${companyId}/transitions`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ to }),
+  });
+  expect(res.status).toBe(201);
 }
 
 const moves = async (companyId: string) =>
@@ -300,5 +316,73 @@ describe("willy's lead status", () => {
     ]);
     const detail = await app.request(`/leads/${loman}`);
     expect(await detail.json()).toMatchObject({ status: "ready", statusReason: null });
+  });
+});
+
+describe("willy's moves of a lead a user moved", () => {
+  test("a hand-moved ready prospect whose refit falls below the cutoff goes back to new, with a willy transition", async () => {
+    const serviceId = await createService();
+    const loman = await company("loman.example");
+    await userMove(loman, "ready");
+    const refit = new Date(later.getTime() + HOUR);
+
+    await fitted(loman, serviceId, 40, refit);
+
+    expect(await leadOf(loman)).toMatchObject({
+      status: "new",
+      statusReason: "below_cutoff",
+      statusAt: refit,
+      userActedAt: later,
+    });
+    expect(await moves(loman)).toEqual([
+      [null, "new", "willy", null],
+      ["new", "ready", "user", null],
+      ["ready", "new", "willy", "below_cutoff"],
+    ]);
+  });
+
+  test("a hand-moved new prospect whose refit reaches the cutoff becomes ready", async () => {
+    const serviceId = await createService();
+    const loman = await company("loman.example");
+    await userMove(loman, "ready");
+    await fitted(loman, serviceId, 40, new Date(later.getTime() + HOUR));
+    expect(await leadOf(loman)).toMatchObject({ status: "new", userActedAt: later });
+
+    await fitted(loman, serviceId, 85, new Date(later.getTime() + 2 * HOUR));
+
+    expect(await leadOf(loman)).toMatchObject({ status: "ready", statusReason: null });
+    expect(await moves(loman)).toEqual([
+      [null, "new", "willy", null],
+      ["new", "ready", "user", null],
+      ["ready", "new", "willy", "below_cutoff"],
+      ["new", "ready", "willy", null],
+    ]);
+  });
+
+  test("a hand-moved cold never-contacted lead stays cold after a refit that would qualify it", async () => {
+    const serviceId = await createService();
+    const loman = await company("loman.example");
+    await userMove(loman, "cold");
+
+    await fitted(loman, serviceId, 90, new Date(later.getTime() + HOUR));
+
+    expect(await leadOf(loman)).toMatchObject({ status: "cold", statusAt: later });
+    expect((await moves(loman)).at(-1)).toEqual(["new", "cold", "user", null]);
+  });
+
+  test("willy does not disqualify a lead the user moved", async () => {
+    const serviceId = await createService();
+    const loman = await company("loman.example");
+    await userMove(loman, "ready");
+
+    await fitted(loman, serviceId, 80, new Date(later.getTime() + HOUR), [
+      { text: "Mail is run in-house.", citationKeys: [MX_KEY] },
+    ]);
+
+    expect(await leadOf(loman)).toMatchObject({
+      status: "new",
+      statusReason: "llm_disqualified",
+    });
+    expect((await moves(loman)).at(-1)).toEqual(["ready", "new", "willy", "llm_disqualified"]);
   });
 });

@@ -18,6 +18,7 @@ import {
   StatusConflictError,
   UnknownServiceError,
 } from "./errors";
+import { willyMoves } from "./prospect";
 import { leadContext } from "./read";
 
 export interface WillyVerdict {
@@ -36,7 +37,7 @@ export async function ensureLead(tx: Tx, companyId: string, now: Date): Promise<
     )`);
 }
 
-/** Moves a lead no user has acted on to willy's verdict, with a history row when the status changes; the caller holds the company row lock. */
+/** Moves a prospect in `new` or `ready` to willy's verdict, whoever moved it last, with a history row when the status changes; the caller holds the company row lock. */
 export async function applyWillyStatus(
   tx: Tx,
   companyId: string,
@@ -47,11 +48,11 @@ export async function applyWillyStatus(
     .select({
       status: leads.status,
       statusReason: leads.statusReason,
-      userActedAt: leads.userActedAt,
+      willyMoves: sql<boolean>`${willyMoves}`,
     })
     .from(leads)
     .where(eq(leads.companyId, companyId));
-  if (!lead || lead.userActedAt) return;
+  if (!lead?.willyMoves) return;
   if (lead.status === verdict.status && lead.statusReason === verdict.reason) return;
   await tx
     .update(leads)
@@ -110,15 +111,13 @@ export async function latestTransition(db: DbOrTx, companyId: string): Promise<T
   };
 }
 
-const willyStates: LeadStatus[] = ["new", "ready"];
-
-/** Whether a move sent expecting `expected` still applies; while no user has acted, ready and new match each other. */
+/** Whether a move sent expecting `expected` still applies; on a lead willy moves, ready and new match each other. */
 function expectationHolds(
   expected: LeadStatus,
-  lead: { status: LeadStatus; userActedAt: Date | null },
+  lead: { status: LeadStatus; willyMoves: boolean },
 ): boolean {
   if (expected === lead.status) return true;
-  return !lead.userActedAt && willyStates.includes(expected) && willyStates.includes(lead.status);
+  return lead.willyMoves && (expected === "new" || expected === "ready");
 }
 
 /** The services named by slug, active or not; throws when one does not exist. */
@@ -151,7 +150,11 @@ export async function transitionLead(
       .for("update");
     if (!company) throw new LeadNotFoundError(companyId);
     const [lead] = await tx
-      .select({ status: leads.status, userActedAt: leads.userActedAt })
+      .select({
+        status: leads.status,
+        userActedAt: leads.userActedAt,
+        willyMoves: sql<boolean>`${willyMoves}`,
+      })
       .from(leads)
       .where(eq(leads.companyId, companyId));
     if (!lead) throw new LeadNotFoundError(companyId);

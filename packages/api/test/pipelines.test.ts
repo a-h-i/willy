@@ -226,7 +226,7 @@ describe("listPipelines", () => {
     expect(after.items[0]?.etaSeconds).toBe(1800);
   });
 
-  test("a user-acted lead with an unfitted passing service counts as fitted", async () => {
+  test("a lead that is not a prospect counts as fitted with an unfitted passing service", async () => {
     const runId = await run(await source(), ago(30 * MIN_MS));
     const audit = await service();
     const acted = await company("willy.example", runId, { status: "contacted", userActed: true });
@@ -238,6 +238,16 @@ describe("listPipelines", () => {
     expect(active.items).toEqual([]);
     expect(active.totals.activeRuns).toBe(0);
     expect(all.items[0]?.stages).toMatchObject({ admitted: 1, fitted: 1 });
+  });
+
+  test("a prospect the user moved is not fitted while its passing service has no fit", async () => {
+    const runId = await run(await source(), ago(30 * MIN_MS));
+    const audit = await service();
+    const moved = await company("linda.example", runId, { status: "ready", userActed: true });
+    await passes(moved, audit);
+
+    const all = await listPipelines(db, { state: "all", limit: 50 }, now);
+    expect(all.items[0]?.stages).toMatchObject({ admitted: 1, fitted: 0 });
   });
 
   test("totals count fitting leads and active runs", async () => {

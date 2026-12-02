@@ -225,6 +225,13 @@
       "when": 1796248814733,
       "tag": "0031_eager_korath",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1796254038758,
+      "tag": "0032_tan_infant_terrible",
+      "breakpoints": true
     }
   ]
 }

@@ -27,14 +27,7 @@ import {
 } from "../db/schema";
 import type { DbOrTx } from "../jobs/queue";
 import { getLeadSettings, getRankingWeights } from "../settings/repo";
-import {
-  type Assessment,
-  assess,
-  attachLabels,
-  type CompanyData,
-  loadCompanies,
-  snapshotOf,
-} from "./assess";
+import { assess, attachLabels, type CompanyData, loadCompanies, snapshotOf } from "./assess";
 import { lifecycleSegments } from "./history";
 import { probablyColdSql } from "./lists";
 import { type FitRow, type FitState, isPageKey, type RuleResult } from "./rank";
@@ -60,12 +53,8 @@ export interface FeedbackContext {
   }[];
 }
 
-/** The lead's stored status, or one service's verdict while no user has acted on the lead. */
-function statusOf(
-  data: CompanyData,
-  serviceAssessment?: Assessment,
-): { status: LeadStatus; reason: StatusReason } {
-  if (serviceAssessment && !data.stored.userActedAt) return serviceAssessment.verdict;
+/** The lead's stored status and reason. */
+function statusOf(data: CompanyData): { status: LeadStatus; reason: StatusReason } {
   return { status: data.stored.status, reason: data.stored.reason };
 }
 

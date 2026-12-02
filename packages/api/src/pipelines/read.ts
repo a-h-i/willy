@@ -2,6 +2,7 @@ import type { PipelinePage } from "@willy/shared";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import type { DbOrTx } from "../jobs/queue";
+import { isProspect } from "../leads/prospect";
 import { cursorDatetime, decodeCursor, takePage } from "../pagination";
 import { enrichActive } from "../qualify/sweep";
 
@@ -43,19 +44,19 @@ export async function listPipelines(
     with member as (
       select c.source_run_id as run_id, c.id, c.domain,
         ${enrichActive(sql`c.domain`, sql`c.id`, now)} as enriching,
-        l.status <> 'new' as ready,
-        l.user_acted_at is not null or l.rules_evaluated_at is not null and not exists (
+        leads.status <> 'new' as ready,
+        not ${isProspect} or leads.rules_evaluated_at is not null and not exists (
           select 1 from rule_results rr
           join services s on s.id = rr.service_id
           where rr.company_id = c.id and rr.passed and not rr.disqualified and s.active
             and not exists (
               select 1 from fits f
               where f.company_id = rr.company_id and f.service_id = rr.service_id
-                and f.superseded_at is null
+                and f.superseded_at is null and f.stale_at is null
             )
         ) as fits_done
       from companies c
-      join leads l on l.company_id = c.id
+      join leads on leads.company_id = c.id
       where c.source_run_id is not null
     ), run as (
       select m.run_id as id,

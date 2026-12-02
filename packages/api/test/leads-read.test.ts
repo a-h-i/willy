@@ -216,6 +216,28 @@ describe("getLead", () => {
     expect((await getLead(db, c.id, now))?.qualifyCutoff).toBe(50);
   });
 
+  test("a lead a user moved to ready reads as willy moved it after a fit below the cutoff; a cold one stays cold", async () => {
+    const web = await createService("web");
+    const ready = await company("ready.example");
+    const cold = await company("cold.example");
+    await db
+      .update(leads)
+      .set({ status: "ready", userActedAt: daysAgo(1) })
+      .where(eq(leads.companyId, ready.id));
+    await db
+      .update(leads)
+      .set({ status: "cold", userActedAt: daysAgo(1) })
+      .where(eq(leads.companyId, cold.id));
+    await insertFit(ready.id, web, { score: 10 });
+    await insertFit(cold.id, web, { score: 95 });
+
+    expect(await getLead(db, ready.id, now)).toMatchObject({
+      status: "new",
+      statusReason: "below_cutoff",
+    });
+    expect(await getLead(db, cold.id, now)).toMatchObject({ status: "cold", statusReason: null });
+  });
+
   test("is null for an unknown company", async () => {
     expect(await getLead(db, crypto.randomUUID(), now)).toBeNull();
   });

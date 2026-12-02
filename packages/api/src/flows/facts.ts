@@ -29,6 +29,7 @@ import { evaluateOrDefer, replaceSignals, stampStep } from "../enrich/appliers";
 import type { ApplyContext } from "../jobs/appliers";
 import type { DbOrTx, Tx } from "../jobs/queue";
 import { recordFactsFound } from "../metrics";
+import { markFitsStale } from "../qualify/stale";
 import { getLlmSettings } from "../settings/repo";
 import { loadResults, putResult } from "./results";
 import { enqueueStep } from "./steps";
@@ -453,7 +454,7 @@ function identity(type: string, value: unknown): string {
   return canonical([type, rest]);
 }
 
-/** Re-merges the company's `facts` signals from its stored tier results: a changed value replaces them, a changed source updates them in place; stamps `facts` either way. */
+/** Re-merges the company's `facts` signals from its stored tier results: a changed value replaces them and marks the fits stale, a changed source updates them in place; stamps `facts` either way. */
 export async function mergeFacts(
   tx: Tx,
   company: FactsCompany,
@@ -506,6 +507,7 @@ export async function mergeFacts(
     ctx.afterCommit(() => {
       for (const f of found) recordFactsFound(f.type, f.value.provider);
     });
+    await markFitsStale(tx, company.id, now);
     ctx.logger.debug({ domain: company.domain, outcome: "changed" }, "facts merged");
     return "changed";
   }

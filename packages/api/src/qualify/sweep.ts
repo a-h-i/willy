@@ -4,6 +4,7 @@ import type { Db } from "../db/client";
 import { companies, fits, jobs, leads, ruleResults, services } from "../db/schema";
 import { type IssueRecorder, noIssues, recordSweepFailure } from "../issues/record";
 import type { DbOrTx, Tx } from "../jobs/queue";
+import { isProspect } from "../leads/prospect";
 import { enqueueFit, lockFitJobs } from "./enqueue";
 
 /** How long a queued enrich or flow step blocks fits; one queued longer waits for a capability no worker offers. */
@@ -46,15 +47,23 @@ export async function isSettled(
   return row?.active === false;
 }
 
-const fitsDue = sql`${leads.userActedAt} IS NULL
-  AND (${leads.fitsCheckedAt} IS NULL OR ${leads.fitsCheckedAt} < ${companies.lastEnrichedAt})`;
+/** A prospect never checked for fits, enriched since its last check, or with a current fit marked stale since then. */
+const fitsDueNow = sql`${isProspect} AND (
+  ${leads.fitsCheckedAt} IS NULL
+  OR ${leads.fitsCheckedAt} < ${companies.lastEnrichedAt}
+  OR EXISTS (
+    SELECT 1 FROM ${fits}
+    WHERE ${fits.companyId} = ${companies.id}
+      AND ${fits.supersededAt} IS NULL
+      AND ${fits.staleAt} > COALESCE(${leads.fitsCheckedAt}, '-infinity'::timestamptz)
+  ))`;
 
 /** Makes the next settled sweep check the lead for fits again, for re-evaluations outside enrichment. */
 export async function markFitsDue(tx: Tx, companyId: string): Promise<void> {
   await tx.update(leads).set({ fitsCheckedAt: null }).where(eq(leads.companyId, companyId));
 }
 
-/** Passing, non-disqualified rule results of active services that have no current fit. */
+/** Passing, non-disqualified rule results of active services that have no current fit, or only a stale one. */
 function passingWithoutFit(tx: Tx, companyId: string) {
   return tx
     .select({ serviceId: ruleResults.serviceId, score: ruleResults.score })
@@ -71,13 +80,14 @@ function passingWithoutFit(tx: Tx, companyId: string) {
           WHERE ${fits.companyId} = ${ruleResults.companyId}
             AND ${fits.serviceId} = ${ruleResults.serviceId}
             AND ${isNull(fits.supersededAt)}
+            AND ${isNull(fits.staleAt)}
         )`,
       ),
     )
     .orderBy(asc(ruleResults.serviceId));
 }
 
-/** Queues fit jobs for one company's passing services without a current or running fit, locking fit jobs before the company; stamps the lead unless a service was skipped. */
+/** Queues fit jobs for one company's passing services whose current fit is missing or stale and not running, locking fit jobs before the company; stamps the lead unless a service was skipped. */
 async function queueCompanyFits(tx: Tx, companyId: string, now: Date): Promise<number> {
   const candidates = await passingWithoutFit(tx, companyId);
   const leased = await lockFitJobs(
@@ -89,7 +99,7 @@ async function queueCompanyFits(tx: Tx, companyId: string, now: Date): Promise<n
     .select({ domain: companies.domain })
     .from(companies)
     .innerJoin(leads, eq(leads.companyId, companies.id))
-    .where(and(eq(companies.id, companyId), fitsDue))
+    .where(and(eq(companies.id, companyId), fitsDueNow))
     .for("update", { of: companies });
   if (!company || !(await isSettled(tx, { id: companyId, domain: company.domain }, now))) return 0;
   const lockedIds = new Set(candidates.map((c) => c.serviceId));
@@ -111,7 +121,7 @@ async function queueCompanyFits(tx: Tx, companyId: string, now: Date): Promise<n
   return created;
 }
 
-/** Queues fit jobs for leads whose enrichment settled since their last fit check, one transaction per company; returns how many jobs were created. */
+/** Queues fit jobs for prospects due for fits whose enrichment settled, one transaction per company; returns how many jobs were created. */
 export async function sweepSettledFits(
   db: Db,
   now: Date,
@@ -123,7 +133,10 @@ export async function sweepSettledFits(
     .from(companies)
     .innerJoin(leads, eq(leads.companyId, companies.id))
     .where(
-      and(fitsDue, sql`NOT ${enrichActive(sql`${companies.domain}`, sql`${companies.id}`, now)}`),
+      and(
+        fitsDueNow,
+        sql`NOT ${enrichActive(sql`${companies.domain}`, sql`${companies.id}`, now)}`,
+      ),
     )
     .orderBy(asc(companies.domain))
     .limit(limit);

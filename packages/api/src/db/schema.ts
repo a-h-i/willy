@@ -227,6 +227,7 @@ export const companies = pgTable(
     sourceRunId: uuid("source_run_id").references(() => sourceRuns.id, { onDelete: "set null" }),
     siteData: jsonb("site_data").$type<{ orgData: OrgData[] }>(),
     flowsRunAt: timestamptzMs("flows_run_at"),
+    mergeSeq: integer("merge_seq").notNull().default(0),
   },
   (t) => [index("companies_source_run_id_idx").on(t.sourceRunId)],
 );
@@ -532,6 +533,7 @@ export const fits = pgTable(
     promptVersion: text("prompt_version").notNull(),
     createdAt: timestamptz("created_at").notNull().defaultNow(),
     supersededAt: timestamptz("superseded_at"),
+    staleAt: timestamptzMs("stale_at"),
   },
   (t) => [
     uniqueIndex("fits_current_idx")

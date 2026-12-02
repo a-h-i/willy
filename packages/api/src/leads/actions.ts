@@ -1,5 +1,5 @@
 import type { LeadStatus, Signal } from "@willy/shared";
-import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import {
   companies,
@@ -17,6 +17,7 @@ import { enqueueFit, HIGH_PRIORITY, lockFitJobs } from "../qualify/enqueue";
 import { markFitsDue } from "../qualify/sweep";
 import { evaluateCompany } from "../rules/evaluate";
 import { DoNotContactPermanentError, LeadNotFoundError } from "./errors";
+import { isProspect } from "./prospect";
 import { type FeedbackContext, leadContext } from "./read";
 
 export class UnknownSignalError extends Error {}
@@ -206,7 +207,7 @@ export async function requalifyLead(
   });
 }
 
-/** Leads no user has acted on whose rules for the service are not disqualifying and either pass or back a current fit. */
+/** Prospects whose rules for the service are not disqualifying and either pass or back a current fit. */
 function affectedLeads(db: Db | Tx, serviceId: string, companyId?: string) {
   return db
     .select({ id: companies.id, score: sql<number>`coalesce(${ruleResults.score}, 0)` })
@@ -219,7 +220,7 @@ function affectedLeads(db: Db | Tx, serviceId: string, companyId?: string) {
     .where(
       and(
         companyId ? eq(companies.id, companyId) : undefined,
-        isNull(leads.userActedAt),
+        isProspect,
         sql`${ruleResults.disqualified} IS NOT TRUE`,
         sql`(${ruleResults.passed} OR EXISTS (
           SELECT 1 FROM ${fits}
