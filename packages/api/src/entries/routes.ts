@@ -1,5 +1,13 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { EntrySchema, NewAttachmentSchema, NewEntrySchema, UploadSchema } from "@willy/shared";
+import {
+  AttachmentPageSchema,
+  EntrySchema,
+  LogPageSchema,
+  NewAttachmentSchema,
+  NewEntrySchema,
+  presentAttachment,
+  UploadSchema,
+} from "@willy/shared";
 import type { Logger } from "@willy/shared/log";
 import type { Db } from "../db/client";
 import {
@@ -11,8 +19,10 @@ import {
 } from "../http";
 import { errorMessage, type IssueRecorder } from "../issues/record";
 import { LeadNotFoundError } from "../leads/errors";
+import { PageQuerySchema } from "../pagination";
 import type { ObjectStore } from "../storage/store";
 import { createUpload, discardUpload, purgeAttachments } from "./attachments";
+import { contentDisposition, findAttached, listAttachments, listLog } from "./read";
 import {
   createEntry,
   deleteEntry,
@@ -31,6 +41,7 @@ const body = <T extends z.ZodType>(schema: T) => ({
   required: true as const,
 });
 const LeadParamsSchema = z.object({ companyId: z.uuid() });
+const DOWNLOAD_SECONDS = 60;
 const notFound = json("Lead, entry or upload not found", ErrorSchema);
 const unavailable = json("The object store is not configured or did not answer", ErrorSchema);
 
@@ -87,6 +98,46 @@ const deleteRoute = createRoute({
   },
 });
 
+const logRoute = createRoute({
+  method: "get",
+  path: "/leads/{companyId}/log",
+  request: { params: LeadParamsSchema, query: PageQuerySchema },
+  responses: {
+    200: json("The lead's entries and status rows, newest first", LogPageSchema),
+    400: invalidRequestResponse,
+    404: notFound,
+  },
+});
+
+const attachmentsRoute = createRoute({
+  method: "get",
+  path: "/leads/{companyId}/attachments",
+  request: { params: LeadParamsSchema, query: PageQuerySchema },
+  responses: {
+    200: json("The lead's attached files, newest first", AttachmentPageSchema),
+    400: invalidRequestResponse,
+    404: notFound,
+  },
+});
+
+const contentRoute = createRoute({
+  method: "get",
+  path: "/attachments/{id}/content",
+  request: {
+    params: z.object({ id: z.uuid() }),
+    query: z.object({ download: z.literal("1").optional() }),
+  },
+  responses: {
+    302: {
+      description: "A short-lived presigned URL for the file",
+      headers: z.object({ Location: z.string(), "Cache-Control": z.literal("no-store") }),
+    },
+    400: invalidRequestResponse,
+    404: json("No attached file with this id", ErrorSchema),
+    503: unavailable,
+  },
+});
+
 /** Dashboard routes that upload files and write and delete a lead's entries. */
 export function entryRoutes(
   db: Db,
@@ -119,6 +170,44 @@ export function entryRoutes(
   };
 
   return newRouter<SessionEnv>()
+    .openapi(logRoute, async (c) => {
+      try {
+        return c.json(await listLog(db, c.req.valid("param").companyId, c.req.valid("query")), 200);
+      } catch (err) {
+        if (err instanceof LeadNotFoundError) return c.json({ error: "not_found" }, 404);
+        throw err;
+      }
+    })
+
+    .openapi(attachmentsRoute, async (c) => {
+      try {
+        const page = await listAttachments(
+          db,
+          c.req.valid("param").companyId,
+          c.req.valid("query"),
+        );
+        return c.json(page, 200);
+      } catch (err) {
+        if (err instanceof LeadNotFoundError) return c.json({ error: "not_found" }, 404);
+        throw err;
+      }
+    })
+
+    .openapi(contentRoute, async (c) => {
+      const file = await findAttached(db, c.req.valid("param").id);
+      if (!file) return c.json({ error: "not_found" }, 404);
+      if (!storage) return c.json({ error: "storage_unavailable" }, 503);
+      const served = presentAttachment(file.contentType);
+      const inline = served.inline && c.req.valid("query").download !== "1";
+      const url = storage.presignGet(file.objectKey, {
+        expiresInSeconds: DOWNLOAD_SECONDS,
+        contentType: inline ? served.servedType : "application/octet-stream",
+        disposition: contentDisposition(file.filename, inline),
+      });
+      c.header("Cache-Control", "no-store");
+      return c.redirect(url, 302);
+    })
+
     .openapi(
       uploadRoute,
       async (c) => {

@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { noNul } from "./accounts";
+import { TransitionSchema } from "./lifecycle";
+import { pageSchema } from "./pagination";
 
 export const MAX_ATTACHMENT_BYTES = 52_428_800;
 export const MAX_ENTRY_ATTACHMENTS = 20;
@@ -99,3 +101,15 @@ export const NewEntrySchema = z
     message: "entry_empty",
   });
 export type NewEntry = z.infer<typeof NewEntrySchema>;
+
+export const AttachmentPageSchema = pageSchema(AttachmentSchema).extend({ total: z.int() });
+export type AttachmentPage = z.infer<typeof AttachmentPageSchema>;
+
+export const LogItemSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("entry"), at: z.iso.datetime(), entry: EntrySchema }),
+  z.object({ kind: z.literal("status"), at: z.iso.datetime(), transition: TransitionSchema }),
+]);
+export type LogItem = z.infer<typeof LogItemSchema>;
+
+export const LogPageSchema = pageSchema(LogItemSchema).extend({ entryCount: z.int() });
+export type LogPage = z.infer<typeof LogPageSchema>;
