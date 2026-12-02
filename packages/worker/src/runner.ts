@@ -2,7 +2,6 @@ import {
   type BasePrompt,
   type Capability,
   type ClaimedJob,
-  type JobType,
   jobDefinition,
   WORKER_PROTOCOL_VERSION,
   type WorkerReport,
@@ -37,10 +36,6 @@ export interface RunOptions {
   prompts?: BasePrompt[];
   /** Capabilities left out of claims while their quota cools. */
   cooldowns?: Cooldowns;
-  /** An offered capability mapped to the cooldown key that also hides it. */
-  hiddenBy?: Record<Capability, Capability>;
-  /** Per job type, the cooldown keys any one of which lets that job type run. */
-  tiers?: Partial<Record<JobType, Capability[]>>;
   /** Reports sent once the first session is open. */
   startupReports?: WorkerReport[];
   /** Receives a sender of reports under the current session. */
@@ -78,7 +73,7 @@ export async function runWorker(
   const handlers = opts.handlers ?? defaultHandlers;
   const log = opts.logger ?? silentLogger;
   const cooldowns = opts.cooldowns ?? createCooldowns({ log });
-  const isHidden = hiddenByCooldowns(cooldowns, opts.hiddenBy ?? {}, opts.tiers ?? {});
+  const isHidden = hiddenByCooldowns(cooldowns);
   const sleep = opts.sleep ?? defaultSleep;
   const now = opts.now ?? Date.now;
   const client = new ApiClient(config.apiUrl, config.token, opts.fetch);
@@ -347,22 +342,14 @@ async function report(client: ApiClient, t: Tracked, outcome: Outcome, log: Logg
   }
 }
 
-/** Whether a capability is left out of claims: it or a segment prefix cools, its `hiddenBy` key cools, or every tier of its job type cools. */
-function hiddenByCooldowns(
-  cooldowns: Cooldowns,
-  hiddenBy: Record<Capability, Capability>,
-  tiers: Partial<Record<JobType, Capability[]>>,
-): (capability: Capability) => boolean {
+/** Whether a capability is left out of claims: it or a segment prefix of it is cooling. */
+function hiddenByCooldowns(cooldowns: Cooldowns): (capability: Capability) => boolean {
   return (capability) => {
     const segments = capability.split(":");
     for (let i = 1; i <= segments.length; i++) {
       if (cooldowns.isCooling(segments.slice(0, i).join(":"))) return true;
     }
-    const key = Object.hasOwn(hiddenBy, capability) ? hiddenBy[capability] : undefined;
-    if (key !== undefined && cooldowns.isCooling(key)) return true;
-    const type = capability.startsWith("job:") ? capability.slice(4) : undefined;
-    const keys = type !== undefined && Object.hasOwn(tiers, type) ? tiers[type as JobType] : [];
-    return keys !== undefined && keys.length > 0 && keys.every((k) => cooldowns.isCooling(k));
+    return false;
   };
 }
 

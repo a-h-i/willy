@@ -412,30 +412,6 @@ describe("worker runtime", () => {
     w.stop();
     expect(await w.done).toBe("stopped");
   });
-
-  test("with every capability cooling no claim is sent", async () => {
-    let clock = Date.now();
-    const cooldowns = createCooldowns({ now: () => clock });
-    cooldowns.start("search:tavily");
-    await enqueue(db, "ping", { message: "p" });
-    const api = recording();
-    const w = start(
-      { lanes: { ...LANE_DEFAULTS, deterministic: 1 } },
-      {
-        fetch: api.doFetch,
-        handlers: { ping: async () => ({ echoed: "", at: "" }) },
-        tiers: { ping: ["search:tavily"] },
-        cooldowns,
-      },
-    );
-    await waitFor(() => api.of("identify").length === 1);
-    await Bun.sleep(300);
-    expect(api.of("claim")).toEqual([]);
-    clock += 2 * 3_600_000;
-    await until((js) => js.some((j) => j.status === "done"));
-    w.stop();
-    await w.done;
-  });
 });
 
 describe("session heartbeats", () => {
@@ -1171,68 +1147,42 @@ describe("quota cooldowns", () => {
     expect(await db.select().from(issues)).toEqual([]);
   });
 
-  test("the capability and its job type are left out of the next claim while cooling", async () => {
+  test("the capability is left out of the next claim while cooling", async () => {
     await enqueue(db, "ping", { message: "p" });
     const w = start(
       { capabilities: ["net", "search:tavily"], lanes: { ...LANE_DEFAULTS, deterministic: 1 } },
       {
         fetch: claimsRecorded,
-        handlers: { ping: quota("search:tavily"), enrich_jobs: done },
-        tiers: { enrich_jobs: ["search:tavily"] },
+        handlers: { ping: quota("search:tavily") },
       },
     );
     await until(released);
     const next = await pingClaim(1);
     w.stop();
     await w.done;
-    expect(next.want).not.toContain("job:enrich_jobs");
+    expect(next.want).not.toContain("search:tavily");
     expect(next.want).toContain("net");
   });
 
-  test("a job type stays offered while one of its tiers is not cooling", async () => {
-    const cooldowns = createCooldowns();
-    cooldowns.start("search:tavily");
-    const w = start(
-      { capabilities: ["net", "search:tavily", "llm:ollama:qwen3"] },
-      {
-        fetch: claimsRecorded,
-        handlers: { ping: done, enrich_jobs: done },
-        tiers: { enrich_jobs: ["search:tavily", "llm:ollama"] },
-        cooldowns,
-      },
-    );
-    const deterministic = await pingClaim(0);
-    await waitFor(() => claims.some((c) => c.want.includes("llm:ollama:qwen3")));
-    await Bun.sleep(300);
-    w.stop();
-    await w.done;
-    expect(deterministic.want).toContain("job:enrich_jobs");
-    expect(claims.find((c) => c.want.includes("llm:ollama:qwen3"))?.with).toContain(
-      "job:enrich_jobs",
-    );
-    expect(claims.some(naming("search:tavily"))).toBe(false);
-  });
-
-  test("a cooling prefix hides its model capability and the tier that depends on it", async () => {
+  test("a cooling prefix hides its models", async () => {
     const cooldowns = createCooldowns();
     cooldowns.start("llm:gemini");
     const w = start(
       {
-        capabilities: ["llm:gemini:gemini-3.8-flash", "facts:search-gemini", "facts:search-local"],
+        capabilities: ["llm:gemini:gemini-3.8-flash", "llm:ollama:qwen3"],
       },
       {
         fetch: claimsRecorded,
         handlers: { ping: done },
-        hiddenBy: { "facts:search-gemini": "llm:gemini" },
         cooldowns,
       },
     );
     const deterministic = await pingClaim(0);
-    await Bun.sleep(300);
+    await waitFor(() => claims.some(naming("llm:ollama:qwen3")));
     w.stop();
     await w.done;
-    expect(deterministic.want).not.toContain("facts:search-gemini");
-    expect(deterministic.want).toContain("facts:search-local");
+    expect(deterministic.want).toEqual(["job:ping"]);
+    expect(claims.some(naming("llm:ollama:qwen3"))).toBe(true);
     expect(claims.some(naming("llm:gemini:gemini-3.8-flash"))).toBe(false);
   });
 
@@ -1287,28 +1237,6 @@ describe("quota cooldowns", () => {
     ]);
     expect(queued).toBe(2);
     expect(gemini).toBe(false);
-  });
-
-  test("a worker whose every job type is cooling claims again once the cooldown ends", async () => {
-    let clock = Date.now();
-    const cooldowns = createCooldowns({ now: () => clock });
-    await enqueue(db, "ping", { message: "first" });
-    const w = start(
-      { lanes: { ...LANE_DEFAULTS, deterministic: 1 } },
-      {
-        handlers: { ping: quotaOnce("search:tavily") },
-        tiers: { ping: ["search:tavily"] },
-        cooldowns,
-      },
-    );
-    await until(released);
-    await enqueue(db, "ping", { message: "second" });
-    await Bun.sleep(300);
-    expect((await listJobs()).some((j) => j.status === "done")).toBe(false);
-    clock += 2 * 3_600_000;
-    await until((js) => js.some((j) => j.status === "done"));
-    w.stop();
-    await w.done;
   });
 
   test("exactly one quota_exhausted report reaches the API for two jobs failing on the same capability", async () => {
