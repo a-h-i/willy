@@ -1,7 +1,9 @@
 import { getRouteApi } from "@tanstack/react-router";
+import { AccountSection } from "../settings/account";
 import { RankingSection } from "../settings/ranking/ranking-section";
 import { ServicesSection } from "../settings/services/services-section";
 import { SourcesSection } from "../settings/sources/sources-section";
+import { TeamSection } from "../settings/team";
 import { Section } from "../ui/section";
 import { Tabs } from "../ui/tabs";
 import { parseSection } from "./settings-sections";
@@ -43,7 +45,12 @@ export function SettingsScreen() {
           {
             value: "account",
             label: "Account and team",
-            content: <Section title="Account and team" caption="Nothing to set here yet." />,
+            content: (
+              <div className="flex flex-col gap-8">
+                <AccountSection />
+                <TeamSection />
+              </div>
+            ),
           },
           {
             value: "workers",

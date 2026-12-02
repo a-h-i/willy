@@ -10,6 +10,7 @@ export function ConfirmDialog({
   open,
   onOpenChange,
   onConfirm,
+  onCloseAutoFocus,
 }: {
   title: string;
   description: string;
@@ -18,9 +19,16 @@ export function ConfirmDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onConfirm: () => void;
+  onCloseAutoFocus?: (event: Event) => void;
 }) {
   return (
-    <Dialog title={title} description={description} open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      title={title}
+      description={description}
+      open={open}
+      onOpenChange={onOpenChange}
+      onCloseAutoFocus={onCloseAutoFocus}
+    >
       <div className="flex flex-wrap justify-end gap-2">
         <DialogClose asChild>
           <Button>Cancel</Button>
