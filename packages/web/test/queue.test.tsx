@@ -25,7 +25,7 @@ const renderQueue = (stages?: object, ready?: number) =>
   renderWithClient(<Queue />, { pipelines: { queue: { $get: queue(stages, ready) } } });
 
 describe("queue", () => {
-  test("each stage card shows its totals, its groups and how long the oldest job waits", async () => {
+  test("one table lists each stage's groups with waiting, running and the stage's oldest wait", async () => {
     renderQueue({
       enrich: stage({
         waiting: 336,
@@ -38,19 +38,33 @@ describe("queue", () => {
       }),
     });
 
-    const card = await screen.findByRole("region", { name: "Enrich" });
-    expect(within(card).getByText("336 waiting · 2 running")).toBeTruthy();
-    expect(within(card).getByRole("columnheader", { name: "signal" })).toBeTruthy();
-    const row = within(card).getByRole("row", { name: /Subdomains/ });
+    const table = await screen.findByRole("table", { name: "Queue" });
+    for (const name of ["waiting", "running", "oldest"]) {
+      expect(within(table).getByRole("columnheader", { name })).toBeTruthy();
+    }
+    const row = within(table).getByRole("row", { name: /Subdomains/ });
     expect(
       within(row)
         .getAllByRole("cell")
         .map((c) => c.textContent),
     ).toEqual(["114", "2"]);
-    expect(within(card).getByText("oldest waits 20 h")).toBeTruthy();
+    expect(within(row).getByRole("rowheader", { name: "Subdomains" })).toBeTruthy();
+    const stageRow = within(table).getByRole("row", { name: /Enrich/ });
+    expect(within(stageRow).getByText("20 h")).toBeTruthy();
+    expect(within(table).getByRole("row", { name: /GitHub/ })).toBeTruthy();
   });
 
-  test("running is left out of the total when nothing runs", async () => {
+  test("every stage appears in order, ingest then enrich then fit", async () => {
+    renderQueue();
+
+    const table = await screen.findByRole("table", { name: "Queue" });
+    const stages = within(table)
+      .getAllByRole("rowheader")
+      .map((h) => h.textContent);
+    expect(stages.slice(0, 3)).toEqual(["Ingest", "Enrich", "Fit"]);
+  });
+
+  test("a stage with no work says nothing is queued", async () => {
     renderQueue({
       ingest: stage({
         waiting: 3,
@@ -59,19 +73,10 @@ describe("queue", () => {
       }),
     });
 
-    const card = await screen.findByRole("region", { name: "Ingest" });
-    expect(within(card).getByText("3 waiting")).toBeTruthy();
-    expect(within(card).getByText("oldest waits 6 min")).toBeTruthy();
-    expect(within(card).getByRole("columnheader", { name: "source" })).toBeTruthy();
-  });
-
-  test("a stage with no work says nothing is queued and lists no rows", async () => {
-    renderQueue();
-
-    const card = await screen.findByRole("region", { name: "Fit" });
-    expect(within(card).getByText("Nothing queued")).toBeTruthy();
-    expect(within(card).queryByRole("row")).toBeNull();
-    expect(within(card).queryByText(/oldest waits/)).toBeNull();
+    const table = await screen.findByRole("table", { name: "Queue" });
+    expect(within(table).getByRole("row", { name: /YC directory/ })).toBeTruthy();
+    expect(within(table).getByText("6 min")).toBeTruthy();
+    expect(within(table).getAllByText("Nothing queued")).toHaveLength(2);
   });
 
   test("a stage with only running jobs shows no oldest wait", async () => {
@@ -82,16 +87,32 @@ describe("queue", () => {
       }),
     });
 
-    const card = await screen.findByRole("region", { name: "Fit" });
-    expect(within(card).getByText("0 waiting · 1 running")).toBeTruthy();
-    expect(within(card).queryByText(/oldest waits/)).toBeNull();
+    const table = await screen.findByRole("table", { name: "Queue" });
+    const row = within(table).getByRole("row", { name: /Data sovereignty/ });
+    expect(
+      within(row)
+        .getAllByRole("cell")
+        .map((c) => c.textContent),
+    ).toEqual(["0", "1"]);
+    const stageRow = within(table).getByRole("row", { name: /Fit/ });
+    expect(within(stageRow).queryByText(/\d+ (min|h|d)|under a minute/)).toBeNull();
   });
 
-  test("the ready node counts the leads to review", async () => {
+  test("a truncated label can be read in full from its title", async () => {
+    const label = "Production readiness review for a very long service name";
+    renderQueue({
+      fit: stage({ waiting: 1, groups: [{ key: "s", label, waiting: 1, running: 0 }] }),
+    });
+
+    expect((await screen.findByRole("rowheader", { name: label })).getAttribute("title")).toBe(
+      label,
+    );
+  });
+
+  test("the heading says how many leads are ready to review", async () => {
     renderQueue({}, 45);
 
-    expect(await screen.findByText("45")).toBeTruthy();
-    expect(screen.getByText("leads to review")).toBeTruthy();
+    expect(await screen.findByText("45 leads ready to review")).toBeTruthy();
   });
 
   test("a failed load says so", async () => {
