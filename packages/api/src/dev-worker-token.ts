@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { eq, sql } from "drizzle-orm";
 import { loadConfig } from "./config";
 import { createDb, type Db } from "./db/client";
@@ -22,7 +22,8 @@ function storeToken(envFile: string, token: string): void {
         .split("\n")
         .filter((l) => l !== "" && !l.startsWith(`${TOKEN_KEY}=`))
     : [];
-  writeFileSync(envFile, `${[...kept, `${TOKEN_KEY}=${token}`].join("\n")}\n`);
+  writeFileSync(envFile, `${[...kept, `${TOKEN_KEY}=${token}`].join("\n")}\n`, { mode: 0o600 });
+  chmodSync(envFile, 0o600);
 }
 
 /** Returns the token of the `local` worker, creating the worker and saving the token to envFile when the stored one no longer authenticates. */

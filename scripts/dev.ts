@@ -79,6 +79,7 @@ process.on("SIGTERM", () => stop(0));
 
 try {
   await runOnce("db", ["docker", "compose", "up", "-d", "--wait", "db"]);
+  await runOnce("storage", ["bun", "scripts/storage.ts"]);
   start("api", ["bun", "--watch", "packages/api/src/index.ts"], { WILLY_LOG_FORMAT: "pretty" });
   await waitForApi();
   if (stopping) throw new Error("stopped");

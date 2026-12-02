@@ -12,6 +12,7 @@ import { startScheduler } from "./scheduler";
 import { serveOptions } from "./serve";
 import { seedServices, seedStarterRules } from "./services/seed";
 import { seedSources } from "./sources/seed";
+import { s3Store } from "./storage/s3";
 
 const config = loadConfig();
 const logger = createLogger({
@@ -34,6 +35,8 @@ const [anyUser] = await db.select({ id: users.id }).from(users).limit(1);
 if (!anyUser) {
   logger.info({ url: `${config.webOrigin}/?setup=${setupCode}` }, "no users yet: finish setup");
 }
+const storage = config.storage ? s3Store(config.storage) : null;
+if (!storage) logger.info("object storage not configured");
 const app = createApp({
   db,
   logger,
@@ -41,6 +44,7 @@ const app = createApp({
   metrics: config.metrics,
   webOrigin: config.webOrigin,
   setupCode,
+  storage,
 });
 Bun.serve(serveOptions(app, { hostname: config.host, port: config.port }));
 logger.info({ host: config.host, port: config.port }, "willy api listening");

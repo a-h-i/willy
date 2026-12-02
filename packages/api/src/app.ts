@@ -24,6 +24,7 @@ import { requestLog } from "./request-log";
 import { serviceRoutes } from "./services/routes";
 import { settingsRoutes } from "./settings/routes";
 import { sourceRoutes } from "./sources/routes";
+import type { ObjectStore } from "./storage/store";
 import { userRoutes } from "./users/routes";
 import { workerRoutes } from "./workers/routes";
 
@@ -69,6 +70,7 @@ export interface AppDeps {
   passwordCost?: PasswordCost;
   passwords?: PasswordWork;
   throttle?: SignInThrottle;
+  storage?: ObjectStore | null;
 }
 
 export function createApp({
@@ -84,6 +86,7 @@ export function createApp({
   passwordCost,
   passwords,
   throttle = signInThrottle(),
+  storage = null,
 }: AppDeps) {
   const origin = webOrigin ?? configuredWebOrigin();
   const secure = origin.startsWith("https:");
@@ -140,7 +143,7 @@ export function createApp({
         passwords,
         throttle,
         secure,
-        attachments: false,
+        attachments: storage !== null,
       }),
     )
     .route("/", userRoutes(db, now, { passwordCost, passwords, throttle, secure }))

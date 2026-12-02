@@ -13,6 +13,7 @@ import { sessions, users } from "../src/db/schema";
 import type { IssueRecorder } from "../src/issues/record";
 import { type AppliedJob, appliers } from "../src/jobs/appliers";
 import type { Tx } from "../src/jobs/queue";
+import type { ObjectStore } from "../src/storage/store";
 
 const TEST_URL =
   process.env.TEST_DATABASE_URL ?? "postgres://willy:willy@localhost:55433/willy_test";
@@ -132,6 +133,7 @@ export async function testApp(
     setupCode?: string;
     passwords?: PasswordWork;
     throttle?: SignInThrottle;
+    storage?: ObjectStore | null;
   } = {},
 ) {
   const db = await testDb();
@@ -150,6 +152,7 @@ export async function testApp(
     passwordCost: TEST_PASSWORD_COST,
     passwords: opts.passwords,
     throttle: opts.throttle,
+    storage: opts.storage,
   });
   const cookieName = sessionCookieName((opts.webOrigin ?? webOrigin()).startsWith("https:"));
   const cookieFor = (token: string) => `${cookieName}=${token}`;

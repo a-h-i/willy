@@ -1,3 +1,5 @@
+import type { StorageConfig } from "./storage/store";
+
 const DEFAULT_WEB_ORIGIN = "http://127.0.0.1:5173";
 
 export interface Config {
@@ -8,6 +10,7 @@ export interface Config {
   logPretty: boolean;
   metrics: boolean;
   webOrigin: string;
+  storage: StorageConfig | null;
 }
 
 type Env = Record<string, string | undefined>;
@@ -21,6 +24,24 @@ export function loadConfig(env: Env = process.env): Config {
     logPretty: env.WILLY_LOG_FORMAT === "pretty",
     metrics: env.WILLY_METRICS === "1",
     webOrigin: webOrigin(env),
+    storage: storageConfig(env),
+  };
+}
+
+/** The object store, or null unless its endpoint, bucket and both keys are set. */
+function storageConfig(env: Env): StorageConfig | null {
+  const endpoint = env.WILLY_S3_ENDPOINT;
+  const bucket = env.WILLY_S3_BUCKET;
+  const accessKeyId = env.WILLY_S3_ACCESS_KEY_ID;
+  const secretAccessKey = env.WILLY_S3_SECRET_ACCESS_KEY;
+  if (!endpoint || !bucket || !accessKeyId || !secretAccessKey) return null;
+  return {
+    endpoint,
+    region: env.WILLY_S3_REGION || "garage",
+    bucket,
+    accessKeyId,
+    secretAccessKey,
+    virtualHosted: env.WILLY_S3_VIRTUAL_HOSTED === "1",
   };
 }
 

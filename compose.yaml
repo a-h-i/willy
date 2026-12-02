@@ -18,5 +18,28 @@ services:
       timeout: 3s
       retries: 30
 
+  storage:
+    image: dxflrs/garage:v2.5.0
+    profiles: [storage]
+    command: ["/garage", "server", "--single-node", "--default-bucket"]
+    environment:
+      GARAGE_RPC_SECRET: ${WILLY_S3_RPC_SECRET:-}
+      GARAGE_ADMIN_TOKEN: ${WILLY_S3_ADMIN_TOKEN:-}
+      GARAGE_DEFAULT_ACCESS_KEY: ${WILLY_S3_ACCESS_KEY_ID:-}
+      GARAGE_DEFAULT_SECRET_KEY: ${WILLY_S3_SECRET_ACCESS_KEY:-}
+      GARAGE_DEFAULT_BUCKET: ${WILLY_S3_BUCKET:-willy}
+    ports:
+      - "127.0.0.1:${WILLY_S3_PORT:-55434}:3900"
+      - "127.0.0.1:${WILLY_S3_ADMIN_PORT:-55435}:3903"
+    volumes:
+      - willy-storage:/var/lib/garage
+      - ./storage/garage.toml:/etc/garage.toml:ro
+    healthcheck:
+      test: ["CMD", "/garage", "status"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
 volumes:
   willy-db:
+  willy-storage:

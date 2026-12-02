@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
@@ -53,6 +53,12 @@ describe("ensureLocalWorkerToken", () => {
     expect(content).toContain("OTHER=1");
     expect(content).toContain(`WILLY_WORKER_TOKEN=${token}`);
     expect(content).not.toContain("wly_stale");
+  });
+
+  test("the env file is readable by its owner only, even when it existed before", async () => {
+    writeFileSync(envFile, "OTHER=1\n", { mode: 0o644 });
+    await ensureLocalWorkerToken(db, envFile);
+    expect(statSync(envFile).mode & 0o777).toBe(0o600);
   });
 
   test("a revoked local worker is replaced", async () => {
