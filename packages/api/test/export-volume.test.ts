@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
+import { aboutSheet } from "../src/export/about";
 import { readExport } from "../src/export/read";
+import { leadSheets } from "../src/export/sheets-lead";
+import { rankingSheets } from "../src/export/sheets-ranking";
+import { writeWorkbook } from "../src/export/workbook";
 import { seedExportVolume } from "./export-volume";
 import { testApp } from "./helpers";
 
@@ -15,14 +19,16 @@ test.skipIf(!process.env.WILLY_VOLUME_TEST)(
 
     const started = performance.now();
     const snapshot = await readExport(db, {});
+    const sheets = [...rankingSheets(snapshot, "https://willy.test"), ...leadSheets(snapshot)];
+    const buffer = await writeWorkbook([
+      aboutSheet(snapshot, { name: "Linda" }, sheets),
+      ...sheets,
+    ]);
     const ms = Math.round(performance.now() - started);
-    console.log(`export build of ${snapshot.leads.length} leads: ${ms} ms`);
+    console.log(`export build of ${snapshot.leads.length} leads: ${ms} ms, ${buffer.length} bytes`);
 
     expect(snapshot.leads).toHaveLength(LEADS);
-    const signalRows = snapshot.leads.reduce(
-      (sum, lead) => sum + lead.detail.company.signals.reduce((n, g) => n + g.signals.length, 0),
-      0,
-    );
+    const signalRows = sheets.find((s) => s.name === "Signals")?.rows.length ?? 0;
     expect(signalRows).toBeGreaterThanOrEqual(200_000);
     const first = snapshot.leads[0];
     expect(first?.detail.fits).toHaveLength(3);

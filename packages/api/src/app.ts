@@ -14,6 +14,7 @@ import { contactRoutes } from "./contacts/routes";
 import type { Db } from "./db/client";
 import { draftRoutes } from "./drafts/routes";
 import { entryRoutes } from "./entries/routes";
+import { exportRoutes } from "./export/routes";
 import { hostGuard, isWorkerRoute } from "./host-guard";
 import { type AppEnv, newRouter, type SessionEnv } from "./http";
 import { industryRoutes } from "./industry/routes";
@@ -171,6 +172,7 @@ export function createApp({
     .route("/", serviceRoutes(db, now))
     .route("/", offerRoutes(db, now))
     .route("/", leadRoutes(db, now, { issues }))
+    .route("/", exportRoutes(db, { webOrigin: origin, logger }))
     .route("/", contactRoutes(db, now))
     .route("/", draftRoutes(db, now))
     .route("/", entryRoutes(db, now, { storage, issues }))
