@@ -1,6 +1,8 @@
 import type {
   BasePrompt,
   CandidateFacts,
+  CloudArea,
+  CloudProvider,
   ContactRole,
   EnrichStep,
   Factor,
@@ -36,6 +38,7 @@ import {
   bigint,
   boolean,
   check,
+  cidr,
   doublePrecision,
   index,
   integer,
@@ -185,6 +188,7 @@ export const jobs = pgTable(
     index("jobs_company_active_idx")
       .on(t.companyId)
       .where(sql`${t.status} IN ('queued', 'leased')`),
+    index("jobs_cloud_ranges_created_idx").on(t.createdAt).where(sql`${t.type} = 'cloud_ranges'`),
     index("jobs_step_retention_idx")
       .on(t.updatedAt)
       .where(
@@ -717,3 +721,23 @@ export const issues = pgTable(
   },
   (t) => [index("issues_resolved_last_seen_idx").on(t.resolvedAt, desc(t.lastSeenAt), desc(t.id))],
 );
+
+export const cloudRanges = pgTable(
+  "cloud_ranges",
+  {
+    provider: text("provider").$type<CloudProvider>().notNull(),
+    region: text("region").notNull(),
+    area: text("area").$type<CloudArea>().notNull(),
+    service: text("service").notNull(),
+    prefix: cidr("prefix").notNull(),
+  },
+  (t) => [index("cloud_ranges_prefix_idx").using("gist", t.prefix.op("inet_ops"))],
+);
+
+/** The version of each provider's ranges willy holds, when it was last checked and last changed. */
+export const cloudRangeState = pgTable("cloud_range_state", {
+  provider: text("provider").$type<CloudProvider>().primaryKey(),
+  version: text("version").notNull(),
+  checkedAt: timestamptzMs("checked_at").notNull(),
+  changedAt: timestamptzMs("changed_at").notNull(),
+});

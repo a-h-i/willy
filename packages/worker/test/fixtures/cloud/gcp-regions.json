@@ -1,0 +1,246 @@
+{
+  "syncToken": "1796264341061",
+  "creationTime": "2026-12-02T18:19:01.061888",
+  "prefixes": [
+    {
+      "ipv4Prefix": "34.1.208.0/20",
+      "service": "Google Cloud",
+      "scope": "africa-south1"
+    },
+    {
+      "ipv4Prefix": "34.80.0.0/15",
+      "service": "Google Cloud",
+      "scope": "asia-east1"
+    },
+    {
+      "ipv4Prefix": "34.92.0.0/16",
+      "service": "Google Cloud",
+      "scope": "asia-east2"
+    },
+    {
+      "ipv4Prefix": "8.237.0.0/18",
+      "service": "Google Cloud",
+      "scope": "asia-northeast1"
+    },
+    {
+      "ipv4Prefix": "34.97.0.0/16",
+      "service": "Google Cloud",
+      "scope": "asia-northeast2"
+    },
+    {
+      "ipv4Prefix": "8.228.128.0/18",
+      "service": "Google Cloud",
+      "scope": "asia-northeast3"
+    },
+    {
+      "ipv4Prefix": "8.231.64.0/18",
+      "service": "Google Cloud",
+      "scope": "asia-south1"
+    },
+    {
+      "ipv4Prefix": "34.0.0.0/20",
+      "service": "Google Cloud",
+      "scope": "asia-south2"
+    },
+    {
+      "ipv4Prefix": "34.1.128.0/20",
+      "service": "Google Cloud",
+      "scope": "asia-southeast1"
+    },
+    {
+      "ipv4Prefix": "34.14.224.0/19",
+      "service": "Google Cloud",
+      "scope": "asia-southeast2"
+    },
+    {
+      "ipv4Prefix": "34.3.32.0/20",
+      "service": "Google Cloud",
+      "scope": "asia-southeast3"
+    },
+    {
+      "ipv4Prefix": "34.40.128.0/17",
+      "service": "Google Cloud",
+      "scope": "australia-southeast1"
+    },
+    {
+      "ipv4Prefix": "34.0.16.0/20",
+      "service": "Google Cloud",
+      "scope": "australia-southeast2"
+    },
+    {
+      "ipv4Prefix": "34.0.240.0/20",
+      "service": "Google Cloud",
+      "scope": "europe-central2"
+    },
+    {
+      "ipv4Prefix": "34.88.0.0/16",
+      "service": "Google Cloud",
+      "scope": "europe-north1"
+    },
+    {
+      "ipv4Prefix": "34.2.48.0/20",
+      "service": "Google Cloud",
+      "scope": "europe-north2"
+    },
+    {
+      "ipv4Prefix": "34.0.192.0/19",
+      "service": "Google Cloud",
+      "scope": "europe-southwest1"
+    },
+    {
+      "ipv4Prefix": "8.34.208.0/23",
+      "service": "Google Cloud",
+      "scope": "europe-west1"
+    },
+    {
+      "ipv4Prefix": "34.1.160.0/20",
+      "service": "Google Cloud",
+      "scope": "europe-west10"
+    },
+    {
+      "ipv4Prefix": "34.1.144.0/20",
+      "service": "Google Cloud",
+      "scope": "europe-west12"
+    },
+    {
+      "ipv4Prefix": "34.2.96.0/20",
+      "service": "Google Cloud",
+      "scope": "europe-west15"
+    },
+    {
+      "ipv4Prefix": "8.228.32.0/19",
+      "service": "Google Cloud",
+      "scope": "europe-west2"
+    },
+    {
+      "ipv4Prefix": "34.0.224.0/24",
+      "service": "Google Cloud",
+      "scope": "europe-west3"
+    },
+    {
+      "ipv4Prefix": "8.236.144.0/20",
+      "service": "Google Cloud",
+      "scope": "europe-west4"
+    },
+    {
+      "ipv4Prefix": "34.65.0.0/16",
+      "service": "Google Cloud",
+      "scope": "europe-west6"
+    },
+    {
+      "ipv4Prefix": "34.0.160.0/19",
+      "service": "Google Cloud",
+      "scope": "europe-west8"
+    },
+    {
+      "ipv4Prefix": "34.1.0.0/20",
+      "service": "Google Cloud",
+      "scope": "europe-west9"
+    },
+    {
+      "ipv4Prefix": "8.228.224.0/20",
+      "service": "Google Cloud",
+      "scope": "global"
+    },
+    {
+      "ipv4Prefix": "34.1.32.0/20",
+      "service": "Google Cloud",
+      "scope": "me-central1"
+    },
+    {
+      "ipv4Prefix": "8.228.192.0/19",
+      "service": "Google Cloud",
+      "scope": "me-central2"
+    },
+    {
+      "ipv4Prefix": "8.230.32.0/19",
+      "service": "Google Cloud",
+      "scope": "me-west1"
+    },
+    {
+      "ipv4Prefix": "34.19.128.0/17",
+      "service": "Google Cloud",
+      "scope": "northamerica-northeast1"
+    },
+    {
+      "ipv4Prefix": "34.0.32.0/20",
+      "service": "Google Cloud",
+      "scope": "northamerica-northeast2"
+    },
+    {
+      "ipv4Prefix": "34.2.0.0/20",
+      "service": "Google Cloud",
+      "scope": "northamerica-south1"
+    },
+    {
+      "ipv4Prefix": "34.39.128.0/17",
+      "service": "Google Cloud",
+      "scope": "southamerica-east1"
+    },
+    {
+      "ipv4Prefix": "34.0.48.0/20",
+      "service": "Google Cloud",
+      "scope": "southamerica-west1"
+    },
+    {
+      "ipv4Prefix": "8.34.210.0/24",
+      "service": "Google Cloud",
+      "scope": "us-central1"
+    },
+    {
+      "ipv4Prefix": "34.22.0.0/19",
+      "service": "Google Cloud",
+      "scope": "us-central2"
+    },
+    {
+      "ipv4Prefix": "34.3.76.0/22",
+      "service": "Google Cloud",
+      "scope": "us-east1"
+    },
+    {
+      "ipv4Prefix": "8.228.64.0/18",
+      "service": "Google Cloud",
+      "scope": "us-east4"
+    },
+    {
+      "ipv4Prefix": "8.231.32.0/20",
+      "service": "Google Cloud",
+      "scope": "us-east5"
+    },
+    {
+      "ipv4Prefix": "34.4.100.0/24",
+      "service": "Google Cloud",
+      "scope": "us-east7"
+    },
+    {
+      "ipv4Prefix": "8.230.96.0/19",
+      "service": "Google Cloud",
+      "scope": "us-south1"
+    },
+    {
+      "ipv4Prefix": "8.228.248.0/21",
+      "service": "Google Cloud",
+      "scope": "us-west1"
+    },
+    {
+      "ipv4Prefix": "34.2.76.0/23",
+      "service": "Google Cloud",
+      "scope": "us-west2"
+    },
+    {
+      "ipv4Prefix": "8.228.240.0/21",
+      "service": "Google Cloud",
+      "scope": "us-west3"
+    },
+    {
+      "ipv4Prefix": "8.228.0.0/19",
+      "service": "Google Cloud",
+      "scope": "us-west4"
+    },
+    {
+      "ipv4Prefix": "34.2.32.0/20",
+      "service": "Google Cloud",
+      "scope": "us-west8"
+    }
+  ]
+}

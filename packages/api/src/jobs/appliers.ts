@@ -1,4 +1,5 @@
 import type { JobType } from "@willy/shared";
+import { applyCloudRanges } from "../cloud/ranges";
 import { applySourceRun } from "../companies/merge";
 import {
   applyDns,
@@ -49,4 +50,5 @@ export const appliers: Record<JobType, Applier> = {
   llm_extract: applyStep,
   feed_fetch: applyStep,
   hn_search: applyStep,
+  cloud_ranges: applyCloudRanges,
 };

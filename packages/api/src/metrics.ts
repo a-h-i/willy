@@ -1,4 +1,5 @@
 import {
+  type CloudProvider,
   type FactKind,
   type FactsProviderName,
   type IssueLevel,
@@ -66,6 +67,9 @@ export const ProtocolRejection = {
   UndeclaredCapability: "undeclared_capability",
 } as const;
 export type ProtocolRejection = (typeof ProtocolRejection)[keyof typeof ProtocolRejection];
+
+export const CloudRefreshOutcome = { Changed: "changed", Unchanged: "unchanged" } as const;
+export type CloudRefreshOutcome = (typeof CloudRefreshOutcome)[keyof typeof CloudRefreshOutcome];
 
 const GAUGED_STATUSES = ["queued", "leased"] as const satisfies readonly JobStatus[];
 
@@ -173,6 +177,17 @@ const factsFound = new Counter({
   labelNames: ["kind", "provider"],
   registers: [registry],
 });
+
+const cloudRefreshes = new Counter({
+  name: "willy_cloud_ranges_refresh_total",
+  help: "Cloud range refreshes applied, by provider and whether the ranges changed",
+  labelNames: ["provider", "outcome"],
+  registers: [registry],
+});
+
+export function recordCloudRefresh(provider: CloudProvider, outcome: CloudRefreshOutcome): void {
+  cloudRefreshes.inc({ provider, outcome });
+}
 
 /** Counts a fact signal a merge added. */
 export function recordFactsFound(kind: FactKind, provider: FactsProviderName): void {

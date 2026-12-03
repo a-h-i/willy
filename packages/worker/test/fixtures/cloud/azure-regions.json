@@ -1,0 +1,1033 @@
+{
+  "changeNumber": 428,
+  "cloud": "Public",
+  "values": [
+    {
+      "name": "AzureCloud.australiacentral2",
+      "id": "AzureCloud.australiacentral2",
+      "properties": {
+        "changeNumber": 29,
+        "region": "australiacentral2",
+        "regionId": 59,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.198.32.0/19"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.australiacentral",
+      "id": "AzureCloud.australiacentral",
+      "properties": {
+        "changeNumber": 48,
+        "region": "australiacentral",
+        "regionId": 58,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.199.128.0/17"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.australiaeast",
+      "id": "AzureCloud.australiaeast",
+      "properties": {
+        "changeNumber": 141,
+        "region": "australiaeast",
+        "regionId": 3,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.147.0.0/16"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.australiasoutheast",
+      "id": "AzureCloud.australiasoutheast",
+      "properties": {
+        "changeNumber": 90,
+        "region": "australiasoutheast",
+        "regionId": 4,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.198.64.0/18"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.austriaeast",
+      "id": "AzureCloud.austriaeast",
+      "properties": {
+        "changeNumber": 21,
+        "region": "austriaeast",
+        "regionId": 95,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["20.20.53.224/27"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.belgiumcentral",
+      "id": "AzureCloud.belgiumcentral",
+      "properties": {
+        "changeNumber": 24,
+        "region": "belgiumcentral",
+        "regionId": 97,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["9.129.51.0/26"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.brazilne",
+      "id": "AzureCloud.brazilne",
+      "properties": {
+        "changeNumber": 2,
+        "region": "brazilne",
+        "regionId": 78,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["23.97.112.224/27"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.brazilsouth",
+      "id": "AzureCloud.brazilsouth",
+      "properties": {
+        "changeNumber": 113,
+        "region": "brazilsouth",
+        "regionId": 9,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.160.0.0/19"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.brazilse",
+      "id": "AzureCloud.brazilse",
+      "properties": {
+        "changeNumber": 42,
+        "region": "brazilse",
+        "regionId": 77,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.238.0.0/17"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.canadacentral",
+      "id": "AzureCloud.canadacentral",
+      "properties": {
+        "changeNumber": 112,
+        "region": "canadacentral",
+        "regionId": 11,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.172.0.0/16"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.canadaeast",
+      "id": "AzureCloud.canadaeast",
+      "properties": {
+        "changeNumber": 64,
+        "region": "canadaeast",
+        "regionId": 12,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.229.0.0/17"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.centralindia",
+      "id": "AzureCloud.centralindia",
+      "properties": {
+        "changeNumber": 139,
+        "region": "centralindia",
+        "regionId": 21,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.186.0.0/16"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.centraluseuap",
+      "id": "AzureCloud.centraluseuap",
+      "properties": {
+        "changeNumber": 101,
+        "region": "centraluseuap",
+        "regionId": 48,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["13.67.153.16/28"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.centralus",
+      "id": "AzureCloud.centralus",
+      "properties": {
+        "changeNumber": 224,
+        "region": "centralus",
+        "regionId": 31,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.150.128.0/18"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.chilec",
+      "id": "AzureCloud.chilec",
+      "properties": {
+        "changeNumber": 26,
+        "region": "chilec",
+        "regionId": 10,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["20.20.32.128/25"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.denmarkeast",
+      "id": "AzureCloud.denmarkeast",
+      "properties": {
+        "changeNumber": 19,
+        "region": "denmarkeast",
+        "regionId": 100,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["9.129.59.0/24"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.eastasia",
+      "id": "AzureCloud.eastasia",
+      "properties": {
+        "changeNumber": 93,
+        "region": "eastasia",
+        "regionId": 1,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.144.0.0/17"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.eastus2euap",
+      "id": "AzureCloud.eastus2euap",
+      "properties": {
+        "changeNumber": 147,
+        "region": "eastus2euap",
+        "regionId": 49,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["13.104.216.0/24"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.eastus2",
+      "id": "AzureCloud.eastus2",
+      "properties": {
+        "changeNumber": 248,
+        "region": "eastus2",
+        "regionId": 33,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.150.64.0/21"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.eastus3",
+      "id": "AzureCloud.eastus3",
+      "properties": {
+        "changeNumber": 34,
+        "region": "eastus3",
+        "regionId": 104,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["9.129.113.0/25"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.usstagee",
+      "id": "AzureCloud.usstagee",
+      "properties": {
+        "changeNumber": 18,
+        "region": "usstagee",
+        "regionId": 68,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["13.105.102.176/28"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.eastus",
+      "id": "AzureCloud.eastus",
+      "properties": {
+        "changeNumber": 227,
+        "region": "eastus",
+        "regionId": 32,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.156.0.0/15"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.centralfrance",
+      "id": "AzureCloud.centralfrance",
+      "properties": {
+        "changeNumber": 109,
+        "region": "centralfrance",
+        "regionId": 19,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.176.0.0/16"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.southfrance",
+      "id": "AzureCloud.southfrance",
+      "properties": {
+        "changeNumber": 45,
+        "region": "southfrance",
+        "regionId": 20,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.251.208.0/20"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.germanyn",
+      "id": "AzureCloud.germanyn",
+      "properties": {
+        "changeNumber": 49,
+        "region": "germanyn",
+        "regionId": 72,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.184.0.0/21"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.germanywc",
+      "id": "AzureCloud.germanywc",
+      "properties": {
+        "changeNumber": 112,
+        "region": "germanywc",
+        "regionId": 71,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.182.0.0/17"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.indiasouthcentral",
+      "id": "AzureCloud.indiasouthcentral",
+      "properties": {
+        "changeNumber": 13,
+        "region": "indiasouthcentral",
+        "regionId": 99,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["9.129.117.64/26"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.indonesiacentral",
+      "id": "AzureCloud.indonesiacentral",
+      "properties": {
+        "changeNumber": 37,
+        "region": "indonesiacentral",
+        "regionId": 6,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["9.129.53.0/26"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.israelcentral",
+      "id": "AzureCloud.israelcentral",
+      "properties": {
+        "changeNumber": 55,
+        "region": "israelcentral",
+        "regionId": 85,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["13.105.106.48/28"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.israelnorthwest",
+      "id": "AzureCloud.israelnorthwest",
+      "properties": {
+        "changeNumber": 11,
+        "region": "israelnorthwest",
+        "regionId": 86,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["13.104.173.144/28"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.italynorth",
+      "id": "AzureCloud.italynorth",
+      "properties": {
+        "changeNumber": 83,
+        "region": "italynorth",
+        "regionId": 93,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.232.0.0/17"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.japaneast",
+      "id": "AzureCloud.japaneast",
+      "properties": {
+        "changeNumber": 138,
+        "region": "japaneast",
+        "regionId": 24,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.189.0.0/16"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.japanwest",
+      "id": "AzureCloud.japanwest",
+      "properties": {
+        "changeNumber": 95,
+        "region": "japanwest",
+        "regionId": 25,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.190.128.0/18"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.jioindiacentral",
+      "id": "AzureCloud.jioindiacentral",
+      "properties": {
+        "changeNumber": 22,
+        "region": "jioindiacentral",
+        "regionId": 64,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.240.128.0/17"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.jioindiawest",
+      "id": "AzureCloud.jioindiawest",
+      "properties": {
+        "changeNumber": 25,
+        "region": "jioindiawest",
+        "regionId": 65,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.187.0.0/18"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.koreacentral",
+      "id": "AzureCloud.koreacentral",
+      "properties": {
+        "changeNumber": 96,
+        "region": "koreacentral",
+        "regionId": 26,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.181.0.0/16"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.koreasouth",
+      "id": "AzureCloud.koreasouth",
+      "properties": {
+        "changeNumber": 58,
+        "region": "koreasouth",
+        "regionId": 50,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.243.0.0/19"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.malaysiasouth",
+      "id": "AzureCloud.malaysiasouth",
+      "properties": {
+        "changeNumber": 38,
+        "region": "malaysiasouth",
+        "regionId": 98,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["13.105.104.192/27"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.malaysiawest",
+      "id": "AzureCloud.malaysiawest",
+      "properties": {
+        "changeNumber": 35,
+        "region": "malaysiawest",
+        "regionId": 92,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["9.129.54.64/26"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.mexicocentral",
+      "id": "AzureCloud.mexicocentral",
+      "properties": {
+        "changeNumber": 51,
+        "region": "mexicocentral",
+        "regionId": 53,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["13.105.108.176/28"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.newzealandnorth",
+      "id": "AzureCloud.newzealandnorth",
+      "properties": {
+        "changeNumber": 42,
+        "region": "newzealandnorth",
+        "regionId": 91,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["9.129.52.0/26"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.northcentralus",
+      "id": "AzureCloud.northcentralus",
+      "properties": {
+        "changeNumber": 139,
+        "region": "northcentralus",
+        "regionId": 34,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["9.129.47.0/25"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.northeurope2",
+      "id": "AzureCloud.northeurope2",
+      "properties": {
+        "changeNumber": 4,
+        "region": "northeurope2",
+        "regionId": 16,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["40.78.212.0/24"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.northeurope",
+      "id": "AzureCloud.northeurope",
+      "properties": {
+        "changeNumber": 160,
+        "region": "northeurope",
+        "regionId": 17,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.207.0.0/19"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.northeastus5",
+      "id": "AzureCloud.northeastus5",
+      "properties": {
+        "changeNumber": 6,
+        "region": "northeastus5",
+        "regionId": 109,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["20.20.55.160/27"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.norwaye",
+      "id": "AzureCloud.norwaye",
+      "properties": {
+        "changeNumber": 61,
+        "region": "norwaye",
+        "regionId": 63,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.177.0.0/16"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.norwayw",
+      "id": "AzureCloud.norwayw",
+      "properties": {
+        "changeNumber": 42,
+        "region": "norwayw",
+        "regionId": 74,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.220.128.0/20"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.polandcentral",
+      "id": "AzureCloud.polandcentral",
+      "properties": {
+        "changeNumber": 75,
+        "region": "polandcentral",
+        "regionId": 52,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["9.129.22.0/23"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.qatarcentral",
+      "id": "AzureCloud.qatarcentral",
+      "properties": {
+        "changeNumber": 76,
+        "region": "qatarcentral",
+        "regionId": 84,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.170.0.0/16"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.saudiarabiaeast",
+      "id": "AzureCloud.saudiarabiaeast",
+      "properties": {
+        "changeNumber": 1,
+        "region": "saudiarabiaeast",
+        "regionId": 107,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["13.104.169.0/24"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.southafricanorth",
+      "id": "AzureCloud.southafricanorth",
+      "properties": {
+        "changeNumber": 76,
+        "region": "southafricanorth",
+        "regionId": 82,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.167.0.0/16"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.southafricawest",
+      "id": "AzureCloud.southafricawest",
+      "properties": {
+        "changeNumber": 51,
+        "region": "southafricawest",
+        "regionId": 83,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["13.104.144.160/27"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.southcentralus2",
+      "id": "AzureCloud.southcentralus2",
+      "properties": {
+        "changeNumber": 27,
+        "region": "southcentralus2",
+        "regionId": 102,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["20.20.47.128/27"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.usstagec",
+      "id": "AzureCloud.usstagec",
+      "properties": {
+        "changeNumber": 28,
+        "region": "usstagec",
+        "regionId": 69,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["13.105.16.128/26"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.southcentralus",
+      "id": "AzureCloud.southcentralus",
+      "properties": {
+        "changeNumber": 214,
+        "region": "southcentralus",
+        "regionId": 35,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.149.96.0/19"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.southindia",
+      "id": "AzureCloud.southindia",
+      "properties": {
+        "changeNumber": 68,
+        "region": "southindia",
+        "regionId": 22,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.247.0.0/17"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.southeastasia3",
+      "id": "AzureCloud.southeastasia3",
+      "properties": {
+        "changeNumber": 1,
+        "region": "southeastasia3",
+        "regionId": 110,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["13.105.46.0/24"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.southeastasia",
+      "id": "AzureCloud.southeastasia",
+      "properties": {
+        "changeNumber": 112,
+        "region": "southeastasia",
+        "regionId": 2,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.144.128.0/17"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.southeastus3",
+      "id": "AzureCloud.southeastus3",
+      "properties": {
+        "changeNumber": 17,
+        "region": "southeastus3",
+        "regionId": 105,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["9.129.45.0/25"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.southeastus5",
+      "id": "AzureCloud.southeastus5",
+      "properties": {
+        "changeNumber": 6,
+        "region": "southeastus5",
+        "regionId": 106,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["20.20.52.160/27"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.southeastus",
+      "id": "AzureCloud.southeastus",
+      "properties": {
+        "changeNumber": 11,
+        "region": "southeastus",
+        "regionId": 101,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["13.105.31.112/28"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.southwestus",
+      "id": "AzureCloud.southwestus",
+      "properties": {
+        "changeNumber": 5,
+        "region": "southwestus",
+        "regionId": 103,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["20.20.48.192/27"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.spaincentral",
+      "id": "AzureCloud.spaincentral",
+      "properties": {
+        "changeNumber": 65,
+        "region": "spaincentral",
+        "regionId": 88,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["9.129.43.128/25"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.swedencentral",
+      "id": "AzureCloud.swedencentral",
+      "properties": {
+        "changeNumber": 102,
+        "region": "swedencentral",
+        "regionId": 76,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.165.0.0/16"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.swedensouth",
+      "id": "AzureCloud.swedensouth",
+      "properties": {
+        "changeNumber": 36,
+        "region": "swedensouth",
+        "regionId": 75,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["13.105.75.160/27"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.switzerlandn",
+      "id": "AzureCloud.switzerlandn",
+      "properties": {
+        "changeNumber": 85,
+        "region": "switzerlandn",
+        "regionId": 66,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.163.0.0/16"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.switzerlandw",
+      "id": "AzureCloud.switzerlandw",
+      "properties": {
+        "changeNumber": 49,
+        "region": "switzerlandw",
+        "regionId": 67,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.226.128.0/17"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.taiwannorth",
+      "id": "AzureCloud.taiwannorth",
+      "properties": {
+        "changeNumber": 36,
+        "region": "taiwannorth",
+        "regionId": 8,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["13.105.110.128/26"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.taiwannorthwest",
+      "id": "AzureCloud.taiwannorthwest",
+      "properties": {
+        "changeNumber": 29,
+        "region": "taiwannorthwest",
+        "regionId": 96,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["13.105.108.240/28"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.uaecentral",
+      "id": "AzureCloud.uaecentral",
+      "properties": {
+        "changeNumber": 50,
+        "region": "uaecentral",
+        "regionId": 61,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["13.104.159.128/26"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.uaenorth",
+      "id": "AzureCloud.uaenorth",
+      "properties": {
+        "changeNumber": 86,
+        "region": "uaenorth",
+        "regionId": 60,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.161.0.0/16"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.uksouth",
+      "id": "AzureCloud.uksouth",
+      "properties": {
+        "changeNumber": 125,
+        "region": "uksouth",
+        "regionId": 27,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.158.0.0/17"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.ukwest",
+      "id": "AzureCloud.ukwest",
+      "properties": {
+        "changeNumber": 73,
+        "region": "ukwest",
+        "regionId": 28,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["9.129.34.0/24"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.westcentralus",
+      "id": "AzureCloud.westcentralus",
+      "properties": {
+        "changeNumber": 99,
+        "region": "westcentralus",
+        "regionId": 36,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.255.128.0/17"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.westeurope",
+      "id": "AzureCloud.westeurope",
+      "properties": {
+        "changeNumber": 207,
+        "region": "westeurope",
+        "regionId": 18,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.175.0.0/16"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.westindia",
+      "id": "AzureCloud.westindia",
+      "properties": {
+        "changeNumber": 49,
+        "region": "westindia",
+        "regionId": 23,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.187.64.0/18"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.westus2",
+      "id": "AzureCloud.westus2",
+      "properties": {
+        "changeNumber": 159,
+        "region": "westus2",
+        "regionId": 38,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.149.64.0/19"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.westus3",
+      "id": "AzureCloud.westus3",
+      "properties": {
+        "changeNumber": 125,
+        "region": "westus3",
+        "regionId": 79,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.148.0.0/16"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    },
+    {
+      "name": "AzureCloud.westus",
+      "id": "AzureCloud.westus",
+      "properties": {
+        "changeNumber": 151,
+        "region": "westus",
+        "regionId": 37,
+        "platform": "Azure",
+        "systemService": "",
+        "addressPrefixes": ["4.150.224.0/19"],
+        "networkFeatures": ["API", "NSG"]
+      }
+    }
+  ]
+}

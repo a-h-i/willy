@@ -13,6 +13,7 @@ import { feedFetch } from "../steps/feed-fetch";
 import { hnSearch } from "../steps/hn-search";
 import { createLlmExtract } from "../steps/llm-extract";
 import { wikidataLookup } from "../steps/wikidata";
+import { cloudRanges } from "./cloud-ranges";
 import { ping } from "./ping";
 import { sourceRun } from "./source-run";
 
@@ -34,6 +35,7 @@ export const handlers: Handlers = {
   enrich_jobs: enrichJobs,
   enrich_github: enrichGithub,
   feed_fetch: feedFetch,
+  cloud_ranges: cloudRanges,
 };
 
 /** Handlers of the flow steps, which report quota through the worker's cooldowns; `search_tavily` only with a Tavily token, `llm_extract` only with model providers. */

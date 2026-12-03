@@ -525,7 +525,7 @@ export async function complete(
       .update(jobs)
       .set({
         status: "done",
-        result: stored,
+        result: def.discardResult ? null : stored,
         leaseToken: null,
         leaseExpiresAt: null,
         leasedBySession: null,

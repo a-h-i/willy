@@ -1,6 +1,7 @@
 import { type Logger, silentLogger } from "@willy/shared/log";
 import { and, asc, eq, lte, or, sql } from "drizzle-orm";
 import { sweepSessions } from "./auth/sessions";
+import { queueCloudRefreshes } from "./cloud/ranges";
 import type { Db } from "./db/client";
 import { companies, settings, sources } from "./db/schema";
 import { startEnrichment } from "./enrich/chain";
@@ -131,6 +132,7 @@ export async function tick(db: Db, now: Date, logger: Logger = silentLogger): Pr
     const swept = await sweepWorkerSessions(tx, now);
     const sources = await queueDueSources(tx, now);
     const refreshed = await refreshStaleCompanies(tx, now);
+    await queueCloudRefreshes(tx, now);
     const expired = await reapExpired(tx, { now });
     const result: TickResult = {
       sourcesQueued: sources.queued.length,

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { noNul } from "./accounts";
 import type { Capability } from "./capabilities";
+import { CloudProviderSchema } from "./cloud";
 import { CandidateSchema } from "./companies";
 import { ExtractDocumentSchema, OrgDataSchema, PostItemSchema } from "./findings";
 import { FitGateSchema, FitTriggerSchema } from "./fit-snapshot";
@@ -24,6 +25,8 @@ export interface JobDefinition<P, R> {
   llmTask?: LlmTask;
   /** Queued only with exactly one `llm:` capability in its enqueue requirements. */
   needsOneLlm?: boolean;
+  /** The done job keeps no result once its applier ran. */
+  discardResult?: boolean;
 }
 
 export function defineJob<P, R>(def: {
@@ -34,6 +37,7 @@ export function defineJob<P, R>(def: {
   maxAttempts?: number;
   llmTask?: LlmTask;
   needsOneLlm?: boolean;
+  discardResult?: boolean;
 }): JobDefinition<P, R> {
   const task = def.llmTask === undefined ? [] : [llmTaskRequirement(def.llmTask)];
   return {
@@ -213,6 +217,26 @@ export const JOBS = {
     requires: ["net"],
     maxAttempts: 3,
   }),
+  cloud_ranges: defineJob({
+    type: "cloud_ranges",
+    payload: z.object({ provider: CloudProviderSchema }),
+    result: z.object({
+      provider: CloudProviderSchema,
+      /** AWS and GCP `syncToken`, Azure `changeNumber`: a number that only grows. */
+      version: z.string().regex(/^\d{1,30}$/),
+      ranges: z
+        .array(
+          z.object({
+            prefix: z.string().max(50),
+            region: z.string().min(1).max(100),
+            service: z.string().min(1).max(100),
+          }),
+        )
+        .max(100_000),
+    }),
+    requires: ["net"],
+    discardResult: true,
+  }),
 };
 
 export type WikidataLookupResult = z.infer<typeof JOBS.wikidata_lookup.result>;
@@ -222,6 +246,8 @@ export type FeedFetchPayload = z.infer<typeof JOBS.feed_fetch.payload>;
 export type FeedFetchResult = z.infer<typeof JOBS.feed_fetch.result>;
 export type HnSearchPayload = z.infer<typeof JOBS.hn_search.payload>;
 export type HnSearchResult = z.infer<typeof JOBS.hn_search.result>;
+export type CloudRangesPayload = z.infer<typeof JOBS.cloud_ranges.payload>;
+export type CloudRangesResult = z.infer<typeof JOBS.cloud_ranges.result>;
 export type LlmExtractPayload = z.infer<typeof JOBS.llm_extract.payload>;
 export type LlmExtractResult = z.infer<typeof JOBS.llm_extract.result>;
 
