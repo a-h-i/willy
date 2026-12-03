@@ -269,6 +269,9 @@ export function serviceRoutes(db: Db, now: () => Date = () => new Date()) {
       if ("issues" in imported) {
         return c.json({ error: "invalid_rule" as const, issues: imported.issues }, 400);
       }
+      if ("nameIssues" in imported) {
+        return c.json({ error: "invalid_request" as const, issues: imported.nameIssues }, 400);
+      }
       await bumpRankEpoch(db, at);
       return c.json(imported, 200);
     })

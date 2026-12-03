@@ -189,6 +189,37 @@ describe("services", () => {
       expect(row).toMatchObject({ name: "BETA", pitch: "New pitch" });
     });
 
+    test("an import refuses a name another service has, or one repeated in the file, under that item's name, and writes nothing", async () => {
+      await json("POST", "/services", svc("alpha", { name: "Alpha" }));
+
+      const existing = await json(
+        "POST",
+        "/services/import",
+        bundle([svc("beta", { name: "ALPHA " })], { version: 2 }),
+      );
+      const repeated = await json(
+        "POST",
+        "/services/import",
+        bundle([svc("gamma", { name: "Gamma" }), svc("delta", { name: " gamma" })], { version: 2 }),
+      );
+      const sameSlug = await json(
+        "POST",
+        "/services/import",
+        bundle([svc("alpha", { name: "alpha", pitch: "new" })], { version: 2 }),
+      );
+
+      expect(existing.status).toBe(400);
+      expect(((await existing.json()) as Refusal).issues.map((i) => i.path)).toEqual([
+        ["services", 0, "name"],
+      ]);
+      expect(repeated.status).toBe(400);
+      expect(((await repeated.json()) as Refusal).issues.map((i) => i.path)).toEqual([
+        ["services", 1, "name"],
+      ]);
+      expect(sameSlug.status).toBe(200);
+      expect(await count()).toBe(1);
+    });
+
     test("a name another service had before it was renamed is free again", async () => {
       await json("POST", "/services", svc("alpha", { name: "Alpha" }));
       await edit("alpha", { name: "Alpha two" });

@@ -149,7 +149,8 @@ function activeUpdatedAt(active: boolean, now: Date): SQL {
 export type ServiceImportOutcome =
   | { created: number; updated: number }
   | { frozen: { slug: string; fields: FrozenServiceField[] }[] }
-  | { issues: { path: (string | number)[]; message: string }[] };
+  | { issues: { path: (string | number)[]; message: string }[] }
+  | { nameIssues: { path: (string | number)[]; message: string }[] };
 
 export async function listServices(db: DbOrTx): Promise<ServiceView[]> {
   const rows = await db
@@ -325,6 +326,35 @@ export async function importServices(
   }
 }
 
+const nameKey = (name: string) => name.trim().toLowerCase();
+
+/** One issue per imported service whose name a service under another slug has, or an earlier imported service has. */
+async function importNameIssues(db: DbOrTx, list: Service[]) {
+  const stored = await db
+    .select({ slug: services.slug, name: services.name })
+    .from(services)
+    .where(
+      inArray(
+        sql`lower(btrim(${services.name}))`,
+        list.map((s) => nameKey(s.name)),
+      ),
+    );
+  const seen = new Map<string, string>();
+  const issues: { path: (string | number)[]; message: string }[] = [];
+  list.forEach((s, i) => {
+    const key = nameKey(s.name);
+    const owner = seen.get(key) ?? stored.find((r) => nameKey(r.name) === key)?.slug;
+    if (owner !== undefined && owner !== s.slug) {
+      issues.push({
+        path: ["services", i, "name"],
+        message: "Another service has this name; choose a new name.",
+      });
+    }
+    if (!seen.has(key)) seen.set(key, s.slug);
+  });
+  return issues;
+}
+
 async function importInTransaction(
   db: Db,
   list: Service[],
@@ -343,6 +373,8 @@ async function importInTransaction(
       );
       if (issues.length > 0) return { issues };
     }
+    const nameIssues = await importNameIssues(tx, list);
+    if (nameIssues.length > 0) return { nameIssues };
     const slugs = list.map((s) => s.slug);
     // NO KEY UPDATE leaves the foreign-key checks of rule results and fits unblocked.
     const existing =
