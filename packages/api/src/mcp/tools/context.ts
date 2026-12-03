@@ -44,7 +44,8 @@ export const getLeadContext = defineTool({
     const bundleOf = (leadId: string) => bundles.get(resolved.get(leadId)?.companyId ?? "");
     const refused = new Map<string, ItemError>();
     for (const leadId of leadIds) {
-      if (!bundleOf(leadId)) refused.set(leadId, await leadNotFound(db, leadId));
+      if (!bundleOf(leadId))
+        refused.set(leadId, await leadNotFound(db, leadId, "get_lead_context"));
     }
     const given = new Set<string>();
     const result: ContextResult = {

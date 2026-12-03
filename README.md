@@ -122,7 +122,7 @@ You take it from there: `contacted` (name the services you pitched), `replied`, 
 
 willy does not write outreach itself: your own assistant (Claude Code, for example) reads willy over MCP and saves its drafts back. The endpoint is `<api>/mcp` (`http://127.0.0.1:8787/mcp` by default), stateless Streamable HTTP, and it answers only to a personal MCP token.
 
-1. In Settings, Account, MCP tokens, create a token and copy it; it is shown once. It acts as you, and its name is recorded as the "via" on everything it saves. Revoke it there when you stop using it.
+1. In Settings, Account, MCP tokens, create a token and copy it; it is shown once. It acts as you, and its name is recorded as the "via" on everything it saves. Revoke it there when you stop using it. Besides drafts and contacts, a token can also edit Who we are, customer profiles and services, and activate services, which makes willy re-score leads on the GPU; keep a permission prompt on `save_services` and `set_service_states` in your assistant.
 2. Add willy to Claude Code at user scope:
 
    ```sh

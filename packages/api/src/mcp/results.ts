@@ -102,11 +102,19 @@ export type OverBudget = { what: "over_budget"; chars: number; budget: number; r
 /** Cuts the result once more in place and records the cut, or returns null when it has nothing left to cut. */
 export type BudgetCut<T> = (result: T) => Truncation | null;
 
-const overBudgetNote = (chars: number): OverBudget => ({
+const REST_FEWER = "ask for fewer items in one call";
+
+/** What the caller can do about an over-budget result of a tool that is not cut. */
+const REST_BY_TOOL: Record<string, string> = {
+  get_offer: "call get_offer without includeInactive; read full services with get_service_details",
+  get_service_details: "ask for fewer slugs in one call",
+};
+
+const overBudgetNote = (chars: number, rest = REST_FEWER): OverBudget => ({
   what: "over_budget",
   chars,
   budget: RESULT_BUDGET,
-  rest: "ask for fewer items in one call",
+  rest,
 });
 
 const overBudget = (result: unknown) => JSON.stringify(result).length > RESULT_BUDGET;
@@ -148,7 +156,10 @@ export function flagOverBudget(
   const data = JSON.parse(block.text) as { truncated?: (Truncation | OverBudget)[] };
   if (data.truncated?.some((t) => t.what === "over_budget")) return result;
   logger.error({ tool, chars: block.text.length, budget: RESULT_BUDGET }, "mcp result over budget");
-  data.truncated = [...(data.truncated ?? []), overBudgetNote(block.text.length)];
+  data.truncated = [
+    ...(data.truncated ?? []),
+    overBudgetNote(block.text.length, REST_BY_TOOL[tool]),
+  ];
   return toolResult(data);
 }
 

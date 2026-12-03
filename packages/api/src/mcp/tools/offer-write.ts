@@ -277,7 +277,7 @@ export const setServiceStates = defineTool({
   name: "set_service_states",
   title: "Activate, deactivate or delete services",
   description:
-    'Set services active, inactive or deleted, up to 10. Activating makes willy re-score leads in the background (rescoring: true) and freezes the service\'s text fields. Only a never-activated service can be deleted; deleting an activated service is refused (service_activated): set it inactive instead. Already in that state, or already deleted, answers unchanged (existed: false when the slug never existed). Example: { "items": [{ "slug": "soc2-prep", "to": "active" }] }.',
+    'Set services active, inactive or deleted, up to 10. Activating makes willy re-score leads in the background (rescoring: true) and freezes the service\'s text fields. Only a never-activated service can be deleted; deleting an activated service is refused (service_activated): set it inactive instead. Already in that state, or already deleted, answers unchanged (existed: false when there was nothing to delete: never existed or already deleted). Example: { "items": [{ "slug": "soc2-prep", "to": "active" }] }.',
   annotations: OFFER_WRITE,
   input: z.strictObject({
     items: z.array(StateItem).min(1).max(10).describe("the services and the state to set each to"),

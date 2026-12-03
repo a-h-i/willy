@@ -28,12 +28,20 @@ export const LeadIdInput = z
   .describe("the lead's company id or domain, from get_ready_leads or get_lead_context");
 
 /** A lead id's not_found refusal, listing the up to three leads whose company names come closest to it. */
-export async function leadNotFound(db: DbOrTx, leadId: string): Promise<ItemError> {
+export async function leadNotFound(
+  db: DbOrTx,
+  leadId: string,
+  tool: string,
+  example?: { items: object[] },
+): Promise<ItemError> {
   const candidates = await leadCandidates(db, leadId);
-  const hint =
-    candidates.length > 0
-      ? "did you mean one of these? Retry with its id"
-      : `lead ids come from get_ready_leads: get_ready_leads ${asJson({ q: leadId })}`;
+  const [first] = candidates;
+  const retry = example
+    ? { items: [{ ...example.items[0], leadId: first?.leadId }] }
+    : { leadIds: [first?.leadId] };
+  const hint = first
+    ? `did you mean one of these? retry ${tool} with its id, like ${tool} ${asJson(retry)}`
+    : `lead ids come from get_ready_leads: get_ready_leads ${asJson({ q: leadId })}`;
   return itemError("not_found", `no lead with id ${leadId}`, hint, { leadId, candidates });
 }
 
@@ -78,7 +86,7 @@ export async function eachItem<I, R extends object>(
 /** Saves each item at its lead through `eachItem` once every lead resolves in one query; an unknown lead is not_found for that item. */
 export async function saveEach<I extends { leadId: string }, R extends object>(
   ctx: ToolContext,
-  tool: string,
+  tool: { name: string; example: { items: object[] } },
   items: I[],
   save: (item: I, lead: ResolvedLead) => Promise<R | ItemError>,
 ): Promise<(R | ItemError)[]> {
@@ -88,12 +96,12 @@ export async function saveEach<I extends { leadId: string }, R extends object>(
   );
   return eachItem(
     ctx,
-    tool,
+    tool.name,
     items,
     (item) => ({ companyId: leads.get(item.leadId)?.companyId }),
     async (item) => {
       const lead = leads.get(item.leadId);
-      return lead ? save(item, lead) : leadNotFound(ctx.db, item.leadId);
+      return lead ? save(item, lead) : leadNotFound(ctx.db, item.leadId, tool.name, tool.example);
     },
   );
 }

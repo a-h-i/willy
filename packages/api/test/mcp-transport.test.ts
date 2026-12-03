@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
-import { users } from "../src/db/schema";
+import { companies, leads, users } from "../src/db/schema";
 import { createMcpToken, revokeMcpToken } from "../src/users/mcp-tokens";
-import { testApp } from "./helpers";
-import { callTool, LEGACY_REVISION, mcpRpc } from "./mcp-helpers";
+import { captureLogs, testApp } from "./helpers";
+import { callTool, LEGACY_REVISION, mcpRpc, seedService } from "./mcp-helpers";
 
 type Setup = Awaited<ReturnType<typeof testApp>>;
 
@@ -361,6 +361,72 @@ describe("the listed tools", () => {
     for (const tool of await listTools()) {
       expect(tool.description?.length ?? 0).toBeGreaterThan(0);
       expect(tool.description?.length ?? 0).toBeLessThanOrEqual(4_096);
+    }
+  });
+});
+
+describe("the bearer token in logs", () => {
+  test("a request that succeeds, one whose tool throws and one with a revoked token never log the token", async () => {
+    const logs = captureLogs();
+    setup = await testApp({ now: () => clock, logger: logs.logger });
+    db = setup.db;
+    const created = await createMcpToken(db, setup.user.id, "Logged", clock);
+    if (created === "name_taken") throw new Error("token name taken");
+    const revoked = await createMcpToken(db, setup.user.id, "Revoked", clock);
+    if (revoked === "name_taken") throw new Error("token name taken");
+    await revokeMcpToken(db, setup.user.id, revoked.id, clock);
+    await seedService(db, "pentest");
+    const [company] = await db
+      .insert(companies)
+      .values({ domain: "one.example", name: "One" })
+      .returning({ id: companies.id });
+    await db
+      .insert(leads)
+      .values({ companyId: company?.id as string, status: "new", statusAt: clock });
+    await db.execute(sql`
+      CREATE FUNCTION test_refuse_write() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'refused by test'; END $$`);
+    await db.execute(sql`
+      CREATE TRIGGER test_refuse_draft BEFORE INSERT ON drafts
+      FOR EACH ROW EXECUTE FUNCTION test_refuse_write()`);
+    try {
+      await mcpRpc(setup.anon, created.token, "tools/list");
+      const failed = await callTool(setup.anon, created.token, "save_drafts", {
+        items: [
+          {
+            leadId: "one.example",
+            serviceSlug: "pentest",
+            roleKind: "technical",
+            channels: { email: { subject: "Hi", body: "Body" } },
+          },
+        ],
+      });
+      expect(failed.text).toContain("no_contact");
+      const contact = await callTool(setup.anon, created.token, "save_contacts", {
+        items: [{ leadId: "one.example", name: "Ben", knownPersonally: true }],
+      });
+      const [saved] = contact.body.items as { contactId: string }[];
+      await callTool(setup.anon, created.token, "save_drafts", {
+        items: [
+          {
+            leadId: "one.example",
+            serviceSlug: "pentest",
+            roleKind: "technical",
+            contactId: saved?.contactId,
+            channels: { email: { subject: "Hi", body: "Body" } },
+          },
+        ],
+      });
+      await mcpRpc(setup.anon, revoked.token, "tools/list");
+    } finally {
+      await db.execute(sql`DROP TRIGGER test_refuse_draft ON drafts`);
+      await db.execute(sql`DROP FUNCTION test_refuse_write()`);
+    }
+
+    expect(logs.records().some((r) => r.msg === "mcp item failed")).toBe(true);
+    for (const line of logs.lines) {
+      expect(line).not.toContain(created.token);
+      expect(line).not.toContain(revoked.token);
     }
   });
 });

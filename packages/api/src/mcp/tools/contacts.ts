@@ -71,7 +71,7 @@ function refusal(item: ContactItem, outcome: Exclude<ContactSaveOutcome, { ok: t
       return itemError(
         "contact_needs_url",
         "a contact needs a URL or knownPersonally: true",
-        `add at least one URL where you found the person, or knownPersonally: true: save_contacts ${asJson({ items: [{ leadId: "<lead>", name: "…", addUrls: ["…"] }] })}`,
+        `add at least one URL where you found the person, or knownPersonally: true: save_contacts ${asJson({ items: [{ leadId: item.leadId, name: "…", addUrls: ["…"] }] })}`,
       );
     case "invalid":
       return invalidItem(outcome.issues, { name: "save_contacts", example: EXAMPLE });
@@ -98,26 +98,31 @@ export const saveContacts = defineTool({
   }),
   example: EXAMPLE,
   async handler({ items }, ctx) {
-    const saved = await saveEach(ctx, "save_contacts", items, async (item, lead) => {
-      const { leadId: _, ...save } = item;
-      const outcome = await saveContact(ctx.db, lead.companyId, save, ctx.actor, ctx.now);
-      if (!("ok" in outcome)) return refusal(item, outcome);
-      const { contact } = outcome;
-      return {
-        ok: true as const,
-        contactId: contact.id,
-        name: contact.name,
-        company: { name: lead.name, domain: lead.domain },
-        merged: outcome.merged,
-        unchanged: outcome.unchanged,
-        urls: contact.urls.map(({ url, kind, verified, scrape }) => ({
-          url,
-          kind,
-          verified,
-          scrape,
-        })),
-      };
-    });
+    const saved = await saveEach(
+      ctx,
+      { name: "save_contacts", example: EXAMPLE },
+      items,
+      async (item, lead) => {
+        const { leadId: _, ...save } = item;
+        const outcome = await saveContact(ctx.db, lead.companyId, save, ctx.actor, ctx.now);
+        if (!("ok" in outcome)) return refusal(item, outcome);
+        const { contact } = outcome;
+        return {
+          ok: true as const,
+          contactId: contact.id,
+          name: contact.name,
+          company: { name: lead.name, domain: lead.domain },
+          merged: outcome.merged,
+          unchanged: outcome.unchanged,
+          urls: contact.urls.map(({ url, kind, verified, scrape }) => ({
+            url,
+            kind,
+            verified,
+            scrape,
+          })),
+        };
+      },
+    );
     return toolResult({
       items: items.map(({ leadId }, ref) => ({ ref, leadId, ...saved[ref] })),
     });

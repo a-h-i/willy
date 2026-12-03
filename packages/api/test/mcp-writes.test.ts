@@ -4,9 +4,10 @@ import { eq, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import { companies, contactNameKeys, contacts, drafts, leads, services } from "../src/db/schema";
 import { saveContacts } from "../src/mcp/tools/contacts";
+import { saveDrafts } from "../src/mcp/tools/drafts-write";
 import { createMcpToken } from "../src/users/mcp-tokens";
 import { ACTIVATED, captureLogs, captureRefresh, testApp } from "./helpers";
-import { callTool, expectWithinBudget } from "./mcp-helpers";
+import { callTool, expectWithinBudget, seedFit, seedService } from "./mcp-helpers";
 
 type Setup = Awaited<ReturnType<typeof testApp>>;
 
@@ -123,6 +124,7 @@ describe("save_drafts", () => {
         addressee: { id: contactIds[i], name: "Biff Loman" },
         supersededDraftId: null,
         unchanged: false,
+        emailWords: 1,
       });
       expect(row?.via).toBe(TOKEN_NAME);
       expect(row?.authorId).toBe(setup.user.id);
@@ -548,7 +550,7 @@ describe("save_contacts", () => {
     });
 
     expect(itemsOf(result.body)[0]?.hint).toBe(
-      'add at least one URL where you found the person, or knownPersonally: true: save_contacts {"items":[{"leadId":"<lead>","name":"…","addUrls":["…"]}]}',
+      'add at least one URL where you found the person, or knownPersonally: true: save_contacts {"items":[{"leadId":"loman.example","name":"…","addUrls":["…"]}]}',
     );
   });
 
@@ -589,5 +591,78 @@ describe("save_contacts", () => {
 
     expect(result.isError).toBe(true);
     expect(result.body.error).toBe("too_many");
+  });
+});
+
+describe("save_drafts after the assistant's own contact changes", () => {
+  test("an assistant-added CTO becomes the technical slot's addressee and a draft saved without contactId reaches them", async () => {
+    const acme = await lead("acme.example");
+    await seedFit(db, acme, await seedService(db, "pentest"), 80, []);
+
+    const added = await call("save_contacts", {
+      items: [{ leadId: "acme.example", name: "Ada Cto", title: "CTO", addUrls: [LINKEDIN] }],
+    });
+    const adaId = itemsOf(added.body)[0]?.contactId;
+    const context = await call("get_lead_context", { leadIds: ["acme.example"] });
+    const slots = (context.body.leads as { slots: { suggested: Item[] } }[])[0]?.slots.suggested;
+    expect(slots?.[0]).toMatchObject({
+      roleKind: "technical",
+      addressee: { id: adaId, name: "Ada Cto" },
+    });
+
+    const saved = await call("save_drafts", {
+      items: [draftItem("acme.example", undefined, email("Hi", "Body"))],
+    });
+
+    expect(itemsOf(saved.body)[0]).toMatchObject({
+      ok: true,
+      addressee: { id: adaId, name: "Ada Cto" },
+    });
+    const [row] = await draftRows(acme);
+    expect(row?.contactId).toBe(adaId as string);
+  });
+
+  test("a re-save without contactId after the addressee was hidden is contact_hidden and saves nothing", async () => {
+    await service();
+    const one = await lead("one.example");
+    const biff = await contact(one, "Biff Loman");
+    await call("save_drafts", { items: [draftItem("one.example", biff, email("Hi", "Body"))] });
+    await db
+      .update(contacts)
+      .set({ hiddenAt: NOW, hiddenBy: setup.user.id })
+      .where(eq(contacts.id, biff));
+
+    const again = await call("save_drafts", {
+      items: [draftItem("one.example", undefined, email("Hi", "Other body"))],
+    });
+
+    const [item] = itemsOf(again.body);
+    expect(item).toMatchObject({ ok: false, error: "contact_hidden", contactId: biff });
+    expect(String(item?.hint)).toContain("pass contactId of a visible contact: get_lead_context");
+    expect(await draftRows(one)).toHaveLength(1);
+  });
+});
+
+describe("the not_found hint's example", () => {
+  const exampleOf = (hint: string, tool: string) =>
+    JSON.parse(hint.slice(hint.indexOf(`${tool} {`) + tool.length + 1));
+
+  test("on save_drafts and save_contacts is a call the tool's own schema accepts", async () => {
+    await service();
+    await lead("megacorp.example");
+
+    const drafted = await call("save_drafts", {
+      items: [draftItem("megacorp.com", undefined, email("Hi", "Body"))],
+    });
+    const contacted = await call("save_contacts", {
+      items: [{ leadId: "megacorp.com", name: "Ben", addUrls: [LINKEDIN] }],
+    });
+
+    const draftHint = String(itemsOf(drafted.body)[0]?.hint);
+    const contactHint = String(itemsOf(contacted.body)[0]?.hint);
+    expect(saveDrafts.input.safeParse(exampleOf(draftHint, "save_drafts")).success).toBe(true);
+    expect(saveContacts.input.safeParse(exampleOf(contactHint, "save_contacts")).success).toBe(
+      true,
+    );
   });
 });

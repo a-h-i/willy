@@ -70,7 +70,7 @@ async function refusal(
   const lead = item.leadId;
   switch (outcome.error) {
     case "not_found":
-      if (outcome.what === "lead") return await leadNotFound(db, lead);
+      if (outcome.what === "lead") return await leadNotFound(db, lead, "save_drafts", EXAMPLE);
       return itemError(
         "not_found",
         `no service with slug ${item.serviceSlug}`,
@@ -87,6 +87,13 @@ async function refusal(
         "no_contact",
         "no addressee: no contactId was given, the slot has no draft yet, and the slot has no proposed addressee (no visible contact of this role, or the service does not pass for this lead)",
         `pass contactId of a contact in get_lead_context ${asJson({ leadIds: [lead] })}, or add the person first: save_contacts ${asJson({ items: [{ leadId: lead, name: "…", addUrls: ["…"] }] })}`,
+      );
+    case "contact_hidden":
+      return itemError(
+        "contact_hidden",
+        "a team member hid the draft's current addressee",
+        `pass contactId of a visible contact: get_lead_context ${asJson({ leadIds: [lead] })}`,
+        { contactId: outcome.contactId },
       );
     case "too_large":
       return itemError(
@@ -120,21 +127,27 @@ export const saveDrafts = defineTool({
   }),
   example: EXAMPLE,
   async handler({ items }, ctx) {
-    const saved = await saveEach(ctx, "save_drafts", items, async (item, lead) => {
-      const { leadId: _, ...save } = item;
-      const outcome = await saveDraft(ctx.db, lead.companyId, save, ctx.actor, ctx.now);
-      if (!("ok" in outcome)) return await refusal(ctx.db, item, outcome);
-      const { draft } = outcome;
-      return {
-        ok: true as const,
-        draftId: draft.id,
-        company: { name: lead.name, domain: lead.domain },
-        service: draft.service,
-        addressee: { id: draft.contact.id, name: draft.contact.name },
-        supersededDraftId: outcome.supersededId,
-        unchanged: outcome.unchanged,
-      };
-    });
+    const saved = await saveEach(
+      ctx,
+      { name: "save_drafts", example: EXAMPLE },
+      items,
+      async (item, lead) => {
+        const { leadId: _, ...save } = item;
+        const outcome = await saveDraft(ctx.db, lead.companyId, save, ctx.actor, ctx.now);
+        if (!("ok" in outcome)) return await refusal(ctx.db, item, outcome);
+        const { draft } = outcome;
+        return {
+          ok: true as const,
+          draftId: draft.id,
+          company: { name: lead.name, domain: lead.domain },
+          service: draft.service,
+          addressee: { id: draft.contact.id, name: draft.contact.name },
+          supersededDraftId: outcome.supersededId,
+          unchanged: outcome.unchanged,
+          emailWords: draft.emailWords,
+        };
+      },
+    );
     return toolResult({
       items: items.map(({ leadId, serviceSlug, roleKind }, ref) => ({
         ref,

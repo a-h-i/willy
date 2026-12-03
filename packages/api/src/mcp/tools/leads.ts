@@ -86,10 +86,17 @@ const wrapCursor = (inner: string, filters: Filters) =>
 export const getReadyLeads = defineTool({
   name: "get_ready_leads",
   title: "Ready leads",
-  description: `List the Ready leads — the companies willy rates best for our services — best first, as the board's Ready column shows them. Use it to pick leads to draft for. Each lead: leadId (its company id; the domain works too, in every tool), name, domain, score with its breakdown in one line, top service and its fit, the one-line reason, and its drafts (missing, outdated, current, no longer suggested, last saved). Filters work as on the board: q searches name and domain; services takes service slugs (the lead's top service is one of them); sources takes source ids from get_offer. Pages: limit (default 20, at most 25) and nextCursor; a cursor works only with the filters it came with. Not for a lead you already know (get_lead_brief) or for working on one (get_lead_context). Example: { "services": ["pentest"], "limit": 10 }.`,
+  description: `List the Ready leads — the companies willy rates best for our services — best first, as the board's Ready column shows them. Use it to pick leads to draft for. Each lead: leadId (its company id; the domain works too, in every tool), name, domain, score with its breakdown in one line, top service and its fit, the one-line reason, and its drafts (missing, outdated, current, no longer suggested, last saved). Filters work as on the board: q is a plain substring match on name and domain (for a name that may be misspelled, pass it to get_lead_brief as a leadId: its not_found lists the closest leads); services takes service slugs (the lead's top service is one of them); sources takes source ids from get_offer. Pages: limit (default 20, at most 25) and nextCursor; a cursor works only with the filters it came with. Not for a lead you already know (get_lead_brief) or for working on one (get_lead_context). Example: { "services": ["pentest"], "limit": 10 }.`,
   annotations: READ_ONLY,
   input: z.strictObject({
-    q: z.string().trim().max(200).optional().describe("text to find in a company's name or domain"),
+    q: z
+      .string()
+      .trim()
+      .max(200)
+      .optional()
+      .describe(
+        "a plain substring match on a company's name or domain; for a possibly misspelled name use get_lead_brief, whose not_found lists the closest leads",
+      ),
     services: z
       .array(ServiceSlugSchema)
       .max(READY_FILTER_MAX)
@@ -177,7 +184,7 @@ export const getLeadBrief = defineTool({
     for (const leadId of leadIds) {
       const card = byId.get(resolved.get(leadId)?.companyId ?? "");
       if (!card) {
-        leads.push(await leadNotFound(db, leadId));
+        leads.push(await leadNotFound(db, leadId, "get_lead_brief"));
         continue;
       }
       const labels = (industries.get(card.companyId) ?? []).map((tag) => tag.label);

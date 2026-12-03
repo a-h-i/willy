@@ -196,7 +196,7 @@ describe("get_offer", () => {
         what: "over_budget",
         chars: expect.any(Number),
         budget: 40_000,
-        rest: "ask for fewer items in one call",
+        rest: expect.stringContaining("without includeInactive"),
       },
     ]);
   });

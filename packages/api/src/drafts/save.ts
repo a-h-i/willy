@@ -36,6 +36,7 @@ export type DraftSaveOutcome =
   | { error: "not_found"; what: "lead" | "service" }
   | { error: "contact_not_of_lead" }
   | { error: "no_contact" }
+  | { error: "contact_hidden"; contactId: string }
   | { error: "too_large"; bytes: number }
   | { error: "invalid"; issues: Issue[] };
 
@@ -118,6 +119,13 @@ async function write(
         isNull(drafts.supersededAt),
       ),
     );
+  if (save.contactId === undefined && stored) {
+    const [addressee] = await tx
+      .select({ hiddenAt: contacts.hiddenAt })
+      .from(contacts)
+      .where(eq(contacts.id, stored.contactId));
+    if (addressee?.hiddenAt) return { error: "contact_hidden", contactId: stored.contactId };
+  }
   const contactId =
     save.contactId ??
     stored?.contactId ??

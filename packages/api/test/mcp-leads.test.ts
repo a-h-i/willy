@@ -484,7 +484,9 @@ describe("get_lead_brief", () => {
       domain: "megacorp.example",
     });
     expect(misspelled?.candidates.map((c) => c.leadId).slice(0, 2)).toEqual([megacorp, weaker]);
-    expect(misspelled?.hint).toContain("did you mean one of these? Retry with its id");
+    expect(misspelled?.hint).toBe(
+      `did you mean one of these? retry get_lead_brief with its id, like get_lead_brief ${JSON.stringify({ leadIds: [megacorp] })}`,
+    );
     expect(acme?.candidates).toHaveLength(3);
     expect(acme?.candidates.every((c) => c.name.startsWith("Acme"))).toBe(true);
   });

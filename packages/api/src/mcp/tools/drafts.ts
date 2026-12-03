@@ -254,7 +254,7 @@ export const getDrafts = defineTool({
       const found: ResolvedLead[] = [];
       for (const leadId of leadIds) {
         const lead = resolved.get(leadId);
-        if (!lead) notFound.push(await leadNotFound(db, leadId));
+        if (!lead) notFound.push(await leadNotFound(db, leadId, "get_drafts"));
         else if (!found.some((f) => f.companyId === lead.companyId)) found.push(lead);
       }
       selected = await currentOfLeads(db, found, now);
