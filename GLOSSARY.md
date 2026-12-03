@@ -55,6 +55,9 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 
 - **Draft**: outreach text for one contact about one service, in email and LinkedIn channels; every save is a new version with its author and via.
 - **Draft slot**: a lead × contact role × service; it holds a draft's versions, one current.
+- **Passing service**: an active service whose current fit counts in ranking and reaches the ranking cutoff: the fit that puts a lead in Ready.
+- **Suggested slot**: a role with a visible contact × a passing service of a prospect, with its proposed addressee.
+- **Outdated draft**: a current version written before a newer fit, a change to Who we are, its profiles, or its contact (edited or hidden); information, never a block.
 
 ## Insights
 

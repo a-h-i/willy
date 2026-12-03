@@ -70,3 +70,41 @@ export type DraftSaveResult = z.infer<typeof DraftSaveResultSchema>;
 
 export const DraftVersionsSchema = pageSchema(DraftViewSchema);
 export type DraftVersions = z.infer<typeof DraftVersionsSchema>;
+
+export const OutdatedReasonSchema = z.enum([
+  "newer_fit",
+  "fit_arrived",
+  "who_we_are_changed",
+  "profile_changed",
+  "profile_removed",
+  "profile_linked",
+  "contact_changed",
+  "contact_hidden",
+]);
+export type OutdatedReason = z.infer<typeof OutdatedReasonSchema>;
+
+/** Where a slot stands: nothing written, a current version, or a current version written before something changed. */
+export const SlotStateSchema = z.enum(["missing", "current", "outdated"]);
+export type SlotState = z.infer<typeof SlotStateSchema>;
+
+export const SlotViewSchema = z.object({
+  service: z.object({
+    slug: z.string(),
+    name: z.string(),
+    fitScore: z.number().int().nullable(),
+    passing: z.boolean(),
+  }),
+  roleKind: ContactRoleSchema,
+  addressee: z.object({ id: z.uuid(), name: z.string() }).nullable(),
+  state: SlotStateSchema,
+  outdated: z.array(OutdatedReasonSchema),
+  current: DraftViewSchema.nullable(),
+  versions: z.number().int(),
+});
+export type SlotView = z.infer<typeof SlotViewSchema>;
+
+export const LeadSlotsSchema = z.object({
+  suggested: z.array(SlotViewSchema),
+  noLongerSuggested: z.array(SlotViewSchema),
+});
+export type LeadSlots = z.infer<typeof LeadSlotsSchema>;

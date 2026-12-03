@@ -200,9 +200,13 @@ export async function saveDraft(
   return { ok: true, draft, supersededId: written.supersededId, unchanged: written.unchanged };
 }
 
-/** The drafts matching `where` as views, newest first by seq. */
-async function draftViews(db: DbOrTx, where: SQL | undefined, limit: number): Promise<DraftView[]> {
-  const rows = await db
+/** The drafts matching `where` as views, newest first by seq, all of them without a limit. */
+export async function draftViews(
+  db: DbOrTx,
+  where: SQL | undefined,
+  limit?: number,
+): Promise<DraftView[]> {
+  const query = db
     .select({
       draft: drafts,
       service: { slug: services.slug, name: services.name },
@@ -217,7 +221,8 @@ async function draftViews(db: DbOrTx, where: SQL | undefined, limit: number): Pr
     .leftJoin(fits, eq(fits.id, drafts.fitId))
     .where(where)
     .orderBy(desc(drafts.seq))
-    .limit(limit);
+    .$dynamic();
+  const rows = await (limit === undefined ? query : query.limit(limit));
   return rows.map(({ draft, service, contact, author, fit }) => ({
     id: draft.id,
     seq: draft.seq,

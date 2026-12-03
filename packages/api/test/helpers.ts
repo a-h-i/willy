@@ -12,6 +12,7 @@ import {
 } from "@willy/shared";
 import { createLogger, type Logger, silentLogger } from "@willy/shared/log";
 import { and, desc, eq, sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import postgres from "postgres";
 import { createApp } from "../src/app";
@@ -21,6 +22,7 @@ import type { SignInThrottle } from "../src/auth/throttle";
 import { lockCompany } from "../src/companies/lock";
 import { type NatsConfig, webOrigin } from "../src/config";
 import { createDb, type Db } from "../src/db/client";
+import * as schema from "../src/db/schema";
 import { companies, fits, services, sessions, users } from "../src/db/schema";
 import { enqueueStep } from "../src/flows/enqueue";
 import { type IssueRecorder, noIssues } from "../src/issues/record";
@@ -230,6 +232,28 @@ export function testDb(): Promise<Db> {
     return db;
   })();
   return migrated;
+}
+
+/** A test database whose `count()` is the statements run on it since the last `reset()`. */
+export async function countingDb() {
+  await testDb();
+  let statements = 0;
+  const db = drizzle(postgres(TEST_URL, { max: 1, onnotice: () => {} }), {
+    schema,
+    logger: {
+      logQuery: () => {
+        statements += 1;
+      },
+    },
+  }) as unknown as Db;
+  return {
+    db,
+    count: () => statements,
+    reset: () => {
+      statements = 0;
+    },
+    close: () => db.$client.end(),
+  };
 }
 
 /** A database handle whose pool is already closed, so every query fails. */

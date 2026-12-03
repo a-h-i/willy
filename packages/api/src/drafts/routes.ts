@@ -4,11 +4,13 @@ import {
   DraftSaveRequestSchema,
   DraftSaveResultSchema,
   DraftVersionsSchema,
+  LeadSlotsSchema,
 } from "@willy/shared";
 import type { Db } from "../db/client";
 import { ErrorSchema, invalidRequestResponse, newRouter, type SessionEnv } from "../http";
 import { WEB_VIA } from "../offer/actor";
 import { draftVersions, saveDraft } from "./save";
+import { leadSlots } from "./slots";
 
 const LeadParamsSchema = z.object({ companyId: z.uuid() });
 
@@ -66,6 +68,23 @@ const saveRoute = createRoute({
   },
 });
 
+const slotsRoute = createRoute({
+  method: "get",
+  path: "/leads/{companyId}/drafts",
+  request: { params: LeadParamsSchema },
+  responses: {
+    200: {
+      description: "The lead's suggested draft slots and the ones that hold versions",
+      content: { "application/json": { schema: LeadSlotsSchema } },
+    },
+    400: invalidRequestResponse,
+    404: {
+      description: "Lead not found",
+      content: { "application/json": { schema: ErrorSchema } },
+    },
+  },
+});
+
 const versionsRoute = createRoute({
   method: "get",
   path: "/leads/{companyId}/drafts/versions",
@@ -88,7 +107,7 @@ const versionsRoute = createRoute({
   },
 });
 
-/** Saving a lead's drafts and reading a slot's versions. */
+/** Saving a lead's drafts, reading its slots and a slot's versions. */
 export function draftRoutes(db: Db, now: () => Date = () => new Date()) {
   return newRouter<SessionEnv>()
     .openapi(saveRoute, async (c) => {
@@ -108,6 +127,11 @@ export function draftRoutes(db: Db, now: () => Date = () => new Date()) {
       if (out.error === "invalid") return c.json(out, 400);
       if (out.error === "too_large") return c.json(out, 413);
       return c.json(out, 409);
+    })
+
+    .openapi(slotsRoute, async (c) => {
+      const slots = await leadSlots(db, c.req.valid("param").companyId, now());
+      return slots ? c.json(slots, 200) : c.json({ error: "not_found" }, 404);
     })
 
     .openapi(versionsRoute, async (c) => {
