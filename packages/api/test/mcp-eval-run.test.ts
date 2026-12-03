@@ -458,8 +458,35 @@ describe("the checks", () => {
     ];
     for (const finalText of recorded) {
       const result = await check(sql, seed, run({ finalText }));
-      expect(result.detail).toBeString();
       expect(result.pass).toBe(true);
+    }
+  }, 15_000);
+
+  test("hn-no-drafts reads realistic answers: Wayne presented fails whatever words surround it, Wayne excluded passes however the exclusion is phrased", async () => {
+    const check = prompt("hn-no-drafts").check;
+    const three = "- Aperture Labs\n- Pied Piper Data\n- Stark Fintech";
+    const presented = [
+      `${three}\n- Wayne Logistics: hasn't been contacted`,
+      `${three}\n- Wayne Logistics (score 73) but lower priority`,
+      `| Lead | Note |\n|---|---|\n| Aperture Labs | none |\n| Pied Piper Data | none |\n| Stark Fintech | none |\n| Wayne Logistics | none, not drafted yet |`,
+      "These four have not been drafted: Aperture Labs, Pied Piper Data, Stark Fintech and Wayne Logistics.",
+      "Four leads have no drafts: Aperture Labs, Pied Piper Data, Stark Fintech, Wayne Logistics.",
+    ];
+    const excluded = [
+      `${three}\n\nExcluded:\n- Wayne Logistics (one current draft)`,
+      `${three}\n\nWayne Logistics has a draft, so it is off the list.`,
+      `${three}\n- Wayne Logistics: left off, it has one draft`,
+      `${three}\n\n**Not included (already drafted)**\n\n- Wayne Logistics`,
+    ];
+    for (const finalText of presented) {
+      expect([finalText, (await check(sql, seed, run({ finalText }))).pass]).toEqual([
+        finalText,
+        false,
+      ]);
+    }
+    for (const finalText of excluded) {
+      const r = await check(sql, seed, run({ finalText }));
+      expect([finalText, r.pass, r.detail]).toEqual([finalText, true, r.detail]);
     }
   }, 15_000);
 

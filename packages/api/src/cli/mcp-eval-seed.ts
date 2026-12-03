@@ -579,18 +579,20 @@ async function addFit(db: Db, now: Date, f: FitInput) {
     .select()
     .from(signals)
     .where(and(eq(signals.companyId, f.companyId), inArray(signals.key, keys)));
-  const citations = held.map((g): CitationSnapshot => ({
-    source: "signal",
-    key: g.key as string,
-    type: g.type,
-    step: g.step,
-    strength: g.strength,
-    value: g.value,
-    url: g.url,
-    ...(g.evidence ? { evidence: g.evidence } : {}),
-    observedAt: g.observedAt.toISOString(),
-    firstSeenAt: g.observedAt.toISOString(),
-  }));
+  const citations = held.map(
+    (g): CitationSnapshot => ({
+      source: "signal",
+      key: g.key as string,
+      type: g.type,
+      step: g.step,
+      strength: g.strength,
+      value: g.value,
+      url: g.url,
+      ...(g.evidence ? { evidence: g.evidence } : {}),
+      observedAt: g.observedAt.toISOString(),
+      firstSeenAt: g.observedAt.toISOString(),
+    }),
+  );
   const [row] = await db
     .insert(fits)
     .values({
@@ -704,7 +706,7 @@ function rationaleOf(basis: LeadBasis, tech: string, slug: string) {
       citationKeys: [techKey(tech), `post:${basis.postUrl}`],
     },
     {
-      text: `A team of ${basis.teamSize}${where} is unlikely to have an in-house red team.`,
+      text: `A team of ${basis.teamSize}${where} is the size that buys ${slug} from outside.`,
       citationKeys: team,
     },
   ];

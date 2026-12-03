@@ -306,6 +306,28 @@ describe("services section", () => {
     expect(call.json.basedOn).toBe(loaded.updatedAt);
   });
 
+  test("a rename to a taken name shows under the Name field and keeps the edit open", async () => {
+    const message = "Another service has this name; choose a new name.";
+    const fake = fakeServices({
+      $get: mock(async () => reply(200, [service()])),
+      ":slug": {
+        $patch: mock(async () =>
+          reply(400, { error: "invalid_request", issues: [{ path: ["name"], message }] }),
+        ),
+        $delete: mock(async () => reply(204)),
+      },
+    });
+    renderWithClient(<ServicesSection />, fake);
+    const user = userEvent.setup();
+
+    const panel = await startEdit(user, "Web design");
+    await user.type(panel.getByLabelText("Name"), " two");
+    await user.click(panel.getByRole("button", { name: "Save" }));
+
+    expect(await panel.findByText(message)).toBeTruthy();
+    expect(panel.getByLabelText("Name").getAttribute("aria-invalid")).toBe("true");
+  });
+
   test("a changed_since reply names who changed the service and Reload keeps the typed pitch", async () => {
     const fresh = service({
       name: "Web studio",

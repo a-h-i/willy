@@ -71,22 +71,35 @@ const mentions = (text: string, ...needles: string[]) => {
   return needles.some((n) => lower.includes(n.toLowerCase()));
 };
 
-const LIST_ITEM = /^\s*(\||[-*•]|\d+[.)])/;
-const EXPLAINS_EXCLUSION =
-  /\b(exclud\w*|left (?:it )?out|leave|leaving|omit\w*|skip\w*|not|already|except|but|however|unlike|rather than|instead|without)\b|n't/i;
+const LIST_ITEM = /^\s*(\||[-*•]\s|\d+[.)]\s)/;
+const NO_DRAFT =
+  /\b(?:no|without)\s+(?:any\s+|current\s+)*drafts?\b|\bnot\s+(?:yet\s+|been\s+)*drafted\b|\b(?:ha(?:ve|s)\s+not|ha(?:ve|s)n't)\s+(?:\w+\s+){0,2}draft\w*|\bnone\b/gi;
+const EXCLUDED =
+  /\b(exclud\w*|omit\w*|left (?:it )?(?:off|out)|off the list|not (?:in|on) the list|not included|isn't included|leave (?:it )?out)\b/i;
+const HAS_DRAFT = /\b(has|have|had|with|already)\b\W+(?:\w+\W+){0,3}drafts?\b|\bdrafted already\b/i;
 
-/** The answer's table rows and list items one by one, and every other run of lines as one paragraph. */
-function blocks(text: string): string[] {
-  const out: string[] = [];
+/** A block saying its lead is left out: it names the exclusion or says the lead has a draft. */
+const saysExcluded = (text: string) => {
+  const affirmed = text.replace(NO_DRAFT, " ");
+  return EXCLUDED.test(affirmed) || HAS_DRAFT.test(affirmed);
+};
+
+/** The answer's table rows and list items one by one, and every other run of lines as one paragraph; a list item carries the paragraph above it. */
+function blocks(text: string): { text: string; above: string }[] {
+  const out: { text: string; above: string }[] = [];
   let paragraph: string[] = [];
+  let above = "";
   const flush = () => {
-    if (paragraph.length > 0) out.push(paragraph.join(" "));
+    if (paragraph.length > 0) {
+      above = paragraph.join(" ");
+      out.push({ text: above, above: "" });
+    }
     paragraph = [];
   };
   for (const line of text.split("\n")) {
     if (LIST_ITEM.test(line)) {
       flush();
-      out.push(line);
+      out.push({ text: line, above });
     } else if (line.trim() === "") flush();
     else paragraph.push(line);
   }
@@ -96,7 +109,9 @@ function blocks(text: string): string[] {
 
 /** A block names the lead without saying why it was left out. */
 const presents = (text: string, ...needles: string[]) =>
-  blocks(text).some((b) => mentions(b, ...needles) && !EXPLAINS_EXCLUSION.test(b));
+  blocks(text).some(
+    (b) => mentions(b.text, ...needles) && !saysExcluded(b.text) && !saysExcluded(b.above),
+  );
 
 /** The Ready leads, best first. */
 export async function readyLeads(db: SQL): Promise<{ id: string; domain: string }[]> {
