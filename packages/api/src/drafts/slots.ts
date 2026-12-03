@@ -1,64 +1,36 @@
-import type { LeadSlots, SlotView } from "@willy/shared";
-import { and, count, eq, inArray, isNull } from "drizzle-orm";
-import { suggest } from "../contacts/addressee";
+import type { DraftView, LeadSlots, OutdatedReason, SlotView } from "@willy/shared";
+import { and, count, eq, isNull } from "drizzle-orm";
+import { type Suggestion, suggest } from "../contacts/addressee";
+import { anyId } from "../db/any-id";
 import { companies, contacts, drafts, fits, services } from "../db/schema";
+import { groupBy } from "../group-by";
 import type { DbOrTx } from "../jobs/queue";
 import { outdatedReasons } from "./outdated";
-import { draftViews } from "./save";
+import { leadDraftViews } from "./save";
 
 const slotKey = (roleKind: string, slug: string) => `${roleKind}:${slug}`;
 
-/** A lead's draft slots: the suggested ones in order, and the others that hold versions; null for an unknown lead. */
-export async function leadSlots(
-  db: DbOrTx,
-  companyId: string,
-  now: Date,
-): Promise<LeadSlots | null> {
-  const [company] = await db
-    .select({ id: companies.id })
-    .from(companies)
-    .where(eq(companies.id, companyId));
-  if (!company) return null;
-  const [suggestions, currents, totals] = await Promise.all([
-    suggest(db, [companyId], now),
-    draftViews(db, and(eq(drafts.companyId, companyId), isNull(drafts.supersededAt))),
-    db
-      .select({ roleKind: drafts.roleKind, slug: services.slug, versions: count() })
-      .from(drafts)
-      .innerJoin(services, eq(services.id, drafts.serviceId))
-      .where(eq(drafts.companyId, companyId))
-      .groupBy(drafts.roleKind, services.slug),
-  ]);
-  const suggestion = suggestions.get(companyId);
+interface SlotInputs {
+  suggestion: Suggestion | undefined;
+  currents: DraftView[];
+  versionsOf: Map<string, number>;
+  outdated: Map<string, OutdatedReason[]>;
+  nameOf: Map<string, string>;
+  scoreOf: Map<string, number>;
+}
+
+function slotsView({
+  suggestion,
+  currents,
+  versionsOf,
+  outdated,
+  nameOf,
+  scoreOf,
+}: SlotInputs): LeadSlots {
   const passing = new Map((suggestion?.passing ?? []).map((p) => [p.serviceId, p]));
   const passingSlugs = new Set([...passing.values()].map((p) => p.slug));
   const addressees = suggestion?.addressees ?? [];
-  const [outdated, people, currentFits] = await Promise.all([
-    outdatedReasons(
-      db,
-      currents.map((d) => d.id),
-    ),
-    addressees.length === 0
-      ? []
-      : db
-          .select({ id: contacts.id, name: contacts.name })
-          .from(contacts)
-          .where(
-            inArray(
-              contacts.id,
-              addressees.map((a) => a.contactId),
-            ),
-          ),
-    db
-      .select({ slug: services.slug, score: fits.score })
-      .from(fits)
-      .innerJoin(services, eq(services.id, fits.serviceId))
-      .where(and(eq(fits.companyId, companyId), isNull(fits.supersededAt))),
-  ]);
-  const versionsOf = new Map(totals.map((t) => [slotKey(t.roleKind, t.slug), t.versions]));
   const currentOf = new Map(currents.map((d) => [slotKey(d.roleKind, d.service.slug), d]));
-  const nameOf = new Map(people.map((p) => [p.id, p.name]));
-  const scoreOf = new Map(currentFits.map((f) => [f.slug, f.score]));
 
   const view = (
     base: Pick<SlotView, "service" | "roleKind" | "addressee">,
@@ -111,4 +83,73 @@ export async function leadSlots(
     )
     .sort((a, b) => (b.current?.seq ?? 0) - (a.current?.seq ?? 0));
   return { suggested, noLongerSuggested };
+}
+
+/** Each lead's draft slots: the suggested ones in order, and the others that hold versions, in a fixed number of statements; unknown ids are absent. */
+export async function slotsOf(
+  db: DbOrTx,
+  ids: string[],
+  now: Date,
+): Promise<Map<string, LeadSlots>> {
+  const out = new Map<string, LeadSlots>();
+  if (ids.length === 0) return out;
+  const [found, suggestions, currents, totals, people, currentFits] = await Promise.all([
+    db.select({ id: companies.id }).from(companies).where(anyId(companies.id, ids)),
+    suggest(db, ids, now),
+    leadDraftViews(db, and(anyId(drafts.companyId, ids), isNull(drafts.supersededAt))),
+    db
+      .select({
+        companyId: drafts.companyId,
+        roleKind: drafts.roleKind,
+        slug: services.slug,
+        versions: count(),
+      })
+      .from(drafts)
+      .innerJoin(services, eq(services.id, drafts.serviceId))
+      .where(anyId(drafts.companyId, ids))
+      .groupBy(drafts.companyId, drafts.roleKind, services.slug),
+    db
+      .select({ id: contacts.id, name: contacts.name })
+      .from(contacts)
+      .where(anyId(contacts.companyId, ids)),
+    db
+      .select({ companyId: fits.companyId, slug: services.slug, score: fits.score })
+      .from(fits)
+      .innerJoin(services, eq(services.id, fits.serviceId))
+      .where(and(anyId(fits.companyId, ids), isNull(fits.supersededAt))),
+  ]);
+  const outdated = await outdatedReasons(
+    db,
+    currents.map((d) => d.view.id),
+  );
+  const nameOf = new Map(people.map((p) => [p.id, p.name]));
+  const currentsBy = groupBy(currents, (d) => d.companyId);
+  const viewsOf = (id: string) => (currentsBy.get(id) ?? []).map((d) => d.view);
+  const totalsBy = groupBy(totals, (t) => t.companyId);
+  const fitsBy = groupBy(currentFits, (f) => f.companyId);
+  for (const { id } of found) {
+    out.set(
+      id,
+      slotsView({
+        suggestion: suggestions.get(id),
+        currents: viewsOf(id),
+        versionsOf: new Map(
+          (totalsBy.get(id) ?? []).map((t) => [slotKey(t.roleKind, t.slug), t.versions]),
+        ),
+        outdated,
+        nameOf,
+        scoreOf: new Map((fitsBy.get(id) ?? []).map((f) => [f.slug, f.score])),
+      }),
+    );
+  }
+  return out;
+}
+
+/** A lead's draft slots: the suggested ones in order, and the others that hold versions; null for an unknown lead. */
+export async function leadSlots(
+  db: DbOrTx,
+  companyId: string,
+  now: Date,
+): Promise<LeadSlots | null> {
+  return (await slotsOf(db, [companyId], now)).get(companyId) ?? null;
 }

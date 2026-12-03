@@ -206,6 +206,15 @@ export async function draftViews(
   where: SQL | undefined,
   limit?: number,
 ): Promise<DraftView[]> {
+  return (await leadDraftViews(db, where, limit)).map((d) => d.view);
+}
+
+/** The drafts matching `where` as views with their lead's id, newest first by seq. */
+export async function leadDraftViews(
+  db: DbOrTx,
+  where: SQL | undefined,
+  limit?: number,
+): Promise<{ companyId: string; view: DraftView }[]> {
   const query = db
     .select({
       draft: drafts,
@@ -224,19 +233,22 @@ export async function draftViews(
     .$dynamic();
   const rows = await (limit === undefined ? query : query.limit(limit));
   return rows.map(({ draft, service, contact, author, fit }) => ({
-    id: draft.id,
-    seq: draft.seq,
-    service,
-    roleKind: draft.roleKind,
-    contact,
-    channels: draft.channels,
-    author,
-    via: draft.via,
-    model: draft.model,
-    fit: fit ? { id: fit.id, score: fit.score, at: fit.at.toISOString() } : null,
-    createdAt: draft.createdAt.toISOString(),
-    supersededAt: draft.supersededAt?.toISOString() ?? null,
-    basedOnId: draft.basedOnId,
+    companyId: draft.companyId,
+    view: {
+      id: draft.id,
+      seq: draft.seq,
+      service,
+      roleKind: draft.roleKind,
+      contact,
+      channels: draft.channels,
+      author,
+      via: draft.via,
+      model: draft.model,
+      fit: fit ? { id: fit.id, score: fit.score, at: fit.at.toISOString() } : null,
+      createdAt: draft.createdAt.toISOString(),
+      supersededAt: draft.supersededAt?.toISOString() ?? null,
+      basedOnId: draft.basedOnId,
+    },
   }));
 }
 

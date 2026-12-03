@@ -1,15 +1,18 @@
 import type {
+  CompanyFacts,
   Factor,
   LeadDetail,
+  LeadFit,
   LeadStatus,
   RuleMatchView,
   RuleMissView,
+  ServiceEvaluationView,
   Signal,
   StatusReason,
 } from "@willy/shared";
 import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { companyDetail, signalFromRow } from "../companies/detail";
-import type { Db } from "../db/client";
+import { anyId } from "../db/any-id";
 import {
   type CitationSnapshot,
   type FitSentence,
@@ -23,10 +26,11 @@ import {
   signalFlags,
   signals,
 } from "../db/schema";
+import { groupBy } from "../group-by";
 import { leadIndustries } from "../industry/read";
 import type { DbOrTx } from "../jobs/queue";
 import { getLeadSettings, getRankingWeights } from "../settings/repo";
-import { assess, attachLabels, type CompanyData, loadCompanies } from "./assess";
+import { type Assessment, assess, attachLabels, type CompanyData, loadCompanies } from "./assess";
 import { contactedFits, snapshotView } from "./fit-history";
 import { lifecycleSegments } from "./history";
 import { probablyColdSql } from "./lists";
@@ -56,6 +60,8 @@ export interface FeedbackContext {
 function statusOf(data: CompanyData): { status: LeadStatus; reason: StatusReason } {
   return { status: data.stored.status, reason: data.stored.reason };
 }
+
+type ServiceRow = typeof services.$inferSelect;
 
 interface DetailContext {
   data: CompanyData;
@@ -110,17 +116,140 @@ function missViews(result: RuleResult, ctx: DetailContext): RuleMissView[] {
   });
 }
 
+/** A lead's facts, current fits and rule evaluations as the Lead page shows them, with its flagged signal keys; `contactedAt` is left empty. */
+export interface LeadEvaluation {
+  facts: CompanyFacts;
+  fits: LeadFit[];
+  evaluations: ServiceEvaluationView[];
+  flagged: Set<string>;
+}
+
+interface Evaluated {
+  data: CompanyData;
+  assessment: Assessment;
+  evaluation: LeadEvaluation;
+}
+
+const bySlug = (x: { serviceSlug: string }, y: { serviceSlug: string }) =>
+  x.serviceSlug.localeCompare(y.serviceSlug);
+
+function evaluationOf(
+  data: CompanyData,
+  a: Assessment,
+  serviceOf: Map<string, ServiceRow>,
+  ctx: DetailContext,
+  totalOf: Map<string, number>,
+): LeadEvaluation {
+  const fitViews = data.fits.flatMap((fit): LeadFit[] => {
+    const service = serviceOf.get(fit.serviceId);
+    const state = a.fitStates.find((s) => s.serviceId === fit.serviceId);
+    return service && state
+      ? [
+          {
+            serviceSlug: service.slug,
+            serviceName: service.name,
+            total: totalOf.get(fit.serviceId) ?? 1,
+            rulesPass: state.rulesPass,
+            ranks: state.ranks,
+            latest: { ...snapshotView(fit), contactedAt: [] },
+          },
+        ]
+      : [];
+  });
+  const evaluations = data.results.flatMap((result): ServiceEvaluationView[] => {
+    const service = serviceOf.get(result.serviceId);
+    return service
+      ? [
+          {
+            serviceSlug: service.slug,
+            serviceName: service.name,
+            score: result.score,
+            threshold: service.llmThreshold,
+            passed: result.passed,
+            disqualified: result.disqualified,
+            matches: matchViews(result, ctx),
+            misses: missViews(result, ctx),
+          },
+        ]
+      : [];
+  });
+  return {
+    facts: data.facts,
+    fits: fitViews.sort(bySlug),
+    evaluations: evaluations.sort(bySlug),
+    flagged: data.flagged,
+  };
+}
+
+/** The leads' stored data, assessment and Lead page evaluation, with the weights and catalog they were read with, in a fixed number of statements. */
+async function evaluate(db: DbOrTx, ids: string[], now: Date) {
+  const [weights, catalog, list, signalRows, totals] = await Promise.all([
+    getRankingWeights(db),
+    db.select().from(services),
+    loadCompanies(db, ids),
+    db
+      .selectDistinctOn([signals.companyId, signals.key])
+      .from(signals)
+      .where(and(anyId(signals.companyId, ids), isNotNull(signals.key)))
+      .orderBy(signals.companyId, signals.key, desc(signals.observedAt)),
+    db
+      .select({
+        companyId: fits.companyId,
+        serviceId: fits.serviceId,
+        n: sql<number>`count(*)::int`,
+      })
+      .from(fits)
+      .where(anyId(fits.companyId, ids))
+      .groupBy(fits.companyId, fits.serviceId),
+  ]);
+  await attachLabels(db, list);
+  const serviceOf = new Map(catalog.map((s) => [s.id, s]));
+  const signalsBy = groupBy(signalRows, (r) => r.companyId);
+  const totalsBy = groupBy(totals, (t) => t.companyId);
+  const byId = new Map<string, Evaluated>();
+  for (const data of list) {
+    const assessment = assess(data, catalog, weights, now);
+    const ctx: DetailContext = {
+      data,
+      current: new Map(
+        (signalsBy.get(data.id) ?? []).map((r) => [
+          r.key as string,
+          { signal: signalFromRow(r), observedAt: r.observedAt },
+        ]),
+      ),
+    };
+    const totalOf = new Map((totalsBy.get(data.id) ?? []).map((t) => [t.serviceId, t.n]));
+    byId.set(data.id, {
+      data,
+      assessment,
+      evaluation: evaluationOf(data, assessment, serviceOf, ctx, totalOf),
+    });
+  }
+  return { weights, serviceOf, byId };
+}
+
+/** Each lead's facts, current fits and rule evaluations as the Lead page shows them, in a fixed number of statements; unknown ids are absent. */
+export async function leadEvaluations(
+  db: DbOrTx,
+  ids: string[],
+  now: Date,
+): Promise<Map<string, LeadEvaluation>> {
+  if (ids.length === 0) return new Map();
+  const { byId } = await evaluate(db, ids, now);
+  return new Map([...byId].map(([id, { evaluation }]) => [id, evaluation]));
+}
+
 /** One lead with its ranking, fits and citations, rule evaluations and flag counts, or null when the company does not exist. */
-export async function getLead(db: Db, companyId: string, now: Date): Promise<LeadDetail | null> {
+export async function getLead(
+  db: DbOrTx,
+  companyId: string,
+  now: Date,
+): Promise<LeadDetail | null> {
   const company = await companyDetail(db, companyId);
   if (!company) return null;
   const settings = getLeadSettings(db);
   const [
-    weights,
-    catalog,
-    [data],
-    signalRows,
-    totals,
+    { weights, serviceOf, byId },
     flagRows,
     fitJobs,
     leadSettings,
@@ -131,19 +260,7 @@ export async function getLead(db: Db, companyId: string, now: Date): Promise<Lea
     [pending],
     industries,
   ] = await Promise.all([
-    getRankingWeights(db),
-    db.select().from(services),
-    loadCompanies(db, [companyId]),
-    db
-      .selectDistinctOn([signals.key])
-      .from(signals)
-      .where(and(eq(signals.companyId, companyId), isNotNull(signals.key)))
-      .orderBy(signals.key, desc(signals.observedAt)),
-    db
-      .select({ serviceId: fits.serviceId, n: sql<number>`count(*)::int` })
-      .from(fits)
-      .where(eq(fits.companyId, companyId))
-      .groupBy(fits.serviceId),
+    evaluate(db, [companyId], now),
     db
       .select({ type: signalFlags.signalType, n: sql<number>`count(*)::int` })
       .from(signalFlags)
@@ -202,64 +319,10 @@ export async function getLead(db: Db, companyId: string, now: Date): Promise<Lea
       .where(eq(reevaluations.companyId, companyId)),
     leadIndustries(db, companyId),
   ]);
-  if (!data) return null;
-  await attachLabels(db, [data]);
-  const serviceOf = new Map(catalog.map((s) => [s.id, s]));
-  const a = assess(data, catalog, weights, now);
+  const found = byId.get(companyId);
+  if (!found) return null;
+  const { data, assessment: a, evaluation } = found;
   const { status, reason } = statusOf(data);
-  const ctx: DetailContext = {
-    data,
-    current: new Map(
-      signalRows.map((r) => [
-        r.key as string,
-        { signal: signalFromRow(r), observedAt: r.observedAt },
-      ]),
-    ),
-  };
-  const totalOf = new Map(totals.map((t) => [t.serviceId, t.n]));
-  const bySlug = <T extends { slug: string }>(x: T, y: T) => x.slug.localeCompare(y.slug);
-  const fitViews = data.fits.flatMap((fit) => {
-    const service = serviceOf.get(fit.serviceId);
-    const state = a.fitStates.find((s) => s.serviceId === fit.serviceId);
-    return service && state
-      ? [
-          {
-            slug: service.slug,
-            view: {
-              serviceSlug: service.slug,
-              serviceName: service.name,
-              total: totalOf.get(fit.serviceId) ?? 1,
-              rulesPass: state.rulesPass,
-              ranks: state.ranks,
-              latest: {
-                ...snapshotView(fit),
-                contactedAt: (contacted.get(fit.id) ?? []).map((d) => d.toISOString()),
-              },
-            },
-          },
-        ]
-      : [];
-  });
-  const evaluations = data.results.flatMap((result) => {
-    const service = serviceOf.get(result.serviceId);
-    return service
-      ? [
-          {
-            slug: service.slug,
-            view: {
-              serviceSlug: service.slug,
-              serviceName: service.name,
-              score: result.score,
-              threshold: service.llmThreshold,
-              passed: result.passed,
-              disqualified: result.disqualified,
-              matches: matchViews(result, ctx),
-              misses: missViews(result, ctx),
-            },
-          },
-        ]
-      : [];
-  });
   const topService = serviceOf.get(cold?.topServiceId ?? "");
   const topFit = data.fits.find((f) => f.serviceId === topService?.id);
   const jobSlugs = fitJobs.flatMap((j) => {
@@ -268,7 +331,7 @@ export async function getLead(db: Db, companyId: string, now: Date): Promise<Lea
   });
   return {
     company,
-    facts: data.facts,
+    facts: evaluation.facts,
     status,
     statusReason: reason,
     statusAt: data.stored.at.toISOString(),
@@ -286,8 +349,14 @@ export async function getLead(db: Db, companyId: string, now: Date): Promise<Lea
     breakdown: a.breakdown,
     qualifyCutoff: weights.qualifyCutoff,
     industries,
-    fits: fitViews.sort(bySlug).map((f) => f.view),
-    evaluations: evaluations.sort(bySlug).map((e) => e.view),
+    fits: evaluation.fits.map((f) => ({
+      ...f,
+      latest: {
+        ...f.latest,
+        contactedAt: (contacted.get(f.latest.id) ?? []).map((d) => d.toISOString()),
+      },
+    })),
+    evaluations: evaluation.evaluations,
     flagCounts: Object.fromEntries(flagRows.map((f) => [f.type, f.n])),
     activeFitJobs: [...new Set(jobSlugs)].sort(),
     evaluationPending: pending?.pending ?? false,

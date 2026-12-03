@@ -12,6 +12,7 @@ import {
 } from "@willy/shared";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
+import { anyId } from "../db/any-id";
 import {
   type CitationSnapshot,
   companies,
@@ -26,6 +27,7 @@ import {
   signals,
   sources,
 } from "../db/schema";
+import { groupBy } from "../group-by";
 import type { DbOrTx } from "../jobs/queue";
 import { getRankingWeights } from "../settings/repo";
 import { isProspect } from "./prospect";
@@ -66,27 +68,16 @@ export interface Assessment {
   newestFitAt: number;
 }
 
-function group<T>(rows: T[], keyOf: (row: T) => string): Map<string, T[]> {
-  const out = new Map<string, T[]>();
-  for (const row of rows) {
-    const key = keyOf(row);
-    const list = out.get(key);
-    if (list) list.push(row);
-    else out.set(key, [row]);
-  }
-  return out;
-}
-
 /** The leads' stored data, for the given companies or for every company with a lead. */
 export async function loadCompanies(db: DbOrTx, ids?: string[]): Promise<CompanyData[]> {
   if (ids?.length === 0) return [];
-  const scoped = (column: PgColumn) => (ids ? inArray(column, ids) : undefined);
+  const scoped = (column: PgColumn) => (ids ? anyId(column, ids) : undefined);
   const [rows, results, currentFits, flags, firstSeen, links, factRows, posts] = await Promise.all([
     db
       .select({ company: companies, lead: leads })
       .from(companies)
       .leftJoin(leads, eq(leads.companyId, companies.id))
-      .where(ids ? inArray(companies.id, ids) : isNotNull(leads.companyId)),
+      .where(ids ? anyId(companies.id, ids) : isNotNull(leads.companyId)),
     db.select().from(ruleResults).where(scoped(ruleResults.companyId)),
     db
       .select()
@@ -133,12 +124,12 @@ export async function loadCompanies(db: DbOrTx, ids?: string[]): Promise<Company
         ),
       ),
   ]);
-  const factsBy = group(factRows, (r) => r.companyId);
-  const resultsBy = group(results, (r) => r.companyId);
-  const fitsBy = group(currentFits, (f) => f.companyId);
-  const flagsBy = group(flags, (f) => f.companyId);
+  const factsBy = groupBy(factRows, (r) => r.companyId);
+  const resultsBy = groupBy(results, (r) => r.companyId);
+  const fitsBy = groupBy(currentFits, (f) => f.companyId);
+  const flagsBy = groupBy(flags, (f) => f.companyId);
   // A post's publication date comes after its first-seen row, so it wins in the map below.
-  const seenBy = group(
+  const seenBy = groupBy(
     [
       ...firstSeen,
       ...posts.map((p) => ({
@@ -149,7 +140,7 @@ export async function loadCompanies(db: DbOrTx, ids?: string[]): Promise<Company
     ],
     (f) => f.companyId,
   );
-  const linksBy = group(links, (l) => l.companyId);
+  const linksBy = groupBy(links, (l) => l.companyId);
   return rows.map(({ company, lead }) => ({
     id: company.id,
     name: company.name,
@@ -199,14 +190,14 @@ export async function attachLabels(db: DbOrTx, list: CompanyData[]): Promise<voi
     .where(
       and(
         isNotNull(signals.key),
-        inArray(
+        anyId(
           signals.companyId,
           list.map((d) => d.id),
         ),
       ),
     )
     .orderBy(signals.companyId, signals.key, desc(signals.observedAt));
-  const byCompany = group(rows, (r) => r.companyId);
+  const byCompany = groupBy(rows, (r) => r.companyId);
   for (const data of list) {
     for (const r of byCompany.get(data.id) ?? []) data.labels.set(r.key as string, signalLabel(r));
   }
@@ -365,7 +356,7 @@ export async function passingWithFacts(
     db
       .select({ companyId: leads.companyId })
       .from(leads)
-      .where(and(inArray(leads.companyId, companyIds), isProspect)),
+      .where(and(anyId(leads.companyId, companyIds), isProspect)),
   ]);
   const prospectIds = new Set(prospects.map((p) => p.companyId));
   const serviceOf = new Map(catalog.map((s) => [s.id, s]));

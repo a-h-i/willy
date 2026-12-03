@@ -4,8 +4,10 @@ import {
   ContactRoleSchema,
   startsWordIn,
 } from "@willy/shared";
-import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { anyId } from "../db/any-id";
 import { contacts, customerProfileServices, customerProfiles } from "../db/schema";
+import { groupBy } from "../group-by";
 import type { DbOrTx } from "../jobs/queue";
 import { type PassingService, passingWithFacts } from "../leads/assess";
 
@@ -143,7 +145,7 @@ export async function suggestWithProfiles(
           FROM jsonb_array_elements(${contacts.urls}) AS u WHERE NOT u ? 'removedAt')`,
       })
       .from(contacts)
-      .where(and(inArray(contacts.companyId, companyIds), isNull(contacts.hiddenAt))),
+      .where(and(anyId(contacts.companyId, companyIds), isNull(contacts.hiddenAt))),
     serviceIds.length === 0
       ? Promise.resolve([] as LinkedProfile[])
       : db
@@ -162,9 +164,10 @@ export async function suggestWithProfiles(
             customerProfileServices,
             eq(customerProfileServices.profileId, customerProfiles.id),
           )
-          .where(inArray(customerProfileServices.serviceId, serviceIds))
+          .where(anyId(customerProfileServices.serviceId, serviceIds))
           .orderBy(asc(customerProfiles.name), asc(customerProfiles.id)),
   ]);
+  const peopleBy = groupBy(people, (c) => c.companyId);
   for (const id of companyIds) {
     const found = assessed.get(id);
     if (!found) continue;
@@ -180,11 +183,7 @@ export async function suggestWithProfiles(
     const suggestion: Suggestion = {
       passing: found.passing,
       profilesInPlay: new Map([...inPlay].map(([s, ps]) => [s, ps.map((p) => p.id)])),
-      addressees: proposals(
-        found.passing,
-        inPlay,
-        people.filter((c) => c.companyId === id),
-      ),
+      addressees: proposals(found.passing, inPlay, peopleBy.get(id) ?? []),
     };
     out.set(id, {
       suggestion,

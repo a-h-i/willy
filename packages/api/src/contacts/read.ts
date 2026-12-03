@@ -6,10 +6,17 @@ import {
   scrapeStateOf,
   urlKind,
 } from "@willy/shared";
-import { asc, eq, inArray } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
+import { anyId } from "../db/any-id";
 import { companies, contacts, users } from "../db/schema";
+import { groupBy } from "../group-by";
 import type { DbOrTx } from "../jobs/queue";
-import { profileMatches, suggestWithProfiles } from "./addressee";
+import {
+  type ProfileInPlay,
+  profileMatches,
+  type Suggestion,
+  suggestWithProfiles,
+} from "./addressee";
 
 const PEOPLE_SEARCH = "https://www.linkedin.com/search/results/people/?keywords=";
 
@@ -42,39 +49,16 @@ function urlViews(
     }));
 }
 
-/** The lead's visible contacts, proposed addressees first in slot order, then by name, with its hidden ones apart; null for an unknown company. */
-export async function listContacts(
-  db: DbOrTx,
-  companyId: string,
-  now: Date,
-): Promise<ContactsView | null> {
-  const [company] = await db
-    .select({ id: companies.id, name: companies.name, domain: companies.domain })
-    .from(companies)
-    .where(eq(companies.id, companyId));
-  if (!company) return null;
-  const [rows, suggested] = await Promise.all([
-    db
-      .select({ contact: contacts, hiddenByName: users.name })
-      .from(contacts)
-      .leftJoin(users, eq(users.id, contacts.hiddenBy))
-      .where(eq(contacts.companyId, companyId))
-      .orderBy(asc(contacts.name), asc(contacts.id)),
-    suggestWithProfiles(db, [companyId], now),
-  ]);
+type ContactRow = { contact: typeof contacts.$inferSelect; hiddenByName: string | null };
+type Suggested = { suggestion: Suggestion; profiles: ProfileInPlay[] };
+
+function contactsView(
+  company: { name: string; domain: string },
+  rows: ContactRow[],
+  found: Suggested | undefined,
+  names: Map<string, string>,
+): ContactsView {
   const visible = rows.filter((r) => !r.contact.hiddenAt).map((r) => r.contact);
-  const userIds = [...new Set(visible.flatMap((c) => badgeUsers(c.urls)))];
-  const names = new Map(
-    userIds.length === 0
-      ? []
-      : (
-          await db
-            .select({ id: users.id, name: users.name })
-            .from(users)
-            .where(inArray(users.id, userIds))
-        ).map((u) => [u.id, u.name]),
-  );
-  const found = suggested.get(companyId);
   const addressees = found?.suggestion.addressees ?? [];
   const slugOf = new Map((found?.suggestion.passing ?? []).map((p) => [p.serviceId, p.slug]));
   const profiles = (found?.profiles ?? []).toSorted((a, b) => (a.name < b.name ? -1 : 1));
@@ -120,4 +104,55 @@ export async function listContacts(
     ),
     peopleSearchUrl: hasLinkedIn ? null : `${PEOPLE_SEARCH}${encodeURIComponent(company.name)}`,
   };
+}
+
+/** Each lead's visible contacts, proposed addressees first in slot order, then by name, with its hidden ones apart, in a fixed number of statements; unknown ids are absent. */
+export async function contactViews(
+  db: DbOrTx,
+  ids: string[],
+  now: Date,
+): Promise<Map<string, ContactsView>> {
+  const out = new Map<string, ContactsView>();
+  if (ids.length === 0) return out;
+  const [found, rows, suggested] = await Promise.all([
+    db
+      .select({ id: companies.id, name: companies.name, domain: companies.domain })
+      .from(companies)
+      .where(anyId(companies.id, ids)),
+    db
+      .select({ contact: contacts, hiddenByName: users.name })
+      .from(contacts)
+      .leftJoin(users, eq(users.id, contacts.hiddenBy))
+      .where(anyId(contacts.companyId, ids))
+      .orderBy(asc(contacts.name), asc(contacts.id)),
+    suggestWithProfiles(db, ids, now),
+  ]);
+  const userIds = [
+    ...new Set(rows.flatMap((r) => (r.contact.hiddenAt ? [] : badgeUsers(r.contact.urls)))),
+  ];
+  const names = new Map(
+    (
+      await db
+        .select({ id: users.id, name: users.name })
+        .from(users)
+        .where(anyId(users.id, userIds))
+    ).map((u) => [u.id, u.name]),
+  );
+  const rowsBy = groupBy(rows, (r) => r.contact.companyId);
+  for (const company of found) {
+    out.set(
+      company.id,
+      contactsView(company, rowsBy.get(company.id) ?? [], suggested.get(company.id), names),
+    );
+  }
+  return out;
+}
+
+/** The lead's visible contacts, proposed addressees first in slot order, then by name, with its hidden ones apart; null for an unknown company. */
+export async function listContacts(
+  db: DbOrTx,
+  companyId: string,
+  now: Date,
+): Promise<ContactsView | null> {
+  return (await contactViews(db, [companyId], now)).get(companyId) ?? null;
 }

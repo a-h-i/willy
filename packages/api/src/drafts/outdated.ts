@@ -11,10 +11,6 @@ export async function outdatedReasons(
 ): Promise<Map<string, OutdatedReason[]>> {
   const out = new Map<string, OutdatedReason[]>(draftIds.map((id) => [id, []]));
   if (draftIds.length === 0) return out;
-  const ids = sql.join(
-    draftIds.map((id) => sql`${id}::uuid`),
-    sql`, `,
-  );
   const rows = await db.execute<Flags>(sql`
     SELECT d.id,
       (d.fit_seq IS NOT NULL AND EXISTS (
@@ -46,7 +42,7 @@ export async function outdatedReasons(
         SELECT 1 FROM contacts c WHERE c.id = d.contact_id AND c.hidden_at IS NOT NULL
       ) AS "contact_hidden"
     FROM drafts d
-    WHERE d.id IN (${ids})
+    WHERE d.id = any(${sql.param(draftIds)}::uuid[])
   `);
   for (const row of rows) {
     out.set(
