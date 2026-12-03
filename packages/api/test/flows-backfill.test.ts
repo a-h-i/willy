@@ -3,8 +3,16 @@ import { JOBS, type OrgData } from "@willy/shared";
 import { and, eq, sql } from "drizzle-orm";
 import { backfillArgs } from "../src/cli/m6-backfill";
 import type { Db } from "../src/db/client";
-import { companies, companyPages, enrichSteps, issues, jobs, signals } from "../src/db/schema";
-import { backfillRuns } from "../src/flows/backfill";
+import {
+  companies,
+  companyPages,
+  enrichSteps,
+  flowRuns,
+  issues,
+  jobs,
+  signals,
+} from "../src/db/schema";
+import { backfillRuns, countUnstarted } from "../src/flows/backfill";
 import { enqueueStep } from "../src/flows/steps";
 import { complete, enqueue } from "../src/jobs/queue";
 import { createWorkerToken } from "../src/workers/tokens";
@@ -45,10 +53,10 @@ async function enrichedCompany(domain: string, pastPages = true) {
   return row;
 }
 
-async function companyRow(id: string) {
-  const [row] = await db.select().from(companies).where(eq(companies.id, id));
-  if (!row) throw new Error("company gone");
-  return row;
+/** The company's facts run start, or null without a run. */
+async function runStart(companyId: string) {
+  const [row] = await db.select().from(flowRuns).where(eq(flowRuns.companyId, companyId));
+  return row?.startedAt ?? null;
 }
 
 const stepJobs = (node: string) =>
@@ -89,8 +97,8 @@ describe("backfill: facts runs for companies enriched before them", () => {
 
     expect(await backfillRuns(db, t, 10)).toEqual({ started: 1, failed: 0, remaining: 0 });
 
-    expect((await companyRow(past.id)).flowsRunAt).toEqual(t);
-    expect((await companyRow(fresh.id)).flowsRunAt).toBeNull();
+    expect(await runStart(past.id)).toEqual(t);
+    expect(await runStart(fresh.id)).toBeNull();
     expect(await stepJobs("wikidata")).toMatchObject([
       { status: "queued", companyId: past.id, idempotencyKey: "flow:wikidata:loman.example" },
     ]);
@@ -118,17 +126,29 @@ describe("backfill: facts runs for companies enriched before them", () => {
 
     expect(await backfillRuns(db, at(1), 10)).toEqual({ started: 0, failed: 0, remaining: 0 });
 
-    expect((await companyRow(loman.id)).flowsRunAt).toEqual(t);
+    expect(await runStart(loman.id)).toEqual(t);
     expect(await stepKeys("wikidata")).toEqual(["flow:wikidata:loman.example"]);
     expect(await stepKeys("search")).toEqual(["flow:search:loman.example"]);
   });
 
+  test("the backfill counts and starts only companies past pages without a run", async () => {
+    const biff = await enrichedCompany("biff.example");
+    await db.insert(flowRuns).values({ companyId: biff.id, startedAt: at(-60) });
+    const happy = await enrichedCompany("happy.example");
+    const fresh = await enrichedCompany("fresh.example", false);
+
+    expect(await countUnstarted(db)).toBe(1);
+    expect(await backfillRuns(db, t, 10)).toEqual({ started: 1, failed: 0, remaining: 0 });
+
+    expect(await runStart(biff.id)).toEqual(at(-60));
+    expect(await runStart(happy.id)).toEqual(t);
+    expect(await runStart(fresh.id)).toBeNull();
+    expect(await countUnstarted(db)).toBe(0);
+  });
+
   test("a company that already has a run is left alone", async () => {
     const loman = await enrichedCompany("loman.example");
-    await db
-      .update(companies)
-      .set({ flowsRunAt: at(-60) })
-      .where(eq(companies.id, loman.id));
+    await db.insert(flowRuns).values({ companyId: loman.id, startedAt: at(-60) });
 
     expect(await backfillRuns(db, t, 10)).toEqual({ started: 0, failed: 0, remaining: 0 });
 
@@ -142,7 +162,7 @@ describe("backfill: facts runs for companies enriched before them", () => {
 
     expect(await completeJob(db, pages, pagesResult([FULL]), { now: at(5) })).toBe("ok");
 
-    expect((await companyRow(loman.id)).flowsRunAt).toEqual(t);
+    expect(await runStart(loman.id)).toEqual(t);
     const keys = (
       await db
         .select({ key: signals.key })
@@ -162,13 +182,13 @@ describe("backfill: facts runs for companies enriched before them", () => {
 
     expect(await backfillRuns(db, t, 2)).toEqual({ started: 1, failed: 1, remaining: 2 });
 
-    expect((await companyRow(biff.id)).flowsRunAt).toBeNull();
+    expect(await runStart(biff.id)).toBeNull();
     expect(await stepJobs("wikidata")).toMatchObject([{ companyId: charley.id }]);
     const recorded = await db.select().from(issues).where(eq(issues.kind, "backfill_failed"));
     expect(recorded).toMatchObject([{ level: "error", detail: { domain: "biff.example" } }]);
 
     expect(await backfillRuns(db, t, 2)).toEqual({ started: 1, failed: 1, remaining: 1 });
-    expect((await companyRow(happy.id)).flowsRunAt).toEqual(t);
+    expect(await runStart(happy.id)).toEqual(t);
   });
 
   test("with a backfilled step and a live step both due, the live one is claimed first", async () => {
@@ -211,7 +231,7 @@ describe("backfill: facts runs for companies enriched before them", () => {
 
     expect(await pagesDone).toBe("ok");
     expect((await backfill).started).toBe(0);
-    expect((await companyRow(loman.id)).flowsRunAt).toEqual(t);
+    expect(await runStart(loman.id)).toEqual(t);
     expect(await stepKeys("wikidata")).toEqual(["flow:wikidata:loman.example"]);
     expect(await stepKeys("search")).toEqual(["flow:search:loman.example"]);
   }, 15_000);
@@ -233,7 +253,7 @@ describe("backfill: facts runs for companies enriched before them", () => {
 
     expect((await backfill).started).toBe(1);
     expect(await pagesDone).toBe("ok");
-    expect((await companyRow(loman.id)).flowsRunAt).toEqual(t);
+    expect(await runStart(loman.id)).toEqual(t);
     expect(await stepKeys("wikidata")).toEqual(["flow:wikidata:loman.example"]);
     expect(await stepKeys("search")).toEqual(["flow:search:loman.example"]);
     const [site] = await db

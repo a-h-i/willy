@@ -14,7 +14,7 @@ import {
 import { bodyLimit } from "hono/body-limit";
 import { createMiddleware } from "hono/factory";
 import type { Db } from "../db/client";
-import { stepNeeded } from "../flows/steps";
+import { stepChecked, stepNeeded } from "../flows/steps";
 import {
   ErrorSchema,
   InvalidRequestSchema,
@@ -224,7 +224,12 @@ export function sessionRoutes(
           with_,
           max,
           leaseSeconds,
-          { now: now(), needed: (job) => stepNeeded(db, job), logger: c.var.log },
+          {
+            now: now(),
+            needed: (job) => stepNeeded(db, job),
+            checks: stepChecked,
+            logger: c.var.log,
+          },
         );
         for (const attempt of ended) await recordAttempt(issues, attempt, worker.name);
         for (const { id, type } of skipped) {

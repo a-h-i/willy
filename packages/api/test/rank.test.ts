@@ -69,6 +69,7 @@ function fit(serviceId: string, over: Partial<FitRow> = {}, keys: string[] = [])
     staleAt: null,
     ratings: null,
     seq: 1,
+    mergeSeq: null,
     snapshot: SNAPSHOT,
     ...over,
   };
@@ -468,7 +469,7 @@ describe("the lead score reads the latest snapshot's flags", () => {
     await db
       .insert(signalFirstSeen)
       .values(KEYS.map((key) => ({ companyId: company.id, key, firstSeenAt: now })));
-    await db.transaction((tx) => evaluateCompany(tx, company.id, now, "signals"));
+    await db.transaction((tx) => evaluateCompany(tx, company.id, now));
     await insertFit(db, {
       companyId: company.id,
       serviceId: service.id,

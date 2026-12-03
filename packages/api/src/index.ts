@@ -8,6 +8,7 @@ import { backfillSignalKeys } from "./db/backfill";
 import { createDb } from "./db/client";
 import { users } from "./db/schema";
 import { issueRecorder } from "./issues/record";
+import { startReevaluationLoop } from "./reevaluation/loop";
 import { startScheduler } from "./scheduler";
 import { serveOptions } from "./serve";
 import { seedServices, seedStarterRules } from "./services/seed";
@@ -32,6 +33,7 @@ const issues = issueRecorder(db, logger);
 const storage = config.storage ? s3Store(config.storage) : null;
 if (!storage) logger.info("object storage not configured");
 startScheduler(db, { logger, issues, storage });
+startReevaluationLoop(db, { logger, issues });
 const setupCode = newSetupCode();
 const [anyUser] = await db.select({ id: users.id }).from(users).limit(1);
 if (!anyUser) {

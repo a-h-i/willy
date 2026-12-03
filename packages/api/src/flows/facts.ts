@@ -24,12 +24,13 @@ import {
   truncate,
   type WikidataLookupResult,
 } from "@willy/shared";
-import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
 import { lockCompany } from "../companies/lock";
 import {
   companies,
   companyPages,
   flowResults,
+  flowRuns,
   signals,
   workerSessions,
   workers,
@@ -76,21 +77,18 @@ const DOCUMENT_KINDS = [
 
 type SearchHit = SearchTavilyResult["results"][number];
 
-/** Starts a facts run when the company has none or its last one is over `RUN_DAYS` old; the caller holds the company row lock. */
-export async function startFacts(
-  tx: Tx,
-  company: FactsCompany,
-  now: Date,
-  _ctx: ApplyContext,
-): Promise<boolean> {
-  const [row] = await tx
-    .select({ flowsRunAt: companies.flowsRunAt })
-    .from(companies)
-    .where(eq(companies.id, company.id));
-  if (!row) return false;
-  if (row.flowsRunAt && now.getTime() - row.flowsRunAt.getTime() <= RUN_MS) return false;
-  await tx.update(companies).set({ flowsRunAt: now }).where(eq(companies.id, company.id));
-  return true;
+/** Starts a facts run when the company has none or its last one is over `RUN_DAYS` old; true when this call started it. */
+export async function startFacts(tx: Tx, company: { id: string }, now: Date): Promise<boolean> {
+  const started = await tx
+    .insert(flowRuns)
+    .values({ companyId: company.id, startedAt: now })
+    .onConflictDoUpdate({
+      target: flowRuns.companyId,
+      set: { startedAt: sql`excluded.started_at` },
+      setWhere: lt(flowRuns.startedAt, new Date(now.getTime() - RUN_MS)),
+    })
+    .returning({ companyId: flowRuns.companyId });
+  return started.length > 0;
 }
 
 function yearOf(date: string): number | undefined {
@@ -566,14 +564,14 @@ export async function missingKinds(db: DbOrTx, companyId: string): Promise<FactK
   const found = await db.execute<{ kind: string }>(sql`
     SELECT DISTINCT finding->>'kind' AS kind
     FROM ${flowResults}
-    JOIN ${companies} ON ${companies.id} = ${flowResults.companyId}
+    JOIN ${flowRuns} ON ${flowRuns.companyId} = ${flowResults.companyId}
     CROSS JOIN LATERAL jsonb_array_elements(
       CASE WHEN jsonb_typeof(${flowResults.data}->'findings') = 'array'
         THEN ${flowResults.data}->'findings' ELSE '[]'::jsonb END
     ) AS finding
     WHERE ${flowResults.companyId} = ${companyId}
       AND ${flowResults.node} IN (${tiers})
-      AND ${flowResults.landedAt} >= ${companies.flowsRunAt}
+      AND ${flowResults.landedAt} >= ${flowRuns.startedAt}
   `);
   const kinds = new Set(found.map((f) => f.kind));
   return CORE_KINDS.filter((k) => !kinds.has(k));

@@ -18,6 +18,7 @@ import { sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { signalFlags } from "../db/schema";
 import { ErrorSchema, invalidRequestResponse, newRouter, type SessionEnv } from "../http";
+import { type IssueRecorder, noIssues } from "../issues/record";
 import { asOfHeader } from "../live/as-of";
 import { cursorDatetime, PageQuerySchema } from "../pagination";
 import {
@@ -211,7 +212,11 @@ const flagCountsRoute = createRoute({
 });
 
 /** Dashboard routes for the lead queue, a lead's detail, its moves and its actions. */
-export function leadRoutes(db: Db, now: () => Date = () => new Date()) {
+export function leadRoutes(
+  db: Db,
+  now: () => Date = () => new Date(),
+  { issues = noIssues }: { issues?: IssueRecorder } = {},
+) {
   const asOf = asOfHeader(db);
   const router = newRouter<SessionEnv>();
   for (const path of [
@@ -288,7 +293,15 @@ export function leadRoutes(db: Db, now: () => Date = () => new Date()) {
     .openapi(flagRoute, async (c) => {
       const { signalKey, flagged } = c.req.valid("json");
       try {
-        await setFlag(db, c.req.valid("param").companyId, signalKey, flagged, now());
+        await setFlag(
+          db,
+          c.req.valid("param").companyId,
+          signalKey,
+          flagged,
+          now(),
+          issues,
+          c.var.log,
+        );
         return c.body(null, 204);
       } catch (err) {
         if (err instanceof LeadNotFoundError) return c.json({ error: "not_found" }, 404);

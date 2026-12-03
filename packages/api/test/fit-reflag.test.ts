@@ -142,7 +142,7 @@ async function company(list: Signal[] = [MX, TECH, HIRING]) {
   await db
     .insert(signalFirstSeen)
     .values(rows.map((r) => ({ companyId: row.id, key: r.key, firstSeenAt: r.observedAt })));
-  await db.transaction((tx) => evaluateCompany(tx, row.id, later(-60), "signals"));
+  await db.transaction((tx) => evaluateCompany(tx, row.id, later(-60)));
   return row.id;
 }
 
@@ -391,6 +391,19 @@ describe("a flag writes a new fit snapshot", () => {
     const [copy] = await history(c, web);
     expect(copy?.staleAt).toEqual(later(1));
     expect(copy?.snapshot.trigger).toBe("signal_flagged");
+  });
+
+  test("a flag's copy keeps the fit's merge_seq", async () => {
+    const web = await createService("web");
+    const c = await company();
+    await landFit(c, web);
+    await db.update(fits).set({ mergeSeq: 4 }).where(eq(fits.companyId, c));
+
+    await setFlag(db, c, MX_KEY, true, later(2));
+
+    const [copy, original] = await history(c, web);
+    expect(copy?.snapshot.trigger).toBe("signal_flagged");
+    expect([copy?.mergeSeq, original?.mergeSeq]).toEqual([4, 4]);
   });
 
   test("no fit job is queued by a flag", async () => {

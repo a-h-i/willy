@@ -95,7 +95,7 @@ async function bareCompany(domain: string) {
 /** A company whose rules were evaluated at `t`. */
 async function company(domain: string) {
   const id = await bareCompany(domain);
-  await db.transaction((tx) => evaluateCompany(tx, id, t, "signals"));
+  await db.transaction((tx) => evaluateCompany(tx, id, t));
   return id;
 }
 
@@ -220,8 +220,8 @@ describe("willy's lead status", () => {
     await createService();
     const loman = await bareCompany("loman.example");
 
-    await db.transaction((tx) => evaluateCompany(tx, loman, t, "signals"));
-    await db.transaction((tx) => evaluateCompany(tx, loman, later, "signals"));
+    await db.transaction((tx) => evaluateCompany(tx, loman, t));
+    await db.transaction((tx) => evaluateCompany(tx, loman, later));
 
     expect(await leadOf(loman)).toEqual(expect.objectContaining({ status: "new", statusAt: t }));
     expect(await moves(loman)).toEqual([[null, "new", "willy", null]]);

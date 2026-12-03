@@ -1,4 +1,5 @@
 import { type Candidate, type CandidateFacts, companyFacts, JOBS } from "@willy/shared";
+import { type Logger, silentLogger } from "@willy/shared/log";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
@@ -14,9 +15,8 @@ import type { AppliedJob } from "../jobs/appliers";
 import type { Tx } from "../jobs/queue";
 import { sameJson } from "../json";
 import { ensureLead } from "../leads/lifecycle";
-import { refreshLead } from "../leads/refresh";
 import { markFitsDue } from "../qualify/sweep";
-import { evaluateCompany } from "../rules/evaluate";
+import { requestReevaluation } from "../reevaluation/mark";
 import { registrableDomain } from "./domain";
 import { evaluate } from "./filters";
 
@@ -59,13 +59,14 @@ async function factsChange(
   return !sameJson(companyFacts(rows), companyFacts([...others, { facts }]));
 }
 
-/** Upserts the company and its source link, stamps a new company with its run and gives it its lead, re-evaluating its rules when its facts change and refreshing its rank when the link is new; returns whether the company row was inserted. */
+/** Upserts the company and its source link, stamps a new company with its run and gives it its lead, marking it for re-evaluation when its facts change or the link is new; returns whether the company row was inserted. */
 async function mergeCompany(
   tx: Tx,
   run: { id: string; sourceId: string },
   { candidate, domain }: Resolved,
   hadDrop: boolean,
   now: Date,
+  logger: Logger,
 ): Promise<boolean> {
   const { sourceId } = run;
   const [company] = await tx
@@ -112,10 +113,10 @@ async function mergeCompany(
     await startEnrichment(tx, company, now);
   }
   if (factsChanged) {
-    await evaluateCompany(tx, company.id, now, "signals");
+    await requestReevaluation(tx, company.id, now, { logger });
     await markFitsDue(tx, company.id);
   } else if (!company.inserted && link?.inserted) {
-    await refreshLead(tx, company.id, now);
+    await requestReevaluation(tx, company.id, now, { logger });
   }
   return company.inserted;
 }
@@ -137,7 +138,12 @@ async function startRun(tx: Tx, sourceId: string, jobId: string, now: Date): Pro
 }
 
 /** Filters a source run's candidates, merges passing ones into companies and records the run. */
-export async function applySourceRun(tx: Tx, job: AppliedJob, now: Date): Promise<SourceRunStats> {
+export async function applySourceRun(
+  tx: Tx,
+  job: AppliedJob,
+  now: Date,
+  logger: Logger = silentLogger,
+): Promise<SourceRunStats> {
   const { sourceId } = JOBS.source_run.payload.parse(job.payload);
   const { candidates } = JOBS.source_run.result.parse(job.result);
   const stats: SourceRunStats = {
@@ -248,7 +254,7 @@ export async function applySourceRun(tx: Tx, job: AppliedJob, now: Date): Promis
   // Domain order keeps concurrent runs locking company rows in the same order.
   admitted.sort((a, b) => (a.domain < b.domain ? -1 : a.domain > b.domain ? 1 : 0));
   for (const entry of admitted) {
-    const inserted = await mergeCompany(tx, run, entry, priorDrops.has(entry.domain), now);
+    const inserted = await mergeCompany(tx, run, entry, priorDrops.has(entry.domain), now, logger);
     if (inserted) stats.created++;
     else stats.merged++;
   }

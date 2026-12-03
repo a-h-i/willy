@@ -261,7 +261,6 @@ export const companies = pgTable(
     enrichRequestedAt: timestamptz("enrich_requested_at"),
     sourceRunId: uuid("source_run_id").references(() => sourceRuns.id, { onDelete: "set null" }),
     siteData: jsonb("site_data").$type<SiteData>(),
-    flowsRunAt: timestamptzMs("flows_run_at"),
     mergeSeq: integer("merge_seq").notNull().default(0),
   },
   (t) => [index("companies_source_run_id_idx").on(t.sourceRunId)],
@@ -348,6 +347,34 @@ export const flowResults = pgTable(
     landedAt: timestamptzMs("landed_at").notNull(),
   },
   (t) => [primaryKey({ columns: [t.companyId, t.node] })],
+);
+
+export const flowRuns = pgTable("flow_runs", {
+  companyId: uuid("company_id")
+    .primaryKey()
+    .references(() => companies.id, { onDelete: "cascade" }),
+  startedAt: timestamptzMs("started_at").notNull(),
+});
+
+export const reevaluations = pgTable(
+  "reevaluations",
+  {
+    companyId: uuid("company_id")
+      .primaryKey()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    requested: bigint("requested", { mode: "number" }).notNull().default(0),
+    done: bigint("done", { mode: "number" }).notNull().default(0),
+    requestedAt: timestamptzMs("requested_at").notNull(),
+    evidenceAt: timestamptzMs("evidence_at"),
+    /** The `requested` count of the latest mark that asked for a merge. */
+    mergeAt: bigint("merge_at", { mode: "number" }),
+    attempts: integer("attempts").notNull().default(0),
+    retryAt: timestamptzMs("retry_at"),
+    lastError: text("last_error"),
+  },
+  (t) => [
+    index("reevaluations_outstanding_idx").on(t.requestedAt).where(sql`${t.done} < ${t.requested}`),
+  ],
 );
 
 export const signalFirstSeen = pgTable(
@@ -583,6 +610,8 @@ export const fits = pgTable(
     /** Orders a service's fits by when they landed. */
     seq: bigint("seq", { mode: "number" }).generatedAlwaysAsIdentity().notNull(),
     snapshot: jsonb("snapshot").$type<FitSnapshot>().notNull(),
+    /** The company's merge count the fit's dossier was built on; null when unknown. */
+    mergeSeq: integer("merge_seq"),
   },
   (t) => [
     uniqueIndex("fits_current_idx")

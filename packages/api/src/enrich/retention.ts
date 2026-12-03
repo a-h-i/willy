@@ -1,11 +1,12 @@
 import { POSTS_NODES } from "@willy/shared";
+import { type Logger, silentLogger } from "@willy/shared/log";
 import { asc, eq, type SQL, sql } from "drizzle-orm";
 import { lockCompany } from "../companies/lock";
 import type { Db } from "../db/client";
-import { companies, companyPages, fits, flowResults, jobs, leads, signals } from "../db/schema";
+import { companies, companyPages, fits, flowResults, jobs, signals } from "../db/schema";
 import { type IssueRecorder, noIssues, recordSweepFailure } from "../issues/record";
 import type { Tx } from "../jobs/queue";
-import { markFitsStale } from "../qualify/stale";
+import { requestReevaluation } from "../reevaluation/mark";
 import { getLeadSettings } from "../settings/repo";
 
 /** Companies whose old posts one tick deletes at most. */
@@ -55,6 +56,7 @@ export async function sweepPosts(
   now: Date,
   limit = POSTS_SWEEP_COMPANIES,
   issues: IssueRecorder = noIssues,
+  logger: Logger = silentLogger,
 ): Promise<number> {
   const { postRetentionDays } = await getLeadSettings(db);
   const cutoff = sql`${new Date(now.getTime() - postRetentionDays * 86_400_000).toISOString()}::timestamptz`;
@@ -77,7 +79,7 @@ export async function sweepPosts(
   let deleted = 0;
   for (const company of due) {
     try {
-      deleted += await db.transaction((tx) => sweepCompany(tx, company.id, cutoff, now));
+      deleted += await db.transaction((tx) => sweepCompany(tx, company.id, cutoff, now, logger));
     } catch (err) {
       await recordSweepFailure(issues, "sweep:posts", company.domain, err);
     }
@@ -96,8 +98,14 @@ export async function sweepPosts(
   return deleted;
 }
 
-/** Deletes one company's old posts under its row lock, marking its fits stale when a post signal went; returns the post signals deleted. */
-async function sweepCompany(tx: Tx, companyId: string, cutoff: SQL, now: Date): Promise<number> {
+/** Deletes one company's old posts under its row lock, counting a changed merge and marking it for re-evaluation when a post signal went; returns the post signals deleted. */
+async function sweepCompany(
+  tx: Tx,
+  companyId: string,
+  cutoff: SQL,
+  now: Date,
+  logger: Logger,
+): Promise<number> {
   if (!(await lockCompany(tx, companyId))) return 0;
   const [gone] = await tx.execute<{ n: number }>(sql`
     WITH gone AS (
@@ -143,8 +151,11 @@ async function sweepCompany(tx: Tx, companyId: string, cutoff: SQL, now: Date): 
     .where(sql`${companyPages.companyId} = ${companyId} AND ${oldPage(cutoff)}`);
   const n = gone?.n ?? 0;
   if (n > 0) {
-    await tx.update(leads).set({ rulesEvaluatedAt: null }).where(eq(leads.companyId, companyId));
-    await markFitsStale(tx, companyId, now);
+    await tx
+      .update(companies)
+      .set({ mergeSeq: sql`${companies.mergeSeq} + 1` })
+      .where(eq(companies.id, companyId));
+    await requestReevaluation(tx, companyId, now, { logger });
   }
   return n;
 }

@@ -52,7 +52,7 @@ export async function evaluateOrDefer(
   { logger }: Pick<ApplyContext, "logger">,
 ): Promise<void> {
   try {
-    await tx.transaction((savepoint) => evaluateCompany(savepoint, company.id, now, "signals"));
+    await tx.transaction((savepoint) => evaluateCompany(savepoint, company.id, now));
   } catch (err) {
     logger.error(
       { err, domain: company.domain },
@@ -206,7 +206,7 @@ export async function applyPages(
     .where(eq(companies.id, company.id));
   await continueAfterPages(tx, company, result.links, now);
   await followUp(tx, ctx, { domain, step: "pages" }, async (sp, spCtx) => {
-    const started = await startFacts(sp, company, now, spCtx);
+    const started = await startFacts(sp, company, now);
     await landSite(sp, company, now, spCtx);
     if (!started) return;
     await queueFactsSteps(sp, company, now, spCtx);

@@ -165,10 +165,11 @@ export async function runSweeps(
   db: Db,
   now: Date,
   issues: IssueRecorder = noIssues,
-  opts: { storage?: ObjectStore | null } = {},
+  opts: { storage?: ObjectStore | null; logger?: Logger } = {},
 ): Promise<SweepResult> {
-  const postsDeleted = await sweepPosts(db, now, POSTS_SWEEP_COMPANIES, issues);
-  const rulesEvaluated = await sweepRules(db, now, issues);
+  const logger = opts.logger ?? silentLogger;
+  const postsDeleted = await sweepPosts(db, now, POSTS_SWEEP_COMPANIES, issues, logger);
+  const rulesEvaluated = await sweepRules(db, now, issues, undefined, logger);
   const fitsQueued = await sweepSettledFits(db, now, issues);
   const ranksRefreshed = await sweepLeadRanks(db, now, issues);
   const retention = await sweepIssues(db, now);
@@ -231,7 +232,7 @@ export function startScheduler(
       if (sessionsExpired > 0 || sessionsPruned > 0) {
         logger.debug({ sessionsExpired, sessionsPruned }, "worker session sweep");
       }
-      const swept = await runSweeps(db, at, issues, { storage });
+      const swept = await runSweeps(db, at, issues, { storage, logger });
       if (swept.postsDeleted > 0) {
         logger.debug({ postsDeleted: swept.postsDeleted }, "post retention sweep");
       }

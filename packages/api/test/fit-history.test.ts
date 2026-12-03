@@ -112,7 +112,7 @@ async function company(domain = "loman.example", list: Signal[] = [MX, TECH]) {
   await db
     .insert(signalFirstSeen)
     .values(list.map((s) => ({ companyId: row.id, key: signalKey(s), firstSeenAt: T0 })));
-  await db.transaction((tx) => evaluateCompany(tx, row.id, T0, "signals"));
+  await db.transaction((tx) => evaluateCompany(tx, row.id, T0));
   return row;
 }
 
@@ -411,7 +411,7 @@ describe("lead detail fits", () => {
     await fit(c.id, web, at(1), { score: 60 });
     await fit(c.id, web, at(2), { score: 75 });
     await db.update(services).set({ rules: [] }).where(eq(services.id, web));
-    await db.transaction((tx) => evaluateCompany(tx, c.id, T0, "rules"));
+    await db.transaction((tx) => evaluateCompany(tx, c.id, T0));
     const detail = await get<LeadDetail>(`/leads/${c.id}`);
     expect(detail.fits).toHaveLength(1);
     expect(detail.fits[0]).toMatchObject({

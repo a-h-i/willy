@@ -1,9 +1,9 @@
 import type { FlowIssueKind } from "@willy/shared";
 import { type Logger, silentLogger } from "@willy/shared/log";
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { lockCompany } from "../companies/lock";
 import type { Db } from "../db/client";
-import { companies, enrichSteps } from "../db/schema";
+import { companies, enrichSteps, flowRuns } from "../db/schema";
 import { errorMessage, issueRecorder } from "../issues/record";
 import { type AfterCommit, type ApplyContext, runAfterCommit } from "../jobs/appliers";
 import { landSite, queueFactsSteps, startFacts } from "./facts";
@@ -11,7 +11,7 @@ import { queuePostsSteps } from "./posts";
 
 /** True for a company stamped past `pages` that has never had a facts run. */
 const unstarted = and(
-  isNull(companies.flowsRunAt),
+  sql`NOT EXISTS (SELECT 1 FROM ${flowRuns} WHERE ${flowRuns.companyId} = ${companies.id})`,
   sql`EXISTS (SELECT 1 FROM ${enrichSteps}
     WHERE ${enrichSteps.companyId} = ${companies.id} AND ${enrichSteps.step} = 'pages')`,
 );
@@ -60,7 +60,7 @@ export async function backfillRuns(
           .select({ id: companies.id, domain: companies.domain, name: companies.name })
           .from(companies)
           .where(and(eq(companies.id, id), unstarted));
-        if (!company || !(await startFacts(tx, company, now, ctx))) return false;
+        if (!company || !(await startFacts(tx, company, now))) return false;
         await landSite(tx, company, now, ctx);
         await queueFactsSteps(tx, company, now, ctx, BACKFILL_PRIORITY);
         await queuePostsSteps(tx, company, now, BACKFILL_PRIORITY);

@@ -2,7 +2,7 @@ import { EnrichStepSchema } from "@willy/shared";
 import { and, asc, eq, isNull, type SQL, sql } from "drizzle-orm";
 import { lockCompany } from "../companies/lock";
 import type { Db } from "../db/client";
-import { companies, fits, jobs, leads, ruleResults, services } from "../db/schema";
+import { companies, fits, jobs, leads, reevaluations, ruleResults, services } from "../db/schema";
 import { type IssueRecorder, noIssues, recordSweepFailure } from "../issues/record";
 import type { DbOrTx, Tx } from "../jobs/queue";
 import { isProspect } from "../leads/prospect";
@@ -16,27 +16,26 @@ const ENRICH_JOB_STEPS = EnrichStepSchema.options.filter(
   (step) => step !== "search" && step !== "facts" && step !== "posts",
 );
 
-/** True when an enrich job for the domain is leased or was queued within the quiet period, or a flow step of the company is leased or was created within it. */
+/** True when an enrich job for the domain or a flow step of the company is leased or was queued or retried within the quiet period, or the company's re-evaluation is outstanding. */
 export function enrichActive(domain: SQL, companyId: SQL, now: Date): SQL {
   const keys = sql.join(
     ENRICH_JOB_STEPS.map((step) => sql`${`enrich:${step}:`} || ${domain}`),
     sql`, `,
   );
   const quietSince = sql`${new Date(now.getTime() - SETTLE_QUIET_MS).toISOString()}::timestamptz`;
+  const active = sql`(${jobs.status} = 'leased'
+    OR (${jobs.status} = 'queued' AND greatest(${jobs.createdAt}, ${jobs.updatedAt}) > ${quietSince}))`;
   return sql`(EXISTS (
-    SELECT 1 FROM ${jobs}
-    WHERE ${jobs.idempotencyKey} IN (${keys})
-      AND (${jobs.status} = 'leased'
-        OR (${jobs.status} = 'queued' AND ${jobs.updatedAt} > ${quietSince}))
+    SELECT 1 FROM ${jobs} WHERE ${jobs.idempotencyKey} IN (${keys}) AND ${active}
   ) OR EXISTS (
-    SELECT 1 FROM ${jobs}
-    WHERE ${jobs.companyId} = ${companyId}
-      AND (${jobs.status} = 'leased'
-        OR (${jobs.status} = 'queued' AND ${jobs.createdAt} > ${quietSince}))
+    SELECT 1 FROM ${jobs} WHERE ${jobs.companyId} = ${companyId} AND ${active}
+  ) OR EXISTS (
+    SELECT 1 FROM ${reevaluations}
+    WHERE ${reevaluations.companyId} = ${companyId} AND ${reevaluations.done} < ${reevaluations.requested}
   ))`;
 }
 
-/** Whether the company's enrichment has settled: no step leased and none queued within the quiet period. */
+/** Whether the company has settled: no step leased, none queued within the quiet period and no re-evaluation outstanding. */
 export async function isSettled(
   db: DbOrTx,
   company: { id: string; domain: string },

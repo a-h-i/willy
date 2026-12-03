@@ -149,9 +149,14 @@ export function prepareStep(
   return acceptExtract(parsed.data.output, payload.data.documents, job.id);
 }
 
+/** True for a company's facts model step, the only step `stepNeeded` can end. */
+export function stepChecked(job: StepJob): job is StepJob & { companyId: string } {
+  return job.companyId !== null && MODEL_NODES.has(job.flowNode ?? "");
+}
+
 /** False for a facts model step whose company's current run has every core kind. */
 export async function stepNeeded(db: DbOrTx, job: StepJob): Promise<boolean> {
-  if (job.companyId === null || !MODEL_NODES.has(job.flowNode ?? "")) return true;
+  if (!stepChecked(job)) return true;
   return (await missingKinds(db, job.companyId)).length > 0;
 }
 

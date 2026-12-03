@@ -166,7 +166,7 @@ async function fitted(domain: string, serviceId: string, score: number) {
   const id = row?.id as string;
   await addSignal(id, MX, MX_KEY);
   await addSignal(id, ZOHO, ZOHO_KEY);
-  await db.transaction((tx) => evaluateCompany(tx, id, NOW, "signals"));
+  await db.transaction((tx) => evaluateCompany(tx, id, NOW));
   await insertFit(db, {
     companyId: id,
     serviceId,

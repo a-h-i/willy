@@ -8,6 +8,7 @@ import {
   droppedCandidates,
   jobs,
   leads,
+  reevaluations,
   ruleResults,
   services,
   settings,
@@ -19,7 +20,7 @@ import { sweepSettledFits } from "../src/qualify/sweep";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { seedSources } from "../src/sources/seed";
 import { createWorkerToken } from "../src/workers/tokens";
-import { ACTIVATED, applierOf, claimFor, resetDb, testDb } from "./helpers";
+import { ACTIVATED, applierOf, claimFor, drainReevaluations, resetDb, testDb } from "./helpers";
 
 let db: Db;
 let workerId: string;
@@ -323,11 +324,12 @@ describe("source run applier", () => {
     await runSource(yc, [cand("Loman", "loman.example", { teamSize: 10 })]);
     const loman = await company("loman.example");
     if (!loman) throw new Error("company not merged");
-    await db.transaction((tx) => evaluateCompany(tx, loman.id, t, "signals"));
+    await db.transaction((tx) => evaluateCompany(tx, loman.id, t));
     expect(await scoresOf(loman.id)).toEqual([0]);
 
     t = new Date(t.getTime() + DAY_MS);
     await runSource(yc, [cand("Loman", "loman.example", { teamSize: 30 })]);
+    await drainReevaluations(db, t);
 
     expect(await scoresOf(loman.id)).toEqual([10]);
     expect(await evaluatedAt(loman.id)).toEqual(t);
@@ -346,17 +348,42 @@ describe("source run applier", () => {
     await runSource(yc, [cand("Loman", "loman.example", { teamSize: 10 })]);
     const loman = await company("loman.example");
     if (!loman) throw new Error("company not merged");
-    await db.transaction((tx) => evaluateCompany(tx, loman.id, t, "signals"));
+    await db.transaction((tx) => evaluateCompany(tx, loman.id, t));
     t = new Date(t.getTime() + DAY_MS);
     expect(await sweepSettledFits(db, t)).toBe(0);
 
     await runSource(yc, [cand("Loman", "loman.example", { teamSize: 30 })]);
+    await drainReevaluations(db, t);
 
     expect(await sweepSettledFits(db, t)).toBe(1);
     const fitKeys = (await db.select().from(jobs).where(eq(jobs.type, "qualify_fit"))).map(
       (j) => j.idempotencyKey,
     );
     expect(fitKeys).toEqual([`fit:${loman.id}:${(await serviceId("scale")) ?? ""}`]);
+  });
+
+  test("a source run that changes a company's facts marks it, one that adds a link marks it, and one that only sees it again does not", async () => {
+    const yc = await createSource("yc");
+    const hn = await createSource("hn", { kind: "hn", config: { mode: "show_hn" } });
+    const requested = async () => {
+      const [row] = await db
+        .select({ requested: reevaluations.requested })
+        .from(reevaluations)
+        .innerJoin(companies, eq(companies.id, reevaluations.companyId))
+        .where(eq(companies.domain, "loman.example"));
+      return row?.requested ?? 0;
+    };
+    await runSource(yc, [cand("Loman", "loman.example", { teamSize: 10 })]);
+    expect(await requested()).toBe(0);
+
+    await runSource(yc, [cand("Loman", "loman.example", { teamSize: 10 })]);
+    expect(await requested()).toBe(0);
+
+    await runSource(yc, [cand("Loman", "loman.example", { teamSize: 30 })]);
+    expect(await requested()).toBe(1);
+
+    await runSource(hn, [cand("Loman", "loman.example")]);
+    expect(await requested()).toBe(2);
   });
 
   test("a source re-run with the same facts leaves the evaluation alone", async () => {
@@ -368,7 +395,7 @@ describe("source run applier", () => {
     const loman = await company("loman.example");
     if (!loman) throw new Error("company not merged");
     const evaluated = t;
-    await db.transaction((tx) => evaluateCompany(tx, loman.id, evaluated, "signals"));
+    await db.transaction((tx) => evaluateCompany(tx, loman.id, evaluated));
 
     t = new Date(t.getTime() + DAY_MS);
     await runSource(yc, [cand("Loman", "loman.example", { teamSize: 30 })]);

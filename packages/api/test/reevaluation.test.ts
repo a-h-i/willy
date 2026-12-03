@@ -1,0 +1,442 @@
+import { beforeEach, describe, expect, test } from "bun:test";
+import type { Rule } from "@willy/shared";
+import { silentLogger } from "@willy/shared/log";
+import { eq, sql } from "drizzle-orm";
+import { lockCompany } from "../src/companies/lock";
+import type { Db } from "../src/db/client";
+import {
+  companies,
+  fits,
+  issues,
+  leads,
+  reevaluations,
+  services,
+  signalFirstSeen,
+  signals,
+} from "../src/db/schema";
+import { type IssueRecorder, issueRecorder } from "../src/issues/record";
+import type { ApplyContext } from "../src/jobs/appliers";
+import { ensureLead } from "../src/leads/lifecycle";
+import { reevaluateRound, startReevaluationLoop } from "../src/reevaluation/loop";
+import { requestReevaluation } from "../src/reevaluation/mark";
+import { type PassSteps, reevaluateCompany } from "../src/reevaluation/pass";
+import {
+  ACTIVATED_AT,
+  captureLogs,
+  drainReevaluations,
+  heldTransaction,
+  insertFit,
+  lockWaits,
+  resetDb,
+  testDb,
+  whileCompanyHeld,
+} from "./helpers";
+
+let db: Db;
+let recorder: IssueRecorder;
+const t = new Date("2026-12-01T10:00:00.000Z");
+const at = (seconds: number) => new Date(t.getTime() + seconds * 1_000);
+const ctx: ApplyContext = {
+  logger: silentLogger,
+  issues: { record: async () => {} },
+  afterCommit: () => {},
+};
+
+const MX_GOOGLE: Rule = {
+  id: "mx-google",
+  label: "Uses Google mail",
+  kind: "signal",
+  filter: 's.type == "mx_provider"',
+  test: { op: "exists" },
+  effect: { points: 30 },
+};
+
+async function createCompany(domain = "loman.example") {
+  const [row] = await db.insert(companies).values({ domain, name: domain }).returning();
+  if (!row) throw new Error("company not created");
+  await db.transaction((tx) => ensureLead(tx, row.id, t));
+  return row;
+}
+
+async function createService() {
+  const [row] = await db
+    .insert(services)
+    .values({
+      slug: "mail",
+      name: "Mail",
+      pitch: "We move your mail.",
+      priorityWeight: 1,
+      active: true,
+      activatedAt: ACTIVATED_AT,
+      rules: [MX_GOOGLE],
+      llmThreshold: 25,
+    })
+    .returning({ id: services.id });
+  if (!row) throw new Error("service not created");
+  return row.id;
+}
+
+const mark = (companyId: string, now: Date, opts?: { evidence?: boolean; merge?: boolean }) =>
+  db.transaction((tx) => requestReevaluation(tx, companyId, now, opts));
+
+async function markRow(companyId: string) {
+  const [row] = await db.select().from(reevaluations).where(eq(reevaluations.companyId, companyId));
+  if (!row) throw new Error("no mark");
+  return row;
+}
+
+const pass = (companyId: string, now: Date, steps?: PassSteps) =>
+  db.transaction(async (tx) => {
+    await lockCompany(tx, companyId);
+    await reevaluateCompany(tx, companyId, now, ctx, steps);
+  });
+
+const round = (now: Date, run?: typeof reevaluateCompany) =>
+  reevaluateRound(db, now, { logger: silentLogger, issues: recorder }, run);
+
+async function companyRow(id: string) {
+  const [row] = await db.select().from(companies).where(eq(companies.id, id));
+  if (!row) throw new Error("company gone");
+  return row;
+}
+
+beforeEach(async () => {
+  db = await testDb();
+  await resetDb(db);
+  recorder = issueRecorder(db, silentLogger, () => t);
+});
+
+describe("the mark and the pass", () => {
+  test("a mark makes the company outstanding and one pass settles it", async () => {
+    const loman = await createCompany();
+
+    await mark(loman.id, t);
+    expect(await markRow(loman.id)).toMatchObject({ requested: 1, done: 0, requestedAt: t });
+
+    expect(await round(at(1))).toEqual({ passed: 1, failed: 0 });
+    expect(await markRow(loman.id)).toMatchObject({ requested: 1, done: 1 });
+    expect(await round(at(2))).toEqual({ passed: 0, failed: 0 });
+  });
+
+  test("a company that keeps landing while it is passed shows its wait from the last pass, not the first landing", async () => {
+    const loman = await createCompany();
+    await mark(loman.id, t, { merge: true });
+    const landing: PassSteps = { merge: () => mark(loman.id, at(1)) };
+
+    await pass(loman.id, at(2), landing);
+
+    expect(await markRow(loman.id)).toMatchObject({ requested: 2, done: 1, requestedAt: at(2) });
+  });
+
+  test("a pass runs the merge step only when a merge mark landed since the last pass", async () => {
+    const loman = await createCompany();
+    let merges = 0;
+    const counting: PassSteps = {
+      merge: async () => {
+        merges += 1;
+      },
+    };
+
+    await mark(loman.id, t);
+    await pass(loman.id, at(1), counting);
+    expect(merges).toBe(0);
+
+    await mark(loman.id, at(2), { merge: true });
+    await mark(loman.id, at(3));
+    await pass(loman.id, at(4), counting);
+    expect(merges).toBe(1);
+
+    await mark(loman.id, at(5));
+    await pass(loman.id, at(6), counting);
+    expect(merges).toBe(1);
+  });
+
+  test("ten marks before a pass cost one pass", async () => {
+    const loman = await createCompany();
+    for (let i = 0; i < 10; i++) await mark(loman.id, at(i));
+
+    expect(await drainReevaluations(db, at(20))).toBe(1);
+    expect(await markRow(loman.id)).toMatchObject({ requested: 10, done: 10 });
+  });
+
+  test("a mark committed while a pass holds the mark row leaves one more pass", async () => {
+    const loman = await createCompany();
+    await mark(loman.id, t);
+    const held = await heldTransaction(db, async (tx) => {
+      await lockCompany(tx, loman.id);
+      await reevaluateCompany(tx, loman.id, at(1), ctx);
+    });
+
+    const marking = mark(loman.id, at(2));
+    await lockWaits(db, 1, marking);
+    held.release();
+    await held.done;
+    await marking;
+
+    expect(await markRow(loman.id)).toMatchObject({ requested: 2, done: 1, requestedAt: at(2) });
+    expect(await round(at(3))).toEqual({ passed: 1, failed: 0 });
+    expect(await markRow(loman.id)).toMatchObject({ requested: 2, done: 2 });
+  });
+
+  test("a mark is logged at debug", async () => {
+    const loman = await createCompany();
+    const logs = captureLogs();
+
+    await db.transaction((tx) =>
+      requestReevaluation(tx, loman.id, t, { merge: true, logger: logs.logger }),
+    );
+
+    expect(logs.records()).toMatchObject([
+      { level: 20, companyId: loman.id, merge: true, msg: "re-evaluation requested" },
+    ]);
+  });
+
+  test("a mark commits while another transaction holds the company", async () => {
+    const loman = await createCompany();
+
+    await whileCompanyHeld(db, loman.id, () => mark(loman.id, t));
+
+    expect(await markRow(loman.id)).toMatchObject({ requested: 1, done: 0 });
+  });
+
+  test("requested_at keeps the first landing while a company stays outstanding and moves on the next one after it settled", async () => {
+    const loman = await createCompany();
+    await mark(loman.id, t);
+    await mark(loman.id, at(1));
+    expect((await markRow(loman.id)).requestedAt).toEqual(t);
+
+    await pass(loman.id, at(2));
+    await mark(loman.id, at(3));
+
+    expect((await markRow(loman.id)).requestedAt).toEqual(at(3));
+  });
+
+  test("an evidence mark moves last_enriched_at to the mark's time at the pass, never backwards", async () => {
+    const loman = await createCompany();
+    await mark(loman.id, t, { evidence: true });
+    await mark(loman.id, at(1));
+    expect((await companyRow(loman.id)).lastEnrichedAt).toBeNull();
+
+    await pass(loman.id, at(2));
+    expect((await companyRow(loman.id)).lastEnrichedAt).toEqual(t);
+
+    await db
+      .update(companies)
+      .set({ lastEnrichedAt: at(20) })
+      .where(eq(companies.id, loman.id));
+    await mark(loman.id, at(10), { evidence: true });
+    await pass(loman.id, at(11));
+    expect((await companyRow(loman.id)).lastEnrichedAt).toEqual(at(20));
+  });
+
+  test("the pass adds first-seen rows for keys without one at the signal's observed_at and keeps existing ones", async () => {
+    const loman = await createCompany();
+    const signal = (key: string, observedAt: Date, step: "dns" | "http" = "dns") => ({
+      companyId: loman.id,
+      step,
+      type: "mx_provider" as const,
+      value: { provider: key },
+      url: "https://loman.example",
+      strength: "medium" as const,
+      observedAt,
+      key,
+    });
+    await db
+      .insert(signals)
+      .values([signal("seen", at(5)), signal("fresh", at(7)), signal("fresh", at(3), "http")]);
+    await db.insert(signalFirstSeen).values({ companyId: loman.id, key: "seen", firstSeenAt: t });
+    await mark(loman.id, at(8));
+
+    await pass(loman.id, at(9));
+
+    const seen = await db
+      .select({ key: signalFirstSeen.key, at: signalFirstSeen.firstSeenAt })
+      .from(signalFirstSeen)
+      .where(eq(signalFirstSeen.companyId, loman.id))
+      .orderBy(signalFirstSeen.key);
+    expect(seen).toEqual([
+      { key: "fresh", at: at(3) },
+      { key: "seen", at: t },
+    ]);
+  });
+});
+
+describe("stale fits in the pass", () => {
+  /** A company on its second merge with a current fit judged on `mergeSeq`. */
+  async function fitted(mergeSeq: number | null) {
+    const serviceId = await createService();
+    const loman = await createCompany();
+    await db.update(companies).set({ mergeSeq: 1 }).where(eq(companies.id, loman.id));
+    const fit = await insertFit(db, { companyId: loman.id, serviceId, createdAt: t, mergeSeq });
+    await mark(loman.id, t);
+    return { loman, fit };
+  }
+
+  const staleOf = async (id: string) =>
+    (await db.select({ staleAt: fits.staleAt }).from(fits).where(eq(fits.id, id)))[0]?.staleAt;
+
+  test("a prospect's current fit judged on an older merge is marked stale once", async () => {
+    const { loman, fit } = await fitted(0);
+
+    await pass(loman.id, at(1));
+    expect(await staleOf(fit.id)).toEqual(at(1));
+
+    await mark(loman.id, at(2));
+    await pass(loman.id, at(3));
+    expect(await staleOf(fit.id)).toEqual(at(1));
+  });
+
+  test("a fit with no merge_seq is never marked", async () => {
+    const { loman, fit } = await fitted(null);
+
+    await pass(loman.id, at(1));
+
+    expect(await staleOf(fit.id)).toBeNull();
+  });
+
+  test("a fit of a lead that is not a prospect is not marked", async () => {
+    const { loman, fit } = await fitted(0);
+    await db.update(leads).set({ status: "contacted" }).where(eq(leads.companyId, loman.id));
+
+    await pass(loman.id, at(1));
+
+    expect(await staleOf(fit.id)).toBeNull();
+  });
+});
+
+describe("the loop", () => {
+  const failingFor =
+    (companyId: string): typeof reevaluateCompany =>
+    async (tx, id, now, passCtx, steps) => {
+      if (id === companyId) throw new Error("pass broke");
+      await reevaluateCompany(tx, id, now, passCtx, steps);
+    };
+
+  test("a failing company waits out its backoff while others pass", async () => {
+    const biff = await createCompany("biff.example");
+    const loman = await createCompany("loman.example");
+    await mark(biff.id, t);
+    await mark(loman.id, t);
+
+    expect(await round(t, failingFor(biff.id))).toEqual({ passed: 1, failed: 1 });
+
+    expect(await markRow(biff.id)).toMatchObject({
+      done: 0,
+      attempts: 1,
+      retryAt: at(30),
+      lastError: "pass broke",
+    });
+    expect(await markRow(loman.id)).toMatchObject({ requested: 1, done: 1 });
+    expect(await db.select().from(issues)).toMatchObject([
+      { kind: "sweep:reevaluation", detail: { domain: "biff.example" }, count: 1 },
+    ]);
+    expect(await round(at(10))).toEqual({ passed: 0, failed: 0 });
+    expect(await round(at(31))).toEqual({ passed: 1, failed: 0 });
+    expect(await markRow(biff.id)).toMatchObject({ requested: 1, done: 1 });
+  });
+
+  test("backoff doubles to an hour", async () => {
+    const biff = await createCompany("biff.example");
+    await mark(biff.id, t);
+    let now = t;
+    const waits: number[] = [];
+    for (let i = 0; i < 8; i++) {
+      await round(now, failingFor(biff.id));
+      const { retryAt } = await markRow(biff.id);
+      if (!retryAt) throw new Error("no retry");
+      waits.push((retryAt.getTime() - now.getTime()) / 1_000);
+      now = retryAt;
+    }
+
+    expect(waits).toEqual([30, 60, 120, 240, 480, 960, 1920, 3600]);
+    expect((await markRow(biff.id)).attempts).toBe(8);
+  });
+
+  test("a success clears attempts, retry_at and last_error", async () => {
+    const biff = await createCompany("biff.example");
+    await mark(biff.id, t);
+    await round(t, failingFor(biff.id));
+
+    await round(at(30));
+
+    expect(await markRow(biff.id)).toMatchObject({
+      done: 1,
+      attempts: 0,
+      retryAt: null,
+      lastError: null,
+    });
+  });
+
+  test("a company past a thousand failures still waits an hour", async () => {
+    const biff = await createCompany("biff.example");
+    await mark(biff.id, t);
+    await db
+      .update(reevaluations)
+      .set({ attempts: 1_100 })
+      .where(eq(reevaluations.companyId, biff.id));
+
+    expect(await round(t, failingFor(biff.id))).toEqual({ passed: 0, failed: 1 });
+
+    expect(await markRow(biff.id)).toMatchObject({ attempts: 1_101, retryAt: at(3_600) });
+  });
+
+  test("a backoff that cannot be written does not stop the round", async () => {
+    const biff = await createCompany("biff.example");
+    const loman = await createCompany("loman.example");
+    await mark(biff.id, t);
+    await mark(loman.id, at(1));
+    await db.execute(sql`CREATE FUNCTION willy_test_fault() RETURNS trigger
+      LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'backoff write failed'; END $$`);
+    await db.execute(sql`CREATE TRIGGER willy_test_fault BEFORE UPDATE ON reevaluations
+      FOR EACH ROW WHEN (NEW.attempts > OLD.attempts) EXECUTE FUNCTION willy_test_fault()`);
+    try {
+      expect(await round(at(2), failingFor(biff.id))).toEqual({ passed: 1, failed: 1 });
+    } finally {
+      await db.execute(sql`DROP TRIGGER willy_test_fault ON reevaluations`);
+      await db.execute(sql`DROP FUNCTION willy_test_fault()`);
+    }
+
+    expect(await markRow(biff.id)).toMatchObject({ done: 0, attempts: 0 });
+    expect(await markRow(loman.id)).toMatchObject({ requested: 1, done: 1 });
+    expect(await db.select({ kind: issues.kind }).from(issues)).toEqual([
+      { kind: "sweep:reevaluation" },
+    ]);
+  });
+
+  test("a held company is skipped and stays outstanding", async () => {
+    const loman = await createCompany();
+    await mark(loman.id, t);
+    let result: unknown;
+
+    await whileCompanyHeld(db, loman.id, async () => {
+      result = await round(at(1));
+    });
+
+    expect(result).toEqual({ passed: 0, failed: 0 });
+    expect(await markRow(loman.id)).toMatchObject({ requested: 1, done: 0 });
+  });
+
+  test("the loop drains outstanding companies and stops", async () => {
+    const biff = await createCompany("biff.example");
+    const loman = await createCompany("loman.example");
+    await mark(biff.id, t);
+    await mark(loman.id, t);
+    const outstanding = async () =>
+      (
+        await db
+          .select({ n: sql<number>`count(*)::int` })
+          .from(reevaluations)
+          .where(sql`${reevaluations.done} < ${reevaluations.requested}`)
+      )[0]?.n;
+
+    const loop = startReevaluationLoop(db, { now: () => at(1), idleMs: 10 });
+    const deadline = Date.now() + 2_000;
+    while ((await outstanding()) !== 0 && Date.now() < deadline) await Bun.sleep(10);
+    await loop.stop();
+
+    expect(await outstanding()).toBe(0);
+    await mark(loman.id, at(2));
+    await Bun.sleep(50);
+    expect(await outstanding()).toBe(1);
+  });
+});

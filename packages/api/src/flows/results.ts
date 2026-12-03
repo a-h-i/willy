@@ -1,6 +1,6 @@
 import type { FlowNode } from "@willy/shared";
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { companies, flowResults } from "../db/schema";
+import { flowResults, flowRuns } from "../db/schema";
 import type { DbOrTx, Tx } from "../jobs/queue";
 
 export interface FlowResult {
@@ -47,10 +47,10 @@ export async function loadResults(
       data: flowResults.data,
       jobId: flowResults.jobId,
       landedAt: flowResults.landedAt,
-      current: sql<boolean>`coalesce(${flowResults.landedAt} >= ${companies.flowsRunAt}, false)`,
+      current: sql<boolean>`coalesce(${flowResults.landedAt} >= ${flowRuns.startedAt}, false)`,
     })
     .from(flowResults)
-    .innerJoin(companies, eq(companies.id, flowResults.companyId))
+    .leftJoin(flowRuns, eq(flowRuns.companyId, flowResults.companyId))
     .where(and(eq(flowResults.companyId, companyId), inArray(flowResults.node, [...nodes])))
     .orderBy(order);
 }

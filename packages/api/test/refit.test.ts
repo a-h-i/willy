@@ -91,7 +91,7 @@ async function evaluatedCompany(domain: string) {
   await db
     .insert(signalFirstSeen)
     .values({ companyId: row.id, key, firstSeenAt: new Date(MX.observedAt) });
-  await db.transaction((tx) => evaluateCompany(tx, row.id, at(-2 * HOUR_MS), "signals"));
+  await db.transaction((tx) => evaluateCompany(tx, row.id, at(-2 * HOUR_MS)));
   return row;
 }
 

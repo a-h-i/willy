@@ -23,6 +23,7 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 - **Enrichment**: the jobs that collect a company's signals after a source finds it.
 - **Rule**: a CEL expression over a company's signals or facts, worth points or disqualifying, belonging to one service.
 - **Rule score**: the points a company's signals earn against one service's rules. Reaching the service's LLM threshold makes the company due a fit.
+- **Re-evaluation**: recomputing a company's derived state — merged facts and posts, rule results, score, rank and status — in one pass after anything about it changed; many changes before a pass cost one pass.
 - **Rule miss**: a rule that did not match, kept with the reason, shown in a lead's evidence.
 - **Fit**: an LLM judgement of one service against one company: a rationale, disqualifiers and a rating per target signal, each citing signals or pages, and a 0 to 100 score computed from the ratings.
 - **Fit snapshot**: everything a fit was made from, stored with it and never changed: the dossier sent to the model, the service and rule result as they were when it was queued, the exact prompt and model, and why the fit was made.

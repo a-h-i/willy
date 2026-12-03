@@ -924,9 +924,7 @@ describe("service locks", () => {
         new Date(),
       );
       await lockWaits(db, 1, importing);
-      const evaluating = db.transaction((tx) =>
-        evaluateCompany(tx, loman.id, new Date(), "signals"),
-      );
+      const evaluating = db.transaction((tx) => evaluateCompany(tx, loman.id, new Date()));
       await lockWaits(db, 2, evaluating);
       gate.release();
 

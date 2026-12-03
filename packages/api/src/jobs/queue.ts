@@ -12,7 +12,7 @@ import {
 import { type Logger, silentLogger } from "@willy/shared/log";
 import { and, asc, type Column, desc, eq, gt, inArray, lte, type SQL, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
-import { companies, jobs, workerSessions, workers } from "../db/schema";
+import { companies, flowRuns, jobs, workerSessions, workers } from "../db/schema";
 import { type LlmResolver, loadLlmResolver } from "../llm/resolve";
 import { fitRequest } from "../qualify/lease-prompt";
 import { liveSession } from "../workers/live";
@@ -184,7 +184,7 @@ export async function enqueue(
   for (let attempt = 0; attempt < ENQUEUE_ATTEMPTS; attempt++) {
     const [inserted] = await db
       .insert(jobs)
-      .values(row)
+      .values({ ...row, createdAt: row.updatedAt })
       .onConflictDoUpdate({
         target: jobs.idempotencyKey,
         targetWhere: sql`${jobs.status} IN ('queued', 'leased')`,
@@ -281,6 +281,8 @@ export interface StepJob {
 export interface ClaimOptions extends Clock {
   /** Answers whether a leased job is still needed; one it answers false for ends done at claim. */
   needed?: (job: StepJob) => Promise<boolean>;
+  /** True for a job `needed` can end; any other is handed out without the check. Every job when unset. */
+  checks?: (job: StepJob) => boolean;
   logger?: Logger;
 }
 
@@ -300,8 +302,9 @@ async function stillNeeded(job: StepJob & { id: string }, opts: ClaimOptions): P
 
 /** True unless the job's company is on a run other than `seen`, the run the check read. */
 const ofSeenRun = (seen: string | null) => sql`NOT EXISTS (SELECT 1 FROM ${companies}
+  LEFT JOIN ${flowRuns} ON ${flowRuns.companyId} = ${companies.id}
   WHERE ${companies.id} = ${jobs.companyId}
-    AND ${companies.flowsRunAt} IS DISTINCT FROM ${seen}::timestamptz)`;
+    AND ${flowRuns.startedAt} IS DISTINCT FROM ${seen}::timestamptz)`;
 
 /** The value for a skipped job; the column unchanged otherwise. */
 const ifSeenRun = (seen: string | null, value: SQL, column: Column) =>
@@ -311,9 +314,9 @@ const ifSeenRun = (seen: string | null, value: SQL, column: Column) =>
 async function runSeen(db: DbOrTx, companyId: string | null): Promise<string | null> {
   if (companyId === null) return null;
   const [row] = await db
-    .select({ at: sql<string | null>`${companies.flowsRunAt}::text` })
-    .from(companies)
-    .where(eq(companies.id, companyId));
+    .select({ at: sql<string | null>`${flowRuns.startedAt}::text` })
+    .from(flowRuns)
+    .where(eq(flowRuns.companyId, companyId));
   return row?.at ?? null;
 }
 
@@ -413,8 +416,9 @@ export async function claimLeases(
   const hashes: { id: string; leaseToken: string; sha256: string }[] = [];
   for (const row of rows) {
     const leaseToken = row.leaseToken as string;
-    const seen = await runSeen(db, row.companyId);
-    if (!(await stillNeeded(row, opts))) {
+    const checked = opts.needed !== undefined && (opts.checks?.(row) ?? true);
+    const seen = checked ? await runSeen(db, row.companyId) : null;
+    if (checked && !(await stillNeeded(row, opts))) {
       const done = await skip(db, row.id, leaseToken, now, session.id, seen);
       if (done === "lost") continue;
       if (done !== "kept") {

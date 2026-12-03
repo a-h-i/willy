@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { createLogger, silentLogger } from "@willy/shared/log";
 import { eq, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
-import { companies, jobs } from "../src/db/schema";
+import { companies, flowRuns, jobs } from "../src/db/schema";
 import {
   claimLeases,
   complete,
@@ -560,10 +560,30 @@ describe("the check at claim", () => {
     return row.id;
   };
 
-  const claimChecked = async (needed: () => Promise<boolean>, logger = silentLogger) => {
+  const claimChecked = async (
+    needed: () => Promise<boolean>,
+    logger = silentLogger,
+    checks?: () => boolean,
+  ) => {
     const session = await sessionFor(db, w1, ["job:ping"], at());
-    return claimLeases(db, session, ["job:ping"], [], 5, 60, { ...at(), needed, logger });
+    return claimLeases(db, session, ["job:ping"], [], 5, 60, { ...at(), needed, checks, logger });
   };
+
+  test("a job the check does not cover is handed out without asking it", async () => {
+    const { id } = await enqueue(db, "ping", { message: "x" }, at());
+    let asked = 0;
+    const claimed = await claimChecked(
+      async () => {
+        asked += 1;
+        return false;
+      },
+      silentLogger,
+      () => false,
+    );
+    expect(claimed.jobs.map((j) => j.id)).toEqual([id]);
+    expect(claimed.skipped).toEqual([]);
+    expect(asked).toBe(0);
+  });
 
   test("a job nobody needs is done at claim without being handed out", async () => {
     const { id } = await enqueue(db, "ping", { message: "x" }, at());
@@ -611,17 +631,18 @@ describe("the check at claim", () => {
   test("a step whose company committed a new run the check did not see is handed out, even when that run began before the claim", async () => {
     const [company] = await db
       .insert(companies)
-      .values({ domain: "loman.example", name: "Loman Brothers", flowsRunAt: t })
+      .values({ domain: "loman.example", name: "Loman Brothers" })
       .returning({ id: companies.id });
     if (!company) throw new Error("company not created");
+    await db.insert(flowRuns).values({ companyId: company.id, startedAt: t });
     const flow = { node: "pages", companyId: company.id } as const;
     const id = await queueStep(flow);
     advance(1);
     const claimed = await claimChecked(async () => {
       await db
-        .update(companies)
-        .set({ flowsRunAt: new Date(t.getTime() - 500) })
-        .where(eq(companies.id, company.id));
+        .update(flowRuns)
+        .set({ startedAt: new Date(t.getTime() - 500) })
+        .where(eq(flowRuns.companyId, company.id));
       return false;
     });
     expect(claimed.jobs.map((j) => j.id)).toEqual([id]);
@@ -632,14 +653,15 @@ describe("the check at claim", () => {
   test("a step left over from a run that began before the claim is skipped", async () => {
     const [company] = await db
       .insert(companies)
-      .values({ domain: "loman.example", name: "Loman Brothers", flowsRunAt: t })
+      .values({ domain: "loman.example", name: "Loman Brothers" })
       .returning({ id: companies.id });
     if (!company) throw new Error("company not created");
+    await db.insert(flowRuns).values({ companyId: company.id, startedAt: t });
     const id = await queueStep({ node: "pages", companyId: company.id });
     await db
-      .update(companies)
-      .set({ flowsRunAt: new Date(t.getTime() + 500) })
-      .where(eq(companies.id, company.id));
+      .update(flowRuns)
+      .set({ startedAt: new Date(t.getTime() + 500) })
+      .where(eq(flowRuns.companyId, company.id));
     advance(1);
     const claimed = await claimChecked(async () => false);
     expect(claimed).toMatchObject({ jobs: [], skipped: [{ id, type: "ping" }] });
@@ -648,9 +670,10 @@ describe("the check at claim", () => {
   test("a step of the company's current run is skipped", async () => {
     const [company] = await db
       .insert(companies)
-      .values({ domain: "loman.example", name: "Loman Brothers", flowsRunAt: t })
+      .values({ domain: "loman.example", name: "Loman Brothers" })
       .returning({ id: companies.id });
     if (!company) throw new Error("company not created");
+    await db.insert(flowRuns).values({ companyId: company.id, startedAt: t });
     const flow = { node: "pages", companyId: company.id } as const;
     const id = await queueStep(flow);
     advance(1);

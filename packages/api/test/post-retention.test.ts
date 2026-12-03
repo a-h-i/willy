@@ -11,6 +11,7 @@ import {
   flowResults,
   jobs,
   leads,
+  reevaluations,
   ruleResults,
   services,
   signalFirstSeen,
@@ -23,13 +24,13 @@ import { enqueueStep } from "../src/flows/steps";
 import { noIssues } from "../src/issues/record";
 import { assessCompany } from "../src/leads/assess";
 import { enqueueFit } from "../src/qualify/enqueue";
-import { sweepRules } from "../src/rules/sweep";
 import { putLeadSettings } from "../src/settings/repo";
 import { createWorkerToken } from "../src/workers/tokens";
 import {
   ACTIVATED_AT,
   claimFor,
   completeJob,
+  drainReevaluations,
   heldTransaction,
   insertFit,
   lockWaits,
@@ -367,25 +368,35 @@ describe("post retention", () => {
     ]);
   });
 
-  test("a company that lost a post is re-evaluated by the next rules sweep", async () => {
+  test("retention that deletes a post signal marks the company, and its pass re-evaluates it and marks its prospect's fit stale", async () => {
     const loman = await createCompany();
     const biff = await createCompany("biff.example");
+    const service = await createService();
+    await insertFit(db, {
+      companyId: loman.id,
+      serviceId: service.id,
+      createdAt: at(-1),
+      mergeSeq: 0,
+    });
     await addPost(loman.id, postUrl("loman.example", "old"), { observedAt: at(-400) });
     await addPost(loman.id, postUrl("loman.example", "fresh"), { observedAt: at(-10) });
     await addPost(biff.id, postUrl("biff.example", "fresh"), { observedAt: at(-10) });
 
     await sweepPosts(db, t);
-    const evaluated = async () =>
-      (
-        await db
-          .select({ id: leads.companyId, at: leads.rulesEvaluatedAt })
-          .from(leads)
-          .where(eq(leads.companyId, loman.id))
-      )[0]?.at;
-    expect(await evaluated()).toBeNull();
 
-    expect(await sweepRules(db, t)).toBe(1);
-    expect(await evaluated()).toEqual(t);
+    const marks = await db
+      .select({ companyId: reevaluations.companyId, requested: reevaluations.requested })
+      .from(reevaluations);
+    expect(marks).toEqual([{ companyId: loman.id, requested: 1 }]);
+    expect((await currentFits(loman.id)).map((f) => f.staleAt)).toEqual([null]);
+
+    expect(await drainReevaluations(db, at(1))).toBe(1);
+    expect((await currentFits(loman.id)).map((f) => f.staleAt)).toEqual([at(1)]);
+    const [lead] = await db
+      .select({ evaluatedAt: leads.rulesEvaluatedAt })
+      .from(leads)
+      .where(eq(leads.companyId, loman.id));
+    expect(lead?.evaluatedAt).toEqual(at(1));
   });
 
   test("a retention sweep and a posts landing on the same company do not deadlock", async () => {

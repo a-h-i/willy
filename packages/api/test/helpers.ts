@@ -25,6 +25,7 @@ import { type IssueRecorder, noIssues } from "../src/issues/record";
 import { type AfterCommit, type AppliedJob, appliers, runAfterCommit } from "../src/jobs/appliers";
 import { completeLeased } from "../src/jobs/complete-leased";
 import { claimLeases, type DbOrTx, type Tx } from "../src/jobs/queue";
+import { reevaluateRound } from "../src/reevaluation/loop";
 import type { ObjectStore } from "../src/storage/store";
 import { openSession } from "../src/workers/sessions";
 
@@ -385,6 +386,16 @@ export async function whileCompanyHeld(
     held.release();
     await held.done;
     await acting.catch(() => {});
+  }
+}
+
+/** Runs re-evaluation rounds at `now` until one passes no company; returns the passes run. */
+export async function drainReevaluations(db: Db, now: Date): Promise<number> {
+  let passes = 0;
+  for (;;) {
+    const { passed } = await reevaluateRound(db, now, { logger: silentLogger, issues: noIssues });
+    if (passed === 0) return passes;
+    passes += passed;
   }
 }
 

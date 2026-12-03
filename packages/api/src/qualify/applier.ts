@@ -164,6 +164,7 @@ export async function applyQualifyFit(tx: Tx, job: AppliedJob, now: Date): Promi
     promptVersion: prepared.llm.promptVersion,
     createdAt: at,
     staleAt: company.mergeSeq > (payload.mergeSeq ?? company.mergeSeq) ? at : null,
+    mergeSeq: payload.mergeSeq ?? null,
     snapshot,
   });
   await refreshLead(tx, company.id, now);

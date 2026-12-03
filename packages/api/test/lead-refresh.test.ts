@@ -31,6 +31,7 @@ import {
   applierOf,
   captureLogs,
   claimFor,
+  drainReevaluations,
   insertFit,
   testApp,
   workerApi,
@@ -126,7 +127,7 @@ async function company(domain: string, list: Signal[] = [MX]) {
   await db
     .insert(signalFirstSeen)
     .values(rows.map((r) => ({ companyId: row.id, key: r.key, firstSeenAt: r.observedAt })));
-  await db.transaction((tx) => evaluateCompany(tx, row.id, t, "signals"));
+  await db.transaction((tx) => evaluateCompany(tx, row.id, t));
   return row.id;
 }
 
@@ -382,7 +383,7 @@ describe("rank inputs that change outside a rule evaluation", () => {
     expect(stored.breakdown).toEqual(shown?.breakdown ?? []);
   });
 
-  test("a company newly listed by a heavier source is refreshed at once", async () => {
+  test("a company newly listed by a heavier source is refreshed by its next re-evaluation", async () => {
     const serviceId = await createService();
     const loman = await company("loman.example");
     await link(loman, await createSource("Light list", 0.5));
@@ -412,6 +413,8 @@ describe("rank inputs that change outside a rule evaluation", () => {
     );
 
     expect(outcome).toBe("ok");
+    expect((await leadOf(loman)).score).toBe(40);
+    await drainReevaluations(db, at);
     const lead = await leadOf(loman);
     expect(lead.score).toBe(80);
     expect(lead.rankedAt).toEqual(at);

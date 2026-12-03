@@ -133,10 +133,7 @@ async function passesWithoutFit(tx: Tx, companyId: string): Promise<boolean> {
   return row !== undefined;
 }
 
-/** What made an evaluation run: changed evidence, or changed services and rules. */
-export type EvaluationCause = "signals" | "rules";
-
-/** The company's rule results before this evaluation, by service, and whether its lead was ever evaluated. */
+/** The company's rule results before this evaluation, by service, each with whether its service's rules version changed since, and whether its lead was ever evaluated. */
 async function priorEvaluation(tx: Tx, companyId: string) {
   const results = await tx
     .select({
@@ -144,8 +141,10 @@ async function priorEvaluation(tx: Tx, companyId: string) {
       passed: ruleResults.passed,
       disqualified: ruleResults.disqualified,
       fitReason: ruleResults.fitReason,
+      rulesChanged: sql<boolean>`${ruleResults.rulesUpdatedAt} <> ${services.rulesUpdatedAt}`,
     })
     .from(ruleResults)
+    .innerJoin(services, eq(services.id, ruleResults.serviceId))
     .where(eq(ruleResults.companyId, companyId));
   const [lead] = await tx
     .select({ evaluatedAt: leads.rulesEvaluatedAt })
@@ -166,13 +165,8 @@ async function servicesWithFit(tx: Tx, companyId: string): Promise<Set<string>> 
   return new Set(rows.map((r) => r.serviceId));
 }
 
-/** Stores the company's rule result for every active service, stamped with the service's rules version and, when a rules evaluation makes a service pass with no current fit, why (kept while it passes); drops results of inactive ones, stamps its lead as evaluated, marks a prospect's fits due when a passing service has no current fit, and refreshes its rank. */
-export async function evaluateCompany(
-  tx: Tx,
-  companyId: string,
-  now: Date,
-  cause: EvaluationCause,
-): Promise<void> {
+/** Stores the company's rule result for every active service, stamped with the service's rules version and, when a service newly passes with no current fit, why: activated for an evaluated lead or its rules changed (kept while it passes); drops results of inactive ones, stamps its lead as evaluated, marks a prospect's fits due when a passing service has no current fit, and refreshes its rank. */
+export async function evaluateCompany(tx: Tx, companyId: string, now: Date): Promise<void> {
   if (!(await lockCompany(tx, companyId))) return;
   const inputs = await evaluationInputs(tx, companyId);
   const activeIds = inputs.services.map((s) => s.id);
@@ -185,8 +179,9 @@ export async function evaluateCompany(
     if (!result.passed || result.disqualified || withFit.has(serviceId)) return null;
     const before = prior.results.get(serviceId);
     if (before?.passed && !before.disqualified) return before.fitReason;
-    if (cause === "signals" || !prior.evaluated) return null;
-    return before ? "rules_changed" : "service_activated";
+    if (!prior.evaluated) return null;
+    if (!before) return "service_activated";
+    return before.rulesChanged ? "rules_changed" : null;
   };
   await tx
     .delete(ruleResults)

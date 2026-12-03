@@ -397,7 +397,7 @@ describe("runSweeps", () => {
   test("rule edit re-evaluates on the next sweep without enqueuing jobs", async () => {
     await db.insert(services).values({ ...MAIL, activatedAt: ACTIVATED_AT });
     const loman = await companyWithMail("loman.example");
-    await db.transaction((tx) => evaluateCompany(tx, loman, fromNow(-60_000), "signals"));
+    await db.transaction((tx) => evaluateCompany(tx, loman, fromNow(-60_000)));
     await runSweeps(db, fromNow(-30_000));
     const jobsBefore = (await db.select().from(jobs)).length;
 

@@ -1,15 +1,19 @@
+import { type Logger, silentLogger } from "@willy/shared/log";
 import { asc, sql } from "drizzle-orm";
+import { lockCompany } from "../companies/lock";
 import type { Db } from "../db/client";
 import { companies, leads, ruleResults, services, signals } from "../db/schema";
 import { type IssueRecorder, noIssues, recordSweepFailure } from "../issues/record";
-import { evaluateCompany } from "./evaluate";
+import { type AfterCommit, type ApplyContext, runAfterCommit } from "../jobs/after-commit";
+import { reevaluateCompany } from "../reevaluation/pass";
 
-/** Evaluates companies with signals that were never evaluated or whose rule results don't match the services' current rules versions, one transaction each; returns how many were evaluated. */
+/** Re-evaluates companies with signals that were never evaluated or whose rule results don't match the services' current rules versions, one transaction each under the company lock; returns how many were evaluated. */
 export async function sweepRules(
   db: Db,
   now: Date,
   issues: IssueRecorder = noIssues,
   limit = 200,
+  logger: Logger = silentLogger,
 ): Promise<number> {
   const due = await db
     .select({ id: companies.id, domain: companies.domain })
@@ -40,9 +44,21 @@ export async function sweepRules(
     .limit(limit);
   let evaluated = 0;
   for (const company of due) {
+    const committed: AfterCommit[] = [];
+    const ctx: ApplyContext = {
+      logger,
+      issues,
+      afterCommit: (fn) => committed.push(fn),
+    };
     try {
-      await db.transaction((tx) => evaluateCompany(tx, company.id, now, "rules"));
+      const ran = await db.transaction(async (tx) => {
+        if (!(await lockCompany(tx, company.id))) return false;
+        await reevaluateCompany(tx, company.id, now, ctx);
+        return true;
+      });
+      if (!ran) continue;
       evaluated++;
+      await runAfterCommit(committed, logger);
     } catch (err) {
       await recordSweepFailure(issues, "sweep:rules", company.domain, err);
     }

@@ -19,6 +19,7 @@ import {
   companyPages,
   enrichSteps,
   flowResults,
+  flowRuns,
   issues,
   jobs,
   ruleResults,
@@ -34,8 +35,9 @@ import {
   mergeFacts,
   missingKinds,
   searchQuery,
+  startFacts,
 } from "../src/flows/facts";
-import { putResult } from "../src/flows/results";
+import { loadResults, putResult } from "../src/flows/results";
 import { type IssueRecorder, issueRecorder, noIssues } from "../src/issues/record";
 import { complete, enqueue } from "../src/jobs/queue";
 import { sweepSettledFits } from "../src/qualify/sweep";
@@ -204,6 +206,12 @@ async function pagesOf(companyId: string) {
 
 const stepJobs = () => db.select().from(jobs).where(eq(jobs.type, "wikidata_lookup"));
 
+/** The company's facts run start, or null without a run. */
+async function runStart(companyId: string) {
+  const [row] = await db.select().from(flowRuns).where(eq(flowRuns.companyId, companyId));
+  return row?.startedAt ?? null;
+}
+
 async function companyRow(id: string) {
   const [row] = await db.select().from(companies).where(eq(companies.id, id));
   if (!row) throw new Error("company gone");
@@ -228,6 +236,60 @@ beforeEach(async () => {
   workerId = (await createWorkerToken(db, "w1")).id;
 });
 
+describe("facts flow: the run start", () => {
+  const start = (companyId: string, now: Date) =>
+    db.transaction((tx) => startFacts(tx, { id: companyId }, now));
+
+  test("a first pages completion starts a run", async () => {
+    const loman = await createCompany("loman.example");
+
+    expect(await start(loman.id, t)).toBe(true);
+
+    expect(await runStart(loman.id)).toEqual(t);
+  });
+
+  test("a second start within 90 days starts none and one after 91 days moves started_at", async () => {
+    const loman = await createCompany("loman.example");
+    await start(loman.id, t);
+
+    expect(await start(loman.id, at(89))).toBe(false);
+    expect(await runStart(loman.id)).toEqual(t);
+
+    expect(await start(loman.id, at(91))).toBe(true);
+    expect(await runStart(loman.id)).toEqual(at(91));
+  });
+
+  test("two starts at once start one run", async () => {
+    const loman = await createCompany("loman.example");
+
+    const started = await Promise.all([start(loman.id, t), start(loman.id, t)]);
+
+    expect(started.filter(Boolean)).toHaveLength(1);
+    expect(await runStart(loman.id)).toEqual(t);
+  });
+
+  test("a result landed before the run start is not current", async () => {
+    const loman = await createCompany("loman.example");
+    await db.transaction(async (tx) => {
+      await putResult(tx, loman.id, "wikidata", { item: null }, null, t);
+      await putResult(tx, loman.id, "site", { orgData: [] }, null, at(2));
+    });
+    const current = async () =>
+      (await loadResults(db, loman.id, ["wikidata", "site"])).map((r) => [r.node, r.current]);
+    expect(await current()).toEqual([
+      ["wikidata", false],
+      ["site", false],
+    ]);
+
+    await start(loman.id, at(1));
+
+    expect(await current()).toEqual([
+      ["wikidata", false],
+      ["site", true],
+    ]);
+  });
+});
+
 describe("facts flow: the site tier", () => {
   test("a pages result whose organization locality ends in half a surrogate pair completes", async () => {
     const loman = await createCompany("loman.example");
@@ -235,14 +297,14 @@ describe("facts flow: the site tier", () => {
     const job = await claimPages("loman.example", t);
     const result = pagesResult([org({ addressLocality: half })]);
     expect(await completeJob(db, job, result, { now: t })).toBe("ok");
-    expect((await companyRow(loman.id)).flowsRunAt).toEqual(t);
+    expect(await runStart(loman.id)).toEqual(t);
   });
 
   test("pages completing starts a run and the site tier's facts become signals", async () => {
     const loman = await createCompany("loman.example");
     await completePages("loman.example", [FULL], t);
 
-    expect((await companyRow(loman.id)).flowsRunAt).toEqual(t);
+    expect(await runStart(loman.id)).toEqual(t);
     const byKey = Object.fromEntries((await factSignals(loman.id)).map((s) => [s.key, s]));
     expect(Object.keys(byKey).sort()).toEqual([
       "founded:2019",
@@ -293,13 +355,13 @@ describe("facts flow: the site tier", () => {
     await completePages("loman.example", [FULL], t);
 
     await completePages("loman.example", [{ ...FULL, foundingDate: "2020" }], at(89));
-    expect((await companyRow(loman.id)).flowsRunAt).toEqual(t);
+    expect(await runStart(loman.id)).toEqual(t);
     const keys = await keysOf(loman.id);
     expect(keys).toContain("founded:2020");
     expect(keys).not.toContain("founded:2019");
 
     await completePages("loman.example", [FULL], at(91));
-    expect((await companyRow(loman.id)).flowsRunAt).toEqual(at(91));
+    expect(await runStart(loman.id)).toEqual(at(91));
   });
 
   test("a company over 50 people is disqualified when its facts arrive and no fit job is queued", async () => {
@@ -326,7 +388,7 @@ describe("facts flow: the site tier", () => {
     const second = org({ numberOfEmployees: { value: 20 }, addressCountry: "PT" });
     await completePages("loman.example", [second], at(91));
 
-    expect((await companyRow(loman.id)).flowsRunAt).toEqual(at(91));
+    expect(await runStart(loman.id)).toEqual(at(91));
     const keys = await keysOf(loman.id);
     expect(keys).toContain("founded:2019");
     expect(keys).toContain("team_size:20");
@@ -530,7 +592,7 @@ describe("facts flow: the wikidata step", () => {
     await gate.done;
 
     expect(await Promise.all([stepDone, pagesDone])).toEqual(["ok", "ok"]);
-    expect((await companyRow(loman.id)).flowsRunAt).toEqual(t);
+    expect(await runStart(loman.id)).toEqual(t);
     expect(await keysOf(loman.id)).toContain("headquarters:us");
   }, 15_000);
 
@@ -1407,7 +1469,7 @@ describe("facts flow: the search readers", () => {
 
 describe("facts flow: a failing follow-up", () => {
   afterEach(async () => {
-    await db.execute(sql`DROP TRIGGER IF EXISTS willy_test_fault ON companies`);
+    await db.execute(sql`DROP TRIGGER IF EXISTS willy_test_fault ON flow_runs`);
     await db.execute(sql`DROP TRIGGER IF EXISTS willy_test_fault ON signals`);
     await db.execute(sql`DROP TRIGGER IF EXISTS willy_test_fault ON jobs`);
     await db.execute(sql`DROP FUNCTION IF EXISTS willy_test_fault()`);
@@ -1416,8 +1478,8 @@ describe("facts flow: a failing follow-up", () => {
   test("a follow-up that throws leaves the pages job done with its result, pages and signals stored, and records one Issue naming the company and the step", async () => {
     await db.execute(sql`CREATE OR REPLACE FUNCTION willy_test_fault() RETURNS trigger
       LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected fault starting a run'; END $$`);
-    await db.execute(sql`CREATE TRIGGER willy_test_fault BEFORE UPDATE OF flows_run_at ON companies
-      FOR EACH ROW WHEN (NEW.domain = 'fault.example') EXECUTE FUNCTION willy_test_fault()`);
+    await db.execute(sql`CREATE TRIGGER willy_test_fault BEFORE INSERT ON flow_runs
+      FOR EACH ROW EXECUTE FUNCTION willy_test_fault()`);
     const recorder = issueRecorder(db, silentLogger, () => t);
     const fault = await createCompany("fault.example");
 
@@ -1430,8 +1492,8 @@ describe("facts flow: a failing follow-up", () => {
     expect(pages.map((p) => p.url)).toEqual([ABOUT]);
     const stored = await db.select().from(signals).where(eq(signals.companyId, fault.id));
     expect(stored.map((s) => s.type)).toEqual(["page"]);
+    expect(await runStart(fault.id)).toBeNull();
     const row = await companyRow(fault.id);
-    expect(row.flowsRunAt).toBeNull();
     expect(row.siteData).toEqual({ orgData: [FULL], feeds: [] });
     const recorded = await db.select().from(issues);
     expect(recorded).toMatchObject([
@@ -1457,7 +1519,7 @@ describe("facts flow: a failing follow-up", () => {
 
     await completePages("loman.example", [FULL], t, recorder);
 
-    expect((await companyRow(loman.id)).flowsRunAt).toEqual(t);
+    expect(await runStart(loman.id)).toEqual(t);
     expect((await stepJobs()).map((j) => j.status)).toEqual(["queued"]);
     expect(await db.select().from(issues)).toMatchObject([
       { kind: "follow_up_failed", detail: { domain: "loman.example", step: "posts" } },

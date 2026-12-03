@@ -33,7 +33,8 @@ import { enqueue, JobValidationError, release } from "../src/jobs/queue";
 import { enqueueFit, HIGH_PRIORITY } from "../src/qualify/enqueue";
 import { promptHashOf } from "../src/qualify/snapshot";
 import { markFitsStale } from "../src/qualify/stale";
-import { sweepSettledFits } from "../src/qualify/sweep";
+import { isSettled, sweepSettledFits } from "../src/qualify/sweep";
+import { requestReevaluation } from "../src/reevaluation/mark";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { sweepRules } from "../src/rules/sweep";
 import { putLlmSettings } from "../src/settings/repo";
@@ -43,6 +44,7 @@ import {
   captureLogs,
   claimFor,
   completeJob,
+  drainReevaluations,
   resetDb,
   testDb,
   untilApplying,
@@ -139,7 +141,7 @@ async function enrichedCompany(domain = "loman.example", list: Signal[] = [MX]) 
     .returning();
   if (!row) throw new Error("company not created");
   await storeSignals(row.id, list);
-  await db.transaction((tx) => evaluateCompany(tx, row.id, at(-2 * HOUR_MS), "signals"));
+  await db.transaction((tx) => evaluateCompany(tx, row.id, at(-2 * HOUR_MS)));
   return row;
 }
 
@@ -196,7 +198,7 @@ function fitsOf(companyId: string) {
 /** Lowers the service's threshold under the company's rule score and re-evaluates the company an hour after `t`. */
 async function startsPassing(serviceId: string, companyId: string) {
   await db.update(services).set({ llmThreshold: 25 }).where(eq(services.id, serviceId));
-  await db.transaction((tx) => evaluateCompany(tx, companyId, at(HOUR_MS), "signals"));
+  await db.transaction((tx) => evaluateCompany(tx, companyId, at(HOUR_MS)));
 }
 
 /** Records the user's moves of the lead, a second apart from `from`, and leaves it in the last status; a third element marks a reset. */
@@ -247,6 +249,20 @@ describe("sweepSettledFits", () => {
     expect((await leadOf(loman.id))?.fitsCheckedAt).toEqual(t);
   });
 
+  test("a company with an outstanding re-evaluation is not settled and gets no fit", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await db.transaction((tx) => requestReevaluation(tx, loman.id, at(-2 * HOUR_MS)));
+
+    expect(await isSettled(db, loman, t)).toBe(false);
+    expect(await sweep()).toBe(0);
+    expect(await fitJobs()).toEqual([]);
+
+    await drainReevaluations(db, t);
+    expect(await isSettled(db, loman, t)).toBe(true);
+    expect(await sweep()).toBe(1);
+  });
+
   test("no fit job while an enrich step is leased or was queued within the hour", async () => {
     await createService(service("mail", [MX_GOOGLE]));
     const loman = await enrichedCompany("loman.example");
@@ -272,7 +288,7 @@ describe("sweepSettledFits", () => {
     expect((await leadOf(charley.id))?.fitsCheckedAt).toBeNull();
   });
 
-  test("fits wait while a step is leased or was created within the hour, and not after", async () => {
+  test("fits wait while a step is leased or was queued or retried within the hour, and not after", async () => {
     await createService(service("mail", [MX_GOOGLE]));
     const biff = await enrichedCompany("biff.example");
     const loman = await enrichedCompany("loman.example");
@@ -297,12 +313,13 @@ describe("sweepSettledFits", () => {
     await step(loman, at(-59 * 60_000));
     await step(charley, at(-61 * 60_000));
 
-    expect(await sweep()).toBe(2);
+    expect(await sweep()).toBe(1);
 
     const fitFor = (await fitJobs()).map((j) => (j.payload as QualifyFitPayload).companyId);
-    expect(fitFor.sort()).toEqual([charley.id, happy.id].sort());
+    expect(fitFor).toEqual([charley.id]);
     expect((await leadOf(biff.id))?.fitsCheckedAt).toBeNull();
     expect((await leadOf(loman.id))?.fitsCheckedAt).toBeNull();
+    expect((await leadOf(happy.id))?.fitsCheckedAt).toBeNull();
   });
 
   test("an unclaimable queued step does not block fits", async () => {
@@ -392,7 +409,7 @@ describe("sweepSettledFits", () => {
       .update(companies)
       .set({ lastEnrichedAt: at(HOUR_MS) })
       .where(eq(companies.id, loman.id));
-    await db.transaction((tx) => evaluateCompany(tx, loman.id, at(HOUR_MS), "signals"));
+    await db.transaction((tx) => evaluateCompany(tx, loman.id, at(HOUR_MS)));
 
     await sweep(at(3 * HOUR_MS));
 
@@ -765,6 +782,19 @@ describe("applyQualifyFit", () => {
     expect(fit?.ratings).toBeNull();
   });
 
+  test("a fit stores the payload's mergeSeq", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await db.update(companies).set({ mergeSeq: 2 }).where(eq(companies.id, loman.id));
+    await sweep();
+    await db.update(companies).set({ mergeSeq: 3 }).where(eq(companies.id, loman.id));
+
+    const { payload } = await runFit();
+
+    expect(payload.mergeSeq).toBe(2);
+    expect((await fitsOf(loman.id)).map((f) => f.mergeSeq)).toEqual([2]);
+  });
+
   test("re-qualifying keeps the previous fit as superseded history", async () => {
     const mail = await createService(service("mail", [MX_GOOGLE]));
     const loman = await enrichedCompany();
@@ -1031,7 +1061,7 @@ describe("fit snapshots", () => {
       .update(services)
       .set({ rules: [richer] })
       .where(eq(services.id, mail));
-    await db.transaction((tx) => evaluateCompany(tx, loman.id, at(HOUR_MS / 2), "signals"));
+    await db.transaction((tx) => evaluateCompany(tx, loman.id, at(HOUR_MS / 2)));
     expect((await ruleResultOf(loman.id, mail))?.score).toBe(60);
 
     await runFit({});
@@ -1126,7 +1156,7 @@ describe("fit snapshots", () => {
       .update(services)
       .set({ rules: [{ ...MX_GOOGLE, effect: { points: 60 } }], priceNotes: "Changed" })
       .where(eq(services.id, mail));
-    await db.transaction((tx) => evaluateCompany(tx, loman.id, at(HOUR_MS), "signals"));
+    await db.transaction((tx) => evaluateCompany(tx, loman.id, at(HOUR_MS)));
 
     const [after] = await fitsOf(loman.id);
     expect(after?.snapshot).toEqual(before?.snapshot as NonNullable<typeof before>["snapshot"]);
@@ -1289,7 +1319,7 @@ describe("fit triggers", () => {
     expect(await sweepRules(db, at(HOUR_MS))).toBe(1);
 
     await storeSignals(loman.id, [TECH]);
-    await db.transaction((tx) => evaluateCompany(tx, loman.id, at(HOUR_MS), "signals"));
+    await db.transaction((tx) => evaluateCompany(tx, loman.id, at(HOUR_MS)));
 
     expect(await sweep(at(2 * HOUR_MS))).toBe(1);
     expect((await fitJobs()).map(triggerOf)).toEqual(["rules_changed"]);
@@ -1310,7 +1340,7 @@ describe("fit triggers", () => {
     expect(await sweep()).toBe(0);
 
     await storeSignals(loman.id, [TECH]);
-    await db.transaction((tx) => evaluateCompany(tx, loman.id, at(HOUR_MS), "signals"));
+    await db.transaction((tx) => evaluateCompany(tx, loman.id, at(HOUR_MS)));
 
     expect(await sweep(at(2 * HOUR_MS))).toBe(1);
     expect((await fitJobs()).map(triggerOf)).toEqual(["first"]);

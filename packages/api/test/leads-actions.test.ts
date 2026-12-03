@@ -11,6 +11,7 @@ import {
   jobs,
   leads,
   leadTransitions,
+  reevaluations,
   ruleResults,
   services,
   signalFirstSeen,
@@ -32,6 +33,7 @@ import { getLead, leadContext } from "../src/leads/read";
 import { refreshLead } from "../src/leads/refresh";
 import { enqueueFit, HIGH_PRIORITY } from "../src/qualify/enqueue";
 import { sweepSettledFits } from "../src/qualify/sweep";
+import { requestReevaluation } from "../src/reevaluation/mark";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { createWorkerToken } from "../src/workers/tokens";
 import {
@@ -137,7 +139,7 @@ async function company(domain: string, list: Signal[] = [MX]) {
       .insert(signalFirstSeen)
       .values(rows.map((r) => ({ companyId: row.id, key: r.key, firstSeenAt: r.observedAt })));
   }
-  await db.transaction((tx) => evaluateCompany(tx, row.id, now, "signals"));
+  await db.transaction((tx) => evaluateCompany(tx, row.id, now));
   return row;
 }
 
@@ -224,6 +226,21 @@ beforeEach(async () => {
 });
 
 describe("setFlag", () => {
+  test("a flag evaluates inline and settles an outstanding mark", async () => {
+    const web = await createService("web");
+    const c = await company("loman.example");
+    await db.transaction((tx) => requestReevaluation(tx, c.id, now));
+
+    await setFlag(db, c.id, MX_KEY, true, later(1));
+
+    expect(await ruleScoreOf(c.id, web)).toBe(0);
+    const [mark] = await db
+      .select({ requested: reevaluations.requested, done: reevaluations.done })
+      .from(reevaluations)
+      .where(eq(reevaluations.companyId, c.id));
+    expect(mark).toEqual({ requested: 1, done: 1 });
+  });
+
   test("flag drops the rule score and unflag restores it", async () => {
     const web = await createService("web");
     const c = await company("loman.example");

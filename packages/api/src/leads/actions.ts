@@ -1,4 +1,5 @@
 import type { LeadStatus, Signal } from "@willy/shared";
+import { type Logger, silentLogger } from "@willy/shared/log";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { lockCompany } from "../companies/lock";
 import { buildVersion } from "../config";
@@ -15,11 +16,12 @@ import {
   signalFlags,
   signals,
 } from "../db/schema";
+import { type IssueRecorder, noIssues } from "../issues/record";
+import { type AfterCommit, type ApplyContext, runAfterCommit } from "../jobs/after-commit";
 import type { Tx } from "../jobs/queue";
 import { enqueueFit, HIGH_PRIORITY, lockFitJobs } from "../qualify/enqueue";
 import { reflagFits } from "../qualify/reflag";
-import { markFitsDue } from "../qualify/sweep";
-import { evaluateCompany } from "../rules/evaluate";
+import { reevaluateCompany } from "../reevaluation/pass";
 import { LeadNotFoundError } from "./errors";
 import { isProspect } from "./prospect";
 import { type FeedbackContext, leadContext } from "./read";
@@ -102,14 +104,22 @@ async function currentFitListsFlag(tx: Tx, companyId: string, signalKey: string)
   return row !== undefined;
 }
 
-/** Flags or unflags a company's signal, records the change, writes a new snapshot of each fit it touches and re-evaluates the company's rules. */
+/** Flags or unflags a company's signal, records the change, writes a new snapshot of each fit it touches and re-evaluates the company. */
 export async function setFlag(
   db: Db,
   companyId: string,
   signalKey: string,
   flagged: boolean,
   now: Date,
+  issues: IssueRecorder = noIssues,
+  logger: Logger = silentLogger,
 ): Promise<void> {
+  const committed: AfterCommit[] = [];
+  const ctx: ApplyContext = {
+    logger,
+    issues,
+    afterCommit: (fn) => committed.push(fn),
+  };
   await db.transaction(async (tx) => {
     await lockLead(tx, companyId);
     const context = await leadContext(tx, companyId, now);
@@ -133,9 +143,9 @@ export async function setFlag(
     if (!changed) return;
     await record(tx, companyId, flagged ? "flag" : "unflag", context, now, { signalKey });
     await reflagFits(tx, companyId, signalKey, flagged, now, buildVersion());
-    await evaluateCompany(tx, companyId, now, "signals");
-    await markFitsDue(tx, companyId);
+    await reevaluateCompany(tx, companyId, now, ctx);
   });
+  await runAfterCommit(committed, logger);
 }
 
 export type RequalifyOutcome = "queued" | "running";
