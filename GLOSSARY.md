@@ -30,7 +30,8 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 - **Backfill**: the one-off command (`bun run m6:backfill -- runs --limit <n>`) that starts a run for companies enriched before runs existed; their site facts fill at their next pages step.
 - **Fact**: team size, headquarters or founding year of a company, stored as a signal with its source.
 - **Facts model**: the local model that reads a company's own pages, or its search pages, for facts; a fact it gives is kept only when its quote is found in the page it cites (Settings, Ranking and LLM; the qualify model unless set).
-- **Post**: something the company or one of its leaders published in the last 12 months (a blog item from the site's feeds), stored as a signal with its author's role: a known leader's role (`team` for a leader without one), `company` for an unsigned item on a company feed, else `unknown`.
+- **Post**: something the company or one of its leaders published in the last 12 months, or within the post retention when shorter (a blog item from the site's feeds), stored as a signal with its author's role: a known leader's role (`team` for a leader without one), `company` for an unsigned item on a company feed, else `unknown`.
+- **Post retention**: a post is deleted `postRetentionDays` (default 365) after it was published, or observed when it has no date, with its first-seen row, flag, fit citation, stored items and posts search pages; old step jobs keep their row but lose their payload and result.
 - **Search page**: a web search result about a company (title, snippet, text, score) stored beside its site pages as evidence; never a page on the company's own site.
 
 ## Workers

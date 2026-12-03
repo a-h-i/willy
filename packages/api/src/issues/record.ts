@@ -62,7 +62,7 @@ export function errorMessage(err: unknown): string {
 /** Records a sweep's failure for one company, after that company's transaction rolled back. */
 export function recordSweepFailure(
   recorder: IssueRecorder,
-  kind: "sweep:rules" | "sweep:fits" | "sweep:rank",
+  kind: "sweep:rules" | "sweep:fits" | "sweep:rank" | "sweep:posts",
   domain: string,
   err: unknown,
 ): Promise<void> {

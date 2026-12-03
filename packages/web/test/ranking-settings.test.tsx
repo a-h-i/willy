@@ -19,14 +19,16 @@ const LLM = {
   factsRemote: null,
 };
 
+const LEADS = { probablyColdDays: 14, postSearch: false, postRetentionDays: 365 };
+
 const STATUS_OFFERED = { qualify: { model: "qwen3:32b", queuedFits: 0, offeredBy: 1 } };
 
 function fakeClient() {
   return {
     settings: {
       leads: {
-        $get: mock(async () => reply(200, { probablyColdDays: 14, postSearch: false })),
-        $put: mock(async () => reply(200, { probablyColdDays: 14, postSearch: false })),
+        $get: mock(async () => reply(200, LEADS)),
+        $put: mock(async () => reply(200, LEADS)),
       },
       ranking: {
         $get: mock(async () => reply(200, RANKING)),
@@ -458,13 +460,13 @@ describe("ranking settings", () => {
     ).toBeTruthy();
     await user.clear(days);
     await user.type(days, "30");
-    await user.click(screen.getByRole("button", { name: "Save probably cold" }));
+    await user.click(screen.getByRole("button", { name: "Save leads" }));
 
     await waitFor(() => expect(fake.settings.leads.$put).toHaveBeenCalledTimes(1));
     expect(fake.settings.leads.$put).toHaveBeenCalledWith({
-      json: { probablyColdDays: 30, postSearch: false },
+      json: { probablyColdDays: 30, postSearch: false, postRetentionDays: 365 },
     });
-    expect(await screen.findByText("Probably cold saved")).toBeTruthy();
+    expect(await screen.findByText("Leads saved")).toBeTruthy();
   });
 
   test("the switch saves without resetting the cold days", async () => {
@@ -476,11 +478,11 @@ describe("ranking settings", () => {
     await waitFor(() => expect((days as HTMLInputElement).value).toBe("14"));
     expect(screen.getByText("Uses one more search credit per company.")).toBeTruthy();
     await user.click(screen.getByRole("switch", { name: "Search the web for founders' posts" }));
-    await user.click(screen.getByRole("button", { name: "Save probably cold" }));
+    await user.click(screen.getByRole("button", { name: "Save leads" }));
 
     await waitFor(() => expect(fake.settings.leads.$put).toHaveBeenCalledTimes(1));
     expect(fake.settings.leads.$put).toHaveBeenCalledWith({
-      json: { probablyColdDays: 14, postSearch: true },
+      json: { probablyColdDays: 14, postSearch: true, postRetentionDays: 365 },
     });
   });
 
@@ -493,11 +495,41 @@ describe("ranking settings", () => {
     await waitFor(() => expect((days as HTMLInputElement).value).toBe("14"));
     await user.clear(days);
     await user.type(days, "400");
-    await user.click(screen.getByRole("button", { name: "Save probably cold" }));
+    await user.click(screen.getByRole("button", { name: "Save leads" }));
 
     await waitFor(() => expect(days.getAttribute("aria-invalid")).toBe("true"));
     expect(described(days)).toContain("Use a whole number from 1 to 365");
     expect(fake.settings.leads.$put).not.toHaveBeenCalled();
+  });
+
+  test("the retention field shows 365, saves with the cold days and refuses 29", async () => {
+    const fake = fakeClient();
+    renderWithClient(<RankingSection />, fake);
+    const user = userEvent.setup();
+
+    const retention = await screen.findByLabelText("Keep posts for (days)");
+    await waitFor(() => expect((retention as HTMLInputElement).value).toBe("365"));
+    expect(
+      screen.getByText(
+        "Posts by founders, CEOs and the company are deleted this long after they were published.",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Leads" })).toBeTruthy();
+
+    await user.clear(retention);
+    await user.type(retention, "29");
+    await user.click(screen.getByRole("button", { name: "Save leads" }));
+    await waitFor(() => expect(retention.getAttribute("aria-invalid")).toBe("true"));
+    expect(described(retention)).toContain("Use a whole number from 30 to 3,650");
+    expect(fake.settings.leads.$put).not.toHaveBeenCalled();
+
+    await user.clear(retention);
+    await user.type(retention, "90");
+    await user.click(screen.getByRole("button", { name: "Save leads" }));
+    await waitFor(() => expect(fake.settings.leads.$put).toHaveBeenCalledTimes(1));
+    expect(fake.settings.leads.$put).toHaveBeenCalledWith({
+      json: { probablyColdDays: 14, postSearch: false, postRetentionDays: 90 },
+    });
   });
 
   test("a failed probably-cold save shows a form error", async () => {
@@ -507,9 +539,9 @@ describe("ranking settings", () => {
     const user = userEvent.setup();
 
     await screen.findByLabelText("Flag as probably cold after (days)");
-    await user.click(screen.getByRole("button", { name: "Save probably cold" }));
+    await user.click(screen.getByRole("button", { name: "Save leads" }));
 
-    expect(await screen.findByText("Could not save the probably-cold setting.")).toBeTruthy();
+    expect(await screen.findByText("Could not save the lead settings.")).toBeTruthy();
   });
 
   test("a source weight outside 0 to 1 is refused before saving", async () => {

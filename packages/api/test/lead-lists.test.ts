@@ -678,7 +678,11 @@ describe("lead settings", () => {
   test("PUT /settings/leads rejects 0 and 366", async () => {
     expect((await send("PUT", "/settings/leads", { probablyColdDays: 0 })).status).toBe(400);
     expect((await send("PUT", "/settings/leads", { probablyColdDays: 366 })).status).toBe(400);
-    expect(await get("/settings/leads")).toEqual({ probablyColdDays: 21, postSearch: false });
+    expect(await get("/settings/leads")).toEqual({
+      probablyColdDays: 21,
+      postSearch: false,
+      postRetentionDays: 365,
+    });
   });
 });
 

@@ -1,0 +1,1 @@
+CREATE INDEX "jobs_step_retention_idx" ON "jobs" USING btree ("updated_at") WHERE "jobs"."status" IN ('done', 'failed') AND "jobs"."type" IN ('feed_fetch', 'hn_search', 'search_tavily', 'llm_extract') AND "jobs"."payload" <> '{}'::jsonb;

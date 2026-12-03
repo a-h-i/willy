@@ -35,8 +35,12 @@ function fakeClient() {
         },
       },
       leads: {
-        $get: mock(async () => reply(200, { probablyColdDays: 21 })),
-        $put: mock(async () => reply(200, { probablyColdDays: 30 })),
+        $get: mock(async () =>
+          reply(200, { probablyColdDays: 21, postSearch: false, postRetentionDays: 365 }),
+        ),
+        $put: mock(async () =>
+          reply(200, { probablyColdDays: 30, postSearch: false, postRetentionDays: 365 }),
+        ),
       },
     },
     signals: { "flag-counts": { $get: mock(async () => reply(200, {})) } },
@@ -208,7 +212,7 @@ describe("settings", () => {
       "Flag as probably cold after (days)",
     )) as HTMLInputElement;
     await waitFor(() => expect(days.value).toBe("21"));
-    const save = screen.getByRole("button", { name: "Save probably cold" });
+    const save = screen.getByRole("button", { name: "Save leads" });
 
     await user.clear(days);
     await user.type(days, "0");
@@ -221,9 +225,9 @@ describe("settings", () => {
     await user.click(save);
     await waitFor(() => expect(fake.settings.leads.$put).toHaveBeenCalledTimes(1));
     expect(fake.settings.leads.$put).toHaveBeenCalledWith({
-      json: { probablyColdDays: 30, postSearch: false },
+      json: { probablyColdDays: 30, postSearch: false, postRetentionDays: 365 },
     });
-    expect(await screen.findByText("Probably cold saved")).toBeTruthy();
+    expect(await screen.findByText("Leads saved")).toBeTruthy();
     await waitFor(() => expect(days.getAttribute("aria-invalid")).toBeNull());
   });
 });

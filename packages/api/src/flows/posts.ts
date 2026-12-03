@@ -30,6 +30,7 @@ const MAX_POSTS = 20;
 const MAX_ITEMS = 30;
 const MAX_LEADERS = 5;
 const WINDOW_MONTHS = 12;
+const DAY_MS = 86_400_000;
 const MAX_QUERY_NAME = 200;
 const MAX_QUERY = 400;
 const fold = (text: string) => text.trim().replace(/\s+/g, " ").toLowerCase();
@@ -128,12 +129,16 @@ function notAfter(item: PostItem, landedAt: Date): PostItem {
 const time = ({ item }: Landed) =>
   item.publishedAt ? Date.parse(item.publishedAt) : Number.NEGATIVE_INFINITY;
 
-/** The items to keep: dated within the window or undated, newest first with undated last, one per URL, at most 20. */
-function pickItems(landed: Landed[], now: Date): Landed[] {
-  const cutoff = new Date(now);
-  cutoff.setUTCMonth(cutoff.getUTCMonth() - WINDOW_MONTHS);
+/** The items to keep: dated within the last 12 months and the retention period, or undated and landed within it; newest first with undated last, one per URL, at most 20. */
+function pickItems(landed: Landed[], now: Date, retentionDays: number): Landed[] {
+  const months = new Date(now);
+  months.setUTCMonth(months.getUTCMonth() - WINDOW_MONTHS);
+  const kept = now.getTime() - retentionDays * DAY_MS;
+  const cutoff = Math.max(months.getTime(), kept);
   const recent = landed
-    .filter((l) => !l.item.publishedAt || Date.parse(l.item.publishedAt) >= cutoff.getTime())
+    .filter((l) =>
+      l.item.publishedAt ? Date.parse(l.item.publishedAt) >= cutoff : l.landedAt.getTime() >= kept,
+    )
     .sort((a, b) => (time(a) === time(b) ? 0 : time(b) > time(a) ? 1 : -1));
   const byUrl = new Map<string, Landed>();
   for (const l of recent) {
@@ -192,7 +197,8 @@ export async function mergePosts(
     .where(and(eq(signals.companyId, company.id), eq(signals.step, "posts")));
   const merged: PostSignal[] = [];
   const jobIds = new Map<string, string | null>();
-  for (const l of pickItems(landed, now)) {
+  const { postRetentionDays } = await getLeadSettings(tx);
+  for (const l of pickItems(landed, now, postRetentionDays)) {
     const signal = toSignal(l, leaders);
     merged.push(signal);
     jobIds.set(signalKey(signal), l.jobId);

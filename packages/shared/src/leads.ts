@@ -177,6 +177,7 @@ export type FlagCounts = z.infer<typeof FlagCountsSchema>;
 export const LeadSettingsSchema = z.object({
   probablyColdDays: numberBetween(1, 365, { whole: true }).default(21),
   postSearch: z.boolean().default(false),
+  postRetentionDays: numberBetween(30, 3650, { whole: true }).default(365),
 });
 export type LeadSettings = z.infer<typeof LeadSettingsSchema>;
 
@@ -184,6 +185,7 @@ export type LeadSettings = z.infer<typeof LeadSettingsSchema>;
 export const LeadSettingsPatchSchema = z.object({
   probablyColdDays: numberBetween(1, 365, { whole: true }).optional(),
   postSearch: z.boolean().optional(),
+  postRetentionDays: numberBetween(30, 3650, { whole: true }).optional(),
 });
 export type LeadSettingsPatch = z.infer<typeof LeadSettingsPatchSchema>;
 

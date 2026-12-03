@@ -4,6 +4,7 @@ import { sweepSessions } from "./auth/sessions";
 import type { Db } from "./db/client";
 import { companies, settings, sources } from "./db/schema";
 import { startEnrichment } from "./enrich/chain";
+import { POSTS_SWEEP_COMPANIES, sweepPosts } from "./enrich/retention";
 import { sweepAttachments } from "./entries/sweep";
 import { errorMessage, type IssueRecorder, noIssues, recordExpiredLeases } from "./issues/record";
 import { sweepIssues } from "./issues/sweep";
@@ -149,6 +150,7 @@ export async function tick(db: Db, now: Date, logger: Logger = silentLogger): Pr
 }
 
 export interface SweepResult {
+  postsDeleted: number;
   rulesEvaluated: number;
   fitsQueued: number;
   ranksRefreshed: number;
@@ -158,13 +160,14 @@ export interface SweepResult {
   attachmentsDeleted: number;
 }
 
-/** Runs the per-company sweeps that follow a tick, each company in its own transaction, then the issue retention, expired-session and attachment sweeps. */
+/** Runs the per-company sweeps that follow a tick (post retention first), each company in its own transaction, then the issue retention, expired-session and attachment sweeps. */
 export async function runSweeps(
   db: Db,
   now: Date,
   issues: IssueRecorder = noIssues,
   opts: { storage?: ObjectStore | null } = {},
 ): Promise<SweepResult> {
+  const postsDeleted = await sweepPosts(db, now, POSTS_SWEEP_COMPANIES, issues);
   const rulesEvaluated = await sweepRules(db, now, issues);
   const fitsQueued = await sweepSettledFits(db, now, issues);
   const ranksRefreshed = await sweepLeadRanks(db, now, issues);
@@ -172,6 +175,7 @@ export async function runSweeps(
   const sessionsDeleted = await sweepSessions(db, now);
   const purged = await sweepAttachments(db, opts.storage ?? null, now, issues);
   return {
+    postsDeleted,
     rulesEvaluated,
     fitsQueued,
     ranksRefreshed,
@@ -228,6 +232,9 @@ export function startScheduler(
         logger.debug({ sessionsExpired, sessionsPruned }, "worker session sweep");
       }
       const swept = await runSweeps(db, at, issues, { storage });
+      if (swept.postsDeleted > 0) {
+        logger.debug({ postsDeleted: swept.postsDeleted }, "post retention sweep");
+      }
       if (swept.attachmentsDeleted > 0) {
         logger.debug({ attachmentsDeleted: swept.attachmentsDeleted }, "attachment sweep");
       }

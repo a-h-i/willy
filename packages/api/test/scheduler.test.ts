@@ -364,6 +364,28 @@ describe("runSweeps", () => {
     expect(store.keys()).toEqual([]);
   });
 
+  test("runSweeps reports postsDeleted", async () => {
+    const [company] = await db
+      .insert(companies)
+      .values({ domain: "loman.example", name: "Loman" })
+      .returning({ id: companies.id });
+    if (!company) throw new Error("company not created");
+    const url = "https://loman.example/blog/old";
+    await db.insert(signals).values({
+      companyId: company.id,
+      step: "posts",
+      type: "post",
+      url,
+      key: `post:${url}`,
+      strength: "weak",
+      observedAt: at(-400 * DAY_MS),
+      value: { platform: "blog", title: "Old", role: "company" },
+    });
+
+    expect((await runSweeps(db, t)).postsDeleted).toBe(1);
+    expect((await runSweeps(db, t)).postsDeleted).toBe(0);
+  });
+
   test("rule edit re-evaluates on the next sweep without enqueuing jobs", async () => {
     await db.insert(services).values(MAIL);
     const loman = await companyWithMail("loman.example");

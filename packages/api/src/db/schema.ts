@@ -154,6 +154,11 @@ export const jobs = pgTable(
     index("jobs_company_active_idx")
       .on(t.companyId)
       .where(sql`${t.status} IN ('queued', 'leased')`),
+    index("jobs_step_retention_idx")
+      .on(t.updatedAt)
+      .where(
+        sql`${t.status} IN ('done', 'failed') AND ${t.type} IN ('feed_fetch', 'hn_search', 'search_tavily', 'llm_extract') AND ${t.payload} <> '{}'::jsonb`,
+      ),
   ],
 );
 

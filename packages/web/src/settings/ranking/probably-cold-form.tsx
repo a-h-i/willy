@@ -10,7 +10,7 @@ import { Section } from "../../ui/section";
 import { Switch } from "../../ui/switch";
 import { toNumber } from "./number";
 
-/** The days without an entry or a move after which a lead is flagged probably cold. */
+/** The lead settings: probably-cold days, the posts web search and how long posts are kept. */
 export function ProbablyColdForm() {
   const client = useClient();
   const leads = useQuery({
@@ -18,10 +18,10 @@ export function ProbablyColdForm() {
     queryFn: async () => unwrap<LeadSettings>(await client.settings.leads.$get()),
   });
   return (
-    <Section title="Probably cold">
+    <Section title="Leads">
       {leads.isError && (
         <p role="alert" className="m-0 text-caption text-danger-text">
-          Could not load the probably-cold setting.
+          Could not load the lead settings.
         </p>
       )}
       {leads.data && <ProbablyColdFields initial={leads.data} />}
@@ -33,7 +33,8 @@ function ProbablyColdFields({ initial }: { initial: LeadSettings }) {
   const client = useClient();
   const queryClient = useQueryClient();
   const [days, setDays] = useState(String(initial.probablyColdDays));
-  const problems = useProblems(["probablyColdDays"]);
+  const [retention, setRetention] = useState(String(initial.postRetentionDays));
+  const problems = useProblems(["probablyColdDays", "postRetentionDays"]);
   const [postSearch, setPostSearch] = useState(initial.postSearch);
   const [saved, setSaved] = useState(false);
 
@@ -45,10 +46,11 @@ function ProbablyColdFields({ initial }: { initial: LeadSettings }) {
         const parsed = LeadSettingsSchema.safeParse({
           probablyColdDays: toNumber(days),
           postSearch,
+          postRetentionDays: toNumber(retention),
         });
         if (!parsed.success) return problems.issues(parsed.error.issues);
         const res = await client.settings.leads.$put({ json: parsed.data });
-        if (!res.ok) return problems.reply(res, "Could not save the probably-cold setting.");
+        if (!res.ok) return problems.reply(res, "Could not save the lead settings.");
         problems.clear();
         setSaved(true);
         await queryClient.invalidateQueries({ queryKey: ["settings", "leads"] });
@@ -58,7 +60,7 @@ function ProbablyColdFields({ initial }: { initial: LeadSettings }) {
   };
 
   return (
-    <Form aria-label="Probably cold" onSubmit={save}>
+    <Form aria-label="Leads" onSubmit={save}>
       <Field
         label="Flag as probably cold after (days)"
         help="Flag a lead after this many days without an entry or a move."
@@ -80,10 +82,23 @@ function ProbablyColdFields({ initial }: { initial: LeadSettings }) {
         />
         <p className="m-0 text-caption text-ink-muted">Uses one more search credit per company.</p>
       </div>
+      <Field
+        label="Keep posts for (days)"
+        help="Posts by founders, CEOs and the company are deleted this long after they were published."
+        error={problems.fields.postRetentionDays}
+      >
+        <NumberInput
+          step="1"
+          min="30"
+          max="3650"
+          value={retention}
+          onChange={(e) => setRetention(e.target.value)}
+        />
+      </Field>
       <FormErrors lines={problems.lines} attempt={problems.attempt} />
-      <FormActions status={saved ? "Probably cold saved" : undefined}>
+      <FormActions status={saved ? "Leads saved" : undefined}>
         <Button type="submit" variant="default">
-          Save probably cold
+          Save leads
         </Button>
       </FormActions>
     </Form>
