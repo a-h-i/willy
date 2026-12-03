@@ -49,7 +49,7 @@ LIMIT 200`;
 }
 
 /** Seconds or an HTTP date in a Retry-After header, as the time to retry at. */
-function retryAfterOf(header: string | null): Date | undefined {
+export function retryAfterOf(header: string | null): Date | undefined {
   if (!header) return undefined;
   const seconds = Number(header);
   if (Number.isFinite(seconds)) return new Date(Date.now() + seconds * 1000);

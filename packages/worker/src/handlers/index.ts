@@ -10,6 +10,7 @@ import { enrichPages } from "../plugins/enrich/pages";
 import { enrichSubdomains } from "../plugins/enrich/subdomains";
 import { createTavilyLimiter, tavilySearch } from "../search/tavily";
 import { feedFetch } from "../steps/feed-fetch";
+import { hnSearch } from "../steps/hn-search";
 import { createLlmExtract } from "../steps/llm-extract";
 import { wikidataLookup } from "../steps/wikidata";
 import { ping } from "./ping";
@@ -49,6 +50,8 @@ export function withSteps(
     ...handlers,
     wikidata_lookup: (payload: { domain: string }, ctx) =>
       wikidataLookup(payload.domain, { signal: ctx.signal, cooldowns: deps.cooldowns }),
+    hn_search: (payload: { domain: string }, ctx) =>
+      hnSearch(payload.domain, { signal: ctx.signal, cooldowns: deps.cooldowns }),
   };
   const tavily = deps.tavily;
   if (tavily) {

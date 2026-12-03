@@ -208,6 +208,13 @@ export const JOBS = {
     requires: ["net"],
     maxAttempts: 3,
   }),
+  hn_search: defineJob({
+    type: "hn_search",
+    payload: z.object({ domain: z.string(), max: z.literal(10) }),
+    result: z.object({ stories: z.array(PostItemSchema).max(10) }),
+    requires: ["net"],
+    maxAttempts: 3,
+  }),
 };
 
 export type WikidataLookupResult = z.infer<typeof JOBS.wikidata_lookup.result>;
@@ -215,6 +222,8 @@ export type SearchTavilyPayload = z.infer<typeof JOBS.search_tavily.payload>;
 export type SearchTavilyResult = z.infer<typeof JOBS.search_tavily.result>;
 export type FeedFetchPayload = z.infer<typeof JOBS.feed_fetch.payload>;
 export type FeedFetchResult = z.infer<typeof JOBS.feed_fetch.result>;
+export type HnSearchPayload = z.infer<typeof JOBS.hn_search.payload>;
+export type HnSearchResult = z.infer<typeof JOBS.hn_search.result>;
 export type LlmExtractPayload = z.infer<typeof JOBS.llm_extract.payload>;
 export type LlmExtractResult = z.infer<typeof JOBS.llm_extract.result>;
 

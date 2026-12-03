@@ -50,7 +50,7 @@ export function feedUrls(siteData: SiteData | null, domain: string): string[] {
   return found.length > 0 ? found : GUESSED_PATHS.map((path) => `https://${domain}${path}`);
 }
 
-/** Queues the posts steps a new run asks at `priority`: the feeds step over the site's feed links. */
+/** Queues the posts steps a new run asks at `priority`: the feeds step over the site's feed links and the Hacker News search. */
 export async function queuePostsSteps(
   tx: Tx,
   company: { id: string; domain: string },
@@ -64,6 +64,9 @@ export async function queuePostsSteps(
   if (!row) return;
   const payload = { urls: feedUrls(row.siteData, company.domain), maxFeeds: 3, maxItems: 10 };
   await enqueueStep(tx, company, "feeds", "feed_fetch", payload, now, { priority });
+  await enqueueStep(tx, company, "hn", "hn_search", { domain: company.domain, max: 10 }, now, {
+    priority,
+  });
 }
 
 interface Landed {

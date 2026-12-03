@@ -95,6 +95,17 @@ const NODES: Partial<Record<FlowNode, StepNode>> = {
       await mergePosts(sp, company, now, ctx);
     },
   },
+  hn: {
+    async store(tx, company, job, now, ctx) {
+      const { stories } = JOBS.hn_search.result.parse(job.result);
+      await putResult(tx, company.id, "hn", { items: stories }, job.id, now);
+      if (await stampStep(tx, company.id, "posts", now))
+        await evaluateOrDefer(tx, company, now, ctx);
+    },
+    async next(sp, company, _job, now, ctx) {
+      await mergePosts(sp, company, now, ctx);
+    },
+  },
   pages: modelNode("pages"),
   "search-local": modelNode("search-local"),
   "search-gemini": modelNode("search-gemini"),

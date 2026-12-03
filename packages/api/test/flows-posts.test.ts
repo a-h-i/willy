@@ -74,11 +74,32 @@ async function completePages(
 
 const feedJobs = () => db.select().from(jobs).where(eq(jobs.type, "feed_fetch"));
 
+const hnJobs = () => db.select().from(jobs).where(eq(jobs.type, "hn_search"));
+
+let claimed = new Map<string, Awaited<ReturnType<typeof claimFor>>[number]>();
+
+/** The queued step of this type, leased now; the other steps claimed with it wait for their own call. */
+async function claimStep(type: "feed_fetch" | "hn_search", now: Date) {
+  for (const job of await claimFor(db, workerId, [...JOBS[type].requires], 10, 60, { now })) {
+    claimed.set(job.type, job);
+  }
+  const job = claimed.get(type);
+  if (!job) throw new Error(`${type} step not claimed`);
+  claimed.delete(type);
+  return job;
+}
+
 /** Claims and completes the queued `feed_fetch` step with these items. */
 async function completeFeeds(items: PostItem[], now: Date) {
-  const [job] = await claimFor(db, workerId, [...JOBS.feed_fetch.requires], 1, 60, { now });
-  if (!job) throw new Error("feeds step not claimed");
+  const job = await claimStep("feed_fetch", now);
   expect(await completeJob(db, job, { items }, { now })).toBe("ok");
+  return job.id;
+}
+
+/** Claims and completes the queued `hn_search` step with these stories. */
+async function completeHn(stories: PostItem[], now: Date) {
+  const job = await claimStep("hn_search", now);
+  expect(await completeJob(db, job, { stories }, { now })).toBe("ok");
   return job.id;
 }
 
@@ -113,6 +134,7 @@ async function stamp(companyId: string) {
 beforeEach(async () => {
   db = await testDb();
   await resetDb(db);
+  claimed = new Map();
   workerId = (await createWorkerToken(db, "w1")).id;
 });
 
@@ -147,6 +169,22 @@ describe("posts flow: queueing the feeds step", () => {
       maxFeeds: 3,
       maxItems: 10,
     });
+  });
+
+  test("a run queues the hn step for the domain", async () => {
+    const loman = await createCompany();
+    await completePages("loman.example", t);
+
+    expect(await hnJobs()).toMatchObject([
+      {
+        companyId: loman.id,
+        status: "queued",
+        flowNode: "hn",
+        idempotencyKey: "flow:hn:loman.example",
+        priority: 0,
+        payload: { domain: "loman.example", max: 10 },
+      },
+    ]);
   });
 
   test("a site with 12 feed links still completes pages and queues one feeds step", async () => {
@@ -218,6 +256,30 @@ describe("posts flow: the merge", () => {
     expect(await stamp(loman.id)).toEqual(at(1));
     const [row] = await db.select().from(flowResults).where(eq(flowResults.node, "feeds"));
     expect(PostsNodeDataSchema.parse(row?.data).items).toHaveLength(30);
+  });
+
+  test("hn and feed items merge into one newest-first list of at most 20, one per URL", async () => {
+    const loman = await createCompany();
+    await completePages("loman.example", t);
+    const feeds = Array.from({ length: 12 }, (_, i) => item(i * 2 + 2));
+    const stories = Array.from({ length: 10 }, (_, i) =>
+      item(i * 2 + 1, { platform: "hn", companyFeed: false, author: `user${i}` }),
+    );
+    const sameUrl = item(2, { platform: "hn", companyFeed: false, title: "Post 2 on HN" });
+
+    await completeFeeds(feeds, at(1));
+    await completeHn([sameUrl, ...stories.slice(0, 9)], at(2));
+
+    const posts = await postSignals(loman.id);
+    expect(posts).toHaveLength(20);
+    expect(new Set(posts.map((p) => p.url)).size).toBe(20);
+    expect(posts.filter((p) => (p.value as { platform: string }).platform === "hn")).toHaveLength(
+      9,
+    );
+    const newest = [...posts].sort((a, b) => b.observedAt.getTime() - a.observedAt.getTime());
+    expect(newest[0]?.url).toBe("https://loman.example/blog/1");
+    expect(newest.at(-1)?.observedAt).toEqual(at(-22));
+    expect(await stamp(loman.id)).toEqual(at(2));
   });
 
   test("posts older than 12 months are left out and undated ones kept after the dated ones", async () => {
@@ -339,14 +401,31 @@ describe("posts flow: the merge", () => {
     await completePages("loman.example", at(95));
     for (let attempt = 1; attempt <= 3; attempt++) {
       const now = at(95 + attempt);
-      const [job] = await claimFor(db, workerId, [...JOBS.feed_fetch.requires], 1, 60, { now });
-      if (!job) throw new Error("feeds step not claimed");
+      const job = await claimStep("feed_fetch", now);
       await fail(db, job.id, job.leaseToken, "every feed failed", { now });
     }
 
     expect((await feedJobs()).map((j) => j.status).sort()).toEqual(["done", "failed"]);
     expect(await postSignals(loman.id)).toEqual(before);
     expect(await stamp(loman.id)).toEqual(at(1));
+  });
+
+  test("an hn step that fails every attempt leaves the stored posts as they were", async () => {
+    const loman = await createCompany();
+    await completePages("loman.example", t);
+    await completeHn([item(1, { platform: "hn", companyFeed: false })], at(1));
+    const before = await postSignals(loman.id);
+
+    await completePages("loman.example", at(95));
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const job = await claimStep("hn_search", at(95 + attempt));
+      await fail(db, job.id, job.leaseToken, "hacker news search answered 502", {
+        now: at(95 + attempt),
+      });
+    }
+
+    expect((await hnJobs()).map((j) => j.status).sort()).toEqual(["done", "failed"]);
+    expect(await postSignals(loman.id)).toEqual(before);
   });
 
   test("a post dated in the future counts as published now", async () => {

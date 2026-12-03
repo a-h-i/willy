@@ -141,7 +141,7 @@ describe("enrichment appliers", () => {
     expect(rows).toHaveLength(20);
   });
 
-  test("pages result stores page text and queues the three follow-ups with links and the run's wikidata, search, pages and feeds steps", async () => {
+  test("pages result stores page text and queues the three follow-ups with links and the run's wikidata, search, pages, feeds and hn steps", async () => {
     const acme = await createCompany("acme.com", "Acme");
     await db
       .insert(companyPages)
@@ -213,6 +213,11 @@ describe("enrichment appliers", () => {
           maxFeeds: 3,
           maxItems: 10,
         },
+      },
+      {
+        type: "hn_search",
+        key: "flow:hn:acme.com",
+        payload: { domain: "acme.com", max: 10 },
       },
       {
         type: "llm_extract",

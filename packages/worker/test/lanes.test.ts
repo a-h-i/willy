@@ -103,6 +103,10 @@ describe("spanningLanes", () => {
     expect(spanningLanes(JOBS.feed_fetch.requires).size).toBe(0);
   });
 
+  test("hn_search names no non-deterministic lane", () => {
+    expect(spanningLanes(JOBS.hn_search.requires).size).toBe(0);
+  });
+
   test("search_tavily names only the metered lane", () => {
     expect([...spanningLanes(JOBS.search_tavily.requires)]).toEqual(["metered_api"]);
   });

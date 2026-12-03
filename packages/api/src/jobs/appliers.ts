@@ -64,4 +64,5 @@ export const appliers: Record<JobType, Applier> = {
   search_tavily: applyStep,
   llm_extract: applyStep,
   feed_fetch: applyStep,
+  hn_search: applyStep,
 };

@@ -1,0 +1,128 @@
+{
+  "hits": [
+    {
+      "objectID": "9001",
+      "title": "Loman Brothers: story 1",
+      "url": "https://loman.example/news/1",
+      "author": "biff1",
+      "created_at": "2026-11-01T09:30:00.000Z",
+      "created_at_i": 1,
+      "story_text": "<p>We &amp; our <i>customers</i></p>",
+      "points": 10,
+      "num_comments": 2,
+      "_tags": ["story"]
+    },
+    {
+      "objectID": "9002",
+      "title": "Loman Brothers: story 2",
+      "url": "https://blog.loman.example/p/2",
+      "author": "biff2",
+      "created_at": "2026-11-02T09:30:00.000Z",
+      "created_at_i": 1,
+      "story_text": null,
+      "points": 10,
+      "num_comments": 2,
+      "_tags": ["story"]
+    },
+    {
+      "objectID": "9003",
+      "title": "Loman Brothers: story 3",
+      "url": "https://loman.example/news/3",
+      "author": "biff3",
+      "created_at": "2026-11-03T09:30:00.000Z",
+      "created_at_i": 1,
+      "story_text": null,
+      "points": 10,
+      "num_comments": 2,
+      "_tags": ["story"]
+    },
+    {
+      "objectID": "9004",
+      "title": "Loman Brothers: story 4",
+      "url": "https://blog.loman.example/p/4",
+      "author": "biff4",
+      "created_at": "2026-11-04T09:30:00.000Z",
+      "created_at_i": 1,
+      "story_text": null,
+      "points": 10,
+      "num_comments": 2,
+      "_tags": ["story"]
+    },
+    {
+      "objectID": "9005",
+      "title": "Loman Brothers: story 5",
+      "url": "https://loman.example/news/5",
+      "author": "biff5",
+      "created_at": "2026-11-05T09:30:00.000Z",
+      "created_at_i": 1,
+      "story_text": null,
+      "points": 10,
+      "num_comments": 2,
+      "_tags": ["story"]
+    },
+    {
+      "objectID": "9006",
+      "title": "Loman Brothers: story 6",
+      "url": "https://blog.loman.example/p/6",
+      "author": "biff6",
+      "created_at": "2026-11-06T09:30:00.000Z",
+      "created_at_i": 1,
+      "story_text": null,
+      "points": 10,
+      "num_comments": 2,
+      "_tags": ["story"]
+    },
+    {
+      "objectID": "9007",
+      "title": "Loman Brothers: story 7",
+      "url": "https://loman.example/news/7",
+      "author": "biff7",
+      "created_at": "2026-11-07T09:30:00.000Z",
+      "created_at_i": 1,
+      "story_text": null,
+      "points": 10,
+      "num_comments": 2,
+      "_tags": ["story"]
+    },
+    {
+      "objectID": "9008",
+      "title": "Loman Brothers: story 8",
+      "url": "https://blog.loman.example/p/8",
+      "author": "biff8",
+      "created_at": "2026-11-08T09:30:00.000Z",
+      "created_at_i": 1,
+      "story_text": null,
+      "points": 10,
+      "num_comments": 2,
+      "_tags": ["story"]
+    },
+    {
+      "objectID": "9009",
+      "title": "Loman Brothers: story 9",
+      "url": "https://loman.example/news/9",
+      "author": "biff9",
+      "created_at": "2026-11-09T09:30:00.000Z",
+      "created_at_i": 1,
+      "story_text": null,
+      "points": 10,
+      "num_comments": 2,
+      "_tags": ["story"]
+    },
+    {
+      "objectID": "9010",
+      "title": "Loman Brothers: story 10",
+      "url": "https://blog.loman.example/p/10",
+      "author": "biff10",
+      "created_at": "2026-11-10T09:30:00.000Z",
+      "created_at_i": 1,
+      "story_text": null,
+      "points": 10,
+      "num_comments": 2,
+      "_tags": ["story"]
+    }
+  ],
+  "nbHits": 10,
+  "page": 0,
+  "nbPages": 1,
+  "hitsPerPage": 10
+}

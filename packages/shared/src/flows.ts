@@ -13,7 +13,7 @@ export const FACTS_TIERS = [
 export const FACTS_NODES = [...FACTS_TIERS, "search"] as const;
 
 /** Every node of the posts flow. */
-export const POSTS_NODES = ["feeds"] as const;
+export const POSTS_NODES = ["feeds", "hn"] as const;
 
 export type FlowNode = (typeof FACTS_NODES)[number] | (typeof POSTS_NODES)[number];
 
