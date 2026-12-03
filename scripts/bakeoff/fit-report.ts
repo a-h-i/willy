@@ -18,7 +18,7 @@ const { out, values } = parse(["baseline", "cutoff"], ["baseline"]);
 const cases = JSON.parse(await Bun.file(join(out, "fits-input.json")).text()) as FitCase[];
 const runs = await Promise.all(
   readdirSync(join(out, "runs"))
-    .filter((f) => f.endsWith(".json"))
+    .filter((f) => f.endsWith(".json") && !f.startsWith("facts-"))
     .sort()
     .map(async (f) => JSON.parse(await Bun.file(join(out, "runs", f)).text()) as FitRun),
 );
