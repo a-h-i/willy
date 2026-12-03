@@ -47,7 +47,11 @@ The worker reads these environment variables:
 | `WILLY_WORKER_REMOTE_LLM_MAX_PARALLEL`    | `2`                      | Jobs run at once on a remote model provider; `-1` unlimited (runs as 500), `0` off                  |
 | `WILLY_WORKER_METERED_API_MAX_PARALLEL`   | `4`                      | Jobs run at once against a keyed API (such as `cred:github`); `-1` unlimited (runs as 500), `0` off |
 | `WILLY_BUILD_VERSION`                     | the package version      | Build version the worker sends when it identifies                                                   |
-| `WILLY_OLLAMA_URL`                        | `http://127.0.0.1:11434` | Base URL of Ollama, for `qualify_fit` jobs                                                          |
+| `WILLY_OLLAMA_URL`                        | `http://127.0.0.1:11434` | Base URL of Ollama, for `qualify_fit` and local facts jobs                                          |
+| `WILLY_TAVILY_API_TOKEN`                  | unset                    | Tavily API key; the worker runs web search steps only when it is set                                |
+| `WILLY_TAVILY_RPM`, `WILLY_TAVILY_RPD`    | no limit                 | Tavily searches this worker starts at most per minute and per day (until local midnight)            |
+| `WILLY_GEMINI_API_TOKEN`                  | unset                    | Gemini API key; the worker runs the remote facts model steps only when it is set                    |
+| `WILLY_GEMINI_RPM`, `WILLY_GEMINI_RPD`    | no limit                 | Gemini calls this worker starts at most per minute and per day (until midnight Pacific)             |
 | `WILLY_LOG_LEVEL`                         | `info`                   | `error`, `warn`, `info` or `debug`; `debug` logs every claim, heartbeat and result                  |
 | `WILLY_LOG_FORMAT`                        | JSON                     | `pretty` prints one readable line per record                                                        |
 
@@ -76,7 +80,7 @@ It prints the new password once and ends that user's sessions; it refuses a disa
 - **Leads** is the work list: the leads ready to contact in rank order, and a board of the leads in progress, with closed leads in the Older list below it. Move a lead between states by dragging it or from its menu; a move can be undone from its toast for a few seconds; do not contact asks to confirm and cannot be undone.
 - **Lead** shows one lead's evidence, signals, fit and links, its history of moves and the actions that apply, and its log of entries.
 - **System** shows the backlog of work by pipeline with an estimate of the time left, the issues willy and its workers raised (open and resolved) and the workers.
-- **Offer** holds your Services and their rules.
+- **Offer** holds your Services and their rules: drafts, activated services, and a Show inactive switch for deactivated ones.
 - **Settings** holds Sources, Ranking and LLM, Account and team, and Worker tokens (create a token for a worker here, revoke it, and pass it to the worker as `WILLY_WORKER_TOKEN`).
 
 ### Entries and attachments
@@ -141,11 +145,44 @@ Sources find companies; enrichers then fill in their signals (DNS, HTTP, pages, 
 - `WILLY_LIVE_TESTS=1 mise exec -- bun run test` (the mise tools must be on `PATH`) also runs opt-in smoke tests against the real tools and sites (the github one needs the token).
 - Politeness: the crawler sends an honest User-Agent, obeys `robots.txt`, fetches at most 10 pages per company and makes at most 1 request per second per host.
 
+## Company facts and posts
+
+Each company gets a run of steps that collect its facts (team size, headquarters, founding year, leaders) and its founders' and company posts. Every step is a job any worker with the right capability can claim; a step whose worker is not running waits in the backlog and is merged when it lands. The facts of every step are merged by precedence, best first: Gemini search, local-model search, Wikidata, the site's own structured data, the local model reading the site's pages. A kind a later run does not find keeps its stored value.
+
+Facts steps:
+
+- `site`: the organization data (JSON-LD) the pages step found on the company's own pages. No key.
+- `wikidata`: a Wikidata lookup by the company's website. No key.
+- `search`: a Tavily web search for the company, stored as pages. Needs `WILLY_TAVILY_API_TOKEN` on a worker.
+- `pages`: the local model (Settings, Ranking and LLM, Facts model, an Ollama model) reads the company's pages for the facts still missing.
+- `search-local` and `search-gemini`: the local model, and a Gemini model when one is set under Remote facts model (needs `WILLY_GEMINI_API_TOKEN` on a worker), read the search pages for the facts still missing.
+
+A model step is ended at claim, without a model call, when the other steps already filled every core fact. A model answer is kept only when its quotes appear in the page it cites. A change in a company's facts marks its fits stale and a prospect is refitted; a lead you have contacted is left as it is.
+
+Posts steps:
+
+- `feeds`: the RSS and Atom feeds the company's pages link to. No key.
+- `hn`: Hacker News stories linking to the company's domain. No key.
+- `search_posts`: a web search for posts by the company's leaders. Needs `WILLY_TAVILY_API_TOKEN` and the "Search the web for founders' posts" switch in Settings, Ranking and LLM (off by default; one more search credit per company).
+
+A run lasts 90 days: the next pages completion after that starts a new one, and its findings replace the previous run's. Posts older than the retention setting (default 365 days) are swept. To start runs for companies enriched earlier, and to refit fits made with another prompt version:
+
+```sh
+bun run m6:backfill -- runs --limit <n>
+bun run m6:backfill -- fits --version <prompt version> [--limit <n>]
+```
+
+`runs` starts a run for up to `n` companies that have none. `fits` queues a fit for each prospect whose current fit used another prompt version (default limit 200); the old fit stays current until the new one replaces it.
+
+`scripts/bakeoff/` holds scripts that run a model or a facts step over your own exported companies and write comparison reports (`export-fits.ts`, `fit.ts`, `fit-report.ts`, `export-companies.ts`, `facts-search.ts`, `facts.ts`, `facts-report.ts`). The exports read `DATABASE_URL` in a read-only transaction; the runs call the local Ollama or the keyed providers.
+
 ## Qualify & rank
+
+A service is a draft until you first activate it: a draft is fully editable and can be deleted. Activating asks for confirmation and freezes its name, pitch, target signals and disqualifiers; an activated service can then only be deactivated, and Duplicate on its Details tab opens a new draft prefilled from it. A service import is refused when it would change a frozen field. Activating a service, or editing its rules, queues fits for the prospects that now pass.
 
 Each service carries rules (Services, rules editor): a CEL expression over a company's facts and signals, worth points or disqualifying. Rule scores are computed locally for every company and refreshed when its signals change. A company that reaches a service's threshold gets one `qualify_fit` job whose priority is its rule score.
 
-A fit is an LLM judgement of one service against one company's dossier: a 0 to 100 score, a rationale and disqualifiers, each citing signals or pages. Citations that the dossier does not contain are dropped; flagging a cited signal as wrong ("wrong?") lowers the score at once, and the lead shows how many citations hold.
+A fit is an LLM judgement of one service against one company's dossier: a rating (none, weak, partial or strong) for each of the service's target signals, a rationale and disqualifiers, each citing signals or pages. The score is the rating points as a share of all strong; a service without target signals keeps the model's own 0 to 100 score. Citations that the dossier does not contain are dropped; page citations count with signal citations; flagging a cited signal as wrong ("wrong?") lowers the score at once, and the lead shows how many citations hold.
 
 A lead qualifies when a fit's adjusted score (after "wrong?" flags) reaches the ranking cutoff (Settings, Ranking and LLM, default 50). Leads are ranked by lead score: the adjusted fit weighted by service priority, region, team size, source and freshness. The weights order leads but never move one across the cutoff. Leads below the cutoff, disqualified by the LLM or passing no service stay `new` with that reason. Re-qualify queues a fresh fit at the head of the line.
 
