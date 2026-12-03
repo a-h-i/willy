@@ -43,6 +43,7 @@ type Version = {
   roleKind: ContactRole;
   addressee: { id: string; name: string };
   channels: { email: { subject: string; body: string }; linkedinNote: string };
+  emailWords: number;
   author: string;
   via: string;
   model: string | null;
@@ -109,6 +110,34 @@ describe("get_drafts", () => {
     });
     expect(list[0]?.channels.email.body.length).toBe(2_000);
     expect(result.body.truncated).toBeUndefined();
+  });
+
+  test("every version carries the word count of its email body, also when the channels are cut to the budget", async () => {
+    const lead = await seedOrdinaryLead(db);
+    const out = await saveDraft(
+      db,
+      lead.companyId,
+      {
+        serviceSlug: "ord-1",
+        roleKind: "founder",
+        channels: {
+          email: { subject: "S", body: "Hi Biff,\n\nwe  looked at\tyour API.\n\nBest,\nWilly" },
+        },
+      },
+      person,
+      later(1),
+    );
+    if (!("ok" in out)) throw new Error("save refused");
+    const large = await seedLargeCompany(db);
+    const big = await currentId(large.companyId, "large-svc-1", "founder");
+
+    const small = await call({ draftIds: [out.draft.id] });
+    const cut = await call({ draftIds: [big] });
+
+    expect(versions(small.body)[0]?.emailWords).toBe(9);
+    const [version] = versions(cut.body);
+    expect(version?.truncated?.what).toBe("channels");
+    expect(version?.emailWords).toBe(textOf("big draft. ", 64_000).trim().split(/\s+/).length);
   });
 
   test("get_drafts with history lists a slot's versions newest first and caps at 20 with olderDraftIds", async () => {

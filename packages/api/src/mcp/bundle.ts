@@ -93,6 +93,7 @@ export interface BundleSlot {
   outdated: OutdatedReason[];
   draftId: string | null;
   versions: number;
+  emailWords?: number;
   channels?: DraftChannels;
   preview?: string;
 }
@@ -275,9 +276,12 @@ function slotOf(slot: SlotView, withChannels: boolean): BundleSlot {
     draftId: draft?.id ?? null,
     versions: slot.versions,
     ...(draft
-      ? withChannels
-        ? { channels: draft.channels }
-        : { preview: draftPreview(draft.channels, PREVIEW_CHARS) }
+      ? {
+          emailWords: draft.emailWords,
+          ...(withChannels
+            ? { channels: draft.channels }
+            : { preview: draftPreview(draft.channels, PREVIEW_CHARS) }),
+        }
       : {}),
   };
 }

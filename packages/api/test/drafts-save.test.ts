@@ -158,6 +158,7 @@ describe("saving a draft", () => {
         linkedinNote: "",
         linkedinFollowup: "",
       },
+      emailWords: 1,
       author: { id: person.userId, name: userName },
       via: "web",
       model: null,
@@ -168,6 +169,22 @@ describe("saving a draft", () => {
     });
     const [stored] = await rows(loman);
     expect(stored?.fitSeq).toBe(theFit.seq);
+  });
+
+  test("the draft view counts the email body's whitespace-separated words, greeting and sign-off included", async () => {
+    const loman = await lead();
+    const pentest = await service();
+    await fit(loman, pentest);
+    const biff = await contact(loman, "Biff Loman");
+
+    const written = await save(
+      loman,
+      input(biff, email("Hello", "Hi Biff,\n\nwe  looked at\tyour API.\n\nBest,\nWilly")),
+    );
+    const cleared = await save(loman, input(biff, email("Hello", "")));
+
+    expect(written.draft.emailWords).toBe(9);
+    expect(cleared.draft.emailWords).toBe(0);
   });
 
   test("a save records the profiles linked to the service at save", async () => {

@@ -54,6 +54,7 @@ type Slot = {
   draftId: string | null;
   channels?: { email: { subject: string; body: string } };
   preview?: string;
+  emailWords?: number;
 };
 type Bundle = {
   industries: string[];
@@ -413,6 +414,24 @@ describe("get_lead_context", () => {
       total: 8,
       rest: draftsCall(lead.companyId),
     });
+  });
+
+  test("a drafted slot carries its email word count whether it shows channels or a preview", async () => {
+    const lead = await seedOrdinaryLead(db);
+    await passing(lead.companyId, "ord-4", 70);
+    await draft(lead.companyId, "ord-4", "founder", "one two  three\nfour");
+    await draft(lead.companyId, "ord-4", "technical", "five six");
+
+    const result = await context({ leadIds: [lead.domain] });
+
+    const suggested = bundles(result.body)[0]?.slots.suggested ?? [];
+    const last = suggested.slice(-2);
+    expect(last.map((s) => s.preview !== undefined)).toEqual([true, true]);
+    expect(last.map((s) => s.emailWords)).toEqual([4, 2]);
+    expect(suggested[0]?.channels).toBeDefined();
+    expect(suggested[0]?.emailWords).toBe(
+      suggested[0]?.channels?.email.body.trim().split(/\s+/).length,
+    );
   });
 
   test("three leads carry full channels for two slots each before the budget", async () => {
