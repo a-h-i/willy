@@ -19,6 +19,8 @@ import { useStatusChange } from "../leads/status-change";
 import { buttonClass } from "../ui/button";
 import { Card } from "../ui/card";
 
+const FIT_POLL_MS = 5000;
+
 function LeadView({ id }: { id: string }) {
   const client = useClient();
   const { pending, sending, moves } = useStatusChange();
@@ -27,6 +29,10 @@ function LeadView({ id }: { id: string }) {
   const lead = useQuery({
     queryKey: ["lead", id],
     refetchOnWindowFocus: pending === null && !sending,
+    refetchInterval: (query) =>
+      (query.state.data?.activeFitJobs.length ?? 0) > 0 && pending === null && !sending
+        ? FIT_POLL_MS
+        : false,
     queryFn: async () => {
       const res = await client.leads[":companyId"].$get({ param: { companyId: id } });
       if (res.status === 404) return null;

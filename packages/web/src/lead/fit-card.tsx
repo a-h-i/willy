@@ -247,7 +247,7 @@ function Position({
         </span>
       ))}
       {history.newFit && (
-        <Button size="sm" variant="primary" onClick={history.toLatest}>
+        <Button size="sm" variant="pill" onClick={history.toLatest}>
           New fit
         </Button>
       )}

@@ -1,4 +1,4 @@
-import { mock } from "bun:test";
+import { jest, mock } from "bun:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   createMemoryHistory,
@@ -7,7 +7,7 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { render } from "@testing-library/react";
+import { act, cleanup, render } from "@testing-library/react";
 import type { ApiClient } from "../src/api";
 import { AuthProvider } from "../src/auth/use-auth";
 import { ClientProvider } from "../src/client-context";
@@ -330,4 +330,27 @@ export function renderLead(
       </ClientProvider>
     </QueryClientProvider>,
   );
+}
+
+/** Runs `body` with fake timers and the `advance` that moves them; testing-library follows them through `globalThis.jest`. */
+export async function withFakeTimers(
+  body: (advance: (ms: number) => Promise<void>) => Promise<void>,
+) {
+  const scope = globalThis as { jest?: typeof jest };
+  jest.useFakeTimers();
+  scope.jest = jest;
+  try {
+    await body((ms) =>
+      act(async () => {
+        jest.advanceTimersByTime(ms);
+      }),
+    );
+  } finally {
+    delete scope.jest;
+    cleanup();
+    act(() => {
+      jest.runOnlyPendingTimers();
+    });
+    jest.useRealTimers();
+  }
 }

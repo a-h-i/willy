@@ -1,8 +1,18 @@
-import { describe, expect, mock, test } from "bun:test";
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, jest, mock, test } from "bun:test";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { reply } from "./helpers";
-import { AT, ago, contactedLead, detail, fakeLead, fit, renderLead, status } from "./lead-fixtures";
+import {
+  AT,
+  ago,
+  contactedLead,
+  detail,
+  fakeLead,
+  fit,
+  renderLead,
+  status,
+  withFakeTimers,
+} from "./lead-fixtures";
 
 const header = async () => within(await screen.findByRole("region", { name: "Lead header" }));
 const lifecycle = () => within(screen.getByRole("region", { name: "Lifecycle" }));
@@ -539,5 +549,47 @@ describe("lead page", () => {
     renderLead(fake);
     expect(await screen.findByText("Lead not found")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Leads" })).toBeTruthy();
+  });
+  test("the page polls every 5 seconds while a fit job is active and stops when none is", async () => {
+    await withFakeTimers(async (advance) => {
+      const active = fakeLead([detail({ activeFitJobs: ["devops"] })]);
+      renderLead(active);
+      await screen.findByRole("region", { name: "Lead header" });
+      expect(active.leads[":companyId"].$get).toHaveBeenCalledTimes(1);
+      await advance(5000);
+      await waitFor(() => expect(active.leads[":companyId"].$get).toHaveBeenCalledTimes(2));
+      cleanup();
+
+      const idle = fakeLead([detail({ activeFitJobs: [] })]);
+      renderLead(idle);
+      await screen.findByRole("region", { name: "Lead header" });
+      await advance(15_000);
+      expect(idle.leads[":companyId"].$get).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  test("the page does not poll while a status move is being sent", async () => {
+    await withFakeTimers(async (advance) => {
+      const fake = fakeLead([detail({ activeFitJobs: ["devops"] })]);
+      let release: () => void = () => {};
+      fake.leads[":companyId"].transitions.$post.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            release = () => resolve(reply(201, {}));
+          }),
+      );
+      renderLead(fake);
+      const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+      const h = await header();
+      await user.click(h.getByRole("button", { name: "Mark contacted" }));
+      const dialog = await screen.findByRole("dialog");
+      await user.click(within(dialog).getByRole("button", { name: "Mark contacted" }));
+      await advance(6500);
+      await waitFor(() => expect(fake.leads[":companyId"].transitions.$post).toHaveBeenCalled());
+      const before = fake.leads[":companyId"].$get.mock.calls.length;
+      await advance(20_000);
+      expect(fake.leads[":companyId"].$get.mock.calls.length).toBe(before);
+      release();
+    });
   });
 });

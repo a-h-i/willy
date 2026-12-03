@@ -82,7 +82,7 @@ export function SignalsAndLinks({ company }: { company: CompanyDetail }) {
       const res = await client.companies[":id"].enrich.$post({ param: { id: company.id } });
       if (!res.ok) return setError("Could not queue enrichment.");
       setNotice("Enrichment queued");
-      await queryClient.invalidateQueries({ queryKey: ["lead", company.id] });
+      await queryClient.invalidateQueries({ queryKey: ["lead", company.id], exact: true });
     }, setError);
 
   return (

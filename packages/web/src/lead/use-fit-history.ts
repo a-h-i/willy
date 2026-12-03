@@ -1,6 +1,6 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import type { FitHistoryPage, FitSnapshotView } from "@willy/shared";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useClient } from "../client-context";
 
 const PAGE = 20;
@@ -49,6 +49,14 @@ export function useFitHistory(
     },
   });
 
+  const seenLatest = useRef(latest.id);
+  const { refetch } = query;
+  useEffect(() => {
+    if (seenLatest.current === latest.id) return;
+    seenLatest.current = latest.id;
+    if (enabled) void refetch();
+  }, [latest.id, enabled, refetch]);
+
   const pages = query.data?.pages ?? [];
   const byId = new Map([...pages.flatMap((p) => p.items), latest].map((f) => [f.id, f]));
   const fits = [...byId.values()].sort((a, b) => b.seq - a.seq);
@@ -61,7 +69,7 @@ export function useFitHistory(
     if (!target) return;
     setShownId(i === 0 ? null : target.id);
     setLeftAt(i === 0 ? null : (leftAt ?? latest.id));
-    if (i - lastOffset >= PREFETCH_AT && query.hasNextPage && !query.isFetchingNextPage) {
+    if (i - lastOffset >= PREFETCH_AT && query.hasNextPage && !query.isFetching) {
       void query.fetchNextPage();
     }
   };

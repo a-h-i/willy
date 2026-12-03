@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, jest, test } from "bun:test";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
@@ -6,11 +6,11 @@ import {
   contactedLead,
   detail,
   fakeLead,
-  fit,
   fitSnapshots,
   leadWithFits,
   renderLead,
   signalCitation,
+  withFakeTimers,
 } from "./lead-fixtures";
 
 const evidence = async () => within(await screen.findByRole("region", { name: "Fit evaluation" }));
@@ -210,32 +210,200 @@ describe("fit history", () => {
     expect(ev.getByText("current when contacted · 25 Nov")).toBeTruthy();
   });
 
-  test("a new fit landing while an older one is shown offers a way back to the latest", async () => {
-    const snapshots = fitSnapshots(3);
-    const { fake } = setup(snapshots);
-    const ev = await evidence();
-    await ev.findByText(/^1 of 3/);
-    await stepOlder(ev, 1);
-    expect(ev.queryByRole("button", { name: "New fit" })).toBeNull();
-    const newest = fit({
-      serviceSlug: "devops",
-      seq: 4,
-      createdAt: "2026-11-21T10:00:00.000Z",
-    }).latest;
-    fake.leads[":companyId"].$get.mockImplementation(async () => ({
-      ok: true,
-      status: 200,
-      json: async () => detail({ fits: [{ ...fit({ history: 3 }), latest: newest }] }),
-    }));
-    window.dispatchEvent(new Event("visibilitychange"));
-    await userEvent.setup().click(await ev.findByRole("button", { name: "New fit" }));
-    expect(await ev.findByText(/^1 of 4/)).toBeTruthy();
-  });
-
   test("no card shows a lead's rank or list position", async () => {
     setup(fitSnapshots(3));
     const ev = await evidence();
     await ev.findByText(/^1 of 3/);
     expect(ev.queryByText(/rank|#\d/i)).toBeNull();
+  });
+});
+
+describe("fits landing", () => {
+  /** A lead whose service's fits are `state.snaps`, polled while `state.jobs` says a fit is on its way. */
+  function landing(count: number) {
+    const state = { snaps: fitSnapshots(count), jobs: ["devops"] };
+    const leadNow = () => ({ ...leadWithFits(state.snaps), activeFitJobs: state.jobs });
+    const fake = fakeLead([leadNow()], undefined, undefined, { devops: state.snaps });
+    fake.leads[":companyId"].$get.mockImplementation(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => leadNow(),
+    }));
+    fake.leads[":companyId"].fits[":serviceSlug"].$get.mockImplementation((r: unknown) => {
+      const { query } = r as { query: Record<string, string> };
+      const offset = Number(query.offset);
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          total: state.snaps.length,
+          offset,
+          items: state.snaps.slice(offset, offset + Number(query.limit)),
+        }),
+      });
+    });
+    const land = (count: number) => {
+      state.snaps = fitSnapshots(count);
+      state.jobs = [];
+    };
+    renderLead(fake);
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    return { state, land, user, fake };
+  }
+
+  const older = async (
+    ev: ReturnType<typeof within>,
+    user: ReturnType<typeof userEvent.setup>,
+    n: number,
+  ) => {
+    for (let i = 0; i < n; i++) {
+      await waitFor(() => expect((open(ev) as HTMLButtonElement).disabled).toBe(false));
+      await user.click(open(ev));
+    }
+  };
+
+  test("a new fit landing while the latest is shown replaces it without a chip", async () => {
+    await withFakeTimers(async (advance) => {
+      const { land } = landing(3);
+      const ev = await evidence();
+      await ev.findByText(/^1 of 3/);
+      land(4);
+      await advance(5000);
+      expect(await ev.findByText(/^1 of 4/)).toBeTruthy();
+      expect(ev.getByText("Reason 4.")).toBeTruthy();
+      expect(ev.queryByRole("button", { name: "New fit" })).toBeNull();
+    });
+  });
+
+  test('a new fit landing while fit 3 of 7 is shown keeps that fit on screen as "4 of 8" and shows a New fit chip', async () => {
+    await withFakeTimers(async (advance) => {
+      const { land, user } = landing(7);
+      const ev = await evidence();
+      await ev.findByText(/^1 of 7/);
+      await older(ev, user, 2);
+      await ev.findByText(/^3 of 7/);
+      expect(ev.getByText("Reason 5.")).toBeTruthy();
+      land(8);
+      await advance(5000);
+      expect(await ev.findByText(/^4 of 8/)).toBeTruthy();
+      expect(ev.getByText("Reason 5.")).toBeTruthy();
+      expect(ev.getByRole("button", { name: "New fit" })).toBeTruthy();
+    });
+  });
+
+  test('pressing New fit shows the latest as "1 of 8" and removes the chip', async () => {
+    await withFakeTimers(async (advance) => {
+      const { land, user } = landing(7);
+      const ev = await evidence();
+      await ev.findByText(/^1 of 7/);
+      await older(ev, user, 2);
+      land(8);
+      await advance(5000);
+      await user.click(await ev.findByRole("button", { name: "New fit" }));
+      expect(await ev.findByText(/^1 of 8/)).toBeTruthy();
+      expect(ev.getByText("Reason 8.")).toBeTruthy();
+      expect(ev.queryByRole("button", { name: "New fit" })).toBeNull();
+    });
+  });
+
+  test("two fits landing between polls leave none out when stepping back through them", async () => {
+    await withFakeTimers(async (advance) => {
+      const { land, user } = landing(5);
+      const ev = await evidence();
+      await ev.findByText(/^1 of 5/);
+      await older(ev, user, 1);
+      land(7);
+      await advance(5000);
+      expect(await ev.findByText(/^4 of 7/)).toBeTruthy();
+      expect(ev.getByText("Reason 4.")).toBeTruthy();
+      await user.click(newer(ev));
+      expect(await ev.findByText("Reason 5.")).toBeTruthy();
+      await user.click(newer(ev));
+      expect(await ev.findByText("Reason 6.")).toBeTruthy();
+    });
+  });
+
+  test("a fit landing between page one and page two leaves no duplicate and the counts right", async () => {
+    await withFakeTimers(async (advance) => {
+      const { state, land, user } = landing(45);
+      const ev = await evidence();
+      await ev.findByText(/^1 of 45/);
+      await older(ev, user, 9);
+      await ev.findByText(/^10 of 45/);
+      state.snaps = fitSnapshots(46);
+      await older(ev, user, 1);
+      await ev.findByText(/^11 of 45/);
+      land(46);
+      await advance(5000);
+      await ev.findByText(/^12 of 46/);
+      const seen = new Set<string>();
+      for (let i = 0; i < 34; i++) {
+        await waitFor(() => expect((open(ev) as HTMLButtonElement).disabled).toBe(false));
+        await user.click(open(ev));
+        const reason = ev.getByText(/^Reason \d+\.$/).textContent as string;
+        expect(seen.has(reason)).toBe(false);
+        seen.add(reason);
+      }
+      expect(await ev.findByText(/^46 of 46/)).toBeTruthy();
+      expect(ev.getByText("Reason 1.")).toBeTruthy();
+    });
+  });
+
+  test('a first fit landing turns a rules-only card into a fit card "1 of 1"', async () => {
+    await withFakeTimers(async (advance) => {
+      const state = {
+        lead: detail({
+          fits: [],
+          topService: null,
+          activeFitJobs: ["devops"],
+          evaluations: [
+            {
+              serviceSlug: "devops",
+              serviceName: "DevOps",
+              score: 30,
+              threshold: 25,
+              passed: true,
+              disqualified: false,
+              matches: [],
+              misses: [],
+            },
+          ],
+        }),
+      };
+      const snaps = fitSnapshots(1);
+      const fake = fakeLead([state.lead], undefined, undefined, { devops: snaps });
+      fake.leads[":companyId"].$get.mockImplementation(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => state.lead,
+      }));
+      renderLead(fake);
+      const ev = await evidence();
+      await userEvent
+        .setup({ advanceTimers: jest.advanceTimersByTime })
+        .click(await ev.findByRole("button", { name: /DevOps/ }));
+      expect(await ev.findByText("No fits yet")).toBeTruthy();
+      state.lead = leadWithFits(snaps);
+      await advance(5000);
+      expect(await ev.findByText(/^1 of 1 ·/)).toBeTruthy();
+      expect(ev.queryByText("No fits yet")).toBeNull();
+    });
+  });
+
+  test('a flag on the latest fit shows the flagged copy as "1 of N+1" without a chip', async () => {
+    await withFakeTimers(async (advance) => {
+      const { state, fake } = landing(3);
+      const ev = await evidence();
+      await ev.findByText(/^1 of 3/);
+      state.snaps = fitSnapshots(4, (i) => (i === 0 ? { trigger: "signal_flagged" } : {}));
+      state.jobs = [];
+      await advance(5000);
+      expect(await ev.findByText(/^1 of 4/)).toBeTruthy();
+      expect(ev.getByText("signal flagged")).toBeTruthy();
+      const calls = fake.leads[":companyId"].$get.mock.calls.length;
+      await advance(15_000);
+      expect(fake.leads[":companyId"].$get.mock.calls.length).toBe(calls);
+      expect(ev.queryByRole("button", { name: "New fit" })).toBeNull();
+    });
   });
 });
