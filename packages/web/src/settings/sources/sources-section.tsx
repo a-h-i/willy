@@ -132,7 +132,7 @@ export function SourcesSection({ onUnsavedChange }: { onUnsavedChange?: UnsavedR
               name={s.name}
               facts={[
                 s.kind,
-                `every ${hours(s.intervalMinutes)} h`,
+                ...(s.kind === "manual" ? [] : [`every ${hours(s.intervalMinutes)} h`]),
                 <LastRun key="last" run={s.lastRun} now={now} />,
               ]}
               chips={
@@ -143,35 +143,39 @@ export function SourcesSection({ onUnsavedChange }: { onUnsavedChange?: UnsavedR
               open={editingId === s.id}
               onOpenChange={(open) => setEditingId(open ? s.id : null)}
               actions={
-                <>
-                  <Switch
-                    label="Enabled"
-                    aria-label={`Enabled ${s.name}`}
-                    checked={s.enabled}
-                    onCheckedChange={(enabled) => toggle(s, enabled)}
-                  />
-                  <Button size="sm" aria-label={`Run ${s.name} now`} onClick={() => runNow(s)}>
-                    Run now
-                  </Button>
-                  {s.kind === "list" && (
-                    <Button
-                      size="sm"
-                      variant="danger"
-                      aria-label={`Delete ${s.name}`}
-                      onClick={() => setConfirming(s.id)}
-                    >
-                      Delete
+                s.kind === "manual" ? undefined : (
+                  <>
+                    <Switch
+                      label="Enabled"
+                      aria-label={`Enabled ${s.name}`}
+                      checked={s.enabled}
+                      onCheckedChange={(enabled) => toggle(s, enabled)}
+                    />
+                    <Button size="sm" aria-label={`Run ${s.name} now`} onClick={() => runNow(s)}>
+                      Run now
                     </Button>
-                  )}
-                </>
+                    {s.kind === "list" && (
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        aria-label={`Delete ${s.name}`}
+                        onClick={() => setConfirming(s.id)}
+                      >
+                        Delete
+                      </Button>
+                    )}
+                  </>
+                )
               }
             >
-              <SourceForm
-                source={s}
-                onClose={() => setEditingId(null)}
-                onSaved={refresh}
-                onUnsavedChange={markUnsaved(s.id)}
-              />
+              {s.kind === "manual" ? undefined : (
+                <SourceForm
+                  source={s}
+                  onClose={() => setEditingId(null)}
+                  onSaved={refresh}
+                  onUnsavedChange={markUnsaved(s.id)}
+                />
+              )}
             </RowCard>
           ))}
         </ListWell>

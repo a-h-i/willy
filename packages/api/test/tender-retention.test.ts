@@ -148,7 +148,8 @@ async function claimTedRun(domain: string, noticeId: string, publishedAt: Date) 
     .returning({ id: sources.id });
   if (!source) throw new Error("source not created");
   const workerId = (await createWorkerToken(db, "w1")).id;
-  const jobId = await runSourceNow(db, source.id, t);
+  const run = await runSourceNow(db, source.id, t);
+  const jobId = typeof run === "object" ? run?.jobId : undefined;
   const [job] = await claimFor(db, workerId, ["net", "job:source_run"], 1, 60, { now: t });
   if (!job || job.id !== jobId) throw new Error("run not claimed");
   const tender = record(noticeId, publishedAt);

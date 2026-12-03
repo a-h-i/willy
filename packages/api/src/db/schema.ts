@@ -267,22 +267,26 @@ export const customerProfileServices = pgTable(
   ],
 );
 
-export const sources = pgTable("sources", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  kind: text("kind").$type<SourceKind>().notNull(),
-  name: text("name").notNull().unique(),
-  config: jsonb("config").$type<SourceConfig>().notNull(),
-  filters: jsonb("filters").$type<Filters>().notNull(),
-  filterVersion: integer("filter_version").notNull().default(1),
-  intervalMinutes: integer("interval_minutes").notNull().default(1440),
-  maxNewPerRun: integer("max_new_per_run").notNull().default(200),
-  enabled: boolean("enabled").notNull().default(false),
-  weight: real("weight").notNull().default(1),
-  lastRunAt: timestamptz("last_run_at"),
-  cursorAt: timestamptzMs("cursor_at"),
-  createdAt: timestamptz("created_at").notNull().defaultNow(),
-  updatedAt: timestamptz("updated_at").notNull().defaultNow(),
-});
+export const sources = pgTable(
+  "sources",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    kind: text("kind").$type<SourceKind>().notNull(),
+    name: text("name").notNull().unique(),
+    config: jsonb("config").$type<SourceConfig>().notNull(),
+    filters: jsonb("filters").$type<Filters>().notNull(),
+    filterVersion: integer("filter_version").notNull().default(1),
+    intervalMinutes: integer("interval_minutes").notNull().default(1440),
+    maxNewPerRun: integer("max_new_per_run").notNull().default(200),
+    enabled: boolean("enabled").notNull().default(false),
+    weight: real("weight").notNull().default(1),
+    lastRunAt: timestamptz("last_run_at"),
+    cursorAt: timestamptzMs("cursor_at"),
+    createdAt: timestamptz("created_at").notNull().defaultNow(),
+    updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("sources_one_manual_idx").on(t.kind).where(sql`${t.kind} = 'manual'`)],
+);
 
 export const sourceRuns = pgTable(
   "source_runs",

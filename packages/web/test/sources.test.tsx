@@ -690,6 +690,18 @@ describe("sources section", () => {
     expect(row.getByText("never")).toBeTruthy();
   });
 
+  test("the Manual source row has no switch, Run now or Delete", async () => {
+    const fake = fakeSources(() => [source({ name: "Manual", kind: "manual" })]);
+    renderWithClient(<SourcesSection />, fake);
+
+    const row = await rowOf("Manual");
+    expect(row.getByText("manual")).toBeTruthy();
+    expect(row.queryByText(/^every /)).toBeNull();
+    expect(screen.queryByLabelText("Enabled Manual")).toBeNull();
+    expect(screen.queryByLabelText("Run Manual now")).toBeNull();
+    expect(screen.queryByLabelText("Delete Manual")).toBeNull();
+  });
+
   test("Cancel closes the Add source dialog without posting", async () => {
     const fake = fakeSources(() => []);
     renderWithClient(<SourcesSection />, fake);

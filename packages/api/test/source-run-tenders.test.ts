@@ -90,8 +90,9 @@ async function sinceOf(jobId: string) {
 
 /** Queues the source through run-now, claims the run and returns its job and payload `since`. */
 async function startRun(sourceId: string, now = t) {
-  const jobId = await runSourceNow(db, sourceId, now);
-  if (!jobId) throw new Error("no run queued");
+  const queuedRun = await runSourceNow(db, sourceId, now);
+  if (queuedRun === null || queuedRun === "manual") throw new Error("no run queued");
+  const { jobId } = queuedRun;
   const [job] = await claimFor(db, workerId, ["net", "job:source_run"], 1, 60, { now });
   if (!job || job.id !== jobId) throw new Error("run not claimed");
   return { job, since: await sinceOf(jobId) };
@@ -349,7 +350,8 @@ describe("tender source runs", () => {
     const manual = await tedSource("TED manual", { cursorAt: cursor });
 
     await tick(db, t);
-    const manualJob = await runSourceNow(db, manual, t);
+    const manualRun = await runSourceNow(db, manual, t);
+    const manualJob = typeof manualRun === "object" ? manualRun?.jobId : undefined;
 
     const queued = await db.select({ id: jobs.id, payload: jobs.payload }).from(jobs);
     const scheduledJob = queued.find(
@@ -367,8 +369,8 @@ describe("tender source runs", () => {
       .returning({ id: sources.id });
     if (!row) throw new Error("source not created");
 
-    const jobId = await runSourceNow(db, row.id, t);
+    const run = await runSourceNow(db, row.id, t);
 
-    expect(await sinceOf(jobId ?? "")).toBeUndefined();
+    expect(await sinceOf(typeof run === "object" ? (run?.jobId ?? "") : "")).toBeUndefined();
   });
 });

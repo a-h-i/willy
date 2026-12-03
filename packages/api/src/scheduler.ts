@@ -1,5 +1,5 @@
 import { type Logger, silentLogger } from "@willy/shared/log";
-import { and, asc, eq, lte, or, sql } from "drizzle-orm";
+import { and, asc, eq, lte, ne, or, sql } from "drizzle-orm";
 import { sweepSessions } from "./auth/sessions";
 import { queueCloudRefreshes } from "./cloud/ranges";
 import type { Db } from "./db/client";
@@ -76,6 +76,7 @@ async function queueDueSources(
     .where(
       and(
         eq(sources.enabled, true),
+        ne(sources.kind, "manual"),
         or(
           sql`${sources.lastRunAt} IS NULL`,
           lte(

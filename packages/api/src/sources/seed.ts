@@ -5,6 +5,7 @@ import {
   type SourceKind,
   TENDER_SELECTION_DEFAULT,
 } from "@willy/shared";
+import { eq } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { sources } from "../db/schema";
 import { touch } from "../live/touch";
@@ -89,6 +90,22 @@ const SEED: {
   },
 ];
 
+export const MANUAL_SOURCE_NAMES = ["Manual", "Added by hand"] as const;
+
+async function seedManualSource(db: Db): Promise<boolean> {
+  const exists = () =>
+    db.select({ id: sources.id }).from(sources).where(eq(sources.kind, "manual")).limit(1);
+  if ((await exists()).length > 0) return false;
+  for (const name of MANUAL_SOURCE_NAMES) {
+    await db
+      .insert(sources)
+      .values({ kind: "manual", name, config: {}, filters: DEFAULT_FILTERS, enabled: false })
+      .onConflictDoNothing();
+    if ((await exists()).length > 0) return true;
+  }
+  return false;
+}
+
 /** Inserts the default sources that are missing by name, disabled, leaving existing ones untouched. */
 export async function seedSources(db: Db): Promise<void> {
   const inserted = await db
@@ -96,5 +113,6 @@ export async function seedSources(db: Db): Promise<void> {
     .values(SEED.map((s) => ({ ...s, filters: s.filters ?? DEFAULT_FILTERS, enabled: false })))
     .onConflictDoNothing({ target: sources.name })
     .returning({ id: sources.id });
-  if (inserted.length > 0) touch(db, { kind: "sources" });
+  const manualSeeded = await seedManualSource(db);
+  if (inserted.length > 0 || manualSeeded) touch(db, { kind: "sources" });
 }

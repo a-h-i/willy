@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { TenderSelectionSchema } from "./tenders";
 
-export const SourceKindSchema = z.enum(["yc", "hn", "list", "ted", "uk_fts", "uk_cf"]);
+export const SourceKindSchema = z.enum(["yc", "hn", "list", "ted", "uk_fts", "uk_cf", "manual"]);
 export type SourceKind = z.infer<typeof SourceKindSchema>;
 
 export const SourceConfigSchemas = {
@@ -28,6 +28,7 @@ export const SourceConfigSchemas = {
   }),
   uk_fts: TenderSelectionSchema,
   uk_cf: TenderSelectionSchema,
+  manual: z.strictObject({}),
 };
 
 export type SourceConfig<K extends SourceKind = SourceKind> = z.infer<

@@ -28,6 +28,15 @@ export class SourceConfigError extends Error {
   }
 }
 
+const MANUAL_LOCKED_FIELDS = [
+  "config",
+  "filters",
+  "intervalMinutes",
+  "maxNewPerRun",
+  "enabled",
+] as const;
+const MANUAL_LOCKED_MESSAGE = "The Manual source has no schedule or filters.";
+
 async function lastRuns(db: Db, ids: string[]) {
   if (ids.length === 0) return new Map<string, typeof sourceRuns.$inferSelect>();
   const rows = await db
@@ -153,6 +162,13 @@ export async function updateSource(
 ): Promise<SourceView | null> {
   const [row] = await db.select().from(sources).where(eq(sources.id, id));
   if (!row) return null;
+  if (row.kind === "manual") {
+    const refused = MANUAL_LOCKED_FIELDS.filter((field) => patch[field] !== undefined);
+    if (refused.length > 0)
+      throw new SourceConfigError(
+        refused.map((field) => ({ path: [field], message: MANUAL_LOCKED_MESSAGE })),
+      );
+  }
   const set: Partial<typeof sources.$inferInsert> = { updatedAt: now };
   if (patch.name !== undefined) set.name = patch.name;
   if (patch.config !== undefined) {
@@ -210,11 +226,16 @@ export async function deleteSource(db: Db, id: string): Promise<"missing" | "see
   return "deleted";
 }
 
-/** Queues a source run, or returns the active one; null when the source does not exist. */
-export async function runSourceNow(db: Db, id: string, now: Date): Promise<string | null> {
+/** Queues a source run, or returns the active one; "manual" for the Manual source, null when the source does not exist. */
+export async function runSourceNow(
+  db: Db,
+  id: string,
+  now: Date,
+): Promise<{ jobId: string } | "manual" | null> {
   return db.transaction(async (tx) => {
     const [row] = await tx.select().from(sources).where(eq(sources.id, id));
     if (!row) return null;
+    if (row.kind === "manual") return "manual";
     const { id: jobId, created } = await enqueue(tx, "source_run", sourceRunPayload(row, now), {
       now,
       idempotencyKey: `source:${row.id}`,
@@ -224,6 +245,6 @@ export async function runSourceNow(db: Db, id: string, now: Date): Promise<strin
       await tx.update(sources).set({ lastRunAt: now }).where(eq(sources.id, row.id));
       touchSources(tx);
     }
-    return jobId;
+    return { jobId };
   });
 }

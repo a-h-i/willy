@@ -8,7 +8,7 @@ import { enqueue } from "../src/jobs/queue";
 import { deleteSource } from "../src/sources/repo";
 import { seedSources } from "../src/sources/seed";
 import { createWorkerToken } from "../src/workers/tokens";
-import { claimFor, lockWaits, testApp } from "./helpers";
+import { claimFor, lockWaits, resetDb, seedUser, testApp } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
@@ -43,6 +43,7 @@ describe("source routes", () => {
       "EU GovTech catalogue",
       "EuropeanRemote",
       "HN Who is hiring",
+      "Manual",
       "Show HN",
       "TED (RO, GR, IE)",
       "UK Contracts Finder",
@@ -51,7 +52,51 @@ describe("source routes", () => {
     ]);
     expect(all.every((s) => !s.enabled && s.filterVersion === 1 && s.lastRun === null)).toBe(true);
     await seedSources(db);
-    expect(await list()).toHaveLength(8);
+    expect(await list()).toHaveLength(9);
+  });
+
+  test("the Manual source is seeded once, disabled, weight 1", async () => {
+    await seedSources(db);
+    const manual = (await list()).filter((s) => s.kind === "manual");
+    expect(manual).toHaveLength(1);
+    expect(manual[0]).toMatchObject({ name: "Manual", enabled: false, weight: 1, config: {} });
+  });
+
+  test("the Manual source takes the next name when Manual is taken", async () => {
+    await resetDb(db);
+    await seedUser(db);
+    await send("POST", "/sources", { name: "Manual", config: listConfig });
+    await seedSources(db);
+    const manual = (await list()).filter((s) => s.kind === "manual");
+    expect(manual.map((s) => s.name)).toEqual(["Added by hand"]);
+  });
+
+  test("the Manual source cannot be deleted", async () => {
+    const manual = (await list()).find((s) => s.kind === "manual");
+    const refused = await send("DELETE", `/sources/${manual?.id}`);
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({ error: "seeded_source" });
+  });
+
+  test("Run now on the Manual source is refused", async () => {
+    const manual = (await list()).find((s) => s.kind === "manual");
+    const refused = await send("POST", `/sources/${manual?.id}/run`);
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({ error: "manual_source" });
+    expect(await db.select().from(jobs).where(eq(jobs.type, "source_run"))).toHaveLength(0);
+  });
+
+  test("the Manual source refuses schedule and filters but saves name and weight", async () => {
+    const manual = (await list()).find((s) => s.kind === "manual");
+    const path = `/sources/${manual?.id}`;
+    const refused = await send("PUT", path, { intervalMinutes: 60 });
+    expect(refused.status).toBe(400);
+    expect(((await refused.json()) as { issues: unknown[] }).issues).toEqual([
+      expect.objectContaining({ path: ["intervalMinutes"] }),
+    ]);
+    const saved = await send("PUT", path, { weight: 0.5, name: "By hand" });
+    expect(saved.status).toBe(200);
+    expect(await saved.json()).toMatchObject({ weight: 0.5, name: "By hand" });
   });
 
   test("a fresh database gets the current seeded defaults", async () => {

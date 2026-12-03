@@ -118,6 +118,15 @@ describe("tick", () => {
     });
   });
 
+  test("the scheduler never queues the Manual source", async () => {
+    const manual = await createSource("Manual", { kind: "manual", enabled: true, lastRunAt: null });
+    const result = await tick(db, t, silentLogger);
+    expect(result.sourcesQueued).toBe(0);
+    expect(result.invalidSources).toEqual([]);
+    const keys = (await sourceRuns()).map((r) => r.idempotencyKey);
+    expect(keys).not.toContain(`source:${manual}`);
+  });
+
   test("a scheduled source run is claimed before older enrich jobs", async () => {
     await enqueue(db, "enrich_dns", { domain: "older.example" }, { now: at(-DAY_MS) });
     const source = await createSource("fresh");

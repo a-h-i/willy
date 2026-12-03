@@ -85,6 +85,7 @@ const runRoute = createRoute({
     202: json("Run queued, or the active run", z.object({ jobId: z.uuid() })),
     400: invalidRequestResponse,
     404: notFound,
+    409: json("The Manual source is never run", ErrorSchema),
   },
 });
 
@@ -151,8 +152,10 @@ export function sourceRoutes(db: Db, now: () => Date = () => new Date()) {
     })
 
     .openapi(runRoute, async (c) => {
-      const jobId = await runSourceNow(db, c.req.valid("param").id, now());
-      return jobId ? c.json({ jobId }, 202) : c.json({ error: "not_found" }, 404);
+      const outcome = await runSourceNow(db, c.req.valid("param").id, now());
+      if (outcome === null) return c.json({ error: "not_found" }, 404);
+      if (outcome === "manual") return c.json({ error: "manual_source" }, 409);
+      return c.json(outcome, 202);
     })
 
     .openapi(getBlocklistRoute, async (c) => c.json({ domains: await readBlocklist(db) }, 200))

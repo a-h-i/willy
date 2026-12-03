@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "sources_one_manual_idx" ON "sources" USING btree ("kind") WHERE "sources"."kind" = 'manual';
