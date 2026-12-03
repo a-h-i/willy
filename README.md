@@ -35,7 +35,7 @@ To browse without running jobs (and without loading a local LLM), start only Pos
 
 ### Upgrading
 
-The API applies its database migrations when it starts. To upgrade, stop the old API before you start the new one: an old API still serving while the migration runs can write what the new schema no longer expects, and two APIs starting together run the same migration twice. Workers can keep running while the API is replaced.
+The API applies its database migrations when it starts. To upgrade, stop the old API before you start the new one: an old API still serving while the migration runs can write what the new schema no longer expects, and two APIs starting together run the same migration twice. Workers can keep running while the API is replaced. Restart the background worker with the API so both run the same build.
 
 ## Configuration
 
@@ -161,9 +161,28 @@ An upload URL lets whoever holds it write an object of any size and type at that
 
 A rerun restarts NATS when its keys or `WILLY_WEB_ORIGIN` changed; `bun run nats:up --force` makes new keys. After changing a port, update `WILLY_NATS_URL` or `WILLY_NATS_WS_URL` in `.env.local` to match; they are not rewritten for you.
 
+The dashboard connects to NATS over a WebSocket at `WILLY_NATS_WS_URL`. The API hands each signed-in browser a subscribe-only token in an `httpOnly` cookie, valid for 24 hours; the dashboard asks for a new one whenever it connects with under an hour left. Signing out or disabling a user does not revoke a token already issued: it stays valid until it expires, 24 hours after it was issued. Rotating the keys does: NATS restarts with the new keys, every open tab loses its connection, asks the API for a new token and reconnects.
+
+When the dashboard is served over https, the WebSocket must be too, and it must be served on the API's host name: the cookie belongs to that host only, so a separate host for NATS gets no cookie and is refused. Proxy `wss://<api host>/nats` to NATS's WebSocket port on loopback (`127.0.0.1:55437`, or `WILLY_NATS_WS_PORT`), which speaks plain `ws`; the proxy terminates TLS. It must upgrade the connection and pass the browser's `Origin` header through unchanged, because NATS accepts only `WILLY_WEB_ORIGIN`. For nginx, inside the API's `server` block:
+
+```nginx
+location /nats {
+  proxy_pass http://127.0.0.1:55437;
+  proxy_http_version 1.1;
+  proxy_set_header Upgrade $http_upgrade;
+  proxy_set_header Connection "upgrade";
+  proxy_set_header Origin $http_origin;
+  proxy_read_timeout 120s;
+}
+```
+
+Set `WILLY_NATS_WS_URL=wss://<api host>/nats`. After setting an https `WILLY_WEB_ORIGIN`, rerun `bun run nats:up` (it rewrites the allowed origin and renames the cookie to `__Host-willy_nats`) and restart the API. Keep the client and monitoring ports off the network.
+
+To rotate the keys, run `bun run nats:up --force`, then restart the API and the background worker so they sign with the new key.
+
 ### Background worker
 
-The background worker (`bun run background`, started by `bun run dev` and `bun run server`) keeps open pages current. The API sends a refresh request to NATS for each object a write changes; the background worker reads it with the same functions the API's routes use and publishes the result to the browsers that show it, one read at a time, and rebuilds each list (the board, the lists under System, Sources) at most every 2 seconds. Each time it starts or reconnects to NATS it tells open pages to reload what they show. It reads `DATABASE_URL` and the `WILLY_NATS_*` variables like the API, uses at most two database connections, serves no HTTP and exits with an error when NATS is not configured. Without it, or without NATS, pages update when you return to them.
+The background worker (`bun run background`, started by `bun run dev` and `bun run server`) keeps open pages current. The API sends a refresh request to NATS for each object a write changes; the background worker reads it with the same functions the API's routes use and publishes the result to the browsers that show it, one read at a time, and rebuilds each list (the board, the lists under System, Sources) at most every 2 seconds. Each time it starts or reconnects to NATS it tells open pages to reload what they show. It reads `DATABASE_URL` and the `WILLY_NATS_*` variables like the API, uses at most two database connections, serves no HTTP and exits with an error when NATS is not configured. It publishes a beat on `willy.beat` every 10 seconds; a page counts itself live only while it is connected and has seen a beat in the last 30 seconds, so stopping the background worker turns the dashboard's Live indicator to Not live within 30 seconds, and it turns Live again once the worker is back. Without the background worker, or without NATS, pages update when you return to them.
 
 ## Logs and metrics
 
@@ -243,7 +262,7 @@ Requests use a 16384-token context and `keep_alive` 30m, so the model stays load
 bun run lint && bun run test
 ```
 
-The tests need Postgres (`TEST_DATABASE_URL`) and a running NATS: after `bun run nats:up`, export its values as `TEST_NATS_URL`, `TEST_NATS_WS_URL`, `TEST_NATS_SIGNING_SEED` and `TEST_NATS_ACCOUNT` (the `WILLY_NATS_*` lines of `.env.local`, renamed). Tests that need NATS fail without them.
+The tests need Postgres (`TEST_DATABASE_URL`) and a running NATS: after `bun run nats:up`, export its values as `TEST_NATS_URL`, `TEST_NATS_WS_URL`, `TEST_NATS_SIGNING_SEED` and `TEST_NATS_ACCOUNT` (the `WILLY_NATS_*` lines of `.env.local`, renamed). Tests that need NATS are skipped when these are unset, and fail when `CI=true`.
 
 ## Licence
 

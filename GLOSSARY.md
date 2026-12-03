@@ -13,6 +13,7 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 - **Re-qualify**: your reset of a lead to a prospect: it goes back to `new`, its earlier contact no longer counts, and it is assessed again; its history and old fits are kept. Moving a lead that is not a prospect back to `ready` is the same reset, landing in `ready`.
 - **Ready**: a lead with a fit at or above the ranking cutoff, kept in rank order on the board.
 - **Transition**: one change of a lead's status, recorded with who made it, when, and for `contacted` and `won` which services.
+- **Live update**: a changed object pushed to open, visible tabs; a tab that is not live refreshes when it regains focus.
 - **Entry**: something logged on a lead by a team member, optionally with attachments.
 - **Contact**: a person at a company: name, title, roles, email and the URLs where they were found.
 - **Contact role**: the kind of person a draft is for: founder, executive, technical, sales, product, other.
