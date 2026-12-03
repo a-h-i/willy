@@ -45,8 +45,25 @@ const oldSite = {
   effect: { points: 20 },
 };
 
+const anchorView = (key: string, archivedAt: string | null = null) => ({
+  id: crypto.randomUUID(),
+  key,
+  label: key,
+  description: `${key} companies`,
+  archivedAt,
+  companies: 0,
+});
+
 function fakeClient(overrides: Record<string, unknown> = {}) {
   return {
+    industries: {
+      $get: mock(async () =>
+        reply(200, [
+          anchorView("health-and-care"),
+          anchorView("mining", "2026-12-01T00:00:00.000Z"),
+        ]),
+      ),
+    },
     companies: {
       $get: mock(async () =>
         reply(200, {
@@ -159,6 +176,61 @@ describe("rules editor", () => {
     expect(rule.getByLabelText("Expression").getAttribute("aria-invalid")).toBe("true");
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(fake.services[":slug"].$patch).not.toHaveBeenCalled();
+  });
+
+  test("the rule editor shows an unknown key's error before saving", async () => {
+    const fake = render(service());
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole("button", { name: "Add rule" }));
+    const rule = within(screen.getByRole("group", { name: "Rule 1" }));
+    await user.type(rule.getByLabelText("Label"), "Mines");
+    await user.type(rule.getByLabelText("Expression"), '"mining" in company.industries');
+
+    expect(
+      await rule.findByText(
+        (_, el) => el?.tagName === "P" && el.textContent === 'unknown industry "mining"',
+      ),
+    ).toBeTruthy();
+    expect(rule.getByLabelText("Expression").getAttribute("aria-invalid")).toBe("true");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(fake.services[":slug"].$patch).not.toHaveBeenCalled();
+
+    await user.clear(rule.getByLabelText("Expression"));
+    await user.type(rule.getByLabelText("Expression"), '"health-and-care" in company.industries');
+    await waitFor(() =>
+      expect(rule.getByLabelText("Expression").getAttribute("aria-invalid")).not.toBe("true"),
+    );
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(fake.services[":slug"].$patch).toHaveBeenCalledTimes(1));
+  });
+
+  test("a missing rule over tenders shows its error under the steps before saving", async () => {
+    const fake = render(service());
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole("button", { name: "Add rule" }));
+    const rule = within(screen.getByRole("group", { name: "Rule 1" }));
+    await user.selectOptions(rule.getByLabelText("Kind"), "signal");
+    await user.type(rule.getByLabelText("Label"), "No tender");
+    await user.type(rule.getByLabelText("Expression"), 's.type == "tender"');
+    await user.selectOptions(rule.getByLabelText("Test"), "missing");
+    await user.selectOptions(rule.getByLabelText("Steps"), ["tenders"]);
+
+    expect(
+      await rule.findByText("tenders are never checked for a company without one; use exists"),
+    ).toBeTruthy();
+    expect(rule.getByLabelText("Steps").getAttribute("aria-invalid")).toBe("true");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(fake.services[":slug"].$patch).not.toHaveBeenCalled();
+  });
+
+  test("the help offers the live industry keys", async () => {
+    render(service());
+    await userEvent.setup().click(screen.getByRole("button", { name: "How rules work" }));
+
+    expect(await screen.findByText("health-and-care")).toBeTruthy();
+    expect(screen.queryByText("mining")).toBeNull();
   });
 
   test("a missing rule cannot be saved without a step", async () => {

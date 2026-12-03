@@ -12,7 +12,9 @@ import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import {
   companies,
+  companyIndustries,
   fits,
+  industryAnchors,
   jobs,
   leads,
   leadTransitions,
@@ -23,6 +25,7 @@ import {
 } from "../src/db/schema";
 import type { Actor } from "../src/offer/actor";
 import { sweepSettledFits } from "../src/qualify/sweep";
+import { requestReevaluation, requestReevaluations } from "../src/reevaluation/mark";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { sweepRules } from "../src/rules/sweep";
 import {
@@ -33,7 +36,14 @@ import {
 } from "../src/services/commands";
 import { importServices } from "../src/services/repo";
 import { STARTER_RULES, seedServices, seedStarterRules } from "../src/services/seed";
-import { ACTIVATED_AT, heldTransaction, insertFit, lockWaits, testApp } from "./helpers";
+import {
+  ACTIVATED_AT,
+  drainReevaluations,
+  heldTransaction,
+  insertFit,
+  lockWaits,
+  testApp,
+} from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
@@ -1313,5 +1323,308 @@ describe("offer edits", () => {
     const { updatedAt: _a, ...after } = (await stored()) ?? {};
     const { updatedAt: _b, ...kept } = before ?? {};
     expect(after).toEqual(kept);
+  });
+});
+
+describe("industry rules", () => {
+  const AT = new Date("2026-12-03T10:00:00.000Z");
+  const industryRule = (key: string, id = "industry"): Rule => ({
+    id,
+    label: `In ${key}`,
+    kind: "fact",
+    expr: `"${key}" in company.industries`,
+    effect: { points: 30 },
+  });
+
+  async function anchor(key: string, archivedAt: Date | null = null) {
+    const [row] = await db
+      .insert(industryAnchors)
+      .values({
+        key,
+        label: key,
+        description: `${key} companies`,
+        createdAt: AT,
+        updatedAt: AT,
+        archivedAt,
+      })
+      .returning();
+    if (!row) throw new Error("anchor not created");
+    return row;
+  }
+
+  type Refusal = { error: string; issues: { path: (string | number)[]; message: string }[] };
+
+  test("a rule save naming an unknown key is rejected at the rule's path", async () => {
+    await anchor("health-and-care");
+    const rules = [industryRule("health-and-care", "health"), industryRule("mining", "mining")];
+    const issue = { path: ["rules", 1, "expr"], message: 'unknown industry "mining"' };
+
+    const created = await json("POST", "/services", svc("alpha", { rules }));
+    expect(created.status).toBe(400);
+    expect(await created.json()).toEqual({ error: "invalid_rule", issues: [issue] });
+
+    expect((await json("POST", "/services", svc("beta"))).status).toBe(201);
+    const patched = await edit("beta", { rules });
+    expect(patched.status).toBe(400);
+    expect(await patched.json()).toEqual({ error: "invalid_rule", issues: [issue] });
+
+    const imported = await json(
+      "POST",
+      "/services/import",
+      bundle([svc("gamma", { rules })], { version: 2 }),
+    );
+    expect(imported.status).toBe(400);
+    expect(await imported.json()).toEqual({
+      error: "invalid_rule",
+      issues: [{ ...issue, path: ["services", 0, "rules", 1, "expr"] }],
+    });
+    expect(await count()).toBe(1);
+
+    const saved = await edit("beta", { rules: [industryRule("health-and-care")] });
+    expect(saved.status).toBe(200);
+  });
+
+  test("a typo'd key in either list form is rejected on save", async () => {
+    await anchor("health-and-care");
+    await anchor("mining");
+    const listRule = (id: string, expr: string): Rule => ({
+      id,
+      label: id,
+      kind: "fact",
+      expr,
+      effect: { points: 10 },
+    });
+
+    const res = await json(
+      "POST",
+      "/services",
+      svc("alpha", {
+        rules: [
+          listRule("inside", 'company.industries.exists(x, x in ["health-and-care", "minning"])'),
+          listRule("outside", '["helth-and-care", "mining"].exists(k, k in company.industries)'),
+        ],
+      }),
+    );
+
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as Refusal).issues).toEqual([
+      { path: ["rules", 0, "expr"], message: 'unknown industry "minning"' },
+      { path: ["rules", 1, "expr"], message: 'unknown industry "helth-and-care"' },
+    ]);
+  });
+
+  test("a v2 import waiting on an archive is refused once the archive commits", async () => {
+    const mining = await anchor("mining");
+    const archive = await heldTransaction(db, (tx) =>
+      tx.update(industryAnchors).set({ archivedAt: AT }).where(eq(industryAnchors.id, mining.id)),
+    );
+
+    try {
+      const imported = json(
+        "POST",
+        "/services/import",
+        bundle([svc("alpha", { rules: [industryRule("mining")] })], { version: 2 }),
+      );
+      await lockWaits(db, 1, imported);
+      archive.release();
+      await archive.done;
+
+      const res = await imported;
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as Refusal).issues[0]?.message).toBe('unknown industry "mining"');
+      expect(await count()).toBe(0);
+    } finally {
+      archive.release();
+    }
+  });
+
+  test("an archive waiting on a v2 import is refused once the import commits", async () => {
+    const mining = await anchor("mining");
+    const imported = await heldTransaction(db, (tx) =>
+      importServices(
+        tx as unknown as Db,
+        [svc("alpha", { rules: [industryRule("mining")] })],
+        2,
+        { userId: user.id, via: "web" },
+        AT,
+      ),
+    );
+
+    try {
+      const archive = Promise.resolve(json("POST", `/industries/${mining.id}/archive`));
+      await lockWaits(db, 1, archive);
+      imported.release();
+      await imported.done;
+
+      const res = await archive;
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({
+        error: "anchor_in_use",
+        rules: [{ service: "Service alpha", rule: "In mining" }],
+      });
+    } finally {
+      imported.release();
+    }
+  });
+
+  test("naming an archived key is rejected", async () => {
+    await anchor("mining", AT);
+    await json("POST", "/services", svc("alpha"));
+
+    const res = await edit("alpha", { rules: [industryRule("mining")] });
+
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as Refusal).issues).toEqual([
+      { path: ["rules", 0, "expr"], message: 'unknown industry "mining"' },
+    ]);
+  });
+
+  test("an absent rule over tenders is rejected", async () => {
+    const rule: Rule = {
+      id: "no-tender",
+      label: "No tender",
+      kind: "signal",
+      filter: 's.type == "tender"',
+      test: { op: "missing", steps: ["tenders"] },
+      effect: { points: 10 },
+    };
+
+    const res = await json("POST", "/services", svc("alpha", { rules: [rule] }));
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: "invalid_rule",
+      issues: [
+        {
+          path: ["rules", 0, "test", "steps"],
+          message: "tenders are never checked for a company without one; use exists",
+        },
+      ],
+    });
+  });
+
+  test("a rule save waiting on an archive is refused once the archive commits", async () => {
+    const mining = await anchor("mining");
+    await json("POST", "/services", svc("alpha"));
+    const archive = await heldTransaction(db, (tx) =>
+      tx.update(industryAnchors).set({ archivedAt: AT }).where(eq(industryAnchors.id, mining.id)),
+    );
+
+    try {
+      const save = edit("alpha", { rules: [industryRule("mining")] });
+      await lockWaits(db, 1, save);
+      archive.release();
+      await archive.done;
+
+      const res = await save;
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as Refusal).issues[0]?.message).toBe('unknown industry "mining"');
+      const [row] = await db.select().from(services).where(eq(services.slug, "alpha"));
+      expect(row?.rules).toEqual([]);
+    } finally {
+      archive.release();
+    }
+  });
+
+  test("a rule save goes on while a pass holds every anchor and while an archive's re-match holds another anchor and a mark", async () => {
+    await anchor("health-and-care");
+    const mining = await anchor("mining");
+    const [loman] = await db
+      .insert(companies)
+      .values({ domain: "loman.example", name: "Loman" })
+      .returning();
+    if (!loman) throw new Error("no company");
+    await json("POST", "/services", svc("alpha"));
+
+    const pass = await heldTransaction(db, (tx) =>
+      tx.select().from(industryAnchors).orderBy(industryAnchors.id).for("share"),
+    );
+    try {
+      expect((await edit("alpha", { rules: [industryRule("health-and-care")] })).status).toBe(200);
+    } finally {
+      pass.release();
+      await pass.done;
+    }
+
+    const archive = await heldTransaction(db, async (tx) => {
+      await tx
+        .update(industryAnchors)
+        .set({ archivedAt: AT })
+        .where(eq(industryAnchors.id, mining.id));
+      await requestReevaluations(tx, [loman.id], AT, { holdFits: true });
+    });
+    try {
+      const res = await json(
+        "POST",
+        "/services",
+        svc("beta", { rules: [industryRule("health-and-care")] }),
+      );
+      expect(res.status).toBe(201);
+    } finally {
+      archive.release();
+      await archive.done;
+    }
+  });
+
+  test("a pass goes on while a rule save holds the anchors it names and its service row", async () => {
+    const health = await anchor("health-and-care");
+    await json("POST", "/services", svc("alpha", { rules: [industryRule("health-and-care")] }));
+    await setState("alpha", "active");
+    const [loman] = await db
+      .insert(companies)
+      .values({ domain: "loman.example", name: "Loman" })
+      .returning();
+    if (!loman) throw new Error("no company");
+    await db
+      .insert(companyIndustries)
+      .values({ companyId: loman.id, anchorId: health.id, score: 0.5 });
+    await db.transaction((tx) => requestReevaluation(tx, loman.id, AT));
+
+    const save = await heldTransaction(db, async (tx) => {
+      await tx.select().from(industryAnchors).where(eq(industryAnchors.id, health.id)).for("share");
+      await tx
+        .update(services)
+        .set({ rules: [industryRule("health-and-care"), MX_GOOGLE] })
+        .where(eq(services.slug, "alpha"));
+    });
+    try {
+      expect(await drainReevaluations(db, AT)).toBe(1);
+      const [result] = await db
+        .select()
+        .from(ruleResults)
+        .where(eq(ruleResults.companyId, loman.id));
+      expect(result).toMatchObject({ score: 30, passed: true });
+    } finally {
+      save.release();
+      await save.done;
+    }
+  });
+
+  test("preview evaluates an industry rule on the company's live tags", async () => {
+    const health = await anchor("health-and-care");
+    await json("POST", "/services", svc("alpha"));
+    const [loman] = await db
+      .insert(companies)
+      .values({ domain: "loman.example", name: "Loman" })
+      .returning();
+    if (!loman) throw new Error("no company");
+    await db
+      .insert(companyIndustries)
+      .values({ companyId: loman.id, anchorId: health.id, score: 0.5 });
+
+    const res = await json("POST", "/services/alpha/rules/preview", {
+      rules: [industryRule("health-and-care")],
+      llmThreshold: 5,
+      companyId: loman.id,
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ score: 30, passed: true });
+
+    const unknown = await json("POST", "/services/alpha/rules/preview", {
+      rules: [industryRule("mining")],
+      llmThreshold: 5,
+      companyId: loman.id,
+    });
+    expect(unknown.status).toBe(400);
   });
 });

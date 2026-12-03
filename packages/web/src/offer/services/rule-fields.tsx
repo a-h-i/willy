@@ -1,14 +1,17 @@
+import { useQuery } from "@tanstack/react-query";
 import {
   type EnrichStep,
   EnrichStepSchema,
   type FactRule,
+  type IndustryAnchorView,
   type Rule,
   type Service,
   type ServiceView,
   type SignalRule,
 } from "@willy/shared";
-import { checkExpression } from "@willy/shared/cel";
-import { uniq } from "../../api";
+import { checkRules } from "@willy/shared/cel";
+import { uniq, unwrap } from "../../api";
+import { useClient } from "../../client-context";
 import { Button } from "../../ui/button";
 import {
   Field,
@@ -55,6 +58,20 @@ export const newId = (rules: Rule[]) => {
   return `rule-${n}`;
 };
 
+/** The keys of the live industry anchors; undefined until they load. */
+export function useIndustryKeys(): ReadonlySet<string> | undefined {
+  const client = useClient();
+  const { data } = useQuery({
+    queryKey: ["industries"],
+    queryFn: async () => unwrap<IndustryAnchorView[]>(await client.industries.$get()),
+    select: (anchors) =>
+      new Set(
+        anchors.filter((a) => a.archivedAt === null).map((a) => a.key),
+      ) as ReadonlySet<string>,
+  });
+  return data;
+}
+
 export const expressionOf = (rule: Rule) => (rule.kind === "signal" ? rule.filter : rule.expr);
 const expressionField = (rule: Rule) => (rule.kind === "signal" ? "filter" : "expr");
 
@@ -77,6 +94,7 @@ export function RuleCard({
   rule,
   position,
   errors,
+  industries,
   editing,
   onChange,
   onRemove,
@@ -84,16 +102,23 @@ export function RuleCard({
   rule: Rule;
   position: number;
   errors: Record<string, string>;
+  industries: ReadonlySet<string> | undefined;
   editing: boolean;
   onChange: (rule: Rule) => void;
   onRemove: () => void;
 }) {
   const text = expressionOf(rule);
-  const check = text.trim() === "" ? null : checkExpression(rule.kind, text);
-  const issue = errors[expressionField(rule)];
-  const expressionError =
-    uniq([...(check && !check.ok ? [check.message] : []), ...(issue ? [issue] : [])]).join(" ") ||
-    undefined;
+  const blank = text.trim() === "";
+  const live = checkRules([rule], industries);
+  const liveAt = (key: string) =>
+    live.filter((i) => i.path.slice(2).join(".") === key).map((i) => i.message);
+  const errorOf = (key: string, own: string[]) =>
+    uniq([...own, ...(errors[key] ? [errors[key]] : [])]).join(" ") || undefined;
+  const expressionError = errorOf(
+    expressionField(rule),
+    blank ? [] : liveAt(expressionField(rule)),
+  );
+  const stepsError = errorOf("test.steps", liveAt("test.steps"));
   const points = "points" in rule.effect ? rule.effect.points : null;
 
   if (!editing) return <RuleView rule={rule} position={position} />;
@@ -159,7 +184,7 @@ export function RuleCard({
               </Select>
             </Field>
             {rule.test.op === "missing" && (
-              <Field label="Steps" error={errors["test.steps"]}>
+              <Field label="Steps" error={stepsError}>
                 <StepsSelect
                   steps={rule.test.steps}
                   onChange={(steps) => onChange({ ...rule, test: { op: "missing", steps } })}

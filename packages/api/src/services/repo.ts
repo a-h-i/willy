@@ -6,6 +6,7 @@ import {
   type ServiceFieldPatch,
   type ServiceView,
 } from "@willy/shared";
+import { checkRules, industryKeysOfRules } from "@willy/shared/cel";
 import {
   and,
   asc,
@@ -20,6 +21,8 @@ import {
 } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { services } from "../db/schema";
+import { lockLiveKeys } from "../industry/anchors";
+import type { DbOrTx } from "../jobs/queue";
 import { touch } from "../live/touch";
 import type { Actor } from "../offer/actor";
 
@@ -145,7 +148,8 @@ function activeUpdatedAt(active: boolean, now: Date): SQL {
 
 export type ServiceImportOutcome =
   | { created: number; updated: number }
-  | { frozen: { slug: string; fields: FrozenServiceField[] }[] };
+  | { frozen: { slug: string; fields: FrozenServiceField[] }[] }
+  | { issues: { path: (string | number)[]; message: string }[] };
 
 export async function listServices(db: Db): Promise<ServiceView[]> {
   const rows = await db
@@ -174,7 +178,7 @@ export async function getServiceView(db: Db, slug: string): Promise<ServiceView 
 
 /** Inserts an unactivated service; null when the slug is taken. */
 export async function insertService(
-  db: Db,
+  db: DbOrTx,
   input: ServiceCreate,
   actor: Actor,
   now: Date,
@@ -198,7 +202,7 @@ export async function insertService(
 
 /** The stored service under `slug` and whether every field `input` sends equals it. */
 export async function serviceMatching(
-  db: Db,
+  db: DbOrTx,
   slug: string,
   input: ServiceFieldPatch,
 ): Promise<{ view: ServiceView; row: Row; same: boolean } | null> {
@@ -213,7 +217,7 @@ export async function serviceMatching(
 
 /** Applies the patch in one conditional update, only to the row stamped `basedOn`, when some sent field differs and an activated service keeps its frozen fields; null when no row matched. */
 export async function patchService(
-  db: Db,
+  db: DbOrTx,
   slug: string,
   patch: ServiceFieldPatch,
   basedOn: Date,
@@ -286,7 +290,7 @@ export async function deleteService(
   return kept ? "activated" : "not_found";
 }
 
-/** Upserts every service by slug in one transaction, or writes nothing when one would change a frozen field of an activated service; a version 1 bundle carries no rules, so existing services keep their rules and threshold. */
+/** Upserts every service by slug in one transaction, or writes nothing when one would change a frozen field of an activated service or a version 2 rule names an unknown industry; a version 1 bundle carries no rules, so existing services keep their rules and threshold. */
 export async function importServices(
   db: Db,
   list: Service[],
@@ -310,6 +314,16 @@ async function importInTransaction(
   now: Date,
 ): Promise<ServiceImportOutcome> {
   return db.transaction(async (tx) => {
+    if (bundleVersion === 2) {
+      const live = await lockLiveKeys(tx, industryKeysOfRules(list.flatMap((s) => s.rules)));
+      const issues = list.flatMap((s, i) =>
+        checkRules(s.rules, live).map((issue) => ({
+          ...issue,
+          path: ["services", i, ...issue.path],
+        })),
+      );
+      if (issues.length > 0) return { issues };
+    }
     const slugs = list.map((s) => s.slug);
     // NO KEY UPDATE leaves the foreign-key checks of rule results and fits unblocked.
     const existing =

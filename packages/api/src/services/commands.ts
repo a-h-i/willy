@@ -6,8 +6,10 @@ import type {
   ServiceState,
   ServiceView,
 } from "@willy/shared";
-import { checkRules } from "@willy/shared/cel";
+import { checkRules, industryKeysOfRules } from "@willy/shared/cel";
 import type { Db } from "../db/client";
+import { lockLiveKeys } from "../industry/anchors";
+import type { Tx } from "../jobs/queue";
 import type { Actor, ChangedSince } from "../offer/actor";
 import { bumpRankEpoch } from "../settings/repo";
 import {
@@ -44,9 +46,18 @@ export type ServiceDeleted = {
   rescoring: false;
 };
 
-/** The checker's complaints about a rule list, each path prefixed with `prefix`. */
-export function ruleIssues(rules: Rule[], prefix: (string | number)[] = []): RuleIssue[] {
-  return checkRules(rules).map((i) => ({ ...i, path: [...prefix, ...i.path] }));
+/** The checker's complaints about a rule list, each path prefixed with `prefix`; with `industries`, the live keys, a key outside it is unknown. */
+export function ruleIssues(
+  rules: Rule[],
+  prefix: (string | number)[] = [],
+  industries?: ReadonlySet<string>,
+): RuleIssue[] {
+  return checkRules(rules, industries).map((i) => ({ ...i, path: [...prefix, ...i.path] }));
+}
+
+/** `ruleIssues` against the live anchors, whose rows the rules name stay locked FOR SHARE until the save commits; the save takes them before its service row. */
+async function savedRuleIssues(tx: Tx, rules: Rule[]): Promise<RuleIssue[]> {
+  return ruleIssues(rules, [], await lockLiveKeys(tx, industryKeysOfRules(rules)));
 }
 
 const written = (service: ServiceView, rescoring: boolean): ServiceWrite => ({
@@ -70,12 +81,19 @@ export async function createServiceCommand(
   actor: Actor,
   now: Date,
 ): Promise<ServiceWrite> {
-  const issues = ruleIssues(input.rules);
-  if (issues.length > 0) return { error: "invalid", issues };
-  const created = await insertService(db, input, actor, now);
-  if (created) {
+  const out = await db.transaction(
+    async (
+      tx,
+    ): Promise<{ error: "invalid"; issues: RuleIssue[] } | { created: ServiceView | null }> => {
+      const issues = await savedRuleIssues(tx, input.rules);
+      if (issues.length > 0) return { error: "invalid", issues };
+      return { created: await insertService(tx, input, actor, now) };
+    },
+  );
+  if ("error" in out) return out;
+  if (out.created) {
     await bumpRankEpoch(db, now);
-    return written(created, false);
+    return written(out.created, false);
   }
   const { slug, ...fields } = input;
   const existing = await serviceMatching(db, slug, fields);
@@ -105,17 +123,33 @@ async function editServiceOnce(
   now: Date,
   retry: boolean,
 ): Promise<ServiceWrite> {
+  const out = await db.transaction((tx) =>
+    editAttempt(tx, slug, patch, new Date(basedOn), actor, now),
+  );
+  if (out === "moved") {
+    if (retry) return editServiceOnce(db, slug, patch, basedOn, actor, now, false);
+    throw new Error("service edit matched no row, yet the stored row accepts it");
+  }
+  if ("ok" in out && !out.unchanged) await bumpRankEpoch(db, now);
+  return out;
+}
+
+/** The edit in one transaction; "moved" when no row matched, yet the stored row accepts it. */
+async function editAttempt(
+  tx: Tx,
+  slug: string,
+  patch: ServiceFieldPatch,
+  stamp: Date,
+  actor: Actor,
+  now: Date,
+): Promise<ServiceWrite | "moved"> {
   if (patch.rules) {
-    const issues = ruleIssues(patch.rules);
+    const issues = await savedRuleIssues(tx, patch.rules);
     if (issues.length > 0) return { error: "invalid", issues };
   }
-  const stamp = new Date(basedOn);
-  const updated = await patchService(db, slug, patch, stamp, actor, now);
-  if (updated) {
-    await bumpRankEpoch(db, now);
-    return written(updated.view, updated.rulesChanged);
-  }
-  const current = await serviceMatching(db, slug, patch);
+  const updated = await patchService(tx, slug, patch, stamp, actor, now);
+  if (updated) return written(updated.view, updated.rulesChanged);
+  const current = await serviceMatching(tx, slug, patch);
   if (!current) return { error: "not_found" };
   if (current.same) return kept(current.view);
   if (current.row.updatedAt.getTime() !== stamp.getTime()) {
@@ -124,8 +158,7 @@ async function editServiceOnce(
   }
   const fields = frozenFieldsChanged(current.row, patch);
   if (fields.length > 0) return { error: "service_frozen", fields };
-  if (retry) return editServiceOnce(db, slug, patch, basedOn, actor, now, false);
-  throw new Error("service edit matched no row, yet the stored row accepts it");
+  return "moved";
 }
 
 /** Activates, deactivates or deletes a service; asking for the state it is in is unchanged, and so is deleting a missing slug. */

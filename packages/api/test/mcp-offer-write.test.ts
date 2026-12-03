@@ -1,7 +1,12 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
-import { customerProfileServices, customerProfiles, services } from "../src/db/schema";
+import {
+  customerProfileServices,
+  customerProfiles,
+  industryAnchors,
+  services,
+} from "../src/db/schema";
 import type { Actor } from "../src/offer/actor";
 import { editService } from "../src/services/commands";
 import { createMcpToken } from "../src/users/mcp-tokens";
@@ -280,6 +285,39 @@ describe("save_services", () => {
     expect(item).toMatchObject({ ref: 0, slug: "pentest", ok: false, error: "invalid" });
     expect(((item?.fields ?? []) as Item[])[0]?.field).toBe("update.rules.0.filter");
     expect(item?.hint).toBe('signal keys: get_service_details {"slugs":["pentest"]}');
+  });
+
+  test("an MCP service save naming an unknown key is refused", async () => {
+    await addService("pentest", "unactivated");
+    await db.insert(industryAnchors).values({
+      key: "mining",
+      label: "Mining",
+      description: "Mines and quarries",
+      createdAt: T0,
+      updatedAt: T0,
+      archivedAt: T0,
+    });
+    const rule = {
+      id: "mining",
+      label: "Mines",
+      kind: "fact" as const,
+      expr: '"mining" in company.industries',
+      effect: { points: 10 },
+    };
+
+    const result = await call("save_services", {
+      items: [{ slug: "pentest", update: { rules: [rule] }, basedOn: T0.toISOString() }],
+    });
+
+    const [item] = itemsOf(result.body);
+    expect(item).toMatchObject({ ref: 0, slug: "pentest", ok: false, error: "invalid" });
+    expect((item?.fields ?? []) as Item[]).toEqual([
+      expect.objectContaining({
+        field: "update.rules.0.expr",
+        message: 'unknown industry "mining"',
+      }),
+    ]);
+    expect((await storedService("pentest"))?.rules).toEqual([RULE]);
   });
 
   test("a create on a taken slug with other fields is slug_taken; an unknown slug is not_found", async () => {

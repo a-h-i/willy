@@ -1,4 +1,4 @@
-import { Environment, EvaluationError } from "@marcbachmann/cel-js";
+import { type ASTNode, Environment, EvaluationError } from "@marcbachmann/cel-js";
 import type { CompanyFacts } from "./facts";
 import type {
   Rule,
@@ -74,6 +74,7 @@ const COMPANY_FIELDS: FieldTable = {
   isHiring: "bool",
   foundedYear: "int",
   hqCountry: "string",
+  industries: "list<string>",
 };
 
 const LIMITS = { maxAstNodes: 1000, maxDepth: 50, maxListElements: 200 };
@@ -119,14 +120,107 @@ export function checkExpression(kind: RuleKind, expr: string): CheckResult {
   return { ok: true };
 }
 
-/** The checker's complaints about a rule list, each with its path into the list. */
-export function checkRules(rules: Rule[]): { path: (string | number)[]; message: string }[] {
+const isIndustries = (node: ASTNode) =>
+  node.op === "." &&
+  node.args[1] === "industries" &&
+  node.args[0].op === "id" &&
+  node.args[0].args === "company";
+
+const stringOf = (node: ASTNode) =>
+  node.op === "value" && typeof node.args === "string" ? node.args : null;
+
+const stringsOf = (node: ASTNode) =>
+  node.op === "list" ? node.args.flatMap((n) => stringOf(n) ?? []) : [];
+
+const isVariable = (node: ASTNode, name: string) => node.op === "id" && node.args === name;
+
+/** The string literals a macro body over `company.industries` compares its variable with, alone or in a literal list. */
+function comparedWith(name: string, node: ASTNode, keys: Set<string>): void {
+  if (node.op === "==" || node.op === "!=") {
+    const [left, right] = node.args;
+    const key = isVariable(left, name)
+      ? stringOf(right)
+      : isVariable(right, name)
+        ? stringOf(left)
+        : null;
+    if (key !== null) keys.add(key);
+  }
+  if (node.op === "in" && isVariable(node.args[0], name))
+    for (const key of stringsOf(node.args[1])) keys.add(key);
+  for (const child of children(node)) comparedWith(name, child, keys);
+}
+
+/** Whether a macro body tests its variable with `in company.industries`. */
+function testsMembership(name: string, node: ASTNode): boolean {
+  if (node.op === "in" && isVariable(node.args[0], name) && isIndustries(node.args[1])) return true;
+  return children(node).some((child) => testsMembership(name, child));
+}
+
+function children(node: ASTNode): ASTNode[] {
+  const out: ASTNode[] = [];
+  const visit = (arg: unknown) => {
+    if (Array.isArray(arg)) arg.forEach(visit);
+    else if (arg !== null && typeof arg === "object" && "op" in arg) out.push(arg as ASTNode);
+  };
+  if (node.op !== "value") visit(node.args);
+  return out;
+}
+
+function collectKeys(node: ASTNode, keys: Set<string>): void {
+  if (node.op === "in" && isIndustries(node.args[1])) {
+    const key = stringOf(node.args[0]);
+    if (key !== null) keys.add(key);
+  }
+  if (node.op === "rcall") {
+    const [variable, body] = node.args[2];
+    if (variable?.op === "id" && body) {
+      if (isIndustries(node.args[1])) comparedWith(variable.args, body, keys);
+      else if (testsMembership(variable.args, body))
+        for (const key of stringsOf(node.args[1])) keys.add(key);
+    }
+  }
+  for (const child of children(node)) collectKeys(child, keys);
+}
+
+/** The industry keys a fact expression tests against `company.industries`, sorted; none when it does not parse. */
+export function industryKeysOf(expr: string): string[] {
+  let ast: ASTNode;
+  try {
+    ast = envs.fact.parse(expr).ast;
+  } catch {
+    return [];
+  }
+  const keys = new Set<string>();
+  collectKeys(ast, keys);
+  return [...keys].sort();
+}
+
+/** The industry keys a rule list names, sorted. */
+export const industryKeysOfRules = (rules: Rule[]): string[] =>
+  [
+    ...new Set(rules.flatMap((rule) => (rule.kind === "fact" ? industryKeysOf(rule.expr) : []))),
+  ].sort();
+
+const TENDERS_MISSING_MESSAGE = "tenders are never checked for a company without one; use exists";
+
+/** The checker's complaints about a rule list, each with its path into the list; with `industries`, the live keys, a key outside it is unknown. */
+export function checkRules(
+  rules: Rule[],
+  industries?: ReadonlySet<string>,
+): { path: (string | number)[]; message: string }[] {
   const issues: { path: (string | number)[]; message: string }[] = [];
   rules.forEach((rule, i) => {
     const field = rule.kind === "signal" ? "filter" : "expr";
     const text = rule.kind === "signal" ? rule.filter : rule.expr;
     const result = checkExpression(rule.kind, text);
     if (!result.ok) issues.push({ path: ["rules", i, field], message: result.message });
+    else if (rule.kind === "fact" && industries) {
+      for (const key of industryKeysOf(rule.expr))
+        if (!industries.has(key))
+          issues.push({ path: ["rules", i, field], message: `unknown industry "${key}"` });
+    }
+    if (rule.kind === "signal" && rule.test.op === "missing" && rule.test.steps.includes("tenders"))
+      issues.push({ path: ["rules", i, "test", "steps"], message: TENDERS_MISSING_MESSAGE });
   });
   return issues;
 }
@@ -198,10 +292,13 @@ function bindSignal(s: EvalSignal, now: Date): Record<string, unknown> {
   };
 }
 
-function bindFacts(facts: CompanyFacts): Record<string, unknown> {
+/** A company's facts and its live industry keys. */
+export type EvalCompany = CompanyFacts & { industries?: string[] };
+
+function bindFacts(facts: EvalCompany): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [name, type] of Object.entries(COMPANY_FIELDS)) {
-    const field = facts[name as keyof CompanyFacts];
+    const field = facts[name as keyof EvalCompany];
     const bound = type === "int" ? bindInt(field) : field;
     if (bound !== undefined) out[name] = bound;
   }
@@ -267,19 +364,19 @@ export function evaluateRules(
   rules: Rule[],
   threshold: number,
   signals: EvalSignal[],
-  facts: CompanyFacts,
+  company: EvalCompany,
   completed: Partial<Record<EnrichStep, Date>>,
   now: Date,
 ): ServiceEvaluation {
   const unique = dedupeByKey(signals);
   const bound = unique.map((s) => ({ key: s.key, context: { s: bindSignal(s, now) } }));
-  const company = { company: bindFacts(facts) };
+  const context = { company: bindFacts(company) };
   const matches: RuleMatch[] = [];
   const misses: RuleMiss[] = [];
   for (const rule of rules) {
     const outcome =
       rule.kind === "fact"
-        ? factOutcome(rule.expr, company)
+        ? factOutcome(rule.expr, context)
         : signalRuleOutcome(
             rule,
             bound.filter((b) => isTrue("signal", rule.filter, b.context)).map((b) => b.key),

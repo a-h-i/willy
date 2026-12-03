@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { IndustryAnchorViewSchema } from "@willy/shared";
-import { companies, companyIndustries } from "../src/db/schema";
-import { testApp } from "./helpers";
+import { eq } from "drizzle-orm";
+import { companies, companyIndustries, industryAnchors, services } from "../src/db/schema";
+import { heldTransaction, lockWaits, testApp } from "./helpers";
 
 let ctx: Awaited<ReturnType<typeof testApp>>;
 const t = new Date("2026-12-03T10:00:00.000Z");
@@ -120,5 +121,125 @@ describe("industry anchor routes", () => {
       ["retail", 1, null],
       ["mining", 0, t.toISOString()],
     ]);
+  });
+});
+
+describe("archiving an anchor rules name", () => {
+  const rule = (key: string, id: string, label: string) => ({
+    id,
+    label,
+    kind: "fact" as const,
+    expr: `company.teamSize < 50 && "${key}" in company.industries`,
+    effect: { points: 10 },
+  });
+
+  async function addService(slug: string, rules: ReturnType<typeof rule>[]) {
+    await ctx.db.insert(services).values({
+      slug,
+      name: `Service ${slug}`,
+      pitch: "",
+      priceNotes: "",
+      targetSignals: [],
+      disqualifiers: [],
+      priorityWeight: 0.5,
+      active: false,
+      rules,
+      llmThreshold: 25,
+    });
+  }
+
+  test("archiving an anchor a draft service's rule names is refused and lists the rule", async () => {
+    const logistics = await created("Logistics");
+    await addService("freight", [
+      rule("retail", "shops", "Sells in shops"),
+      rule("logistics", "moves", "Moves goods"),
+    ]);
+    await addService("audit", [rule("logistics", "audit", "Audits fleets")]);
+
+    const res = await send("POST", `/industries/${logistics.id}/archive`);
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({
+      error: "anchor_in_use",
+      rules: [
+        { service: "Service audit", rule: "Audits fleets" },
+        { service: "Service freight", rule: "Moves goods" },
+      ],
+    });
+    const [row] = await ctx.db
+      .select()
+      .from(industryAnchors)
+      .where(eq(industryAnchors.id, logistics.id));
+    expect(row?.archivedAt).toBeNull();
+  });
+
+  test("an archived key in either list form blocks the archive", async () => {
+    const logistics = await created("Logistics");
+    const retail = await created("Retail");
+    await addService("freight", [
+      {
+        ...rule("x", "inside", "Any of two"),
+        expr: 'company.industries.exists(x, x in ["logistics", "mining"])',
+      },
+    ]);
+    await addService("shops", [
+      {
+        ...rule("x", "outside", "Either"),
+        expr: '["retail", "mining"].exists(k, k in company.industries)',
+      },
+    ]);
+
+    const inside = await send("POST", `/industries/${logistics.id}/archive`);
+    const outside = await send("POST", `/industries/${retail.id}/archive`);
+
+    expect(inside.status).toBe(409);
+    expect(await inside.json()).toEqual({
+      error: "anchor_in_use",
+      rules: [{ service: "Service freight", rule: "Any of two" }],
+    });
+    expect(outside.status).toBe(409);
+    expect(await outside.json()).toEqual({
+      error: "anchor_in_use",
+      rules: [{ service: "Service shops", rule: "Either" }],
+    });
+  });
+
+  test("an archive waiting on a rule save is refused once the save commits", async () => {
+    const logistics = await created("Logistics");
+    const save = await heldTransaction(ctx.db, async (tx) => {
+      await tx
+        .select()
+        .from(industryAnchors)
+        .where(eq(industryAnchors.key, "logistics"))
+        .for("share");
+      await tx.insert(services).values({
+        slug: "freight",
+        name: "Freight",
+        pitch: "",
+        priceNotes: "",
+        targetSignals: [],
+        disqualifiers: [],
+        priorityWeight: 0.5,
+        active: false,
+        rules: [rule("logistics", "moves", "Moves goods")],
+        llmThreshold: 25,
+      });
+    });
+
+    try {
+      const archive = Promise.resolve(send("POST", `/industries/${logistics.id}/archive`));
+      await lockWaits(ctx.db, 1, archive);
+      save.release();
+      await save.done;
+
+      const res = await archive;
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({
+        error: "anchor_in_use",
+        rules: [{ service: "Freight", rule: "Moves goods" }],
+      });
+    } finally {
+      save.release();
+    }
   });
 });

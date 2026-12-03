@@ -3,8 +3,8 @@ import { RULE_FIELDS } from "@willy/shared/cel";
 import { Button } from "../../ui/button";
 import { EXAMPLE_FACT, EXAMPLE_SIGNAL } from "./rule-fields";
 
-/** The collapsible "How rules work" help: missing facts, signal rules, examples and the field list. */
-export function RuleHelp() {
+/** The collapsible "How rules work" help: missing facts, signal rules, examples, the field list and the industry keys. */
+export function RuleHelp({ industries }: { industries: ReadonlySet<string> | undefined }) {
   return (
     <Collapsible.Root className="flex flex-col gap-3">
       <Collapsible.Trigger asChild>
@@ -37,6 +37,17 @@ export function RuleHelp() {
             {[...RULE_FIELDS.company, ...RULE_FIELDS.signal].map((f) => (
               <li key={f.name}>
                 <code className="font-mono">{f.name}</code> {f.type}
+              </li>
+            ))}
+          </ul>
+          <h4 className="m-0 text-label text-ink">Industry keys</h4>
+          <p className="m-0">
+            Test a tag with <code className="font-mono">{'"key" in company.industries'}</code>.
+          </p>
+          <ul className="m-0 flex list-none flex-wrap gap-x-3 gap-y-1 p-0">
+            {[...(industries ?? [])].sort().map((key) => (
+              <li key={key}>
+                <code className="font-mono">{key}</code>
               </li>
             ))}
           </ul>

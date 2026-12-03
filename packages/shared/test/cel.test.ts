@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { checkExpression, checkRules, type EvalSignal, evaluateRules } from "../src/cel";
+import {
+  checkExpression,
+  checkRules,
+  type EvalSignal,
+  evaluateRules,
+  industryKeysOf,
+} from "../src/cel";
 import type { Rule } from "../src/rules";
 import { SignalSchema, signalKey } from "../src/signals";
 
@@ -387,4 +393,72 @@ test("checkRules reports each bad rule at its path", () => {
     ["rules", 1, "filter"],
     ["rules", 2, "expr"],
   ]);
+});
+
+describe("industries", () => {
+  const health: Rule = {
+    kind: "fact",
+    id: "health",
+    label: "Health",
+    expr: `"health-and-care" in company.industries`,
+    effect: { points: 10 },
+  };
+
+  test('"health-and-care" in company.industries matches a tagged company and not an untagged one', () => {
+    expect(evaluate([health], [], { industries: ["logistics", "health-and-care"] }).score).toBe(10);
+    expect(evaluate([health], [], { industries: [] }).misses[0]?.reason).toEqual({
+      kind: "fact",
+      known: true,
+    });
+  });
+
+  test("industryKeysOf finds the keys tested against company.industries", () => {
+    expect(industryKeysOf(`"health-and-care" in company.industries`)).toEqual(["health-and-care"]);
+    expect(
+      industryKeysOf(
+        `company.industries.exists(x, x == "retail") || company.industries.exists(i, "mining" == i)`,
+      ),
+    ).toEqual(["mining", "retail"]);
+    expect(industryKeysOf(`company.hqCountry == "retail" && "x" in ["x"]`)).toEqual([]);
+    expect(industryKeysOf(`company.industries.exists(x, x in ["health", "mining"])`)).toEqual([
+      "health",
+      "mining",
+    ]);
+    expect(industryKeysOf(`["retail", "mining"].exists(k, k in company.industries)`)).toEqual([
+      "mining",
+      "retail",
+    ]);
+    expect(
+      industryKeysOf(`["a"].exists(k, k == "b") && ("heal" + "th") in company.industries`),
+    ).toEqual([]);
+    expect(industryKeysOf("company.industries.exists(")).toEqual([]);
+  });
+
+  test("checkRules names an unknown industry at the rule's expression", () => {
+    const both: Rule = {
+      ...health,
+      expr: `"health-and-care" in company.industries && "mining" in company.industries`,
+    };
+    expect(checkRules([soc2, both], new Set(["health-and-care"]))).toEqual([
+      { path: ["rules", 1, "expr"], message: 'unknown industry "mining"' },
+    ]);
+    expect(checkRules([both])).toEqual([]);
+  });
+
+  test("checkRules refuses a missing test over tenders", () => {
+    const noTender: Rule = {
+      kind: "signal",
+      id: "no-tender",
+      label: "No tender",
+      filter: `s.type == "tender"`,
+      test: { op: "missing", steps: ["pages", "tenders"] },
+      effect: { points: 5 },
+    };
+    expect(checkRules([noTender])).toEqual([
+      {
+        path: ["rules", 0, "test", "steps"],
+        message: "tenders are never checked for a company without one; use exists",
+      },
+    ]);
+  });
 });

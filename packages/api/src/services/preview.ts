@@ -32,7 +32,7 @@ export async function previewRules(
     input.rules,
     input.llmThreshold,
     inputs.signals,
-    inputs.facts,
+    { ...inputs.facts, industries: inputs.industries },
     inputs.completed,
     now,
   );

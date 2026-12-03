@@ -5,8 +5,10 @@ import { and, eq, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import {
   companies,
+  companyIndustries,
   companySources,
   fits,
+  industryAnchors,
   leads,
   reevaluations,
   ruleResults,
@@ -269,6 +271,45 @@ describe("evaluateCompany", () => {
         rulesEvaluatedAt: t,
       }),
     );
+  });
+});
+
+describe("industry rules", () => {
+  test('"health-and-care" in company.industries matches a tagged company and not an untagged one', async () => {
+    const health = await createService(
+      service("health", [
+        {
+          id: "health",
+          label: "Health and care",
+          kind: "fact",
+          expr: '"health-and-care" in company.industries',
+          effect: { points: 30 },
+        },
+      ]),
+    );
+    const [anchor] = await db
+      .insert(industryAnchors)
+      .values({
+        key: "health-and-care",
+        label: "Health and care",
+        description: "Hospitals and clinics",
+        createdAt: t,
+        updatedAt: t,
+      })
+      .returning();
+    if (!anchor) throw new Error("anchor not created");
+    const tagged = await createCompany("loman.example", "Loman Brothers");
+    const untagged = await createCompany("wagner.example", "Wagner");
+    await db
+      .insert(companyIndustries)
+      .values({ companyId: tagged.id, anchorId: anchor.id, score: 0.5 });
+
+    await evaluate(tagged.id);
+    await evaluate(untagged.id);
+
+    expect((await evaluationInputs(db, tagged.id)).industries).toEqual(["health-and-care"]);
+    expect(await resultsOf(tagged.id)).toEqual([{ serviceId: health, score: 30, passed: true }]);
+    expect(await resultsOf(untagged.id)).toEqual([{ serviceId: health, score: 0, passed: false }]);
   });
 });
 

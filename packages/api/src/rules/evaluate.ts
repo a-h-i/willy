@@ -10,9 +10,11 @@ import { type EvalSignal, evaluateRules } from "@willy/shared/cel";
 import { and, asc, desc, eq, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
 import { lockCompany } from "../companies/lock";
 import {
+  companyIndustries,
   companySources,
   enrichSteps,
   fits,
+  industryAnchors,
   leads,
   ruleResults,
   services,
@@ -29,6 +31,8 @@ import { markFitsDue } from "../qualify/sweep";
 export interface EvaluationInputs {
   signals: EvalSignal[];
   facts: CompanyFacts;
+  /** The keys of the company's live industry tags. */
+  industries: string[];
   completed: Partial<Record<EnrichStep, Date>>;
   services: { id: string; rules: Rule[]; llmThreshold: number; rulesVersion: string }[];
 }
@@ -82,7 +86,18 @@ export async function unflaggedSignals(db: DbOrTx, companyId: string): Promise<E
   }));
 }
 
-/** Everything a company's rules are evaluated against: unflagged signals, source facts, completed steps and the active services. */
+/** The keys of the company's industry tags on live anchors, sorted. */
+async function industryKeys(db: DbOrTx, companyId: string): Promise<string[]> {
+  const rows = await db
+    .select({ key: industryAnchors.key })
+    .from(companyIndustries)
+    .innerJoin(industryAnchors, eq(industryAnchors.id, companyIndustries.anchorId))
+    .where(and(eq(companyIndustries.companyId, companyId), isNull(industryAnchors.archivedAt)))
+    .orderBy(asc(industryAnchors.key));
+  return rows.map((r) => r.key);
+}
+
+/** Everything a company's rules are evaluated against: unflagged signals, source facts, industry tags, completed steps and the active services. */
 export async function evaluationInputs(db: DbOrTx, companyId: string): Promise<EvaluationInputs> {
   const sources = await db
     .select({ facts: companySources.facts })
@@ -92,6 +107,7 @@ export async function evaluationInputs(db: DbOrTx, companyId: string): Promise<E
   return {
     signals: unflagged,
     facts: companyFacts(sources, factSignalsOf(unflagged)),
+    industries: await industryKeys(db, companyId),
     completed: await completedSteps(db, companyId),
     services: await db
       .select({
@@ -201,7 +217,7 @@ export async function evaluateCompany(
       service.rules,
       service.llmThreshold,
       inputs.signals,
-      inputs.facts,
+      { ...inputs.facts, industries: inputs.industries },
       inputs.completed,
       now,
     );

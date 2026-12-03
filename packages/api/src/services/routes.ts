@@ -10,6 +10,7 @@ import {
   ServicesBundleSchema,
   ServiceViewSchema,
 } from "@willy/shared";
+import { industryKeysOfRules } from "@willy/shared/cel";
 import type { Db } from "../db/client";
 import {
   ErrorSchema,
@@ -18,6 +19,7 @@ import {
   newRouter,
   type SessionEnv,
 } from "../http";
+import { liveKeys } from "../industry/anchors";
 import { requalifyService, ServiceNotFoundError } from "../leads/actions";
 import { type Actor, WEB_VIA } from "../offer/actor";
 import { bumpRankEpoch } from "../settings/repo";
@@ -261,6 +263,9 @@ export function serviceRoutes(db: Db, now: () => Date = () => new Date()) {
       if ("frozen" in imported) {
         return c.json({ error: "service_frozen" as const, services: imported.frozen }, 409);
       }
+      if ("issues" in imported) {
+        return c.json({ error: "invalid_rule" as const, issues: imported.issues }, 400);
+      }
       await bumpRankEpoch(db, at);
       return c.json(imported, 200);
     })
@@ -292,7 +297,8 @@ export function serviceRoutes(db: Db, now: () => Date = () => new Date()) {
     .openapi(previewRoute, async (c) => {
       const { slug } = c.req.valid("param");
       const body = c.req.valid("json");
-      const invalid = invalidRule(body.rules);
+      const known = await liveKeys(db, industryKeysOfRules(body.rules));
+      const invalid = invalidRule(body.rules, [], known);
       if (invalid) return c.json(invalid, 400);
       const view = await previewRules(db, slug, body, now());
       return view ? c.json(view, 200) : c.json({ error: "not_found" }, 404);

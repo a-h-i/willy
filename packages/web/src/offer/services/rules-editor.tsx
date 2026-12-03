@@ -8,7 +8,7 @@ import {
   type ServiceRequalifyResult,
   type ServiceView,
 } from "@willy/shared";
-import { checkExpression } from "@willy/shared/cel";
+import { checkRules } from "@willy/shared/cel";
 import { type ReactNode, type SubmitEvent, useEffect, useId, useRef, useState } from "react";
 import { type ChangedSince, editConflict, guarded, unwrap } from "../../api";
 import { useClient } from "../../client-context";
@@ -30,13 +30,13 @@ import {
   type Draft,
   EXAMPLE_FACT,
   EXAMPLE_SIGNAL,
-  expressionOf,
   newId,
   RULE_ERROR_KEYS,
   RuleCard,
   type RulesDraft,
   rulesDirty,
   toRulesDraft,
+  useIndustryKeys,
 } from "./rule-fields";
 import { RuleHelp } from "./rule-help";
 
@@ -101,6 +101,7 @@ export function RulesEditor({
 }) {
   const client = useClient();
   const queryClient = useQueryClient();
+  const industries = useIndustryKeys();
   const editing = draft !== null;
   const rules = draft?.rules ?? service.rules;
   const threshold = draft?.threshold ?? String(service.llmThreshold);
@@ -152,8 +153,8 @@ export function RulesEditor({
       problems.issues(parsed.error.issues);
       return null;
     }
-    if (rules.some((r) => !checkExpression(r.kind, expressionOf(r)).ok)) {
-      problems.reject("Fix the rule expressions first.");
+    if (checkRules(rules, industries).length > 0) {
+      problems.reject("Fix the rules first.");
       return null;
     }
     problems.clear();
@@ -258,7 +259,7 @@ export function RulesEditor({
     <div ref={root}>
       <Form wide aria-label={`Rules for ${service.name}`} onSubmit={save} className="gap-0">
         <div className="flex flex-col gap-6 p-6">
-          <RuleHelp />
+          <RuleHelp industries={industries} />
           <FieldGrid>
             {editing ? (
               <Field label="LLM threshold" error={problems.fields.llmThreshold}>
@@ -280,6 +281,7 @@ export function RulesEditor({
               rule={rule}
               position={i + 1}
               errors={errorsOf(i)}
+              industries={industries}
               editing={editing}
               onChange={(next) => replace(i, next)}
               onRemove={() => {

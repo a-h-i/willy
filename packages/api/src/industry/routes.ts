@@ -101,6 +101,7 @@ export function industryRoutes(db: Db, now: () => Date = () => new Date()) {
     .openapi(archiveRoute, async (c) => {
       const anchor = await archiveAnchor(db, c.req.valid("param").id, now(), c.var.log);
       if (!anchor) return c.json({ error: "not_found" }, 404);
+      if ("error" in anchor) return c.json(anchor, 409);
       return c.json(anchor, 200);
     })
 
