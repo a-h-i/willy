@@ -12,12 +12,13 @@ import {
   type Signal,
   signalKey,
 } from "@willy/shared";
-import { count, eq, sql } from "drizzle-orm";
+import { and, count, eq, inArray, sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import { lockCompany } from "../companies/lock";
 import { mergeContacts } from "../contacts/merge";
 import { createDb, type Db } from "../db/client";
 import {
+  type CitationSnapshot,
   companies,
   companyPages,
   companySources,
@@ -573,6 +574,23 @@ async function addFit(db: Db, now: Date, f: FitInput) {
     apiBuild: "0.1.0",
     flagged: [],
   });
+  const keys = [...new Set(f.rationale.flatMap((r) => r.citationKeys))];
+  const held = await db
+    .select()
+    .from(signals)
+    .where(and(eq(signals.companyId, f.companyId), inArray(signals.key, keys)));
+  const citations = held.map((g): CitationSnapshot => ({
+    source: "signal",
+    key: g.key as string,
+    type: g.type,
+    step: g.step,
+    strength: g.strength,
+    value: g.value,
+    url: g.url,
+    ...(g.evidence ? { evidence: g.evidence } : {}),
+    observedAt: g.observedAt.toISOString(),
+    firstSeenAt: g.observedAt.toISOString(),
+  }));
   const [row] = await db
     .insert(fits)
     .values({
@@ -581,7 +599,7 @@ async function addFit(db: Db, now: Date, f: FitInput) {
       score: f.score,
       rationale: f.rationale,
       disqualifiers: [],
-      citations: [],
+      citations,
       ruleScore: 30,
       provider: "ollama",
       model: "qwen3:32b",

@@ -257,6 +257,27 @@ describe("the eval seed", () => {
     }
   });
 
+  test("get_lead_context shows every rationale sentence of a Ready lead with the signal keys it cites", async () => {
+    const cards = await readyCards();
+    const seen = new Set<string>();
+    for (const card of cards.slice(0, 4)) {
+      const context = await call("get_lead_context", { leadIds: [card.leadId] });
+      const [lead] = context.body.leads as {
+        signals: { key: string }[];
+        fits: { rationale: { text: string; keys: string[] }[] }[];
+      }[];
+      const held = new Set(lead?.signals.map((g) => g.key));
+      for (const fit of lead?.fits ?? []) {
+        for (const sentence of fit.rationale) {
+          expect(sentence.keys.length).toBeGreaterThan(0);
+          for (const key of sentence.keys) expect(held.has(key)).toBe(true);
+          seen.add(sentence.keys.join(","));
+        }
+      }
+    }
+    expect(seen.size).toBeGreaterThan(4);
+  });
+
   test("the rules sweep finds no seeded company due", async () => {
     expect(await sweepRules(db, new Date(NOW.getTime() + 60_000))).toBe(0);
   }, 15_000);
