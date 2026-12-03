@@ -154,6 +154,103 @@ describe("services", () => {
     expect(((await created.json()) as Service).targetSignals).toEqual(["a"]);
   });
 
+  describe("service names are unique", () => {
+    type Refusal = { error: string; issues: { path: (string | number)[]; message: string }[] };
+
+    test("creating a name another service has, ignoring case and spaces, is refused under name and writes nothing", async () => {
+      await json("POST", "/services", svc("phishing", { name: "Phishing simulation" }));
+
+      const res = await json(
+        "POST",
+        "/services",
+        svc("phishing-2", { name: "  phishing SIMULATION " }),
+      );
+
+      expect(res.status).toBe(400);
+      const body = (await res.json()) as Refusal;
+      expect(body.error).toBe("invalid_request");
+      expect(body.issues).toEqual([
+        { path: ["name"], message: expect.stringContaining("choose a new name") },
+      ]);
+      expect(await count()).toBe(1);
+    });
+
+    test("renaming to a name another service has is refused, and keeping its own name is not", async () => {
+      await json("POST", "/services", svc("alpha", { name: "Alpha" }));
+      await json("POST", "/services", svc("beta", { name: "Beta" }));
+
+      const taken = await edit("beta", { name: "alpha " });
+      const own = await edit("beta", { name: "BETA", pitch: "New pitch" });
+
+      expect(taken.status).toBe(400);
+      expect(((await taken.json()) as Refusal).issues[0]?.path).toEqual(["name"]);
+      expect(own.status).toBe(200);
+      const [row] = await db.select().from(services).where(eq(services.slug, "beta"));
+      expect(row).toMatchObject({ name: "BETA", pitch: "New pitch" });
+    });
+
+    test("an import refuses a name another service has, or one repeated in the file, under that item's name, and writes nothing", async () => {
+      await json("POST", "/services", svc("alpha", { name: "Alpha" }));
+
+      const existing = await json(
+        "POST",
+        "/services/import",
+        bundle([svc("beta", { name: "ALPHA " })], { version: 2 }),
+      );
+      const repeated = await json(
+        "POST",
+        "/services/import",
+        bundle([svc("gamma", { name: "Gamma" }), svc("delta", { name: " gamma" })], { version: 2 }),
+      );
+      const sameSlug = await json(
+        "POST",
+        "/services/import",
+        bundle([svc("alpha", { name: "alpha", pitch: "new" })], { version: 2 }),
+      );
+
+      expect(existing.status).toBe(400);
+      expect(((await existing.json()) as Refusal).issues.map((i) => i.path)).toEqual([
+        ["services", 0, "name"],
+      ]);
+      expect(repeated.status).toBe(400);
+      expect(((await repeated.json()) as Refusal).issues.map((i) => i.path)).toEqual([
+        ["services", 1, "name"],
+      ]);
+      expect(sameSlug.status).toBe(200);
+      expect(await count()).toBe(1);
+    });
+
+    test("an edit of an activated service to a taken name reports the frozen name, an unknown slug not_found, a stale stamp changed_since", async () => {
+      await json("POST", "/services", svc("alpha", { name: "Alpha" }));
+      await json("POST", "/services", svc("beta", { name: "Beta" }));
+      await setState("beta", "active");
+      const [row] = await db.select().from(services).where(eq(services.slug, "beta"));
+      const stamp = (row?.updatedAt ?? new Date(0)).toISOString();
+
+      const frozen = await json("PATCH", "/services/beta", { name: "Alpha", basedOn: stamp });
+      const missing = await json("PATCH", "/services/nope", { name: "Alpha", basedOn: stamp });
+      const stale = await json("PATCH", "/services/alpha", {
+        name: "Beta",
+        basedOn: "2020-01-01T00:00:00.000Z",
+      });
+
+      expect(frozen.status).toBe(409);
+      expect(((await frozen.json()) as { error: string }).error).toBe("service_frozen");
+      expect(missing.status).toBe(404);
+      expect(stale.status).toBe(409);
+      expect(((await stale.json()) as { error: string }).error).toBe("changed_since");
+    });
+
+    test("a name another service had before it was renamed is free again", async () => {
+      await json("POST", "/services", svc("alpha", { name: "Alpha" }));
+      await edit("alpha", { name: "Alpha two" });
+
+      const res = await json("POST", "/services", svc("beta", { name: "Alpha" }));
+
+      expect(res.status).toBe(201);
+    });
+  });
+
   describe("PATCH /services/{slug}", () => {
     const STORED_BAD = { targetSignals: ["x".repeat(300), "dup", "dup"] };
 

@@ -137,6 +137,26 @@ describe("services section", () => {
     expect(screen.getByRole("dialog", { name: "Add service" })).toBeTruthy();
   });
 
+  test("a taken name shows under the Name field and keeps the dialog", async () => {
+    const issues = [
+      { path: ["name"], message: "Another service has this name; choose a new name." },
+    ];
+    const fake = fakeServices({
+      $post: mock(async () => reply(400, { error: "invalid_request", issues })),
+    });
+    renderWithClient(<ServicesSection />, fake);
+    const user = userEvent.setup();
+    const form = await openAddDialog(user);
+
+    await user.type(form.getByLabelText("Slug"), "web-design-2");
+    await user.type(form.getByLabelText("Name"), "Web design");
+    await user.click(form.getByRole("button", { name: "Add service" }));
+
+    expect(await form.findByText(issues[0]?.message as string)).toBeTruthy();
+    expect(form.getByLabelText("Name").getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByRole("dialog", { name: "Add service" })).toBeTruthy();
+  });
+
   test("Cancel closes the add dialog without posting", async () => {
     const fake = fakeServices();
     renderWithClient(<ServicesSection />, fake);
@@ -284,6 +304,28 @@ describe("services section", () => {
       { json: { basedOn: string } },
     ];
     expect(call.json.basedOn).toBe(loaded.updatedAt);
+  });
+
+  test("a rename to a taken name shows under the Name field and keeps the edit open", async () => {
+    const message = "Another service has this name; choose a new name.";
+    const fake = fakeServices({
+      $get: mock(async () => reply(200, [service()])),
+      ":slug": {
+        $patch: mock(async () =>
+          reply(400, { error: "invalid_request", issues: [{ path: ["name"], message }] }),
+        ),
+        $delete: mock(async () => reply(204)),
+      },
+    });
+    renderWithClient(<ServicesSection />, fake);
+    const user = userEvent.setup();
+
+    const panel = await startEdit(user, "Web design");
+    await user.type(panel.getByLabelText("Name"), " two");
+    await user.click(panel.getByRole("button", { name: "Save" }));
+
+    expect(await panel.findByText(message)).toBeTruthy();
+    expect(panel.getByLabelText("Name").getAttribute("aria-invalid")).toBe("true");
   });
 
   test("a changed_since reply names who changed the service and Reload keeps the typed pitch", async () => {

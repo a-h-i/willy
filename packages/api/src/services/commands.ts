@@ -17,6 +17,7 @@ import {
   frozenFieldsChanged,
   getServiceView,
   insertService,
+  nameTakenByOther,
   patchService,
   serviceMatching,
   setServiceActive,
@@ -28,6 +29,7 @@ export type OfferRefusal =
   | { error: "not_found" }
   | { error: "invalid"; issues: RuleIssue[] }
   | { error: "slug_taken" }
+  | { error: "name_taken"; issues: RuleIssue[] }
   | ChangedSince
   | { error: "service_frozen"; fields: FrozenServiceField[] }
   | { error: "service_activated" };
@@ -60,6 +62,11 @@ async function savedRuleIssues(tx: Tx, rules: Rule[]): Promise<RuleIssue[]> {
   return ruleIssues(rules, [], await lockLiveKeys(tx, industryKeysOfRules(rules)));
 }
 
+const NAME_TAKEN: { error: "name_taken"; issues: RuleIssue[] } = {
+  error: "name_taken",
+  issues: [{ path: ["name"], message: "Another service has this name; choose a new name." }],
+};
+
 const written = (service: ServiceView, rescoring: boolean): ServiceWrite => ({
   ok: true,
   service,
@@ -84,9 +91,14 @@ export async function createServiceCommand(
   const out = await db.transaction(
     async (
       tx,
-    ): Promise<{ error: "invalid"; issues: RuleIssue[] } | { created: ServiceView | null }> => {
+    ): Promise<
+      | { error: "invalid"; issues: RuleIssue[] }
+      | typeof NAME_TAKEN
+      | { created: ServiceView | null }
+    > => {
       const issues = await savedRuleIssues(tx, input.rules);
       if (issues.length > 0) return { error: "invalid", issues };
+      if (await nameTakenByOther(tx, input.name, input.slug)) return NAME_TAKEN;
       return { created: await insertService(tx, input, actor, now) };
     },
   );
@@ -147,8 +159,11 @@ async function editAttempt(
     const issues = await savedRuleIssues(tx, patch.rules);
     if (issues.length > 0) return { error: "invalid", issues };
   }
-  const updated = await patchService(tx, slug, patch, stamp, actor, now);
-  if (updated) return written(updated.view, updated.rulesChanged);
+  const nameClash = patch.name !== undefined && (await nameTakenByOther(tx, patch.name, slug));
+  if (!nameClash) {
+    const updated = await patchService(tx, slug, patch, stamp, actor, now);
+    if (updated) return written(updated.view, updated.rulesChanged);
+  }
   const current = await serviceMatching(tx, slug, patch);
   if (!current) return { error: "not_found" };
   if (current.same) return kept(current.view);
@@ -158,7 +173,7 @@ async function editAttempt(
   }
   const fields = frozenFieldsChanged(current.row, patch);
   if (fields.length > 0) return { error: "service_frozen", fields };
-  return "moved";
+  return nameClash ? NAME_TAKEN : "moved";
 }
 
 /** Activates, deactivates or deletes a service; asking for the state it is in is unchanged, and so is deleting a missing slug. */

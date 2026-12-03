@@ -40,15 +40,16 @@ const BasedOnInput = z.iso
 
 const SERVICE_NOT_FOUND_HINT = `inactive services: get_offer ${asJson({ includeInactive: true })}`;
 const SLUG_TAKEN_HINT = `choose another slug, or update the existing service: save_services ${asJson({ items: [{ slug: "<slug>", update: { pitch: "…" }, basedOn: "…" }] })}`;
+const SERVICE_NAME_TAKEN_HINT = `choose another name, or update the existing service: get_offer ${asJson({ includeInactive: true })}`;
 const NAME_TAKEN_HINT = `choose another name, or update the existing profile: save_customer_profiles ${asJson({ items: [{ id: "<id>", update: { titles: ["…"] }, basedOn: "…" }] })}`;
 const PROFILES_HINT = `profile ids are in get_offer ${asJson({})}`;
 
+const fieldsOf = (issues: Issue[], prefix: string[]) =>
+  issues.map((i) => ({ field: [...prefix, ...i.path].join("."), message: i.message }));
+
 /** An item's `invalid` refusal naming each field by its path within the item. */
 function invalid(issues: Issue[], hint: string, prefix: string[] = []): ItemError {
-  const fields = issues.map((i) => ({
-    field: [...prefix, ...i.path].join("."),
-    message: i.message,
-  }));
+  const fields = fieldsOf(issues, prefix);
   const message = fields.map((f) => `\`${f.field}\`: ${f.message}`).join("; ");
   return itemError("invalid", message, hint, { fields });
 }
@@ -168,6 +169,10 @@ function serviceRefusal(
       return invalid(out.issues, `signal keys: ${serviceDetailsCall(slug)}`, prefix);
     case "slug_taken":
       return itemError("slug_taken", `another service has the slug ${slug}`, SLUG_TAKEN_HINT);
+    case "name_taken":
+      return itemError("name_taken", "another service has that name", SERVICE_NAME_TAKEN_HINT, {
+        fields: fieldsOf(out.issues, prefix),
+      });
     case "changed_since":
       return changedSince("the service", out, `${serviceDetailsCall(slug)} (or get_offer)`);
     case "service_frozen":

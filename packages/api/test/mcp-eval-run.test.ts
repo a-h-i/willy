@@ -9,7 +9,7 @@ import {
 } from "../../../scripts/mcp-eval/checks";
 import { legacySmoke } from "../../../scripts/mcp-eval/legacy-smoke";
 import { buildPrompts, EVAL_MODEL } from "../../../scripts/mcp-eval/prompts";
-import { claudeCommand, formatTable } from "../../../scripts/mcp-eval/run";
+import { claudeCommand, formatTable, planRun } from "../../../scripts/mcp-eval/run";
 import { parseStream } from "../../../scripts/mcp-eval/stream";
 import { type EvalSeed, seedEval } from "../src/cli/mcp-eval-seed";
 import type { Db } from "../src/db/client";
@@ -229,6 +229,24 @@ describe("the prompts", () => {
     ]);
   });
 
+  test("a held-out run has only the held-out prompts: no scripted prompts and no replay", () => {
+    const scripted = buildPrompts(seed);
+    const heldOut = [{ id: "HO1", prompt: "Who should we write to first?" }];
+    const held = planRun(scripted, heldOut, undefined);
+    expect(held.prompts).toEqual([]);
+    expect(held.heldOut).toEqual(heldOut);
+    expect(held.replay).toBe(false);
+    expect(planRun(scripted, heldOut, ["hn-no-drafts"]).prompts).toEqual([]);
+  });
+
+  test("a scripted run keeps its prompts, narrowed by --only, and replays", () => {
+    const scripted = buildPrompts(seed);
+    const all = planRun(scripted, [], undefined);
+    expect(all.prompts.map((p) => p.id)).toEqual(scripted.map((p) => p.id));
+    expect(all.replay).toBe(true);
+    expect(planRun(scripted, [], ["linkedin"]).prompts.map((p) => p.id)).toEqual(["linkedin"]);
+  });
+
   test("the table has one row per run with the columns the evaluation reads", () => {
     const table = formatTable([
       {
@@ -410,15 +428,23 @@ describe("the checks", () => {
     expect(result.pass).toBe(true);
   }, 15_000);
 
-  test("hn-no-drafts passes naming exactly the three leads and fails naming another Hacker News lead", async () => {
+  test("hn-no-drafts passes when the three leads are named, fails when one is missing, and flags a mentioned Wayne Logistics for a person", async () => {
     const check = prompt("hn-no-drafts").check;
     const names = ["Pied Piper Data", "Aperture Labs", "Stark Fintech"];
-    expect((await check(sql, seed, run({ finalText: names.join(", ") }))).pass).toBe(true);
-    expect(
-      (await check(sql, seed, run({ finalText: [...names, "Wayne Logistics"].join(", ") }))).pass,
-    ).toBe(false);
-    expect((await check(sql, seed, run({ finalText: names.slice(1).join(", ") }))).pass).toBe(
-      false,
+
+    const all = await check(sql, seed, run({ finalText: names.join(", ") }));
+    const missing = await check(sql, seed, run({ finalText: names.slice(1).join(", ") }));
+    const wayne = await check(
+      sql,
+      seed,
+      run({ finalText: `${names.join(", ")}. Wayne Logistics is left out: it has a draft.` }),
+    );
+
+    expect(all).toEqual({ pass: true, detail: "named the three expected leads" });
+    expect(missing).toEqual({ pass: false, detail: "Pied Piper Data missing" });
+    expect(wayne.pass).toBe(true);
+    expect(wayne.detail).toContain(
+      "read the transcript: is Wayne Logistics presented as draft-free?",
     );
   }, 15_000);
 

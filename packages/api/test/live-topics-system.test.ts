@@ -419,7 +419,13 @@ describe("services, profiles, the blocklist and starter rules", () => {
     refresh.messages.length = 0;
     await setServiceActive(db, "web", true, actor, t);
     expect(subjects()).toEqual([]);
-    await importServices(db, [{ ...SERVICE, slug: "ops", active: false }] as never, 2, actor, t);
+    await importServices(
+      db,
+      [{ ...SERVICE, slug: "ops", name: "Ops", active: false }] as never,
+      2,
+      actor,
+      t,
+    );
     expect(subjects()).toEqual(["refresh.settings"]);
     refresh.messages.length = 0;
     await deleteService(db, "ops");

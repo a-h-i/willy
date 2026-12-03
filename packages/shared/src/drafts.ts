@@ -31,6 +31,9 @@ export type DraftChannelsPatch = z.infer<typeof DraftChannelsPatchSchema>;
 export const draftChannelsBytes = (channels: DraftChannels) =>
   new TextEncoder().encode(JSON.stringify(channels)).length;
 
+/** The whitespace-separated words of an email body. */
+export const emailWordCount = (body: string) => body.split(/\s+/).filter(Boolean).length;
+
 export const DraftViewSchema = z.object({
   id: z.uuid(),
   seq: z.number().int(),
@@ -38,6 +41,7 @@ export const DraftViewSchema = z.object({
   roleKind: ContactRoleSchema,
   contact: z.object({ id: z.uuid(), name: z.string(), roleKinds: z.array(ContactRoleSchema) }),
   channels: DraftChannelsSchema,
+  emailWords: z.number().int(),
   author: z.object({ id: z.uuid(), name: z.string() }),
   via: z.string(),
   model: z.string().nullable(),

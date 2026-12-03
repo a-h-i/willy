@@ -16,9 +16,9 @@ Run everything from the repository root. Nothing is written to any Claude Code c
    It prints the seed summary (also written to `.scratch/7a/eval/seed-summary.md`), every prompt with its targets and the exact `claude` command.
 5. Run it:
    `WILLY_EVAL_URL=http://localhost:PORT WILLY_EVAL_DATABASE_URL=... bun run mcp-eval:run`
-   Options: `--only id,id`, `--model`, `--seed`, `--out-dir`, `--held-out file.json` (a JSON array of `{ id, prompt }`, run without a check and judged by reading the transcript).
+   Options: `--only id,id`, `--model`, `--seed`, `--out-dir`, `--held-out file.json` (a JSON array of `{ id, prompt }`). A held-out run executes only those prompts (`--only` is ignored), each against the seed as it is: no scripted prompts first, no replay, no check; judge them by reading the transcripts.
 6. Legacy client smoke: `WILLY_EVAL_URL=... WILLY_EVAL_TOKEN=... bun scripts/mcp-eval/legacy-smoke.ts`
 
-Before each prompt the run compares the Ready leads with the seed's and stops when they differ (the seed drifted). After the prompts it replays the last `save_drafts` call any prompt made; every item must answer unchanged.
+Before each prompt (held-out ones too) the run compares the Ready leads with the seed's and stops when they differ (the seed drifted). After the prompts it replays the last `save_drafts` call any prompt made; every item must answer unchanged.
 
 Transcripts and the table go to `.scratch/7a/eval/<run-id>/`. Reseed a fresh database before each full run: the checks read rows written since the run started.

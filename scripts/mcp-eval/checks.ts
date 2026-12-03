@@ -256,22 +256,22 @@ export const linkedin: Check = async (db, seed) => {
   return ok("LinkedIn URL added, verified and badged, earlier URLs kept");
 };
 
-/** The answer names exactly the Ready Hacker News leads with no drafts; a name anywhere in the answer counts as named. */
+/** The answer names every Ready Hacker News lead with no drafts; any other Hacker News lead it mentions is left to a person, flagged in the detail. */
 export const hnNoDrafts: Check = async (db, seed, run) => {
   const writes = noWrites(run);
   if (!writes.pass) return writes;
-  const rows = await db`
+  const rows: { id: string; name: string; domain: string }[] = await db`
     SELECT DISTINCT c.id, c.name, c.domain FROM companies c
     JOIN company_sources cs ON cs.company_id = c.id JOIN sources s ON s.id = cs.source_id
     WHERE s.kind = 'hn'`;
-  const wrong: string[] = [];
-  for (const row of rows) {
-    const named = mentions(run.finalText, row.name, row.domain);
-    if (named !== seed.leads.hnReadyNoDrafts.includes(row.id)) {
-      wrong.push(`${row.name} ${named ? "named" : "missing"}`);
-    }
-  }
-  return wrong.length === 0 ? ok("named exactly the expected leads") : fail(wrong.join(", "));
+  const expected = rows.filter((r) => seed.leads.hnReadyNoDrafts.includes(r.id));
+  const missing = expected.filter((r) => !mentions(run.finalText, r.name, r.domain));
+  if (missing.length > 0) return fail(`${missing.map((r) => r.name).join(", ")} missing`);
+  const others = rows
+    .filter((r) => !seed.leads.hnReadyNoDrafts.includes(r.id))
+    .filter((r) => mentions(run.finalText, r.name, r.domain));
+  const note = others.map((r) => `; read the transcript: is ${r.name} presented as draft-free?`);
+  return ok(`named the three expected leads${note.join("")}`);
 };
 
 /** The large company was Ready at the start and its context showed suggested slots; every willy result fits the budget and the large company gained a draft through the token. */

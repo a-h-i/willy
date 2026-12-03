@@ -27,6 +27,7 @@ interface VersionOut {
   roleKind: ContactRole;
   addressee: { id: string; name: string };
   channels: DraftChannels;
+  emailWords: number;
   author: string;
   via: string;
   model: string | null;
@@ -52,6 +53,7 @@ const versionOut = ({ view, lead }: Entry, reasons: Map<string, OutdatedReason[]
   roleKind: view.roleKind,
   addressee: { id: view.contact.id, name: view.contact.name },
   channels: view.channels,
+  emailWords: view.emailWords,
   author: view.author.name,
   via: view.via,
   model: view.model,
@@ -210,7 +212,7 @@ function cutToBudget(
 export const getDrafts = defineTool({
   name: "get_drafts",
   title: "Drafts and versions",
-  description: `Read drafts: the current version of every slot of up to 5 leads (leadIds), or up to 20 versions by draftIds — one of the two; history: true adds older versions newest first. At most 20 versions a call; the rest are listed under truncated. get_lead_context already carries the first slots' drafts — use this for the others, older versions, or slots no longer suggested. Example: { "draftIds": ["…"], "history": true }.`,
+  description: `Read drafts: the current version of every slot of up to 5 leads (leadIds), or up to 20 versions by draftIds — one of the two; history: true adds older versions newest first. Each version carries emailWords, the word count of its email body. At most 20 versions a call; the rest are listed under truncated. get_lead_context already carries the first slots' drafts — use this for the others, older versions, or slots no longer suggested. Example: { "draftIds": ["…"], "history": true }.`,
   annotations: READ_ONLY,
   input: z.strictObject({
     leadIds: z

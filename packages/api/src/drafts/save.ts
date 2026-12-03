@@ -8,6 +8,7 @@ import {
   type DraftVersions,
   type DraftView,
   draftChannelsBytes,
+  emailWordCount,
 } from "@willy/shared";
 import { and, desc, eq, isNull, lt, type SQL } from "drizzle-orm";
 import { z } from "zod";
@@ -241,6 +242,7 @@ export async function leadDraftViews(
       roleKind: draft.roleKind,
       contact,
       channels: draft.channels,
+      emailWords: emailWordCount(draft.channels.email.body),
       author,
       via: draft.via,
       model: draft.model,

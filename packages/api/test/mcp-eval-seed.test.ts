@@ -50,6 +50,7 @@ type Card = {
   leadId: string;
   name: string;
   domain: string;
+  why: string | null;
   slots: { missing: number; outdated: number; current: number };
 };
 
@@ -233,6 +234,48 @@ describe("the eval seed", () => {
     expect(seed.summary.services.map((s) => s.state)).toContain("active");
     expect(seed.summary.large.name).toBe(seed.names.large);
     expect(JSON.stringify(seed.summary)).not.toContain(seed.token);
+  });
+
+  test("every Ready lead has its own why line, and every fit rationale cites signals that company has", async () => {
+    const cards = await readyCards();
+    const whys = cards.map((c) => c.why);
+    expect(whys.every((w) => typeof w === "string" && w.length > 0)).toBe(true);
+    expect(new Set(whys).size).toBe(cards.length);
+
+    const rows = await db.execute<{ cited: string[]; held: string[] }>(sql`
+      SELECT
+        ARRAY(SELECT jsonb_array_elements_text(r.sentence -> 'citationKeys')) AS cited,
+        ARRAY(SELECT sg.key FROM signals sg WHERE sg.company_id = r.company_id) AS held
+      FROM (
+        SELECT f.company_id, jsonb_array_elements(f.rationale) AS sentence
+        FROM fits f WHERE f.superseded_at IS NULL
+      ) r`);
+    expect(rows.length).toBeGreaterThan(0);
+    for (const r of rows) {
+      expect(r.cited.length).toBeGreaterThan(0);
+      expect(r.cited.filter((k) => !r.held.includes(k))).toEqual([]);
+    }
+  });
+
+  test("get_lead_context shows every rationale sentence of a Ready lead with the signal keys it cites", async () => {
+    const cards = await readyCards();
+    const seen = new Set<string>();
+    for (const card of cards.slice(0, 4)) {
+      const context = await call("get_lead_context", { leadIds: [card.leadId] });
+      const [lead] = context.body.leads as {
+        signals: { key: string }[];
+        fits: { rationale: { text: string; keys: string[] }[] }[];
+      }[];
+      const held = new Set(lead?.signals.map((g) => g.key));
+      for (const fit of lead?.fits ?? []) {
+        for (const sentence of fit.rationale) {
+          expect(sentence.keys.length).toBeGreaterThan(0);
+          for (const key of sentence.keys) expect(held.has(key)).toBe(true);
+          seen.add(sentence.keys.join(","));
+        }
+      }
+    }
+    expect(seen.size).toBeGreaterThan(4);
   });
 
   test("the rules sweep finds no seeded company due", async () => {
