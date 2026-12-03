@@ -1,11 +1,16 @@
 import { useBlocker } from "@tanstack/react-router";
 import { useRef, useState } from "react";
+import { ProfilesSection } from "../offer/profiles/profiles-section";
 import { ServicesSection } from "../offer/services/services-section";
+import { WhoWeAre } from "../offer/who-we-are";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 
-/** What you sell and to whom: the services and their rules. */
+/** What you sell and to whom: who we are, the services and their rules, and the customer profiles. */
 export function OfferScreen() {
-  const [unsaved, setUnsaved] = useState(false);
+  const [unsavedWho, setUnsavedWho] = useState(false);
+  const [unsavedServices, setUnsavedServices] = useState(false);
+  const [unsavedProfiles, setUnsavedProfiles] = useState(false);
+  const unsaved = unsavedWho || unsavedServices || unsavedProfiles;
   const leaving = useRef(false);
   const blocker = useBlocker({
     shouldBlockFn: () => true,
@@ -16,10 +21,12 @@ export function OfferScreen() {
   return (
     <div className="flex flex-col gap-8">
       <h1 className="m-0 text-display">Offer</h1>
-      <ServicesSection onUnsavedChange={setUnsaved} />
+      <WhoWeAre onUnsavedChange={setUnsavedWho} />
+      <ServicesSection onUnsavedChange={setUnsavedServices} />
+      <ProfilesSection onUnsavedChange={setUnsavedProfiles} />
       <ConfirmDialog
         title="Leave without saving?"
-        description="Your unsaved changes to a service will be lost."
+        description="Your unsaved changes will be lost."
         confirmLabel="Leave"
         cancelLabel="Stay"
         open={blocker.status === "blocked"}

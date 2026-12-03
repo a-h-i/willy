@@ -1,4 +1,4 @@
-import { ServiceSchema, type ServiceView, TAG_MAX_LENGTH } from "@willy/shared";
+import { ServiceCreateSchema, type ServiceView, TAG_MAX_LENGTH } from "@willy/shared";
 import { type ChangeEvent, type ReactNode, type SubmitEvent, useState } from "react";
 import { guarded } from "../../api";
 import { useClient } from "../../client-context";
@@ -195,7 +195,7 @@ export function ServiceFields({
   );
 }
 
-/** The form that creates a draft service, prefilled from `copyOf` with an empty slug when given. */
+/** The form that creates an unactivated service, prefilled from `copyOf` with an empty slug when given. */
 export function ServiceForm({
   submitLabel,
   primary,
@@ -221,7 +221,7 @@ export function ServiceForm({
     e.preventDefault();
     return guarded(
       async () => {
-        const parsed = ServiceSchema.safeParse(toCandidate(state));
+        const parsed = ServiceCreateSchema.safeParse(toCandidate(state));
         if (!parsed.success) return problems.issues(parsed.error.issues);
         const res = await client.services.$post({
           json: copyOf

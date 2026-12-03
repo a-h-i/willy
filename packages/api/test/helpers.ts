@@ -25,6 +25,7 @@ import { type IssueRecorder, noIssues } from "../src/issues/record";
 import { type AfterCommit, type AppliedJob, appliers, runAfterCommit } from "../src/jobs/appliers";
 import { completeLeased } from "../src/jobs/complete-leased";
 import { claimLeases, type DbOrTx, type Tx } from "../src/jobs/queue";
+import type { Actor } from "../src/offer/actor";
 import { reevaluateRound } from "../src/reevaluation/loop";
 import type { ObjectStore } from "../src/storage/store";
 import { openSession } from "../src/workers/sessions";
@@ -245,6 +246,19 @@ async function addUser(
 
 /** Seeds `TEST_USER` and the session `testApp`'s `app` sends; call it again after `resetDb`. */
 export const seedUser = (db: Db) => addUser(db, { id: TEST_USER_ID, ...TEST_USER }, TEST_TOKEN);
+
+/** `TEST_USER` writing through the web, seeded when the database has no such user. */
+export async function webActor(db: Db): Promise<Actor> {
+  const [found] = await db.select({ id: users.id }).from(users).where(eq(users.id, TEST_USER_ID));
+  return { userId: found?.id ?? (await seedUser(db)).id, via: "web" };
+}
+
+/** The service's `updatedAt`, as an edit's `basedOn`. */
+export async function serviceStamp(db: Db, slug: string): Promise<string> {
+  const [row] = await db.select().from(services).where(eq(services.slug, slug));
+  if (!row) throw new Error(`service ${slug} not found`);
+  return row.updatedAt.toISOString();
+}
 
 type App = ReturnType<typeof createApp>;
 

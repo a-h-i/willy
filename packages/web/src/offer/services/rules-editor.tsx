@@ -10,7 +10,7 @@ import {
 } from "@willy/shared";
 import { checkExpression } from "@willy/shared/cel";
 import { type ReactNode, type SubmitEvent, useEffect, useId, useRef, useState } from "react";
-import { guarded, unwrap } from "../../api";
+import { type ChangedSince, editConflict, guarded, unwrap } from "../../api";
 import { useClient } from "../../client-context";
 import { Button } from "../../ui/button";
 import {
@@ -24,7 +24,8 @@ import {
   TextInput,
 } from "../../ui/field";
 import { type FormIssue, useProblems } from "../../ui/form-problems";
-import { EditBar, useEditFocus } from "./edit-bar";
+import { ChangedSinceNotice, editedFields, useReloadService } from "./changed-since";
+import { EditBar, useEditFocus, useFocusFirstField } from "./edit-bar";
 import {
   type Draft,
   EXAMPLE_FACT,
@@ -104,6 +105,8 @@ export function RulesEditor({
   const rules = draft?.rules ?? service.rules;
   const threshold = draft?.threshold ?? String(service.llmThreshold);
   const [saved, setSaved] = useState(false);
+  const [changed, setChanged] = useState<ChangedSince | null>(null);
+  const reloadService = useReloadService();
   const [companyQuery, setCompanyQuery] = useState("");
   const [companyId, setCompanyId] = useState("");
   const [preview, setPreview] = useState<ServiceEvaluationView | null>(null);
@@ -116,6 +119,7 @@ export function RulesEditor({
   ]);
 
   const root = useEditFocus(editing);
+  const focusFirstField = useFocusFirstField(root);
   const addRule = useRef<HTMLButtonElement>(null);
   const focusAfterRemove = useRef<number | null>(null);
   useEffect(() => {
@@ -142,6 +146,7 @@ export function RulesEditor({
     const parsed = ServicePatchSchema.safeParse({
       rules,
       llmThreshold: threshold.trim() === "" ? Number.NaN : Number(threshold),
+      basedOn: (draft?.from ?? service).updatedAt,
     });
     if (!parsed.success) {
       problems.issues(parsed.error.issues);
@@ -167,8 +172,17 @@ export function RulesEditor({
         if (!next) return;
         const res = await client.services[":slug"].$patch({
           param: { slug: service.slug },
-          json: { rules: next.rules, llmThreshold: next.llmThreshold },
+          json: {
+            rules: next.rules,
+            llmThreshold: next.llmThreshold,
+            basedOn: draft.from.updatedAt,
+          },
         });
+        const conflict = await editConflict(res);
+        if (conflict && "changedSince" in conflict) {
+          problems.clear();
+          return setChanged(conflict.changedSince);
+        }
         if (!res.ok) {
           const issues = await issuesOf(res);
           return issues.length > 0
@@ -176,12 +190,27 @@ export function RulesEditor({
             : problems.reject("Could not save the rules.");
         }
         await queryClient.invalidateQueries({ queryKey: ["services"] });
+        setChanged(null);
         setDraft(null);
         setSaved(true);
       },
       (msg) => problems.reject(msg),
     );
   };
+
+  const reload = () =>
+    guarded(
+      async () => {
+        const fresh = await reloadService(service.slug);
+        if (!fresh || !draft) return problems.reject("Could not reload the rules.");
+        const loaded = { rules: draft.from.rules, threshold: String(draft.from.llmThreshold) };
+        const edited = editedFields({ rules: draft.rules, threshold: draft.threshold }, loaded);
+        setDraft({ ...toRulesDraft(fresh), ...edited });
+        setChanged(null);
+        focusFirstField();
+      },
+      (msg) => problems.reject(msg),
+    );
 
   const runPreview = () =>
     guarded(async () => {
@@ -261,6 +290,7 @@ export function RulesEditor({
             />
           ))}
           <FormErrors lines={problems.lines} attempt={problems.attempt} />
+          {changed && <ChangedSinceNotice changed={changed} onReload={reload} />}
           <TestTool
             companyQuery={companyQuery}
             setCompanyQuery={setCompanyQuery}
@@ -305,6 +335,7 @@ export function RulesEditor({
           }}
           onCancel={() => {
             problems.clear();
+            setChanged(null);
             setDraft(null);
           }}
           onDelete={onDelete}

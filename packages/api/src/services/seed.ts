@@ -186,7 +186,14 @@ export async function seedStarterRules(db: Db): Promise<void> {
     for (const [slug, { rules, llmThreshold }] of Object.entries(STARTER_RULES)) {
       await tx
         .update(services)
-        .set({ rules, llmThreshold, rulesUpdatedAt: sql`now()` })
+        .set({
+          rules,
+          llmThreshold,
+          rulesUpdatedAt: sql`now()`,
+          updatedAt: sql`now()`,
+          updatedBy: null,
+          updatedVia: null,
+        })
         .where(and(eq(services.slug, slug), sql`jsonb_array_length(${services.rules}) = 0`));
     }
     await markStarterRulesSeeded(tx);

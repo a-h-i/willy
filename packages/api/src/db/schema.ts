@@ -1,6 +1,7 @@
 import type {
   BasePrompt,
   CandidateFacts,
+  ContactRole,
   EnrichStep,
   Factor,
   Filters,
@@ -34,6 +35,7 @@ import {
   type AnyPgColumn,
   bigint,
   boolean,
+  check,
   doublePrecision,
   index,
   integer,
@@ -206,8 +208,52 @@ export const services = pgTable("services", {
   llmThreshold: integer("llm_threshold").notNull().default(25),
   rulesUpdatedAt: timestamptz("rules_updated_at").notNull().defaultNow(),
   createdAt: timestamptz("created_at").notNull().defaultNow(),
-  updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+  updatedAt: timestamptzMs("updated_at").notNull().defaultNow(),
+  updatedBy: uuid("updated_by").references(() => users.id),
+  updatedVia: text("updated_via"),
 });
+
+export const customerProfiles = pgTable(
+  "customer_profiles",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull().unique(),
+    sizeMin: integer("size_min"),
+    sizeMax: integer("size_max"),
+    regions: text("regions").array().notNull().default(sql`'{}'::text[]`),
+    stages: text("stages").array().notNull().default(sql`'{}'::text[]`),
+    industries: text("industries").array().notNull().default(sql`'{}'::text[]`),
+    roleKinds: text("role_kinds")
+      .array()
+      .$type<ContactRole[]>()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    titles: text("titles").array().notNull().default(sql`'{}'::text[]`),
+    pains: text("pains").array().notNull().default(sql`'{}'::text[]`),
+    triggers: text("triggers").array().notNull().default(sql`'{}'::text[]`),
+    createdAt: timestamptzMs("created_at").notNull(),
+    updatedAt: timestamptzMs("updated_at").notNull(),
+    updatedBy: uuid("updated_by").references(() => users.id),
+    updatedVia: text("updated_via"),
+  },
+  (t) => [check("customer_profiles_size_order", sql`${t.sizeMax} >= ${t.sizeMin}`)],
+);
+
+export const customerProfileServices = pgTable(
+  "customer_profile_services",
+  {
+    profileId: uuid("profile_id")
+      .notNull()
+      .references(() => customerProfiles.id, { onDelete: "cascade" }),
+    serviceId: uuid("service_id")
+      .notNull()
+      .references(() => services.id, { onDelete: "cascade" }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.profileId, t.serviceId] }),
+    index("customer_profile_services_service_idx").on(t.serviceId),
+  ],
+);
 
 export const sources = pgTable("sources", {
   id: uuid("id").primaryKey().defaultRandom(),

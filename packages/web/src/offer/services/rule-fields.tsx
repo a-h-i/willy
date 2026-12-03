@@ -4,6 +4,7 @@ import {
   type FactRule,
   type Rule,
   type Service,
+  type ServiceView,
   type SignalRule,
 } from "@willy/shared";
 import { checkExpression } from "@willy/shared/cel";
@@ -275,15 +276,20 @@ function RuleView({ rule, position }: { rule: Rule; position: number }) {
   );
 }
 
+/** Rules being edited, with the service they were loaded from. */
 export interface RulesDraft {
   rules: Rule[];
   threshold: string;
+  from: ServiceView;
 }
 
-export const toRulesDraft = (s: Service): RulesDraft => ({
+export const toRulesDraft = (s: ServiceView): RulesDraft => ({
   rules: s.rules,
   threshold: String(s.llmThreshold),
+  from: s,
 });
 
 export const rulesDirty = (s: Service, draft: RulesDraft | null) =>
-  draft !== null && JSON.stringify(draft) !== JSON.stringify(toRulesDraft(s));
+  draft !== null &&
+  JSON.stringify([draft.rules, draft.threshold]) !==
+    JSON.stringify([s.rules, String(s.llmThreshold)]);

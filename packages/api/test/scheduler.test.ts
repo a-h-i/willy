@@ -23,7 +23,7 @@ import { issueRecorder } from "../src/issues/record";
 import { enqueue } from "../src/jobs/queue";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { runSweeps, SCHEDULER_LOCK_KEY, startScheduler, tick } from "../src/scheduler";
-import { patchService } from "../src/services/repo";
+import { editService } from "../src/services/commands";
 import { openSession } from "../src/workers/sessions";
 import { createWorkerToken } from "../src/workers/tokens";
 import {
@@ -33,7 +33,9 @@ import {
   IDENTIFY,
   resetDb,
   seedUser,
+  serviceStamp,
   testDb,
+  webActor,
 } from "./helpers";
 import { type MemoryStore, memoryStore } from "./memory-store";
 
@@ -401,10 +403,12 @@ describe("runSweeps", () => {
     await runSweeps(db, fromNow(-30_000));
     const jobsBefore = (await db.select().from(jobs)).length;
 
-    await patchService(
+    await editService(
       db,
       "mail",
-      { ...MAIL, rules: [{ ...MX_GOOGLE, effect: { points: 10 } }] },
+      { rules: [{ ...MX_GOOGLE, effect: { points: 10 } }] },
+      await serviceStamp(db, "mail"),
+      await webActor(db),
       new Date(),
     );
     const swept = await runSweeps(db, fromNow(1_000));

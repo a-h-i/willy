@@ -6,7 +6,7 @@ export class NoChangeError extends Error {}
 export class UnknownServiceError extends Error {}
 
 /** A move pitching services that were never activated; `slugs` names them. */
-export class DraftServiceError extends Error {
+export class UnactivatedServiceError extends Error {
   constructor(readonly slugs: string[]) {
     super(`services never activated: ${slugs.join(", ")}`);
   }

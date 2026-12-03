@@ -1,6 +1,21 @@
 import type { ServiceView } from "@willy/shared";
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, type RefObject, useEffect, useRef } from "react";
 import { Button } from "../../ui/button";
+
+const FIRST_FIELD = "input:not([readonly]), textarea, select";
+
+/** Returns a call that moves focus to the first editable field under `root` after the next render. */
+export function useFocusFirstField(root: RefObject<HTMLElement | null>) {
+  const pending = useRef(false);
+  useEffect(() => {
+    if (!pending.current) return;
+    pending.current = false;
+    root.current?.querySelector<HTMLElement>(FIRST_FIELD)?.focus();
+  });
+  return () => {
+    pending.current = true;
+  };
+}
 
 /** Focus moves to the first editable field when `editing` turns on, and back to the Edit button when it turns off. */
 export function useEditFocus(editing: boolean) {
@@ -10,14 +25,14 @@ export function useEditFocus(editing: boolean) {
     if (previous.current === editing) return;
     previous.current = editing;
     const target = editing
-      ? root.current?.querySelector<HTMLElement>("input:not([readonly]), textarea, select")
+      ? root.current?.querySelector<HTMLElement>(FIRST_FIELD)
       : root.current?.querySelector<HTMLElement>("[data-edit-button]");
     target?.focus();
   }, [editing]);
   return root;
 }
 
-/** The bottom bar of a tab: Edit when viewing; Cancel and Save when editing, with Delete service for a draft and Deactivate or Activate for an activated service; `leading` is always shown and `extra` only while editing. */
+/** The bottom bar of a tab: Edit when viewing; Cancel and Save when editing, with Delete service for an unactivated service and Deactivate or Activate for an activated service; `leading` is always shown and `extra` only while editing. */
 export function EditBar({
   editing,
   editLabel,

@@ -2,9 +2,10 @@ import type { ServiceView } from "@willy/shared";
 import { lazy, Suspense, useEffect, useId, useState } from "react";
 import { BookmarkTabs } from "../../ui/bookmark-tabs";
 import { Switch } from "../../ui/switch";
-import { DetailsTab } from "./details-tab";
+import { lastChangeLine } from "./changed-since";
+import { type DetailsDraft, DetailsTab } from "./details-tab";
 import { type RulesDraft, rulesDirty } from "./rule-fields";
-import { type FormState, toFormState } from "./service-form";
+import { toFormState } from "./service-form";
 
 const RulesEditor = lazy(() => import("./rules-editor").then((m) => ({ default: m.RulesEditor })));
 
@@ -12,7 +13,7 @@ const CHIP = "inline-flex h-6 items-center rounded-pill bg-sunken px-3 text-capt
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-/** One service: a header row with its Active switch that expands into the Details and Rules tabs; drafts survive tab switches and collapsing. */
+/** One service: a header row with its Active switch that expands into the Details and Rules tabs; unsaved edits survive tab switches and collapsing. */
 export function ServiceRow({
   service,
   open,
@@ -35,11 +36,11 @@ export function ServiceRow({
   const nameId = useId();
   const metaId = useId();
   const [tab, setTab] = useState("details");
-  const [details, setDetails] = useState<FormState | null>(null);
+  const [details, setDetails] = useState<DetailsDraft | null>(null);
   const [rules, setRules] = useState<RulesDraft | null>(null);
   const unsaved =
     (details !== null &&
-      JSON.stringify({ ...details, active: service.active }) !==
+      JSON.stringify({ ...details.fields, active: service.active }) !==
         JSON.stringify(toFormState(service))) ||
     rulesDirty(service, rules);
 
@@ -69,10 +70,14 @@ export function ServiceRow({
             className="flex flex-wrap items-center gap-x-4 gap-y-1 text-caption text-ink-muted"
           >
             <code className="font-mono">{service.slug}</code>
-            {!service.activatedAt && <span className={CHIP}>Draft</span>}
+            {!service.activatedAt && <span className={CHIP}>Unactivated service</span>}
             <span>priority {service.priorityWeight}</span>
             <span className={CHIP}>{plural(service.rules.length, "rule")}</span>
             <span className={CHIP}>LLM at {service.llmThreshold}</span>
+            <span>{lastChangeLine(service)}</span>
+            {service.profiles.length > 0 && (
+              <span>For {service.profiles.map((p) => p.name).join(", ")}</span>
+            )}
             {unsaved && <span className={CHIP}>Unsaved changes</span>}
           </span>
         </span>

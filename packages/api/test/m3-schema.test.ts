@@ -4,8 +4,9 @@ import { eq } from "drizzle-orm";
 import { backfillSignalKeys } from "../src/db/backfill";
 import type { Db } from "../src/db/client";
 import { companies, services, signalFirstSeen, signals } from "../src/db/schema";
-import { createService, importServices, patchService } from "../src/services/repo";
-import { resetDb, testDb } from "./helpers";
+import { createServiceCommand, editService, setServiceState } from "../src/services/commands";
+import { importServices } from "../src/services/repo";
+import { resetDb, serviceStamp, testDb, webActor } from "./helpers";
 
 let db: Db;
 
@@ -32,8 +33,8 @@ async function rulesUpdatedAt(slug: string) {
 }
 
 async function agedService(over: Partial<Service> = {}, activate = true) {
-  await createService(db, svc(over));
-  if (activate) await patchService(db, "loman-review", { active: true }, new Date());
+  await createServiceCommand(db, svc(over), await webActor(db), new Date());
+  if (activate) await setServiceState(db, "loman-review", "active", await webActor(db), new Date());
   await db.update(services).set({ rulesUpdatedAt: LONG_AGO });
 }
 
@@ -45,21 +46,23 @@ beforeEach(async () => {
 describe("service rules timestamp", () => {
   test("deactivating a service bumps rulesUpdatedAt", async () => {
     await agedService();
-    await patchService(db, "loman-review", svc({ active: false }), new Date());
+    await setServiceState(db, "loman-review", "inactive", await webActor(db), new Date());
     expect((await rulesUpdatedAt("loman-review")).getTime()).toBeGreaterThan(LONG_AGO.getTime());
   });
 
   test("changing the threshold through an import bumps rulesUpdatedAt", async () => {
     await agedService();
-    await importServices(db, [svc({ llmThreshold: 40 })], 2, new Date());
+    await importServices(db, [svc({ llmThreshold: 40 })], 2, await webActor(db), new Date());
     expect((await rulesUpdatedAt("loman-review")).getTime()).toBeGreaterThan(LONG_AGO.getTime());
   });
 
   test("an edit that leaves rules, threshold and active alone keeps rulesUpdatedAt", async () => {
     await agedService({ active: false }, false);
-    const draft = { name: "Renamed", pitch: "new pitch", active: false };
-    await patchService(db, "loman-review", svc(draft), new Date());
-    await importServices(db, [svc({ name: "Renamed again", active: false })], 2, new Date());
+    const { slug: _, active: __, ...fields } = svc({ name: "Renamed", pitch: "new pitch" });
+    const actor = await webActor(db);
+    const basedOn = await serviceStamp(db, "loman-review");
+    await editService(db, "loman-review", fields, basedOn, actor, new Date());
+    await importServices(db, [svc({ name: "Renamed again", active: false })], 2, actor, new Date());
     expect(await rulesUpdatedAt("loman-review")).toEqual(LONG_AGO);
   });
 });

@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ServiceView } from "@willy/shared";
 import { type ChangeEvent, useRef, useState } from "react";
-import { frozenLine, guarded, issueLine, uniq, unwrap } from "../../api";
+import { frozenLine, guarded, issueLine, uniq } from "../../api";
 import { useClient } from "../../client-context";
 import { Button } from "../../ui/button";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
@@ -10,6 +10,7 @@ import { FormErrors } from "../../ui/field";
 import { ListWell, Section } from "../../ui/section";
 import { Switch } from "../../ui/switch";
 import { useDeleteFocus } from "../../ui/use-delete-focus";
+import { servicesQuery } from "./changed-since";
 import { ServiceForm } from "./service-form";
 import { ServiceRow } from "./service-row";
 
@@ -56,10 +57,7 @@ export function ServicesSection({
   const [importResult, setImportResult] = useState<{ ok: boolean; lines: string[] } | null>(null);
   const picker = useRef<HTMLInputElement>(null);
 
-  const services = useQuery({
-    queryKey: ["services"],
-    queryFn: async () => unwrap<ServiceView[]>(await client.services.$get()),
-  });
+  const services = useQuery(servicesQuery(client));
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["services"] });
   const visible = services.data?.filter(
     (s) => s.activatedAt === null || s.active || showInactive || s.slug === expanded,
@@ -72,9 +70,9 @@ export function ServicesSection({
     guarded(async () => {
       setActionError(null);
       if (active && s.activatedAt === null) return setActivating(s.slug);
-      const res = await client.services[":slug"].$patch({
+      const res = await client.services[":slug"].state.$post({
         param: { slug: s.slug },
-        json: { active },
+        json: { to: active ? "active" : "inactive" },
       });
       if (!res.ok) return setActionError(`Could not update ${s.name}.`);
       await refresh();
@@ -83,9 +81,9 @@ export function ServicesSection({
   const activate = (s: ServiceView) =>
     guarded(async () => {
       setActionError(null);
-      const res = await client.services[":slug"].$patch({
+      const res = await client.services[":slug"].state.$post({
         param: { slug: s.slug },
-        json: { active: true },
+        json: { to: "active" },
       });
       if (!res.ok) return setActionError(`Could not update ${s.name}.`);
       await refresh();

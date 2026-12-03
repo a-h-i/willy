@@ -33,6 +33,7 @@ import {
   claimFor,
   drainReevaluations,
   insertFit,
+  serviceStamp,
   testApp,
   workerApi,
 } from "./helpers";
@@ -349,7 +350,8 @@ describe("sweepLeadRanks", () => {
     await fitted(loman, serviceId);
 
     clock = new Date(t.getTime() + 60_000);
-    const res = await send("PATCH", "/services/mail", { priorityWeight: 0.5 });
+    const basedOn = await serviceStamp(db, "mail");
+    const res = await send("PATCH", "/services/mail", { priorityWeight: 0.5, basedOn });
     expect(res.status).toBe(200);
 
     expect(await sweepLeadRanks(db, new Date(t.getTime() + 120_000))).toBe(1);

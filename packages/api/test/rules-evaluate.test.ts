@@ -21,7 +21,7 @@ import { setFlag } from "../src/leads/actions";
 import { requestReevaluation } from "../src/reevaluation/mark";
 import { evaluateCompany, evaluationInputs } from "../src/rules/evaluate";
 import { sweepRules } from "../src/rules/sweep";
-import { patchService } from "../src/services/repo";
+import { editService, setServiceState } from "../src/services/commands";
 import { STARTER_RULES } from "../src/services/seed";
 import { createWorkerToken } from "../src/workers/tokens";
 import {
@@ -31,7 +31,9 @@ import {
   claimFor,
   insertFit,
   resetDb,
+  serviceStamp,
   testDb,
+  webActor,
 } from "./helpers";
 
 let db: Db;
@@ -575,11 +577,11 @@ describe("sweepRules", () => {
     await storeSignals(loman.id, [mx("Google")]);
     await evaluate(loman.id, fromNow(-60_000));
 
-    await patchService(db, "mail", { ...input, active: false }, new Date());
+    await setServiceState(db, "mail", "inactive", await webActor(db), new Date());
     expect(await sweepRules(db, fromNow(-40_000))).toBe(1);
     expect(await resultsOf(loman.id)).toEqual([]);
 
-    await patchService(db, "mail", input, new Date());
+    await setServiceState(db, "mail", "active", await webActor(db), new Date());
     expect(await sweepRules(db, fromNow(-20_000))).toBe(1);
     expect(await resultsOf(loman.id)).toEqual([{ serviceId: mail, score: 30, passed: true }]);
   });
@@ -605,12 +607,16 @@ describe("sweepRules", () => {
     const loman = await createCompany("loman.example", "Loman Brothers");
     await storeSignals(loman.id, [mx("Google")]);
 
+    const actor = await webActor(db);
+    const basedOn = await serviceStamp(db, "mail");
     await db.transaction(async (tx) => {
       await evaluateCompany(tx, loman.id, fromNow(60_000));
-      await patchService(
+      await editService(
         db,
         "mail",
-        { ...input, rules: [{ ...MX_GOOGLE, effect: { points: 5 } }] },
+        { rules: [{ ...MX_GOOGLE, effect: { points: 5 } }] },
+        basedOn,
+        actor,
         new Date(),
       );
     });

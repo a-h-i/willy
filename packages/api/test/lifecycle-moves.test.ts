@@ -450,7 +450,7 @@ describe("transition route", () => {
     });
   const errorOf = async (res: Response) => ((await res.json()) as { error: string }).error;
 
-  test("contacted with a draft service pitched is refused naming it, and an activated service that is now inactive can still be pitched", async () => {
+  test("contacted with an unactivated service pitched is refused naming it, and an activated service that is now inactive can still be pitched", async () => {
     await createService("mail", "Mail review");
     await createService("ops", "Ops audit");
     await db

@@ -2,16 +2,40 @@ import {
   FROZEN_SERVICE_FIELDS,
   type FrozenServiceField,
   type Service,
-  type ServicePatch,
+  type ServiceCreate,
+  type ServiceFieldPatch,
   type ServiceView,
 } from "@willy/shared";
-import { and, asc, desc, eq, inArray, isNull, type SQL, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  getTableColumns,
+  inArray,
+  isNull,
+  ne,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import type { Db } from "../db/client";
 import { services } from "../db/schema";
+import type { Actor } from "../offer/actor";
 
 type Row = typeof services.$inferSelect;
+type ViewRow = Row & { byName: string | null; profiles: { id: string; name: string }[] };
 
-function toView(row: Row): ServiceView {
+/** A service's columns plus the name of the user who changed it last. */
+const VIEW_COLUMNS = {
+  ...getTableColumns(services),
+  byName: sql<string | null>`(SELECT name FROM users WHERE users.id = services.updated_by)`,
+  profiles: sql<{ id: string; name: string }[]>`(SELECT COALESCE(
+    jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name) ORDER BY p.name), '[]'::jsonb)
+    FROM customer_profile_services l JOIN customer_profiles p ON p.id = l.profile_id
+    WHERE l.service_id = services.id)`,
+};
+
+function toView(row: ViewRow): ServiceView {
   return {
     slug: row.slug,
     name: row.name,
@@ -24,8 +48,20 @@ function toView(row: Row): ServiceView {
     rules: row.rules,
     llmThreshold: row.llmThreshold,
     activatedAt: row.activatedAt?.toISOString() ?? null,
+    updatedAt: row.updatedAt.toISOString(),
+    updatedBy:
+      row.updatedBy && row.byName !== null ? { id: row.updatedBy, name: row.byName } : null,
+    updatedVia: row.updatedVia,
+    profiles: row.profiles,
   };
 }
+
+/** The columns that record who changed a service, through what and when. */
+const stamped = (actor: Actor, now: Date) => ({
+  updatedAt: now,
+  updatedBy: actor.userId,
+  updatedVia: actor.via,
+});
 
 /** The frozen fields `input` sends with a value other than the stored one; arrays compare in order. */
 function frozenChanges(row: Row, input: Partial<Pick<Service, FrozenServiceField>>) {
@@ -34,13 +70,29 @@ function frozenChanges(row: Row, input: Partial<Pick<Service, FrozenServiceField
   );
 }
 
+type EditableField = keyof ServiceFieldPatch;
+
 /** The stored `field` equals `value`; arrays compare in order. */
-function storedEquals(field: FrozenServiceField, value: string | string[]): SQL {
-  if (typeof value === "string") return sql`${services[field]} IS NOT DISTINCT FROM ${value}`;
-  return sql`to_jsonb(${services[field]}) IS NOT DISTINCT FROM ${JSON.stringify(value)}::jsonb`;
+function storedEquals(
+  field: EditableField,
+  value: NonNullable<ServiceFieldPatch[EditableField]>,
+): SQL {
+  const column = services[field];
+  if (field === "rules") return sql`${column} = ${JSON.stringify(value)}::jsonb`;
+  if (Array.isArray(value)) return sql`to_jsonb(${column}) = ${JSON.stringify(value)}::jsonb`;
+  return sql`${column} = ${value}`;
 }
 
-/** The row is a draft, or every frozen field `input` sends equals the stored one; undefined when it sends none. */
+/** Every field `input` sends equals its stored value; true when it sends none. */
+export function sentFieldsEqual(input: ServiceFieldPatch): SQL {
+  const equal = (Object.keys(input) as EditableField[]).flatMap((f) => {
+    const value = input[f];
+    return value === undefined ? [] : [storedEquals(f, value)];
+  });
+  return equal.length === 0 ? sql`true` : sql`(${sql.join(equal, sql` AND `)})`;
+}
+
+/** The row is unactivated, or every frozen field `input` sends equals the stored one; undefined when it sends none. */
 function frozenUnchanged(input: Partial<Pick<Service, FrozenServiceField>>): SQL | undefined {
   const unchanged = FROZEN_SERVICE_FIELDS.flatMap((f) => {
     const value = input[f];
@@ -48,6 +100,22 @@ function frozenUnchanged(input: Partial<Pick<Service, FrozenServiceField>>): SQL
   });
   if (unchanged.length === 0) return undefined;
   return sql`(${services.activatedAt} IS NULL OR (${sql.join(unchanged, sql` AND `)}))`;
+}
+
+/** The stamp columns moved to `now` and `actor` when a sent field differs from the stored one, else kept. */
+function stampedWhenChanged(
+  input: ServiceFieldPatch & { active: boolean },
+  actor: Actor,
+  now: Date,
+) {
+  const { active, ...fields } = input;
+  const changed = sql`(NOT ${sentFieldsEqual(fields)} OR ${services.active} <> ${active})`;
+  return {
+    updatedAt: sql`CASE WHEN ${changed} THEN ${now.toISOString()}::timestamptz
+      ELSE ${services.updatedAt} END`,
+    updatedBy: sql`CASE WHEN ${changed} THEN ${actor.userId}::uuid ELSE ${services.updatedBy} END`,
+    updatedVia: sql`CASE WHEN ${changed} THEN ${actor.via} ELSE ${services.updatedVia} END`,
+  };
 }
 
 class FrozenImport extends Error {
@@ -74,74 +142,121 @@ function activeUpdatedAt(active: boolean, now: Date): SQL {
     THEN ${now.toISOString()}::timestamptz ELSE ${services.rulesUpdatedAt} END`;
 }
 
-export class ServiceSlugTakenError extends Error {}
-
-export type ServicePatchOutcome = ServiceView | "not_found" | { frozen: FrozenServiceField[] };
 export type ServiceImportOutcome =
   | { created: number; updated: number }
   | { frozen: { slug: string; fields: FrozenServiceField[] }[] };
 
 export async function listServices(db: Db): Promise<ServiceView[]> {
   const rows = await db
-    .select()
+    .select(VIEW_COLUMNS)
     .from(services)
     .orderBy(desc(services.priorityWeight), asc(services.name));
   return rows.map(toView);
 }
 
-/** Stores a new service as an inactive draft, whatever `active` it is sent. */
-export async function createService(db: Db, input: Service): Promise<ServiceView> {
-  try {
-    const [row] = await db
-      .insert(services)
-      .values({ ...input, active: false, activatedAt: null })
-      .returning();
-    return toView(row as Row);
-  } catch (err) {
-    const cause = err instanceof Error ? (err.cause ?? err) : err;
-    if ((cause as { code?: string }).code === "23505") throw new ServiceSlugTakenError(input.slug);
-    throw err;
-  }
-}
-
-/** `rulesUpdatedAt` moved to `now` when a sent rules, threshold or active value differs from the stored one. */
-function patchRulesUpdatedAt(patch: ServicePatch, now: Date): SQL {
+/** `rulesUpdatedAt` moved to `now` when a sent rules or threshold value differs from the stored one. */
+function patchRulesUpdatedAt(patch: ServiceFieldPatch, now: Date): SQL {
   const changed = [
     patch.rules !== undefined &&
       sql`${services.rules} IS DISTINCT FROM ${JSON.stringify(patch.rules)}::jsonb`,
     patch.llmThreshold !== undefined && sql`${services.llmThreshold} <> ${patch.llmThreshold}`,
-    patch.active !== undefined && sql`${services.active} <> ${patch.active}`,
   ].filter((c): c is SQL => c !== false);
   if (changed.length === 0) return sql`${services.rulesUpdatedAt}`;
   return sql`CASE WHEN ${sql.join(changed, sql` OR `)}
     THEN ${now.toISOString()}::timestamptz ELSE ${services.rulesUpdatedAt} END`;
 }
 
-/** Applies the patch in one conditional update: an activated service takes no change to a frozen field, and activation stamps `activatedAt` once. */
+export async function getServiceView(db: Db, slug: string): Promise<ServiceView | null> {
+  const [row] = await db.select(VIEW_COLUMNS).from(services).where(eq(services.slug, slug));
+  return row ? toView(row) : null;
+}
+
+/** Inserts an unactivated service; null when the slug is taken. */
+export async function insertService(
+  db: Db,
+  input: ServiceCreate,
+  actor: Actor,
+  now: Date,
+): Promise<ServiceView | null> {
+  const [row] = await db
+    .insert(services)
+    .values({ ...input, active: false, activatedAt: null, createdAt: now, ...stamped(actor, now) })
+    .onConflictDoNothing({ target: services.slug })
+    .returning(VIEW_COLUMNS);
+  return row ? toView(row) : null;
+}
+
+/** The stored service under `slug` and whether every field `input` sends equals it. */
+export async function serviceMatching(
+  db: Db,
+  slug: string,
+  input: ServiceFieldPatch,
+): Promise<{ view: ServiceView; row: Row; same: boolean } | null> {
+  const [found] = await db
+    .select({ ...VIEW_COLUMNS, same: sql<boolean>`${sentFieldsEqual(input)}` })
+    .from(services)
+    .where(eq(services.slug, slug));
+  if (!found) return null;
+  const { same, ...row } = found;
+  return { view: toView(row), row, same };
+}
+
+/** Applies the patch in one conditional update, only to the row stamped `basedOn`, when some sent field differs and an activated service keeps its frozen fields; null when no row matched. */
 export async function patchService(
   db: Db,
   slug: string,
-  patch: ServicePatch,
+  patch: ServiceFieldPatch,
+  basedOn: Date,
+  actor: Actor,
   now: Date,
-): Promise<ServicePatchOutcome> {
+): Promise<{ view: ServiceView; rulesChanged: boolean } | null> {
+  const [row] = await db
+    .update(services)
+    .set({ ...patch, rulesUpdatedAt: patchRulesUpdatedAt(patch, now), ...stamped(actor, now) })
+    .where(
+      and(
+        eq(services.slug, slug),
+        eq(services.updatedAt, basedOn),
+        sql`NOT ${sentFieldsEqual(patch)}`,
+        frozenUnchanged(patch),
+      ),
+    )
+    .returning({
+      ...VIEW_COLUMNS,
+      rulesChanged: sql<boolean>`(old.rules IS DISTINCT FROM new.rules
+        OR old.llm_threshold IS DISTINCT FROM new.llm_threshold)`,
+    });
+  if (!row) return null;
+  const { rulesChanged, ...view } = row;
+  return { view: toView(view), rulesChanged };
+}
+
+/** The frozen fields `patch` would change on the stored service. */
+export const frozenFieldsChanged = (row: Row, patch: ServiceFieldPatch) =>
+  row.activatedAt ? frozenChanges(row, patch) : [];
+
+/** Sets the active flag when it differs; activation stamps `activatedAt` once, and the change moves `rulesUpdatedAt` so the rules sweep re-scores; null when nothing changed. */
+export async function setServiceActive(
+  db: Db,
+  slug: string,
+  active: boolean,
+  actor: Actor,
+  now: Date,
+): Promise<ServiceView | null> {
   const [row] = await db
     .update(services)
     .set({
-      ...patch,
-      ...(patch.active ? { activatedAt: activatedNow(now) } : {}),
-      rulesUpdatedAt: patchRulesUpdatedAt(patch, now),
-      updatedAt: now,
+      active,
+      ...(active ? { activatedAt: activatedNow(now) } : {}),
+      rulesUpdatedAt: now,
+      ...stamped(actor, now),
     })
-    .where(and(eq(services.slug, slug), frozenUnchanged(patch)))
-    .returning();
-  if (row) return toView(row);
-  const [current] = await db.select().from(services).where(eq(services.slug, slug));
-  if (!current) return "not_found";
-  if (!current.activatedAt) return patchService(db, slug, patch, now);
-  return { frozen: frozenChanges(current, patch) };
+    .where(and(eq(services.slug, slug), ne(services.active, active)))
+    .returning(VIEW_COLUMNS);
+  return row ? toView(row) : null;
 }
 
-/** Deletes a draft; an activated service is never deleted. */
+/** Deletes an unactivated service; an activated service is never deleted. */
 export async function deleteService(
   db: Db,
   slug: string,
@@ -160,10 +275,11 @@ export async function importServices(
   db: Db,
   list: Service[],
   bundleVersion: 1 | 2,
+  actor: Actor,
   now: Date,
 ): Promise<ServiceImportOutcome> {
   try {
-    return await importInTransaction(db, list, bundleVersion, now);
+    return await importInTransaction(db, list, bundleVersion, actor, now);
   } catch (err) {
     if (err instanceof FrozenImport) return { frozen: err.frozen };
     throw err;
@@ -174,6 +290,7 @@ async function importInTransaction(
   db: Db,
   list: Service[],
   bundleVersion: 1 | 2,
+  actor: Actor,
   now: Date,
 ): Promise<ServiceImportOutcome> {
   return db.transaction(async (tx) => {
@@ -211,12 +328,26 @@ async function importInTransaction(
               llmThreshold: sql`${services.llmThreshold}`,
               rulesUpdatedAt: activeUpdatedAt(input.active, now),
               activatedAt,
-              updatedAt: now,
+              ...stampedWhenChanged(
+                { ...fields, rules: undefined, llmThreshold: undefined },
+                actor,
+                now,
+              ),
             }
-          : { ...fields, rulesUpdatedAt: rulesUpdatedAt(input, now), activatedAt, updatedAt: now };
+          : {
+              ...fields,
+              rulesUpdatedAt: rulesUpdatedAt(input, now),
+              activatedAt,
+              ...stampedWhenChanged(fields, actor, now),
+            };
       const [row] = await tx
         .insert(services)
-        .values({ ...input, activatedAt: input.active ? now : null })
+        .values({
+          ...input,
+          activatedAt: input.active ? now : null,
+          createdAt: now,
+          ...stamped(actor, now),
+        })
         .onConflictDoUpdate({ target: services.slug, set, setWhere: frozenUnchanged(input) })
         .returning({ inserted: sql<boolean>`(xmax = 0)` });
       if (!row) {

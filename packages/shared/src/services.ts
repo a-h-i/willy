@@ -42,20 +42,36 @@ export type Service = z.infer<typeof ServiceSchema>;
 export const FROZEN_SERVICE_FIELDS = ["name", "pitch", "targetSignals", "disqualifiers"] as const;
 export type FrozenServiceField = (typeof FROZEN_SERVICE_FIELDS)[number];
 
-/** A service as the API returns it: `activatedAt` is when it was first active, null for a draft. */
-export const ServiceViewSchema = ServiceSchema.extend({ activatedAt: z.iso.datetime().nullable() });
+/** A service as the API returns it: `activatedAt` is when it was first active, null for an unactivated service; `updatedBy` is null for a change before who was recorded. */
+export const ServiceViewSchema = ServiceSchema.extend({
+  activatedAt: z.iso.datetime().nullable(),
+  updatedAt: z.iso.datetime(),
+  updatedBy: z.object({ id: z.string(), name: z.string() }).nullable(),
+  updatedVia: z.string().nullable(),
+  profiles: z.array(z.object({ id: z.string(), name: z.string() })),
+});
 export type ServiceView = z.infer<typeof ServiceViewSchema>;
 
-/** Any of a service's fields but its slug; only the fields sent are validated and changed. */
+/** A new service; it starts unactivated. */
+export const ServiceCreateSchema = ServiceSchema.omit({ active: true });
+export type ServiceCreate = z.infer<typeof ServiceCreateSchema>;
+
+/** Any of a service's fields but its slug and active flag, with the `updatedAt` the edit was made from; only the fields sent are validated and changed. */
 export const ServicePatchSchema = ServiceSchema.omit({
   slug: true,
+  active: true,
   rules: true,
   llmThreshold: true,
 })
   .extend({ rules: RuleListBase, llmThreshold })
   .partial()
+  .extend({ basedOn: z.iso.datetime() })
   .strict();
 export type ServicePatch = z.infer<typeof ServicePatchSchema>;
+export type ServiceFieldPatch = Omit<ServicePatch, "basedOn">;
+
+export const ServiceStateSchema = z.enum(["active", "inactive", "deleted"]);
+export type ServiceState = z.infer<typeof ServiceStateSchema>;
 
 export const RulePreviewRequestSchema = z.object({
   rules: RuleListSchema,

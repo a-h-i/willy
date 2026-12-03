@@ -17,7 +17,7 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 ## Assessment
 
 - **Service**: something you sell: a name, a pitch, target signals, disqualifiers, rules, an LLM threshold and a priority weight.
-- **Draft service**: a service that was never activated; every field can change and it can be deleted.
+- **Unactivated service**: a service that was never activated; every field can change and it can be deleted.
 - **Activated service**: a service that has been active at least once; its name, pitch, target signals and disqualifiers are frozen and it can only be deactivated.
 - **Signal**: one observed fact about a company, with where it was seen and how strong it is (a DNS record, a technology, a job post, a page).
 - **Enrichment**: the jobs that collect a company's signals after a source finds it.
@@ -43,6 +43,8 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 ## Offer
 
 - **Offer**: what you sell and to whom: the page that holds your services.
+- **Who we are**: the team's free-text description of itself that drafts draw on.
+- **Customer profile**: a kind of buyer: company size, regions and stage, the roles to contact, their titles, pains and triggers; linked to the services it buys.
 
 ## Insights
 

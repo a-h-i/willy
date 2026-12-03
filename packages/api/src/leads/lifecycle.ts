@@ -14,10 +14,10 @@ import type { DbOrTx, Tx } from "../jobs/queue";
 import { lockActiveFitJobs, queuePassingFits } from "./actions";
 import {
   DoNotContactPermanentError,
-  DraftServiceError,
   LeadNotFoundError,
   NoChangeError,
   StatusConflictError,
+  UnactivatedServiceError,
   UnknownServiceError,
 } from "./errors";
 import { isProspect, willyMoves } from "./prospect";
@@ -139,8 +139,8 @@ async function pitchedServices(tx: Tx, slugs: string[]) {
   const found = new Set(rows.map((r) => r.slug));
   const missing = slugs.filter((s) => !found.has(s));
   if (missing.length > 0) throw new UnknownServiceError(missing.join(", "));
-  const drafts = rows.filter((r) => r.activatedAt === null).map((r) => r.slug);
-  if (drafts.length > 0) throw new DraftServiceError(drafts.sort());
+  const unactivated = rows.filter((r) => r.activatedAt === null).map((r) => r.slug);
+  if (unactivated.length > 0) throw new UnactivatedServiceError(unactivated.sort());
   return rows.map(({ activatedAt: _, ...service }) => service);
 }
 

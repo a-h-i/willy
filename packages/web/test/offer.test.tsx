@@ -17,11 +17,37 @@ const SERVICE = {
   activatedAt: null,
   rules: [],
   llmThreshold: 25,
+  updatedAt: "2026-12-01T09:30:00.000Z",
+  updatedBy: null,
+  updatedVia: null,
+  profiles: [],
 };
 
-function fakeClient(services: unknown[] = [SERVICE]) {
+const PROFILE = {
+  id: "6f1c2b0e-1d6a-4a7e-9a55-0d0c2f4b8a11",
+  name: "Scaling SaaS",
+  sizeMin: null,
+  sizeMax: null,
+  regions: [],
+  stages: [],
+  industries: [],
+  roleKinds: [],
+  titles: [],
+  pains: [],
+  triggers: [],
+  services: [],
+  updatedAt: "2026-12-01T09:30:00.000Z",
+  updatedBy: null,
+  updatedVia: null,
+};
+
+function fakeClient(services: unknown[] = [SERVICE], profiles: unknown[] = []) {
   return {
     services: { $get: mock(async () => reply(200, services)) },
+    offer: {
+      "who-we-are": { $get: mock(async () => reply(200, null)) },
+      profiles: { $get: mock(async () => reply(200, profiles)) },
+    },
     sources: {
       $get: mock(async () => reply(200, [])),
       ":id": { $put: mock(async () => reply(200, {})) },
@@ -51,6 +77,20 @@ describe("offer", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Offer" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Services" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Web design" })).toBeTruthy();
+  });
+
+  test("the Offer page shows Who we are, Services and Customer profiles in that order", async () => {
+    const { router } = renderAt("/offer");
+    await act(async () => {
+      await router.load();
+    });
+
+    await screen.findByRole("heading", { level: 2, name: "Customer profiles" });
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
+      "Who we are",
+      "Services",
+      "Customer profiles",
+    ]);
   });
 
   test("/settings?section=services lands on /offer", async () => {
@@ -93,6 +133,49 @@ describe("offer", () => {
         { name: "Leave" },
       ),
     );
+    await waitFor(() => expect(router.state.location.pathname).toBe("/system"));
+  });
+
+  /** Clicks System in the main navigation. */
+  const leave = (user: ReturnType<typeof userEvent.setup>) =>
+    user.click(
+      within(screen.getByRole("navigation", { name: "Main" })).getByRole("link", {
+        name: "System",
+      }),
+    );
+
+  test("leaving Offer with an unsaved Who we are text asks first", async () => {
+    const { router } = renderAt("/offer");
+    const user = userEvent.setup();
+
+    await user.type(await screen.findByLabelText("Who we are"), "We fix sites.");
+    await leave(user);
+
+    const dialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    expect(within(dialog).getByText("Your unsaved changes will be lost.")).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/offer");
+  });
+
+  test("leaving Offer with an unsaved profile edit asks first", async () => {
+    const { router } = renderAt("/offer", fakeClient([SERVICE], [PROFILE]));
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Edit Scaling SaaS" }));
+    await user.type(await screen.findByLabelText("Pains"), "outages");
+    await leave(user);
+
+    expect(await screen.findByRole("dialog", { name: "Leave without saving?" })).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/offer");
+  });
+
+  test("leaving Offer with an untouched profile form open does not ask", async () => {
+    const { router } = renderAt("/offer", fakeClient([SERVICE], [PROFILE]));
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Edit Scaling SaaS" }));
+    await screen.findByLabelText("Pains");
+    await leave(user);
+
     await waitFor(() => expect(router.state.location.pathname).toBe("/system"));
   });
 

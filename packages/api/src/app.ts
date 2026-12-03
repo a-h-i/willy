@@ -21,6 +21,7 @@ import { jobRoutes } from "./jobs/routes";
 import { leadRoutes } from "./leads/routes";
 import { AS_OF_HEADER } from "./live/as-of";
 import { metricsContentType, metricsMiddleware, metricsText } from "./metrics";
+import { offerRoutes } from "./offer/routes";
 import { BadCursorError } from "./pagination";
 import { pipelineRoutes } from "./pipelines/routes";
 import { requestLog } from "./request-log";
@@ -156,6 +157,7 @@ export function createApp({
     .route("/", workerRoutes(db, now))
     .route("/", sessionRoutes(db, now, { leaseSeconds, heartbeatSeconds, issues }))
     .route("/", serviceRoutes(db, now))
+    .route("/", offerRoutes(db, now))
     .route("/", leadRoutes(db, now, { issues }))
     .route("/", entryRoutes(db, now, { storage, issues }))
     .route("/", settingsRoutes(db, now))

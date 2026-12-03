@@ -21,9 +21,16 @@ import {
   signalFlags,
   signals,
 } from "../src/db/schema";
+import type { Actor } from "../src/offer/actor";
 import { sweepSettledFits } from "../src/qualify/sweep";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { sweepRules } from "../src/rules/sweep";
+import {
+  createServiceCommand,
+  editService,
+  type ServiceWrite,
+  setServiceState,
+} from "../src/services/commands";
 import { importServices } from "../src/services/repo";
 import { STARTER_RULES, seedServices, seedStarterRules } from "../src/services/seed";
 import { ACTIVATED_AT, heldTransaction, insertFit, lockWaits, testApp } from "./helpers";
@@ -32,6 +39,8 @@ type App = Awaited<ReturnType<typeof testApp>>["app"];
 
 let app: App;
 let db: Db;
+let user: { id: string; name: string };
+let signIn: Awaited<ReturnType<typeof testApp>>["signIn"];
 
 const json = async (method: string, path: string, body?: unknown) =>
   app.request(path, {
@@ -73,8 +82,25 @@ const MX_GOOGLE: Rule = {
 
 const count = async () => (await db.select().from(services)).length;
 
+/** The who/via fields of a view last written by `by` through the web. */
+const stampedBy = (by: { id: string; name: string }) => ({
+  updatedAt: expect.stringMatching(/\.\d{3}Z$/),
+  updatedBy: { id: by.id, name: by.name },
+  updatedVia: "web",
+});
+
+/** PATCHes `body` with the service's current `updatedAt` as `basedOn`. */
+async function edit(slug: string, body: Record<string, unknown>) {
+  const [row] = await db.select().from(services).where(eq(services.slug, slug));
+  const basedOn = (row?.updatedAt ?? new Date(0)).toISOString();
+  return json("PATCH", `/services/${slug}`, { ...body, basedOn });
+}
+
+const setState = (slug: string, to: "active" | "inactive") =>
+  json("POST", `/services/${slug}/state`, { to });
+
 beforeEach(async () => {
-  ({ app, db } = await testApp());
+  ({ app, db, user, signIn } = await testApp());
 });
 
 describe("services", () => {
@@ -93,9 +119,10 @@ describe("services", () => {
   test("create, update and delete a service", async () => {
     const created = await json("POST", "/services", svc("alpha"));
     expect(created.status).toBe(201);
-    expect((await json("POST", "/services", svc("alpha"))).status).toBe(409);
+    expect((await json("POST", "/services", svc("alpha"))).status).toBe(200);
+    expect((await json("POST", "/services", svc("alpha", { pitch: "other" }))).status).toBe(409);
 
-    const updated = await json("PATCH", "/services/alpha", { name: "Renamed" });
+    const updated = await edit("alpha", { name: "Renamed" });
     expect(updated.status).toBe(200);
     expect(((await updated.json()) as Service).name).toBe("Renamed");
 
@@ -123,23 +150,27 @@ describe("services", () => {
     test("changes only the fields it sends", async () => {
       await json("POST", "/services", svc("alpha", { pitch: "keep me" }));
 
-      const res = await json("PATCH", "/services/alpha", { name: "Renamed" });
+      const res = await edit("alpha", { name: "Renamed" });
 
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({
         ...svc("alpha", { name: "Renamed", pitch: "keep me", active: false }),
         activatedAt: null,
+        ...stampedBy(user),
+        profiles: [],
       });
     });
 
     test("fields it leaves out keep their stored values, including rules and threshold", async () => {
       await json("POST", "/services", svc("alpha", { rules: [MX_GOOGLE], llmThreshold: 40 }));
 
-      const res = await json("PATCH", "/services/alpha", { name: "Renamed" });
+      const res = await edit("alpha", { name: "Renamed" });
 
       expect(await res.json()).toEqual({
         ...svc("alpha", { name: "Renamed", rules: [MX_GOOGLE], llmThreshold: 40, active: false }),
         activatedAt: null,
+        ...stampedBy(user),
+        profiles: [],
       });
     });
 
@@ -147,8 +178,8 @@ describe("services", () => {
       await json("POST", "/services", svc("alpha"));
       await db.update(services).set(STORED_BAD).where(eq(services.slug, "alpha"));
 
-      const toggled = await json("PATCH", "/services/alpha", { active: false });
-      const ruled = await json("PATCH", "/services/alpha", {
+      const toggled = await setState("alpha", "inactive");
+      const ruled = await edit("alpha", {
         rules: [MX_GOOGLE],
         llmThreshold: 40,
       });
@@ -162,15 +193,13 @@ describe("services", () => {
     test("the tag rules still apply to tags it sends, and rules are checked", async () => {
       await json("POST", "/services", svc("alpha"));
 
-      expect((await json("PATCH", "/services/alpha", { targetSignals: ["a", "a"] })).status).toBe(
-        400,
-      );
-      const bad = await json("PATCH", "/services/alpha", {
+      expect((await edit("alpha", { targetSignals: ["a", "a"] })).status).toBe(400);
+      const bad = await edit("alpha", {
         rules: [{ ...MX_GOOGLE, label: "" }],
       });
       expect(bad.status).toBe(400);
-      expect((await json("PATCH", "/services/alpha", { slug: "beta" })).status).toBe(400);
-      expect((await json("PATCH", "/services/nope", { active: false })).status).toBe(404);
+      expect((await edit("alpha", { slug: "beta" })).status).toBe(400);
+      expect((await setState("nope", "inactive")).status).toBe(404);
     });
 
     test("stamps rulesUpdatedAt only when rules, threshold or active change", async () => {
@@ -178,16 +207,15 @@ describe("services", () => {
       const LONG_AGO = new Date("2020-01-01T00:00:00Z");
       const stamp = async () =>
         (await db.select().from(services).where(eq(services.slug, "alpha")))[0]?.rulesUpdatedAt;
-      await json("PATCH", "/services/alpha", { active: true });
+      await setState("alpha", "active");
       await db.update(services).set({ rulesUpdatedAt: LONG_AGO });
 
-      await json("PATCH", "/services/alpha", {
+      await edit("alpha", {
         name: "Service alpha",
-        active: true,
         llmThreshold: 25,
       });
       expect(await stamp()).toEqual(LONG_AGO);
-      await json("PATCH", "/services/alpha", { active: false });
+      await setState("alpha", "inactive");
 
       expect((await stamp())?.getTime()).toBeGreaterThan(LONG_AGO.getTime());
     });
@@ -202,7 +230,7 @@ describe("services", () => {
     const exported = (await res.json()) as ServicesBundle;
     expect(exported.kind).toBe("willy.services");
 
-    ({ app, db } = await testApp());
+    ({ app, db, user } = await testApp());
     const imported = await json("POST", "/services/import", exported);
     expect(imported.status).toBe(200);
     expect(await imported.json()).toEqual({ created: 3, updated: 0 });
@@ -254,7 +282,7 @@ describe("services", () => {
     expect(err.issues[0]?.message).toContain("nonsense");
 
     await json("POST", "/services", svc("beta"));
-    const patched = await json("PATCH", "/services/beta", { rules: bad.rules });
+    const patched = await edit("beta", { rules: bad.rules });
     expect(patched.status).toBe(400);
     const patchErr = (await patched.json()) as { error: string; issues: { path: unknown[] }[] };
     expect(patchErr.error).toBe("invalid_rule");
@@ -350,7 +378,7 @@ describe("services", () => {
 
   test("service requalify returns the queued count and skips aggregated by reason", async () => {
     await json("POST", "/services", svc("alpha", { rules: [MX_GOOGLE] }));
-    await json("PATCH", "/services/alpha", { active: true });
+    await setState("alpha", "active");
     expect(await (await json("POST", "/services/alpha/requalify")).json()).toEqual({
       queued: 0,
       skipped: [],
@@ -379,7 +407,9 @@ describe("services", () => {
       if (!row || !old || !STARTER_RULES[slug]) throw new Error(`missing ${slug}`);
       expect(row.rules).toEqual(STARTER_RULES[slug].rules);
       expect(row.rulesUpdatedAt.getTime()).toBeGreaterThan(old.rulesUpdatedAt.getTime());
+      expect(row.updatedAt.getTime()).toBeGreaterThan(old.updatedAt.getTime());
     }
+    expect(by(after, "own-your-stack")?.updatedAt).toEqual(by(before, "own-your-stack")?.updatedAt);
   });
 
   test("a service whose starter rules were cleared is not refilled", async () => {
@@ -466,7 +496,7 @@ describe("service lifecycle", () => {
     expect(await stored("alpha")).toMatchObject({ active: false, activatedAt: null });
   });
 
-  test("a draft is fully editable and can be deleted; after a rules sweep ran over companies with signals it had no rule result or fit, and none exists after the delete", async () => {
+  test("an unactivated service is fully editable and can be deleted; after a rules sweep ran over companies with signals it had no rule result or fit, and none exists after the delete", async () => {
     await json("POST", "/services", svc("alpha", { rules: [MX_GOOGLE], llmThreshold: 5 }));
     const [co] = await db
       .insert(companies)
@@ -484,7 +514,7 @@ describe("service lifecycle", () => {
       observedAt: new Date("2026-12-01T08:00:00Z"),
     });
 
-    const edited = await json("PATCH", "/services/alpha", {
+    const edited = await edit("alpha", {
       name: "Renamed",
       pitch: "New pitch",
       targetSignals: ["b", "c"],
@@ -511,11 +541,11 @@ describe("service lifecycle", () => {
   test("activating sets activatedAt once and deactivating keeps it", async () => {
     await json("POST", "/services", svc("alpha"));
 
-    const first = await view(await json("PATCH", "/services/alpha", { active: true }));
+    const first = await view(await setState("alpha", "active"));
     expect(first.active).toBe(true);
     expect(first.activatedAt).not.toBeNull();
-    const off = await view(await json("PATCH", "/services/alpha", { active: false }));
-    const again = await view(await json("PATCH", "/services/alpha", { active: true }));
+    const off = await view(await setState("alpha", "inactive"));
+    const again = await view(await setState("alpha", "active"));
 
     expect(off).toMatchObject({ active: false, activatedAt: first.activatedAt });
     expect(again).toMatchObject({ active: true, activatedAt: first.activatedAt });
@@ -523,45 +553,46 @@ describe("service lifecycle", () => {
 
   test("after activation a changed pitch is refused with 409 naming pitch, and rules, threshold, priority weight, price notes and active still save", async () => {
     await json("POST", "/services", svc("alpha"));
-    await json("PATCH", "/services/alpha", { active: true });
+    await setState("alpha", "active");
 
-    const refused = await json("PATCH", "/services/alpha", { pitch: "Changed", priceNotes: "x" });
+    const refused = await edit("alpha", { pitch: "Changed", priceNotes: "x" });
     expect(refused.status).toBe(409);
     expect(await refused.json()).toEqual({ error: "service_frozen", fields: ["pitch"] });
     expect(await stored("alpha")).toMatchObject({ pitch: "pitch", priceNotes: "" });
 
-    const saved = await json("PATCH", "/services/alpha", {
+    const saved = await edit("alpha", {
       rules: [MX_GOOGLE],
       llmThreshold: 40,
       priorityWeight: 0.9,
       priceNotes: "From €900",
-      active: false,
     });
     expect(saved.status).toBe(200);
+    expect((await setState("alpha", "inactive")).status).toBe(200);
     expect(await view(saved)).toMatchObject({
       rules: [MX_GOOGLE],
       llmThreshold: 40,
       priorityWeight: 0.9,
       priceNotes: "From €900",
-      active: false,
       pitch: "pitch",
     });
-    expect((await json("PATCH", "/services/nope", { pitch: "x" })).status).toBe(404);
+    expect(await stored("alpha")).toMatchObject({ active: false });
+    expect((await edit("nope", { pitch: "x" })).status).toBe(404);
   });
 
   test("a frozen field re-posted with its stored value is accepted and a reordered targetSignals is refused", async () => {
     await json("POST", "/services", svc("alpha", { targetSignals: ["a", "b"], disqualifiers: [] }));
-    await json("PATCH", "/services/alpha", { active: true });
+    await setState("alpha", "active");
 
-    const same = await json("PATCH", "/services/alpha", {
+    const same = await edit("alpha", {
       ...svc("alpha", { targetSignals: ["a", "b"], name: " Service alpha " }),
       slug: undefined,
+      active: undefined,
       priceNotes: "Saved",
     });
     expect(same.status).toBe(200);
     expect((await view(same)).priceNotes).toBe("Saved");
 
-    const reordered = await json("PATCH", "/services/alpha", {
+    const reordered = await edit("alpha", {
       targetSignals: ["b", "a"],
       disqualifiers: [],
       name: "Other",
@@ -576,8 +607,8 @@ describe("service lifecycle", () => {
 
   test("deleting an activated service is 409 and it stays", async () => {
     await json("POST", "/services", svc("alpha"));
-    await json("PATCH", "/services/alpha", { active: true });
-    await json("PATCH", "/services/alpha", { active: false });
+    await setState("alpha", "active");
+    await setState("alpha", "inactive");
 
     const res = await json("DELETE", "/services/alpha");
 
@@ -592,8 +623,8 @@ describe("service lifecycle", () => {
       await json("POST", "/services", svc(slug, { pitch: "old" }));
 
       const [text, activation] = await Promise.all([
-        json("PATCH", `/services/${slug}`, { pitch: "new" }),
-        json("PATCH", `/services/${slug}`, { active: true }),
+        edit(slug, { pitch: "new" }),
+        setState(slug, "active"),
       ]);
 
       expect(activation.status).toBe(200);
@@ -619,7 +650,7 @@ describe("service lifecycle", () => {
     );
 
     try {
-      const text = json("PATCH", "/services/alpha", { pitch: "new" });
+      const text = edit("alpha", { pitch: "new" });
       await lockWaits(db, 1, text);
       gate.release();
       await gate.done;
@@ -688,7 +719,7 @@ describe("service lifecycle", () => {
 
   test("an import that changes a frozen field of an activated slug is refused whole, naming slug and fields, and writes nothing", async () => {
     await json("POST", "/services", svc("alpha"));
-    await json("PATCH", "/services/alpha", { active: true });
+    await setState("alpha", "active");
     await json("POST", "/services", svc("beta"));
     const before = await db.select().from(services);
 
@@ -713,7 +744,7 @@ describe("service lifecycle", () => {
     expect(await db.select().from(services)).toEqual(before);
   });
 
-  test("an import updates a draft freely", async () => {
+  test("an import updates an unactivated service freely", async () => {
     await json("POST", "/services", svc("alpha"));
 
     const res = await json(
@@ -731,13 +762,13 @@ describe("service lifecycle", () => {
     });
   });
 
-  test("an import activating a draft freezes it", async () => {
+  test("an import activating an unactivated service freezes it", async () => {
     await json("POST", "/services", svc("alpha"));
 
     await json("POST", "/services/import", bundle([svc("alpha", { active: true })]));
 
     expect((await stored("alpha"))?.activatedAt).not.toBeNull();
-    expect((await json("PATCH", "/services/alpha", { pitch: "Changed" })).status).toBe(409);
+    expect((await edit("alpha", { pitch: "Changed" })).status).toBe(409);
   });
 
   test("an import creates a new slug sent active as activated", async () => {
@@ -807,7 +838,7 @@ describe("service activation fits", () => {
       .set({ status: "contacted", userActedAt: new Date() })
       .where(eq(leads.companyId, howard));
 
-    expect((await json("PATCH", "/services/alpha", { active: true })).status).toBe(200);
+    expect((await setState("alpha", "active")).status).toBe(200);
 
     expect(await settle()).toBe(2);
     const alpha = await stored("alpha");
@@ -827,14 +858,30 @@ describe("service activation fits", () => {
     ]);
   });
 
+  test("activating through the state route stamps activatedAt and the rules sweep queues fits", async () => {
+    await json("POST", "/services", svc("alpha", { rules: [MX_GOOGLE], llmThreshold: 25 }));
+    await companyWithMail("loman.example", "Google");
+    expect(await settle()).toBe(0);
+    await db.update(services).set({ rulesUpdatedAt: new Date("2020-01-01T00:00:00Z") });
+
+    const res = await setState("alpha", "active");
+
+    expect(res.status).toBe(200);
+    const view = (await res.json()) as { active: boolean; activatedAt: string | null };
+    expect(view.active).toBe(true);
+    expect(view.activatedAt).toEqual(expect.any(String));
+    expect(await settle()).toBe(1);
+  });
+
   test("a fit queued after activation is service_activated, after a re-activation too, and after a threshold edit is rules_changed", async () => {
     await json("POST", "/services", svc("alpha", { rules: [MX_GOOGLE], llmThreshold: 50 }));
-    await json("PATCH", "/services/alpha", { active: true });
+    await setState("alpha", "active");
     const loman = await companyWithMail("loman.example", "Google");
     await sweepRules(db, new Date());
-    await json("PATCH", "/services/alpha", { active: false });
+    await setState("alpha", "inactive");
     await sweepRules(db, new Date());
-    await json("PATCH", "/services/alpha", { active: true, llmThreshold: 25 });
+    await setState("alpha", "active");
+    await edit("alpha", { llmThreshold: 25 });
     const charley = await companyWithMail("charley.example", "Google");
     expect(await settle()).toBe(2);
     const triggers = async () =>
@@ -849,11 +896,11 @@ describe("service activation fits", () => {
 
   test("lowering an active service's threshold queues fits as rules_changed", async () => {
     await json("POST", "/services", svc("alpha", { rules: [MX_GOOGLE], llmThreshold: 50 }));
-    await json("PATCH", "/services/alpha", { active: true });
+    await setState("alpha", "active");
     const loman = await companyWithMail("loman.example", "Google");
     expect(await settle()).toBe(0);
 
-    await json("PATCH", "/services/alpha", { llmThreshold: 25 });
+    await edit("alpha", { llmThreshold: 25 });
 
     expect(await settle()).toBe(1);
     expect((await fitJobs()).map((j) => (j.payload as QualifyFitPayload).trigger)).toEqual([
@@ -866,7 +913,7 @@ describe("service activation fits", () => {
 
   test("re-activating a service queues nothing for leads that kept their fits", async () => {
     await json("POST", "/services", svc("alpha", { rules: [MX_GOOGLE], llmThreshold: 25 }));
-    await json("PATCH", "/services/alpha", { active: true });
+    await setState("alpha", "active");
     const alpha = await stored("alpha");
     if (!alpha) throw new Error("service missing");
     const loman = await companyWithMail("loman.example", "Google");
@@ -887,9 +934,9 @@ describe("service activation fits", () => {
       ?.fitsCheckedAt;
     expect(checkedAt).not.toBeNull();
 
-    await json("PATCH", "/services/alpha", { active: false });
+    await setState("alpha", "inactive");
     await sweepRules(db, new Date());
-    await json("PATCH", "/services/alpha", { active: true });
+    await setState("alpha", "active");
 
     expect(await settle()).toBe(0);
     expect(await db.select().from(jobs)).toEqual([]);
@@ -921,6 +968,7 @@ describe("service locks", () => {
         db,
         [svc(high.slug, { priceNotes: "High v2" }), svc(low.slug, { priceNotes: "Low v2" })],
         2,
+        { userId: user.id, via: "web" },
         new Date(),
       );
       await lockWaits(db, 1, importing);
@@ -941,5 +989,328 @@ describe("service locks", () => {
     } finally {
       gate.release();
     }
+  });
+});
+
+describe("offer edits", () => {
+  const T0 = new Date("2026-12-03T09:00:00.000Z");
+  const T1 = new Date("2026-12-03T10:00:00.123Z");
+  const T2 = new Date("2026-12-03T11:00:00.456Z");
+  const web = (): Actor => ({ userId: user.id, via: "web" });
+  const { slug: _, active: __, ...ALPHA } = svc("alpha");
+  const create = (actor = web(), now = T0) =>
+    createServiceCommand(db, { slug: "alpha", ...ALPHA }, actor, now);
+  const stored = async () =>
+    (await db.select().from(services).where(eq(services.slug, "alpha")))[0];
+
+  /** The service a write answered with; fails the test on a refusal. */
+  function serviceOf(out: ServiceWrite) {
+    if (!("ok" in out)) throw new Error(`refused: ${out.error}`);
+    return out.service;
+  }
+
+  /** A second team member writing through their own agent. */
+  async function agent() {
+    const other = await signIn("Biff Loman", "biff@loman.example");
+    return { user: other.user, actor: { userId: other.user.id, via: "claude-desktop" } };
+  }
+
+  test("an edit with the current updatedAt saves and returns a new updatedAt with millisecond precision", async () => {
+    await json("POST", "/services", svc("alpha"));
+    await db.update(services).set({ updatedAt: T0 });
+
+    const res = await json("PATCH", "/services/alpha", {
+      pitch: "New pitch",
+      basedOn: T0.toISOString(),
+    });
+
+    expect(res.status).toBe(200);
+    const view = (await res.json()) as { pitch: string; updatedAt: string };
+    expect(view.pitch).toBe("New pitch");
+    expect(view.updatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    expect(view.updatedAt).not.toBe(T0.toISOString());
+    expect((await stored())?.updatedAt.toISOString()).toBe(view.updatedAt);
+  });
+
+  test("an edit based on an older stamp is changed_since naming who, when and via", async () => {
+    await create();
+    const biff = await agent();
+    serviceOf(
+      await editService(db, "alpha", { pitch: "Biff's" }, T0.toISOString(), biff.actor, T1),
+    );
+
+    const res = await json("PATCH", "/services/alpha", {
+      pitch: "Linda's",
+      basedOn: T0.toISOString(),
+    });
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({
+      error: "changed_since",
+      by: { id: biff.user.id, name: "Biff Loman" },
+      at: T1.toISOString(),
+      via: "claude-desktop",
+    });
+    expect((await stored())?.pitch).toBe("Biff's");
+  });
+
+  test("an edit based on a stamp a state change moved is changed_since", async () => {
+    await create();
+    serviceOf(await setServiceState(db, "alpha", "active", web(), T1));
+
+    const out = await editService(db, "alpha", { llmThreshold: 40 }, T0.toISOString(), web(), T2);
+
+    expect(out).toEqual({
+      error: "changed_since",
+      by: { id: user.id, name: user.name },
+      at: T1.toISOString(),
+      via: "web",
+    });
+    expect((await stored())?.llmThreshold).toBe(25);
+  });
+
+  test("re-sending the stored values with an old basedOn is unchanged", async () => {
+    await create();
+    serviceOf(await editService(db, "alpha", { pitch: "New" }, T0.toISOString(), web(), T1));
+
+    const out = await editService(db, "alpha", { pitch: "New" }, T0.toISOString(), web(), T2);
+
+    expect(out).toMatchObject({ ok: true, unchanged: true, rescoring: false });
+    expect(serviceOf(out).updatedAt).toBe(T1.toISOString());
+  });
+
+  test("saving the stored values with the current basedOn is unchanged and keeps updatedAt", async () => {
+    await create();
+
+    const out = await editService(
+      db,
+      "alpha",
+      {
+        name: ALPHA.name,
+        pitch: ALPHA.pitch,
+        targetSignals: ALPHA.targetSignals,
+        priorityWeight: 0.5,
+      },
+      T0.toISOString(),
+      web(),
+      T1,
+    );
+
+    expect(out).toMatchObject({ ok: true, unchanged: true });
+    expect(serviceOf(out).updatedAt).toBe(T0.toISOString());
+    expect((await stored())?.updatedAt).toEqual(T0);
+  });
+
+  test("a frozen field change on an activated service with the current stamp is service_frozen", async () => {
+    await create();
+    serviceOf(await setServiceState(db, "alpha", "active", web(), T1));
+
+    const out = await editService(
+      db,
+      "alpha",
+      { pitch: "Changed", priceNotes: "x" },
+      T1.toISOString(),
+      web(),
+      T2,
+    );
+
+    expect(out).toEqual({ error: "service_frozen", fields: ["pitch"] });
+    expect(await stored()).toMatchObject({ pitch: "pitch", priceNotes: "" });
+  });
+
+  test("a row from before 7a reports changed_since with by null", async () => {
+    await create();
+    await db
+      .update(services)
+      .set({ updatedAt: T1, updatedBy: null, updatedVia: null })
+      .where(eq(services.slug, "alpha"));
+
+    const out = await editService(db, "alpha", { pitch: "New" }, T0.toISOString(), web(), T2);
+
+    expect(out).toEqual({ error: "changed_since", by: null, at: T1.toISOString(), via: null });
+  });
+
+  test("activating twice answers unchanged the second time", async () => {
+    await create();
+
+    const first = await setServiceState(db, "alpha", "active", web(), T1);
+    const second = await setServiceState(db, "alpha", "active", web(), T2);
+
+    expect(first).toMatchObject({ ok: true, unchanged: false, rescoring: true });
+    expect(second).toMatchObject({ ok: true, unchanged: true, rescoring: false });
+    expect(await stored()).toMatchObject({ activatedAt: T1, updatedAt: T1 });
+  });
+
+  test("deleting a missing slug through the command is ok and unchanged", async () => {
+    expect(await setServiceState(db, "nope", "deleted", web(), T1)).toEqual({
+      ok: true,
+      unchanged: true,
+      state: "deleted",
+      service: null,
+      rescoring: false,
+    });
+    expect((await json("DELETE", "/services/nope")).status).toBe(404);
+  });
+
+  test("creating a slug that exists with the same fields is unchanged, with other fields slug_taken", async () => {
+    serviceOf(await create());
+
+    const again = await create(web(), T1);
+    const other = await createServiceCommand(
+      db,
+      { slug: "alpha", ...ALPHA, pitch: "Other" },
+      web(),
+      T1,
+    );
+
+    expect(again).toMatchObject({ ok: true, unchanged: true, rescoring: false });
+    expect(serviceOf(again).updatedAt).toBe(T0.toISOString());
+    expect(other).toEqual({ error: "slug_taken" });
+    expect(await count()).toBe(1);
+  });
+
+  test("a rules edit reports rescoring and a pitch edit on an unactivated service does not", async () => {
+    await create();
+
+    const pitch = await editService(db, "alpha", { pitch: "New" }, T0.toISOString(), web(), T1);
+    const rules = await editService(
+      db,
+      "alpha",
+      { rules: [MX_GOOGLE] },
+      T1.toISOString(),
+      web(),
+      T2,
+    );
+
+    expect(pitch).toMatchObject({ ok: true, unchanged: false, rescoring: false });
+    expect(rules).toMatchObject({ ok: true, unchanged: false, rescoring: true });
+  });
+
+  test("every write records updated_by and updated_via", async () => {
+    const biff = await agent();
+    const who = async () => {
+      const row = await stored();
+      return { by: row?.updatedBy, via: row?.updatedVia };
+    };
+
+    serviceOf(await create(biff.actor));
+    expect(await who()).toEqual({ by: biff.user.id, via: "claude-desktop" });
+
+    await edit("alpha", { pitch: "Web" });
+    expect(await who()).toEqual({ by: user.id, via: "web" });
+
+    serviceOf(await setServiceState(db, "alpha", "active", biff.actor, T1));
+    expect(await who()).toEqual({ by: biff.user.id, via: "claude-desktop" });
+
+    await setState("alpha", "inactive");
+    expect(await who()).toEqual({ by: user.id, via: "web" });
+
+    await importServices(db, [svc("alpha", { priceNotes: "x", pitch: "Web" })], 2, biff.actor, T2);
+    expect(await who()).toEqual({ by: biff.user.id, via: "claude-desktop" });
+
+    await json(
+      "POST",
+      "/services/import",
+      bundle([svc("alpha", { priceNotes: "y", pitch: "Web" })], { version: 2 }),
+    );
+    expect(await who()).toEqual({ by: user.id, via: "web" });
+    const [listed] = (await (await json("GET", "/services")).json()) as {
+      updatedBy: unknown;
+      updatedVia: unknown;
+    }[];
+    expect(listed).toMatchObject({
+      updatedBy: { id: user.id, name: user.name },
+      updatedVia: "web",
+    });
+  });
+
+  test("two edits from one basedOn at once: one saves, the other is changed_since", async () => {
+    await create();
+
+    const gate = await heldTransaction(db, (tx) =>
+      tx.select().from(services).where(eq(services.slug, "alpha")).for("update"),
+    );
+    let outcomes: ServiceWrite[];
+    try {
+      const both = Promise.all([
+        editService(db, "alpha", { pitch: "Linda's" }, T0.toISOString(), web(), T1),
+        editService(db, "alpha", { pitch: "Biff's" }, T0.toISOString(), web(), T2),
+      ]);
+      await lockWaits(db, 2, both);
+      gate.release();
+      await gate.done;
+      outcomes = await both;
+    } finally {
+      gate.release();
+    }
+
+    const saved = outcomes.filter((o) => "ok" in o);
+    const refused = outcomes.filter((o) => "error" in o);
+    expect(saved).toHaveLength(1);
+    expect(refused).toMatchObject([{ error: "changed_since" }]);
+    expect((await stored())?.pitch).toBe(serviceOf(saved[0] as ServiceWrite).pitch);
+  });
+
+  test("an activated service saves a price change sent with its frozen fields unchanged", async () => {
+    await create();
+    serviceOf(await setServiceState(db, "alpha", "active", web(), T1));
+
+    const out = await editService(
+      db,
+      "alpha",
+      { name: ALPHA.name, pitch: ALPHA.pitch, priceNotes: "From 2k" },
+      T1.toISOString(),
+      web(),
+      T2,
+    );
+
+    expect(out).toMatchObject({ ok: true, unchanged: false, service: { priceNotes: "From 2k" } });
+  });
+
+  test("a pitch edit at the clock of an earlier rules change does not report rescoring", async () => {
+    await create();
+    serviceOf(await editService(db, "alpha", { rules: [MX_GOOGLE] }, T0.toISOString(), web(), T1));
+
+    const out = await editService(db, "alpha", { pitch: "New" }, T1.toISOString(), web(), T1);
+
+    expect(out).toMatchObject({ ok: true, unchanged: false, rescoring: false });
+  });
+
+  test("an identical re-import keeps each service's stamp", async () => {
+    await create();
+    serviceOf(await setServiceState(db, "alpha", "active", web(), T1));
+    const biff = await agent();
+
+    await importServices(db, [svc("alpha")], 2, biff.actor, T2);
+
+    expect(await stored()).toMatchObject({ updatedAt: T1, updatedBy: user.id, updatedVia: "web" });
+    await importServices(db, [svc("alpha", { priceNotes: "x" })], 2, biff.actor, T2);
+    expect(await stored()).toMatchObject({ updatedAt: T2, updatedBy: biff.user.id });
+  });
+
+  test("PATCH without basedOn is 400", async () => {
+    await create();
+
+    const res = await json("PATCH", "/services/alpha", { pitch: "New" });
+
+    expect(res.status).toBe(400);
+    expect((await stored())?.pitch).toBe("pitch");
+  });
+
+  test("an exported bundle carries only service fields and imports unchanged", async () => {
+    await create();
+    await setState("alpha", "active");
+    const before = await stored();
+
+    const exported = (await (await json("GET", "/services/export")).json()) as ServicesBundle;
+    expect(Object.keys(exported.services[0] ?? {}).sort()).toEqual(
+      Object.keys(svc("alpha")).sort(),
+    );
+    const res = await json("POST", "/services/import", exported);
+
+    expect(await res.json()).toEqual({ created: 0, updated: 1 });
+    const { updatedAt: _a, ...after } = (await stored()) ?? {};
+    const { updatedAt: _b, ...kept } = before ?? {};
+    expect(after).toEqual(kept);
   });
 });

@@ -22,6 +22,10 @@ const service = (overrides: Partial<ServiceView> = {}): ServiceView => ({
   activatedAt: null,
   rules: [],
   llmThreshold: 25,
+  updatedAt: "2026-12-01T09:30:00.000Z",
+  updatedBy: null,
+  updatedVia: null,
+  profiles: [],
   ...overrides,
 });
 
@@ -180,7 +184,7 @@ describe("rules editor", () => {
     await waitFor(() => expect(fake.services[":slug"].$patch).toHaveBeenCalledTimes(1));
   });
 
-  test("a valid rule saves with the service", async () => {
+  test("a valid rule saves with the service and the updatedAt it loaded as basedOn", async () => {
     const fake = render(service());
     const user = userEvent.setup();
 
@@ -206,8 +210,51 @@ describe("rules editor", () => {
             effect: { points: 10 },
           },
         ],
+        basedOn: "2026-12-01T09:30:00.000Z",
       },
     });
+  });
+
+  test("a changed_since reply on the rules offers Reload, which keeps the typed threshold and focuses the form", async () => {
+    const fresh = service({
+      rules: [smallTeam],
+      updatedAt: "2026-12-02T08:00:00.000Z",
+      updatedBy: { id: "b1ff", name: "Biff Loman" },
+      updatedVia: "claude-desktop",
+    });
+    const base = fakeClient();
+    const fake = {
+      ...base,
+      services: {
+        $get: mock(async () => reply(200, [fresh])),
+        ":slug": {
+          ...base.services[":slug"],
+          $patch: mock(async () =>
+            reply(409, {
+              error: "changed_since",
+              by: { id: "b1ff", name: "Biff Loman" },
+              at: fresh.updatedAt,
+              via: "claude-desktop",
+            }),
+          ),
+        },
+      },
+    };
+    render(service(), fake);
+    const user = userEvent.setup();
+
+    await user.clear(screen.getByLabelText("LLM threshold"));
+    await user.type(screen.getByLabelText("LLM threshold"), "40");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(
+      await screen.findByText(/^Changed by Biff Loman at .+ via claude-desktop$/),
+    ).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Reload" }));
+
+    await waitFor(() => expect(screen.getByRole("group", { name: "Rule 1" })).toBeTruthy());
+    expect((screen.getByLabelText("LLM threshold") as HTMLInputElement).value).toBe("40");
+    expect(screen.queryByRole("button", { name: "Reload" })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByLabelText("LLM threshold"));
   });
 
   test("both example rules pass the checker", async () => {

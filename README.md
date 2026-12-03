@@ -8,7 +8,7 @@ A dashboard and an API drive pull-based workers that do the jobs, here or on oth
 ## Prerequisites
 
 - [mise](https://mise.jdx.dev) (installs the pinned Bun version)
-- Docker (runs Postgres and the object store)
+- Docker (runs Postgres 19 and the object store; the API needs Postgres 18 or later)
 
 ## Run
 
@@ -81,7 +81,7 @@ It prints the new password once and ends that user's sessions; it refuses a disa
 - **Lead** shows one lead's evidence, signals, fit and links, its history of moves and the actions that apply, and its log of entries.
 - **System** shows the backlog of work by pipeline with an estimate of the time left, the issues willy and its workers raised (open and resolved) and the workers.
 - **Insights** shows, for a period, how leads from each source, each pitched service and each signal went on: replies, talks, wins and how fast they closed.
-- **Offer** holds your Services and their rules: drafts, activated services, and a Show inactive switch for deactivated ones.
+- **Offer** holds your Services and their rules: unactivated services, activated services, and a Show inactive switch for deactivated ones.
 - **Settings** holds Sources, Ranking and LLM, Account and team, and Worker tokens (create a token for a worker here, revoke it, and pass it to the worker as `WILLY_WORKER_TOKEN`).
 
 A lead's fit card keeps every fit of its service. Each fit stores what it was made from: the service as it was, the dossier the model saw, the rule result, the model and its options, the exact prompt sent, the prompt version and hash, and the builds of the worker and the API. Older and Newer step through the fits, the card shows "n of N" with the fit's date and why it was made, and a past fit is read-only. A fit that was current when you contacted the lead is marked "current when contacted". A service with rules and no fit yet says "No fits yet". Flagging a signal as wrong, or removing the flag, adds a fit with the new flag set (and, for a signal it cites, the lower or restored score); no fit is ever rewritten. While a fit is queued or running the page refreshes by itself, and a "New fit" chip appears when one lands while you are looking at an older fit. A fit made before fit history reads "from before fit history". `bun run fits:check` reads every stored snapshot and lists the fits whose snapshot does not parse, with the first failing path; it connects with `DATABASE_URL` like the API, writes nothing and exits 1 when any fail.
@@ -181,7 +181,7 @@ bun run m6:backfill -- fits --version <prompt version> [--limit <n>]
 
 ## Qualify & rank
 
-A service is a draft until you first activate it: a draft is fully editable and can be deleted. Activating asks for confirmation and freezes its name, pitch, target signals and disqualifiers; an activated service can then only be deactivated, and Duplicate on its Details tab opens a new draft prefilled from it. A service import is refused when it would change a frozen field. Activating a service, or editing its rules, queues fits for the prospects that now pass.
+A service is unactivated until you first activate it: an unactivated service is fully editable and can be deleted. Activating asks for confirmation and freezes its name, pitch, target signals and disqualifiers; an activated service can then only be deactivated, and Duplicate on its Details tab opens a new unactivated service prefilled from it. A service import is refused when it would change a frozen field. Activating a service, or editing its rules, queues fits for the prospects that now pass.
 
 Each service carries rules (Services, rules editor): a CEL expression over a company's facts and signals, worth points or disqualifying. Rule scores are computed locally for every company and refreshed when its signals change. A company that reaches a service's threshold gets one `qualify_fit` job whose priority is its rule score.
 

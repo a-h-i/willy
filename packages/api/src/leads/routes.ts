@@ -30,10 +30,10 @@ import {
 } from "./actions";
 import {
   DoNotContactPermanentError,
-  DraftServiceError,
   LeadNotFoundError,
   NoChangeError,
   StatusConflictError,
+  UnactivatedServiceError,
   UnknownServiceError,
 } from "./errors";
 import { fitHistory } from "./fit-history";
@@ -276,7 +276,7 @@ export function leadRoutes(
       } catch (err) {
         if (err instanceof LeadNotFoundError) return c.json({ error: "not_found" }, 404);
         if (err instanceof UnknownServiceError) return c.json({ error: "unknown_service" }, 400);
-        if (err instanceof DraftServiceError) {
+        if (err instanceof UnactivatedServiceError) {
           return c.json({ error: "service_not_activated" as const, services: err.slugs }, 400);
         }
         if (err instanceof DoNotContactPermanentError) {

@@ -16,6 +16,10 @@ const service = (overrides: Record<string, unknown> = {}) => ({
   activatedAt: null,
   rules: [],
   llmThreshold: 25,
+  updatedAt: "2026-12-01T09:30:00.000Z",
+  updatedBy: null,
+  updatedVia: null,
+  profiles: [],
   ...overrides,
 });
 
@@ -33,6 +37,7 @@ function fakeServices(overrides: Record<string, unknown> = {}) {
       ":slug": {
         $patch: mock(async () => reply(200, {})),
         $delete: mock(async () => reply(204)),
+        state: { $post: mock(async () => reply(200, {})) },
         rules: { preview: { $post: mock(async () => reply(200, {})) } },
         requalify: { $post: mock(async () => reply(200, { queued: 0, skipped: [] })) },
       },
@@ -110,7 +115,6 @@ describe("services section", () => {
         targetSignals: ["old site", "no cta"],
         disqualifiers: [],
         priorityWeight: 0.5,
-        active: false,
         rules: [],
         llmThreshold: 25,
       },
@@ -235,6 +239,105 @@ describe("services section", () => {
     expect(call.json.targetSignals).toEqual(["no cta", "slow"]);
   });
 
+  test("a service row shows its last change", async () => {
+    const changed = service({
+      updatedBy: { id: "b1ff", name: "Biff Loman" },
+      updatedVia: "claude-desktop",
+    });
+    renderWithClient(
+      <ServicesSection />,
+      fakeServices({ $get: mock(async () => reply(200, [changed])) }),
+    );
+
+    const row = await rowOf("Web design");
+    expect(row.getByText(/^Last changed .+ by Biff Loman via claude-desktop$/)).toBeTruthy();
+  });
+
+  test("the details form sends the updatedAt it loaded as basedOn", async () => {
+    const loaded = activated();
+    const moved = { ...loaded, active: false, updatedAt: "2026-12-02T08:00:00.000Z" };
+    let current = loaded;
+    const fake = fakeServices({
+      $get: mock(async () => reply(200, [current])),
+      ":slug": {
+        $patch: mock(async () => reply(200, current)),
+        $delete: mock(async () => reply(204)),
+        state: {
+          $post: mock(async () => {
+            current = moved;
+            return reply(200, current);
+          }),
+        },
+      },
+    });
+    renderWithClient(<ServicesSection />, fake);
+    const user = userEvent.setup();
+
+    const panel = await startEdit(user, "Web design");
+    await user.click(screen.getByRole("switch", { name: "Active Web design" }));
+    await waitFor(() => expect(fake.services[":slug"].state.$post).toHaveBeenCalledTimes(1));
+    await user.type(panel.getByLabelText("Price notes"), "From 2k");
+    await user.click(panel.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(fake.services[":slug"].$patch).toHaveBeenCalledTimes(1));
+    const [call] = fake.services[":slug"].$patch.mock.calls[0] as unknown as [
+      { json: { basedOn: string } },
+    ];
+    expect(call.json.basedOn).toBe(loaded.updatedAt);
+  });
+
+  test("a changed_since reply names who changed the service and Reload keeps the typed pitch", async () => {
+    const fresh = service({
+      name: "Web studio",
+      updatedAt: "2026-12-02T08:00:00.000Z",
+      updatedBy: { id: "b1ff", name: "Biff Loman" },
+      updatedVia: "claude-desktop",
+    });
+    let current = service();
+    const fake = fakeServices({
+      $get: mock(async () => reply(200, [current])),
+      ":slug": {
+        $patch: mock(async () => {
+          current = fresh;
+          return reply(409, {
+            error: "changed_since",
+            by: { id: "b1ff", name: "Biff Loman" },
+            at: fresh.updatedAt,
+            via: "claude-desktop",
+          });
+        }),
+        $delete: mock(async () => reply(204)),
+      },
+    });
+    renderWithClient(<ServicesSection />, fake);
+    const user = userEvent.setup();
+
+    const panel = await startEdit(user, "Web design");
+    await user.type(panel.getByLabelText("Pitch"), "Typed pitch");
+    await user.click(panel.getByRole("button", { name: "Save" }));
+
+    expect(await panel.findByText(/^Changed by Biff Loman at .+ via claude-desktop$/)).toBeTruthy();
+    await user.click(panel.getByRole("button", { name: "Reload" }));
+
+    await waitFor(() =>
+      expect((panel.getByLabelText("Name") as HTMLInputElement).value).toBe("Web studio"),
+    );
+    expect((panel.getByLabelText("Pitch") as HTMLTextAreaElement).value).toBe("Typed pitch");
+    expect(panel.queryByText(/^Changed by/)).toBeNull();
+    expect(document.activeElement).toBe(panel.getByLabelText("Name"));
+    await user.click(panel.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(fake.services[":slug"].$patch).toHaveBeenCalledTimes(2));
+    const [, [second]] = fake.services[":slug"].$patch.mock.calls as unknown as [
+      unknown,
+      [{ json: { basedOn: string; name: string; pitch: string } }],
+    ];
+    expect(second.json).toMatchObject({
+      basedOn: fresh.updatedAt,
+      name: "Web studio",
+      pitch: "Typed pitch",
+    });
+  });
+
   test("a row shows the slug and priority", async () => {
     const fake = fakeServices({ $get: mock(async () => reply(200, [service()])) });
     renderWithClient(<ServicesSection />, fake);
@@ -244,7 +347,7 @@ describe("services section", () => {
     expect(row.getByText("priority 0.5")).toBeTruthy();
   });
 
-  test("the active switch sends only the active flag", async () => {
+  test("the row switch posts the state route", async () => {
     const fake = fakeServices({ $get: mock(async () => reply(200, [activated()])) });
     renderWithClient(<ServicesSection />, fake);
     const user = userEvent.setup();
@@ -253,10 +356,10 @@ describe("services section", () => {
       (await rowOf("Web design")).getByRole("switch", { name: "Active Web design" }),
     );
 
-    await waitFor(() => expect(fake.services[":slug"].$patch).toHaveBeenCalledTimes(1));
-    expect(fake.services[":slug"].$patch).toHaveBeenCalledWith({
+    await waitFor(() => expect(fake.services[":slug"].state.$post).toHaveBeenCalledTimes(1));
+    expect(fake.services[":slug"].state.$post).toHaveBeenCalledWith({
       param: { slug: "web-design" },
-      json: { active: false },
+      json: { to: "inactive" },
     });
   });
 
@@ -565,6 +668,7 @@ describe("services section", () => {
         targetSignals: svc.targetSignals,
         disqualifiers: svc.disqualifiers,
         priorityWeight: svc.priorityWeight,
+        basedOn: svc.updatedAt,
       },
     });
     await waitFor(() => expect(panel.queryByLabelText("Name")).toBeNull());
@@ -699,7 +803,11 @@ describe("services section", () => {
   test("a failed active toggle shows an error", async () => {
     const fake = fakeServices({
       $get: mock(async () => reply(200, [activated()])),
-      ":slug": { $patch: mock(async () => reply(500, {})), $delete: mock(async () => reply(204)) },
+      ":slug": {
+        $patch: mock(async () => reply(200, {})),
+        $delete: mock(async () => reply(204)),
+        state: { $post: mock(async () => reply(500, {})) },
+      },
     });
     renderWithClient(<ServicesSection />, fake);
     const user = userEvent.setup();
@@ -758,11 +866,14 @@ describe("services section", () => {
     const fake = fakeServices({
       $get: mock(async () => reply(200, [current])),
       ":slug": {
-        $patch: mock(async ({ json }: { json: Partial<typeof current> }) => {
-          current = { ...current, ...json };
-          return reply(200, current);
-        }),
+        $patch: mock(async () => reply(200, current)),
         $delete: mock(async () => reply(204)),
+        state: {
+          $post: mock(async ({ json }: { json: { to: string } }) => {
+            current = { ...current, active: json.to === "active" };
+            return reply(200, current);
+          }),
+        },
       },
     });
     renderWithClient(<ServicesSection />, fake);
@@ -786,9 +897,9 @@ describe("services section", () => {
       (await rowOf("Web design")).getByRole("switch", { name: "Active Web design" }),
     );
     await waitFor(() =>
-      expect(fake.services[":slug"].$patch).toHaveBeenCalledWith({
+      expect(fake.services[":slug"].state.$post).toHaveBeenCalledWith({
         param: { slug: "web-design" },
-        json: { active: false },
+        json: { to: "inactive" },
       }),
     );
     const panel = await openRules(user, "Web design");
@@ -796,9 +907,8 @@ describe("services section", () => {
     await user.click(panel.getByRole("button", { name: "Insert example fact rule" }));
     await user.click(panel.getByRole("button", { name: "Save" }));
 
-    await waitFor(() => expect(fake.services[":slug"].$patch).toHaveBeenCalledTimes(2));
-    const [, second] = fake.services[":slug"].$patch.mock.calls as unknown as [
-      unknown,
+    await waitFor(() => expect(fake.services[":slug"].$patch).toHaveBeenCalledTimes(1));
+    const [second] = fake.services[":slug"].$patch.mock.calls as unknown as [
       [{ json: { rules: unknown[]; llmThreshold: number } }],
     ];
     expect(second[0].json.rules.length).toBe(1);
@@ -864,7 +974,7 @@ describe("services section", () => {
     const withServices = (rows: unknown[]) =>
       fakeServices({ $get: mock(async () => reply(200, rows)) });
 
-    test("a new draft is listed and an inactive activated service is hidden until Show inactive is on", async () => {
+    test("a new unactivated service is listed and an inactive activated service is hidden until Show inactive is on", async () => {
       try {
         localStorage.removeItem("willy.services.showInactive");
       } catch {}
@@ -881,8 +991,8 @@ describe("services section", () => {
       expect(await screen.findByText("Fresh idea")).toBeTruthy();
       expect(screen.getByText("Live one")).toBeTruthy();
       expect(screen.queryByText("Paused one")).toBeNull();
-      expect((await rowOf("Fresh idea")).getByText("Draft")).toBeTruthy();
-      expect((await rowOf("Live one")).queryByText("Draft")).toBeNull();
+      expect((await rowOf("Fresh idea")).getByText("Unactivated service")).toBeTruthy();
+      expect((await rowOf("Live one")).queryByText("Unactivated service")).toBeNull();
 
       await user.click(screen.getByRole("switch", { name: "Show inactive" }));
 
@@ -897,7 +1007,7 @@ describe("services section", () => {
       expect(form.queryByText("Active")).toBeNull();
     });
 
-    test("activating a draft asks first and cancelling sends nothing", async () => {
+    test("activating an unactivated service asks first and cancelling sends nothing", async () => {
       const fake = withServices([service()]);
       renderWithClient(<ServicesSection />, fake);
       const user = userEvent.setup();
@@ -925,9 +1035,9 @@ describe("services section", () => {
       );
 
       await waitFor(() =>
-        expect(fake.services[":slug"].$patch).toHaveBeenCalledWith({
+        expect(fake.services[":slug"].state.$post).toHaveBeenCalledWith({
           param: { slug: "web-design" },
-          json: { active: true },
+          json: { to: "active" },
         }),
       );
     });
@@ -951,7 +1061,7 @@ describe("services section", () => {
       await waitFor(() => expect(fake.services[":slug"].$patch).toHaveBeenCalledTimes(1));
       expect(fake.services[":slug"].$patch).toHaveBeenCalledWith({
         param: { slug: "web-design" },
-        json: { priceNotes: "From 2k", priorityWeight: 0.5 },
+        json: { priceNotes: "From 2k", priorityWeight: 0.5, basedOn: "2026-12-01T09:30:00.000Z" },
       });
     });
 
@@ -993,7 +1103,7 @@ describe("services section", () => {
       expect(form.getByText("old site")).toBeTruthy();
     });
 
-    test("a duplicate is created as a draft with the typed slug and the copied rules and threshold", async () => {
+    test("a duplicate is created unactivated with the typed slug and the copied rules and threshold", async () => {
       const rule = {
         id: "small-team",
         kind: "fact",
@@ -1023,7 +1133,6 @@ describe("services section", () => {
           targetSignals: [],
           disqualifiers: [],
           priorityWeight: 0.5,
-          active: false,
           rules: [rule],
           llmThreshold: 40,
         },
@@ -1117,9 +1226,9 @@ describe("services section", () => {
       expect(details.queryByRole("button", { name: /Delete service/ })).toBeNull();
       await user.click(details.getByRole("button", { name: "Deactivate Web design" }));
       await waitFor(() =>
-        expect(fake.services[":slug"].$patch).toHaveBeenCalledWith({
+        expect(fake.services[":slug"].state.$post).toHaveBeenCalledWith({
           param: { slug: "web-design" },
-          json: { active: false },
+          json: { to: "inactive" },
         }),
       );
 
@@ -1130,7 +1239,7 @@ describe("services section", () => {
       expect(rules.queryByRole("button", { name: /Delete service/ })).toBeNull();
     });
 
-    test("a draft offers Delete in both tabs", async () => {
+    test("an unactivated service offers Delete in both tabs", async () => {
       renderWithClient(<ServicesSection />, withServices([service()]));
       const user = userEvent.setup();
 

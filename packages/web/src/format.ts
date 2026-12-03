@@ -42,3 +42,6 @@ export function fileSize(bytes: number): string {
   if (kb < 1024) return `${kb} KiB`;
   return `${Math.round((bytes / 1_048_576) * 10) / 10} MiB`;
 }
+
+/** A whole number with a space between thousands, "4 000". */
+export const spacedThousands = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
