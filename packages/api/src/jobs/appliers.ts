@@ -63,4 +63,5 @@ export const appliers: Record<JobType, Applier> = {
   wikidata_lookup: applyStep,
   search_tavily: applyStep,
   llm_extract: applyStep,
+  feed_fetch: applyStep,
 };

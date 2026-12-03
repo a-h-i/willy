@@ -219,6 +219,23 @@ describe("pages", () => {
       },
     ]);
   });
+
+  test("enrich_pages returns feed links", async () => {
+    const routes = await siteRoutes();
+    routes["https://acme.example/"] = html(
+      '<html><head><link rel="alternate" type="application/rss+xml" href="/feed.xml"></head><body><p>Acme</p></body></html>',
+    );
+    const one = await enrichPages(payload, ctxOf(router(routes).fetch));
+    expect(one.feeds).toEqual(["https://acme.example/feed.xml"]);
+
+    routes["https://acme.example/"] = html(await fixture("feeds.html"));
+    const many = await enrichPages(payload, ctxOf(router(routes).fetch));
+    expect(many.feeds).toEqual([
+      "https://acme.example/feed.xml",
+      "https://acme.example/atom.xml",
+      ...[2, 3, 4, 5, 6, 7, 8, 9].map((i) => `https://acme.example/feed/${i}.xml`),
+    ]);
+  });
 });
 
 describe("jobs", () => {

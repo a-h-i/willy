@@ -31,6 +31,9 @@ import type { DbOrTx, Tx } from "../jobs/queue";
 import { recordFactsFound } from "../metrics";
 import { markFitsStale } from "../qualify/stale";
 import { getLlmSettings } from "../settings/repo";
+import { followUp } from "./follow-up";
+import { canonical, type StoredSignal, updateProvenance } from "./merge";
+import { mergePosts } from "./posts";
 import { loadResults, putResult } from "./results";
 import { enqueueStep } from "./steps";
 
@@ -425,8 +428,6 @@ function pickFindings(
   return picks;
 }
 
-type StoredSignal = typeof signals.$inferSelect;
-
 function storedAsSignal(s: StoredSignal): FactSignal {
   return {
     type: s.type,
@@ -439,12 +440,16 @@ function storedAsSignal(s: StoredSignal): FactSignal {
   } as FactSignal;
 }
 
-/** JSON with object keys sorted, so a value read back from jsonb compares equal to the one written. */
-function canonical(value: unknown): string {
-  return JSON.stringify(value, (_key, v: unknown) =>
-    v && typeof v === "object" && !Array.isArray(v)
-      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b)))
-      : v,
+/** The leaders' names and roles, folded and sorted, to tell a change of leaders. */
+function leaderSet(list: { type: string; value: unknown }[]): string {
+  return canonical(
+    list
+      .filter((s) => s.type === "leader")
+      .map((s) => {
+        const { name, role } = s.value as { name: string; role: string };
+        return `${name.trim().replace(/\s+/g, " ").toLowerCase()}|${role}`;
+      })
+      .sort(),
   );
 }
 
@@ -454,7 +459,7 @@ function identity(type: string, value: unknown): string {
   return canonical([type, rest]);
 }
 
-/** Re-merges the company's `facts` signals from its stored tier results: a changed value replaces them and marks the fits stale, a changed source updates them in place; stamps `facts` either way. */
+/** Re-merges the company's `facts` signals from its stored tier results: a changed value replaces them and marks the fits stale, and a change of leaders re-merges the posts in a savepoint of its own; a changed source updates them in place; stamps `facts` either way. */
 export async function mergeFacts(
   tx: Tx,
   company: FactsCompany,
@@ -508,33 +513,15 @@ export async function mergeFacts(
       for (const f of found) recordFactsFound(f.type, f.value.provider);
     });
     await markFitsStale(tx, company.id, now);
+    if (leaderSet(stored) !== leaderSet(merged)) {
+      await followUp(tx, ctx, { domain: company.domain, step: "posts" }, async (sp) => {
+        await mergePosts(sp, company, now, ctx);
+      });
+    }
     ctx.logger.debug({ domain: company.domain, outcome: "changed" }, "facts merged");
     return "changed";
   }
-  let outcome: "provenance" | "same" = "same";
-  for (const m of merged) {
-    const key = signalKey(m);
-    const s = storedByKey.get(key);
-    if (!s) continue;
-    const next = {
-      value: m.value,
-      url: m.url,
-      strength: m.strength,
-      evidence: m.evidence ?? null,
-      observedAt: new Date(m.observedAt),
-      jobId: jobIds.get(key) ?? null,
-    };
-    const same =
-      canonical(s.value) === canonical(next.value) &&
-      s.url === next.url &&
-      s.strength === next.strength &&
-      s.evidence === next.evidence &&
-      s.observedAt.getTime() === next.observedAt.getTime() &&
-      s.jobId === next.jobId;
-    if (same) continue;
-    await tx.update(signals).set(next).where(eq(signals.id, s.id));
-    outcome = "provenance";
-  }
+  const outcome = (await updateProvenance(tx, merged, stored, jobIds)) ? "provenance" : "same";
   if (await stampStep(tx, company.id, "facts", now)) await evaluateOrDefer(tx, company, now, ctx);
   ctx.logger.debug({ domain: company.domain, outcome }, "facts merged");
   return outcome;

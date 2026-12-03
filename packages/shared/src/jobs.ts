@@ -2,7 +2,7 @@ import { z } from "zod";
 import { noNul } from "./accounts";
 import type { Capability } from "./capabilities";
 import { CandidateSchema } from "./companies";
-import { ExtractDocumentSchema, OrgDataSchema } from "./findings";
+import { ExtractDocumentSchema, OrgDataSchema, PostItemSchema } from "./findings";
 import { DossierSchema, FitOutputSchema } from "./fits";
 import { ExtractModelSchema, type LlmTask, llmTaskRequirement, ResolvedLlmTaskSchema } from "./llm";
 import { SourceConfigSchemas } from "./plugins";
@@ -81,6 +81,7 @@ export const JOBS = {
         .max(20),
       links: z.object({ careers: z.array(z.string()), github: z.array(z.string()) }),
       orgData: z.array(OrgDataSchema).max(10).default([]),
+      feeds: z.array(z.string()).max(10).default([]),
     }),
     requires: ["tool:httpx", "tool:trafilatura"],
   }),
@@ -196,11 +197,24 @@ export const JOBS = {
     maxAttempts: 3,
     needsOneLlm: true,
   }),
+  feed_fetch: defineJob({
+    type: "feed_fetch",
+    payload: z.object({
+      urls: z.array(z.url()).min(1).max(7),
+      maxFeeds: z.literal(3),
+      maxItems: z.literal(10),
+    }),
+    result: z.object({ items: z.array(PostItemSchema).max(30) }),
+    requires: ["net"],
+    maxAttempts: 3,
+  }),
 };
 
 export type WikidataLookupResult = z.infer<typeof JOBS.wikidata_lookup.result>;
 export type SearchTavilyPayload = z.infer<typeof JOBS.search_tavily.payload>;
 export type SearchTavilyResult = z.infer<typeof JOBS.search_tavily.result>;
+export type FeedFetchPayload = z.infer<typeof JOBS.feed_fetch.payload>;
+export type FeedFetchResult = z.infer<typeof JOBS.feed_fetch.result>;
 export type LlmExtractPayload = z.infer<typeof JOBS.llm_extract.payload>;
 export type LlmExtractResult = z.infer<typeof JOBS.llm_extract.result>;
 

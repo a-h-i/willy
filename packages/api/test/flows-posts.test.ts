@@ -1,0 +1,384 @@
+import { beforeEach, describe, expect, test } from "bun:test";
+import { JOBS, type OrgData, type PostItem, PostsNodeDataSchema } from "@willy/shared";
+import { silentLogger } from "@willy/shared/log";
+import { and, eq } from "drizzle-orm";
+import type { Db } from "../src/db/client";
+import {
+  companies,
+  enrichSteps,
+  fits,
+  flowResults,
+  jobs,
+  leads,
+  services,
+  signalFirstSeen,
+  signals,
+} from "../src/db/schema";
+import { BACKFILL_PRIORITY, backfillRuns } from "../src/flows/backfill";
+import { feedUrls, mergePosts } from "../src/flows/posts";
+import { noIssues } from "../src/issues/record";
+import { enqueue, fail } from "../src/jobs/queue";
+import { createWorkerToken } from "../src/workers/tokens";
+import { claimFor, completeJob, resetDb, testDb } from "./helpers";
+
+let db: Db;
+let workerId: string;
+const t = new Date("2026-12-01T10:00:00.000Z");
+const DAY = 86_400_000;
+const at = (days: number) => new Date(t.getTime() + days * DAY);
+const ABOUT = "https://loman.example/about";
+const GUESSED = [
+  "https://loman.example/feed",
+  "https://loman.example/rss.xml",
+  "https://loman.example/atom.xml",
+  "https://loman.example/blog/feed",
+];
+const ctx = { logger: silentLogger, issues: noIssues, afterCommit: () => {} };
+
+async function createCompany(domain = "loman.example", name = "Loman Brothers") {
+  const [row] = await db.insert(companies).values({ domain, name }).returning();
+  if (!row) throw new Error("company not created");
+  return row;
+}
+
+async function companyRow(id: string) {
+  const [row] = await db.select().from(companies).where(eq(companies.id, id));
+  if (!row) throw new Error("company gone");
+  return row;
+}
+
+/** Queues, claims and completes an `enrich_pages` job for the domain with these feed links and founders. */
+async function completePages(
+  domain: string,
+  now: Date,
+  { feeds = [], founders = [] }: { feeds?: string[]; founders?: string[] } = {},
+) {
+  await enqueue(
+    db,
+    "enrich_pages",
+    { domain, baseUrl: `https://${domain}/` },
+    { now, idempotencyKey: `enrich:pages:${domain}` },
+  );
+  const [job] = await claimFor(db, workerId, [...JOBS.enrich_pages.requires], 1, 60, { now });
+  if (!job) throw new Error("pages not claimed");
+  const orgData: OrgData[] = founders.length > 0 ? [{ url: ABOUT, founders }] : [];
+  const result = {
+    signals: [],
+    pages: [{ url: ABOUT, kind: "about", text: "Loman Brothers sells to New England." }],
+    links: { careers: [], github: [] },
+    orgData,
+    feeds,
+  };
+  expect(await completeJob(db, job, result, { now })).toBe("ok");
+}
+
+const feedJobs = () => db.select().from(jobs).where(eq(jobs.type, "feed_fetch"));
+
+/** Claims and completes the queued `feed_fetch` step with these items. */
+async function completeFeeds(items: PostItem[], now: Date) {
+  const [job] = await claimFor(db, workerId, [...JOBS.feed_fetch.requires], 1, 60, { now });
+  if (!job) throw new Error("feeds step not claimed");
+  expect(await completeJob(db, job, { items }, { now })).toBe("ok");
+  return job.id;
+}
+
+function item(n: number, fields: Partial<PostItem> = {}): PostItem {
+  return {
+    url: `https://loman.example/blog/${n}`,
+    title: `Post ${n}`,
+    text: `Text of post ${n}`,
+    publishedAt: at(-n).toISOString(),
+    platform: "blog",
+    companyFeed: true,
+    ...fields,
+  };
+}
+
+async function postSignals(companyId: string) {
+  return db
+    .select()
+    .from(signals)
+    .where(and(eq(signals.companyId, companyId), eq(signals.type, "post")))
+    .orderBy(signals.url);
+}
+
+async function stamp(companyId: string) {
+  const [row] = await db
+    .select()
+    .from(enrichSteps)
+    .where(and(eq(enrichSteps.companyId, companyId), eq(enrichSteps.step, "posts")));
+  return row?.completedAt;
+}
+
+beforeEach(async () => {
+  db = await testDb();
+  await resetDb(db);
+  workerId = (await createWorkerToken(db, "w1")).id;
+});
+
+describe("posts flow: queueing the feeds step", () => {
+  test("a run queues the feeds step with the site's feed links, or the four guessed paths on https://<domain> when there are none", async () => {
+    const loman = await createCompany();
+    const biff = await createCompany("biff.example", "Biff Sports");
+    await completePages("loman.example", t, {
+      feeds: [
+        "https://www.linkedin.com/company/loman/feed",
+        "https://loman.example/feed.xml",
+        "ftp://loman.example/feed.xml",
+        "https://blog.loman.example/atom.xml",
+      ],
+    });
+    await completePages("biff.example", t);
+
+    const byCompany = Object.fromEntries((await feedJobs()).map((j) => [j.companyId, j]));
+    expect(byCompany[loman.id]).toMatchObject({
+      status: "queued",
+      flowNode: "feeds",
+      idempotencyKey: "flow:feeds:loman.example",
+      priority: 0,
+      payload: {
+        urls: ["https://loman.example/feed.xml", "https://blog.loman.example/atom.xml"],
+        maxFeeds: 3,
+        maxItems: 10,
+      },
+    });
+    expect(byCompany[biff.id]?.payload).toEqual({
+      urls: GUESSED.map((u) => u.replace("loman", "biff")),
+      maxFeeds: 3,
+      maxItems: 10,
+    });
+  });
+
+  test("a site with 12 feed links still completes pages and queues one feeds step", async () => {
+    const loman = await createCompany();
+    // The worker cuts the 12 links it found to 10.
+    const feeds = Array.from({ length: 10 }, (_, i) => `https://loman.example/feed/${i}.xml`);
+    await completePages("loman.example", t, { feeds });
+
+    expect((await companyRow(loman.id)).siteData?.feeds).toEqual(feeds);
+    const steps = await feedJobs();
+    expect(steps).toHaveLength(1);
+    expect(steps[0]?.payload).toMatchObject({ urls: feeds.slice(0, 3) });
+  });
+
+  test("feedUrls drops x.com and twitter.com links, and over-long or broken ones", () => {
+    const siteData = {
+      orgData: [],
+      feeds: [
+        "https://x.com/loman/rss",
+        "https://mobile.twitter.com/loman/rss",
+        `https://loman.example/${"a".repeat(2100)}`,
+        "not a url",
+      ],
+    };
+    expect(feedUrls(siteData, "loman.example")).toEqual(GUESSED);
+    expect(feedUrls(null, "loman.example")).toEqual(GUESSED);
+  });
+
+  test("a backfilled run queues the feeds step after live steps", async () => {
+    const loman = await createCompany();
+    await db.insert(enrichSteps).values({ companyId: loman.id, step: "pages", completedAt: t });
+
+    await backfillRuns(db, t, 10);
+
+    expect(await feedJobs()).toMatchObject([
+      { companyId: loman.id, priority: BACKFILL_PRIORITY, payload: { urls: GUESSED } },
+    ]);
+  });
+});
+
+describe("posts flow: the merge", () => {
+  test("feeds landing stores at most 20 posts of the last 12 months, newest first, and stamps posts", async () => {
+    const loman = await createCompany();
+    await completePages("loman.example", t);
+    const old = [400, 500, 366].map((n) => item(n));
+    const recent = Array.from({ length: 24 }, (_, i) => item(i + 1));
+    const undated = [item(900, { publishedAt: undefined }), item(901, { publishedAt: undefined })];
+    const duplicate = item(1, { title: "Post 1 again", publishedAt: at(-1.5).toISOString() });
+    const jobId = await completeFeeds([...old, duplicate, ...undated, ...recent], at(1));
+
+    const posts = await postSignals(loman.id);
+    expect(posts.map((p) => p.url).sort()).toEqual(
+      Array.from({ length: 20 }, (_, i) => `https://loman.example/blog/${i + 1}`).sort(),
+    );
+    const first = posts.find((p) => p.url.endsWith("/blog/1"));
+    expect(first).toMatchObject({
+      step: "posts",
+      key: "post:https://loman.example/blog/1",
+      jobId,
+      evidence: "Text of post 1",
+      observedAt: at(-1),
+      value: {
+        platform: "blog",
+        title: "Post 1",
+        role: "company",
+        publishedAt: at(-1).toISOString(),
+      },
+    });
+    expect(await stamp(loman.id)).toEqual(at(1));
+    const [row] = await db.select().from(flowResults).where(eq(flowResults.node, "feeds"));
+    expect(PostsNodeDataSchema.parse(row?.data).items).toHaveLength(30);
+  });
+
+  test("posts older than 12 months are left out and undated ones kept after the dated ones", async () => {
+    const loman = await createCompany();
+    await completePages("loman.example", t);
+    await completeFeeds([item(900, { publishedAt: undefined }), item(400), item(3)], at(1));
+
+    const posts = await postSignals(loman.id);
+    expect(posts.map((p) => [p.url, p.observedAt])).toEqual([
+      ["https://loman.example/blog/3", at(-3)],
+      ["https://loman.example/blog/900", at(1)],
+    ]);
+  });
+
+  test("a post by a known founder is medium with role founder, a company item without author is company, anything else unknown and weak", async () => {
+    const loman = await createCompany();
+    await completePages("loman.example", t, { founders: ["Willy Loman"] });
+    await completeFeeds(
+      [
+        item(1, { author: "  willy   LOMAN " }),
+        item(2),
+        item(3, { author: "Charley" }),
+        item(4, { companyFeed: false }),
+      ],
+      at(1),
+    );
+
+    const byUrl = Object.fromEntries((await postSignals(loman.id)).map((p) => [p.url, p]));
+    const of = (n: number) => byUrl[`https://loman.example/blog/${n}`];
+    expect(of(1)).toMatchObject({ strength: "medium", value: { role: "founder" } });
+    expect(of(2)).toMatchObject({ strength: "weak", value: { role: "company" } });
+    expect(of(3)).toMatchObject({ strength: "weak", value: { role: "unknown" } });
+    expect(of(4)).toMatchObject({ strength: "weak", value: { role: "unknown" } });
+  });
+
+  test("leaders arriving after the posts re-run the merge and the role appears", async () => {
+    const loman = await createCompany();
+    await completePages("loman.example", t);
+    await completeFeeds([item(1, { author: "Willy Loman" })], at(1));
+    expect((await postSignals(loman.id))[0]).toMatchObject({
+      strength: "weak",
+      value: { role: "unknown" },
+    });
+
+    await completePages("loman.example", at(2), { founders: ["Willy Loman"] });
+
+    expect((await postSignals(loman.id))[0]).toMatchObject({
+      strength: "medium",
+      value: { role: "founder", author: "Willy Loman" },
+    });
+    expect(await stamp(loman.id)).toEqual(at(1));
+  });
+
+  test("leaders arriving before any posts node landed do not stamp posts", async () => {
+    const loman = await createCompany();
+    await completePages("loman.example", t, { founders: ["Willy Loman"] });
+
+    expect(await stamp(loman.id)).toBeUndefined();
+    expect(await postSignals(loman.id)).toEqual([]);
+  });
+
+  test("a post is first seen on its publication date", async () => {
+    const loman = await createCompany();
+    await completePages("loman.example", t);
+    await completeFeeds([item(200)], at(1));
+
+    const [seen] = await db
+      .select()
+      .from(signalFirstSeen)
+      .where(eq(signalFirstSeen.companyId, loman.id));
+    expect(seen).toMatchObject({
+      key: "post:https://loman.example/blog/200",
+      firstSeenAt: at(-200),
+    });
+  });
+
+  test("a changed posts merge marks a prospect's fit stale, and a same re-merge does not", async () => {
+    const loman = await createCompany();
+    await completePages("loman.example", t);
+    const [service] = await db
+      .insert(services)
+      .values({ slug: "mail", name: "Mail", pitch: "", priorityWeight: 1, active: true, rules: [] })
+      .returning({ id: services.id });
+    if (!service) throw new Error("service not created");
+    await db
+      .insert(leads)
+      .values({ companyId: loman.id, status: "new", statusAt: t })
+      .onConflictDoNothing();
+    await db.insert(fits).values({
+      companyId: loman.id,
+      serviceId: service.id,
+      score: 72,
+      rationale: [],
+      disqualifiers: [],
+      citations: [],
+      ruleScore: 30,
+      model: "qwen3:32b",
+      promptVersion: "qualify-v1",
+      createdAt: t,
+    });
+    const seq = (await companyRow(loman.id)).mergeSeq;
+
+    await completeFeeds([item(1)], at(1));
+
+    const [fit] = await db.select().from(fits).where(eq(fits.companyId, loman.id));
+    expect(fit?.staleAt).toEqual(at(1));
+    expect((await companyRow(loman.id)).mergeSeq).toBe(seq + 1);
+    const again = await db.transaction((tx) => mergePosts(tx, loman, at(2), ctx));
+    expect(again).toBe("same");
+    expect((await companyRow(loman.id)).mergeSeq).toBe(seq + 1);
+  });
+
+  test("a feeds step that fails every attempt leaves the stored posts as they were", async () => {
+    const loman = await createCompany();
+    await completePages("loman.example", t);
+    await completeFeeds([item(1), item(2)], at(1));
+    const before = await postSignals(loman.id);
+
+    await completePages("loman.example", at(95));
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const now = at(95 + attempt);
+      const [job] = await claimFor(db, workerId, [...JOBS.feed_fetch.requires], 1, 60, { now });
+      if (!job) throw new Error("feeds step not claimed");
+      await fail(db, job.id, job.leaseToken, "every feed failed", { now });
+    }
+
+    expect((await feedJobs()).map((j) => j.status).sort()).toEqual(["done", "failed"]);
+    expect(await postSignals(loman.id)).toEqual(before);
+    expect(await stamp(loman.id)).toEqual(at(1));
+  });
+
+  test("a post dated in the future counts as published now", async () => {
+    const loman = await createCompany();
+    await completePages("loman.example", t);
+    await completeFeeds([item(-400)], at(1));
+
+    const [post] = await postSignals(loman.id);
+    expect(post).toMatchObject({
+      observedAt: at(1),
+      value: { publishedAt: at(1).toISOString() },
+    });
+  });
+
+  test("a future-dated post re-merged later is unchanged and marks no fit stale", async () => {
+    const loman = await createCompany();
+    await completePages("loman.example", t);
+    await completeFeeds([item(-400)], at(1));
+    const seq = (await companyRow(loman.id)).mergeSeq;
+
+    const again = await db.transaction((tx) => mergePosts(tx, loman, at(5), ctx));
+
+    expect(again).toBe("same");
+    expect((await companyRow(loman.id)).mergeSeq).toBe(seq);
+  });
+
+  test("a feeds landing with nothing found still stamps posts", async () => {
+    const loman = await createCompany();
+    await completePages("loman.example", t);
+    await completeFeeds([], at(1));
+
+    expect(await stamp(loman.id)).toEqual(at(1));
+    expect(await postSignals(loman.id)).toEqual([]);
+  });
+});

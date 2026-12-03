@@ -43,3 +43,28 @@ export function extractLinks(html: string, baseUrl: string): Link[] {
   }
   return links;
 }
+
+const FEED_TYPES = /^application\/(rss|atom)\+xml$/i;
+
+/** Absolute http(s) URLs of a page's `<link rel="alternate">` tags of type RSS or Atom, in page order. */
+export function extractFeedLinks(html: string, baseUrl: string): string[] {
+  const feeds: string[] = [];
+  for (const m of html.matchAll(/<link\s[^>]*>/gi)) {
+    const tag = m[0];
+    const attr = (name: string) => {
+      const a = new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, "i").exec(
+        tag,
+      );
+      return a ? decodeEntities(a[1] ?? a[2] ?? a[3] ?? "").trim() : undefined;
+    };
+    const rel = attr("rel")?.toLowerCase().split(/\s+/) ?? [];
+    if (!rel.includes("alternate") || !FEED_TYPES.test(attr("type") ?? "")) continue;
+    try {
+      const url = new URL(attr("href") ?? "", baseUrl);
+      if (url.protocol !== "http:" && url.protocol !== "https:") continue;
+      url.hash = "";
+      feeds.push(url.href);
+    } catch {}
+  }
+  return feeds;
+}

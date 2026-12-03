@@ -79,7 +79,7 @@ function group<T>(rows: T[], keyOf: (row: T) => string): Map<string, T[]> {
 export async function loadCompanies(db: DbOrTx, ids?: string[]): Promise<CompanyData[]> {
   if (ids?.length === 0) return [];
   const scoped = (column: PgColumn) => (ids ? inArray(column, ids) : undefined);
-  const [rows, results, currentFits, flags, firstSeen, links, factRows] = await Promise.all([
+  const [rows, results, currentFits, flags, firstSeen, links, factRows, posts] = await Promise.all([
     db
       .select({ company: companies, lead: leads })
       .from(companies)
@@ -115,12 +115,38 @@ export async function loadCompanies(db: DbOrTx, ids?: string[]): Promise<Company
         ),
       )
       .orderBy(asc(signals.key), desc(signals.observedAt)),
+    db
+      .select({
+        companyId: signals.companyId,
+        key: signals.key,
+        publishedAt: sql<string>`${signals.value}->>'publishedAt'`,
+      })
+      .from(signals)
+      .where(
+        and(
+          scoped(signals.companyId),
+          eq(signals.type, "post"),
+          isNotNull(signals.key),
+          sql`${signals.value} ? 'publishedAt'`,
+        ),
+      ),
   ]);
   const factsBy = group(factRows, (r) => r.companyId);
   const resultsBy = group(results, (r) => r.companyId);
   const fitsBy = group(currentFits, (f) => f.companyId);
   const flagsBy = group(flags, (f) => f.companyId);
-  const seenBy = group(firstSeen, (f) => f.companyId);
+  // A post's publication date comes after its first-seen row, so it wins in the map below.
+  const seenBy = group(
+    [
+      ...firstSeen,
+      ...posts.map((p) => ({
+        companyId: p.companyId,
+        key: p.key as string,
+        firstSeenAt: new Date(p.publishedAt),
+      })),
+    ],
+    (f) => f.companyId,
+  );
   const linksBy = group(links, (l) => l.companyId);
   return rows.map(({ company, lead }) => ({
     id: company.id,
@@ -149,7 +175,7 @@ export function snapshotOf(fit: FitRow, key: string): CitationSnapshot | undefin
   return fit.citations.find((c) => c.key === key);
 }
 
-/** When a cited or matched key was first seen: the first-seen table, else the fit snapshot's observation. */
+/** When a cited or matched key was first seen: a post's publication date or the first-seen table, else the fit snapshot's observation. */
 function firstSeenOf(data: CompanyData, fit: FitRow | undefined, key: string): Date | undefined {
   const seen = data.firstSeen.get(key);
   if (seen) return seen;
@@ -188,7 +214,7 @@ export async function attachLabels(db: DbOrTx, list: CompanyData[]): Promise<voi
 function signalLabel(s: { type: string; value: unknown }): string {
   const type = s.type.replace(/_/g, " ");
   const value = s.value as Record<string, unknown>;
-  if (s.type === "job_post") return `${type} '${String(value.title)}'`;
+  if (s.type === "job_post" || s.type === "post") return `${type} '${String(value.title)}'`;
   const name = Object.values(value).find((v) => typeof v === "string");
   return name ? `${type} ${name}` : type;
 }

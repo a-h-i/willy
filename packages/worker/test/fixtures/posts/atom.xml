@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Loman Brothers engineering</title>
+  <link href="https://acme.example/eng" rel="alternate"/>
+  <link href="https://acme.example/eng/atom.xml" rel="self"/>
+  <updated>2026-11-20T12:00:00Z</updated>
+  <entry>
+    <title type="html">Boston &lt;em&gt;rollout&lt;/em&gt;</title>
+    <link rel="self" href="https://acme.example/eng/boston.atom"/>
+    <link rel="alternate" type="text/html" href="https://acme.example/eng/boston"/>
+    <id>tag:acme.example,2026:boston</id>
+    <author><name>Happy Loman</name><email>happy@acme.example</email></author>
+    <published>2026-11-20T12:00:00Z</published>
+    <updated>2026-11-21T08:00:00Z</updated>
+    <content type="html">&lt;p&gt;Selling is about the smile and the shoeshine. Selling is about the smile and the shoeshine. Selling is about the smile and the shoeshine. Selling is about the smile and the shoeshine. Selling is about the smile and the shoeshine. Selling is about the smile and the shoeshine. Selling is about the smile and the shoeshine. Selling is about the smile and the shoeshine. Selling is about the smile and the shoeshine. Selling is about the smile and the shoeshine. Selling is about the smile and the shoeshine. Selling is about the smile and the shoeshine. Selling is about the smile and the shoeshine. Selling is about the smile and the shoeshine. Selling is about the smile and the shoeshine. Selling is about the smile and the shoeshine. Selling is about the smile and the shoeshine. Selling is about the smile and the shoeshine. Selling is about the smile and the shoeshine. Selling is about the smile and the shoeshine.&lt;/p&gt;</content>
+  </entry>
+  <entry>
+    <title>Notes from the road</title>
+    <link href="/eng/road"/>
+    <id>tag:acme.example,2026:road</id>
+    <updated>2026-06-01T10:00:00+02:00</updated>
+    <summary>Short summary.</summary>
+  </entry>
+</feed>

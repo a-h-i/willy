@@ -6,6 +6,7 @@ import { companies, enrichSteps } from "../db/schema";
 import { errorMessage, issueRecorder } from "../issues/record";
 import { type AfterCommit, type ApplyContext, runAfterCommit } from "../jobs/appliers";
 import { landSite, queueFactsSteps, startFacts } from "./facts";
+import { queuePostsSteps } from "./posts";
 
 /** True for a company stamped past `pages` that has never had a facts run. */
 const unstarted = and(
@@ -61,6 +62,7 @@ export async function backfillRuns(
         if (!company || !(await startFacts(tx, company, now, ctx))) return false;
         await landSite(tx, company, now, ctx);
         await queueFactsSteps(tx, company, now, ctx, BACKFILL_PRIORITY);
+        await queuePostsSteps(tx, company, now, BACKFILL_PRIORITY);
         logger.debug({ domain: company.domain }, "facts run backfilled");
         return true;
       });

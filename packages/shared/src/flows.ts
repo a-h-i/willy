@@ -12,7 +12,10 @@ export const FACTS_TIERS = [
 /** Every node of the facts flow. */
 export const FACTS_NODES = [...FACTS_TIERS, "search"] as const;
 
-export type FlowNode = (typeof FACTS_NODES)[number];
+/** Every node of the posts flow. */
+export const POSTS_NODES = ["feeds"] as const;
+
+export type FlowNode = (typeof FACTS_NODES)[number] | (typeof POSTS_NODES)[number];
 
 /** The fact kinds a run looks for. */
 export const CORE_KINDS = ["team_size", "headquarters", "founded"] as const;

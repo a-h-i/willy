@@ -5,7 +5,7 @@ import { type FetchCtx, fetchFollowing, sameSite } from "../../net/web";
 import type { ToolCtx } from "../../tools/ctx";
 import { ToolError } from "../../tools/spawn";
 import { trafilatura } from "../../tools/trafilatura";
-import { extractLinks, type Link } from "../html";
+import { extractFeedLinks, extractLinks, type Link } from "../html";
 import { orgDataOf } from "../jsonld";
 import { stamper } from "./common";
 import { neverFetched, normalizeUrl, sitemapCandidates } from "./sitemap";
@@ -17,6 +17,8 @@ const MAX_PAGES = 10;
 const MAX_SITEMAP_PAGES = 10;
 const MAX_SITEMAP_ATTEMPTS = 20;
 const MAX_ORG_DATA = 10;
+const MAX_FEEDS = 10;
+const MAX_URL = 2000;
 const HTML = /^(text\/html|application\/xhtml\+xml)\b/i;
 const MAX_TEXT = 50_000;
 const MAX_LINK_TEXT = 40;
@@ -91,7 +93,7 @@ const githubOrg = (url: URL): string | undefined => {
 
 const unique = (values: string[]) => [...new Set(values)];
 
-/** Fetches a company's key pages politely and returns their text, page signals, careers and GitHub links and the organizations their JSON-LD describes. */
+/** Fetches a company's key pages politely and returns their text, page signals, careers and GitHub links, feed links and the organizations their JSON-LD describes. */
 export async function enrichPages(
   payload: z.infer<Job["payload"]>,
   ctx: PagesCtx,
@@ -102,6 +104,7 @@ export async function enrichPages(
   const allLinks: Link[] = [];
   const careersPages: string[] = [];
   const orgData: z.infer<Job["result"]>["orgData"] = [];
+  const feeds: string[] = [];
 
   const guard = async (url: string) => {
     if (neverFetched(url)) return false;
@@ -138,6 +141,7 @@ export async function enrichPages(
     attempted.add(normalizeUrl(res.url));
     const links = extractLinks(res.text, res.url);
     orgData.push(...orgDataOf(res.text, res.url));
+    feeds.push(...extractFeedLinks(res.text, res.url));
     try {
       const { title, text } = await trafilatura(res.text, ctx);
       pages.push({ url: res.url, kind, text: text.slice(0, MAX_TEXT) });
@@ -184,5 +188,8 @@ export async function enrichPages(
     pages,
     links: { careers: unique(careers), github: unique(github) },
     orgData: orgData.slice(0, MAX_ORG_DATA),
+    feeds: unique(feeds)
+      .filter((url) => url.length <= MAX_URL && !neverFetched(url))
+      .slice(0, MAX_FEEDS),
   });
 }

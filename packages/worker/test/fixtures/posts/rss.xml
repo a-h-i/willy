@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+  <channel>
+    <title>Loman Brothers blog</title>
+    <link>https://acme.example/blog</link>
+    <description>News from the road</description>
+    <item>
+      <title>Territory &amp; New England: what we learned</title>
+      <link>https://acme.example/blog/new-england</link>
+      <dc:creator><![CDATA[Willy Loman]]></dc:creator>
+      <pubDate>Tue, 10 Nov 2026 09:30:00 GMT</pubDate>
+      <description><![CDATA[<p>Selling is about the smile and the shoeshine. Selling is about the smile and the shoeshine. Selling is about the smile and the shoeshine. Selling is about the smile and the shoeshine. Selling is about the smile and the shoeshine. Selling is about the smile and the shoeshine. Selling is about the smile and the shoeshine. Selling is about the smile and the shoeshine. Selling is about the smile and the shoeshine. Selling is about the smile and the shoeshine. Selling is about the smile and the shoeshine. Selling is about the smile and the shoeshine. Selling is about the smile and the shoeshine. Selling is about the smile and the shoeshine. Selling is about the smile and the shoeshine. Selling is about the smile and the shoeshine. Selling is about the smile and the shoeshine. Selling is about the smile and the shoeshine. Selling is about the smile and the shoeshine. Selling is about the smile and the shoeshine.</p>]]></description>
+    </item>
+    <item>
+      <title>Ninety-seven dollars a week</title>
+      <link>/blog/salary</link>
+      <author>biff@acme.example (Biff Loman)</author>
+      <pubDate>Mon, 02 Mar 2026 08:00:00 +0000</pubDate>
+      <description>&lt;p&gt;A short note on pay.&lt;/p&gt;</description>
+    </item>
+    <item>
+      <title>Undated note</title>
+      <link>https://acme.example/blog/undated</link>
+      <description>No date on this one.</description>
+    </item>
+    <item>
+      <title>No link here</title>
+      <description>Dropped: an item needs its own URL.</description>
+    </item>
+  </channel>
+</rss>

@@ -313,6 +313,47 @@ describe("getLead", () => {
     expect(f?.reason).toBe("job post 'Salesman' first seen 40 days ago");
   });
 
+  test("a post counts from its publication date, so an old post is not fresh evidence", async () => {
+    const svc = await createService("web");
+    const post = (title: string, days: number) =>
+      sig({
+        step: "posts",
+        type: "post",
+        url: `https://loman.example/blog/${days}`,
+        observedAt: daysAgo(days).toISOString(),
+        value: {
+          platform: "blog",
+          title,
+          role: "company",
+          publishedAt: daysAgo(days).toISOString(),
+        },
+      });
+    const old = post("On the road", 300);
+    const c = await company("loman.example", [
+      { signal: MX, firstSeenAt: daysAgo(200) },
+      { signal: old, firstSeenAt: now },
+    ]);
+    await insertFit(c.id, svc, {
+      rationale: [{ text: "Blogs", citationKeys: [MX_KEY, signalKey(old)] }],
+      citations: [snapshot(MX), snapshot(old)],
+    });
+    expect(await freshnessOf(c.id)).toMatchObject({
+      value: 0.5,
+      reason: "mx provider Google first seen 200 days ago",
+    });
+
+    const recent = post("Back in Boston", 10);
+    const d = await company("biff.example", [
+      { signal: MX, firstSeenAt: daysAgo(200) },
+      { signal: recent, firstSeenAt: now },
+    ]);
+    await insertFit(d.id, svc, {
+      rationale: [{ text: "Blogs", citationKeys: [MX_KEY, signalKey(recent)] }],
+      citations: [snapshot(MX), snapshot(recent)],
+    });
+    expect((await freshnessOf(d.id))?.reason).toBe("post 'Back in Boston' first seen 10 days ago");
+  });
+
   test("a fit citing only facts has no dated evidence", async () => {
     const svc = await createService("web", [SMALL_TEAM]);
     const team = sig({

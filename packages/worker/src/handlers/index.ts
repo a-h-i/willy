@@ -9,6 +9,7 @@ import { enrichJobs } from "../plugins/enrich/jobs";
 import { enrichPages } from "../plugins/enrich/pages";
 import { enrichSubdomains } from "../plugins/enrich/subdomains";
 import { createTavilyLimiter, tavilySearch } from "../search/tavily";
+import { feedFetch } from "../steps/feed-fetch";
 import { createLlmExtract } from "../steps/llm-extract";
 import { wikidataLookup } from "../steps/wikidata";
 import { ping } from "./ping";
@@ -31,6 +32,7 @@ export const handlers: Handlers = {
   enrich_pages: enrichPages,
   enrich_jobs: enrichJobs,
   enrich_github: enrichGithub,
+  feed_fetch: feedFetch,
 };
 
 /** Handlers of the flow steps, which report quota through the worker's cooldowns; `search_tavily` only with a Tavily token, `llm_extract` only with model providers. */

@@ -11,6 +11,8 @@ export type RobotsRules = Rule[] | "allow-all" | "deny-all";
 interface Robots {
   rules: RobotsRules;
   sitemaps: string[];
+  /** robots.txt could not be read (an error, 5xx or 429), so every path is denied. */
+  unavailable?: boolean;
 }
 
 /** The URLs of the `Sitemap:` lines, which apply whatever the user-agent groups say. */
@@ -89,13 +91,15 @@ async function loadRobots(origin: string, ctx: FetchCtx): Promise<Robots> {
   try {
     const res = await fetchFollowing(`${origin}/robots.txt`, ctx);
     if (!res) return { rules: "deny-all", sitemaps: [] };
-    if (res.status >= 500 || res.status === 429) return { rules: "deny-all", sitemaps: [] };
+    if (res.status >= 500 || res.status === 429) {
+      return { rules: "deny-all", sitemaps: [], unavailable: true };
+    }
     if (!res.ok) return { rules: "allow-all", sitemaps: [] };
     return { rules: parseRobots(res.text), sitemaps: parseSitemaps(res.text) };
   } catch (err) {
     ctx.signal.throwIfAborted();
     ctx.log(`robots.txt for ${origin} unavailable: ${err instanceof Error ? err.message : err}`);
-    return { rules: "deny-all", sitemaps: [] };
+    return { rules: "deny-all", sitemaps: [], unavailable: true };
   }
 }
 
@@ -125,4 +129,9 @@ export async function robotsAllows(baseUrl: string, path: string, ctx: FetchCtx)
   if (rules === "allow-all") return true;
   if (rules === "deny-all") return false;
   return ruleAllows(rules, path);
+}
+
+/** True when robots.txt on the site's origin could not be read, as opposed to read and disallowing. */
+export async function robotsUnavailable(baseUrl: string, ctx: FetchCtx): Promise<boolean> {
+  return (await robotsOf(baseUrl, ctx)).unavailable === true;
 }

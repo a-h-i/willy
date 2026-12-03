@@ -1260,7 +1260,7 @@ describe("facts flow: a failing follow-up", () => {
     expect(stored.map((s) => s.type)).toEqual(["page"]);
     const row = await companyRow(fault.id);
     expect(row.flowsRunAt).toBeNull();
-    expect(row.siteData).toEqual({ orgData: [FULL] });
+    expect(row.siteData).toEqual({ orgData: [FULL], feeds: [] });
     const recorded = await db.select().from(issues);
     expect(recorded).toMatchObject([
       {

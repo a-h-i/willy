@@ -10,10 +10,12 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../db/client";
 import { companies, jobs } from "../db/schema";
+import { evaluateOrDefer, stampStep } from "../enrich/appliers";
 import type { AppliedJob, Applier, ApplyContext } from "../jobs/appliers";
 import { type DbOrTx, enqueueOnce, type StepJob, stripNul, type Tx } from "../jobs/queue";
 import { acceptWikidata, landSearch, mergeFacts, missingKinds, queueSearchReaders } from "./facts";
 import { followUp } from "./follow-up";
+import { mergePosts } from "./posts";
 import { putResult } from "./results";
 
 interface StepCompany {
@@ -38,6 +40,7 @@ const MODEL_NODES: ReadonlySet<string> = new Set<FlowNode>([
 
 const PreparedFindingsSchema = z.array(FindingSchema);
 const MAX_FINDINGS = 20;
+const MAX_POST_ITEMS = 30;
 
 /** A facts node answered by a model: stores the findings `prepareStep` accepted under its own name, then re-merges. */
 function modelNode(node: FlowNode): StepNode {
@@ -72,6 +75,24 @@ const NODES: Partial<Record<FlowNode, StepNode>> = {
     },
     async next(sp, company, _job, now, ctx) {
       await queueSearchReaders(sp, company, now, ctx);
+    },
+  },
+  feeds: {
+    async store(tx, company, job, now, ctx) {
+      const { items } = JOBS.feed_fetch.result.parse(job.result);
+      await putResult(
+        tx,
+        company.id,
+        "feeds",
+        { items: items.slice(0, MAX_POST_ITEMS) },
+        job.id,
+        now,
+      );
+      if (await stampStep(tx, company.id, "posts", now))
+        await evaluateOrDefer(tx, company, now, ctx);
+    },
+    async next(sp, company, _job, now, ctx) {
+      await mergePosts(sp, company, now, ctx);
     },
   },
   pages: modelNode("pages"),

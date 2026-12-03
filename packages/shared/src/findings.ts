@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { LeaderRoleSchema } from "./signals";
+import { LeaderRoleSchema, PostPlatformSchema } from "./signals";
 
 const int = () => z.number().int();
 
@@ -15,6 +15,12 @@ export const OrgDataSchema = z.object({
   founders: z.array(z.string().max(120)).max(5),
 });
 export type OrgData = z.infer<typeof OrgDataSchema>;
+
+/** What a pages step stored about the company's site: its organizations and its feed links. */
+export interface SiteData {
+  orgData: OrgData[];
+  feeds?: string[];
+}
 
 const FindingSourcesSchema = z
   .array(z.object({ url: z.url(), quote: z.string().min(10).max(300).optional() }))
@@ -55,6 +61,22 @@ export type Finding = z.infer<typeof FindingSchema>;
 /** What a facts node stores in `flow_results`. */
 export const FactsNodeDataSchema = z.object({ findings: z.array(FindingSchema).max(20) });
 export type FactsNodeData = z.infer<typeof FactsNodeDataSchema>;
+
+/** One post a posts node found: an item of a feed or a story, cut to these limits. */
+export const PostItemSchema = z.object({
+  url: z.url(),
+  title: z.string().max(300),
+  author: z.string().max(120).optional(),
+  text: z.string().max(500),
+  publishedAt: z.iso.datetime().optional(),
+  platform: PostPlatformSchema,
+  companyFeed: z.boolean().default(false),
+});
+export type PostItem = z.infer<typeof PostItemSchema>;
+
+/** What a posts node stores in `flow_results`. */
+export const PostsNodeDataSchema = z.object({ items: z.array(PostItemSchema).max(30) });
+export type PostsNodeData = z.infer<typeof PostsNodeDataSchema>;
 
 /** A page handed to a model, cited by its `ref`. */
 export const ExtractDocumentSchema = z.object({

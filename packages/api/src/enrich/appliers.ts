@@ -10,6 +10,7 @@ import {
 } from "../db/schema";
 import { landSite, queueFactsSteps, startFacts } from "../flows/facts";
 import { followUp } from "../flows/follow-up";
+import { queuePostsSteps } from "../flows/posts";
 import type { AppliedJob, ApplyContext } from "../jobs/appliers";
 import type { Tx } from "../jobs/queue";
 import { evaluateCompany } from "../rules/evaluate";
@@ -18,6 +19,7 @@ import { continueAfterHttp, continueAfterPages } from "./chain";
 type Company = typeof companies.$inferSelect;
 
 const MAX_ORG_DATA = 10;
+const MAX_FEEDS = 10;
 
 async function companyFor(tx: Tx, domain: string): Promise<Company | undefined> {
   const [row] = await tx.select().from(companies).where(eq(companies.domain, domain));
@@ -60,15 +62,14 @@ export async function evaluateOrDefer(
   }
 }
 
-/** Replaces the company's signals for one step with the result's signals of that step, one per key, each with its job id from `jobIds` (else `jobId`), records first-seen for keys never seen before, stamps the step and re-evaluates the company's rules. */
-export async function replaceSignals(
+/** Replaces the company's signals for one step with the result's signals of that step, one per key, each with its job id from `jobIds` (else `jobId`), and records first-seen for keys never seen before. */
+export async function writeSignals(
   tx: Tx,
-  company: { id: string; domain: string },
+  company: { id: string },
   step: EnrichStep,
   results: Signal[],
   jobId: string | null,
   now: Date,
-  ctx: Pick<ApplyContext, "logger">,
   jobIds?: Map<string, string | null>,
 ): Promise<void> {
   // The company row lock comes first so steps of one company never interleave their key inserts.
@@ -98,6 +99,20 @@ export async function replaceSignals(
       .values(rows.map((r) => ({ companyId: r.companyId, key: r.key, firstSeenAt: r.observedAt })))
       .onConflictDoNothing();
   }
+}
+
+/** Writes the step's signals as `writeSignals` does, stamps the step and re-evaluates the company's rules. */
+export async function replaceSignals(
+  tx: Tx,
+  company: { id: string; domain: string },
+  step: EnrichStep,
+  results: Signal[],
+  jobId: string | null,
+  now: Date,
+  ctx: Pick<ApplyContext, "logger">,
+  jobIds?: Map<string, string | null>,
+): Promise<void> {
+  await writeSignals(tx, company, step, results, jobId, now, jobIds);
   await stampStep(tx, company.id, step, now);
   await evaluateOrDefer(tx, company, now, ctx);
 }
@@ -167,7 +182,7 @@ export async function applyHttp(
   await continueAfterHttp(tx, company, result.finalUrl, now);
 }
 
-/** Stores pages signals, page text and the site's organization data and queues subdomains, jobs and github; then starts a facts run when one is due, lands the `site` tier and queues the new run's steps. */
+/** Stores pages signals, page text and the site's organization data and feed links and queues subdomains, jobs and github; then starts a run when one is due, lands the `site` tier and queues the new run's facts and posts steps. */
 export async function applyPages(
   tx: Tx,
   job: AppliedJob,
@@ -182,12 +197,19 @@ export async function applyPages(
   await replacePages(tx, company, result.pages, now);
   await tx
     .update(companies)
-    .set({ siteData: { orgData: result.orgData.slice(0, MAX_ORG_DATA) } })
+    .set({
+      siteData: {
+        orgData: result.orgData.slice(0, MAX_ORG_DATA),
+        feeds: result.feeds.slice(0, MAX_FEEDS),
+      },
+    })
     .where(eq(companies.id, company.id));
   await continueAfterPages(tx, company, result.links, now);
   await followUp(tx, ctx, { domain, step: "pages" }, async (sp) => {
     const started = await startFacts(sp, company, now, ctx);
     await landSite(sp, company, now, ctx);
-    if (started) await queueFactsSteps(sp, company, now, ctx);
+    if (!started) return;
+    await queueFactsSteps(sp, company, now, ctx);
+    await queuePostsSteps(sp, company, now);
   });
 }
