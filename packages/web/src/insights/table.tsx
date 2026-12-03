@@ -12,7 +12,7 @@ export function InsightsTable({
   children: ReactNode;
 }) {
   return (
-    <Card className="overflow-x-auto" tabIndex={0} aria-label={`${label} table`}>
+    <Card className="relative overflow-x-auto" tabIndex={0} aria-label={`${label} table`}>
       <table aria-label={label} className="w-full min-w-220 border-collapse">
         <thead>
           <tr>

@@ -15,6 +15,13 @@ function Requalify({ lead }: { lead: LeadDetail }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
+  const active = lead.activeFitJobs.length > 0;
+  const wasActive = useRef(false);
+
+  useEffect(() => {
+    if (wasActive.current && !active) setNotice(null);
+    wasActive.current = active;
+  }, [active]);
 
   const requalify = () =>
     guarded(async () => {
@@ -36,9 +43,7 @@ function Requalify({ lead }: { lead: LeadDetail }) {
       <Button size="sm" onClick={() => (lead.prospect ? requalify() : setAsking(true))}>
         Re-qualify
       </Button>
-      {lead.activeFitJobs.length > 0 && (
-        <span className="text-caption text-ink-muted">re-qualify queued</span>
-      )}
+      {active && <span className="text-caption text-ink-muted">re-qualify queued</span>}
       {notice && <span className="text-caption text-ink-muted">{notice}</span>}
       {error && (
         <span role="alert" className="text-caption text-danger-text">
