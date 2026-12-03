@@ -43,6 +43,13 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 
 - **Offer**: what you sell and to whom: the page that holds your services.
 
+## Insights
+
+- **Cohort**: the leads whose entry event (for Sources, their first sighting) falls in the chosen period, followed to today: a lead found this quarter and won yesterday counts this quarter.
+- **Reached**: a lead reached a step of `ready`, `contacted`, `replied`, `talking`, `won` when it was ever moved to that step or a later one, so skipped steps count and a move back keeps them; contact steps count only since its latest re-qualify. A reached `won` counts toward the steps before it; the won count itself, `lost` and `cold` follow the lead's current status.
+- **Time to close**: the median days from a lead's first contact since its latest re-qualify to its latest move into its current `won` or `lost`, left out for a lead moved to `won` or `lost` with no contact since its latest re-qualify (it still counts as won or lost); shown with the number of leads it was taken over.
+- **Too few to tell**: a row, rate or median whose base is under 10 leads; shown greyed and tagged, since it says little either way.
+
 ## Workers
 
 - **Job**: one unit of work in the queue, with a type, a payload, a priority and the capabilities it requires.

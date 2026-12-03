@@ -14,6 +14,7 @@ import type { Db } from "./db/client";
 import { entryRoutes } from "./entries/routes";
 import { hostGuard, isWorkerRoute } from "./host-guard";
 import { type AppEnv, newRouter, type SessionEnv } from "./http";
+import { insightRoutes } from "./insights/routes";
 import { errorMessage, type IssueRecorder, noIssues } from "./issues/record";
 import { issueRoutes } from "./issues/routes";
 import { jobRoutes } from "./jobs/routes";
@@ -161,6 +162,7 @@ export function createApp({
     .route("/", companyRoutes(db, now))
     .route("/", issueRoutes(db, now))
     .route("/", pipelineRoutes(db, now))
+    .route("/", insightRoutes(db, now))
     .route("/", jobRoutes(db, now, { logger, issues }));
 
   app.doc("/openapi.json", {

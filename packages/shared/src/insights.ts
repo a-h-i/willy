@@ -1,0 +1,29 @@
+import { z } from "zod";
+
+export const InsightsPeriodSchema = z.enum(["30d", "90d", "12m", "all"]);
+export type InsightsPeriod = z.infer<typeof InsightsPeriodSchema>;
+
+export const DEFAULT_INSIGHTS_PERIOD: InsightsPeriod = "90d";
+
+/** The base under which a row, rate or median is too few to tell. */
+export const MIN_SAMPLE = 10;
+
+/** A median in days, `null` when taken over no leads, with the number of leads it was taken over. */
+export const MedianSchema = z.object({ days: z.number().nullable(), of: z.number().int() });
+export type Median = z.infer<typeof MedianSchema>;
+
+export const SourceRowSchema = z.object({
+  sourceId: z.uuid(),
+  name: z.string(),
+  admitted: z.number().int(),
+  ready: z.number().int(),
+  contacted: z.number().int(),
+  inTalks: z.number().int(),
+  won: z.number().int(),
+  toReady: MedianSchema,
+  toClose: MedianSchema,
+});
+export type SourceRow = z.infer<typeof SourceRowSchema>;
+
+export const InsightsSchema = z.object({ sources: z.array(SourceRowSchema) });
+export type Insights = z.infer<typeof InsightsSchema>;
