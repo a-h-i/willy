@@ -13,7 +13,7 @@ import type { Actor } from "../src/offer/actor";
 import { reevaluateRound } from "../src/reevaluation/loop";
 import { requestReevaluation } from "../src/reevaluation/mark";
 import { reevaluateCompany } from "../src/reevaluation/pass";
-import { drainReevaluations, heldTransaction, lockWaits, testApp } from "./helpers";
+import { captureRefresh, drainReevaluations, heldTransaction, lockWaits, testApp } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
@@ -521,6 +521,35 @@ describe("saving contacts", () => {
     );
 
     expect(out).toMatchObject({ error: "invalid", issues: [{ path: ["addUrls"] }] });
+  });
+});
+
+describe("live refresh", () => {
+  test("a save, URL operation or hide that changes the contact refreshes the lead and one that changes nothing does not", async () => {
+    const loman = await company();
+    const refresh = captureRefresh();
+    const subjects = () => refresh.messages.splice(0).map((m) => m.subject);
+    const lead = [`refresh.lead.${loman}`];
+    try {
+      const willy = await save(loman, { name: "Willy Loman", addUrls: [ABOUT] });
+      expect(subjects()).toEqual(lead);
+      await save(loman, { contactId: willy.contact.id, addUrls: [ABOUT] }, person, at(1));
+      expect(subjects()).toEqual([]);
+      await save(loman, { contactId: willy.contact.id, addUrls: [TEAM] }, person, at(2));
+      expect(subjects()).toEqual(lead);
+      await markUrlVerified(db, willy.contact.id, TEAM, person, at(3));
+      expect(subjects()).toEqual([]);
+      await markUrlVerified(db, willy.contact.id, TEAM, agent, at(3));
+      expect(subjects()).toEqual(lead);
+      await hideContact(db, willy.contact.id, person, at(4));
+      expect(subjects()).toEqual(lead);
+      await hideContact(db, willy.contact.id, person, at(5));
+      expect(subjects()).toEqual([]);
+      await unhideContact(db, willy.contact.id, person, at(6));
+      expect(subjects()).toEqual(lead);
+    } finally {
+      refresh.restore();
+    }
   });
 });
 

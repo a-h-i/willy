@@ -51,6 +51,11 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 - **Who we are**: the team's free-text description of itself that drafts draw on.
 - **Customer profile**: a kind of buyer: company size, regions and stage, the roles to contact, their titles, pains and triggers; linked to the services it buys.
 
+## Drafts
+
+- **Draft**: outreach text for one contact about one service, in email and LinkedIn channels; every save is a new version with its author and via.
+- **Draft slot**: a lead × contact role × service; it holds a draft's versions, one current.
+
 ## Insights
 
 - **Cohort**: the leads whose entry event (for Sources, their first sighting) falls in the chosen period, followed to today: a lead found this quarter and won yesterday counts this quarter.

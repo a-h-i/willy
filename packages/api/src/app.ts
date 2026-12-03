@@ -12,6 +12,7 @@ import { companyRoutes } from "./companies/routes";
 import { allowedHosts, webOrigin as configuredWebOrigin, type NatsConfig } from "./config";
 import { contactRoutes } from "./contacts/routes";
 import type { Db } from "./db/client";
+import { draftRoutes } from "./drafts/routes";
 import { entryRoutes } from "./entries/routes";
 import { hostGuard, isWorkerRoute } from "./host-guard";
 import { type AppEnv, newRouter, type SessionEnv } from "./http";
@@ -170,6 +171,7 @@ export function createApp({
     .route("/", offerRoutes(db, now))
     .route("/", leadRoutes(db, now, { issues }))
     .route("/", contactRoutes(db, now))
+    .route("/", draftRoutes(db, now))
     .route("/", entryRoutes(db, now, { storage, issues }))
     .route("/", settingsRoutes(db, now))
     .route("/", sourceRoutes(db, now))

@@ -5,6 +5,7 @@ import type {
   CloudProvider,
   ContactRole,
   ContactUrl,
+  DraftChannels,
   EmailSource,
   EnrichStep,
   Factor,
@@ -363,6 +364,43 @@ export const contactNameKeys = pgTable(
       .references(() => contacts.id, { onDelete: "cascade" }),
   },
   (t) => [primaryKey({ columns: [t.companyId, t.nameKey] })],
+);
+
+/** Draft versions; a slot is (company, role kind, service) and holds one current version. */
+export const drafts = pgTable(
+  "drafts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    seq: bigint("seq", { mode: "number" }).generatedAlwaysAsIdentity().notNull(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    roleKind: text("role_kind").$type<ContactRole>().notNull(),
+    serviceId: uuid("service_id")
+      .notNull()
+      .references(() => services.id, { onDelete: "cascade" }),
+    contactId: uuid("contact_id")
+      .notNull()
+      .references(() => contacts.id),
+    channels: jsonb("channels").$type<DraftChannels>().notNull(),
+    fitId: uuid("fit_id").references(() => fits.id),
+    fitSeq: bigint("fit_seq", { mode: "number" }),
+    profileIds: uuid("profile_ids").array().notNull().default(sql`'{}'::uuid[]`),
+    basedOnId: uuid("based_on_id").references((): AnyPgColumn => drafts.id),
+    authorId: uuid("author_id")
+      .notNull()
+      .references(() => users.id),
+    via: text("via").notNull(),
+    model: text("model"),
+    createdAt: timestamptzMs("created_at").notNull(),
+    supersededAt: timestamptzMs("superseded_at"),
+  },
+  (t) => [
+    uniqueIndex("drafts_current_idx")
+      .on(t.companyId, t.roleKind, t.serviceId)
+      .where(sql`${t.supersededAt} IS NULL`),
+    index("drafts_history_idx").on(t.companyId, t.serviceId, t.roleKind, desc(t.seq)),
+  ],
 );
 
 export const companySources = pgTable(

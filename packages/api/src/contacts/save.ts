@@ -15,6 +15,7 @@ import { lockCompany } from "../companies/lock";
 import type { Db } from "../db/client";
 import { contactNameKeys, contacts } from "../db/schema";
 import type { Tx } from "../jobs/queue";
+import { touch } from "../live/touch";
 import { type Actor, WEB_VIA } from "../offer/actor";
 import { listContacts } from "./read";
 
@@ -259,6 +260,7 @@ export async function saveContact(
           .onConflictDoNothing();
       }
     }
+    if (!unchanged) touch(tx, { kind: "lead", companyId });
     return {
       id,
       created: !found,
@@ -288,6 +290,7 @@ async function changeContact(
     await lockCompany(tx, owner.companyId);
     const [row] = await tx.select().from(contacts).where(eq(contacts.id, contactId));
     const wrote = row ? await change(tx, row) : "not_found";
+    if (wrote === true) touch(tx, { kind: "lead", companyId: owner.companyId });
     return wrote === "not_found" ? { error: "not_found" } : { ok: true, unchanged: !wrote };
   });
 }
