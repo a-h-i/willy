@@ -14,6 +14,9 @@ const TIMEOUT_MS = 30_000;
 const MAX_LEADERS = 5;
 const MAX_NAME = 120;
 const MAX_INCEPTION = 40;
+const MAX_INDUSTRIES = 10;
+const MAX_INDUSTRY = 80;
+const INDUSTRY_LANGS = ["en", "ro", "el", "ar"];
 const HOSTNAME = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/;
 
 type Item = NonNullable<WikidataLookupResult["item"]>;
@@ -21,7 +24,7 @@ type Item = NonNullable<WikidataLookupResult["item"]>;
 interface Binding {
   item?: { value: string };
   p?: { value: string };
-  value?: { value: string };
+  value?: { value: string; "xml:lang"?: string };
   asOf?: { value: string };
 }
 
@@ -34,7 +37,7 @@ function siteIris(domain: string): string[] {
   );
 }
 
-/** The organisation items whose official website (P856) is the domain, with employees (P1128 at P585), inception (P571), headquarters (P159) country (P17) code (P297), current CEOs (P169) and human founders (P112). */
+/** The organisation items whose official website (P856) is the domain, with employees (P1128 at P585), inception (P571), headquarters (P159) country (P17) code (P297), current CEOs (P169), human founders (P112) and industry (P452) labels in en, ro, el and ar. */
 function queryFor(domain: string): string {
   return `SELECT DISTINCT ?item ?p ?value ?asOf WHERE {
   VALUES ?site { ${siteIris(domain).join(" ")} }
@@ -48,6 +51,8 @@ function queryFor(domain: string): string {
       ?person wdt:P31 wd:Q5 ; rdfs:label ?value . FILTER(LANG(?value) = "en") }
     UNION { BIND("founder" AS ?p) ?item wdt:P112 ?person .
       ?person wdt:P31 wd:Q5 ; rdfs:label ?value . FILTER(LANG(?value) = "en") }
+    UNION { BIND("industry" AS ?p) ?item wdt:P452 ?industry .
+      ?industry rdfs:label ?value . FILTER(LANG(?value) IN (${INDUSTRY_LANGS.map((l) => `"${l}"`).join(", ")})) }
   }
 }
 LIMIT 200`;
@@ -63,6 +68,27 @@ export function retryAfterOf(header: string | null): Date | undefined {
 }
 
 const qid = (iri: string) => /\/(Q\d+)$/.exec(iri)?.[1];
+
+/** The item's industry labels, English first then ro, el and ar, each once case-folded, at most 10. */
+function industriesOf(rows: Binding[]): string[] {
+  const rank = (b: Binding) => INDUSTRY_LANGS.indexOf(b.value?.["xml:lang"] ?? "");
+  const labels = rows
+    .filter((b) => b.p?.value === "industry" && rank(b) >= 0)
+    .sort((a, b) => rank(a) - rank(b))
+    .map((b) =>
+      truncate((b.value?.value ?? "").replace(/\s+/g, " ").trim(), MAX_INDUSTRY).trimEnd(),
+    )
+    .filter(Boolean);
+  const seen = new Set<string>();
+  return labels
+    .filter((label) => {
+      const key = label.toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .slice(0, MAX_INDUSTRIES);
+}
 
 /** The item with the lowest id among the bindings, mapped to the step's fields. */
 function itemOf(bindings: Binding[]): Item | null {
@@ -100,6 +126,8 @@ function itemOf(bindings: Binding[]): Item | null {
     }
   }
   item.leaders = item.leaders.slice(0, MAX_LEADERS);
+  const industries = industriesOf(rows);
+  if (industries.length > 0) item.industries = industries;
   return item;
 }
 

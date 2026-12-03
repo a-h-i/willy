@@ -14,6 +14,7 @@ import type {
   FlowNode,
   IssueLevel,
   IssueSource,
+  KeywordOrigin,
   LeadStatus,
   LeaseLlm,
   PageKind,
@@ -53,6 +54,7 @@ import {
   timestamp,
   uniqueIndex,
   uuid,
+  vector,
 } from "drizzle-orm/pg-core";
 
 const timestamptz = (name: string) => timestamp(name, { withTimezone: true });
@@ -192,6 +194,9 @@ export const jobs = pgTable(
       .on(t.companyId)
       .where(sql`${t.status} IN ('queued', 'leased')`),
     index("jobs_cloud_ranges_created_idx").on(t.createdAt).where(sql`${t.type} = 'cloud_ranges'`),
+    index("jobs_embed_failed_idx")
+      .on(t.updatedAt)
+      .where(sql`${t.type} = 'embed_texts' AND ${t.status} = 'failed'`),
     index("jobs_step_retention_idx")
       .on(t.updatedAt)
       .where(
@@ -844,3 +849,37 @@ export const cloudRangeState = pgTable("cloud_range_state", {
   checkedAt: timestamptzMs("checked_at").notNull(),
   changedAt: timestamptzMs("changed_at").notNull(),
 });
+
+/** A text's vector under an embedding model; a null vector with `failed_at` is a text that model could not embed. */
+export const textEmbeddings = pgTable(
+  "text_embeddings",
+  {
+    model: text("model").notNull(),
+    text: text("text").notNull(),
+    embedding: vector("embedding", { dimensions: 256 }),
+    failedAt: timestamptzMs("failed_at"),
+    /** Recorded for a failed job rather than by the model, so it expires. */
+    failedByJob: boolean("failed_by_job").notNull().default(false),
+  },
+  (t) => [
+    primaryKey({ columns: [t.model, t.text] }),
+    index("text_embeddings_failed_by_job_idx").on(t.failedAt).where(sql`${t.failedByJob}`),
+  ],
+);
+
+/** The keywords the pass collected for a company, at most 30. */
+export const companyKeywords = pgTable(
+  "company_keywords",
+  {
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    text: text("text").notNull(),
+    origin: text("origin").$type<KeywordOrigin>().notNull(),
+    weight: real("weight").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.companyId, t.origin, t.text] }),
+    index("company_keywords_text_idx").on(t.text),
+  ],
+);

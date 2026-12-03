@@ -220,6 +220,31 @@ describe("pages", () => {
     ]);
   });
 
+  test("enrich_pages returns the home page's meta description, og:description and keywords", async () => {
+    const routes = await siteRoutes();
+    routes["https://acme.example/"] = html(
+      `<html><head>
+<meta name="Description" content="Acme &amp; Sons  haul freight.">
+<meta content="We move things." property="og:description">
+<meta name='keywords' content='freight, haulage,, ${"k".repeat(100)}, a, b, c, d, e, f, g, h'>
+</head><body><p>Acme</p><a href="/company/team">Our team</a></body></html>`,
+    );
+    routes["https://acme.example/company/team"] = html(
+      '<html><head><meta name="description" content="Team page"></head><body><p>Team</p></body></html>',
+    );
+    const out = await enrichPages(payload, ctxOf(router(routes).fetch));
+    expect(out.siteMeta).toEqual({
+      description: "Acme & Sons haul freight.",
+      ogDescription: "We move things.",
+      keywords: ["freight", "haulage", "k".repeat(80), "a", "b", "c", "d", "e", "f", "g"],
+    });
+  });
+
+  test("a home page without meta tags gives empty siteMeta", async () => {
+    const out = await enrichPages(payload, ctxOf(router(await siteRoutes()).fetch));
+    expect(out.siteMeta).toEqual({ keywords: [] });
+  });
+
   test("enrich_pages returns feed links", async () => {
     const routes = await siteRoutes();
     routes["https://acme.example/"] = html(

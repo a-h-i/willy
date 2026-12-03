@@ -12,6 +12,7 @@ import {
 } from "./enrich/retention";
 import { sweepAttachments } from "./entries/sweep";
 import { startEnrich } from "./flows/enrich";
+import { recordFailedEmbeds } from "./industry/embeds";
 import { errorMessage, type IssueRecorder, noIssues, recordExpiredLeases } from "./issues/record";
 import { sweepIssues } from "./issues/sweep";
 import { type EndedAttempt, enqueue, JobValidationError, reapExpired, type Tx } from "./jobs/queue";
@@ -122,9 +123,9 @@ async function refreshStaleCompanies(tx: Tx, now: Date): Promise<number> {
   return stale.length;
 }
 
-/** Runs one scheduler pass under the advisory lock; returns zeros when another instance holds it. */
+/** Runs one scheduler pass under the advisory lock, then the failed-embed sweep in its own transaction; returns zeros when another instance holds the lock. */
 export async function tick(db: Db, now: Date, logger: Logger = silentLogger): Promise<TickResult> {
-  const { result, queued } = await db.transaction(async (tx) => {
+  const { result, queued, locked } = await db.transaction(async (tx) => {
     const [lock] = await tx.execute<{ locked: boolean }>(
       sql`SELECT pg_try_advisory_xact_lock(${SCHEDULER_LOCK_KEY}::bigint) AS locked`,
     );
@@ -138,7 +139,7 @@ export async function tick(db: Db, now: Date, logger: Logger = silentLogger): Pr
         sessionsExpired: 0,
         sessionsPruned: 0,
       };
-      return { result: idle, queued: [] };
+      return { result: idle, queued: [], locked: false };
     }
     const swept = await sweepWorkerSessions(tx, now);
     const sources = await queueDueSources(tx, now);
@@ -154,8 +155,10 @@ export async function tick(db: Db, now: Date, logger: Logger = silentLogger): Pr
       sessionsExpired: swept.expired,
       sessionsPruned: swept.pruned,
     };
-    return { result, queued: sources.queued };
+    return { result, queued: sources.queued, locked: true };
   });
+  // Its own transaction: it takes mark rows, which must never wait while the tick holds company rows.
+  if (locked) await db.transaction((tx) => recordFailedEmbeds(tx, now));
   for (const source of queued) {
     logger.info({ sourceId: source.id, sourceName: source.name }, "scheduler queued a source");
   }

@@ -1,11 +1,11 @@
-import { JOBS, type PageKind, type Signal } from "@willy/shared";
+import { JOBS, type PageKind, type Signal, type SiteMeta, truncate } from "@willy/shared";
 import type { z } from "zod";
 import { robotsAllows } from "../../net/robots";
 import { type FetchCtx, fetchFollowing, sameSite } from "../../net/web";
 import type { ToolCtx } from "../../tools/ctx";
 import { ToolError } from "../../tools/spawn";
 import { trafilatura } from "../../tools/trafilatura";
-import { extractFeedLinks, extractLinks, type Link } from "../html";
+import { decodeEntities, extractFeedLinks, extractLinks, type Link } from "../html";
 import { orgDataOf } from "../jsonld";
 import { stamper } from "./common";
 import { neverFetched, normalizeUrl, sitemapCandidates } from "./sitemap";
@@ -22,6 +22,9 @@ const MAX_URL = 2000;
 const HTML = /^(text\/html|application\/xhtml\+xml)\b/i;
 const MAX_TEXT = 50_000;
 const MAX_LINK_TEXT = 40;
+const MAX_META = 300;
+const MAX_META_KEYWORDS = 10;
+const MAX_META_KEYWORD = 80;
 
 type LinkedKind = Exclude<PageKind, "home">;
 
@@ -93,6 +96,38 @@ const githubOrg = (url: URL): string | undefined => {
 
 const unique = (values: string[]) => [...new Set(values)];
 
+const metaText = (raw: string, max: number) => {
+  const collapsed = raw.replace(/\s+/g, " ").trim();
+  return collapsed ? truncate(collapsed, max).trimEnd() : undefined;
+};
+
+/** A page's first `<meta name="description">`, `<meta property="og:description">` and `<meta name="keywords">` contents. */
+export function siteMetaOf(html: string): SiteMeta {
+  const found = new Map<string, string>();
+  for (const m of html.matchAll(/<meta\s[^>]*>/gi)) {
+    const tag = m[0];
+    const attr = (name: string) => {
+      const a = new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, "i").exec(
+        tag,
+      );
+      return a ? decodeEntities(a[1] ?? a[2] ?? a[3] ?? "") : undefined;
+    };
+    const name = (attr("name") ?? attr("property"))?.trim().toLowerCase();
+    const content = attr("content");
+    if (name && content !== undefined && !found.has(name)) found.set(name, content);
+  }
+  const meta: SiteMeta = { keywords: [] };
+  const description = metaText(found.get("description") ?? "", MAX_META);
+  const ogDescription = metaText(found.get("og:description") ?? "", MAX_META);
+  if (description) meta.description = description;
+  if (ogDescription) meta.ogDescription = ogDescription;
+  meta.keywords = (found.get("keywords") ?? "")
+    .split(",")
+    .flatMap((k) => metaText(k, MAX_META_KEYWORD) ?? [])
+    .slice(0, MAX_META_KEYWORDS);
+  return meta;
+}
+
 /** Fetches a company's key pages politely and returns their text, page signals, careers and GitHub links, feed links and the organizations their JSON-LD describes. */
 export async function enrichPages(
   payload: z.infer<Job["payload"]>,
@@ -105,6 +140,7 @@ export async function enrichPages(
   const careersPages: string[] = [];
   const orgData: z.infer<Job["result"]>["orgData"] = [];
   const feeds: string[] = [];
+  let siteMeta: SiteMeta = { keywords: [] };
 
   const guard = async (url: string) => {
     if (neverFetched(url)) return false;
@@ -141,6 +177,7 @@ export async function enrichPages(
     attempted.add(normalizeUrl(res.url));
     const links = extractLinks(res.text, res.url);
     orgData.push(...orgDataOf(res.text, res.url));
+    if (kind === "home") siteMeta = siteMetaOf(res.text);
     feeds.push(...extractFeedLinks(res.text, res.url));
     try {
       const { title, text } = await trafilatura(res.text, ctx);
@@ -191,5 +228,6 @@ export async function enrichPages(
     feeds: unique(feeds)
       .filter((url) => url.length <= MAX_URL && !neverFetched(url))
       .slice(0, MAX_FEEDS),
+    siteMeta,
   });
 }

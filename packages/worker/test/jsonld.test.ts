@@ -56,4 +56,37 @@ describe("orgDataOf", () => {
     expect(found[0]?.addressLocality).toHaveLength(100);
     expect(found[0]?.addressCountry).toBe("Portugal");
   });
+
+  test("JSON-LD knowsAbout, naics and description land in the organization's data", () => {
+    const org = {
+      "@type": "ProfessionalService",
+      description: `  Freight  forwarding\n for New England. ${"x".repeat(400)}`,
+      keywords: "logistics, freight, , customs brokerage",
+      knowsAbout: [
+        "Cold chain",
+        { "@type": "Thing", name: "Warehousing" },
+        "https://en.wikipedia.org/wiki/Logistics",
+        ...Array.from({ length: 12 }, (_, i) => `topic ${i}`),
+      ],
+      naics: "488510",
+      isicV4: 5229,
+    };
+    const [found] = orgDataOf(script(org), PAGE);
+    expect(found?.description).toStartWith("Freight forwarding for New England. xxx");
+    expect(found?.description).toHaveLength(300);
+    expect(found?.keywords).toEqual(["logistics", "freight", "customs brokerage"]);
+    expect(found?.knowsAbout).toEqual([
+      "Cold chain",
+      "Warehousing",
+      ...Array.from({ length: 8 }, (_, i) => `topic ${i}`),
+    ]);
+    expect(found?.naics).toBe("488510");
+    expect(found?.isicV4).toBe("5229");
+  });
+
+  test("an organization with only keywords is kept", () => {
+    expect(orgDataOf(script({ "@type": "Organization", keywords: ["haulage"] }), PAGE)).toEqual([
+      { url: PAGE, founders: [], keywords: ["haulage"] },
+    ]);
+  });
 });

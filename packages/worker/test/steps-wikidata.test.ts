@@ -146,4 +146,47 @@ describe("wikidataLookup", () => {
 
     expect(cooldowns.isCooling("job:wikidata_lookup")).toBe(false);
   });
+
+  test("P452 industry labels in en, ro, el and ar come back English first, at most 10", async () => {
+    const binding = (value: string, lang?: string) => ({
+      item: { type: "uri", value: "http://www.wikidata.org/entity/Q4242" },
+      p: { type: "literal", value: "industry" },
+      value: { type: "literal", value, ...(lang ? { "xml:lang": lang } : {}) },
+    });
+    const body = {
+      head: { vars: ["item", "p", "value", "asOf"] },
+      results: {
+        bindings: [
+          binding("transport", "ro"),
+          binding("μεταφορές", "el"),
+          binding("نقل", "ar"),
+          binding("logistics", "en"),
+          binding("Logistics", "en"),
+          binding("transport", "en"),
+          ...Array.from({ length: 8 }, (_, i) => binding(`industrie ${i}`, "ro")),
+          binding("  ", "en"),
+        ],
+      },
+    };
+    const { fetch, calls } = fakeFetch(() => json(body));
+
+    const result = await wikidataLookup("loman.example", deps(fetch));
+
+    expect(result.item?.industries).toEqual([
+      "logistics",
+      "transport",
+      "industrie 0",
+      "industrie 1",
+      "industrie 2",
+      "industrie 3",
+      "industrie 4",
+      "industrie 5",
+      "industrie 6",
+      "industrie 7",
+    ]);
+    expect(JOBS.wikidata_lookup.result.parse(result)).toEqual(result);
+    const query = new URL(calls[0]?.url ?? "").searchParams.get("query") ?? "";
+    expect(query).toContain("wdt:P452");
+    for (const lang of ["en", "ro", "el", "ar"]) expect(query).toContain(`"${lang}"`);
+  });
 });

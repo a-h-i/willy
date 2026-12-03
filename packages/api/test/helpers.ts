@@ -7,6 +7,7 @@ import {
   FitSnapshotSchema,
   type FitSnapshotV2,
   type IdentifyRequest,
+  JOBS,
   type JobType,
   SESSION_HEADER,
 } from "@willy/shared";
@@ -23,7 +24,7 @@ import { lockCompany } from "../src/companies/lock";
 import { type NatsConfig, webOrigin } from "../src/config";
 import { createDb, type Db } from "../src/db/client";
 import * as schema from "../src/db/schema";
-import { companies, fits, services, sessions, users } from "../src/db/schema";
+import { companies, fits, services, sessions, users, workers } from "../src/db/schema";
 import { enqueueStep } from "../src/flows/enqueue";
 import { type IssueRecorder, noIssues } from "../src/issues/record";
 import { type AfterCommit, type AppliedJob, appliers, runAfterCommit } from "../src/jobs/appliers";
@@ -35,6 +36,7 @@ import type { Actor } from "../src/offer/actor";
 import { reevaluateRound } from "../src/reevaluation/loop";
 import type { ObjectStore } from "../src/storage/store";
 import { openSession } from "../src/workers/sessions";
+import { createWorkerToken } from "../src/workers/tokens";
 
 export const TEST_URL =
   process.env.TEST_DATABASE_URL ?? "postgres://willy:willy@localhost:55433/willy_test";
@@ -572,4 +574,26 @@ export function workerApi(
     release: (jobId: string, leaseToken: string, reason: string) =>
       onJob(jobId, "release", { leaseToken, reason }),
   };
+}
+
+/** Claims every queued `embed_texts` job as an embedding worker and completes it with `vectorOf` of each text; returns the jobs completed. */
+export async function completeEmbeds(
+  db: Db,
+  vectorOf: (text: string) => number[] | null,
+  opts: { now?: Date } = {},
+): Promise<number> {
+  const now = opts.now ?? new Date();
+  const [found] = await db
+    .select({ id: workers.id })
+    .from(workers)
+    .where(eq(workers.name, "embedder"));
+  const workerId = found?.id ?? (await createWorkerToken(db, "embedder")).id;
+  const claimed = await claimFor(db, workerId, [...JOBS.embed_texts.requires], 100, 60, { now });
+  let completed = 0;
+  for (const job of claimed) {
+    const { texts } = JOBS.embed_texts.payload.parse(job.payload);
+    const outcome = await completeJob(db, job, { vectors: texts.map(vectorOf) }, { now });
+    if (outcome === "ok") completed++;
+  }
+  return completed;
 }

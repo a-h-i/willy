@@ -353,6 +353,46 @@ describe("facts flow: the site tier", () => {
     expect(await missingKinds(db, loman.id)).toEqual([]);
   });
 
+  test("JSON-LD knowsAbout, naics and description and the home page's meta tags land in the site row's keywords", async () => {
+    const loman = await createCompany("loman.example");
+    const job = await claimPages("loman.example", t);
+    const described = org({
+      description: "Freight forwarding for New England.",
+      keywords: ["haulage"],
+      knowsAbout: ["Cold chain", "customs"],
+      naics: "488510",
+      isicV4: "5229",
+    });
+    const result = {
+      ...pagesResult([described, org({ knowsAbout: ["Customs", "x"] })]),
+      siteMeta: {
+        description: "Loman moves freight.",
+        ogDescription: "Loman moves freight.",
+        keywords: ["Haulage", "  road   transport "],
+      },
+    };
+
+    expect(await completeJob(db, job, result, { now: t })).toBe("ok");
+
+    const [site] = await db
+      .select()
+      .from(flowResults)
+      .where(and(eq(flowResults.companyId, loman.id), eq(flowResults.node, "site")));
+    expect(site?.data).toMatchObject({
+      findings: [],
+      keywords: [
+        "Freight forwarding for New England.",
+        "haulage",
+        "Cold chain",
+        "customs",
+        "488510",
+        "5229",
+        "Loman moves freight.",
+        "road transport",
+      ],
+    });
+  });
+
   test("a second pages completion within 90 days starts no run but re-lands site", async () => {
     const loman = await createCompany("loman.example");
     await completePages("loman.example", [FULL], t);
@@ -552,6 +592,22 @@ describe("facts flow: the wikidata step", () => {
       value: { country: "US", provider: "wikidata" },
     });
     expect(byKey["team_size:50"]?.value).toMatchObject({ provider: "site" });
+  });
+
+  test("wikidata P452 labels land in the wikidata row's keywords", async () => {
+    const loman = await createCompany("loman.example");
+    await completePages("loman.example", [FULL], t);
+
+    await completeWikidata(
+      wikidata({ industries: ["logistics", " Logistics ", "transport"] }),
+      at(1),
+    );
+
+    const [row] = await db
+      .select()
+      .from(flowResults)
+      .where(and(eq(flowResults.companyId, loman.id), eq(flowResults.node, "wikidata")));
+    expect(row?.data).toMatchObject({ findings: [], keywords: ["logistics", "transport"] });
   });
 
   test("wikidata confirming site's value is a provenance change, not a changed merge", async () => {
@@ -1063,6 +1119,34 @@ describe("facts flow: the pages tier", () => {
     const after = (await factSignals(loman.id)).find((s) => s.key === "team_size:40");
     expect(after?.id).toBe(before?.id as string);
     expect(after).toMatchObject({ jobId, evidence: "A crew of 40 people" });
+  });
+
+  test("the facts model's industry phrases need a quote and are not fact signals", async () => {
+    const loman = await createCompany("loman.example");
+    await completeSite([PT_2019], [page("about", `${ABOUT_40} We do freight forwarding.`)], t);
+
+    await completeExtract(
+      output({
+        team_size: { count: 40, ref: "d1", quote: "Today 40 people work at Loman Brothers" },
+        industries: [
+          { phrase: "Freight forwarding", ref: "d1", quote: "We do freight forwarding" },
+          { phrase: "Aerospace", ref: "d1", quote: "We build rockets for the moon" },
+        ],
+      }),
+      at(1),
+    );
+
+    const [row] = await db
+      .select()
+      .from(flowResults)
+      .where(and(eq(flowResults.companyId, loman.id), eq(flowResults.node, "pages")));
+    const data = row?.data as { findings: { kind: string; value: unknown }[] } | undefined;
+    const findings = data?.findings ?? [];
+    expect(findings.filter((f) => f.kind === "industry").map((f) => f.value)).toEqual([
+      { phrase: "Freight forwarding" },
+    ]);
+    expect(await keysOf(loman.id)).toEqual(["founded:2019", "headquarters:pt", "team_size:40"]);
+    expect(await missingKinds(db, loman.id)).toEqual([]);
   });
 
   test("an output that is not the schema lands with no findings", async () => {

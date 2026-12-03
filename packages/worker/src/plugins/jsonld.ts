@@ -2,6 +2,10 @@ import { type OrgData, truncate } from "@willy/shared";
 
 const MAX_ORGS = 10;
 const MAX_FOUNDERS = 5;
+const MAX_TERMS = 10;
+const MAX_TERM = 80;
+const MAX_DESCRIPTION = 300;
+const MAX_CODE = 20;
 const SCRIPT =
   /<script\b[^>]*\btype\s*=\s*["']?application\/ld\+json["']?[^>]*>([\s\S]*?)<\/script\s*>/gi;
 
@@ -49,8 +53,17 @@ function nodesOf(doc: unknown): Node[] {
 
 function text(v: unknown, max: number): string | undefined {
   const raw = typeof v === "number" ? String(v) : typeof v === "string" ? v : undefined;
-  const trimmed = raw?.trim();
-  return trimmed ? truncate(trimmed, max) : undefined;
+  const trimmed = raw?.replace(/\s+/g, " ").trim();
+  return trimmed ? truncate(trimmed, max).trimEnd() : undefined;
+}
+
+/** Up to ten terms of a list or comma-separated string, each a string or a node's name; URLs are not terms. */
+function terms(v: unknown): string[] {
+  const items = typeof v === "string" ? v.split(",") : list(v);
+  return items
+    .map((item) => text(isNode(item) ? item.name : item, MAX_TERM))
+    .filter((term): term is string => term !== undefined && !/^https?:\/\//i.test(term))
+    .slice(0, MAX_TERMS);
 }
 
 function positiveInt(v: unknown): number | undefined {
@@ -95,6 +108,16 @@ function orgData(node: Node, url: string): OrgData | undefined {
   if (numberOfEmployees) out.numberOfEmployees = numberOfEmployees;
   if (foundingDate) out.foundingDate = foundingDate;
   Object.assign(out, address(node.address));
+  const description = text(node.description, MAX_DESCRIPTION);
+  const keywords = terms(node.keywords);
+  const knowsAbout = terms(node.knowsAbout);
+  const naics = text(node.naics, MAX_CODE);
+  const isicV4 = text(node.isicV4, MAX_CODE);
+  if (description) out.description = description;
+  if (keywords.length > 0) out.keywords = keywords;
+  if (knowsAbout.length > 0) out.knowsAbout = knowsAbout;
+  if (naics) out.naics = naics;
+  if (isicV4) out.isicV4 = isicV4;
   return Object.keys(out).length > 2 || out.founders.length > 0 ? out : undefined;
 }
 

@@ -5,7 +5,7 @@ import { companies, companyAddresses, companyPages } from "../db/schema";
 import type { AppliedJob } from "../jobs/appliers";
 import type { Tx } from "../jobs/queue";
 import { enqueueStep } from "./enqueue";
-import { acceptSite, queueFactsSteps, startFacts } from "./facts";
+import { acceptSite, queueFactsSteps, siteKeywords, startFacts } from "./facts";
 import { followUp } from "./follow-up";
 import { queuePostsSteps } from "./posts";
 import { putResult } from "./results";
@@ -164,9 +164,11 @@ export const ENRICH_STEP_NODES: Record<EnrichNode, StepNode> = {
       const result = JOBS.enrich_pages.result.parse(job.result);
       await storeSignals(tx, company.id, "pages", result.signals, job, now);
       await replaceSitePages(tx, company.id, result.pages, now);
-      const findings = acceptSite(result.orgData.slice(0, MAX_ORG_DATA));
+      const orgData = result.orgData.slice(0, MAX_ORG_DATA);
+      const findings = acceptSite(orgData);
       const feeds = result.feeds.slice(0, MAX_FEEDS);
-      await putResult(tx, company.id, "site", { findings, feeds }, null, now);
+      const keywords = siteKeywords(orgData, result.siteMeta);
+      await putResult(tx, company.id, "site", { findings, feeds, keywords }, null, now);
     },
     async next(sp, company, job, now, ctx) {
       const { links } = JOBS.enrich_pages.result.parse(job.result);

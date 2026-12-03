@@ -16,6 +16,7 @@ export * from "./findings";
 export * from "./fit-snapshot";
 export * from "./fits";
 export * from "./flows";
+export * from "./industries";
 export * from "./insights";
 export * from "./issues";
 export * from "./jobs";

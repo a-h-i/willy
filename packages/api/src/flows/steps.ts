@@ -15,7 +15,13 @@ import type { AppliedJob, Applier, ApplyContext } from "../jobs/appliers";
 import { type DbOrTx, type StepJob, stripNul, type Tx } from "../jobs/queue";
 import { requestReevaluation } from "../reevaluation/mark";
 import { ENRICH_STEP_NODES } from "./enrich";
-import { acceptWikidata, landSearch, missingKinds, queueSearchReaders } from "./facts";
+import {
+  acceptWikidata,
+  landSearch,
+  missingKinds,
+  queueSearchReaders,
+  wikidataKeywords,
+} from "./facts";
 import { followUp } from "./follow-up";
 import { putResult } from "./results";
 
@@ -71,7 +77,8 @@ const NODES: Partial<Record<FlowNode, StepNode>> = {
     async store(tx, company, job, now) {
       const result = JOBS.wikidata_lookup.result.parse(job.result);
       const findings = acceptWikidata(result).map((f) => ({ ...f, jobId: job.id }));
-      await putResult(tx, company.id, "wikidata", { findings }, job.id, now);
+      const keywords = wikidataKeywords(result);
+      await putResult(tx, company.id, "wikidata", { findings, keywords }, job.id, now);
     },
   },
   search: {

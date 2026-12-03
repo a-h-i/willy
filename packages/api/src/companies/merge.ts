@@ -62,7 +62,7 @@ async function factsChange(
   return !sameJson(companyFacts(rows), companyFacts([...others, { facts }]));
 }
 
-/** Upserts the company and its source link, stamps a new company with its run and gives it its lead, marking it for re-evaluation when its facts change or the link is new; returns the company and whether its row was inserted. */
+/** Upserts the company and its source link, stamps a new company with its run and gives it its lead, marking it for a re-evaluation with a merge (its source tags are keywords) when its facts change or the link is new; returns the company and whether its row was inserted. */
 async function mergeCompany(
   tx: Tx,
   run: { id: string; sourceId: string },
@@ -116,10 +116,10 @@ async function mergeCompany(
     await startEnrich(tx, company, now);
   }
   if (factsChanged) {
-    await requestReevaluation(tx, company.id, now, { logger });
+    await requestReevaluation(tx, company.id, now, { merge: true, logger });
     await markFitsDue(tx, company.id);
   } else if (!company.inserted && link?.inserted) {
-    await requestReevaluation(tx, company.id, now, { logger });
+    await requestReevaluation(tx, company.id, now, { merge: true, logger });
   }
   return company;
 }

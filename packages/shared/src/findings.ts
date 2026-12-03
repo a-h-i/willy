@@ -13,8 +13,21 @@ export const OrgDataSchema = z.object({
   addressCountry: z.string().max(100).optional(),
   addressLocality: z.string().max(100).optional(),
   founders: z.array(z.string().max(120)).max(5),
+  description: z.string().max(300).optional(),
+  keywords: z.array(z.string().max(80)).max(10).optional(),
+  knowsAbout: z.array(z.string().max(80)).max(10).optional(),
+  naics: z.string().max(20).optional(),
+  isicV4: z.string().max(20).optional(),
 });
 export type OrgData = z.infer<typeof OrgDataSchema>;
+
+/** The home page's description, Open Graph description and keywords meta tags. */
+export const SiteMetaSchema = z.object({
+  description: z.string().max(300).optional(),
+  ogDescription: z.string().max(300).optional(),
+  keywords: z.array(z.string().max(80)).max(10),
+});
+export type SiteMeta = z.infer<typeof SiteMetaSchema>;
 
 const FindingSourcesSchema = z
   .array(z.object({ url: z.url(), quote: z.string().min(10).max(300).optional() }))
@@ -49,11 +62,15 @@ export const FindingSchema = z.discriminatedUnion("kind", [
   ),
   finding("founded", z.object({ year: int().min(1800).max(2100) })),
   finding("leader", z.object({ name: z.string().min(1).max(120), role: LeaderRoleSchema })),
+  finding("industry", z.object({ phrase: z.string().min(1).max(80) })),
 ]);
 export type Finding = z.infer<typeof FindingSchema>;
 
-/** What a facts node stores in `flow_results`. */
-export const FactsNodeDataSchema = z.object({ findings: z.array(FindingSchema).max(20) });
+/** What a facts node stores in `flow_results`: its findings and, for the site and Wikidata, the keywords they state. */
+export const FactsNodeDataSchema = z.object({
+  findings: z.array(FindingSchema).max(20),
+  keywords: z.array(z.string().max(80)).max(30).default([]),
+});
 export type FactsNodeData = z.infer<typeof FactsNodeDataSchema>;
 
 /** What the crawl stores as the `site` node: the findings of its organization data and its feed links. */

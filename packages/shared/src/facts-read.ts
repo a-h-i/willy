@@ -1,10 +1,11 @@
 import { z } from "zod";
 import { countryCode } from "./countries";
 import { type ExtractDocument, type Finding, FindingSchema } from "./findings";
+import { keywordText } from "./industries";
 import { LeaderRoleSchema } from "./signals";
 import { truncate } from "./text";
 
-export const FACTS_PROMPT_VERSION = "facts-v1";
+export const FACTS_PROMPT_VERSION = "facts-v2";
 
 const MAX_NAME = 200;
 const MAX_DOMAIN = 253;
@@ -12,6 +13,7 @@ const MAX_USER = 4000;
 const MAX_QUOTE = 300;
 const MAX_CITY = 100;
 const MAX_LEADERS = 5;
+const MAX_INDUSTRIES = 5;
 
 const cited = { ref: z.string(), quote: z.string() };
 
@@ -28,6 +30,8 @@ export const FactsOutputSchema = z.object({
   headquarters: z.object({ country: z.string(), city: z.string().optional(), ...cited }).nullable(),
   founded: z.object({ year: z.number().int(), ...cited }).nullable(),
   leaders: z.array(z.object({ name: z.string(), role: LeaderRoleSchema, ...cited })),
+  /** Empty when the answer omits it. */
+  industries: z.array(z.object({ phrase: z.string(), ...cited })).default([]),
 });
 export type FactsOutput = z.infer<typeof FactsOutputSchema>;
 
@@ -53,8 +57,9 @@ Answer with JSON that matches the schema:
 - headquarters: where the company's headquarters is. country is the English country name or its two-letter ISO code; add city when stated. null when no document states it.
 - founded: the year the company was founded. null when no document states it.
 - leaders: the company's founders and its current CEO and CTO, at most ${MAX_LEADERS}, each with role founder, ceo, cto or other. An empty list when no document names one.
+- industries: the industries or lines of business the company works in, at most ${MAX_INDUSTRIES}, each a short phrase of a few words in the language of the document (for example "freight forwarding" or "dental clinics"). An empty list when no document says what the company does.
 
-For every fact, ref is the ref attribute of the document that states it, and quote is a passage of 10 to ${MAX_QUOTE} characters copied word for word from that document that states the fact. For a leader, give the quote that names the person. Use only what the documents state about this company. Do not guess, and do not report facts about other companies.`;
+For every fact and industry, ref is the ref attribute of the document that states it, and quote is a passage of 10 to ${MAX_QUOTE} characters copied word for word from that document that states the fact. For a leader, give the quote that names the person. Use only what the documents state about this company. Do not guess, and do not report facts about other companies.`;
 
 /** The facts prompt for a company: fixed instructions, and the company named in the user text. */
 export function factsPrompt(company: { name: string; domain: string }): {
@@ -97,7 +102,7 @@ function namesLeader(name: string, quote: string): boolean {
     .some((w) => [...w].filter((c) => /\p{L}/u.test(c)).length >= 3 && words.has(w));
 }
 
-/** The findings of a model's answer whose quote is in the http(s) document it cites, states its number and names its leader; anything else is dropped. */
+/** The findings of a model's answer whose quote is in the http(s) document it cites, states its number and names its leader, plus up to 5 industry phrases with such a quote; anything else is dropped. */
 export function acceptExtract(
   output: unknown,
   documents: ExtractDocument[],
@@ -141,5 +146,9 @@ export function acceptExtract(
       ? finding("leader", { name: l.name.trim(), role: l.role }, source(l))
       : [],
   );
-  return [...out, ...people.slice(0, MAX_LEADERS)];
+  const industries = parsed.data.industries.flatMap((i) => {
+    const phrase = keywordText(i.phrase);
+    return phrase ? finding("industry", { phrase }, source(i)) : [];
+  });
+  return [...out, ...people.slice(0, MAX_LEADERS), ...industries.slice(0, MAX_INDUSTRIES)];
 }

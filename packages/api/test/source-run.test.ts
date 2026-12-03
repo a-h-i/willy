@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import {
   companies,
+  companyKeywords,
   companySources,
   droppedCandidates,
   jobs,
@@ -389,6 +390,25 @@ describe("source run applier", () => {
 
     await runSource(hn, [cand("Loman", "loman.example")]);
     expect(await requested()).toBe(2);
+  });
+
+  test("a new source link's tags become source_tag keywords after the pass", async () => {
+    const yc = await createSource("yc");
+    const hn = await createSource("hn", { kind: "hn", config: { mode: "show_hn" } });
+    await runSource(yc, [cand("Loman", "loman.example", { teamSize: 10 })]);
+    await drainReevaluations(db, t);
+
+    await runSource(hn, [cand("Loman", "loman.example", { tags: ["Logistics", "B2B"] })]);
+    await drainReevaluations(db, t);
+
+    const rows = await db
+      .select({ text: companyKeywords.text, origin: companyKeywords.origin })
+      .from(companyKeywords)
+      .orderBy(companyKeywords.text);
+    expect(rows).toEqual([
+      { text: "B2B", origin: "source_tag" },
+      { text: "Logistics", origin: "source_tag" },
+    ]);
   });
 
   test("a source re-run with the same facts leaves the evaluation alone", async () => {

@@ -46,6 +46,52 @@ describe("acceptExtract", () => {
     expect(quoteHolds("the Atlanta team", ABOUT.text)).toBe(false);
   });
 
+  test("industry phrases need a quote in the document they cite, at most 5, each cut to 80", () => {
+    const LONG = `${"Freight forwarding ".repeat(6)}and more`;
+    const doc: ExtractDocument = {
+      ref: "d1",
+      url: "https://loman.example/about",
+      text: `We do freight forwarding across New England. ${LONG}. Customs brokerage, warehousing, haulage, cold chain and road transport.`,
+    };
+    const industry = (phrase: string, quote: string) => ({ phrase, ref: "d1", quote });
+    const output = {
+      ...empty,
+      industries: [
+        industry("Freight   forwarding", "freight forwarding across New England"),
+        industry("Aerospace", "we build rockets for the moon"),
+        industry(LONG, LONG),
+        industry("Customs brokerage", "Customs brokerage, warehousing"),
+        industry("Warehousing", "Customs brokerage, warehousing"),
+        industry("Haulage", "warehousing, haulage, cold chain"),
+        industry("Cold chain", "haulage, cold chain and road"),
+        industry("Road transport", "cold chain and road transport"),
+        industry("x", "cold chain and road transport"),
+      ],
+    };
+    const findings = acceptExtract(output, [doc], JOB);
+    expect(findings.map((f) => (f.kind === "industry" ? f.value.phrase : f.kind))).toEqual([
+      "Freight forwarding",
+      LONG.slice(0, 80).trimEnd(),
+      "Customs brokerage",
+      "Warehousing",
+      "Haulage",
+    ]);
+    expect(findings[0]).toEqual({
+      kind: "industry",
+      value: { phrase: "Freight forwarding" },
+      sources: [{ url: doc.url, quote: "freight forwarding across New England" }],
+      jobId: JOB,
+    });
+  });
+
+  test("an answer without industries, as a facts-v1 step returns, is still read", () => {
+    const output = {
+      ...empty,
+      founded: { year: 1950, ref: "d1", quote: "Loman Brothers was founded in 1950" },
+    };
+    expect(acceptExtract(output, [ABOUT], JOB).map((f) => f.kind)).toEqual(["founded"]);
+  });
+
   test("a numeral in the quote must be the value as a whole number", () => {
     expect(numeralHolds("founded in 1950 with 50 staff", 50)).toBe(true);
     expect(numeralHolds("since 1950", 50)).toBe(false);
@@ -174,6 +220,8 @@ describe("factsPrompt", () => {
       domain: "loman.example",
     });
     expect(prompt.version).toBe(FACTS_PROMPT_VERSION);
+    expect(FACTS_PROMPT_VERSION).toBe("facts-v2");
+    expect(prompt.system).toContain("industries");
     expect(prompt.system).toContain("third-party");
     expect(prompt.system).toContain("the quote that names the person");
     expect(prompt.system.length).toBeLessThanOrEqual(20000);
@@ -190,6 +238,7 @@ describe("FACTS_OUTPUT_SCHEMA", () => {
     headquarters: { country: "PT", city: "Lisbon", ref: "d1", quote: "based in Lisbon" },
     founded: null,
     leaders: [{ name: "Willy Loman", role: "founder", ref: "d2", quote: "Willy Loman, founder" }],
+    industries: [{ phrase: "Freight", ref: "d1", quote: "we move freight" }],
   };
   const sent = () => z.fromJSONSchema(FACTS_OUTPUT_SCHEMA);
 

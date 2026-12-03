@@ -12,6 +12,8 @@ import {
   type Finding,
   FindingSchema,
   factsPrompt,
+  keywordText,
+  MAX_KEYWORDS,
   modelCapability,
   type OrgData,
   type PageKind,
@@ -19,6 +21,7 @@ import {
   type SearchPurpose,
   type SearchTavilyResult,
   type Signal,
+  type SiteMeta,
   satisfies,
   signalKey,
   truncate,
@@ -121,6 +124,40 @@ function siteFindings(org: OrgData): unknown[] {
 /** The accepted findings the site's organization data states, at most 20. */
 export function acceptSite(orgData: OrgData[]): Finding[] {
   return orgData.flatMap(siteFindings).flatMap(accepted).slice(0, MAX_FINDINGS);
+}
+
+/** The texts as keywords, each once (case folded), at most 30. */
+function keywordList(texts: (string | undefined)[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of texts) {
+    const text = raw === undefined ? null : keywordText(raw);
+    if (text === null || seen.has(text.toLowerCase())) continue;
+    seen.add(text.toLowerCase());
+    out.push(text);
+  }
+  return out.slice(0, MAX_KEYWORDS);
+}
+
+/** The site's keywords: each organization's description, keywords, knowsAbout, naics and isicV4, then the home page's description, og:description and keywords. */
+export function siteKeywords(orgData: OrgData[], meta: SiteMeta): string[] {
+  return keywordList([
+    ...orgData.flatMap((o) => [
+      o.description,
+      ...(o.keywords ?? []),
+      ...(o.knowsAbout ?? []),
+      o.naics,
+      o.isicV4,
+    ]),
+    meta.description,
+    meta.ogDescription,
+    ...meta.keywords,
+  ]);
+}
+
+/** A Wikidata item's industry labels as keywords. */
+export function wikidataKeywords(result: WikidataLookupResult): string[] {
+  return keywordList(result.item?.industries ?? []);
 }
 
 /** The web search for a company: its name without double quotes, cut to 200 chars, quoted, then its domain and what to look for. */

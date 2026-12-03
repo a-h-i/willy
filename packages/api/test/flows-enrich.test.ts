@@ -308,6 +308,7 @@ describe("enrich flow: the chain", () => {
         }),
       ]),
       feeds,
+      keywords: [],
     });
     const chain = (await activeJobs()).filter((j) => j.type.startsWith("enrich_"));
     expect(chain).toEqual([

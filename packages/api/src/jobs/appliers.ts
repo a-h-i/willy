@@ -2,6 +2,7 @@ import type { JobType } from "@willy/shared";
 import { applyCloudRanges } from "../cloud/ranges";
 import { applySourceRun } from "../companies/merge";
 import { applyStep } from "../flows/steps";
+import { applyEmbedTexts } from "../industry/embeds";
 import { applyQualifyFit } from "../qualify/applier";
 import type { ApplyContext } from "./after-commit";
 import type { Tx } from "./queue";
@@ -27,7 +28,7 @@ export type Applier = (tx: Tx, job: AppliedJob, now: Date, ctx: ApplyContext) =>
 /** Side effects of a completed job, run inside the completing transaction. */
 export const appliers: Record<JobType, Applier> = {
   ping: async () => {},
-  embed_texts: async () => {},
+  embed_texts: applyEmbedTexts,
   source_run: async (tx, job, now, ctx) => {
     await applySourceRun(tx, job, now, ctx);
   },

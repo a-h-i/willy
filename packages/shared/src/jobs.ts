@@ -3,7 +3,8 @@ import { noNul } from "./accounts";
 import type { Capability } from "./capabilities";
 import { CloudProviderSchema } from "./cloud";
 import { CandidateSchema } from "./companies";
-import { ExtractDocumentSchema, OrgDataSchema, PostItemSchema } from "./findings";
+import { EMBED_MODEL, embedCapability } from "./embed";
+import { ExtractDocumentSchema, OrgDataSchema, PostItemSchema, SiteMetaSchema } from "./findings";
 import { FitGateSchema, FitTriggerSchema } from "./fit-snapshot";
 import { DossierSchema } from "./fits";
 import { ExtractModelSchema, LlmRequestSchema, type LlmTask, llmTaskRequirement } from "./llm";
@@ -114,6 +115,7 @@ export const JOBS = {
       links: z.object({ careers: z.array(z.string()), github: z.array(z.string()) }),
       orgData: z.array(OrgDataSchema).max(10).default([]),
       feeds: z.array(z.string()).max(10).default([]),
+      siteMeta: SiteMetaSchema.default({ keywords: [] }),
     }),
     requires: ["tool:httpx", "tool:trafilatura"],
   }),
@@ -173,6 +175,7 @@ export const JOBS = {
             .regex(/^[A-Z]{2}$/)
             .optional(),
           leaders: z.array(z.object({ name: z.string().max(120), role: LeaderRoleSchema })).max(5),
+          industries: z.array(z.string().max(80)).max(10).optional(),
         })
         .nullable(),
     }),
@@ -244,8 +247,9 @@ export const JOBS = {
       texts: z.array(z.string().min(1).max(400)).min(1).max(128),
     }),
     result: z.object({ vectors: z.array(z.array(z.number()).length(256).nullable()).max(128) }),
-    requires: [],
+    requires: [embedCapability(EMBED_MODEL)],
     maxAttempts: 3,
+    discardResult: true,
   }),
   hn_search: defineJob({
     type: "hn_search",

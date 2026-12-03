@@ -8,6 +8,7 @@ import { mergeFacts } from "../flows/facts";
 import { followUp } from "../flows/follow-up";
 import { stampLanded } from "../flows/merge";
 import { mergePosts } from "../flows/posts";
+import { mergeKeywords } from "../industry/keywords";
 import { errorMessage } from "../issues/record";
 import type { ApplyContext } from "../jobs/after-commit";
 import type { Tx } from "../jobs/queue";
@@ -21,11 +22,13 @@ export interface PassSteps {
   merge(this: PassSteps, tx: Tx, companyId: string, now: Date, ctx: ApplyContext): Promise<void>;
   /** Rewrites the company's cloud signals from its addresses. */
   cloud: typeof mergeCloud;
+  /** Rebuilds the company's keywords and queues embeds for their new texts. */
+  keywords: typeof mergeKeywords;
 }
 
 const MERGE_FAILED: FlowIssueKind = "merge_failed";
 
-/** Merges facts, then posts with their stamp at the newest posts landing, then contacts from the merged facts (its error stripped to the cause's message, so no query values are logged), then the cloud matches through `cloud`, each in its own savepoint; a failing merge records one Issue and the pass goes on. */
+/** Merges facts, then posts with their stamp at the newest posts landing, then contacts from the merged facts (its error stripped to the cause's message, so no query values are logged), then the cloud matches through `cloud`, then the keywords through `keywords`, each in its own savepoint; a failing merge records one Issue and the pass goes on. */
 export const PASS_STEPS: PassSteps = {
   async merge(tx, companyId, now, ctx) {
     const [company] = await tx
@@ -74,11 +77,21 @@ export const PASS_STEPS: PassSteps = {
       },
       MERGE_FAILED,
     );
+    await followUp(
+      tx,
+      ctx,
+      { domain, merge: "keywords" },
+      async (sp) => {
+        await this.keywords(sp, company.id, now);
+      },
+      MERGE_FAILED,
+    );
   },
   cloud: mergeCloud,
+  keywords: mergeKeywords,
 };
 
-/** Recomputes the company's derived state and settles the marks it read, marking fits due only when `markFits` or, by default, a mark since the last pass did not hold fits; the caller holds the company lock. Locks in order: the company (caller), the merged signal rows (facts, posts, contacts, then cloud after every range state row FOR SHARE), current fit rows (stale marks, then flag copies in service id order), the mark row. */
+/** Recomputes the company's derived state and settles the marks it read, marking fits due only when `markFits` or, by default, a mark since the last pass did not hold fits; the caller holds the company lock. Locks in order: the company (caller), the merged signal rows (facts, posts, contacts, then cloud after every range state row FOR SHARE), its keyword rows and any embed job it queues, current fit rows (stale marks, then flag copies in service id order), the mark row. */
 export async function reevaluateCompany(
   tx: Tx,
   companyId: string,
