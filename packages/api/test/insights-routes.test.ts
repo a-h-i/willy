@@ -56,6 +56,11 @@ describe("GET /insights", () => {
           wonPitched: 0,
           lost: 0,
           toClose: { days: null, of: 0 },
+          fitBands: [
+            { band: "under_60", contacted: 0, won: 0 },
+            { band: "60_79", contacted: 0, won: 0 },
+            { band: "80_plus", contacted: 0, won: 0 },
+          ],
         },
       ],
       unlistedWon: 0,

@@ -72,6 +72,33 @@ export async function readServices(
       left join services sv on sv.id = p.service_id
       group by p.service_id, sv.slug, sv.name
     ),
+    pitched_band as (
+      select p.service_id, p.won,
+        case when f.score < 60 then 'under_60' when f.score < 80 then '60_79' else '80_plus' end as band
+      from per_lead p
+      join outcome o on o.company_id = p.company_id
+      cross join lateral (
+        select score from fits
+        where company_id = p.company_id and service_id = p.service_id and created_at <= o.entry_at
+        order by seq desc limit 1
+      ) f
+      where p.pitched
+    ),
+    band_counts as (
+      select r.service_id, b.band, b.ord,
+        (count(pb.band))::int as contacted,
+        (count(pb.band) filter (where pb.won))::int as won
+      from (select distinct service_id from per_lead) r
+      cross join (values ('under_60', 1), ('60_79', 2), ('80_plus', 3)) as b(band, ord)
+      left join pitched_band pb on pb.service_id = r.service_id and pb.band = b.band
+      group by r.service_id, b.band, b.ord
+    ),
+    fit_bands as (
+      select service_id,
+        json_agg(json_build_object('band', band, 'contacted', contacted, 'won', won) order by ord) as bands
+      from band_counts
+      group by service_id
+    ),
     unlisted as (
       select count(*)::int as won
       from outcome o
@@ -85,7 +112,8 @@ export async function readServices(
             'serviceId', r.service_id, 'slug', r.slug, 'name', r.name,
             'ready', r.ready, 'contacted', r.contacted, 'replied', r.replied, 'talking', r.talking,
             'won', r.won, 'wonPitched', r.won_pitched, 'lost', r.lost,
-            'toClose', json_build_object('days', r.to_close_days, 'of', r.to_close_of)
+            'toClose', json_build_object('days', r.to_close_days, 'of', r.to_close_of),
+            'fitBands', fb.bands
           )
           order by r.contacted desc, r.name asc
         ) filter (where r.service_id is not null),
@@ -94,6 +122,7 @@ export async function readServices(
       u.won as "unlistedWon"
     from unlisted u
     left join service_rows r on true
+    left join fit_bands fb on fb.service_id = r.service_id
     group by u.won
   `);
   if (!section) throw new Error("services section not read");

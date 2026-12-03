@@ -26,6 +26,17 @@ export const SourceRowSchema = z.object({
 });
 export type SourceRow = z.infer<typeof SourceRowSchema>;
 
+export const FitBandSchema = z.enum(["under_60", "60_79", "80_plus"]);
+export type FitBand = z.infer<typeof FitBandSchema>;
+
+/** Pitched leads whose fit for the service at their latest contact scored in `band`, and those of them won with the service. */
+export const FitBandRowSchema = z.object({
+  band: FitBandSchema,
+  contacted: z.number().int(),
+  won: z.number().int(),
+});
+export type FitBandRow = z.infer<typeof FitBandRowSchema>;
+
 export const ServiceRowSchema = z.object({
   serviceId: z.uuid(),
   slug: ServiceSlugSchema,
@@ -38,6 +49,7 @@ export const ServiceRowSchema = z.object({
   wonPitched: z.number().int(),
   lost: z.number().int(),
   toClose: MedianSchema,
+  fitBands: z.array(FitBandRowSchema),
 });
 export type ServiceRow = z.infer<typeof ServiceRowSchema>;
 
