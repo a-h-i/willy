@@ -246,8 +246,8 @@ describe("backfill: facts runs for companies enriched before them", () => {
 
 describe("backfill: the command line", () => {
   test("runs takes a positive whole --limit", () => {
-    expect(backfillArgs(["runs", "--limit", "25"])).toEqual({ limit: 25 });
-    expect(backfillArgs(["--", "runs", "--limit", "1"])).toEqual({ limit: 1 });
+    expect(backfillArgs(["runs", "--limit", "25"])).toEqual({ command: "runs", limit: 25 });
+    expect(backfillArgs(["--", "runs", "--limit", "1"])).toEqual({ command: "runs", limit: 1 });
   });
 
   test("a missing, zero or non-numeric --limit, or another command, is refused", () => {

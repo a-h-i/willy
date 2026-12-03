@@ -8,6 +8,7 @@ import {
   type RequalifyResult,
   type RuleMatchView,
   type RuleMissView,
+  ratingCounts,
   type ServiceEvaluationView,
 } from "@willy/shared";
 import { Check, ChevronDown, Clock, X } from "lucide-react";
@@ -473,7 +474,30 @@ export function Evidence({ lead, cite }: { lead: LeadDetail; cite?: string }) {
                 {fit.adjustedScore !== fit.score && ` · adjusted ${twoDecimals(fit.adjustedScore)}`}
                 {fit.history > 0 && ` · ${fit.history} earlier fits`}
               </p>
+              {fit.ratings && fit.ratings.length > 0 && (
+                <p className="m-0 text-caption text-ink-muted">
+                  {ratingCounts(fit.ratings.map((r) => r.evidence))}
+                </p>
+              )}
               <Rationale fit={fit} labels={labels} reveal={reveal} />
+              {fit.ratings && fit.ratings.length > 0 && (
+                <>
+                  <h4 id={`targets-${fit.serviceSlug}`} className={SUBHEAD}>
+                    Targets
+                  </h4>
+                  <ul
+                    aria-labelledby={`targets-${fit.serviceSlug}`}
+                    className="m-0 flex list-none flex-col gap-2 p-0"
+                  >
+                    {fit.ratings.map((r, i) => (
+                      // biome-ignore lint/suspicious/noArrayIndexKey: targets can repeat
+                      <li key={i}>
+                        {r.target} — {r.evidence}
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
               {claims.length > 0 && (
                 <>
                   <h4 className={SUBHEAD}>Claims</h4>

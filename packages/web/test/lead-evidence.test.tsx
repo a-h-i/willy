@@ -320,6 +320,47 @@ describe("evidence", () => {
     expect(ev.getByText(/2 earlier fits/)).toBeTruthy();
   });
 
+  test('a v3 fit shows "1 strong, 1 partial of 4 targets" and its targets', async () => {
+    const ratings = [
+      { target: "Runs Kubernetes", evidence: "strong" },
+      { target: "Hiring platform engineers", evidence: "partial" },
+      { target: "Multi-region", evidence: "none" },
+      { target: "SOC 2", evidence: "none" },
+    ];
+    renderLead(
+      fakeLead([detail({ fits: [fit({ ratings, score: 42, promptVersion: "qualify-v3" })] })]),
+    );
+    const ev = await evidence();
+    expect(ev.getByText("1 strong, 1 partial of 4 targets")).toBeTruthy();
+    const targets = ev.getByRole("list", { name: "Targets" });
+    expect(
+      within(targets)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual([
+      "Runs Kubernetes — strong",
+      "Hiring platform engineers — partial",
+      "Multi-region — none",
+      "SOC 2 — none",
+    ]);
+  });
+
+  test("a v2 fit shows no ratings line", async () => {
+    renderLead(fakeLead([detail({ fits: [fit({ promptVersion: "qualify-v2" })] })]));
+    const ev = await evidence();
+    expect(ev.getByText(/2 of 3 citations hold/)).toBeTruthy();
+    expect(ev.queryByText(/ of \d+ targets$/)).toBeNull();
+    expect(ev.queryByRole("list", { name: "Targets" })).toBeNull();
+  });
+
+  test("a fit with no ratings shows no ratings line", async () => {
+    renderLead(fakeLead([detail({ fits: [fit({ ratings: [], promptVersion: "qualify-v3" })] })]));
+    const ev = await evidence();
+    expect(ev.getByText(/2 of 3 citations hold/)).toBeTruthy();
+    expect(ev.queryByText(/ of \d+ targets$/)).toBeNull();
+    expect(ev.queryByRole("list", { name: "Targets" })).toBeNull();
+  });
+
   test('a fit citing only pages shows "1 of 1 citations hold"', async () => {
     renderLead(
       fakeLead([
