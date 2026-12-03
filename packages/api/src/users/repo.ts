@@ -8,6 +8,7 @@ import type { Db } from "../db/client";
 import { users } from "../db/schema";
 import type { DbOrTx, Tx } from "../jobs/queue";
 import { cursorDatetime, decodeCursor, takePage } from "../pagination";
+import { revokeUserMcpTokens } from "./mcp-tokens";
 
 /** The acting user no longer exists or was disabled. */
 export class ActorGoneError extends Error {
@@ -146,7 +147,7 @@ export async function addUser(
   });
 }
 
-/** Disables or enables another user; disabling ends their sessions. */
+/** Disables or enables another user; disabling ends their sessions and revokes their MCP tokens. */
 export async function setDisabled(
   db: Db,
   actorId: string,
@@ -164,7 +165,10 @@ export async function setDisabled(
           : null,
       })
       .where(eq(users.id, id));
-    if (disabled) await deleteUserSessions(tx, id);
+    if (disabled) {
+      await deleteUserSessions(tx, id);
+      await revokeUserMcpTokens(tx, id, now);
+    }
   });
 }
 

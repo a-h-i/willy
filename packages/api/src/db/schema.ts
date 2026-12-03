@@ -79,6 +79,27 @@ export const sessions = pgTable(
   ],
 );
 
+/** A personal MCP token; only its SHA-256 is stored. */
+export const userTokens = pgTable(
+  "user_tokens",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    tokenHash: text("token_hash").notNull().unique(),
+    createdAt: timestamptzMs("created_at").notNull(),
+    lastUsedAt: timestamptzMs("last_used_at"),
+    revokedAt: timestamptzMs("revoked_at"),
+  },
+  (t) => [
+    uniqueIndex("user_tokens_active_name_idx")
+      .on(t.userId, t.name)
+      .where(sql`${t.revokedAt} IS NULL`),
+  ],
+);
+
 export const workers = pgTable(
   "workers",
   {

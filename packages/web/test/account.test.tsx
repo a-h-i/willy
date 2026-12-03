@@ -43,6 +43,7 @@ function fakeTeam(pages: { items: unknown[]; nextCursor: string | null }[]) {
         password: { $put: mock(async (_arg: unknown) => reply(204)) },
       },
     },
+    account: { "mcp-tokens": { $get: async () => reply(200, []) } },
     auth: {
       status: { $get: async () => reply(200, authStatus(state.signedIn ? {} : { user: null })) },
       logout: { $post: logout },
@@ -85,6 +86,12 @@ describe("account", () => {
     );
     expect(section.getByText("Linda Loman")).toBeTruthy();
     expect(section.getByText("linda@loman.example")).toBeTruthy();
+  });
+
+  test("Account offers your MCP tokens", async () => {
+    renderScreen(fakeTeam([{ items: [me], nextCursor: null }]));
+    expect(await screen.findByRole("heading", { name: "MCP tokens" })).toBeTruthy();
+    expect(await screen.findByText("No MCP tokens yet.")).toBeTruthy();
   });
 
   test("changing the password with a wrong current one shows the error and keeps the dialog", async () => {

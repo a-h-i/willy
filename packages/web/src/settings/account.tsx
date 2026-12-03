@@ -9,6 +9,7 @@ import { Dialog, DialogClose } from "../ui/dialog";
 import { Field, Form, FormActions, FormErrors, TextInput } from "../ui/field";
 import { useProblems } from "../ui/form-problems";
 import { Section } from "../ui/section";
+import { McpTokensSection } from "./mcp-tokens";
 import { AccountHint, longEnough, NewPasswordField } from "./password-field";
 
 const PASSWORD_KEYS = ["current", "next"] as const;
@@ -69,7 +70,7 @@ function ChangePasswordForm({ email, onChanged }: { email: string; onChanged: ()
   );
 }
 
-/** The signed-in user's name and email, their password dialog and Sign out. */
+/** The signed-in user's name and email, their password dialog, Sign out and their MCP tokens. */
 export function AccountSection() {
   const { user } = useAuth();
   const signOut = useSignOut();
@@ -78,41 +79,44 @@ export function AccountSection() {
   const [error, setError] = useState("");
 
   return (
-    <Section title="You">
-      <div className="flex flex-col gap-1">
-        <span className="text-heading">{user.name}</span>
-        <span className="text-caption text-ink-muted">{user.email}</span>
-      </div>
-      <div className="flex flex-wrap items-center gap-3">
-        <Dialog
-          title="Change password"
-          open={changing}
-          onOpenChange={setChanging}
-          trigger={<Button>Change password</Button>}
-        >
-          <ChangePasswordForm
-            email={user.email}
-            onChanged={() => {
-              setChanging(false);
-              setNotice("Password changed. Your other sessions were signed out.");
+    <>
+      <Section title="You">
+        <div className="flex flex-col gap-1">
+          <span className="text-heading">{user.name}</span>
+          <span className="text-caption text-ink-muted">{user.email}</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <Dialog
+            title="Change password"
+            open={changing}
+            onOpenChange={setChanging}
+            trigger={<Button>Change password</Button>}
+          >
+            <ChangePasswordForm
+              email={user.email}
+              onChanged={() => {
+                setChanging(false);
+                setNotice("Password changed. Your other sessions were signed out.");
+              }}
+            />
+          </Dialog>
+          <Button
+            onClick={() => {
+              setError("");
+              signOut().catch(() => setError("Could not sign out."));
             }}
-          />
-        </Dialog>
-        <Button
-          onClick={() => {
-            setError("");
-            signOut().catch(() => setError("Could not sign out."));
-          }}
-        >
-          Sign out
-        </Button>
-      </div>
-      <p role="status" className="m-0 text-caption text-ink-muted">
-        {notice}
-      </p>
-      <p role="alert" className="m-0 text-caption text-danger-text empty:hidden">
-        {error}
-      </p>
-    </Section>
+          >
+            Sign out
+          </Button>
+        </div>
+        <p role="status" className="m-0 text-caption text-ink-muted">
+          {notice}
+        </p>
+        <p role="alert" className="m-0 text-caption text-danger-text empty:hidden">
+          {error}
+        </p>
+      </Section>
+      <McpTokensSection />
+    </>
   );
 }

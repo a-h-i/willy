@@ -62,3 +62,7 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 - **Lane**: a group of capabilities with its own concurrency limit on a worker: deterministic local, local LLM, remote LLM, metered API.
 - **Lease**: a session's hold on a claimed job; it expires unless heartbeats extend it, and the job then returns to the queue.
 - **Issue**: a problem willy recorded for you to look at, shown under System.
+
+## Agents
+
+- **MCP token**: a personal secret an assistant connects to willy's MCP with; it acts as you, and its name shows as the via on what it saves.

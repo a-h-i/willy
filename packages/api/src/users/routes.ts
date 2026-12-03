@@ -1,6 +1,9 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import {
   ChangePasswordSchema,
+  McpTokenCreatedSchema,
+  McpTokenViewSchema,
+  NewMcpTokenSchema,
   NewUserSchema,
   ResetPasswordSchema,
   UserPageSchema,
@@ -19,6 +22,7 @@ import type { SignInThrottle } from "../auth/throttle";
 import type { Db } from "../db/client";
 import { ErrorSchema, invalidRequestResponse, newRouter, type SessionEnv } from "../http";
 import { cursorDatetime, PageQuerySchema } from "../pagination";
+import { createMcpToken, listMcpTokens, revokeMcpToken } from "./mcp-tokens";
 import {
   ActorGoneError,
   addUser,
@@ -128,6 +132,47 @@ const changeOwnRoute = createRoute({
   },
 });
 
+const listTokensRoute = createRoute({
+  method: "get",
+  path: "/account/mcp-tokens",
+  responses: {
+    200: {
+      description: "Your unrevoked MCP tokens, newest first",
+      content: { "application/json": { schema: z.array(McpTokenViewSchema) } },
+    },
+    401: unauthorizedResponse,
+  },
+});
+
+const createTokenRoute = createRoute({
+  method: "post",
+  path: "/account/mcp-tokens",
+  request: {
+    body: { content: { "application/json": { schema: NewMcpTokenSchema } }, required: true },
+  },
+  responses: {
+    201: {
+      description: "The token created, with its secret shown once",
+      content: { "application/json": { schema: McpTokenCreatedSchema } },
+    },
+    400: invalidRequestResponse,
+    401: unauthorizedResponse,
+    409: errorResponse("You have an unrevoked token with this name"),
+  },
+});
+
+const revokeTokenRoute = createRoute({
+  method: "delete",
+  path: "/account/mcp-tokens/{id}",
+  request: { params: z.object({ id: z.uuid() }) },
+  responses: {
+    204: { description: "Revoked, or already revoked" },
+    400: invalidRequestResponse,
+    401: unauthorizedResponse,
+    404: errorResponse("You have no such token"),
+  },
+});
+
 /** How far ahead of the server's clock a looked-at time may be. */
 const LOOKED_AT_SKEW_MS = 60_000;
 
@@ -147,7 +192,7 @@ const lookedAtRoute = createRoute({
   },
 });
 
-/** The team list and its administration, changing your own password and when you last looked at the leads. */
+/** The team list and its administration, changing your own password, your MCP tokens and when you last looked at the leads. */
 export function userRoutes(
   db: Db,
   now: () => Date = () => new Date(),
@@ -265,6 +310,25 @@ export function userRoutes(
       }
       throttle.succeeded(email);
       c.var.log.info({ userId: id }, "password changed");
+      return c.body(null, 204);
+    })
+
+    .openapi(listTokensRoute, async (c) => c.json(await listMcpTokens(db, c.var.user.id), 200))
+
+    .openapi(createTokenRoute, async (c) => {
+      const userId = c.var.user.id;
+      const created = await createMcpToken(db, userId, c.req.valid("json").name, now());
+      if (created === "name_taken") return c.json({ error: "name_taken" }, 409);
+      c.var.log.info({ userId, tokenId: created.id }, "mcp token created");
+      return c.json(created, 201);
+    })
+
+    .openapi(revokeTokenRoute, async (c) => {
+      const userId = c.var.user.id;
+      const { id } = c.req.valid("param");
+      const outcome = await revokeMcpToken(db, userId, id, now());
+      if (outcome === "not_found") return c.json({ error: "not_found" }, 404);
+      if (outcome === "revoked") c.var.log.info({ userId, tokenId: id }, "mcp token revoked");
       return c.body(null, 204);
     })
 
