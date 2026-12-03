@@ -17,7 +17,7 @@ const MAX_ERROR = 1_000;
 
 const outstanding = lt(reevaluations.done, reevaluations.requested);
 
-/** Passes up to `ROUND_LIMIT` outstanding companies not waiting out a backoff, oldest mark first, one transaction each; a company another transaction holds is left for a later round. */
+/** Passes up to `ROUND_LIMIT` outstanding companies not waiting out a backoff, first-pass companies then oldest mark first, one transaction each; a company another transaction holds is left for a later round. */
 export async function reevaluateRound(
   db: Db,
   now: Date,
@@ -37,7 +37,11 @@ export async function reevaluateRound(
         ),
       ),
     )
-    .orderBy(asc(reevaluations.requestedAt), asc(reevaluations.companyId))
+    .orderBy(
+      sql`${companies.firstPassAt} IS NULL`,
+      asc(reevaluations.requestedAt),
+      asc(reevaluations.companyId),
+    )
     .limit(ROUND_LIMIT);
   let passed = 0;
   let failed = 0;

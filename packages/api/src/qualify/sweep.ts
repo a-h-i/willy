@@ -1,4 +1,5 @@
 import { and, asc, eq, isNull, type SQL, sql } from "drizzle-orm";
+import { endFirstPass, inFirstPass } from "../companies/first-pass";
 import { lockCompany } from "../companies/lock";
 import type { Db } from "../db/client";
 import { companies, fits, jobs, leads, reevaluations, ruleResults, services } from "../db/schema";
@@ -6,7 +7,7 @@ import { type IssueRecorder, noIssues, recordSweepFailure } from "../issues/reco
 import type { DbOrTx, Tx } from "../jobs/queue";
 import { isProspect } from "../leads/prospect";
 import { touch } from "../live/touch";
-import { enqueueFit, lockFitJobs } from "./enqueue";
+import { enqueueFit, HIGH_PRIORITY, lockFitJobs } from "./enqueue";
 
 /** How long a queued enrich or flow step blocks fits; one queued longer waits for a capability no worker offers. */
 export const SETTLE_QUIET_MS = 3_600_000;
@@ -83,7 +84,7 @@ function passingWithoutFit(tx: Tx, companyId: string) {
     .orderBy(asc(ruleResults.serviceId));
 }
 
-/** Queues fit jobs for one company's passing services whose current fit is missing or stale and not running, locking fit jobs before the company; stamps the lead unless a service was skipped. */
+/** Queues fit jobs for one company's passing services whose current fit is missing or stale and not running, locking fit jobs before the company; stamps the lead unless a service was skipped, which ends a first pass. */
 async function queueCompanyFits(tx: Tx, companyId: string, now: Date): Promise<number> {
   const candidates = await passingWithoutFit(tx, companyId);
   const leased = await lockFitJobs(
@@ -98,6 +99,7 @@ async function queueCompanyFits(tx: Tx, companyId: string, now: Date): Promise<n
     .innerJoin(leads, eq(leads.companyId, companies.id))
     .where(and(eq(companies.id, companyId), fitsDueNow));
   if (!company || !(await isSettled(tx, company, now))) return 0;
+  const firstPass = await inFirstPass(tx, companyId);
   const lockedIds = new Set(candidates.map((c) => c.serviceId));
   const passing = await passingWithoutFit(tx, companyId);
   // A service that started passing after the job locks waits for the next sweep.
@@ -106,7 +108,7 @@ async function queueCompanyFits(tx: Tx, companyId: string, now: Date): Promise<n
   for (const result of passing) {
     if (!lockedIds.has(result.serviceId) || leased.has(result.serviceId)) continue;
     const queued = await enqueueFit(tx, companyId, result.serviceId, now, {
-      priority: result.score,
+      priority: firstPass ? HIGH_PRIORITY : result.score,
       expedite: false,
       trigger: result.hasStaleFit ? "evidence_changed" : (result.fitReason ?? "first"),
     });
@@ -115,11 +117,12 @@ async function queueCompanyFits(tx: Tx, companyId: string, now: Date): Promise<n
   if (!skipped) {
     await tx.update(leads).set({ fitsCheckedAt: now }).where(eq(leads.companyId, companyId));
     touch(tx, { kind: "lead", companyId });
+    if (firstPass) await endFirstPass(tx, companyId);
   }
   return created;
 }
 
-/** Queues fit jobs for prospects due for fits whose enrichment settled, one transaction per company; returns how many jobs were created. */
+/** Queues fit jobs for prospects due for fits whose enrichment settled, first-pass companies first, one transaction per company; returns how many jobs were created. */
 export async function sweepSettledFits(
   db: Db,
   now: Date,
@@ -131,7 +134,7 @@ export async function sweepSettledFits(
     .from(companies)
     .innerJoin(leads, eq(leads.companyId, companies.id))
     .where(and(fitsDueNow, sql`NOT ${enrichActive(sql`${companies.id}`, now)}`))
-    .orderBy(asc(companies.domain))
+    .orderBy(sql`${companies.firstPassAt} IS NULL`, asc(companies.domain))
     .limit(limit);
   let created = 0;
   for (const company of due) {

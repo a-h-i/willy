@@ -10,6 +10,7 @@ import {
 } from "@willy/shared";
 import { and, asc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
+import { carriedPriority } from "../companies/first-pass";
 import { companies, companyPages } from "../db/schema";
 import type { AppliedJob, Applier, ApplyContext } from "../jobs/appliers";
 import { type DbOrTx, type StepJob, stripNul, type Tx } from "../jobs/queue";
@@ -164,23 +165,35 @@ export async function stepNeeded(db: DbOrTx, job: StepJob): Promise<boolean> {
   return (await missingKinds(db, job.companyId)).length > 0;
 }
 
-/** Lands a completed step without locking its company: the node's own write, its follow-up in a savepoint, then the company's re-evaluation mark, with evidence after an enrich node and asking for a merge after a facts or posts node, the crawl or dns. */
+/** Lands a completed step without locking its company: the node's own write, its follow-up in a savepoint at the priority the step carries, then the company's re-evaluation mark, with evidence after an enrich node and asking for a merge after a facts or posts node, the crawl or dns. */
 export const applyStep: Applier = async (tx, job, now, ctx) => {
   if (job.flowNode === null || job.companyId === null) return;
   const nodeName = job.flowNode as FlowNode;
   const node = NODES[nodeName];
   if (!node) return;
-  const [company] = await tx
-    .select({ id: companies.id, domain: companies.domain, name: companies.name })
+  const [row] = await tx
+    .select({
+      id: companies.id,
+      domain: companies.domain,
+      name: companies.name,
+      firstPassAt: companies.firstPassAt,
+    })
     .from(companies)
     .where(eq(companies.id, job.companyId));
-  if (!company) return;
+  if (!row) return;
+  const { firstPassAt, ...company } = row;
   await node.store(tx, company, job, now, ctx);
   ctx.logger.debug({ domain: company.domain, node: nodeName, jobId: job.id }, "step landed");
   const next = node.next;
   if (next) {
     await followUp(tx, ctx, { domain: company.domain, step: nodeName }, (sp, spCtx) =>
-      next(sp, company, job, now, spCtx),
+      next(
+        sp,
+        company,
+        { ...job, priority: carriedPriority(job.priority, firstPassAt) },
+        now,
+        spCtx,
+      ),
     );
   }
   await requestReevaluation(tx, company.id, now, {

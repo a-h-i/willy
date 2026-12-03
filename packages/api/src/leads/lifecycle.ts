@@ -1,5 +1,6 @@
 import type { LeadStatus, Transition, TransitionRequest, Verdict } from "@willy/shared";
 import { asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { endFirstPassUnlessProspect } from "../companies/first-pass";
 import { lockCompany } from "../companies/lock";
 import type { Db } from "../db/client";
 import {
@@ -200,6 +201,7 @@ export async function transitionLead(
       .update(leads)
       .set({ status: to, statusReason: null, statusAt: now, userActedAt: lead.userActedAt ?? now })
       .where(eq(leads.companyId, companyId));
+    await endFirstPassUnlessProspect(tx, companyId);
     const [row] = await tx
       .insert(leadTransitions)
       .values({

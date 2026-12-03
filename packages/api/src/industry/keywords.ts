@@ -11,6 +11,7 @@ import {
   type TenderSignal,
 } from "@willy/shared";
 import { and, asc, eq, inArray } from "drizzle-orm";
+import { firstPassPriority } from "../companies/first-pass";
 import { companyKeywords, companySources, flowResults, signals } from "../db/schema";
 import type { Tx } from "../jobs/queue";
 import { queueMissingEmbeds } from "./embeds";
@@ -95,7 +96,7 @@ export async function buildKeywords(tx: Tx, companyId: string): Promise<Keyword[
 
 const identity = (k: Keyword) => `${k.origin}\u0000${k.text}\u0000${Math.fround(k.weight)}`;
 
-/** Rebuilds the company's keywords under the pass's company lock, the only writer of its rows: replaces them when they differ, then queues embeds for texts without a vector; moves neither `merge_seq` nor `last_enriched_at`. True when it replaced them. */
+/** Rebuilds the company's keywords under the pass's company lock, the only writer of its rows: replaces them when they differ, then queues embeds for texts without a vector, at the first pass's priority while it runs; moves neither `merge_seq` nor `last_enriched_at`. True when it replaced them. */
 export async function mergeKeywords(tx: Tx, companyId: string, now: Date): Promise<boolean> {
   const built = await buildKeywords(tx, companyId);
   const stored = await tx
@@ -119,6 +120,7 @@ export async function mergeKeywords(tx: Tx, companyId: string, now: Date): Promi
     tx,
     built.map((k) => k.text),
     now,
+    await firstPassPriority(tx, companyId, 0),
   );
   return changed;
 }

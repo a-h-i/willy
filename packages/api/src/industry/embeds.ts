@@ -70,8 +70,13 @@ export async function hasEmbedRow(tx: DbOrTx, text: string): Promise<boolean> {
   return row !== undefined;
 }
 
-/** Queues `embed_texts` jobs for the texts with no row for the current model, in batches of 128 sorted by code point, each once while it is active; returns the jobs queued. */
-export async function queueMissingEmbeds(tx: DbOrTx, texts: string[], now: Date): Promise<number> {
+/** Queues `embed_texts` jobs at `priority` for the texts with no row for the current model, in batches of 128 sorted by code point, each once while it is active; returns the jobs queued. */
+export async function queueMissingEmbeds(
+  tx: DbOrTx,
+  texts: string[],
+  now: Date,
+  priority = 0,
+): Promise<number> {
   const unique = [...new Set(texts)];
   if (unique.length === 0) return 0;
   const model = modelId(EMBED_MODEL);
@@ -89,6 +94,7 @@ export async function queueMissingEmbeds(tx: DbOrTx, texts: string[], now: Date)
       { model, texts: batch },
       {
         now,
+        priority,
         idempotencyKey: `embed:${model}:${digest}`,
         requires: [embedCapability(EMBED_MODEL)],
       },

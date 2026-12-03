@@ -2,11 +2,13 @@ import type { Candidate, ManualRefusal, ManualRefusalCode } from "@willy/shared"
 import type { Logger } from "@willy/shared/log";
 import { eq, TransactionRollbackError } from "drizzle-orm";
 import { isBlocklisted } from "../companies/filters";
+import { startFirstPass } from "../companies/first-pass";
 import { mergeCompany, readBlocklist } from "../companies/merge";
 import type { Db } from "../db/client";
 import { companies, sourceRuns, sources } from "../db/schema";
 import type { Tx } from "../jobs/queue";
 import { touch } from "../live/touch";
+import { HIGH_PRIORITY } from "../qualify/enqueue";
 
 type ManualIssue = ManualRefusal["issues"][number];
 
@@ -61,6 +63,7 @@ async function insertCompany(
         false,
         now,
         logger,
+        { enrichPriority: HIGH_PRIORITY },
       );
       if (!company.inserted) sp.rollback();
       return company.id;
@@ -125,6 +128,7 @@ export async function addManualCompany(
       if (!raced) throw new Error("company vanished after a conflicting insert");
       return refuse(raced);
     }
+    await startFirstPass(tx, companyId, now);
     await tx.update(sourceRuns).set({ created: 1 }).where(eq(sourceRuns.id, run.id));
     touch(tx, { kind: "sources" });
     return { added: true, runId: run.id, companyId };

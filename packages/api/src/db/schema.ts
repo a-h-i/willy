@@ -326,6 +326,8 @@ export const companies = pgTable(
     enrichRequestedAt: timestamptz("enrich_requested_at"),
     sourceRunId: uuid("source_run_id").references(() => sourceRuns.id, { onDelete: "set null" }),
     mergeSeq: integer("merge_seq").notNull().default(0),
+    /** Set while a manual add's first pass runs. */
+    firstPassAt: timestamptz("first_pass_at"),
   },
   (t) => [
     index("companies_source_run_id_idx").on(t.sourceRunId),

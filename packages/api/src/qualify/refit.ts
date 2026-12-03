@@ -1,10 +1,11 @@
 import { and, asc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { inFirstPass } from "../companies/first-pass";
 import { lockCompany } from "../companies/lock";
 import type { Db } from "../db/client";
 import { companies, fits, jobs, leads, ruleResults, services } from "../db/schema";
 import type { DbOrTx, Tx } from "../jobs/queue";
 import { isProspect } from "../leads/prospect";
-import { enqueueFit, lockFitJobs } from "./enqueue";
+import { enqueueFit, HIGH_PRIORITY, lockFitJobs } from "./enqueue";
 
 /** Current fits of another prompt version for active services whose rules do not disqualify, of prospects, with no fit job queued or leased; with their rule score. */
 function oldPromptFits(
@@ -56,11 +57,12 @@ async function refitCompany(
   const leased = await lockFitJobs(tx, companyId, serviceIds);
   await lockCompany(tx, companyId);
   const still = await oldPromptFits(tx, promptVersion, { companyId, serviceIds });
+  const firstPass = await inFirstPass(tx, companyId);
   let created = 0;
   for (const fit of still) {
     if (leased.has(fit.serviceId)) continue;
     const queued = await enqueueFit(tx, companyId, fit.serviceId, now, {
-      priority: fit.score,
+      priority: firstPass ? HIGH_PRIORITY : fit.score,
       expedite: false,
       trigger: "prompt_changed",
     });

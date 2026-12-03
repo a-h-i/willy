@@ -1,0 +1,66 @@
+import { and, eq, gte, isNotNull, sql } from "drizzle-orm";
+import { companies, jobs, leads } from "../db/schema";
+import type { Tx } from "../jobs/queue";
+import { isProspect } from "../leads/prospect";
+import { touch } from "../live/touch";
+import { HIGH_PRIORITY } from "../qualify/enqueue";
+
+/** Starts a manual add's first pass; the caller holds the company row lock. */
+export async function startFirstPass(tx: Tx, companyId: string, now: Date): Promise<void> {
+  await tx.update(companies).set({ firstPassAt: now }).where(eq(companies.id, companyId));
+}
+
+/** Ends the company's first pass and lowers its still-queued flow steps to normal priority; its fit jobs keep theirs. The caller holds the company row lock. */
+export async function endFirstPass(tx: Tx, companyId: string): Promise<void> {
+  const ended = await tx
+    .update(companies)
+    .set({ firstPassAt: null })
+    .where(and(eq(companies.id, companyId), isNotNull(companies.firstPassAt)))
+    .returning({ id: companies.id });
+  if (ended.length === 0) return;
+  const lowered = await tx
+    .update(jobs)
+    .set({ priority: 0 })
+    .where(
+      and(
+        eq(jobs.companyId, companyId),
+        eq(jobs.status, "queued"),
+        isNotNull(jobs.flowNode),
+        gte(jobs.priority, HIGH_PRIORITY),
+      ),
+    )
+    .returning({ id: jobs.id });
+  if (lowered.length > 0) touch(tx, { kind: "queue" });
+}
+
+/** True while the company's first pass runs and its lead is a prospect; ends the pass of a company whose lead is not one. The caller holds the company row lock. */
+export async function inFirstPass(tx: Tx, companyId: string): Promise<boolean> {
+  const [row] = await tx
+    .select({ prospect: sql<boolean>`coalesce(${isProspect}, false)` })
+    .from(companies)
+    .leftJoin(leads, eq(leads.companyId, companies.id))
+    .where(and(eq(companies.id, companyId), isNotNull(companies.firstPassAt)));
+  if (!row) return false;
+  if (row.prospect) return true;
+  await endFirstPass(tx, companyId);
+  return false;
+}
+
+/** Ends the company's first pass unless its lead is a prospect; the caller holds the company row lock. */
+export async function endFirstPassUnlessProspect(tx: Tx, companyId: string): Promise<void> {
+  await inFirstPass(tx, companyId);
+}
+
+/** The priority a landed flow step passes to its follow-ups: its own, or normal once the first pass whose tier it carries has ended. */
+export function carriedPriority(priority: number, firstPassAt: Date | null): number {
+  return priority >= HIGH_PRIORITY && firstPassAt === null ? 0 : priority;
+}
+
+/** `HIGH_PRIORITY` while the company's first pass runs, else `normal`; the caller holds the company row lock. */
+export async function firstPassPriority(
+  tx: Tx,
+  companyId: string,
+  normal: number,
+): Promise<number> {
+  return (await inFirstPass(tx, companyId)) ? HIGH_PRIORITY : normal;
+}

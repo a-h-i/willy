@@ -421,6 +421,13 @@
       "when": 1796309561156,
       "tag": "0059_nervous_lady_mastermind",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1796310908686,
+      "tag": "0060_odd_owl",
+      "breakpoints": true
     }
   ]
 }
