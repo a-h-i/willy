@@ -49,6 +49,7 @@ const app = createApp({
   webOrigin: config.webOrigin,
   setupCode,
   storage,
+  nats: config.nats,
 });
 Bun.serve(serveOptions(app, { hostname: config.host, port: config.port }));
 logger.info({ host: config.host, port: config.port }, "willy api listening");

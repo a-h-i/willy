@@ -18,7 +18,7 @@ import { hashPassword, type PasswordCost, type PasswordWork } from "../src/auth/
 import { hashToken, sessionCookieName } from "../src/auth/sessions";
 import type { SignInThrottle } from "../src/auth/throttle";
 import { lockCompany } from "../src/companies/lock";
-import { webOrigin } from "../src/config";
+import { type NatsConfig, webOrigin } from "../src/config";
 import { createDb, type Db } from "../src/db/client";
 import { fits, services, sessions, users } from "../src/db/schema";
 import { type IssueRecorder, noIssues } from "../src/issues/record";
@@ -299,6 +299,7 @@ export async function testApp(
     passwords?: PasswordWork;
     throttle?: SignInThrottle;
     storage?: ObjectStore | null;
+    nats?: NatsConfig | null;
   } = {},
 ) {
   const db = await testDb();
@@ -319,6 +320,7 @@ export async function testApp(
     passwords: opts.passwords,
     throttle: opts.throttle,
     storage: opts.storage,
+    nats: opts.nats,
   });
   const cookieName = sessionCookieName((opts.webOrigin ?? webOrigin()).startsWith("https:"));
   const cookieFor = (token: string) => `${cookieName}=${token}`;

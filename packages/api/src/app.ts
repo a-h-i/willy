@@ -9,7 +9,7 @@ import { authRoutes } from "./auth/routes";
 import { newSetupCode } from "./auth/setup-code";
 import { type SignInThrottle, signInThrottle } from "./auth/throttle";
 import { companyRoutes } from "./companies/routes";
-import { allowedHosts, webOrigin as configuredWebOrigin } from "./config";
+import { allowedHosts, webOrigin as configuredWebOrigin, type NatsConfig } from "./config";
 import type { Db } from "./db/client";
 import { entryRoutes } from "./entries/routes";
 import { hostGuard, isWorkerRoute } from "./host-guard";
@@ -20,6 +20,7 @@ import { issueRoutes } from "./issues/routes";
 import { jobRoutes } from "./jobs/routes";
 import { leadRoutes } from "./leads/routes";
 import { AS_OF_HEADER } from "./live/as-of";
+import { liveTokenRoutes } from "./live/token-routes";
 import { mcpRoutes } from "./mcp/server";
 import { metricsContentType, metricsMiddleware, metricsText } from "./metrics";
 import { offerRoutes } from "./offer/routes";
@@ -81,6 +82,7 @@ export interface AppDeps {
   passwords?: PasswordWork;
   throttle?: SignInThrottle;
   storage?: ObjectStore | null;
+  nats?: NatsConfig | null;
 }
 
 export function createApp({
@@ -98,6 +100,7 @@ export function createApp({
   passwords,
   throttle = signInThrottle(),
   storage = null,
+  nats = null,
 }: AppDeps) {
   const origin = webOrigin ?? configuredWebOrigin();
   const secure = origin.startsWith("https:");
@@ -155,6 +158,7 @@ export function createApp({
         passwords,
         throttle,
         secure,
+        webOrigin: origin,
         attachments: storage !== null,
       }),
     )
@@ -172,7 +176,8 @@ export function createApp({
     .route("/", pipelineRoutes(db, now))
     .route("/", insightRoutes(db, now))
     .route("/", jobRoutes(db, now, { logger, issues }))
-    .route("/", mcpRoutes(db, now ?? (() => new Date()), { logger }));
+    .route("/", mcpRoutes(db, now ?? (() => new Date()), { logger }))
+    .route("/", liveTokenRoutes(nats, now ?? (() => new Date()), origin));
 
   app.doc("/openapi.json", {
     openapi: "3.1.0",

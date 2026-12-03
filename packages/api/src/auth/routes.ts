@@ -11,6 +11,7 @@ import type { Context } from "hono";
 import type { Db } from "../db/client";
 import { leadTransitions, users } from "../db/schema";
 import { type AppEnv, ErrorSchema, invalidRequestResponse, newRouter } from "../http";
+import { clearLiveCookie } from "../live/token-routes";
 import { recordSignIn, SignInOutcome } from "../metrics";
 import { clearSessionCookie, sessionToken, setSessionCookie } from "./middleware";
 import {
@@ -92,7 +93,7 @@ const loginRoute = createRoute({
 const logoutRoute = createRoute({
   method: "post",
   path: "/auth/logout",
-  responses: { 204: { description: "Signed out; the cookie is cleared" } },
+  responses: { 204: { description: "Signed out; the session and NATS cookies are cleared" } },
 });
 
 const toMe = (user: SessionUser): Me => ({
@@ -158,6 +159,7 @@ export interface AuthDeps {
   passwords?: PasswordWork;
   throttle: SignInThrottle;
   secure: boolean;
+  webOrigin: string;
   attachments: boolean;
 }
 
@@ -171,6 +173,7 @@ export function authRoutes(
     passwords = defaultPasswords,
     throttle,
     secure,
+    webOrigin,
     attachments,
   }: AuthDeps,
 ) {
@@ -271,6 +274,7 @@ export function authRoutes(
       const token = sessionToken(c, secure);
       const userId = token ? await deleteSessionByToken(db, token) : null;
       clearSessionCookie(c, secure);
+      clearLiveCookie(c, webOrigin);
       if (userId) c.var.log.info({ userId }, "signed out");
       return c.body(null, 204);
     });
