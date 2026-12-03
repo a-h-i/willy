@@ -11,6 +11,7 @@ import {
   users,
 } from "../db/schema";
 import type { DbOrTx, Tx } from "../jobs/queue";
+import { lockActiveFitJobs, queuePassingFits } from "./actions";
 import {
   DoNotContactPermanentError,
   LeadNotFoundError,
@@ -18,7 +19,7 @@ import {
   StatusConflictError,
   UnknownServiceError,
 } from "./errors";
-import { willyMoves } from "./prospect";
+import { isProspect, willyMoves } from "./prospect";
 import { leadContext } from "./read";
 
 export interface WillyVerdict {
@@ -105,6 +106,7 @@ export async function latestTransition(db: DbOrTx, companyId: string): Promise<T
     actor: row.actor,
     reason: row.reason,
     verdict: row.verdict,
+    reset: row.reset,
     services: pitched,
     at: row.at.toISOString(),
     by,
@@ -134,7 +136,7 @@ async function pitchedServices(tx: Tx, slugs: string[]) {
   return rows;
 }
 
-/** A user's move of a lead, with its history row by that user and a feedback event; a repeated do not contact returns the existing latest row. */
+/** A user's move of a lead, with its history row by that user and a feedback event; a move to `ready` of a lead that is not a prospect is a reset and queues its fits; a repeated do not contact returns the existing latest row. */
 export async function transitionLead(
   db: Db,
   companyId: string,
@@ -143,6 +145,8 @@ export async function transitionLead(
   userId: string,
 ): Promise<Transition> {
   return db.transaction(async (tx) => {
+    const { to } = request;
+    const fitLocks = to === "ready" ? await lockActiveFitJobs(tx, companyId) : null;
     const [company] = await tx
       .select({ id: companies.id })
       .from(companies)
@@ -154,12 +158,12 @@ export async function transitionLead(
         status: leads.status,
         userActedAt: leads.userActedAt,
         willyMoves: sql<boolean>`${willyMoves}`,
+        prospect: sql<boolean>`${isProspect}`,
       })
       .from(leads)
       .where(eq(leads.companyId, companyId));
     if (!lead) throw new LeadNotFoundError(companyId);
-    const { to } = request;
-    if (lead.status === "do_not_contact") {
+    if (lead.status === "do_not_contact" && to !== "ready") {
       if (to !== "do_not_contact") throw new DoNotContactPermanentError(companyId);
       const latest = await latestTransition(tx, companyId);
       if (!latest) throw new LeadNotFoundError(companyId);
@@ -170,6 +174,7 @@ export async function transitionLead(
     }
     const repitch = to === "contacted" && request.services.length > 0;
     if (lead.status === to && !repitch) throw new NoChangeError(companyId);
+    const reset = fitLocks !== null && !lead.prospect;
     const pitched = await pitchedServices(tx, [...new Set(request.services)]);
     const [by] = await tx
       .select({ id: users.id, name: users.name })
@@ -191,6 +196,7 @@ export async function transitionLead(
         actor: "user",
         userId,
         reason: request.reason ?? null,
+        reset,
         at: now,
       })
       .returning();
@@ -209,6 +215,7 @@ export async function transitionLead(
       context: { ...context, from: lead.status },
       createdAt: now,
     });
+    if (reset) await queuePassingFits(tx, companyId, fitLocks, context, now);
     return {
       id: row.id,
       from: row.fromStatus,
@@ -216,6 +223,7 @@ export async function transitionLead(
       actor: row.actor,
       reason: row.reason,
       verdict: row.verdict,
+      reset: row.reset,
       services: pitched.map((s) => ({ slug: s.slug, name: s.name })),
       at: row.at.toISOString(),
       by,

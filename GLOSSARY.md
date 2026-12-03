@@ -8,7 +8,8 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 - **Source**: a place willy finds companies (a job board, a launch list, a hiring thread). A source run is one pass over it.
 - **Lead**: a company you might sell to, with a status, a score and a history.
 - **Lead status**: where a lead stands: `new`, `ready`, `contacted`, `replied`, `talking`, `won`, `lost`, `cold`, `disqualified`, `do_not_contact`.
-- **Prospect**: a lead nobody has contacted yet and that is not ruled out: status `new` or `ready`, or `cold` without ever having been `contacted`. willy assesses only prospects, and moves a prospect between `new` and `ready` as its fits change, whoever moved it last; `cold` is yours to set and to lift.
+- **Prospect**: a lead nobody has contacted yet and that is not ruled out: status `new`, `ready` or `cold`, without having been `contacted` since it was last re-qualified (or ever, when it never was). willy assesses only prospects, and moves a prospect between `new` and `ready` as its fits change, whoever moved it last; `cold` is yours to set and to lift.
+- **Re-qualify**: your reset of a lead to a prospect: it goes back to `new`, its earlier contact no longer counts, and it is assessed again; its history and old fits are kept. Moving a lead that is not a prospect back to `ready` is the same reset, landing in `ready`.
 - **Ready**: a lead with a fit at or above the ranking cutoff, kept in rank order on the board.
 - **Transition**: one change of a lead's status, recorded with who made it, when, and for `contacted` and `won` which services.
 - **Entry**: something logged on a lead by a team member, optionally with attachments.

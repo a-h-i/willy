@@ -7,7 +7,7 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import type { ApiClient } from "../src/api";
@@ -28,6 +28,7 @@ const card = (overrides: Record<string, unknown>) => ({
   status: "ready",
   statusReason: null,
   statusAt: ago(2),
+  prospect: true,
   probablyCold: false,
   score: 70,
   topService: { slug: "devops", name: "DevOps", fitScore: 86 },
@@ -45,6 +46,7 @@ const charley = card({
   name: "Charley Ltd",
   domain: "charley.example",
   status: "contacted",
+  prospect: false,
   pitched: ["Data sovereignty"],
   latestEntry: null,
 });
@@ -275,6 +277,21 @@ describe("dragging leads", () => {
     await user.keyboard("{ArrowRight}");
     await user.keyboard(" ");
     expect(await screen.findByRole("dialog", { name: "Mark Biff Ltd contacted" })).toBeTruthy();
+    expect(posts).not.toHaveBeenCalled();
+  });
+
+  test("dropping a lead that is not a prospect on Ready asks to re-qualify it, and cancelling moves nothing", async () => {
+    stubRects();
+    const { client, posts } = fakeClient();
+    renderBoard(client);
+    await screen.findByText("Charley Ltd");
+    await pickUp("Charley Ltd");
+    await user.keyboard("{ArrowLeft}");
+    await user.keyboard(" ");
+    const dialog = await screen.findByRole("dialog", { name: "Re-qualify this lead?" });
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(inColumn("contacted", "Charley Ltd")).toBe(true);
     expect(posts).not.toHaveBeenCalled();
   });
 

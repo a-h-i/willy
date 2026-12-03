@@ -23,6 +23,7 @@ const card = (overrides: Partial<LeadCard> = {}): LeadCard => {
     status: "ready",
     statusReason: null,
     statusAt: EARLIER,
+    prospect: true,
     probablyCold: false,
     score: 50,
     topService: null,
@@ -79,6 +80,19 @@ describe("moveCard", () => {
     expect(moved?.statusAt).toBe(AT);
     expect(moved?.probablyCold).toBe(false);
     expect(lists.ready?.pages[0]?.items).toHaveLength(2);
+  });
+
+  test("a card moved to ready is a prospect, to contacted is not, and to cold stays what it was", () => {
+    const lead = card({ name: "Charley", status: "contacted", prospect: false });
+    const lists: LeadListsCache = { contacted: pages([lead]), ready: pages([]) };
+    expect(moveCard(lists, lead, "ready", AT).ready?.pages[0]?.items[0]?.prospect).toBe(true);
+    const fresh = card({ name: "Biff" });
+    const fromReady: LeadListsCache = { ready: pages([fresh]), contacted: pages([]) };
+    expect(
+      moveCard(fromReady, fresh, "contacted", AT).contacted?.pages[0]?.items[0]?.prospect,
+    ).toBe(false);
+    const older: LeadListsCache = { contacted: pages([lead]), older: pages([]) };
+    expect(moveCard(older, lead, "cold", AT).older?.pages[0]?.items[0]?.prospect).toBe(false);
   });
 
   test("a move to won puts it first in older", () => {

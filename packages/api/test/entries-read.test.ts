@@ -283,6 +283,7 @@ describe("the log", () => {
           actor: "user",
           reason: null,
           verdict: null,
+          reset: false,
           services: [{ slug: "audit", name: "Audit" }],
           at: at(4).toISOString(),
           by: { id: biff.user.id, name: "Biff Loman" },

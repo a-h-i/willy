@@ -175,6 +175,7 @@ describe("user moves", () => {
       actor: "user",
       reason: "first call",
       verdict: null,
+      reset: false,
       services: [{ slug: "mail", name: "Mail review" }],
       at: at(1).toISOString(),
       by: { id: linda.id, name: "Linda Loman" },
@@ -242,11 +243,11 @@ describe("user moves", () => {
     expect(await leadOf(loman)).toMatchObject({ status: "ready", statusAt: at(6) });
   });
 
-  test("leaving do not contact is refused; setting it again changes nothing and keeps its time", async () => {
+  test("leaving do not contact other than by a reset to ready is refused; setting it again changes nothing and keeps its time", async () => {
     const loman = await company("loman.example");
     const first = await move(loman, { to: "do_not_contact", reason: "asked us not to" }, at(1));
 
-    await expect(move(loman, { to: "ready" }, at(2))).rejects.toThrow(DoNotContactPermanentError);
+    await expect(move(loman, { to: "cold" }, at(2))).rejects.toThrow(DoNotContactPermanentError);
     const again = await move(loman, { to: "do_not_contact" }, at(3));
 
     expect(again).toEqual(first);
@@ -292,12 +293,12 @@ describe("user moves", () => {
     const loman = await company("loman.example");
     await move(loman, { to: "do_not_contact" }, at(1));
 
-    await expect(move(loman, { to: "ready", expectedFrom: "talking" }, at(2))).rejects.toThrow(
+    await expect(move(loman, { to: "cold", expectedFrom: "talking" }, at(2))).rejects.toThrow(
       DoNotContactPermanentError,
     );
   });
 
-  test("a move expecting ready lands on a prospect in new, whoever moved it last; expecting new on a lead once contacted is a conflict", async () => {
+  test("a move expecting ready lands on a prospect in new, whoever moved it last, and on a lead reset by a move back to ready; expecting new on a lead once contacted is a conflict", async () => {
     const mail = await createService("mail", "Mail review");
     const loman = await company("loman.example");
     await fitted(loman, mail, 80, t);
@@ -315,9 +316,7 @@ describe("user moves", () => {
     await expect(
       move(biff, { to: "disqualified", expectedFrom: "new" }, at(2)),
     ).rejects.toMatchObject({ current: "contacted" });
-    await expect(
-      move(happy, { to: "disqualified", expectedFrom: "new" }, at(3)),
-    ).rejects.toMatchObject({ current: "ready" });
+    await move(happy, { to: "disqualified", expectedFrom: "new" }, at(3));
 
     expect(await leadOf(loman)).toMatchObject({ status: "disqualified", statusAt: at(2) });
     expect(await leadOf(wagner)).toMatchObject({ status: "disqualified", statusAt: at(2) });
@@ -396,10 +395,13 @@ describe("user moves", () => {
     const queued = await db.select({ key: jobs.idempotencyKey }).from(jobs);
     expect(queued.map((j) => j.key?.split(":")[1])).toEqual([wagner]);
 
-    expect(await requalifyLead(db, loman, undefined, at(3))).toEqual({ queued: 1, skipped: [] });
+    expect(await requalifyLead(db, loman, undefined, at(3), linda.id)).toEqual({
+      queued: 1,
+      skipped: [],
+    });
   });
 
-  test("a contacted lead a user dragged back to ready keeps its status when its fit drops below the cutoff", async () => {
+  test("a contacted lead a user dragged back to ready is reset, so willy moves it to new when its fit drops below the cutoff", async () => {
     const mail = await createService("mail", "Mail review");
     const loman = await company("loman.example");
     await fitted(loman, mail, 80, t);
@@ -409,11 +411,11 @@ describe("user moves", () => {
     await fitted(loman, mail, 40, at(3));
 
     expect(await leadOf(loman)).toMatchObject({
-      status: "ready",
-      statusReason: null,
-      statusAt: at(2),
+      status: "new",
+      statusReason: "below_cutoff",
+      statusAt: at(3),
     });
-    expect(await moves(loman)).toHaveLength(4);
+    expect((await moves(loman)).at(-1)).toEqual(["ready", "new", "willy"]);
   });
 
   test("a history row keeps the pitched service's name after the service is deleted, with a null slug", async () => {
@@ -471,7 +473,7 @@ describe("transition route", () => {
     expect([again.status, await errorOf(again)]).toEqual([409, "no_change"]);
 
     await post(wagner, { to: "do_not_contact" });
-    const leave = await post(wagner, { to: "ready" });
+    const leave = await post(wagner, { to: "cold" });
     expect([leave.status, await errorOf(leave)]).toEqual([409, "do_not_contact_permanent"]);
   });
 

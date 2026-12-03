@@ -9,6 +9,8 @@ import {
   feedbackEvents,
   fits,
   jobs,
+  leads,
+  leadTransitions,
   ruleResults,
   services,
   signalFirstSeen,
@@ -26,7 +28,7 @@ import {
 } from "../src/leads/actions";
 import { DoNotContactPermanentError, LeadNotFoundError } from "../src/leads/errors";
 import { transitionLead } from "../src/leads/lifecycle";
-import { leadContext } from "../src/leads/read";
+import { getLead, leadContext } from "../src/leads/read";
 import { refreshLead } from "../src/leads/refresh";
 import { enqueueFit, HIGH_PRIORITY } from "../src/qualify/enqueue";
 import { sweepSettledFits } from "../src/qualify/sweep";
@@ -338,7 +340,10 @@ describe("requalifyLead", () => {
     await db.transaction((tx) =>
       enqueueFit(tx, auto.id, web, later(-60), { priority: 30, expedite: false }),
     );
-    expect(await requalifyLead(db, asked.id, undefined, now)).toEqual({ queued: 1, skipped: [] });
+    expect(await requalifyLead(db, asked.id, undefined, now, userId)).toEqual({
+      queued: 1,
+      skipped: [],
+    });
     const [job] = await claimOne();
     expect(job?.payload).toMatchObject({ companyId: asked.id, serviceId: web });
     const [row] = await db
@@ -359,7 +364,7 @@ describe("requalifyLead", () => {
       .set({ runAfter: later(10) })
       .where(eq(jobs.type, "qualify_fit"));
     expect(await claimOne()).toHaveLength(0);
-    await requalifyLead(db, c.id, "web", now);
+    await requalifyLead(db, c.id, "web", now, userId);
     const [job] = await claimOne();
     expect(job?.payload).toMatchObject({ companyId: c.id, serviceId: web });
     expect(await fitJobs()).toHaveLength(1);
@@ -368,7 +373,9 @@ describe("requalifyLead", () => {
   test("re-qualify of a disqualified service is refused", async () => {
     await createService("web", [MX_GOOGLE, NO_RAILS]);
     const c = await company("loman.example", [MX, RAILS]);
-    await expect(requalifyLead(db, c.id, "web", now)).rejects.toThrow(RulesDisqualifiedError);
+    await expect(requalifyLead(db, c.id, "web", now, userId)).rejects.toThrow(
+      RulesDisqualifiedError,
+    );
     expect(await fitJobs()).toHaveLength(0);
     expect(await eventsOf(c.id)).toHaveLength(0);
   });
@@ -378,7 +385,10 @@ describe("requalifyLead", () => {
     const ops = await createService("ops");
     await createService("rails-shop", [NO_RAILS]);
     const c = await company("loman.example");
-    expect(await requalifyLead(db, c.id, undefined, now)).toEqual({ queued: 2, skipped: [] });
+    expect(await requalifyLead(db, c.id, undefined, now, userId)).toEqual({
+      queued: 2,
+      skipped: [],
+    });
     const serviceIds = (await fitJobs()).map((j) => (j.payload as { serviceId: string }).serviceId);
     expect(serviceIds.sort()).toEqual([web, ops].sort());
     expect(await eventsOf(c.id)).toHaveLength(2);
@@ -389,7 +399,7 @@ describe("requalifyLead", () => {
     const c = await company("loman.example");
     await db.transaction((tx) => enqueueFit(tx, c.id, web, now, { priority: 30, expedite: false }));
     expect(await claimOne()).toHaveLength(1);
-    expect(await requalifyLead(db, c.id, "web", later(1))).toEqual({
+    expect(await requalifyLead(db, c.id, "web", later(1), userId)).toEqual({
       queued: 0,
       skipped: [{ service: "web", reason: "running" }],
     });
@@ -398,15 +408,218 @@ describe("requalifyLead", () => {
     expect(event).toMatchObject({ kind: "requalify", serviceId: web });
     expect(event?.context).toMatchObject({ outcome: "running", score: null });
   });
+});
 
-  test("re-qualify of a do-not-contact lead is refused", async () => {
+async function historyOf(companyId: string) {
+  return db
+    .select({
+      from: leadTransitions.fromStatus,
+      to: leadTransitions.toStatus,
+      actor: leadTransitions.actor,
+      reset: leadTransitions.reset,
+      reason: leadTransitions.reason,
+      userId: leadTransitions.userId,
+    })
+    .from(leadTransitions)
+    .where(eq(leadTransitions.companyId, companyId))
+    .orderBy(asc(leadTransitions.at), asc(leadTransitions.id));
+}
+
+async function leadOf(companyId: string) {
+  const [row] = await db.select().from(leads).where(eq(leads.companyId, companyId));
+  if (!row) throw new Error("lead missing");
+  return row;
+}
+
+const isProspect = async (companyId: string) => (await getLead(db, companyId, now))?.prospect;
+
+const contact = (companyId: string, at: Date) =>
+  transitionLead(db, companyId, { to: "contacted", services: ["web"] }, at, userId);
+
+describe("re-qualify resets a lead", () => {
+  test("reset from talking makes the lead a prospect in new, records a user transition with reset true and queues a fit at the manual priority", async () => {
+    const web = await createService("web");
+    const c = await company("loman.example");
+    await contact(c.id, now);
+    await transitionLead(db, c.id, { to: "talking", services: [] }, later(1), userId);
+    expect(await isProspect(c.id)).toBe(false);
+
+    expect(await requalifyLead(db, c.id, undefined, later(2), userId)).toEqual({
+      queued: 1,
+      skipped: [],
+    });
+
+    expect(await leadOf(c.id)).toMatchObject({
+      status: "new",
+      statusReason: null,
+      statusAt: later(2),
+      userActedAt: now,
+    });
+    expect((await historyOf(c.id)).at(-1)).toEqual({
+      from: "talking",
+      to: "new",
+      actor: "user",
+      reset: true,
+      reason: null,
+      userId,
+    });
+    expect(await isProspect(c.id)).toBe(true);
+    const [job, ...rest] = await fitJobs();
+    expect(rest).toEqual([]);
+    expect(job).toMatchObject({ priority: HIGH_PRIORITY + 30, payload: { serviceId: web } });
+  });
+
+  test('a user transition whose typed reason is "re-qualified" is not a reset', async () => {
+    await createService("web");
+    const c = await company("loman.example");
+    await contact(c.id, now);
+    await transitionLead(
+      db,
+      c.id,
+      { to: "cold", services: [], reason: "re-qualified" },
+      later(1),
+      userId,
+    );
+
+    expect((await historyOf(c.id)).at(-1)).toMatchObject({ to: "cold", reset: false });
+    expect(await isProspect(c.id)).toBe(false);
+  });
+
+  test("a lead contacted again after a reset is no prospect once cold", async () => {
+    await createService("web");
+    const c = await company("loman.example");
+    await contact(c.id, now);
+    await requalifyLead(db, c.id, undefined, later(1), userId);
+    expect(await isProspect(c.id)).toBe(true);
+    await contact(c.id, later(2));
+    await transitionLead(db, c.id, { to: "cold", services: [] }, later(3), userId);
+
+    expect(await isProspect(c.id)).toBe(false);
+  });
+
+  test("reset from do_not_contact works, and from disqualified", async () => {
+    await createService("web");
+    const banned = await company("banned.example");
+    await transitionLead(db, banned.id, { to: "do_not_contact", services: [] }, now, userId);
+    const dropped = await company("dropped.example");
+    await transitionLead(db, dropped.id, { to: "disqualified", services: [] }, now, userId);
+
+    for (const c of [banned, dropped]) {
+      expect(await requalifyLead(db, c.id, undefined, later(1), userId)).toEqual({
+        queued: 1,
+        skipped: [],
+      });
+      expect(await leadOf(c.id)).toMatchObject({ status: "new", statusAt: later(1) });
+      expect((await historyOf(c.id)).at(-1)).toMatchObject({ to: "new", reset: true });
+      expect(await isProspect(c.id)).toBe(true);
+    }
+  });
+
+  test("Re-qualify on a prospect writes no transition and queues a fresh fit", async () => {
+    await createService("web");
+    const c = await company("loman.example");
+    await transitionLead(db, c.id, { to: "cold", services: [] }, now, userId);
+    const before = await historyOf(c.id);
+
+    expect(await requalifyLead(db, c.id, undefined, later(1), userId)).toEqual({
+      queued: 1,
+      skipped: [],
+    });
+
+    expect(await historyOf(c.id)).toEqual(before);
+    expect(await leadOf(c.id)).toMatchObject({ status: "cold", statusAt: now });
+  });
+
+  test("a reset with its service's rules disqualifying writes nothing", async () => {
+    await createService("web", [MX_GOOGLE, NO_RAILS]);
+    const c = await company("loman.example", [MX, RAILS]);
+    await contact(c.id, now);
+    const before = await historyOf(c.id);
+
+    await expect(requalifyLead(db, c.id, "web", later(1), userId)).rejects.toThrow(
+      RulesDisqualifiedError,
+    );
+
+    expect(await historyOf(c.id)).toEqual(before);
+    expect((await leadOf(c.id)).status).toBe("contacted");
+  });
+});
+
+describe("a user move back to ready", () => {
+  test("from contacted is a reset: a prospect in ready, a user transition with reset true and a fit at the manual priority", async () => {
+    const web = await createService("web");
+    const c = await company("loman.example");
+    await contact(c.id, now);
+
+    const row = await transitionLead(db, c.id, { to: "ready", services: [] }, later(1), userId);
+
+    expect(row).toMatchObject({ from: "contacted", to: "ready", reset: true });
+    expect((await historyOf(c.id)).at(-1)).toMatchObject({ to: "ready", reset: true, userId });
+    expect(await leadOf(c.id)).toMatchObject({ status: "ready", statusAt: later(1) });
+    expect(await isProspect(c.id)).toBe(true);
+    const [job, ...rest] = await fitJobs();
+    expect(rest).toEqual([]);
+    expect(job).toMatchObject({ priority: HIGH_PRIORITY + 30, payload: { serviceId: web } });
+    expect((await eventsOf(c.id)).map((e) => e.kind).sort()).toEqual([
+      "contacted",
+      "ready",
+      "requalify",
+    ]);
+  });
+
+  test("from disqualified is a reset", async () => {
+    await createService("web");
+    const c = await company("loman.example");
+    await transitionLead(db, c.id, { to: "disqualified", services: [] }, now, userId);
+
+    const row = await transitionLead(db, c.id, { to: "ready", services: [] }, later(1), userId);
+
+    expect(row).toMatchObject({ to: "ready", reset: true });
+    expect(await isProspect(c.id)).toBe(true);
+    expect(await fitJobs()).toHaveLength(1);
+  });
+
+  test("from do_not_contact is a reset; any other move from it is still refused", async () => {
     await createService("web");
     const c = await company("loman.example");
     await transitionLead(db, c.id, { to: "do_not_contact", services: [] }, now, userId);
-    await expect(requalifyLead(db, c.id, undefined, later(1))).rejects.toThrow(
-      DoNotContactPermanentError,
-    );
-    expect(await fitJobs()).toHaveLength(0);
+    await expect(
+      transitionLead(db, c.id, { to: "cold", services: [] }, later(1), userId),
+    ).rejects.toThrow(DoNotContactPermanentError);
+
+    const row = await transitionLead(db, c.id, { to: "ready", services: [] }, later(2), userId);
+
+    expect(row).toMatchObject({ from: "do_not_contact", to: "ready", reset: true });
+    expect(await leadOf(c.id)).toMatchObject({ status: "ready" });
+    expect(await fitJobs()).toHaveLength(1);
+  });
+
+  test("from cold never contacted is a plain move that queues nothing", async () => {
+    await createService("web");
+    const c = await company("loman.example");
+    await transitionLead(db, c.id, { to: "cold", services: [] }, now, userId);
+
+    const row = await transitionLead(db, c.id, { to: "ready", services: [] }, later(1), userId);
+
+    expect(row).toMatchObject({ from: "cold", to: "ready", reset: false });
+    expect(await isProspect(c.id)).toBe(true);
+    expect(await fitJobs()).toEqual([]);
+  });
+
+  test("of a lead whose fit is running reports nothing queued and keeps the leased job", async () => {
+    const web = await createService("web");
+    const c = await company("loman.example");
+    await db.transaction((tx) => enqueueFit(tx, c.id, web, now, { priority: 30, expedite: false }));
+    expect(await claimOne()).toHaveLength(1);
+    await contact(c.id, now);
+
+    await transitionLead(db, c.id, { to: "ready", services: [] }, later(1), userId);
+
+    const [job, ...rest] = await fitJobs();
+    expect(rest).toEqual([]);
+    expect(job?.status).toBe("leased");
+    const requalified = (await eventsOf(c.id)).filter((e) => e.kind === "requalify");
+    expect(requalified.map((e) => (e.context as { outcome: string }).outcome)).toEqual(["running"]);
   });
 });
 

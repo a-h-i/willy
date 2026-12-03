@@ -1,0 +1,1 @@
+ALTER TABLE "lead_transitions" ADD COLUMN "reset" boolean DEFAULT false NOT NULL;

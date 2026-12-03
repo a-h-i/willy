@@ -23,6 +23,7 @@ import {
 import type { DbOrTx } from "../jobs/queue";
 import { cursorDatetime, decodeCursor, takePage } from "../pagination";
 import { getLeadSettings } from "../settings/repo";
+import { isProspect } from "./prospect";
 import { DAY_MS } from "./rank";
 
 export interface ListQuery {
@@ -127,6 +128,7 @@ async function page(
       statusReason: leads.statusReason,
       statusAt: leads.statusAt,
       lastActivity: lastActivitySql,
+      prospect: sql<boolean>`${isProspect}`,
       probablyCold: probablyColdSql(probablyColdDays, now),
       score: leads.score,
       topSlug: services.slug,
@@ -161,6 +163,7 @@ async function page(
     status: r.status,
     statusReason: r.statusReason,
     statusAt: r.statusAt.toISOString(),
+    prospect: r.prospect,
     probablyCold: r.probablyCold,
     score: r.score,
     topService:

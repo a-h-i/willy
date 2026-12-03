@@ -7,6 +7,7 @@ import {
   feedbackEvents,
   fits,
   leads,
+  leadTransitions,
   ruleResults,
   services,
   signalFlags,
@@ -16,7 +17,7 @@ import type { Tx } from "../jobs/queue";
 import { enqueueFit, HIGH_PRIORITY, lockFitJobs } from "../qualify/enqueue";
 import { markFitsDue } from "../qualify/sweep";
 import { evaluateCompany } from "../rules/evaluate";
-import { DoNotContactPermanentError, LeadNotFoundError } from "./errors";
+import { LeadNotFoundError } from "./errors";
 import { isProspect } from "./prospect";
 import { type FeedbackContext, leadContext } from "./read";
 
@@ -24,16 +25,28 @@ export class UnknownSignalError extends Error {}
 export class RulesDisqualifiedError extends Error {}
 export class ServiceNotFoundError extends Error {}
 
-/** Locks the company row and returns its lead's status, or throws when the company does not exist. */
-async function lockLead(tx: Tx, companyId: string): Promise<LeadStatus | null> {
+interface LockedLead {
+  status: LeadStatus;
+  userActedAt: Date | null;
+  prospect: boolean;
+}
+
+/** Locks the company row and returns its lead, null when it has none; throws when the company does not exist. */
+async function lockLead(tx: Tx, companyId: string): Promise<LockedLead | null> {
   const [row] = await tx
-    .select({ status: leads.status })
+    .select({
+      status: leads.status,
+      userActedAt: leads.userActedAt,
+      prospect: sql<boolean | null>`${isProspect}`,
+    })
     .from(companies)
     .leftJoin(leads, eq(leads.companyId, companies.id))
     .where(eq(companies.id, companyId))
     .for("update", { of: companies });
   if (!row) throw new LeadNotFoundError(companyId);
-  return row.status;
+  return row.status === null
+    ? null
+    : { status: row.status, userActedAt: row.userActedAt, prospect: row.prospect === true };
 }
 
 async function record(
@@ -151,34 +164,122 @@ async function activeService(tx: Tx | Db, slug: string): Promise<{ id: string; s
   return service;
 }
 
-/** Queues fresh fits for one lead: the given service unless its rules disqualify it, else every passing service. */
+function activeServices(tx: Tx) {
+  return tx
+    .select({ id: services.id, slug: services.slug })
+    .from(services)
+    .where(eq(services.active, true))
+    .orderBy(asc(services.id));
+}
+
+function ruleResultsOf(tx: Tx, companyId: string, serviceIds: string[]) {
+  if (serviceIds.length === 0) return Promise.resolve([]);
+  return tx
+    .select()
+    .from(ruleResults)
+    .where(and(eq(ruleResults.companyId, companyId), inArray(ruleResults.serviceId, serviceIds)))
+    .orderBy(asc(ruleResults.serviceId));
+}
+
+/** Queues a manual-priority fit for each pick unless its fit is running, and records each request. */
+async function queuePicks(
+  tx: Tx,
+  companyId: string,
+  picks: { serviceId: string; score: number }[],
+  slugOf: Map<string, string>,
+  leased: Set<string>,
+  context: FeedbackContext,
+  now: Date,
+): Promise<RequalifyResult> {
+  const out: RequalifyResult = { queued: 0, skipped: [] };
+  for (const pick of picks) {
+    const running = leased.has(pick.serviceId);
+    const outcome = await queueRequalify(
+      tx,
+      companyId,
+      pick.serviceId,
+      pick.score,
+      running,
+      context,
+      now,
+    );
+    tally(out, slugOf.get(pick.serviceId) ?? pick.serviceId, outcome);
+  }
+  return out;
+}
+
+/** The active services with the company's fit jobs for them locked, before any company row lock; `leased` holds the services whose fit is running. */
+export async function lockActiveFitJobs(
+  tx: Tx,
+  companyId: string,
+): Promise<{ active: { id: string; slug: string }[]; leased: Set<string> }> {
+  const active = await activeServices(tx);
+  const leased = await lockFitJobs(
+    tx,
+    companyId,
+    active.map((s) => s.id),
+  );
+  return { active, leased };
+}
+
+/** Queues manual-priority fits for each of the active services whose rules pass; the caller holds their fit job locks and the company row lock. */
+export async function queuePassingFits(
+  tx: Tx,
+  companyId: string,
+  locked: { active: { id: string; slug: string }[]; leased: Set<string> },
+  context: FeedbackContext,
+  now: Date,
+): Promise<RequalifyResult> {
+  const { active, leased } = locked;
+  const results = await ruleResultsOf(
+    tx,
+    companyId,
+    active.map((s) => s.id),
+  );
+  const picks = results.filter((r) => r.passed && !r.disqualified);
+  const slugOf = new Map(active.map((s) => [s.id, s.slug]));
+  return queuePicks(tx, companyId, picks, slugOf, leased, context, now);
+}
+
+/** The user's reset of a lead that is not a prospect: back to `new`, recorded as a reset; the caller holds the company row lock. */
+async function resetToNew(
+  tx: Tx,
+  companyId: string,
+  lead: LockedLead,
+  userId: string,
+  now: Date,
+): Promise<void> {
+  await tx
+    .update(leads)
+    .set({ status: "new", statusReason: null, statusAt: now, userActedAt: lead.userActedAt ?? now })
+    .where(eq(leads.companyId, companyId));
+  await tx.insert(leadTransitions).values({
+    companyId,
+    fromStatus: lead.status,
+    toStatus: "new",
+    actor: "user",
+    userId,
+    reset: true,
+    at: now,
+  });
+}
+
+/** Re-qualifies one lead: resets it to a prospect in `new` when it is not one, then queues fresh fits for the given service unless its rules disqualify it, else for every passing service. */
 export async function requalifyLead(
   db: Db,
   companyId: string,
   serviceSlug: string | undefined,
   now: Date,
+  userId: string,
 ): Promise<RequalifyResult> {
   return db.transaction(async (tx) => {
     const candidates = serviceSlug
       ? [await activeService(tx, serviceSlug)]
-      : await tx
-          .select({ id: services.id, slug: services.slug })
-          .from(services)
-          .where(eq(services.active, true))
-          .orderBy(asc(services.id));
+      : await activeServices(tx);
     const ids = candidates.map((s) => s.id);
     const leased = await lockFitJobs(tx, companyId, ids);
-    if ((await lockLead(tx, companyId)) === "do_not_contact") {
-      throw new DoNotContactPermanentError(companyId);
-    }
-    const results =
-      ids.length === 0
-        ? []
-        : await tx
-            .select()
-            .from(ruleResults)
-            .where(and(eq(ruleResults.companyId, companyId), inArray(ruleResults.serviceId, ids)))
-            .orderBy(asc(ruleResults.serviceId));
+    const lead = await lockLead(tx, companyId);
+    const results = await ruleResultsOf(tx, companyId, ids);
     let picks: { serviceId: string; score: number }[];
     if (serviceSlug) {
       const result = results[0];
@@ -187,23 +288,10 @@ export async function requalifyLead(
     } else {
       picks = results.filter((r) => r.passed && !r.disqualified);
     }
-    const slugOf = new Map(candidates.map((c) => [c.id, c.slug]));
     const context = await leadContext(tx, companyId, now);
-    const out: RequalifyResult = { queued: 0, skipped: [] };
-    for (const pick of picks) {
-      const running = leased.has(pick.serviceId);
-      const outcome = await queueRequalify(
-        tx,
-        companyId,
-        pick.serviceId,
-        pick.score,
-        running,
-        context,
-        now,
-      );
-      tally(out, slugOf.get(pick.serviceId) ?? pick.serviceId, outcome);
-    }
-    return out;
+    if (lead && !lead.prospect) await resetToNew(tx, companyId, lead, userId, now);
+    const slugOf = new Map(candidates.map((c) => [c.id, c.slug]));
+    return queuePicks(tx, companyId, picks, slugOf, leased, context, now);
   });
 }
 

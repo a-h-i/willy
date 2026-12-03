@@ -75,6 +75,7 @@ export const detail = (overrides: Record<string, unknown> = {}) => ({
   status: "ready",
   statusReason: null,
   statusAt: ago(2),
+  prospect: true,
   userActed: false,
   probablyCold: false,
   probablyColdDays: 21,
@@ -98,6 +99,7 @@ export const contactedLead = (overrides: Record<string, unknown> = {}) =>
   detail({
     status: "contacted",
     statusAt: ago(8),
+    prospect: false,
     pitched: [{ slug: "devops", name: "DevOps" }],
     lifecycle: [
       { status: "new", days: 3, current: false },
@@ -129,6 +131,7 @@ export const status = (overrides: Record<string, unknown> = {}) => {
     actor: "willy",
     reason: null,
     verdict: null,
+    reset: false,
     services: [],
     at: AT,
     by: null,

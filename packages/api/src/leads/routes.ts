@@ -46,7 +46,6 @@ const body = <T extends z.ZodType>(schema: T) => ({
 });
 const ParamsSchema = z.object({ companyId: z.uuid() });
 const notFound = json("Lead or service not found", ErrorSchema);
-const conflict = json("The action is not allowed in the lead's state", ErrorSchema);
 
 const SearchQuerySchema = z.object({
   q: z.preprocess(
@@ -168,10 +167,13 @@ const requalifyRoute = createRoute({
     },
   },
   responses: {
-    200: json("Fresh fits queued", RequalifyResultSchema),
+    200: json(
+      "Fresh fits queued, after resetting a lead that is not a prospect",
+      RequalifyResultSchema,
+    ),
     400: invalidRequestResponse,
     404: notFound,
-    409: conflict,
+    409: json("The service's rules disqualify the lead", ErrorSchema),
   },
 });
 
@@ -250,16 +252,14 @@ export function leadRoutes(db: Db, now: () => Date = () => new Date()) {
     .openapi(requalifyRoute, async (c) => {
       const service = c.req.valid("json")?.service;
       try {
-        return c.json(await requalifyLead(db, c.req.valid("param").companyId, service, now()), 200);
+        const companyId = c.req.valid("param").companyId;
+        return c.json(await requalifyLead(db, companyId, service, now(), c.var.user.id), 200);
       } catch (err) {
         if (err instanceof LeadNotFoundError || err instanceof ServiceNotFoundError) {
           return c.json({ error: "not_found" }, 404);
         }
         if (err instanceof RulesDisqualifiedError) {
           return c.json({ error: "rules_disqualified" }, 409);
-        }
-        if (err instanceof DoNotContactPermanentError) {
-          return c.json({ error: "do_not_contact" }, 409);
         }
         throw err;
       }

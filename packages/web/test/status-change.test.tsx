@@ -35,6 +35,7 @@ const card = (overrides: Record<string, unknown>) => ({
   status: "ready",
   statusReason: null,
   statusAt: ago(2),
+  prospect: true,
   probablyCold: false,
   score: 70,
   topService: { slug: "devops", name: "DevOps", fitScore: 86 },
@@ -52,6 +53,7 @@ const charley = card({
   name: "Charley Ltd",
   domain: "charley.example",
   status: "contacted",
+  prospect: false,
   pitched: ["Data sovereignty"],
   latestEntry: null,
 });
@@ -61,6 +63,7 @@ const bernard = card({
   name: "Bernard Ltd",
   domain: "bernard.example",
   status: "talking",
+  prospect: false,
 });
 
 const service = (slug: string, name: string) => ({
@@ -159,6 +162,7 @@ const biffLead: MovableLead = {
   companyId: BIFF,
   name: "Biff Ltd",
   status: "ready",
+  prospect: true,
   topService: null,
   pitched: [],
 };
@@ -189,6 +193,7 @@ const biffDetail = {
   status: "ready",
   statusReason: null,
   statusAt: ago(2),
+  prospect: true,
   userActed: false,
   probablyCold: true,
   probablyColdDays: 21,
@@ -470,6 +475,8 @@ describe("moving leads", () => {
     await screen.findByText("Charley Ltd");
     const menu = await openMenu("Charley Ltd");
     await user.click(within(menu).getByRole("menuitem", { name: "ready" }));
+    const dialog = await screen.findByRole("dialog", { name: "Re-qualify this lead?" });
+    await user.click(within(dialog).getByRole("button", { name: "Re-qualify" }));
     await advance(UNDO_MS);
     await waitFor(() => expect(within(toasts()).queryByText(/Charley Ltd/)).toBeNull());
     expect(screen.queryByText(/changed elsewhere|Could not move/)).toBeNull();
@@ -539,6 +546,50 @@ describe("moving leads", () => {
       json: { to: "do_not_contact", services: [], expectedFrom: "contacted" },
     });
     expect(within(toasts()).queryByRole("button", { name: "Undo" })).toBeNull();
+  });
+
+  test("moving a lead that is not a prospect back to ready asks to re-qualify it, and cancelling moves nothing", async () => {
+    const { client, posts } = fakeClient();
+    renderBoard(client);
+    await screen.findByText("Charley Ltd");
+    const menu = await openMenu("Charley Ltd");
+    await user.click(within(menu).getByRole("menuitem", { name: "ready" }));
+    const dialog = await screen.findByRole("dialog", { name: "Re-qualify this lead?" });
+    expect(
+      within(dialog).getByText(
+        "It moves to ready and is assessed again from scratch. Its history and old fits are kept.",
+      ),
+    ).toBeTruthy();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(inColumn("contacted", "Charley Ltd")).toBe(true);
+    await advance(UNDO_MS * 2);
+    expect(posts).not.toHaveBeenCalled();
+  });
+
+  test("confirming the re-qualify moves the lead to Ready and sends the move", async () => {
+    const { client, posts } = fakeClient();
+    renderBoard(client);
+    await screen.findByText("Charley Ltd");
+    const menu = await openMenu("Charley Ltd");
+    await user.click(within(menu).getByRole("menuitem", { name: "ready" }));
+    const dialog = await screen.findByRole("dialog", { name: "Re-qualify this lead?" });
+    await user.click(within(dialog).getByRole("button", { name: "Re-qualify" }));
+    expect(inColumn("Ready", "Charley Ltd")).toBe(true);
+    await advance(UNDO_MS);
+    expect(posts.mock.calls[0]?.[0]).toEqual({
+      param: { companyId: CHARLEY },
+      json: { to: "ready", services: [], expectedFrom: "contacted" },
+    });
+  });
+
+  test("a prospect moves back to ready without a dialog", async () => {
+    const { client, posts } = fakeClient();
+    render(providers(client, <MoveButton lead={{ ...biffLead, status: "cold" }} to="ready" />));
+    await user.click(screen.getByRole("button", { name: "Move" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await advance(UNDO_MS);
+    expect(posts.mock.calls[0]?.[0]).toMatchObject({ json: { to: "ready", expectedFrom: "cold" } });
   });
 
   test("replied moves without a dialog", async () => {
@@ -618,6 +669,7 @@ describe("moving leads", () => {
       companyId: "6f1c2b0e-1d6a-4a7e-9a55-0d0c2f4b8c04",
       name: "Linda Ltd",
       status: "won",
+      prospect: false,
       topService: null,
       pitched: [],
     };

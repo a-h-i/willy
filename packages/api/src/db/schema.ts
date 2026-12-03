@@ -394,6 +394,7 @@ export const leadTransitions = pgTable(
     actor: text("actor").$type<TransitionActor>().notNull(),
     reason: text("reason"),
     verdict: text("verdict").$type<Verdict>(),
+    reset: boolean("reset").notNull().default(false),
     at: timestamptzMs("at").notNull(),
     userId: uuid("user_id").references(() => users.id),
   },

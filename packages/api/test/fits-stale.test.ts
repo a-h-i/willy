@@ -15,6 +15,7 @@ import { putResult } from "../src/flows/results";
 import { enqueueStep } from "../src/flows/steps";
 import { noIssues } from "../src/issues/record";
 import { complete } from "../src/jobs/queue";
+import { requalifyLead } from "../src/leads/actions";
 import { transitionLead } from "../src/leads/lifecycle";
 import { markFitsStale } from "../src/qualify/stale";
 import { sweepSettledFits } from "../src/qualify/sweep";
@@ -334,18 +335,61 @@ describe("stale fits", () => {
     expect((await leadOf(loman.id)).fitsCheckedAt).toEqual(t);
   });
 
-  test("a contacted lead dragged back to ready keeps its status and gets no refit", async () => {
+  test("a contacted lead dragged back to ready is reset: its fit is queued and its stale marks count again", async () => {
     const loman = await enrichedCompany();
     await fitted(loman.id, mail);
     await move(loman.id, "contacted");
     await move(loman.id, "ready", at(MINUTE));
+
+    expect(await queuedFor()).toEqual([loman.id]);
+    await runFit(at(2 * MINUTE));
     await land(loman, 85, at(HOUR));
 
-    expect(await sweep(at(3 * HOUR))).toBe(0);
+    expect((await currentFit(loman.id))?.staleAt).toEqual(at(HOUR));
+    expect(await sweep(at(3 * HOUR))).toBe(1);
+  });
 
-    expect(await fitJobs()).toEqual([]);
-    expect((await currentFit(loman.id))?.staleAt).toBeNull();
-    expect(await leadOf(loman.id)).toMatchObject({ status: "ready", statusAt: at(MINUTE) });
+  test("a contacted transition before the reset no longer stops refits", async () => {
+    const loman = await enrichedCompany();
+    await fitted(loman.id, mail);
+    await move(loman.id, "contacted");
+    await move(loman.id, "cold", at(MINUTE));
+    await requalifyLead(db, loman.id, undefined, at(2 * MINUTE), userId);
+    await runFit(at(3 * MINUTE));
+    await move(loman.id, "cold", at(4 * MINUTE));
+
+    await land(loman, 85, at(HOUR));
+
+    expect((await currentFit(loman.id))?.staleAt).toEqual(at(HOUR));
+    expect(await sweep(at(3 * HOUR))).toBe(1);
+    expect(await queuedFor()).toEqual([loman.id]);
+  });
+
+  test("the old fits stay current until the new fit lands", async () => {
+    const loman = await enrichedCompany();
+    await fitted(loman.id, mail);
+    const old = await currentFit(loman.id);
+    await move(loman.id, "contacted");
+    await requalifyLead(db, loman.id, undefined, at(MINUTE), userId);
+
+    expect(await currentFit(loman.id)).toMatchObject({ id: old?.id, supersededAt: null });
+    await runFit(at(2 * MINUTE));
+
+    const [first, refit, ...rest] = await fitsOf(loman.id);
+    expect(rest).toEqual([]);
+    expect(first).toMatchObject({ id: old?.id, supersededAt: at(2 * MINUTE) });
+    expect(refit?.supersededAt).toBeNull();
+  });
+
+  test("after the reset willy moves the lead between new and ready", async () => {
+    const loman = await enrichedCompany();
+    await move(loman.id, "contacted");
+    await requalifyLead(db, loman.id, undefined, at(MINUTE), userId);
+    expect((await leadOf(loman.id)).status).toBe("new");
+
+    await runFit(at(2 * MINUTE));
+
+    expect(await leadOf(loman.id)).toMatchObject({ status: "ready", statusAt: at(2 * MINUTE) });
   });
 
   test("two changed merges inside the settle hour cost one refit", async () => {

@@ -106,6 +106,7 @@ export async function listLog(
           'actor', t.actor,
           'reason', t.reason,
           'verdict', t.verdict,
+          'reset', t.reset,
           'services', coalesce(
             (select json_agg(json_build_object('slug', s.slug, 'name', lts.service_name) order by lts.service_name)
              from lead_transition_services lts

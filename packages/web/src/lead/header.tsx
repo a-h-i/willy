@@ -23,6 +23,7 @@ export function LeadHeader({ lead }: { lead: LeadDetail }) {
     companyId: lead.company.id,
     name: lead.company.name,
     status: lead.status,
+    prospect: lead.prospect,
     topService: lead.topService,
     pitched: lead.pitched.map((s) => s.name),
   };

@@ -30,6 +30,7 @@ import { getLeadSettings, getRankingWeights } from "../settings/repo";
 import { assess, attachLabels, type CompanyData, loadCompanies, snapshotOf } from "./assess";
 import { lifecycleSegments } from "./history";
 import { probablyColdSql } from "./lists";
+import { isProspect } from "./prospect";
 import { type FitRow, type FitState, isPageKey, type RuleResult } from "./rank";
 
 type ServiceRow = typeof services.$inferSelect;
@@ -267,6 +268,7 @@ export async function getLead(db: Db, companyId: string, now: Date): Promise<Lea
       db
         .select({
           probablyCold: probablyColdSql(probablyColdDays, now),
+          prospect: sql<boolean>`${isProspect}`,
           topServiceId: leads.topServiceId,
         })
         .from(leads)
@@ -333,6 +335,7 @@ export async function getLead(db: Db, companyId: string, now: Date): Promise<Lea
     status,
     statusReason: reason,
     statusAt: data.stored.at.toISOString(),
+    prospect: cold?.prospect ?? false,
     userActed: data.stored.userActedAt !== null,
     probablyCold: cold?.probablyCold ?? false,
     probablyColdDays: leadSettings.probablyColdDays,

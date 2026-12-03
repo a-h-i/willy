@@ -506,6 +506,60 @@ describe("evidence", () => {
     });
   });
 
+  test("a lead in talking asks before re-qualifying and cancelling sends nothing", async () => {
+    const fake = fakeLead([detail({ status: "talking", prospect: false })]);
+    renderLead(fake);
+    const ev = await evidence();
+    const user = userEvent.setup();
+
+    await user.click(ev.getByRole("button", { name: "Re-qualify" }));
+    const dialog = await screen.findByRole("dialog", { name: "Re-qualify this lead?" });
+    expect(
+      within(dialog).getByText(
+        "It goes back to new and is assessed again from scratch. Its history and old fits are kept.",
+      ),
+    ).toBeTruthy();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(fake.leads[":companyId"].requalify.$post).not.toHaveBeenCalled();
+  });
+
+  test("a lead in talking re-qualifies once confirmed", async () => {
+    const fake = fakeLead([detail({ status: "talking", prospect: false })]);
+    fake.leads[":companyId"].requalify.$post.mockImplementation(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ queued: 1, skipped: [] }),
+    }));
+    renderLead(fake);
+    const ev = await evidence();
+    const user = userEvent.setup();
+
+    await user.click(ev.getByRole("button", { name: "Re-qualify" }));
+    const dialog = await screen.findByRole("dialog", { name: "Re-qualify this lead?" });
+    await user.click(within(dialog).getByRole("button", { name: "Re-qualify" }));
+
+    expect(await ev.findByText("1 queued")).toBeTruthy();
+    expect(fake.leads[":companyId"].requalify.$post).toHaveBeenCalledTimes(1);
+  });
+
+  test("a prospect re-qualifies without a dialog", async () => {
+    const fake = fakeLead([detail({ status: "cold", prospect: true })]);
+    fake.leads[":companyId"].requalify.$post.mockImplementation(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ queued: 1, skipped: [] }),
+    }));
+    renderLead(fake);
+    const ev = await evidence();
+
+    await userEvent.setup().click(ev.getByRole("button", { name: "Re-qualify" }));
+
+    expect(await ev.findByText("1 queued")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   test("the drafts placeholder sits beside the evidence", async () => {
     renderLead(fakeLead([detail()]));
     const ev = await evidence();

@@ -12,6 +12,7 @@ import {
 } from "react";
 import { useSessionLocked } from "../auth/use-auth";
 import { useClient } from "../client-context";
+import { ConfirmDialog } from "../ui/confirm-dialog";
 import { EMPTY_DRAFT, type MoveDetails, MoveDialog, type MoveDraft } from "./move-dialog";
 import { findCard, type ListName, listFor, type ShownMove } from "./optimistic";
 import { type Notice, UndoToasts } from "./undo-toast";
@@ -24,7 +25,7 @@ const CONFIRMED_SHOWN_MS = 5 * 60_000;
 
 export type MovableLead = Pick<
   LeadCard,
-  "companyId" | "name" | "status" | "topService" | "pitched"
+  "companyId" | "name" | "status" | "prospect" | "topService" | "pitched"
 >;
 
 interface StatusChange {
@@ -70,6 +71,8 @@ export function StatusChangeProvider({ children }: { children: ReactNode }) {
   const client = useClient();
   const queryClient = useQueryClient();
   const [asking, setAsking] = useState<{ lead: MovableLead; to: UserStatus } | null>(null);
+  const [resetting, setResetting] = useState<MovableLead | null>(null);
+  const resetConfirmed = useRef(false);
   const [draft, setDraft] = useState<MoveDraft>(EMPTY_DRAFT);
   const [held, setHeld] = useState<Move | null>(null);
   const locked = useSessionLocked();
@@ -206,7 +209,8 @@ export function StatusChangeProvider({ children }: { children: ReactNode }) {
   const requestMove = useCallback(
     (lead: MovableLead, to: UserStatus) => {
       commit();
-      if (ASKS.has(to)) {
+      if (to === "ready" && !lead.prospect) setResetting(lead);
+      else if (ASKS.has(to)) {
         setDraft(EMPTY_DRAFT);
         setAsking({ lead, to });
       } else start(lead, to, { services: [] });
@@ -254,6 +258,22 @@ export function StatusChangeProvider({ children }: { children: ReactNode }) {
           if (!asking) return;
           setAsking(null);
           start(asking.lead, asking.to, details);
+        }}
+      />
+      <ConfirmDialog
+        title="Re-qualify this lead?"
+        description="It moves to ready and is assessed again from scratch. Its history and old fits are kept."
+        confirmLabel="Re-qualify"
+        open={resetting !== null}
+        onOpenChange={(open) => !open && setResetting(null)}
+        onConfirm={() => {
+          if (!resetting) return;
+          resetConfirmed.current = true;
+          start(resetting, "ready", { services: [] });
+        }}
+        onCloseAutoFocus={(e) => {
+          if (resetConfirmed.current) e.preventDefault();
+          resetConfirmed.current = false;
         }}
       />
       <UndoToasts

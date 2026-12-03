@@ -41,7 +41,7 @@ const DESCRIPTION: Partial<Record<UserStatus, string>> = {
   contacted: "Tick the services you pitched.",
   won: "Tick the services they bought.",
   disqualified: "The lead leaves the board. You can say why.",
-  do_not_contact: "This is permanent: the lead can never be moved again, and there is no undo.",
+  do_not_contact: "The lead leaves the board until you re-qualify it, and there is no undo.",
 };
 
 /** The dialog a move asks before it is made: services, a reason or a confirmation. */

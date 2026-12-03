@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import {
+  type LeadCardPage,
   type LeadDetail,
   type RequalifyResult,
   type Rule,
   type Signal,
   signalKey,
+  type Transition,
 } from "@willy/shared";
 import type { Db } from "../src/db/client";
 import { companies, fits, jobs, services, signalFirstSeen, signals } from "../src/db/schema";
@@ -172,7 +174,7 @@ describe("lead routes", () => {
     expect(svc).toBeTruthy();
   });
 
-  test("requalify refuses a disqualified service and a do-not-contact lead", async () => {
+  test("requalify refuses a disqualified service and resets a do-not-contact lead", async () => {
     const dq: Rule = { ...MX_GOOGLE, id: "dq", effect: { disqualify: true } };
     await service("web", [dq]);
     const c = await company("loman.example");
@@ -181,7 +183,54 @@ describe("lead routes", () => {
     expect(((await res.json()) as { error: string }).error).toBe("rules_disqualified");
     await send("POST", `/leads/${c.id}/transitions`, { to: "do_not_contact" });
     const dnc = await send("POST", `/leads/${c.id}/requalify`, {});
-    expect(dnc.status).toBe(409);
-    expect(((await dnc.json()) as { error: string }).error).toBe("do_not_contact");
+    expect(dnc.status).toBe(200);
+    expect(await get<LeadDetail>(`/leads/${c.id}`)).toMatchObject({
+      status: "new",
+      prospect: true,
+    });
+  });
+
+  test("the lead view and its board card say whether it is a prospect", async () => {
+    await service("web");
+    const c = await company("loman.example");
+    expect((await get<LeadDetail>(`/leads/${c.id}`)).prospect).toBe(true);
+    await send("POST", `/leads/${c.id}/transitions`, { to: "contacted", services: ["web"] });
+    expect((await get<LeadDetail>(`/leads/${c.id}`)).prospect).toBe(false);
+    const contacted = await get<LeadCardPage>("/leads/contacted");
+    expect(contacted.items.map((card) => [card.companyId, card.prospect])).toEqual([[c.id, false]]);
+    await send("POST", `/leads/${c.id}/transitions`, { to: "ready" });
+    const ready = await get<LeadCardPage>("/leads/ready");
+    expect(ready.items.map((card) => [card.companyId, card.prospect])).toEqual([[c.id, true]]);
+  });
+
+  test("the transition route ignores a reset field in its body", async () => {
+    await service("web");
+    const c = await company("loman.example");
+    await send("POST", `/leads/${c.id}/transitions`, { to: "contacted", services: ["web"] });
+    const res = await send("POST", `/leads/${c.id}/transitions`, { to: "cold", reset: true });
+    expect(res.status).toBe(201);
+    expect(((await res.json()) as Transition).reset).toBe(false);
+    expect((await get<LeadDetail>(`/leads/${c.id}`)).prospect).toBe(false);
+    expect(await db.select().from(jobs)).toEqual([]);
+  });
+
+  test("every move of a contacted lead back to ready through the route is a reset", async () => {
+    await service("web");
+    const c = await company("loman.example");
+    await send("POST", `/leads/${c.id}/transitions`, { to: "contacted", services: ["web"] });
+    for (const body of [{ to: "ready" }, { to: "ready", reset: false }]) {
+      const res = await send("POST", `/leads/${c.id}/transitions`, {
+        ...body,
+        expectedFrom: "contacted",
+      });
+      expect(res.status).toBe(201);
+      expect((await res.json()) as Transition).toMatchObject({ to: "ready", reset: true });
+      expect(await get<LeadDetail>(`/leads/${c.id}`)).toMatchObject({
+        status: "ready",
+        prospect: true,
+      });
+      await send("POST", `/leads/${c.id}/transitions`, { to: "contacted", services: ["web"] });
+    }
+    expect(await db.select().from(jobs)).toHaveLength(1);
   });
 });

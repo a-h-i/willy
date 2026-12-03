@@ -54,6 +54,10 @@ export function findCard(lists: LeadListsCache, companyId: string): LeadCard | u
     .find((c) => c.companyId === companyId);
 }
 
+/** Whether a lead is a prospect after a user's move to `to`: a move back to ready makes it one, cold keeps what it was. */
+export const prospectAfter = (prospect: boolean, to: UserStatus): boolean =>
+  to === "ready" || (to === "cold" && prospect);
+
 /** The lists with `card` moved to `to` at `at`: out of every list and first in the target's first page. */
 export function moveCard(
   lists: LeadListsCache,
@@ -61,7 +65,13 @@ export function moveCard(
   to: UserStatus,
   at: string,
 ): LeadListsCache {
-  const moved: LeadCard = { ...card, status: to, statusAt: at, probablyCold: false };
+  const moved: LeadCard = {
+    ...card,
+    status: to,
+    statusAt: at,
+    prospect: prospectAfter(card.prospect, to),
+    probablyCold: false,
+  };
   const target = listFor(to);
   const next: LeadListsCache = {};
   for (const name of LIST_NAMES) {
@@ -154,5 +164,6 @@ export function overlayLead(
   const last = mine.at(-1);
   if (!last) return lead;
   const lifecycle = mine.reduce((l, m) => moveLifecycle(l, m.to), lead.lifecycle);
-  return { ...lead, status: last.to, statusAt: last.at, probablyCold: false, lifecycle };
+  const prospect = mine.reduce((p, m) => prospectAfter(p, m.to), lead.prospect);
+  return { ...lead, status: last.to, statusAt: last.at, prospect, probablyCold: false, lifecycle };
 }

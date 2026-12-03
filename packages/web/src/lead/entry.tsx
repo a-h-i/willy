@@ -14,6 +14,7 @@ const names = (services: Transition["services"]) => services.map((s) => s.name).
 
 function notes(t: Transition): string[] {
   const out: string[] = [];
+  if (t.reset) out.push("re-qualified");
   if (t.actor === "willy" && t.to === "ready" && t.services.length > 0)
     out.push(`qualified for ${names(t.services)}`);
   if (t.actor === "willy" && t.to === "new" && t.verdict) out.push(VERDICT_WORDS[t.verdict]);

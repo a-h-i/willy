@@ -50,6 +50,7 @@ async function move(
     actor?: "user" | "willy";
     userId?: string;
     reason?: string;
+    reset?: boolean;
     services?: { id: string; name: string }[];
   } = {},
 ) {
@@ -63,6 +64,7 @@ async function move(
       actor: extra.actor ?? "user",
       userId: extra.userId ?? null,
       reason: extra.reason ?? null,
+      reset: extra.reset ?? false,
       verdict: to === "new" && extra.actor === "willy" ? "below_cutoff" : null,
       at,
     })
@@ -111,6 +113,18 @@ describe("status items in the log", () => {
       ["talking", { id: linda.id, name: "Linda Loman" }],
       ["contacted", null],
       ["new", null],
+    ]);
+  });
+
+  test("a reset shows as reset in the log; other user moves do not", async () => {
+    const id = await company("new", ago(1));
+    await move(id, "new", "contacted", ago(5), { userId: linda.id });
+    await move(id, "contacted", "new", ago(1), { userId: linda.id, reset: true });
+
+    const page = statusItems(await json<LogPage>(`/leads/${id}/log`));
+    expect(page.map((t) => [t.to, t.reset])).toEqual([
+      ["new", true],
+      ["contacted", false],
     ]);
   });
 });

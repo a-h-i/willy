@@ -247,6 +247,23 @@ describe("lead page", () => {
     expect(log.queryByRole("button", { name: "Load more" })).toBeNull();
   });
 
+  test("a reset in the status log says re-qualified; other user moves do not", async () => {
+    const linda = { id: crypto.randomUUID(), name: "Linda Loman" };
+    const page = {
+      items: [
+        status({ from: "talking", to: "new", actor: "user", reset: true, by: linda }),
+        status({ from: "contacted", to: "talking", actor: "user", by: linda }),
+      ],
+      nextCursor: null,
+    };
+    renderLead(fakeLead([detail({ status: "new" })], [page]));
+    const log = within(await screen.findByRole("region", { name: "Entries" }));
+
+    const entries = await log.findAllByRole("article");
+    expect(entries[0]?.textContent).toContain("re-qualified");
+    expect(entries[1]?.textContent).not.toContain("re-qualified");
+  });
+
   test("details list the source facts and where the lead was found, leaving out unknown facts", async () => {
     const sources = [
       {

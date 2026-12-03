@@ -6,6 +6,7 @@ const biff: MovableLead = {
   companyId: "6f1c2b0e-1d6a-4a7e-9a55-0d0c2f4b8c01",
   name: "Biff Ltd",
   status: "contacted",
+  prospect: false,
   topService: null,
   pitched: [],
 };

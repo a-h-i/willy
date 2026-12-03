@@ -16,6 +16,7 @@ import { guarded } from "../api";
 import { useClient } from "../client-context";
 import { twoDecimals } from "../format";
 import { Button } from "../ui/button";
+import { ConfirmDialog } from "../ui/confirm-dialog";
 import { EvidenceChip } from "./evidence-chip";
 import { SKIP_REASONS } from "./signal-render";
 
@@ -320,6 +321,7 @@ function Requalify({ lead }: { lead: LeadDetail }) {
   const queryClient = useQueryClient();
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
 
   const requalify = () =>
     guarded(async () => {
@@ -328,7 +330,6 @@ function Requalify({ lead }: { lead: LeadDetail }) {
         param: { companyId: lead.company.id },
         json: {},
       });
-      if (res.status === 409) return setError("Re-qualifying is not allowed in this state.");
       if (!res.ok) return setError("Could not re-qualify the lead.");
       const result = (await res.json()) as RequalifyResult;
       const skipped = result.skipped.map((s) => `${s.service}: ${SKIP_REASONS[s.reason]}`);
@@ -339,7 +340,7 @@ function Requalify({ lead }: { lead: LeadDetail }) {
 
   return (
     <div className="flex flex-wrap items-center gap-3">
-      <Button size="sm" onClick={requalify}>
+      <Button size="sm" onClick={() => (lead.prospect ? requalify() : setAsking(true))}>
         Re-qualify
       </Button>
       {lead.activeFitJobs.length > 0 && (
@@ -351,6 +352,14 @@ function Requalify({ lead }: { lead: LeadDetail }) {
           {error}
         </span>
       )}
+      <ConfirmDialog
+        title="Re-qualify this lead?"
+        description="It goes back to new and is assessed again from scratch. Its history and old fits are kept."
+        confirmLabel="Re-qualify"
+        open={asking}
+        onOpenChange={setAsking}
+        onConfirm={requalify}
+      />
     </div>
   );
 }
