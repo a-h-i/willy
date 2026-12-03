@@ -5,9 +5,9 @@ import {
   type DossierSignal,
   GUIDANCE_CLOSE,
   GUIDANCE_OPEN,
+  type LlmOptions,
   type QualifyFitPayload,
-  type ResolvedLlmTask,
-} from "@willy/shared";
+} from "../src";
 
 export const QUALIFY_PROMPT_VERSION = "qualify-v3";
 const GUIDANCE_PLACEHOLDER = "{{guidance}}";
@@ -128,7 +128,7 @@ function dropOrder(payload: QualifyFitPayload): DossierSignal[] {
 
 export function buildQualifyPrompt(
   payload: QualifyFitPayload,
-  llm: Pick<ResolvedLlmTask, "fragments" | "options">,
+  llm: { fragments: string[]; options: LlmOptions },
 ): { system: string; prompt: string } {
   const { service, dossier } = payload;
   const { company } = dossier;

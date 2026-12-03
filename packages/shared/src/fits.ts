@@ -120,3 +120,10 @@ export type Dossier = z.infer<typeof DossierSchema>;
 export function dossierRefs(d: Dossier): string[] {
   return [...d.signals.map((s) => s.ref), ...d.pages.map((p) => p.ref)];
 }
+
+/** A rating other than none needs a citation to count; a none rating cites nothing. */
+export function normaliseRatings(ratings: FitRating[]): FitRating[] {
+  return ratings.map((r) =>
+    r.evidence === "none" || r.citations.length === 0 ? { evidence: "none", citations: [] } : r,
+  );
+}

@@ -5,12 +5,15 @@ import type {
   QualifyFitPayload,
   QualifyFitResult,
 } from "@willy/shared";
-import { dossierRefs, fitOutputSchemaV3, fitScore } from "@willy/shared";
 import {
   buildQualifyPrompt,
+  dossierRefs,
+  fitOutputSchemaV3,
+  fitScore,
+  normaliseRatings,
   QUALIFY_PROMPT_VERSION,
-  qualifyBasePrompt,
-} from "../llm/prompts/qualify";
+  qualifyRecipe,
+} from "@willy/shared";
 import type { LlmProvider } from "../llm/provider";
 import type { Handler, Handlers } from "./index";
 
@@ -23,10 +26,12 @@ export function createQualifyFit(
     const provider = Object.hasOwn(providers, llm.provider) ? providers[llm.provider] : undefined;
     if (!provider) throw new Error(`unknown provider ${llm.provider}`);
 
+    const { system, user } = buildQualifyPrompt(payload, llm);
     const output = await provider.generate({
       model: llm.model,
       options: llm.options,
-      ...buildQualifyPrompt(payload, llm),
+      system,
+      prompt: user,
       schema: fitOutputSchemaV3(dossierRefs(payload.dossier), payload.service.targetSignals.length),
       signal: ctx.signal,
     });
@@ -48,13 +53,6 @@ export function createQualifyFit(
   };
 }
 
-/** A rating other than none needs a citation to count; a none rating cites nothing. */
-export function normaliseRatings(ratings: FitRating[]): FitRating[] {
-  return ratings.map((r) =>
-    r.evidence === "none" || r.citations.length === 0 ? { evidence: "none", citations: [] } : r,
-  );
-}
-
 /** The score computed from the normalised ratings, or the model's own score when it rated no targets. */
 function scoreOf(output: FitOutputV3): { score: number; ratings?: FitRating[] } {
   if (!("ratings" in output)) return { score: output.score };
@@ -73,5 +71,5 @@ export function withQualifyFit(
 }
 
 export function basePromptsFor(handlers: Handlers): BasePrompt[] {
-  return handlers.qualify_fit ? [qualifyBasePrompt()] : [];
+  return handlers.qualify_fit ? [qualifyRecipe()] : [];
 }

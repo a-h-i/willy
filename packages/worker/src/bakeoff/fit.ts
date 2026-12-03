@@ -1,15 +1,15 @@
 import {
+  buildQualifyPrompt,
   type Dossier,
   dossierRefs,
   type FitRating,
   fitOutputSchemaV3,
   fitScore,
   type LlmOptions,
+  normaliseRatings,
   type QualifyFitPayload,
   type RatingLevel,
 } from "@willy/shared";
-import { normaliseRatings } from "../handlers/qualify-fit";
-import { buildQualifyPrompt } from "../llm/prompts/qualify";
 import type { LlmProvider } from "../llm/provider";
 import { agreement, spearman } from "./stats";
 
@@ -81,10 +81,12 @@ export async function runFitCase(
     dossier: c.dossier,
   };
   try {
+    const { system, user } = buildQualifyPrompt(payload, { fragments: [], options: llm.options });
     const output = await provider.generate({
       model: llm.model,
       options: llm.options,
-      ...buildQualifyPrompt(payload, { fragments: [], options: llm.options }),
+      system,
+      prompt: user,
       schema: fitOutputSchemaV3(dossierRefs(c.dossier), c.service.targetSignals.length),
       signal,
     });
