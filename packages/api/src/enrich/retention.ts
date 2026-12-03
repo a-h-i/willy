@@ -1,5 +1,6 @@
 import { POSTS_NODES } from "@willy/shared";
 import { asc, eq, type SQL, sql } from "drizzle-orm";
+import { lockCompany } from "../companies/lock";
 import type { Db } from "../db/client";
 import { companies, companyPages, fits, flowResults, jobs, leads, signals } from "../db/schema";
 import { type IssueRecorder, noIssues, recordSweepFailure } from "../issues/record";
@@ -97,12 +98,7 @@ export async function sweepPosts(
 
 /** Deletes one company's old posts under its row lock, marking its fits stale when a post signal went; returns the post signals deleted. */
 async function sweepCompany(tx: Tx, companyId: string, cutoff: SQL, now: Date): Promise<number> {
-  const [company] = await tx
-    .select({ id: companies.id })
-    .from(companies)
-    .where(eq(companies.id, companyId))
-    .for("update");
-  if (!company) return 0;
+  if (!(await lockCompany(tx, companyId))) return 0;
   const [gone] = await tx.execute<{ n: number }>(sql`
     WITH gone AS (
       DELETE FROM ${signals}

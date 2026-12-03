@@ -1,5 +1,6 @@
 import { type Dossier, JOBS } from "@willy/shared";
 import { and, eq, isNull, sql } from "drizzle-orm";
+import { lockCompany } from "../companies/lock";
 import { buildVersion } from "../config";
 import {
   type CitationSnapshot,
@@ -59,11 +60,11 @@ export async function applyQualifyFit(tx: Tx, job: AppliedJob, now: Date): Promi
         .where(eq(workerSessions.id, job.sessionId))
     : [];
   if (!session) throw new Error(`job ${job.id}: a fit completes only under a worker session`);
+  if (!(await lockCompany(tx, payload.companyId))) return;
   const [company] = await tx
     .select({ id: companies.id, mergeSeq: companies.mergeSeq })
     .from(companies)
-    .where(eq(companies.id, payload.companyId))
-    .for("update");
+    .where(eq(companies.id, payload.companyId));
   if (!company) return;
   // The service is key-share locked before any fit row, the order a service delete cascades in.
   const [service] = await tx

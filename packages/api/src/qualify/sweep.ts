@@ -1,5 +1,6 @@
 import { EnrichStepSchema } from "@willy/shared";
 import { and, asc, eq, isNull, type SQL, sql } from "drizzle-orm";
+import { lockCompany } from "../companies/lock";
 import type { Db } from "../db/client";
 import { companies, fits, jobs, leads, ruleResults, services } from "../db/schema";
 import { type IssueRecorder, noIssues, recordSweepFailure } from "../issues/record";
@@ -106,12 +107,12 @@ async function queueCompanyFits(tx: Tx, companyId: string, now: Date): Promise<n
     companyId,
     candidates.map((c) => c.serviceId),
   );
+  if (!(await lockCompany(tx, companyId))) return 0;
   const [company] = await tx
     .select({ domain: companies.domain })
     .from(companies)
     .innerJoin(leads, eq(leads.companyId, companies.id))
-    .where(and(eq(companies.id, companyId), fitsDueNow))
-    .for("update", { of: companies });
+    .where(and(eq(companies.id, companyId), fitsDueNow));
   if (!company || !(await isSettled(tx, { id: companyId, domain: company.domain }, now))) return 0;
   const lockedIds = new Set(candidates.map((c) => c.serviceId));
   const passing = await passingWithoutFit(tx, companyId);

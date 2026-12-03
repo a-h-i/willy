@@ -1,5 +1,6 @@
 import type { LeadStatus, Signal } from "@willy/shared";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { lockCompany } from "../companies/lock";
 import { buildVersion } from "../config";
 import type { Db } from "../db/client";
 import {
@@ -35,20 +36,16 @@ interface LockedLead {
 
 /** Locks the company row and returns its lead, null when it has none; throws when the company does not exist. */
 async function lockLead(tx: Tx, companyId: string): Promise<LockedLead | null> {
+  if (!(await lockCompany(tx, companyId))) throw new LeadNotFoundError(companyId);
   const [row] = await tx
     .select({
       status: leads.status,
       userActedAt: leads.userActedAt,
-      prospect: sql<boolean | null>`${isProspect}`,
+      prospect: sql<boolean>`${isProspect}`,
     })
-    .from(companies)
-    .leftJoin(leads, eq(leads.companyId, companies.id))
-    .where(eq(companies.id, companyId))
-    .for("update", { of: companies });
-  if (!row) throw new LeadNotFoundError(companyId);
-  return row.status === null
-    ? null
-    : { status: row.status, userActedAt: row.userActedAt, prospect: row.prospect === true };
+    .from(leads)
+    .where(eq(leads.companyId, companyId));
+  return row ? { status: row.status, userActedAt: row.userActedAt, prospect: row.prospect } : null;
 }
 
 async function record(
@@ -349,11 +346,7 @@ export async function requalifyService(db: Db, slug: string, now: Date): Promise
   for (const { id: companyId } of affected) {
     const outcome = await db.transaction(async (tx) => {
       const leased = await lockFitJobs(tx, companyId, [service.id]);
-      await tx
-        .select({ id: companies.id })
-        .from(companies)
-        .where(eq(companies.id, companyId))
-        .for("update");
+      await lockCompany(tx, companyId);
       const [still] = await affectedLeads(tx, service.id, companyId);
       if (!still) return null;
       const context = await leadContext(tx, companyId, now);

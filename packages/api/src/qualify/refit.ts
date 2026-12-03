@@ -1,4 +1,5 @@
 import { and, asc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { lockCompany } from "../companies/lock";
 import type { Db } from "../db/client";
 import { companies, fits, jobs, leads, ruleResults, services } from "../db/schema";
 import type { DbOrTx, Tx } from "../jobs/queue";
@@ -53,11 +54,7 @@ async function refitCompany(
   now: Date,
 ): Promise<number> {
   const leased = await lockFitJobs(tx, companyId, serviceIds);
-  await tx
-    .select({ id: companies.id })
-    .from(companies)
-    .where(eq(companies.id, companyId))
-    .for("update");
+  await lockCompany(tx, companyId);
   const still = await oldPromptFits(tx, promptVersion, { companyId, serviceIds });
   let created = 0;
   for (const fit of still) {

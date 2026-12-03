@@ -17,6 +17,7 @@ import { createApp } from "../src/app";
 import { hashPassword, type PasswordCost, type PasswordWork } from "../src/auth/passwords";
 import { hashToken, sessionCookieName } from "../src/auth/sessions";
 import type { SignInThrottle } from "../src/auth/throttle";
+import { lockCompany } from "../src/companies/lock";
 import { webOrigin } from "../src/config";
 import { createDb, type Db } from "../src/db/client";
 import { fits, services, sessions, users } from "../src/db/schema";
@@ -333,6 +334,33 @@ export async function heldTransaction(
   });
   await Promise.race([holding, done]);
   return { release, done };
+}
+
+/** Runs `act` while another transaction holds `lockCompany` on the company; fails unless `act` settles within 2 000 ms. */
+export async function whileCompanyHeld(
+  db: Db,
+  companyId: string,
+  act: () => Promise<unknown>,
+): Promise<void> {
+  const held = await heldTransaction(db, async (tx) => {
+    if (!(await lockCompany(tx, companyId))) throw new Error(`no company ${companyId} to hold`);
+  });
+  const acting = act();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error("act did not settle within 2000 ms while the company was held")),
+      2_000,
+    );
+  });
+  try {
+    await Promise.race([acting, timeout]);
+  } finally {
+    clearTimeout(timer);
+    held.release();
+    await held.done;
+    await acting.catch(() => {});
+  }
 }
 
 /** Opens a session of the token that declares these capabilities and prompts. */

@@ -1,4 +1,5 @@
 import { asc, eq, sql } from "drizzle-orm";
+import { lockCompany } from "../companies/lock";
 import type { Db } from "../db/client";
 import { companies, leads } from "../db/schema";
 import { type IssueRecorder, noIssues, recordSweepFailure } from "../issues/record";
@@ -31,12 +32,7 @@ export async function sweepLeadRanks(
   for (const company of due) {
     try {
       const done = await db.transaction(async (tx) => {
-        const [locked] = await tx
-          .select({ id: companies.id })
-          .from(companies)
-          .where(eq(companies.id, company.id))
-          .for("update");
-        if (!locked) return false;
+        if (!(await lockCompany(tx, company.id))) return false;
         await refreshLead(tx, company.id, now);
         return true;
       });

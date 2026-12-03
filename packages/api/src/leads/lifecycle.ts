@@ -1,8 +1,8 @@
 import type { LeadStatus, Transition, TransitionRequest, Verdict } from "@willy/shared";
 import { asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { lockCompany } from "../companies/lock";
 import type { Db } from "../db/client";
 import {
-  companies,
   feedbackEvents,
   leads,
   leadTransitionServices,
@@ -155,12 +155,7 @@ export async function transitionLead(
   return db.transaction(async (tx) => {
     const { to } = request;
     const fitLocks = to === "ready" ? await lockActiveFitJobs(tx, companyId) : null;
-    const [company] = await tx
-      .select({ id: companies.id })
-      .from(companies)
-      .where(eq(companies.id, companyId))
-      .for("update");
-    if (!company) throw new LeadNotFoundError(companyId);
+    if (!(await lockCompany(tx, companyId))) throw new LeadNotFoundError(companyId);
     const [lead] = await tx
       .select({
         status: leads.status,

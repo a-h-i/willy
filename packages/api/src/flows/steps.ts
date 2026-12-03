@@ -9,6 +9,7 @@ import {
 } from "@willy/shared";
 import { and, asc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
+import { lockCompany } from "../companies/lock";
 import type { Db } from "../db/client";
 import { companies, companyPages, jobs } from "../db/schema";
 import { evaluateOrDefer, stampStep } from "../enrich/appliers";
@@ -180,11 +181,11 @@ export const applyStep: Applier = async (tx, job, now, ctx) => {
   if (job.flowNode === null || job.companyId === null) return;
   const node = NODES[job.flowNode as FlowNode];
   if (!node) return;
+  if (!(await lockCompany(tx, job.companyId))) return;
   const [company] = await tx
     .select({ id: companies.id, domain: companies.domain, name: companies.name })
     .from(companies)
-    .where(eq(companies.id, job.companyId))
-    .for("update");
+    .where(eq(companies.id, job.companyId));
   if (!company) return;
   await node.store(tx, company, job, now, ctx);
   ctx.logger.debug({ domain: company.domain, node: job.flowNode, jobId: job.id }, "step landed");

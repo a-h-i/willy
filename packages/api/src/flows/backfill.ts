@@ -1,6 +1,7 @@
 import type { FlowIssueKind } from "@willy/shared";
 import { type Logger, silentLogger } from "@willy/shared/log";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { lockCompany } from "../companies/lock";
 import type { Db } from "../db/client";
 import { companies, enrichSteps } from "../db/schema";
 import { errorMessage, issueRecorder } from "../issues/record";
@@ -54,11 +55,11 @@ export async function backfillRuns(
     const ctx: ApplyContext = { logger, issues, afterCommit: (fn) => committed.push(fn) };
     try {
       const ran = await db.transaction(async (tx) => {
+        if (!(await lockCompany(tx, id))) return false;
         const [company] = await tx
           .select({ id: companies.id, domain: companies.domain, name: companies.name })
           .from(companies)
-          .where(and(eq(companies.id, id), unstarted))
-          .for("update", { of: companies });
+          .where(and(eq(companies.id, id), unstarted));
         if (!company || !(await startFacts(tx, company, now, ctx))) return false;
         await landSite(tx, company, now, ctx);
         await queueFactsSteps(tx, company, now, ctx, BACKFILL_PRIORITY);

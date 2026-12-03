@@ -6,8 +6,9 @@ import {
   presentAttachment,
 } from "@willy/shared";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { lockCompany } from "../companies/lock";
 import type { Db } from "../db/client";
-import { attachments, companies, leadEntries, leads } from "../db/schema";
+import { attachments, leadEntries, leads } from "../db/schema";
 import type { Tx } from "../jobs/queue";
 import { LeadNotFoundError } from "../leads/errors";
 import { type ObjectStore, StoreUnavailableError } from "../storage/store";
@@ -67,11 +68,7 @@ async function checkObjects(
     .map((row) => row.id);
   if (mismatched.length > 0) {
     const marked = await db.transaction(async (tx) => {
-      await tx
-        .select({ id: companies.id })
-        .from(companies)
-        .where(eq(companies.id, companyId))
-        .for("update");
+      await lockCompany(tx, companyId);
       return tx
         .update(attachments)
         .set({ deletedAt: now })
@@ -95,13 +92,12 @@ async function checkObjects(
 
 /** Locks the company row and requires its lead row. */
 async function lockLead(tx: Tx, companyId: string): Promise<void> {
+  await lockCompany(tx, companyId);
   const [row] = await tx
     .select({ lead: leads.companyId })
-    .from(companies)
-    .leftJoin(leads, eq(leads.companyId, companies.id))
-    .where(eq(companies.id, companyId))
-    .for("update", { of: companies });
-  if (!row?.lead) throw new LeadNotFoundError(companyId);
+    .from(leads)
+    .where(eq(leads.companyId, companyId));
+  if (!row) throw new LeadNotFoundError(companyId);
 }
 
 /** Writes an entry by `user` and attaches its uploads, whose objects must be in the store at their declared sizes. */
@@ -164,12 +160,7 @@ export async function deleteEntry(
   now: Date,
 ): Promise<string[] | null> {
   return db.transaction(async (tx) => {
-    const [company] = await tx
-      .select({ id: companies.id })
-      .from(companies)
-      .where(eq(companies.id, companyId))
-      .for("update");
-    if (!company) return null;
+    if (!(await lockCompany(tx, companyId))) return null;
     const ofEntry = tx
       .select({ id: leadEntries.id })
       .from(leadEntries)

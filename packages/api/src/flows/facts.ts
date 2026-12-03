@@ -25,6 +25,7 @@ import {
   type WikidataLookupResult,
 } from "@willy/shared";
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { lockCompany } from "../companies/lock";
 import {
   companies,
   companyPages,
@@ -130,11 +131,11 @@ export async function landSite(
   now: Date,
   ctx: ApplyContext,
 ): Promise<void> {
+  if (!(await lockCompany(tx, company.id))) return;
   const [row] = await tx
     .select({ siteData: companies.siteData })
     .from(companies)
-    .where(eq(companies.id, company.id))
-    .for("update");
+    .where(eq(companies.id, company.id));
   if (!row) return;
   const findings = (row.siteData?.orgData ?? [])
     .flatMap(siteFindings)
@@ -335,11 +336,7 @@ export async function landSearch(
   now: Date,
   ctx: ApplyContext,
 ): Promise<number> {
-  await tx
-    .select({ id: companies.id })
-    .from(companies)
-    .where(eq(companies.id, company.id))
-    .for("update");
+  await lockCompany(tx, company.id);
   await tx
     .delete(companyPages)
     .where(

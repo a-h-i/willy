@@ -8,8 +8,8 @@ import {
 } from "@willy/shared";
 import { type EvalSignal, evaluateRules } from "@willy/shared/cel";
 import { and, asc, desc, eq, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
+import { lockCompany } from "../companies/lock";
 import {
-  companies,
   companySources,
   enrichSteps,
   fits,
@@ -173,12 +173,7 @@ export async function evaluateCompany(
   now: Date,
   cause: EvaluationCause,
 ): Promise<void> {
-  const [company] = await tx
-    .select({ id: companies.id })
-    .from(companies)
-    .where(eq(companies.id, companyId))
-    .for("update");
-  if (!company) return;
+  if (!(await lockCompany(tx, companyId))) return;
   const inputs = await evaluationInputs(tx, companyId);
   const activeIds = inputs.services.map((s) => s.id);
   const prior = await priorEvaluation(tx, companyId);
