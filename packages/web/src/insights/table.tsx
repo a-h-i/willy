@@ -59,17 +59,35 @@ export function TooFewTag() {
 
 const CELL = "border-t border-line p-3 align-middle first:pl-0";
 
-/** A row's name, as its row header, tagged when the row is `low`. */
-export function NameCell({ name, low, mono }: { name: string; low?: boolean; mono?: boolean }) {
+/** A row's name, as its row header, tagged when the row is `low`; `muted` sets it in italics, `note` under it. */
+export function NameCell({
+  name,
+  low,
+  mono,
+  muted,
+  note,
+  icon,
+}: {
+  name: string;
+  low?: boolean;
+  mono?: boolean;
+  muted?: boolean;
+  note?: string;
+  icon?: ReactNode;
+}) {
   return (
     <th scope="row" className={`${CELL} text-left`}>
-      <div className="flex items-center gap-2">
-        <span
-          className={`text-body font-semibold ${mono ? "font-mono" : ""} ${low ? "opacity-55" : ""}`}
-        >
-          {name}
-        </span>
-        {low && <TooFewTag />}
+      <div className="flex flex-col gap-1">
+        <div className="flex items-center gap-2">
+          <span
+            className={`text-body font-semibold ${mono ? "font-mono" : ""} ${muted ? "text-ink-muted italic" : ""} ${low ? "opacity-55" : ""}`}
+          >
+            {name}
+          </span>
+          {icon}
+          {low && <TooFewTag />}
+        </div>
+        {note && <span className="text-caption font-normal text-ink-muted">{note}</span>}
       </div>
     </th>
   );

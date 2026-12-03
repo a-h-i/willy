@@ -1,6 +1,7 @@
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { DEFAULT_INSIGHTS_PERIOD, type InsightsPeriod, InsightsPeriodSchema } from "@willy/shared";
 import { parseInsightsSearch } from "../insights/search";
+import { ServicesCard } from "../insights/services";
 import { SourcesCard } from "../insights/sources";
 import { useInsights } from "../insights/use-insights";
 import { InlineSelect } from "../ui/field";
@@ -46,7 +47,12 @@ export function InsightsScreen() {
           Could not load insights.
         </p>
       )}
-      {insights.data && <SourcesCard rows={insights.data.sources} />}
+      {insights.data && (
+        <>
+          <SourcesCard rows={insights.data.sources} />
+          <ServicesCard section={insights.data.services} />
+        </>
+      )}
     </div>
   );
 }
