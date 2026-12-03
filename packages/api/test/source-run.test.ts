@@ -323,7 +323,7 @@ describe("source run applier", () => {
     await runSource(yc, [cand("Loman", "loman.example", { teamSize: 10 })]);
     const loman = await company("loman.example");
     if (!loman) throw new Error("company not merged");
-    await db.transaction((tx) => evaluateCompany(tx, loman.id, t));
+    await db.transaction((tx) => evaluateCompany(tx, loman.id, t, "signals"));
     expect(await scoresOf(loman.id)).toEqual([0]);
 
     t = new Date(t.getTime() + DAY_MS);
@@ -346,7 +346,7 @@ describe("source run applier", () => {
     await runSource(yc, [cand("Loman", "loman.example", { teamSize: 10 })]);
     const loman = await company("loman.example");
     if (!loman) throw new Error("company not merged");
-    await db.transaction((tx) => evaluateCompany(tx, loman.id, t));
+    await db.transaction((tx) => evaluateCompany(tx, loman.id, t, "signals"));
     t = new Date(t.getTime() + DAY_MS);
     expect(await sweepSettledFits(db, t)).toBe(0);
 
@@ -368,7 +368,7 @@ describe("source run applier", () => {
     const loman = await company("loman.example");
     if (!loman) throw new Error("company not merged");
     const evaluated = t;
-    await db.transaction((tx) => evaluateCompany(tx, loman.id, evaluated));
+    await db.transaction((tx) => evaluateCompany(tx, loman.id, evaluated, "signals"));
 
     t = new Date(t.getTime() + DAY_MS);
     await runSource(yc, [cand("Loman", "loman.example", { teamSize: 30 })]);

@@ -127,7 +127,7 @@ async function company(domain: string, list: Signal[] = [MX]) {
   await db
     .insert(signalFirstSeen)
     .values(rows.map((r) => ({ companyId: row.id, key: r.key, firstSeenAt: r.observedAt })));
-  await db.transaction((tx) => evaluateCompany(tx, row.id, t));
+  await db.transaction((tx) => evaluateCompany(tx, row.id, t, "signals"));
   return row.id;
 }
 

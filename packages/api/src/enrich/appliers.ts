@@ -52,7 +52,7 @@ export async function evaluateOrDefer(
   { logger }: Pick<ApplyContext, "logger">,
 ): Promise<void> {
   try {
-    await tx.transaction((savepoint) => evaluateCompany(savepoint, company.id, now));
+    await tx.transaction((savepoint) => evaluateCompany(savepoint, company.id, now, "signals"));
   } catch (err) {
     logger.error(
       { err, domain: company.domain },

@@ -430,6 +430,7 @@ describe("post retention", () => {
       enqueueFit(tx, loman.id, service.id, new Date(t.getTime() - 600_000), {
         priority: 0,
         expedite: false,
+        trigger: "first",
       }),
     );
     const [job] = await claimFor(

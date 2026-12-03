@@ -63,10 +63,21 @@ export async function markFitsDue(tx: Tx, companyId: string): Promise<void> {
   await tx.update(leads).set({ fitsCheckedAt: null }).where(eq(leads.companyId, companyId));
 }
 
-/** Passing, non-disqualified rule results of active services that have no current fit, or only a stale one. */
+/** Passing, non-disqualified rule results of active services that have no current fit, or only a stale one, with whether a stale one exists. */
 function passingWithoutFit(tx: Tx, companyId: string) {
   return tx
-    .select({ serviceId: ruleResults.serviceId, score: ruleResults.score })
+    .select({
+      serviceId: ruleResults.serviceId,
+      score: ruleResults.score,
+      fitReason: ruleResults.fitReason,
+      hasStaleFit: sql<boolean>`EXISTS (
+        SELECT 1 FROM ${fits}
+        WHERE ${fits.companyId} = ${ruleResults.companyId}
+          AND ${fits.serviceId} = ${ruleResults.serviceId}
+          AND ${isNull(fits.supersededAt)}
+          AND ${fits.staleAt} IS NOT NULL
+      )`,
+    })
     .from(ruleResults)
     .innerJoin(services, eq(services.id, ruleResults.serviceId))
     .where(
@@ -112,6 +123,7 @@ async function queueCompanyFits(tx: Tx, companyId: string, now: Date): Promise<n
     const queued = await enqueueFit(tx, companyId, result.serviceId, now, {
       priority: result.score,
       expedite: false,
+      trigger: result.hasStaleFit ? "evidence_changed" : (result.fitReason ?? "first"),
     });
     if (queued.created) created++;
   }

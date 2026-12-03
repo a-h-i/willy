@@ -137,7 +137,7 @@ async function company(domain: string, list: Signal[] = [MX]) {
       .insert(signalFirstSeen)
       .values(rows.map((r) => ({ companyId: row.id, key: r.key, firstSeenAt: r.observedAt })));
   }
-  await db.transaction((tx) => evaluateCompany(tx, row.id, now));
+  await db.transaction((tx) => evaluateCompany(tx, row.id, now, "signals"));
   return row;
 }
 
@@ -349,7 +349,7 @@ describe("requalifyLead", () => {
     const auto = await company("auto.example");
     const asked = await company("loman.example");
     await db.transaction((tx) =>
-      enqueueFit(tx, auto.id, web, later(-60), { priority: 30, expedite: false }),
+      enqueueFit(tx, auto.id, web, later(-60), { priority: 30, expedite: false, trigger: "first" }),
     );
     expect(await requalifyLead(db, asked.id, undefined, now, userId)).toEqual({
       queued: 1,
@@ -369,7 +369,9 @@ describe("requalifyLead", () => {
   test("re-qualify of a lead whose automatic job is backing off runs now", async () => {
     const web = await createService("web");
     const c = await company("loman.example");
-    await db.transaction((tx) => enqueueFit(tx, c.id, web, now, { priority: 30, expedite: false }));
+    await db.transaction((tx) =>
+      enqueueFit(tx, c.id, web, now, { priority: 30, expedite: false, trigger: "first" }),
+    );
     await db
       .update(jobs)
       .set({ runAfter: later(10) })
@@ -408,7 +410,9 @@ describe("requalifyLead", () => {
   test("re-qualify of a lead whose fit is running reports it and records the request", async () => {
     const web = await createService("web");
     const c = await company("loman.example");
-    await db.transaction((tx) => enqueueFit(tx, c.id, web, now, { priority: 30, expedite: false }));
+    await db.transaction((tx) =>
+      enqueueFit(tx, c.id, web, now, { priority: 30, expedite: false, trigger: "first" }),
+    );
     expect(await claimOne()).toHaveLength(1);
     expect(await requalifyLead(db, c.id, "web", later(1), userId)).toEqual({
       queued: 0,
@@ -626,7 +630,9 @@ describe("a user move back to ready", () => {
   test("of a lead whose fit is running reports nothing queued and keeps the leased job", async () => {
     const web = await createService("web");
     const c = await company("loman.example");
-    await db.transaction((tx) => enqueueFit(tx, c.id, web, now, { priority: 30, expedite: false }));
+    await db.transaction((tx) =>
+      enqueueFit(tx, c.id, web, now, { priority: 30, expedite: false, trigger: "first" }),
+    );
     expect(await claimOne()).toHaveLength(1);
     await contact(c.id, now);
 
@@ -637,6 +643,28 @@ describe("a user move back to ready", () => {
     expect(job?.status).toBe("leased");
     const requalified = (await eventsOf(c.id)).filter((e) => e.kind === "requalify");
     expect(requalified.map((e) => (e.context as { outcome: string }).outcome)).toEqual(["running"]);
+  });
+});
+
+describe("re-qualify triggers", () => {
+  test("Re-qualify on a lead is requalified, and the service-wide requalify too", async () => {
+    await createService("web");
+    const one = await company("loman.example");
+    const all = await company("charley.example");
+
+    await requalifyLead(db, one.id, "web", now, userId);
+    await requalifyService(db, "web", later(1));
+
+    const triggers = (await fitJobs()).map((j) => [
+      (j.payload as { companyId: string }).companyId,
+      (j.payload as { trigger?: string }).trigger,
+    ]);
+    expect(triggers.sort()).toEqual(
+      [
+        [one.id, "requalified"],
+        [all.id, "requalified"],
+      ].sort(),
+    );
   });
 });
 
@@ -685,7 +713,7 @@ describe("requalifyService", () => {
     const web = await createService("web");
     const running = await company("running.example");
     await db.transaction((tx) =>
-      enqueueFit(tx, running.id, web, now, { priority: 30, expedite: false }),
+      enqueueFit(tx, running.id, web, now, { priority: 30, expedite: false, trigger: "first" }),
     );
     expect(await claimOne()).toHaveLength(1);
     await company("waiting.example");

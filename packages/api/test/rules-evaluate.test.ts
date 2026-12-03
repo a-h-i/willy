@@ -17,7 +17,7 @@ import {
 } from "../src/db/schema";
 import { complete, enqueue } from "../src/jobs/queue";
 import { setFlag } from "../src/leads/actions";
-import { evaluateCompany, evaluationInputs } from "../src/rules/evaluate";
+import { type EvaluationCause, evaluateCompany, evaluationInputs } from "../src/rules/evaluate";
 import { sweepRules } from "../src/rules/sweep";
 import { patchService } from "../src/services/repo";
 import { STARTER_RULES } from "../src/services/seed";
@@ -148,8 +148,8 @@ async function runDns(domain: string, result: Signal[], logger: Logger = silentL
   ).toBe("ok");
 }
 
-function evaluate(companyId: string, now = t) {
-  return db.transaction((tx) => evaluateCompany(tx, companyId, now));
+function evaluate(companyId: string, now = t, cause: EvaluationCause = "signals") {
+  return db.transaction((tx) => evaluateCompany(tx, companyId, now, cause));
 }
 
 async function resultsOf(companyId: string) {
@@ -294,6 +294,88 @@ describe("fits due after evaluation", () => {
       .where(and(eq(fits.companyId, loman.id), eq(fits.serviceId, stack)));
     await evaluate(loman.id, new Date(t.getTime() + 120_000));
     expect((await leadOf(loman.id))?.fitsCheckedAt).toBeNull();
+  });
+
+  async function fitReasons(companyId: string) {
+    return db
+      .select({ serviceId: ruleResults.serviceId, fitReason: ruleResults.fitReason })
+      .from(ruleResults)
+      .where(eq(ruleResults.companyId, companyId));
+  }
+
+  test("a company's first evaluation carries no fit reason, by the rules sweep too", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
+    const loman = await createCompany("loman.example", "Loman Brothers");
+    await storeSignals(loman.id, [mx("Google")]);
+
+    expect(await sweepRules(db, t)).toBe(1);
+
+    expect((await fitReasons(loman.id)).map((r) => r.fitReason)).toEqual([null]);
+  });
+
+  const reasons = async (companyId: string) =>
+    Object.fromEntries((await fitReasons(companyId)).map((r) => [r.serviceId, r.fitReason]));
+
+  test("a rules evaluation that makes a service pass marks it service_activated when it had no rule result, else rules_changed, and leaves an already passing one as it was", async () => {
+    const mail = await createService(service("mail", [MX_GOOGLE]));
+    const picky = await createService(service("picky", [MX_GOOGLE], { llmThreshold: 50 }));
+    const loman = await createCompany("loman.example", "Loman Brothers");
+    await storeSignals(loman.id, [mx("Google")]);
+    await evaluate(loman.id, t);
+    const stack = await createService(service("stack", [MX_GOOGLE]));
+    await db.update(services).set({ llmThreshold: 25 }).where(eq(services.id, picky));
+
+    await evaluate(loman.id, new Date(t.getTime() + 60_000), "rules");
+
+    expect(await reasons(loman.id)).toEqual({
+      [mail]: null,
+      [picky]: "rules_changed",
+      [stack]: "service_activated",
+    });
+  });
+
+  test("a later evaluation, by signals or by another service's rules, keeps a pending reason", async () => {
+    const picky = await createService(service("picky", [MX_GOOGLE], { llmThreshold: 50 }));
+    const loman = await createCompany("loman.example", "Loman Brothers");
+    await storeSignals(loman.id, [mx("Google")]);
+    await evaluate(loman.id, t);
+    const stack = await createService(service("stack", [MX_GOOGLE]));
+    await db.update(services).set({ llmThreshold: 25 }).where(eq(services.id, picky));
+    await evaluate(loman.id, new Date(t.getTime() + 60_000), "rules");
+
+    await evaluate(loman.id, new Date(t.getTime() + 120_000), "signals");
+    const other = await createService(service("other", [MX_GOOGLE]));
+    await evaluate(loman.id, new Date(t.getTime() + 180_000), "rules");
+
+    expect(await reasons(loman.id)).toEqual({
+      [picky]: "rules_changed",
+      [stack]: "service_activated",
+      [other]: "service_activated",
+    });
+  });
+
+  test("a signals evaluation that makes a service pass, a failing service and a service with a current fit, stale or not, carry no fit reason", async () => {
+    const mail = await createService(service("mail", [MX_GOOGLE]));
+    const stale = await createService(service("stale", [MX_GOOGLE]));
+    const picky = await createService(service("picky", [MX_GOOGLE], { llmThreshold: 50 }));
+    const fresh = await createService(service("fresh", [MX_GOOGLE]));
+    const loman = await createCompany("loman.example", "Loman Brothers");
+    await evaluate(loman.id, t);
+    await fitFor(loman.id, stale);
+    await fitFor(loman.id, fresh);
+    await db
+      .update(fits)
+      .set({ staleAt: t })
+      .where(and(eq(fits.companyId, loman.id), eq(fits.serviceId, stale)));
+
+    await storeSignals(loman.id, [mx("Google")]);
+    await evaluate(loman.id, new Date(t.getTime() + 60_000), "signals");
+    const afterSignals = await reasons(loman.id);
+    await evaluate(loman.id, new Date(t.getTime() + 120_000), "rules");
+
+    const none = { [mail]: null, [stale]: null, [picky]: null, [fresh]: null };
+    expect(afterSignals).toEqual(none);
+    expect(await reasons(loman.id)).toEqual(none);
   });
 });
 
@@ -447,7 +529,7 @@ describe("sweepRules", () => {
     await storeSignals(loman.id, [mx("Google")]);
 
     await db.transaction(async (tx) => {
-      await evaluateCompany(tx, loman.id, fromNow(60_000));
+      await evaluateCompany(tx, loman.id, fromNow(60_000), "signals");
       await patchService(
         db,
         "mail",

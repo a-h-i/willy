@@ -98,7 +98,7 @@ async function evaluatedCompany(domain: string) {
   await db
     .insert(signalFirstSeen)
     .values({ companyId: row.id, key, firstSeenAt: new Date(MX.observedAt) });
-  await db.transaction((tx) => evaluateCompany(tx, row.id, at(-2 * HOUR_MS)));
+  await db.transaction((tx) => evaluateCompany(tx, row.id, at(-2 * HOUR_MS), "signals"));
   return row;
 }
 
@@ -183,6 +183,18 @@ describe("refitOldPromptFits", () => {
     );
   });
 
+  test("the prompt refit is prompt_changed", async () => {
+    const mail = await createService("mail", [MX_GOOGLE]);
+    const loman = await evaluatedCompany("loman.example");
+    await currentFit(loman.id, mail);
+
+    expect(await refitOldPromptFits(db, V3, t)).toBe(1);
+
+    expect((await fitJobs()).map((j) => (j.payload as { trigger?: string }).trigger)).toEqual([
+      "prompt_changed",
+    ]);
+  });
+
   test("each run takes at most limit fits in domain order and the next run goes on from there", async () => {
     const mail = await createService("mail", [MX_GOOGLE]);
     const loman = await evaluatedCompany("loman.example");
@@ -260,7 +272,7 @@ describe("refitOldPromptFits", () => {
     const refitting = refitOldPromptFits(db, V3, later);
     await lockWaits(db, 1, refitting);
     await db.transaction((tx) =>
-      enqueueFit(tx, loman.id, mail, later, { priority: 30, expedite: false }),
+      enqueueFit(tx, loman.id, mail, later, { priority: 30, expedite: false, trigger: "first" }),
     );
     const [job] = await claimFit(later);
     if (!job) throw new Error("fit job not claimed");

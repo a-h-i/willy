@@ -65,6 +65,7 @@ async function refitCompany(
     const queued = await enqueueFit(tx, companyId, fit.serviceId, now, {
       priority: fit.score,
       expedite: false,
+      trigger: "prompt_changed",
     });
     if (queued.created) created++;
   }

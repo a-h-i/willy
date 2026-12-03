@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import type {
   CompanyFacts,
+  QualifyFitPayload,
   Rule,
   Service,
   ServiceEvaluationView,
@@ -826,6 +827,43 @@ describe("service activation fits", () => {
     ]);
   });
 
+  test("a fit queued after activation is service_activated, after a re-activation too, and after a threshold edit is rules_changed", async () => {
+    await json("POST", "/services", svc("alpha", { rules: [MX_GOOGLE], llmThreshold: 50 }));
+    await json("PATCH", "/services/alpha", { active: true });
+    const loman = await companyWithMail("loman.example", "Google");
+    await sweepRules(db, new Date());
+    await json("PATCH", "/services/alpha", { active: false });
+    await sweepRules(db, new Date());
+    await json("PATCH", "/services/alpha", { active: true, llmThreshold: 25 });
+    const charley = await companyWithMail("charley.example", "Google");
+    expect(await settle()).toBe(2);
+    const triggers = async () =>
+      Object.fromEntries(
+        (await fitJobs()).map((j) => [
+          (j.payload as QualifyFitPayload).companyId,
+          (j.payload as QualifyFitPayload).trigger,
+        ]),
+      );
+    expect(await triggers()).toEqual({ [loman]: "service_activated", [charley]: "first" });
+  });
+
+  test("lowering an active service's threshold queues fits as rules_changed", async () => {
+    await json("POST", "/services", svc("alpha", { rules: [MX_GOOGLE], llmThreshold: 50 }));
+    await json("PATCH", "/services/alpha", { active: true });
+    const loman = await companyWithMail("loman.example", "Google");
+    expect(await settle()).toBe(0);
+
+    await json("PATCH", "/services/alpha", { llmThreshold: 25 });
+
+    expect(await settle()).toBe(1);
+    expect((await fitJobs()).map((j) => (j.payload as QualifyFitPayload).trigger)).toEqual([
+      "rules_changed",
+    ]);
+    expect((await fitJobs()).map((j) => (j.payload as QualifyFitPayload).companyId)).toEqual([
+      loman,
+    ]);
+  });
+
   test("re-activating a service queues nothing for leads that kept their fits", async () => {
     await json("POST", "/services", svc("alpha", { rules: [MX_GOOGLE], llmThreshold: 25 }));
     await json("PATCH", "/services/alpha", { active: true });
@@ -886,7 +924,9 @@ describe("service locks", () => {
         new Date(),
       );
       await lockWaits(db, 1, importing);
-      const evaluating = db.transaction((tx) => evaluateCompany(tx, loman.id, new Date()));
+      const evaluating = db.transaction((tx) =>
+        evaluateCompany(tx, loman.id, new Date(), "signals"),
+      );
       await lockWaits(db, 2, evaluating);
       gate.release();
 

@@ -13,6 +13,7 @@ import type {
   PageSource,
   RatingLevel,
   Rule,
+  RuleFitReason,
   RuleMatch,
   RuleMiss,
   SearchPurpose,
@@ -488,6 +489,8 @@ export const ruleResults = pgTable(
     misses: jsonb("misses").$type<RuleMiss[]>().notNull().default([]),
     rulesUpdatedAt: timestamptz("rules_updated_at").notNull(),
     evaluatedAt: timestamptz("evaluated_at").notNull(),
+    /** Why a rules evaluation made the service pass with no current fit; null otherwise. */
+    fitReason: text("fit_reason").$type<RuleFitReason>(),
   },
   (t) => [primaryKey({ columns: [t.companyId, t.serviceId] })],
 );

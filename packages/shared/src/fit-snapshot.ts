@@ -20,6 +20,15 @@ export const FitTriggerSchema = z.enum([
 ]);
 export type FitTrigger = z.infer<typeof FitTriggerSchema>;
 
+/** The triggers a queued fit job carries. */
+export type QueuedFitTrigger = Exclude<
+  FitTrigger,
+  "signal_flagged" | "signal_unflagged" | typeof GRANDFATHERED
+>;
+
+/** Why a rules evaluation made a service pass with no current fit. */
+export type RuleFitReason = Extract<FitTrigger, "service_activated" | "rules_changed">;
+
 /** A copy of a service's fields as a fit saw them, checked for shape only, not against the edit limits of `ServiceSchema`. */
 export const ServiceCopySchema = z.object({
   slug: z.string(),

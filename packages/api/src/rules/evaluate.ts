@@ -4,9 +4,10 @@ import {
   type EnrichStep,
   factSignalsOf,
   type Rule,
+  type RuleFitReason,
 } from "@willy/shared";
 import { type EvalSignal, evaluateRules } from "@willy/shared/cel";
-import { and, asc, desc, eq, isNotNull, notInArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
 import {
   companies,
   companySources,
@@ -132,8 +133,46 @@ async function passesWithoutFit(tx: Tx, companyId: string): Promise<boolean> {
   return row !== undefined;
 }
 
-/** Stores the company's rule result for every active service, stamped with the service's rules version, drops results of inactive ones, stamps its lead as evaluated, marks a prospect's fits due when a passing service has no current fit, and refreshes its rank. */
-export async function evaluateCompany(tx: Tx, companyId: string, now: Date): Promise<void> {
+/** What made an evaluation run: changed evidence, or changed services and rules. */
+export type EvaluationCause = "signals" | "rules";
+
+/** The company's rule results before this evaluation, by service, and whether its lead was ever evaluated. */
+async function priorEvaluation(tx: Tx, companyId: string) {
+  const results = await tx
+    .select({
+      serviceId: ruleResults.serviceId,
+      passed: ruleResults.passed,
+      disqualified: ruleResults.disqualified,
+      fitReason: ruleResults.fitReason,
+    })
+    .from(ruleResults)
+    .where(eq(ruleResults.companyId, companyId));
+  const [lead] = await tx
+    .select({ evaluatedAt: leads.rulesEvaluatedAt })
+    .from(leads)
+    .where(eq(leads.companyId, companyId));
+  return {
+    results: new Map(results.map((r) => [r.serviceId, r])),
+    evaluated: lead?.evaluatedAt != null,
+  };
+}
+
+/** The services that have a current fit for the company, stale or not. */
+async function servicesWithFit(tx: Tx, companyId: string): Promise<Set<string>> {
+  const rows = await tx
+    .select({ serviceId: fits.serviceId })
+    .from(fits)
+    .where(and(eq(fits.companyId, companyId), isNull(fits.supersededAt)));
+  return new Set(rows.map((r) => r.serviceId));
+}
+
+/** Stores the company's rule result for every active service, stamped with the service's rules version and, when a rules evaluation makes a service pass with no current fit, why (kept while it passes); drops results of inactive ones, stamps its lead as evaluated, marks a prospect's fits due when a passing service has no current fit, and refreshes its rank. */
+export async function evaluateCompany(
+  tx: Tx,
+  companyId: string,
+  now: Date,
+  cause: EvaluationCause,
+): Promise<void> {
   const [company] = await tx
     .select({ id: companies.id })
     .from(companies)
@@ -142,6 +181,18 @@ export async function evaluateCompany(tx: Tx, companyId: string, now: Date): Pro
   if (!company) return;
   const inputs = await evaluationInputs(tx, companyId);
   const activeIds = inputs.services.map((s) => s.id);
+  const prior = await priorEvaluation(tx, companyId);
+  const withFit = await servicesWithFit(tx, companyId);
+  const fitReason = (
+    serviceId: string,
+    result: { passed: boolean; disqualified: boolean },
+  ): RuleFitReason | null => {
+    if (!result.passed || result.disqualified || withFit.has(serviceId)) return null;
+    const before = prior.results.get(serviceId);
+    if (before?.passed && !before.disqualified) return before.fitReason;
+    if (cause === "signals" || !prior.evaluated) return null;
+    return before ? "rules_changed" : "service_activated";
+  };
   await tx
     .delete(ruleResults)
     .where(
@@ -150,20 +201,24 @@ export async function evaluateCompany(tx: Tx, companyId: string, now: Date): Pro
         activeIds.length > 0 ? notInArray(ruleResults.serviceId, activeIds) : undefined,
       ),
     );
-  const rows = inputs.services.map((service) => ({
-    companyId,
-    serviceId: service.id,
-    ...evaluateRules(
+  const rows = inputs.services.map((service) => {
+    const result = evaluateRules(
       service.rules,
       service.llmThreshold,
       inputs.signals,
       inputs.facts,
       inputs.completed,
       now,
-    ),
-    rulesUpdatedAt: sql`${service.rulesVersion}::timestamptz`,
-    evaluatedAt: now,
-  }));
+    );
+    return {
+      companyId,
+      serviceId: service.id,
+      ...result,
+      rulesUpdatedAt: sql`${service.rulesVersion}::timestamptz`,
+      evaluatedAt: now,
+      fitReason: fitReason(service.id, result),
+    };
+  });
   if (rows.length > 0) {
     await tx
       .insert(ruleResults)
@@ -178,6 +233,7 @@ export async function evaluateCompany(tx: Tx, companyId: string, now: Date): Pro
           misses: sql`excluded.misses`,
           rulesUpdatedAt: sql`excluded.rules_updated_at`,
           evaluatedAt: sql`excluded.evaluated_at`,
+          fitReason: sql`excluded.fit_reason`,
         },
       });
   }

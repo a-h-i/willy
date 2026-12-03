@@ -112,7 +112,7 @@ async function mergeCompany(
     await startEnrichment(tx, company, now);
   }
   if (factsChanged) {
-    await evaluateCompany(tx, company.id, now);
+    await evaluateCompany(tx, company.id, now, "signals");
     await markFitsDue(tx, company.id);
   } else if (!company.inserted && link?.inserted) {
     await refreshLead(tx, company.id, now);

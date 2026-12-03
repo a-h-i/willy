@@ -41,7 +41,7 @@ export async function sweepRules(
   let evaluated = 0;
   for (const company of due) {
     try {
-      await db.transaction((tx) => evaluateCompany(tx, company.id, now));
+      await db.transaction((tx) => evaluateCompany(tx, company.id, now, "rules"));
       evaluated++;
     } catch (err) {
       await recordSweepFailure(issues, "sweep:rules", company.domain, err);

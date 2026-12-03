@@ -26,6 +26,7 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 - **Rule miss**: a rule that did not match, kept with the reason, shown in a lead's evidence.
 - **Fit**: an LLM judgement of one service against one company: a rationale, disqualifiers and a rating per target signal, each citing signals or pages, and a 0 to 100 score computed from the ratings.
 - **Fit snapshot**: everything a fit was made from, stored with it and never changed: the dossier sent to the model, the service and rule result as they were when it was queued, the model, and why the fit was made.
+- **Fit trigger**: why a fit was made: the first for a service, changed evidence, a service you activated, rules you changed, your re-qualify, a new prompt, or a flag.
 - **Rating**: how well a fit's evidence supports one target signal of the service: `none`, `weak`, `partial` or `strong` (0 to 3 points). The fit score is the points as a share of all strong; a service without target signals keeps the model's own score.
 - **Ranking cutoff**: the fit score a lead needs to become `ready` (Settings, Ranking and LLM).
 - **Lead score**: the number leads are ranked by: the best adjusted fit, weighted by service priority, region, team size, source and freshness.

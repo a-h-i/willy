@@ -1,5 +1,5 @@
-import type { FitGate, QualifyFitPayload } from "@willy/shared";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import type { FitGate, QualifyFitPayload, QueuedFitTrigger } from "@willy/shared";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { companies, jobs, ruleResults, services } from "../db/schema";
 import { enqueue, type Tx } from "../jobs/queue";
 import { buildDossier } from "./dossier";
@@ -74,14 +74,27 @@ export async function readGate(
   return { service, ruleResult: ruleResult ?? null };
 }
 
-/** Queues (or refreshes) the fit job for a company and service, with the company's merge count and the fit's gate; the caller holds the company row lock. */
+/** The trigger of the company's queued fit job for the service, if one is queued. */
+async function queuedTrigger(tx: Tx, companyId: string, serviceId: string) {
+  const [row] = await tx
+    .select({ trigger: sql<string | null>`${jobs.payload}->>'trigger'` })
+    .from(jobs)
+    .where(and(eq(jobs.idempotencyKey, fitKey(companyId, serviceId)), eq(jobs.status, "queued")));
+  return row?.trigger ?? null;
+}
+
+/** Queues (or refreshes) the fit job for a company and service, with the company's merge count, the fit's gate and its trigger, which stays `requalified` on a refresh; the caller holds the company row lock. */
 export async function enqueueFit(
   tx: Tx,
   companyId: string,
   serviceId: string,
   now: Date,
-  opts: { priority: number; expedite: boolean },
+  opts: { priority: number; expedite: boolean; trigger: QueuedFitTrigger },
 ): Promise<{ id: string; created: boolean }> {
+  const trigger =
+    (await queuedTrigger(tx, companyId, serviceId)) === "requalified"
+      ? "requalified"
+      : opts.trigger;
   const gate = await readGate(tx, companyId, serviceId);
   if (!gate) throw new Error(`service ${serviceId} not found`);
   const { name, pitch, targetSignals, disqualifiers } = gate.service;
@@ -96,6 +109,7 @@ export async function enqueueFit(
     dossier: await buildDossier(tx, companyId, serviceId),
     mergeSeq: company?.mergeSeq ?? 0,
     gate,
+    trigger,
   };
   return enqueue(tx, "qualify_fit", payload, {
     now,

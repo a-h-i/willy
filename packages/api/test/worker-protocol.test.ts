@@ -119,7 +119,7 @@ async function fit(db: Db, now: Date) {
     .returning({ id: companies.id });
   if (!service || !company) throw new Error("fixture not created");
   return db.transaction((tx) =>
-    enqueueFit(tx, company.id, service.id, now, { priority: 0, expedite: false }),
+    enqueueFit(tx, company.id, service.id, now, { priority: 0, expedite: false, trigger: "first" }),
   );
 }
 

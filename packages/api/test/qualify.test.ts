@@ -31,8 +31,10 @@ import { enqueueStep } from "../src/flows/steps";
 import { issueRecorder } from "../src/issues/record";
 import { complete, enqueue, JobValidationError, release } from "../src/jobs/queue";
 import { enqueueFit, HIGH_PRIORITY } from "../src/qualify/enqueue";
+import { markFitsStale } from "../src/qualify/stale";
 import { sweepSettledFits } from "../src/qualify/sweep";
 import { evaluateCompany } from "../src/rules/evaluate";
+import { sweepRules } from "../src/rules/sweep";
 import { createWorkerToken } from "../src/workers/tokens";
 import {
   ACTIVATED_AT,
@@ -135,7 +137,7 @@ async function enrichedCompany(domain = "loman.example", list: Signal[] = [MX]) 
     .returning();
   if (!row) throw new Error("company not created");
   await storeSignals(row.id, list);
-  await db.transaction((tx) => evaluateCompany(tx, row.id, at(-2 * HOUR_MS)));
+  await db.transaction((tx) => evaluateCompany(tx, row.id, at(-2 * HOUR_MS), "signals"));
   return row;
 }
 
@@ -193,7 +195,7 @@ function fitsOf(companyId: string) {
 /** Lowers the service's threshold under the company's rule score and re-evaluates the company an hour after `t`. */
 async function startsPassing(serviceId: string, companyId: string) {
   await db.update(services).set({ llmThreshold: 25 }).where(eq(services.id, serviceId));
-  await db.transaction((tx) => evaluateCompany(tx, companyId, at(HOUR_MS)));
+  await db.transaction((tx) => evaluateCompany(tx, companyId, at(HOUR_MS), "signals"));
 }
 
 /** Records the user's moves of the lead, a second apart from `from`, and leaves it in the last status; a third element marks a reset. */
@@ -389,7 +391,7 @@ describe("sweepSettledFits", () => {
       .update(companies)
       .set({ lastEnrichedAt: at(HOUR_MS) })
       .where(eq(companies.id, loman.id));
-    await db.transaction((tx) => evaluateCompany(tx, loman.id, at(HOUR_MS)));
+    await db.transaction((tx) => evaluateCompany(tx, loman.id, at(HOUR_MS), "signals"));
 
     await sweep(at(3 * HOUR_MS));
 
@@ -721,7 +723,11 @@ describe("applyQualifyFit", () => {
     await sweep();
     await runFit({ score: 40 });
     await db.transaction((tx) =>
-      enqueueFit(tx, loman.id, mail, at(HOUR_MS), { priority: HIGH_PRIORITY, expedite: true }),
+      enqueueFit(tx, loman.id, mail, at(HOUR_MS), {
+        priority: HIGH_PRIORITY,
+        expedite: true,
+        trigger: "requalified",
+      }),
     );
 
     await runFit({ score: 80 }, at(HOUR_MS));
@@ -806,7 +812,11 @@ describe("fit snapshots", () => {
   /** Queues another fit of the company for the service, as re-qualifying does. */
   function requeue(companyId: string, serviceId: string, now: Date) {
     return db.transaction((tx) =>
-      enqueueFit(tx, companyId, serviceId, now, { priority: HIGH_PRIORITY, expedite: true }),
+      enqueueFit(tx, companyId, serviceId, now, {
+        priority: HIGH_PRIORITY,
+        expedite: true,
+        trigger: "requalified",
+      }),
     );
   }
 
@@ -872,7 +882,7 @@ describe("fit snapshots", () => {
       .update(services)
       .set({ rules: [richer] })
       .where(eq(services.id, mail));
-    await db.transaction((tx) => evaluateCompany(tx, loman.id, at(HOUR_MS / 2)));
+    await db.transaction((tx) => evaluateCompany(tx, loman.id, at(HOUR_MS / 2), "signals"));
     expect((await ruleResultOf(loman.id, mail))?.score).toBe(60);
 
     await runFit({});
@@ -970,7 +980,7 @@ describe("fit snapshots", () => {
       .update(services)
       .set({ rules: [{ ...MX_GOOGLE, effect: { points: 60 } }], priceNotes: "Changed" })
       .where(eq(services.id, mail));
-    await db.transaction((tx) => evaluateCompany(tx, loman.id, at(HOUR_MS)));
+    await db.transaction((tx) => evaluateCompany(tx, loman.id, at(HOUR_MS), "signals"));
 
     const [after] = await fitsOf(loman.id);
     expect(after?.snapshot).toEqual(before?.snapshot as NonNullable<typeof before>["snapshot"]);
@@ -1003,6 +1013,161 @@ describe("fit snapshots", () => {
     await expect(noSession).rejects.toThrow();
 
     expect(await fitsOf(loman.id)).toEqual([]);
+  });
+});
+
+describe("fit triggers", () => {
+  const triggerOf = (job: { payload: unknown } | undefined) =>
+    (job?.payload as QualifyFitPayload | undefined)?.trigger;
+
+  /** Marks the service's rules edited an hour after `t`, so the rules sweep re-evaluates. */
+  async function editRules(serviceId: string, changes: Partial<Service> = {}) {
+    await db
+      .update(services)
+      .set({ ...changes, rulesUpdatedAt: at(HOUR_MS) })
+      .where(eq(services.id, serviceId));
+  }
+
+  test("a lead's first fit for a service is first", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+
+    await sweep();
+
+    expect(triggerOf((await fitJobs())[0])).toBe("first");
+    await runFit({});
+    expect((await fitsOf(loman.id))[0]?.snapshot.trigger).toBe("first");
+  });
+
+  test("a refit after a facts change is evidence_changed", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await sweep();
+    await runFit({});
+    await db.transaction(async (tx) => {
+      await tx.select().from(companies).where(eq(companies.id, loman.id)).for("update");
+      await markFitsStale(tx, loman.id, at(HOUR_MS));
+    });
+
+    expect(await sweep(at(2 * HOUR_MS))).toBe(1);
+
+    const queued = (await fitJobs()).filter((j) => j.status === "queued");
+    expect(queued.map(triggerOf)).toEqual(["evidence_changed"]);
+  });
+
+  test("a queued requalified fit refreshed by the sweep stays requalified", async () => {
+    const mail = await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await db.transaction((tx) =>
+      enqueueFit(tx, loman.id, mail, at(-2 * HOUR_MS), {
+        priority: HIGH_PRIORITY,
+        expedite: true,
+        trigger: "requalified",
+      }),
+    );
+
+    expect(await sweep()).toBe(0);
+
+    const [job, ...rest] = await fitJobs();
+    expect(rest).toEqual([]);
+    expect(job?.updatedAt).toEqual(t);
+    expect(triggerOf(job)).toBe("requalified");
+  });
+
+  test("a queued fit refreshed with another trigger takes the last one", async () => {
+    const mail = await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await sweep();
+
+    await db.transaction((tx) =>
+      enqueueFit(tx, loman.id, mail, at(HOUR_MS), {
+        priority: HIGH_PRIORITY,
+        expedite: true,
+        trigger: "requalified",
+      }),
+    );
+
+    expect((await fitJobs()).map(triggerOf)).toEqual(["requalified"]);
+  });
+
+  test("a fit queued because a service was activated is service_activated", async () => {
+    const mail = await createService(service("mail", [MX_GOOGLE], { active: false }));
+    const loman = await enrichedCompany();
+    await editRules(mail, { active: true });
+
+    expect(await sweepRules(db, at(HOUR_MS))).toBe(1);
+    expect(await sweep(at(2 * HOUR_MS))).toBe(1);
+
+    expect((await fitJobs()).map(triggerOf)).toEqual(["service_activated"]);
+    await runFit({}, at(2 * HOUR_MS));
+    expect((await fitsOf(loman.id))[0]?.snapshot.trigger).toBe("service_activated");
+  });
+
+  test("a fit queued because a threshold was lowered is rules_changed", async () => {
+    const mail = await createService(service("mail", [MX_GOOGLE], { llmThreshold: 50 }));
+    await enrichedCompany();
+    expect(await sweep()).toBe(0);
+    await editRules(mail, { llmThreshold: 25 });
+
+    expect(await sweepRules(db, at(HOUR_MS))).toBe(1);
+    expect(await sweep(at(2 * HOUR_MS))).toBe(1);
+
+    expect((await fitJobs()).map(triggerOf)).toEqual(["rules_changed"]);
+  });
+
+  test("a queued first keeps its reason through a rules sweep for another service", async () => {
+    const mail = await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    expect(await sweep()).toBe(1);
+    const stack = await createService(service("stack", [MX_GOOGLE], { active: false }));
+    await editRules(stack, { active: true });
+
+    expect(await sweepRules(db, at(HOUR_MS))).toBe(1);
+    expect(await sweep(at(2 * HOUR_MS))).toBe(1);
+
+    const jobs = await fitJobs();
+    expect(Object.fromEntries(jobs.map((j) => [j.idempotencyKey, triggerOf(j)]))).toEqual({
+      [`fit:${loman.id}:${mail}`]: "first",
+      [`fit:${loman.id}:${stack}`]: "service_activated",
+    });
+    expect(jobs.find((j) => j.idempotencyKey === `fit:${loman.id}:${mail}`)?.updatedAt).toEqual(
+      at(2 * HOUR_MS),
+    );
+  });
+
+  test("a threshold edit followed by new evidence before the sweep still queues rules_changed", async () => {
+    const mail = await createService(service("mail", [MX_GOOGLE], { llmThreshold: 50 }));
+    const loman = await enrichedCompany();
+    expect(await sweep()).toBe(0);
+    await editRules(mail, { llmThreshold: 25 });
+    expect(await sweepRules(db, at(HOUR_MS))).toBe(1);
+
+    await storeSignals(loman.id, [TECH]);
+    await db.transaction((tx) => evaluateCompany(tx, loman.id, at(HOUR_MS), "signals"));
+
+    expect(await sweep(at(2 * HOUR_MS))).toBe(1);
+    expect((await fitJobs()).map(triggerOf)).toEqual(["rules_changed"]);
+  });
+
+  test("a fit queued because new signals made the lead pass is first", async () => {
+    const TECH_RAILS: Rule = {
+      ...MX_GOOGLE,
+      id: "rails",
+      filter: 's.type == "tech" && s.value.name == "Rails"',
+    };
+    const mail = await createService(
+      service("mail", [MX_GOOGLE, TECH_RAILS], { llmThreshold: 50 }),
+    );
+    const loman = await enrichedCompany();
+    await editRules(mail, { priorityWeight: 2 });
+    expect(await sweepRules(db, at(HOUR_MS))).toBe(1);
+    expect(await sweep()).toBe(0);
+
+    await storeSignals(loman.id, [TECH]);
+    await db.transaction((tx) => evaluateCompany(tx, loman.id, at(HOUR_MS), "signals"));
+
+    expect(await sweep(at(2 * HOUR_MS))).toBe(1);
+    expect((await fitJobs()).map(triggerOf)).toEqual(["first"]);
   });
 });
 

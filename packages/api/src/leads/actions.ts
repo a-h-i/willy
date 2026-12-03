@@ -117,7 +117,7 @@ export async function setFlag(
     }
     if (!changed) return;
     await record(tx, companyId, flagged ? "flag" : "unflag", context, now, { signalKey });
-    await evaluateCompany(tx, companyId, now);
+    await evaluateCompany(tx, companyId, now, "signals");
     await markFitsDue(tx, companyId);
   });
 }
@@ -143,6 +143,7 @@ async function queueRequalify(
     await enqueueFit(tx, companyId, serviceId, now, {
       priority: HIGH_PRIORITY + ruleScore,
       expedite: true,
+      trigger: "requalified",
     });
   }
   const outcome: RequalifyOutcome = running ? "running" : "queued";

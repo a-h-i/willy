@@ -103,7 +103,7 @@ async function enrichedCompany(domain = "loman.example"): Promise<Company> {
   await db
     .insert(signalFirstSeen)
     .values({ companyId: row.id, key, firstSeenAt: new Date(MX.observedAt) });
-  await db.transaction((tx) => evaluateCompany(tx, row.id, at(-2 * HOUR)));
+  await db.transaction((tx) => evaluateCompany(tx, row.id, at(-2 * HOUR), "signals"));
   return row;
 }
 

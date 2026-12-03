@@ -32,6 +32,7 @@ async function queueFit(domain: string) {
     enqueueFit(tx, company?.id as string, service?.id as string, NOW, {
       priority: 0,
       expedite: false,
+      trigger: "first",
     }),
   );
   return queued.id;

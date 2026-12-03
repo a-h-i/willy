@@ -52,7 +52,7 @@ async function lomanFit(serviceId: string, priority = 0, domain = "loman.example
     .returning({ id: companies.id });
   if (!company) throw new Error("company not created");
   return db.transaction((tx) =>
-    enqueueFit(tx, company.id, serviceId, t, { priority, expedite: false }),
+    enqueueFit(tx, company.id, serviceId, t, { priority, expedite: false, trigger: "first" }),
   );
 }
 

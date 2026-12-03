@@ -78,7 +78,7 @@ async function company(domain: string) {
     key: MX_KEY,
   });
   await db.insert(signalFirstSeen).values({ companyId: row.id, key: MX_KEY, firstSeenAt: NOW });
-  await db.transaction((tx) => evaluateCompany(tx, row.id, NOW));
+  await db.transaction((tx) => evaluateCompany(tx, row.id, NOW, "signals"));
   return row;
 }
 

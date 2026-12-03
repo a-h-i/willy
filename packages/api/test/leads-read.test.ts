@@ -125,7 +125,7 @@ async function company(domain: string, list: Stored[] = [{ signal: MX }]) {
       })),
     );
   }
-  await db.transaction((tx) => evaluateCompany(tx, row.id, now));
+  await db.transaction((tx) => evaluateCompany(tx, row.id, now, "signals"));
   return row;
 }
 
@@ -546,7 +546,7 @@ describe("getLead", () => {
     const c = await company("loman.example");
     await insertFit(c.id, svc);
     await db.delete(signals).where(eq(signals.companyId, c.id));
-    await db.transaction((tx) => evaluateCompany(tx, c.id, now));
+    await db.transaction((tx) => evaluateCompany(tx, c.id, now, "signals"));
     const lead = await getLead(db, c.id, now);
     expect(lead?.fits[0]).toMatchObject({ rulesPass: false, ranks: false });
     expect(lead?.score).toBeNull();

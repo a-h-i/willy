@@ -70,6 +70,7 @@ function result(serviceId: string, over: Partial<RuleResult> = {}): RuleResult {
     misses: [],
     rulesUpdatedAt: now,
     evaluatedAt: now,
+    fitReason: null,
     ...over,
   };
 }

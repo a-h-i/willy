@@ -123,7 +123,7 @@ function searchPage(companyId: string, url: string, score: number) {
 }
 
 async function dossierOf(companyId: string, serviceId: string) {
-  await db.transaction((tx) => evaluateCompany(tx, companyId, t));
+  await db.transaction((tx) => evaluateCompany(tx, companyId, t, "signals"));
   return db.transaction((tx) => buildDossier(tx, companyId, serviceId));
 }
 
