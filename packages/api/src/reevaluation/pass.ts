@@ -1,5 +1,6 @@
 import { type FlowIssueKind, POSTS_NODES } from "@willy/shared";
 import { and, eq, isNotNull, isNull, lt, sql } from "drizzle-orm";
+import { mergeCloud } from "../cloud/match";
 import { mergeContacts } from "../contacts/merge";
 import { companies, fits, leads, reevaluations, signalFirstSeen, signals } from "../db/schema";
 import { mergeFacts } from "../flows/facts";
@@ -14,13 +15,15 @@ import { evaluateCompany } from "../rules/evaluate";
 
 /** The parts of a pass that tests replace. */
 export interface PassSteps {
-  /** Merges the company's landed facts and posts results into its signals. */
-  merge(tx: Tx, companyId: string, now: Date, ctx: ApplyContext): Promise<void>;
+  /** Merges the company's landed facts and posts results, its contacts and its cloud matches into its signals. */
+  merge(this: PassSteps, tx: Tx, companyId: string, now: Date, ctx: ApplyContext): Promise<void>;
+  /** Rewrites the company's cloud signals from its addresses. */
+  cloud: typeof mergeCloud;
 }
 
 const MERGE_FAILED: FlowIssueKind = "merge_failed";
 
-/** Merges facts, then posts with their stamp at the newest posts landing, then contacts from the merged facts (its error stripped to the cause's message, so no query values are logged), each in its own savepoint; a failing merge records one Issue and the pass goes on. */
+/** Merges facts, then posts with their stamp at the newest posts landing, then contacts from the merged facts (its error stripped to the cause's message, so no query values are logged), then the cloud matches through `cloud`, each in its own savepoint; a failing merge records one Issue and the pass goes on. */
 export const PASS_STEPS: PassSteps = {
   async merge(tx, companyId, now, ctx) {
     const [company] = await tx
@@ -60,7 +63,17 @@ export const PASS_STEPS: PassSteps = {
       },
       MERGE_FAILED,
     );
+    await followUp(
+      tx,
+      ctx,
+      { domain, merge: "cloud" },
+      async (sp) => {
+        await this.cloud(sp, company.id, now);
+      },
+      MERGE_FAILED,
+    );
   },
+  cloud: mergeCloud,
 };
 
 /** Recomputes the company's derived state and settles the marks it read; the caller holds the company lock. */

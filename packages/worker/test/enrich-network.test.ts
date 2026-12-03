@@ -109,7 +109,27 @@ describe("dns", () => {
   test("empty tool output gives no signals", async () => {
     expect(await enrichDns({ domain: "gone.example" }, fake({ dnsx: "" }))).toEqual({
       signals: [],
+      addresses: [],
     });
+  });
+
+  test("dnsx output gives the apex and www A and AAAA addresses", async () => {
+    const calls: { cmd: string; args: string[]; stdin?: string }[] = [];
+    const other = JSON.stringify({ host: "mail.acme.example", a: ["192.0.2.99"] });
+    const bad = JSON.stringify({
+      host: "www.acme.example",
+      a: ["not-an-ip"],
+      aaaa: ["2001:db8::7"],
+    });
+    const stdout = `${await fixture("dnsx.jsonl")}${other}\n${bad}\n`;
+    const out = await enrichDns({ domain: "acme.example" }, fake({ dnsx: stdout }, calls));
+    expect(calls[0]?.args).toContain("-aaaa");
+    expect(out.addresses).toEqual([
+      { host: "acme.example", ip: "203.0.113.10" },
+      { host: "acme.example", ip: "2001:db8::10" },
+      { host: "www.acme.example", ip: "198.51.100.7" },
+      { host: "www.acme.example", ip: "2001:db8::7" },
+    ]);
   });
 
   test("quoted and split TXT values are unquoted and joined", async () => {

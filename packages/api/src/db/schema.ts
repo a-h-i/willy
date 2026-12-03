@@ -42,6 +42,7 @@ import {
   cidr,
   doublePrecision,
   index,
+  inet,
   integer,
   jsonb,
   pgTable,
@@ -780,6 +781,20 @@ export const cloudRanges = pgTable(
     prefix: cidr("prefix").notNull(),
   },
   (t) => [index("cloud_ranges_prefix_idx").using("gist", t.prefix.op("inet_ops"))],
+);
+
+/** The apex and www addresses of a company as its latest DNS step resolved them. */
+export const companyAddresses = pgTable(
+  "company_addresses",
+  {
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    host: text("host").notNull(),
+    ip: inet("ip").notNull(),
+    observedAt: timestamptzMs("observed_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.companyId, t.host, t.ip] })],
 );
 
 /** The version of each provider's ranges willy holds, when it was last checked and last changed. */

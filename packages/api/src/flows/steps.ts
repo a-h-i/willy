@@ -39,11 +39,12 @@ const MODEL_NODES: ReadonlySet<string> = new Set<FlowNode>([
   "search-gemini",
 ]);
 
-/** Nodes whose landing the pass merges into the company's facts or posts signals; the crawl's lands the `site` tier. */
+/** Nodes whose landing the pass merges into the company's facts, posts or cloud signals; the crawl's lands the `site` tier, dns's the addresses. */
 const MERGED_NODES: ReadonlySet<FlowNode> = new Set<FlowNode>([
   ...FACTS_TIERS,
   ...POSTS_NODES,
   "enrich_pages",
+  "enrich_dns",
 ]);
 
 /** Nodes whose landing is new evidence about the company. */
@@ -156,7 +157,7 @@ export async function stepNeeded(db: DbOrTx, job: StepJob): Promise<boolean> {
   return (await missingKinds(db, job.companyId)).length > 0;
 }
 
-/** Lands a completed step without locking its company: the node's own write, its follow-up in a savepoint, then the company's re-evaluation mark, with evidence after an enrich node and asking for a merge after a facts or posts node or the crawl. */
+/** Lands a completed step without locking its company: the node's own write, its follow-up in a savepoint, then the company's re-evaluation mark, with evidence after an enrich node and asking for a merge after a facts or posts node, the crawl or dns. */
 export const applyStep: Applier = async (tx, job, now, ctx) => {
   if (job.flowNode === null || job.companyId === null) return;
   const nodeName = job.flowNode as FlowNode;

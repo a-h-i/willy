@@ -21,7 +21,7 @@ import type { ApplyContext } from "../src/jobs/appliers";
 import { ensureLead } from "../src/leads/lifecycle";
 import { reevaluateRound, startReevaluationLoop } from "../src/reevaluation/loop";
 import { requestReevaluation } from "../src/reevaluation/mark";
-import { type PassSteps, reevaluateCompany } from "../src/reevaluation/pass";
+import { PASS_STEPS, type PassSteps, reevaluateCompany } from "../src/reevaluation/pass";
 import {
   ACTIVATED_AT,
   captureLogs,
@@ -123,7 +123,7 @@ describe("the mark and the pass", () => {
   test("a company that keeps landing while it is passed shows its wait from the last pass, not the first landing", async () => {
     const loman = await createCompany();
     await mark(loman.id, t, { merge: true });
-    const landing: PassSteps = { merge: () => mark(loman.id, at(1)) };
+    const landing: PassSteps = { ...PASS_STEPS, merge: () => mark(loman.id, at(1)) };
 
     await pass(loman.id, at(2), landing);
 
@@ -134,6 +134,7 @@ describe("the mark and the pass", () => {
     const loman = await createCompany();
     let merges = 0;
     const counting: PassSteps = {
+      ...PASS_STEPS,
       merge: async () => {
         merges += 1;
       },

@@ -24,6 +24,7 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 - **Unactivated service**: a service that was never activated; every field can change and it can be deleted.
 - **Activated service**: a service that has been active at least once; its name, pitch, target signals and disqualifiers are frozen and it can only be deactivated.
 - **Signal**: one observed fact about a company, with where it was seen and how strong it is (a DNS record, a technology, a job post, a page).
+- **Cloud host**: the hyperscaler region an apex or www address sits in, from the provider's published ranges.
 - **Enrichment**: the jobs that collect a company's signals after a source finds it.
 - **Rule**: a CEL expression over a company's signals or facts, worth points or disqualifying, belonging to one service.
 - **Rule score**: the points a company's signals earn against one service's rules. Reaching the service's LLM threshold makes the company due a fit.

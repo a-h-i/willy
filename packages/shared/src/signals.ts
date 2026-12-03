@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CloudAreaSchema } from "./cloud";
 import { TenderRecordSchema } from "./tenders";
 
 export const EnrichStepSchema = z.enum([
@@ -12,6 +13,7 @@ export const EnrichStepSchema = z.enum([
   "facts",
   "posts",
   "tenders",
+  "cloud",
 ]);
 export type EnrichStep = z.infer<typeof EnrichStepSchema>;
 
@@ -179,6 +181,15 @@ export const SignalSchema = z.discriminatedUnion("type", [
     }),
   ),
   signal("tender", TenderRecordSchema.omit({ url: true, publishedAt: true })),
+  signal(
+    "cloud_host",
+    z.object({
+      provider: z.enum(["AWS", "Azure", "Google Cloud"]),
+      region: z.string(),
+      area: CloudAreaSchema,
+      host: z.string(),
+    }),
+  ),
 ]);
 export type Signal = z.infer<typeof SignalSchema>;
 
@@ -209,6 +220,7 @@ const IDENTITY: { [T in Signal["type"]]: (v: SignalValue<T>) => (string | undefi
   leader: (v) => [v.name],
   post: () => [],
   tender: (v) => [v.source, v.noticeId, v.role],
+  cloud_host: (v) => [v.provider, v.region, v.host],
 };
 
 export const FACT_SIGNAL_TYPES = ["team_size", "headquarters", "founded"] as const;

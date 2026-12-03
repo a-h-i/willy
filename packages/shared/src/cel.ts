@@ -55,6 +55,8 @@ const SIGNAL_VALUE_FIELDS: FieldTable = {
   activity: "string",
   valueAmount: "double",
   cpv: "list<string>",
+  region: "string",
+  area: "string",
 };
 
 const SIGNAL_FIELDS: FieldTable = {

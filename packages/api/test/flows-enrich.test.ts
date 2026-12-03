@@ -4,7 +4,9 @@ import { silentLogger } from "@willy/shared/log";
 import { and, asc, eq, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import {
+  cloudRanges,
   companies,
+  companyAddresses,
   companyPages,
   enrichSteps,
   flowResults,
@@ -570,6 +572,76 @@ describe("enrich flow: no completion waits on the company", () => {
       ]);
     });
   }
+
+  test("an enrich_dns completion stores its addresses while another transaction holds the company, replaces the earlier ones and asks the pass for a merge", async () => {
+    const loman = await createCompany();
+    await land(
+      loman,
+      "enrich_dns",
+      { signals: [], addresses: [{ host: DOMAIN, ip: "192.0.2.1" }] },
+      t,
+    );
+    const job = await claimStep(loman, "enrich_dns", at(1));
+    const addresses = [
+      { host: `www.${DOMAIN}`, ip: "2001:db8::7" },
+      { host: DOMAIN, ip: "3.120.4.5" },
+    ];
+    let outcome: unknown;
+
+    await whileCompanyHeld(db, loman.id, async () => {
+      outcome = await completeJob(db, job, { signals: [], addresses }, { now: at(1) });
+    });
+
+    expect(outcome).toBe("ok");
+    const stored = await db
+      .select({
+        host: companyAddresses.host,
+        ip: companyAddresses.ip,
+        observedAt: companyAddresses.observedAt,
+      })
+      .from(companyAddresses)
+      .where(eq(companyAddresses.companyId, loman.id))
+      .orderBy(asc(companyAddresses.host), asc(companyAddresses.ip));
+    expect(stored).toEqual([
+      { host: DOMAIN, ip: "3.120.4.5", observedAt: at(1) },
+      { host: `www.${DOMAIN}`, ip: "2001:db8::7", observedAt: at(1) },
+    ]);
+    expect(await markOf(loman.id)).toMatchObject({ requested: 2, mergeAt: 2, evidenceAt: at(1) });
+  });
+
+  test("a pass merges cloud matches while another transaction holds the company's address rows", async () => {
+    await db.insert(cloudRanges).values({
+      provider: "aws",
+      region: "eu-central-1",
+      area: "EU",
+      service: "AMAZON",
+      prefix: "3.120.0.0/14",
+    });
+    const loman = await createCompany();
+    await land(
+      loman,
+      "enrich_dns",
+      { signals: [], addresses: [{ host: DOMAIN, ip: "3.120.4.5" }] },
+      t,
+    );
+    const held = await heldTransaction(db, (tx) =>
+      tx.execute(sql`SELECT ip FROM company_addresses WHERE company_id = ${loman.id} FOR UPDATE`),
+    );
+    try {
+      const pass = drainReevaluations(db, at(1));
+      const late = Bun.sleep(2_000).then(() => "late");
+      expect(await Promise.race([pass, late])).toBe(1);
+    } finally {
+      held.release();
+      await held.done;
+    }
+
+    const cloud = await db
+      .select({ key: signals.key })
+      .from(signals)
+      .where(and(eq(signals.companyId, loman.id), eq(signals.step, "cloud")));
+    expect(cloud).toEqual([{ key: `cloud_host:aws|eu-central-1|${DOMAIN}` }]);
+  });
 
   test("the crawl completing while an enrich_jobs step of the same company completes: both commit", async () => {
     const loman = await createCompany();

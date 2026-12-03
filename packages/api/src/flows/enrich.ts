@@ -1,7 +1,7 @@
 import { type EnrichNode, type EnrichStep, JOBS, type PageKind, type Signal } from "@willy/shared";
 import { siteOf } from "@willy/shared/site";
 import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
-import { companies, companyPages } from "../db/schema";
+import { companies, companyAddresses, companyPages } from "../db/schema";
 import type { AppliedJob } from "../jobs/appliers";
 import type { Tx } from "../jobs/queue";
 import { enqueueStep } from "./enqueue";
@@ -42,7 +42,7 @@ async function storeSignals(
 
 /** A node whose landing stores its signals and queues nothing. */
 function signalsNode(
-  type: "enrich_dns" | "enrich_subdomains" | "enrich_jobs" | "enrich_github",
+  type: "enrich_subdomains" | "enrich_jobs" | "enrich_github",
   step: EnrichStep,
 ): StepNode {
   return {
@@ -51,6 +51,30 @@ function signalsNode(
       await storeSignals(tx, company.id, step, signals, job, now);
     },
   };
+}
+
+const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+/** Replaces the company's addresses, locking the rows it deletes in (host, ip) order and inserting the new ones sorted by host, then ip text. */
+async function replaceAddresses(
+  tx: Tx,
+  companyId: string,
+  addresses: { host: string; ip: string }[],
+  now: Date,
+): Promise<void> {
+  const locked = await tx
+    .select({ host: companyAddresses.host })
+    .from(companyAddresses)
+    .where(eq(companyAddresses.companyId, companyId))
+    .orderBy(asc(companyAddresses.host), asc(companyAddresses.ip))
+    .for("update");
+  if (locked.length > 0) {
+    await tx.delete(companyAddresses).where(eq(companyAddresses.companyId, companyId));
+  }
+  const rows = addresses
+    .map((a) => ({ companyId, ...a, observedAt: now }))
+    .sort((a, b) => (a.host === b.host ? compare(a.ip, b.ip) : compare(a.host, b.host)));
+  if (rows.length > 0) await tx.insert(companyAddresses).values(rows).onConflictDoNothing();
 }
 
 /** Replaces the company's site pages, first of each URL, locking in URL order the rows it deletes or takes over; a site page takes over a search page at its URL. */
@@ -114,7 +138,13 @@ async function replaceSitePages(
 
 /** The enrich flow's nodes, named after their job types. */
 export const ENRICH_STEP_NODES: Record<EnrichNode, StepNode> = {
-  enrich_dns: signalsNode("enrich_dns", "dns"),
+  enrich_dns: {
+    async store(tx, company, job, now) {
+      const { signals, addresses } = JOBS.enrich_dns.result.parse(job.result);
+      await storeSignals(tx, company.id, "dns", signals, job, now);
+      await replaceAddresses(tx, company.id, addresses, now);
+    },
+  },
   enrich_http: {
     async store(tx, company, job, now) {
       const { signals } = JOBS.enrich_http.result.parse(job.result);

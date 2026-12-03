@@ -7,7 +7,9 @@ import { allMatches, firstMatch, MX_RULES, NS_RULES, TXT_RULES } from "./rules";
 
 type Job = (typeof JOBS)["enrich_dns"];
 
-/** DNS facts of the apex and www host as MX, TXT vendor, DNS host, CNAME and hosting signals. */
+const MAX_ADDRESSES = 64;
+
+/** DNS facts of the apex and www host as MX, TXT vendor, DNS host, CNAME and hosting signals, and the hosts' addresses. */
 export async function enrichDns(
   payload: z.infer<Job["payload"]>,
   ctx: ToolCtx,
@@ -74,5 +76,8 @@ export async function enrichDns(
       });
     }
   }
-  return JOBS.enrich_dns.result.parse({ signals: signals.slice(0, 500) });
+  return JOBS.enrich_dns.result.parse({
+    signals: signals.slice(0, 500),
+    addresses: records.addresses.slice(0, MAX_ADDRESSES),
+  });
 }

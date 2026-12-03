@@ -88,7 +88,13 @@ export const JOBS = {
   enrich_dns: defineJob({
     type: "enrich_dns",
     payload: z.object({ domain: z.string() }),
-    result: z.object({ signals: SignalsSchema }),
+    result: z.object({
+      signals: SignalsSchema,
+      addresses: z
+        .array(z.object({ host: z.string(), ip: z.union([z.ipv4(), z.ipv6()]) }))
+        .max(64)
+        .default([]),
+    }),
     requires: ["tool:dnsx"],
   }),
   enrich_http: defineJob({

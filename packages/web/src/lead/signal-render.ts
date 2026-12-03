@@ -24,6 +24,7 @@ export const SIGNAL_LABELS: Record<Signal["type"], string> = {
   leader: "Leader",
   post: "Post",
   tender: "Tender",
+  cloud_host: "Cloud host",
 };
 
 export const PROVIDER_LABELS: Record<FactsProviderName, string> = {
@@ -81,6 +82,7 @@ const RENDERERS: Renderers = {
     ]
       .filter(Boolean)
       .join(" · "),
+  cloud_host: (v) => `${v.provider} ${v.region} (${v.area})`,
 };
 
 /** The provider of a fact or leader signal, which the signal list shows as a chip. */

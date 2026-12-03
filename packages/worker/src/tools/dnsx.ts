@@ -11,14 +11,19 @@ const DnsxLine = z.looseObject({
   txt: list,
   ns: list,
   cname: list,
+  a: list,
+  aaaa: list,
   all: list,
 });
+
+const Ip = z.union([z.ipv4(), z.ipv6()]);
 
 export interface DnsxResult {
   mx: { priority: string; host: string }[];
   txt: string[];
   ns: string[];
   cname: { host: string; target: string }[];
+  addresses: { host: string; ip: string }[];
 }
 
 const hostName = (value: string) =>
@@ -42,14 +47,14 @@ const mxPriorities = (all: string[]) =>
 
 const unique = (values: string[]) => [...new Set(values)];
 
-/** Looks up MX, TXT, NS and CNAME records of the apex and its www host. */
+/** Looks up MX, TXT, NS, CNAME, A and AAAA records of the apex and its www host. */
 export async function dnsx(domain: string, ctx: ToolCtx): Promise<DnsxResult> {
   const { stdout } = await runnerOf(ctx)(
     "dnsx",
-    ["-json", "-silent", "-resp", "-a", "-mx", "-txt", "-ns", "-cname"],
+    ["-json", "-silent", "-resp", "-a", "-aaaa", "-mx", "-txt", "-ns", "-cname"],
     { signal: ctx.signal, stdin: `${domain}\nwww.${domain}\n`, timeoutMs: TIMEOUT_MS },
   );
-  const out: DnsxResult = { mx: [], txt: [], ns: [], cname: [] };
+  const out: DnsxResult = { mx: [], txt: [], ns: [], cname: [], addresses: [] };
   for (const line of jsonLines(stdout, DnsxLine)) {
     const host = hostName(line.host);
     if (host === domain) {
@@ -62,11 +67,17 @@ export async function dnsx(domain: string, ctx: ToolCtx): Promise<DnsxResult> {
       out.ns.push(...(line.ns ?? []).map(hostName).filter(Boolean));
     }
     for (const target of line.cname ?? []) out.cname.push({ host, target: hostName(target) });
+    if (host === domain || host === `www.${domain}`) {
+      for (const ip of [...(line.a ?? []), ...(line.aaaa ?? [])]) {
+        if (Ip.safeParse(ip).success) out.addresses.push({ host, ip });
+      }
+    }
   }
   return {
     mx: [...new Map(out.mx.map((m) => [`${m.priority} ${m.host}`, m])).values()],
     txt: unique(out.txt),
     ns: unique(out.ns),
     cname: out.cname.filter((c) => c.target),
+    addresses: [...new Map(out.addresses.map((a) => [`${a.host} ${a.ip}`, a])).values()],
   };
 }

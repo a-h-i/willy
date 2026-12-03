@@ -364,6 +364,11 @@ describe("checkExpression", () => {
     ).toEqual({ ok: true });
   });
 
+  test("the cloud CEL example type-checks", () => {
+    const expr = `s.type == "cloud_host" && s.value.area == "US" && s.value.region.startsWith("us-")`;
+    expect(checkExpression("signal", expr)).toEqual({ ok: true });
+  });
+
   test("every value field of every signal type type-checks in a filter", () => {
     for (const option of SignalSchema.options) {
       for (const field of Object.keys(option.shape.value.shape)) {
