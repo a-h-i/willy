@@ -17,7 +17,7 @@ describe("politeFetch", () => {
       politeFetch("https://two.example/a", { signal, fetch: fake }),
     ]);
     expect(agents).toEqual([USER_AGENT, USER_AGENT, USER_AGENT]);
-    expect(USER_AGENT).toMatch(/^willy\/\S+ \(\+https:\/\/github\.com\/a-h-i\/willy\)$/);
+    expect(USER_AGENT).toMatch(/^willy\/\S+$/);
     const [first = 0, second = 0, third = 0] = [...starts].sort((a, b) => a - b);
     expect(second - first).toBeLessThan(500);
     expect(third - first).toBeGreaterThanOrEqual(950);

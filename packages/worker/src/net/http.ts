@@ -1,7 +1,7 @@
 import { VERSION } from "@willy/shared";
 import { limitHost } from "./rate-limit";
 
-export const USER_AGENT = `willy/${VERSION} (+https://github.com/a-h-i/willy)`;
+export const USER_AGENT = `willy/${VERSION}`;
 
 export interface PoliteFetchOptions {
   signal: AbortSignal;
