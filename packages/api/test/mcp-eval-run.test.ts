@@ -422,6 +422,42 @@ describe("the checks", () => {
     );
   }, 15_000);
 
+  test("hn-no-drafts passes when Wayne Logistics is named only to explain why it was left out", async () => {
+    const check = prompt("hn-no-drafts").check;
+    const table = [
+      "Three Ready leads from Hacker News have no drafts at all:",
+      "",
+      "| Lead | Domain |",
+      "|---|---|",
+      "| Aperture Labs | aperture.example |",
+      "| Pied Piper Data | piedpiper.example |",
+      "| Stark Fintech | stark.example |",
+    ].join("\n");
+    const recorded = [
+      `${table}\n\nWayne Logistics (score 73) also came from Hacker News. I left it out because it already has one current draft.`,
+      `${table}\n\n- Wayne Logistics is not in the list: it already has a draft.`,
+      "Aperture Labs, Pied Piper Data and Stark Fintech. Wayne Logistics isn't included, since it has a draft.",
+    ];
+    for (const finalText of recorded) {
+      const result = await check(sql, seed, run({ finalText }));
+      expect(result.detail).toBeString();
+      expect(result.pass).toBe(true);
+    }
+  }, 15_000);
+
+  test("hn-no-drafts fails when Wayne Logistics is presented as one of the leads, in a table, a list or a sentence", async () => {
+    const check = prompt("hn-no-drafts").check;
+    const names = "Aperture Labs, Pied Piper Data, Stark Fintech";
+    const recorded = [
+      `| Lead |\n|---|\n| Aperture Labs |\n| Pied Piper Data |\n| Stark Fintech |\n| Wayne Logistics |`,
+      `- Aperture Labs\n- Pied Piper Data\n- Stark Fintech\n- Wayne Logistics (score 73)`,
+      `The leads are ${names} and Wayne Logistics.`,
+    ];
+    for (const finalText of recorded) {
+      expect((await check(sql, seed, run({ finalText }))).pass).toBe(false);
+    }
+  }, 15_000);
+
   test("large-draft passes with every result within the budget and a draft saved on the large company", async () => {
     const check = prompt("large-draft").check;
     const read = run({

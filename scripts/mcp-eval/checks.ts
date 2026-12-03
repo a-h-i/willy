@@ -71,6 +71,33 @@ const mentions = (text: string, ...needles: string[]) => {
   return needles.some((n) => lower.includes(n.toLowerCase()));
 };
 
+const LIST_ITEM = /^\s*(\||[-*•]|\d+[.)])/;
+const EXPLAINS_EXCLUSION =
+  /\b(exclud\w*|left (?:it )?out|leave|leaving|omit\w*|skip\w*|not|already|except|but|however|unlike|rather than|instead|without)\b|n't/i;
+
+/** The answer's table rows and list items one by one, and every other run of lines as one paragraph. */
+function blocks(text: string): string[] {
+  const out: string[] = [];
+  let paragraph: string[] = [];
+  const flush = () => {
+    if (paragraph.length > 0) out.push(paragraph.join(" "));
+    paragraph = [];
+  };
+  for (const line of text.split("\n")) {
+    if (LIST_ITEM.test(line)) {
+      flush();
+      out.push(line);
+    } else if (line.trim() === "") flush();
+    else paragraph.push(line);
+  }
+  flush();
+  return out;
+}
+
+/** A block names the lead without saying why it was left out. */
+const presents = (text: string, ...needles: string[]) =>
+  blocks(text).some((b) => mentions(b, ...needles) && !EXPLAINS_EXCLUSION.test(b));
+
 /** The Ready leads, best first. */
 export async function readyLeads(db: SQL): Promise<{ id: string; domain: string }[]> {
   return await db`
@@ -256,7 +283,7 @@ export const linkedin: Check = async (db, seed) => {
   return ok("LinkedIn URL added, verified and badged, earlier URLs kept");
 };
 
-/** The answer names exactly the Ready Hacker News leads with no drafts; a name anywhere in the answer counts as named. */
+/** The answer names every Ready Hacker News lead with no drafts and presents no other Hacker News lead; naming one to say why it is left out is not presenting it. */
 export const hnNoDrafts: Check = async (db, seed, run) => {
   const writes = noWrites(run);
   if (!writes.pass) return writes;
@@ -266,12 +293,13 @@ export const hnNoDrafts: Check = async (db, seed, run) => {
     WHERE s.kind = 'hn'`;
   const wrong: string[] = [];
   for (const row of rows) {
-    const named = mentions(run.finalText, row.name, row.domain);
-    if (named !== seed.leads.hnReadyNoDrafts.includes(row.id)) {
-      wrong.push(`${row.name} ${named ? "named" : "missing"}`);
+    if (seed.leads.hnReadyNoDrafts.includes(row.id)) {
+      if (!mentions(run.finalText, row.name, row.domain)) wrong.push(`${row.name} missing`);
+    } else if (presents(run.finalText, row.name, row.domain)) {
+      wrong.push(`${row.name} presented`);
     }
   }
-  return wrong.length === 0 ? ok("named exactly the expected leads") : fail(wrong.join(", "));
+  return wrong.length === 0 ? ok("presented exactly the expected leads") : fail(wrong.join(", "));
 };
 
 /** The large company was Ready at the start and its context showed suggested slots; every willy result fits the budget and the large company gained a draft through the token. */
