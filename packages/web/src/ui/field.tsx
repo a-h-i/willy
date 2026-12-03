@@ -101,11 +101,16 @@ export function InlineSelect({
   ...props
 }: { label: string } & ComponentProps<"select">) {
   return (
-    <label className={join(`${PILL_SHELL} inline-flex w-auto items-center gap-2`, className)}>
+    <label
+      className={join(
+        `${PILL_SHELL} inline-flex w-auto items-center gap-2 has-[:focus-visible]:shadow-focus`,
+        className,
+      )}
+    >
       <span className="text-caption text-ink-muted">{label}</span>
       <select
         {...props}
-        className="-mx-2 rounded-pill border-0 bg-transparent px-2 text-label text-ink outline-none"
+        className="-mx-2 rounded-pill border-0 bg-transparent px-2 text-label text-ink outline-none focus-visible:shadow-none"
       />
     </label>
   );

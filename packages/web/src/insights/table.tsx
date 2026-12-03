@@ -16,9 +16,10 @@ export function InsightsTable({
       <table aria-label={label} className="w-full min-w-220 border-collapse">
         <thead>
           <tr>
-            {head.map((name) => (
+            {head.map((name, i) => (
               <th
-                key={name}
+                // biome-ignore lint/suspicious/noArrayIndexKey: head names can repeat; the list is fixed
+                key={`${i}-${name}`}
                 scope="col"
                 className="px-3 pb-3 text-left text-caption font-semibold whitespace-nowrap text-ink-muted first:pl-0"
               >
