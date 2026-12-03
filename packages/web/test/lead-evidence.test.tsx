@@ -320,15 +320,41 @@ describe("evidence", () => {
     expect(ev.getByText(/2 earlier fits/)).toBeTruthy();
   });
 
-  test("a fit citing only pages says so", async () => {
+  test('a fit citing only pages shows "1 of 1 citations hold"', async () => {
     renderLead(
       fakeLead([
         detail({
-          fits: [fit({ citationsHeld: 0, citationsTotal: 0, rationale: [twoSentences[1]] })],
+          fits: [fit({ citationsHeld: 1, citationsTotal: 1, rationale: [twoSentences[1]] })],
         }),
       ]),
     );
-    expect(await (await evidence()).findByText(/cites pages only/)).toBeTruthy();
+    expect(await (await evidence()).findByText(/1 of 1 citations hold/)).toBeTruthy();
+  });
+
+  test('a fit without citations shows "no citations"', async () => {
+    renderLead(
+      fakeLead([
+        detail({
+          fits: [
+            fit({
+              citationsHeld: 0,
+              citationsTotal: 0,
+              rationale: [{ text: "Seems busy.", citations: [], uncited: true }],
+            }),
+          ],
+        }),
+      ]),
+    );
+    expect(await (await evidence()).findByText(/no citations/)).toBeTruthy();
+  });
+
+  test("a disqualifier citing only a page does not disqualify (deferred)", async () => {
+    const disqualifiers = [{ text: "Only hires interns.", citations: [page], counts: false }];
+    renderLead(fakeLead([detail({ fits: [fit({ disqualifiers })] })]));
+    const ev = await evidence();
+    const uncounted = ev.getByText("Only hires interns.").closest("li") as HTMLElement;
+    expect(within(uncounted).getByText("not counted")).toBeTruthy();
+    expect(within(uncounted).getByRole("button", { name: /security/ })).toBeTruthy();
   });
 
   test("rule matches list label, points and signals", async () => {

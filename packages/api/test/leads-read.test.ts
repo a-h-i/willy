@@ -403,6 +403,35 @@ describe("getLead", () => {
     expect(lead?.fits[0]).toMatchObject({ citationsHeld: 2, citationsTotal: 3, adjustedScore: 48 });
   });
 
+  test("the lead's fit view counts pages in its citations", async () => {
+    const svc = await createService("web");
+    const extra = sig({ step: "http", type: "tech", value: { name: "Rails" } });
+    const c = await company("loman.example", [{ signal: MX }, { signal: extra }]);
+    const pageKey = "page:https://loman.example/about";
+    await insertFit(c.id, svc, {
+      score: 60,
+      rationale: [{ text: "Stack fits", citationKeys: [MX_KEY, signalKey(extra), pageKey] }],
+      citations: [MX, extra].map(snapshot),
+    });
+    await db
+      .insert(signalFlags)
+      .values({ companyId: c.id, signalKey: MX_KEY, signalType: "mx_provider" });
+    const lead = await getLead(db, c.id, now);
+    expect(lead?.breakdown[0]?.reason).toBe("60 × 2 of 3 citations hold");
+    expect(lead?.fits[0]).toMatchObject({ citationsHeld: 2, citationsTotal: 3, adjustedScore: 40 });
+  });
+
+  test("a disqualifier citing only a page does not disqualify (deferred)", async () => {
+    const svc = await createService("web");
+    const c = await company("loman.example");
+    await insertFit(c.id, svc, {
+      disqualifiers: [{ text: "In-house team", citationKeys: ["page:https://loman.example/team"] }],
+    });
+    const fit = (await getLead(db, c.id, now))?.fits[0];
+    expect(fit?.disqualifiers[0]?.counts).toBe(false);
+    expect(fit?.ranks).toBe(true);
+  });
+
   test("a cited signal gone after re-enrichment renders from its snapshot", async () => {
     const svc = await createService("web", [MX_GOOGLE, JOB_POST]);
     const c = await company("loman.example", [

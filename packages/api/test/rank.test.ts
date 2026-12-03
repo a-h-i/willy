@@ -53,7 +53,6 @@ function state(serviceId: string, over: Partial<FitState> = {}): FitState {
     adjustedScore: 80,
     citationsHeld: 0,
     citationsTotal: 0,
-    pageCitations: 0,
     rulesPass: true,
     llmDisqualified: false,
     ranks: true,
@@ -89,9 +88,23 @@ describe("fitState", () => {
     expect(s.citationsTotal).toBe(0);
   });
 
-  test("page citations are left out of the citation count", () => {
-    const f = fit("s1", {}, ["tech:a", "page:https://x.example/about", "tech:a"]);
-    expect(fitState(f, result("s1"), ACTIVE, new Set()).citationsTotal).toBe(1);
+  test("pages always hold: two signals, one flagged, and one page give 60 × 2 of 3 = 40", () => {
+    const f = fit("s1", { score: 60 }, ["tech:a", "page:https://x.example/about", "tech:b"]);
+    const s = fitState(f, result("s1"), ACTIVE, new Set(["tech:a"]));
+    expect(s.citationsHeld).toBe(2);
+    expect(s.citationsTotal).toBe(3);
+    expect(s.adjustedScore).toBe(40);
+  });
+
+  test("a citation cited twice counts once", () => {
+    const page = "page:https://x.example/about";
+    const f = fit("s1", {
+      rationale: [
+        { text: "Uses Google mail", citationKeys: ["tech:a", page] },
+        { text: "Says so", citationKeys: ["tech:a", page] },
+      ],
+    });
+    expect(fitState(f, result("s1"), ACTIVE, new Set()).citationsTotal).toBe(2);
   });
 
   test("a cited LLM disqualifier stops the fit ranking", () => {
@@ -103,12 +116,16 @@ describe("fitState", () => {
     expect(s.ranks).toBe(false);
   });
 
-  test("an uncited LLM disqualifier, or one citing only pages, does not disqualify", () => {
+  test("an uncited LLM disqualifier does not disqualify", () => {
+    const f = fit("s1", { disqualifiers: [{ text: "Seems large", citationKeys: [] }] });
+    const s = fitState(f, result("s1"), ACTIVE, new Set());
+    expect(s.llmDisqualified).toBe(false);
+    expect(s.ranks).toBe(true);
+  });
+
+  test("a disqualifier citing only a page does not disqualify (deferred)", () => {
     const f = fit("s1", {
-      disqualifiers: [
-        { text: "Seems large", citationKeys: [] },
-        { text: "Page says so", citationKeys: ["page:https://x.example/about"] },
-      ],
+      disqualifiers: [{ text: "Page says so", citationKeys: ["page:https://x.example/about"] }],
     });
     const s = fitState(f, result("s1"), ACTIVE, new Set());
     expect(s.llmDisqualified).toBe(false);
@@ -189,18 +206,18 @@ describe("rankLead", () => {
     expect(out.breakdown[0]?.reason).toBe("72 × 2 of 3 citations hold");
   });
 
-  test('a fit citing only pages reads "cites pages only"', () => {
+  test('a fit citing only pages is cited: its adjusted score is its score and the reason reads "60 × 1 of 1 citations hold"', () => {
     const f = fit("s1", { score: 60 }, ["page:https://loman.example/about"]);
     const s = fitState(f, result("s1"), ACTIVE, new Set());
-    expect(s.pageCitations).toBe(1);
+    expect(s.adjustedScore).toBe(60);
     const out = rankLead({ ...base, fits: [s], services: [svc("s1")] });
-    expect(out.breakdown[0]?.reason).toBe("60, cites pages only");
-    const uncited = rankLead({
-      ...base,
-      fits: [state("s1", { score: 60 })],
-      services: [svc("s1")],
-    });
-    expect(uncited.breakdown[0]?.reason).toBe("60, no citations");
+    expect(out.breakdown[0]?.reason).toBe("60 × 1 of 1 citations hold");
+  });
+
+  test('a fit without citations reads "60, no citations"', () => {
+    const s = fitState(fit("s1", { score: 60 }), result("s1"), ACTIVE, new Set());
+    const out = rankLead({ ...base, fits: [s], services: [svc("s1")] });
+    expect(out.breakdown[0]?.reason).toBe("60, no citations");
   });
 
   test("another service's fit ranks when one is disqualified", () => {

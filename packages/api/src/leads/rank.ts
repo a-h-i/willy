@@ -19,7 +19,6 @@ export interface FitState {
   adjustedScore: number;
   citationsHeld: number;
   citationsTotal: number;
-  pageCitations: number;
   rulesPass: boolean;
   llmDisqualified: boolean;
   ranks: boolean;
@@ -28,31 +27,36 @@ export interface FitState {
 
 export const isPageKey = (key: string) => key.startsWith("page:");
 
-/** The distinct signal keys a fit's rationale cites. */
-export function citedSignalKeys(fit: FitRow): string[] {
-  return [...new Set(fit.rationale.flatMap((s) => s.citationKeys).filter((k) => !isPageKey(k)))];
+/** The distinct signal and page keys a fit's rationale cites. */
+export function citedKeys(fit: FitRow): { signals: string[]; pages: string[] } {
+  const keys = [...new Set(fit.rationale.flatMap((s) => s.citationKeys))];
+  return { signals: keys.filter((k) => !isPageKey(k)), pages: keys.filter(isPageKey) };
 }
 
-/** A fit with its score scaled by the share of its signal citations that are not flagged, and whether it ranks. */
+/** The distinct signal keys a fit's rationale cites. */
+export function citedSignalKeys(fit: FitRow): string[] {
+  return citedKeys(fit).signals;
+}
+
+/** A fit with its score scaled by the share of its citations that hold (pages always hold), and whether it ranks. */
 export function fitState(
   fit: FitRow,
   result: RuleResult | undefined,
   service: { active: boolean; priorityWeight: number },
   flagged: Set<string>,
 ): FitState {
-  const keys = citedSignalKeys(fit);
-  const pages = new Set(fit.rationale.flatMap((s) => s.citationKeys).filter(isPageKey));
-  const held = keys.filter((k) => !flagged.has(k)).length;
+  const { signals, pages } = citedKeys(fit);
+  const total = signals.length + pages.length;
+  const held = signals.filter((k) => !flagged.has(k)).length + pages.length;
   const llmDisqualified = fit.disqualifiers.some((d) => d.citationKeys.some((k) => !isPageKey(k)));
   const rulesPass = result?.passed ?? false;
   return {
     serviceId: fit.serviceId,
     score: fit.score,
     ruleScore: result?.score ?? fit.ruleScore,
-    adjustedScore: keys.length === 0 ? fit.score : (fit.score * held) / keys.length,
+    adjustedScore: total === 0 ? fit.score : (fit.score * held) / total,
     citationsHeld: held,
-    citationsTotal: keys.length,
-    pageCitations: pages.size,
+    citationsTotal: total,
     rulesPass,
     llmDisqualified,
     ranks: service.active && rulesPass && !llmDisqualified,
@@ -146,10 +150,8 @@ export function rankLead(input: RankInput): {
 }
 
 function fitReason(fit: FitState): string {
-  if (fit.citationsTotal > 0) {
-    return `${fit.score} × ${fit.citationsHeld} of ${fit.citationsTotal} citations hold`;
-  }
-  return fit.pageCitations > 0 ? `${fit.score}, cites pages only` : `${fit.score}, no citations`;
+  if (fit.citationsTotal === 0) return `${fit.score}, no citations`;
+  return `${fit.score} × ${fit.citationsHeld} of ${fit.citationsTotal} citations hold`;
 }
 
 function daysAgoText(days: number): string {

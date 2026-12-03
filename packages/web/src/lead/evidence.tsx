@@ -52,9 +52,8 @@ function fitCaption(fit: FitView, cutoff: number) {
 }
 
 function citationSummary(fit: FitView) {
-  if (fit.citationsTotal > 0) return `${fit.citationsHeld} of ${fit.citationsTotal} citations hold`;
-  const onlyPages = fit.rationale.some((s) => s.citations.length > 0);
-  return onlyPages ? "cites pages only" : "no citations";
+  if (fit.citationsTotal === 0) return "no citations";
+  return `${fit.citationsHeld} of ${fit.citationsTotal} citations hold`;
 }
 
 interface Reveal {
