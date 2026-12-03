@@ -31,7 +31,7 @@ export const TEST_URL =
 /** A qualify base prompt as a worker reports it. */
 export const QUALIFY_PROMPT: BasePrompt = {
   task: "qualify",
-  version: "qualify-v2",
+  version: "qualify-v3",
   template: "Score {{company}} for {{service}}.",
 };
 

@@ -1,5 +1,11 @@
-import type { BasePrompt, QualifyFitPayload, QualifyFitResult } from "@willy/shared";
-import { dossierRefs, fitOutputSchema } from "@willy/shared";
+import type {
+  BasePrompt,
+  FitOutputV3,
+  FitRating,
+  QualifyFitPayload,
+  QualifyFitResult,
+} from "@willy/shared";
+import { dossierRefs, fitOutputSchemaV3, fitScore } from "@willy/shared";
 import {
   buildQualifyPrompt,
   QUALIFY_PROMPT_VERSION,
@@ -21,12 +27,18 @@ export function createQualifyFit(
       model: llm.model,
       options: llm.options,
       ...buildQualifyPrompt(payload, llm),
-      schema: fitOutputSchema(dossierRefs(payload.dossier)),
+      schema: fitOutputSchemaV3(dossierRefs(payload.dossier), payload.service.targetSignals.length),
       signal: ctx.signal,
     });
-    const cited = [...output.rationale, ...output.disqualifiers].flatMap((c) => c.citations);
+    const { rationale, disqualifiers } = output;
+    const scored = scoreOf(output);
+    const cited = [...rationale, ...disqualifiers, ...(scored.ratings ?? [])].flatMap(
+      (c) => c.citations,
+    );
     return {
-      ...output,
+      rationale,
+      disqualifiers,
+      ...scored,
       citedRefs: [...new Set(cited)],
       provider: llm.provider,
       model: llm.model,
@@ -34,6 +46,20 @@ export function createQualifyFit(
       promptVersion: QUALIFY_PROMPT_VERSION,
     };
   };
+}
+
+/** A rating other than none needs a citation to count; a none rating cites nothing. */
+export function normaliseRatings(ratings: FitRating[]): FitRating[] {
+  return ratings.map((r) =>
+    r.evidence === "none" || r.citations.length === 0 ? { evidence: "none", citations: [] } : r,
+  );
+}
+
+/** The score computed from the normalised ratings, or the model's own score when it rated no targets. */
+function scoreOf(output: FitOutputV3): { score: number; ratings?: FitRating[] } {
+  if (!("ratings" in output)) return { score: output.score };
+  const ratings = normaliseRatings(output.ratings);
+  return { score: fitScore(ratings.map((r) => r.evidence)), ratings };
 }
 
 /** Adds `qualify_fit` to the handlers only when discovery found at least one model. */

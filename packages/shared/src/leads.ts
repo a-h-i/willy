@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CompanyFactsSchema, RegionSchema, TeamSizeBandSchema } from "./facts";
+import { RatingLevelSchema } from "./fits";
 import { LeadStatusSchema, LifecycleSegmentSchema, VerdictSchema } from "./lifecycle";
 import { numberBetween } from "./numbers";
 import { pageSchema } from "./pagination";
@@ -78,6 +79,7 @@ export const FitViewSchema = z.object({
   disqualifiers: z.array(
     z.object({ text: z.string(), citations: z.array(CitationViewSchema), counts: z.boolean() }),
   ),
+  ratings: z.array(z.object({ target: z.string(), evidence: RatingLevelSchema })).nullable(),
   rulesPass: z.boolean(),
   ranks: z.boolean(),
   model: z.string(),

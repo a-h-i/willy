@@ -12,10 +12,12 @@ const RuleListBase = z
 export const RuleListSchema = RuleListBase.default([]);
 
 export const TAG_MAX_LENGTH = 200;
+/** The most target signals or disqualifiers a service lists. */
+export const TAG_LIST_MAX = 50;
 
 const TagListSchema = z
   .array(z.string().trim().min(1).max(TAG_MAX_LENGTH))
-  .max(50)
+  .max(TAG_LIST_MAX)
   .refine((tags) => new Set(tags).size === tags.length, { message: "Items must be different" });
 
 const llmThreshold = numberBetween(0, 1000, { whole: true });

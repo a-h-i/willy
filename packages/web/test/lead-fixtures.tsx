@@ -50,6 +50,7 @@ export const fit = (overrides: Record<string, unknown> = {}) => ({
   citationsTotal: 3,
   rationale: [{ text: "Hosts on Vercel.", citations: [signalCitation()], uncited: false }],
   disqualifiers: [],
+  ratings: null,
   rulesPass: true,
   ranks: true,
   model: "qwen3",

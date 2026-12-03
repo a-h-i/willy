@@ -7,6 +7,7 @@ import {
   type Service,
   type Signal,
   signalKey,
+  TAG_LIST_MAX,
 } from "@willy/shared";
 import { and, eq, isNull } from "drizzle-orm";
 import type { Db } from "../src/db/client";
@@ -623,6 +624,78 @@ describe("applyQualifyFit", () => {
       { text: "Invented.", citationKeys: [] },
     ]);
     expect(fit?.citations.map((c) => c.key)).toEqual([signalKey(MX)]);
+  });
+
+  test("the applier stores the ratings with the target text and citation keys, and snapshots a ref cited only by a rating", async () => {
+    await createService(
+      service("mail", [MX_GOOGLE], { targetSignals: ["Uses Google mail", "Runs Rails"] }),
+    );
+    const loman = await enrichedCompany("loman.example", [MX, TECH]);
+    await sweep();
+
+    await runFit({
+      rationale: [{ text: "Uses Google mail.", citations: ["s1"] }],
+      ratings: [
+        { evidence: "strong", citations: ["s1"] },
+        { evidence: "weak", citations: ["s2", "s999"] },
+      ],
+      score: 67,
+      citedRefs: ["s1", "s2", "s999"],
+      promptVersion: "qualify-v3",
+    });
+
+    const [fit] = await fitsOf(loman.id);
+    expect(fit?.ratings).toEqual([
+      { target: "Uses Google mail", evidence: "strong", citationKeys: [signalKey(MX)] },
+      { target: "Runs Rails", evidence: "weak", citationKeys: [signalKey(TECH)] },
+    ]);
+    expect(fit?.citations.map((c) => c.key)).toEqual([signalKey(MX), signalKey(TECH)]);
+  });
+
+  test("a fit for a service with the maximum number of targets is stored with every rating", async () => {
+    const targetSignals = Array.from({ length: TAG_LIST_MAX }, (_, i) => `target ${i}`);
+    await createService(service("mail", [MX_GOOGLE], { targetSignals }));
+    const loman = await enrichedCompany();
+    await sweep();
+
+    const { outcome } = await runFit({
+      ratings: targetSignals.map(() => ({ evidence: "weak", citations: ["s1"] })),
+      score: 33,
+      promptVersion: "qualify-v3",
+    });
+
+    expect(outcome).toBe("ok");
+    const [fit] = await fitsOf(loman.id);
+    expect(fit?.ratings?.map((r) => r.target)).toEqual(targetSignals);
+  });
+
+  test("a result whose ratings do not match the service's targets fails the job and stores nothing", async () => {
+    await createService(
+      service("mail", [MX_GOOGLE], { targetSignals: ["Uses Google mail", "Runs Rails"] }),
+    );
+    const loman = await enrichedCompany();
+    await sweep();
+
+    const { outcome } = await runFit({
+      ratings: [{ evidence: "strong", citations: ["s1"] }],
+      promptVersion: "qualify-v3",
+    });
+
+    expect(outcome).toMatchObject({ invalid: expect.anything() });
+    const [job] = await fitJobs();
+    expect(job?.lastError).toContain("2 target");
+    expect(await fitsOf(loman.id)).toEqual([]);
+  });
+
+  test("a result without ratings is stored with ratings null", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await sweep();
+
+    await runFit({});
+
+    const [fit] = await fitsOf(loman.id);
+    expect(fit?.ratings).toBeNull();
   });
 
   test("re-qualifying keeps the previous fit as superseded history", async () => {

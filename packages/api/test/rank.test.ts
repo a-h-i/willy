@@ -26,6 +26,7 @@ function fit(serviceId: string, over: Partial<FitRow> = {}, keys: string[] = [])
     createdAt: now,
     supersededAt: null,
     staleAt: null,
+    ratings: null,
     ...over,
   };
 }
@@ -57,6 +58,7 @@ function state(serviceId: string, over: Partial<FitState> = {}): FitState {
     llmDisqualified: false,
     ranks: true,
     createdAt: now,
+    ratings: null,
     ...over,
   };
 }
@@ -105,6 +107,22 @@ describe("fitState", () => {
       ],
     });
     expect(fitState(f, result("s1"), ACTIVE, new Set()).citationsTotal).toBe(2);
+  });
+
+  test("flagging a signal cited only by a rating lowers the adjusted score", () => {
+    const f = fit(
+      "s1",
+      {
+        score: 42,
+        ratings: [
+          { target: "Kubernetes", evidence: "strong", citationKeys: ["tech:a"] },
+          { target: "Hiring", evidence: "partial", citationKeys: ["tech:b"] },
+        ],
+      },
+      ["tech:a"],
+    );
+    const s = fitState(f, result("s1"), ACTIVE, new Set(["tech:b"]));
+    expect([s.citationsHeld, s.citationsTotal, s.adjustedScore]).toEqual([1, 2, 21]);
   });
 
   test("a cited LLM disqualifier stops the fit ranking", () => {
@@ -212,6 +230,23 @@ describe("rankLead", () => {
     expect(s.adjustedScore).toBe(60);
     const out = rankLead({ ...base, fits: [s], services: [svc("s1")] });
     expect(out.breakdown[0]?.reason).toBe("60 × 1 of 1 citations hold");
+  });
+
+  test('the fit reason carries the counts: "42 × 2 of 2 citations hold · 1 strong, 1 partial of 4 targets"', () => {
+    const f = fit("s1", {
+      score: 42,
+      ratings: [
+        { target: "Kubernetes", evidence: "strong", citationKeys: ["tech:a"] },
+        { target: "AWS", evidence: "partial", citationKeys: ["page:https://x.example/about"] },
+        { target: "SOC 2", evidence: "none", citationKeys: [] },
+        { target: "Hiring", evidence: "none", citationKeys: [] },
+      ],
+    });
+    const s = fitState(f, result("s1"), ACTIVE, new Set());
+    const out = rankLead({ ...base, fits: [s], services: [svc("s1")] });
+    expect(out.breakdown[0]?.reason).toBe(
+      "42 × 2 of 2 citations hold · 1 strong, 1 partial of 4 targets",
+    );
   });
 
   test('a fit without citations reads "60, no citations"', () => {

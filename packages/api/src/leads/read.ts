@@ -138,6 +138,7 @@ function fitView(
       citations: citations(d.citationKeys),
       counts: d.citationKeys.some((k) => !isPageKey(k)),
     })),
+    ratings: fit.ratings?.map(({ target, evidence }) => ({ target, evidence })) ?? null,
     rulesPass: state.rulesPass,
     ranks: state.ranks,
     model: fit.model,

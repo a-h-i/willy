@@ -3,9 +3,10 @@ import { noNul } from "./accounts";
 import type { Capability } from "./capabilities";
 import { CandidateSchema } from "./companies";
 import { ExtractDocumentSchema, OrgDataSchema, PostItemSchema } from "./findings";
-import { DossierSchema, FitOutputSchema } from "./fits";
+import { DossierSchema, FitOutputSchema, FitRatingSchema } from "./fits";
 import { ExtractModelSchema, type LlmTask, llmTaskRequirement, ResolvedLlmTaskSchema } from "./llm";
 import { SourceConfigSchemas } from "./plugins";
+import { TAG_LIST_MAX } from "./services";
 import { LeaderRoleSchema, PageKindSchema, SignalSchema } from "./signals";
 
 const SignalsSchema = z.array(SignalSchema).max(500);
@@ -23,6 +24,8 @@ export interface JobDefinition<P, R> {
   llmTask?: LlmTask;
   /** Queued only with exactly one `llm:` capability in its enqueue requirements. */
   needsOneLlm?: boolean;
+  /** Why a schema-valid result does not answer its payload, or null when it does. */
+  resultIssue?(payload: P, result: R): string | null;
 }
 
 export function defineJob<P, R>(def: {
@@ -33,6 +36,7 @@ export function defineJob<P, R>(def: {
   maxAttempts?: number;
   llmTask?: LlmTask;
   needsOneLlm?: boolean;
+  resultIssue?(payload: P, result: R): string | null;
 }): JobDefinition<P, R> {
   const task = def.llmTask === undefined ? [] : [llmTaskRequirement(def.llmTask)];
   return {
@@ -119,6 +123,7 @@ export const JOBS = {
       mergeSeq: z.number().int().optional(),
     }),
     result: FitOutputSchema.extend({
+      ratings: z.array(FitRatingSchema).max(TAG_LIST_MAX).optional(),
       citedRefs: z.array(z.string()),
       provider: ResolvedLlmTaskSchema.shape.provider,
       model: z.string(),
@@ -128,6 +133,11 @@ export const JOBS = {
     requires: [],
     llmTask: "qualify",
     maxAttempts: 3,
+    resultIssue: (payload, result) => {
+      const targets = payload.service.targetSignals.length;
+      if (!result.ratings || result.ratings.length === targets) return null;
+      return `ratings: expected one per target (${targets} targets), got ${result.ratings.length}`;
+    },
   }),
   wikidata_lookup: defineJob({
     type: "wikidata_lookup",

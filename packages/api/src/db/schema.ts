@@ -10,6 +10,7 @@ import type {
   LeadStatus,
   PageKind,
   PageSource,
+  RatingLevel,
   Rule,
   RuleMatch,
   RuleMiss,
@@ -519,6 +520,13 @@ export type CitationSnapshot =
       fetchedAt: string;
     };
 
+/** A fit's rating of one target signal of its service, with the keys of the evidence it cites. */
+export interface FitRatingRow {
+  target: string;
+  evidence: RatingLevel;
+  citationKeys: string[];
+}
+
 export const fits = pgTable(
   "fits",
   {
@@ -541,6 +549,7 @@ export const fits = pgTable(
     createdAt: timestamptz("created_at").notNull().defaultNow(),
     supersededAt: timestamptz("superseded_at"),
     staleAt: timestamptzMs("stale_at"),
+    ratings: jsonb("ratings").$type<FitRatingRow[]>(),
   },
   (t) => [
     uniqueIndex("fits_current_idx")

@@ -443,16 +443,20 @@ export async function complete(
       .where(leaseHeld(id, leaseToken, now, opts.sessionId))
       .for("update");
     if (!job) return "lost";
-    const parsed = definitionOf(job.type).result.safeParse(stripNul(result));
-    if (!parsed.success) {
+    const invalid = async (error: string) => {
       const [ended] = await tx
         .update(jobs)
-        .set(endAttempt(parsed.error.message, now))
+        .set(endAttempt(error, now))
         .where(eq(jobs.id, id))
         .returning(endedAttempt);
       if (!ended) throw new Error(`job ${id} vanished while locked`);
       return { invalid: ended };
-    }
+    };
+    const def = definitionOf(job.type);
+    const parsed = def.result.safeParse(stripNul(result));
+    if (!parsed.success) return invalid(parsed.error.message);
+    const issue = def.resultIssue?.(job.payload, parsed.data);
+    if (issue) return invalid(issue);
     const stored = parsed.data;
     await apply(tx, { ...job, result: stored }, now);
     await tx

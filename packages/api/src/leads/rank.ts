@@ -2,6 +2,8 @@ import {
   type CompanyFacts,
   type Factor,
   type RankingWeights,
+  type RatingLevel,
+  ratingCounts,
   teamSizeBand,
   type Verdict,
 } from "@willy/shared";
@@ -23,17 +25,20 @@ export interface FitState {
   llmDisqualified: boolean;
   ranks: boolean;
   createdAt: Date;
+  ratings: RatingLevel[] | null;
 }
 
 export const isPageKey = (key: string) => key.startsWith("page:");
 
-/** The distinct signal and page keys a fit's rationale cites. */
+/** The distinct signal and page keys a fit's rationale and ratings cite. */
 export function citedKeys(fit: FitRow): { signals: string[]; pages: string[] } {
-  const keys = [...new Set(fit.rationale.flatMap((s) => s.citationKeys))];
+  const keys = [
+    ...new Set([...fit.rationale, ...(fit.ratings ?? [])].flatMap((s) => s.citationKeys)),
+  ];
   return { signals: keys.filter((k) => !isPageKey(k)), pages: keys.filter(isPageKey) };
 }
 
-/** The distinct signal keys a fit's rationale cites. */
+/** The distinct signal keys a fit's rationale and ratings cite. */
 export function citedSignalKeys(fit: FitRow): string[] {
   return citedKeys(fit).signals;
 }
@@ -61,6 +66,7 @@ export function fitState(
     llmDisqualified,
     ranks: service.active && rulesPass && !llmDisqualified,
     createdAt: fit.createdAt,
+    ratings: fit.ratings?.map((r) => r.evidence) ?? null,
   };
 }
 
@@ -150,8 +156,11 @@ export function rankLead(input: RankInput): {
 }
 
 function fitReason(fit: FitState): string {
-  if (fit.citationsTotal === 0) return `${fit.score}, no citations`;
-  return `${fit.score} × ${fit.citationsHeld} of ${fit.citationsTotal} citations hold`;
+  const held =
+    fit.citationsTotal === 0
+      ? `${fit.score}, no citations`
+      : `${fit.score} × ${fit.citationsHeld} of ${fit.citationsTotal} citations hold`;
+  return fit.ratings ? `${held} · ${ratingCounts(fit.ratings)}` : held;
 }
 
 function daysAgoText(days: number): string {

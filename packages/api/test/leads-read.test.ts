@@ -403,6 +403,44 @@ describe("getLead", () => {
     expect(lead?.fits[0]).toMatchObject({ citationsHeld: 2, citationsTotal: 3, adjustedScore: 48 });
   });
 
+  test("the lead's fit view lists each target with its level", async () => {
+    const svc = await createService("web");
+    const c = await company("loman.example");
+    await insertFit(c.id, svc, {
+      ratings: [
+        { target: "Uses Google mail", evidence: "strong", citationKeys: [MX_KEY] },
+        { target: "Hiring salesmen", evidence: "none", citationKeys: [] },
+      ],
+    });
+    const fit = (await getLead(db, c.id, now))?.fits[0];
+    expect(fit?.ratings).toEqual([
+      { target: "Uses Google mail", evidence: "strong" },
+      { target: "Hiring salesmen", evidence: "none" },
+    ]);
+  });
+
+  test("a fit without ratings has a null ratings view", async () => {
+    const svc = await createService("web");
+    const c = await company("loman.example");
+    await insertFit(c.id, svc);
+    expect((await getLead(db, c.id, now))?.fits[0]?.ratings).toBeNull();
+  });
+
+  test("a signal cited only by a rating counts as evidence for freshness", async () => {
+    const svc = await createService("web");
+    const c = await company("loman.example", [
+      { signal: MX, firstSeenAt: daysAgo(200) },
+      { signal: { ...JOB, observedAt: daysAgo(3).toISOString() }, firstSeenAt: daysAgo(3) },
+    ]);
+    await insertFit(c.id, svc, {
+      ratings: [{ target: "Hiring", evidence: "partial", citationKeys: [signalKey(JOB)] }],
+      citations: [snapshot(MX), snapshot(JOB)],
+    });
+    const f = await freshnessOf(c.id);
+    expect(f?.value).toBe(1);
+    expect(f?.reason).toBe("job post 'Salesman' first seen 3 days ago");
+  });
+
   test("the lead's fit view counts pages in its citations", async () => {
     const svc = await createService("web");
     const extra = sig({ step: "http", type: "tech", value: { name: "Rails" } });

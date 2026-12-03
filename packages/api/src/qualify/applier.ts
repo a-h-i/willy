@@ -3,6 +3,7 @@ import { and, eq, isNull } from "drizzle-orm";
 import {
   type CitationSnapshot,
   companies,
+  type FitRatingRow,
   type FitSentence,
   fits,
   ruleResults,
@@ -62,19 +63,27 @@ export async function applyQualifyFit(tx: Tx, job: AppliedJob, now: Date): Promi
 
   const byRef = citables(payload.dossier);
   const cited = new Map<string, CitationSnapshot>();
+  const keysOf = (citations: string[]): string[] => {
+    const keys = new Set<string>();
+    for (const ref of citations) {
+      const snapshot = byRef.get(ref);
+      if (!snapshot) continue;
+      keys.add(snapshot.key);
+      cited.set(snapshot.key, snapshot);
+    }
+    return [...keys];
+  };
   const toSentences = (list: { text: string; citations: string[] }[]): FitSentence[] =>
-    list.map(({ text, citations }) => {
-      const keys = new Set<string>();
-      for (const ref of citations) {
-        const snapshot = byRef.get(ref);
-        if (!snapshot) continue;
-        keys.add(snapshot.key);
-        cited.set(snapshot.key, snapshot);
-      }
-      return { text, citationKeys: [...keys] };
-    });
+    list.map(({ text, citations }) => ({ text, citationKeys: keysOf(citations) }));
   const rationale = toSentences(result.rationale);
   const disqualifiers = toSentences(result.disqualifiers);
+  const ratings: FitRatingRow[] | null =
+    result.ratings?.flatMap((r, i) => {
+      const target = payload.service.targetSignals[i];
+      return target === undefined
+        ? []
+        : [{ target, evidence: r.evidence, citationKeys: keysOf(r.citations) }];
+    }) ?? null;
 
   const [rules] = await tx
     .select({ score: ruleResults.score })
@@ -94,6 +103,7 @@ export async function applyQualifyFit(tx: Tx, job: AppliedJob, now: Date): Promi
     score: result.score,
     rationale,
     disqualifiers,
+    ratings,
     citations: [...cited.values()],
     ruleScore: rules?.score ?? 0,
     provider: result.provider,

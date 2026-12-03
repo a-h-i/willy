@@ -3,8 +3,41 @@ import { CandidateFactsSchema } from "./companies";
 import { CompanyFactsSchema } from "./facts";
 import { PageKindSchema, SignalSchema } from "./signals";
 
-function fitOutput<C extends z.ZodType>(cites: (max: number) => C) {
-  return z.object({
+export const RatingLevelSchema = z.enum(["none", "weak", "partial", "strong"]);
+export type RatingLevel = z.infer<typeof RatingLevelSchema>;
+
+export const RATING_POINTS: Record<RatingLevel, number> = {
+  none: 0,
+  weak: 1,
+  partial: 2,
+  strong: 3,
+};
+
+/** The fit score of per-target ratings: their points as a share of all strong, 0 to 100. */
+export function fitScore(levels: RatingLevel[]): number {
+  const points = levels.reduce((sum, l) => sum + RATING_POINTS[l], 0);
+  return Math.round((100 * points) / (3 * Math.max(1, levels.length)));
+}
+
+const COUNTED_LEVELS = ["strong", "partial", "weak"] as const;
+
+/** The ratings as counts per level, e.g. "2 strong, 1 partial of 4 targets". */
+export function ratingCounts(levels: RatingLevel[]): string {
+  const counts = COUNTED_LEVELS.flatMap((level) => {
+    const n = levels.filter((l) => l === level).length;
+    return n ? [`${n} ${level}`] : [];
+  });
+  return `${counts.length ? counts.join(", ") : "none"} of ${levels.length} targets`;
+}
+
+export const FitRatingSchema = z.object({
+  evidence: RatingLevelSchema,
+  citations: z.array(z.string().max(20)).max(5),
+});
+export type FitRating = z.infer<typeof FitRatingSchema>;
+
+function claims<C extends z.ZodType>(cites: (max: number) => C) {
+  return {
     rationale: z
       .array(z.object({ text: z.string().min(1).max(500), citations: cites(10) }))
       .min(1)
@@ -12,16 +45,40 @@ function fitOutput<C extends z.ZodType>(cites: (max: number) => C) {
     disqualifiers: z
       .array(z.object({ text: z.string().min(1).max(200), citations: cites(5) }))
       .max(5),
-    score: z.number().int().min(0).max(100),
-  });
+  };
+}
+
+const ScoreSchema = z.number().int().min(0).max(100);
+
+function fitOutput<C extends z.ZodType>(cites: (max: number) => C) {
+  return z.object({ ...claims(cites), score: ScoreSchema });
+}
+
+/** Citations limited to the given dossier refs. */
+function refCites(refs: string[]) {
+  const [first, ...rest] = refs;
+  return (max: number) =>
+    first === undefined ? z.array(z.never()).max(0) : z.array(z.enum([first, ...rest])).max(max);
 }
 
 /** Model output schema whose citations may only name the given dossier refs. */
 export function fitOutputSchema(refs: string[]) {
-  const [first, ...rest] = refs;
-  return fitOutput((max) =>
-    first === undefined ? z.array(z.never()).max(0) : z.array(z.enum([first, ...rest])).max(max),
-  );
+  return fitOutput(refCites(refs));
+}
+
+export type FitOutputV3 = Pick<FitOutput, "rationale" | "disqualifiers"> &
+  ({ score: number } | { ratings: FitRating[] });
+
+/** qualify-v3 output: one rating per target signal, or a score when the service has none. */
+export function fitOutputSchemaV3(refs: string[], targets: number): z.ZodType<FitOutputV3> {
+  const cites = refCites(refs);
+  if (targets === 0) return z.object({ ...claims(cites), score: ScoreSchema });
+  return z.object({
+    ...claims(cites),
+    ratings: z
+      .array(z.object({ evidence: RatingLevelSchema, citations: cites(5) }))
+      .length(targets),
+  });
 }
 
 export const FitOutputSchema = fitOutput((max) => z.array(z.string().max(20)).max(max));

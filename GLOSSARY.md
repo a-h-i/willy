@@ -24,7 +24,8 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 - **Rule**: a CEL expression over a company's signals or facts, worth points or disqualifying, belonging to one service.
 - **Rule score**: the points a company's signals earn against one service's rules. Reaching the service's LLM threshold makes the company due a fit.
 - **Rule miss**: a rule that did not match, kept with the reason, shown in a lead's evidence.
-- **Fit**: an LLM judgement of one service against one company: a 0 to 100 score, a rationale and disqualifiers, each citing signals or pages.
+- **Fit**: an LLM judgement of one service against one company: a rationale, disqualifiers and a rating per target signal, each citing signals or pages, and a 0 to 100 score computed from the ratings.
+- **Rating**: how well a fit's evidence supports one target signal of the service: `none`, `weak`, `partial` or `strong` (0 to 3 points). The fit score is the points as a share of all strong; a service without target signals keeps the model's own score.
 - **Ranking cutoff**: the fit score a lead needs to become `ready` (Settings, Ranking and LLM).
 - **Lead score**: the number leads are ranked by: the best adjusted fit, weighted by service priority, region, team size, source and freshness.
 - **Flow**: the steps that collect one kind of evidence about a company (facts, posts) and the merge that turns their results into signals.
