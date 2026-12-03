@@ -34,7 +34,7 @@ import { enqueueFit, HIGH_PRIORITY } from "../src/qualify/enqueue";
 import { sweepSettledFits } from "../src/qualify/sweep";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { createWorkerToken } from "../src/workers/tokens";
-import { claimFor, QUALIFY_PROMPT, resetDb, seedUser, testDb } from "./helpers";
+import { ACTIVATED_AT, claimFor, QUALIFY_PROMPT, resetDb, seedUser, testDb } from "./helpers";
 
 let db: Db;
 let userId: string;
@@ -100,7 +100,10 @@ async function createService(slug: string, rules: Rule[] = [MX_GOOGLE]) {
     rules,
     llmThreshold: 25,
   };
-  const [row] = await db.insert(services).values(input).returning({ id: services.id });
+  const [row] = await db
+    .insert(services)
+    .values({ ...input, activatedAt: ACTIVATED_AT })
+    .returning({ id: services.id });
   if (!row) throw new Error("service not created");
   return row.id;
 }

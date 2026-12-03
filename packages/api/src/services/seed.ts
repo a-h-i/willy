@@ -171,10 +171,12 @@ const SEED: Service[] = [
   },
 ];
 
-/** Inserts the default services when the table is empty. */
+/** Inserts the default services, active and activated, when the table is empty. */
 export async function seedServices(db: Db): Promise<void> {
   const existing = await db.select({ id: services.id }).from(services).limit(1);
-  if (existing.length === 0) await db.insert(services).values(SEED);
+  if (existing.length > 0) return;
+  const activatedAt = new Date();
+  await db.insert(services).values(SEED.map((service) => ({ ...service, activatedAt })));
 }
 
 /** Fills the starter rules of services that have none, once: later restarts never refill them. */

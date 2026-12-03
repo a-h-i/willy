@@ -19,7 +19,7 @@ import { sweepSettledFits } from "../src/qualify/sweep";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { seedSources } from "../src/sources/seed";
 import { createWorkerToken } from "../src/workers/tokens";
-import { applierOf, claimFor, resetDb, testDb } from "./helpers";
+import { ACTIVATED, applierOf, claimFor, resetDb, testDb } from "./helpers";
 
 let db: Db;
 let workerId: string;
@@ -307,7 +307,9 @@ describe("source run applier", () => {
 
   test("a source re-run that changes team size re-evaluates the company", async () => {
     const yc = await createSource("yc");
-    await db.insert(services).values({ slug: "scale", name: "Scale", pitch: "", rules: [GROWN] });
+    await db
+      .insert(services)
+      .values({ slug: "scale", name: "Scale", pitch: "", ...ACTIVATED, rules: [GROWN] });
     await runSource(yc, [cand("Loman", "loman.example", { teamSize: 10 })]);
     const loman = await company("loman.example");
     if (!loman) throw new Error("company not merged");
@@ -323,9 +325,14 @@ describe("source run applier", () => {
 
   test("a source re-run that makes a service pass queues its fit on the next sweep", async () => {
     const yc = await createSource("yc");
-    await db
-      .insert(services)
-      .values({ slug: "scale", name: "Scale", pitch: "", rules: [GROWN], llmThreshold: 10 });
+    await db.insert(services).values({
+      slug: "scale",
+      name: "Scale",
+      pitch: "",
+      ...ACTIVATED,
+      rules: [GROWN],
+      llmThreshold: 10,
+    });
     await runSource(yc, [cand("Loman", "loman.example", { teamSize: 10 })]);
     const loman = await company("loman.example");
     if (!loman) throw new Error("company not merged");
@@ -344,7 +351,9 @@ describe("source run applier", () => {
 
   test("a source re-run with the same facts leaves the evaluation alone", async () => {
     const yc = await createSource("yc");
-    await db.insert(services).values({ slug: "scale", name: "Scale", pitch: "", rules: [GROWN] });
+    await db
+      .insert(services)
+      .values({ slug: "scale", name: "Scale", pitch: "", ...ACTIVATED, rules: [GROWN] });
     await runSource(yc, [cand("Loman", "loman.example", { teamSize: 30 })]);
     const loman = await company("loman.example");
     if (!loman) throw new Error("company not merged");

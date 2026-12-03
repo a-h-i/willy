@@ -97,6 +97,12 @@ export async function completeJob(
   return outcome;
 }
 
+/** When fixture services were first activated. */
+export const ACTIVATED_AT = new Date("2026-01-01T00:00:00Z");
+
+/** Columns of a service that was activated, for direct inserts. */
+export const ACTIVATED = { active: true, activatedAt: ACTIVATED_AT } as const;
+
 /** The cheapest argon2 parameters, for tests. */
 export const TEST_PASSWORD_COST: PasswordCost = { memoryCost: 8, timeCost: 1 };
 

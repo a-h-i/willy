@@ -13,7 +13,7 @@ import {
 } from "../src/db/schema";
 import { buildDossier } from "../src/qualify/dossier";
 import { evaluateCompany } from "../src/rules/evaluate";
-import { resetDb, testDb } from "./helpers";
+import { ACTIVATED_AT, resetDb, testDb } from "./helpers";
 
 let db: Db;
 const t = new Date("2026-12-01T10:00:00Z");
@@ -43,7 +43,10 @@ function service(rules: Rule[]): Service {
 }
 
 async function createService(rules: Rule[] = []) {
-  const [row] = await db.insert(services).values(service(rules)).returning({ id: services.id });
+  const [row] = await db
+    .insert(services)
+    .values({ ...service(rules), activatedAt: ACTIVATED_AT })
+    .returning({ id: services.id });
   if (!row) throw new Error("service not created");
   return row.id;
 }

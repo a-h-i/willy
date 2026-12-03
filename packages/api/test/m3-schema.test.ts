@@ -31,8 +31,9 @@ async function rulesUpdatedAt(slug: string) {
   return row.rulesUpdatedAt;
 }
 
-async function agedService(over: Partial<Service> = {}) {
+async function agedService(over: Partial<Service> = {}, activate = true) {
   await createService(db, svc(over));
+  if (activate) await patchService(db, "loman-review", { active: true }, new Date());
   await db.update(services).set({ rulesUpdatedAt: LONG_AGO });
 }
 
@@ -44,20 +45,21 @@ beforeEach(async () => {
 describe("service rules timestamp", () => {
   test("deactivating a service bumps rulesUpdatedAt", async () => {
     await agedService();
-    await patchService(db, "loman-review", svc({ active: false }));
+    await patchService(db, "loman-review", svc({ active: false }), new Date());
     expect((await rulesUpdatedAt("loman-review")).getTime()).toBeGreaterThan(LONG_AGO.getTime());
   });
 
   test("changing the threshold through an import bumps rulesUpdatedAt", async () => {
     await agedService();
-    await importServices(db, [svc({ llmThreshold: 40 })], 2);
+    await importServices(db, [svc({ llmThreshold: 40 })], 2, new Date());
     expect((await rulesUpdatedAt("loman-review")).getTime()).toBeGreaterThan(LONG_AGO.getTime());
   });
 
   test("an edit that leaves rules, threshold and active alone keeps rulesUpdatedAt", async () => {
-    await agedService();
-    await patchService(db, "loman-review", svc({ name: "Renamed", pitch: "new pitch" }));
-    await importServices(db, [svc({ name: "Renamed again" })], 2);
+    await agedService({ active: false }, false);
+    const draft = { name: "Renamed", pitch: "new pitch", active: false };
+    await patchService(db, "loman-review", svc(draft), new Date());
+    await importServices(db, [svc({ name: "Renamed again", active: false })], 2, new Date());
     expect(await rulesUpdatedAt("loman-review")).toEqual(LONG_AGO);
   });
 });

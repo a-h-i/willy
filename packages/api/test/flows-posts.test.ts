@@ -22,7 +22,7 @@ import { enqueue, fail } from "../src/jobs/queue";
 import { buildDossier } from "../src/qualify/dossier";
 import { putLeadSettings } from "../src/settings/repo";
 import { createWorkerToken } from "../src/workers/tokens";
-import { claimFor, completeJob, resetDb, testDb } from "./helpers";
+import { ACTIVATED_AT, claimFor, completeJob, resetDb, testDb } from "./helpers";
 
 let db: Db;
 let workerId: string;
@@ -364,7 +364,15 @@ describe("posts flow: the merge", () => {
     await completePages("loman.example", t);
     const [service] = await db
       .insert(services)
-      .values({ slug: "mail", name: "Mail", pitch: "", priorityWeight: 1, active: true, rules: [] })
+      .values({
+        slug: "mail",
+        name: "Mail",
+        pitch: "",
+        priorityWeight: 1,
+        active: true,
+        activatedAt: ACTIVATED_AT,
+        rules: [],
+      })
       .returning({ id: services.id });
     if (!service) throw new Error("service not created");
     await db

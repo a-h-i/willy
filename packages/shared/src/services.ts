@@ -36,6 +36,14 @@ export const ServiceSchema = z.object({
 });
 export type Service = z.infer<typeof ServiceSchema>;
 
+/** The fields a fit reads from a service; they never change once it has been active. */
+export const FROZEN_SERVICE_FIELDS = ["name", "pitch", "targetSignals", "disqualifiers"] as const;
+export type FrozenServiceField = (typeof FROZEN_SERVICE_FIELDS)[number];
+
+/** A service as the API returns it: `activatedAt` is when it was first active, null for a draft. */
+export const ServiceViewSchema = ServiceSchema.extend({ activatedAt: z.iso.datetime().nullable() });
+export type ServiceView = z.infer<typeof ServiceViewSchema>;
+
 /** Any of a service's fields but its slug; only the fields sent are validated and changed. */
 export const ServicePatchSchema = ServiceSchema.omit({
   slug: true,

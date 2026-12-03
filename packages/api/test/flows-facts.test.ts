@@ -41,6 +41,7 @@ import { STARTER_RULES } from "../src/services/seed";
 import { putLlmSettings } from "../src/settings/repo";
 import { createWorkerToken } from "../src/workers/tokens";
 import {
+  ACTIVATED_AT,
   applierOf,
   claimFor,
   completeJob,
@@ -101,7 +102,10 @@ async function createService(slug: string, rules: Rule[], llmThreshold = 25) {
     rules,
     llmThreshold,
   };
-  const [row] = await db.insert(services).values(input).returning({ id: services.id });
+  const [row] = await db
+    .insert(services)
+    .values({ ...input, activatedAt: ACTIVATED_AT })
+    .returning({ id: services.id });
   if (!row) throw new Error("service not created");
   return row.id;
 }

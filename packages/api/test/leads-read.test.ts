@@ -18,7 +18,7 @@ import {
 import { getLead, leadContext } from "../src/leads/read";
 import { refreshLead } from "../src/leads/refresh";
 import { evaluateCompany, evaluationInputs } from "../src/rules/evaluate";
-import { resetDb, seedUser, testDb } from "./helpers";
+import { ACTIVATED_AT, resetDb, seedUser, testDb } from "./helpers";
 
 let db: Db;
 const now = new Date("2026-12-01T10:00:00Z");
@@ -85,6 +85,7 @@ async function createService(
       pitch: "pitch",
       priorityWeight: 1,
       active: true,
+      activatedAt: ACTIVATED_AT,
       rules,
       llmThreshold: 25,
       ...over,

@@ -26,7 +26,15 @@ import { runSweeps, SCHEDULER_LOCK_KEY, startScheduler, tick } from "../src/sche
 import { patchService } from "../src/services/repo";
 import { openSession } from "../src/workers/sessions";
 import { createWorkerToken } from "../src/workers/tokens";
-import { captureLogs, claimFor, IDENTIFY, resetDb, seedUser, testDb } from "./helpers";
+import {
+  ACTIVATED_AT,
+  captureLogs,
+  claimFor,
+  IDENTIFY,
+  resetDb,
+  seedUser,
+  testDb,
+} from "./helpers";
 import { type MemoryStore, memoryStore } from "./memory-store";
 
 let db: Db;
@@ -387,16 +395,18 @@ describe("runSweeps", () => {
   });
 
   test("rule edit re-evaluates on the next sweep without enqueuing jobs", async () => {
-    await db.insert(services).values(MAIL);
+    await db.insert(services).values({ ...MAIL, activatedAt: ACTIVATED_AT });
     const loman = await companyWithMail("loman.example");
     await db.transaction((tx) => evaluateCompany(tx, loman, fromNow(-60_000)));
     await runSweeps(db, fromNow(-30_000));
     const jobsBefore = (await db.select().from(jobs)).length;
 
-    await patchService(db, "mail", {
-      ...MAIL,
-      rules: [{ ...MX_GOOGLE, effect: { points: 10 } }],
-    });
+    await patchService(
+      db,
+      "mail",
+      { ...MAIL, rules: [{ ...MX_GOOGLE, effect: { points: 10 } }] },
+      new Date(),
+    );
     const swept = await runSweeps(db, fromNow(1_000));
 
     expect(swept.rulesEvaluated).toBe(1);
@@ -405,7 +415,7 @@ describe("runSweeps", () => {
   });
 
   test("a settled company gets its fit job after the rules sweep", async () => {
-    await db.insert(services).values(MAIL);
+    await db.insert(services).values({ ...MAIL, activatedAt: ACTIVATED_AT });
     await companyWithMail("loman.example");
 
     const swept = await runSweeps(db, fromNow(1_000));
@@ -476,7 +486,7 @@ describe("runSweeps", () => {
   });
 
   test("one company failing in the sweep does not undo another's results", async () => {
-    await db.insert(services).values(MAIL);
+    await db.insert(services).values({ ...MAIL, activatedAt: ACTIVATED_AT });
     const broken = await companyWithMail("aa-broken.example");
     const loman = await companyWithMail("loman.example");
     await db.execute(sql`
@@ -528,7 +538,7 @@ describe("startScheduler", () => {
   });
 
   test("a tick is followed by a rules sweep", async () => {
-    await db.insert(services).values(MAIL);
+    await db.insert(services).values({ ...MAIL, activatedAt: ACTIVATED_AT });
     const loman = await companyWithMail("loman.example");
     const scheduler = startScheduler(db, {
       intervalMs: 60_000,

@@ -27,7 +27,15 @@ import { refreshLead } from "../src/leads/refresh";
 import { sweepSettledFits } from "../src/qualify/sweep";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { createWorkerToken } from "../src/workers/tokens";
-import { applierOf, captureLogs, claimFor, QUALIFY_PROMPT, testApp, workerApi } from "./helpers";
+import {
+  ACTIVATED_AT,
+  applierOf,
+  captureLogs,
+  claimFor,
+  QUALIFY_PROMPT,
+  testApp,
+  workerApi,
+} from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
@@ -89,7 +97,10 @@ const JOB: Signal = {
 const MX_KEY = signalKey(MX);
 
 async function createService(input: Service = MAIL) {
-  const [row] = await db.insert(services).values(input).returning({ id: services.id });
+  const [row] = await db
+    .insert(services)
+    .values({ ...input, activatedAt: ACTIVATED_AT })
+    .returning({ id: services.id });
   if (!row) throw new Error("service not created");
   return row.id;
 }

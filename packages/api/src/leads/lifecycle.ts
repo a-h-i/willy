@@ -14,6 +14,7 @@ import type { DbOrTx, Tx } from "../jobs/queue";
 import { lockActiveFitJobs, queuePassingFits } from "./actions";
 import {
   DoNotContactPermanentError,
+  DraftServiceError,
   LeadNotFoundError,
   NoChangeError,
   StatusConflictError,
@@ -122,18 +123,25 @@ function expectationHolds(
   return lead.willyMoves && (expected === "new" || expected === "ready");
 }
 
-/** The services named by slug, active or not; throws when one does not exist. */
+/** The services named by slug, active or not; throws when one does not exist or was never activated. */
 async function pitchedServices(tx: Tx, slugs: string[]) {
   if (slugs.length === 0) return [];
   const rows = await tx
-    .select({ id: services.id, slug: services.slug, name: services.name })
+    .select({
+      id: services.id,
+      slug: services.slug,
+      name: services.name,
+      activatedAt: services.activatedAt,
+    })
     .from(services)
     .where(inArray(services.slug, slugs))
     .orderBy(asc(services.name));
   const found = new Set(rows.map((r) => r.slug));
   const missing = slugs.filter((s) => !found.has(s));
   if (missing.length > 0) throw new UnknownServiceError(missing.join(", "));
-  return rows;
+  const drafts = rows.filter((r) => r.activatedAt === null).map((r) => r.slug);
+  if (drafts.length > 0) throw new DraftServiceError(drafts.sort());
+  return rows.map(({ activatedAt: _, ...service }) => service);
 }
 
 /** A user's move of a lead, with its history row by that user and a feedback event; a move to `ready` of a lead that is not a prospect is a reset and queues its fits; a repeated do not contact returns the existing latest row. */

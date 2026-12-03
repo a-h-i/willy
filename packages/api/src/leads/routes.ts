@@ -27,6 +27,7 @@ import {
 } from "./actions";
 import {
   DoNotContactPermanentError,
+  DraftServiceError,
   LeadNotFoundError,
   NoChangeError,
   StatusConflictError,
@@ -131,7 +132,13 @@ const transitionRoute = createRoute({
   request: { params: ParamsSchema, body: body(TransitionRequestSchema) },
   responses: {
     201: json("The move's history row", TransitionSchema),
-    400: json("Invalid request or an unknown service", ErrorSchema),
+    400: json(
+      "Invalid request, an unknown service, or services that were never activated",
+      z.union([
+        ErrorSchema,
+        z.object({ error: z.literal("service_not_activated"), services: z.array(z.string()) }),
+      ]),
+    ),
     404: notFound,
     409: json(
       "The lead cannot make this move",
@@ -226,6 +233,9 @@ export function leadRoutes(db: Db, now: () => Date = () => new Date()) {
       } catch (err) {
         if (err instanceof LeadNotFoundError) return c.json({ error: "not_found" }, 404);
         if (err instanceof UnknownServiceError) return c.json({ error: "unknown_service" }, 400);
+        if (err instanceof DraftServiceError) {
+          return c.json({ error: "service_not_activated" as const, services: err.slugs }, 400);
+        }
         if (err instanceof DoNotContactPermanentError) {
           return c.json({ error: "do_not_contact_permanent" as const }, 409);
         }

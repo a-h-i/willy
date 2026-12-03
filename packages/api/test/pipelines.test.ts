@@ -16,7 +16,7 @@ import {
   sources,
 } from "../src/db/schema";
 import { listPipelines } from "../src/pipelines/read";
-import { resetDb, testApp, testDb } from "./helpers";
+import { ACTIVATED, resetDb, testApp, testDb } from "./helpers";
 
 let db: Db;
 const now = new Date("2026-12-01T12:00:00.000Z");
@@ -96,7 +96,7 @@ async function enrichJob(
 async function service(slug = "audit") {
   const [row] = await db
     .insert(services)
-    .values({ slug, name: slug, pitch: "A pitch." })
+    .values({ slug, name: slug, pitch: "A pitch.", ...ACTIVATED })
     .returning({ id: services.id });
   if (!row) throw new Error("service not created");
   return row.id;

@@ -23,6 +23,7 @@ import { jobRoutes } from "../src/jobs/routes";
 import { sweepRules } from "../src/rules/sweep";
 import { createWorkerToken } from "../src/workers/tokens";
 import {
+  ACTIVATED_AT,
   captureLogs,
   claimFor,
   closedDb,
@@ -400,7 +401,7 @@ async function withBrokenLead(domain: string, body: () => Promise<void>) {
 
 describe("recording api failures", () => {
   test("a company failing in the rules sweep is recorded and the sweep goes on", async () => {
-    await db.insert(services).values(MAIL);
+    await db.insert(services).values({ ...MAIL, activatedAt: ACTIVATED_AT });
     await companyWithMail("aa-broken.example");
     const loman = await companyWithMail("loman.example");
 
@@ -428,7 +429,7 @@ describe("recording api failures", () => {
   });
 
   test("a rule evaluation failing inside an enrich applier records nothing until the sweep fails on it too", async () => {
-    await db.insert(services).values(MAIL);
+    await db.insert(services).values({ ...MAIL, activatedAt: ACTIVATED_AT });
     await db.insert(companies).values({ domain: "loman.example", name: "Loman" });
     await enqueue(db, "enrich_dns", { domain: "loman.example" }, { now: t });
     const job = await claimOne("enrich_dns");

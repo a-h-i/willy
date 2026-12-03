@@ -26,6 +26,7 @@ import { sweepRules } from "../src/rules/sweep";
 import { putLeadSettings } from "../src/settings/repo";
 import { createWorkerToken } from "../src/workers/tokens";
 import {
+  ACTIVATED_AT,
   applierOf,
   claimFor,
   completeJob,
@@ -99,7 +100,14 @@ function item(url: string, publishedAt?: Date): PostItem {
 async function createService() {
   const [service] = await db
     .insert(services)
-    .values({ slug: "mail", name: "Mail", pitch: "p", active: true, llmThreshold: 0 })
+    .values({
+      slug: "mail",
+      name: "Mail",
+      pitch: "p",
+      active: true,
+      activatedAt: ACTIVATED_AT,
+      llmThreshold: 0,
+    })
     .returning();
   if (!service) throw new Error("service not created");
   return service;

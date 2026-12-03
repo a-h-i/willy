@@ -12,7 +12,7 @@ import type { Db } from "../src/db/client";
 import { companies, fits, jobs, services, signalFirstSeen, signals } from "../src/db/schema";
 import { refreshLead } from "../src/leads/refresh";
 import { evaluateCompany } from "../src/rules/evaluate";
-import { testApp } from "./helpers";
+import { ACTIVATED, testApp } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
@@ -55,6 +55,7 @@ async function service(slug: string, rules: Rule[] = [MX_GOOGLE]) {
       name: `Service ${slug}`,
       pitch: "pitch",
       priorityWeight: 1,
+      ...ACTIVATED,
       rules,
       llmThreshold: 25,
     })

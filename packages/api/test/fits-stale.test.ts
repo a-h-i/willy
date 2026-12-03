@@ -21,7 +21,15 @@ import { markFitsStale } from "../src/qualify/stale";
 import { sweepSettledFits } from "../src/qualify/sweep";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { createWorkerToken } from "../src/workers/tokens";
-import { applierOf, claimFor, QUALIFY_PROMPT, resetDb, seedUser, testDb } from "./helpers";
+import {
+  ACTIVATED_AT,
+  applierOf,
+  claimFor,
+  QUALIFY_PROMPT,
+  resetDb,
+  seedUser,
+  testDb,
+} from "./helpers";
 
 let db: Db;
 let workerId: string;
@@ -63,6 +71,7 @@ async function createService() {
       pitch: "mail pitch",
       priorityWeight: 1,
       active: true,
+      activatedAt: ACTIVATED_AT,
       rules: [MX_GOOGLE],
       llmThreshold: 25,
     })

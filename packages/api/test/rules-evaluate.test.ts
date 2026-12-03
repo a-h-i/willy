@@ -21,7 +21,7 @@ import { sweepRules } from "../src/rules/sweep";
 import { patchService } from "../src/services/repo";
 import { STARTER_RULES } from "../src/services/seed";
 import { createWorkerToken } from "../src/workers/tokens";
-import { applierOf, captureLogs, claimFor, resetDb, testDb } from "./helpers";
+import { ACTIVATED_AT, applierOf, captureLogs, claimFor, resetDb, testDb } from "./helpers";
 
 let db: Db;
 let workerId: string;
@@ -65,7 +65,10 @@ function service(slug: string, rules: Rule[], overrides: Partial<Service> = {}):
 }
 
 async function createService(input: Service) {
-  const [row] = await db.insert(services).values(input).returning({ id: services.id });
+  const [row] = await db
+    .insert(services)
+    .values({ ...input, activatedAt: ACTIVATED_AT })
+    .returning({ id: services.id });
   if (!row) throw new Error("service not created");
   return row.id;
 }
@@ -377,11 +380,11 @@ describe("sweepRules", () => {
     await storeSignals(loman.id, [mx("Google")]);
     await evaluate(loman.id, fromNow(-60_000));
 
-    await patchService(db, "mail", { ...input, active: false });
+    await patchService(db, "mail", { ...input, active: false }, new Date());
     expect(await sweepRules(db, fromNow(-40_000))).toBe(1);
     expect(await resultsOf(loman.id)).toEqual([]);
 
-    await patchService(db, "mail", input);
+    await patchService(db, "mail", input, new Date());
     expect(await sweepRules(db, fromNow(-20_000))).toBe(1);
     expect(await resultsOf(loman.id)).toEqual([{ serviceId: mail, score: 30, passed: true }]);
   });
@@ -394,10 +397,12 @@ describe("sweepRules", () => {
 
     await db.transaction(async (tx) => {
       await evaluateCompany(tx, loman.id, fromNow(60_000));
-      await patchService(db, "mail", {
-        ...input,
-        rules: [{ ...MX_GOOGLE, effect: { points: 5 } }],
-      });
+      await patchService(
+        db,
+        "mail",
+        { ...input, rules: [{ ...MX_GOOGLE, effect: { points: 5 } }] },
+        new Date(),
+      );
     });
     expect((await resultsOf(loman.id))[0]?.score).toBe(30);
 

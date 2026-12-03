@@ -28,12 +28,11 @@ import {
   StatusConflictError,
   UnknownServiceError,
 } from "../src/leads/errors";
-import { latestTransition, transitionLead } from "../src/leads/lifecycle";
+import { transitionLead } from "../src/leads/lifecycle";
 import { refreshLead } from "../src/leads/refresh";
 import { sweepSettledFits } from "../src/qualify/sweep";
 import { evaluateCompany } from "../src/rules/evaluate";
-import { deleteService } from "../src/services/repo";
-import { heldTransaction, lockWaits, testApp } from "./helpers";
+import { ACTIVATED_AT, heldTransaction, lockWaits, testApp } from "./helpers";
 
 type Setup = Awaited<ReturnType<typeof testApp>>;
 type App = Setup["app"];
@@ -79,7 +78,10 @@ async function createService(slug: string, name: string) {
     rules: [MX_GOOGLE],
     llmThreshold: 25,
   };
-  const [row] = await db.insert(services).values(input).returning({ id: services.id });
+  const [row] = await db
+    .insert(services)
+    .values({ ...input, activatedAt: ACTIVATED_AT })
+    .returning({ id: services.id });
   if (!row) throw new Error("service not created");
   return row.id;
 }
@@ -417,18 +419,6 @@ describe("user moves", () => {
     });
     expect((await moves(loman)).at(-1)).toEqual(["ready", "new", "willy"]);
   });
-
-  test("a history row keeps the pitched service's name after the service is deleted, with a null slug", async () => {
-    await createService("mail", "Mail review");
-    const loman = await company("loman.example");
-    await move(loman, { to: "contacted", services: ["mail"] }, at(1));
-
-    await deleteService(db, "mail");
-
-    expect((await latestTransition(db, loman))?.services).toEqual([
-      { slug: null, name: "Mail review" },
-    ]);
-  });
 });
 
 describe("transition route", () => {
@@ -439,6 +429,27 @@ describe("transition route", () => {
       body: JSON.stringify(body),
     });
   const errorOf = async (res: Response) => ((await res.json()) as { error: string }).error;
+
+  test("contacted with a draft service pitched is refused naming it, and an activated service that is now inactive can still be pitched", async () => {
+    await createService("mail", "Mail review");
+    await createService("ops", "Ops audit");
+    await db
+      .update(services)
+      .set({ activatedAt: null, active: false })
+      .where(eq(services.slug, "ops"));
+    await db.update(services).set({ active: false }).where(eq(services.slug, "mail"));
+    const loman = await company("loman.example");
+    const wagner = await company("wagner.example");
+
+    const refused = await post(wagner, { to: "contacted", services: ["mail", "ops"] });
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toEqual({ error: "service_not_activated", services: ["ops"] });
+    expect(await leadOf(wagner)).toMatchObject({ status: "new", userActedAt: null });
+    expect(await moves(wagner)).toEqual([[null, "new", "willy"]]);
+
+    const row = await move(loman, { to: "contacted", services: ["mail"] });
+    expect(row.services).toEqual([{ slug: "mail", name: "Mail review" }]);
+  });
 
   test("POST transitions answers 201 with the row, 404 for an unknown company and the three 409 codes", async () => {
     await createService("mail", "Mail review");

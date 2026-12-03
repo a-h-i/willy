@@ -26,7 +26,7 @@ import {
 } from "../src/db/schema";
 import { refreshLead } from "../src/leads/refresh";
 import { evaluateCompany } from "../src/rules/evaluate";
-import { testApp } from "./helpers";
+import { ACTIVATED, testApp } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
@@ -91,7 +91,7 @@ const mins = (m: number) => new Date(NOW.getTime() - m * 60_000);
 async function service(slug: string, rules: Rule[] = []) {
   const [row] = await db
     .insert(services)
-    .values({ slug, name: `Service ${slug}`, pitch: "p", rules, llmThreshold: 25 })
+    .values({ slug, name: `Service ${slug}`, pitch: "p", ...ACTIVATED, rules, llmThreshold: 25 })
     .returning({ id: services.id });
   return row?.id as string;
 }

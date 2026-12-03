@@ -246,6 +246,20 @@
       "when": 1796260233599,
       "tag": "0034_quick_krista_starr",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1796260719435,
+      "tag": "0035_strange_makkari",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1796260719696,
+      "tag": "0036_services_activated_backfill",
+      "breakpoints": true
     }
   ]
 }

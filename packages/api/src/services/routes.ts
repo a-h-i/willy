@@ -1,11 +1,13 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import {
+  FROZEN_SERVICE_FIELDS,
   RulePreviewRequestSchema,
   ServiceEvaluationViewSchema,
   ServicePatchSchema,
   ServiceRequalifyResultSchema,
   ServiceSchema,
   ServicesBundleSchema,
+  ServiceViewSchema,
 } from "@willy/shared";
 import { checkRules } from "@willy/shared/cel";
 import type { Db } from "../db/client";
@@ -34,13 +36,23 @@ const notFound = {
   content: { "application/json": { schema: ErrorSchema } },
 };
 
+const FrozenFieldsSchema = z.array(z.enum(FROZEN_SERVICE_FIELDS));
+const serviceFrozen = {
+  description: "The service was activated; its frozen fields cannot change",
+  content: {
+    "application/json": {
+      schema: z.object({ error: z.literal("service_frozen"), fields: FrozenFieldsSchema }),
+    },
+  },
+};
+
 const listRoute = createRoute({
   method: "get",
   path: "/services",
   responses: {
     200: {
       description: "Services, highest priority first",
-      content: { "application/json": { schema: z.array(ServiceSchema) } },
+      content: { "application/json": { schema: z.array(ServiceViewSchema) } },
     },
   },
 });
@@ -52,7 +64,10 @@ const createServiceRoute = createRoute({
     body: { content: { "application/json": { schema: ServiceSchema } }, required: true },
   },
   responses: {
-    201: { description: "Created", content: { "application/json": { schema: ServiceSchema } } },
+    201: {
+      description: "Created as an inactive draft",
+      content: { "application/json": { schema: ServiceViewSchema } },
+    },
     400: invalidRuleResponse,
     409: {
       description: "Slug already taken",
@@ -69,9 +84,10 @@ const patchRoute = createRoute({
     body: { content: { "application/json": { schema: ServicePatchSchema } }, required: true },
   },
   responses: {
-    200: { description: "Updated", content: { "application/json": { schema: ServiceSchema } } },
+    200: { description: "Updated", content: { "application/json": { schema: ServiceViewSchema } } },
     400: invalidRuleResponse,
     404: notFound,
+    409: serviceFrozen,
   },
 });
 
@@ -79,7 +95,17 @@ const deleteRoute = createRoute({
   method: "delete",
   path: "/services/{slug}",
   request: { params: SlugParamsSchema },
-  responses: { 204: { description: "Deleted" }, 400: invalidRequestResponse, 404: notFound },
+  responses: {
+    204: { description: "Deleted" },
+    400: invalidRequestResponse,
+    404: notFound,
+    409: {
+      description: "The service was activated; it can only be deactivated",
+      content: {
+        "application/json": { schema: z.object({ error: z.literal("service_activated") }) },
+      },
+    },
+  },
 });
 
 const exportRoute = createRoute({
@@ -107,6 +133,17 @@ const importRoute = createRoute({
       },
     },
     400: invalidRuleResponse,
+    409: {
+      description: "The bundle would change frozen fields of activated services",
+      content: {
+        "application/json": {
+          schema: z.object({
+            error: z.literal("service_frozen"),
+            services: z.array(z.object({ slug: z.string(), fields: FrozenFieldsSchema })),
+          }),
+        },
+      },
+    },
   },
 });
 
@@ -168,7 +205,7 @@ export function serviceRoutes(db: Db, now: () => Date = () => new Date()) {
           kind: "willy.services" as const,
           version: 2 as const,
           exportedAt: new Date().toISOString(),
-          services: await listServices(db),
+          services: (await listServices(db)).map(({ activatedAt: _, ...service }) => service),
         },
         200,
       );
@@ -180,7 +217,10 @@ export function serviceRoutes(db: Db, now: () => Date = () => new Date()) {
         const invalid = ruleIssues(service.rules, ["services", i]);
         if (invalid) return c.json(invalid, 400);
       }
-      const imported = await importServices(db, bundle.services, bundle.version);
+      const imported = await importServices(db, bundle.services, bundle.version, now());
+      if ("frozen" in imported) {
+        return c.json({ error: "service_frozen" as const, services: imported.frozen }, 409);
+      }
       await bumpRankEpoch(db, now());
       return c.json(imported, 200);
     })
@@ -190,8 +230,11 @@ export function serviceRoutes(db: Db, now: () => Date = () => new Date()) {
       const patch = c.req.valid("json");
       const invalid = patch.rules ? ruleIssues(patch.rules) : null;
       if (invalid) return c.json(invalid, 400);
-      const updated = await patchService(db, slug, patch);
-      if (!updated) return c.json({ error: "not_found" }, 404);
+      const updated = await patchService(db, slug, patch, now());
+      if (updated === "not_found") return c.json({ error: "not_found" }, 404);
+      if ("frozen" in updated) {
+        return c.json({ error: "service_frozen" as const, fields: updated.frozen }, 409);
+      }
       await bumpRankEpoch(db, now());
       return c.json(updated, 200);
     })
@@ -219,9 +262,9 @@ export function serviceRoutes(db: Db, now: () => Date = () => new Date()) {
     })
 
     .openapi(deleteRoute, async (c) => {
-      if (!(await deleteService(db, c.req.valid("param").slug))) {
-        return c.json({ error: "not_found" }, 404);
-      }
+      const outcome = await deleteService(db, c.req.valid("param").slug);
+      if (outcome === "not_found") return c.json({ error: "not_found" }, 404);
+      if (outcome === "activated") return c.json({ error: "service_activated" as const }, 409);
       await bumpRankEpoch(db, now());
       return c.body(null, 204);
     });

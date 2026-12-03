@@ -18,7 +18,7 @@ import { complete, enqueue } from "../src/jobs/queue";
 import { refreshLead } from "../src/leads/refresh";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { createWorkerToken } from "../src/workers/tokens";
-import { applierOf, claimFor, testApp } from "./helpers";
+import { ACTIVATED_AT, applierOf, claimFor, testApp } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
@@ -62,7 +62,10 @@ const MX: Signal = {
 const MX_KEY = signalKey(MX);
 
 async function createService() {
-  const [row] = await db.insert(services).values(MAIL).returning({ id: services.id });
+  const [row] = await db
+    .insert(services)
+    .values({ ...MAIL, activatedAt: ACTIVATED_AT })
+    .returning({ id: services.id });
   if (!row) throw new Error("service not created");
   return row.id;
 }
