@@ -1,13 +1,13 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { type Rule, type Service, type Signal, signalKey } from "@willy/shared";
 import { silentLogger } from "@willy/shared/log";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, isNull } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import {
   type CitationSnapshot,
   companies,
   feedbackEvents,
-  type fits,
+  fits,
   jobs,
   leads,
   leadTransitions,
@@ -257,6 +257,24 @@ describe("setFlag", () => {
       ],
     });
     expect(before.breakdown.length).toBeGreaterThan(0);
+  });
+
+  test("a flag records the fit as shown and leaves a new current fit listing the key", async () => {
+    const web = await createService("web");
+    const c = await company("loman.example");
+    const fit = await insertFit(c.id, web);
+    await setFlag(db, c.id, MX_KEY, true, later(1));
+    const [event] = await eventsOf(c.id);
+    expect(event?.context).toMatchObject({ fits: [{ fitId: fit.id }] });
+    const current = await db
+      .select()
+      .from(fits)
+      .where(and(eq(fits.companyId, c.id), isNull(fits.supersededAt)));
+    expect(current).toHaveLength(1);
+    expect(current[0]?.id).not.toBe(fit.id);
+    expect(current[0]?.snapshot).toMatchObject({ trigger: "signal_flagged", flagged: [MX_KEY] });
+    const lead = await getLead(db, c.id, later(1));
+    expect(lead?.fits).toMatchObject([{ createdAt: later(1).toISOString(), history: 1 }]);
   });
 
   test("a signal no longer seen can be flagged from its fit snapshot", async () => {

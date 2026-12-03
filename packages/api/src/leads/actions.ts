@@ -1,5 +1,6 @@
 import type { LeadStatus, Signal } from "@willy/shared";
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { buildVersion } from "../config";
 import type { Db } from "../db/client";
 import {
   companies,
@@ -15,6 +16,7 @@ import {
 } from "../db/schema";
 import type { Tx } from "../jobs/queue";
 import { enqueueFit, HIGH_PRIORITY, lockFitJobs } from "../qualify/enqueue";
+import { reflagFits } from "../qualify/reflag";
 import { markFitsDue } from "../qualify/sweep";
 import { evaluateCompany } from "../rules/evaluate";
 import { LeadNotFoundError } from "./errors";
@@ -87,7 +89,23 @@ async function signalTypeOf(
   return snap?.source === "signal" ? snap.type : null;
 }
 
-/** Flags or unflags a company's signal, records the change and re-evaluates the company's rules. */
+/** True when a current fit of the company lists the key as flagged, which outlives its flag row once post retention deletes it. */
+async function currentFitListsFlag(tx: Tx, companyId: string, signalKey: string) {
+  const [row] = await tx
+    .select({ id: fits.id })
+    .from(fits)
+    .where(
+      and(
+        eq(fits.companyId, companyId),
+        isNull(fits.supersededAt),
+        sql`${fits.snapshot}->'flagged' @> ${JSON.stringify([signalKey])}::jsonb`,
+      ),
+    )
+    .limit(1);
+  return row !== undefined;
+}
+
+/** Flags or unflags a company's signal, records the change, writes a new snapshot of each fit it touches and re-evaluates the company's rules. */
 export async function setFlag(
   db: Db,
   companyId: string,
@@ -113,10 +131,11 @@ export async function setFlag(
         .delete(signalFlags)
         .where(and(eq(signalFlags.companyId, companyId), eq(signalFlags.signalKey, signalKey)))
         .returning({ key: signalFlags.signalKey });
-      changed = rows.length > 0;
+      changed = rows.length > 0 || (await currentFitListsFlag(tx, companyId, signalKey));
     }
     if (!changed) return;
     await record(tx, companyId, flagged ? "flag" : "unflag", context, now, { signalKey });
+    await reflagFits(tx, companyId, signalKey, flagged, now, buildVersion());
     await evaluateCompany(tx, companyId, now, "signals");
     await markFitsDue(tx, companyId);
   });

@@ -1,5 +1,5 @@
 import { type Dossier, JOBS } from "@willy/shared";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { buildVersion } from "../config";
 import {
   type CitationSnapshot,
@@ -48,7 +48,7 @@ function citables(dossier: Dossier): Map<string, CitationSnapshot> {
   return out;
 }
 
-/** Stores the fit with its snapshot as the current one for its company and service, stale when the facts changed since its dossier, keeping the previous one as superseded history, and refreshes the lead's rank; throws without a completing worker session. */
+/** Stores the fit with its snapshot as the current one for its company and service, stale when the facts changed since its dossier, keeping the previous one as superseded history and never dated before it, and refreshes the lead's rank; throws without a completing worker session. */
 export async function applyQualifyFit(tx: Tx, job: AppliedJob, now: Date): Promise<void> {
   const payload = JOBS.qualify_fit.payload.parse(job.payload);
   const result = JOBS.qualify_fit.result.parse(job.result);
@@ -124,7 +124,12 @@ export async function applyQualifyFit(tx: Tx, job: AppliedJob, now: Date): Promi
     eq(fits.serviceId, payload.serviceId),
     isNull(fits.supersededAt),
   );
-  await tx.update(fits).set({ supersededAt: now }).where(current);
+  const [previous] = await tx
+    .update(fits)
+    .set({ supersededAt: sql`greatest(${now.toISOString()}::timestamptz, ${fits.createdAt})` })
+    .where(current)
+    .returning({ at: sql<string>`${fits.supersededAt}::text` });
+  const at = sql`${previous?.at ?? now.toISOString()}::timestamptz`;
   await tx.insert(fits).values({
     companyId: company.id,
     serviceId: payload.serviceId,
@@ -138,8 +143,8 @@ export async function applyQualifyFit(tx: Tx, job: AppliedJob, now: Date): Promi
     model: result.model,
     fragments: result.fragments,
     promptVersion: result.promptVersion,
-    createdAt: now,
-    staleAt: company.mergeSeq > (payload.mergeSeq ?? company.mergeSeq) ? now : null,
+    createdAt: at,
+    staleAt: company.mergeSeq > (payload.mergeSeq ?? company.mergeSeq) ? at : null,
     snapshot,
   });
   await refreshLead(tx, company.id, now);
