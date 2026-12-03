@@ -270,6 +270,172 @@ describe("sources section", () => {
     });
   });
 
+  const TENDER = {
+    roles: ["buyer", "winner"],
+    cpv: ["72400000"],
+    keywords: { en: ["hosting"] },
+  };
+  const TED = { ...TENDER, countries: ["RO", "GR"] };
+
+  test("a TED source edits countries, roles, CPV codes and keywords and saves them", async () => {
+    const fake = fakeSources(() => [source({ name: "TED", kind: "ted", config: TED })]);
+    renderWithClient(<SourcesSection />, fake);
+    const user = userEvent.setup();
+
+    const form = await openEditForm(user, "TED");
+    await user.clear(form.getByLabelText("Countries"));
+    await user.type(form.getByLabelText("Countries"), "ro, ie");
+    await user.click(form.getByRole("checkbox", { name: "Winner" }));
+    await user.clear(form.getByLabelText("CPV codes"));
+    await user.type(form.getByLabelText("CPV codes"), "72400000, 72500000");
+    await user.type(form.getByLabelText("Keywords (ro)"), "servicii cloud");
+    await user.click(form.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(fake.sources[":id"].$put).toHaveBeenCalledTimes(1));
+    expect(fake.sources[":id"].$put).toHaveBeenCalledWith({
+      param: { id: ID },
+      json: {
+        config: {
+          countries: ["RO", "IE"],
+          roles: ["buyer"],
+          cpv: ["72400000", "72500000"],
+          keywords: { en: ["hosting"], ro: ["servicii cloud"] },
+        },
+      },
+    });
+  });
+
+  test("a CPV code of 7 digits shows the error before saving", async () => {
+    const fake = fakeSources(() => [source({ name: "TED", kind: "ted", config: TED })]);
+    renderWithClient(<SourcesSection />, fake);
+    const user = userEvent.setup();
+
+    const form = await openEditForm(user, "TED");
+    await user.clear(form.getByLabelText("CPV codes"));
+    await user.type(form.getByLabelText("CPV codes"), "7240000");
+    await user.click(form.getByRole("button", { name: "Save" }));
+
+    expect(await form.findByText("CPV codes are 8 digits.")).toBeTruthy();
+    expect(fake.sources[":id"].$put).not.toHaveBeenCalled();
+  });
+
+  test("unticking both roles shows the error", async () => {
+    const fake = fakeSources(() => [source({ name: "TED", kind: "ted", config: TED })]);
+    renderWithClient(<SourcesSection />, fake);
+    const user = userEvent.setup();
+
+    const form = await openEditForm(user, "TED");
+    await user.click(form.getByRole("checkbox", { name: "Buyer" }));
+    await user.click(form.getByRole("checkbox", { name: "Winner" }));
+    await user.click(form.getByRole("button", { name: "Save" }));
+
+    expect(await form.findByText("Pick at least one role.")).toBeTruthy();
+    expect(fake.sources[":id"].$put).not.toHaveBeenCalled();
+  });
+
+  test("the UK forms have no countries field and show the OGL line", async () => {
+    const fake = fakeSources(() => [source({ name: "FTS", kind: "uk_fts", config: TENDER })]);
+    renderWithClient(<SourcesSection />, fake);
+    const user = userEvent.setup();
+
+    const form = await openEditForm(user, "FTS");
+    expect(form.queryByLabelText("Countries")).toBeNull();
+    expect(form.getByLabelText("CPV codes")).toBeTruthy();
+    expect(
+      form.getByText(
+        "Contains public sector information licensed under the Open Government Licence v3.0.",
+      ),
+    ).toBeTruthy();
+  });
+
+  test("the TED form shows its reuse line", async () => {
+    const fake = fakeSources(() => [source({ name: "TED", kind: "ted", config: TED })]);
+    renderWithClient(<SourcesSection />, fake);
+    const user = userEvent.setup();
+
+    const form = await openEditForm(user, "TED");
+    expect(
+      form.getByText("Notices from TED, reused under Commission Decision 2011/833/EU."),
+    ).toBeTruthy();
+  });
+
+  test("a tender source's max new per run edits and saves like other sources'", async () => {
+    const fake = fakeSources(() => [source({ name: "CF", kind: "uk_cf", config: TENDER })]);
+    renderWithClient(<SourcesSection />, fake);
+    const user = userEvent.setup();
+
+    const form = await openEditForm(user, "CF");
+    await user.clear(form.getByLabelText("Max new per run"));
+    await user.type(form.getByLabelText("Max new per run"), "40");
+    await user.click(form.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(fake.sources[":id"].$put).toHaveBeenCalledTimes(1));
+    expect(fake.sources[":id"].$put).toHaveBeenCalledWith({
+      param: { id: ID },
+      json: { maxNewPerRun: 40 },
+    });
+  });
+
+  test("saving a UK config sends no countries", async () => {
+    const fake = fakeSources(() => [source({ name: "FTS", kind: "uk_fts", config: TENDER })]);
+    renderWithClient(<SourcesSection />, fake);
+    const user = userEvent.setup();
+
+    const form = await openEditForm(user, "FTS");
+    await user.clear(form.getByLabelText("CPV codes"));
+    await user.type(form.getByLabelText("CPV codes"), "72500000");
+    await user.click(form.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(fake.sources[":id"].$put).toHaveBeenCalledTimes(1));
+    expect(fake.sources[":id"].$put).toHaveBeenCalledWith({
+      param: { id: ID },
+      json: {
+        config: { roles: ["buyer", "winner"], cpv: ["72500000"], keywords: { en: ["hosting"] } },
+      },
+    });
+  });
+
+  test("clearing a language's keywords drops that language", async () => {
+    const fake = fakeSources(() => [source({ name: "TED", kind: "ted", config: TED })]);
+    renderWithClient(<SourcesSection />, fake);
+    const user = userEvent.setup();
+
+    const form = await openEditForm(user, "TED");
+    await user.clear(form.getByLabelText("Keywords (en)"));
+    await user.click(form.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(fake.sources[":id"].$put).toHaveBeenCalledTimes(1));
+    expect(fake.sources[":id"].$put).toHaveBeenCalledWith({
+      param: { id: ID },
+      json: { config: { ...TED, keywords: {} } },
+    });
+  });
+
+  test("an API refusal of a config field shows under that field", async () => {
+    const fake = fakeSources(() => [source({ name: "TED", kind: "ted", config: TED })]);
+    fake.sources[":id"].$put = mock(async () =>
+      reply(400, {
+        error: "invalid_request",
+        issues: [
+          { path: ["config", "countries", 0], message: "Countries are two capital letters." },
+        ],
+      }),
+    );
+    renderWithClient(<SourcesSection />, fake);
+    const user = userEvent.setup();
+
+    const form = await openEditForm(user, "TED");
+    await user.type(form.getByLabelText("Name"), "x");
+    await user.click(form.getByRole("button", { name: "Save" }));
+
+    const countries = form.getByLabelText("Countries");
+    await waitFor(() => expect(countries.getAttribute("aria-describedby")).toBeTruthy());
+    const errorId = countries.getAttribute("aria-describedby") ?? "";
+    expect(document.getElementById(errorId)?.textContent).toBe(
+      "Countries are two capital letters.",
+    );
+  });
+
   test("saving without changes sends nothing", async () => {
     const fake = fakeSources(() => [source()]);
     renderWithClient(<SourcesSection />, fake);

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Signal, SignalStrength } from "./signals";
 
-const cpv8 = z.string().regex(/^\d{8}$/);
+const cpv8 = z.string().regex(/^\d{8}$/, "CPV codes are 8 digits.");
 
 export const TenderSourceSchema = z.enum(["ted", "uk_fts", "uk_cf"]);
 export type TenderSource = z.infer<typeof TenderSourceSchema>;
@@ -27,11 +27,19 @@ export const TenderRecordSchema = z.object({
 });
 export type TenderRecord = z.infer<typeof TenderRecordSchema>;
 
-const keywordList = z.array(z.string().trim().min(2).max(60)).max(50);
+const keywordList = z
+  .array(
+    z
+      .string()
+      .trim()
+      .min(2, "Keywords are 2 to 60 characters.")
+      .max(60, "Keywords are 2 to 60 characters."),
+  )
+  .max(50, "At most 50 keywords per language.");
 
 export const TenderSelectionSchema = z.object({
-  roles: z.array(TenderRoleSchema).min(1),
-  cpv: z.array(cpv8).max(50),
+  roles: z.array(TenderRoleSchema).min(1, "Pick at least one role."),
+  cpv: z.array(cpv8).max(50, "At most 50 CPV codes."),
   keywords: z.partialRecord(z.enum(["en", "ro", "el"]), keywordList),
 });
 export type TenderSelection = z.infer<typeof TenderSelectionSchema>;

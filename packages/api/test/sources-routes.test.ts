@@ -97,6 +97,31 @@ describe("source routes", () => {
     expect(bad.status).toBe(400);
   });
 
+  test("a refused config names its issues under config, with the schema's own words", async () => {
+    const ted = (await list()).find((s) => s.kind === "ted");
+    const config = { ...TENDER_SELECTION_DEFAULT, countries: ["RO"] };
+    const send400 = async (changes: Record<string, unknown>) => {
+      const res = await send("PUT", `/sources/${ted?.id}`, { config: { ...config, ...changes } });
+      expect(res.status).toBe(400);
+      return ((await res.json()) as { issues: { path: unknown[]; message: string }[] }).issues;
+    };
+    expect(await send400({ countries: ["ROU"] })).toEqual([
+      expect.objectContaining({
+        path: ["config", "countries", 0],
+        message: "Countries are two capital letters, such as RO.",
+      }),
+    ]);
+    expect(await send400({ cpv: ["7240000"] })).toEqual([
+      expect.objectContaining({ path: ["config", "cpv", 0], message: "CPV codes are 8 digits." }),
+    ]);
+    expect(await send400({ cpv: Array.from({ length: 51 }, () => "72400000") })).toEqual([
+      expect.objectContaining({ path: ["config", "cpv"], message: "At most 50 CPV codes." }),
+    ]);
+    expect(await send400({ roles: [] })).toEqual([
+      expect.objectContaining({ path: ["config", "roles"], message: "Pick at least one role." }),
+    ]);
+  });
+
   test("seeding does not overwrite a user's edits", async () => {
     const yc = (await list()).find((s) => s.kind === "yc");
     await send("PUT", `/sources/${yc?.id}`, { enabled: true, intervalMinutes: 60 });

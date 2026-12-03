@@ -157,7 +157,10 @@ export async function updateSource(
   if (patch.name !== undefined) set.name = patch.name;
   if (patch.config !== undefined) {
     const parsed = SourceConfigSchemas[row.kind as SourceKind].safeParse(patch.config);
-    if (!parsed.success) throw new SourceConfigError(parsed.error.issues);
+    if (!parsed.success)
+      throw new SourceConfigError(
+        parsed.error.issues.map((i) => ({ ...i, path: ["config", ...i.path] })),
+      );
     set.config = parsed.data;
   }
   if (patch.filters !== undefined && !sameJson(patch.filters, row.filters as Filters)) {

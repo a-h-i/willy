@@ -14,6 +14,13 @@ import {
   TextInput,
 } from "../../ui/field";
 import { useProblems } from "../../ui/form-problems";
+import {
+  TENDER_ERROR_KEYS,
+  TenderFields,
+  type TenderState,
+  tenderCandidate,
+  toTenderState,
+} from "./tender-fields";
 
 type Kind = SourceView["kind"];
 
@@ -35,8 +42,7 @@ interface EditState {
   maxNewPerRun: string;
   hnMode: string;
   list: ListConfigState;
-  /** A tender source's stored config, which this form leaves as it is. */
-  tender: unknown;
+  tender: TenderState | null;
   maxTeamSize: string;
   regionsInclude: string;
   regionsExclude: string;
@@ -108,7 +114,10 @@ function toEditState(s: SourceView): EditState {
     maxNewPerRun: String(s.maxNewPerRun),
     hnMode: s.kind === "hn" ? s.config.mode : "show_hn",
     list,
-    tender: s.kind === "ted" || s.kind === "uk_fts" || s.kind === "uk_cf" ? s.config : null,
+    tender:
+      s.kind === "ted" || s.kind === "uk_fts" || s.kind === "uk_cf"
+        ? toTenderState(s.config)
+        : null,
     maxTeamSize: s.filters.maxTeamSize === null ? "" : String(s.filters.maxTeamSize),
     regionsInclude: toCsv(s.filters.regionsInclude),
     regionsExclude: toCsv(s.filters.regionsExclude),
@@ -120,7 +129,9 @@ function toEditState(s: SourceView): EditState {
 function configCandidate(kind: Kind, f: EditState) {
   if (kind === "yc") return {};
   if (kind === "hn") return { mode: f.hnMode };
-  if (kind === "ted" || kind === "uk_fts" || kind === "uk_cf") return f.tender;
+  if ((kind === "ted" || kind === "uk_fts" || kind === "uk_cf") && f.tender) {
+    return tenderCandidate(kind, f.tender);
+  }
   return listConfigCandidate(f.list);
 }
 
@@ -249,6 +260,7 @@ const EDIT_ERROR_KEYS = [
   "maxNewPerRun",
   "config.mode",
   ...LIST_ERROR_KEYS,
+  ...TENDER_ERROR_KEYS,
   "filters.maxTeamSize",
   "filters.maxAgeDays",
   "filters.regionsInclude",
@@ -324,6 +336,15 @@ export function SourceForm({
           errors={problems.fields}
         />
       )}
+      {(source.kind === "ted" || source.kind === "uk_fts" || source.kind === "uk_cf") &&
+        state.tender && (
+          <TenderFields
+            kind={source.kind}
+            value={state.tender}
+            onChange={(tender) => setState((cur) => ({ ...cur, tender }))}
+            errors={problems.fields}
+          />
+        )}
       <FieldGrid>
         <Field label="Max team size" error={problems.fields["filters.maxTeamSize"]}>
           <NumberInput {...text("maxTeamSize")} placeholder="No limit" />

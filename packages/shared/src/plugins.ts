@@ -22,9 +22,9 @@ export const SourceConfigSchemas = {
   }),
   ted: TenderSelectionSchema.extend({
     countries: z
-      .array(z.string().regex(/^[A-Z]{2}$/))
-      .min(1)
-      .max(30),
+      .array(z.string().regex(/^[A-Z]{2}$/, "Countries are two capital letters, such as RO."))
+      .min(1, "Pick at least one country.")
+      .max(30, "At most 30 countries."),
   }),
   uk_fts: TenderSelectionSchema,
   uk_cf: TenderSelectionSchema,
