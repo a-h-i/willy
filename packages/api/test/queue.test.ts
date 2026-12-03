@@ -504,14 +504,14 @@ describe("enqueueOnce", () => {
     expect(await enqueueOnce(db, "wikidata_lookup", { domain: "other.example" }, opts)).toBe(false);
 
     const rows = await db.select().from(jobs);
-    expect(rows).toMatchObject([
-      {
+    expect(rows).toEqual([
+      expect.objectContaining({
         payload: { domain: "loman.example" },
         flowNode: "wikidata",
         companyId: COMPANY,
         createdAt: t,
         status: "queued",
-      },
+      }),
     ]);
   });
 

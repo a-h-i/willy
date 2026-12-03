@@ -102,22 +102,26 @@ describe("lead_lifecycle_manual migration", () => {
 
     await runMigration();
 
-    expect(await leadOf(loman)).toMatchObject({
-      status: "disqualified",
-      statusReason: null,
-      statusAt: DECIDED,
-      userActedAt: DECIDED,
-    });
+    expect(await leadOf(loman)).toEqual(
+      expect.objectContaining({
+        status: "disqualified",
+        statusReason: null,
+        statusAt: DECIDED,
+        userActedAt: DECIDED,
+      }),
+    );
     const history = await historyOf(loman);
     expect(history.map((h) => [h.fromStatus, h.toStatus, h.actor, h.reason, h.at])).toEqual([
       [null, "new", "willy", null, FIRST_SEEN],
       ["new", "disqualified", "user", "too small", DECIDED],
     ]);
-    expect(await leadOf(untouched)).toMatchObject({
-      status: "new",
-      statusAt: FIRST_SEEN,
-      userActedAt: null,
-    });
+    expect(await leadOf(untouched)).toEqual(
+      expect.objectContaining({
+        status: "new",
+        statusAt: FIRST_SEEN,
+        userActedAt: null,
+      }),
+    );
     expect(await historyOf(untouched)).toHaveLength(1);
   });
 
@@ -126,11 +130,13 @@ describe("lead_lifecycle_manual migration", () => {
 
     await runMigration();
 
-    expect(await leadOf(loman)).toMatchObject({
-      status: "do_not_contact",
-      statusAt: DECIDED,
-      userActedAt: DECIDED,
-    });
+    expect(await leadOf(loman)).toEqual(
+      expect.objectContaining({
+        status: "do_not_contact",
+        statusAt: DECIDED,
+        userActedAt: DECIDED,
+      }),
+    );
     expect((await historyOf(loman)).map((h) => [h.toStatus, h.actor, h.at])).toEqual([
       ["new", "willy", FIRST_SEEN],
       ["do_not_contact", "user", DECIDED],
@@ -167,11 +173,13 @@ describe("lead_lifecycle_manual migration", () => {
 
     await runMigration();
 
-    expect(await leadOf(loman)).toMatchObject({
-      status: "contacted",
-      statusAt: later,
-      userActedAt: DECIDED,
-    });
+    expect(await leadOf(loman)).toEqual(
+      expect.objectContaining({
+        status: "contacted",
+        statusAt: later,
+        userActedAt: DECIDED,
+      }),
+    );
     expect(await historyOf(loman)).toHaveLength(2);
   });
 });

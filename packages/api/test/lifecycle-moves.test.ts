@@ -182,12 +182,14 @@ describe("user moves", () => {
       at: at(1).toISOString(),
       by: { id: linda.id, name: "Linda Loman" },
     });
-    expect(await leadOf(loman)).toMatchObject({
-      status: "replied",
-      statusReason: null,
-      statusAt: at(2),
-      userActedAt: at(1),
-    });
+    expect(await leadOf(loman)).toEqual(
+      expect.objectContaining({
+        status: "replied",
+        statusReason: null,
+        statusAt: at(2),
+        userActedAt: at(1),
+      }),
+    );
     expect(await moves(loman)).toEqual([
       [null, "new", "willy"],
       ["new", "ready", "willy"],
@@ -242,7 +244,9 @@ describe("user moves", () => {
       ["talking", "disqualified", "user"],
       ["disqualified", "ready", "user"],
     ]);
-    expect(await leadOf(loman)).toMatchObject({ status: "ready", statusAt: at(6) });
+    expect(await leadOf(loman)).toEqual(
+      expect.objectContaining({ status: "ready", statusAt: at(6) }),
+    );
   });
 
   test("leaving do not contact other than by a reset to ready is refused; setting it again changes nothing and keeps its time", async () => {
@@ -253,7 +257,9 @@ describe("user moves", () => {
     const again = await move(loman, { to: "do_not_contact" }, at(3));
 
     expect(again).toEqual(first);
-    expect(await leadOf(loman)).toMatchObject({ status: "do_not_contact", statusAt: at(1) });
+    expect(await leadOf(loman)).toEqual(
+      expect.objectContaining({ status: "do_not_contact", statusAt: at(1) }),
+    );
     expect(await moves(loman)).toHaveLength(2);
     expect((await eventsOf(loman)).map((e) => e.kind)).toEqual(["do_not_contact"]);
   });
@@ -276,7 +282,9 @@ describe("user moves", () => {
       services: [{ slug: "ops", name: "Ops audit" }],
     });
     expect(await moves(wagner)).toHaveLength(3);
-    expect(await leadOf(wagner)).toMatchObject({ status: "contacted", statusAt: at(2) });
+    expect(await leadOf(wagner)).toEqual(
+      expect.objectContaining({ status: "contacted", statusAt: at(2) }),
+    );
   });
 
   test("a move with a stale expectedFrom is refused with the current status", async () => {
@@ -288,7 +296,9 @@ describe("user moves", () => {
 
     await expect(refused).rejects.toThrow(StatusConflictError);
     await expect(refused).rejects.toMatchObject({ current: "contacted" });
-    expect(await leadOf(loman)).toMatchObject({ status: "contacted", statusAt: at(1) });
+    expect(await leadOf(loman)).toEqual(
+      expect.objectContaining({ status: "contacted", statusAt: at(1) }),
+    );
   });
 
   test("a do-not-contact lead with a stale expectedFrom answers do_not_contact_permanent", async () => {
@@ -320,8 +330,12 @@ describe("user moves", () => {
     ).rejects.toMatchObject({ current: "contacted" });
     await move(happy, { to: "disqualified", expectedFrom: "new" }, at(3));
 
-    expect(await leadOf(loman)).toMatchObject({ status: "disqualified", statusAt: at(2) });
-    expect(await leadOf(wagner)).toMatchObject({ status: "disqualified", statusAt: at(2) });
+    expect(await leadOf(loman)).toEqual(
+      expect.objectContaining({ status: "disqualified", statusAt: at(2) }),
+    );
+    expect(await leadOf(wagner)).toEqual(
+      expect.objectContaining({ status: "disqualified", statusAt: at(2) }),
+    );
   });
 
   test("two moves of one lead at once: one lands, the other is a status conflict", async () => {
@@ -357,7 +371,9 @@ describe("user moves", () => {
 
     await fitted(loman, mail, 80, at(2));
 
-    expect(await leadOf(loman)).toMatchObject({ status: "contacted", statusAt: at(1), score: 80 });
+    expect(await leadOf(loman)).toEqual(
+      expect.objectContaining({ status: "contacted", statusAt: at(1), score: 80 }),
+    );
     expect(await moves(loman)).toHaveLength(2);
   });
 
@@ -379,7 +395,9 @@ describe("user moves", () => {
     holder.release();
     await Promise.all([holder.done, moving, refreshing]);
 
-    expect(await leadOf(loman)).toMatchObject({ status: "disqualified", rankedAt: at(2) });
+    expect(await leadOf(loman)).toEqual(
+      expect.objectContaining({ status: "disqualified", rankedAt: at(2) }),
+    );
     expect(await moves(loman)).toEqual([
       [null, "new", "willy"],
       ["new", "ready", "willy"],
@@ -412,11 +430,13 @@ describe("user moves", () => {
 
     await fitted(loman, mail, 40, at(3));
 
-    expect(await leadOf(loman)).toMatchObject({
-      status: "new",
-      statusReason: "below_cutoff",
-      statusAt: at(3),
-    });
+    expect(await leadOf(loman)).toEqual(
+      expect.objectContaining({
+        status: "new",
+        statusReason: "below_cutoff",
+        statusAt: at(3),
+      }),
+    );
     expect((await moves(loman)).at(-1)).toEqual(["ready", "new", "willy"]);
   });
 });

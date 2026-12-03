@@ -91,10 +91,10 @@ describe("sweepAttachments", () => {
       failed: 0,
     });
     expect(store.keys()).toEqual([]);
-    expect(await row(a.id)).toMatchObject({ purgeAttemptedAt: at(MINUTE) });
+    expect(await row(a.id)).toEqual(expect.objectContaining({ purgeAttemptedAt: at(MINUTE) }));
 
     await sweepAttachments(db, store, at(11 * MINUTE), issues);
-    expect(await row(a.id)).toMatchObject({ purgeAttemptedAt: at(11 * MINUTE) });
+    expect(await row(a.id)).toEqual(expect.objectContaining({ purgeAttemptedAt: at(11 * MINUTE) }));
 
     await sweepAttachments(db, store, at(11 * MINUTE + 1), issues);
     expect(await row(a.id)).toBeUndefined();
@@ -125,7 +125,9 @@ describe("sweepAttachments", () => {
 
     await sweepAttachments(db, store, at(3 * MINUTE), issues);
     expect(store.keys()).toEqual([]);
-    expect(await row(inside.id)).toMatchObject({ purgeAttemptedAt: at(3 * MINUTE) });
+    expect(await row(inside.id)).toEqual(
+      expect.objectContaining({ purgeAttemptedAt: at(3 * MINUTE) }),
+    );
   });
 
   test("rows that keep failing do not stop newer rows from being purged", async () => {
@@ -186,7 +188,7 @@ describe("sweepAttachments", () => {
       failed: 1,
     });
 
-    expect(await row(first.id)).toMatchObject({ purgeAttemptedAt: t });
+    expect(await row(first.id)).toEqual(expect.objectContaining({ purgeAttemptedAt: t }));
     expect(await row(second.id)).toMatchObject({ purgeAttemptedAt: null });
     expect(store.keys()).toHaveLength(2);
     expect(recorded).toMatchObject([{ kind: "sweep:attachments", count: 1 }]);
@@ -232,8 +234,8 @@ describe("sweepAttachments", () => {
 
     expect(await sweepAttachments(db, store, t, issues)).toEqual({ deleted: 0, failed: 2 });
 
-    expect(await row(a.id)).toMatchObject({ purgeAttemptedAt: t });
-    expect(await row(b.id)).toMatchObject({ purgeAttemptedAt: t });
+    expect(await row(a.id)).toEqual(expect.objectContaining({ purgeAttemptedAt: t }));
+    expect(await row(b.id)).toEqual(expect.objectContaining({ purgeAttemptedAt: t }));
     expect(store.keys()).toHaveLength(2);
     expect(recorded).toEqual([
       {

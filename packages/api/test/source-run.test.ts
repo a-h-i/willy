@@ -136,22 +136,26 @@ describe("source run applier", () => {
       cand("Beta", "beta.io"),
     ]);
 
-    expect(run).toMatchObject({
-      sourceId: src,
-      found: 2,
-      dropped: 0,
-      created: 2,
-      merged: 0,
-      dropReasons: {},
-      finishedAt: t,
-    });
-    expect(await company("acme.com")).toMatchObject({
-      name: "Acme",
-      firstSeenAt: t,
-      lastSeenAt: t,
-      enrichRequestedAt: t,
-      lastEnrichedAt: null,
-    });
+    expect(run).toEqual(
+      expect.objectContaining({
+        sourceId: src,
+        found: 2,
+        dropped: 0,
+        created: 2,
+        merged: 0,
+        dropReasons: {},
+        finishedAt: t,
+      }),
+    );
+    expect(await company("acme.com")).toEqual(
+      expect.objectContaining({
+        name: "Acme",
+        firstSeenAt: t,
+        lastSeenAt: t,
+        enrichRequestedAt: t,
+        lastEnrichedAt: null,
+      }),
+    );
     expect(await enrichKeys()).toEqual([
       "enrich:dns:acme.com",
       "enrich:dns:beta.io",
@@ -199,7 +203,9 @@ describe("source run applier", () => {
 
     const runs = await db.select().from(sourceRuns);
     expect(runs).toHaveLength(1);
-    expect(runs[0]).toMatchObject({ id: run.id, startedAt: started, finishedAt: t, created: 1 });
+    expect(runs[0]).toEqual(
+      expect.objectContaining({ id: run.id, startedAt: started, finishedAt: t, created: 1 }),
+    );
     expect((await company("beta.io"))?.sourceRunId).toBe(run.id);
   });
 
@@ -223,13 +229,15 @@ describe("source run applier", () => {
       .select()
       .from(droppedCandidates)
       .where(eq(droppedCandidates.domain, "big.com"));
-    expect(big).toMatchObject({
-      sourceId: src,
-      reason: "team_too_large",
-      facts: { teamSize: 500 },
-      filterVersion: 1,
-      droppedAt: t,
-    });
+    expect(big).toEqual(
+      expect.objectContaining({
+        sourceId: src,
+        reason: "team_too_large",
+        facts: { teamSize: 500 },
+        filterVersion: 1,
+        droppedAt: t,
+      }),
+    );
     expect(await db.select().from(companies)).toHaveLength(0);
     expect(await enrichKeys()).toEqual([]);
   });
@@ -286,7 +294,7 @@ describe("source run applier", () => {
 
     expect(run).toMatchObject({ found: 1, created: 0, merged: 1 });
     const acme = await company("acme.com");
-    expect(acme).toMatchObject({ name: "Acme", lastSeenAt: t });
+    expect(acme).toEqual(expect.objectContaining({ name: "Acme", lastSeenAt: t }));
     expect(acme?.enrichRequestedAt).not.toEqual(t);
     expect(await enrichKeys()).toEqual([]);
     const links = await db.select().from(companySources);

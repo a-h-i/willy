@@ -238,14 +238,16 @@ describe("facts flow: the site tier", () => {
       "leader:willy loman",
       "team_size:50",
     ]);
-    expect(byKey["headquarters:pt"]).toMatchObject({
-      type: "headquarters",
-      strength: "strong",
-      url: ABOUT,
-      jobId: null,
-      observedAt: t,
-      value: { country: "PT", city: "Lisbon", provider: "site", sources: [ABOUT] },
-    });
+    expect(byKey["headquarters:pt"]).toEqual(
+      expect.objectContaining({
+        type: "headquarters",
+        strength: "strong",
+        url: ABOUT,
+        jobId: null,
+        observedAt: t,
+        value: { country: "PT", city: "Lisbon", provider: "site", sources: [ABOUT] },
+      }),
+    );
     expect(byKey["team_size:50"]?.value).toEqual({
       count: 50,
       min: 11,
@@ -270,7 +272,7 @@ describe("facts flow: the site tier", () => {
       .where(and(eq(enrichSteps.companyId, loman.id), eq(enrichSteps.step, "facts")));
     expect(stamp?.completedAt).toEqual(t);
     const [site] = await db.select().from(flowResults).where(eq(flowResults.companyId, loman.id));
-    expect(site).toMatchObject({ node: "site", jobId: null, landedAt: t });
+    expect(site).toEqual(expect.objectContaining({ node: "site", jobId: null, landedAt: t }));
     expect(await missingKinds(db, loman.id)).toEqual([]);
   });
 
@@ -600,16 +602,18 @@ describe("facts flow: the search step", () => {
     expect(pages.filter((p) => p.source === "site").map((p) => p.url)).toEqual([ABOUT]);
     const found = pages.filter((p) => p.source === "search");
     expect(found).toHaveLength(10);
-    expect(found[0]).toMatchObject({
-      url: "https://dir0.example/loman",
-      kind: "search",
-      purpose: "company",
-      title: "About https://dir0.example/loman",
-      snippet: "Loman Brothers at https://dir0.example/loman",
-      text: "Loman Brothers employs 85 people. https://dir0.example/loman",
-      score: 0.5,
-      fetchedAt: at(1),
-    });
+    expect(found[0]).toEqual(
+      expect.objectContaining({
+        url: "https://dir0.example/loman",
+        kind: "search",
+        purpose: "company",
+        title: "About https://dir0.example/loman",
+        snippet: "Loman Brothers at https://dir0.example/loman",
+        text: "Loman Brothers employs 85 people. https://dir0.example/loman",
+        score: 0.5,
+        fetchedAt: at(1),
+      }),
+    );
     const [stamp] = await db
       .select()
       .from(enrichSteps)
@@ -619,7 +623,7 @@ describe("facts flow: the search step", () => {
       .select()
       .from(flowResults)
       .where(and(eq(flowResults.companyId, loman.id), eq(flowResults.node, "search")));
-    expect(row).toMatchObject({ data: { pages: 10 }, jobId, landedAt: at(1) });
+    expect(row).toEqual(expect.objectContaining({ data: { pages: 10 }, jobId, landedAt: at(1) }));
 
     const twelve = Array.from({ length: 12 }, (_, i) => hit(`https://new${i}.example/`));
     const stored = await db.transaction((tx) =>
@@ -1299,7 +1303,7 @@ describe("facts flow: a failing follow-up", () => {
       .select()
       .from(flowResults)
       .where(and(eq(flowResults.companyId, loman.id), eq(flowResults.node, "wikidata")));
-    expect(row).toMatchObject({ jobId, landedAt: at(1) });
+    expect(row).toEqual(expect.objectContaining({ jobId, landedAt: at(1) }));
     expect(await keysOf(loman.id)).toEqual(["team_size:12"]);
     expect(await db.select().from(issues)).toMatchObject([
       {

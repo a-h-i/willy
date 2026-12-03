@@ -70,20 +70,22 @@ describe("POST /workers/session", () => {
       expiresAt: later(120_000).toISOString(),
     });
     const [row] = await sessionsOf(db, id);
-    expect(row).toMatchObject({
-      id: body.sessionId as string,
-      protocolVersion: 1,
-      instance: IDENTIFY.instance,
-      buildVersion: IDENTIFY.buildVersion,
-      capabilities: IDENTIFY.capabilities,
-      lanes: IDENTIFY.lanes,
-      prompts: IDENTIFY.prompts,
-      createdAt: T,
-      lastHeartbeatAt: T,
-      expiresAt: later(120_000),
-      endedAt: null,
-      endReason: null,
-    });
+    expect(row).toEqual(
+      expect.objectContaining({
+        id: body.sessionId as string,
+        protocolVersion: 1,
+        instance: IDENTIFY.instance,
+        buildVersion: IDENTIFY.buildVersion,
+        capabilities: IDENTIFY.capabilities,
+        lanes: IDENTIFY.lanes,
+        prompts: IDENTIFY.prompts,
+        createdAt: T,
+        lastHeartbeatAt: T,
+        expiresAt: later(120_000),
+        endedAt: null,
+        endReason: null,
+      }),
+    );
     const [worker] = await db.select().from(workers).where(eq(workers.id, id));
     expect(worker?.lastSeenAt).toEqual(T);
   });
@@ -190,13 +192,13 @@ describe("DELETE /workers/session/{id}", () => {
     const sessionId = await opened(app, token);
     clock.now = later(5_000);
     expect((await close(app, token, sessionId)).status).toBe(204);
-    expect(await sessionsOf(db, id)).toMatchObject([
-      { id: sessionId, endedAt: later(5_000), endReason: "closed" },
+    expect(await sessionsOf(db, id)).toEqual([
+      expect.objectContaining({ id: sessionId, endedAt: later(5_000), endReason: "closed" }),
     ]);
     clock.now = later(9_000);
     expect((await close(app, token, sessionId)).status).toBe(204);
-    expect(await sessionsOf(db, id)).toMatchObject([
-      { id: sessionId, endedAt: later(5_000), endReason: "closed" },
+    expect(await sessionsOf(db, id)).toEqual([
+      expect.objectContaining({ id: sessionId, endedAt: later(5_000), endReason: "closed" }),
     ]);
   });
 
@@ -236,9 +238,9 @@ describe("revoking a worker token", () => {
     await opened(app, b.token);
     clock.now = later(10_000);
     expect((await app.request(`/workers/${a.id}/revoke`, { method: "POST" })).status).toBe(204);
-    expect(await sessionsOf(db, a.id)).toMatchObject([
-      { endedAt: later(10_000), endReason: "revoked" },
-      { endedAt: later(10_000), endReason: "revoked" },
+    expect(await sessionsOf(db, a.id)).toEqual([
+      expect.objectContaining({ endedAt: later(10_000), endReason: "revoked" }),
+      expect.objectContaining({ endedAt: later(10_000), endReason: "revoked" }),
     ]);
     expect(await liveSessionsOf(db, b.id)).toHaveLength(1);
     expect((await identify(app, a.token)).status).toBe(401);

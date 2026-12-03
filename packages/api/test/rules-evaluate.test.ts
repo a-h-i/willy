@@ -238,12 +238,14 @@ describe("evaluateCompany", () => {
 
     await evaluate(loman.id);
 
-    expect(await leadOf(loman.id)).toMatchObject({
-      status: "disqualified",
-      statusAt: decidedAt,
-      userActedAt: decidedAt,
-      rulesEvaluatedAt: t,
-    });
+    expect(await leadOf(loman.id)).toEqual(
+      expect.objectContaining({
+        status: "disqualified",
+        statusAt: decidedAt,
+        userActedAt: decidedAt,
+        rulesEvaluatedAt: t,
+      }),
+    );
   });
 });
 

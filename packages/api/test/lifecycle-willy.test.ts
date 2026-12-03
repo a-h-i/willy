@@ -194,22 +194,26 @@ describe("willy's lead status", () => {
 
     const [created] = await db.select().from(companies);
     if (!created) throw new Error("company not created");
-    expect(await leadOf(created.id)).toMatchObject({
-      status: "new",
-      statusReason: null,
-      statusAt: t,
-      userActedAt: null,
-    });
+    expect(await leadOf(created.id)).toEqual(
+      expect.objectContaining({
+        status: "new",
+        statusReason: null,
+        statusAt: t,
+        userActedAt: null,
+      }),
+    );
     const history = await historyOf(created.id);
     expect(history).toHaveLength(1);
-    expect(history[0]).toMatchObject({
-      fromStatus: null,
-      toStatus: "new",
-      actor: "willy",
-      reason: null,
-      verdict: null,
-      at: t,
-    });
+    expect(history[0]).toEqual(
+      expect.objectContaining({
+        fromStatus: null,
+        toStatus: "new",
+        actor: "willy",
+        reason: null,
+        verdict: null,
+        at: t,
+      }),
+    );
   });
 
   test("a company evaluated before it had a lead gets its lead and first history row once", async () => {
@@ -219,7 +223,7 @@ describe("willy's lead status", () => {
     await db.transaction((tx) => evaluateCompany(tx, loman, t));
     await db.transaction((tx) => evaluateCompany(tx, loman, later));
 
-    expect(await leadOf(loman)).toMatchObject({ status: "new", statusAt: t });
+    expect(await leadOf(loman)).toEqual(expect.objectContaining({ status: "new", statusAt: t }));
     expect(await moves(loman)).toEqual([[null, "new", "willy", null]]);
     expect((await historyOf(loman))[0]?.at).toEqual(t);
   });
@@ -230,11 +234,13 @@ describe("willy's lead status", () => {
 
     await fitted(loman, serviceId, 80, later);
 
-    expect(await leadOf(loman)).toMatchObject({
-      status: "ready",
-      statusReason: null,
-      statusAt: later,
-    });
+    expect(await leadOf(loman)).toEqual(
+      expect.objectContaining({
+        status: "ready",
+        statusReason: null,
+        statusAt: later,
+      }),
+    );
     const history = await historyOf(loman);
     expect(history.map((h) => [h.fromStatus, h.toStatus, h.actor, h.verdict])).toEqual([
       [null, "new", "willy", null],
@@ -254,11 +260,13 @@ describe("willy's lead status", () => {
 
     await fitted(loman, serviceId, 40, later);
 
-    expect(await leadOf(loman)).toMatchObject({
-      status: "new",
-      statusReason: "below_cutoff",
-      statusAt: later,
-    });
+    expect(await leadOf(loman)).toEqual(
+      expect.objectContaining({
+        status: "new",
+        statusReason: "below_cutoff",
+        statusAt: later,
+      }),
+    );
     expect(await moves(loman)).toEqual([
       [null, "new", "willy", null],
       ["new", "ready", "willy", null],
@@ -270,15 +278,19 @@ describe("willy's lead status", () => {
   test("a verdict change on new writes no history row", async () => {
     const serviceId = await createService();
     const loman = await company("loman.example");
-    expect(await leadOf(loman)).toMatchObject({ status: "new", statusReason: null, statusAt: t });
+    expect(await leadOf(loman)).toEqual(
+      expect.objectContaining({ status: "new", statusReason: null, statusAt: t }),
+    );
 
     await fitted(loman, serviceId, 40, later);
 
-    expect(await leadOf(loman)).toMatchObject({
-      status: "new",
-      statusReason: "below_cutoff",
-      statusAt: later,
-    });
+    expect(await leadOf(loman)).toEqual(
+      expect.objectContaining({
+        status: "new",
+        statusReason: "below_cutoff",
+        statusAt: later,
+      }),
+    );
     expect(await moves(loman)).toEqual([[null, "new", "willy", null]]);
   });
 
@@ -289,7 +301,9 @@ describe("willy's lead status", () => {
 
     await db.transaction((tx) => refreshLead(tx, loman, later));
 
-    expect(await leadOf(loman)).toMatchObject({ status: "ready", statusAt: t, rankedAt: later });
+    expect(await leadOf(loman)).toEqual(
+      expect.objectContaining({ status: "ready", statusAt: t, rankedAt: later }),
+    );
     expect(await historyOf(loman)).toHaveLength(2);
   });
 
@@ -331,12 +345,14 @@ describe("willy's moves of a lead a user moved", () => {
 
     await fitted(loman, serviceId, 40, refit);
 
-    expect(await leadOf(loman)).toMatchObject({
-      status: "new",
-      statusReason: "below_cutoff",
-      statusAt: refit,
-      userActedAt: later,
-    });
+    expect(await leadOf(loman)).toEqual(
+      expect.objectContaining({
+        status: "new",
+        statusReason: "below_cutoff",
+        statusAt: refit,
+        userActedAt: later,
+      }),
+    );
     expect(await moves(loman)).toEqual([
       [null, "new", "willy", null],
       ["new", "ready", "user", null],
@@ -349,7 +365,9 @@ describe("willy's moves of a lead a user moved", () => {
     const loman = await company("loman.example");
     await userMove(loman, "ready");
     await fitted(loman, serviceId, 40, new Date(later.getTime() + HOUR));
-    expect(await leadOf(loman)).toMatchObject({ status: "new", userActedAt: later });
+    expect(await leadOf(loman)).toEqual(
+      expect.objectContaining({ status: "new", userActedAt: later }),
+    );
 
     await fitted(loman, serviceId, 85, new Date(later.getTime() + 2 * HOUR));
 
@@ -369,7 +387,9 @@ describe("willy's moves of a lead a user moved", () => {
 
     await fitted(loman, serviceId, 90, new Date(later.getTime() + HOUR));
 
-    expect(await leadOf(loman)).toMatchObject({ status: "cold", statusAt: later });
+    expect(await leadOf(loman)).toEqual(
+      expect.objectContaining({ status: "cold", statusAt: later }),
+    );
     expect((await moves(loman)).at(-1)).toEqual(["new", "cold", "user", null]);
   });
 

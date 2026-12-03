@@ -52,23 +52,27 @@ describe("lead_lifecycle_start migration", () => {
 
     await runMigration();
 
-    expect(await leadOf(loman)).toMatchObject({
-      status: "new",
-      statusReason: null,
-      statusAt: FIRST_SEEN_MS,
-      userActedAt: null,
-      rankedAt: null,
-    });
+    expect(await leadOf(loman)).toEqual(
+      expect.objectContaining({
+        status: "new",
+        statusReason: null,
+        statusAt: FIRST_SEEN_MS,
+        userActedAt: null,
+        rankedAt: null,
+      }),
+    );
     const history = await historyOf(loman);
     expect(history).toHaveLength(1);
-    expect(history[0]).toMatchObject({
-      fromStatus: null,
-      toStatus: "new",
-      actor: "willy",
-      reason: null,
-      verdict: null,
-      at: FIRST_SEEN_MS,
-    });
+    expect(history[0]).toEqual(
+      expect.objectContaining({
+        fromStatus: null,
+        toStatus: "new",
+        actor: "willy",
+        reason: null,
+        verdict: null,
+        at: FIRST_SEEN_MS,
+      }),
+    );
   });
 
   test("an existing lead row ends with status_at equal to its company's first_seen_at in milliseconds and a null ranked_at", async () => {
@@ -82,12 +86,14 @@ describe("lead_lifecycle_start migration", () => {
 
     await runMigration();
 
-    expect(await leadOf(loman)).toMatchObject({
-      status: "new",
-      statusAt: FIRST_SEEN_MS,
-      rankedAt: null,
-      score: 72,
-    });
+    expect(await leadOf(loman)).toEqual(
+      expect.objectContaining({
+        status: "new",
+        statusAt: FIRST_SEEN_MS,
+        rankedAt: null,
+        score: 72,
+      }),
+    );
     const [exact] = await db.execute<{ same: boolean }>(sql`
       SELECT l.status_at = date_trunc('milliseconds', c.first_seen_at) AS same
       FROM leads l JOIN companies c ON c.id = l.company_id`);
@@ -107,12 +113,16 @@ describe("lead_lifecycle_start migration", () => {
 
     await runMigration();
 
-    expect(await leadOf(biff)).toMatchObject({
-      status: "ready",
-      statusAt: RANKED,
-      rankedAt: RANKED,
-    });
-    expect(await leadOf(loman)).toMatchObject({ status: "new", statusAt: FIRST_SEEN_MS });
+    expect(await leadOf(biff)).toEqual(
+      expect.objectContaining({
+        status: "ready",
+        statusAt: RANKED,
+        rankedAt: RANKED,
+      }),
+    );
+    expect(await leadOf(loman)).toEqual(
+      expect.objectContaining({ status: "new", statusAt: FIRST_SEEN_MS }),
+    );
     expect(await historyOf(biff)).toHaveLength(1);
     expect(await historyOf(loman)).toHaveLength(1);
   });

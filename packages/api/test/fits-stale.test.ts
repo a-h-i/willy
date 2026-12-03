@@ -249,7 +249,7 @@ describe("stale fits", () => {
 
     const [old, refit, ...rest] = await fitsOf(loman.id);
     expect(rest).toEqual([]);
-    expect(old).toMatchObject({ staleAt: at(HOUR), supersededAt: at(4 * HOUR) });
+    expect(old).toEqual(expect.objectContaining({ staleAt: at(HOUR), supersededAt: at(4 * HOUR) }));
     expect(refit).toMatchObject({ staleAt: null, supersededAt: null });
   });
 
@@ -309,11 +309,13 @@ describe("stale fits", () => {
     expect(await sweep(at(3 * HOUR))).toBe(1);
 
     expect(await queuedFor()).toEqual([loman.id]);
-    expect(await leadOf(loman.id)).toMatchObject({
-      status: "ready",
-      userActedAt: t,
-      fitsCheckedAt: at(3 * HOUR),
-    });
+    expect(await leadOf(loman.id)).toEqual(
+      expect.objectContaining({
+        status: "ready",
+        userActedAt: t,
+        fitsCheckedAt: at(3 * HOUR),
+      }),
+    );
   });
 
   test("a hand-moved cold lead never contacted gets its refit and is stamped", async () => {
@@ -325,10 +327,12 @@ describe("stale fits", () => {
     expect(await sweep(at(3 * HOUR))).toBe(1);
 
     expect(await queuedFor()).toEqual([loman.id]);
-    expect(await leadOf(loman.id)).toMatchObject({
-      status: "cold",
-      fitsCheckedAt: at(3 * HOUR),
-    });
+    expect(await leadOf(loman.id)).toEqual(
+      expect.objectContaining({
+        status: "cold",
+        fitsCheckedAt: at(3 * HOUR),
+      }),
+    );
   });
 
   test("a lead that reached contacted and is now cold gets none", async () => {
@@ -386,7 +390,7 @@ describe("stale fits", () => {
 
     const [first, refit, ...rest] = await fitsOf(loman.id);
     expect(rest).toEqual([]);
-    expect(first).toMatchObject({ id: old?.id, supersededAt: at(2 * MINUTE) });
+    expect(first).toEqual(expect.objectContaining({ id: old?.id, supersededAt: at(2 * MINUTE) }));
     expect(refit?.supersededAt).toBeNull();
   });
 
@@ -398,7 +402,9 @@ describe("stale fits", () => {
 
     await runFit(at(2 * MINUTE));
 
-    expect(await leadOf(loman.id)).toMatchObject({ status: "ready", statusAt: at(2 * MINUTE) });
+    expect(await leadOf(loman.id)).toEqual(
+      expect.objectContaining({ status: "ready", statusAt: at(2 * MINUTE) }),
+    );
   });
 
   test("two changed merges inside the settle hour cost one refit", async () => {

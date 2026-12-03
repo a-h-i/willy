@@ -86,8 +86,8 @@ describe("enrichment appliers", () => {
       },
     );
 
-    expect(await signalsOf(acme.id)).toMatchObject([
-      {
+    expect(await signalsOf(acme.id)).toEqual([
+      expect.objectContaining({
         step: "http",
         type: "tech",
         value: { name: "Next.js" },
@@ -95,7 +95,7 @@ describe("enrichment appliers", () => {
         strength: "medium",
         observedAt: new Date(OBSERVED),
         jobId,
-      },
+      }),
     ]);
     const [row] = await db.select().from(companies).where(eq(companies.id, acme.id));
     expect(row?.lastEnrichedAt).toEqual(t);
@@ -314,8 +314,12 @@ describe("enrichment appliers", () => {
     await runStep("enrich_dns", { domain: "acme.com" }, { signals: [mx(t1)] });
 
     const after = await signalsOf(acme.id);
-    expect(after).toMatchObject([
-      { key: "mx_provider:google", firstSeenAt: new Date(t0), observedAt: new Date(t1) },
+    expect(after).toEqual([
+      expect.objectContaining({
+        key: "mx_provider:google",
+        firstSeenAt: new Date(t0),
+        observedAt: new Date(t1),
+      }),
     ]);
     expect(before?.key).toBe("mx_provider:google");
     expect(after[0]?.id).not.toBe(before?.id);
@@ -368,8 +372,11 @@ describe("enrichment appliers", () => {
     t = new Date("2026-12-03T10:00:00Z");
     await runStep("enrich_jobs", payload, { signals: [post("2026-12-03T09:00:00.000Z")] });
 
-    expect(await signalsOf(acme.id)).toMatchObject([
-      { key: "job_post:greenhouse|platform engineer|", firstSeenAt: new Date(OBSERVED) },
+    expect(await signalsOf(acme.id)).toEqual([
+      expect.objectContaining({
+        key: "job_post:greenhouse|platform engineer|",
+        firstSeenAt: new Date(OBSERVED),
+      }),
     ]);
   });
 

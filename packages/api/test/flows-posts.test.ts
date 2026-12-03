@@ -243,19 +243,21 @@ describe("posts flow: the merge", () => {
       Array.from({ length: 20 }, (_, i) => `https://loman.example/blog/${i + 1}`).sort(),
     );
     const first = posts.find((p) => p.url.endsWith("/blog/1"));
-    expect(first).toMatchObject({
-      step: "posts",
-      key: "post:https://loman.example/blog/1",
-      jobId,
-      evidence: "Text of post 1",
-      observedAt: at(-1),
-      value: {
-        platform: "blog",
-        title: "Post 1",
-        role: "company",
-        publishedAt: at(-1).toISOString(),
-      },
-    });
+    expect(first).toEqual(
+      expect.objectContaining({
+        step: "posts",
+        key: "post:https://loman.example/blog/1",
+        jobId,
+        evidence: "Text of post 1",
+        observedAt: at(-1),
+        value: {
+          platform: "blog",
+          title: "Post 1",
+          role: "company",
+          publishedAt: at(-1).toISOString(),
+        },
+      }),
+    );
     expect(await stamp(loman.id)).toEqual(at(1));
     const [row] = await db.select().from(flowResults).where(eq(flowResults.node, "feeds"));
     expect(PostsNodeDataSchema.parse(row?.data).items).toHaveLength(30);
@@ -353,10 +355,12 @@ describe("posts flow: the merge", () => {
       .select()
       .from(signalFirstSeen)
       .where(eq(signalFirstSeen.companyId, loman.id));
-    expect(seen).toMatchObject({
-      key: "post:https://loman.example/blog/200",
-      firstSeenAt: at(-200),
-    });
+    expect(seen).toEqual(
+      expect.objectContaining({
+        key: "post:https://loman.example/blog/200",
+        firstSeenAt: at(-200),
+      }),
+    );
   });
 
   test("a changed posts merge marks a prospect's fit stale, and a same re-merge does not", async () => {
@@ -445,10 +449,8 @@ describe("posts flow: the merge", () => {
     await completeFeeds([item(-400)], at(1));
 
     const [post] = await postSignals(loman.id);
-    expect(post).toMatchObject({
-      observedAt: at(1),
-      value: { publishedAt: at(1).toISOString() },
-    });
+    expect(post?.observedAt).toEqual(at(1));
+    expect(post).toMatchObject({ value: { publishedAt: at(1).toISOString() } });
   });
 
   test("a future-dated post re-merged later is unchanged and marks no fit stale", async () => {

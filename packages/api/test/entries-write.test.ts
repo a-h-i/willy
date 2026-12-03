@@ -399,16 +399,18 @@ describe("uploads", () => {
       uploadUrl: `memory://PUT/leads/${id}/${upload.id}?expiresInSeconds=600`,
       expiresAt: new Date(t.getTime() + 10 * MINUTE).toISOString(),
     });
-    expect(await attachmentRow(upload.id)).toMatchObject({
-      companyId: id,
-      entryId: null,
-      uploadedBy: setup.user.id,
-      filename: "notes",
-      contentType: "application/octet-stream",
-      sizeBytes: 42,
-      createdAt: t,
-      deletedAt: null,
-    });
+    expect(await attachmentRow(upload.id)).toEqual(
+      expect.objectContaining({
+        companyId: id,
+        entryId: null,
+        uploadedBy: setup.user.id,
+        filename: "notes",
+        contentType: "application/octet-stream",
+        sizeBytes: 42,
+        createdAt: t,
+        deletedAt: null,
+      }),
+    );
   });
 
   test("the object key never contains the file name", async () => {
@@ -473,13 +475,15 @@ describe("deleting an entry", () => {
     expect((await del(`/leads/${id}/entries/${written.id}`)).status).toBe(204);
     await eventually(() => !store.keys().includes(key));
     await eventually(async () => (await attachmentRow(a))?.purgeAttemptedAt !== null);
-    expect(await attachmentRow(a)).toMatchObject({ entryId: null, deletedAt: clock });
+    expect(await attachmentRow(a)).toEqual(
+      expect.objectContaining({ entryId: null, deletedAt: clock }),
+    );
 
     store.put(key, 1_000);
     const atExpiry = new Date(t.getTime() + 11 * MINUTE);
     expect(await purgeAttachments(db, store, [a], atExpiry)).toEqual({ deleted: 1, failed: 0 });
     expect(store.keys()).toEqual([]);
-    expect(await attachmentRow(a)).toMatchObject({ purgeAttemptedAt: atExpiry });
+    expect(await attachmentRow(a)).toEqual(expect.objectContaining({ purgeAttemptedAt: atExpiry }));
 
     store.put(key, 1_000);
     const after = new Date(atExpiry.getTime() + 1);
@@ -511,7 +515,7 @@ describe("deleting an entry", () => {
     store.failing = true;
     const later = new Date(t.getTime() + 20 * MINUTE);
     expect(await purgeAttachments(db, store, [a], later)).toEqual({ deleted: 0, failed: 1 });
-    expect(await attachmentRow(a)).toMatchObject({ purgeAttemptedAt: later });
+    expect(await attachmentRow(a)).toEqual(expect.objectContaining({ purgeAttemptedAt: later }));
     store.failing = false;
     expect(await purgeAttachments(db, store, [a], later)).toEqual({ deleted: 1, failed: 0 });
     expect(await attachmentRow(a)).toBeUndefined();
@@ -533,7 +537,9 @@ describe("deleting an entry", () => {
     const later = new Date(t.getTime() + 20 * MINUTE);
     expect(await purgeAttachments(db, picky, ids, later)).toEqual({ deleted: 1, failed: 1 });
     expect(await attachmentRow(freed)).toBeUndefined();
-    expect(await attachmentRow(stuck)).toMatchObject({ purgeAttemptedAt: later });
+    expect(await attachmentRow(stuck)).toEqual(
+      expect.objectContaining({ purgeAttemptedAt: later }),
+    );
     expect(store.keys()).toEqual([stuckKey]);
   });
 
@@ -548,7 +554,9 @@ describe("deleting an entry", () => {
     expect((await del(`/leads/${id}/entries/${written.id}`)).status).toBe(204);
     expect(await entryCount()).toBe(0);
     await eventually(async () => (await attachmentRow(a))?.purgeAttemptedAt !== null);
-    expect(await attachmentRow(a)).toMatchObject({ entryId: null, deletedAt: clock });
+    expect(await attachmentRow(a)).toEqual(
+      expect.objectContaining({ entryId: null, deletedAt: clock }),
+    );
     expect(store.keys()).toEqual([objectKey(id, a)]);
     await eventually(() =>
       logs.records().some((r) => r.level === 50 && r.msg === "attachment objects not deleted"),
@@ -562,7 +570,9 @@ describe("deleting an entry", () => {
     store.hanging = true;
     const res = await del(`/leads/${id}/entries/${written.id}`);
     expect(res.status).toBe(204);
-    expect(await attachmentRow(a)).toMatchObject({ entryId: null, deletedAt: t });
+    expect(await attachmentRow(a)).toEqual(
+      expect.objectContaining({ entryId: null, deletedAt: t }),
+    );
   });
 
   test("deleting the newest entry moves last_entry_at back to the previous one, and to null after the last", async () => {

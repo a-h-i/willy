@@ -237,7 +237,9 @@ describe("setFlag", () => {
     const before = await shown(c.id);
     await setFlag(db, c.id, MX_KEY, true, now);
     const [event] = await eventsOf(c.id);
-    expect(event).toMatchObject({ kind: "flag", signalKey: MX_KEY, createdAt: now });
+    expect(event).toEqual(
+      expect.objectContaining({ kind: "flag", signalKey: MX_KEY, createdAt: now }),
+    );
     expect(event?.context).toEqual(before);
     expect(event?.context).toMatchObject({
       score: 80,
@@ -452,12 +454,14 @@ describe("re-qualify resets a lead", () => {
       skipped: [],
     });
 
-    expect(await leadOf(c.id)).toMatchObject({
-      status: "new",
-      statusReason: null,
-      statusAt: later(2),
-      userActedAt: now,
-    });
+    expect(await leadOf(c.id)).toEqual(
+      expect.objectContaining({
+        status: "new",
+        statusReason: null,
+        statusAt: later(2),
+        userActedAt: now,
+      }),
+    );
     expect((await historyOf(c.id)).at(-1)).toEqual({
       from: "talking",
       to: "new",
@@ -512,7 +516,9 @@ describe("re-qualify resets a lead", () => {
         queued: 1,
         skipped: [],
       });
-      expect(await leadOf(c.id)).toMatchObject({ status: "new", statusAt: later(1) });
+      expect(await leadOf(c.id)).toEqual(
+        expect.objectContaining({ status: "new", statusAt: later(1) }),
+      );
       expect((await historyOf(c.id)).at(-1)).toMatchObject({ to: "new", reset: true });
       expect(await isProspect(c.id)).toBe(true);
     }
@@ -530,7 +536,7 @@ describe("re-qualify resets a lead", () => {
     });
 
     expect(await historyOf(c.id)).toEqual(before);
-    expect(await leadOf(c.id)).toMatchObject({ status: "cold", statusAt: now });
+    expect(await leadOf(c.id)).toEqual(expect.objectContaining({ status: "cold", statusAt: now }));
   });
 
   test("a reset with its service's rules disqualifying writes nothing", async () => {
@@ -558,7 +564,9 @@ describe("a user move back to ready", () => {
 
     expect(row).toMatchObject({ from: "contacted", to: "ready", reset: true });
     expect((await historyOf(c.id)).at(-1)).toMatchObject({ to: "ready", reset: true, userId });
-    expect(await leadOf(c.id)).toMatchObject({ status: "ready", statusAt: later(1) });
+    expect(await leadOf(c.id)).toEqual(
+      expect.objectContaining({ status: "ready", statusAt: later(1) }),
+    );
     expect(await isProspect(c.id)).toBe(true);
     const [job, ...rest] = await fitJobs();
     expect(rest).toEqual([]);
