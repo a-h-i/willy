@@ -1,9 +1,10 @@
 import { POSTS_NODES } from "@willy/shared";
 import { type Logger, silentLogger } from "@willy/shared/log";
-import { asc, eq, type SQL, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, type SQL, sql } from "drizzle-orm";
 import { lockCompany } from "../companies/lock";
 import type { Db } from "../db/client";
 import { companies, companyPages, fits, flowResults, jobs, signals } from "../db/schema";
+import { countMerge } from "../flows/merge";
 import { type IssueRecorder, noIssues, recordSweepFailure } from "../issues/record";
 import type { Tx } from "../jobs/queue";
 import { requestReevaluation } from "../reevaluation/mark";
@@ -146,15 +147,26 @@ async function sweepCompany(
     WHERE ${inCompanyPosts}
       AND EXISTS (SELECT 1 FROM jsonb_array_elements(${itemsOf}) AS i(item)
         WHERE ${oldItem(sql`i.item`, cutoff)})`);
-  await tx
-    .delete(companyPages)
-    .where(sql`${companyPages.companyId} = ${companyId} AND ${oldPage(cutoff)}`);
+  const oldPages = await tx
+    .select({ url: companyPages.url })
+    .from(companyPages)
+    .where(sql`${companyPages.companyId} = ${companyId} AND ${oldPage(cutoff)}`)
+    .orderBy(asc(companyPages.url))
+    .for("update");
+  if (oldPages.length > 0) {
+    await tx.delete(companyPages).where(
+      and(
+        eq(companyPages.companyId, companyId),
+        inArray(
+          companyPages.url,
+          oldPages.map((p) => p.url),
+        ),
+      ),
+    );
+  }
   const n = gone?.n ?? 0;
   if (n > 0) {
-    await tx
-      .update(companies)
-      .set({ mergeSeq: sql`${companies.mergeSeq} + 1` })
-      .where(eq(companies.id, companyId));
+    await countMerge(tx, companyId);
     await requestReevaluation(tx, companyId, now, { logger });
   }
   return n;

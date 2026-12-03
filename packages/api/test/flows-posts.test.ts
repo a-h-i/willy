@@ -20,9 +20,18 @@ import { feedUrls, mergePosts, postsQuery } from "../src/flows/posts";
 import { noIssues } from "../src/issues/record";
 import { enqueue, fail } from "../src/jobs/queue";
 import { buildDossier } from "../src/qualify/dossier";
+import { requestReevaluation } from "../src/reevaluation/mark";
 import { putLeadSettings } from "../src/settings/repo";
 import { createWorkerToken } from "../src/workers/tokens";
-import { ACTIVATED_AT, claimFor, completeJob, insertFit, resetDb, testDb } from "./helpers";
+import {
+  ACTIVATED_AT,
+  claimFor,
+  completeJob,
+  drainReevaluations,
+  insertFit,
+  resetDb,
+  testDb,
+} from "./helpers";
 
 let db: Db;
 let workerId: string;
@@ -50,7 +59,7 @@ async function companyRow(id: string) {
   return row;
 }
 
-/** Queues, claims and completes an `enrich_pages` job for the domain with these feed links and founders. */
+/** Queues, claims and completes an `enrich_pages` job for the domain with these feed links and founders, then runs the re-evaluation. */
 async function completePages(
   domain: string,
   now: Date,
@@ -73,6 +82,7 @@ async function completePages(
     feeds,
   };
   expect(await completeJob(db, job, result, { now })).toBe("ok");
+  await drainReevaluations(db, now);
 }
 
 const feedJobs = () => db.select().from(jobs).where(eq(jobs.type, "feed_fetch"));
@@ -92,17 +102,19 @@ async function claimStep(type: "feed_fetch" | "hn_search", now: Date) {
   return job;
 }
 
-/** Claims and completes the queued `feed_fetch` step with these items. */
+/** Claims and completes the queued `feed_fetch` step with these items, then runs the re-evaluation. */
 async function completeFeeds(items: PostItem[], now: Date) {
   const job = await claimStep("feed_fetch", now);
   expect(await completeJob(db, job, { items }, { now })).toBe("ok");
+  await drainReevaluations(db, now);
   return job.id;
 }
 
-/** Claims and completes the queued `hn_search` step with these stories. */
+/** Claims and completes the queued `hn_search` step with these stories, then runs the re-evaluation. */
 async function completeHn(stories: PostItem[], now: Date) {
   const job = await claimStep("hn_search", now);
   expect(await completeJob(db, job, { stories }, { now })).toBe("ok");
+  await drainReevaluations(db, now);
   return job.id;
 }
 
@@ -394,6 +406,7 @@ describe("posts flow: the merge", () => {
       model: "qwen3:32b",
       promptVersion: "qualify-v1",
       createdAt: t,
+      mergeSeq: (await companyRow(loman.id)).mergeSeq,
     });
     const seq = (await companyRow(loman.id)).mergeSeq;
 
@@ -407,7 +420,7 @@ describe("posts flow: the merge", () => {
     expect((await companyRow(loman.id)).mergeSeq).toBe(seq + 1);
   });
 
-  test("a feeds landing whose merge fails leaves the posts step unstamped", async () => {
+  test("a feeds landing whose posts merge fails leaves posts unstamped; a later pass that merges stamps it", async () => {
     const loman = await createCompany();
     await completePages("loman.example", t);
     await db.execute(sql`CREATE OR REPLACE FUNCTION willy_test_fault() RETURNS trigger
@@ -421,6 +434,12 @@ describe("posts flow: the merge", () => {
       await db.execute(sql`DROP TRIGGER IF EXISTS willy_test_fault ON signals`);
       await db.execute(sql`DROP FUNCTION IF EXISTS willy_test_fault()`);
     }
+
+    await db.transaction((tx) => requestReevaluation(tx, loman.id, at(2), { merge: true }));
+    await drainReevaluations(db, at(2));
+
+    expect(await stamp(loman.id)).toEqual(at(1));
+    expect((await postSignals(loman.id)).map((p) => p.url)).toEqual([item(1).url]);
   });
 
   test("a feeds step that fails every attempt leaves the stored posts as they were", async () => {
@@ -504,6 +523,7 @@ async function completePostsSearch(
   if (!job) throw new Error("posts search not claimed");
   const results = hits.map((h) => ({ ...h, text: null, score: 0.5 }));
   expect(await completeJob(db, job, { results, credits: 1 }, { now })).toBe("ok");
+  await drainReevaluations(db, now);
 }
 
 const hit = (n: number, fields: Partial<{ title: string; snippet: string }> = {}) => ({

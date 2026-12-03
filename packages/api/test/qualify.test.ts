@@ -32,7 +32,6 @@ import { issueRecorder } from "../src/issues/record";
 import { enqueue, JobValidationError, release } from "../src/jobs/queue";
 import { enqueueFit, HIGH_PRIORITY } from "../src/qualify/enqueue";
 import { promptHashOf } from "../src/qualify/snapshot";
-import { markFitsStale } from "../src/qualify/stale";
 import { isSettled, sweepSettledFits } from "../src/qualify/sweep";
 import { requestReevaluation } from "../src/reevaluation/mark";
 import { evaluateCompany } from "../src/rules/evaluate";
@@ -1220,10 +1219,10 @@ describe("fit triggers", () => {
     const loman = await enrichedCompany();
     await sweep();
     await runFit({});
-    await db.transaction(async (tx) => {
-      await tx.select().from(companies).where(eq(companies.id, loman.id)).for("update");
-      await markFitsStale(tx, loman.id, at(HOUR_MS));
-    });
+    await db
+      .update(fits)
+      .set({ staleAt: at(HOUR_MS) })
+      .where(eq(fits.companyId, loman.id));
 
     expect(await sweep(at(2 * HOUR_MS))).toBe(1);
 

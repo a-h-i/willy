@@ -24,8 +24,7 @@ import {
   truncate,
   type WikidataLookupResult,
 } from "@willy/shared";
-import { and, asc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
-import { lockCompany } from "../companies/lock";
+import { and, asc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import {
   companies,
   companyPages,
@@ -35,15 +34,12 @@ import {
   workerSessions,
   workers,
 } from "../db/schema";
-import { evaluateOrDefer, replaceSignals, stampStep } from "../enrich/appliers";
+import { stampStep, writeSignals } from "../enrich/appliers";
 import type { ApplyContext } from "../jobs/appliers";
 import type { DbOrTx, Tx } from "../jobs/queue";
 import { recordFactsFound } from "../metrics";
-import { markFitsStale } from "../qualify/stale";
 import { getLlmSettings } from "../settings/repo";
-import { followUp } from "./follow-up";
-import { canonical, type StoredSignal, updateProvenance } from "./merge";
-import { mergePosts } from "./posts";
+import { canonical, countMerge, type StoredSignal, stampLanded, updateProvenance } from "./merge";
 import { loadResults, putResult } from "./results";
 import { enqueueStep } from "./steps";
 
@@ -122,14 +118,8 @@ function siteFindings(org: OrgData): unknown[] {
   return out;
 }
 
-/** Lands the `site` tier from the organization data the pages step stored, under the company row lock, and re-merges the company's facts. */
-export async function landSite(
-  tx: Tx,
-  company: FactsCompany,
-  now: Date,
-  ctx: ApplyContext,
-): Promise<void> {
-  if (!(await lockCompany(tx, company.id))) return;
+/** Stores the `site` tier from the organization data the pages step stored; the re-evaluation pass merges it. */
+export async function landSite(tx: Tx, company: { id: string }, now: Date): Promise<void> {
   const [row] = await tx
     .select({ siteData: companies.siteData })
     .from(companies)
@@ -140,8 +130,6 @@ export async function landSite(
     .flatMap(accepted)
     .slice(0, MAX_FINDINGS);
   await putResult(tx, company.id, "site", { findings }, null, now);
-  ctx.logger.debug({ domain: company.domain, node: "site" }, "facts landed");
-  await mergeFacts(tx, company, now, ctx);
 }
 
 /** The web search for a company: its name without double quotes, cut to 200 chars, quoted, then its domain and what to look for. */
@@ -324,7 +312,7 @@ function publishedOf(value: string | undefined): Date | null {
   return Number.isNaN(at.getTime()) || year < 1 || year > 9999 ? null : at;
 }
 
-/** Replaces the company's search pages of this purpose with the results off its own site, at most 10, under the company row lock; a URL stored as a site page keeps the site row. Returns the number stored. */
+/** Replaces the company's search pages of this purpose with the results off its own site, at most 10, locking the page rows it deletes or meets in URL order; a URL stored as a site page keeps the site row. Returns the number stored. */
 export async function landSearch(
   tx: Tx,
   company: FactsCompany,
@@ -334,16 +322,6 @@ export async function landSearch(
   now: Date,
   ctx: ApplyContext,
 ): Promise<number> {
-  await lockCompany(tx, company.id);
-  await tx
-    .delete(companyPages)
-    .where(
-      and(
-        eq(companyPages.companyId, company.id),
-        eq(companyPages.source, "search"),
-        eq(companyPages.purpose, purpose),
-      ),
-    );
   const pages = results
     .filter((r) => !onSite(r.url, company.domain))
     .slice(0, MAX_SEARCH_PAGES)
@@ -359,7 +337,31 @@ export async function landSearch(
       score: r.score,
       publishedAt: publishedOf(r.publishedAt),
       fetchedAt: now,
-    }));
+    }))
+    .sort((a, b) => (a.url < b.url ? -1 : a.url > b.url ? 1 : 0));
+  const ours = and(eq(companyPages.source, "search"), eq(companyPages.purpose, purpose));
+  const met =
+    pages.length === 0
+      ? ours
+      : or(
+          ours,
+          inArray(
+            companyPages.url,
+            pages.map((p) => p.url),
+          ),
+        );
+  const locked = await tx
+    .select({ url: companyPages.url, ours: sql<boolean>`${ours}` })
+    .from(companyPages)
+    .where(and(eq(companyPages.companyId, company.id), met))
+    .orderBy(asc(companyPages.url))
+    .for("update");
+  const gone = locked.filter((p) => p.ours).map((p) => p.url);
+  if (gone.length > 0) {
+    await tx
+      .delete(companyPages)
+      .where(and(eq(companyPages.companyId, company.id), inArray(companyPages.url, gone)));
+  }
   const stored =
     pages.length === 0
       ? []
@@ -368,9 +370,7 @@ export async function landSearch(
           .values(pages)
           .onConflictDoNothing({ target: [companyPages.companyId, companyPages.url] })
           .returning({ url: companyPages.url });
-  if (purpose === "company" && (await stampStep(tx, company.id, "search", now))) {
-    await evaluateOrDefer(tx, company, now, ctx);
-  }
+  if (purpose === "company") await stampStep(tx, company.id, "search", now);
   ctx.logger.debug(
     { domain: company.domain, purpose, pages: stored.length, jobId },
     "search landed",
@@ -468,33 +468,22 @@ function storedAsSignal(s: StoredSignal): FactSignal {
   } as FactSignal;
 }
 
-/** The leaders' names and roles, folded and sorted, to tell a change of leaders. */
-function leaderSet(list: { type: string; value: unknown }[]): string {
-  return canonical(
-    list
-      .filter((s) => s.type === "leader")
-      .map((s) => {
-        const { name, role } = s.value as { name: string; role: string };
-        return `${name.trim().replace(/\s+/g, " ").toLowerCase()}|${role}`;
-      })
-      .sort(),
-  );
-}
-
 /** A fact signal's type and value without its provenance. */
 function identity(type: string, value: unknown): string {
   const { provider: _p, sources: _s, ...rest } = value as Record<string, unknown>;
   return canonical([type, rest]);
 }
 
-/** Re-merges the company's `facts` signals from its stored tier results: a changed value replaces them and marks the fits stale, and a change of leaders re-merges the posts in a savepoint of its own; a changed source updates them in place; stamps `facts` either way. */
+/** Re-merges the company's `facts` signals from its stored tier results, under the pass's company lock: a changed value replaces them, moves `last_enriched_at` and counts a merge; a changed source updates them in place; stamps `facts` at its newest tier landing. */
 export async function mergeFacts(
   tx: Tx,
   company: FactsCompany,
   now: Date,
   ctx: ApplyContext,
 ): Promise<"changed" | "provenance" | "same"> {
-  const rows = (await loadResults(tx, company.id, FACTS_TIERS)).map((r) => {
+  const landed = await loadResults(tx, company.id, FACTS_TIERS);
+  if (landed.length === 0) return "same";
+  const rows = landed.map((r) => {
     const parsed = FactsNodeDataSchema.safeParse(r.data);
     return {
       tier: r.node as FactsProviderName,
@@ -535,22 +524,18 @@ export async function mergeFacts(
       return !s || identity(s.type, s.value) !== identity(m.type, m.value);
     });
   if (changed) {
-    await replaceSignals(tx, company, "facts", merged, null, now, ctx, jobIds);
+    await writeSignals(tx, company, "facts", merged, null, now, jobIds);
+    await stampLanded(tx, company.id, "facts", FACTS_TIERS);
+    await countMerge(tx, company.id);
     const found = merged.filter((m) => !storedByKey.has(signalKey(m)));
     ctx.afterCommit(() => {
       for (const f of found) recordFactsFound(f.type, f.value.provider);
     });
-    await markFitsStale(tx, company.id, now);
-    if (leaderSet(stored) !== leaderSet(merged)) {
-      await followUp(tx, ctx, { domain: company.domain, step: "posts" }, async (sp, spCtx) => {
-        await mergePosts(sp, company, now, spCtx);
-      });
-    }
     ctx.logger.debug({ domain: company.domain, outcome: "changed" }, "facts merged");
     return "changed";
   }
   const outcome = (await updateProvenance(tx, merged, stored, jobIds)) ? "provenance" : "same";
-  if (await stampStep(tx, company.id, "facts", now)) await evaluateOrDefer(tx, company, now, ctx);
+  await stampLanded(tx, company.id, "facts", FACTS_TIERS);
   ctx.logger.debug({ domain: company.domain, outcome }, "facts merged");
   return outcome;
 }

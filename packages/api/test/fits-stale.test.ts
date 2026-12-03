@@ -2,23 +2,27 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { type QualifyFitPayload, type Rule, type Signal, signalKey } from "@willy/shared";
 import { silentLogger } from "@willy/shared/log";
 import { and, asc, eq, isNull } from "drizzle-orm";
+import { lockCompany } from "../src/companies/lock";
 import type { Db } from "../src/db/client";
 import { companies, fits, jobs, leads, services, signalFirstSeen, signals } from "../src/db/schema";
-import { mergeFacts } from "../src/flows/facts";
 import { putResult } from "../src/flows/results";
 import { enqueueStep } from "../src/flows/steps";
 import { noIssues } from "../src/issues/record";
 import { requalifyLead } from "../src/leads/actions";
 import { transitionLead } from "../src/leads/lifecycle";
-import { markFitsStale } from "../src/qualify/stale";
 import { sweepSettledFits } from "../src/qualify/sweep";
+import { requestReevaluation } from "../src/reevaluation/mark";
+import { reevaluateCompany } from "../src/reevaluation/pass";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { createWorkerToken } from "../src/workers/tokens";
 import {
   ACTIVATED_AT,
   claimFor,
   completeJob,
+  drainReevaluations,
+  heldTransaction,
   insertFit,
+  lockWaits,
   resetDb,
   seedUser,
   testDb,
@@ -99,9 +103,14 @@ async function enrichedCompany(domain = "loman.example"): Promise<Company> {
   return row;
 }
 
-/** A current fit for the company, checked at `checkedAt`. */
+/** A current fit for the company judged on its current merge, checked at `checkedAt`. */
 async function fitted(companyId: string, serviceId: string, checkedAt = t) {
+  const [company] = await db
+    .select({ mergeSeq: companies.mergeSeq })
+    .from(companies)
+    .where(eq(companies.id, companyId));
   await insertFit(db, {
+    mergeSeq: company?.mergeSeq ?? 0,
     companyId,
     serviceId,
     score: 72,
@@ -116,10 +125,13 @@ async function fitted(companyId: string, serviceId: string, checkedAt = t) {
   await db.update(leads).set({ fitsCheckedAt: checkedAt }).where(eq(leads.companyId, companyId));
 }
 
-/** Lands a wikidata result with this team size under the company lock and re-merges the facts. */
-function land(company: Company, count: number, now: Date) {
+const mergeSeqOf = async (companyId: string) =>
+  (await db.select({ n: companies.mergeSeq }).from(companies).where(eq(companies.id, companyId)))[0]
+    ?.n ?? 0;
+
+/** Stores a wikidata result with this team size and marks the company for a merge, as a landing does. */
+function store(company: Company, count: number, now: Date) {
   return db.transaction(async (tx) => {
-    await tx.select().from(companies).where(eq(companies.id, company.id)).for("update");
     const finding = {
       kind: "team_size" as const,
       value: { count },
@@ -127,8 +139,16 @@ function land(company: Company, count: number, now: Date) {
       jobId: null,
     };
     await putResult(tx, company.id, "wikidata", { findings: [finding] }, null, now);
-    return mergeFacts(tx, company, now, ctx);
+    await requestReevaluation(tx, company.id, now, { merge: true });
   });
+}
+
+/** Lands a wikidata result with this team size and runs the pass; "changed" when the merge counted. */
+async function land(company: Company, count: number, now: Date) {
+  const before = await mergeSeqOf(company.id);
+  await store(company, count, now);
+  await drainReevaluations(db, now);
+  return (await mergeSeqOf(company.id)) > before ? "changed" : "same";
 }
 
 function move(companyId: string, to: "ready" | "cold" | "contacted", now = t) {
@@ -245,7 +265,7 @@ describe("stale fits", () => {
     expect(await sweep(at(4 * HOUR))).toBe(0);
     expect((await leadOf(loman.id)).fitsCheckedAt).toEqual(at(3 * HOUR));
 
-    await db.transaction((tx) => markFitsStale(tx, loman.id, at(5 * HOUR)));
+    expect(await land(loman, 90, at(5 * HOUR))).toBe("changed");
     expect(await sweep(at(6 * HOUR))).toBe(0);
     expect((await leadOf(loman.id)).fitsCheckedAt).toEqual(at(6 * HOUR));
     expect(await fitJobs()).toHaveLength(1);
@@ -410,6 +430,44 @@ describe("stale fits", () => {
     expect(facts.map((s) => s.value)).toMatchObject([{ count: 90 }]);
   });
 
+  test("a changed merge makes a prospect's fit stale after the pass; a fit landing during the merge is stale too", async () => {
+    const loman = await enrichedCompany();
+    const biff = await enrichedCompany("biff.example");
+    await fitted(loman.id, mail);
+    await sweep(t);
+    const job = await claimFit(t);
+    await store(loman, 85, at(10 * MINUTE));
+    await store(biff, 85, at(10 * MINUTE));
+    expect((await currentFit(loman.id))?.staleAt).toBeNull();
+
+    await drainReevaluations(db, at(10 * MINUTE));
+    expect((await currentFit(loman.id))?.staleAt).toEqual(at(10 * MINUTE));
+
+    await store(biff, 90, at(15 * MINUTE));
+    const pass = await heldTransaction(db, async (tx) => {
+      await lockCompany(tx, biff.id);
+      await reevaluateCompany(tx, biff.id, at(15 * MINUTE), ctx);
+    });
+    const landing = completeJob(
+      db,
+      job,
+      {
+        output: {
+          rationale: [{ text: "Uses Google mail.", citations: ["s1"] }],
+          disqualifiers: [],
+          score: 72,
+        },
+      },
+      { now: at(20 * MINUTE) },
+    );
+    await lockWaits(db, 1, landing);
+    pass.release();
+    await pass.done;
+
+    expect(await landing).toBe("ok");
+    expect((await currentFit(biff.id))?.staleAt).toEqual(at(20 * MINUTE));
+  });
+
   test("a fit leased across a changed merge lands stale and is redone by the next sweep", async () => {
     const loman = await enrichedCompany();
     await sweep(t);
@@ -439,7 +497,10 @@ describe("stale fits", () => {
     for (let i = 0; i < 51; i++) {
       const c = await enrichedCompany(`a${String(i).padStart(2, "0")}.example`);
       await fitted(c.id, mail, at(-HOUR));
-      await db.transaction((tx) => markFitsStale(tx, c.id, at(-30 * MINUTE)));
+      await db
+        .update(fits)
+        .set({ staleAt: at(-30 * MINUTE) })
+        .where(eq(fits.companyId, c.id));
       stale.push(c);
     }
     const newcomer = await enrichedCompany("zz.example");

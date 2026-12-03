@@ -437,6 +437,7 @@ describe("post retention", () => {
 
     const [, outcome] = await Promise.all([swept, landed]);
     expect(outcome).toBe("ok");
+    await drainReevaluations(db, t);
     expect(await postUrls(loman.id)).toEqual([fresh]);
   });
 
@@ -472,6 +473,7 @@ describe("post retention", () => {
 
     const old = postUrl("loman.example", "old");
     expect(await completeJob(db, step, { items: [item(old, at(-40))] }, { now: t })).toBe("ok");
+    await drainReevaluations(db, t);
 
     expect(await postUrls(loman.id)).toEqual([]);
     expect((await currentFits(loman.id)).map((f) => f.staleAt)).toEqual([null]);

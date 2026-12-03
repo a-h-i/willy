@@ -403,11 +403,15 @@ export async function whileCompanyHeld(
   }
 }
 
-/** Runs re-evaluation rounds at `now` until one passes no company; returns the passes run. */
-export async function drainReevaluations(db: Db, now: Date): Promise<number> {
+/** Runs re-evaluation rounds at `now` until one passes no company, recording Issues to `issues`; returns the passes run. */
+export async function drainReevaluations(
+  db: Db,
+  now: Date,
+  issues: IssueRecorder = noIssues,
+): Promise<number> {
   let passes = 0;
   for (;;) {
-    const { passed } = await reevaluateRound(db, now, { logger: silentLogger, issues: noIssues });
+    const { passed } = await reevaluateRound(db, now, { logger: silentLogger, issues });
     if (passed === 0) return passes;
     passes += passed;
   }

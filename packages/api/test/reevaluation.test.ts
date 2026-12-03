@@ -10,10 +10,12 @@ import {
   issues,
   leads,
   reevaluations,
+  ruleResults,
   services,
   signalFirstSeen,
   signals,
 } from "../src/db/schema";
+import { putResult } from "../src/flows/results";
 import { type IssueRecorder, issueRecorder } from "../src/issues/record";
 import type { ApplyContext } from "../src/jobs/appliers";
 import { ensureLead } from "../src/leads/lifecycle";
@@ -258,6 +260,55 @@ describe("the mark and the pass", () => {
       { key: "fresh", at: at(3) },
       { key: "seen", at: t },
     ]);
+  });
+});
+
+describe("the merges in the pass", () => {
+  test("a merge that throws records one Issue naming the company and the merge, and the posts merge, the rules and done still run", async () => {
+    await createService();
+    const loman = await createCompany();
+    const post = {
+      url: "https://loman.example/blog/1",
+      title: "A post",
+      text: "Text",
+      publishedAt: at(-60).toISOString(),
+      platform: "blog",
+      companyFeed: true,
+    };
+    const finding = {
+      kind: "team_size",
+      value: { count: 12 },
+      sources: [{ url: "https://www.wikidata.org/wiki/Q4242" }],
+      jobId: null,
+    };
+    await db.transaction(async (tx) => {
+      await putResult(tx, loman.id, "wikidata", { findings: [finding] }, null, t);
+      await putResult(tx, loman.id, "feeds", { items: [post] }, null, t);
+      await requestReevaluation(tx, loman.id, t, { merge: true });
+    });
+    await db.execute(sql`CREATE FUNCTION willy_test_fault() RETURNS trigger
+      LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'facts merge broke'; END $$`);
+    await db.execute(sql`CREATE TRIGGER willy_test_fault BEFORE INSERT ON signals
+      FOR EACH ROW WHEN (NEW.step = 'facts') EXECUTE FUNCTION willy_test_fault()`);
+    try {
+      expect(await round(at(1))).toEqual({ passed: 1, failed: 0 });
+    } finally {
+      await db.execute(sql`DROP TRIGGER willy_test_fault ON signals`);
+      await db.execute(sql`DROP FUNCTION willy_test_fault()`);
+    }
+
+    expect(await db.select().from(issues)).toMatchObject([
+      { kind: "merge_failed", detail: { domain: "loman.example", merge: "facts" }, count: 1 },
+    ]);
+    const steps = await db
+      .select({ step: signals.step, key: signals.key })
+      .from(signals)
+      .where(eq(signals.companyId, loman.id));
+    expect(steps).toEqual([{ step: "posts", key: `post:${post.url}` }]);
+    expect(
+      await db.select().from(ruleResults).where(eq(ruleResults.companyId, loman.id)),
+    ).toHaveLength(1);
+    expect(await markRow(loman.id)).toMatchObject({ requested: 1, done: 1 });
   });
 });
 

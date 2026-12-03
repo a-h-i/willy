@@ -1,22 +1,22 @@
 import {
   acceptExtract,
   type Capability,
+  FACTS_TIERS,
   FindingSchema,
   type FlowNode,
   JOBS,
   type JobType,
+  POSTS_NODES,
   truncate,
 } from "@willy/shared";
 import { and, asc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
-import { lockCompany } from "../companies/lock";
 import { companies, companyPages } from "../db/schema";
-import { evaluateOrDefer, stampStep } from "../enrich/appliers";
 import type { AppliedJob, Applier, ApplyContext } from "../jobs/appliers";
 import { type DbOrTx, enqueueOnce, type StepJob, stripNul, type Tx } from "../jobs/queue";
-import { acceptWikidata, landSearch, mergeFacts, missingKinds, queueSearchReaders } from "./facts";
+import { requestReevaluation } from "../reevaluation/mark";
+import { acceptWikidata, landSearch, missingKinds, queueSearchReaders } from "./facts";
 import { followUp } from "./follow-up";
-import { mergePosts } from "./posts";
 import { putResult } from "./results";
 
 interface StepCompany {
@@ -28,8 +28,8 @@ interface StepCompany {
 interface StepNode {
   /** The step's own write: its accepted result. */
   store(tx: Tx, company: StepCompany, job: AppliedJob, now: Date, ctx: ApplyContext): Promise<void>;
-  /** What the landing triggers, inside a savepoint. */
-  next(sp: Tx, company: StepCompany, job: AppliedJob, now: Date, ctx: ApplyContext): Promise<void>;
+  /** What the landing queues, inside a savepoint. */
+  next?(sp: Tx, company: StepCompany, job: AppliedJob, now: Date, ctx: ApplyContext): Promise<void>;
 }
 
 /** Facts nodes answered by a model, whose findings `prepareStep` accepts before the completion. */
@@ -39,11 +39,14 @@ const MODEL_NODES: ReadonlySet<string> = new Set<FlowNode>([
   "search-gemini",
 ]);
 
+/** Nodes whose landing the pass merges into the company's facts or posts signals. */
+const MERGED_NODES: ReadonlySet<FlowNode> = new Set<FlowNode>([...FACTS_TIERS, ...POSTS_NODES]);
+
 const PreparedFindingsSchema = z.array(FindingSchema);
 const MAX_FINDINGS = 20;
 const MAX_POST_ITEMS = 30;
 
-/** A facts node answered by a model: stores the findings `prepareStep` accepted under its own name, then re-merges. */
+/** A facts node answered by a model: stores the findings `prepareStep` accepted under its own name. */
 function modelNode(node: FlowNode): StepNode {
   return {
     async store(tx, company, job, now) {
@@ -51,17 +54,8 @@ function modelNode(node: FlowNode): StepNode {
       const findings = parsed.success ? parsed.data.slice(0, MAX_FINDINGS) : [];
       await putResult(tx, company.id, node, { findings }, job.id, now);
     },
-    async next(sp, company, _job, now, ctx) {
-      await mergeFacts(sp, company, now, ctx);
-    },
   };
 }
-
-/** Merges the company's posts, then stamps the posts step and evaluates its rules the first time. */
-const mergeAndStampPosts: StepNode["next"] = async (sp, company, _job, now, ctx) => {
-  await mergePosts(sp, company, now, ctx);
-  if (await stampStep(sp, company.id, "posts", now)) await evaluateOrDefer(sp, company, now, ctx);
-};
 
 const NODES: Partial<Record<FlowNode, StepNode>> = {
   wikidata: {
@@ -69,9 +63,6 @@ const NODES: Partial<Record<FlowNode, StepNode>> = {
       const result = JOBS.wikidata_lookup.result.parse(job.result);
       const findings = acceptWikidata(result).map((f) => ({ ...f, jobId: job.id }));
       await putResult(tx, company.id, "wikidata", { findings }, job.id, now);
-    },
-    async next(sp, company, _job, now, ctx) {
-      await mergeFacts(sp, company, now, ctx);
     },
   },
   search: {
@@ -96,14 +87,12 @@ const NODES: Partial<Record<FlowNode, StepNode>> = {
         now,
       );
     },
-    next: mergeAndStampPosts,
   },
   hn: {
     async store(tx, company, job, now) {
       const { stories } = JOBS.hn_search.result.parse(job.result);
       await putResult(tx, company.id, "hn", { items: stories }, job.id, now);
     },
-    next: mergeAndStampPosts,
   },
   search_posts: {
     async store(tx, company, job, now, ctx) {
@@ -130,7 +119,6 @@ const NODES: Partial<Record<FlowNode, StepNode>> = {
       }));
       await putResult(tx, company.id, "search_posts", { items }, job.id, now);
     },
-    next: mergeAndStampPosts,
   },
   pages: modelNode("pages"),
   "search-local": modelNode("search-local"),
@@ -179,20 +167,27 @@ export function enqueueStep(
   });
 }
 
-/** Lands a completed step under its company's row lock: the node's own write, then its follow-up in a savepoint. */
+/** Lands a completed step without locking its company: the node's own write, its follow-up in a savepoint, then the company's re-evaluation mark, asking for a merge after a facts or posts node. */
 export const applyStep: Applier = async (tx, job, now, ctx) => {
   if (job.flowNode === null || job.companyId === null) return;
-  const node = NODES[job.flowNode as FlowNode];
+  const nodeName = job.flowNode as FlowNode;
+  const node = NODES[nodeName];
   if (!node) return;
-  if (!(await lockCompany(tx, job.companyId))) return;
   const [company] = await tx
     .select({ id: companies.id, domain: companies.domain, name: companies.name })
     .from(companies)
     .where(eq(companies.id, job.companyId));
   if (!company) return;
   await node.store(tx, company, job, now, ctx);
-  ctx.logger.debug({ domain: company.domain, node: job.flowNode, jobId: job.id }, "step landed");
-  await followUp(tx, ctx, { domain: company.domain, step: job.flowNode }, (sp, spCtx) =>
-    node.next(sp, company, job, now, spCtx),
-  );
+  ctx.logger.debug({ domain: company.domain, node: nodeName, jobId: job.id }, "step landed");
+  const next = node.next;
+  if (next) {
+    await followUp(tx, ctx, { domain: company.domain, step: nodeName }, (sp, spCtx) =>
+      next(sp, company, job, now, spCtx),
+    );
+  }
+  await requestReevaluation(tx, company.id, now, {
+    merge: MERGED_NODES.has(nodeName),
+    logger: ctx.logger,
+  });
 };

@@ -10,12 +10,11 @@ import {
 } from "@willy/shared";
 import { and, eq } from "drizzle-orm";
 import { companies, signals } from "../db/schema";
-import { evaluateOrDefer, writeSignals } from "../enrich/appliers";
+import { writeSignals } from "../enrich/appliers";
 import type { ApplyContext } from "../jobs/appliers";
 import type { Tx } from "../jobs/queue";
-import { markFitsStale } from "../qualify/stale";
 import { getLeadSettings } from "../settings/repo";
-import { canonical, updateProvenance } from "./merge";
+import { canonical, countMerge, updateProvenance } from "./merge";
 import { loadResults } from "./results";
 import { roleOf } from "./roles";
 import { enqueueStep } from "./steps";
@@ -171,7 +170,7 @@ function toSignal(
   };
 }
 
-/** Re-merges the company's `post` signals from its stored posts nodes and leader signals: a changed key or value replaces them, re-evaluates the rules and marks the fits stale; a changed source updates them in place; never stamps. */
+/** Re-merges the company's `post` signals from its stored posts nodes and leader signals, under the pass's company lock: a changed key or value replaces them, moves `last_enriched_at` and counts a merge; a changed source updates them in place; never stamps. */
 export async function mergePosts(
   tx: Tx,
   company: { id: string; domain: string },
@@ -213,8 +212,7 @@ export async function mergePosts(
     });
   if (changed) {
     await writeSignals(tx, company, "posts", merged, null, now, jobIds);
-    await evaluateOrDefer(tx, company, now, ctx);
-    await markFitsStale(tx, company.id, now);
+    await countMerge(tx, company.id);
     ctx.logger.debug({ domain: company.domain, outcome: "changed" }, "posts merged");
     return "changed";
   }

@@ -1,6 +1,7 @@
+import type { EnrichStep, FlowNode } from "@willy/shared";
 import { type Signal, signalKey } from "@willy/shared";
-import { eq } from "drizzle-orm";
-import { signals } from "../db/schema";
+import { eq, sql } from "drizzle-orm";
+import { companies, enrichSteps, flowResults, signals } from "../db/schema";
 import type { Tx } from "../jobs/queue";
 
 export type StoredSignal = typeof signals.$inferSelect;
@@ -47,4 +48,33 @@ export async function updateProvenance(
     updated = true;
   }
   return updated;
+}
+
+/** Counts a changed merge on the company, which marks fits judged on an earlier one stale at the pass. */
+export async function countMerge(tx: Tx, companyId: string): Promise<void> {
+  await tx
+    .update(companies)
+    .set({ mergeSeq: sql`${companies.mergeSeq} + 1` })
+    .where(eq(companies.id, companyId));
+}
+
+/** Stamps the step at the newest landing of these nodes, never moving its stamp back; no stamp without a landing. */
+export async function stampLanded(
+  tx: Tx,
+  companyId: string,
+  step: EnrichStep,
+  nodes: readonly FlowNode[],
+): Promise<void> {
+  const list = sql.join(
+    nodes.map((n) => sql`${n}`),
+    sql`, `,
+  );
+  await tx.execute(sql`
+    INSERT INTO ${enrichSteps} (company_id, step, completed_at)
+    SELECT ${companyId}, ${step}, max(${flowResults.landedAt})
+    FROM ${flowResults}
+    WHERE ${flowResults.companyId} = ${companyId} AND ${flowResults.node} IN (${list})
+    HAVING max(${flowResults.landedAt}) IS NOT NULL
+    ON CONFLICT (company_id, step) DO UPDATE
+    SET completed_at = greatest(${enrichSteps.completedAt}, excluded.completed_at)`);
 }

@@ -22,6 +22,7 @@ import {
   flowRuns,
   issues,
   jobs,
+  reevaluations,
   ruleResults,
   services,
   settings,
@@ -41,6 +42,7 @@ import { loadResults, putResult } from "../src/flows/results";
 import { type IssueRecorder, issueRecorder, noIssues } from "../src/issues/record";
 import { complete, enqueue } from "../src/jobs/queue";
 import { sweepSettledFits } from "../src/qualify/sweep";
+import { requestReevaluation } from "../src/reevaluation/mark";
 import { STARTER_RULES } from "../src/services/seed";
 import { putLlmSettings } from "../src/settings/repo";
 import { createWorkerToken } from "../src/workers/tokens";
@@ -49,12 +51,14 @@ import {
   applierOf,
   claimFor,
   completeJob,
+  drainReevaluations,
   heldTransaction,
   lockWaits,
   resetDb,
   sessionFor,
   testApp,
   testDb,
+  whileCompanyHeld,
   workerApi,
 } from "./helpers";
 
@@ -136,7 +140,7 @@ const pagesResult = (orgData: OrgData[]) => ({
   orgData,
 });
 
-/** Queues, claims and completes an `enrich_pages` job for the domain with this organization data. */
+/** Queues, claims and completes an `enrich_pages` job for the domain with this organization data, then runs the re-evaluation. */
 async function completePages(
   domain: string,
   orgData: OrgData[],
@@ -145,6 +149,7 @@ async function completePages(
 ): Promise<string> {
   const job = await claimPages(domain, now);
   expect(await completeJob(db, job, pagesResult(orgData), { now, issues: recorder })).toBe("ok");
+  await drainReevaluations(db, now, recorder);
   return job.id;
 }
 
@@ -161,7 +166,7 @@ async function claimWikidata(now: Date) {
   return job;
 }
 
-/** Claims and completes the queued `wikidata_lookup` step with this result. */
+/** Claims and completes the queued `wikidata_lookup` step with this result, then runs the re-evaluation. */
 async function completeWikidata(
   result: WikidataLookupResult,
   now: Date,
@@ -169,6 +174,7 @@ async function completeWikidata(
 ): Promise<string> {
   const job = await claimWikidata(now);
   expect(await completeJob(db, job, result, { now, issues: recorder })).toBe("ok");
+  await drainReevaluations(db, now, recorder);
   return job.id;
 }
 
@@ -189,10 +195,11 @@ async function claimSearch(now: Date) {
   return job;
 }
 
-/** Claims and completes the queued `search_tavily` step with these results. */
+/** Claims and completes the queued `search_tavily` step with these results, then runs the re-evaluation. */
 async function completeSearch(results: SearchHit[], now: Date): Promise<string> {
   const job = await claimSearch(now);
   expect(await completeJob(db, job, { results, credits: 1 }, { now })).toBe("ok");
+  await drainReevaluations(db, now);
   return job.id;
 }
 
@@ -445,7 +452,8 @@ describe("facts flow: the site tier", () => {
 
     const later = new Date(t.getTime() + 3_600_000);
     const outcome = await db.transaction(async (tx) => {
-      await landSite(tx, loman, later, ctx);
+      await landSite(tx, loman, later);
+      await mergeFacts(tx, loman, later, ctx);
       return mergeFacts(tx, loman, later, ctx);
     });
 
@@ -592,6 +600,7 @@ describe("facts flow: the wikidata step", () => {
     await gate.done;
 
     expect(await Promise.all([stepDone, pagesDone])).toEqual(["ok", "ok"]);
+    await drainReevaluations(db, t);
     expect(await runStart(loman.id)).toEqual(t);
     expect(await keysOf(loman.id)).toContain("headquarters:us");
   }, 15_000);
@@ -829,6 +838,7 @@ describe("facts flow: the search step", () => {
     ]);
 
     expect(outcomes).toEqual(["ok", "ok"]);
+    await drainReevaluations(db, at(1));
     expect(await keysOf(loman.id)).toEqual(["founded:1949", "headquarters:pt"]);
     const nodes = await db
       .select({ node: flowResults.node })
@@ -862,6 +872,7 @@ describe("facts flow: the pages tier", () => {
     const job = await claimPages(domain, now);
     const result = { ...pagesResult(orgData), pages };
     expect(await completeJob(db, job, result, { now })).toBe("ok");
+    await drainReevaluations(db, now);
   }
 
   const extractJobs = () =>
@@ -888,6 +899,7 @@ describe("facts flow: the pages tier", () => {
     const job = await claimExtract(now);
     const result = { output: answer, provider: "ollama", model: "qwen3:32b" };
     expect(await completeJob(db, job, result, { now })).toBe("ok");
+    await drainReevaluations(db, now);
     return job.id;
   }
 
@@ -1187,6 +1199,7 @@ describe("facts flow: the search readers", () => {
     const job = await claimPages("loman.example", t);
     const result = { ...pagesResult([PT_2019]), pages: [about] };
     expect(await completeJob(db, job, result, { now: t })).toBe("ok");
+    await drainReevaluations(db, t);
     return loman;
   }
 
@@ -1199,6 +1212,7 @@ describe("facts flow: the search readers", () => {
     if (!job) throw new Error(`${node} not claimed`);
     const provider = node === "search-gemini" ? REMOTE : { provider: "ollama", model: "qwen3:32b" };
     expect(await completeJob(db, job, { output: answer, ...provider }, { now })).toBe("ok");
+    await drainReevaluations(db, now);
     return job.id;
   }
 
@@ -1467,6 +1481,177 @@ describe("facts flow: the search readers", () => {
   });
 });
 
+describe("facts flow: landings and the pass", () => {
+  const markOf = async (companyId: string) =>
+    (await db.select().from(reevaluations).where(eq(reevaluations.companyId, companyId)))[0];
+
+  test("a wikidata landing stores its result and marks the company; the facts signals appear after the pass", async () => {
+    const loman = await createCompany("loman.example");
+    await completePages("loman.example", [], t);
+    const step = await claimWikidata(at(1));
+
+    const result = wikidata({ inception: "1949-02-10T00:00:00Z" });
+    expect(await completeJob(db, step, result, { now: at(1) })).toBe("ok");
+
+    const nodes = await db
+      .select({ node: flowResults.node })
+      .from(flowResults)
+      .where(eq(flowResults.companyId, loman.id));
+    expect(nodes.map((n) => n.node).sort()).toEqual(["site", "wikidata"]);
+    expect(await markOf(loman.id)).toMatchObject({ requested: 2, done: 1, mergeAt: 2 });
+    expect(await keysOf(loman.id)).toEqual([]);
+
+    await drainReevaluations(db, at(2));
+    expect(await keysOf(loman.id)).toEqual(["founded:1949"]);
+  });
+
+  test("a changed facts merge bumps merge_seq and moves last_enriched_at; a same-value one does neither", async () => {
+    const loman = await createCompany("loman.example");
+    await completePages("loman.example", [org({ numberOfEmployees: { value: 12 } })], t);
+    const first = await companyRow(loman.id);
+    expect(first.lastEnrichedAt).toEqual(t);
+
+    await completeWikidata(wikidata(), at(1));
+    const same = await companyRow(loman.id);
+    expect([same.mergeSeq, same.lastEnrichedAt]).toEqual([first.mergeSeq, t]);
+
+    await db.transaction(async (tx) => {
+      const finding = {
+        kind: "team_size",
+        value: { count: 40 },
+        sources: [{ url: "https://www.wikidata.org/wiki/Q4242" }],
+        jobId: null,
+      };
+      await putResult(tx, loman.id, "wikidata", { findings: [finding] }, null, at(2));
+      await requestReevaluation(tx, loman.id, at(2), { merge: true });
+    });
+    await drainReevaluations(db, at(2));
+    const changed = await companyRow(loman.id);
+    expect([changed.mergeSeq, changed.lastEnrichedAt]).toEqual([first.mergeSeq + 1, at(2)]);
+  });
+
+  test("a step completion commits while another transaction holds the company", async () => {
+    const loman = await createCompany("loman.example");
+    await completePages("loman.example", [], t);
+    const wiki = await claimWikidata(at(1));
+    const search = await claimSearch(at(1));
+    const [feeds] = await claimFor(db, workerId, [...JOBS.feed_fetch.requires], 1, 60, {
+      now: at(1),
+    });
+    if (!feeds) throw new Error("feeds step not claimed");
+    const outcomes: unknown[] = [];
+    const land = (job: typeof wiki, result: unknown) => async () => {
+      outcomes.push(await completeJob(db, job, result, { now: at(1) }));
+    };
+
+    await whileCompanyHeld(db, loman.id, land(wiki, wikidata({ hqCountry: "US" })));
+    await whileCompanyHeld(
+      db,
+      loman.id,
+      land(search, { results: [hit("https://dir.example/loman")], credits: 1 }),
+    );
+    await whileCompanyHeld(db, loman.id, land(feeds, { items: [] }));
+
+    expect(outcomes).toEqual(["ok", "ok", "ok"]);
+  });
+
+  test("the first search landing settles a rule that checks search", async () => {
+    const noTeamSize: Rule = {
+      id: "no-team-size",
+      label: "No team size known",
+      kind: "signal",
+      filter: 's.type == "team_size"',
+      test: { op: "missing", steps: ["search"] },
+      effect: { points: 10 },
+    };
+    const svc = await createService("quiet", [noTeamSize]);
+    const loman = await createCompany("loman.example");
+    await completePages("loman.example", [], t);
+    const search = await claimSearch(at(1));
+
+    await whileCompanyHeld(db, loman.id, () =>
+      completeJob(
+        db,
+        search,
+        { results: [hit("https://dir.example/loman")], credits: 1 },
+        {
+          now: at(1),
+        },
+      ),
+    );
+    await drainReevaluations(db, at(2));
+
+    const [result] = await db.select().from(ruleResults).where(eq(ruleResults.companyId, loman.id));
+    expect(result).toMatchObject({ serviceId: svc, score: 10 });
+  });
+
+  test("a pass after a dns landing, a fit or a flag leaves facts and posts signals, merge_seq and the facts stamp as they were", async () => {
+    const loman = await createCompany("loman.example");
+    await db.insert(signals).values({
+      companyId: loman.id,
+      step: "posts",
+      type: "post",
+      url: "https://loman.example/blog/1",
+      key: "post:https://loman.example/blog/1",
+      strength: "weak",
+      observedAt: t,
+      value: { platform: "blog", title: "A post", role: "company" },
+    });
+    const snapshot = async () => ({
+      signals: (await db.select().from(signals).where(eq(signals.companyId, loman.id))).map((r) => [
+        r.id,
+        r.key,
+      ]),
+      mergeSeq: (await companyRow(loman.id)).mergeSeq,
+      stamps: await db.select().from(enrichSteps).where(eq(enrichSteps.companyId, loman.id)),
+    });
+    const before = await snapshot();
+
+    await db.transaction((tx) => requestReevaluation(tx, loman.id, at(1), { evidence: true }));
+    expect(await drainReevaluations(db, at(2))).toBe(1);
+
+    expect(await snapshot()).toEqual(before);
+  });
+
+  test("a search landing and post retention on one company's pages both commit", async () => {
+    const loman = await createCompany("loman.example");
+    await completePages("loman.example", [], t);
+    const old = "https://dir.example/old";
+    await db.insert(companyPages).values({
+      companyId: loman.id,
+      url: old,
+      kind: "search",
+      source: "search",
+      purpose: "company",
+      text: "",
+      fetchedAt: at(-400),
+    });
+    const search = await claimSearch(at(1));
+    const retention = await heldTransaction(db, async (tx) => {
+      await tx.execute(sql`SELECT id FROM companies WHERE id = ${loman.id} FOR NO KEY UPDATE`);
+      await tx.execute(sql`SELECT url FROM company_pages
+        WHERE company_id = ${loman.id} AND url = ${old} ORDER BY url FOR UPDATE`);
+      await tx.execute(
+        sql`DELETE FROM company_pages WHERE company_id = ${loman.id} AND url = ${old}`,
+      );
+    });
+
+    const landing = completeJob(
+      db,
+      search,
+      { results: [hit("https://dir.example/new")], credits: 1 },
+      { now: at(1) },
+    );
+    await lockWaits(db, 1, landing);
+    retention.release();
+    await retention.done;
+
+    expect(await landing).toBe("ok");
+    expect((await pagesOf(loman.id)).map((p) => p.url)).toContain("https://dir.example/new");
+    expect((await pagesOf(loman.id)).map((p) => p.url)).not.toContain(old);
+  });
+});
+
 describe("facts flow: a failing follow-up", () => {
   afterEach(async () => {
     await db.execute(sql`DROP TRIGGER IF EXISTS willy_test_fault ON flow_runs`);
@@ -1526,45 +1711,7 @@ describe("facts flow: a failing follow-up", () => {
     ]);
   });
 
-  test("a follow-up that fails after its nested posts follow-up failed records only its own Issue", async () => {
-    const recorder = issueRecorder(db, silentLogger, () => t);
-    const loman = await createCompany("loman.example");
-    await completePages("loman.example", [org({ numberOfEmployees: { value: 12 } })], t);
-    const hnItem = {
-      url: "https://news.example/item/1",
-      title: "Loman Brothers launches",
-      text: "A launch",
-      publishedAt: at(-1).toISOString(),
-      platform: "hn",
-      companyFeed: false,
-    };
-    await db.transaction((tx) => putResult(tx, loman.id, "hn", { items: [hnItem] }, null, t));
-    await db.execute(sql`CREATE OR REPLACE FUNCTION willy_test_fault() RETURNS trigger
-      LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected fault merging posts'; END $$`);
-    await db.execute(sql`CREATE TRIGGER willy_test_fault BEFORE INSERT ON signals
-      FOR EACH ROW WHEN (NEW.step = 'posts') EXECUTE FUNCTION willy_test_fault()`);
-    const failing = {
-      ...silentLogger,
-      debug: (...args: unknown[]) => {
-        if (args.includes("facts merged")) throw new Error("injected fault after the posts merge");
-      },
-    } as typeof silentLogger;
-    const job = await claimWikidata(at(1));
-
-    const leaders = [{ name: "Willy Loman", role: "founder" as const }];
-    const outcome = await completeJob(db, job, wikidata({ leaders }), {
-      now: at(1),
-      issues: recorder,
-      logger: failing,
-    });
-
-    expect(outcome).toBe("ok");
-    expect(await db.select().from(issues)).toMatchObject([
-      { kind: "follow_up_failed", detail: { domain: "loman.example", step: "wikidata" } },
-    ]);
-  });
-
-  test("a merge that throws leaves the wikidata step done with its flow_results row and one Issue, and the next landing merges both", async () => {
+  test("a facts merge that throws leaves the wikidata step done with its flow_results row and one merge Issue, and the next landing merges both", async () => {
     const recorder = issueRecorder(db, silentLogger, () => t);
     const loman = await createCompany("loman.example");
     await completePages("loman.example", [org({ numberOfEmployees: { value: 12 } })], t);
@@ -1588,8 +1735,8 @@ describe("facts flow: a failing follow-up", () => {
     expect(await keysOf(loman.id)).toEqual(["team_size:12"]);
     expect(await db.select().from(issues)).toMatchObject([
       {
-        kind: "follow_up_failed",
-        detail: { domain: "loman.example", step: "wikidata" },
+        kind: "merge_failed",
+        detail: { domain: "loman.example", merge: "facts" },
         count: 1,
       },
     ]);

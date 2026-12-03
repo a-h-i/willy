@@ -7,9 +7,11 @@ import {
   companies,
   companyPages,
   enrichSteps,
+  flowResults,
   flowRuns,
   issues,
   jobs,
+  reevaluations,
   signals,
 } from "../src/db/schema";
 import { backfillRuns, countUnstarted } from "../src/flows/backfill";
@@ -20,6 +22,7 @@ import {
   applierOf,
   claimFor,
   completeJob,
+  drainReevaluations,
   heldTransaction,
   lockWaits,
   resetDb,
@@ -52,6 +55,14 @@ async function enrichedCompany(domain: string, pastPages = true) {
   }
   return row;
 }
+
+const signalTypes = async (companyId: string) =>
+  (
+    await db
+      .select({ type: signals.type })
+      .from(signals)
+      .where(and(eq(signals.companyId, companyId), eq(signals.step, "facts")))
+  ).map((r) => r.type);
 
 /** The company's facts run start, or null without a run. */
 async function runStart(companyId: string) {
@@ -103,6 +114,32 @@ describe("backfill: facts runs for companies enriched before them", () => {
       { status: "queued", companyId: past.id, idempotencyKey: "flow:wikidata:loman.example" },
     ]);
     expect(await stepKeys("search")).toEqual(["flow:search:loman.example"]);
+  });
+
+  test("the backfill starts a run, lands site and marks the company", async () => {
+    const loman = await enrichedCompany("loman.example");
+    await db
+      .update(companies)
+      .set({ siteData: { orgData: [FULL], feeds: [] } })
+      .where(eq(companies.id, loman.id));
+
+    expect(await backfillRuns(db, t, 10)).toMatchObject({ started: 1 });
+
+    expect(await runStart(loman.id)).toEqual(t);
+    const [site] = await db
+      .select({ landedAt: flowResults.landedAt })
+      .from(flowResults)
+      .where(and(eq(flowResults.companyId, loman.id), eq(flowResults.node, "site")));
+    expect(site?.landedAt).toEqual(t);
+    const [mark] = await db
+      .select()
+      .from(reevaluations)
+      .where(eq(reevaluations.companyId, loman.id));
+    expect(mark).toMatchObject({ requested: 1, done: 0, mergeAt: 1 });
+    expect(await signalTypes(loman.id)).toEqual([]);
+
+    await drainReevaluations(db, t);
+    expect(await signalTypes(loman.id)).toContain("team_size");
   });
 
   test("it stops at the limit, in domain order", async () => {
@@ -161,6 +198,7 @@ describe("backfill: facts runs for companies enriched before them", () => {
     const pages = await claimPages("loman.example", at(5));
 
     expect(await completeJob(db, pages, pagesResult([FULL]), { now: at(5) })).toBe("ok");
+    await drainReevaluations(db, at(5));
 
     expect(await runStart(loman.id)).toEqual(t);
     const keys = (

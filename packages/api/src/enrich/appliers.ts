@@ -13,6 +13,7 @@ import { followUp } from "../flows/follow-up";
 import { queuePostsSteps } from "../flows/posts";
 import type { AppliedJob, ApplyContext } from "../jobs/appliers";
 import type { Tx } from "../jobs/queue";
+import { requestReevaluation } from "../reevaluation/mark";
 import { evaluateCompany } from "../rules/evaluate";
 import { continueAfterHttp, continueAfterPages } from "./chain";
 
@@ -182,7 +183,7 @@ export async function applyHttp(
   await continueAfterHttp(tx, company, result.finalUrl, now);
 }
 
-/** Stores pages signals, page text and the site's organization data and feed links and queues subdomains, jobs and github; then starts a run when one is due, lands the `site` tier and queues the new run's facts and posts steps. */
+/** Stores pages signals, page text and the site's organization data and feed links and queues subdomains, jobs and github; then starts a run when one is due, lands the `site` tier and queues the new run's facts and posts steps, and marks the company for a merge. */
 export async function applyPages(
   tx: Tx,
   job: AppliedJob,
@@ -207,11 +208,12 @@ export async function applyPages(
   await continueAfterPages(tx, company, result.links, now);
   await followUp(tx, ctx, { domain, step: "pages" }, async (sp, spCtx) => {
     const started = await startFacts(sp, company, now);
-    await landSite(sp, company, now, spCtx);
+    await landSite(sp, company, now);
     if (!started) return;
     await queueFactsSteps(sp, company, now, spCtx);
     await followUp(sp, spCtx, { domain, step: "posts" }, (posts) =>
       queuePostsSteps(posts, company, now),
     );
   });
+  await requestReevaluation(tx, company.id, now, { merge: true, logger: ctx.logger });
 }

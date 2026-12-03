@@ -6,6 +6,7 @@ import type { Db } from "../db/client";
 import { companies, enrichSteps, flowRuns } from "../db/schema";
 import { errorMessage, issueRecorder } from "../issues/record";
 import { type AfterCommit, type ApplyContext, runAfterCommit } from "../jobs/appliers";
+import { requestReevaluation } from "../reevaluation/mark";
 import { landSite, queueFactsSteps, startFacts } from "./facts";
 import { queuePostsSteps } from "./posts";
 
@@ -61,9 +62,10 @@ export async function backfillRuns(
           .from(companies)
           .where(and(eq(companies.id, id), unstarted));
         if (!company || !(await startFacts(tx, company, now))) return false;
-        await landSite(tx, company, now, ctx);
+        await landSite(tx, company, now);
         await queueFactsSteps(tx, company, now, ctx, BACKFILL_PRIORITY);
         await queuePostsSteps(tx, company, now, BACKFILL_PRIORITY);
+        await requestReevaluation(tx, company.id, now, { merge: true, logger });
         logger.debug({ domain: company.domain }, "facts run backfilled");
         return true;
       });
