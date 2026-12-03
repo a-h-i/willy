@@ -41,10 +41,31 @@ function fieldOf(path: PropertyKey[]): string {
 const exampleOf = (tool: { name: string; example: unknown }) =>
   `example: ${tool.name} ${JSON.stringify(tool.example)}`;
 
+const MAX_SPLIT_EXAMPLE_CHARS = 500;
+
+/** The tool's call with the first `max` of the sent array, or its own example when that is long or the array is not at the root. */
+function splitExample(
+  tool: { name: string; example: unknown },
+  field: PropertyKey[],
+  args: unknown,
+  max: number,
+) {
+  const [key] = field;
+  const sent =
+    typeof key === "string" && field.length === 1 ? (args as Record<string, unknown>)?.[key] : null;
+  const split = Array.isArray(sent)
+    ? `${tool.name} ${JSON.stringify({ [key as string]: sent.slice(0, max) })}`
+    : null;
+  return split !== null && split.length <= MAX_SPLIT_EXAMPLE_CHARS
+    ? `example: ${split}`
+    : exampleOf(tool);
+}
+
 /** Maps a failed input parse to one refusal: an array over its cap is `too_many`, anything else `invalid` with each field. */
 export function inputError(
   issues: z.core.$ZodIssue[],
   tool: { name: string; example: unknown },
+  args: unknown = {},
 ): CallToolResult {
   const tooMany = issues.find((i) => i.code === "too_big" && i.origin === "array");
   if (tooMany?.code === "too_big") {
@@ -53,7 +74,7 @@ export function inputError(
     return toolError(
       "too_many",
       `\`${field}\`: at most ${max} per call; split into calls of ≤ ${max}`,
-      `split into calls of ≤ ${max}; ${exampleOf(tool)}`,
+      `split into calls of ≤ ${max}; ${splitExample(tool, tooMany.path, args, max)}`,
     );
   }
   const fields = issues.flatMap((issue) => {
@@ -75,13 +96,23 @@ export function inputError(
 /** One cut of an over-budget result. */
 export type Truncation = { what: string; shown: number; total: number; rest: string };
 
+/** The note that a result is still over the budget after every cut. */
+export type OverBudget = { what: "over_budget"; chars: number; budget: number; rest: string };
+
 /** Cuts the result once more in place and records the cut, or returns null when it has nothing left to cut. */
 export type BudgetCut<T> = (result: T) => Truncation | null;
+
+const overBudgetNote = (chars: number): OverBudget => ({
+  what: "over_budget",
+  chars,
+  budget: RESULT_BUDGET,
+  rest: "ask for fewer items in one call",
+});
 
 const overBudget = (result: unknown) => JSON.stringify(result).length > RESULT_BUDGET;
 
 /** Applies the cuts in order while the result is over the budget; each cut's latest record replaces its earlier one in `truncated`, and a result still over it says so there and is logged. */
-export function guardBudget<T extends { truncated?: Truncation[] }>(
+export function guardBudget<T extends { truncated?: (Truncation | OverBudget)[] }>(
   result: T,
   cuts: BudgetCut<T>[],
   logger: Logger = silentLogger,
@@ -101,14 +132,24 @@ export function guardBudget<T extends { truncated?: Truncation[] }>(
   if (chars > RESULT_BUDGET) {
     logger.error({ chars, budget: RESULT_BUDGET }, "mcp result over budget");
     result.truncated ??= [];
-    result.truncated.push({
-      what: "over_budget",
-      shown: chars,
-      total: RESULT_BUDGET,
-      rest: "ask for fewer items in one call",
-    });
+    result.truncated.push(overBudgetNote(chars));
   }
   return result;
+}
+
+/** The result as it is, or with an `over_budget` entry in `truncated` and an error logged when its JSON is past the budget and no cut has said so. */
+export function flagOverBudget(
+  result: CallToolResult,
+  tool: string,
+  logger: Logger,
+): CallToolResult {
+  const block = result.content[0];
+  if (result.isError || block?.type !== "text" || block.text.length <= RESULT_BUDGET) return result;
+  const data = JSON.parse(block.text) as { truncated?: (Truncation | OverBudget)[] };
+  if (data.truncated?.some((t) => t.what === "over_budget")) return result;
+  logger.error({ tool, chars: block.text.length, budget: RESULT_BUDGET }, "mcp result over budget");
+  data.truncated = [...(data.truncated ?? []), overBudgetNote(block.text.length)];
+  return toolResult(data);
 }
 
 /** A failure as loggable fields: the innermost cause's message and Postgres code, never the failed query's params. */

@@ -87,7 +87,7 @@ function refusal(item: DraftItem, outcome: Exclude<DraftSaveOutcome, { ok: true 
       return itemError(
         "too_large",
         `channels take ${outcome.bytes} bytes`,
-        "channels are at most 64 KB",
+        `channels are at most 64 KB; shorten them and save again: save_drafts ${asJson(EXAMPLE)}`,
         { bytes: outcome.bytes },
       );
     case "invalid":

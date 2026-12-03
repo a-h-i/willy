@@ -253,7 +253,7 @@ const ROWS: Row[] = [
   },
 ];
 
-/** Row counts and stamps of every table an offer, contact or draft write touches. */
+/** Row counts and stamps of every table an offer, contact or draft write touches, with the queued jobs and the settings that hold the rank epoch. */
 async function snapshot() {
   const [row] = await db.execute(sql`SELECT
     (SELECT jsonb_agg(jsonb_build_array(slug, active, updated_at, activated_at, rules_updated_at) ORDER BY slug) FROM services) AS services,
@@ -262,7 +262,8 @@ async function snapshot() {
     (SELECT jsonb_agg(jsonb_build_array(key, value) ORDER BY key) FROM settings) AS settings,
     (SELECT jsonb_agg(jsonb_build_array(name, updated_at, jsonb_array_length(urls)) ORDER BY name) FROM contacts) AS contacts,
     (SELECT count(*)::int FROM contact_name_keys) AS contact_name_keys,
-    (SELECT jsonb_agg(created_at ORDER BY created_at) FROM drafts) AS drafts`);
+    (SELECT jsonb_agg(created_at ORDER BY created_at) FROM drafts) AS drafts,
+    (SELECT jsonb_agg(jsonb_build_array(type, idempotency_key, status, payload) ORDER BY type, idempotency_key, payload::text) FROM jobs) AS jobs`);
   return row;
 }
 

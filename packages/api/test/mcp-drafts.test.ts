@@ -191,8 +191,10 @@ describe("get_drafts", () => {
     expect(versions(result.body).map((v) => v.draftId)).toEqual([known]);
     expect(result.body.notFound).toEqual([
       {
+        ok: false,
         draftId: unknown,
         error: "not_found",
+        message: `no draft with id ${unknown}`,
         hint: 'draft ids come from get_lead_context: get_lead_context { "leadIds": ["<lead>"] }',
       },
     ]);

@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import { companyPages, contacts } from "../src/db/schema";
 import { saveDraft } from "../src/drafts/save";
-import { leadBundles } from "../src/mcp/bundle";
+import { bundleCuts, leadBundles } from "../src/mcp/bundle";
 import type { Actor } from "../src/offer/actor";
 import { createMcpToken } from "../src/users/mcp-tokens";
 import { countingDb, testApp } from "./helpers";
@@ -23,6 +23,8 @@ import {
 
 const NOW = new Date("2026-12-03T09:00:00.000Z");
 const FULL_REST = "get_lead_context with one leadId and full: true";
+const NOT_ON_MCP = "not available over MCP; tell the user it is on the Lead page";
+const draftsCall = (...ids: string[]) => `get_drafts ${JSON.stringify({ leadIds: ids })}`;
 
 let setup: Awaited<ReturnType<typeof testApp>>;
 let db: Db;
@@ -42,8 +44,9 @@ const context = (args: Record<string, unknown>) =>
   callTool(setup.anon, token, "get_lead_context", args);
 
 type Truncation = { what: string; shown: number; total: number; rest: string };
+type ServiceRef = { slug: string; name: string };
 type Slot = {
-  serviceSlug: string;
+  service: ServiceRef;
   roleKind: ContactRole;
   addressee: { id: string; name: string } | null;
   state: string;
@@ -78,7 +81,7 @@ type Bundle = {
     whyNot?: string;
   }[];
   fits: {
-    serviceSlug: string;
+    service: ServiceRef;
     score: number;
     rationale: { text: string; keys: string[] }[];
     trigger: string;
@@ -88,7 +91,7 @@ type Bundle = {
   slots: {
     suggested: Slot[];
     noLongerSuggested: {
-      serviceSlug: string;
+      service: ServiceRef;
       roleKind: string;
       draftId: string;
       preview: string;
@@ -208,7 +211,8 @@ describe("get_lead_context", () => {
       adjustedFit: null,
       whyNot: "rule score 10 below threshold 25",
     });
-    expect(b.fits.map((f) => [f.serviceSlug, f.score])).toEqual([
+    expect(b.fits[0]?.service).toEqual({ slug: "ord-1", name: "Service ord-1" });
+    expect(b.fits.map((f) => [f.service.slug, f.score])).toEqual([
       ["ord-1", 85],
       ["ord-2", 84],
       ["ord-3", 83],
@@ -218,7 +222,7 @@ describe("get_lead_context", () => {
       keys: ["tech:tech 20"],
     });
     expect(b.fits[0]).toMatchObject({ trigger: "first", model: "qwen3:32b" });
-    expect(b.slots.suggested.map((s) => `${s.serviceSlug}/${s.roleKind}`)).toEqual([
+    expect(b.slots.suggested.map((s) => `${s.service.slug}/${s.roleKind}`)).toEqual([
       "ord-1/founder",
       "ord-1/technical",
       "ord-2/founder",
@@ -238,9 +242,11 @@ describe("get_lead_context", () => {
 
     const [missing, found] = result.body.leads as Record<string, unknown>[];
     expect(missing).toEqual({
+      ok: false,
       leadId: "nobody.example",
       error: "not_found",
-      hint: 'lead ids come from get_ready_leads: get_ready_leads { "q": "acme" }',
+      message: "no lead with id nobody.example",
+      hint: 'lead ids come from get_ready_leads: get_ready_leads {"q":"acme"}',
     });
     expect((found as Bundle).company.id).toBe(lead.companyId);
   });
@@ -394,18 +400,18 @@ describe("get_lead_context", () => {
       what: "draft channels",
       shown: 6,
       total: 8,
-      rest: "get_drafts with these draftIds",
+      rest: draftsCall(lead.companyId),
     });
   });
 
-  test("three leads carry full channels for two slots each", async () => {
+  test("three leads carry full channels for two slots each before the budget", async () => {
     const ids = [];
-    for (let i = 0; i < 3; i++) ids.push((await seedOrdinaryLead(db)).domain);
+    for (let i = 0; i < 3; i++) ids.push((await seedOrdinaryLead(db)).companyId);
 
-    const result = await context({ leadIds: ids });
+    const found = await leadBundles(db, ids, NOW, false);
 
-    expect(result.isError).toBe(false);
-    for (const b of bundles(result.body)) {
+    expect(found).toHaveLength(3);
+    for (const b of found) {
       const suggested = b.slots.suggested;
       expect(suggested.slice(0, 2).every((s) => s.channels !== undefined)).toBe(true);
       expect(suggested.slice(2).every((s) => s.channels === undefined && s.draftId)).toBe(true);
@@ -413,7 +419,7 @@ describe("get_lead_context", () => {
         what: "draft channels",
         shown: 2,
         total: 6,
-        rest: "get_drafts with these draftIds",
+        rest: draftsCall(b.company.id),
       });
     }
   });
@@ -438,7 +444,7 @@ describe("get_lead_context", () => {
     const [b] = bundles(result.body);
     expect(b?.slots.noLongerSuggested).toEqual([
       {
-        serviceSlug: "ord-5",
+        service: { slug: "ord-5", name: "Service ord-5" },
         roleKind: "founder",
         draftId: id,
         preview: `Hi · ${textOf("Old idea. ", 95)}`,
@@ -459,7 +465,6 @@ describe("get_lead_context", () => {
     expect(b?.truncated).toEqual([
       { what: "signals", shown: 40, total: 120, rest: FULL_REST },
       { what: "contacts", shown: 15, total: 30, rest: FULL_REST },
-      { what: "draft channels", shown: 6, total: 48, rest: "get_drafts with these draftIds" },
     ]);
     const cuts = result.body.truncated as Truncation[];
     expect(cuts.map((t) => t.what)).not.toContain("over_budget");
@@ -476,34 +481,97 @@ describe("get_lead_context", () => {
     expect(bundles(result.body).map((b) => b.company.id)).toEqual(ids);
   });
 
-  test("the budget guard drops slot previews, then cuts signals before excerpts before contacts before drafts", async () => {
+  test("the budget guard cuts previews, channels, slot rows past the sixth, then signals, each naming a call", async () => {
     const large = await seedLargeCompany(db);
 
-    const result = await context({ leadIds: [large.domain] });
+    const result = await context({ leadIds: [large.domain], full: true });
 
     expectWithinBudget(result);
     const cuts = result.body.truncated as Truncation[];
     expect(cuts.map((t) => t.what)).toEqual([
       "draft previews",
-      "signals",
-      "thirdParty",
-      "contacts",
       "draft channels",
+      "suggested slots",
+      "signals",
     ]);
+    const drafts = draftsCall(large.companyId);
+    expect(cuts[0]).toEqual({ what: "draft previews", shown: 0, total: 42, rest: drafts });
+    expect(cuts[1]).toEqual({ what: "draft channels", shown: 0, total: 48, rest: drafts });
+    expect(cuts[2]).toEqual({ what: "suggested slots", shown: 6, total: 48, rest: drafts });
+    expect(cuts[3]).toMatchObject({ what: "signals", total: 120, rest: NOT_ON_MCP });
     const [b] = bundles(result.body);
-    expect(b?.signals.every((s) => s.cited)).toBe(true);
-    for (const s of b?.signals ?? []) {
-      if (s.thirdParty) expect(s.thirdParty.excerpt.length).toBeLessThanOrEqual(150);
-    }
-    expect(b?.contacts.every((c) => c.proposedFor.length > 0)).toBe(true);
-    expect(cuts[0]).toEqual({
-      what: "draft previews",
-      shown: 0,
-      total: 42,
-      rest: "get_drafts with these draftIds",
+    expect(b?.slots.suggested).toHaveLength(6);
+    expect(b?.signals.some((s) => s.cited)).toBe(true);
+    expect(b?.contacts).toHaveLength(30);
+  });
+
+  test("the excerpt cut counts the excerpts it shortened and says the length in rest", async () => {
+    const large = await seedLargeCompany(db);
+    const [bundle] = await leadBundles(db, [large.companyId], NOW, true);
+    const quoted = bundle?.signals.filter((s) => s.thirdParty).length ?? 0;
+    const result = { note: "", leads: bundle ? [bundle] : [] };
+
+    const made = bundleCuts(result, true)[4]?.(result);
+
+    expect(made).toEqual({
+      what: "thirdParty",
+      shown: expect.any(Number),
+      total: quoted,
+      rest: "each cut to 150 characters; open its url",
     });
-    expect(cuts[1]).toEqual({ what: "signals", shown: 16, total: 120, rest: FULL_REST });
-    expect(b?.slots.suggested.every((slot) => slot.draftId !== null)).toBe(true);
+    for (const s of result.leads[0]?.signals ?? []) {
+      expect(s.thirdParty?.excerpt.length ?? 0).toBeLessThanOrEqual(150);
+    }
+  });
+
+  test("on the largest company every signal and contact is returned, named by a call, or declared unavailable", async () => {
+    const large = await seedLargeCompany(db);
+    const dropped = (cuts: Truncation[], what: string) => {
+      const cut = cuts.find((t) => t.what === what);
+      return cut ? cut.total - cut.shown : 0;
+    };
+
+    const paged = await context({ leadIds: [large.domain] });
+    const [b] = bundles(paged.body);
+    const own = b?.truncated ?? [];
+    expect((b?.signals.length ?? 0) + dropped(own, "signals")).toBe(120);
+    expect((b?.contacts.length ?? 0) + dropped(own, "contacts")).toBe(30);
+    for (const what of ["signals", "contacts"]) {
+      expect(own.find((t) => t.what === what)?.rest).toBe(FULL_REST);
+    }
+
+    const everything = await context({ leadIds: [large.domain], full: true });
+    const [f] = bundles(everything.body);
+    const cuts = everything.body.truncated as Truncation[];
+    expect((f?.signals.length ?? 0) + dropped(cuts, "signals")).toBe(120);
+    expect((f?.contacts.length ?? 0) + dropped(cuts, "contacts")).toBe(30);
+    for (const cut of cuts.filter((t) => ["signals", "contacts"].includes(t.what))) {
+      expect(cut.rest).toBe(NOT_ON_MCP);
+    }
+  });
+
+  test("a guard cut replaces the lead's own entry for that list, with the same totals", async () => {
+    const large = await seedLargeCompany(db);
+
+    const result = await context({ leadIds: [large.domain], full: true });
+
+    const [b] = bundles(result.body);
+    const cuts = result.body.truncated as Truncation[];
+    for (const cut of cuts) {
+      expect(b?.truncated.filter((t) => t.what === cut.what)).toEqual([]);
+    }
+    const slots = cuts.find((t) => t.what === "suggested slots");
+    expect(slots?.shown).toBe(b?.slots.suggested.length);
+    const signals = cuts.find((t) => t.what === "signals");
+    expect(signals?.shown).toBe(b?.signals.length);
+  });
+
+  test("a lead id given twice, or as its domain and its id, returns the bundle once", async () => {
+    const lead = await seedOrdinaryLead(db);
+
+    const result = await context({ leadIds: [lead.domain, lead.companyId, lead.domain] });
+
+    expect(bundles(result.body).map((b) => b.company.id)).toEqual([lead.companyId]);
   });
 
   test("a lead with nine passing services stays within the budget", async () => {
@@ -518,7 +586,7 @@ describe("get_lead_context", () => {
     expect(cuts.map((t) => t.what)).not.toContain("over_budget");
     expect(cuts[0]).toMatchObject({
       what: "draft previews",
-      rest: "get_drafts with these draftIds",
+      rest: draftsCall(large.companyId),
     });
   });
 
@@ -527,7 +595,7 @@ describe("get_lead_context", () => {
     const url = `https://${large.domain}/page-15`;
     await seedFit(db, large.companyId, await seedService(db, "page-cited"), 60, [`page:${url}`]);
 
-    const result = await context({ leadIds: [large.domain] });
+    const result = await context({ leadIds: [large.domain], full: true });
 
     expectWithinBudget(result);
     const [b] = bundles(result.body);
@@ -537,12 +605,12 @@ describe("get_lead_context", () => {
     expect(b?.signals.findIndex((s) => s.url === url)).toBeLessThan(
       b?.signals.filter((s) => s.cited).length ?? 0,
     );
-    expect(b?.fits.find((f) => f.serviceSlug === "page-cited")?.rationale[0]?.keys).toEqual([
+    expect(b?.fits.find((f) => f.service.slug === "page-cited")?.rationale[0]?.keys).toEqual([
       `page:${url}`,
     ]);
   });
 
-  test("the channel cut takes the largest draft first, after contacts stop at the proposed addressees", async () => {
+  test("the channel cut takes the largest draft first, before any signal or contact", async () => {
     const lead = await seedOrdinaryLead(db);
     await draft(lead.companyId, "ord-1", "founder", textOf("Huge. ", 35_000));
 
@@ -550,10 +618,9 @@ describe("get_lead_context", () => {
 
     expectWithinBudget(result);
     const cuts = (result.body.truncated as Truncation[]).map((t) => t.what);
-    expect(cuts).toContain("contacts");
-    expect(cuts.at(-1)).toBe("draft channels");
+    expect(cuts).toEqual(["draft channels"]);
     const [b] = bundles(result.body);
-    expect(b?.contacts.map((c) => c.name)).toEqual(["Person 00", "Person 01"]);
+    expect(b?.contacts).toHaveLength(4);
     const [first, ...others] = b?.slots.suggested ?? [];
     expect(first?.channels).toBeUndefined();
     expect(first?.preview).toStartWith("Hi · Huge. Huge.");
@@ -579,16 +646,19 @@ describe("get_lead_context", () => {
   test("whole leads are cut from the end when the rest is still over the budget", async () => {
     const first = await seedLargeCompany(db);
     const second = await seedLargeCompany(db);
+    const third = await seedLargeCompany(db);
 
-    const result = await context({ leadIds: [first.domain, second.domain] });
+    const result = await context({ leadIds: [first.domain, second.domain, third.domain] });
 
     expectWithinBudget(result);
-    expect(bundles(result.body).map((b) => b.company.id)).toEqual([first.companyId]);
+    const kept = bundles(result.body).map((b) => b.company.id);
+    expect(kept.length).toBeLessThan(3);
+    expect(kept).toEqual([first.companyId, second.companyId].slice(0, kept.length));
     expect(result.body.truncated).toContainEqual({
       what: "leads",
-      shown: 1,
-      total: 2,
-      rest: `get_lead_context with leadIds ["${second.companyId}"]`,
+      shown: kept.length,
+      total: 3,
+      rest: `get_lead_context with leadIds ${JSON.stringify([second.companyId, third.companyId].slice(kept.length - 1))}`,
     });
   });
 

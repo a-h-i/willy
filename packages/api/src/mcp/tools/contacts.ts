@@ -28,7 +28,13 @@ const ContactItem = z.strictObject({
 type ContactItem = z.output<typeof ContactItem>;
 
 const EXAMPLE = {
-  items: [{ leadId: "acme.example", contactId: "…", addUrls: ["https://www.linkedin.com/in/…"] }],
+  items: [
+    {
+      leadId: "acme.example",
+      contactId: "3f0c2a9e-6b1d-4c8e-9a7f-2d5e8b1c4a60",
+      addUrls: ["https://www.linkedin.com/in/jane-doe"],
+    },
+  ],
 };
 
 const editByIdHint = (leadId: string, contactId: string) =>
@@ -65,7 +71,7 @@ function refusal(item: ContactItem, outcome: Exclude<ContactSaveOutcome, { ok: t
       return itemError(
         "contact_needs_url",
         "a contact needs a URL or knownPersonally: true",
-        "add at least one URL where you found the person, or knownPersonally: true",
+        `add at least one URL where you found the person, or knownPersonally: true: save_contacts ${asJson({ items: [{ leadId: "<lead>", name: "…", addUrls: ["…"] }] })}`,
       );
     case "invalid":
       return invalidItem(outcome.issues, { name: "save_contacts", example: EXAMPLE });

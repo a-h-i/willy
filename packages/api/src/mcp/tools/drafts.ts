@@ -5,11 +5,10 @@ import { companies, drafts, services } from "../../db/schema";
 import { outdatedReasons } from "../../drafts/outdated";
 import { draftViews } from "../../drafts/save";
 import { leadSlots } from "../../drafts/slots";
-import { asJson, LeadIdInput } from "../items";
+import { asJson, type ItemError, itemError, LeadIdInput, leadNotFound } from "../items";
 import { type ResolvedLead, resolveLeads } from "../leads";
 import { guardBudget, RESULT_BUDGET, type Truncation, toolError, toolResult } from "../results";
 import { defineTool, READ_ONLY } from "../tool";
-import { NOT_FOUND_HINT } from "./leads";
 
 /** The most versions one get_drafts call returns. */
 const MAX_VERSIONS = 20;
@@ -39,7 +38,7 @@ interface VersionOut {
 }
 
 type Entry = { view: DraftView; lead: Lead; history: boolean };
-type NotFound = { leadId?: string; draftId?: string; error: "not_found"; hint: string };
+type NotFound = ItemError;
 type DraftsResult = {
   drafts: VersionOut[];
   notFound?: NotFound[];
@@ -253,7 +252,7 @@ export const getDrafts = defineTool({
       const found: ResolvedLead[] = [];
       for (const leadId of leadIds) {
         const lead = resolved.get(leadId);
-        if (!lead) notFound.push({ leadId, error: "not_found", hint: NOT_FOUND_HINT });
+        if (!lead) notFound.push(leadNotFound(leadId));
         else if (!found.some((f) => f.companyId === lead.companyId)) found.push(lead);
       }
       selected = await currentOfLeads(db, found, now);
@@ -263,7 +262,11 @@ export const getDrafts = defineTool({
       const known = new Set(selected.map((e) => e.view.id));
       for (const draftId of ids) {
         if (!known.has(draftId)) {
-          notFound.push({ draftId, error: "not_found", hint: DRAFT_NOT_FOUND_HINT });
+          notFound.push(
+            itemError("not_found", `no draft with id ${draftId}`, DRAFT_NOT_FOUND_HINT, {
+              draftId,
+            }),
+          );
         }
       }
     }

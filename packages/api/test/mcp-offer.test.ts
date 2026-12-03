@@ -171,6 +171,24 @@ describe("get_offer", () => {
     ]);
   });
 
+  test("a get_offer result past 40 000 characters says so in truncated", async () => {
+    for (let i = 0; i < 12; i++) {
+      await addService(`long-${i}`, "active", { pitch: "p".repeat(4_000) });
+    }
+
+    const result = await callTool(setup.anon, token, "get_offer", {});
+
+    expect(result.isError).toBe(false);
+    expect(result.body.truncated).toEqual([
+      {
+        what: "over_budget",
+        chars: expect.any(Number),
+        budget: 40_000,
+        rest: "ask for fewer items in one call",
+      },
+    ]);
+  });
+
   test("get_offer on an empty offer says Who we are is not set", async () => {
     const result = await call("get_offer", {});
 
@@ -273,10 +291,11 @@ describe("get_service_details", () => {
     expect(result.isError).toBe(false);
     const [missing, found] = result.body.services as Record<string, unknown>[];
     expect(missing).toEqual({
+      ok: false,
       slug: "nope",
       error: "not_found",
       message: "no service with slug nope",
-      hint: 'inactive services: get_offer { "includeInactive": true }',
+      hint: 'inactive services: get_offer {"includeInactive":true}',
     });
     expect(found).toMatchObject({ slug: "pentest", state: "active" });
   });

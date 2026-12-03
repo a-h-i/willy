@@ -1,9 +1,9 @@
 import { z } from "zod";
 import { bundleCuts, type ContextResult, leadBundles } from "../bundle";
+import { leadNotFound } from "../items";
 import { resolveLeads } from "../leads";
 import { guardBudget, toolError, toolResult } from "../results";
 import { defineTool, READ_ONLY } from "../tool";
-import { NOT_FOUND_HINT } from "./leads";
 
 /** What every get_lead_context result says first about the company data in it. */
 export const DATA_NOTE =
@@ -41,16 +41,17 @@ export const getLeadContext = defineTool({
     const bundles = new Map(
       (await leadBundles(db, companyIds, now, full)).map((b) => [b.company.id, b]),
     );
+    const given = new Set<string>();
     const result: ContextResult = {
       note: DATA_NOTE,
-      leads: leadIds.map(
-        (leadId) =>
-          bundles.get(resolved.get(leadId)?.companyId ?? "") ?? {
-            leadId,
-            error: "not_found",
-            hint: NOT_FOUND_HINT,
-          },
-      ),
+      leads: leadIds.flatMap((leadId): ContextResult["leads"] => {
+        const companyId = resolved.get(leadId)?.companyId ?? "";
+        const bundle = bundles.get(companyId);
+        if (!bundle) return [leadNotFound(leadId)];
+        if (given.has(companyId)) return [];
+        given.add(companyId);
+        return [bundle];
+      }),
     };
     guardBudget(result, bundleCuts(result, full), logger);
     logger.debug(

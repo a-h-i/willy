@@ -2,10 +2,16 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import type { Db } from "../src/db/client";
 import { companies } from "../src/db/schema";
 import { resolveLeads } from "../src/mcp/leads";
-import { type BudgetCut, guardBudget, RESULT_BUDGET, type Truncation } from "../src/mcp/results";
+import {
+  type BudgetCut,
+  guardBudget,
+  type OverBudget,
+  RESULT_BUDGET,
+  type Truncation,
+} from "../src/mcp/results";
 import { captureLogs, testApp } from "./helpers";
 
-type Bundle = { notes: string[]; leads: string[]; truncated?: Truncation[] };
+type Bundle = { notes: string[]; leads: string[]; truncated?: (Truncation | OverBudget)[] };
 
 const shortenNotes: BudgetCut<Bundle> = (result) => {
   if (result.notes.every((n) => n.length <= 10)) return null;
@@ -46,8 +52,8 @@ describe("guardBudget", () => {
     expect(result.truncated).toEqual([
       {
         what: "over_budget",
-        shown: size,
-        total: RESULT_BUDGET,
+        chars: size,
+        budget: RESULT_BUDGET,
         rest: "ask for fewer items in one call",
       },
     ]);

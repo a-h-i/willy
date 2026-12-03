@@ -39,7 +39,8 @@ const BasedOnInput = z.iso
   .describe("the updatedAt the edit is made from, as get_offer or get_service_details returned it");
 
 const SERVICE_NOT_FOUND_HINT = `inactive services: get_offer ${asJson({ includeInactive: true })}`;
-const TAKEN_HINT = "choose another, or update the existing one";
+const SLUG_TAKEN_HINT = `choose another slug, or update the existing service: save_services ${asJson({ items: [{ slug: "<slug>", update: { pitch: "…" }, basedOn: "…" }] })}`;
+const NAME_TAKEN_HINT = `choose another name, or update the existing profile: save_customer_profiles ${asJson({ items: [{ id: "<id>", update: { titles: ["…"] }, basedOn: "…" }] })}`;
 const PROFILES_HINT = `profile ids are in get_offer ${asJson({})}`;
 
 /** An item's `invalid` refusal naming each field by its path within the item. */
@@ -79,12 +80,14 @@ function shapeIssues(
   ];
 }
 
-/** An optional field that also takes null, read as `empty`. */
-const clearable = <T extends z.ZodType>(schema: T, empty: z.output<T>) =>
-  schema
+/** An optional field that also takes null, read as `empty`; its description gains "null clears it". */
+const clearable = <T extends z.ZodType>(schema: T, empty: z.output<T>) => {
+  const field = schema
     .nullable()
     .transform((value) => value ?? empty)
     .optional();
+  return schema.description ? field.describe(`${schema.description}; null clears it`) : field;
+};
 
 const svc = ServiceCreateSchema.shape;
 const patch = ServicePatchSchema.shape;
@@ -164,7 +167,7 @@ function serviceRefusal(
     case "invalid":
       return invalid(out.issues, `signal keys: ${serviceDetailsCall(slug)}`, prefix);
     case "slug_taken":
-      return itemError("slug_taken", `another service has the slug ${slug}`, TAKEN_HINT);
+      return itemError("slug_taken", `another service has the slug ${slug}`, SLUG_TAKEN_HINT);
     case "changed_since":
       return changedSince("the service", out, `${serviceDetailsCall(slug)} (or get_offer)`);
     case "service_frozen":
@@ -373,7 +376,7 @@ function profileOutcome(id: string | undefined, out: ProfileWrite, prefix: strin
     case "not_found":
       return itemError("not_found", `no customer profile with id ${id}`, PROFILES_HINT);
     case "name_taken":
-      return itemError("name_taken", "another customer profile has that name", TAKEN_HINT);
+      return itemError("name_taken", "another customer profile has that name", NAME_TAKEN_HINT);
     case "invalid":
       return invalid(out.issues, `example: save_customer_profiles ${asJson(PROFILES_EXAMPLE)}`, [
         prefix,

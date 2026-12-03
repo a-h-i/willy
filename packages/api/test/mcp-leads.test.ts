@@ -235,7 +235,7 @@ describe("get_ready_leads", () => {
     expect(result.isError).toBe(true);
     expect(result.body).toMatchObject({
       error: "bad_cursor",
-      hint: "start again without cursor, with the same filters",
+      hint: 'start again without cursor, with the same filters: get_ready_leads {"services":["pentest"]}',
     });
   });
 
@@ -440,14 +440,18 @@ describe("get_lead_brief", () => {
     expect(result.isError).toBe(false);
     expect(result.body.leads).toEqual([
       {
+        ok: false,
         leadId: "nobody.example",
         error: "not_found",
+        message: "no lead with id nobody.example",
         hint: expect.stringContaining("get_ready_leads"),
       },
       expect.objectContaining({ leadId: id }),
       {
+        ok: false,
         leadId: "0b5e6c1e-2a43-4c6e-9d7c-5d3f8c0e1a01",
         error: "not_found",
+        message: "no lead with id 0b5e6c1e-2a43-4c6e-9d7c-5d3f8c0e1a01",
         hint: expect.stringContaining("get_ready_leads"),
       },
     ]);

@@ -21,7 +21,8 @@ import type { Db } from "../db/client";
 import { companyPages } from "../db/schema";
 import { leadSlots } from "../drafts/slots";
 import { getLead } from "../leads/read";
-import type { BudgetCut, Truncation } from "./results";
+import type { ItemError } from "./items";
+import type { BudgetCut, OverBudget, Truncation } from "./results";
 
 /** The most characters of page or post text one signal carries. */
 const EXCERPT_CHARS = 300;
@@ -32,8 +33,12 @@ const PREVIEW_CHARS = 200;
 const OLD_PREVIEW_CHARS = 100;
 
 const FULL_REST = "get_lead_context with one leadId and full: true";
-const DRAFTS_REST = "get_drafts with these draftIds";
-const PAGE_REST = "open the lead on the Lead page";
+const PAGE_REST = "not available over MCP; tell the user it is on the Lead page";
+/** The suggested slots of each lead kept in full by the budget's slot cut. */
+const SLOTS_KEPT = 6;
+
+const draftsRest = (leadIds: string[]) => `get_drafts ${JSON.stringify({ leadIds })}`;
+const service = (s: { slug: string; name: string }) => ({ slug: s.slug, name: s.name });
 
 /** Text quoted from a page or post, with where it came from. */
 export type ThirdParty = { excerpt: string; url: string };
@@ -70,7 +75,7 @@ type RankedService = {
 type Sentence = { text: string; keys: string[] };
 
 export interface BundleFit {
-  serviceSlug: string;
+  service: { slug: string; name: string };
   score: number;
   adjustedScore: number;
   rationale: Sentence[];
@@ -81,7 +86,7 @@ export interface BundleFit {
 }
 
 export interface BundleSlot {
-  serviceSlug: string;
+  service: { slug: string; name: string };
   roleKind: ContactRole;
   addressee: { id: string; name: string } | null;
   state: SlotState;
@@ -104,7 +109,7 @@ export interface LeadBundle {
   slots: {
     suggested: BundleSlot[];
     noLongerSuggested: {
-      serviceSlug: string;
+      service: { slug: string; name: string };
       roleKind: ContactRole;
       draftId: string;
       preview: string;
@@ -246,7 +251,7 @@ function servicesOf(lead: LeadDetail): RankedService[] {
 }
 
 const fitOf = (f: LeadDetail["fits"][number]): BundleFit => ({
-  serviceSlug: f.serviceSlug,
+  service: { slug: f.serviceSlug, name: f.serviceName },
   score: f.latest.score,
   adjustedScore: Math.round(f.latest.adjustedScore),
   rationale: f.latest.rationale.map((s) => ({ text: s.text, keys: citedKeys(s.citations) })),
@@ -262,7 +267,7 @@ const fitOf = (f: LeadDetail["fits"][number]): BundleFit => ({
 function slotOf(slot: SlotView, withChannels: boolean): BundleSlot {
   const draft = slot.current;
   return {
-    serviceSlug: slot.service.slug,
+    service: service(slot.service),
     roleKind: slot.roleKind,
     addressee: slot.addressee,
     state: slot.state,
@@ -336,7 +341,7 @@ export async function leadBundles(
         what: "draft channels",
         shown: carried,
         total: drafted.length,
-        rest: DRAFTS_REST,
+        rest: draftsRest([lead.company.id]),
       });
     }
     return [
@@ -359,7 +364,7 @@ export async function leadBundles(
             slot.current
               ? [
                   {
-                    serviceSlug: slot.service.slug,
+                    service: service(slot.service),
                     roleKind: slot.roleKind,
                     draftId: slot.current.id,
                     preview: draftPreview(slot.current.channels, OLD_PREVIEW_CHARS),
@@ -377,8 +382,8 @@ export async function leadBundles(
 /** A get_lead_context result: the data note, each lead's bundle or refusal, and the budget's cuts. */
 export type ContextResult = {
   note: string;
-  leads: (LeadBundle | { leadId: string; error: string; hint: string })[];
-  truncated?: Truncation[];
+  leads: (LeadBundle | ItemError)[];
+  truncated?: (Truncation | OverBudget)[];
 };
 
 const bundlesIn = (result: ContextResult) =>
@@ -404,10 +409,16 @@ function dropLast<T>(
   return false;
 }
 
-/** The budget's cuts for a get_lead_context result, in order: suggested slots' previews, signals beyond the fit-cited ones, excerpts to 150 characters, contacts other than proposed addressees, full draft channels to previews (largest first), then whole leads from the end. */
+/** Removes the lead-level entries about `what`, which the result-level entry now speaks for. */
+const dropOwn = (bundles: LeadBundle[], what: string) => {
+  for (const b of bundles) b.truncated = b.truncated.filter((t) => t.what !== what);
+};
+
+/** The budget's cuts for a get_lead_context result, in order: suggested slots' previews, full draft channels to previews (largest first), suggested slots past the first six of a lead, signals beyond the fit-cited ones, excerpts to 150 characters, contacts other than proposed addressees, then whole leads from the end. */
 export function bundleCuts(result: ContextResult, full: boolean): BudgetCut<ContextResult>[] {
   const rest = full ? PAGE_REST : FULL_REST;
   const initial = bundlesIn(result);
+  const ids = initial.map((b) => b.company.id);
   const before = (b: LeadBundle, what: string, shown: number) =>
     b.truncated.find((t) => t.what === what)?.total ?? shown;
   const signalTotal = sum(initial, (b) => before(b, "signals", b.signals.length));
@@ -415,7 +426,8 @@ export function bundleCuts(result: ContextResult, full: boolean): BudgetCut<Cont
   const withPreview = (b: LeadBundle) => b.slots.suggested.filter((s) => s.preview !== undefined);
   const previewTotal = sum(initial, (b) => withPreview(b).length);
   const withChannels = (b: LeadBundle) => b.slots.suggested.filter((s) => s.channels !== undefined);
-  const channelTotal = sum(initial, (b) => withChannels(b).length);
+  const draftedTotal = sum(initial, (b) => b.slots.suggested.filter((s) => s.draftId).length);
+  const slotTotal = sum(initial, (b) => b.slots.suggested.length);
   const removed: string[] = [];
 
   const previews: BudgetCut<ContextResult> = (r) => {
@@ -427,56 +439,7 @@ export function bundleCuts(result: ContextResult, full: boolean): BudgetCut<Cont
       what: "draft previews",
       shown: sum(bundles, (b) => withPreview(b).length),
       total: previewTotal,
-      rest: DRAFTS_REST,
-    };
-  };
-  const signals: BudgetCut<ContextResult> = (r) => {
-    const bundles = bundlesIn(r);
-    if (
-      !dropLast(
-        bundles,
-        (b) => b.signals,
-        (s) => !s.cited,
-      )
-    )
-      return null;
-    return {
-      what: "signals",
-      shown: sum(bundles, (b) => b.signals.length),
-      total: signalTotal,
-      rest,
-    };
-  };
-  const excerpts: BudgetCut<ContextResult> = (r) => {
-    const long = bundlesIn(r)
-      .flatMap((b) => b.signals)
-      .filter((s) => s.thirdParty && s.thirdParty.excerpt.length > CUT_EXCERPT_CHARS);
-    if (long.length === 0) return null;
-    for (const s of long) {
-      if (s.thirdParty) s.thirdParty.excerpt = truncate(s.thirdParty.excerpt, CUT_EXCERPT_CHARS);
-    }
-    return {
-      what: "thirdParty",
-      shown: CUT_EXCERPT_CHARS,
-      total: EXCERPT_CHARS,
-      rest: "open each excerpt's url",
-    };
-  };
-  const contacts: BudgetCut<ContextResult> = (r) => {
-    const bundles = bundlesIn(r);
-    if (
-      !dropLast(
-        bundles,
-        (b) => b.contacts,
-        (c) => c.proposedFor.length === 0,
-      )
-    )
-      return null;
-    return {
-      what: "contacts",
-      shown: sum(bundles, (b) => b.contacts.length),
-      total: contactTotal,
-      rest,
+      rest: draftsRest(ids),
     };
   };
   const channels: BudgetCut<ContextResult> = (r) => {
@@ -493,11 +456,76 @@ export function bundleCuts(result: ContextResult, full: boolean): BudgetCut<Cont
     if (!largest?.channels) return null;
     largest.preview = draftPreview(largest.channels, PREVIEW_CHARS);
     delete largest.channels;
+    dropOwn(bundles, "draft channels");
     return {
       what: "draft channels",
       shown: sum(bundles, (b) => withChannels(b).length),
-      total: channelTotal,
-      rest: DRAFTS_REST,
+      total: draftedTotal,
+      rest: draftsRest(ids),
+    };
+  };
+  const slots: BudgetCut<ContextResult> = (r) => {
+    const bundles = bundlesIn(r);
+    const cuttable = (s: BundleSlot, at: number) => at >= SLOTS_KEPT && s.draftId !== null;
+    const bundle = bundles.findLast((b) => b.slots.suggested.some(cuttable));
+    if (!bundle) return null;
+    bundle.slots.suggested.splice(bundle.slots.suggested.findLastIndex(cuttable), 1);
+    dropOwn(bundles, "draft channels");
+    return {
+      what: "suggested slots",
+      shown: sum(bundles, (b) => b.slots.suggested.length),
+      total: slotTotal,
+      rest: draftsRest(ids),
+    };
+  };
+  const signals: BudgetCut<ContextResult> = (r) => {
+    const bundles = bundlesIn(r);
+    if (
+      !dropLast(
+        bundles,
+        (b) => b.signals,
+        (s) => !s.cited,
+      )
+    )
+      return null;
+    dropOwn(bundles, "signals");
+    return {
+      what: "signals",
+      shown: sum(bundles, (b) => b.signals.length),
+      total: signalTotal,
+      rest,
+    };
+  };
+  const excerpts: BudgetCut<ContextResult> = (r) => {
+    const quoted = bundlesIn(r)
+      .flatMap((b) => b.signals)
+      .flatMap((s) => (s.thirdParty ? [s.thirdParty] : []));
+    const long = quoted.filter((t) => t.excerpt.length > CUT_EXCERPT_CHARS);
+    if (long.length === 0) return null;
+    for (const t of long) t.excerpt = truncate(t.excerpt, CUT_EXCERPT_CHARS);
+    return {
+      what: "thirdParty",
+      shown: quoted.length - long.length,
+      total: quoted.length,
+      rest: `each cut to ${CUT_EXCERPT_CHARS} characters; open its url`,
+    };
+  };
+  const contacts: BudgetCut<ContextResult> = (r) => {
+    const bundles = bundlesIn(r);
+    if (
+      !dropLast(
+        bundles,
+        (b) => b.contacts,
+        (c) => c.proposedFor.length === 0,
+      )
+    )
+      return null;
+    dropOwn(bundles, "contacts");
+    return {
+      what: "contacts",
+      shown: sum(bundles, (b) => b.contacts.length),
+      total: contactTotal,
+      rest,
     };
   };
   const leads: BudgetCut<ContextResult> = (r) => {
@@ -513,5 +541,5 @@ export function bundleCuts(result: ContextResult, full: boolean): BudgetCut<Cont
       rest: `get_lead_context with leadIds ${JSON.stringify(removed)}`,
     };
   };
-  return [previews, signals, excerpts, contacts, channels, leads];
+  return [previews, channels, slots, signals, excerpts, contacts, leads];
 }

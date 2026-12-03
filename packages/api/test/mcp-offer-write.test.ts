@@ -346,7 +346,7 @@ describe("save_services", () => {
       slug: "pentest",
       ok: false,
       error: "slug_taken",
-      hint: "choose another, or update the existing one",
+      hint: 'choose another slug, or update the existing service: save_services {"items":[{"slug":"<slug>","update":{"pitch":"…"},"basedOn":"…"}]}',
     });
     expect(missing).toMatchObject({
       ref: 1,
@@ -619,7 +619,12 @@ describe("save_customer_profiles", () => {
     });
 
     const [taken, unknown, saved] = itemsOf(result.body);
-    expect(taken).toMatchObject({ ref: 0, ok: false, error: "name_taken" });
+    expect(taken).toMatchObject({
+      ref: 0,
+      ok: false,
+      error: "name_taken",
+      hint: 'choose another name, or update the existing profile: save_customer_profiles {"items":[{"id":"<id>","update":{"titles":["…"]},"basedOn":"…"}]}',
+    });
     expect(unknown).toMatchObject({
       ref: 1,
       ok: false,

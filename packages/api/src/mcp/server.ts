@@ -16,7 +16,7 @@ import { authenticateMcpToken, type McpActor } from "../users/mcp-tokens";
 import { SERVER_INSTRUCTIONS } from "./instructions";
 import { type RateLimiter, rateLimiter } from "./rate-limit";
 import { listedTool, TOOLS } from "./registry";
-import { failureOf, inputError, toolError } from "./results";
+import { failureOf, flagOverBudget, inputError, toolError } from "./results";
 
 const BEARER = /^Bearer (\S+)$/i;
 
@@ -80,10 +80,16 @@ async function callTool(
     );
   }
   const parsed = tool.input.safeParse(args ?? {});
-  if (!parsed.success) return inputError(parsed.error.issues, tool);
+  if (!parsed.success) return inputError(parsed.error.issues, tool, args);
   deps.logger.debug({ tool: name, tokenId: actor.tokenId, userId: actor.userId }, "mcp tool call");
   try {
-    return await tool.handler(parsed.data, { db: deps.db, actor, now, logger: deps.logger });
+    const result = await tool.handler(parsed.data, {
+      db: deps.db,
+      actor,
+      now,
+      logger: deps.logger,
+    });
+    return flagOverBudget(result, name, deps.logger);
   } catch (err) {
     deps.logger.error({ ...failureOf(err), tool: name, tokenId: actor.tokenId }, "mcp tool failed");
     return toolError("internal", `${name} failed`, "retry this call");

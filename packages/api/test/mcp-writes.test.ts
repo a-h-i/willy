@@ -3,6 +3,7 @@ import type { ContactRole, ContactUrl } from "@willy/shared";
 import { eq, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import { companies, contactNameKeys, contacts, drafts, leads, services } from "../src/db/schema";
+import { saveContacts } from "../src/mcp/tools/contacts";
 import { createMcpToken } from "../src/users/mcp-tokens";
 import { ACTIVATED, captureLogs, captureRefresh, testApp } from "./helpers";
 import { callTool, expectWithinBudget } from "./mcp-helpers";
@@ -361,6 +362,21 @@ describe("save_drafts", () => {
     expect(String(result.body.hint)).toContain("split into calls of ≤ 10");
   });
 
+  test("channels over 64 KB are too_large with the call that saves them again", async () => {
+    await service();
+    const contactId = await contact(await lead("two.example"), "Biff Loman");
+
+    const result = await call("save_drafts", {
+      items: [draftItem("two.example", contactId, email("Hi", "x".repeat(70_000)))],
+    });
+
+    const [item] = itemsOf(result.body);
+    expect(item).toMatchObject({ ok: false, error: "too_large" });
+    expect(String(item?.hint)).toStartWith(
+      "channels are at most 64 KB; shorten them and save again: save_drafts {",
+    );
+  });
+
   test("an unknown channel is invalid naming it", async () => {
     const result = await call("save_drafts", {
       items: [draftItem("one.example", undefined, { linkedinMessage: "Hi" })],
@@ -506,6 +522,32 @@ describe("save_contacts", () => {
       error: "not_found",
       hint: expect.stringContaining('get_lead_context {"leadIds":["loman.example"]}'),
     });
+  });
+
+  test("contact_needs_url's hint shows the call that adds a URL", async () => {
+    await lead("loman.example");
+
+    const result = await call("save_contacts", {
+      items: [{ leadId: "loman.example", name: "Ben" }],
+    });
+
+    expect(itemsOf(result.body)[0]?.hint).toBe(
+      'add at least one URL where you found the person, or knownPersonally: true: save_contacts {"items":[{"leadId":"<lead>","name":"…","addUrls":["…"]}]}',
+    );
+  });
+
+  test("the example in an invalid contact's hint passes the tool's own schema", async () => {
+    await lead("loman.example");
+
+    const result = await call("save_contacts", {
+      items: [{ leadId: "loman.example", addUrls: [LINKEDIN] }],
+    });
+
+    const hint = String(itemsOf(result.body)[0]?.hint);
+    const example = JSON.parse(
+      hint.slice(hint.indexOf("save_contacts ") + "save_contacts ".length),
+    );
+    expect(saveContacts.input.safeParse(example).success).toBe(true);
   });
 
   test("a rename onto another contact's name is contact_name_taken naming that contact", async () => {

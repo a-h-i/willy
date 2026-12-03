@@ -31,6 +31,7 @@ export const leadNotFound = (leadId: string) =>
     "not_found",
     `no lead with id ${leadId}`,
     `lead ids come from get_ready_leads: get_ready_leads ${asJson({ q: "acme" })}`,
+    { leadId },
   );
 
 /** A save refusal's `invalid` issues as an item error with each field and the tool's example. */

@@ -11,6 +11,7 @@ import { type SlotSummary, slotSummaries } from "../../drafts/summary";
 import { storedIndustries } from "../../industry/read";
 import { leadCards, listReady } from "../../leads/lists";
 import { BadCursorError } from "../../pagination";
+import { asJson, leadNotFound } from "../items";
 import { resolveLeads } from "../leads";
 import { toolError, toolResult } from "../results";
 import { defineTool, READ_ONLY } from "../tool";
@@ -47,11 +48,9 @@ export function leadBrief(card: LeadCard, summary: SlotSummary, industries: stri
   };
 }
 
-const BAD_CURSOR = "start again without cursor, with the same filters";
+const BAD_CURSOR = `start again without cursor, with the same filters: get_ready_leads ${asJson({ services: ["pentest"] })}`;
 const badCursor = () =>
   toolError("bad_cursor", "that cursor does not belong to this call", BAD_CURSOR);
-
-export const NOT_FOUND_HINT = 'lead ids come from get_ready_leads: get_ready_leads { "q": "acme" }';
 
 type Filters = { q: string | undefined; services: string[]; sources: string[] };
 
@@ -176,7 +175,7 @@ export const getLeadBrief = defineTool({
     const byId = new Map(cards.map((card) => [card.companyId, card]));
     const leads = leadIds.map((leadId) => {
       const card = byId.get(resolved.get(leadId)?.companyId ?? "");
-      if (!card) return { leadId, error: "not_found", hint: NOT_FOUND_HINT };
+      if (!card) return leadNotFound(leadId);
       const labels = (industries.get(card.companyId) ?? []).map((tag) => tag.label);
       return leadBrief(card, summaries.get(card.companyId) as SlotSummary, labels);
     });

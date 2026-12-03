@@ -2,16 +2,39 @@ import { z } from "zod";
 import { numberBetween } from "./numbers";
 import { EnrichStepSchema } from "./signals";
 
-export const RuleEffectSchema = z.union([
-  z.strictObject({ points: numberBetween(1, 100, { whole: true }) }),
-  z.strictObject({ disqualify: z.literal(true) }),
-]);
+export const RuleEffectSchema = z
+  .union([
+    z.strictObject({
+      points: numberBetween(1, 100, { whole: true }).describe(
+        "points the rule adds to the service's rule score when it matches",
+      ),
+    }),
+    z.strictObject({
+      disqualify: z
+        .literal(true)
+        .describe("true makes the service fail for the company whenever the rule matches"),
+    }),
+  ])
+  .describe("what a match does: add points or disqualify");
 export type RuleEffect = z.infer<typeof RuleEffectSchema>;
 
 const signalTests = {
-  exists: { op: z.literal("exists") },
-  missing: { op: z.literal("missing"), steps: z.array(EnrichStepSchema).min(1) },
-  atLeast: { op: z.literal("atLeast"), n: numberBetween(2, 50, { whole: true }) },
+  exists: {
+    op: z.literal("exists").describe("matches when at least one signal passes the filter"),
+  },
+  missing: {
+    op: z
+      .literal("missing")
+      .describe("matches when no signal passes the filter after the steps ran"),
+    steps: z
+      .array(EnrichStepSchema)
+      .min(1)
+      .describe("the enrichment steps that must have run before a missing signal counts"),
+  },
+  atLeast: {
+    op: z.literal("atLeast").describe("matches when at least n signals pass the filter"),
+    n: numberBetween(2, 50, { whole: true }).describe("how many signals must pass the filter"),
+  },
 };
 
 export const SignalTestSchema = z.discriminatedUnion("op", [
@@ -22,31 +45,57 @@ export const SignalTestSchema = z.discriminatedUnion("op", [
 export type SignalTest = z.infer<typeof SignalTestSchema>;
 
 const ruleBase = {
-  id: z.string().regex(/^[a-z0-9-]{1,40}$/),
-  label: z.string().min(1).max(120),
+  id: z
+    .string()
+    .regex(/^[a-z0-9-]{1,40}$/)
+    .describe("the rule's id: lowercase letters, digits and dashes, unique in the service"),
+  label: z.string().min(1).max(120).describe("what the rule says, in words the user reads"),
   effect: RuleEffectSchema,
 };
 
-const signalRule = { ...ruleBase, kind: z.literal("signal"), filter: z.string().min(1).max(2000) };
-const factRule = { ...ruleBase, kind: z.literal("fact"), expr: z.string().min(1).max(2000) };
+const signalRule = {
+  ...ruleBase,
+  kind: z.literal("signal").describe("signal: the rule tests the company's signals"),
+  filter: z
+    .string()
+    .min(1)
+    .max(2000)
+    .describe("a CEL expression over a signal that picks the signals the rule looks at"),
+};
+const factRule = {
+  ...ruleBase,
+  kind: z.literal("fact").describe("fact: the rule tests the company's facts"),
+  expr: z
+    .string()
+    .min(1)
+    .max(2000)
+    .describe("a CEL expression over the company's facts that is true when the rule matches"),
+};
 
 export const RuleSchema = z.discriminatedUnion("kind", [
-  z.object({ ...signalRule, test: SignalTestSchema }),
+  z.object({
+    ...signalRule,
+    test: SignalTestSchema.describe("how many of the filtered signals make the rule match"),
+  }),
   z.object(factRule),
 ]);
 
 /** A rule that refuses unknown keys at every level, for agent input. */
-export const StrictRuleSchema = z.discriminatedUnion("kind", [
-  z.strictObject({
-    ...signalRule,
-    test: z.discriminatedUnion("op", [
-      z.strictObject(signalTests.exists),
-      z.strictObject(signalTests.missing),
-      z.strictObject(signalTests.atLeast),
-    ]),
-  }),
-  z.strictObject(factRule),
-]);
+export const StrictRuleSchema = z
+  .discriminatedUnion("kind", [
+    z.strictObject({
+      ...signalRule,
+      test: z
+        .discriminatedUnion("op", [
+          z.strictObject(signalTests.exists),
+          z.strictObject(signalTests.missing),
+          z.strictObject(signalTests.atLeast),
+        ])
+        .describe("how many of the filtered signals make the rule match"),
+    }),
+    z.strictObject(factRule),
+  ])
+  .meta({ id: "Rule" });
 export type Rule = z.infer<typeof RuleSchema>;
 export type SignalRule = Extract<Rule, { kind: "signal" }>;
 export type FactRule = Extract<Rule, { kind: "fact" }>;

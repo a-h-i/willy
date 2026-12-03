@@ -13,6 +13,7 @@ import { services, sources } from "../../db/schema";
 import type { DbOrTx } from "../../jobs/queue";
 import { listProfiles } from "../../offer/profiles";
 import { getWhoWeAre } from "../../offer/who-we-are";
+import { asJson, type ItemError, itemError } from "../items";
 import { toolResult } from "../results";
 import { defineTool, READ_ONLY } from "../tool";
 
@@ -151,10 +152,7 @@ const SIGNAL_VOCABULARY = {
   enrichSteps: EnrichStepSchema.options,
 };
 
-const SERVICE_NOT_FOUND = {
-  error: "not_found",
-  hint: 'inactive services: get_offer { "includeInactive": true }',
-};
+const SERVICE_NOT_FOUND_HINT = `inactive services: get_offer ${asJson({ includeInactive: true })}`;
 
 export const getServiceDetails = defineTool({
   name: "get_service_details",
@@ -190,9 +188,13 @@ export const getServiceDetails = defineTool({
       .from(services)
       .where(inArray(services.slug, slugs));
     const bySlug = new Map(rows.map((r) => [r.slug, r]));
-    const details = slugs.map((slug): ServiceDetails | Record<string, string> => {
+    const details = slugs.map((slug): ServiceDetails | ItemError => {
       const row = bySlug.get(slug);
-      if (!row) return { slug, ...SERVICE_NOT_FOUND, message: `no service with slug ${slug}` };
+      if (!row) {
+        return itemError("not_found", `no service with slug ${slug}`, SERVICE_NOT_FOUND_HINT, {
+          slug,
+        });
+      }
       const { active, activatedAt, updatedAt, profiles, rules, ...fields } = row;
       return {
         ...fields,

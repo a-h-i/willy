@@ -275,7 +275,9 @@ describe("tool input errors", () => {
       error: "too_many",
       message: "`slugs`: at most 10 per call; split into calls of ≤ 10",
     });
-    expect(String(call.body.hint)).toContain('get_service_details {"slugs":["pentest"]}');
+    expect(call.body.hint).toBe(
+      `split into calls of ≤ 10; example: get_service_details ${JSON.stringify({ slugs: slugs.slice(0, 10) })}`,
+    );
   });
 
   test("an unknown field is invalid naming it", async () => {
@@ -316,16 +318,33 @@ describe("the listed tools", () => {
     );
   });
 
-  test("every listed tool sets all four annotations and a title", async () => {
-    for (const tool of await listTools()) {
+  test("every listed tool has a title and its annotations from the design's table", async () => {
+    const reads = {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    };
+    const overwrites = { ...reads, readOnlyHint: false, destructiveHint: true };
+    const expected: Record<string, typeof reads> = {
+      get_ready_leads: reads,
+      get_lead_brief: reads,
+      get_lead_context: reads,
+      get_drafts: reads,
+      get_offer: reads,
+      get_service_details: reads,
+      save_drafts: { ...reads, readOnlyHint: false },
+      set_who_we_are: overwrites,
+      save_services: overwrites,
+      set_service_states: overwrites,
+      save_customer_profiles: overwrites,
+      save_contacts: overwrites,
+    };
+    const listed = await listTools();
+    expect(listed.map((t) => t.name).sort()).toEqual(Object.keys(expected).sort());
+    for (const tool of listed) {
       expect(tool.title).toEqual(expect.any(String));
-      expect(tool.annotations).toEqual({
-        title: tool.title,
-        readOnlyHint: expect.any(Boolean),
-        destructiveHint: expect.any(Boolean),
-        idempotentHint: expect.any(Boolean),
-        openWorldHint: false,
-      });
+      expect(tool.annotations).toEqual({ title: tool.title, ...expected[tool.name] });
     }
   });
 
