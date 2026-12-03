@@ -1,11 +1,11 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import type { Me } from "@willy/shared";
-import { Activity, ChartLine, List, type LucideIcon, SlidersVertical } from "lucide-react";
+import { Activity, ChartLine, List, type LucideIcon, Package, SlidersVertical } from "lucide-react";
 import { initials } from "../format";
 import { LogoTile } from "./logo-tile";
 import { Tooltip } from "./tooltip";
 
-export type RailPage = "leads" | "system" | "settings";
+export type RailPage = "leads" | "offer" | "system" | "settings";
 
 const ITEM =
   "grid size-11 place-items-center rounded-[calc(var(--radius-lg)-10px)] transition-colors duration-160 ease-out";
@@ -22,7 +22,7 @@ function RailLink({
   icon,
   current,
 }: {
-  to: "/" | "/system" | "/settings";
+  to: "/" | "/offer" | "/system" | "/settings";
   label: string;
   icon: LucideIcon;
   current: boolean;
@@ -78,7 +78,7 @@ function UserTile({ user }: { user: Me }) {
   );
 }
 
-/** The icon rail: the wordmark tile (a link home), Leads, System, Insights, and the user and Settings at the foot. */
+/** The icon rail: the wordmark tile (a link home), Leads, Offer, System, Insights, and the user and Settings at the foot. */
 export function NavRail({ current, user }: { current?: RailPage; user: Me }) {
   return (
     <nav
@@ -87,6 +87,7 @@ export function NavRail({ current, user }: { current?: RailPage; user: Me }) {
     >
       <HomeMark />
       <RailLink to="/" label="Leads" icon={List} current={current === "leads"} />
+      <RailLink to="/offer" label="Offer" icon={Package} current={current === "offer"} />
       <RailLink to="/system" label="System" icon={Activity} current={current === "system"} />
       <Tooltip label="Insights arrive in a later version" side="right">
         <button

@@ -36,6 +36,10 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 - **Post retention**: a post is deleted `postRetentionDays` (default 365) after it was published, or observed when it has no date, with its first-seen row, flag, fit citation, stored items and posts search pages; old step jobs keep their row but lose their payload and result.
 - **Search page**: a web search result about a company (title, snippet, text, score) stored beside its site pages as evidence; never a page on the company's own site.
 
+## Offer
+
+- **Offer**: what you sell and to whom: the page that holds your services.
+
 ## Workers
 
 - **Job**: one unit of work in the queue, with a type, a payload, a priority and the capabilities it requires.

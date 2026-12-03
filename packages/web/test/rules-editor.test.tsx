@@ -4,8 +4,8 @@ import userEvent from "@testing-library/user-event";
 import type { Service } from "@willy/shared";
 import { checkExpression } from "@willy/shared/cel";
 import { useState } from "react";
-import { type RulesDraft, toRulesDraft } from "../src/settings/services/rule-fields";
-import { RulesEditor } from "../src/settings/services/rules-editor";
+import { type RulesDraft, toRulesDraft } from "../src/offer/services/rule-fields";
+import { RulesEditor } from "../src/offer/services/rules-editor";
 import { renderWithClient, reply } from "./helpers";
 
 const COMPANY_ID = "6f1c2b0e-1d6a-4a7e-9a55-0d0c2f4b8a11";

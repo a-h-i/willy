@@ -5,6 +5,7 @@ import {
   Link,
   lazyRouteComponent,
   Outlet,
+  redirect,
   useRouterState,
 } from "@tanstack/react-router";
 import { Compass } from "lucide-react";
@@ -21,6 +22,7 @@ import { TooltipProvider } from "./ui/tooltip";
 
 function railPage(pathname: string): RailPage | undefined {
   if (pathname === "/" || pathname.startsWith("/leads/")) return "leads";
+  if (pathname === "/offer") return "offer";
   if (pathname === "/system") return "system";
   if (pathname === "/settings") return "settings";
   return undefined;
@@ -84,6 +86,11 @@ const leadRoute = createRoute({
   }),
   component: lazyRouteComponent(() => import("./routes/lead"), "LeadScreen"),
 });
+const offerRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/offer",
+  component: lazyRouteComponent(() => import("./routes/offer"), "OfferScreen"),
+});
 const systemRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/system",
@@ -92,13 +99,24 @@ const systemRoute = createRoute({
 const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/settings",
-  validateSearch: (search: Record<string, unknown>): { section?: SettingsSection | undefined } => ({
-    section: parseSection(search.section),
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { section?: SettingsSection | "services" | undefined } => ({
+    section: search.section === "services" ? "services" : parseSection(search.section),
   }),
+  beforeLoad: ({ search }) => {
+    if (search.section === "services") throw redirect({ to: "/offer", replace: true });
+  },
   component: lazyRouteComponent(() => import("./routes/settings"), "SettingsScreen"),
 });
 
-export const routeTree = rootRoute.addChildren([leadsRoute, leadRoute, systemRoute, settingsRoute]);
+export const routeTree = rootRoute.addChildren([
+  leadsRoute,
+  leadRoute,
+  offerRoute,
+  systemRoute,
+  settingsRoute,
+]);
 
 export const router = createRouter({ routeTree });
 

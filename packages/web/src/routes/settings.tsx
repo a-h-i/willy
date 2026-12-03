@@ -1,31 +1,20 @@
-import { getRouteApi, useBlocker } from "@tanstack/react-router";
-import { useRef, useState } from "react";
+import { getRouteApi } from "@tanstack/react-router";
 import { AccountSection } from "../settings/account";
 import { RankingSection } from "../settings/ranking/ranking-section";
-import { ServicesSection } from "../settings/services/services-section";
 import { SourcesSection } from "../settings/sources/sources-section";
 import { TeamSection } from "../settings/team";
 import { WorkerTokensSection } from "../settings/worker-tokens";
-import { ConfirmDialog } from "../ui/confirm-dialog";
 import { Tabs } from "../ui/tabs";
 import { parseSection } from "./settings-sections";
 
 const route = getRouteApi("/settings");
 
-/** Settings: five addressable sections, the chosen one kept in the URL. */
+/** Settings: four addressable sections, the chosen one kept in the URL. */
 export function SettingsScreen() {
   const section = route.useSearch({
     select: (search) => search.section ?? "sources",
   });
   const navigate = route.useNavigate();
-  const [unsaved, setUnsaved] = useState(false);
-  const leaving = useRef(false);
-  const blocker = useBlocker({
-    shouldBlockFn: () => true,
-    disabled: !unsaved,
-    enableBeforeUnload: () => unsaved,
-    withResolver: true,
-  });
   return (
     <div className="flex flex-col gap-8">
       <h1 className="m-0 text-display">Settings</h1>
@@ -41,11 +30,6 @@ export function SettingsScreen() {
             value: "sources",
             label: "Sources",
             content: <SourcesSection />,
-          },
-          {
-            value: "services",
-            label: "Services and rules",
-            content: <ServicesSection onUnsavedChange={setUnsaved} />,
           },
           {
             value: "ranking",
@@ -68,21 +52,6 @@ export function SettingsScreen() {
             content: <WorkerTokensSection />,
           },
         ]}
-      />
-      <ConfirmDialog
-        title="Leave without saving?"
-        description="Your unsaved changes to a service will be lost."
-        confirmLabel="Leave"
-        cancelLabel="Stay"
-        open={blocker.status === "blocked"}
-        onOpenChange={(open) => {
-          if (!open && !leaving.current) blocker.reset?.();
-          leaving.current = false;
-        }}
-        onConfirm={() => {
-          leaving.current = true;
-          blocker.proceed?.();
-        }}
       />
     </div>
   );

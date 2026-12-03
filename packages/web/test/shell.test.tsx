@@ -47,6 +47,25 @@ describe("shell", () => {
     expect(system.getAttribute("aria-current")).toBeNull();
   });
 
+  test("the rail's links are Leads, Offer, System, Settings in that order", async () => {
+    renderAt("/");
+    const rail = await screen.findByRole("navigation", { name: "Main" });
+    const names = within(rail)
+      .getAllByRole("link")
+      .map((link) => link.getAttribute("aria-label"))
+      .filter((name) => name !== "willy home" && !name?.startsWith("Signed in"));
+    expect(names).toEqual(["Leads", "Offer", "System", "Settings"]);
+  });
+
+  test("on the Offer page only Offer is the current page", async () => {
+    renderAt("/offer");
+    const rail = await screen.findByRole("navigation", { name: "Main" });
+    const current = [...rail.querySelectorAll('[aria-current="page"]')].map((el) =>
+      el.getAttribute("aria-label"),
+    );
+    expect(current).toEqual(["Offer"]);
+  });
+
   test("the w mark takes you to the Leads board", async () => {
     const { router } = renderAt("/settings");
     const rail = await screen.findByRole("navigation", { name: "Main" });
@@ -82,6 +101,7 @@ describe("shell", () => {
     expect(labels).toEqual([
       "willy home",
       "Leads",
+      "Offer",
       "System",
       "Insights",
       "Signed in as Linda Loman",
@@ -112,6 +132,7 @@ describe("shell", () => {
   test("every page opens with one level-one heading", async () => {
     const pages: [string, string][] = [
       ["/", "Leads"],
+      ["/offer", "Offer"],
       ["/system", "System"],
       ["/settings", "Settings"],
       ["/nowhere", "Nothing lives at this address."],

@@ -1,7 +1,7 @@
 import { describe, expect, mock, spyOn, test } from "bun:test";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { ServicesSection } from "../src/settings/services/services-section";
+import { ServicesSection } from "../src/offer/services/services-section";
 import { renderWithClient, reply } from "./helpers";
 
 const service = (overrides: Record<string, unknown> = {}) => ({

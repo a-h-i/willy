@@ -118,7 +118,7 @@ export function ServicesSection({
   return (
     <div ref={wrapper} className="flex flex-col gap-8">
       <Section
-        title="Services and rules"
+        title="Services"
         action={
           <Dialog
             title="Add service"
