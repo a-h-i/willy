@@ -31,6 +31,7 @@ import {
   claimFor,
   completeJob,
   heldTransaction,
+  insertFit,
   lockWaits,
   QUALIFY_PROMPT,
   resetDb,
@@ -211,7 +212,7 @@ describe("post retention", () => {
       excerpt: "Loman sells to New England.",
       fetchedAt: at(-5).toISOString(),
     };
-    await db.insert(fits).values({
+    await insertFit(db, {
       companyId: loman.id,
       serviceId: service?.id as string,
       score: 70,
@@ -387,7 +388,7 @@ describe("post retention", () => {
     const workerId = (await createWorkerToken(db, "w1")).id;
     const loman = await createCompany();
     const service = await createService();
-    await db.insert(fits).values({
+    await insertFit(db, {
       companyId: loman.id,
       serviceId: service.id,
       score: 70,
@@ -474,7 +475,7 @@ describe("post retention", () => {
       observedAt: at(-400),
       publishedAt: at(-10),
     });
-    await db.insert(fits).values({
+    await insertFit(db, {
       companyId: loman.id,
       serviceId: service.id,
       score: 70,

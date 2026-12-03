@@ -1,5 +1,6 @@
 import { type Dossier, JOBS } from "@willy/shared";
 import { and, eq, isNull } from "drizzle-orm";
+import { buildVersion } from "../config";
 import {
   type CitationSnapshot,
   companies,
@@ -8,10 +9,14 @@ import {
   fits,
   ruleResults,
   services,
+  signalFlags,
+  workerSessions,
 } from "../db/schema";
 import type { AppliedJob } from "../jobs/appliers";
 import type { Tx } from "../jobs/queue";
 import { refreshLead } from "../leads/refresh";
+import { readGate } from "./enqueue";
+import { buildSnapshot } from "./snapshot";
 
 /** The citation snapshot of every signal and page in the dossier, by ref. */
 function citables(dossier: Dossier): Map<string, CitationSnapshot> {
@@ -43,10 +48,17 @@ function citables(dossier: Dossier): Map<string, CitationSnapshot> {
   return out;
 }
 
-/** Stores the fit as the current one for its company and service, stale when the facts changed since its dossier, keeping the previous one as superseded history, and refreshes the lead's rank. */
+/** Stores the fit with its snapshot as the current one for its company and service, stale when the facts changed since its dossier, keeping the previous one as superseded history, and refreshes the lead's rank; throws without a completing worker session. */
 export async function applyQualifyFit(tx: Tx, job: AppliedJob, now: Date): Promise<void> {
   const payload = JOBS.qualify_fit.payload.parse(job.payload);
   const result = JOBS.qualify_fit.result.parse(job.result);
+  const [session] = job.sessionId
+    ? await tx
+        .select({ prompts: workerSessions.prompts, buildVersion: workerSessions.buildVersion })
+        .from(workerSessions)
+        .where(eq(workerSessions.id, job.sessionId))
+    : [];
+  if (!session) throw new Error(`job ${job.id}: a fit completes only under a worker session`);
   const [company] = await tx
     .select({ id: companies.id, mergeSeq: companies.mergeSeq })
     .from(companies)
@@ -91,6 +103,22 @@ export async function applyQualifyFit(tx: Tx, job: AppliedJob, now: Date): Promi
     .where(
       and(eq(ruleResults.companyId, company.id), eq(ruleResults.serviceId, payload.serviceId)),
     );
+  const gate = payload.gate ?? (await readGate(tx, company.id, payload.serviceId));
+  if (!gate) return;
+  const flags = await tx
+    .select({ key: signalFlags.signalKey })
+    .from(signalFlags)
+    .where(eq(signalFlags.companyId, company.id));
+  const snapshot = buildSnapshot({
+    payload,
+    result,
+    jobId: job.id,
+    gate,
+    session,
+    flags: new Set(flags.map((f) => f.key)),
+    fit: { rationale, disqualifiers, ratings },
+    apiBuild: buildVersion(),
+  });
   const current = and(
     eq(fits.companyId, company.id),
     eq(fits.serviceId, payload.serviceId),
@@ -112,6 +140,7 @@ export async function applyQualifyFit(tx: Tx, job: AppliedJob, now: Date): Promi
     promptVersion: result.promptVersion,
     createdAt: now,
     staleAt: company.mergeSeq > (payload.mergeSeq ?? company.mergeSeq) ? now : null,
+    snapshot,
   });
   await refreshLead(tx, company.id, now);
 }

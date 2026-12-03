@@ -11,7 +11,6 @@ import type { Db } from "../src/db/client";
 import {
   companies,
   companySources,
-  fits,
   leads,
   services,
   signalFirstSeen,
@@ -32,6 +31,7 @@ import {
   applierOf,
   captureLogs,
   claimFor,
+  insertFit,
   QUALIFY_PROMPT,
   testApp,
   workerApi,
@@ -133,7 +133,7 @@ async function company(domain: string, list: Signal[] = [MX]) {
 
 /** Stores a current fit of score 80 citing the given keys and refreshes the lead at `now`. */
 async function fitted(companyId: string, serviceId: string, keys: string[] = [MX_KEY], now = t) {
-  await db.insert(fits).values({
+  await insertFit(db, {
     companyId,
     serviceId,
     score: 80,

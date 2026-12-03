@@ -27,6 +27,8 @@ export interface CompletedJob {
   result: unknown;
   flowNode: string | null;
   companyId: string | null;
+  /** The worker session completing the job. */
+  sessionId: string | null;
 }
 
 /** A job attempt that ended without a result; `failed` when the job will not be retried. */
@@ -438,6 +440,7 @@ export async function complete(
         payload: jobs.payload,
         flowNode: jobs.flowNode,
         companyId: jobs.companyId,
+        sessionId: jobs.leasedBySession,
       })
       .from(jobs)
       .where(leaseHeld(id, leaseToken, now, opts.sessionId))

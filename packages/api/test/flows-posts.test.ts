@@ -22,7 +22,7 @@ import { enqueue, fail } from "../src/jobs/queue";
 import { buildDossier } from "../src/qualify/dossier";
 import { putLeadSettings } from "../src/settings/repo";
 import { createWorkerToken } from "../src/workers/tokens";
-import { ACTIVATED_AT, claimFor, completeJob, resetDb, testDb } from "./helpers";
+import { ACTIVATED_AT, claimFor, completeJob, insertFit, resetDb, testDb } from "./helpers";
 
 let db: Db;
 let workerId: string;
@@ -383,7 +383,7 @@ describe("posts flow: the merge", () => {
       .insert(leads)
       .values({ companyId: loman.id, status: "new", statusAt: t })
       .onConflictDoNothing();
-    await db.insert(fits).values({
+    await insertFit(db, {
       companyId: loman.id,
       serviceId: service.id,
       score: 72,

@@ -25,6 +25,7 @@ import {
   ACTIVATED_AT,
   applierOf,
   claimFor,
+  insertFit,
   QUALIFY_PROMPT,
   resetDb,
   seedUser,
@@ -108,7 +109,7 @@ async function enrichedCompany(domain = "loman.example"): Promise<Company> {
 
 /** A current fit for the company, checked at `checkedAt`. */
 async function fitted(companyId: string, serviceId: string, checkedAt = t) {
-  await db.insert(fits).values({
+  await insertFit(db, {
     companyId,
     serviceId,
     score: 72,

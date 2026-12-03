@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { z } from "zod";
+import { FitSnapshotSchema, flaggableKeys, type RuleResultCopy } from "../src/fit-snapshot";
 import { fitOutputSchema, fitOutputSchemaV3, fitScore, ratingCounts } from "../src/fits";
 import { modelCapability } from "../src/llm";
 
@@ -80,4 +81,95 @@ test('ratingCounts: "1 strong, 1 partial of 4 targets", "none of 3 targets"', ()
   );
   expect(ratingCounts(["weak", "strong", "strong", "weak"])).toBe("2 strong, 2 weak of 4 targets");
   expect(ratingCounts(["none", "none", "none"])).toBe("none of 3 targets");
+});
+
+const SNAPSHOT = {
+  version: 1,
+  trigger: "first",
+  jobId: "00000000-0000-4000-8000-000000000001",
+  service: {
+    slug: "mail",
+    name: "Mail",
+    pitch: "We move your mail.",
+    priceNotes: "",
+    targetSignals: ["Uses Google mail"],
+    disqualifiers: [],
+    priorityWeight: 1,
+    active: true,
+    rules: [],
+    llmThreshold: 25,
+  },
+  dossier: null,
+  ruleResult: null,
+  llm: { provider: "ollama", model: "qwen3:32b", fragments: [] },
+  lane: "local_llm",
+  promptVersion: "qualify-v3",
+  promptHash: "0123456789abcdef",
+  workerBuild: "0.1.0",
+  apiBuild: "0.1.0",
+  flagged: [],
+};
+
+test("a fit snapshot parses with a known trigger and is refused with one outside the enum", () => {
+  expect(FitSnapshotSchema.safeParse(SNAPSHOT).success).toBe(true);
+  expect(FitSnapshotSchema.safeParse({ ...SNAPSHOT, trigger: "grandfathered" }).success).toBe(true);
+  expect(FitSnapshotSchema.safeParse({ ...SNAPSHOT, trigger: "unknown" }).success).toBe(false);
+  expect(FitSnapshotSchema.safeParse({ ...SNAPSHOT, version: 2 }).success).toBe(false);
+});
+
+test("flaggableKeys: the signal keys the fit cites and its rules matched or missed on, without pages, each once", () => {
+  const sentence = (...citationKeys: string[]) => ({ text: "x", citationKeys });
+  const rules: RuleResultCopy = {
+    score: 30,
+    passed: true,
+    disqualified: false,
+    matches: [
+      {
+        ruleId: "mx",
+        label: "Google mail",
+        points: 30,
+        disqualify: false,
+        signalKeys: ["mx:google", "tech:go"],
+        checked: [],
+      },
+    ],
+    misses: [
+      {
+        ruleId: "jobs",
+        label: "Hiring",
+        points: 10,
+        disqualify: false,
+        reason: { kind: "short", needed: 3, signalKeys: ["job:ops"] },
+      },
+      {
+        ruleId: "k8s",
+        label: "Kubernetes",
+        points: 10,
+        disqualify: false,
+        reason: { kind: "none" },
+      },
+    ],
+  };
+  const fit = {
+    rationale: [sentence("mx:google", "page:https://loman.example/about")],
+    disqualifiers: [sentence("tech:rails")],
+    ratings: [sentence("job:sre")],
+  };
+
+  expect(flaggableKeys(fit, rules).sort()).toEqual([
+    "job:ops",
+    "job:sre",
+    "mx:google",
+    "tech:go",
+    "tech:rails",
+  ]);
+  expect(flaggableKeys({ ...fit, ratings: null }, null).sort()).toEqual([
+    "mx:google",
+    "tech:rails",
+  ]);
+});
+
+test("a snapshot keeps a stored service as it was, even one the service edit limits would refuse", () => {
+  const service = { ...SNAPSHOT.service, slug: "Mail Service", priorityWeight: 2 };
+  expect(FitSnapshotSchema.safeParse({ ...SNAPSHOT, service }).success).toBe(true);
 });

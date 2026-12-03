@@ -32,7 +32,7 @@ import { transitionLead } from "../src/leads/lifecycle";
 import { refreshLead } from "../src/leads/refresh";
 import { sweepSettledFits } from "../src/qualify/sweep";
 import { evaluateCompany } from "../src/rules/evaluate";
-import { ACTIVATED_AT, heldTransaction, lockWaits, testApp } from "./helpers";
+import { ACTIVATED_AT, heldTransaction, insertFit, lockWaits, testApp } from "./helpers";
 
 type Setup = Awaited<ReturnType<typeof testApp>>;
 type App = Setup["app"];
@@ -114,7 +114,7 @@ async function fitted(companyId: string, serviceId: string, score: number, now: 
     .update(fits)
     .set({ supersededAt: now })
     .where(and(eq(fits.companyId, companyId), isNull(fits.supersededAt)));
-  await db.insert(fits).values({
+  await insertFit(db, {
     companyId,
     serviceId,
     score,

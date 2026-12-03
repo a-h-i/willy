@@ -25,7 +25,7 @@ import { evaluateCompany } from "../src/rules/evaluate";
 import { sweepRules } from "../src/rules/sweep";
 import { importServices } from "../src/services/repo";
 import { STARTER_RULES, seedServices, seedStarterRules } from "../src/services/seed";
-import { ACTIVATED_AT, heldTransaction, lockWaits, testApp } from "./helpers";
+import { ACTIVATED_AT, heldTransaction, insertFit, lockWaits, testApp } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
@@ -833,7 +833,7 @@ describe("service activation fits", () => {
     if (!alpha) throw new Error("service missing");
     const loman = await companyWithMail("loman.example", "Google");
     await sweepRules(db, new Date());
-    await db.insert(fits).values({
+    await insertFit(db, {
       companyId: loman,
       serviceId: alpha.id,
       score: 72,

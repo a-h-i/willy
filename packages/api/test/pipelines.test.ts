@@ -7,7 +7,6 @@ import type { Db } from "../src/db/client";
 import {
   companies,
   companySources,
-  fits,
   jobs,
   leads,
   ruleResults,
@@ -16,7 +15,7 @@ import {
   sources,
 } from "../src/db/schema";
 import { listPipelines } from "../src/pipelines/read";
-import { ACTIVATED, resetDb, testApp, testDb } from "./helpers";
+import { ACTIVATED, insertFit, resetDb, testApp, testDb } from "./helpers";
 
 let db: Db;
 const now = new Date("2026-12-01T12:00:00.000Z");
@@ -116,7 +115,7 @@ async function passes(companyId: string, serviceId: string) {
 }
 
 async function fitted(companyId: string, serviceId: string, score = 30) {
-  await db.insert(fits).values({
+  await insertFit(db, {
     companyId,
     serviceId,
     score,

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { RankingWeightsSchema } from "@willy/shared";
+import { type FitSnapshot, RankingWeightsSchema } from "@willy/shared";
 import type { FitRow, RuleResult } from "../src/leads/rank";
 import { type FitState, fitState, freshness, rankLead, willyVerdict } from "../src/leads/rank";
 
@@ -8,6 +8,32 @@ const DAY = 86_400_000;
 const daysAgo = (n: number) => new Date(now.getTime() - n * DAY);
 const weights = RankingWeightsSchema.parse({});
 const ACTIVE = { active: true, priorityWeight: 1 };
+const SNAPSHOT: FitSnapshot = {
+  version: 1,
+  trigger: "first",
+  jobId: null,
+  service: {
+    slug: "mail",
+    name: "Mail",
+    pitch: "",
+    priceNotes: "",
+    targetSignals: [],
+    disqualifiers: [],
+    priorityWeight: 1,
+    active: true,
+    rules: [],
+    llmThreshold: 25,
+  },
+  dossier: null,
+  ruleResult: null,
+  llm: { provider: "ollama", model: "qwen3:32b", fragments: [] },
+  lane: "local_llm",
+  promptVersion: "qualify-v1",
+  promptHash: "0000000000000000",
+  workerBuild: "0.1.0",
+  apiBuild: "0.1.0",
+  flagged: [],
+};
 
 function fit(serviceId: string, over: Partial<FitRow> = {}, keys: string[] = []): FitRow {
   return {
@@ -27,6 +53,8 @@ function fit(serviceId: string, over: Partial<FitRow> = {}, keys: string[] = [])
     supersededAt: null,
     staleAt: null,
     ratings: null,
+    seq: 1,
+    snapshot: SNAPSHOT,
     ...over,
   };
 }

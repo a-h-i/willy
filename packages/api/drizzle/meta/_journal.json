@@ -274,6 +274,13 @@
       "when": 1796264691153,
       "tag": "0038_youthful_warstar",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1796271583524,
+      "tag": "0039_fit_snapshots",
+      "breakpoints": true
     }
   ]
 }

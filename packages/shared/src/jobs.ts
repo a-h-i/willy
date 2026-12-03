@@ -3,6 +3,7 @@ import { noNul } from "./accounts";
 import type { Capability } from "./capabilities";
 import { CandidateSchema } from "./companies";
 import { ExtractDocumentSchema, OrgDataSchema, PostItemSchema } from "./findings";
+import { FitGateSchema, FitTriggerSchema } from "./fit-snapshot";
 import { DossierSchema, FitOutputSchema, FitRatingSchema } from "./fits";
 import { ExtractModelSchema, type LlmTask, llmTaskRequirement, ResolvedLlmTaskSchema } from "./llm";
 import { SourceConfigSchemas } from "./plugins";
@@ -121,6 +122,8 @@ export const JOBS = {
       dossier: DossierSchema,
       /** The company's merge count when the dossier was built. */
       mergeSeq: z.number().int().optional(),
+      gate: FitGateSchema.optional(),
+      trigger: FitTriggerSchema.optional(),
     }),
     result: FitOutputSchema.extend({
       ratings: z.array(FitRatingSchema).max(TAG_LIST_MAX).optional(),

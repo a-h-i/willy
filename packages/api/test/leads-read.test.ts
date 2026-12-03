@@ -5,7 +5,7 @@ import type { Db } from "../src/db/client";
 import {
   type CitationSnapshot,
   companies,
-  fits,
+  type fits,
   jobs,
   leadEntries,
   leads,
@@ -18,7 +18,7 @@ import {
 import { getLead, leadContext } from "../src/leads/read";
 import { refreshLead } from "../src/leads/refresh";
 import { evaluateCompany, evaluationInputs } from "../src/rules/evaluate";
-import { ACTIVATED_AT, resetDb, seedUser, testDb } from "./helpers";
+import { ACTIVATED_AT, insertFit as fixtureFit, resetDb, seedUser, testDb } from "./helpers";
 
 let db: Db;
 const now = new Date("2026-12-01T10:00:00Z");
@@ -147,25 +147,21 @@ function snapshot(s: Signal): CitationSnapshot {
 async function insertFit(
   companyId: string,
   serviceId: string,
-  over: Partial<typeof fits.$inferInsert> = {},
+  over: Partial<Omit<typeof fits.$inferInsert, "snapshot">> = {},
 ) {
-  const [row] = await db
-    .insert(fits)
-    .values({
-      companyId,
-      serviceId,
-      score: 80,
-      rationale: [{ text: "Runs on Google mail", citationKeys: [MX_KEY] }],
-      disqualifiers: [],
-      citations: [snapshot(MX)],
-      ruleScore: 30,
-      model: "qwen3:32b",
-      promptVersion: "qualify-v1",
-      createdAt: now,
-      ...over,
-    })
-    .returning();
-  if (!row) throw new Error("fit not created");
+  const row = await fixtureFit(db, {
+    companyId,
+    serviceId,
+    score: 80,
+    rationale: [{ text: "Runs on Google mail", citationKeys: [MX_KEY] }],
+    disqualifiers: [],
+    citations: [snapshot(MX)],
+    ruleScore: 30,
+    model: "qwen3:32b",
+    promptVersion: "qualify-v1",
+    createdAt: now,
+    ...over,
+  });
   await db.transaction((tx) => refreshLead(tx, companyId, now));
   return row;
 }

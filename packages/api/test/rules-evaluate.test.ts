@@ -22,7 +22,15 @@ import { sweepRules } from "../src/rules/sweep";
 import { patchService } from "../src/services/repo";
 import { STARTER_RULES } from "../src/services/seed";
 import { createWorkerToken } from "../src/workers/tokens";
-import { ACTIVATED_AT, applierOf, captureLogs, claimFor, resetDb, testDb } from "./helpers";
+import {
+  ACTIVATED_AT,
+  applierOf,
+  captureLogs,
+  claimFor,
+  insertFit,
+  resetDb,
+  testDb,
+} from "./helpers";
 
 let db: Db;
 let workerId: string;
@@ -252,7 +260,7 @@ describe("evaluateCompany", () => {
 describe("fits due after evaluation", () => {
   /** Stores a current fit of the company for the service. */
   async function fitFor(companyId: string, serviceId: string) {
-    await db.insert(fits).values({
+    await insertFit(db, {
       companyId,
       serviceId,
       score: 72,

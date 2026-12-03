@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import {
+  type BasePrompt,
   type LeadStatus,
   type QualifyFitPayload,
   type QualifyFitResult,
@@ -9,7 +10,8 @@ import {
   signalKey,
   TAG_LIST_MAX,
 } from "@willy/shared";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
+import { loadConfig } from "../src/config";
 import type { Db } from "../src/db/client";
 import {
   companies,
@@ -18,13 +20,16 @@ import {
   jobs,
   leads,
   leadTransitions,
+  ruleResults,
   services,
   signalFirstSeen,
+  signalFlags,
   signals,
+  workerSessions,
 } from "../src/db/schema";
 import { enqueueStep } from "../src/flows/steps";
 import { issueRecorder } from "../src/issues/record";
-import { complete, enqueue, release } from "../src/jobs/queue";
+import { complete, enqueue, JobValidationError, release } from "../src/jobs/queue";
 import { enqueueFit, HIGH_PRIORITY } from "../src/qualify/enqueue";
 import { sweepSettledFits } from "../src/qualify/sweep";
 import { evaluateCompany } from "../src/rules/evaluate";
@@ -147,11 +152,23 @@ function sweep(now = t) {
   return sweepSettledFits(db, now);
 }
 
-/** Leases the company's fit job and completes it with the given model output. */
-async function runFit(output: Partial<QualifyFitResult>, now = t) {
-  const claimed = await claimFor(db, workerId, LLM_CAPS, 1, 60, { now, prompts: [QUALIFY_PROMPT] });
+/** Leases the company's fit job under a session that reported `prompts`, runs `beforeComplete`, and completes it with the given model output. */
+async function runFit(
+  output: Partial<QualifyFitResult>,
+  now = t,
+  opts: { prompts?: BasePrompt[]; beforeComplete?: (sessionId: string) => Promise<void> } = {},
+) {
+  const claimed = await claimFor(db, workerId, LLM_CAPS, 1, 60, {
+    now,
+    prompts: opts.prompts ?? [QUALIFY_PROMPT],
+  });
   const job = claimed[0];
   if (!job) throw new Error("fit job not claimed");
+  const [leased] = await db
+    .select({ sessionId: jobs.leasedBySession })
+    .from(jobs)
+    .where(eq(jobs.id, job.id));
+  await opts.beforeComplete?.(leased?.sessionId as string);
   const result: QualifyFitResult = {
     rationale: [{ text: "Uses Google mail.", citations: ["s1"] }],
     disqualifiers: [],
@@ -166,7 +183,7 @@ async function runFit(output: Partial<QualifyFitResult>, now = t) {
   const outcome = await complete(db, job.id, job.leaseToken, result, applierOf("qualify_fit"), {
     now,
   });
-  return { outcome, payload: job.payload as QualifyFitPayload };
+  return { outcome, payload: job.payload as QualifyFitPayload, jobId: job.id };
 }
 
 function fitsOf(companyId: string) {
@@ -767,6 +784,225 @@ describe("applyQualifyFit", () => {
     expect(fit?.citations.map((c) => [c.source, c.key, c.url])).toEqual([
       ["signal", signalKey(MX), "https://loman.example"],
     ]);
+  });
+});
+
+describe("fit snapshots", () => {
+  /** The service's rule result for the company, in the shape a snapshot keeps it. */
+  async function ruleResultOf(companyId: string, serviceId: string) {
+    const [row] = await db
+      .select({
+        score: ruleResults.score,
+        passed: ruleResults.passed,
+        disqualified: ruleResults.disqualified,
+        matches: ruleResults.matches,
+        misses: ruleResults.misses,
+      })
+      .from(ruleResults)
+      .where(and(eq(ruleResults.companyId, companyId), eq(ruleResults.serviceId, serviceId)));
+    return row;
+  }
+
+  /** Queues another fit of the company for the service, as re-qualifying does. */
+  function requeue(companyId: string, serviceId: string, now: Date) {
+    return db.transaction((tx) =>
+      enqueueFit(tx, companyId, serviceId, now, { priority: HIGH_PRIORITY, expedite: true }),
+    );
+  }
+
+  test("a fit stores a snapshot with the dossier as sent, the service and rule result captured when it was queued, the model, lane and builds", async () => {
+    const mailService = service("mail", [MX_GOOGLE], { priceNotes: "From 500 a month" });
+    const mail = await createService(mailService);
+    const loman = await enrichedCompany();
+    await sweep();
+    const queuedRules = await ruleResultOf(loman.id, mail);
+
+    const { payload, jobId } = await runFit(
+      { provider: "ollama", model: "qwen3:32b", fragments: ["Be brief."] },
+      t,
+      {
+        beforeComplete: async (sessionId) => {
+          await db
+            .update(workerSessions)
+            .set({ buildVersion: "worker-7" })
+            .where(eq(workerSessions.id, sessionId));
+        },
+      },
+    );
+
+    const [fit] = await fitsOf(loman.id);
+    expect(fit?.snapshot).toMatchObject({
+      version: 1,
+      jobId,
+      service: mailService,
+      ruleResult: queuedRules,
+      llm: { provider: "ollama", model: "qwen3:32b", fragments: ["Be brief."] },
+      lane: "local_llm",
+      promptVersion: "qualify-v1",
+      workerBuild: "worker-7",
+      apiBuild: loadConfig().buildVersion,
+      flagged: [],
+    });
+    expect(fit?.snapshot.dossier).toEqual(payload.dossier);
+  });
+
+  test("a fit stores the hash of the template its worker session reported", async () => {
+    const mail = await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await sweep();
+    await runFit({});
+    await requeue(loman.id, mail, at(HOUR_MS));
+    const longer = { ...QUALIFY_PROMPT, template: `${QUALIFY_PROMPT.template}!` };
+
+    await runFit({}, at(HOUR_MS), { prompts: [longer] });
+
+    const [first, second] = (await fitsOf(loman.id)).map((f) => f.snapshot.promptHash);
+    expect(first).toMatch(/^[0-9a-f]{16}$/);
+    expect(second).toMatch(/^[0-9a-f]{16}$/);
+    expect(second).not.toBe(first);
+  });
+
+  test("rules edited between enqueue and landing leave the snapshot with the rule result and rules that queued the fit", async () => {
+    const mail = await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await sweep();
+    const queuedRules = await ruleResultOf(loman.id, mail);
+    const richer = { ...MX_GOOGLE, effect: { points: 60 } };
+    await db
+      .update(services)
+      .set({ rules: [richer] })
+      .where(eq(services.id, mail));
+    await db.transaction((tx) => evaluateCompany(tx, loman.id, at(HOUR_MS / 2)));
+    expect((await ruleResultOf(loman.id, mail))?.score).toBe(60);
+
+    await runFit({});
+
+    const [fit] = await fitsOf(loman.id);
+    expect(fit?.snapshot.service.rules).toEqual([MX_GOOGLE]);
+    expect(fit?.snapshot.ruleResult).toEqual(queuedRules ?? null);
+    expect(fit?.snapshot.ruleResult?.score).toBe(30);
+  });
+
+  test("a job queued before 6a stores a snapshot from the rows at landing, with trigger grandfathered", async () => {
+    const mail = await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await sweep();
+    await db
+      .update(jobs)
+      .set({ payload: sql`${jobs.payload} - 'gate' - 'trigger'` })
+      .where(eq(jobs.type, "qualify_fit"));
+    await db.update(services).set({ priorityWeight: 0.5 }).where(eq(services.id, mail));
+    await db
+      .update(ruleResults)
+      .set({ score: 45 })
+      .where(and(eq(ruleResults.companyId, loman.id), eq(ruleResults.serviceId, mail)));
+
+    const { outcome } = await runFit({});
+
+    expect(outcome).toBe("ok");
+    const [fit] = await fitsOf(loman.id);
+    expect(fit?.snapshot.trigger).toBe("grandfathered");
+    expect(fit?.snapshot.service.priorityWeight).toBe(0.5);
+    expect(fit?.snapshot.ruleResult).toEqual((await ruleResultOf(loman.id, mail)) ?? null);
+    expect(fit?.snapshot.ruleResult?.score).toBe(45);
+  });
+
+  test("the snapshot lists the flags already on the signals the fit cites and on the signals its rules matched", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany("loman.example", [MX, TECH]);
+    await sweep();
+    await db.insert(signalFlags).values([
+      { companyId: loman.id, signalKey: signalKey(MX), signalType: "mx_provider" },
+      { companyId: loman.id, signalKey: signalKey(TECH), signalType: "tech" },
+      { companyId: loman.id, signalKey: "tech:Django", signalType: "tech" },
+    ]);
+
+    await runFit({
+      rationale: [{ text: "Runs Rails.", citations: ["s2"] }],
+      citedRefs: ["s2"],
+    });
+
+    const [fit] = await fitsOf(loman.id);
+    expect(fit?.snapshot.flagged.toSorted()).toEqual([signalKey(MX), signalKey(TECH)].toSorted());
+  });
+
+  test("a fit cannot be stored with a trigger outside the enum", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
+    await enrichedCompany();
+    await sweep();
+    const [job] = await fitJobs();
+    const payload = job?.payload as QualifyFitPayload;
+
+    const unknown = db.transaction((tx) =>
+      enqueue(tx, "qualify_fit", { ...payload, trigger: "unknown" }, { now: t }),
+    );
+
+    await expect(unknown).rejects.toBeInstanceOf(JobValidationError);
+    const known = await db.transaction((tx) =>
+      enqueue(tx, "qualify_fit", { ...payload, trigger: "requalified" }, { now: t }),
+    );
+    expect(known.created).toBe(true);
+  });
+
+  test("two fits of one service get rising seq values in the order they landed", async () => {
+    const mail = await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await sweep();
+    await runFit({ score: 40 });
+    await requeue(loman.id, mail, at(HOUR_MS));
+
+    await runFit({ score: 80 }, at(HOUR_MS));
+
+    const landed = await fitsOf(loman.id);
+    expect(landed.map((f) => f.score)).toEqual([40, 80]);
+    const [first, second] = landed.map((f) => f.seq);
+    expect(second).toBeGreaterThan(first as number);
+  });
+
+  test("editing the service's rules after the fit leaves the fit's snapshot as it was", async () => {
+    const mail = await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await sweep();
+    await runFit({});
+    const [before] = await fitsOf(loman.id);
+
+    await db
+      .update(services)
+      .set({ rules: [{ ...MX_GOOGLE, effect: { points: 60 } }], priceNotes: "Changed" })
+      .where(eq(services.id, mail));
+    await db.transaction((tx) => evaluateCompany(tx, loman.id, at(HOUR_MS)));
+
+    const [after] = await fitsOf(loman.id);
+    expect(after?.snapshot).toEqual(before?.snapshot as NonNullable<typeof before>["snapshot"]);
+    expect(after?.snapshot.service.rules).toEqual([MX_GOOGLE]);
+  });
+
+  test("a fit completing without a session, or under one that reported no qualify prompt, stores nothing", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await sweep();
+
+    const noPrompt = runFit({}, t, {
+      beforeComplete: async (sessionId) => {
+        await db
+          .update(workerSessions)
+          .set({ prompts: [] })
+          .where(eq(workerSessions.id, sessionId));
+      },
+    });
+    await expect(noPrompt).rejects.toThrow();
+    await db
+      .update(jobs)
+      .set({ leaseToken: null, leaseExpiresAt: null, leasedBySession: null, status: "queued" })
+      .where(eq(jobs.type, "qualify_fit"));
+    const noSession = runFit({}, t, {
+      beforeComplete: async () => {
+        await db.update(jobs).set({ leasedBySession: null }).where(eq(jobs.type, "qualify_fit"));
+      },
+    });
+    await expect(noSession).rejects.toThrow();
+
+    expect(await fitsOf(loman.id)).toEqual([]);
   });
 });
 

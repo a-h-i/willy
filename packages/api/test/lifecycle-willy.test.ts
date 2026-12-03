@@ -18,7 +18,7 @@ import { complete, enqueue } from "../src/jobs/queue";
 import { refreshLead } from "../src/leads/refresh";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { createWorkerToken } from "../src/workers/tokens";
-import { ACTIVATED_AT, applierOf, claimFor, testApp } from "./helpers";
+import { ACTIVATED_AT, applierOf, claimFor, insertFit, testApp } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
@@ -111,7 +111,7 @@ async function fitted(
     .update(fits)
     .set({ supersededAt: now })
     .where(and(eq(fits.companyId, companyId), isNull(fits.supersededAt)));
-  await db.insert(fits).values({
+  await insertFit(db, {
     companyId,
     serviceId,
     score,

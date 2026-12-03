@@ -20,6 +20,7 @@ import {
   applierOf,
   claimFor,
   heldTransaction,
+  insertFit,
   lockWaits,
   QUALIFY_PROMPT,
   resetDb,
@@ -103,7 +104,7 @@ async function evaluatedCompany(domain: string) {
 
 /** Stores the current fit of a company for a service, made with the given prompt version. */
 async function currentFit(companyId: string, serviceId: string, promptVersion = "qualify-v2") {
-  await db.insert(fits).values({
+  await insertFit(db, {
     companyId,
     serviceId,
     score: 60,

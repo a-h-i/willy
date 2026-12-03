@@ -4,6 +4,7 @@ import type {
   EnrichStep,
   Factor,
   Filters,
+  FitSnapshot,
   FlowNode,
   IssueLevel,
   IssueSource,
@@ -550,11 +551,15 @@ export const fits = pgTable(
     supersededAt: timestamptz("superseded_at"),
     staleAt: timestamptzMs("stale_at"),
     ratings: jsonb("ratings").$type<FitRatingRow[]>(),
+    /** Orders a service's fits by when they landed. */
+    seq: bigint("seq", { mode: "number" }).generatedAlwaysAsIdentity().notNull(),
+    snapshot: jsonb("snapshot").$type<FitSnapshot>().notNull(),
   },
   (t) => [
     uniqueIndex("fits_current_idx")
       .on(t.companyId, t.serviceId)
       .where(sql`${t.supersededAt} IS NULL`),
+    index("fits_history_idx").on(t.companyId, t.serviceId, desc(t.seq)),
   ],
 );
 

@@ -9,10 +9,10 @@ import {
   type Transition,
 } from "@willy/shared";
 import type { Db } from "../src/db/client";
-import { companies, fits, jobs, services, signalFirstSeen, signals } from "../src/db/schema";
+import { companies, jobs, services, signalFirstSeen, signals } from "../src/db/schema";
 import { refreshLead } from "../src/leads/refresh";
 import { evaluateCompany } from "../src/rules/evaluate";
-import { ACTIVATED, testApp } from "./helpers";
+import { ACTIVATED, insertFit, testApp } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
@@ -83,7 +83,7 @@ async function company(domain: string) {
 }
 
 async function fit(companyId: string, serviceId: string, score: number) {
-  await db.insert(fits).values({
+  await insertFit(db, {
     companyId,
     serviceId,
     score,

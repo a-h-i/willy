@@ -14,7 +14,6 @@ import type { Db } from "../src/db/client";
 import {
   companies,
   companySources,
-  fits,
   leadEntries,
   leads,
   leadTransitionServices,
@@ -26,7 +25,7 @@ import {
 } from "../src/db/schema";
 import { refreshLead } from "../src/leads/refresh";
 import { evaluateCompany } from "../src/rules/evaluate";
-import { ACTIVATED, testApp } from "./helpers";
+import { ACTIVATED, insertFit, testApp } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
@@ -166,7 +165,7 @@ async function fitted(domain: string, serviceId: string, score: number) {
   await addSignal(id, MX, MX_KEY);
   await addSignal(id, ZOHO, ZOHO_KEY);
   await db.transaction((tx) => evaluateCompany(tx, id, NOW));
-  await db.insert(fits).values({
+  await insertFit(db, {
     companyId: id,
     serviceId,
     score,

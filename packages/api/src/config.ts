@@ -1,3 +1,4 @@
+import { version } from "../package.json";
 import type { StorageConfig } from "./storage/store";
 
 const DEFAULT_WEB_ORIGIN = "http://127.0.0.1:5173";
@@ -11,6 +12,7 @@ export interface Config {
   metrics: boolean;
   webOrigin: string;
   storage: StorageConfig | null;
+  buildVersion: string;
 }
 
 type Env = Record<string, string | undefined>;
@@ -25,7 +27,13 @@ export function loadConfig(env: Env = process.env): Config {
     metrics: env.WILLY_METRICS === "1",
     webOrigin: webOrigin(env),
     storage: storageConfig(env),
+    buildVersion: buildVersion(env),
   };
+}
+
+/** The API's build version: `WILLY_BUILD_VERSION`, else the package version. */
+export function buildVersion(env: Env = process.env): string {
+  return env.WILLY_BUILD_VERSION || version;
 }
 
 /** The object store, or null unless its endpoint, bucket and both keys are set. */

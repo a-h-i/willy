@@ -7,7 +7,7 @@ import {
   type CitationSnapshot,
   companies,
   feedbackEvents,
-  fits,
+  type fits,
   jobs,
   leads,
   leadTransitions,
@@ -34,7 +34,15 @@ import { enqueueFit, HIGH_PRIORITY } from "../src/qualify/enqueue";
 import { sweepSettledFits } from "../src/qualify/sweep";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { createWorkerToken } from "../src/workers/tokens";
-import { ACTIVATED_AT, claimFor, QUALIFY_PROMPT, resetDb, seedUser, testDb } from "./helpers";
+import {
+  ACTIVATED_AT,
+  claimFor,
+  insertFit as fixtureFit,
+  QUALIFY_PROMPT,
+  resetDb,
+  seedUser,
+  testDb,
+} from "./helpers";
 
 let db: Db;
 let userId: string;
@@ -160,25 +168,21 @@ const PAGE: CitationSnapshot = {
 async function insertFit(
   companyId: string,
   serviceId: string,
-  over: Partial<typeof fits.$inferInsert> = {},
+  over: Partial<Omit<typeof fits.$inferInsert, "snapshot">> = {},
 ) {
-  const [row] = await db
-    .insert(fits)
-    .values({
-      companyId,
-      serviceId,
-      score: 80,
-      rationale: [{ text: "Runs on Google mail", citationKeys: [MX_KEY] }],
-      disqualifiers: [],
-      citations: [snapshot(MX)],
-      ruleScore: 30,
-      model: "qwen3:32b",
-      promptVersion: "qualify-v1",
-      createdAt: now,
-      ...over,
-    })
-    .returning();
-  if (!row) throw new Error("fit not created");
+  const row = await fixtureFit(db, {
+    companyId,
+    serviceId,
+    score: 80,
+    rationale: [{ text: "Runs on Google mail", citationKeys: [MX_KEY] }],
+    disqualifiers: [],
+    citations: [snapshot(MX)],
+    ruleScore: 30,
+    model: "qwen3:32b",
+    promptVersion: "qualify-v1",
+    createdAt: now,
+    ...over,
+  });
   await db.transaction((tx) => refreshLead(tx, companyId, now));
   return row;
 }
@@ -305,6 +309,7 @@ describe("setFlag", () => {
           result: { signals: [{ ...MX, observedAt: later(5).toISOString() }] },
           flowNode: null,
           companyId: null,
+          sessionId: null,
         },
         later(5),
         { logger: silentLogger, issues: noIssues, afterCommit: () => {} },

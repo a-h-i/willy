@@ -197,6 +197,7 @@ describe("source run applier", () => {
       result: { candidates: [cand("Acme", "acme.com"), cand("Beta", "beta.io")] },
       flowNode: null,
       companyId: null,
+      sessionId: null,
     };
 
     await db.transaction((tx) => applierOf("source_run")(tx, job, t));

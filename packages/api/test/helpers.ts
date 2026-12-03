@@ -3,12 +3,14 @@ import {
   type BasePrompt,
   type Capability,
   type ClaimedJob,
+  type FitSnapshot,
+  FitSnapshotSchema,
   type IdentifyRequest,
   type JobType,
   SESSION_HEADER,
 } from "@willy/shared";
 import { createLogger, type Logger, silentLogger } from "@willy/shared/log";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import postgres from "postgres";
 import { createApp } from "../src/app";
@@ -17,11 +19,11 @@ import { hashToken, sessionCookieName } from "../src/auth/sessions";
 import type { SignInThrottle } from "../src/auth/throttle";
 import { webOrigin } from "../src/config";
 import { createDb, type Db } from "../src/db/client";
-import { sessions, users } from "../src/db/schema";
+import { fits, services, sessions, users } from "../src/db/schema";
 import { prepareStep } from "../src/flows/steps";
 import { type IssueRecorder, noIssues } from "../src/issues/record";
 import { type AfterCommit, type AppliedJob, appliers, runAfterCommit } from "../src/jobs/appliers";
-import { claimLeases, complete, type Tx } from "../src/jobs/queue";
+import { claimLeases, complete, type DbOrTx, type Tx } from "../src/jobs/queue";
 import type { ObjectStore } from "../src/storage/store";
 import { openSession } from "../src/workers/sessions";
 
@@ -95,6 +97,57 @@ export async function completeJob(
   const outcome = await complete(db, job.id, job.leaseToken, result, apply, { now: opts.now });
   if (outcome === "ok") await runAfterCommit(committed, logger);
   return outcome;
+}
+
+type FitInsert = typeof fits.$inferInsert;
+
+/** Inserts a fit with fixture defaults and a valid snapshot of its service as stored now; `snapshot` overrides snapshot fields. */
+export async function insertFit(
+  db: DbOrTx,
+  values: Partial<Omit<FitInsert, "snapshot">> & Pick<FitInsert, "companyId" | "serviceId">,
+  snapshot: Partial<FitSnapshot> = {},
+) {
+  const [service] = await db.select().from(services).where(eq(services.id, values.serviceId));
+  if (!service) throw new Error(`service ${values.serviceId} not found`);
+  const fit = {
+    score: 72,
+    rationale: [],
+    disqualifiers: [],
+    citations: [],
+    ruleScore: 30,
+    provider: "ollama",
+    model: "qwen3:32b",
+    fragments: [],
+    promptVersion: "qualify-v2",
+    ...values,
+  };
+  const { slug, name, pitch, priceNotes, targetSignals, disqualifiers } = service;
+  const { priorityWeight, active, rules, llmThreshold } = service;
+  const full = FitSnapshotSchema.parse({
+    version: 1,
+    trigger: "first",
+    jobId: null,
+    service: {
+      ...{ slug, name, pitch, priceNotes, targetSignals, disqualifiers },
+      ...{ priorityWeight, active, rules, llmThreshold },
+    },
+    dossier: null,
+    ruleResult: null,
+    llm: { provider: fit.provider, model: fit.model, fragments: fit.fragments },
+    lane: "local_llm",
+    promptVersion: fit.promptVersion,
+    promptHash: "0000000000000000",
+    workerBuild: "0.1.0",
+    apiBuild: "0.1.0",
+    flagged: [],
+    ...snapshot,
+  });
+  const [row] = await db
+    .insert(fits)
+    .values({ ...fit, snapshot: full })
+    .returning();
+  if (!row) throw new Error("fit not created");
+  return row;
 }
 
 /** When fixture services were first activated. */

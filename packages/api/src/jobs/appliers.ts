@@ -21,6 +21,8 @@ export interface AppliedJob {
   result: unknown;
   flowNode: string | null;
   companyId: string | null;
+  /** The worker session completing the job. */
+  sessionId: string | null;
   /** What `prepareStep` computed from the result before the completing transaction. */
   prepared?: unknown;
 }

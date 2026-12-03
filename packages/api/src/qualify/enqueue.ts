@@ -1,6 +1,6 @@
-import type { QualifyFitPayload } from "@willy/shared";
+import type { FitGate, QualifyFitPayload } from "@willy/shared";
 import { and, asc, eq, inArray } from "drizzle-orm";
-import { companies, jobs, services } from "../db/schema";
+import { companies, jobs, ruleResults, services } from "../db/schema";
 import { enqueue, type Tx } from "../jobs/queue";
 import { buildDossier } from "./dossier";
 
@@ -39,7 +39,42 @@ export async function lockFitJobs(
   );
 }
 
-/** Queues (or refreshes) the fit job for a company and service, with the company's merge count; the caller holds the company row lock. */
+/** The service's copied fields and the company's rule result for it, as a fit's gate; null when the service is gone. */
+export async function readGate(
+  tx: Tx,
+  companyId: string,
+  serviceId: string,
+): Promise<FitGate | null> {
+  const [service] = await tx
+    .select({
+      slug: services.slug,
+      name: services.name,
+      pitch: services.pitch,
+      priceNotes: services.priceNotes,
+      targetSignals: services.targetSignals,
+      disqualifiers: services.disqualifiers,
+      priorityWeight: services.priorityWeight,
+      active: services.active,
+      rules: services.rules,
+      llmThreshold: services.llmThreshold,
+    })
+    .from(services)
+    .where(eq(services.id, serviceId));
+  if (!service) return null;
+  const [ruleResult] = await tx
+    .select({
+      score: ruleResults.score,
+      passed: ruleResults.passed,
+      disqualified: ruleResults.disqualified,
+      matches: ruleResults.matches,
+      misses: ruleResults.misses,
+    })
+    .from(ruleResults)
+    .where(and(eq(ruleResults.companyId, companyId), eq(ruleResults.serviceId, serviceId)));
+  return { service, ruleResult: ruleResult ?? null };
+}
+
+/** Queues (or refreshes) the fit job for a company and service, with the company's merge count and the fit's gate; the caller holds the company row lock. */
 export async function enqueueFit(
   tx: Tx,
   companyId: string,
@@ -47,16 +82,9 @@ export async function enqueueFit(
   now: Date,
   opts: { priority: number; expedite: boolean },
 ): Promise<{ id: string; created: boolean }> {
-  const [service] = await tx
-    .select({
-      name: services.name,
-      pitch: services.pitch,
-      targetSignals: services.targetSignals,
-      disqualifiers: services.disqualifiers,
-    })
-    .from(services)
-    .where(eq(services.id, serviceId));
-  if (!service) throw new Error(`service ${serviceId} not found`);
+  const gate = await readGate(tx, companyId, serviceId);
+  if (!gate) throw new Error(`service ${serviceId} not found`);
+  const { name, pitch, targetSignals, disqualifiers } = gate.service;
   const [company] = await tx
     .select({ mergeSeq: companies.mergeSeq })
     .from(companies)
@@ -64,9 +92,10 @@ export async function enqueueFit(
   const payload: QualifyFitPayload = {
     companyId,
     serviceId,
-    service,
+    service: { name, pitch, targetSignals, disqualifiers },
     dossier: await buildDossier(tx, companyId, serviceId),
     mergeSeq: company?.mergeSeq ?? 0,
+    gate,
   };
   return enqueue(tx, "qualify_fit", payload, {
     now,
