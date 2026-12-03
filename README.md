@@ -90,7 +90,7 @@ It prints the new password once and ends that user's sessions; it refuses a disa
 - **System** shows the backlog of work by pipeline with an estimate of the time left, the issues willy and its workers raised (open and resolved) and the workers.
 - **Insights** shows, for a period, how leads from each source, each pitched service and each signal went on: replies, talks, wins and how fast they closed.
 - **Offer** holds your Services and their rules: unactivated services, activated services, and a Show inactive switch for deactivated ones.
-- **Settings** holds Sources, Ranking and LLM, Account and team, and Worker tokens (create a token for a worker here, revoke it, and pass it to the worker as `WILLY_WORKER_TOKEN`).
+- **Settings** holds Sources (including the always-present Manual source), Ranking and LLM, Account and team, and Worker tokens (create a token for a worker here, revoke it, and pass it to the worker as `WILLY_WORKER_TOKEN`).
 
 A lead's fit card keeps every fit of its service. Each fit stores what it was made from: the service as it was, the dossier the model saw, the rule result, the model and its options, the exact prompt sent, the prompt version and hash, and the builds of the worker and the API. Older and Newer step through the fits, the card shows "n of N" with the fit's date and why it was made, and a past fit is read-only. A fit that was current when you contacted the lead is marked "current when contacted". A service with rules and no fit yet says "No fits yet". Flagging a signal as wrong, or removing the flag, adds a fit with the new flag set (and, for a signal it cites, the lower or restored score); no fit is ever rewritten. While a fit is queued or running the page refreshes by itself, and a "New fit" chip appears when one lands while you are looking at an older fit. A fit made before fit history reads "from before fit history". `bun run fits:check` reads every stored snapshot and lists the fits whose snapshot does not parse, with the first failing path; it connects with `DATABASE_URL` like the API, writes nothing and exits 1 when any fail.
 
@@ -200,7 +200,7 @@ At start the worker reports a warning to the API (`POST /workers/session/{id}/re
 
 ## Discover & enrich
 
-Sources find companies; enrichers then fill in their signals (DNS, HTTP, pages, subdomains, GitHub). Every built-in source is seeded disabled. To use one, open Settings, Sources, set its limits (for example "max new per run"), enable it and press Run now. Companies and their signals appear as leads, and System, Backlog shows each run's progress through enrichment and fitting.
+Sources find companies; enrichers then fill in their signals (DNS, HTTP, pages, subdomains, GitHub). Every built-in source except the Manual source is seeded disabled. To use one, open Settings, Sources, set its limits (for example "max new per run"), enable it and press Run now. Companies and their signals appear as leads, and System, Backlog shows each run's progress through enrichment and fitting.
 
 - Tools: `mise install` prepares `httpx`, `dnsx`, `subfinder` and the trafilatura environment (see Worker tools). A step whose tool is missing on the worker stays queued until a worker that has it claims it.
 - `WILLY_GITHUB_TOKEN` (optional): a free GitHub personal access token with no scopes (public data only). Set it where the worker runs to enable the github step; without it those jobs stay queued.
@@ -260,7 +260,17 @@ Each service carries rules (Services, rules editor): a CEL expression over a com
 
 A fit is an LLM judgement of one service against one company's dossier: a rating (none, weak, partial or strong) for each of the service's target signals, a rationale and disqualifiers, each citing signals or pages. The score is the rating points as a share of all strong; a service without target signals keeps the model's own 0 to 100 score. Citations that the dossier does not contain are dropped; page citations count with signal citations; flagging a cited signal as wrong ("wrong?") lowers the score at once, and the lead shows how many citations hold.
 
-A lead qualifies when a fit's adjusted score (after "wrong?" flags) reaches the ranking cutoff (Settings, Ranking and LLM, default 50). Leads are ranked by lead score: the adjusted fit weighted by service priority, region, team size, source and freshness. The weights order leads but never move one across the cutoff. Leads below the cutoff, disqualified by the LLM or passing no service stay `new` with that reason. Re-qualify queues a fresh fit at the head of the line.
+A lead qualifies when a fit's adjusted score (after "wrong?" flags) reaches the ranking cutoff (Settings, Ranking and LLM, default 50). Leads are ranked by lead score: the adjusted fit weighted by service priority, region, team size, source and freshness. The weights order leads but never move one across the cutoff. Leads below the cutoff, disqualified by the LLM or passing no service stay `new` with that reason. Re-qualify queues a fresh fit at the head of the line. A company named only by its domain, from any source, takes the name from its home page.
+
+### Manual source
+
+The Manual source is always there: it is never deleted, has no switch or Run now, and never runs on a schedule. Its weight is set under Settings, Ranking and LLM like any source's. Open its row in Settings, Sources for Add company and Recent adds.
+
+- Add company takes one domain, normalised like any source's (a URL such as `https://www.example.com/about` becomes `example.com`).
+- It skips the source filters but not the domain blocklist.
+- It refuses a domain willy already has, saying which source found it and when, with a link to its lead.
+- Recent adds lists each add with who made it and the outcome.
+- A manual add's jobs run at Re-qualify's priority, and the sweeps take it first, until the sweep queues its first fits; those keep that priority until they land. After that its jobs run at normal priority.
 
 ### Ollama
 
