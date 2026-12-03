@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "willy": {
+      "type": "http",
+      "url": "${WILLY_EVAL_URL}/mcp",
+      "headers": { "Authorization": "Bearer ${WILLY_EVAL_TOKEN}" }
+    }
+  }
+}
