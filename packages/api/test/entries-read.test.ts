@@ -11,7 +11,7 @@ import {
   services,
 } from "../src/db/schema";
 import { objectKey } from "../src/entries/attachments";
-import { contentDisposition } from "../src/entries/read";
+import { contentDisposition, logItemsByIds } from "../src/entries/read";
 import { encodeCursor } from "../src/pagination";
 import { testApp } from "./helpers";
 import { type MemoryStore, memoryStore } from "./memory-store";
@@ -492,5 +492,30 @@ describe("downloading", () => {
     const res = await setup.anon.request(`/attachments/${fileId}/content`);
     expect(res.status).toBe(401);
     expect(res.headers.get("location")).toBeNull();
+  });
+});
+
+describe("logItemsByIds", () => {
+  test("logItemsByIds returns the entries and transitions asked for and the entry count, and leaves out missing ids", async () => {
+    await start();
+    const id = await lead();
+    const first = await entry(id, at(1), "First");
+    await entry(id, at(2), "Second");
+    const moved = await move(id, "contacted", at(3));
+    const { items, entryCount } = await logItemsByIds(db, id, [first, moved, UNKNOWN_ID]);
+    expect(entryCount).toBe(2);
+    expect(items.map(keyOf)).toEqual([`status:${moved}`, `entry:${first}`]);
+  });
+});
+
+describe("as of", () => {
+  test("a lead's detail and log carry the header", async () => {
+    await start();
+    const id = await lead();
+    for (const path of [`/leads/${id}`, `/leads/${id}/log`]) {
+      const res = await get(path);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("x-willy-as-of")).not.toBeNull();
+    }
   });
 });

@@ -23,6 +23,7 @@ const card = (overrides: Partial<LeadCard> = {}): LeadCard => {
     status: "ready",
     statusReason: null,
     statusAt: EARLIER,
+    lastActivityAt: EARLIER,
     prospect: true,
     probablyCold: false,
     score: 50,

@@ -23,6 +23,7 @@ import {
   signals,
   sources,
 } from "../src/db/schema";
+import { leadCards } from "../src/leads/lists";
 import { refreshLead } from "../src/leads/refresh";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { ACTIVATED, insertFit, testApp } from "./helpers";
@@ -30,6 +31,7 @@ import { ACTIVATED, insertFit, testApp } from "./helpers";
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
 const NOW = new Date("2026-12-01T10:00:00Z");
+const UNKNOWN_ID = "0b5e6c1e-2a43-4c6e-9d7c-5d3f8c0e1a01";
 const DAY = 86_400_000;
 let app: App;
 let db: Db;
@@ -785,5 +787,27 @@ describe("entries on the board", () => {
     expect(res.status).toBe(204);
     expect(domains(await get<LeadCardPage>("/leads/contacted?q=hartford"))).toEqual([]);
     expect((await get<LeadCardPage>("/leads/contacted")).items[0]?.probablyCold).toBe(true);
+  });
+});
+
+describe("cards by id", () => {
+  test("leadCards returns cards of any status by id in the given order", async () => {
+    const won = await lead("won.example", { status: "won" });
+    const ready = await lead("ready.example", { status: "ready", score: 50 });
+    const dq = await lead("dq.example", { status: "disqualified" });
+    const cards = await db.transaction((tx) => leadCards(tx, [dq, won, UNKNOWN_ID, ready], NOW));
+    expect(cards.map((c) => c.domain)).toEqual(["dq.example", "won.example", "ready.example"]);
+    expect(cards.map((c) => c.status)).toEqual(["disqualified", "won", "ready"]);
+  });
+
+  test("a card's lastActivityAt is its latest entry when that is newer than its status change", async () => {
+    const id = await lead("loman.example", { status: "talking", at: mins(30) });
+    expect((await get<LeadCardPage>("/leads/in-talks")).items[0]?.lastActivityAt).toBe(
+      mins(30).toISOString(),
+    );
+    await entry(id, "Called Howard.", mins(5));
+    const [card] = await leadCards(db, [id], NOW);
+    expect(card?.statusAt).toBe(mins(30).toISOString());
+    expect(card?.lastActivityAt).toBe(mins(5).toISOString());
   });
 });

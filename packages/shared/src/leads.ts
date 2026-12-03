@@ -272,6 +272,7 @@ export const LeadCardSchema = z.object({
   status: LeadStatusSchema,
   statusReason: StatusReasonSchema,
   statusAt: z.iso.datetime(),
+  lastActivityAt: z.iso.datetime(),
   prospect: z.boolean(),
   probablyCold: z.boolean(),
   score: z.number().nullable(),

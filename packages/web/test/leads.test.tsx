@@ -36,6 +36,7 @@ const card = (overrides: Record<string, unknown> = {}) => {
     status: "ready",
     statusReason: null,
     statusAt: ago(2),
+    lastActivityAt: ago(2),
     prospect: true,
     probablyCold: false,
     score: 74,

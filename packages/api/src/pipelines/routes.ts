@@ -2,6 +2,7 @@ import { createRoute, z } from "@hono/zod-openapi";
 import { PipelinePageSchema, QueueStagesSchema } from "@willy/shared";
 import type { Db } from "../db/client";
 import { invalidRequestResponse, newRouter } from "../http";
+import { asOfHeader } from "../live/as-of";
 import { PageQuerySchema } from "../pagination";
 import { queueStages } from "./queue";
 import { listPipelines } from "./read";
@@ -34,7 +35,10 @@ const queueRoute = createRoute({
 
 /** Dashboard routes listing pipelines and the job queue by stage. */
 export function pipelineRoutes(db: Db, now: () => Date = () => new Date()) {
-  return newRouter()
+  const router = newRouter();
+  router.use("/pipelines", asOfHeader(db));
+  router.use("/pipelines/queue", asOfHeader(db));
+  return router
     .openapi(listRoute, async (c) =>
       c.json(await listPipelines(db, c.req.valid("query"), now()), 200),
     )

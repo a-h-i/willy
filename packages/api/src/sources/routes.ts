@@ -9,6 +9,7 @@ import { eq } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { settings } from "../db/schema";
 import { ErrorSchema, invalidRequestResponse, newRouter } from "../http";
+import { asOfHeader } from "../live/as-of";
 import { bumpRankEpoch } from "../settings/repo";
 import {
   createListSource,
@@ -110,7 +111,9 @@ async function readBlocklist(db: Db): Promise<string[]> {
 
 /** Dashboard routes for sources and the global domain blocklist. */
 export function sourceRoutes(db: Db, now: () => Date = () => new Date()) {
-  return newRouter()
+  const router = newRouter();
+  router.use("/sources", asOfHeader(db));
+  return router
 
     .openapi(listRoute, async (c) => c.json(await listSources(db), 200))
 

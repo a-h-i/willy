@@ -19,6 +19,7 @@ import {
 } from "../http";
 import { errorMessage, type IssueRecorder } from "../issues/record";
 import { LeadNotFoundError } from "../leads/errors";
+import { asOfHeader } from "../live/as-of";
 import { EntryAction, recordEntry } from "../metrics";
 import { PageQuerySchema } from "../pagination";
 import type { ObjectStore } from "../storage/store";
@@ -170,7 +171,9 @@ export function entryRoutes(
     );
   };
 
-  return newRouter<SessionEnv>()
+  const router = newRouter<SessionEnv>();
+  router.use("/leads/:companyId/log", asOfHeader(db));
+  return router
     .openapi(logRoute, async (c) => {
       try {
         return c.json(await listLog(db, c.req.valid("param").companyId, c.req.valid("query")), 200);

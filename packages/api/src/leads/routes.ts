@@ -18,6 +18,7 @@ import { sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { signalFlags } from "../db/schema";
 import { ErrorSchema, invalidRequestResponse, newRouter, type SessionEnv } from "../http";
+import { asOfHeader } from "../live/as-of";
 import { cursorDatetime, PageQuerySchema } from "../pagination";
 import {
   RulesDisqualifiedError,
@@ -211,7 +212,18 @@ const flagCountsRoute = createRoute({
 
 /** Dashboard routes for the lead queue, a lead's detail, its moves and its actions. */
 export function leadRoutes(db: Db, now: () => Date = () => new Date()) {
-  return newRouter<SessionEnv>()
+  const asOf = asOfHeader(db);
+  const router = newRouter<SessionEnv>();
+  for (const path of [
+    "/leads/ready",
+    "/leads/contacted",
+    "/leads/in-talks",
+    "/leads/older",
+    "/leads/:companyId{[0-9a-f-]{36}}",
+  ]) {
+    router.use(path, asOf);
+  }
+  return router
 
     .openapi(readyRoute, async (c) => c.json(await listReady(db, c.req.valid("query"), now()), 200))
 

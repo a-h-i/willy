@@ -1,0 +1,16 @@
+import { sql } from "drizzle-orm";
+import { createMiddleware } from "hono/factory";
+import type { Db } from "../db/client";
+
+export const AS_OF_HEADER = "X-Willy-As-Of";
+
+/** Sets `X-Willy-As-Of` to the database clock before a GET handler reads. */
+export const asOfHeader = (db: Db) =>
+  createMiddleware(async (c, next) => {
+    if (c.req.method !== "GET") return next();
+    const [row] = await db.execute<{ at: string }>(
+      sql`select to_char(clock_timestamp() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as at`,
+    );
+    c.header(AS_OF_HEADER, row?.at as string);
+    await next();
+  });

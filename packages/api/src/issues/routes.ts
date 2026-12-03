@@ -4,6 +4,7 @@ import { and, count, desc, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { issues } from "../db/schema";
 import { ErrorSchema, invalidRequestResponse, newRouter } from "../http";
+import { asOfHeader } from "../live/as-of";
 import { cursorDatetime, decodeCursor, PageQuerySchema, takePage } from "../pagination";
 
 const IssueStateSchema = z.enum(["open", "resolved"]);
@@ -93,7 +94,9 @@ const resolveRoute = createRoute({
 
 /** Dashboard routes listing and resolving issues. */
 export function issueRoutes(db: Db, now: () => Date = () => new Date()) {
-  return newRouter()
+  const router = newRouter();
+  router.use("/issues", asOfHeader(db));
+  return router
     .openapi(listRoute, async (c) => c.json(await listIssues(db, c.req.valid("query")), 200))
     .openapi(resolveRoute, async (c) => {
       const resolved = await resolveIssue(db, c.req.valid("param").id, now());

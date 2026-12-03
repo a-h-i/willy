@@ -1,12 +1,14 @@
-import type {
-  LeadCard,
-  LeadCardPage,
-  LeadStatus,
-  LeadSummary,
-  OlderInclude,
-  Verdict,
+import {
+  type BoardList,
+  boardKeyOf,
+  type LeadCard,
+  type LeadCardPage,
+  type LeadStatus,
+  type LeadSummary,
+  type OlderInclude,
+  type Verdict,
 } from "@willy/shared";
-import { and, desc, eq, inArray, isNull, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, or, type SQL, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   companies,
@@ -105,21 +107,13 @@ const firstSource = sql<
 >`(select s.name from ${companySources} cs join ${sources} s on s.id = cs.source_id where cs.company_id = ${leads.companyId} order by cs.first_seen_at, s.name limit 1)`;
 const otherSources = sql<number>`greatest((select count(*) from ${companySources} cs where cs.company_id = ${leads.companyId}) - 1, 0)::int`;
 
-async function page(
+async function selectCards(
   db: DbOrTx,
-  query: ListQuery,
   now: Date,
-  list: { kind: string; filter: SQL | undefined; after: (cursor: string) => SQL; order: SQL[] },
-  keyOf: (row: {
-    score: number | null;
-    status: LeadStatus;
-    statusAt: Date;
-    lastActivity: Date;
-    companyId: string;
-  }) => (string | number)[],
-): Promise<LeadCardPage> {
+  q: { where: SQL | undefined; order: SQL[]; limit?: number },
+): Promise<LeadCard[]> {
   const { probablyColdDays } = await getLeadSettings(db);
-  const rows = await db
+  const query = db
     .select({
       companyId: leads.companyId,
       name: companies.name,
@@ -152,17 +146,17 @@ async function page(
         isNull(fits.supersededAt),
       ),
     )
-    .where(and(list.filter, matches(query.q), query.cursor ? list.after(query.cursor) : undefined))
-    .orderBy(...list.order)
-    .limit(query.limit + 1);
-  const { items, nextCursor } = takePage(rows, query.limit, list.kind, keyOf);
-  const cards: LeadCard[] = items.map((r) => ({
+    .where(q.where)
+    .orderBy(...q.order);
+  const rows = await (q.limit === undefined ? query : query.limit(q.limit));
+  return rows.map((r) => ({
     companyId: r.companyId,
     name: r.name,
     domain: r.domain,
     status: r.status,
     statusReason: r.statusReason,
     statusAt: r.statusAt.toISOString(),
+    lastActivityAt: r.lastActivity.toISOString(),
     prospect: r.prospect,
     probablyCold: r.probablyCold,
     score: r.score,
@@ -177,7 +171,40 @@ async function page(
     firstSource: r.firstSource,
     otherSources: r.otherSources,
   }));
-  return { items: cards, nextCursor };
+}
+
+async function page(
+  db: DbOrTx,
+  query: ListQuery,
+  now: Date,
+  list: {
+    kind: string;
+    board: BoardList;
+    filter: SQL | undefined;
+    after: (cursor: string) => SQL;
+    order: SQL[];
+  },
+): Promise<LeadCardPage> {
+  const cards = await selectCards(db, now, {
+    where: and(list.filter, matches(query.q), query.cursor ? list.after(query.cursor) : undefined),
+    order: list.order,
+    limit: query.limit + 1,
+  });
+  const { items, nextCursor } = takePage(cards, query.limit, list.kind, (card) =>
+    boardKeyOf(list.board, card),
+  );
+  return { items, nextCursor };
+}
+
+/** Cards of any status for the given companies, in the order given; unknown ids are left out. */
+export async function leadCards(db: DbOrTx, companyIds: string[], now: Date): Promise<LeadCard[]> {
+  if (companyIds.length === 0) return [];
+  const cards = await selectCards(db, now, {
+    where: inArray(leads.companyId, companyIds),
+    order: [asc(leads.companyId)],
+  });
+  const byId = new Map(cards.map((card) => [card.companyId, card]));
+  return companyIds.flatMap((id) => byId.get(id) ?? []);
 }
 
 const byStatusAt = [desc(leads.statusAt), desc(leads.companyId)];
@@ -186,11 +213,6 @@ const afterStatusAt = (kind: string) => (cursor: string) => {
   const [at, id] = decodeCursor(kind, cursor, TimedShape);
   return sql`(${leads.statusAt}, ${leads.companyId}) < (${at}::timestamptz, ${id}::uuid)`;
 };
-
-const statusAtKey = (r: { statusAt: Date; companyId: string }) => [
-  r.statusAt.toISOString(),
-  r.companyId,
-];
 
 const readyMatches = (f: ReadyFilter): SQL | undefined =>
   and(
@@ -206,56 +228,41 @@ export function listReady(
   q: ListQuery & ReadyFilter,
   now: Date,
 ): Promise<LeadCardPage> {
-  return page(
-    db,
-    q,
-    now,
-    {
-      kind: READY,
-      filter: and(eq(leads.status, "ready"), readyMatches(q)),
-      after: (cursor) => {
-        const [score, id] = decodeCursor(READY, cursor, ReadyShape);
-        return sql`(${readyScore}, ${leads.companyId}) < (${score}::float8, ${id}::uuid)`;
-      },
-      order: [desc(readyScore), desc(leads.companyId)],
+  return page(db, q, now, {
+    kind: READY,
+    board: "ready",
+    filter: and(eq(leads.status, "ready"), readyMatches(q)),
+    after: (cursor) => {
+      const [score, id] = decodeCursor(READY, cursor, ReadyShape);
+      return sql`(${readyScore}, ${leads.companyId}) < (${score}::float8, ${id}::uuid)`;
     },
-    (r) => [r.score ?? -1, r.companyId],
-  );
+    order: [desc(readyScore), desc(leads.companyId)],
+  });
 }
 
 /** Contacted leads, the newest status change first. */
 export function listContacted(db: DbOrTx, q: ListQuery, now: Date): Promise<LeadCardPage> {
-  return page(
-    db,
-    q,
-    now,
-    {
-      kind: CONTACTED,
-      filter: eq(leads.status, "contacted"),
-      after: afterStatusAt(CONTACTED),
-      order: byStatusAt,
-    },
-    statusAtKey,
-  );
+  return page(db, q, now, {
+    kind: CONTACTED,
+    board: "contacted",
+    filter: eq(leads.status, "contacted"),
+    after: afterStatusAt(CONTACTED),
+    order: byStatusAt,
+  });
 }
 
 /** Talking leads, then replied ones, each the latest activity (status change or entry) first. */
 export function listInTalks(db: DbOrTx, q: ListQuery, now: Date): Promise<LeadCardPage> {
-  return page(
-    db,
-    q,
-    now,
-    {
-      kind: IN_TALKS,
-      filter: inArray(leads.status, ["replied", "talking"]),
-      after: (cursor) => {
-        const [flag, at, id] = decodeCursor(IN_TALKS, cursor, InTalksShape);
-        return sql`(${talking}, ${lastActivitySql}, ${leads.companyId}) < (${flag}::int, ${at}::timestamptz, ${id}::uuid)`;
-      },
-      order: [desc(talking), desc(lastActivitySql), desc(leads.companyId)],
+  return page(db, q, now, {
+    kind: IN_TALKS,
+    board: "inTalks",
+    filter: inArray(leads.status, ["replied", "talking"]),
+    after: (cursor) => {
+      const [flag, at, id] = decodeCursor(IN_TALKS, cursor, InTalksShape);
+      return sql`(${talking}, ${lastActivitySql}, ${leads.companyId}) < (${flag}::int, ${at}::timestamptz, ${id}::uuid)`;
     },
-    (r) => [r.status === "talking" ? 1 : 0, r.lastActivity.toISOString(), r.companyId],
-  );
+    order: [desc(talking), desc(lastActivitySql), desc(leads.companyId)],
+  });
 }
 
 const newWithoutVerdict = and(eq(leads.status, "new"), isNull(leads.statusReason));
@@ -271,13 +278,13 @@ export function listOlder(
   if (q.include.includes("rejections")) parts.push(newWithVerdict as SQL);
   if (q.include.includes("disqualified")) parts.push(inArray(leads.status, DISQUALIFIED_STATUSES));
   if (q.include.includes("fitting")) parts.push(newWithoutVerdict as SQL);
-  return page(
-    db,
-    q,
-    now,
-    { kind: OLDER, filter: or(...parts), after: afterStatusAt(OLDER), order: byStatusAt },
-    statusAtKey,
-  );
+  return page(db, q, now, {
+    kind: OLDER,
+    board: "older",
+    filter: or(...parts),
+    after: afterStatusAt(OLDER),
+    order: byStatusAt,
+  });
 }
 
 const verdictCount = (verdict: Verdict) =>

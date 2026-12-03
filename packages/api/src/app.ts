@@ -19,6 +19,7 @@ import { errorMessage, type IssueRecorder, noIssues } from "./issues/record";
 import { issueRoutes } from "./issues/routes";
 import { jobRoutes } from "./jobs/routes";
 import { leadRoutes } from "./leads/routes";
+import { AS_OF_HEADER } from "./live/as-of";
 import { metricsContentType, metricsMiddleware, metricsText } from "./metrics";
 import { BadCursorError } from "./pagination";
 import { pipelineRoutes } from "./pipelines/routes";
@@ -123,7 +124,7 @@ export function createApp({
   if (metrics) app.use(metricsMiddleware());
   app.use(requestLog(logger));
   app.use(hostGuard(hosts ?? allowedHosts()));
-  app.use(cors({ origin, credentials: true }));
+  app.use(cors({ origin, credentials: true, exposeHeaders: [AS_OF_HEADER] }));
   app.use(originCheck(origin));
   const isPublic = (path: string) => PUBLIC_PATHS.has(path) && (metrics || path !== "/metrics");
   const requireSession = sessionAuth(db, now ?? (() => new Date()), secure);

@@ -2,6 +2,7 @@ import {
   type Attachment,
   type AttachmentPage,
   type Entry,
+  type LogItem,
   type LogPage,
   presentAttachment,
   type Transition,
@@ -53,31 +54,10 @@ const presented = (raw: RawAttachment): Attachment => {
   return { ...raw, preview, inline };
 };
 
-/** A lead's entries and status rows in one list, newest first, each entry with its author and attached files, each status row with its services and the user who made it. */
-export async function listLog(
-  db: DbOrTx,
-  companyId: string,
-  q: { cursor?: string; limit: number },
-): Promise<LogPage> {
-  const afterEntry = before(LOG, q.cursor, sql`e.created_at`, sql`e.id`);
-  const afterStatus = before(LOG, q.cursor, sql`t.at`, sql`t.id`);
-  const entryCount = await countEntries(db, companyId);
+/** The log rows of the `page` CTE (kind, id, at), each with its entry or transition, newest first. */
+async function logRows(db: DbOrTx, pageCte: SQL): Promise<LogRow[]> {
   const rows = await db.execute<LogRow>(sql`
-    with page as (
-      (select 'entry' as kind, e.id, e.created_at as at
-       from lead_entries e
-       where e.company_id = ${companyId} and ${afterEntry}
-       order by e.created_at desc, e.id desc
-       limit ${q.limit + 1})
-      union all
-      (select 'status' as kind, t.id, t.at
-       from lead_transitions t
-       where t.company_id = ${companyId} and ${afterStatus}
-       order by t.at desc, t.id desc
-       limit ${q.limit + 1})
-      order by at desc, id desc
-      limit ${q.limit + 1}
-    )
+    with page as (${pageCte})
     select p.kind, p.id, ${iso(sql`p.at`)} as at,
       (select json_build_object(
           'id', e.id,
@@ -121,20 +101,74 @@ export async function listLog(
     from page p
     order by p.at desc, p.id desc
   `);
-  const { items, nextCursor } = takePage([...rows], q.limit, LOG, (r) => [r.at, r.id]);
-  return {
-    items: items.map((r) =>
-      r.kind === "entry"
-        ? {
-            kind: "entry",
-            at: r.at,
-            entry: { ...r.entry, attachments: r.entry.attachments.map(presented) },
-          }
-        : { kind: "status", at: r.at, transition: r.transition },
-    ),
-    nextCursor,
-    entryCount,
-  };
+  return [...rows];
+}
+
+const toLogItem = (r: LogRow): LogItem =>
+  r.kind === "entry"
+    ? {
+        kind: "entry",
+        at: r.at,
+        entry: { ...r.entry, attachments: r.entry.attachments.map(presented) },
+      }
+    : { kind: "status", at: r.at, transition: r.transition };
+
+/** A lead's entries and status rows in one list, newest first, each entry with its author and attached files, each status row with its services and the user who made it. */
+export async function listLog(
+  db: DbOrTx,
+  companyId: string,
+  q: { cursor?: string; limit: number },
+): Promise<LogPage> {
+  const afterEntry = before(LOG, q.cursor, sql`e.created_at`, sql`e.id`);
+  const afterStatus = before(LOG, q.cursor, sql`t.at`, sql`t.id`);
+  const entryCount = await countEntries(db, companyId);
+  const rows = await logRows(
+    db,
+    sql`
+      (select 'entry' as kind, e.id, e.created_at as at
+       from lead_entries e
+       where e.company_id = ${companyId} and ${afterEntry}
+       order by e.created_at desc, e.id desc
+       limit ${q.limit + 1})
+      union all
+      (select 'status' as kind, t.id, t.at
+       from lead_transitions t
+       where t.company_id = ${companyId} and ${afterStatus}
+       order by t.at desc, t.id desc
+       limit ${q.limit + 1})
+      order by at desc, id desc
+      limit ${q.limit + 1}
+    `,
+  );
+  const { items, nextCursor } = takePage(rows, q.limit, LOG, (r) => [r.at, r.id]);
+  return { items: items.map(toLogItem), nextCursor, entryCount };
+}
+
+/** The lead's entries and status rows with the given ids, newest first, and its entry count; ids it does not have are left out. */
+export async function logItemsByIds(
+  db: DbOrTx,
+  companyId: string,
+  ids: string[],
+): Promise<{ items: LogItem[]; entryCount: number }> {
+  const entryCount = await countEntries(db, companyId);
+  if (ids.length === 0) return { items: [], entryCount };
+  const idList = sql.join(
+    ids.map((id) => sql`${id}::uuid`),
+    sql`, `,
+  );
+  const rows = await logRows(
+    db,
+    sql`
+      select 'entry' as kind, e.id, e.created_at as at
+      from lead_entries e
+      where e.company_id = ${companyId} and e.id in (${idList})
+      union all
+      select 'status' as kind, t.id, t.at
+      from lead_transitions t
+      where t.company_id = ${companyId} and t.id in (${idList})
+    `,
+  );
+  return { items: rows.map(toLogItem), entryCount };
 }
 
 const attached = (companyId: string) =>

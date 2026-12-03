@@ -2,6 +2,7 @@ import { createRoute, z } from "@hono/zod-openapi";
 import { NewWorkerSchema, WorkerSchema, WorkerTokenSchema } from "@willy/shared";
 import type { Db } from "../db/client";
 import { ErrorSchema, invalidRequestResponse, newRouter, type SessionEnv } from "../http";
+import { asOfHeader } from "../live/as-of";
 import { recordWorkerSessionsEnded, WorkerSessionEnd } from "../metrics";
 import { createWorkerToken, listWorkers, revokeWorker, WorkerNameTakenError } from "./tokens";
 
@@ -53,7 +54,9 @@ const revokeWorkerRoute = createRoute({
 
 /** Dashboard routes for managing worker tokens. */
 export function workerRoutes(db: Db, now: () => Date = () => new Date()) {
-  return newRouter<SessionEnv>()
+  const router = newRouter<SessionEnv>();
+  router.use("/workers", asOfHeader(db));
+  return router
     .openapi(listWorkersRoute, async (c) => c.json(await listWorkers(db, now()), 200))
 
     .openapi(createWorkerRoute, async (c) => {
