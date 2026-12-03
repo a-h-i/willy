@@ -17,6 +17,10 @@
   },
   "dependencies": {
     "@hono/zod-openapi": "^1.6.3",
+    "@nats-io/jetstream": "3.5.0",
+    "@nats-io/jwt": "0.1.0",
+    "@nats-io/nkeys": "2.1.0",
+    "@nats-io/transport-node": "3.5.0",
     "@willy/shared": "workspace:*",
     "drizzle-orm": "^0.45.4",
     "hono": "^4.13.23",

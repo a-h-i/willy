@@ -40,6 +40,18 @@ services:
       timeout: 3s
       retries: 30
 
+  # nats:2.15.3 has no shell, so `bun run nats:up` polls /healthz on the monitoring port.
+  nats:
+    image: nats:2.15.3@sha256:4b83414183aa5fb87cd164962c47eaffd214e84668dc4fa4f1d4c44a3e765ee8
+    profiles: [nats]
+    command: ["-c", "/etc/nats/nats.conf"]
+    ports:
+      - "127.0.0.1:${WILLY_NATS_PORT:-55436}:4222"
+      - "127.0.0.1:${WILLY_NATS_WS_PORT:-55437}:8080"
+      - "127.0.0.1:${WILLY_NATS_MONITOR_PORT:-55438}:8222"
+    volumes:
+      - ./nats/nats.conf:/etc/nats/nats.conf:ro
+
 volumes:
   willy-db-19:
   willy-storage:

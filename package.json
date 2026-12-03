@@ -18,6 +18,7 @@
     "db:generate": "cd packages/api && bunx drizzle-kit generate",
     "db:up": "docker compose up -d --wait db",
     "storage:up": "bun scripts/storage.ts",
+    "nats:up": "bun scripts/nats.ts",
     "user:password": "bun packages/api/src/cli/user-password.ts",
     "fits:check": "bun packages/api/src/cli/fits-check.ts",
     "m6:backfill": "bun packages/api/src/cli/m6-backfill.ts"

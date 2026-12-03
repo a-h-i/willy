@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 
 type Env = Record<string, string | undefined>;
 
@@ -60,7 +60,10 @@ export function ensureStorageEnv(envFile: string, env: Env = process.env): Recor
     else lines.push(line);
     changed = true;
   }
-  if (changed) writeFileSync(envFile, `${lines.join("\n")}\n`, { mode: 0o600 });
+  if (changed) {
+    writeFileSync(`${envFile}.tmp`, `${lines.join("\n")}\n`, { mode: 0o600 });
+    renameSync(`${envFile}.tmp`, envFile);
+  }
   chmodSync(envFile, 0o600);
   return values;
 }

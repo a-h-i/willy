@@ -41,6 +41,16 @@ jobs:
           bun-version: ${{ steps.bun.outputs.version }}
 
       - run: bun install --frozen-lockfile
+
+      - name: Start NATS
+        run: |
+          bun scripts/nats.ts --config-only
+          docker run -d --name nats -p 127.0.0.1:55436:4222 -p 127.0.0.1:55437:8080 -p 127.0.0.1:55438:8222 -v "$PWD/nats/nats.conf:/etc/nats/nats.conf:ro" nats:2.15.3@sha256:4b83414183aa5fb87cd164962c47eaffd214e84668dc4fa4f1d4c44a3e765ee8 -c /etc/nats/nats.conf
+          for i in $(seq 60); do curl -fs http://127.0.0.1:55438/healthz && break; sleep 1; done
+          curl -fs http://127.0.0.1:55438/healthz
+          echo "::add-mask::$(sed -n 's/^WILLY_NATS_SIGNING_SEED=//p' .env.local)"
+          sed -n 's/^WILLY_NATS_/TEST_NATS_/p' .env.local >> "$GITHUB_ENV"
+
       - run: bun run lint
       - run: bun run typecheck
       - run: bun run test

@@ -129,6 +129,18 @@ Without the endpoint, bucket and both keys the API runs without attachments. Set
 
 An upload URL lets whoever holds it write an object of any size and type at that one key until it expires, 10 minutes after it is issued. The URL goes only to the signed-in user who asked for it, and the size is checked on the stored object when the entry is written. `WILLY_S3_RPC_SECRET`, `WILLY_S3_ADMIN_TOKEN` and `WILLY_S3_ADMIN_PORT` configure only the local Garage.
 
+## NATS
+
+`bun run nats:up` starts the local NATS server (in Docker, memory only) the same way `storage:up` starts the object store. It generates the operator and account keys in `nats/keys/` (gitignored, mode 0600), writes `nats/nats.conf` and adds `WILLY_NATS_URL`, `WILLY_NATS_WS_URL`, `WILLY_NATS_SIGNING_SEED` and `WILLY_NATS_ACCOUNT` to `.env.local`, then waits until the server reports healthy. Its WebSocket listener accepts only `WILLY_WEB_ORIGIN`. Start it only that way, never with a bare `docker compose up`; stop it with `docker compose --profile nats stop`.
+
+| Port                                                | Default |
+| --------------------------------------------------- | ------- |
+| Client (`WILLY_NATS_PORT`)                          | 55436   |
+| WebSocket (`WILLY_NATS_WS_PORT`)                    | 55437   |
+| Monitoring, health only (`WILLY_NATS_MONITOR_PORT`) | 55438   |
+
+A rerun restarts NATS when its keys or `WILLY_WEB_ORIGIN` changed; `bun run nats:up --force` makes new keys. After changing a port, update `WILLY_NATS_URL` or `WILLY_NATS_WS_URL` in `.env.local` to match; they are not rewritten for you.
+
 ## Logs and metrics
 
 The API and the worker log JSON, one record per line. `WILLY_LOG_LEVEL` sets the level (default `info`) and `WILLY_LOG_FORMAT=pretty` prints readable lines for the terminal. Set `WILLY_METRICS=1` on the API to serve Prometheus metrics at `GET /metrics`: `willy_http_requests_total`, `willy_http_request_duration_seconds`, `willy_jobs_finished_total`, `willy_jobs`, `willy_lead_transitions_total`, `willy_issues_recorded_total`, `willy_sign_ins_total` (by outcome), `willy_entries_total` (created or deleted), `willy_attachment_objects_deleted_total` (deleted or failed), `willy_attachments` (by state), `willy_sessions` (sessions not yet expired), `willy_worker_sessions` (live worker sessions), `willy_worker_sessions_ended_total` (by reason) and `willy_worker_protocol_rejections_total` (by reason).
@@ -206,6 +218,8 @@ Requests use a 16384-token context and `keep_alive` 30m, so the model stays load
 ```sh
 bun run lint && bun run test
 ```
+
+The tests need Postgres (`TEST_DATABASE_URL`) and a running NATS: after `bun run nats:up`, export its values as `TEST_NATS_URL`, `TEST_NATS_WS_URL`, `TEST_NATS_SIGNING_SEED` and `TEST_NATS_ACCOUNT` (the `WILLY_NATS_*` lines of `.env.local`, renamed). Tests that need NATS fail without them.
 
 ## Licence
 

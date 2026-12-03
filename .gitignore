@@ -5,3 +5,5 @@ dist
 .scratch/
 .superpowers/
 .claude/worktrees/
+nats/keys/
+nats/nats.conf
