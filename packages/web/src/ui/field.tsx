@@ -54,8 +54,8 @@ export function Field({
   );
 }
 
-const PILL =
-  "h-10 w-full min-w-0 rounded-pill border-0 bg-sunken px-4 text-body text-ink inset-ring inset-ring-line-strong outline-none placeholder:text-ink-muted";
+const PILL_SHELL = "h-10 rounded-pill bg-sunken px-4 inset-ring inset-ring-line-strong";
+const PILL = `${PILL_SHELL} w-full min-w-0 border-0 text-body text-ink outline-none placeholder:text-ink-muted`;
 
 function join(base: string, extra?: string) {
   return extra ? `${base} ${extra}` : base;
@@ -92,6 +92,28 @@ export function NumberInput({ className, ...props }: ComponentProps<"input">) {
 /** A native select in the pill shape. */
 export function Select({ className, ...props }: ComponentProps<"select">) {
   return <select {...useControlProps()} className={join(PILL, className)} {...props} />;
+}
+
+/** A `Select` with its label inside the pill. */
+export function InlineSelect({
+  label,
+  className,
+  ...props
+}: { label: string } & ComponentProps<"select">) {
+  return (
+    <label
+      className={join(
+        `${PILL_SHELL} inline-flex w-auto items-center gap-2 focus-within:shadow-focus`,
+        className,
+      )}
+    >
+      <span className="text-caption text-ink-muted">{label}</span>
+      <select
+        {...props}
+        className="border-0 bg-transparent text-label text-ink outline-none focus-visible:shadow-none"
+      />
+    </label>
+  );
 }
 
 /** A `sunken` block ringed in `line-strong`; its corners follow `--field-radius` from the container. */

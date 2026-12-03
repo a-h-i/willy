@@ -5,7 +5,7 @@ import { initials } from "../format";
 import { LogoTile } from "./logo-tile";
 import { Tooltip } from "./tooltip";
 
-export type RailPage = "leads" | "offer" | "system" | "settings";
+export type RailPage = "leads" | "offer" | "system" | "insights" | "settings";
 
 const ITEM =
   "grid size-11 place-items-center rounded-[calc(var(--radius-lg)-10px)] transition-colors duration-160 ease-out";
@@ -22,7 +22,7 @@ function RailLink({
   icon,
   current,
 }: {
-  to: "/" | "/offer" | "/system" | "/settings";
+  to: "/" | "/offer" | "/system" | "/insights" | "/settings";
   label: string;
   icon: LucideIcon;
   current: boolean;
@@ -89,16 +89,7 @@ export function NavRail({ current, user }: { current?: RailPage; user: Me }) {
       <RailLink to="/" label="Leads" icon={List} current={current === "leads"} />
       <RailLink to="/offer" label="Offer" icon={Package} current={current === "offer"} />
       <RailLink to="/system" label="System" icon={Activity} current={current === "system"} />
-      <Tooltip label="Insights arrive in a later version" side="right">
-        <button
-          type="button"
-          aria-label="Insights"
-          aria-disabled="true"
-          className={`${ITEM} cursor-not-allowed text-ink-muted opacity-45`}
-        >
-          <RailIcon icon={ChartLine} />
-        </button>
-      </Tooltip>
+      <RailLink to="/insights" label="Insights" icon={ChartLine} current={current === "insights"} />
       <span aria-hidden className="flex-1 max-[720px]:hidden" />
       <UserTile user={user} />
       <RailLink

@@ -1,0 +1,80 @@
+import { createContext, type ReactNode, useContext } from "react";
+import { Card } from "../ui/card";
+
+/** A card with a scrolling table whose head cells are `head`. */
+export function InsightsTable({
+  label,
+  head,
+  children,
+}: {
+  label: string;
+  head: string[];
+  children: ReactNode;
+}) {
+  return (
+    <Card className="overflow-x-auto">
+      <table aria-label={label} className="w-full min-w-220 border-collapse">
+        <thead>
+          <tr>
+            {head.map((name) => (
+              <th
+                key={name}
+                scope="col"
+                className="px-3 pb-3 text-left text-caption font-semibold whitespace-nowrap text-ink-muted first:pl-0"
+              >
+                {name}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>{children}</tbody>
+      </table>
+    </Card>
+  );
+}
+
+const LowContext = createContext(false);
+
+/** Whether the row around a cell is `low`. */
+export function useLow() {
+  return useContext(LowContext);
+}
+
+/** A table row; a `low` row greys the cells' figures and its name greys itself. */
+export function InsightsRow({ low, children }: { low?: boolean; children: ReactNode }) {
+  return (
+    <LowContext value={Boolean(low)}>
+      <tr>{children}</tr>
+    </LowContext>
+  );
+}
+
+export function TooFewTag() {
+  return (
+    <span className="inline-flex h-5.5 items-center rounded-pill px-2 text-caption font-semibold whitespace-nowrap text-ink-muted inset-ring inset-ring-line-strong">
+      too few to tell
+    </span>
+  );
+}
+
+const CELL = "border-t border-line p-3 align-middle first:pl-0";
+
+/** A row's name, as its row header, tagged when the row is `low`. */
+export function NameCell({ name, low, mono }: { name: string; low?: boolean; mono?: boolean }) {
+  return (
+    <th scope="row" className={`${CELL} text-left`}>
+      <div className="flex items-center gap-2">
+        <span
+          className={`text-body font-semibold ${mono ? "font-mono" : ""} ${low ? "opacity-55" : ""}`}
+        >
+          {name}
+        </span>
+        {low && <TooFewTag />}
+      </div>
+    </th>
+  );
+}
+
+export function Cell({ children }: { children: ReactNode }) {
+  return <td className={CELL}>{children}</td>;
+}

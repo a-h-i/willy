@@ -80,6 +80,7 @@ It prints the new password once and ends that user's sessions; it refuses a disa
 - **Leads** is the work list: the leads ready to contact in rank order, and a board of the leads in progress, with closed leads in the Older list below it. Move a lead between states by dragging it or from its menu; a move can be undone from its toast for a few seconds; do not contact asks to confirm and cannot be undone.
 - **Lead** shows one lead's evidence, signals, fit and links, its history of moves and the actions that apply, and its log of entries.
 - **System** shows the backlog of work by pipeline with an estimate of the time left, the issues willy and its workers raised (open and resolved) and the workers.
+- **Insights** shows, for a period, how leads from each source, each pitched service and each signal went on: replies, talks, wins and how fast they closed.
 - **Offer** holds your Services and their rules: drafts, activated services, and a Show inactive switch for deactivated ones.
 - **Settings** holds Sources, Ranking and LLM, Account and team, and Worker tokens (create a token for a worker here, revoke it, and pass it to the worker as `WILLY_WORKER_TOKEN`).
 

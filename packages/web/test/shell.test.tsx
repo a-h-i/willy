@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { routeTree } from "../src/router";
 import { renderWithClient, signedIn } from "./helpers";
@@ -47,14 +47,14 @@ describe("shell", () => {
     expect(system.getAttribute("aria-current")).toBeNull();
   });
 
-  test("the rail's links are Leads, Offer, System, Settings in that order", async () => {
+  test("the rail's links are Leads, Offer, System, Insights, Settings in that order", async () => {
     renderAt("/");
     const rail = await screen.findByRole("navigation", { name: "Main" });
     const names = within(rail)
       .getAllByRole("link")
       .map((link) => link.getAttribute("aria-label"))
       .filter((name) => name !== "willy home" && !name?.startsWith("Signed in"));
-    expect(names).toEqual(["Leads", "Offer", "System", "Settings"]);
+    expect(names).toEqual(["Leads", "Offer", "System", "Insights", "Settings"]);
   });
 
   test("on the Offer page only Offer is the current page", async () => {
@@ -92,8 +92,8 @@ describe("shell", () => {
     );
   });
 
-  test("Insights is in the rail between System and Settings, disabled, and says it arrives in a later version", async () => {
-    const { router } = renderAt("/");
+  test("Insights is a link in the rail between System and Settings", async () => {
+    renderAt("/");
     const rail = await screen.findByRole("navigation", { name: "Main" });
     const labels = [...rail.querySelectorAll("[aria-label]")].map((el) =>
       el.getAttribute("aria-label"),
@@ -107,17 +107,9 @@ describe("shell", () => {
       "Signed in as Linda Loman",
       "Settings",
     ]);
-
-    expect(within(rail).queryByRole("link", { name: "Insights" })).toBeNull();
-    const insights = within(rail).getByRole("button", { name: "Insights" });
-    expect(insights.getAttribute("aria-disabled")).toBe("true");
-
-    act(() => insights.focus());
-    const tooltip = await screen.findByRole("tooltip");
-    expect(tooltip.textContent).toBe("Insights arrive in a later version");
-
-    await userEvent.setup().click(insights);
-    expect(router.state.location.pathname).toBe("/");
+    expect(within(rail).getByRole("link", { name: "Insights" }).getAttribute("href")).toBe(
+      "/insights",
+    );
   });
 
   test("an unknown path offers the way home", async () => {

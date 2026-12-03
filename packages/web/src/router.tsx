@@ -11,6 +11,7 @@ import {
 import { Compass } from "lucide-react";
 import { AuthGate } from "./auth/auth-gate";
 import { useAuth } from "./auth/use-auth";
+import { parseInsightsSearch } from "./insights/search";
 import { StatusChangeProvider } from "./leads/status-change";
 import { LeadsScreen, parseLeadsSearch } from "./routes/leads";
 import { parseSection, type SettingsSection } from "./routes/settings-sections";
@@ -24,6 +25,7 @@ function railPage(pathname: string): RailPage | undefined {
   if (pathname === "/" || pathname.startsWith("/leads/")) return "leads";
   if (pathname === "/offer") return "offer";
   if (pathname === "/system") return "system";
+  if (pathname === "/insights") return "insights";
   if (pathname === "/settings") return "settings";
   return undefined;
 }
@@ -96,6 +98,12 @@ const systemRoute = createRoute({
   path: "/system",
   component: lazyRouteComponent(() => import("./routes/system"), "SystemScreen"),
 });
+const insightsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/insights",
+  validateSearch: parseInsightsSearch,
+  component: lazyRouteComponent(() => import("./routes/insights"), "InsightsScreen"),
+});
 const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/settings",
@@ -115,6 +123,7 @@ export const routeTree = rootRoute.addChildren([
   leadRoute,
   offerRoute,
   systemRoute,
+  insightsRoute,
   settingsRoute,
 ]);
 
