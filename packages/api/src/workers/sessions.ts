@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { Db } from "../db/client";
 import { workerSessions, workers } from "../db/schema";
 import { type DbOrTx, extendLeases, LEASE_SECONDS, type Tx } from "../jobs/queue";
+import { touch } from "../live/touch";
 import { retargetFactsSteps } from "../settings/repo";
 import { liveSession, sessionOpen } from "./live";
 
@@ -67,6 +68,7 @@ export async function openSession(
       .returning({ id: workerSessions.id, expiresAt: workerSessions.expiresAt });
     if (!row) throw new Error("worker session insert returned no row");
     await retargetFactsSteps(tx);
+    touch(tx, { kind: "workers" });
     return row;
   });
 }
@@ -117,6 +119,7 @@ export async function beatSession(
         .where(and(eq(workerSessions.id, session.id), sessionOpen(now)))
         .returning({ expiresAt: workerSessions.expiresAt });
       if (!extended) return tx.rollback();
+      touch(tx, { kind: "workers" });
       return {
         expiresAt: extended.expiresAt,
         held: await extendLeases(tx, session.id, opts.leaseSeconds, now),
@@ -142,7 +145,10 @@ export async function closeSession(
     .set({ endedAt: now, endReason: "closed" })
     .where(and(ownSession, sessionOpen(now)))
     .returning({ id: workerSessions.id });
-  if (closed.length > 0) return "closed";
+  if (closed.length > 0) {
+    touch(db, { kind: "workers" });
+    return "closed";
+  }
   const [found] = await db.select({ id: workerSessions.id }).from(workerSessions).where(ownSession);
   return found ? "ended" : "unknown";
 }
@@ -155,6 +161,7 @@ export async function endSessionsOf(tx: Tx, workerId: string, now: Date): Promis
       SELECT id FROM worker_sessions
       WHERE worker_id = ${workerId} AND ${sessionOpen(now)}
       ORDER BY id FOR UPDATE)`);
+  if (ended.count > 0) touch(tx, { kind: "workers" });
   return ended.count;
 }
 
@@ -172,5 +179,6 @@ export async function sweepWorkerSessions(
   const pruned = await tx.execute(sql`
     DELETE FROM worker_sessions
     WHERE ended_at < ${at(new Date(now.getTime() - PRUNE_AFTER_MS))}`);
+  if (expired.count > 0 || pruned.count > 0) touch(tx, { kind: "workers" });
   return { expired: expired.count, pruned: pruned.count };
 }

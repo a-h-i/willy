@@ -15,6 +15,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { jobs, settings } from "../db/schema";
 import type { DbOrTx } from "../jobs/queue";
+import { touch } from "../live/touch";
 
 const LLM_TASKS = "llmTasks";
 const RANKING_WEIGHTS = "rankingWeights";
@@ -57,7 +58,7 @@ export async function retargetFactsSteps(tx: DbOrTx): Promise<void> {
   const capability = modelCapability(facts.provider, facts.model);
   if (capability === null) return;
   const model = JSON.stringify({ provider: facts.provider, model: facts.model });
-  await tx
+  const retargeted = await tx
     .update(jobs)
     .set({
       requires: sql`ARRAY(SELECT r FROM unnest(${jobs.requires}) AS r WHERE r NOT LIKE 'llm:%') || ${capability}::text`,
@@ -70,7 +71,9 @@ export async function retargetFactsSteps(tx: DbOrTx): Promise<void> {
         inArray(jobs.flowNode, ["pages", "search-local"]),
         sql`NOT (${capability} = ANY(${jobs.requires}))`,
       ),
-    );
+    )
+    .returning({ id: jobs.id });
+  if (retargeted.length > 0) touch(tx, { kind: "queue" });
 }
 
 /** Merges the patch's top-level keys into the stored LLM settings under the row lock; returns the result. */
@@ -91,6 +94,7 @@ export async function putLlmSettings(
     const merged = LlmSettingsSchema.parse({ ...storedLlmSettings(row?.value), ...patch });
     await write(tx, LLM_TASKS, merged);
     await retargetFactsSteps(tx);
+    touch(tx, { kind: "settings" });
     return resolveLlm(merged);
   });
 }
@@ -103,6 +107,7 @@ export async function getRankingWeights(db: DbOrTx): Promise<RankingWeights> {
 
 export async function putRankingWeights(db: DbOrTx, value: RankingWeights): Promise<void> {
   await write(db, RANKING_WEIGHTS, RankingWeightsSchema.parse(value));
+  touch(db, { kind: "settings" });
 }
 
 export async function starterRulesSeeded(db: DbOrTx): Promise<boolean> {
@@ -122,6 +127,7 @@ export async function getRankEpoch(db: DbOrTx): Promise<Date | null> {
 /** Marks every lead's rank stale as of `now`; runs on the pool after the change commits. */
 export async function bumpRankEpoch(db: Db, now: Date): Promise<void> {
   await write(db, RANK_EPOCH, now.toISOString());
+  touch(db, { kind: "settings" });
 }
 
 /** The lead settings, with defaults for anything not stored or invalid. */
@@ -148,6 +154,7 @@ export async function putLeadSettings(db: DbOrTx, patch: LeadSettingsPatch): Pro
       ...definedOnly(patch),
     });
     await write(tx, LEAD_SETTINGS, merged);
+    touch(tx, { kind: "settings" });
     return merged;
   });
 }

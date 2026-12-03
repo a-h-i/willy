@@ -20,6 +20,7 @@ import {
 } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { services } from "../db/schema";
+import { touch } from "../live/touch";
 import type { Actor } from "../offer/actor";
 
 type Row = typeof services.$inferSelect;
@@ -183,7 +184,9 @@ export async function insertService(
     .values({ ...input, active: false, activatedAt: null, createdAt: now, ...stamped(actor, now) })
     .onConflictDoNothing({ target: services.slug })
     .returning(VIEW_COLUMNS);
-  return row ? toView(row) : null;
+  if (!row) return null;
+  touch(db, { kind: "settings" });
+  return toView(row);
 }
 
 /** The stored service under `slug` and whether every field `input` sends equals it. */
@@ -227,6 +230,7 @@ export async function patchService(
         OR old.llm_threshold IS DISTINCT FROM new.llm_threshold)`,
     });
   if (!row) return null;
+  touch(db, { kind: "settings" });
   const { rulesChanged, ...view } = row;
   return { view: toView(view), rulesChanged };
 }
@@ -253,7 +257,9 @@ export async function setServiceActive(
     })
     .where(and(eq(services.slug, slug), ne(services.active, active)))
     .returning(VIEW_COLUMNS);
-  return row ? toView(row) : null;
+  if (!row) return null;
+  touch(db, { kind: "settings" });
+  return toView(row);
 }
 
 /** Deletes an unactivated service; an activated service is never deleted. */
@@ -265,7 +271,10 @@ export async function deleteService(
     .delete(services)
     .where(and(eq(services.slug, slug), isNull(services.activatedAt)))
     .returning({ id: services.id });
-  if (rows.length > 0) return "deleted";
+  if (rows.length > 0) {
+    touch(db, { kind: "settings" });
+    return "deleted";
+  }
   const [kept] = await db.select({ id: services.id }).from(services).where(eq(services.slug, slug));
   return kept ? "activated" : "not_found";
 }
@@ -358,6 +367,7 @@ async function importInTransaction(
       if (row.inserted) created++;
       else updated++;
     }
+    if (created > 0 || updated > 0) touch(tx, { kind: "settings" });
     return { created, updated };
   });
 }

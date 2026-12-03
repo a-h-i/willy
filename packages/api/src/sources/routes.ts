@@ -10,6 +10,7 @@ import type { Db } from "../db/client";
 import { settings } from "../db/schema";
 import { ErrorSchema, invalidRequestResponse, newRouter } from "../http";
 import { asOfHeader } from "../live/as-of";
+import { touch } from "../live/touch";
 import { bumpRankEpoch } from "../settings/repo";
 import {
   createListSource,
@@ -162,6 +163,7 @@ export function sourceRoutes(db: Db, now: () => Date = () => new Date()) {
         .insert(settings)
         .values({ key: BLOCKLIST_KEY, value: domains })
         .onConflictDoUpdate({ target: settings.key, set: { value: domains } });
+      touch(db, { kind: "settings" });
       return c.json({ domains }, 200);
     });
 }

@@ -1,6 +1,7 @@
 import { and, asc, inArray, isNotNull, isNull, lte, type SQL } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { issues } from "../db/schema";
+import { touch } from "../live/touch";
 
 const DAY_MS = 86_400_000;
 const AUTO_RESOLVE_DAYS = 14;
@@ -40,5 +41,6 @@ export async function sweepIssues(
     lte(issues.resolvedAt, daysBefore(now, DELETE_AFTER_RESOLVED_DAYS)),
   );
   const deleted = await db.delete(issues).where(lockable(expired)).returning({ id: issues.id });
+  if (resolved.length > 0 || deleted.length > 0) touch(db, { kind: "issues" });
   return { resolved: resolved.length, deleted: deleted.length };
 }

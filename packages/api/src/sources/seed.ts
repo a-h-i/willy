@@ -7,6 +7,7 @@ import {
 } from "@willy/shared";
 import type { Db } from "../db/client";
 import { sources } from "../db/schema";
+import { touch } from "../live/touch";
 
 const SEED: {
   kind: SourceKind;
@@ -78,8 +79,10 @@ const SEED: {
 
 /** Inserts the default sources that are missing by name, disabled, leaving existing ones untouched. */
 export async function seedSources(db: Db): Promise<void> {
-  await db
+  const inserted = await db
     .insert(sources)
     .values(SEED.map((s) => ({ ...s, filters: s.filters ?? DEFAULT_FILTERS, enabled: false })))
-    .onConflictDoNothing({ target: sources.name });
+    .onConflictDoNothing({ target: sources.name })
+    .returning({ id: sources.id });
+  if (inserted.length > 0) touch(db, { kind: "sources" });
 }

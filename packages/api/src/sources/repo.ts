@@ -10,9 +10,10 @@ import {
 } from "@willy/shared";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
-import { companies, jobs, sourceRuns, sources } from "../db/schema";
-import { enqueue } from "../jobs/queue";
+import { companies, companySources, jobs, sourceRuns, sources } from "../db/schema";
+import { type DbOrTx, enqueue } from "../jobs/queue";
 import { sameJson } from "../json";
+import { touch } from "../live/touch";
 import { sourceRunPayload } from "./tenders";
 
 /** Source runs are claimed before the enrich jobs they lead to, which queue at 0. */
@@ -104,6 +105,12 @@ async function toViews(db: Db, rows: SourceRow[]): Promise<SourceView[]> {
   });
 }
 
+/** Records that the sources changed; a source's run is a queued job too. */
+function touchSources(db: DbOrTx): void {
+  touch(db, { kind: "sources" });
+  touch(db, { kind: "queue" });
+}
+
 const isUniqueViolation = (err: unknown) =>
   typeof err === "object" &&
   err !== null &&
@@ -129,6 +136,7 @@ export async function createListSource(db: Db, input: CreateSource): Promise<Sou
       .returning();
     const [view] = await toViews(db, row ? [row] : []);
     if (!view) throw new Error("source insert returned no row");
+    touchSources(db);
     return view;
   } catch (err) {
     if (isUniqueViolation(err)) throw new SourceNameTakenError();
@@ -162,6 +170,7 @@ export async function updateSource(
   if (patch.weight !== undefined) set.weight = patch.weight;
   try {
     await db.update(sources).set(set).where(eq(sources.id, id));
+    touchSources(db);
   } catch (err) {
     if (isUniqueViolation(err)) throw new SourceNameTakenError();
     throw err;
@@ -184,7 +193,16 @@ export async function deleteSource(db: Db, id: string): Promise<"missing" | "see
       .where(eq(sourceRuns.sourceId, id))
       .orderBy(asc(companies.domain))
       .for("no key update", { of: companies });
+    const linked = await tx
+      .select({ id: companySources.companyId })
+      .from(companySources)
+      .where(eq(companySources.sourceId, id));
     await tx.delete(sources).where(eq(sources.id, id));
+    touchSources(tx);
+    for (const { id: companyId } of linked) {
+      touch(tx, { kind: "card", companyId });
+      touch(tx, { kind: "lead", companyId });
+    }
   });
   return "deleted";
 }
@@ -199,7 +217,10 @@ export async function runSourceNow(db: Db, id: string, now: Date): Promise<strin
       idempotencyKey: `source:${row.id}`,
       priority: SOURCE_RUN_PRIORITY,
     });
-    if (created) await tx.update(sources).set({ lastRunAt: now }).where(eq(sources.id, row.id));
+    if (created) {
+      await tx.update(sources).set({ lastRunAt: now }).where(eq(sources.id, row.id));
+      touchSources(tx);
+    }
     return jobId;
   });
 }

@@ -5,6 +5,7 @@ import type { Db } from "../db/client";
 import { issues } from "../db/schema";
 import { ErrorSchema, invalidRequestResponse, newRouter } from "../http";
 import { asOfHeader } from "../live/as-of";
+import { touch } from "../live/touch";
 import { cursorDatetime, decodeCursor, PageQuerySchema, takePage } from "../pagination";
 
 const IssueStateSchema = z.enum(["open", "resolved"]);
@@ -62,7 +63,9 @@ export async function resolveIssue(db: Db, id: string, now: Date): Promise<boole
     .set({ resolvedAt: sql`coalesce(${issues.resolvedAt}, ${now.toISOString()}::timestamptz)` })
     .where(eq(issues.id, id))
     .returning({ id: issues.id });
-  return rows.length > 0;
+  if (rows.length === 0) return false;
+  touch(db, { kind: "issues" });
+  return true;
 }
 
 const listRoute = createRoute({

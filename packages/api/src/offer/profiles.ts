@@ -7,6 +7,7 @@ import { and, asc, eq, inArray, type SQL, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { customerProfileServices, customerProfiles, services } from "../db/schema";
 import type { DbOrTx, Tx } from "../jobs/queue";
+import { touch } from "../live/touch";
 import type { Actor, ChangedSince } from "./actor";
 import type { Invalid } from "./who-we-are";
 
@@ -212,7 +213,10 @@ export async function createProfile(
     return viewIn(tx, row.id);
   });
   if (!("written" in out)) return out;
-  if (out.written) return { ok: true, profile: out.written, unchanged: false };
+  if (out.written) {
+    touch(db, { kind: "settings" });
+    return { ok: true, profile: out.written, unchanged: false };
+  }
   const existing = await profileMatching(db, eq(customerProfiles.name, fields.name), fields);
   if (existing?.same) return { ok: true, profile: existing.view, unchanged: true };
   return { error: "name_taken" };
@@ -259,7 +263,10 @@ async function editProfileOnce(
     return viewIn(tx, row.id);
   });
   if (!("written" in out)) return out;
-  if (out.written) return { ok: true, profile: out.written, unchanged: false };
+  if (out.written) {
+    touch(db, { kind: "settings" });
+    return { ok: true, profile: out.written, unchanged: false };
+  }
   const current = await profileMatching(db, eq(customerProfiles.id, id), patch);
   if (!current) return { error: "not_found" };
   if (current.same) return { ok: true, profile: current.view, unchanged: true };
@@ -277,5 +284,6 @@ export async function deleteProfile(db: Db, id: string): Promise<{ ok: true; unc
     .delete(customerProfiles)
     .where(eq(customerProfiles.id, id))
     .returning({ id: customerProfiles.id });
+  if (rows.length > 0) touch(db, { kind: "settings" });
   return { ok: true, unchanged: rows.length === 0 };
 }

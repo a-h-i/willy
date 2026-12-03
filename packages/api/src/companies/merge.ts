@@ -15,6 +15,7 @@ import type { AppliedJob, ApplyContext } from "../jobs/appliers";
 import type { Tx } from "../jobs/queue";
 import { sameJson } from "../json";
 import { ensureLead } from "../leads/lifecycle";
+import { touch } from "../live/touch";
 import { NoticeOutcome, recordTenderNotices, type TenderSource } from "../metrics";
 import { markFitsDue } from "../qualify/sweep";
 import { requestReevaluation } from "../reevaluation/mark";
@@ -293,6 +294,7 @@ export async function applySourceRun(
         : {}),
     })
     .where(eq(sources.id, sourceId));
+  touch(tx, { kind: "sources" });
   if (isTenderKind(source.kind)) {
     const tenderSource = source.kind as TenderSource;
     const outcomes: [NoticeOutcome, number][] = [

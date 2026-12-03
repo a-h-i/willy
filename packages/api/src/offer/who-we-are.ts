@@ -3,6 +3,7 @@ import { and, eq, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { settings } from "../db/schema";
 import type { DbOrTx } from "../jobs/queue";
+import { touch } from "../live/touch";
 import type { Actor, ChangedSince } from "./actor";
 
 /** A refusal naming each invalid input by its path, as schema failures do. */
@@ -83,7 +84,10 @@ export async function setWhoWeAre(
             ),
           )
           .returning(VIEW_COLUMNS);
-  if (written) return { ok: true, view: toView(written), unchanged: false };
+  if (written) {
+    touch(db, { kind: "settings" });
+    return { ok: true, view: toView(written), unchanged: false };
+  }
   const current = await getWhoWeAre(db);
   if (!current) return setWhoWeAre(db, text, null, actor, now);
   if (current.text === text) return { ok: true, view: current, unchanged: true };

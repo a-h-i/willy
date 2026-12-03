@@ -13,6 +13,7 @@ import { type Logger, silentLogger } from "@willy/shared/log";
 import { and, asc, type Column, desc, eq, gt, inArray, lte, type SQL, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { companies, flowRuns, jobs, workerSessions, workers } from "../db/schema";
+import { touch } from "../live/touch";
 import { type LlmResolver, loadLlmResolver } from "../llm/resolve";
 import { fitRequest } from "../qualify/lease-prompt";
 import { liveSession } from "../workers/live";
@@ -124,6 +125,34 @@ const endedAttempt = {
   error: sql<string>`${jobs.lastError}`,
 };
 
+/** The ended attempt's columns plus the company its job belongs to. */
+const endedWithCompany = { ...endedAttempt, companyId: jobs.companyId };
+
+const SOURCE_RUN = "source_run";
+
+/** A job whose change the topics follow: its type and company. */
+interface TouchedJob {
+  type: string;
+  companyId: string | null;
+}
+
+/** Records that jobs changed: the queue, the pipelines, the workers, each company's lead and, for a source run, the sources. */
+function touchJobs(db: DbOrTx, changed: TouchedJob[]): void {
+  touch(db, { kind: "queue" });
+  touch(db, { kind: "pipelines" });
+  touch(db, { kind: "workers" });
+  if (changed.some((job) => job.type === SOURCE_RUN)) touch(db, { kind: "sources" });
+  for (const companyId of new Set(changed.map((job) => job.companyId))) {
+    if (companyId !== null) touch(db, { kind: "lead", companyId });
+  }
+}
+
+/** The ended attempts of rows returned with `endedWithCompany`, their jobs' topics touched. */
+function endedAttempts(db: DbOrTx, rows: (EndedAttempt & { companyId: string | null })[]) {
+  if (rows.length > 0) touchJobs(db, rows);
+  return rows.map(({ companyId: _, ...attempt }) => attempt);
+}
+
 export interface EnqueueOptions extends Clock {
   idempotencyKey?: string;
   runAfter?: Date;
@@ -198,7 +227,10 @@ export async function enqueue(
         setWhere: sql`${jobs.status} = 'queued'`,
       })
       .returning({ id: jobs.id, created: sql<boolean>`xmax = 0` });
-    if (inserted) return inserted;
+    if (inserted) {
+      touchJobs(db, [row]);
+      return inserted;
+    }
     if (key === undefined) break;
     const [existing] = await db
       .select({ id: jobs.id })
@@ -225,7 +257,9 @@ export async function enqueueOnce(
       where: sql`${jobs.status} IN ('queued', 'leased')`,
     })
     .returning({ id: jobs.id });
-  return inserted.length > 0;
+  if (inserted.length === 0) return false;
+  touchJobs(db, [row]);
+  return true;
 }
 
 /** The requirements a claim offering these capabilities satisfies; an LLM task only through its resolved model. */
@@ -340,9 +374,11 @@ async function skip(
       updatedAt: now,
     })
     .where(leaseHeld(id, leaseToken, now, sessionId))
-    .returning({ id: jobs.id, type: jobs.type, status: jobs.status });
+    .returning({ id: jobs.id, type: jobs.type, status: jobs.status, companyId: jobs.companyId });
   if (!row) return "lost";
-  return row.status === "done" ? { id: row.id, type: row.type } : "kept";
+  if (row.status !== "done") return "kept";
+  touchJobs(db, [row]);
+  return { id: row.id, type: row.type };
 }
 
 /** Leases up to `max` due jobs whose requirements `want` and `with_` satisfy and at least one of which `want` does, highest priority first, skipping rows other claimers hold, while the session is live; ends at once a job `opts.needed` answers false for; hands each fit the prompt built for it; also returns the jobs it ended so and the attempts it ended because a fit's prompt could not be built. */
@@ -512,9 +548,9 @@ export async function complete(
         .update(jobs)
         .set(endAttempt(error, now))
         .where(eq(jobs.id, id))
-        .returning(endedAttempt);
+        .returning(endedWithCompany);
       if (!ended) throw new Error(`job ${id} vanished while locked`);
-      return { invalid: ended };
+      return { invalid: endedAttempts(tx, [ended])[0] as EndedAttempt };
     };
     const def = definitionOf(job.type);
     const parsed = def.result.safeParse(stripNul(result));
@@ -532,6 +568,7 @@ export async function complete(
         updatedAt: now,
       })
       .where(eq(jobs.id, id));
+    touchJobs(tx, [job]);
     return "ok";
   });
 }
@@ -548,8 +585,8 @@ export async function fail(
     .update(jobs)
     .set(endAttempt(error, now))
     .where(leaseHeld(id, leaseToken, now, opts.sessionId))
-    .returning(endedAttempt);
-  return ended ?? "lost";
+    .returning(endedWithCompany);
+  return ended ? (endedAttempts(db, [ended])[0] as EndedAttempt) : "lost";
 }
 
 /** Seconds a released job waits before it is claimable again. */
@@ -577,8 +614,10 @@ export async function release(
       updatedAt: now,
     })
     .where(leaseHeld(id, leaseToken, now, opts.sessionId))
-    .returning({ id: jobs.id, type: jobs.type });
-  return released ?? "lost";
+    .returning({ id: jobs.id, type: jobs.type, companyId: jobs.companyId });
+  if (!released) return "lost";
+  touchJobs(db, [released]);
+  return { id: released.id, type: released.type };
 }
 
 /** Ends the attempt of every leased job whose lease expired, skipping rows a completion holds. */
@@ -589,9 +628,10 @@ export async function reapExpired(db: DbOrTx, opts: Clock = {}): Promise<EndedAt
     .from(jobs)
     .where(and(eq(jobs.status, "leased"), lte(jobs.leaseExpiresAt, now)))
     .for("update", { skipLocked: true });
-  return db
+  const rows = await db
     .update(jobs)
     .set(endAttempt(LEASE_EXPIRED, now))
     .where(and(inArray(jobs.id, expired), eq(jobs.status, "leased"), lte(jobs.leaseExpiresAt, now)))
-    .returning(endedAttempt);
+    .returning(endedWithCompany);
+  return endedAttempts(db, rows);
 }

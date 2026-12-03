@@ -2,6 +2,7 @@ import type { Rule, Service } from "@willy/shared";
 import { and, eq, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { services } from "../db/schema";
+import { touch } from "../live/touch";
 import { markStarterRulesSeeded, starterRulesSeeded } from "../settings/repo";
 
 const fact = (id: string, label: string, expr: string, effect: Rule["effect"]): Rule => ({
@@ -197,5 +198,6 @@ export async function seedStarterRules(db: Db): Promise<void> {
         .where(and(eq(services.slug, slug), sql`jsonb_array_length(${services.rules}) = 0`));
     }
     await markStarterRulesSeeded(tx);
+    touch(tx, { kind: "settings" });
   });
 }

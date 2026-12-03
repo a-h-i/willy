@@ -2,6 +2,7 @@ import type { WorkerInfo, WorkerToken } from "@willy/shared";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { jobs, workerSessions, workers } from "../db/schema";
+import { touch } from "../live/touch";
 import { liveSession } from "./live";
 import { endSessionsOf } from "./sessions";
 
@@ -45,6 +46,7 @@ export async function createWorkerToken(db: Db, name: string): Promise<WorkerTok
       throw isUniqueViolation(err) ? new WorkerNameTakenError() : err;
     });
   if (!row) throw new Error("worker insert returned no row");
+  touch(db, { kind: "workers" });
   return { id: row.id, name: row.name, token, createdAt: row.createdAt.toISOString() };
 }
 
@@ -73,6 +75,7 @@ export async function revokeWorker(
       .where(eq(workers.id, id))
       .returning({ id: workers.id });
     if (rows.length === 0) return null;
+    touch(tx, { kind: "workers" });
     return { sessionsEnded: await endSessionsOf(tx, id, now) };
   });
 }

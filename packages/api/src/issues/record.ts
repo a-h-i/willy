@@ -4,6 +4,7 @@ import { sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { issues } from "../db/schema";
 import type { EndedAttempt } from "../jobs/queue";
+import { touch } from "../live/touch";
 import { isJobType, JobOutcome, recordIssueMetric, recordJobFinished } from "../metrics";
 import { fingerprint, firstLine } from "./fingerprint";
 
@@ -129,6 +130,7 @@ export function issueRecorder(
               resolvedAt: null,
             },
           });
+        touch(db, { kind: "issues" });
         recordIssueMetric(level, source);
       } catch (err) {
         logger.error({ err, issue, source, kind }, "recording an issue failed");
