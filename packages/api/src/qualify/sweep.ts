@@ -13,7 +13,7 @@ export const SETTLE_QUIET_MS = 3_600_000;
 
 /** The enrich steps that run as jobs keyed `enrich:<step>:<domain>`. */
 const ENRICH_JOB_STEPS = EnrichStepSchema.options.filter(
-  (step) => step !== "search" && step !== "facts" && step !== "posts",
+  (step) => step !== "search" && step !== "facts" && step !== "posts" && step !== "tenders",
 );
 
 /** True when an enrich job for the domain or a flow step of the company is leased or was queued or retried within the quiet period, or the company's re-evaluation is outstanding. */

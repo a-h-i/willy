@@ -353,6 +353,17 @@ describe("checkExpression", () => {
     });
   });
 
+  test("the tender CEL example type-checks", () => {
+    const expr = `s.type == "tender" && s.value.role == "buyer" && s.value.matchedBy == "code" && s.ageDays < 60`;
+    expect(checkExpression("signal", expr)).toEqual({ ok: true });
+    expect(
+      checkExpression(
+        "signal",
+        `s.type == "tender" && s.value.valueAmount > 100000.0 && s.value.cpv.exists(c, c.startsWith("72"))`,
+      ),
+    ).toEqual({ ok: true });
+  });
+
   test("every value field of every signal type type-checks in a filter", () => {
     for (const option of SignalSchema.options) {
       for (const field of Object.keys(option.shape.value.shape)) {

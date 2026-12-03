@@ -39,6 +39,7 @@ export const SourceViewSchema = z.discriminatedUnion("kind", [
   z.object({ ...sourceBase, kind: z.literal("yc"), config: SourceConfigSchemas.yc }),
   z.object({ ...sourceBase, kind: z.literal("hn"), config: SourceConfigSchemas.hn }),
   z.object({ ...sourceBase, kind: z.literal("list"), config: SourceConfigSchemas.list }),
+  z.object({ ...sourceBase, kind: z.literal("ted"), config: SourceConfigSchemas.ted }),
 ]);
 export type SourceView = z.infer<typeof SourceViewSchema>;
 

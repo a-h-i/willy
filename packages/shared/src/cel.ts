@@ -45,6 +45,16 @@ const SIGNAL_VALUE_FIELDS: FieldTable = {
   platform: "string",
   publishedAt: "string",
   sources: "list<string>",
+  source: "string",
+  noticeId: "string",
+  buyer: "string",
+  matchedBy: "string",
+  noticeType: "string",
+  currency: "string",
+  deadline: "string",
+  activity: "string",
+  valueAmount: "double",
+  cpv: "list<string>",
 };
 
 const SIGNAL_FIELDS: FieldTable = {

@@ -1,6 +1,7 @@
 import { z } from "zod";
+import { TenderSelectionSchema } from "./tenders";
 
-export const SourceKindSchema = z.enum(["yc", "hn", "list"]);
+export const SourceKindSchema = z.enum(["yc", "hn", "list", "ted"]);
 export type SourceKind = z.infer<typeof SourceKindSchema>;
 
 export const SourceConfigSchemas = {
@@ -18,6 +19,12 @@ export const SourceConfigSchemas = {
     }),
     extraColumns: z.array(z.string()).default([]),
     resolver: z.enum(["europeanremote"]).optional(),
+  }),
+  ted: TenderSelectionSchema.extend({
+    countries: z
+      .array(z.string().regex(/^[A-Z]{2}$/))
+      .min(1)
+      .max(30),
   }),
 };
 

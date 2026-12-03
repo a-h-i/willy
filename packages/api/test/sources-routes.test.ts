@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { DEFAULT_FILTERS, type SourceView } from "@willy/shared";
+import { DEFAULT_FILTERS, type SourceView, TENDER_SELECTION_DEFAULT } from "@willy/shared";
 import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import { jobs, sourceRuns, sources } from "../src/db/schema";
@@ -42,11 +42,12 @@ describe("source routes", () => {
       "EuropeanRemote",
       "HN Who is hiring",
       "Show HN",
+      "TED (RO, GR, IE)",
       "YC directory",
     ]);
     expect(all.every((s) => !s.enabled && s.filterVersion === 1 && s.lastRun === null)).toBe(true);
     await seedSources(db);
-    expect(await list()).toHaveLength(5);
+    expect(await list()).toHaveLength(6);
   });
 
   test("a fresh database gets the current seeded defaults", async () => {
@@ -72,6 +73,26 @@ describe("source routes", () => {
       ],
       maxAgeDays: 730,
     });
+    expect(named("TED (RO, GR, IE)")).toMatchObject({
+      kind: "ted",
+      enabled: false,
+      maxNewPerRun: 200,
+      config: { ...TENDER_SELECTION_DEFAULT, countries: ["RO", "GR", "IE"] },
+    });
+  });
+
+  test("a TED source's cap and config are edited like any source's; a bad country is refused", async () => {
+    const ted = (await list()).find((s) => s.kind === "ted");
+    const path = `/sources/${ted?.id}`;
+
+    const capped = await send("PUT", path, { maxNewPerRun: 5 });
+    expect(capped.status).toBe(200);
+    expect(await capped.json()).toMatchObject({ maxNewPerRun: 5 });
+    const config = { ...TENDER_SELECTION_DEFAULT, roles: ["buyer"], countries: ["RO"] };
+    const edited = await send("PUT", path, { config });
+    expect(await edited.json()).toMatchObject({ config });
+    const bad = await send("PUT", path, { config: { ...config, countries: ["ROU"] } });
+    expect(bad.status).toBe(400);
   });
 
   test("seeding does not overwrite a user's edits", async () => {

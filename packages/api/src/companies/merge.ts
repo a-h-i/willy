@@ -1,5 +1,5 @@
 import { type Candidate, type CandidateFacts, companyFacts, JOBS } from "@willy/shared";
-import { type Logger, silentLogger } from "@willy/shared/log";
+import type { Logger } from "@willy/shared/log";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
@@ -11,12 +11,14 @@ import {
   sources,
 } from "../db/schema";
 import { startEnrichment } from "../enrich/chain";
-import type { AppliedJob } from "../jobs/appliers";
+import type { AppliedJob, ApplyContext } from "../jobs/appliers";
 import type { Tx } from "../jobs/queue";
 import { sameJson } from "../json";
 import { ensureLead } from "../leads/lifecycle";
+import { NoticeOutcome, recordTenderNotices, type TenderSource } from "../metrics";
 import { markFitsDue } from "../qualify/sweep";
 import { requestReevaluation } from "../reevaluation/mark";
+import { isTenderKind, writeTenders } from "../sources/tenders";
 import { registrableDomain } from "./domain";
 import { evaluate } from "./filters";
 
@@ -59,7 +61,7 @@ async function factsChange(
   return !sameJson(companyFacts(rows), companyFacts([...others, { facts }]));
 }
 
-/** Upserts the company and its source link, stamps a new company with its run and gives it its lead, marking it for re-evaluation when its facts change or the link is new; returns whether the company row was inserted. */
+/** Upserts the company and its source link, stamps a new company with its run and gives it its lead, marking it for re-evaluation when its facts change or the link is new; returns the company and whether its row was inserted. */
 async function mergeCompany(
   tx: Tx,
   run: { id: string; sourceId: string },
@@ -67,7 +69,7 @@ async function mergeCompany(
   hadDrop: boolean,
   now: Date,
   logger: Logger,
-): Promise<boolean> {
+): Promise<{ id: string; inserted: boolean }> {
   const { sourceId } = run;
   const [company] = await tx
     .insert(companies)
@@ -118,7 +120,7 @@ async function mergeCompany(
   } else if (!company.inserted && link?.inserted) {
     await requestReevaluation(tx, company.id, now, { logger });
   }
-  return company.inserted;
+  return company;
 }
 
 /** The run row of a source_run job, inserted at `now` or found when the job was applied before. */
@@ -137,15 +139,24 @@ async function startRun(tx: Tx, sourceId: string, jobId: string, now: Date): Pro
   return existing.id;
 }
 
-/** Filters a source run's candidates, merges passing ones into companies and records the run. */
+/** The cursor to keep: the run's cursor, held back to the oldest tender of a capped candidate so the next run sees it again. */
+function keptCursor(cursor: string | undefined, capped: Candidate[]): string | undefined {
+  if (!cursor) return undefined;
+  const iso = (at: string) => new Date(at).toISOString();
+  const oldest = capped.flatMap((c) => c.tenders.map((t) => iso(t.publishedAt)));
+  return [iso(cursor), ...oldest].sort()[0];
+}
+
+/** Filters a source run's candidates, merges passing ones into companies with their tenders and records the run; a tender run also moves the source's cursor. */
 export async function applySourceRun(
   tx: Tx,
   job: AppliedJob,
   now: Date,
-  logger: Logger = silentLogger,
+  ctx: Pick<ApplyContext, "logger" | "afterCommit">,
 ): Promise<SourceRunStats> {
+  const { logger } = ctx;
   const { sourceId } = JOBS.source_run.payload.parse(job.payload);
-  const { candidates } = JOBS.source_run.result.parse(job.result);
+  const { candidates, skipped, cursor } = JOBS.source_run.result.parse(job.result);
   const stats: SourceRunStats = {
     found: candidates.length,
     dropped: 0,
@@ -239,10 +250,12 @@ export async function applySourceRun(
   );
   let newCount = 0;
   const admitted: Resolved[] = [];
+  const capped: Candidate[] = [];
   for (const entry of passing) {
     if (!known.has(entry.domain)) {
       if (newCount >= source.maxNewPerRun) {
         drop("cap_reached");
+        capped.push(entry.candidate);
         continue;
       }
       newCount++;
@@ -253,16 +266,45 @@ export async function applySourceRun(
   const run = { id: await startRun(tx, sourceId, job.id, now), sourceId };
   // Domain order keeps concurrent runs locking company rows in the same order.
   admitted.sort((a, b) => (a.domain < b.domain ? -1 : a.domain > b.domain ? 1 : 0));
+  let kept = 0;
   for (const entry of admitted) {
-    const inserted = await mergeCompany(tx, run, entry, priorDrops.has(entry.domain), now, logger);
-    if (inserted) stats.created++;
+    const company = await mergeCompany(tx, run, entry, priorDrops.has(entry.domain), now, logger);
+    if (company.inserted) stats.created++;
     else stats.merged++;
+    if (entry.candidate.tenders.length === 0) continue;
+    await writeTenders(tx, company, entry.candidate.tenders, job.id, now);
+    kept += entry.candidate.tenders.length;
+  }
+  for (const [reason, count] of Object.entries(skipped ?? {})) {
+    if (count > 0) stats.dropReasons[reason] = (stats.dropReasons[reason] ?? 0) + count;
   }
 
   await tx
     .update(sourceRuns)
     .set({ finishedAt: now, ...stats })
     .where(eq(sourceRuns.id, run.id));
-  await tx.update(sources).set({ lastRunAt: now }).where(eq(sources.id, sourceId));
+  const cursorAt = keptCursor(cursor, capped);
+  await tx
+    .update(sources)
+    .set({
+      lastRunAt: now,
+      ...(cursorAt
+        ? { cursorAt: sql`greatest(${sources.cursorAt}, ${cursorAt}::timestamptz)` }
+        : {}),
+    })
+    .where(eq(sources.id, sourceId));
+  if (isTenderKind(source.kind)) {
+    const tenderSource = source.kind as TenderSource;
+    const outcomes: [NoticeOutcome, number][] = [
+      [NoticeOutcome.Kept, kept],
+      [NoticeOutcome.Filtered, skipped?.filtered ?? 0],
+      [NoticeOutcome.NoDomain, skipped?.no_domain ?? 0],
+      [NoticeOutcome.SharedHost, skipped?.shared_host ?? 0],
+    ];
+    ctx.afterCommit(() => {
+      for (const [outcome, count] of outcomes) recordTenderNotices(tenderSource, outcome, count);
+    });
+  }
+  logger.debug({ sourceId, ...stats }, "source run applied");
   return stats;
 }

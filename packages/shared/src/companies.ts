@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { TenderRecordSchema } from "./tenders";
 
 export const CandidateFactsSchema = z.strictObject({
   teamSize: z.number().int().optional(),
@@ -19,5 +20,6 @@ export const CandidateSchema = z.object({
   domain: z.string().nullable(),
   sourceUrl: z.string(),
   facts: CandidateFactsSchema,
+  tenders: z.array(TenderRecordSchema).max(20).default([]),
 });
 export type Candidate = z.infer<typeof CandidateSchema>;

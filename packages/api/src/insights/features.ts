@@ -25,6 +25,7 @@ export const FEATURE_SQL: { [T in Signal["type"]]: SQL | null } = {
   headquarters: lowered("hq", "country"),
   post: lowered("post", "role"),
   leader: lowered("leader", "role"),
+  tender: sql`'tender:' || (s.value->>'role')`,
   cname_target: null,
   robots_disallowed: null,
   founded: null,

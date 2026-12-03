@@ -35,6 +35,8 @@ interface EditState {
   maxNewPerRun: string;
   hnMode: string;
   list: ListConfigState;
+  /** A tender source's stored config, which this form leaves as it is. */
+  tender: unknown;
   maxTeamSize: string;
   regionsInclude: string;
   regionsExclude: string;
@@ -106,6 +108,7 @@ function toEditState(s: SourceView): EditState {
     maxNewPerRun: String(s.maxNewPerRun),
     hnMode: s.kind === "hn" ? s.config.mode : "show_hn",
     list,
+    tender: s.kind === "ted" ? s.config : null,
     maxTeamSize: s.filters.maxTeamSize === null ? "" : String(s.filters.maxTeamSize),
     regionsInclude: toCsv(s.filters.regionsInclude),
     regionsExclude: toCsv(s.filters.regionsExclude),
@@ -117,6 +120,7 @@ function toEditState(s: SourceView): EditState {
 function configCandidate(kind: Kind, f: EditState) {
   if (kind === "yc") return {};
   if (kind === "hn") return { mode: f.hnMode };
+  if (kind === "ted") return f.tender;
   return listConfigCandidate(f.list);
 }
 
@@ -267,7 +271,7 @@ export function SourceForm({
   const [state, setState] = useState(initial);
   const problems = useProblems(EDIT_ERROR_KEYS);
 
-  const text = (key: keyof Omit<EditState, "list">) => ({
+  const text = (key: keyof Omit<EditState, "list" | "tender">) => ({
     value: state[key],
     onChange: (e: ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
       setState((cur) => ({ ...cur, [key]: e.target.value })),

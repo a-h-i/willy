@@ -12,6 +12,14 @@ import { LeaderRoleSchema, PageKindSchema, SignalSchema } from "./signals";
 
 const SignalsSchema = z.array(SignalSchema).max(500);
 
+const sourceRunPayload = <K extends string, C extends z.ZodType>(kind: K, config: C) =>
+  z.object({
+    sourceId: z.uuid(),
+    kind: z.literal(kind),
+    config,
+    since: z.iso.datetime().optional(),
+  });
+
 export const JobStatusSchema = z.enum(["queued", "leased", "done", "failed"]);
 export type JobStatus = z.infer<typeof JobStatusSchema>;
 
@@ -57,11 +65,22 @@ export const JOBS = {
   source_run: defineJob({
     type: "source_run",
     payload: z.discriminatedUnion("kind", [
-      z.object({ sourceId: z.uuid(), kind: z.literal("yc"), config: SourceConfigSchemas.yc }),
-      z.object({ sourceId: z.uuid(), kind: z.literal("hn"), config: SourceConfigSchemas.hn }),
-      z.object({ sourceId: z.uuid(), kind: z.literal("list"), config: SourceConfigSchemas.list }),
+      sourceRunPayload("yc", SourceConfigSchemas.yc),
+      sourceRunPayload("hn", SourceConfigSchemas.hn),
+      sourceRunPayload("list", SourceConfigSchemas.list),
+      sourceRunPayload("ted", SourceConfigSchemas.ted),
     ]),
-    result: z.object({ candidates: z.array(CandidateSchema) }),
+    result: z.object({
+      candidates: z.array(CandidateSchema),
+      skipped: z
+        .object({
+          filtered: z.number().int().nonnegative(),
+          no_domain: z.number().int().nonnegative(),
+          shared_host: z.number().int().nonnegative(),
+        })
+        .optional(),
+      cursor: z.iso.datetime().optional(),
+    }),
     requires: ["net"],
   }),
   enrich_dns: defineJob({
@@ -249,6 +268,8 @@ export const JOBS = {
   }),
 };
 
+export type SourceRunPayload = z.infer<typeof JOBS.source_run.payload>;
+export type SourceRunOutput = z.infer<typeof JOBS.source_run.result>;
 export type WikidataLookupResult = z.infer<typeof JOBS.wikidata_lookup.result>;
 export type SearchTavilyPayload = z.infer<typeof JOBS.search_tavily.payload>;
 export type SearchTavilyResult = z.infer<typeof JOBS.search_tavily.result>;

@@ -91,3 +91,26 @@ export function isNonCompanySite(input: string): boolean {
   const info = siteInfo(input);
   return info !== undefined && (info.isPrivate || NON_COMPANY_SITES.has(info.site));
 }
+
+/** Registrable domains many public bodies share, so a website there never identifies one party. */
+export const SHARED_HOSTS: ReadonlySet<string> = new Set([
+  "gov.ro",
+  "www.gov.uk",
+  "www.gov.ie",
+  "scot.nhs.uk",
+  "nhs.wales",
+  "europa.eu",
+  "multiquote.com",
+  "e-licitatie.ro",
+  "etenders.gov.ie",
+  "promitheus.gov.gr",
+  "icb.nhs.uk",
+  "gov.wales",
+  "site.com",
+  "force.com",
+  "listafirme.ro",
+  "forfuture.ro",
+]);
+
+/** Whether a registrable domain is one many public bodies share. */
+export const isSharedHost = (site: string): boolean => SHARED_HOSTS.has(site);

@@ -1,5 +1,5 @@
 import type { Candidate, CandidateFacts } from "@willy/shared";
-import { politeFetch } from "../../net/http";
+import { type PoliteFetchOptions, politeFetch } from "../../net/http";
 
 export interface SourceCtx {
   signal: AbortSignal;
@@ -12,15 +12,15 @@ export interface SourceCtx {
 export async function fetchOk(
   url: string,
   ctx: SourceCtx,
-  opts: { timeoutMs?: number } = {},
+  opts: Pick<PoliteFetchOptions, "timeoutMs" | "method" | "body" | "headers"> = {},
 ): Promise<Response> {
   const res = await politeFetch(url, {
-    timeoutMs: opts.timeoutMs,
+    ...opts,
     signal: ctx.signal,
     fetch: ctx.fetch,
     spacingMs: ctx.spacingMs,
   });
-  if (!res.ok) throw new Error(`GET ${url} failed with HTTP ${res.status}`);
+  if (!res.ok) throw new Error(`${opts.method ?? "GET"} ${url} failed with HTTP ${res.status}`);
   return res;
 }
 
@@ -43,7 +43,14 @@ export function candidate(
   sourceUrl: string,
   facts: CandidateFacts,
 ): Candidate {
-  return { name: name.slice(0, 200), url, domain: url ? domainOf(url) : null, sourceUrl, facts };
+  return {
+    name: name.slice(0, 200),
+    url,
+    domain: url ? domainOf(url) : null,
+    sourceUrl,
+    facts,
+    tenders: [],
+  };
 }
 
 /** The URL when it is http(s), or an https URL for a bare host; null for any other scheme or an invalid value. */

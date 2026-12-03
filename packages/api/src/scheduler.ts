@@ -15,6 +15,7 @@ import { recordWorkerSessionsEnded, WorkerSessionEnd } from "./metrics";
 import { sweepSettledFits } from "./qualify/sweep";
 import { sweepRules } from "./rules/sweep";
 import { SOURCE_RUN_PRIORITY } from "./sources/repo";
+import { sourceRunPayload } from "./sources/tenders";
 import type { ObjectStore } from "./storage/store";
 import { sweepWorkerSessions } from "./workers/sessions";
 
@@ -51,7 +52,13 @@ async function queueDueSources(
   now: Date,
 ): Promise<{ queued: QueuedSource[]; invalid: InvalidSource[] }> {
   const due = await tx
-    .select({ id: sources.id, name: sources.name, kind: sources.kind, config: sources.config })
+    .select({
+      id: sources.id,
+      name: sources.name,
+      kind: sources.kind,
+      config: sources.config,
+      cursorAt: sources.cursorAt,
+    })
     .from(sources)
     .where(
       and(
@@ -69,12 +76,11 @@ async function queueDueSources(
   const invalid: InvalidSource[] = [];
   for (const source of due) {
     try {
-      const { created } = await enqueue(
-        tx,
-        "source_run",
-        { sourceId: source.id, kind: source.kind, config: source.config },
-        { now, idempotencyKey: `source:${source.id}`, priority: SOURCE_RUN_PRIORITY },
-      );
+      const { created } = await enqueue(tx, "source_run", sourceRunPayload(source, now), {
+        now,
+        idempotencyKey: `source:${source.id}`,
+        priority: SOURCE_RUN_PRIORITY,
+      });
       if (!created) continue;
       await tx.update(sources).set({ lastRunAt: now }).where(eq(sources.id, source.id));
       queued.push({ id: source.id, name: source.name });

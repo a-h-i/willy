@@ -379,7 +379,9 @@ describe("job queue", () => {
       "ok",
     );
     const row = await jobRow(id);
-    expect(row.result).toEqual({ candidates: [{ ...candidate, name: "a".repeat(200) }] });
+    expect(row.result).toEqual({
+      candidates: [{ ...candidate, name: "a".repeat(200), tenders: [] }],
+    });
   });
 
   test("a claim for one job leases exactly one, the highest priority", async () => {

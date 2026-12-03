@@ -271,6 +271,7 @@ export const sources = pgTable("sources", {
   enabled: boolean("enabled").notNull().default(false),
   weight: real("weight").notNull().default(1),
   lastRunAt: timestamptz("last_run_at"),
+  cursorAt: timestamptzMs("cursor_at"),
   createdAt: timestamptz("created_at").notNull().defaultNow(),
   updatedAt: timestamptz("updated_at").notNull().defaultNow(),
 });

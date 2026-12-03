@@ -37,7 +37,7 @@ export const appliers: Record<JobType, Applier> = {
   ping: async () => {},
   embed_texts: async () => {},
   source_run: async (tx, job, now, ctx) => {
-    await applySourceRun(tx, job, now, ctx.logger);
+    await applySourceRun(tx, job, now, ctx);
   },
   enrich_dns: applyDns,
   enrich_http: applyHttp,

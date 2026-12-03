@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { TenderRecordSchema } from "./tenders";
 
 export const EnrichStepSchema = z.enum([
   "dns",
@@ -10,6 +11,7 @@ export const EnrichStepSchema = z.enum([
   "search",
   "facts",
   "posts",
+  "tenders",
 ]);
 export type EnrichStep = z.infer<typeof EnrichStepSchema>;
 
@@ -176,6 +178,7 @@ export const SignalSchema = z.discriminatedUnion("type", [
       publishedAt: z.iso.datetime().optional(),
     }),
   ),
+  signal("tender", TenderRecordSchema.omit({ url: true, publishedAt: true })),
 ]);
 export type Signal = z.infer<typeof SignalSchema>;
 
@@ -205,6 +208,7 @@ const IDENTITY: { [T in Signal["type"]]: (v: SignalValue<T>) => (string | undefi
   founded: (v) => [String(v.year)],
   leader: (v) => [v.name],
   post: () => [],
+  tender: (v) => [v.source, v.noticeId, v.role],
 };
 
 export const FACT_SIGNAL_TYPES = ["team_size", "headquarters", "founded"] as const;

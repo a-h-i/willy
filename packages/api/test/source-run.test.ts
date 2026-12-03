@@ -29,7 +29,7 @@ let t: Date;
 const DAY_MS = 86_400_000;
 
 function cand(name: string, domain: string | null, facts: CandidateFacts = {}): Candidate {
-  return { name, url: null, domain, sourceUrl: `https://list.example/${name}`, facts };
+  return { name, url: null, domain, sourceUrl: `https://list.example/${name}`, facts, tenders: [] };
 }
 
 async function createSource(name: string, overrides: Partial<typeof sources.$inferInsert> = {}) {

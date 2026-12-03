@@ -8,6 +8,7 @@ import {
   type JobStatus,
   type JobType,
   LeadStatusSchema,
+  type TenderSource as TenderSourceKind,
   TransitionActorSchema,
 } from "@willy/shared";
 import type { Logger } from "@willy/shared/log";
@@ -73,6 +74,21 @@ export type CloudRefreshOutcome = (typeof CloudRefreshOutcome)[keyof typeof Clou
 
 export const RefreshPublish = { Sent: "sent", Dropped: "dropped" } as const;
 export type RefreshPublish = (typeof RefreshPublish)[keyof typeof RefreshPublish];
+
+export const TenderSource = {
+  Ted: "ted",
+  UkFts: "uk_fts",
+  UkCf: "uk_cf",
+} as const satisfies Record<string, TenderSourceKind>;
+export type TenderSource = (typeof TenderSource)[keyof typeof TenderSource];
+
+export const NoticeOutcome = {
+  Kept: "kept",
+  Filtered: "filtered",
+  NoDomain: "no_domain",
+  SharedHost: "shared_host",
+} as const;
+export type NoticeOutcome = (typeof NoticeOutcome)[keyof typeof NoticeOutcome];
 
 const GAUGED_STATUSES = ["queued", "leased"] as const satisfies readonly JobStatus[];
 
@@ -197,6 +213,22 @@ const cloudRefreshes = new Counter({
 
 export function recordCloudRefresh(provider: CloudProvider, outcome: CloudRefreshOutcome): void {
   cloudRefreshes.inc({ provider, outcome });
+}
+
+const tenderNotices = new Counter({
+  name: "willy_tender_notices_total",
+  help: "Tender records of source runs, by source and what became of them",
+  labelNames: ["source", "outcome"],
+  registers: [registry],
+});
+
+/** Counts tender records of a source run by outcome. */
+export function recordTenderNotices(
+  source: TenderSource,
+  outcome: NoticeOutcome,
+  count: number,
+): void {
+  tenderNotices.inc({ source, outcome }, count);
 }
 
 /** Counts a fact signal a merge added. */

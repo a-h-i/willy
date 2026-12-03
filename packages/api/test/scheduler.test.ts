@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { type Rule, type Service, signalKey } from "@willy/shared";
+import { type Rule, type Service, signalKey, TENDER_SELECTION_DEFAULT } from "@willy/shared";
 import { silentLogger } from "@willy/shared/log";
 import { and, asc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
@@ -122,6 +122,19 @@ describe("tick", () => {
 
     expect(first?.type).toBe("source_run");
     expect(first?.payload).toMatchObject({ sourceId: source });
+  });
+
+  test("a due TED source is queued asking from a day before its cursor", async () => {
+    await createSource("TED", {
+      kind: "ted",
+      config: { ...TENDER_SELECTION_DEFAULT, countries: ["RO"] },
+      cursorAt: new Date("2026-05-30T08:00:00.000Z"),
+    });
+
+    await tick(db, t);
+
+    const [run] = await sourceRuns();
+    expect(run?.payload).toMatchObject({ kind: "ted", since: "2026-05-29T08:00:00.000Z" });
   });
 
   test("disabled or not-yet-due source is not queued", async () => {

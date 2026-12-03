@@ -16,7 +16,7 @@ function candidate(
   facts: Candidate["facts"] = {},
   url: string | null = "https://acme.example",
 ): Candidate {
-  return { name: "Acme", url, domain: null, sourceUrl: "https://src.example", facts };
+  return { name: "Acme", url, domain: null, sourceUrl: "https://src.example", facts, tenders: [] };
 }
 
 describe("evaluate", () => {

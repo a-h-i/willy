@@ -1,4 +1,10 @@
-import { DEFAULT_FILTERS, type Filters, type SourceConfig, type SourceKind } from "@willy/shared";
+import {
+  DEFAULT_FILTERS,
+  type Filters,
+  type SourceConfig,
+  type SourceKind,
+  TENDER_SELECTION_DEFAULT,
+} from "@willy/shared";
 import type { Db } from "../db/client";
 import { sources } from "../db/schema";
 
@@ -8,6 +14,7 @@ const SEED: {
   config: SourceConfig;
   filters?: Filters;
   intervalMinutes?: number;
+  maxNewPerRun?: number;
 }[] = [
   {
     kind: "yc",
@@ -60,6 +67,12 @@ const SEED: {
         "Geographical Coverage - Country 1",
       ],
     },
+  },
+  {
+    kind: "ted",
+    name: "TED (RO, GR, IE)",
+    config: { ...TENDER_SELECTION_DEFAULT, countries: ["RO", "GR", "IE"] },
+    maxNewPerRun: 200,
   },
 ];
 

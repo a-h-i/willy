@@ -23,6 +23,7 @@ export const SIGNAL_LABELS: Record<Signal["type"], string> = {
   founded: "Founded",
   leader: "Leader",
   post: "Post",
+  tender: "Tender",
 };
 
 export const PROVIDER_LABELS: Record<FactsProviderName, string> = {
@@ -71,6 +72,15 @@ const RENDERERS: Renderers = {
       .join(" ");
     return `${v.title}${by ? ` — ${by}` : ""}, ${v.platform}`;
   },
+  tender: (v) =>
+    [
+      v.title,
+      v.valueAmount !== undefined &&
+        [formatCount(v.valueAmount), v.currency].filter(Boolean).join(" "),
+      v.deadline && `deadline ${v.deadline.slice(0, 10)}`,
+    ]
+      .filter(Boolean)
+      .join(" · "),
 };
 
 /** The provider of a fact or leader signal, which the signal list shows as a chip. */

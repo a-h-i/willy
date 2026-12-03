@@ -13,6 +13,7 @@ import type { Db } from "../db/client";
 import { companies, jobs, sourceRuns, sources } from "../db/schema";
 import { enqueue } from "../jobs/queue";
 import { sameJson } from "../json";
+import { sourceRunPayload } from "./tenders";
 
 /** Source runs are claimed before the enrich jobs they lead to, which queue at 0. */
 export const SOURCE_RUN_PRIORITY = 10;
@@ -193,12 +194,11 @@ export async function runSourceNow(db: Db, id: string, now: Date): Promise<strin
   return db.transaction(async (tx) => {
     const [row] = await tx.select().from(sources).where(eq(sources.id, id));
     if (!row) return null;
-    const { id: jobId, created } = await enqueue(
-      tx,
-      "source_run",
-      { sourceId: row.id, kind: row.kind, config: row.config },
-      { now, idempotencyKey: `source:${row.id}`, priority: SOURCE_RUN_PRIORITY },
-    );
+    const { id: jobId, created } = await enqueue(tx, "source_run", sourceRunPayload(row, now), {
+      now,
+      idempotencyKey: `source:${row.id}`,
+      priority: SOURCE_RUN_PRIORITY,
+    });
     if (created) await tx.update(sources).set({ lastRunAt: now }).where(eq(sources.id, row.id));
     return jobId;
   });

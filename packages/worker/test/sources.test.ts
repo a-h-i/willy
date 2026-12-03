@@ -222,6 +222,7 @@ describe("yc", () => {
         status: "active",
         tags: ["B2B", "Security"],
       },
+      tenders: [],
     });
     expect(out[1]?.domain).toBe("beta-works.example");
     expect(out[1]?.sourceUrl).toBe("https://www.ycombinator.com/companies/beta-works");
@@ -293,6 +294,7 @@ describe("list", () => {
       domain: "orbit-test.example",
       sourceUrl: "https://lists.example/list.md",
       facts: { country: "Portugal", tags: ["Go", "Rust"], extra: { "Work mode": "Remote" } },
+      tenders: [],
     });
     expect(out[1]).toMatchObject({
       name: "Plain Co",

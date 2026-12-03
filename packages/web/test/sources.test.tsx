@@ -247,6 +247,29 @@ describe("sources section", () => {
     });
   });
 
+  test("a TED source saves its max new per run and keeps its config", async () => {
+    const config = {
+      roles: ["buyer", "winner"],
+      cpv: ["72400000"],
+      keywords: { en: ["hosting"] },
+      countries: ["RO", "GR", "IE"],
+    };
+    const fake = fakeSources(() => [source({ name: "TED (RO, GR, IE)", kind: "ted", config })]);
+    renderWithClient(<SourcesSection />, fake);
+    const user = userEvent.setup();
+
+    const form = await openEditForm(user, "TED (RO, GR, IE)");
+    await user.clear(form.getByLabelText("Max new per run"));
+    await user.type(form.getByLabelText("Max new per run"), "5");
+    await user.click(form.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(fake.sources[":id"].$put).toHaveBeenCalledTimes(1));
+    expect(fake.sources[":id"].$put).toHaveBeenCalledWith({
+      param: { id: ID },
+      json: { maxNewPerRun: 5 },
+    });
+  });
+
   test("saving without changes sends nothing", async () => {
     const fake = fakeSources(() => [source()]);
     renderWithClient(<SourcesSection />, fake);

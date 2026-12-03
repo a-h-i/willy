@@ -163,4 +163,39 @@ describe("politeFetch", () => {
       { url: "https://api.example:8443/c", auth: null, cookie: null, proxy: null },
     ]);
   });
+  test("a POST redirected by 303 continues as a GET without a body; by 307 it keeps method and body", async () => {
+    const seen: { url: string; method: string | undefined; body: unknown; type: string | null }[] =
+      [];
+    const hops: Record<string, [number, string]> = {
+      "https://post.example/a": [307, "https://post.example/b"],
+      "https://post.example/b": [303, "https://post.example/c"],
+    };
+    const fake = (async (url: string | URL | Request, init?: RequestInit) => {
+      seen.push({
+        url: String(url),
+        method: init?.method,
+        body: init?.body,
+        type: new Headers(init?.headers).get("content-type"),
+      });
+      const hop = hops[String(url)];
+      return hop
+        ? new Response(null, { status: hop[0], headers: { Location: hop[1] } })
+        : new Response("done");
+    }) as typeof fetch;
+
+    await politeFetch("https://post.example/a", {
+      signal: new AbortController().signal,
+      fetch: fake,
+      spacingMs: 0,
+      method: "POST",
+      body: '{"q":1}',
+      headers: { "Content-Type": "application/json" },
+    });
+
+    expect(seen).toEqual([
+      { url: "https://post.example/a", method: "POST", body: '{"q":1}', type: "application/json" },
+      { url: "https://post.example/b", method: "POST", body: '{"q":1}', type: "application/json" },
+      { url: "https://post.example/c", method: "GET", body: undefined, type: null },
+    ]);
+  });
 });
