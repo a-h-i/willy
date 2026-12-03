@@ -9,7 +9,7 @@ import {
 } from "../../../scripts/mcp-eval/checks";
 import { legacySmoke } from "../../../scripts/mcp-eval/legacy-smoke";
 import { buildPrompts, EVAL_MODEL } from "../../../scripts/mcp-eval/prompts";
-import { claudeCommand, formatTable } from "../../../scripts/mcp-eval/run";
+import { claudeCommand, formatTable, planRun } from "../../../scripts/mcp-eval/run";
 import { parseStream } from "../../../scripts/mcp-eval/stream";
 import { type EvalSeed, seedEval } from "../src/cli/mcp-eval-seed";
 import type { Db } from "../src/db/client";
@@ -227,6 +227,24 @@ describe("the prompts", () => {
       "stream-json",
       "--verbose",
     ]);
+  });
+
+  test("a held-out run has only the held-out prompts: no scripted prompts and no replay", () => {
+    const scripted = buildPrompts(seed);
+    const heldOut = [{ id: "HO1", prompt: "Who should we write to first?" }];
+    const held = planRun(scripted, heldOut, undefined);
+    expect(held.prompts).toEqual([]);
+    expect(held.heldOut).toEqual(heldOut);
+    expect(held.replay).toBe(false);
+    expect(planRun(scripted, heldOut, ["hn-no-drafts"]).prompts).toEqual([]);
+  });
+
+  test("a scripted run keeps its prompts, narrowed by --only, and replays", () => {
+    const scripted = buildPrompts(seed);
+    const all = planRun(scripted, [], undefined);
+    expect(all.prompts.map((p) => p.id)).toEqual(scripted.map((p) => p.id));
+    expect(all.replay).toBe(true);
+    expect(planRun(scripted, [], ["linkedin"]).prompts.map((p) => p.id)).toEqual(["linkedin"]);
   });
 
   test("the table has one row per run with the columns the evaluation reads", () => {

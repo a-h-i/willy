@@ -70,6 +70,22 @@ export function claudeCommand(prompt: string, model: string, mcpConfig: string) 
   };
 }
 
+export interface HeldOutPrompt {
+  id: string;
+  prompt: string;
+}
+
+/** What a run executes: the scripted prompts (narrowed by `only`) and a replay, or, given held-out prompts, those alone. */
+export function planRun(
+  scripted: EvalPrompt[],
+  heldOut: HeldOutPrompt[],
+  only: string[] | undefined,
+) {
+  if (heldOut.length > 0) return { prompts: [], heldOut, replay: false };
+  const prompts = scripted.filter((p) => !only || only.includes(p.id));
+  return { prompts, heldOut, replay: prompts.length > 0 };
+}
+
 /** A failed result when the run's init event shows willy unconnected or ToolSearch missing. */
 function configFault(stats: ReturnType<typeof parseStream>) {
   if (stats.willyConnected === false) {
@@ -235,11 +251,14 @@ async function main() {
     },
   });
   const seed = JSON.parse(readFileSync(resolve(values.seed as string), "utf8")) as EvalSeed;
-  const only = values.only?.split(",");
-  const prompts = buildPrompts(seed).filter((p) => !only || only.includes(p.id));
-  const heldOut: { id: string; prompt: string }[] = values["held-out"]
+  const heldOutFile: HeldOutPrompt[] = values["held-out"]
     ? JSON.parse(readFileSync(resolve(values["held-out"]), "utf8"))
     : [];
+  const { prompts, heldOut, replay } = planRun(
+    buildPrompts(seed),
+    heldOutFile,
+    values.only?.split(","),
+  );
   const model = values.model as string;
   const outDir = resolve(values["out-dir"] as string);
 
@@ -252,9 +271,11 @@ async function main() {
     for (const p of prompts) console.log(describe(p, model));
     for (const h of heldOut)
       console.log(describe({ ...h, targetCalls: 0, targetTokens: 0 } as EvalPrompt, model));
-    console.log(
-      "## replay\nafter the prompts, re-sends the last save_drafts call any of them recorded through the legacy client; every item must answer unchanged (n/a when none was recorded)\n",
-    );
+    if (replay) {
+      console.log(
+        "## replay\nafter the prompts, re-sends the last save_drafts call any of them recorded through the legacy client; every item must answer unchanged (n/a when none was recorded)\n",
+      );
+    }
     console.log("## legacy smoke\nbun scripts/mcp-eval/legacy-smoke.ts\n");
     console.log("dry run: no client was started");
     return;
@@ -305,7 +326,7 @@ async function main() {
       configFault(stats) ?? (await p.check(db, seed, { ...stats, startedAt, needy, readyAtStart }));
     rows.push(rowOf(p.id, stats, { calls: p.targetCalls, tokens: p.targetTokens }, result));
   }
-  if (prompts.length > 0) rows.push(await replayRow(`${base}/mcp`, seed.token, db, calls));
+  if (replay) rows.push(await replayRow(`${base}/mcp`, seed.token, db, calls));
   for (const h of heldOut) {
     await readyOrStop(h.id);
     const { stats } = await runOne(h, model, env, dir);
