@@ -12,6 +12,15 @@ export interface Config {
   metrics: boolean;
   webOrigin: string;
   storage: StorageConfig | null;
+  nats: NatsConfig | null;
+}
+
+/** Where NATS listens and the `willy` account's signing seed and public key. */
+export interface NatsConfig {
+  url: string;
+  wsUrl: string;
+  signingSeed: string;
+  account: string;
 }
 
 type Env = Record<string, string | undefined>;
@@ -26,6 +35,7 @@ export function loadConfig(env: Env = process.env): Config {
     metrics: env.WILLY_METRICS === "1",
     webOrigin: webOrigin(env),
     storage: storageConfig(env),
+    nats: natsConfig(env),
   };
 }
 
@@ -49,6 +59,16 @@ function storageConfig(env: Env): StorageConfig | null {
     secretAccessKey,
     virtualHosted: env.WILLY_S3_VIRTUAL_HOSTED === "1",
   };
+}
+
+/** NATS, or null unless its URLs, signing seed and account are all set. */
+function natsConfig(env: Env): NatsConfig | null {
+  const url = env.WILLY_NATS_URL;
+  const wsUrl = env.WILLY_NATS_WS_URL;
+  const signingSeed = env.WILLY_NATS_SIGNING_SEED;
+  const account = env.WILLY_NATS_ACCOUNT;
+  if (!url || !wsUrl || !signingSeed || !account) return null;
+  return { url, wsUrl, signingSeed, account };
 }
 
 /** The dashboard's origin, which CORS allows and the setup link names; throws when it is not a bare http(s) origin. */

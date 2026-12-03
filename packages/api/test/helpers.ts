@@ -25,6 +25,8 @@ import { type IssueRecorder, noIssues } from "../src/issues/record";
 import { type AfterCommit, type AppliedJob, appliers, runAfterCommit } from "../src/jobs/appliers";
 import { completeLeased } from "../src/jobs/complete-leased";
 import { claimLeases, type DbOrTx, type Tx } from "../src/jobs/queue";
+import { memoryBus } from "../src/live/publisher";
+import { noRefreshPublisher, setRefreshPublisher } from "../src/live/touch";
 import type { Actor } from "../src/offer/actor";
 import { reevaluateRound } from "../src/reevaluation/loop";
 import type { ObjectStore } from "../src/storage/store";
@@ -65,6 +67,13 @@ export const IDENTIFY: IdentifyRequest = {
   ],
   prompts: [],
 };
+
+/** Collects the refresh requests published until `restore`. */
+export function captureRefresh() {
+  const bus = memoryBus();
+  setRefreshPublisher(bus);
+  return { messages: bus.messages, restore: () => setRefreshPublisher(noRefreshPublisher) };
+}
 
 /** A debug-level logger and the records written to it. */
 export function captureLogs(level = "debug") {

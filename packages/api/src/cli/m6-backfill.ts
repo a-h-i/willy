@@ -2,6 +2,7 @@ import { createLogger } from "@willy/shared/log";
 import { loadConfig } from "../config";
 import { createDb } from "../db/client";
 import { backfillRuns, countUnstarted } from "../flows/backfill";
+import { startRefreshPublisher } from "../live/nats";
 import { refitOldPromptFits } from "../qualify/refit";
 
 const USAGE = [
@@ -65,9 +66,12 @@ if (import.meta.main) {
     pretty: config.logPretty,
   });
   const db = createDb(config.databaseUrl);
+  const live = startRefreshPublisher(config.nats, logger, "willy-m6-backfill");
+  await live.ready(5_000);
   if (args.command === "fits") {
     const created = await refitOldPromptFits(db, args.version, new Date(), args.limit);
     logger.info({ created, version: args.version, limit: args.limit }, "fits queued for refit");
+    await live.drain();
     process.exit(0);
   }
   const eligible = await countUnstarted(db);
@@ -77,5 +81,6 @@ if (import.meta.main) {
   );
   const outcome = await backfillRuns(db, new Date(), args.limit, logger);
   logger.info({ ...outcome, limit: args.limit }, "facts runs backfilled");
+  await live.drain();
   process.exit(outcome.failed > 0 ? 1 : 0);
 }

@@ -8,6 +8,7 @@ import { backfillSignalKeys } from "./db/backfill";
 import { createDb } from "./db/client";
 import { users } from "./db/schema";
 import { issueRecorder } from "./issues/record";
+import { startRefreshPublisher } from "./live/nats";
 import { startReevaluationLoop } from "./reevaluation/loop";
 import { startScheduler } from "./scheduler";
 import { serveOptions } from "./serve";
@@ -22,6 +23,7 @@ const logger = createLogger({
   pretty: config.logPretty,
 });
 const db = createDb(config.databaseUrl);
+startRefreshPublisher(config.nats, logger, "willy-api");
 await migrate(db, { migrationsFolder: join(import.meta.dir, "../drizzle") });
 const keyed = await backfillSignalKeys(db);
 if (keyed > 0) logger.info({ keyed }, "keyed signals");
