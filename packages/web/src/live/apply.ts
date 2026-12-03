@@ -74,12 +74,25 @@ function parse(kind: LiveKind, body: Uint8Array) {
 
 const idOf = (item: LogItem) => (item.kind === "entry" ? item.entry.id : item.transition.id);
 
-/** Applies a log payload to the loaded pages: loaded items replaced by id, removed ones dropped, new ones newer than the newest loaded put on top of page one. */
+const atOf = (item: LogItem) => Date.parse(item.at);
+
+/** The page a new item belongs on: the first whose oldest item is not newer; the last page when nothing more is unloaded; none otherwise. */
+function pageFor(pages: LogPage[], item: LogItem): number {
+  const at = atOf(item);
+  const index = pages.findIndex((page) => {
+    const oldest = page.items.at(-1);
+    return oldest !== undefined && atOf(oldest) <= at;
+  });
+  if (index >= 0) return index;
+  const last = pages.length - 1;
+  return pages[last]?.nextCursor === null ? last : -1;
+}
+
+/** Applies a log payload to the loaded pages: loaded items replaced by id, removed ones dropped, new ones put in time order on the page they fall in, and ones older than the loaded pages ignored while more pages exist. */
 function mergeLog(have: InfiniteData<LogPage>, payload: LiveLogPayload): InfiniteData<LogPage> {
   const incoming = new Map(payload.items.map((item) => [idOf(item), item]));
   const removed = new Set(payload.removed);
   const loaded = new Set<string>();
-  let newest = Number.NEGATIVE_INFINITY;
   const pages = have.pages.map((page) => ({
     ...page,
     entryCount: payload.entryCount,
@@ -87,15 +100,16 @@ function mergeLog(have: InfiniteData<LogPage>, payload: LiveLogPayload): Infinit
       .filter((item) => !removed.has(idOf(item)))
       .map((item) => {
         loaded.add(idOf(item));
-        newest = Math.max(newest, Date.parse(item.at));
         return incoming.get(idOf(item)) ?? item;
       }),
   }));
-  const fresh = payload.items
-    .filter((item) => !loaded.has(idOf(item)) && !removed.has(idOf(item)))
-    .filter((item) => Date.parse(item.at) >= newest)
-    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
-  if (pages[0]) pages[0] = { ...pages[0], items: [...fresh, ...pages[0].items] };
+  for (const item of payload.items) {
+    if (loaded.has(idOf(item)) || removed.has(idOf(item))) continue;
+    const index = pageFor(pages, item);
+    const page = pages[index];
+    if (page)
+      pages[index] = { ...page, items: [...page.items, item].sort((a, b) => atOf(b) - atOf(a)) };
+  }
   return { ...have, pages };
 }
 
@@ -168,7 +182,8 @@ export function applyPayload(queryClient: QueryClient, subject: string, body: Ui
     return;
   }
   const stored = storedAsOf(queryClient, target.key);
-  if (stored !== undefined && Date.parse(envelope.asOf) < Date.parse(stored)) return;
+  const stale = stored !== undefined && Date.parse(envelope.asOf) < Date.parse(stored);
+  if (stale && target.kind !== "leadLog") return;
   if (!write(queryClient, target, envelope.data)) return;
   setAsOf(queryClient, target.key, envelope.asOf);
   if (target.kind === "lead") refreshSiblings(queryClient, target.key[1] as string);

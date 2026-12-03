@@ -124,9 +124,11 @@ beforeEach(() => {
   });
   jest.useFakeTimers();
   scope.jest = jest;
+  jest.spyOn(Math, "random").mockReturnValue(0.5);
 });
 
 afterEach(() => {
+  jest.restoreAllMocks();
   delete scope.jest;
   cleanup();
   act(() => {
@@ -176,18 +178,42 @@ describe("live connection", () => {
     await waitFor(() => expect(probeReads).toBe(readsBefore + 1));
   });
 
-  test("a connect that fails re-mints before the next attempt", async () => {
+  test("a connect that fails twice in a row re-mints for the third attempt", async () => {
     const live = fakeLive();
-    live.refuseNext(1);
+    live.refuseNext(2);
     const { api, client } = fakeApi();
     render(live, client);
     await waitFor(() => expect(live.attempts).toBe(1));
     expect(api.mints).toBe(1);
 
     await advance(1_000);
+    await waitFor(() => expect(live.attempts).toBe(2));
+    expect(api.mints).toBe(1);
+
+    await advance(2_000);
     await waitFor(() => expect(statusText()).toBe("Live"));
     expect(api.mints).toBe(2);
   });
+
+  test.each([
+    [0, 700],
+    [1, 1_300],
+  ])(
+    "a reconnect after a drop waits 1 second spread 30 percent either way (roll %d)",
+    async (roll, ms) => {
+      const { live } = await connected();
+      jest.spyOn(Math, "random").mockReturnValue(roll);
+      live.current?.drop();
+      await settle();
+      const before = live.attempts;
+      await advance(ms - 1);
+      await settle();
+      expect(live.attempts).toBe(before);
+      await advance(1);
+      await settle();
+      expect(live.attempts).toBe(before + 1);
+    },
+  );
 
   test("reconnects back off 1, 2, 4 seconds and start again at 1 after a success", async () => {
     const { live } = await connected();
@@ -349,6 +375,43 @@ describe("live connection", () => {
     );
   });
 
+  test("a tab returning while NATS is down refetches once", async () => {
+    const { live } = await connected();
+    await advance(2_000);
+    await settle();
+    const readsBefore = probeReads;
+
+    setVisibility("hidden");
+    live.refuse(true);
+    setVisibility("visible");
+    await settle();
+    await advance(31_000);
+    await settle();
+    expect(statusText()).toContain("Not live");
+    expect(probeReads).toBe(readsBefore + 1);
+  });
+
+  test("a tab returning to a server that is no longer live refetches once", async () => {
+    let live = true;
+    const { live: conns } = await connected(undefined, () =>
+      live ? liveToken() : { status: 200, body: { live: false } },
+    );
+    await advance(2_000);
+    await settle();
+    const readsBefore = probeReads;
+
+    setVisibility("hidden");
+    live = false;
+    jest.setSystemTime(Date.now() + 23.5 * HOUR);
+    setVisibility("visible");
+    await settle();
+    await advance(60_000);
+    await settle();
+    expect(conns.open).toHaveLength(0);
+    expect(statusText()).toContain("Not live");
+    expect(probeReads).toBe(readsBefore + 1);
+  });
+
   test("focus refetches only while not live", async () => {
     let release: () => void = () => {};
     const gate = new Promise<void>((resolve) => {
@@ -407,6 +470,25 @@ describe("live connection", () => {
     refocus();
     await advance(100);
     expect(probeReads).toBe(reads);
+  });
+
+  test("a connection that stops answering when the beat goes missing is closed and reconnected", async () => {
+    const { live } = await connected();
+    const stalled = live.current;
+    if (stalled) stalled.answers = false;
+    await advance(BEAT_MISSING_AFTER_MS);
+    await settle();
+    expect(live.open).toHaveLength(0);
+    await advance(1_000);
+    await settle();
+    expect(live.open).toHaveLength(1);
+  });
+
+  test("a connection that still answers stays open when the beat goes missing", async () => {
+    const { live } = await connected();
+    await advance(BEAT_MISSING_AFTER_MS);
+    await settle();
+    expect(live.open).toHaveLength(1);
   });
 
   test("resync invalidates each active query at most once in 2 seconds", async () => {

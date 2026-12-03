@@ -5,6 +5,8 @@ import type { Live } from "../src/live/subscriptions";
 export interface FakeConnection {
   url: string;
   open: boolean;
+  /** Whether the server answers a check; false makes it fail. */
+  answers: boolean;
   /** Subjects subscribed on this connection and not yet unsubscribed, once per subscription. */
   subjects: string[];
   /** Ends the connection as the server would. */
@@ -35,6 +37,7 @@ export function fakeLive() {
     const fake: FakeConnection = {
       url,
       open: true,
+      answers: true,
       get subjects() {
         return [...subs.values()].map(([subject]) => subject);
       },
@@ -53,6 +56,7 @@ export function fakeLive() {
         return () => subs.delete(id);
       },
       closed,
+      check: () => (fake.answers ? Promise.resolve() : Promise.reject(new Error("no answer"))),
       close: async () => fake.drop(),
     };
     return conn;

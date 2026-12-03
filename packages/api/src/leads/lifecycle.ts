@@ -67,6 +67,8 @@ export async function applyWillyStatus(
     .update(leads)
     .set({ status: verdict.status, statusReason: verdict.reason, statusAt: now })
     .where(eq(leads.companyId, companyId));
+  touch(tx, { kind: "lead", companyId });
+  touch(tx, { kind: "card", companyId });
   if (lead.status === verdict.status) return;
   const [transition] = await tx
     .insert(leadTransitions)

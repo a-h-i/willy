@@ -30,8 +30,8 @@ const contactsLoaded = async () =>
 const visible = () => window.dispatchEvent(new Event("visibilitychange"));
 
 /** A fake lead whose lead reads carry `X-Willy-As-Of: at(0)`. */
-function liveLead(log: unknown[] = []) {
-  const fake = fakeLead([detail()], [{ items: log, nextCursor: null }]);
+function liveLead(log: unknown[] = [], nextCursor: string | null = null) {
+  const fake = fakeLead([detail()], [{ items: log, nextCursor }]);
   fake.leads[":companyId"].$get = mock(async () => withAsOf(detail()));
   const read = fake.leads[":companyId"].log.$get;
   fake.leads[":companyId"].log.$get = mock(async (...args: unknown[]) => {
@@ -243,9 +243,9 @@ describe("the log follows its payloads", () => {
     expect(screen.getByText("Fresh call")).toBeTruthy();
   });
 
-  test("a log item older than the loaded pages is ignored", async () => {
+  test("a log item older than the loaded pages is ignored while more pages exist", async () => {
     const hub = liveHub();
-    const fake = liveLead([older]);
+    const fake = liveLead([older], "c1");
     renderLead(fake, "", { live: hub.value });
     await screen.findByText("Old call");
     const ancient = note({ text: "Ancient call", createdAt: at(-86_400) });
@@ -255,6 +255,51 @@ describe("the log follows its payloads", () => {
     });
     await settle();
     expect(screen.queryByText("Ancient call")).toBeNull();
+  });
+
+  test("a log item older than everything loaded is shown when there are no more pages", async () => {
+    const hub = liveHub();
+    renderLead(liveLead([older]), "", { live: hub.value });
+    await screen.findByText("Old call");
+    const ancient = note({ text: "Ancient call", createdAt: at(-86_400) });
+    await hub.deliver(LIVE.leadLog(ID), {
+      asOf: at(5),
+      data: { items: [ancient], removed: [], entryCount: 2 },
+    });
+    expect(await screen.findByText("Ancient call")).toBeTruthy();
+  });
+
+  test("a late-committing log item lands between the loaded items", async () => {
+    const hub = liveHub();
+    const newer = note({ text: "Newer call", createdAt: at(-60) });
+    renderLead(liveLead([newer, older], "c1"), "", { live: hub.value });
+    await screen.findByText("Old call");
+    const late = note({ text: "Late call", createdAt: at(-1800) });
+    await hub.deliver(LIVE.leadLog(ID), {
+      asOf: at(5),
+      data: { items: [late], removed: [], entryCount: 3 },
+    });
+    const middle = await screen.findByText("Late call");
+    const before = screen.getByText("Newer call");
+    const after = screen.getByText("Old call");
+    expect(before.compareDocumentPosition(middle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(middle.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  test("a log delta built before the page's newest read is still applied", async () => {
+    const hub = liveHub();
+    renderLead(liveLead([older]), "", { live: hub.value });
+    await screen.findByText("Old call");
+    await hub.deliver(LIVE.leadLog(ID), {
+      asOf: at(10),
+      data: { items: [], removed: [], entryCount: 1 },
+    });
+    const fresh = note({ text: "Fresh call", createdAt: at(3) });
+    await hub.deliver(LIVE.leadLog(ID), {
+      asOf: at(5),
+      data: { items: [fresh], removed: [], entryCount: 2 },
+    });
+    expect(await screen.findByText("Fresh call")).toBeTruthy();
   });
 
   test("a changed entry in a loaded page is replaced by id", async () => {

@@ -20,6 +20,7 @@ const REMINT_UNDER_MS = 3_600_000;
 const OFF_AFTER_MS = 30_000;
 const FIRST_RETRY_MS = 1_000;
 const MAX_RETRY_MS = 30_000;
+const RETRY_JITTER = 0.3;
 
 type Timer = ReturnType<typeof setTimeout>;
 
@@ -73,7 +74,10 @@ class LiveSession {
     try {
       const url = await this.#url();
       if (run !== this.#run) return;
-      if (url === null) return this.#halt();
+      if (url === null) {
+        if (this.#failures === 0) invalidateAll(this.#deps.queryClient);
+        return this.#halt();
+      }
       const conn = await this.#deps.connect()(url);
       if (run !== this.#run) {
         void conn.close();
@@ -83,7 +87,8 @@ class LiveSession {
     } catch {
       if (run !== this.#run) return;
       if (this.#shown === "live") this.#show("reconnecting");
-      this.#token = null;
+      if (this.#failures === 0) invalidateAll(this.#deps.queryClient);
+      if (this.#failures >= 1) this.#token = null;
       this.#retryLater(run);
     }
   }
@@ -131,7 +136,10 @@ class LiveSession {
   #armBeat(): void {
     this.#clearBeat();
     this.#beatTimer = setTimeout(() => {
-      if (this.#conn) this.#show("off");
+      const conn = this.#conn;
+      if (!conn) return;
+      this.#show("off");
+      void conn.check().catch(() => conn.close());
     }, BEAT_MISSING_AFTER_MS);
   }
 
@@ -141,7 +149,8 @@ class LiveSession {
   }
 
   #retryLater(run: number): void {
-    const wait = Math.min(FIRST_RETRY_MS * 2 ** this.#failures, MAX_RETRY_MS);
+    const base = Math.min(FIRST_RETRY_MS * 2 ** this.#failures, MAX_RETRY_MS);
+    const wait = Math.round(base * (1 - RETRY_JITTER + 2 * RETRY_JITTER * Math.random()));
     this.#failures++;
     this.#retry = setTimeout(() => void this.#attempt(run), wait);
   }

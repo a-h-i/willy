@@ -30,6 +30,7 @@ import {
   ACTIVATED_AT,
   applierOf,
   captureLogs,
+  captureRefresh,
   claimFor,
   drainReevaluations,
   insertFit,
@@ -325,6 +326,45 @@ describe("sweepLeadRanks", () => {
     expect(logs.records()).toMatchObject([{ level: 50, domain: "aa-broken.example" }]);
     expect((await leadOf(broken.id)).rankedAt).toBeNull();
     expect((await leadOf(loman.id)).rankedAt).toEqual(t);
+  });
+
+  test("a re-rank that changes nothing publishes nothing but still stamps the rank time", async () => {
+    const serviceId = await createService();
+    const loman = await company("loman.example");
+    await fitted(loman, serviceId);
+    const later = new Date(t.getTime() + 30_000);
+    await db.update(leads).set({ rankedAt: null }).where(eq(leads.companyId, loman));
+
+    const refresh = captureRefresh();
+    try {
+      expect(await sweepLeadRanks(db, later)).toBe(1);
+      expect(refresh.messages).toEqual([]);
+    } finally {
+      refresh.restore();
+    }
+    expect((await leadOf(loman)).rankedAt).toEqual(later);
+  });
+
+  test("a re-rank that changes only the verdict publishes the lead and card", async () => {
+    const serviceId = await createService();
+    const loman = await company("loman.example");
+    await fitted(loman, serviceId);
+    expect((await leadOf(loman)).status).toBe("ready");
+
+    clock = new Date(t.getTime() + 60_000);
+    const defaults = RankingWeightsSchema.parse({});
+    expect((await put("/settings/ranking", { ...defaults, qualifyCutoff: 95 })).status).toBe(200);
+
+    const refresh = captureRefresh();
+    try {
+      expect(await sweepLeadRanks(db, new Date(t.getTime() + 120_000))).toBe(1);
+      const subjects = refresh.messages.map((m) => m.subject);
+      expect(subjects).toContain(`refresh.lead.${loman}`);
+      expect(subjects).toContain(`refresh.card.${loman}`);
+    } finally {
+      refresh.restore();
+    }
+    expect((await leadOf(loman)).status).toBe("new");
   });
 
   test("saving ranking weights makes the next sweep refresh every lead", async () => {
