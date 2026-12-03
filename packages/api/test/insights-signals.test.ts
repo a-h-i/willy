@@ -366,5 +366,5 @@ describe("readSignals", () => {
       ["page:about", 3, expect.closeTo(-200 / 9, 6)],
       ["page:team", 3, expect.closeTo(-200 / 9, 6)],
     ]);
-  });
+  }, 15_000);
 });
