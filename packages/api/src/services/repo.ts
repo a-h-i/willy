@@ -151,7 +151,7 @@ export type ServiceImportOutcome =
   | { frozen: { slug: string; fields: FrozenServiceField[] }[] }
   | { issues: { path: (string | number)[]; message: string }[] };
 
-export async function listServices(db: Db): Promise<ServiceView[]> {
+export async function listServices(db: DbOrTx): Promise<ServiceView[]> {
   const rows = await db
     .select(VIEW_COLUMNS)
     .from(services)

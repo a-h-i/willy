@@ -1,11 +1,12 @@
 import { sql } from "drizzle-orm";
 import { createMiddleware } from "hono/factory";
 import type { Db } from "../db/client";
+import type { DbOrTx } from "../jobs/queue";
 
 export const AS_OF_HEADER = "X-Willy-As-Of";
 
 /** The database clock as an ISO instant with milliseconds. */
-export async function databaseNow(db: Db): Promise<string> {
+export async function databaseNow(db: DbOrTx): Promise<string> {
   const [row] = await db.execute<{ at: string }>(
     sql`select to_char(clock_timestamp() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as at`,
   );

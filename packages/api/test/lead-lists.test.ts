@@ -23,10 +23,11 @@ import {
   signals,
   sources,
 } from "../src/db/schema";
-import { leadCards } from "../src/leads/lists";
+import { leadCards, readyCards } from "../src/leads/lists";
 import { refreshLead } from "../src/leads/refresh";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { ACTIVATED, insertFit, testApp } from "./helpers";
+import { seedFit, seedService } from "./mcp-helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
@@ -308,6 +309,89 @@ describe("ready list service filter", () => {
       { ready: 3, newlyReady: 3, contacted: 1 },
     );
     expect((await get<LeadSummary>("/leads/summary")).ready).toBe(5);
+  });
+});
+
+describe("ready cards", () => {
+  async function source(name: string) {
+    const [row] = await db
+      .insert(sources)
+      .values({ kind: "yc", name, config: {}, filters: {} } as typeof sources.$inferInsert)
+      .returning({ id: sources.id });
+    return row?.id as string;
+  }
+
+  /** Follows `nextCursor` and returns every card in board order. */
+  async function board(path: string): Promise<LeadCard[]> {
+    const out: LeadCard[] = [];
+    let cursor: string | null = null;
+    const sep = path.includes("?") ? "&" : "?";
+    do {
+      const page: LeadCardPage = await get<LeadCardPage>(
+        `${path}${sep}limit=2${cursor ? `&cursor=${cursor}` : ""}`,
+      );
+      out.push(...page.items);
+      cursor = page.nextCursor;
+    } while (cursor);
+    return out;
+  }
+
+  const shown = (cards: LeadCard[]) =>
+    cards.map((c) => ({
+      companyId: c.companyId,
+      score: c.score,
+      topService: c.topService,
+      breakdown: c.breakdown,
+      firstSource: c.firstSource,
+      otherSources: c.otherSources,
+    }));
+
+  test("readyCards equals the paged board", async () => {
+    const s1 = await seedService(db, "s1");
+    const s2 = await seedService(db, "s2");
+    const hn = await source("HackerNews");
+    const yc = await source("YC");
+    const specs: [string, number | null, string, string[]][] = [
+      ["Co Alpha One", 90, s1, [hn]],
+      ["Beta", 80, s2, [yc]],
+      ["Co Alpha Two", 80, s1, [hn, yc]],
+      ["Gamma", 60, s2, [hn]],
+      ["Delta", null, s1, []],
+      ["Co Alpha Three", 55, s2, [yc]],
+      ["Epsilon", 30, s1, [yc, hn]],
+    ];
+    for (const [i, [name, score, top, seen]] of specs.entries()) {
+      const id = await lead(`r${i}.example`, { status: "ready", name, score, topServiceId: top });
+      await db
+        .update(leads)
+        .set({ breakdown: [{ name: "fit", value: (score ?? 0) / 2, reason: `fit ${i}` }] })
+        .where(eq(leads.companyId, id));
+      await seedFit(db, id, top, (score ?? 10) - 5, []);
+      for (const [j, sourceId] of seen.entries()) {
+        await db.insert(companySources).values({
+          companyId: id,
+          sourceId,
+          facts: {} as typeof companySources.$inferInsert.facts,
+          sourceUrl: "https://loman.example",
+          firstSeenAt: ago(9 - j),
+          seenAt: NOW,
+        });
+      }
+    }
+    await lead("contacted.example", { status: "contacted", score: 99, topServiceId: s1 });
+    await lead("new.example", { status: "new", score: 99, topServiceId: s1 });
+
+    const queries: [string, { q?: string; services?: string[]; sources?: string[] }][] = [
+      ["", {}],
+      ["?services=s1", { services: ["s1"] }],
+      [`?sources=${hn}`, { sources: [hn] }],
+      ["?q=co%20alpha", { q: "co alpha" }],
+    ];
+    for (const [path, query] of queries) {
+      const paged = await board(`/leads/ready${path}`);
+      expect(paged.length).toBeGreaterThan(0);
+      expect(shown(await readyCards(db, query, NOW))).toEqual(shown(paged));
+    }
   });
 });
 

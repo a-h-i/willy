@@ -222,6 +222,10 @@ const readyMatches = (f: ReadyFilter): SQL | undefined =>
       : undefined,
   );
 
+const readyWhere = (f: ReadyFilter): SQL | undefined =>
+  and(eq(leads.status, "ready"), readyMatches(f));
+const readyOrder = [desc(readyScore), desc(leads.companyId)];
+
 /** Ready leads, highest score first; a lead without a score sorts last; `services` and `sources` keep the matching ones. */
 export function listReady(
   db: DbOrTx,
@@ -231,13 +235,22 @@ export function listReady(
   return page(db, q, now, {
     kind: READY,
     board: "ready",
-    filter: and(eq(leads.status, "ready"), readyMatches(q)),
+    filter: readyWhere(q),
     after: (cursor) => {
       const [score, id] = decodeCursor(READY, cursor, ReadyShape);
       return sql`(${readyScore}, ${leads.companyId}) < (${score}::float8, ${id}::uuid)`;
     },
-    order: [desc(readyScore), desc(leads.companyId)],
+    order: readyOrder,
   });
+}
+
+/** Every Ready card the board lists for the query, in the board's order. */
+export function readyCards(
+  db: DbOrTx,
+  q: { q?: string } & ReadyFilter,
+  now: Date,
+): Promise<LeadCard[]> {
+  return selectCards(db, now, { where: and(readyWhere(q), matches(q.q)), order: readyOrder });
 }
 
 /** Contacted leads, the newest status change first. */
