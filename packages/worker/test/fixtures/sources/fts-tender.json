@@ -1,0 +1,400 @@
+{
+  "uri": "https://www.find-tender.service.gov.uk/api/1.0/ocdsReleasePackages?updatedFrom=2026-11-26T00:00:00&updatedTo=2026-12-03T00:00:00&limit=100",
+  "version": "1.1",
+  "extensions": [
+    "https://standard.open-contracting.org/profiles/eu/latest/en/extension.json",
+    "https://raw.githubusercontent.com/open-contracting-extensions/ocds_amendment_rationale_classifications_extension/master/extension.json",
+    "https://raw.githubusercontent.com/open-contracting-extensions/ocds_budget_breakdown_extension/master/extension.json",
+    "https://raw.githubusercontent.com/open-contracting-extensions/ocds_contract_completion_extension/master/extension.json",
+    "https://raw.githubusercontent.com/open-contracting-extensions/ocds_documentation_extension/master/extension.json",
+    "https://raw.githubusercontent.com/open-contracting-extensions/ocds_pagination_extension/master/extension.json",
+    "https://raw.githubusercontent.com/open-contracting-extensions/ocds_suitability_extension/master/extension.json",
+    "https://raw.githubusercontent.com/portaledcahn/ocds_Links_extension/main/extension.json",
+    "https://raw.githubusercontent.com/cabinetoffice/ocds_uk_extension/main/extension.json",
+    "https://raw.githubusercontent.com/open-contracting-extensions/ocds_performance_failures_extension/master/extension.json"
+  ],
+  "publishedDate": "2026-12-02T23:16:20Z",
+  "publisher": {
+    "name": "Cabinet Office",
+    "scheme": "GB-GOR",
+    "uid": "D2",
+    "uri": "https://www.gov.uk/government/organisations/cabinet-office"
+  },
+  "license": "http://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+  "publicationPolicy": "https://www.gov.uk/government/publications/open-contracting",
+  "releases": [
+    {
+      "ocid": "ocds-h6vhtk-07c994",
+      "buyerID": [],
+      "id": "114370-2026",
+      "tag": ["tender"],
+      "date": "2026-12-02T17:23:10Z",
+      "initiationType": "tender",
+      "parties": [
+        {
+          "name": "London Borough of Haringey",
+          "id": "GB-PPON-PBHY-1866-HTLD",
+          "identifier": {
+            "scheme": "GB-PPON",
+            "id": "PBHY-1866-HTLD"
+          },
+          "address": {
+            "streetAddress": "7th Floor Alexandra House, 10 Station Road, Wood Green",
+            "locality": "London",
+            "postalCode": "N22 7TR",
+            "country": "GB",
+            "countryName": "United Kingdom",
+            "region": "UKI43"
+          },
+          "contactPoint": {},
+          "roles": ["buyer"],
+          "details": {
+            "url": "https://haringey.gov.uk/",
+            "classifications": [
+              {
+                "scheme": "UK_CA_TYPE",
+                "id": "publicAuthoritySubCentralGovernment",
+                "description": "Public authority - sub-central government"
+              }
+            ]
+          }
+        }
+      ],
+      "buyer": {
+        "id": "GB-PPON-PBHY-1866-HTLD",
+        "name": "London Borough of Haringey"
+      },
+      "tender": {
+        "id": "ocds-h6vhtk-07c994",
+        "legalBasis": {
+          "id": "2023/54",
+          "scheme": "UKPGA",
+          "uri": "https://www.legislation.gov.uk/ukpga/2023/54/contents"
+        },
+        "title": "IT SUPPORT SERVICE TO THE NORTH LONDON CORONER'S JURISDICTION",
+        "description": "Provision of Fully Managed End-To-End IT Support Service To The North London Coroner's Jurisdiction",
+        "status": "active",
+        "items": [
+          {
+            "id": "1",
+            "additionalClassifications": [
+              {
+                "scheme": "CPV",
+                "id": "72222300",
+                "description": "Information technology services"
+              }
+            ],
+            "deliveryAddresses": [
+              {
+                "region": "UKC",
+                "country": "GB",
+                "countryName": "United Kingdom"
+              },
+              {
+                "region": "UKD",
+                "country": "GB",
+                "countryName": "United Kingdom"
+              },
+              {
+                "region": "UKE",
+                "country": "GB",
+                "countryName": "United Kingdom"
+              },
+              {
+                "region": "UKF",
+                "country": "GB",
+                "countryName": "United Kingdom"
+              },
+              {
+                "region": "UKG",
+                "country": "GB",
+                "countryName": "United Kingdom"
+              },
+              {
+                "region": "UKH",
+                "country": "GB",
+                "countryName": "United Kingdom"
+              },
+              {
+                "region": "UKI",
+                "country": "GB",
+                "countryName": "United Kingdom"
+              },
+              {
+                "region": "UKJ",
+                "country": "GB",
+                "countryName": "United Kingdom"
+              },
+              {
+                "region": "UKK",
+                "country": "GB",
+                "countryName": "United Kingdom"
+              }
+            ],
+            "relatedLot": "1"
+          }
+        ],
+        "value": {
+          "amountGross": 300000,
+          "amount": 250000,
+          "currency": "GBP"
+        },
+        "procurementMethod": "open",
+        "procurementMethodDetails": "Open procedure",
+        "mainProcurementCategory": "services",
+        "aboveThreshold": true,
+        "submissionMethodDetails": "https://s2c.waxdigital.co.uk/ProcurementLBHaringey/",
+        "submissionTerms": {
+          "electronicSubmissionPolicy": "allowed",
+          "languages": ["en"]
+        },
+        "tenderPeriod": {
+          "endDate": "2027-01-11T23:59:59Z"
+        },
+        "awardPeriod": {
+          "endDate": "2027-04-01T23:59:59+01:00"
+        },
+        "lots": [
+          {
+            "id": "1",
+            "status": "active",
+            "value": {
+              "amountGross": 300000,
+              "amount": 250000,
+              "currency": "GBP"
+            },
+            "awardCriteria": {
+              "criteria": [
+                {
+                  "type": "price",
+                  "name": "PRICE",
+                  "numbers": [
+                    {
+                      "number": 40,
+                      "weight": "percentageExact"
+                    }
+                  ]
+                },
+                {
+                  "type": "quality",
+                  "name": "QUALITY",
+                  "numbers": [
+                    {
+                      "number": 60,
+                      "weight": "percentageExact"
+                    }
+                  ]
+                }
+              ]
+            },
+            "suitability": {
+              "sme": true,
+              "vcse": true
+            },
+            "contractPeriod": {
+              "startDate": "2027-10-01T00:00:00+01:00",
+              "endDate": "2029-10-01T23:59:59+01:00",
+              "maxExtentDate": "2031-10-01T23:59:59+01:00"
+            },
+            "hasRenewal": true,
+            "renewal": {
+              "description": "The contract will be for an initial period of 3 years with option to extend for a further period (s) of up to 1 + 1 years in accordance with the terms and conditions of the contract, subject to satisfactory performance.  For the avoidance of doubt, the maximum length of the contract, if extended, will not exceed 5 years."
+            },
+            "description": null
+          }
+        ],
+        "documents": [
+          {
+            "id": "conflictOfInterest",
+            "documentType": "conflictOfInterest",
+            "description": "Not published"
+          },
+          {
+            "id": "114370-2026",
+            "documentType": "tenderNotice",
+            "noticeType": "UK4",
+            "description": "Tender notice on Find a Tender",
+            "url": "https://www.find-tender.service.gov.uk/Notice/114370-2026",
+            "datePublished": "2026-12-02T17:23:10Z",
+            "format": "text/html"
+          }
+        ]
+      },
+      "language": "en"
+    },
+    {
+      "ocid": "ocds-h6vhtk-07c791",
+      "buyerID": [],
+      "id": "113431-2026",
+      "tag": ["tender"],
+      "date": "2026-12-01T11:24:20Z",
+      "initiationType": "tender",
+      "parties": [
+        {
+          "name": "University College London Hospitals NHS FT",
+          "id": "GB-PPON-PYRL-5371-BNMH",
+          "identifier": {
+            "scheme": "GB-PPON",
+            "id": "PYRL-5371-BNMH"
+          },
+          "address": {
+            "streetAddress": "250 Euston Road",
+            "locality": "London",
+            "postalCode": "NW1 2PG",
+            "country": "GB",
+            "countryName": "United Kingdom",
+            "region": "UKI31"
+          },
+          "contactPoint": {},
+          "roles": ["buyer"],
+          "details": {
+            "url": "https://www.uclh.nhs.uk/",
+            "classifications": [
+              {
+                "scheme": "UK_CA_TYPE",
+                "id": "publicAuthorityCentralGovernment",
+                "description": "Public authority - central government"
+              }
+            ]
+          }
+        }
+      ],
+      "buyer": {
+        "id": "GB-PPON-PYRL-5371-BNMH",
+        "name": "University College London Hospitals NHS FT"
+      },
+      "planning": {
+        "noEngagementNoticeRationale": "Due to the UK regulations there is a very small market for  this with a finite number of providers that can meet our requirement. Market research was conducted in the writing of our tender documents."
+      },
+      "tender": {
+        "id": "C495140",
+        "legalBasis": {
+          "id": "2023/54",
+          "scheme": "UKPGA",
+          "uri": "https://www.legislation.gov.uk/ukpga/2023/54/contents"
+        },
+        "title": "Fertility clinic management solution",
+        "description": "University College London Hospitals NHS Foundation Trust (UCLH) is looking to procure a dedicated Fertility clinic management solution to support anticipated scaling of the UCLH Fertility service in 2027.\nA mature, professional, market-ready solution is required to will meet all clinical, laboratory and back-office requirements such as admin, audit and reporting. Technical, financial and compliance areas will also provide critical assessments of any proposed solution.",
+        "status": "active",
+        "items": [
+          {
+            "id": "1",
+            "additionalClassifications": [
+              {
+                "scheme": "CPV",
+                "id": "48814200",
+                "description": "Patient-administration system"
+              },
+              {
+                "scheme": "CPV",
+                "id": "85111310",
+                "description": "In vitro fertilisation services"
+              }
+            ],
+            "relatedLot": "1"
+          }
+        ],
+        "value": {
+          "amountGross": 480000.0,
+          "amount": 400000.0,
+          "currency": "GBP"
+        },
+        "procurementMethod": "open",
+        "procurementMethodDetails": "Competitive flexible procedure",
+        "procedure": {
+          "features": "This is a two stage process with Pass/Fail questions, scoring questions, clarification meetings and system demonstrations."
+        },
+        "mainProcurementCategory": "services",
+        "aboveThreshold": true,
+        "submissionMethodDetails": "The Tendering Portal can be accessed via the link: https://atamis-1928.my.site.com/s/Welcome\nAll communications (including submission of Tenders) should be carried out via the e-Tendering Portal. The procurement documents are available for unrestricted full direct access, free of charge via the e-Tendering Portal. To access this opportunity you will need to register at https://health-family.force.com/s/Welcome as a Supplier and search for the opportunity The Tendering Portal can be accessed via the link: https://atamis-1928.my.site.com/s/Welcome\nAll communications (including submission of Tenders) should be carried out via the e-Tendering Portal. The procurement documents are available for unrestricted full direct access, free of charge via the e-Tendering Portal. To access this opportunity you will need to register at https://health-family.force.com/s/Welcome as a Supplier and search for the opportunity C495140\nTo respond to this Invitation to Tender, Bidders must register on the portal, log in, complete the tender response documents and submit them via the e-tendering portal.\nShould Tenderers have any queries, or having problems using the portal, they should contact the Atamis Helpdesk at: Phone: 0800 9956035 E-mail: support-health@atamis.co.uk\nWelcome \nTo respond to this Invitation to Tender, Bidders must register on the portal, log in, complete the tender response documents and submit them via the e-tendering portal.\nShould Tenderers have any queries, or having problems using the portal, they should contact the Atamis Helpdesk at: Phone: 0800 9956035 E-mail: support-health@atamis.co.uk",
+        "submissionTerms": {
+          "electronicSubmissionPolicy": "allowed",
+          "languages": ["en"]
+        },
+        "tenderPeriod": {
+          "endDate": "2027-01-26T12:00:00Z"
+        },
+        "enquiryPeriod": {
+          "endDate": "2026-12-29T12:00:00Z"
+        },
+        "awardPeriod": {
+          "endDate": "2027-05-24T23:59:59+01:00"
+        },
+        "lots": [
+          {
+            "id": "1",
+            "status": "active",
+            "value": {
+              "amountGross": 480000.0,
+              "amount": 400000.0,
+              "currency": "GBP"
+            },
+            "awardCriteria": {
+              "criteria": [
+                {
+                  "type": "quality",
+                  "name": "Technical Envelope",
+                  "description": "This technical envelope includes the Social Value criteria.",
+                  "numbers": [
+                    {
+                      "number": 70.0,
+                      "weight": "percentageExact"
+                    }
+                  ]
+                },
+                {
+                  "type": "cost",
+                  "name": "Commercial",
+                  "description": "20%",
+                  "numbers": [
+                    {
+                      "number": 20.0,
+                      "weight": "percentageExact"
+                    }
+                  ]
+                },
+                {
+                  "type": "quality",
+                  "name": "Social Value",
+                  "numbers": [
+                    {
+                      "number": 10.0,
+                      "weight": "percentageExact"
+                    }
+                  ]
+                }
+              ]
+            },
+            "contractPeriod": {
+              "startDate": "2027-07-01T00:00:00+01:00",
+              "endDate": "2030-06-30T23:59:59+01:00",
+              "maxExtentDate": "2032-06-30T23:59:59+01:00"
+            },
+            "hasRenewal": true,
+            "renewal": {
+              "description": "There are two optional 12 month extension periods"
+            },
+            "description": null
+          }
+        ],
+        "documents": [
+          {
+            "id": "conflictOfInterest",
+            "documentType": "conflictOfInterest"
+          },
+          {
+            "id": "113431-2026",
+            "documentType": "tenderNotice",
+            "noticeType": "UK4",
+            "description": "Tender notice on Find a Tender",
+            "url": "https://www.find-tender.service.gov.uk/Notice/113431-2026",
+            "datePublished": "2026-12-01T11:24:20Z",
+            "format": "text/html"
+          }
+        ]
+      },
+      "language": "en"
+    }
+  ],
+  "links": {}
+}

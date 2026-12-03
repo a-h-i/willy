@@ -1,0 +1,278 @@
+{
+  "uri": "https://www.contractsfinder.service.gov.uk/Published/Notices/OCDS/Search?publishedFrom=2026-11-26T00:00:00&publishedTo=2026-12-03T00:00:00&limit=100",
+  "version": "1.1",
+  "extensions": [
+    "https://standard.open-contracting.org/profiles/eu/master/en/extension.json",
+    "https://raw.githubusercontent.com/portaledcahn/ocds_tenderDatePublished_extension/master/extension.json",
+    "https://raw.githubusercontent.com/open-contracting-extensions/ocds_budget_breakdown_extension/master/extension.json",
+    "https://raw.githubusercontent.com/Crown-Commercial-Service/ocds_awards_datePublished_extension/main/extension.json",
+    "https://raw.githubusercontent.com/Crown-Commercial-Service/ocds_partyDetails_vcse_extension/main/extension.json",
+    "https://raw.githubusercontent.com/Crown-Commercial-Service/ocds_tender_suitability_extension/main/extension.json",
+    "https://raw.githubusercontent.com/open-contracting-extensions/ocds_pagination_extension/master/extension.json"
+  ],
+  "publishedDate": "2026-12-02T20:37:55Z",
+  "publisher": {
+    "name": "Cabinet Office",
+    "scheme": "GB-GOR",
+    "uid": "D2",
+    "uri": "https://www.gov.uk/government/organisations/cabinet-office"
+  },
+  "license": "http://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+  "publicationPolicy": "https://www.gov.uk/government/publications/open-contracting",
+  "releases": [
+    {
+      "ocid": "ocds-b5fd17-74e4a3c9-f1d5-468d-a74f-8959323f13de",
+      "id": "a3d482a1-df38-4df7-85d1-c7cedc678c7e-923235",
+      "language": "en",
+      "date": "2026-12-02T16:20:04Z",
+      "tag": ["award"],
+      "initiationType": "tender",
+      "tender": {
+        "id": "BIP1088607504",
+        "title": "GB-Newcastle upon Tyne: Proof of Concept) Full-Stack Software Engineering Services Work Package",
+        "description": "RE-FAB is a designer led, craft informed design to fabrication platform that outputs loom-ready files for 3D woven garments.  This requirement is to cover the software engineering strand of a nine-month UKRI Translation Proof of Concept project. \r\n      \r\n      This engagement runs from December 2026 to June 2027.  The supplier will work alongside the Project Lead and a part time Research Assistant (RA) in Software Development, who keep responsibility for research direction and knowledge of the existing prototype to deliver the following deliverables:\r\n      \r\n      • Expanded garment design library\r\n      • Upgraded backend system and data structure (supporting TRL 5)\r\n      • Improved user interface with integrated end-to-end digital-to-loom workflow\r\n      • Cloud-hosted, SaaS-ready platform outputting loom-ready files, demonstrated on the Northumbria Jacquard loom at TRL 5 to 7 \r\n      • Technical documentation and full code handover, including infrastructure definitions and a software bill of materials",
+        "status": "complete",
+        "classification": {
+          "scheme": "CPV",
+          "id": "72590000",
+          "description": "Computer-related professional services"
+        },
+        "items": [
+          {
+            "id": "1",
+            "deliveryAddresses": [
+              {
+                "countryName": "British Oversea Territories"
+              },
+              {
+                "countryName": "Channel Islands"
+              },
+              {
+                "countryName": "Europe"
+              },
+              {
+                "countryName": "Isle of Man"
+              },
+              {
+                "countryName": "Rest of the World"
+              },
+              {
+                "countryName": "United Kingdom"
+              }
+            ]
+          }
+        ],
+        "value": {
+          "amount": 64484,
+          "currency": "GBP"
+        },
+        "procurementMethodDetails": "Not specified",
+        "tenderPeriod": {
+          "endDate": "2026-11-02T00:00:00Z"
+        },
+        "contractPeriod": {
+          "startDate": "2026-12-01T00:00:00Z",
+          "endDate": "2027-06-30T23:59:59+01:00"
+        },
+        "suitability": {
+          "sme": false,
+          "vcse": false
+        },
+        "mainProcurementCategory": "services"
+      },
+      "parties": [
+        {
+          "id": "GB-CFS-114655",
+          "name": "Northumbria University",
+          "identifier": {
+            "legalName": "Northumbria University"
+          },
+          "address": {
+            "streetAddress": "Pandon Building, Camden Street",
+            "locality": "Newcastle upon Tyne",
+            "postalCode": "NE1 8ST",
+            "countryName": "UK"
+          },
+          "contactPoint": {},
+          "roles": ["buyer"]
+        },
+        {
+          "id": "GB-CFS-340486",
+          "name": "Layers Studio Ltd",
+          "identifier": {
+            "legalName": "Layers Studio Ltd"
+          },
+          "address": {
+            "streetAddress": "Office 0:06\n        Northern Design Centre\n        Abbott's Hill\n        Gateshead\n        NE8 3DF"
+          },
+          "details": {
+            "scale": "sme"
+          },
+          "roles": ["supplier"]
+        }
+      ],
+      "buyer": {
+        "id": "GB-CFS-114655",
+        "name": "Northumbria University"
+      },
+      "awards": [
+        {
+          "id": "ocds-b5fd17-74e4a3c9-f1d5-468d-a74f-8959323f13de-1",
+          "status": "active",
+          "date": "2026-11-23T00:00:00Z",
+          "datePublished": "2026-12-02T16:20:03Z",
+          "value": {
+            "amount": 64484,
+            "currency": "GBP"
+          },
+          "suppliers": [
+            {
+              "id": "GB-CFS-340486",
+              "name": "Layers Studio Ltd"
+            }
+          ],
+          "contractPeriod": {
+            "startDate": "2026-12-01T00:00:00Z",
+            "endDate": "2027-06-30T23:59:59+01:00"
+          },
+          "documents": [
+            {
+              "id": "1",
+              "documentType": "awardNotice",
+              "description": "Awarded contract notice on Contracts Finder",
+              "url": "https://www.contractsfinder.service.gov.uk/Notice/a3d482a1-df38-4df7-85d1-c7cedc678c7e",
+              "datePublished": "2026-12-02T16:20:03Z",
+              "format": "text/html",
+              "language": "en"
+            },
+            {
+              "id": "2",
+              "documentType": "tenderNotice",
+              "description": "Please follow this link to view the notice.",
+              "url": "https://www.delta-esourcing.com/delta/respondToList.html?noticeId=1088607504"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "ocid": "ocds-b5fd17-0ab02c84-f106-46dc-b76f-b2350c0a3e16",
+      "id": "c53292c8-b69f-42b6-9aa1-7fdaf5d3c734-923207",
+      "language": "en",
+      "date": "2026-12-02T15:11:53Z",
+      "tag": ["award"],
+      "initiationType": "tender",
+      "tender": {
+        "id": "CF-3783600D0O000000rwimUAA",
+        "title": "Systmone Community EPR",
+        "description": "Licencing, support and maintenance for Systmone community, OOH and child health.",
+        "status": "complete",
+        "classification": {
+          "scheme": "CPV",
+          "id": "72610000",
+          "description": "Computer support services"
+        },
+        "items": [
+          {
+            "id": "1",
+            "deliveryAddresses": [
+              {
+                "postalCode": "S60 2UD"
+              },
+              {
+                "countryName": "United Kingdom"
+              }
+            ]
+          }
+        ],
+        "value": {
+          "amount": 2055919.9,
+          "currency": "GBP"
+        },
+        "procurementMethod": "selective",
+        "procurementMethodDetails": "Call-off from a framework agreement",
+        "tenderPeriod": {
+          "endDate": "2026-07-07T12:00:00+01:00"
+        },
+        "contractPeriod": {
+          "startDate": "2026-07-08T00:00:00+01:00",
+          "endDate": "2031-07-07T23:59:59+01:00"
+        },
+        "suitability": {
+          "sme": false,
+          "vcse": false
+        },
+        "mainProcurementCategory": "services"
+      },
+      "parties": [
+        {
+          "id": "GB-CFS-235030",
+          "name": "The Rotherham NHS Foundation Trust",
+          "identifier": {
+            "legalName": "The Rotherham NHS Foundation Trust"
+          },
+          "address": {
+            "streetAddress": "Moorgate Road",
+            "locality": "Rotherham",
+            "postalCode": "S60 2UD",
+            "countryName": "England"
+          },
+          "contactPoint": {},
+          "roles": ["buyer"]
+        },
+        {
+          "id": "GB-CFS-275729",
+          "name": "THE PHOENIX PARTNERSHIP (LEEDS) LTD",
+          "identifier": {
+            "legalName": "THE PHOENIX PARTNERSHIP (LEEDS) LTD"
+          },
+          "address": {
+            "streetAddress": "129 Low lane LS18 5PX"
+          },
+          "details": {
+            "scale": "large"
+          },
+          "roles": ["supplier"]
+        }
+      ],
+      "buyer": {
+        "id": "GB-CFS-235030",
+        "name": "The Rotherham NHS Foundation Trust"
+      },
+      "awards": [
+        {
+          "id": "ocds-b5fd17-0ab02c84-f106-46dc-b76f-b2350c0a3e16-1",
+          "status": "active",
+          "date": "2026-12-01T00:00:00Z",
+          "datePublished": "2026-12-02T15:11:53Z",
+          "value": {
+            "amount": 2055919.9,
+            "currency": "GBP"
+          },
+          "suppliers": [
+            {
+              "id": "GB-CFS-275729",
+              "name": "THE PHOENIX PARTNERSHIP (LEEDS) LTD"
+            }
+          ],
+          "contractPeriod": {
+            "startDate": "2026-07-08T00:00:00+01:00",
+            "endDate": "2031-07-07T23:59:59+01:00"
+          },
+          "documents": [
+            {
+              "id": "1",
+              "documentType": "awardNotice",
+              "description": "Awarded contract notice on Contracts Finder",
+              "url": "https://www.contractsfinder.service.gov.uk/Notice/c53292c8-b69f-42b6-9aa1-7fdaf5d3c734",
+              "datePublished": "2026-12-02T15:11:53Z",
+              "format": "text/html",
+              "language": "en"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "links": {}
+}

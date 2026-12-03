@@ -75,6 +75,18 @@ const SEED: {
     config: { ...TENDER_SELECTION_DEFAULT, countries: ["RO", "GR", "IE"] },
     maxNewPerRun: 200,
   },
+  {
+    kind: "uk_fts",
+    name: "UK Find a Tender",
+    config: TENDER_SELECTION_DEFAULT,
+    maxNewPerRun: 200,
+  },
+  {
+    kind: "uk_cf",
+    name: "UK Contracts Finder",
+    config: TENDER_SELECTION_DEFAULT,
+    maxNewPerRun: 200,
+  },
 ];
 
 /** Inserts the default sources that are missing by name, disabled, leaving existing ones untouched. */

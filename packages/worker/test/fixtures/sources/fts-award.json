@@ -1,0 +1,401 @@
+{
+  "uri": "https://www.find-tender.service.gov.uk/api/1.0/ocdsReleasePackages?updatedFrom=2026-11-26T00:00:00&updatedTo=2026-12-03T00:00:00&limit=100",
+  "version": "1.1",
+  "extensions": [
+    "https://standard.open-contracting.org/profiles/eu/latest/en/extension.json",
+    "https://raw.githubusercontent.com/open-contracting-extensions/ocds_amendment_rationale_classifications_extension/master/extension.json",
+    "https://raw.githubusercontent.com/open-contracting-extensions/ocds_budget_breakdown_extension/master/extension.json",
+    "https://raw.githubusercontent.com/open-contracting-extensions/ocds_contract_completion_extension/master/extension.json",
+    "https://raw.githubusercontent.com/open-contracting-extensions/ocds_documentation_extension/master/extension.json",
+    "https://raw.githubusercontent.com/open-contracting-extensions/ocds_pagination_extension/master/extension.json",
+    "https://raw.githubusercontent.com/open-contracting-extensions/ocds_suitability_extension/master/extension.json",
+    "https://raw.githubusercontent.com/portaledcahn/ocds_Links_extension/main/extension.json",
+    "https://raw.githubusercontent.com/cabinetoffice/ocds_uk_extension/main/extension.json",
+    "https://raw.githubusercontent.com/open-contracting-extensions/ocds_performance_failures_extension/master/extension.json"
+  ],
+  "publishedDate": "2026-12-02T23:16:20Z",
+  "publisher": {
+    "name": "Cabinet Office",
+    "scheme": "GB-GOR",
+    "uid": "D2",
+    "uri": "https://www.gov.uk/government/organisations/cabinet-office"
+  },
+  "license": "http://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+  "publicationPolicy": "https://www.gov.uk/government/publications/open-contracting",
+  "releases": [
+    {
+      "ocid": "ocds-h6vhtk-07c91a",
+      "buyerID": [],
+      "id": "114146-2026",
+      "tag": ["award", "contract"],
+      "date": "2026-12-02T14:00:45Z",
+      "initiationType": "tender",
+      "parties": [
+        {
+          "name": "Sheffield Hallam University",
+          "id": "GB-UKPRN-10005790",
+          "identifier": {
+            "scheme": "GB-UKPRN",
+            "id": "10005790"
+          },
+          "additionalIdentifiers": [
+            {
+              "scheme": "GB-PPON",
+              "id": "PVMW-4512-JZYY"
+            }
+          ],
+          "address": {
+            "streetAddress": "City Campus",
+            "locality": "Sheffield",
+            "postalCode": "S1 1WB",
+            "country": "GB",
+            "countryName": "United Kingdom",
+            "region": "UKE32"
+          },
+          "contactPoint": {},
+          "roles": ["buyer"],
+          "details": {
+            "url": "http://www.shu.ac.uk",
+            "classifications": [
+              {
+                "scheme": "UK_CA_TYPE",
+                "id": "publicAuthoritySubCentralGovernment",
+                "description": "Public authority - sub-central government"
+              }
+            ]
+          }
+        },
+        {
+          "name": "CULTURESHIFT COMMUNICATIONS LTD",
+          "id": "GB-COH-11168431",
+          "identifier": {
+            "scheme": "GB-COH",
+            "id": "11168431"
+          },
+          "additionalIdentifiers": [
+            {
+              "scheme": "GB-PPON",
+              "id": "PLTC-3281-YYDM"
+            }
+          ],
+          "address": {
+            "streetAddress": "4th Floor 86 Princess Street",
+            "locality": "Manchester",
+            "postalCode": "M1 6NG",
+            "country": "GB",
+            "countryName": "United Kingdom",
+            "region": "UKD33"
+          },
+          "contactPoint": {},
+          "roles": ["supplier"],
+          "details": {
+            "url": "http://www.culture-shift.co.uk",
+            "scale": "sme",
+            "vcse": false
+          }
+        }
+      ],
+      "buyer": {
+        "id": "GB-UKPRN-10005790",
+        "name": "Sheffield Hallam University"
+      },
+      "tender": {
+        "id": "ocds-h6vhtk-07c91a",
+        "legalBasis": {
+          "id": "2023/54",
+          "scheme": "UKPGA",
+          "uri": "https://www.legislation.gov.uk/ukpga/2023/54/contents"
+        },
+        "title": "2627-03-DTS-BS-RLD Report and Support Case Management System",
+        "description": "Sheffield Hallam University has procured a secure case management system that enables staff and students to report incidents of harassment, sexual misconduct, bullying, discrimination, and other welfare concerns. The system provides reporting, case management, guidance, and support functions, acting as the University's central platform for managing and responding to such cases.",
+        "status": "complete",
+        "procurementMethod": "selective",
+        "procurementMethodDetails": "Below threshold - award under framework",
+        "competitive": false,
+        "lots": [
+          {
+            "id": "1",
+            "status": "complete",
+            "description": null
+          }
+        ]
+      },
+      "awards": [
+        {
+          "id": "1",
+          "status": "active",
+          "mainProcurementCategory": "services",
+          "suppliers": [
+            {
+              "id": "GB-COH-11168431",
+              "name": "CULTURESHIFT COMMUNICATIONS LTD"
+            }
+          ],
+          "items": [
+            {
+              "id": "1",
+              "additionalClassifications": [
+                {
+                  "scheme": "CPV",
+                  "id": "72222300",
+                  "description": "Information technology services"
+                }
+              ],
+              "deliveryAddresses": [
+                {
+                  "region": "UKE32",
+                  "country": "GB",
+                  "countryName": "United Kingdom"
+                }
+              ],
+              "relatedLot": "1"
+            }
+          ],
+          "relatedLots": ["1"]
+        }
+      ],
+      "contracts": [
+        {
+          "id": "1",
+          "awardID": "1",
+          "status": "active",
+          "period": {
+            "startDate": "2026-11-03T00:00:00Z",
+            "endDate": "2029-11-02T23:59:59Z",
+            "maxExtentDate": "2030-11-02T23:59:59Z"
+          },
+          "hasRenewal": true,
+          "renewal": {
+            "description": "The contract is for 3 years with the option to extend for a further 1 year."
+          },
+          "value": {
+            "amountGross": 105600,
+            "amount": 88000,
+            "currency": "GBP"
+          },
+          "aboveThreshold": false,
+          "dateSigned": "2026-10-29T00:00:00Z",
+          "statusDetails": null,
+          "documents": [
+            {
+              "id": "114146-2026",
+              "documentType": "contractNotice",
+              "noticeType": "UK7",
+              "description": "Contract details notice on Find a Tender",
+              "url": "https://www.find-tender.service.gov.uk/Notice/114146-2026",
+              "datePublished": "2026-12-02T14:00:45Z",
+              "format": "text/html"
+            }
+          ]
+        }
+      ],
+      "relatedProcesses": [
+        {
+          "id": "framework",
+          "relationship": ["framework"],
+          "scheme": "ocid",
+          "identifier": "ocds-h6vhtk-0504a3",
+          "uri": "https://www.find-tender.service.gov.uk/api/1.0/ocdsReleasePackages/ocds-h6vhtk-0504a3"
+        }
+      ],
+      "language": "en"
+    },
+    {
+      "ocid": "ocds-h6vhtk-07c8d7",
+      "buyerID": [],
+      "id": "114043-2026",
+      "tag": ["award", "contract"],
+      "date": "2026-12-02T11:59:14Z",
+      "initiationType": "tender",
+      "parties": [
+        {
+          "name": "Newcastle City Council",
+          "id": "GB-PPON-PBHM-6848-TWYG",
+          "identifier": {
+            "scheme": "GB-PPON",
+            "id": "PBHM-6848-TWYG"
+          },
+          "address": {
+            "streetAddress": "Civic Centre",
+            "locality": "Newcastle Upon Tyne",
+            "postalCode": "NE1 8QH",
+            "country": "GB",
+            "countryName": "United Kingdom",
+            "region": "UKC22"
+          },
+          "contactPoint": {},
+          "roles": ["buyer"],
+          "details": {
+            "url": "https://www.newcastle.gov.uk/",
+            "classifications": [
+              {
+                "scheme": "UK_CA_TYPE",
+                "id": "publicAuthoritySubCentralGovernment",
+                "description": "Public authority - sub-central government"
+              }
+            ]
+          }
+        },
+        {
+          "name": "SOFTCAT PLC",
+          "id": "GB-COH-02174990",
+          "identifier": {
+            "scheme": "GB-COH",
+            "id": "02174990"
+          },
+          "additionalIdentifiers": [
+            {
+              "scheme": "GB-PPON",
+              "id": "PZRT-9169-TVMT"
+            }
+          ],
+          "address": {
+            "streetAddress": "Solar House, Fieldhouse Lane",
+            "locality": "Marlow",
+            "postalCode": "SL7 1LW",
+            "country": "GB",
+            "countryName": "United Kingdom",
+            "region": "UKJ13"
+          },
+          "contactPoint": {},
+          "roles": ["supplier"],
+          "details": {
+            "url": "http://Softcat.com",
+            "scale": "large",
+            "vcse": false
+          }
+        }
+      ],
+      "buyer": {
+        "id": "GB-PPON-PBHM-6848-TWYG",
+        "name": "Newcastle City Council"
+      },
+      "tender": {
+        "id": "009591",
+        "legalBasis": {
+          "id": "2023/54",
+          "scheme": "UKPGA",
+          "uri": "https://www.legislation.gov.uk/ukpga/2023/54/contents"
+        },
+        "title": "009591 - Oracle Server Support and Maintenance",
+        "description": "Newcastle City Council requires the provision of Oracle Server Support and Maintenance Services.",
+        "status": "complete",
+        "procurementMethodDetails": "Below threshold - unknown",
+        "lots": [
+          {
+            "id": "1",
+            "status": "complete",
+            "description": null
+          }
+        ]
+      },
+      "awards": [
+        {
+          "id": "1",
+          "status": "active",
+          "mainProcurementCategory": "services",
+          "suppliers": [
+            {
+              "id": "GB-COH-02174990",
+              "name": "SOFTCAT PLC"
+            }
+          ],
+          "items": [
+            {
+              "id": "1",
+              "additionalClassifications": [
+                {
+                  "scheme": "CPV",
+                  "id": "72267100",
+                  "description": "Maintenance of information technology software"
+                }
+              ],
+              "deliveryAddresses": [
+                {
+                  "region": "UKC",
+                  "country": "GB",
+                  "countryName": "United Kingdom"
+                },
+                {
+                  "region": "UKD",
+                  "country": "GB",
+                  "countryName": "United Kingdom"
+                },
+                {
+                  "region": "UKE",
+                  "country": "GB",
+                  "countryName": "United Kingdom"
+                },
+                {
+                  "region": "UKF",
+                  "country": "GB",
+                  "countryName": "United Kingdom"
+                },
+                {
+                  "region": "UKG",
+                  "country": "GB",
+                  "countryName": "United Kingdom"
+                },
+                {
+                  "region": "UKH",
+                  "country": "GB",
+                  "countryName": "United Kingdom"
+                },
+                {
+                  "region": "UKI",
+                  "country": "GB",
+                  "countryName": "United Kingdom"
+                },
+                {
+                  "region": "UKJ",
+                  "country": "GB",
+                  "countryName": "United Kingdom"
+                },
+                {
+                  "region": "UKK",
+                  "country": "GB",
+                  "countryName": "United Kingdom"
+                }
+              ],
+              "relatedLot": "1"
+            }
+          ],
+          "relatedLots": ["1"]
+        }
+      ],
+      "contracts": [
+        {
+          "id": "1",
+          "awardID": "1",
+          "title": "009591 - Oracle Server Support and Maintenance",
+          "status": "active",
+          "period": {
+            "startDate": "2026-12-19T00:00:00Z",
+            "endDate": "2027-12-18T23:59:59Z"
+          },
+          "value": {
+            "amountGross": 68682.53,
+            "amount": 57235.44,
+            "currency": "GBP"
+          },
+          "aboveThreshold": false,
+          "dateSigned": "2026-12-01T00:00:00Z",
+          "statusDetails": null,
+          "documents": [
+            {
+              "id": "114043-2026",
+              "documentType": "contractNotice",
+              "noticeType": "UK7",
+              "description": "Contract details notice on Find a Tender",
+              "url": "https://www.find-tender.service.gov.uk/Notice/114043-2026",
+              "datePublished": "2026-12-02T11:59:14Z",
+              "format": "text/html"
+            }
+          ]
+        }
+      ],
+      "language": "en"
+    }
+  ],
+  "links": {}
+}

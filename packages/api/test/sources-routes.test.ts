@@ -43,11 +43,13 @@ describe("source routes", () => {
       "HN Who is hiring",
       "Show HN",
       "TED (RO, GR, IE)",
+      "UK Contracts Finder",
+      "UK Find a Tender",
       "YC directory",
     ]);
     expect(all.every((s) => !s.enabled && s.filterVersion === 1 && s.lastRun === null)).toBe(true);
     await seedSources(db);
-    expect(await list()).toHaveLength(6);
+    expect(await list()).toHaveLength(8);
   });
 
   test("a fresh database gets the current seeded defaults", async () => {

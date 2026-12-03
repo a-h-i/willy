@@ -1,0 +1,209 @@
+{
+  "uri": "https://www.contractsfinder.service.gov.uk/Published/Notices/OCDS/Search?publishedFrom=2026-11-26T00:00:00&publishedTo=2026-12-03T00:00:00&limit=100",
+  "version": "1.1",
+  "extensions": [
+    "https://standard.open-contracting.org/profiles/eu/master/en/extension.json",
+    "https://raw.githubusercontent.com/portaledcahn/ocds_tenderDatePublished_extension/master/extension.json",
+    "https://raw.githubusercontent.com/open-contracting-extensions/ocds_budget_breakdown_extension/master/extension.json",
+    "https://raw.githubusercontent.com/Crown-Commercial-Service/ocds_awards_datePublished_extension/main/extension.json",
+    "https://raw.githubusercontent.com/Crown-Commercial-Service/ocds_partyDetails_vcse_extension/main/extension.json",
+    "https://raw.githubusercontent.com/Crown-Commercial-Service/ocds_tender_suitability_extension/main/extension.json",
+    "https://raw.githubusercontent.com/open-contracting-extensions/ocds_pagination_extension/master/extension.json"
+  ],
+  "publishedDate": "2026-12-02T20:37:55Z",
+  "publisher": {
+    "name": "Cabinet Office",
+    "scheme": "GB-GOR",
+    "uid": "D2",
+    "uri": "https://www.gov.uk/government/organisations/cabinet-office"
+  },
+  "license": "http://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+  "publicationPolicy": "https://www.gov.uk/government/publications/open-contracting",
+  "releases": [
+    {
+      "ocid": "ocds-b5fd17-90a0e308-598d-4406-a338-4d9b4780a3cc",
+      "id": "ca7bb534-1b4a-4e2a-b6fe-f6ba4e60126c-923241",
+      "language": "en",
+      "date": "2026-12-02T16:39:07Z",
+      "tag": ["tender"],
+      "initiationType": "tender",
+      "tender": {
+        "id": "efd029c6-371d-4ced-bd76-5bfaed662502",
+        "title": "CA18773 - The Futures Trust - Grounds Maintenance",
+        "description": "The Futures Trust is looking for a single supplier to provide their Grounds Maintenance services provision.\r\n\r\nTo access this competition: \r\n\r\nRegistered:\r\nLogin to https://suppliers.multiquote.com and view the opportunity CA18773.\r\n\r\nNot registered:\r\nVisit https://suppliers.multiquote.com then register and quote CA18773 as the reason for registration. \r\n\r\n Any queries please contact MultiQuote on 020 3920 8054.",
+        "datePublished": "2026-12-02T16:39:07Z",
+        "status": "active",
+        "classification": {
+          "scheme": "CPV",
+          "id": "77314000",
+          "description": "Grounds maintenance services"
+        },
+        "items": [
+          {
+            "id": "1",
+            "deliveryAddresses": [
+              {
+                "postalCode": "CV6 4GL"
+              },
+              {
+                "countryName": "British Oversea Territories"
+              },
+              {
+                "countryName": "Channel Islands"
+              },
+              {
+                "countryName": "Europe"
+              },
+              {
+                "countryName": "Isle of Man"
+              },
+              {
+                "countryName": "Rest of the World"
+              },
+              {
+                "countryName": "United Kingdom"
+              }
+            ]
+          }
+        ],
+        "value": {
+          "amount": 500000,
+          "currency": "GBP"
+        },
+        "procurementMethod": "open",
+        "procurementMethodDetails": "Open procedure",
+        "tenderPeriod": {
+          "endDate": "2027-01-15T10:00:00Z"
+        },
+        "contractPeriod": {
+          "startDate": "2027-04-01T00:00:00+01:00",
+          "endDate": "2030-03-31T23:59:59+01:00"
+        },
+        "suitability": {
+          "sme": true,
+          "vcse": false
+        },
+        "mainProcurementCategory": "services",
+        "documents": [
+          {
+            "id": "1",
+            "documentType": "tenderNotice",
+            "description": "Opportunity notice on Contracts Finder",
+            "url": "https://www.contractsfinder.service.gov.uk/Notice/ca7bb534-1b4a-4e2a-b6fe-f6ba4e60126c",
+            "datePublished": "2026-12-02T16:39:07Z",
+            "format": "text/html",
+            "language": "en"
+          }
+        ]
+      },
+      "parties": [
+        {
+          "id": "GB-CFS-197098",
+          "name": "The Futures Trust",
+          "identifier": {
+            "legalName": "The Futures Trust"
+          },
+          "address": {
+            "streetAddress": "c/o President Kennedy School, Rookery Lane",
+            "locality": "Coventry",
+            "postalCode": "CV6 4GL",
+            "countryName": "England"
+          },
+          "contactPoint": {},
+          "details": {
+            "url": "https://suppliers.multiquote.com"
+          },
+          "roles": ["buyer"]
+        }
+      ],
+      "buyer": {
+        "id": "GB-CFS-197098",
+        "name": "The Futures Trust"
+      }
+    },
+    {
+      "ocid": "ocds-b5fd17-2fab69aa-d4e8-4744-97f0-4a3de5a6c63c",
+      "id": "0770345d-be99-427a-b55a-3865bf1c6d8a-923239",
+      "language": "en",
+      "date": "2026-12-02T16:30:09Z",
+      "tag": ["tender"],
+      "initiationType": "tender",
+      "tender": {
+        "id": "250CE876-6AE2-4114-9FCE-158EF06FDEE7",
+        "title": "Taxi and MPV (1-8 seats) - Taxi and MPV (1-8 seats)",
+        "description": "Vehicle type: Saloon\r\nPassenger Assistant Required: No.\r\n\r\nProposed Taxi Route: \r\nFrom: TN3 9JN and TN7 4JE\r\nTo: Bennett Memorial, TN4 9SH\r\n\r\nFrequency: Monday to Friday\r\nDaily School Time: 08:45-15:35\r\n\r\nComments for Operator: \r\nNo PA required.\r\n This opportunity has been distributed on SProc.net",
+        "datePublished": "2026-12-02T16:30:09Z",
+        "status": "active",
+        "classification": {
+          "scheme": "CPV",
+          "id": "60000000",
+          "description": "Transport services (excl. Waste transport)"
+        },
+        "items": [
+          {
+            "id": "1",
+            "deliveryAddresses": [
+              {
+                "countryName": "United Kingdom"
+              }
+            ]
+          }
+        ],
+        "procurementMethod": "selective",
+        "procurementMethodDetails": "Restricted procedure (above threshold)",
+        "tenderPeriod": {
+          "endDate": "2026-12-03T16:11:00Z"
+        },
+        "contractPeriod": {
+          "startDate": "2026-12-07T00:00:00Z",
+          "endDate": "2029-07-31T23:59:59+01:00"
+        },
+        "suitability": {
+          "sme": true,
+          "vcse": false
+        },
+        "mainProcurementCategory": "services",
+        "documents": [
+          {
+            "id": "1",
+            "documentType": "tenderNotice",
+            "description": "Opportunity notice on Contracts Finder",
+            "url": "https://www.contractsfinder.service.gov.uk/Notice/0770345d-be99-427a-b55a-3865bf1c6d8a",
+            "datePublished": "2026-12-02T16:30:09Z",
+            "format": "text/html",
+            "language": "en"
+          },
+          {
+            "id": "2",
+            "url": "https://www.sproc.net"
+          }
+        ]
+      },
+      "parties": [
+        {
+          "id": "GB-CFS-334419",
+          "name": "East Sussex County Council",
+          "identifier": {
+            "legalName": "East Sussex County Council"
+          },
+          "address": {
+            "streetAddress": "County Hall, St Anne's Crescent",
+            "locality": "Lewes",
+            "postalCode": "BN7 1UE",
+            "countryName": "United Kingdom"
+          },
+          "contactPoint": {},
+          "details": {
+            "url": "http://www.eastsussex.gov.uk"
+          },
+          "roles": ["buyer"]
+        }
+      ],
+      "buyer": {
+        "id": "GB-CFS-334419",
+        "name": "East Sussex County Council"
+      }
+    }
+  ],
+  "links": {}
+}

@@ -21,6 +21,7 @@ import { enrichHttp } from "../src/plugins/enrich/http";
 import { enrichJobs } from "../src/plugins/enrich/jobs";
 import { enrichPages } from "../src/plugins/enrich/pages";
 import { enrichSubdomains } from "../src/plugins/enrich/subdomains";
+import { fetchOk } from "../src/plugins/sources/common";
 import { runTool } from "../src/tools/spawn";
 import embedReference from "./fixtures/embed/embed-reference.json";
 import dossierFixture from "./fixtures/qualify/dossier.json";
@@ -167,5 +168,31 @@ describe("embedding model (WILLY_LIVE_TESTS=1, downloads about 530 MB into the c
       });
     },
     30 * 60_000,
+  );
+});
+
+describe("UK tender APIs (WILLY_LIVE_TESTS=1)", () => {
+  const since = new Date(Date.now() - 86_400_000).toISOString().slice(0, 19);
+  const onePage = async (url: string) => {
+    const res = await fetchOk(url, { signal, log: () => {} });
+    return ((await res.json()) as { releases: unknown[] }).releases;
+  };
+  test.skipIf(!live)(
+    "FTS answers one page without a key",
+    async () => {
+      const base = "https://www.find-tender.service.gov.uk/api/1.0/ocdsReleasePackages";
+      expect(await onePage(`${base}?updatedFrom=${since}&stages=tender,award&limit=1`)).toBeArray();
+    },
+    60_000,
+  );
+  test.skipIf(!live)(
+    "CF answers one page without a key",
+    async () => {
+      const base = "https://www.contractsfinder.service.gov.uk/Published/Notices/OCDS/Search";
+      expect(
+        await onePage(`${base}?publishedFrom=${since}&stages=tender,award&limit=1`),
+      ).toBeArray();
+    },
+    60_000,
   );
 });

@@ -8,11 +8,16 @@ export interface SourceCtx {
   spacingMs?: number;
 }
 
-/** Fetches a URL politely and throws on a non-2xx response. */
+/** Fetches a URL politely and throws on a non-2xx response, except for the statuses in `accept`, which are returned. */
 export async function fetchOk(
   url: string,
   ctx: SourceCtx,
-  opts: Pick<PoliteFetchOptions, "timeoutMs" | "method" | "body" | "headers"> = {},
+  {
+    accept = [],
+    ...opts
+  }: Pick<PoliteFetchOptions, "timeoutMs" | "method" | "body" | "headers"> & {
+    accept?: number[];
+  } = {},
 ): Promise<Response> {
   const res = await politeFetch(url, {
     ...opts,
@@ -20,7 +25,8 @@ export async function fetchOk(
     fetch: ctx.fetch,
     spacingMs: ctx.spacingMs,
   });
-  if (!res.ok) throw new Error(`${opts.method ?? "GET"} ${url} failed with HTTP ${res.status}`);
+  if (!res.ok && !accept.includes(res.status))
+    throw new Error(`${opts.method ?? "GET"} ${url} failed with HTTP ${res.status}`);
   return res;
 }
 

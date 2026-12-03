@@ -69,6 +69,8 @@ export const JOBS = {
       sourceRunPayload("hn", SourceConfigSchemas.hn),
       sourceRunPayload("list", SourceConfigSchemas.list),
       sourceRunPayload("ted", SourceConfigSchemas.ted),
+      sourceRunPayload("uk_fts", SourceConfigSchemas.uk_fts),
+      sourceRunPayload("uk_cf", SourceConfigSchemas.uk_cf),
     ]),
     result: z.object({
       candidates: z.array(CandidateSchema),

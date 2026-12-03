@@ -108,7 +108,7 @@ function toEditState(s: SourceView): EditState {
     maxNewPerRun: String(s.maxNewPerRun),
     hnMode: s.kind === "hn" ? s.config.mode : "show_hn",
     list,
-    tender: s.kind === "ted" ? s.config : null,
+    tender: s.kind === "ted" || s.kind === "uk_fts" || s.kind === "uk_cf" ? s.config : null,
     maxTeamSize: s.filters.maxTeamSize === null ? "" : String(s.filters.maxTeamSize),
     regionsInclude: toCsv(s.filters.regionsInclude),
     regionsExclude: toCsv(s.filters.regionsExclude),
@@ -120,7 +120,7 @@ function toEditState(s: SourceView): EditState {
 function configCandidate(kind: Kind, f: EditState) {
   if (kind === "yc") return {};
   if (kind === "hn") return { mode: f.hnMode };
-  if (kind === "ted") return f.tender;
+  if (kind === "ted" || kind === "uk_fts" || kind === "uk_cf") return f.tender;
   return listConfigCandidate(f.list);
 }
 
