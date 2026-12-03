@@ -13,6 +13,7 @@ import { errorMessage } from "../issues/record";
 import type { ApplyContext } from "../jobs/after-commit";
 import type { Tx } from "../jobs/queue";
 import { isProspect } from "../leads/prospect";
+import { touch } from "../live/touch";
 import { reconcileFlags } from "../qualify/reflag";
 import { evaluateCompany } from "../rules/evaluate";
 
@@ -162,5 +163,9 @@ export async function reevaluateCompany(
       lastError: null,
     })
     .where(and(eq(reevaluations.companyId, companyId), lt(reevaluations.done, requested)));
+  touch(tx, { kind: "lead", companyId });
+  touch(tx, { kind: "card", companyId });
+  touch(tx, { kind: "queue" });
+  touch(tx, { kind: "pipelines" });
   ctx.logger.debug({ companyId, requested }, "company re-evaluated");
 }

@@ -2,6 +2,7 @@ import type { Logger } from "@willy/shared/log";
 import { sql } from "drizzle-orm";
 import { companies, reevaluations } from "../db/schema";
 import type { Tx } from "../jobs/queue";
+import { touch } from "../live/touch";
 
 export interface MarkOptions {
   /** Raises the mark's evidence time to `now`. */
@@ -37,6 +38,13 @@ async function upsertMarks(
       fits_at = ${opts.holdFits ? sql`${r.fitsAt}` : sql`${r.requested} + 1`}`);
 }
 
+/** Records that the companies' leads, the queue and the pipelines changed with the marks. */
+function touchMarks(tx: Tx, companyIds: string[]): void {
+  for (const companyId of companyIds) touch(tx, { kind: "lead", companyId });
+  touch(tx, { kind: "queue" });
+  touch(tx, { kind: "pipelines" });
+}
+
 /** Asks for one more re-evaluation pass of the company (see `MarkOptions`); logged at debug to `logger`. */
 export async function requestReevaluation(
   tx: Tx,
@@ -45,6 +53,7 @@ export async function requestReevaluation(
   opts: MarkOptions = {},
 ): Promise<void> {
   await upsertMarks(tx, [companyId], now, opts);
+  touchMarks(tx, [companyId]);
   opts.logger?.debug(
     {
       companyId,
@@ -66,6 +75,7 @@ export async function requestReevaluations(
   const ids = [...new Set(companyIds)];
   if (ids.length === 0) return;
   await upsertMarks(tx, ids, now, opts);
+  touchMarks(tx, ids);
   opts.logger?.debug(
     { companies: ids.length, merge: opts.merge ?? false, holdFits: opts.holdFits ?? false },
     "re-evaluations requested",

@@ -2,6 +2,7 @@ import type { FitGate, QualifyFitPayload, QueuedFitTrigger } from "@willy/shared
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { companies, jobs, ruleResults, services } from "../db/schema";
 import { enqueue, type Tx } from "../jobs/queue";
+import { touch } from "../live/touch";
 import { buildDossier } from "./dossier";
 
 /** Priority of on-demand fits, above automatic ones ordered by rule score. */
@@ -111,6 +112,7 @@ export async function enqueueFit(
     gate,
     trigger,
   };
+  touch(tx, { kind: "lead", companyId });
   return enqueue(tx, "qualify_fit", payload, {
     now,
     idempotencyKey: fitKey(companyId, serviceId),

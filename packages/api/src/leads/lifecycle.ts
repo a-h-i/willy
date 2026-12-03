@@ -11,7 +11,8 @@ import {
   users,
 } from "../db/schema";
 import type { DbOrTx, Tx } from "../jobs/queue";
-import { lockActiveFitJobs, queuePassingFits } from "./actions";
+import { touch } from "../live/touch";
+import { lockActiveFitJobs, queuePassingFits, touchLead } from "./actions";
 import {
   DoNotContactPermanentError,
   LeadNotFoundError,
@@ -30,13 +31,19 @@ export interface WillyVerdict {
 
 /** Gives the company its lead in `new` and the lead its first history row, each only when missing; the caller holds the company row lock. */
 export async function ensureLead(tx: Tx, companyId: string, now: Date): Promise<void> {
-  await tx.insert(leads).values({ companyId, status: "new", statusAt: now }).onConflictDoNothing();
-  await tx.execute(sql`
+  const created = await tx
+    .insert(leads)
+    .values({ companyId, status: "new", statusAt: now })
+    .onConflictDoNothing()
+    .returning({ id: leads.companyId });
+  const [first] = await tx.execute<{ id: string }>(sql`
     INSERT INTO ${leadTransitions} ("company_id", "to_status", "actor", "at")
     SELECT ${companyId}::uuid, 'new', 'willy', ${now.toISOString()}::timestamptz
     WHERE NOT EXISTS (
       SELECT 1 FROM ${leadTransitions} WHERE ${leadTransitions.companyId} = ${companyId}::uuid
-    )`);
+    )
+    RETURNING "id"`);
+  if (created.length > 0 || first) touchLead(tx, companyId, first?.id);
 }
 
 /** Moves a prospect in `new` or `ready` to willy's verdict, whoever moved it last, with a history row when the status changes; the caller holds the company row lock. */
@@ -72,6 +79,7 @@ export async function applyWillyStatus(
       at: now,
     })
     .returning({ id: leadTransitions.id });
+  if (transition) touch(tx, { kind: "leadLog", companyId, itemId: transition.id });
   if (!transition || verdict.status !== "ready" || !verdict.topServiceId) return;
   const [service] = await tx
     .select({ id: services.id, name: services.name })
@@ -219,6 +227,7 @@ export async function transitionLead(
       createdAt: now,
     });
     if (reset) await queuePassingFits(tx, companyId, fitLocks, context, now);
+    touchLead(tx, companyId, row.id);
     return {
       id: row.id,
       from: row.fromStatus,

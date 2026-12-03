@@ -12,6 +12,7 @@ import {
 import { and, eq, isNotNull } from "drizzle-orm";
 import { contactNameKeys, contacts, signals } from "../db/schema";
 import type { Tx } from "../jobs/queue";
+import { touch } from "../live/touch";
 
 /** A person one source names at a company, with the URLs it found them at. */
 export type ContactFinding = {
@@ -188,5 +189,6 @@ export async function mergeContacts(
     byId.set(existing.id, { ...existing, ...set, updatedAt: now });
     updated += 1;
   }
+  if (created + updated > 0) touch(tx, { kind: "lead", companyId });
   return { created, updated, skipped };
 }

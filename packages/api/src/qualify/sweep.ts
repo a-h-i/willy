@@ -5,6 +5,7 @@ import { companies, fits, jobs, leads, reevaluations, ruleResults, services } fr
 import { type IssueRecorder, noIssues, recordSweepFailure } from "../issues/record";
 import type { DbOrTx, Tx } from "../jobs/queue";
 import { isProspect } from "../leads/prospect";
+import { touch } from "../live/touch";
 import { enqueueFit, lockFitJobs } from "./enqueue";
 
 /** How long a queued enrich or flow step blocks fits; one queued longer waits for a capability no worker offers. */
@@ -44,6 +45,7 @@ const fitsDueNow = sql`${isProspect} AND (
 /** Makes the next settled sweep check the lead for fits again, for re-evaluations outside enrichment. */
 export async function markFitsDue(tx: Tx, companyId: string): Promise<void> {
   await tx.update(leads).set({ fitsCheckedAt: null }).where(eq(leads.companyId, companyId));
+  touch(tx, { kind: "lead", companyId });
 }
 
 /** Passing, non-disqualified rule results of active services that have no current fit, or only a stale one, with whether a stale one exists. */
@@ -112,6 +114,7 @@ async function queueCompanyFits(tx: Tx, companyId: string, now: Date): Promise<n
   }
   if (!skipped) {
     await tx.update(leads).set({ fitsCheckedAt: now }).where(eq(leads.companyId, companyId));
+    touch(tx, { kind: "lead", companyId });
   }
   return created;
 }

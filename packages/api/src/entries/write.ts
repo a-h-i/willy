@@ -11,6 +11,7 @@ import type { Db } from "../db/client";
 import { attachments, leadEntries, leads } from "../db/schema";
 import type { Tx } from "../jobs/queue";
 import { LeadNotFoundError } from "../leads/errors";
+import { touch } from "../live/touch";
 import { type ObjectStore, StoreUnavailableError } from "../storage/store";
 
 /** An attachment id that is not a pending upload of this lead. */
@@ -90,6 +91,13 @@ async function checkObjects(
   }
 }
 
+/** Records that the lead's log item, its card and the lead changed. */
+function touchEntry(tx: Tx, companyId: string, entryId: string): void {
+  touch(tx, { kind: "leadLog", companyId, itemId: entryId });
+  touch(tx, { kind: "card", companyId });
+  touch(tx, { kind: "lead", companyId });
+}
+
 /** Locks the company row and requires its lead row. */
 async function lockLead(tx: Tx, companyId: string): Promise<void> {
   await lockCompany(tx, companyId);
@@ -139,6 +147,7 @@ export async function createEntry(
       .update(leads)
       .set({ lastEntryAt: sql`greatest(${leads.lastEntryAt}, ${now.toISOString()}::timestamptz)` })
       .where(eq(leads.companyId, companyId));
+    touchEntry(tx, companyId, written.id);
     attached.sort(
       (a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id),
     );
@@ -183,6 +192,7 @@ export async function deleteEntry(
         lastEntryAt: sql`(SELECT max(${leadEntries.createdAt}) FROM ${leadEntries} WHERE ${leadEntries.companyId} = ${companyId}::uuid)`,
       })
       .where(eq(leads.companyId, companyId));
+    touchEntry(tx, companyId, entryId);
     return marked.map((row) => row.id);
   });
 }

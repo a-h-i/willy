@@ -6,6 +6,7 @@ import { mergeContacts } from "../contacts/merge";
 import type { Db } from "../db/client";
 import { createDb } from "../db/client";
 import { companies, contacts, signals } from "../db/schema";
+import { startRefreshPublisher } from "../live/nats";
 
 const USAGE = "usage: bun run contacts:backfill [-- --limit <n>]";
 
@@ -70,10 +71,13 @@ if (import.meta.main) {
     pretty: config.logPretty,
   });
   const db = createDb(config.databaseUrl);
+  const live = startRefreshPublisher(config.nats, logger, "willy-contacts-backfill");
+  await live.ready(5_000);
   const outcome = await backfillContacts(db, new Date(), args);
   logger.info(outcome, "contacts backfilled");
   console.log(
     `${outcome.companies} companies, ${outcome.created} contacts created, ${outcome.skipped} leaders without a URL skipped`,
   );
+  await live.drain();
   process.exit(0);
 }

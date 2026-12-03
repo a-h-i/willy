@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { leads } from "../db/schema";
 import type { Tx } from "../jobs/queue";
+import { touch } from "../live/touch";
 import { assessCompany } from "./assess";
 import { applyWillyStatus, ensureLead } from "./lifecycle";
 
@@ -19,5 +20,7 @@ export async function refreshLead(tx: Tx, companyId: string, now: Date): Promise
       rankedAt: now,
     })
     .where(eq(leads.companyId, companyId));
+  touch(tx, { kind: "lead", companyId });
+  touch(tx, { kind: "card", companyId });
   await applyWillyStatus(tx, companyId, { ...a.verdict, topServiceId: a.topServiceId }, now);
 }

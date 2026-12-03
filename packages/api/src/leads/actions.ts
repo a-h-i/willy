@@ -19,6 +19,7 @@ import {
 import { type IssueRecorder, noIssues } from "../issues/record";
 import { type AfterCommit, type ApplyContext, runAfterCommit } from "../jobs/after-commit";
 import type { Tx } from "../jobs/queue";
+import { touch } from "../live/touch";
 import { enqueueFit, HIGH_PRIORITY, lockFitJobs } from "../qualify/enqueue";
 import { reflagFits } from "../qualify/reflag";
 import { PASS_STEPS, reevaluateCompany } from "../reevaluation/pass";
@@ -143,6 +144,7 @@ export async function setFlag(
     if (!changed) return;
     await record(tx, companyId, flagged ? "flag" : "unflag", context, now, { signalKey });
     await reflagFits(tx, companyId, signalKey, flagged, now, buildVersion());
+    touchLead(tx, companyId);
     await reevaluateCompany(tx, companyId, now, ctx, PASS_STEPS, { markFits: true });
   });
   await runAfterCommit(committed, logger);
@@ -268,6 +270,13 @@ export async function queuePassingFits(
   return queuePicks(tx, companyId, picks, slugOf, leased, context, now);
 }
 
+/** Records that the lead, its card and, for a history row, that log item changed. */
+export function touchLead(tx: Tx, companyId: string, transitionId?: string): void {
+  touch(tx, { kind: "lead", companyId });
+  touch(tx, { kind: "card", companyId });
+  if (transitionId) touch(tx, { kind: "leadLog", companyId, itemId: transitionId });
+}
+
 /** The user's reset of a lead that is not a prospect: back to `new`, recorded as a reset; the caller holds the company row lock. */
 async function resetToNew(
   tx: Tx,
@@ -280,15 +289,19 @@ async function resetToNew(
     .update(leads)
     .set({ status: "new", statusReason: null, statusAt: now, userActedAt: lead.userActedAt ?? now })
     .where(eq(leads.companyId, companyId));
-  await tx.insert(leadTransitions).values({
-    companyId,
-    fromStatus: lead.status,
-    toStatus: "new",
-    actor: "user",
-    userId,
-    reset: true,
-    at: now,
-  });
+  const [row] = await tx
+    .insert(leadTransitions)
+    .values({
+      companyId,
+      fromStatus: lead.status,
+      toStatus: "new",
+      actor: "user",
+      userId,
+      reset: true,
+      at: now,
+    })
+    .returning({ id: leadTransitions.id });
+  if (row) touch(tx, { kind: "leadLog", companyId, itemId: row.id });
 }
 
 /** Re-qualifies one lead: resets it to a prospect in `new` when it is not one, then queues fresh fits for the given service unless its rules disqualify it, else for every passing service. */
@@ -317,6 +330,7 @@ export async function requalifyLead(
     }
     const context = await leadContext(tx, companyId, now);
     if (lead && !lead.prospect) await resetToNew(tx, companyId, lead, userId, now);
+    touchLead(tx, companyId);
     const slugOf = new Map(candidates.map((c) => [c.id, c.slug]));
     return queuePicks(tx, companyId, picks, slugOf, leased, context, now);
   });
@@ -361,6 +375,7 @@ export async function requalifyService(db: Db, slug: string, now: Date): Promise
       if (!still) return null;
       const context = await leadContext(tx, companyId, now);
       const running = leased.has(service.id);
+      touchLead(tx, companyId);
       return queueRequalify(tx, companyId, service.id, still.score, running, context, now);
     });
     if (outcome) tally(out, service.slug, outcome);
