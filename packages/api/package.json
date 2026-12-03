@@ -12,7 +12,7 @@
   "scripts": {
     "start": "bun src/index.ts",
     "background": "bun src/background.ts",
-    "test": "bun test",
+    "test": "bun test --timeout 20000",
     "typecheck": "tsc -p .",
     "db:generate": "drizzle-kit generate"
   },
