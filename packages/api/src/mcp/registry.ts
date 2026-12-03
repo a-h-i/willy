@@ -1,0 +1,20 @@
+import type { Tool } from "@modelcontextprotocol/server";
+import { z } from "zod";
+import type { McpTool } from "./tool";
+import { getOffer, getServiceDetails } from "./tools/offer";
+
+export { defineTool, type McpTool, READ_ONLY, type ToolContext } from "./tool";
+
+/** willy's tools in design §7.3's table order. */
+export const TOOLS: McpTool[] = [getOffer, getServiceDetails] as McpTool[];
+
+/** A tool as `tools/list` advertises it. */
+export function listedTool(tool: McpTool): Tool {
+  return {
+    name: tool.name,
+    title: tool.title,
+    description: tool.description,
+    inputSchema: z.toJSONSchema(tool.input, { io: "input" }) as Tool["inputSchema"],
+    annotations: { title: tool.title, ...tool.annotations },
+  };
+}

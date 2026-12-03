@@ -27,6 +27,10 @@ const WORKER_ROUTES = [
   "POST /workers/session/{id}/report",
 ];
 
+/** The MCP routes: POST takes a personal MCP token instead; GET and DELETE answer 405 to anyone. */
+const MCP_ROUTES = ["POST /mcp", "GET /mcp", "DELETE /mcp"];
+const MCP_NOT_ALLOWED = ["GET /mcp", "DELETE /mcp"];
+
 type Anon = Awaited<ReturnType<typeof testApp>>["anon"];
 
 /** Every documented route and every registered one, as `METHOD /path`. */
@@ -52,7 +56,10 @@ function call(route: string) {
 /** The routes behind the session gate. */
 async function dashboardRoutes(anon: Anon) {
   return (await routesOf(anon)).filter(
-    (route) => !PUBLIC_ROUTES.includes(route) && !WORKER_ROUTES.includes(route),
+    (route) =>
+      !PUBLIC_ROUTES.includes(route) &&
+      !WORKER_ROUTES.includes(route) &&
+      !MCP_ROUTES.includes(route),
   );
 }
 
@@ -82,7 +89,7 @@ describe("the session gate", () => {
       const { method, path } = call(route);
       if ((await anon.request(path, { method })).status !== 401) open.push(route);
     }
-    expect(open.sort()).toEqual([...PUBLIC_ROUTES].sort());
+    expect(open.sort()).toEqual([...PUBLIC_ROUTES, ...MCP_NOT_ALLOWED].sort());
   });
 
   test("every documented dashboard route gets past the gate with a session", async () => {

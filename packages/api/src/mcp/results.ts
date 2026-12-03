@@ -1,0 +1,111 @@
+import type { CallToolResult } from "@modelcontextprotocol/server";
+import { type Logger, silentLogger } from "@willy/shared/log";
+import type { z } from "zod";
+
+/** The most characters a tool result's compact JSON may hold. */
+export const RESULT_BUDGET = 40_000;
+
+/** A successful tool result: the data as compact JSON in one text block. */
+export function toolResult(data: unknown): CallToolResult {
+  return { content: [{ type: "text", text: JSON.stringify(data) }], isError: false };
+}
+
+/** A refused call: `{ error, message, hint, ...extra }` as a tool result with `isError`. */
+export function toolError(
+  error: string,
+  message: string,
+  hint: string,
+  extra: object = {},
+): CallToolResult {
+  return {
+    content: [{ type: "text", text: JSON.stringify({ error, message, hint, ...extra }) }],
+    isError: true,
+  };
+}
+
+/** Fixes for unknown fields an agent is known to send. */
+const KNOWN_FIELD_FIXES: Record<string, string> = {
+  urls: "use addUrls / removeUrls",
+};
+
+/** A path into the input as `items[0].name`. */
+function fieldOf(path: PropertyKey[]): string {
+  return path
+    .map((part, i) =>
+      typeof part === "number" ? `[${part}]` : `${i === 0 ? "" : "."}${String(part)}`,
+    )
+    .join("");
+}
+
+const exampleOf = (tool: { name: string; example: unknown }) =>
+  `example: ${tool.name} ${JSON.stringify(tool.example)}`;
+
+/** Maps a failed input parse to one refusal: an array over its cap is `too_many`, anything else `invalid` with each field. */
+export function inputError(
+  issues: z.core.$ZodIssue[],
+  tool: { name: string; example: unknown },
+): CallToolResult {
+  const tooMany = issues.find((i) => i.code === "too_big" && i.origin === "array");
+  if (tooMany?.code === "too_big") {
+    const max = Number(tooMany.maximum);
+    const field = fieldOf(tooMany.path);
+    return toolError(
+      "too_many",
+      `\`${field}\`: at most ${max} per call; split into calls of ≤ ${max}`,
+      `split into calls of ≤ ${max}; ${exampleOf(tool)}`,
+    );
+  }
+  const fields = issues.flatMap((issue) => {
+    if (issue.code !== "unrecognized_keys") {
+      return [{ field: fieldOf(issue.path), message: issue.message }];
+    }
+    return issue.keys.map((key) => {
+      const fix = KNOWN_FIELD_FIXES[key];
+      return {
+        field: fieldOf([...issue.path, key]),
+        message: fix ? `unknown field; ${fix}` : "unknown field",
+      };
+    });
+  });
+  const message = fields.map((f) => `\`${f.field || "input"}\`: ${f.message}`).join("; ");
+  return toolError("invalid", message, exampleOf(tool), { fields });
+}
+
+/** One cut of an over-budget result. */
+export type Truncation = { what: string; shown: number; total: number; rest: string };
+
+/** Cuts the result once more in place and records the cut, or returns null when it has nothing left to cut. */
+export type BudgetCut<T> = (result: T) => Truncation | null;
+
+const overBudget = (result: unknown) => JSON.stringify(result).length > RESULT_BUDGET;
+
+/** Applies the cuts in order while the result is over the budget; each cut's latest record replaces its earlier one in `truncated`, and a result still over it says so there and is logged. */
+export function guardBudget<T extends { truncated?: Truncation[] }>(
+  result: T,
+  cuts: BudgetCut<T>[],
+  logger: Logger = silentLogger,
+): T {
+  for (const cut of cuts) {
+    while (overBudget(result)) {
+      const made = cut(result);
+      if (made === null) break;
+      result.truncated ??= [];
+      const truncated = result.truncated;
+      const earlier = truncated.findIndex((t) => t.what === made.what);
+      if (earlier === -1) truncated.push(made);
+      else truncated[earlier] = made;
+    }
+  }
+  const chars = JSON.stringify(result).length;
+  if (chars > RESULT_BUDGET) {
+    logger.error({ chars, budget: RESULT_BUDGET }, "mcp result over budget");
+    result.truncated ??= [];
+    result.truncated.push({
+      what: "over_budget",
+      shown: chars,
+      total: RESULT_BUDGET,
+      rest: "ask for fewer items in one call",
+    });
+  }
+  return result;
+}

@@ -98,6 +98,22 @@ A company becomes a lead (`new`) when a source finds it. When a fit for one of y
 
 You take it from there: `contacted` (name the services you pitched), `replied`, `talking`, then `won`, `lost` or `cold`; `disqualified` and `do_not_contact` close a lead for your own reasons. Every move is recorded in the lead's history with who made it.
 
+## Drafting with your assistant
+
+willy does not write outreach itself: your own assistant (Claude Code, for example) reads willy over MCP and saves its drafts back. The endpoint is `<api>/mcp` (`http://127.0.0.1:8787/mcp` by default), stateless Streamable HTTP, and it answers only to a personal MCP token.
+
+1. In Settings, Account, MCP tokens, create a token and copy it; it is shown once. It acts as you, and its name is recorded as the "via" on everything it saves. Revoke it there when you stop using it.
+2. Add willy to Claude Code at user scope:
+
+   ```sh
+   claude mcp add --scope user --transport http willy http://127.0.0.1:8787/mcp --header "Authorization: Bearer <token>"
+   ```
+
+   Keep it at user scope, where the token stays in your own config. In a project's `.mcp.json`, which is shared and often committed, write `${WILLY_MCP_TOKEN}` instead of the token and set the variable in your shell.
+3. Ask your assistant about your leads. It reads the offer once (`get_offer`), picks Ready leads, reads each lead's context and saves drafts for several leads in one call; you review every draft on the lead page before sending it.
+
+The URL's host must be one of the hosts the API answers to (`127.0.0.1`, `localhost`, `[::1]`, `WILLY_HOST` and `WILLY_ALLOWED_HOSTS`, see Configuration); any other host gets 403 `forbidden_host`, which Claude Code reports as a failed connection. A missing, unknown or revoked token is 401; a dashboard session cookie does not open `/mcp`. Each token may make 120 tool calls a minute.
+
 ## Object storage
 
 `bun run dev` and `bun run server` start the local object store (Garage, in Docker) through `bun run storage:up`. Start it only that way, never with a bare `docker compose up`: the command generates the keys, writes the `WILLY_S3_*` values to `.env.local` (gitignored, mode 0600), creates the bucket and sets its CORS rule for the dashboard origin. To remove the store and its data:

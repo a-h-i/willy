@@ -20,6 +20,7 @@ import { issueRoutes } from "./issues/routes";
 import { jobRoutes } from "./jobs/routes";
 import { leadRoutes } from "./leads/routes";
 import { AS_OF_HEADER } from "./live/as-of";
+import { mcpRoutes } from "./mcp/server";
 import { metricsContentType, metricsMiddleware, metricsText } from "./metrics";
 import { offerRoutes } from "./offer/routes";
 import { BadCursorError } from "./pagination";
@@ -43,6 +44,9 @@ export const PUBLIC_PATHS: ReadonlySet<string> = new Set([
   "/auth/login",
   "/auth/logout",
 ]);
+
+/** The MCP endpoint; it authenticates by personal MCP token alone. */
+const MCP_PATH = "/mcp";
 
 const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
@@ -128,10 +132,11 @@ export function createApp({
   app.use(cors({ origin, credentials: true, exposeHeaders: [AS_OF_HEADER] }));
   app.use(originCheck(origin));
   const isPublic = (path: string) => PUBLIC_PATHS.has(path) && (metrics || path !== "/metrics");
+  const ownAuth = (path: string) => isWorkerRoute(path) || path === MCP_PATH;
   const requireSession = sessionAuth(db, now ?? (() => new Date()), secure);
   app.use(
     createMiddleware<SessionEnv>((c, next) =>
-      isPublic(c.req.path) || isWorkerRoute(c.req.path) ? next() : requireSession(c, next),
+      isPublic(c.req.path) || ownAuth(c.req.path) ? next() : requireSession(c, next),
     ),
   );
   app.get("/health", (c) => c.json({ ok: true }));
@@ -166,7 +171,8 @@ export function createApp({
     .route("/", issueRoutes(db, now))
     .route("/", pipelineRoutes(db, now))
     .route("/", insightRoutes(db, now))
-    .route("/", jobRoutes(db, now, { logger, issues }));
+    .route("/", jobRoutes(db, now, { logger, issues }))
+    .route("/", mcpRoutes(db, now ?? (() => new Date()), { logger }));
 
   app.doc("/openapi.json", {
     openapi: "3.1.0",
