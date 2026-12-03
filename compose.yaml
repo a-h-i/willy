@@ -2,7 +2,7 @@ name: willy
 
 services:
   db:
-    image: postgres:19
+    image: pgvector/pgvector:0.8.7-pg19-trixie
     environment:
       POSTGRES_USER: willy
       POSTGRES_PASSWORD: willy
