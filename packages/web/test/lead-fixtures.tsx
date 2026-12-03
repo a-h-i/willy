@@ -233,6 +233,10 @@ export function fakeLead(
       ":companyId": {
         $get: mock(async () => reply(200, responses[Math.min(call++, responses.length - 1)])),
         flags: { $post: mock(async () => reply(204)) },
+        contacts: {
+          $get: mock(async () => reply(200, { contacts: [], hidden: [], peopleSearchUrl: null })),
+          $post: mock(async (_request?: unknown) => reply(201, {})),
+        },
         fits: {
           ":serviceSlug": {
             $get: mock(

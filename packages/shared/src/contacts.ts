@@ -194,7 +194,7 @@ export const ContactsViewSchema = z.object({
 export type ContactsView = z.infer<typeof ContactsViewSchema>;
 
 /** A contact URL as a save takes it: http(s), at most 2 000 characters. */
-const ContactUrlInputSchema = z.url({ protocol: /^https?$/ }).max(2000);
+export const ContactUrlInputSchema = z.url({ protocol: /^https?$/ }).max(2000);
 
 /** The fields a contact save may send; a field left out is kept, `null` clears it. */
 export const ContactFieldsSchema = z.object({

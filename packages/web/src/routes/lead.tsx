@@ -1,16 +1,17 @@
 import { useQuery } from "@tanstack/react-query";
-import { useParams, useSearch } from "@tanstack/react-router";
+import { useBlocker, useParams, useSearch } from "@tanstack/react-router";
 import type { LeadDetail } from "@willy/shared";
-import { useMemo } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useClient } from "../client-context";
 import { Attachments } from "../lead/attachments";
+import { ContactsCard } from "../lead/contacts/contacts-card";
 import { DetailsCard } from "../lead/details-card";
 import { EntryLog } from "../lead/entry-log";
 import { Evidence } from "../lead/evidence";
 import { LeadHeader } from "../lead/header";
 import { LifecycleBar } from "../lead/lifecycle-bar";
 import { nextStates } from "../lead/next-states";
-import { ContactsPlaceholder, DraftsPlaceholder } from "../lead/placeholders";
+import { DraftsPlaceholder } from "../lead/placeholders";
 import { QuickEntry } from "../lead/quick-entry";
 import { SignalsAndLinks } from "../lead/signals";
 import { BoardLink } from "../leads/board-link";
@@ -18,6 +19,7 @@ import { overlayLead } from "../leads/optimistic";
 import { useStatusChange } from "../leads/status-change";
 import { buttonClass } from "../ui/button";
 import { Card } from "../ui/card";
+import { ConfirmDialog } from "../ui/confirm-dialog";
 
 const FIT_POLL_MS = 5000;
 
@@ -25,6 +27,14 @@ function LeadView({ id }: { id: string }) {
   const client = useClient();
   const { pending, sending, moves } = useStatusChange();
   const { cite } = useSearch({ strict: false });
+  const [unsavedContacts, setUnsavedContacts] = useState(false);
+  const leaving = useRef(false);
+  const blocker = useBlocker({
+    shouldBlockFn: () => true,
+    disabled: !unsavedContacts,
+    enableBeforeUnload: () => unsavedContacts,
+    withResolver: true,
+  });
 
   const lead = useQuery({
     queryKey: ["lead", id],
@@ -65,7 +75,7 @@ function LeadView({ id }: { id: string }) {
       <div className="flex flex-wrap items-start gap-6">
         <div className="flex min-w-0 flex-[1_1_280px] flex-col gap-6">
           <DetailsCard lead={data} />
-          <ContactsPlaceholder />
+          <ContactsCard companyId={id} onUnsavedChange={setUnsavedContacts} />
         </div>
         <EntryLog companyId={id} footer={<QuickEntry companyId={id} />} />
         <Attachments companyId={id} />
@@ -77,6 +87,21 @@ function LeadView({ id }: { id: string }) {
         </div>
         <DraftsPlaceholder />
       </div>
+      <ConfirmDialog
+        title="Leave without saving?"
+        description="Your unsaved changes will be lost."
+        confirmLabel="Leave"
+        cancelLabel="Stay"
+        open={blocker.status === "blocked"}
+        onOpenChange={(open) => {
+          if (!open && !leaving.current) blocker.reset?.();
+          leaving.current = false;
+        }}
+        onConfirm={() => {
+          leaving.current = true;
+          blocker.proceed?.();
+        }}
+      />
     </div>
   );
 }

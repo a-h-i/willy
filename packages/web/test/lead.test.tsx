@@ -533,12 +533,10 @@ describe("lead page", () => {
     expect(thumb[0]?.style.top).toBe("37.5px");
   });
 
-  test("contacts, drafts and attachments are present and inert", async () => {
+  test("contacts, drafts and attachments are present", async () => {
     renderLead(fakeLead([detail()]));
     const contacts = within(await screen.findByRole("region", { name: "Contacts" }));
-    expect(contacts.getByRole("button", { name: "Next sheet" }).hasAttribute("disabled")).toBe(
-      true,
-    );
+    expect(await contacts.findByText("No contacts yet")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Drafts" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Your attachments" })).toBeTruthy();
   });

@@ -1,3 +1,5 @@
+import type { ContactRole } from "@willy/shared";
+
 /** "5m ago", "2h ago", "3d ago". */
 export function relativeTime(iso: string, now: number) {
   const minutes = Math.max(0, Math.floor((now - Date.parse(iso)) / 60_000));
@@ -45,3 +47,13 @@ export function fileSize(bytes: number): string {
 
 /** A whole number with a space between thousands, "4 000". */
 export const spacedThousands = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+
+/** The words for a contact's role kinds. */
+export const ROLE_LABELS: Record<ContactRole, string> = {
+  founder: "Founder",
+  executive: "Executive",
+  technical: "Technical",
+  sales: "Sales",
+  product: "Product",
+  other: "Other",
+};
