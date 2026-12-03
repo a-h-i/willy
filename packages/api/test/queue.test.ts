@@ -652,6 +652,23 @@ describe("the check at claim", () => {
     expect(await jobRow(id)).toMatchObject({ status: "leased", attempts: 1 });
   });
 
+  test("a step whose company starts its first run while the check runs is handed out", async () => {
+    const [company] = await db
+      .insert(companies)
+      .values({ domain: "loman.example", name: "Loman Brothers" })
+      .returning({ id: companies.id });
+    if (!company) throw new Error("company not created");
+    const id = await queueStep({ node: "pages", companyId: company.id });
+    advance(1);
+    const claimed = await claimChecked(async () => {
+      await db.insert(flowRuns).values({ companyId: company.id, startedAt: t });
+      return false;
+    });
+    expect(claimed.jobs.map((j) => j.id)).toEqual([id]);
+    expect(claimed.skipped).toEqual([]);
+    expect(await jobRow(id)).toMatchObject({ status: "leased", attempts: 1 });
+  });
+
   test("a step left over from a run that began before the claim is skipped", async () => {
     const [company] = await db
       .insert(companies)

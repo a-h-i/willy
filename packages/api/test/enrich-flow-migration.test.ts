@@ -226,7 +226,7 @@ describe("enrich flow migration: marks", () => {
         .select()
         .from(reevaluations)
         .where(eq(reevaluations.companyId, loman.id));
-      expect(lomanMark).toMatchObject({ requested: 3, done: 1, requestedAt: t });
+      expect(lomanMark).toEqual(expect.objectContaining({ requested: 3, done: 1, requestedAt: t }));
       const [biffMark] = await tx
         .select()
         .from(reevaluations)

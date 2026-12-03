@@ -219,7 +219,7 @@ describe("cloud_host from the company's addresses", () => {
 
     expect(changed).toBe(true);
     const [row] = await db.select().from(companies).where(eq(companies.id, loman.id));
-    expect(row).toMatchObject({ mergeSeq: 4, lastEnrichedAt: at(-60) });
+    expect(row).toEqual(expect.objectContaining({ mergeSeq: 4, lastEnrichedAt: at(-60) }));
     expect(await cloudSignals(loman.id)).toHaveLength(1);
   });
 

@@ -40,9 +40,12 @@ function LeadView({ id }: { id: string }) {
     queryKey: ["lead", id],
     refetchOnWindowFocus: pending === null && !sending,
     refetchInterval: (query) => {
+      if (pending !== null || sending) return false;
       const d = query.state.data;
-      const working = (d?.activeFitJobs.length ?? 0) > 0 || d?.evaluationPending === true;
-      return working && pending === null && !sending ? FIT_POLL_MS : false;
+      if ((d?.activeFitJobs.length ?? 0) > 0) return FIT_POLL_MS;
+      if (d?.evaluationPending !== true) return false;
+      if (!d.evaluationRetryAt) return FIT_POLL_MS;
+      return Math.max(Date.parse(d.evaluationRetryAt) - Date.now(), FIT_POLL_MS);
     },
     queryFn: async () => {
       const res = await client.leads[":companyId"].$get({ param: { companyId: id } });
@@ -67,9 +70,6 @@ function LeadView({ id }: { id: string }) {
     <div className="flex flex-col gap-6">
       {lead.isError && <p className="m-0 text-danger-text">Could not refresh the lead.</p>}
       <LeadHeader lead={data} />
-      <p role="status" className="m-0 min-h-5 text-caption text-ink-muted">
-        {data.evaluationPending ? "Re-evaluating with the latest data" : ""}
-      </p>
       <LifecycleBar
         segments={data.lifecycle}
         next={nextStates(data.status)[0]}

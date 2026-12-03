@@ -29,13 +29,22 @@ const renderQueue = (stages?: object, ready?: number, reevaluation?: object) =>
   });
 
 describe("queue", () => {
-  test("shows the re-evaluation backlog line", async () => {
+  const backlogLine = (text: string) =>
+    screen.findByText((_, el) => el?.tagName === "P" && el.textContent === text);
+
+  test("shows the re-evaluation backlog line with the oldest wait as the table shows it, and its time on hover", async () => {
     const oldest = minutesAgo(6);
     renderQueue({}, 45, { waiting: 12, oldestWaitingSince: oldest });
+    const line = await backlogLine("12 companies waiting for re-evaluation · oldest 6 min");
+    const wait = within(line).getByText("6 min");
+    expect(wait.getAttribute("datetime")).toBe(oldest);
+    expect(wait.getAttribute("title")).toBe(entryTime(oldest));
+  });
+
+  test("one company waiting is named in the singular", async () => {
+    renderQueue({}, 45, { waiting: 1, oldestWaitingSince: minutesAgo(0) });
     expect(
-      await screen.findByText(
-        `12 companies waiting for re-evaluation · oldest ${entryTime(oldest)}`,
-      ),
+      await backlogLine("1 company waiting for re-evaluation · oldest under a minute"),
     ).toBeTruthy();
   });
 

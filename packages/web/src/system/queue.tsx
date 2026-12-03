@@ -22,6 +22,8 @@ function waitText(since: string) {
   return `${Math.floor(minutes / 1440)} d`;
 }
 
+const companies = (n: number) => `${n} ${n === 1 ? "company" : "companies"}`;
+
 function StageRows({ name, stage }: { name: string; stage: QueueStage }) {
   const idle = stage.waiting + stage.running === 0;
   return (
@@ -113,9 +115,19 @@ export function Queue() {
       )}
       {data && (
         <p className="m-0 text-caption text-ink-muted">
-          {data.reevaluation.waiting === 0 || !data.reevaluation.oldestWaitingSince
-            ? "No companies waiting for re-evaluation"
-            : `${data.reevaluation.waiting} companies waiting for re-evaluation · oldest ${entryTime(data.reevaluation.oldestWaitingSince)}`}
+          {data.reevaluation.waiting === 0 || !data.reevaluation.oldestWaitingSince ? (
+            "No companies waiting for re-evaluation"
+          ) : (
+            <>
+              {companies(data.reevaluation.waiting)} waiting for re-evaluation · oldest{" "}
+              <time
+                dateTime={data.reevaluation.oldestWaitingSince}
+                title={entryTime(data.reevaluation.oldestWaitingSince)}
+              >
+                {waitText(data.reevaluation.oldestWaitingSince)}
+              </time>
+            </>
+          )}
         </p>
       )}
     </section>

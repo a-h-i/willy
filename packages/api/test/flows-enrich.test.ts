@@ -606,7 +606,9 @@ describe("enrich flow: no completion waits on the company", () => {
       { host: DOMAIN, ip: "3.120.4.5", observedAt: at(1) },
       { host: `www.${DOMAIN}`, ip: "2001:db8::7", observedAt: at(1) },
     ]);
-    expect(await markOf(loman.id)).toMatchObject({ requested: 2, mergeAt: 2, evidenceAt: at(1) });
+    expect(await markOf(loman.id)).toEqual(
+      expect.objectContaining({ requested: 2, mergeAt: 2, evidenceAt: at(1) }),
+    );
   });
 
   test("a pass merges cloud matches while another transaction holds the company's address rows", async () => {

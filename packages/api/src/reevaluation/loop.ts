@@ -71,7 +71,7 @@ export async function reevaluateRound(
   return { passed, failed };
 }
 
-/** Counts a failed pass and sets when the company is next tried: 30 s, doubling per failure, at most an hour. */
+/** Counts a failed pass and sets when a still-outstanding company is next tried: 30 s, doubling per failure, at most an hour. */
 async function backOff(db: Db, companyId: string, now: Date, err: unknown): Promise<void> {
   const doublings = sql`least(${reevaluations.attempts}, ${BACKOFF_MAX_DOUBLINGS})`;
   const wait = sql`least(${BACKOFF_BASE_S} * power(2, ${doublings}), ${BACKOFF_MAX_S})`;
@@ -82,7 +82,7 @@ async function backOff(db: Db, companyId: string, now: Date, err: unknown): Prom
       lastError: errorMessage(err).slice(0, MAX_ERROR),
       retryAt: sql`${now.toISOString()}::timestamptz + ${wait} * interval '1 second'`,
     })
-    .where(eq(reevaluations.companyId, companyId));
+    .where(and(eq(reevaluations.companyId, companyId), outstanding));
 }
 
 /** Runs re-evaluation rounds back to back while they pass companies, sleeping `idleMs` after an idle or failed round, until stopped. */

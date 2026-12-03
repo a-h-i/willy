@@ -192,7 +192,10 @@ export async function getLead(db: Db, companyId: string, now: Date): Promise<Lea
         .where(eq(leads.companyId, companyId)),
     ),
     db
-      .select({ pending: sql<boolean>`${reevaluations.done} < ${reevaluations.requested}` })
+      .select({
+        pending: sql<boolean>`${reevaluations.done} < ${reevaluations.requested}`,
+        retryAt: reevaluations.retryAt,
+      })
       .from(reevaluations)
       .where(eq(reevaluations.companyId, companyId)),
   ]);
@@ -284,6 +287,10 @@ export async function getLead(db: Db, companyId: string, now: Date): Promise<Lea
     flagCounts: Object.fromEntries(flagRows.map((f) => [f.type, f.n])),
     activeFitJobs: [...new Set(jobSlugs)].sort(),
     evaluationPending: pending?.pending ?? false,
+    evaluationRetryAt:
+      pending?.pending && pending.retryAt && pending.retryAt > now
+        ? pending.retryAt.toISOString()
+        : null,
   };
 }
 

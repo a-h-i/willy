@@ -209,6 +209,7 @@ const biffDetail = {
   flagCounts: {},
   activeFitJobs: [],
   evaluationPending: false,
+  evaluationRetryAt: null,
 };
 
 /** The client with a lead detail and its empty log. */

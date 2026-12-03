@@ -33,6 +33,10 @@ A fresh database has no accounts. The API logs a setup link (`no users yet: fini
 
 To browse without running jobs (and without loading a local LLM), start only Postgres, the object store, NATS, the API, the background worker and the dashboard with `bun run server`; start the worker separately with `bun run worker` when you want it, from the repository root so it reads `.env.local`.
 
+### Upgrading
+
+The API applies its database migrations when it starts. To upgrade, stop the old API before you start the new one: an old API still serving while the migration runs can write what the new schema no longer expects, and two APIs starting together run the same migration twice. Workers can keep running while the API is replaced.
+
 ## Configuration
 
 The worker reads these environment variables:

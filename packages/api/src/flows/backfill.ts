@@ -61,11 +61,12 @@ export async function backfillRuns(
           .select({ id: companies.id, domain: companies.domain, name: companies.name })
           .from(companies)
           .where(and(eq(companies.id, id), unstarted));
-        if (!company || !(await startFacts(tx, company, now))) return false;
-        await tx
-          .update(flowResults)
-          .set({ landedAt: now })
-          .where(and(eq(flowResults.companyId, company.id), eq(flowResults.node, "site")));
+        if (!company) return false;
+        // Lock order: company, then the site result, then the run, as a crawl stores site before it starts the run.
+        const site = and(eq(flowResults.companyId, company.id), eq(flowResults.node, "site"));
+        await tx.select({ node: flowResults.node }).from(flowResults).where(site).for("update");
+        if (!(await startFacts(tx, company, now))) return false;
+        await tx.update(flowResults).set({ landedAt: now }).where(site);
         await queueFactsSteps(tx, company, now, ctx, BACKFILL_PRIORITY);
         await queuePostsSteps(tx, company, now, BACKFILL_PRIORITY);
         await requestReevaluation(tx, company.id, now, { merge: true, logger });

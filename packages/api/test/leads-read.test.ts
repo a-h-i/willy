@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { type FitSnapshotV2, type Rule, type Service, type Signal, signalKey } from "@willy/shared";
+import { silentLogger } from "@willy/shared/log";
 import { and, eq, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import {
@@ -9,19 +10,27 @@ import {
   jobs,
   leadEntries,
   leads,
-  reevaluations,
   ruleResults,
   services,
   signalFirstSeen,
   signalFlags,
   signals,
 } from "../src/db/schema";
+import { noIssues } from "../src/issues/record";
 import { setFlag } from "../src/leads/actions";
 import { getLead, leadContext } from "../src/leads/read";
 import { refreshLead } from "../src/leads/refresh";
+import { reevaluateRound } from "../src/reevaluation/loop";
 import { requestReevaluation } from "../src/reevaluation/mark";
 import { evaluateCompany, evaluationInputs } from "../src/rules/evaluate";
-import { ACTIVATED_AT, insertFit as fixtureFit, resetDb, seedUser, testDb } from "./helpers";
+import {
+  ACTIVATED_AT,
+  drainReevaluations,
+  insertFit as fixtureFit,
+  resetDb,
+  seedUser,
+  testDb,
+} from "./helpers";
 
 let db: Db;
 const now = new Date("2026-12-01T10:00:00Z");
@@ -736,7 +745,24 @@ describe("leadContext", () => {
     expect((await getLead(db, c.id, now))?.evaluationPending).toBe(false);
     await db.transaction((tx) => requestReevaluation(tx, c.id, now));
     expect((await getLead(db, c.id, now))?.evaluationPending).toBe(true);
-    await db.update(reevaluations).set({ done: 1 }).where(eq(reevaluations.companyId, c.id));
+    expect(await drainReevaluations(db, now)).toBe(1);
     expect((await getLead(db, c.id, now))?.evaluationPending).toBe(false);
+  });
+  test("a lead whose pass failed shows when it is retried, and no retry once that time has come", async () => {
+    const c = await company("retry.example");
+    await db.transaction((tx) => requestReevaluation(tx, c.id, now));
+    const failing = async () => {
+      throw new Error("pass broke");
+    };
+    await reevaluateRound(db, now, { logger: silentLogger, issues: noIssues }, failing);
+
+    expect(await getLead(db, c.id, now)).toMatchObject({
+      evaluationPending: true,
+      evaluationRetryAt: "2026-12-01T10:00:30.000Z",
+    });
+    expect(await getLead(db, c.id, new Date(now.getTime() + 30_000))).toMatchObject({
+      evaluationPending: true,
+      evaluationRetryAt: null,
+    });
   });
 });

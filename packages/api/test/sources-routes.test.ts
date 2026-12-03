@@ -1,12 +1,14 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { DEFAULT_FILTERS, type SourceView, TENDER_SELECTION_DEFAULT } from "@willy/shared";
 import { eq } from "drizzle-orm";
+import { lockCompany } from "../src/companies/lock";
 import type { Db } from "../src/db/client";
-import { jobs, sourceRuns, sources } from "../src/db/schema";
+import { companies, jobs, sourceRuns, sources } from "../src/db/schema";
 import { enqueue } from "../src/jobs/queue";
+import { deleteSource } from "../src/sources/repo";
 import { seedSources } from "../src/sources/seed";
 import { createWorkerToken } from "../src/workers/tokens";
-import { claimFor, testApp } from "./helpers";
+import { claimFor, lockWaits, testApp } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
@@ -281,6 +283,47 @@ describe("source routes", () => {
       merged: 0,
       dropReasons: { blocklisted: 2 },
     });
+  });
+
+  test("deleting a source while another source's run merges the same companies does not deadlock", async () => {
+    const eu = (await list()).find((s) => s.kind === "list") as SourceView;
+    const [run] = await db
+      .insert(sourceRuns)
+      .values({ sourceId: eu.id })
+      .returning({ id: sourceRuns.id });
+    // Byte order puts a-z.com first; en_US collation puts ab.com first.
+    const rows = await db
+      .insert(companies)
+      .values(
+        ["ab.com", "a-z.com"].map((domain) => ({ domain, name: domain, sourceRunId: run?.id })),
+      )
+      .returning({ id: companies.id, domain: companies.domain });
+    const idOf = (domain: string) => rows.find((r) => r.domain === domain)?.id as string;
+
+    let second = () => {};
+    const proceed = new Promise<void>((resolve) => {
+      second = resolve;
+    });
+    let firstHeld = () => {};
+    const held = new Promise<void>((resolve) => {
+      firstHeld = resolve;
+    });
+    // Another source's run locks the shared companies in byte order.
+    const merging = db.transaction(async (tx) => {
+      await lockCompany(tx, idOf("a-z.com"));
+      firstHeld();
+      await proceed;
+      await lockCompany(tx, idOf("ab.com"));
+    });
+    await held;
+    const deleting = deleteSource(db, eu.id);
+    await lockWaits(db, 1, deleting);
+    second();
+
+    expect(await Promise.allSettled([merging, deleting])).toEqual([
+      { status: "fulfilled", value: undefined },
+      { status: "fulfilled", value: "deleted" },
+    ]);
   });
 
   test("the blocklist is replaced, normalised and deduplicated", async () => {

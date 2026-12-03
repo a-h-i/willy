@@ -8,7 +8,7 @@ import {
   SourceViewSchema,
   type UpdateSource,
 } from "@willy/shared";
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { companies, companySources, jobs, sourceRuns, sources } from "../db/schema";
 import { type DbOrTx, enqueue } from "../jobs/queue";
@@ -188,13 +188,13 @@ export async function deleteSource(db: Db, id: string): Promise<"missing" | "see
   if (row.kind !== "list") return "seeded";
   await db.transaction(async (tx) => {
     await tx.select({ id: sources.id }).from(sources).where(eq(sources.id, id)).for("update");
-    // Domain order matches the source_run applier for the companies the cascade unlinks.
+    // Lock order: source row, then its companies by domain in byte order (COLLATE "C"), as the source_run applier does.
     await tx
       .select({ id: companies.id })
       .from(companies)
       .innerJoin(sourceRuns, eq(sourceRuns.id, companies.sourceRunId))
       .where(eq(sourceRuns.sourceId, id))
-      .orderBy(asc(companies.domain))
+      .orderBy(sql`${companies.domain} COLLATE "C"`)
       .for("no key update", { of: companies });
     const linked = await tx
       .select({ id: companySources.companyId })

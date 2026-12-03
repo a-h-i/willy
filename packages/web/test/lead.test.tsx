@@ -1,6 +1,7 @@
 import { describe, expect, jest, mock, test } from "bun:test";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { entryTime } from "../src/format";
 import { reply } from "./helpers";
 import {
   AT,
@@ -581,6 +582,27 @@ describe("lead page", () => {
       await advance(15_000);
       expect(fake.leads[":companyId"].$get).toHaveBeenCalledTimes(2);
       expect(screen.queryByText("Re-evaluating with the latest data")).toBeNull();
+    });
+  });
+
+  test("a re-evaluation waiting out a failure says when it is retried and is fetched again only then", async () => {
+    await withFakeTimers(async (advance) => {
+      const retryAt = new Date(Date.now() + 60_000).toISOString();
+      const fake = fakeLead([
+        detail({ activeFitJobs: [], evaluationPending: true, evaluationRetryAt: retryAt }),
+        detail({ activeFitJobs: [], evaluationPending: false }),
+      ]);
+      renderLead(fake);
+      await screen.findByRole("region", { name: "Lead header" });
+      expect(
+        screen.getByText(`Re-evaluation failed; retrying at ${entryTime(retryAt)}`),
+      ).toBeTruthy();
+      expect(screen.queryByText("Re-evaluating with the latest data")).toBeNull();
+      await advance(15_000);
+      expect(fake.leads[":companyId"].$get).toHaveBeenCalledTimes(1);
+      await advance(50_000);
+      await waitFor(() => expect(fake.leads[":companyId"].$get).toHaveBeenCalledTimes(2));
+      expect(screen.queryByText(/Re-evaluation failed/)).toBeNull();
     });
   });
 

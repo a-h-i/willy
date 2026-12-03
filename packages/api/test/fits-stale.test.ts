@@ -10,6 +10,7 @@ import { putResult } from "../src/flows/results";
 import { noIssues } from "../src/issues/record";
 import { requalifyLead } from "../src/leads/actions";
 import { transitionLead } from "../src/leads/lifecycle";
+import { enqueueFit } from "../src/qualify/enqueue";
 import { sweepSettledFits } from "../src/qualify/sweep";
 import { requestReevaluation } from "../src/reevaluation/mark";
 import { reevaluateCompany } from "../src/reevaluation/pass";
@@ -22,10 +23,12 @@ import {
   drainReevaluations,
   heldTransaction,
   insertFit,
+  lockWaiters,
   lockWaits,
   resetDb,
   seedUser,
   testDb,
+  untilApplying,
 } from "./helpers";
 
 let db: Db;
@@ -471,6 +474,66 @@ describe("stale fits", () => {
     expect((await currentFit(biff.id))?.staleAt).toBeNull();
     await drainReevaluations(db, at(20 * MINUTE));
     expect((await currentFit(biff.id))?.staleAt).toEqual(at(20 * MINUTE));
+  });
+
+  test("a pass whose stale mark waits on a landing's superseded fit leaves the new fit to the next pass", async () => {
+    const loman = await enrichedCompany();
+    await sweep(t);
+    await runFit(t);
+    await db.transaction((tx) =>
+      enqueueFit(tx, loman.id, mail, at(MINUTE), {
+        priority: 30,
+        expedite: false,
+        trigger: "requalified",
+      }),
+    );
+    const job = await claimFit(at(MINUTE));
+    await store(loman, 85, at(10 * MINUTE));
+
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let applied = () => {};
+    const holding = new Promise<void>((resolve) => {
+      applied = resolve;
+    });
+    // The landing holds its superseded predecessor and its new fit until released.
+    const landing = completeJob(
+      db,
+      job,
+      {
+        output: {
+          rationale: [{ text: "Uses Google mail.", citations: ["s1"] }],
+          disqualifiers: [],
+          score: 72,
+        },
+      },
+      {
+        now: at(20 * MINUTE),
+        afterApply: async () => {
+          applied();
+          await gate;
+        },
+      },
+    );
+    await untilApplying(holding, landing);
+    const passing = db.transaction(async (tx) => {
+      await lockCompany(tx, loman.id);
+      await reevaluateCompany(tx, loman.id, at(20 * MINUTE), ctx);
+    });
+    try {
+      await lockWaits(db, 1, passing);
+      expect(await lockWaiters(db)).toEqual([expect.stringContaining('update "fits"')]);
+    } finally {
+      release();
+    }
+
+    expect(await landing).toBe("ok");
+    await passing;
+    expect((await currentFit(loman.id))?.staleAt).toBeNull();
+    await drainReevaluations(db, at(30 * MINUTE));
+    expect((await currentFit(loman.id))?.staleAt).toEqual(at(30 * MINUTE));
   });
 
   test("a fit leased across a changed merge is stale after the pass and is redone by the next sweep", async () => {

@@ -144,6 +144,7 @@ export const detail = (overrides: Record<string, unknown> = {}) => ({
   flagCounts: { hosting: 2 },
   activeFitJobs: [],
   evaluationPending: false,
+  evaluationRetryAt: null,
   ...overrides,
 });
 

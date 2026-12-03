@@ -129,7 +129,9 @@ describe("the mark and the pass", () => {
 
     await pass(loman.id, at(2), landing);
 
-    expect(await markRow(loman.id)).toMatchObject({ requested: 2, done: 1, requestedAt: at(2) });
+    expect(await markRow(loman.id)).toEqual(
+      expect.objectContaining({ requested: 2, done: 1, requestedAt: at(2) }),
+    );
   });
 
   test("a pass runs the merge step only when a merge mark landed since the last pass", async () => {
@@ -178,7 +180,9 @@ describe("the mark and the pass", () => {
     await held.done;
     await marking;
 
-    expect(await markRow(loman.id)).toMatchObject({ requested: 2, done: 1, requestedAt: at(2) });
+    expect(await markRow(loman.id)).toEqual(
+      expect.objectContaining({ requested: 2, done: 1, requestedAt: at(2) }),
+    );
     expect(await round(at(3))).toEqual({ passed: 1, failed: 0 });
     expect(await markRow(loman.id)).toMatchObject({ requested: 2, done: 2 });
   });
@@ -527,6 +531,46 @@ describe("the loop", () => {
     });
   });
 
+  test("a failed pass leaves no backoff on a company an inline pass settled before the backoff was written", async () => {
+    const loman = await createCompany();
+    await mark(loman.id, t);
+    let settle = () => {};
+    const settling = new Promise<void>((resolve) => {
+      settle = resolve;
+    });
+    let rowHeld = () => {};
+    const held = new Promise<void>((resolve) => {
+      rowHeld = resolve;
+    });
+    // Holding the mark row parks the backoff; the same transaction then settles the company as an inline pass does.
+    const inline = db.transaction(async (tx) => {
+      await tx
+        .select()
+        .from(reevaluations)
+        .where(eq(reevaluations.companyId, loman.id))
+        .for("update");
+      rowHeld();
+      await settling;
+      await lockCompany(tx, loman.id);
+      await reevaluateCompany(tx, loman.id, at(1), ctx);
+    });
+    await held;
+    const failing = round(at(1), failingFor(loman.id));
+    await lockWaits(db, 1, failing);
+    settle();
+    await inline;
+
+    expect(await failing).toEqual({ passed: 0, failed: 1 });
+    expect(await markRow(loman.id)).toMatchObject({
+      done: 1,
+      attempts: 0,
+      retryAt: null,
+      lastError: null,
+    });
+    await mark(loman.id, at(2));
+    expect(await round(at(3))).toEqual({ passed: 1, failed: 0 });
+  });
+
   test("a company past a thousand failures still waits an hour", async () => {
     const biff = await createCompany("biff.example");
     await mark(biff.id, t);
@@ -537,7 +581,9 @@ describe("the loop", () => {
 
     expect(await round(t, failingFor(biff.id))).toEqual({ passed: 0, failed: 1 });
 
-    expect(await markRow(biff.id)).toMatchObject({ attempts: 1_101, retryAt: at(3_600) });
+    expect(await markRow(biff.id)).toEqual(
+      expect.objectContaining({ attempts: 1_101, retryAt: at(3_600) }),
+    );
   });
 
   test("a backoff that cannot be written does not stop the round", async () => {

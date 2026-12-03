@@ -233,6 +233,8 @@ export const LeadDetailSchema = z.object({
   flagCounts: z.record(z.string(), z.number().int()),
   activeFitJobs: z.array(z.string()),
   evaluationPending: z.boolean(),
+  /** When a failed re-evaluation is next tried; null unless one is waiting out its backoff. */
+  evaluationRetryAt: z.iso.datetime().nullable(),
 });
 export type LeadDetail = z.infer<typeof LeadDetailSchema>;
 

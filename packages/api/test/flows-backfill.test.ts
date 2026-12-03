@@ -306,6 +306,28 @@ describe("backfill: facts runs for companies enriched before them", () => {
       .where(eq(companyPages.companyId, loman.id));
     expect(site?.url).toBe(ABOUT);
   }, 15_000);
+  test("a crawl landing site while the backfill starts the same company's run does not deadlock", async () => {
+    const loman = await enrichedCompany("loman.example");
+    await db
+      .insert(flowResults)
+      .values({ companyId: loman.id, node: "site", data: {}, landedAt: at(-60) });
+    const pages = await claimPages("loman.example", at(1));
+    // The gate's uncommitted subdomains step parks the crawl after it stored site, before it starts the run.
+    const gate = await heldTransaction(db, (tx) =>
+      enqueueStep(tx, loman, "enrich_subdomains", "enrich_subdomains", { domain: loman.domain }, t),
+    );
+    const pagesDone = completeJob(db, pages, pagesResult([FULL]), { now: at(1) });
+    await lockWaits(db, 1, pagesDone);
+
+    const backfill = backfillRuns(db, t, 10);
+    await lockWaits(db, 2, backfill);
+    gate.release();
+    await gate.done;
+
+    expect(await pagesDone).toBe("ok");
+    expect(await backfill).toEqual({ started: 0, failed: 0, remaining: 0 });
+    expect(await runStart(loman.id)).toEqual(at(1));
+  }, 15_000);
 });
 
 describe("backfill: the command line", () => {
