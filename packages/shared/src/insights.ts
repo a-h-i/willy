@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ServiceSlugSchema } from "./services";
 
 export const InsightsPeriodSchema = z.enum(["30d", "90d", "12m", "all"]);
 export type InsightsPeriod = z.infer<typeof InsightsPeriodSchema>;
@@ -25,5 +26,29 @@ export const SourceRowSchema = z.object({
 });
 export type SourceRow = z.infer<typeof SourceRowSchema>;
 
-export const InsightsSchema = z.object({ sources: z.array(SourceRowSchema) });
+export const ServiceRowSchema = z.object({
+  serviceId: z.uuid(),
+  slug: ServiceSlugSchema,
+  name: z.string(),
+  ready: z.number().int(),
+  contacted: z.number().int(),
+  replied: z.number().int(),
+  talking: z.number().int(),
+  won: z.number().int(),
+  wonPitched: z.number().int(),
+  lost: z.number().int(),
+  toClose: MedianSchema,
+});
+export type ServiceRow = z.infer<typeof ServiceRowSchema>;
+
+export const ServicesSectionSchema = z.object({
+  rows: z.array(ServiceRowSchema),
+  unlistedWon: z.number().int(),
+});
+export type ServicesSection = z.infer<typeof ServicesSectionSchema>;
+
+export const InsightsSchema = z.object({
+  sources: z.array(SourceRowSchema),
+  services: ServicesSectionSchema,
+});
 export type Insights = z.infer<typeof InsightsSchema>;

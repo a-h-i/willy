@@ -2,6 +2,7 @@ import { createRoute, z } from "@hono/zod-openapi";
 import { DEFAULT_INSIGHTS_PERIOD, InsightsPeriodSchema, InsightsSchema } from "@willy/shared";
 import type { Db } from "../db/client";
 import { invalidRequestResponse, newRouter } from "../http";
+import { readServices } from "./services";
 import { readSources } from "./sources";
 
 const insightsRoute = createRoute({
@@ -12,7 +13,7 @@ const insightsRoute = createRoute({
   },
   responses: {
     200: {
-      description: "Cohort funnels of the period, per source",
+      description: "Cohort funnels of the period, per source and per service",
       content: { "application/json": { schema: InsightsSchema } },
     },
     400: invalidRequestResponse,
@@ -23,6 +24,14 @@ const insightsRoute = createRoute({
 export function insightRoutes(db: Db, now: () => Date = () => new Date()) {
   return newRouter().openapi(insightsRoute, async (c) => {
     const { period } = c.req.valid("query");
-    return c.json({ sources: await readSources(db, period, now()) }, 200);
+    const at = now();
+    const insights = await db.transaction(
+      async (tx) => ({
+        sources: await readSources(tx, period, at),
+        services: await readServices(tx, period, at),
+      }),
+      { isolationLevel: "repeatable read", accessMode: "read only" },
+    );
+    return c.json(insights, 200);
   });
 }
