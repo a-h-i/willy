@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import type { Rule } from "@willy/shared";
+import { type Rule, type Signal, signalKey } from "@willy/shared";
 import { silentLogger } from "@willy/shared/log";
 import { eq, sql } from "drizzle-orm";
 import { lockCompany } from "../src/companies/lock";
@@ -13,6 +13,7 @@ import {
   ruleResults,
   services,
   signalFirstSeen,
+  signalFlags,
   signals,
 } from "../src/db/schema";
 import { putResult } from "../src/flows/results";
@@ -26,6 +27,7 @@ import {
   ACTIVATED_AT,
   captureLogs,
   drainReevaluations,
+  expectOneCurrentFit,
   heldTransaction,
   insertFit,
   lockWaits,
@@ -353,6 +355,112 @@ describe("stale fits in the pass", () => {
     await pass(loman.id, at(1));
 
     expect(await staleOf(fit.id)).toBeNull();
+  });
+});
+
+describe("flags in the pass", () => {
+  const MX: Signal = {
+    step: "dns",
+    type: "mx_provider",
+    value: { provider: "Google" },
+    url: "https://loman.example",
+    strength: "medium",
+    observedAt: "2026-12-01T08:00:00.000Z",
+  };
+  const MX_KEY = signalKey(MX);
+  /** The key of a post retention already deleted, with its flag. */
+  const GONE_KEY = "post:https://loman.example/blog/old";
+
+  /** A company with an MX signal, flagged when `flag`, and a current fit citing MX and a deleted post whose snapshot lists `flagged`. */
+  async function fitted(flagged: string[], flag: boolean) {
+    const serviceId = await createService();
+    const loman = await createCompany();
+    await db.insert(signals).values({
+      companyId: loman.id,
+      step: MX.step,
+      type: MX.type,
+      value: MX.value,
+      url: MX.url,
+      strength: MX.strength,
+      observedAt: new Date(MX.observedAt),
+      key: MX_KEY,
+    });
+    if (flag) {
+      await db
+        .insert(signalFlags)
+        .values({ companyId: loman.id, signalKey: MX_KEY, signalType: MX.type, createdAt: t });
+    }
+    const rationale = [{ text: "Google mail, and a post.", citationKeys: [MX_KEY, GONE_KEY] }];
+    const fit = await insertFit(
+      db,
+      { companyId: loman.id, serviceId, rationale, createdAt: t, mergeSeq: 0 },
+      { flagged },
+    );
+    await mark(loman.id, t);
+    return { loman, serviceId, fit };
+  }
+
+  test("a pass copies a current fit whose snapshot misses a live flag on a key it cites, as signal_flagged", async () => {
+    const { loman, serviceId, fit } = await fitted([], true);
+
+    await drainReevaluations(db, at(1));
+
+    const [copy, previous] = await expectOneCurrentFit(db, loman.id, serviceId);
+    expect(previous?.id).toBe(fit.id);
+    expect(copy).toMatchObject({ score: fit.score, mergeSeq: 0 });
+    expect(copy?.createdAt).toEqual(at(1));
+    expect(copy?.snapshot).toMatchObject({
+      trigger: "signal_flagged",
+      jobId: null,
+      flagged: [MX_KEY],
+    });
+  });
+
+  test("a pass copies a fit whose snapshot lists a key no longer flagged, as signal_unflagged", async () => {
+    const { loman, serviceId } = await fitted([MX_KEY], false);
+
+    await drainReevaluations(db, at(1));
+
+    const [copy] = await expectOneCurrentFit(db, loman.id, serviceId);
+    expect(copy?.snapshot).toMatchObject({ trigger: "signal_unflagged", flagged: [] });
+  });
+
+  test("a pass changes no fit whose snapshot already holds the live flags", async () => {
+    const { loman, serviceId } = await fitted([MX_KEY], true);
+
+    await drainReevaluations(db, at(1));
+
+    expect(await expectOneCurrentFit(db, loman.id, serviceId)).toHaveLength(1);
+  });
+
+  test("a flag removed by retention stays in the copy's flagged set", async () => {
+    const { loman, serviceId } = await fitted([GONE_KEY], true);
+
+    await drainReevaluations(db, at(1));
+
+    const [copy] = await expectOneCurrentFit(db, loman.id, serviceId);
+    expect(copy?.snapshot.flagged.toSorted()).toEqual([GONE_KEY, MX_KEY].toSorted());
+  });
+
+  test("a pass leaves a fit alone whose only flagged key lost its signal and flag to retention", async () => {
+    const { loman, serviceId } = await fitted([GONE_KEY], false);
+
+    await drainReevaluations(db, at(1));
+
+    expect(await expectOneCurrentFit(db, loman.id, serviceId)).toHaveLength(1);
+  });
+
+  test("a pass's flag copy of a fit it marks stale keeps the stale mark and merge_seq", async () => {
+    const { loman, serviceId } = await fitted([], true);
+    await db.update(companies).set({ mergeSeq: 1 }).where(eq(companies.id, loman.id));
+
+    await drainReevaluations(db, at(1));
+
+    const [copy, previous] = await expectOneCurrentFit(db, loman.id, serviceId);
+    expect(previous?.staleAt).toEqual(at(1));
+    expect(copy?.staleAt).toEqual(at(1));
+    expect(copy?.mergeSeq).toBe(0);
+    expect(copy?.snapshot.flagged).toEqual([MX_KEY]);
   });
 });
 

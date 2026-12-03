@@ -30,7 +30,7 @@ export function buildSnapshot(input: {
   jobId: string;
   gate: FitGate;
   session: { buildVersion: string };
-  flags: Set<string>;
+  flags: ReadonlySet<string>;
   fit: { rationale: Cites[]; disqualifiers: Cites[]; ratings: Cites[] | null };
   apiBuild: string;
 }): FitSnapshotV2 {

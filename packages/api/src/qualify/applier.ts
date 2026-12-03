@@ -6,23 +6,20 @@ import {
   JOBS,
   normaliseRatings,
 } from "@willy/shared";
-import { and, eq, isNull, sql } from "drizzle-orm";
-import { lockCompany } from "../companies/lock";
+import { and, eq } from "drizzle-orm";
 import { buildVersion } from "../config";
 import {
   type CitationSnapshot,
-  companies,
   type FitRatingRow,
   type FitSentence,
-  fits,
   ruleResults,
   services,
-  signalFlags,
   workerSessions,
 } from "../db/schema";
-import type { AppliedJob } from "../jobs/appliers";
+import type { AppliedJob, ApplyContext } from "../jobs/appliers";
 import type { Tx } from "../jobs/queue";
-import { refreshLead } from "../leads/refresh";
+import { requestReevaluation } from "../reevaluation/mark";
+import { writeCurrentFit } from "./current-fit";
 import { readGate } from "./enqueue";
 import type { PreparedFit } from "./prepare";
 import { buildSnapshot } from "./snapshot";
@@ -64,8 +61,13 @@ function scoreOf(output: FitOutputV3): { score: number; rated: FitRating[] | nul
   return { score: fitScore(rated.map((r) => r.evidence)), rated };
 }
 
-/** Stores the fit with its snapshot as the current one for its company and service, stale when the facts changed since its dossier, keeping the previous one as superseded history and never dated before it, and refreshes the lead's rank; throws without a prepared completion or a completing worker session. */
-export async function applyQualifyFit(tx: Tx, job: AppliedJob, now: Date): Promise<void> {
+/** Stores the fit with its snapshot as the current one for its company and service, judged on the payload's merge, keeping the previous one as superseded history, then asks for a re-evaluation; throws without a prepared completion or a completing worker session. Locks in order: the job row (by `complete()`), the service key share, the previous fit row, the mark row. */
+export async function applyQualifyFit(
+  tx: Tx,
+  job: AppliedJob,
+  now: Date,
+  ctx: ApplyContext,
+): Promise<void> {
   const payload = JOBS.qualify_fit.payload.parse(job.payload);
   const prepared = job.prepared as PreparedFit | undefined;
   if (!prepared) throw new Error(`job ${job.id}: a fit lands only from a prepared completion`);
@@ -77,17 +79,12 @@ export async function applyQualifyFit(tx: Tx, job: AppliedJob, now: Date): Promi
         .where(eq(workerSessions.id, job.sessionId))
     : [];
   if (!session) throw new Error(`job ${job.id}: a fit completes only under a worker session`);
-  if (!(await lockCompany(tx, payload.companyId))) return;
-  const [company] = await tx
-    .select({ id: companies.id, mergeSeq: companies.mergeSeq })
-    .from(companies)
-    .where(eq(companies.id, payload.companyId));
-  if (!company) return;
+  const { companyId, serviceId } = payload;
   // The service is key-share locked before any fit row, the order a service delete cascades in.
   const [service] = await tx
     .select({ id: services.id })
     .from(services)
-    .where(eq(services.id, payload.serviceId))
+    .where(eq(services.id, serviceId))
     .for("key share");
   if (!service) return;
 
@@ -119,39 +116,11 @@ export async function applyQualifyFit(tx: Tx, job: AppliedJob, now: Date): Promi
   const [rules] = await tx
     .select({ score: ruleResults.score })
     .from(ruleResults)
-    .where(
-      and(eq(ruleResults.companyId, company.id), eq(ruleResults.serviceId, payload.serviceId)),
-    );
-  const gate = payload.gate ?? (await readGate(tx, company.id, payload.serviceId));
+    .where(and(eq(ruleResults.companyId, companyId), eq(ruleResults.serviceId, serviceId)));
+  const gate = payload.gate ?? (await readGate(tx, companyId, serviceId));
   if (!gate) return;
-  const flags = await tx
-    .select({ key: signalFlags.signalKey })
-    .from(signalFlags)
-    .where(eq(signalFlags.companyId, company.id));
-  const snapshot = buildSnapshot({
-    payload,
-    prepared,
-    jobId: job.id,
-    gate,
-    session,
-    flags: new Set(flags.map((f) => f.key)),
-    fit: { rationale, disqualifiers, ratings },
-    apiBuild: buildVersion(),
-  });
-  const current = and(
-    eq(fits.companyId, company.id),
-    eq(fits.serviceId, payload.serviceId),
-    isNull(fits.supersededAt),
-  );
-  const [previous] = await tx
-    .update(fits)
-    .set({ supersededAt: sql`greatest(${now.toISOString()}::timestamptz, ${fits.createdAt})` })
-    .where(current)
-    .returning({ at: sql<string>`${fits.supersededAt}::text` });
-  const at = sql`${previous?.at ?? now.toISOString()}::timestamptz`;
-  await tx.insert(fits).values({
-    companyId: company.id,
-    serviceId: payload.serviceId,
+  const apiBuild = buildVersion();
+  await writeCurrentFit(tx, { companyId, serviceId }, now, (_previous, flags) => ({
     score,
     rationale,
     disqualifiers,
@@ -162,10 +131,18 @@ export async function applyQualifyFit(tx: Tx, job: AppliedJob, now: Date): Promi
     model: prepared.llm.model,
     fragments: prepared.llm.fragments,
     promptVersion: prepared.llm.promptVersion,
-    createdAt: at,
-    staleAt: company.mergeSeq > (payload.mergeSeq ?? company.mergeSeq) ? at : null,
+    staleAt: null,
     mergeSeq: payload.mergeSeq ?? null,
-    snapshot,
-  });
-  await refreshLead(tx, company.id, now);
+    snapshot: buildSnapshot({
+      payload,
+      prepared,
+      jobId: job.id,
+      gate,
+      session,
+      flags,
+      fit: { rationale, disqualifiers, ratings },
+      apiBuild,
+    }),
+  }));
+  await requestReevaluation(tx, companyId, now, { logger: ctx.logger });
 }

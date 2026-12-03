@@ -8,6 +8,7 @@ import {
   signalKey,
 } from "@willy/shared";
 import { and, desc, eq, isNotNull, sql } from "drizzle-orm";
+import { lockCompany } from "../src/companies/lock";
 import { buildVersion } from "../src/config";
 import type { Db } from "../src/db/client";
 import {
@@ -31,11 +32,14 @@ import {
   ACTIVATED_AT,
   claimFor,
   completeJob,
+  drainReevaluations,
   heldTransaction,
   insertFit,
+  lockWaiters,
   lockWaits,
   resetDb,
   testDb,
+  untilApplying,
 } from "./helpers";
 
 let db: Db;
@@ -483,37 +487,7 @@ describe("flags racing fits", () => {
     expect(rows[0]?.snapshot.flagged).toEqual([MX_KEY]);
   });
 
-  test("a fit completing while a flag holds the company lock ends as the current fit, after the flag's copy", async () => {
-    const web = await createService("web");
-    const c = await company();
-    await landFit(c, web);
-    const job = await leaseFit(c, web, later(1));
-    const flag = await heldTransaction(db, async (tx) => {
-      await tx.select().from(companies).where(eq(companies.id, c)).for("update");
-      await tx.insert(signalFlags).values({
-        companyId: c,
-        signalKey: MX_KEY,
-        signalType: "mx_provider",
-        createdAt: later(3),
-      });
-      await reflagFits(tx, c, MX_KEY, true, later(3), buildVersion());
-    });
-
-    const completion = completeFit(job, later(2));
-    await lockWaits(db, 1, completion);
-    flag.release();
-    await flag.done;
-    await completion;
-
-    const rows = await expectOrderedHistory(c, web);
-    expect(rows.map((r) => r.snapshot.trigger)).toEqual(["first", "signal_flagged", "first"]);
-    expect(rows[0]?.snapshot.jobId).toBe(job.id);
-    expect(rows[0]?.snapshot.flagged).toEqual([MX_KEY]);
-    expect(rows[0]?.createdAt).toEqual(later(3));
-    expect(rows[1]?.supersededAt).toEqual(later(3));
-  });
-
-  test("a stale fit landing after a flag's copy is stale from its own creation", async () => {
+  test("a fit judged on an older merge landing after a flag's copy is stale after the pass, never before its own creation", async () => {
     const web = await createService("web");
     const c = await company();
     await landFit(c, web);
@@ -525,10 +499,162 @@ describe("flags racing fits", () => {
       .where(eq(companies.id, c));
 
     await completeFit(job, later(2));
+    await drainReevaluations(db, later(4));
 
     const [current] = await expectOrderedHistory(c, web);
+    expect(current?.snapshot.jobId).toBe(job.id);
     expect(current?.createdAt).toEqual(later(3));
-    expect(current?.staleAt).toEqual(later(3));
+    expect(current?.staleAt).toEqual(later(4));
+  });
+
+  test("a fit completing while a flag holds the company lock waits on the fit row, not the company, and ends as the current fit after the flag's copy", async () => {
+    const web = await createService("web");
+    const c = await company();
+    await landFit(c, web);
+    const job = await leaseFit(c, web, later(1));
+    const flag = await heldTransaction(db, async (tx) => {
+      await lockCompany(tx, c);
+      await tx.insert(signalFlags).values({
+        companyId: c,
+        signalKey: MX_KEY,
+        signalType: "mx_provider",
+        createdAt: later(3),
+      });
+      await reflagFits(tx, c, MX_KEY, true, later(3), buildVersion());
+    });
+
+    const completion = completeFit(job, later(2));
+    let waiters: string[] = [];
+    try {
+      await lockWaits(db, 1, completion);
+      waiters = await lockWaiters(db);
+    } finally {
+      flag.release();
+    }
+    await flag.done;
+    await completion;
+
+    expect(waiters).toEqual([expect.stringMatching(/^update "fits"/)]);
+
+    const rows = await expectOrderedHistory(c, web);
+    expect(rows.map((r) => r.snapshot.trigger)).toEqual(["first", "signal_flagged", "first"]);
+    expect(rows[0]?.snapshot.jobId).toBe(job.id);
+    expect(rows[0]?.snapshot.flagged).toEqual([MX_KEY]);
+    expect(rows[0]?.createdAt).toEqual(later(3));
+    expect(rows[1]?.supersededAt).toEqual(later(3));
+  });
+
+  test("a fit completing while a flag copies its predecessor supersedes the copy", async () => {
+    const web = await createService("web");
+    const c = await company();
+    await landFit(c, web);
+    const job = await leaseFit(c, web, later(1));
+    const flag = await heldTransaction(db, async (tx) => {
+      await lockCompany(tx, c);
+      await tx.insert(signalFlags).values({
+        companyId: c,
+        signalKey: MX_KEY,
+        signalType: "mx_provider",
+        createdAt: later(2),
+      });
+      await reflagFits(tx, c, MX_KEY, true, later(2), buildVersion());
+    });
+
+    const completion = completeFit(job, later(3));
+    try {
+      await lockWaits(db, 1, completion);
+    } finally {
+      flag.release();
+    }
+    await flag.done;
+    await completion;
+
+    const rows = await expectOrderedHistory(c, web);
+    expect(rows.map((r) => r.snapshot.trigger)).toEqual(["first", "signal_flagged", "first"]);
+    expect(rows[0]?.snapshot).toMatchObject({ jobId: job.id, flagged: [MX_KEY] });
+    expect(rows[1]?.snapshot.flagged).toEqual([MX_KEY]);
+    expect(rows[1]?.supersededAt).toEqual(later(3));
+  });
+
+  test("a flag while a fit completion holds the predecessor copies the new fit", async () => {
+    const web = await createService("web");
+    const c = await company();
+    await landFit(c, web);
+    const job = await leaseFit(c, web, later(1));
+    let applied = () => {};
+    const applying = new Promise<void>((resolve) => {
+      applied = resolve;
+    });
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const payload = job.payload as QualifyFitPayload;
+    const refs = payload.dossier.signals.filter((s) => s.key === MX_KEY).map((s) => s.ref);
+    const output = {
+      rationale: [{ text: "Runs on Google mail.", citations: refs }],
+      disqualifiers: [],
+      score: 90,
+    };
+    const completion = completeJob(
+      db,
+      job,
+      { output },
+      {
+        now: later(2),
+        afterApply: async () => {
+          applied();
+          await gate;
+        },
+      },
+    );
+    let flagging: Promise<void> | undefined;
+    try {
+      await untilApplying(applying, completion);
+      flagging = setFlag(db, c, MX_KEY, true, later(3));
+      await lockWaits(db, 1, flagging);
+    } finally {
+      release();
+    }
+    expect(await completion).toBe("ok");
+    await flagging;
+
+    const rows = await expectOrderedHistory(c, web);
+    expect(rows.map((r) => r.snapshot.trigger)).toEqual(["signal_flagged", "first", "first"]);
+    expect(rows[1]?.snapshot.jobId).toBe(job.id);
+    expect(rows[0]).toMatchObject({ score: 90, supersededAt: null });
+    expect(rows[0]?.snapshot.flagged).toEqual([MX_KEY]);
+    expect(rows[1]?.snapshot.flagged).toEqual([]);
+  });
+
+  test("a flag committed between a fit completion's flag read and its insert is in the current fit after the pass", async () => {
+    const web = await createService("web");
+    const c = await company();
+    await landFit(c, web);
+    const [previous] = await history(c, web);
+    if (!previous) throw new Error("no fit");
+    const job = await leaseFit(c, web, later(1));
+    const holder = await heldTransaction(db, (tx) =>
+      tx.select().from(fits).where(eq(fits.id, previous.id)).for("update"),
+    );
+
+    const completion = completeFit(job, later(2), [HIRING_KEY]);
+    try {
+      await lockWaits(db, 1, completion);
+      await setFlag(db, c, HIRING_KEY, true, later(3));
+    } finally {
+      holder.release();
+    }
+    await holder.done;
+    await completion;
+    expect((await history(c, web))[0]?.snapshot).toMatchObject({ jobId: job.id, flagged: [] });
+
+    await drainReevaluations(db, later(4));
+
+    const rows = await expectOrderedHistory(c, web);
+    expect(rows.map((r) => r.snapshot.trigger)).toEqual(["signal_flagged", "first", "first"]);
+    expect(rows[0]?.snapshot.flagged).toEqual([HIRING_KEY]);
+    expect(rows[1]?.snapshot.jobId).toBe(job.id);
   });
 
   test("two flags on different signals of one fit, sent at once, end with one current fit listing both", async () => {

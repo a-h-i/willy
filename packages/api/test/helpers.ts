@@ -1,3 +1,4 @@
+import { expect } from "bun:test";
 import { join } from "node:path";
 import {
   type BasePrompt,
@@ -10,7 +11,7 @@ import {
   SESSION_HEADER,
 } from "@willy/shared";
 import { createLogger, type Logger, silentLogger } from "@willy/shared/log";
-import { eq, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import postgres from "postgres";
 import { createApp } from "../src/app";
@@ -95,7 +96,7 @@ export function applierOf(
     appliers[type](tx, job, now, { logger, issues, afterCommit: (fn) => committed.push(fn) });
 }
 
-/** Completes a leased job as the route does, through `completeLeased` with its type's applier, after `beforeApply` inside the transaction, and runs the applier's after-commit work once it committed. */
+/** Completes a leased job as the route does, through `completeLeased` with its type's applier between `beforeApply` and `afterApply` inside the transaction, and runs the applier's after-commit work once it committed. */
 export async function completeJob(
   db: Db,
   job: { id: string; type: string; leaseToken: string },
@@ -105,6 +106,7 @@ export async function completeJob(
     logger?: Logger;
     issues?: IssueRecorder;
     beforeApply?: (tx: Tx) => Promise<void>;
+    afterApply?: (tx: Tx) => Promise<void>;
   },
 ) {
   const logger = opts.logger ?? silentLogger;
@@ -113,6 +115,7 @@ export async function completeJob(
   const apply = async (tx: Tx, done: AppliedJob, now: Date) => {
     await opts.beforeApply?.(tx);
     await applier(tx, done, now);
+    await opts.afterApply?.(tx);
   };
   const outcome = await completeLeased(db, job.id, job.leaseToken, result, apply, {
     now: opts.now,
@@ -176,6 +179,31 @@ export async function insertFit(
     .returning();
   if (!row) throw new Error("fit not created");
   return row;
+}
+
+/** Asserts the service's fits hold one current fit, the one with the highest seq, and none superseded before it was made; returns them newest first. */
+export async function expectOneCurrentFit(db: Db, companyId: string, serviceId: string) {
+  const rows = await db
+    .select()
+    .from(fits)
+    .where(and(eq(fits.companyId, companyId), eq(fits.serviceId, serviceId)))
+    .orderBy(desc(fits.seq));
+  expect(rows.filter((r) => r.supersededAt === null).map((r) => r.id)).toEqual(
+    rows.slice(0, 1).map((r) => r.id),
+  );
+  for (const r of rows.slice(1)) {
+    expect(r.supersededAt?.getTime()).toBeGreaterThanOrEqual(r.createdAt.getTime());
+  }
+  return rows;
+}
+
+/** The statements of the test database's sessions that wait on a lock. */
+export async function lockWaiters(db: Db): Promise<string[]> {
+  const rows = await db.execute<{ query: string }>(
+    sql`SELECT query FROM pg_stat_activity
+      WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+  );
+  return rows.map((r) => r.query);
 }
 
 /** When fixture services were first activated. */

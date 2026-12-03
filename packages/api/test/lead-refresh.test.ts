@@ -244,7 +244,7 @@ describe("refreshLead", () => {
     expect(lead.rankedAt).toEqual(t);
   });
 
-  test("storing a fit refreshes the lead", async () => {
+  test("a stored fit refreshes the lead after the pass", async () => {
     const serviceId = await createService();
     const loman = await company("loman.example");
     await sweepSettledFits(db, t);
@@ -265,6 +265,7 @@ describe("refreshLead", () => {
     });
 
     expect(res.status).toBe(204);
+    await drainReevaluations(db, clock);
     const lead = await leadOf(loman);
     expect(lead.score).toBe(72);
     expect(lead.topServiceId).toBe(serviceId);

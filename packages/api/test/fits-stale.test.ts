@@ -406,6 +406,7 @@ describe("stale fits", () => {
     expect((await leadOf(loman.id)).status).toBe("new");
 
     await runFit(at(2 * MINUTE));
+    await drainReevaluations(db, at(2 * MINUTE));
 
     expect(await leadOf(loman.id)).toEqual(
       expect.objectContaining({ status: "ready", statusAt: at(2 * MINUTE) }),
@@ -432,7 +433,7 @@ describe("stale fits", () => {
     expect(facts.map((s) => s.value)).toMatchObject([{ count: 90 }]);
   });
 
-  test("a changed merge makes a prospect's fit stale after the pass; a fit landing during the merge is stale too", async () => {
+  test("a changed merge makes a prospect's fit stale after the pass; a fit landing during the merge is stale after the next pass", async () => {
     const loman = await enrichedCompany();
     const biff = await enrichedCompany("biff.example");
     await fitted(loman.id, mail);
@@ -467,16 +468,19 @@ describe("stale fits", () => {
     await pass.done;
 
     expect(await landing).toBe("ok");
+    expect((await currentFit(biff.id))?.staleAt).toBeNull();
+    await drainReevaluations(db, at(20 * MINUTE));
     expect((await currentFit(biff.id))?.staleAt).toEqual(at(20 * MINUTE));
   });
 
-  test("a fit leased across a changed merge lands stale and is redone by the next sweep", async () => {
+  test("a fit leased across a changed merge is stale after the pass and is redone by the next sweep", async () => {
     const loman = await enrichedCompany();
     await sweep(t);
     const job = await claimFit(t);
     await land(loman, 85, at(10 * MINUTE));
 
     await completeFit(job, at(20 * MINUTE));
+    await drainReevaluations(db, at(20 * MINUTE));
 
     expect((await currentFit(loman.id))?.staleAt).toEqual(at(20 * MINUTE));
     expect(await sweep(at(2 * HOUR))).toBe(1);

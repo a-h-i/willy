@@ -552,7 +552,7 @@ describe("post retention", () => {
     expect((await currentFits(loman.id)).map((f) => f.staleAt)).toEqual([null]);
   });
 
-  test("a fit in flight that cites a deleted post lands stale", async () => {
+  test("a fit in flight that cites a deleted post is stale after the pass", async () => {
     const workerId = (await createWorkerToken(db, "w1")).id;
     const loman = await createCompany();
     const service = await createService();
@@ -583,6 +583,7 @@ describe("post retention", () => {
       score: 72,
     };
     expect(await completeJob(db, job, { output }, { now: t })).toBe("ok");
+    await drainReevaluations(db, t);
     expect((await currentFits(loman.id)).map((f) => f.staleAt)).toEqual([t]);
   });
 

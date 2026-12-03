@@ -1,6 +1,7 @@
 import { type FlowIssueKind, POSTS_NODES } from "@willy/shared";
 import { and, eq, isNotNull, isNull, lt, sql } from "drizzle-orm";
 import { mergeCloud } from "../cloud/match";
+import { buildVersion } from "../config";
 import { mergeContacts } from "../contacts/merge";
 import { companies, fits, leads, reevaluations, signalFirstSeen, signals } from "../db/schema";
 import { mergeFacts } from "../flows/facts";
@@ -11,6 +12,7 @@ import { errorMessage } from "../issues/record";
 import type { ApplyContext } from "../jobs/after-commit";
 import type { Tx } from "../jobs/queue";
 import { isProspect } from "../leads/prospect";
+import { reconcileFlags } from "../qualify/reflag";
 import { evaluateCompany } from "../rules/evaluate";
 
 /** The parts of a pass that tests replace. */
@@ -76,7 +78,7 @@ export const PASS_STEPS: PassSteps = {
   cloud: mergeCloud,
 };
 
-/** Recomputes the company's derived state and settles the marks it read; the caller holds the company lock. */
+/** Recomputes the company's derived state and settles the marks it read; the caller holds the company lock. Locks in order: the company (caller), the merged signal rows (facts, posts, contacts, then cloud), current fit rows (stale marks, then flag copies in service id order), the mark row. */
 export async function reevaluateCompany(
   tx: Tx,
   companyId: string,
@@ -132,6 +134,7 @@ export async function reevaluateCompany(
         sql`EXISTS (SELECT 1 FROM ${leads} WHERE ${leads.companyId} = ${companyId} AND ${isProspect})`,
       ),
     );
+  await reconcileFlags(tx, companyId, now, buildVersion());
   await evaluateCompany(tx, companyId, now);
   await tx
     .update(reevaluations)

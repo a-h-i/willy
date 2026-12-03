@@ -10,7 +10,9 @@ import {
   signalKey,
   TAG_LIST_MAX,
 } from "@willy/shared";
+import { silentLogger } from "@willy/shared/log";
 import { and, eq, isNull, sql } from "drizzle-orm";
+import { lockCompany } from "../src/companies/lock";
 import { buildVersion } from "../src/config";
 import type { Db } from "../src/db/client";
 import {
@@ -34,6 +36,7 @@ import { enqueueFit, HIGH_PRIORITY } from "../src/qualify/enqueue";
 import { promptHashOf } from "../src/qualify/snapshot";
 import { isSettled, sweepSettledFits } from "../src/qualify/sweep";
 import { requestReevaluation } from "../src/reevaluation/mark";
+import { reevaluateCompany } from "../src/reevaluation/pass";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { sweepRules } from "../src/rules/sweep";
 import { putLlmSettings } from "../src/settings/repo";
@@ -44,9 +47,14 @@ import {
   claimFor,
   completeJob,
   drainReevaluations,
+  expectOneCurrentFit,
+  heldTransaction,
+  lockWaiters,
+  lockWaits,
   resetDb,
   testDb,
   untilApplying,
+  whileCompanyHeld,
 } from "./helpers";
 
 let db: Db;
@@ -472,6 +480,7 @@ describe("sweepSettledFits", () => {
 
     expect(await sweep(at(2 * HOUR_MS))).toBe(1);
     await runFit({ score: 85 }, at(3 * HOUR_MS));
+    await drainReevaluations(db, at(3 * HOUR_MS));
     expect(await leadOf(loman.id)).toMatchObject({ status: "ready", statusReason: null });
   });
 
@@ -1228,6 +1237,7 @@ describe("fit triggers", () => {
     const loman = await enrichedCompany();
     await sweep();
     await runFit({});
+    await drainReevaluations(db, t);
     await db
       .update(fits)
       .set({ staleAt: at(HOUR_MS) })
@@ -1402,5 +1412,165 @@ describe("fit locks", () => {
     expect(logs.records()).toEqual([]);
     expect(await fitsOf(loman.id)).toHaveLength(1);
     expect((await fitJobs()).map((j) => j.status)).toEqual(["done"]);
+  });
+});
+
+describe("a fit lands without the company lock", () => {
+  /** Claims the next fit job at `now`. */
+  async function claimFit(now = t) {
+    const [job] = await claimFor(db, workerId, LLM_CAPS, 1, 600, { now });
+    if (!job) throw new Error("fit job not claimed");
+    return job;
+  }
+
+  const passCtx = {
+    logger: silentLogger,
+    issues: { record: async () => {} },
+    afterCommit: () => {},
+  };
+
+  test("a fit completion commits while another transaction holds the company", async () => {
+    const mail = await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await sweep();
+    const job = await claimFit();
+    let outcome: unknown;
+
+    await whileCompanyHeld(db, loman.id, async () => {
+      outcome = await completeJob(db, job, { output: MODEL_OUTPUT }, { now: t });
+    });
+
+    expect(outcome).toBe("ok");
+    const [current] = await expectOneCurrentFit(db, loman.id, mail);
+    expect(current?.snapshot.jobId).toBe(job.id);
+  });
+
+  test("a fit landing requests a re-evaluation; the lead's score moves after the pass", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await sweep();
+    await drainReevaluations(db, t);
+    const before = (await leadOf(loman.id))?.score;
+
+    await runFit({ score: 95 });
+
+    expect((await leadOf(loman.id))?.score).toBe(before);
+    expect(await drainReevaluations(db, at(1_000))).toBe(1);
+    expect((await leadOf(loman.id))?.score).not.toBe(before);
+  });
+
+  test("a fit judged before a merge that committed during it is stale after the pass", async () => {
+    const mail = await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await db.update(companies).set({ mergeSeq: 3 }).where(eq(companies.id, loman.id));
+    await sweep();
+    const job = await claimFit();
+    await db.update(companies).set({ mergeSeq: 4 }).where(eq(companies.id, loman.id));
+
+    expect(await completeJob(db, job, { output: MODEL_OUTPUT }, { now: t })).toBe("ok");
+    await drainReevaluations(db, at(1_000));
+
+    const [current] = await expectOneCurrentFit(db, loman.id, mail);
+    expect(current?.mergeSeq).toBe(3);
+    expect(current?.staleAt).toEqual(at(1_000));
+  });
+
+  test("a fit completing while a pass marks its predecessor stale ends as the current fit", async () => {
+    const mail = await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await sweep();
+    await runFit({ score: 40 });
+    const [predecessor] = await fitsOf(loman.id);
+    await db.transaction((tx) =>
+      enqueueFit(tx, loman.id, mail, at(HOUR_MS), {
+        priority: HIGH_PRIORITY,
+        expedite: true,
+        trigger: "requalified",
+      }),
+    );
+    const job = await claimFit(at(HOUR_MS));
+    await db
+      .update(companies)
+      .set({ mergeSeq: sql`${companies.mergeSeq} + 1` })
+      .where(eq(companies.id, loman.id));
+    await db.transaction((tx) => requestReevaluation(tx, loman.id, at(HOUR_MS)));
+    const passing = await heldTransaction(db, async (tx) => {
+      await lockCompany(tx, loman.id);
+      await reevaluateCompany(tx, loman.id, at(2 * HOUR_MS), passCtx);
+    });
+
+    const completing = completeJob(
+      db,
+      job,
+      { output: { ...MODEL_OUTPUT, score: 80 } },
+      { now: at(HOUR_MS) },
+    );
+    try {
+      await lockWaits(db, 1, completing);
+    } finally {
+      passing.release();
+    }
+    await passing.done;
+
+    expect(await completing).toBe("ok");
+    const rows = await expectOneCurrentFit(db, loman.id, mail);
+    expect(rows).toHaveLength(2);
+    expect(rows[1]?.id).toBe(predecessor?.id as string);
+    expect(rows[0]?.snapshot.jobId).toBe(job.id);
+    expect(rows[1]?.staleAt).toEqual(at(2 * HOUR_MS));
+    expect(rows[0]?.createdAt).toEqual(at(HOUR_MS));
+  });
+
+  test("two fits of one service completing at once end with one current fit", async () => {
+    const mail = await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await sweep();
+    const [queued] = await fitJobs();
+    await db.transaction((tx) => enqueue(tx, "qualify_fit", queued?.payload, { now: t }));
+    const [first, second] = await claimFor(db, workerId, LLM_CAPS, 2, 600, { now: t });
+    if (!first || !second) throw new Error("two fit jobs not claimed");
+    let applied = () => {};
+    const applying = new Promise<void>((resolve) => {
+      applied = resolve;
+    });
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const winning = completeJob(
+      db,
+      first,
+      { output: { ...MODEL_OUTPUT, score: 40 } },
+      {
+        now: t,
+        afterApply: async () => {
+          applied();
+          await gate;
+        },
+      },
+    );
+    let losing: Promise<unknown> | undefined;
+    let waiters: string[] = [];
+    try {
+      await untilApplying(applying, winning);
+      losing = completeJob(
+        db,
+        second,
+        { output: { ...MODEL_OUTPUT, score: 80 } },
+        { now: at(1_000) },
+      );
+      await lockWaits(db, 1, losing);
+      waiters = await lockWaiters(db);
+    } finally {
+      release();
+    }
+
+    expect([await winning, await losing]).toEqual(["ok", "ok"]);
+    expect(waiters).toEqual([expect.stringMatching(/^insert into "fits"/)]);
+    const rows = await expectOneCurrentFit(db, loman.id, mail);
+    expect(rows.map((r) => [r.score, r.snapshot.jobId])).toEqual([
+      [80, second.id],
+      [40, first.id],
+    ]);
   });
 });
