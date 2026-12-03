@@ -1,5 +1,5 @@
 import type { IssueLevel, IssueSource } from "@willy/shared";
-import type { Logger } from "@willy/shared/log";
+import { errorMessage, type Logger } from "@willy/shared/log";
 import { sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { issues } from "../db/schema";
@@ -53,12 +53,7 @@ export async function recordExpiredLeases(
   }
 }
 
-/** The message of the error's innermost cause, so a wrapped database error reads as the database's own message. */
-export function errorMessage(err: unknown): string {
-  let inner = err;
-  while (inner instanceof Error && inner.cause instanceof Error) inner = inner.cause;
-  return inner instanceof Error ? inner.message : String(inner);
-}
+export { errorMessage };
 
 /** Records a sweep's failure for one company, after that company's transaction rolled back. */
 export function recordSweepFailure(

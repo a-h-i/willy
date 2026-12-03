@@ -34,6 +34,66 @@ const REDACT_PATHS = SECRET_HEADERS.flatMap((name) => {
   return [name, `headers${member}`, `*.headers${member}`];
 });
 
+interface DatabaseFields {
+  code?: unknown;
+  constraint_name?: unknown;
+  table_name?: unknown;
+}
+
+const chainOf = (err: unknown): Error[] => {
+  const chain: Error[] = [];
+  for (let e = err; e instanceof Error && !chain.includes(e); e = e.cause) chain.push(e);
+  return chain;
+};
+
+const SQLSTATE = /^[0-9A-Z]{5}$/;
+
+/** A Postgres driver error: a SQLSTATE `code` or a `severity`. */
+const isPostgresError = (e: Error & DatabaseFields) =>
+  (typeof e.code === "string" && SQLSTATE.test(e.code)) || "severity" in e;
+
+/** An error that carries a query or its parameters, or is a Postgres driver error. */
+const isDatabaseError = (e: Error) => "query" in e || "params" in e || isPostgresError(e);
+
+/** Postgres quotes the offending value in data exceptions (class 22), so everything between the first and last quote is dropped from those messages. */
+function messageOf(e: Error & DatabaseFields): string {
+  return typeof e.code === "string" && e.code.startsWith("22")
+    ? e.message.replace(/"[\s\S]*"/, '"…"')
+    : e.message;
+}
+
+/** The message of the innermost cause, which for a wrapped database error is the database's own message without the query or its parameters. */
+export function errorMessage(err: unknown): string {
+  const chain = chainOf(err);
+  const innermost = chain.at(-1);
+  if (!innermost) return String(err);
+  return chain.some(isDatabaseError) ? messageOf(innermost) : innermost.message;
+}
+
+/** Serialises an error for a log line; one with a database error in its chain keeps its type, the database's message and code, constraint and table, and its stack frames, never the query or its parameters. */
+export function serializeError(err: unknown): unknown {
+  const chain = chainOf(err);
+  const database = chain.find(isPostgresError) as (Error & DatabaseFields) | undefined;
+  if (!chain.some(isDatabaseError)) {
+    const plain = pino.stdSerializers.err(err as Error) as Record<string, unknown>;
+    delete plain.query;
+    delete plain.params;
+    return plain;
+  }
+  const frames = chain
+    .flatMap((e) => (e.stack ?? "").split("\n"))
+    .filter((line) => /^\s+at /.test(line));
+  const [outer] = chain;
+  return {
+    type: outer?.constructor.name,
+    message: outer && !isDatabaseError(outer) ? outer.message : errorMessage(err),
+    code: database?.code,
+    constraint: database?.constraint_name,
+    table: database?.table_name,
+    stack: frames.join("\n"),
+  };
+}
+
 /** A logger writing one JSON line per record, synchronously. */
 export function createLogger({
   service,
@@ -47,7 +107,7 @@ export function createLogger({
       level,
       base: { service, version: VERSION },
       timestamp: pino.stdTimeFunctions.isoTime,
-      serializers: { err: pino.stdSerializers.err },
+      serializers: { err: serializeError },
       redact: REDACT_PATHS,
     },
     { write: sink },
