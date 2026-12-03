@@ -1,5 +1,5 @@
 import type { Candidate, Filters } from "@willy/shared";
-import { registrableDomain } from "./domain";
+import { registrableDomain } from "@willy/shared/site";
 
 export type FilterRejection =
   | "blocklisted"
@@ -15,7 +15,7 @@ function norm(value: string): string {
   return value.trim().toLowerCase();
 }
 
-function isBlocklisted(candidate: Candidate, blocklist: string[]): boolean {
+export function isBlocklisted(candidate: Candidate, blocklist: string[]): boolean {
   const source = candidate.domain || candidate.url;
   if (!source) return false;
   const resolved = registrableDomain(source);

@@ -8,6 +8,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./site": "./src/site.ts",
+    "./manual": "./src/manual.ts",
     "./cel": "./src/cel.ts",
     "./log": "./src/log.ts"
   },

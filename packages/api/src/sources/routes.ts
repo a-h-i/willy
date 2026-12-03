@@ -2,16 +2,25 @@ import { createRoute, z } from "@hono/zod-openapi";
 import {
   BlocklistSchema,
   CreateSourceSchema,
+  ManualRefusalSchema,
   SourceViewSchema,
   UpdateSourceSchema,
 } from "@willy/shared";
-import { eq } from "drizzle-orm";
+import { AddManualCompanySchema } from "@willy/shared/manual";
+import { readBlocklist } from "../companies/merge";
 import type { Db } from "../db/client";
 import { settings } from "../db/schema";
-import { ErrorSchema, invalidRequestResponse, newRouter } from "../http";
+import {
+  ErrorSchema,
+  InvalidRequestSchema,
+  invalidRequestResponse,
+  newRouter,
+  type SessionEnv,
+} from "../http";
 import { asOfHeader } from "../live/as-of";
 import { touch } from "../live/touch";
 import { bumpRankEpoch } from "../settings/repo";
+import { addManualCompany } from "./manual";
 import {
   createListSource,
   deleteSource,
@@ -89,6 +98,21 @@ const runRoute = createRoute({
   },
 });
 
+const addCompanyRoute = createRoute({
+  method: "post",
+  path: "/sources/{id}/companies",
+  request: { params: ParamsSchema, body: body(AddManualCompanySchema) },
+  responses: {
+    201: json("Company added", z.object({ companyId: z.uuid(), runId: z.uuid() })),
+    400: json(
+      "Request failed validation, or the domain was refused",
+      z.union([InvalidRequestSchema, ManualRefusalSchema]),
+    ),
+    404: notFound,
+    409: json("Only the Manual source takes companies by hand", ErrorSchema),
+  },
+});
+
 const getBlocklistRoute = createRoute({
   method: "get",
   path: "/settings/blocklist",
@@ -102,18 +126,9 @@ const putBlocklistRoute = createRoute({
   responses: { 200: json("Replaced", BlocklistSchema), 400: invalidRequestResponse },
 });
 
-async function readBlocklist(db: Db): Promise<string[]> {
-  const [row] = await db
-    .select({ value: settings.value })
-    .from(settings)
-    .where(eq(settings.key, BLOCKLIST_KEY));
-  const parsed = z.array(z.string()).safeParse(row?.value ?? []);
-  return parsed.success ? parsed.data : [];
-}
-
 /** Dashboard routes for sources and the global domain blocklist. */
 export function sourceRoutes(db: Db, now: () => Date = () => new Date()) {
-  const router = newRouter();
+  const router = newRouter<SessionEnv>();
   router.use("/sources", asOfHeader(db));
   return router
 
@@ -156,6 +171,27 @@ export function sourceRoutes(db: Db, now: () => Date = () => new Date()) {
       if (outcome === null) return c.json({ error: "not_found" }, 404);
       if (outcome === "manual") return c.json({ error: "manual_source" }, 409);
       return c.json(outcome, 202);
+    })
+
+    .openapi(addCompanyRoute, async (c) => {
+      const sourceId = c.req.valid("param").id;
+      const userId = c.var.user.id;
+      const outcome = await addManualCompany(
+        db,
+        sourceId,
+        c.req.valid("json").domain,
+        userId,
+        now(),
+        c.var.log,
+      );
+      if (outcome === "missing") return c.json({ error: "not_found" }, 404);
+      if (outcome === "not_manual") return c.json({ error: "not_manual" }, 409);
+      if (!outcome.added) {
+        return c.json({ error: "refused" as const, issues: [outcome.issue] }, 400);
+      }
+      const { runId, companyId } = outcome;
+      c.var.log.debug({ sourceId, runId, companyId, userId }, "manual add");
+      return c.json({ companyId, runId }, 201);
     })
 
     .openapi(getBlocklistRoute, async (c) => c.json({ domains: await readBlocklist(db) }, 200))

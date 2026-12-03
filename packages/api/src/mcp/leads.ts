@@ -1,6 +1,6 @@
+import { registrableDomain } from "@willy/shared/site";
 import { inArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
-import { registrableDomain } from "../companies/domain";
 import { companies } from "../db/schema";
 import type { DbOrTx } from "../jobs/queue";
 

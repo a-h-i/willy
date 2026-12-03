@@ -1,5 +1,6 @@
 import { type Candidate, type CandidateFacts, companyFacts, JOBS } from "@willy/shared";
 import type { Logger } from "@willy/shared/log";
+import { registrableDomain } from "@willy/shared/site";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
@@ -12,7 +13,7 @@ import {
 } from "../db/schema";
 import { startEnrich } from "../flows/enrich";
 import type { AppliedJob, ApplyContext } from "../jobs/appliers";
-import type { Tx } from "../jobs/queue";
+import type { DbOrTx, Tx } from "../jobs/queue";
 import { sameJson } from "../json";
 import { ensureLead } from "../leads/lifecycle";
 import { touch } from "../live/touch";
@@ -20,7 +21,6 @@ import { NoticeOutcome, recordTenderNotices, type TenderSource } from "../metric
 import { markFitsDue } from "../qualify/sweep";
 import { requestReevaluation } from "../reevaluation/mark";
 import { isTenderKind, writeTenders } from "../sources/tenders";
-import { registrableDomain } from "./domain";
 import { evaluate } from "./filters";
 
 export interface SourceRunStats {
@@ -31,15 +31,16 @@ export interface SourceRunStats {
   dropReasons: Record<string, number>;
 }
 
-interface Resolved {
+export interface Resolved {
   candidate: Candidate;
   domain: string;
 }
 
 const BlocklistSchema = z.array(z.string());
 
-async function readBlocklist(tx: Tx): Promise<string[]> {
-  const [row] = await tx
+/** The domain blocklist as stored, empty when unset or malformed. */
+export async function readBlocklist(db: DbOrTx): Promise<string[]> {
+  const [row] = await db
     .select({ value: settings.value })
     .from(settings)
     .where(eq(settings.key, "domainBlocklist"));
@@ -63,13 +64,14 @@ async function factsChange(
 }
 
 /** Upserts the company and its source link, stamps a new company with its run and gives it its lead, marking it for a re-evaluation with a merge (its source tags are keywords) when its facts change or the link is new; returns the company and whether its row was inserted. */
-async function mergeCompany(
+export async function mergeCompany(
   tx: Tx,
   run: { id: string; sourceId: string },
   { candidate, domain }: Resolved,
   hadDrop: boolean,
   now: Date,
   logger: Logger,
+  opts: { enrichPriority?: number } = {},
 ): Promise<{ id: string; inserted: boolean }> {
   const { sourceId } = run;
   const [company] = await tx
@@ -113,7 +115,7 @@ async function mergeCompany(
   }
   if (company.inserted) {
     await ensureLead(tx, company.id, now);
-    await startEnrich(tx, company, now);
+    await startEnrich(tx, company, now, opts.enrichPriority ?? 0);
   }
   if (factsChanged) {
     await requestReevaluation(tx, company.id, now, { merge: true, logger });

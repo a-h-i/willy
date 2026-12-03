@@ -1,6 +1,8 @@
 import {
   type CreateSource,
   type Filters,
+  type ManualAdd,
+  ManualAddSchema,
   type PendingRun,
   SourceConfigSchemas,
   type SourceKind,
@@ -10,7 +12,7 @@ import {
 } from "@willy/shared";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
-import { companies, companySources, jobs, sourceRuns, sources } from "../db/schema";
+import { companies, companySources, jobs, sourceRuns, sources, users } from "../db/schema";
 import { type DbOrTx, enqueue } from "../jobs/queue";
 import { sameJson } from "../json";
 import { touch } from "../live/touch";
@@ -82,9 +84,47 @@ async function pendingRuns(db: Db, ids: string[]) {
   return pending;
 }
 
+const RECENT_ADDS = 50;
+
+/** The Manual source's latest adds, newest first, with who added each and what came of it. */
+async function recentAdds(db: Db, sourceId: string): Promise<ManualAdd[]> {
+  const rows = await db
+    .select({
+      id: sourceRuns.id,
+      domain: sourceRuns.domain,
+      at: sourceRuns.startedAt,
+      created: sourceRuns.created,
+      dropReasons: sourceRuns.dropReasons,
+      userId: users.id,
+      userName: users.name,
+      companyId: companies.id,
+    })
+    .from(sourceRuns)
+    .leftJoin(users, eq(users.id, sourceRuns.addedBy))
+    .leftJoin(companies, eq(companies.sourceRunId, sourceRuns.id))
+    .where(eq(sourceRuns.sourceId, sourceId))
+    .orderBy(desc(sourceRuns.startedAt), desc(sourceRuns.id))
+    .limit(RECENT_ADDS);
+  return rows.map((r) => ({
+    id: r.id,
+    domain: r.domain ?? "",
+    at: r.at.toISOString(),
+    by: r.userId && r.userName ? { id: r.userId, name: r.userName } : null,
+    outcome: ManualAddSchema.shape.outcome.parse(
+      r.created > 0 ? "added" : Object.keys(r.dropReasons)[0],
+    ),
+    companyId: r.companyId,
+  }));
+}
+
 async function toViews(db: Db, rows: SourceRow[]): Promise<SourceView[]> {
   const ids = rows.map((r) => r.id);
-  const [runs, pending] = await Promise.all([lastRuns(db, ids), pendingRuns(db, ids)]);
+  const manual = rows.find((r) => r.kind === "manual");
+  const [runs, pending, adds] = await Promise.all([
+    lastRuns(db, ids),
+    pendingRuns(db, ids),
+    manual ? recentAdds(db, manual.id) : [],
+  ]);
   return rows.map((row) => {
     const run = runs.get(row.id);
     return SourceViewSchema.parse({
@@ -110,6 +150,7 @@ async function toViews(db: Db, rows: SourceRow[]): Promise<SourceView[]> {
           }
         : null,
       pendingRun: pending.get(row.id) ?? null,
+      ...(row.kind === "manual" ? { recentAdds: adds } : {}),
     });
   });
 }

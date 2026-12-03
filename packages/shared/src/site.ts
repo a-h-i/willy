@@ -114,3 +114,17 @@ export const SHARED_HOSTS: ReadonlySet<string> = new Set([
 
 /** Whether a registrable domain is one many public bodies share. */
 export const isSharedHost = (site: string): boolean => SHARED_HOSTS.has(site);
+
+export type DomainRejection = "no_domain" | "no_company_domain";
+
+/** The registrable domain of a host or URL, or why it names no company. */
+export function registrableDomain(input: string): { domain: string } | { reason: DomainRejection } {
+  const info = siteInfo(input);
+  if (!info) {
+    return { reason: "no_domain" };
+  }
+  if (isNonCompanySite(info.site)) {
+    return { reason: "no_company_domain" };
+  }
+  return { domain: info.site };
+}

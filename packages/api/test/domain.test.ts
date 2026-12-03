@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { registrableDomain } from "../src/companies/domain";
+import { registrableDomain } from "@willy/shared/site";
 
 describe("registrableDomain", () => {
   test("strips scheme, www and path", () => {

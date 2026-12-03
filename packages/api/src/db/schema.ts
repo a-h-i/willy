@@ -303,6 +303,8 @@ export const sourceRuns = pgTable(
     created: integer("created").notNull().default(0),
     merged: integer("merged").notNull().default(0),
     dropReasons: jsonb("drop_reasons").$type<Record<string, number>>().notNull().default({}),
+    addedBy: uuid("added_by").references(() => users.id, { onDelete: "set null" }),
+    domain: text("domain"),
   },
   (t) => [uniqueIndex("source_runs_job_id_idx").on(t.jobId)],
 );

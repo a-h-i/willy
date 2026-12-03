@@ -414,6 +414,13 @@
       "when": 1796308990688,
       "tag": "0058_company_name_trgm",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1796309561156,
+      "tag": "0059_nervous_lady_mastermind",
+      "breakpoints": true
     }
   ]
 }

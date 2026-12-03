@@ -35,6 +35,33 @@ const sourceBase = {
   pendingRun: PendingRunSchema.nullable(),
 };
 
+export const ManualRefusalCodeSchema = z.enum(["exists", "blocklisted"]);
+export type ManualRefusalCode = z.infer<typeof ManualRefusalCodeSchema>;
+
+export const ManualRefusalSchema = z.object({
+  error: z.literal("refused"),
+  issues: z.array(
+    z.object({
+      path: z.tuple([z.literal("domain")]),
+      code: ManualRefusalCodeSchema,
+      message: z.string(),
+      companyId: z.uuid().optional(),
+    }),
+  ),
+});
+export type ManualRefusal = z.infer<typeof ManualRefusalSchema>;
+
+/** One add on the Manual source: who added which domain, and what came of it. */
+export const ManualAddSchema = z.object({
+  id: z.uuid(),
+  domain: z.string(),
+  at: z.iso.datetime(),
+  by: z.object({ id: z.uuid(), name: z.string() }).nullable(),
+  outcome: z.enum(["added", ...ManualRefusalCodeSchema.options]),
+  companyId: z.uuid().nullable(),
+});
+export type ManualAdd = z.infer<typeof ManualAddSchema>;
+
 export const SourceViewSchema = z.discriminatedUnion("kind", [
   z.object({ ...sourceBase, kind: z.literal("yc"), config: SourceConfigSchemas.yc }),
   z.object({ ...sourceBase, kind: z.literal("hn"), config: SourceConfigSchemas.hn }),
@@ -42,7 +69,12 @@ export const SourceViewSchema = z.discriminatedUnion("kind", [
   z.object({ ...sourceBase, kind: z.literal("ted"), config: SourceConfigSchemas.ted }),
   z.object({ ...sourceBase, kind: z.literal("uk_fts"), config: SourceConfigSchemas.uk_fts }),
   z.object({ ...sourceBase, kind: z.literal("uk_cf"), config: SourceConfigSchemas.uk_cf }),
-  z.object({ ...sourceBase, kind: z.literal("manual"), config: SourceConfigSchemas.manual }),
+  z.object({
+    ...sourceBase,
+    kind: z.literal("manual"),
+    config: SourceConfigSchemas.manual,
+    recentAdds: z.array(ManualAddSchema),
+  }),
 ]);
 export type SourceView = z.infer<typeof SourceViewSchema>;
 
