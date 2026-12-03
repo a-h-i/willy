@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { type ResolvedLead, resolveLeads } from "./leads";
+import type { DbOrTx } from "../jobs/queue";
+import { leadCandidates, type ResolvedLead, resolveLeads } from "./leads";
 import { failureOf } from "./results";
 import type { ToolContext } from "./tool";
 
@@ -26,13 +27,15 @@ export const LeadIdInput = z
   .min(1)
   .describe("the lead's company id or domain, from get_ready_leads or get_lead_context");
 
-export const leadNotFound = (leadId: string) =>
-  itemError(
-    "not_found",
-    `no lead with id ${leadId}`,
-    `lead ids come from get_ready_leads: get_ready_leads ${asJson({ q: "acme" })}`,
-    { leadId },
-  );
+/** A lead id's not_found refusal, listing the up to three leads whose company names come closest to it. */
+export async function leadNotFound(db: DbOrTx, leadId: string): Promise<ItemError> {
+  const candidates = await leadCandidates(db, leadId);
+  const hint =
+    candidates.length > 0
+      ? "did you mean one of these? Retry with its id"
+      : `lead ids come from get_ready_leads: get_ready_leads ${asJson({ q: leadId })}`;
+  return itemError("not_found", `no lead with id ${leadId}`, hint, { leadId, candidates });
+}
 
 /** A save refusal's `invalid` issues as an item error with each field and the tool's example. */
 export const invalidItem = (
@@ -90,7 +93,7 @@ export async function saveEach<I extends { leadId: string }, R extends object>(
     (item) => ({ companyId: leads.get(item.leadId)?.companyId }),
     async (item) => {
       const lead = leads.get(item.leadId);
-      return lead ? save(item, lead) : leadNotFound(item.leadId);
+      return lead ? save(item, lead) : leadNotFound(ctx.db, item.leadId);
     },
   );
 }

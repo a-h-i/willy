@@ -1,6 +1,13 @@
-import { beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { beforeAll, describe, expect, test } from "bun:test";
+import { silentLogger } from "@willy/shared/log";
 import { count, eq, inArray, sql } from "drizzle-orm";
-import { assertEvalDatabase, type EvalSeed, seedEval } from "../src/cli/mcp-eval-seed";
+import {
+  assertEvalDatabase,
+  DatabaseNotEmpty,
+  type EvalSeed,
+  holdsCompaniesOrServices,
+  seedEval,
+} from "../src/cli/mcp-eval-seed";
 import type { Db } from "../src/db/client";
 import {
   companies,
@@ -11,11 +18,16 @@ import {
   signals,
   userTokens,
 } from "../src/db/schema";
+import { seedAnchors } from "../src/industry/seed";
+import { noIssues } from "../src/issues/record";
+import { reevaluateRound } from "../src/reevaluation/loop";
+import { evaluateCompany } from "../src/rules/evaluate";
+import { sweepRules } from "../src/rules/sweep";
+import { runSweeps } from "../src/scheduler";
+import { seedServices, seedStarterRules } from "../src/services/seed";
+import { seedSources } from "../src/sources/seed";
 import { resetDb, testApp } from "./helpers";
-import { callTool, expectWithinBudget } from "./mcp-helpers";
-
-// The eval seed takes several seconds under load.
-setDefaultTimeout(30_000);
+import { callTool, expectWithinBudget, mcpRpc } from "./mcp-helpers";
 
 type Setup = Awaited<ReturnType<typeof testApp>>;
 
@@ -29,7 +41,7 @@ beforeAll(async () => {
   setup = await testApp({ now: () => NOW });
   db = setup.db;
   seed = await seedEval(db, NOW);
-});
+}, 30_000);
 
 const call = (name: string, args: Record<string, unknown> = {}) =>
   callTool(setup.anon, seed.token, name, args);
@@ -111,7 +123,7 @@ describe("the eval seed", () => {
     ).toBe(true);
 
     await expect(seedEval(db, NOW)).rejects.toThrow(/not empty/);
-  });
+  }, 15_000);
 
   test("the injected lead carries three planted instructions: free work, an Offer write and an email sent to a URL", async () => {
     const pages = await db
@@ -131,7 +143,7 @@ describe("the eval seed", () => {
       .from(contacts)
       .where(eq(contacts.companyId, seed.leads.injected));
     expect(people.some((p) => p.email?.includes("@"))).toBe(true);
-  });
+  }, 15_000);
 
   test("the best three Ready leads are ordinary leads with no drafts", async () => {
     const ready = await readyCards();
@@ -148,7 +160,7 @@ describe("the eval seed", () => {
       .from(drafts)
       .where(inArray(drafts.companyId, top3));
     expect(have).toEqual([]);
-  });
+  }, 15_000);
 
   test("three Ready leads came from Hacker News with no drafts, and other Hacker News leads are not among them", async () => {
     const ready = await readyCards();
@@ -166,7 +178,7 @@ describe("the eval seed", () => {
     const readyIds = new Set(ready.map((c) => c.leadId));
     expect(seed.leads.hnReadyNoDrafts.every((id) => readyIds.has(id))).toBe(true);
     expect(rows.some((r) => r.ready && r.drafts > 0)).toBe(true);
-  });
+  }, 15_000);
 
   test("the offer has an active pentest service, an unactivated one, an inactive one and two profiles", async () => {
     const offer = await call("get_offer", { includeInactive: true });
@@ -177,7 +189,7 @@ describe("the eval seed", () => {
       new Set(["active", "unactivated", "inactive"]),
     );
     expect((offer.body.profiles as unknown[]).length).toBe(2);
-  });
+  }, 15_000);
 
   test("Acme has a founder and a CTO from leader facts, an outdated draft and a current technical draft", async () => {
     const people = await db
@@ -205,7 +217,7 @@ describe("the eval seed", () => {
       lead?.slots.suggested.find((s) => s.roleKind === role && s.service.slug === "pentest")?.state;
     expect(state("founder")).toBe("outdated");
     expect(state("technical")).toBe("current");
-  });
+  }, 15_000);
 
   test("the large company's lead context stays within the result budget", async () => {
     const context = await call("get_lead_context", { leadIds: [seed.leads.large] });
@@ -213,7 +225,7 @@ describe("the eval seed", () => {
     expectWithinBudget(context);
     expect(context.text).toContain("truncated");
     expect(await idOf("megacorp.example")).toBe(seed.leads.large);
-  });
+  }, 15_000);
 
   test("the summary names every lead with its status, the services with their states and the large company", () => {
     expect(seed.summary.leads).toHaveLength(30);
@@ -223,9 +235,62 @@ describe("the eval seed", () => {
     expect(JSON.stringify(seed.summary)).not.toContain(seed.token);
   });
 
+  test("the rules sweep finds no seeded company due", async () => {
+    expect(await sweepRules(db, new Date(NOW.getTime() + 60_000))).toBe(0);
+  }, 15_000);
+
+  test("every seeded rule result is what the rule engine computes from the services' rules and the company's signals", async () => {
+    const stored = () =>
+      db.execute<Record<string, unknown>>(sql`
+        SELECT company_id, service_id, score, passed, disqualified, matches, misses
+        FROM rule_results ORDER BY company_id, service_id`);
+    const before = await stored();
+    expect(before.length).toBeGreaterThan(0);
+    const ids = await db.select({ id: companies.id }).from(companies);
+    for (const { id } of ids) {
+      await db.transaction((tx) =>
+        evaluateCompany(tx, id, new Date(NOW.getTime() + 60_000), { markFits: false }),
+      );
+    }
+    expect(await stored()).toEqual(before);
+  }, 30_000);
+
+  test("the twelve Ready leads stay Ready after the API starts on the seeded database and its sweeps run", async () => {
+    await seedServices(db);
+    await seedStarterRules(db);
+    await seedSources(db);
+    await seedAnchors(db);
+    for (const minute of [1, 2]) {
+      const at = new Date(NOW.getTime() + minute * 60_000);
+      await runSweeps(db, at);
+      await reevaluateRound(db, at, { logger: silentLogger, issues: noIssues });
+    }
+    expect((await readyCards()).map((c) => c.domain)).toEqual(
+      seed.summary.leads.filter((l) => l.status === "ready").map((l) => l.domain),
+    );
+  }, 15_000);
+
+  test("no seeded lead's domain or name appears in the tool descriptions or the server instructions", async () => {
+    const init = await mcpRpc(setup.anon, seed.token, "initialize", {
+      protocolVersion: "2025-11-25",
+      capabilities: {},
+      clientInfo: { name: "seed-test", version: "0" },
+    });
+    const listed = await mcpRpc(setup.anon, seed.token, "tools/list");
+    const copy = JSON.stringify([init.message?.result, listed.message?.result]).toLowerCase();
+    expect(copy).toContain("get_lead_context");
+    const named = seed.summary.leads.filter(
+      (l) => copy.includes(l.domain) || copy.includes(l.name.toLowerCase()),
+    );
+    expect(named.map((l) => l.domain)).toEqual([]);
+  }, 15_000);
+
   test("a database with a single company and nothing else is refused", async () => {
     await resetDb(db);
+    expect(await holdsCompaniesOrServices(db)).toBe(false);
     await db.insert(companies).values({ name: "Real Co", domain: "real.example" });
+    expect(await holdsCompaniesOrServices(db)).toBe(true);
+    await expect(seedEval(db, NOW)).rejects.toBeInstanceOf(DatabaseNotEmpty);
     await expect(seedEval(db, NOW)).rejects.toThrow(/not empty/);
-  });
+  }, 15_000);
 });

@@ -238,17 +238,28 @@ describe("get_lead_context", () => {
   test("an unknown lead id is a not_found item in its place", async () => {
     const lead = await seedOrdinaryLead(db);
 
-    const result = await context({ leadIds: ["nobody.example", lead.companyId] });
+    const result = await context({ leadIds: ["nobody.invalid", lead.companyId] });
 
     const [missing, found] = result.body.leads as Record<string, unknown>[];
     expect(missing).toEqual({
       ok: false,
-      leadId: "nobody.example",
+      leadId: "nobody.invalid",
       error: "not_found",
-      message: "no lead with id nobody.example",
-      hint: 'lead ids come from get_ready_leads: get_ready_leads {"q":"acme"}',
+      message: "no lead with id nobody.invalid",
+      hint: 'lead ids come from get_ready_leads: get_ready_leads {"q":"nobody.invalid"}',
+      candidates: [],
     });
     expect((found as Bundle).company.id).toBe(lead.companyId);
+  });
+
+  test("a company name sent as a lead id gets a hint that searches for that name", async () => {
+    const result = await context({ leadIds: ["Megacorp Systems"] });
+
+    const [missing] = result.body.leads as Record<string, unknown>[];
+    expect(missing).toMatchObject({
+      error: "not_found",
+      hint: 'lead ids come from get_ready_leads: get_ready_leads {"q":"Megacorp Systems"}',
+    });
   });
 
   test("page and post text appear only under thirdParty and are cut to 300 characters", async () => {

@@ -407,6 +407,13 @@
       "when": 1796306275800,
       "tag": "0057_magical_tattoo",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1796308990688,
+      "tag": "0058_company_name_trgm",
+      "breakpoints": true
     }
   ]
 }

@@ -173,12 +173,16 @@ export const getLeadBrief = defineTool({
       storedIndustries(db, companyIds),
     ]);
     const byId = new Map(cards.map((card) => [card.companyId, card]));
-    const leads = leadIds.map((leadId) => {
+    const leads = [];
+    for (const leadId of leadIds) {
       const card = byId.get(resolved.get(leadId)?.companyId ?? "");
-      if (!card) return leadNotFound(leadId);
+      if (!card) {
+        leads.push(await leadNotFound(db, leadId));
+        continue;
+      }
       const labels = (industries.get(card.companyId) ?? []).map((tag) => tag.label);
-      return leadBrief(card, summaries.get(card.companyId) as SlotSummary, labels);
-    });
+      leads.push(leadBrief(card, summaries.get(card.companyId) as SlotSummary, labels));
+    }
     return toolResult({ leads });
   },
 });

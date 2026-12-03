@@ -52,6 +52,7 @@ const BREAKDOWN: Factor[] = [
 ];
 
 type LeadSpec = {
+  name?: string;
   status?: LeadStatus;
   score?: number;
   topServiceId?: string;
@@ -61,7 +62,7 @@ type LeadSpec = {
 async function lead(domain: string, spec: LeadSpec = {}) {
   seq += 1;
   const id = `00000000-0000-4000-8000-${String(seq).padStart(12, "0")}`;
-  await db.insert(companies).values({ id, domain, name: `Co ${domain}` });
+  await db.insert(companies).values({ id, domain, name: spec.name ?? `Co ${domain}` });
   await db.insert(leads).values({
     companyId: id,
     status: spec.status ?? "ready",
@@ -434,17 +435,18 @@ describe("get_lead_brief", () => {
     const id = await lead("acme.example");
 
     const result = await call("get_lead_brief", {
-      leadIds: ["nobody.example", id, "0b5e6c1e-2a43-4c6e-9d7c-5d3f8c0e1a01"],
+      leadIds: ["nobody.invalid", id, "0b5e6c1e-2a43-4c6e-9d7c-5d3f8c0e1a01"],
     });
 
     expect(result.isError).toBe(false);
     expect(result.body.leads).toEqual([
       {
         ok: false,
-        leadId: "nobody.example",
+        leadId: "nobody.invalid",
         error: "not_found",
-        message: "no lead with id nobody.example",
+        message: "no lead with id nobody.invalid",
         hint: expect.stringContaining("get_ready_leads"),
+        candidates: [],
       },
       expect.objectContaining({ leadId: id }),
       {
@@ -453,8 +455,78 @@ describe("get_lead_brief", () => {
         error: "not_found",
         message: "no lead with id 0b5e6c1e-2a43-4c6e-9d7c-5d3f8c0e1a01",
         hint: expect.stringContaining("get_ready_leads"),
+        candidates: [],
       },
     ]);
+  });
+
+  test("a misspelled company name is not_found, with the closest lead first among up to three candidates", async () => {
+    const megacorp = await lead("megacorp.example", { name: "Megacorp Systems" });
+    const weaker = await lead("megacorp-sys.example", { name: "Megacorp Sys" });
+    await lead("megabyte.example", { name: "Megabyte Labs" });
+    await lead("initrode.example", { name: "Initrode Software" });
+    await lead("acme-robotics.example", { name: "Acme Robotics" });
+    await lead("acme-foods.example", { name: "Acme Foods" });
+    await lead("acme-tools.example", { name: "Acme Tools" });
+    await lead("acme-rockets.example", { name: "Acme Rockets" });
+
+    const result = await call("get_lead_brief", { leadIds: ["Megacrop Systems", "acme"] });
+
+    const [misspelled, acme] = result.body.leads as {
+      error: string;
+      hint: string;
+      candidates: { leadId: string; name: string; domain: string }[];
+    }[];
+    expect(misspelled).toMatchObject({ ok: false, error: "not_found", leadId: "Megacrop Systems" });
+    expect(misspelled?.candidates[0]).toEqual({
+      leadId: megacorp,
+      name: "Megacorp Systems",
+      domain: "megacorp.example",
+    });
+    expect(misspelled?.candidates.map((c) => c.leadId).slice(0, 2)).toEqual([megacorp, weaker]);
+    expect(misspelled?.hint).toContain("did you mean one of these? Retry with its id");
+    expect(acme?.candidates).toHaveLength(3);
+    expect(acme?.candidates.every((c) => c.name.startsWith("Acme"))).toBe(true);
+  });
+
+  test("a domain that matches no lead is compared by its name part, not its top-level domain", async () => {
+    const megacorp = await lead("megacorp.example", { name: "Megacorp Systems" });
+    await lead("other.example", { name: "Example Holdings" });
+
+    const result = await call("get_lead_brief", { leadIds: ["megacorp.com", "nobody.example"] });
+
+    const [byName, byTld] = result.body.leads as { candidates: { leadId: string }[] }[];
+    expect(byName?.candidates.map((c) => c.leadId)).toEqual([megacorp]);
+    expect(byTld?.candidates).toEqual([]);
+  });
+
+  test("a not_found candidate may be a lead in any status", async () => {
+    const contacted = await lead("initrode.example", {
+      name: "Initrode Software",
+      status: "contacted",
+    });
+
+    const result = await call("get_lead_brief", { leadIds: ["Initrode"] });
+
+    const [missing] = result.body.leads as { candidates: { leadId: string }[] }[];
+    expect(missing?.candidates.map((c) => c.leadId)).toEqual([contacted]);
+  });
+
+  test("a write sent with a company name as its lead id is refused with candidates and saves nothing", async () => {
+    const megacorp = await lead("megacorp.example", { name: "Megacorp Systems" });
+
+    const result = await call("save_contacts", {
+      items: [{ leadId: "Megacorp Systems", name: "Dana Smith", knownPersonally: true }],
+    });
+
+    const [item] = (result.body.items ?? []) as {
+      ok: boolean;
+      error: string;
+      candidates: { leadId: string }[];
+    }[];
+    expect(item).toMatchObject({ ok: false, error: "not_found" });
+    expect(item?.candidates.map((c) => c.leadId)).toEqual([megacorp]);
+    expect(await db.select().from(contacts).where(eq(contacts.companyId, megacorp))).toEqual([]);
   });
 
   test("an unknown key on get_lead_brief is refused", async () => {

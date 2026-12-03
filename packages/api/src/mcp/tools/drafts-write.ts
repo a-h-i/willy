@@ -1,6 +1,7 @@
 import { ContactRoleSchema, DraftSaveSchema } from "@willy/shared";
 import { z } from "zod";
 import { type DraftSaveOutcome, saveDraft } from "../../drafts/save";
+import type { DbOrTx } from "../../jobs/queue";
 import {
   asJson,
   type ItemError,
@@ -61,11 +62,15 @@ const EXAMPLE = {
 };
 
 /** The item's refusal with its hint. */
-function refusal(item: DraftItem, outcome: Exclude<DraftSaveOutcome, { ok: true }>): ItemError {
+async function refusal(
+  db: DbOrTx,
+  item: DraftItem,
+  outcome: Exclude<DraftSaveOutcome, { ok: true }>,
+): Promise<ItemError> {
   const lead = item.leadId;
   switch (outcome.error) {
     case "not_found":
-      if (outcome.what === "lead") return leadNotFound(lead);
+      if (outcome.what === "lead") return await leadNotFound(db, lead);
       return itemError(
         "not_found",
         `no service with slug ${item.serviceSlug}`,
@@ -118,7 +123,7 @@ export const saveDrafts = defineTool({
     const saved = await saveEach(ctx, "save_drafts", items, async (item, lead) => {
       const { leadId: _, ...save } = item;
       const outcome = await saveDraft(ctx.db, lead.companyId, save, ctx.actor, ctx.now);
-      if (!("ok" in outcome)) return refusal(item, outcome);
+      if (!("ok" in outcome)) return await refusal(ctx.db, item, outcome);
       const { draft } = outcome;
       return {
         ok: true as const,

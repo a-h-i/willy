@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { bundleCuts, type ContextResult, leadBundles } from "../bundle";
-import { leadNotFound } from "../items";
+import { type ItemError, leadNotFound } from "../items";
 import { resolveLeads } from "../leads";
 import { guardBudget, toolError, toolResult } from "../results";
 import { defineTool, READ_ONLY } from "../tool";
@@ -41,13 +41,18 @@ export const getLeadContext = defineTool({
     const bundles = new Map(
       (await leadBundles(db, companyIds, now, full)).map((b) => [b.company.id, b]),
     );
+    const bundleOf = (leadId: string) => bundles.get(resolved.get(leadId)?.companyId ?? "");
+    const refused = new Map<string, ItemError>();
+    for (const leadId of leadIds) {
+      if (!bundleOf(leadId)) refused.set(leadId, await leadNotFound(db, leadId));
+    }
     const given = new Set<string>();
     const result: ContextResult = {
       note: DATA_NOTE,
       leads: leadIds.flatMap((leadId): ContextResult["leads"] => {
-        const companyId = resolved.get(leadId)?.companyId ?? "";
-        const bundle = bundles.get(companyId);
-        if (!bundle) return [leadNotFound(leadId)];
+        const bundle = bundleOf(leadId);
+        if (!bundle) return [refused.get(leadId) as ItemError];
+        const companyId = bundle.company.id;
         if (given.has(companyId)) return [];
         given.add(companyId);
         return [bundle];

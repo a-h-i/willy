@@ -139,7 +139,7 @@ describe("save_drafts", () => {
     const result = await call("save_drafts", {
       items: [
         draftItem("one.example", c1, email("Hi", "Body")),
-        draftItem("nobody.example", undefined, email("Hi", "Body")),
+        draftItem("nobody.invalid", undefined, email("Hi", "Body")),
         { ...draftItem("three.example", c3, email("Hi", "Body")), serviceSlug: "no-such" },
         draftItem("three.example", c3, email("Hi", "Body")),
       ],
@@ -150,7 +150,7 @@ describe("save_drafts", () => {
     expect(items.map((i) => i.ok)).toEqual([true, false, false, true]);
     expect(items[1]).toMatchObject({
       ref: 1,
-      leadId: "nobody.example",
+      leadId: "nobody.invalid",
       serviceSlug: "pentest",
       roleKind: "technical",
       error: "not_found",
@@ -164,6 +164,22 @@ describe("save_drafts", () => {
     });
     expect(await draftRows(one)).toHaveLength(1);
     expect(await draftRows(three)).toHaveLength(1);
+  });
+
+  test("a near-miss lead id is refused with the close lead as a candidate, and no draft is saved", async () => {
+    await service();
+    const megacorp = await lead("megacorp.example");
+    await contact(megacorp, "Biff Loman");
+
+    const result = await call("save_drafts", {
+      items: [draftItem("megacorp.com", undefined, email("Hi", "Body"))],
+    });
+
+    const [item] = itemsOf(result.body);
+    expect(item).toMatchObject({ ok: false, error: "not_found", leadId: "megacorp.com" });
+    const candidates = (item?.candidates ?? []) as { leadId: string }[];
+    expect(candidates.map((c) => c.leadId)).toEqual([megacorp]);
+    expect(await db.select().from(drafts)).toHaveLength(0);
   });
 
   test("an item whose save throws is an internal item error and the others save", async () => {
@@ -507,7 +523,7 @@ describe("save_contacts", () => {
     const result = await call("save_contacts", {
       items: [
         { leadId: "loman.example", name: "Ben" },
-        { leadId: "nobody.example", name: "Ben", knownPersonally: true },
+        { leadId: "nobody.invalid", name: "Ben", knownPersonally: true },
         { leadId: "loman.example", contactId: UNKNOWN_ID, title: "CEO" },
       ],
     });

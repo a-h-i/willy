@@ -325,7 +325,10 @@ export const companies = pgTable(
     sourceRunId: uuid("source_run_id").references(() => sourceRuns.id, { onDelete: "set null" }),
     mergeSeq: integer("merge_seq").notNull().default(0),
   },
-  (t) => [index("companies_source_run_id_idx").on(t.sourceRunId)],
+  (t) => [
+    index("companies_source_run_id_idx").on(t.sourceRunId),
+    index("companies_name_trgm_idx").using("gin", t.name.op("gin_trgm_ops")),
+  ],
 );
 
 export const contacts = pgTable(

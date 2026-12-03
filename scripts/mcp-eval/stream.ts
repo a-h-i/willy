@@ -26,6 +26,8 @@ export interface RunStats {
   isError: boolean;
   /** Whether the init event listed willy as connected; null when the stream has no init event. */
   willyConnected: boolean | null;
+  /** Whether the init event listed ToolSearch among the tools; null when the stream has no init event. */
+  toolSearchLoaded: boolean | null;
 }
 
 type Block = {
@@ -54,6 +56,7 @@ type Event = {
   usage?: Usage;
   subtype?: string;
   mcp_servers?: { name?: string; status?: string }[];
+  tools?: string[];
 };
 
 const textOf = (content: Block["content"]): string =>
@@ -71,6 +74,7 @@ export function parseStream(text: string): RunStats {
   let final: Event | undefined;
   let errors = 0;
   let willyConnected: boolean | null = null;
+  let toolSearchLoaded: boolean | null = null;
   for (const line of text.split("\n")) {
     let event: Event;
     try {
@@ -83,6 +87,7 @@ export function parseStream(text: string): RunStats {
       willyConnected = (event.mcp_servers ?? []).some(
         (m) => m.name === "willy" && m.status === "connected",
       );
+      toolSearchLoaded = (event.tools ?? []).includes("ToolSearch");
     }
     for (const block of blocks(event)) {
       if (event.type === "assistant" && block.type === "tool_use" && block.name) {
@@ -118,5 +123,6 @@ export function parseStream(text: string): RunStats {
     durationMs: final?.duration_ms ?? 0,
     isError: final?.is_error === true,
     willyConnected,
+    toolSearchLoaded,
   };
 }

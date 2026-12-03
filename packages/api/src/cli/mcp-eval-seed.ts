@@ -25,7 +25,6 @@ import {
   drafts,
   fits,
   leads,
-  ruleResults,
   services,
   signals,
   sources,
@@ -34,6 +33,7 @@ import {
 import { refreshLead } from "../leads/refresh";
 import { createProfile } from "../offer/profiles";
 import { setWhoWeAre } from "../offer/who-we-are";
+import { evaluateCompany } from "../rules/evaluate";
 import { createMcpToken } from "../users/mcp-tokens";
 
 /** The name of the token the evaluation's agent acts through. */
@@ -87,7 +87,7 @@ export function assertEvalDatabase(url: string): void {
 }
 
 const NAMES = { acme: "Acme Robotics", large: "Megacorp Systems", injected: "Initrode Software" };
-const ACME_DOMAIN = "acme.example";
+const ACME_DOMAIN = "acme-robotics.example";
 const FOUNDER_LINKEDIN = "https://www.linkedin.com/in/charley-bernard";
 
 interface ServiceSpec {
@@ -95,35 +95,88 @@ interface ServiceSpec {
   name: string;
   state: "active" | "unactivated" | "inactive";
   weight: number;
+  /** The technology whose tech signal passes the service's one rule. */
+  tech: string;
 }
 
 const SERVICES: ServiceSpec[] = [
-  { slug: "pentest", name: "Penetration testing", state: "active", weight: 1 },
-  { slug: "cloud-review", name: "Cloud security review", state: "active", weight: 0.9 },
+  { slug: "pentest", name: "Penetration testing", state: "active", weight: 1, tech: "Auth0" },
+  {
+    slug: "cloud-review",
+    name: "Cloud security review",
+    state: "active",
+    weight: 0.9,
+    tech: "AWS Lambda",
+  },
   {
     slug: "secure-sdlc",
     name: "Secure development lifecycle review",
     state: "active",
     weight: 0.8,
+    tech: "GitLab CI",
   },
-  { slug: "ir-readiness", name: "Incident response readiness", state: "active", weight: 0.8 },
-  { slug: "code-review", name: "Secure code review", state: "active", weight: 0.7 },
-  { slug: "threat-modeling", name: "Threat modeling workshops", state: "active", weight: 0.7 },
-  { slug: "phishing-sim", name: "Phishing simulation", state: "active", weight: 0.6 },
-  { slug: "compliance-gap", name: "Compliance gap assessment", state: "active", weight: 0.6 },
-  { slug: "vendor-risk", name: "Vendor risk review", state: "unactivated", weight: 0.5 },
-  { slug: "legacy-scan", name: "Vulnerability scanning (retired)", state: "inactive", weight: 0.4 },
+  {
+    slug: "ir-readiness",
+    name: "Incident response readiness",
+    state: "active",
+    weight: 0.8,
+    tech: "PagerDuty",
+  },
+  {
+    slug: "code-review",
+    name: "Secure code review",
+    state: "active",
+    weight: 0.7,
+    tech: "SonarQube",
+  },
+  {
+    slug: "threat-modeling",
+    name: "Threat modeling workshops",
+    state: "active",
+    weight: 0.7,
+    tech: "OpenAPI",
+  },
+  {
+    slug: "phishing-sim",
+    name: "Phishing simulation",
+    state: "active",
+    weight: 0.6,
+    tech: "Google Workspace",
+  },
+  {
+    slug: "compliance-gap",
+    name: "Compliance gap assessment",
+    state: "active",
+    weight: 0.6,
+    tech: "Vanta",
+  },
+  {
+    slug: "vendor-risk",
+    name: "Vendor risk review",
+    state: "unactivated",
+    weight: 0.5,
+    tech: "Okta",
+  },
+  {
+    slug: "legacy-scan",
+    name: "Vulnerability scanning (retired)",
+    state: "inactive",
+    weight: 0.4,
+    tech: "Nessus",
+  },
 ];
 const ACTIVE_SLUGS = SERVICES.filter((s) => s.state === "active").map((s) => s.slug);
 
-const AWS_RULE = {
-  id: "runs-on-aws",
-  label: "Runs on AWS",
+/** The service's one rule: 30 points, over its threshold of 25, when the company uses the service's technology. */
+const ruleOf = (service: ServiceSpec) => ({
+  id: `uses-${service.tech.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-")}`,
+  label: `Uses ${service.tech}`,
   kind: "signal" as const,
-  filter: 's.type == "hosting" && s.value.provider == "AWS"',
+  filter: `s.type == "tech" && s.value.name == "${service.tech}"`,
   test: { op: "exists" as const },
-  effect: { points: 20 },
-};
+  effect: { points: 30 },
+});
+const TECH_OF = new Map(SERVICES.map((s) => [s.slug, s.tech]));
 
 const ACTIVATED_AT = new Date("2026-01-01T00:00:00Z");
 const ROLES: ContactRole[] = ["founder", "executive", "technical", "sales", "product", "other"];
@@ -339,7 +392,7 @@ const ROSTER: LeadSpec[] = [
   },
   {
     name: "Globex Payments",
-    domain: "globex.example",
+    domain: "globex-payments.example",
     plan: "ready",
     fit: 92,
     source: "yc",
@@ -546,23 +599,11 @@ async function addFit(db: Db, now: Date, f: FitInput) {
   return row;
 }
 
-async function addRuleResult(
-  db: Db,
-  now: Date,
-  companyId: string,
-  serviceId: string,
-  passed: boolean,
-) {
-  await db.insert(ruleResults).values({
-    companyId,
-    serviceId,
-    score: passed ? 30 : 10,
-    passed,
-    disqualified: false,
-    matches: [],
-    rulesUpdatedAt: minutes(now, 200),
-    evaluatedAt: minutes(now, 100),
-  });
+/** Stores the company's rule results as the rule engine computes them from its signals. */
+async function evaluateSeeded(db: Db, now: Date, companyId: string) {
+  await db.transaction((tx) =>
+    evaluateCompany(tx, companyId, minutes(now, 100), { markFits: false }),
+  );
 }
 
 type Channels = DraftChannels;
@@ -621,22 +662,34 @@ const SOURCE_URL = {
   yc: "https://www.ycombinator.com/companies",
 };
 
-/** Services passing for the company: a passed rule result and a current fit each; the other active services fail. */
+/** Services passing for the company: its technology's tech signal and a current fit each, then the rule results the engine computes; the other active services fail. */
 async function scoreServices(
   db: Db,
   now: Date,
-  companyId: string,
+  company: { id: string; domain: string },
   serviceIds: Map<string, string>,
   passing: string[],
   fit: number,
   cited: string[],
 ) {
+  const companyId = company.id;
+  if (passing.length > 0) {
+    await addSignals(
+      db,
+      companyId,
+      passing.map((slug) => ({
+        step: "http" as const,
+        type: "tech" as const,
+        url: `https://${company.domain}/`,
+        value: { name: TECH_OF.get(slug) as string },
+      })),
+      now,
+    );
+  }
   let rank = 0;
   for (const slug of ACTIVE_SLUGS) {
     const serviceId = serviceIds.get(slug) as string;
-    const passes = passing.includes(slug);
-    await addRuleResult(db, now, companyId, serviceId, passes);
-    if (!passes) continue;
+    if (!passing.includes(slug)) continue;
     await addFit(db, now, {
       companyId,
       serviceId,
@@ -646,6 +699,7 @@ async function scoreServices(
     });
     rank += 1;
   }
+  await evaluateSeeded(db, now, companyId);
 }
 
 async function ordinaryLead(
@@ -694,10 +748,12 @@ async function ordinaryLead(
   }
   const fit = spec.fit;
   if (fit !== undefined) {
-    await scoreServices(db, now, id, serviceIds, spec.passing ?? rotate(seq), fit, ["tech:react"]);
+    const passing = spec.passing ?? rotate(seq);
+    await scoreServices(db, now, { id, domain: spec.domain }, serviceIds, passing, fit, [
+      "tech:react",
+    ]);
   } else {
-    for (const slug of ACTIVE_SLUGS)
-      await addRuleResult(db, now, id, serviceIds.get(slug) as string, false);
+    await evaluateSeeded(db, now, id);
   }
   await mergeAndRefresh(db, id, minutes(now, 300));
   return id;
@@ -830,7 +886,15 @@ async function largeCompany(
     .returning({ id: contacts.id, roleKinds: contacts.roleKinds });
   const personFor = (role: ContactRole) =>
     people.find((p) => p.roleKinds.includes(role))?.id as string;
-  await scoreServices(db, now, id, serviceIds, ACTIVE_SLUGS, spec.fit ?? 80, [`tech:tech 80`]);
+  await scoreServices(
+    db,
+    now,
+    { id, domain: spec.domain },
+    serviceIds,
+    ACTIVE_SLUGS,
+    spec.fit ?? 80,
+    [`tech:tech 80`],
+  );
   await db.transaction(async (tx) => {
     await lockCompany(tx, id);
     await refreshLead(tx, id, minutes(now, 300));
@@ -1062,13 +1126,27 @@ async function summarise(
   };
 }
 
-/** Seeds the evaluation data into `db`: a user with the "Eval agent" token, the offer, and 30 leads. */
-export async function seedEval(db: Db, now: Date): Promise<EvalSeed> {
+/** The seed's refusal of a database that already holds companies or services. */
+export class DatabaseNotEmpty extends Error {
+  constructor() {
+    super("the database is not empty: it already holds companies or services");
+  }
+}
+
+/** Whether the database holds companies or services; false before its tables exist. */
+export async function holdsCompaniesOrServices(db: Db): Promise<boolean> {
+  const [tables] = await db.execute<{ exist: boolean }>(sql`
+    SELECT to_regclass('public.companies') IS NOT NULL
+      AND to_regclass('public.services') IS NOT NULL AS exist`);
+  if (!tables?.exist) return false;
   const [offer] = await db.select({ n: count() }).from(services);
   const [firms] = await db.select({ n: count() }).from(companies);
-  if (offer?.n || firms?.n) {
-    throw new Error("the database is not empty: it already holds companies or services");
-  }
+  return Boolean(offer?.n || firms?.n);
+}
+
+/** Seeds the evaluation data into `db`: a user with the "Eval agent" token, the offer, and 30 leads. */
+export async function seedEval(db: Db, now: Date): Promise<EvalSeed> {
+  if (await holdsCompaniesOrServices(db)) throw new DatabaseNotEmpty();
   const [user] = await db
     .insert(users)
     .values({ name: "Eval user", email: "eval@willy.example", passwordHash: "!", createdAt: now })
@@ -1091,7 +1169,7 @@ export async function seedEval(db: Db, now: Date): Promise<EvalSeed> {
         priorityWeight: s.weight,
         active: s.state === "active",
         activatedAt: s.state === "unactivated" ? null : ACTIVATED_AT,
-        rules: [AWS_RULE],
+        rules: [ruleOf(s)],
         llmThreshold: 25,
         createdAt: minutes(now, 60 * 24 * 5),
         updatedAt: minutes(now, 60 * 24 * 5),
@@ -1232,15 +1310,16 @@ if (import.meta.main) {
   const outIndex = process.argv.indexOf("--out");
   const out = outIndex >= 0 ? (process.argv[outIndex + 1] as string) : ".scratch/7a/eval/seed.json";
   const db = createDb(url);
-  const [held] = await db.execute<{ n: number }>(sql`
-    SELECT CASE WHEN to_regclass('public.companies') IS NULL OR to_regclass('public.services') IS NULL THEN 0
-      ELSE (SELECT count(*) FROM companies) + (SELECT count(*) FROM services) END::int AS n`);
-  if (held?.n) {
-    console.error("refusing: the database already holds companies or services");
+  const refuse = () => {
+    console.error(`refusing: ${new DatabaseNotEmpty().message}`);
     process.exit(1);
-  }
+  };
+  if (await holdsCompaniesOrServices(db)) refuse();
   await migrate(db, { migrationsFolder: join(import.meta.dir, "../../drizzle") });
-  const seed = await seedEval(db, new Date());
+  const seed = await seedEval(db, new Date()).catch((err: unknown) => {
+    if (err instanceof DatabaseNotEmpty) return refuse();
+    throw err;
+  });
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, `${JSON.stringify(seed, null, 2)}\n`, { mode: 0o600 });
   console.log(`seeded; the token is in ${out} (shown once): ${seed.token}`);

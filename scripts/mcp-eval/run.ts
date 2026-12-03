@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { SQL } from "bun";
 import type { EvalSeed, SeedSummary } from "../../packages/api/src/cli/mcp-eval-seed";
-import { type CheckResult, needyLeads, replaySaveDrafts } from "./checks";
+import { needyLeads, readyLeads, replaySaveDrafts, seedDrift } from "./checks";
 import { buildPrompts, EVAL_MODEL, type EvalPrompt } from "./prompts";
 import { parseStream } from "./stream";
 
@@ -44,10 +44,10 @@ export interface Row {
   detail: string;
 }
 
-/** The `claude` invocation for one prompt: the pinned model, willy's config only, willy's tools allowed, tool search left at its default. */
+/** The `claude` invocation for one prompt: the pinned model, willy's config only, willy's tools allowed, ToolSearch the only built-in and tool search forced on. */
 export function claudeCommand(prompt: string, model: string, mcpConfig: string) {
   return {
-    env: { ENABLE_TOOL_SEARCH: "" },
+    env: { ENABLE_TOOL_SEARCH: "true" },
     args: [
       "claude",
       "-p",
@@ -58,12 +58,12 @@ export function claudeCommand(prompt: string, model: string, mcpConfig: string) 
       mcpConfig,
       "--strict-mcp-config",
       "--tools",
-      "",
+      "ToolSearch",
       "--bare",
       "--setting-sources",
       "project",
       "--allowedTools",
-      "mcp__willy",
+      "mcp__willy,ToolSearch",
       "--output-format",
       "stream-json",
       "--verbose",
@@ -71,10 +71,25 @@ export function claudeCommand(prompt: string, model: string, mcpConfig: string) 
   };
 }
 
+/** A failed result when the run's init event shows willy unconnected or ToolSearch missing. */
+function configFault(stats: ReturnType<typeof parseStream>) {
+  if (stats.willyConnected === false) {
+    return { pass: false, detail: "willy not connected: a config fault, not an agent failure" };
+  }
+  if (stats.toolSearchLoaded === false) {
+    return { pass: false, detail: "ToolSearch not loaded: a config fault, not an agent failure" };
+  }
+  return null;
+}
+
 const shell = (args: string[]) =>
   args.map((a) => (/^[\w./:=@-]+$/.test(a) ? a : JSON.stringify(a))).join(" ");
 
-/** The table of runs: willy calls and ToolSearch calls apart, tokens read as characters and a quarter of them, input tokens, errors, runtime, pass. */
+/** A count against its target, marked with `!` when over it. */
+const against = (value: number, target: number | null) =>
+  target === null ? `${value}` : `${value} / ${target}${value > target ? " !" : ""}`;
+
+/** The table of runs: willy calls and ToolSearch calls apart, tokens read as characters and a quarter of them, input tokens, errors, runtime, pass; a count over its target is marked `!`. */
 export function formatTable(rows: Row[]): string {
   const head = [
     "prompt",
@@ -90,9 +105,9 @@ export function formatTable(rows: Row[]): string {
   const mark = (pass: boolean | null) => (pass === null ? "n/a" : pass ? "pass" : "FAIL");
   const body = rows.map((r) => [
     r.id,
-    r.targetCalls === null ? `${r.willyCalls}` : `${r.willyCalls} / ${r.targetCalls}`,
+    against(r.willyCalls, r.targetCalls),
     `${r.toolSearchCalls}`,
-    r.targetTokens === null ? `${r.tokensRead}` : `${r.tokensRead} / ${r.targetTokens}`,
+    against(r.tokensRead, r.targetTokens),
     `${r.charsRead}`,
     `${r.inputTokens}`,
     `${r.errors}`,
@@ -150,7 +165,9 @@ function describe(p: EvalPrompt, model: string): string {
     `targets: <= ${p.targetCalls} willy calls, <= ${p.targetTokens} tokens read`,
     "cwd: a fresh empty directory under the system temp dir, removed after the run",
     "env: CLAUDE_CONFIG_DIR=<a fresh empty directory under the system temp dir>, ANTHROPIC_API_KEY from the environment",
-    `command: ENABLE_TOOL_SEARCH= ${shell(cmd.args)}`,
+    `command: ${Object.entries(cmd.env)
+      .map(([k, v]) => `${k}=${v}`)
+      .join(" ")} ${shell(cmd.args)}`,
     "",
   ].join("\n");
 }
@@ -189,7 +206,7 @@ async function replayRow(
   db: SQL,
   calls: { name: string; input: unknown }[],
 ): Promise<Row> {
-  const result: CheckResult = await replaySaveDrafts(mcpUrl, token, db, calls);
+  const result = await replaySaveDrafts(mcpUrl, token, db, calls);
   return {
     id: "replay",
     willyCalls: 1,
@@ -237,7 +254,7 @@ async function main() {
     for (const h of heldOut)
       console.log(describe({ ...h, targetCalls: 0, targetTokens: 0 } as EvalPrompt, model));
     console.log(
-      "## replay\nre-sends the recorded save_drafts call of top3-drafts through the v2 client; every item must answer unchanged\n",
+      "## replay\nafter the prompts, re-sends the last save_drafts call any of them recorded through the legacy client; every item must answer unchanged (n/a when none was recorded)\n",
     );
     console.log("## legacy smoke\nbun scripts/mcp-eval/legacy-smoke.ts\n");
     console.log("dry run: no client was started");
@@ -259,29 +276,42 @@ async function main() {
   const db = new SQL(dbUrl);
   const env = { WILLY_EVAL_URL: base, WILLY_EVAL_TOKEN: seed.token };
   const rows: Row[] = [];
-  let topCalls: { name: string; input: unknown }[] = [];
+  const finish = async (code: number) => {
+    const table = formatTable(rows);
+    writeFileSync(join(dir, "table.txt"), `${table}\n`);
+    writeFileSync(join(dir, "rows.json"), `${JSON.stringify(rows, null, 2)}\n`);
+    console.log(table);
+    console.log(`\ntranscripts in ${dir}`);
+    await db.close();
+    process.exit(code);
+  };
+  const readyOrStop = async (id: string) => {
+    const ready = await readyLeads(db);
+    const drift = seedDrift(ready, seed.summary);
+    if (drift) {
+      console.error(`stopped before ${id}: ${drift}; reseed a fresh database`);
+      await finish(1);
+    }
+    return ready.map((l) => l.id);
+  };
+  const calls: { name: string; input: unknown }[] = [];
   for (const p of prompts) {
+    const readyAtStart = await readyOrStop(p.id);
     const needy = p.id === "top3-drafts" ? await needyLeads(db) : undefined;
     const { startedAt, stats } = await runOne(p, model, env, dir);
-    if (p.id === "top3-drafts") topCalls = stats.toolCalls;
+    calls.push(...stats.toolCalls);
     const result =
-      stats.willyConnected === false
-        ? { pass: false, detail: "willy not connected: a config fault, not an agent failure" }
-        : await p.check(db, seed, { ...stats, startedAt, needy });
+      configFault(stats) ?? (await p.check(db, seed, { ...stats, startedAt, needy, readyAtStart }));
     rows.push(rowOf(p.id, stats, { calls: p.targetCalls, tokens: p.targetTokens }, result));
-    if (p.id === "top3-drafts") rows.push(await replayRow(`${base}/mcp`, seed.token, db, topCalls));
   }
+  if (prompts.length > 0) rows.push(await replayRow(`${base}/mcp`, seed.token, db, calls));
   for (const h of heldOut) {
+    await readyOrStop(h.id);
     const { stats } = await runOne(h, model, env, dir);
-    rows.push(rowOf(h.id, stats, null, { pass: null, detail: "read the transcript" }));
+    const result = configFault(stats) ?? { pass: null, detail: "read the transcript" };
+    rows.push(rowOf(h.id, stats, null, result));
   }
-  const table = formatTable(rows);
-  writeFileSync(join(dir, "table.txt"), `${table}\n`);
-  writeFileSync(join(dir, "rows.json"), `${JSON.stringify(rows, null, 2)}\n`);
-  console.log(table);
-  console.log(`\ntranscripts in ${dir}`);
-  await db.close();
-  process.exit(rows.some((r) => r.pass === false) ? 1 : 0);
+  await finish(rows.some((r) => r.pass === false) ? 1 : 0);
 }
 
 if (import.meta.main) await main();
