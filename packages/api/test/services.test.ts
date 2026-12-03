@@ -9,7 +9,18 @@ import type {
 import { checkRules, type EvalSignal, evaluateRules } from "@willy/shared/cel";
 import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
-import { companies, fits, ruleResults, services, signalFlags, signals } from "../src/db/schema";
+import {
+  companies,
+  fits,
+  jobs,
+  leads,
+  leadTransitions,
+  ruleResults,
+  services,
+  signalFlags,
+  signals,
+} from "../src/db/schema";
+import { sweepSettledFits } from "../src/qualify/sweep";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { sweepRules } from "../src/rules/sweep";
 import { importServices } from "../src/services/repo";
@@ -740,6 +751,113 @@ describe("service lifecycle", () => {
     expect((await stored("idle"))?.activatedAt).toBeNull();
     const list = (await (await json("GET", "/services")).json()) as View[];
     expect(list.find((s) => s.slug === "fresh")?.activatedAt).toEqual(expect.any(String));
+  });
+});
+
+describe("service activation fits", () => {
+  const MX_SIGNAL = {
+    type: "mx_provider" as const,
+    step: "dns" as const,
+    url: "https://loman.example",
+    strength: "medium" as const,
+    observedAt: new Date("2026-12-01T08:00:00Z"),
+  };
+
+  const stored = async (slug: string) =>
+    (await db.select().from(services).where(eq(services.slug, slug)))[0];
+
+  /** A company with a mail-provider signal. */
+  async function companyWithMail(domain: string, provider: string) {
+    const [co] = await db
+      .insert(companies)
+      .values({ domain, name: domain })
+      .returning({ id: companies.id });
+    if (!co) throw new Error("company not created");
+    await db
+      .insert(signals)
+      .values({ ...MX_SIGNAL, companyId: co.id, value: { provider }, key: `mx-${provider}` });
+    return co.id;
+  }
+
+  /** Runs the rules sweep, then the settled fit sweep; returns how many fit jobs it created. */
+  async function settle() {
+    await sweepRules(db, new Date());
+    return sweepSettledFits(db, new Date());
+  }
+
+  const fitJobs = () => db.select().from(jobs).where(eq(jobs.type, "qualify_fit"));
+
+  test("activating a service evaluates companies and the settled sweep queues a fit for each passing prospect at its rule score, with no new enrichment job", async () => {
+    await json("POST", "/services", svc("alpha", { rules: [MX_GOOGLE], llmThreshold: 25 }));
+    const loman = await companyWithMail("loman.example", "Google");
+    const charley = await companyWithMail("charley.example", "Google");
+    await companyWithMail("bernard.example", "Fastmail");
+    const howard = await companyWithMail("howard.example", "Google");
+    expect(await settle()).toBe(0);
+    await db.insert(leadTransitions).values({
+      companyId: howard,
+      fromStatus: "new",
+      toStatus: "contacted",
+      actor: "user",
+      at: new Date(),
+    });
+    await db
+      .update(leads)
+      .set({ status: "contacted", userActedAt: new Date() })
+      .where(eq(leads.companyId, howard));
+
+    expect((await json("PATCH", "/services/alpha", { active: true })).status).toBe(200);
+
+    expect(await settle()).toBe(2);
+    const alpha = await stored("alpha");
+    expect(
+      (await fitJobs())
+        .map((j) => [j.idempotencyKey, j.priority])
+        .sort(([a], [b]) => String(a).localeCompare(String(b))),
+    ).toEqual(
+      [
+        [`fit:${loman}:${alpha?.id}`, 30],
+        [`fit:${charley}:${alpha?.id}`, 30],
+      ].sort(([a], [b]) => String(a).localeCompare(String(b))),
+    );
+    expect((await db.select().from(jobs)).map((j) => j.type)).toEqual([
+      "qualify_fit",
+      "qualify_fit",
+    ]);
+  });
+
+  test("re-activating a service queues nothing for leads that kept their fits", async () => {
+    await json("POST", "/services", svc("alpha", { rules: [MX_GOOGLE], llmThreshold: 25 }));
+    await json("PATCH", "/services/alpha", { active: true });
+    const alpha = await stored("alpha");
+    if (!alpha) throw new Error("service missing");
+    const loman = await companyWithMail("loman.example", "Google");
+    await sweepRules(db, new Date());
+    await db.insert(fits).values({
+      companyId: loman,
+      serviceId: alpha.id,
+      score: 72,
+      rationale: [],
+      disqualifiers: [],
+      citations: [],
+      ruleScore: 30,
+      model: "qwen3:32b",
+      promptVersion: "qualify-v2",
+    });
+    expect(await sweepSettledFits(db, new Date())).toBe(0);
+    const checkedAt = (await db.select().from(leads).where(eq(leads.companyId, loman)))[0]
+      ?.fitsCheckedAt;
+    expect(checkedAt).not.toBeNull();
+
+    await json("PATCH", "/services/alpha", { active: false });
+    await sweepRules(db, new Date());
+    await json("PATCH", "/services/alpha", { active: true });
+
+    expect(await settle()).toBe(0);
+    expect(await db.select().from(jobs)).toEqual([]);
+    expect(
+      (await db.select().from(leads).where(eq(leads.companyId, loman)))[0]?.fitsCheckedAt,
+    ).toEqual(checkedAt);
   });
 });
 

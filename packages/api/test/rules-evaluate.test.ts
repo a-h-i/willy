@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { JOBS, type Rule, type Service, type Signal, signalKey } from "@willy/shared";
 import { type Logger, silentLogger } from "@willy/shared/log";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import {
   companies,
   companySources,
+  fits,
   leads,
   ruleResults,
   services,
@@ -243,6 +244,46 @@ describe("evaluateCompany", () => {
       userActedAt: decidedAt,
       rulesEvaluatedAt: t,
     });
+  });
+});
+
+describe("fits due after evaluation", () => {
+  /** Stores a current fit of the company for the service. */
+  async function fitFor(companyId: string, serviceId: string) {
+    await db.insert(fits).values({
+      companyId,
+      serviceId,
+      score: 72,
+      rationale: [],
+      disqualifiers: [],
+      citations: [],
+      ruleScore: 30,
+      model: "qwen3:32b",
+      promptVersion: "qualify-v2",
+      createdAt: t,
+    });
+  }
+
+  test("a prospect that already has a current fit for every passing service is not marked due", async () => {
+    const mail = await createService(service("mail", [MX_GOOGLE]));
+    const stack = await createService(service("stack", [MX_GOOGLE]));
+    await createService(service("picky", [MX_GOOGLE], { llmThreshold: 50 }));
+    const loman = await createCompany("loman.example", "Loman Brothers");
+    await storeSignals(loman.id, [mx("Google")]);
+    await evaluate(loman.id);
+    await fitFor(loman.id, mail);
+    await fitFor(loman.id, stack);
+    await db.update(leads).set({ fitsCheckedAt: t }).where(eq(leads.companyId, loman.id));
+
+    await evaluate(loman.id, new Date(t.getTime() + 60_000));
+    expect((await leadOf(loman.id))?.fitsCheckedAt).toEqual(t);
+
+    await db
+      .update(fits)
+      .set({ supersededAt: t })
+      .where(and(eq(fits.companyId, loman.id), eq(fits.serviceId, stack)));
+    await evaluate(loman.id, new Date(t.getTime() + 120_000));
+    expect((await leadOf(loman.id))?.fitsCheckedAt).toBeNull();
   });
 });
 

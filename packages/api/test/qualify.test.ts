@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import {
+  type LeadStatus,
   type QualifyFitPayload,
   type QualifyFitResult,
   type Rule,
@@ -15,6 +16,7 @@ import {
   fits,
   jobs,
   leads,
+  leadTransitions,
   services,
   signalFirstSeen,
   signals,
@@ -168,6 +170,35 @@ async function runFit(output: Partial<QualifyFitResult>, now = t) {
 
 function fitsOf(companyId: string) {
   return db.select().from(fits).where(eq(fits.companyId, companyId)).orderBy(fits.createdAt);
+}
+
+/** Lowers the service's threshold under the company's rule score and re-evaluates the company an hour after `t`. */
+async function startsPassing(serviceId: string, companyId: string) {
+  await db.update(services).set({ llmThreshold: 25 }).where(eq(services.id, serviceId));
+  await db.transaction((tx) => evaluateCompany(tx, companyId, at(HOUR_MS)));
+}
+
+/** Records the user's moves of the lead, a second apart from `from`, and leaves it in the last status; a third element marks a reset. */
+async function userMoves(
+  companyId: string,
+  moves: [LeadStatus, LeadStatus, "reset"?][],
+  from: Date,
+) {
+  const rows = moves.map(([fromStatus, toStatus, reset], i) => ({
+    companyId,
+    fromStatus,
+    toStatus,
+    actor: "user" as const,
+    reset: reset === "reset",
+    at: new Date(from.getTime() + i * 1_000),
+  }));
+  await db.insert(leadTransitions).values(rows);
+  const last = rows.at(-1);
+  if (!last) return;
+  await db
+    .update(leads)
+    .set({ status: last.toStatus, statusAt: last.at, userActedAt: last.at })
+    .where(eq(leads.companyId, companyId));
 }
 
 beforeEach(async () => {
@@ -350,14 +381,89 @@ describe("sweepSettledFits", () => {
     expect(payload.dossier.signals.map((s) => s.key)).toEqual([signalKey(MX), signalKey(TECH)]);
   });
 
-  test("rule edit alone enqueues nothing", async () => {
+  test("lowering a threshold so a prospect starts passing queues its fit", async () => {
+    const mail = await createService(service("mail", [MX_GOOGLE], { llmThreshold: 50 }));
+    const loman = await enrichedCompany();
+    expect(await sweep()).toBe(0);
+    expect((await leadOf(loman.id))?.fitsCheckedAt).toEqual(t);
+
+    await startsPassing(mail, loman.id);
+
+    expect(await sweep(at(2 * HOUR_MS))).toBe(1);
+    const [job, ...rest] = await fitJobs();
+    expect(rest).toEqual([]);
+    expect(job?.idempotencyKey).toBe(`fit:${loman.id}:${mail}`);
+    expect(job?.priority).toBe(30);
+  });
+
+  test("a contacted lead that starts passing gets no fit", async () => {
     const mail = await createService(service("mail", [MX_GOOGLE], { llmThreshold: 50 }));
     const loman = await enrichedCompany();
     await sweep();
-    expect((await leadOf(loman.id))?.fitsCheckedAt).toEqual(t);
-    await db.update(services).set({ llmThreshold: 25 }).where(eq(services.id, mail));
-    await db.transaction((tx) => evaluateCompany(tx, loman.id, at(HOUR_MS)));
+    await userMoves(loman.id, [["new", "contacted"]], at(HOUR_MS / 2));
 
+    await startsPassing(mail, loman.id);
+
+    expect((await leadOf(loman.id))?.fitsCheckedAt).toEqual(t);
+    expect(await sweep(at(2 * HOUR_MS))).toBe(0);
+    expect(await fitJobs()).toEqual([]);
+  });
+
+  test("a new lead the user moved that starts passing gets its fit and becomes ready when the fit reaches the cutoff", async () => {
+    const mail = await createService(service("mail", [MX_GOOGLE], { llmThreshold: 50 }));
+    const loman = await enrichedCompany();
+    await sweep();
+    await userMoves(
+      loman.id,
+      [
+        ["new", "ready"],
+        ["ready", "new"],
+      ],
+      at(HOUR_MS / 2),
+    );
+
+    await startsPassing(mail, loman.id);
+
+    expect(await sweep(at(2 * HOUR_MS))).toBe(1);
+    await runFit({ score: 85 }, at(3 * HOUR_MS));
+    expect(await leadOf(loman.id)).toMatchObject({ status: "ready", statusReason: null });
+  });
+
+  test("a lead reset after it was contacted that starts passing gets its fit", async () => {
+    const mail = await createService(service("mail", [MX_GOOGLE], { llmThreshold: 50 }));
+    const loman = await enrichedCompany();
+    await sweep();
+    await userMoves(
+      loman.id,
+      [
+        ["new", "contacted"],
+        ["contacted", "new", "reset"],
+      ],
+      at(HOUR_MS / 2),
+    );
+
+    await startsPassing(mail, loman.id);
+
+    expect(await sweep(at(2 * HOUR_MS))).toBe(1);
+    expect((await fitJobs()).map((j) => j.idempotencyKey)).toEqual([`fit:${loman.id}:${mail}`]);
+  });
+
+  test("a cold lead that was once contacted and starts passing gets none", async () => {
+    const mail = await createService(service("mail", [MX_GOOGLE], { llmThreshold: 50 }));
+    const loman = await enrichedCompany();
+    await sweep();
+    await userMoves(
+      loman.id,
+      [
+        ["new", "contacted"],
+        ["contacted", "cold"],
+      ],
+      at(HOUR_MS / 2),
+    );
+
+    await startsPassing(mail, loman.id);
+
+    expect((await leadOf(loman.id))?.fitsCheckedAt).toEqual(t);
     expect(await sweep(at(2 * HOUR_MS))).toBe(0);
     expect(await fitJobs()).toEqual([]);
   });

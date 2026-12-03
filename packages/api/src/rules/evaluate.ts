@@ -11,6 +11,7 @@ import {
   companies,
   companySources,
   enrichSteps,
+  fits,
   leads,
   ruleResults,
   services,
@@ -20,7 +21,9 @@ import {
 } from "../db/schema";
 import type { DbOrTx, Tx } from "../jobs/queue";
 import { ensureLead } from "../leads/lifecycle";
+import { isProspect } from "../leads/prospect";
 import { refreshLead } from "../leads/refresh";
+import { markFitsDue } from "../qualify/sweep";
 
 export interface EvaluationInputs {
   signals: EvalSignal[];
@@ -102,7 +105,34 @@ export async function evaluationInputs(db: DbOrTx, companyId: string): Promise<E
   };
 }
 
-/** Stores the company's rule result for every active service, stamped with the service's rules version, drops results of inactive ones, stamps its lead as evaluated and refreshes its rank. */
+/** True when the company's lead is a prospect and an active service passes it with no current fit. */
+async function passesWithoutFit(tx: Tx, companyId: string): Promise<boolean> {
+  const [row] = await tx
+    .select({ companyId: leads.companyId })
+    .from(leads)
+    .where(
+      and(
+        eq(leads.companyId, companyId),
+        isProspect,
+        sql`EXISTS (
+          SELECT 1 FROM ${ruleResults}
+          JOIN ${services} ON ${services.id} = ${ruleResults.serviceId}
+          WHERE ${ruleResults.companyId} = ${leads.companyId}
+            AND ${services.active}
+            AND ${ruleResults.passed}
+            AND NOT EXISTS (
+              SELECT 1 FROM ${fits}
+              WHERE ${fits.companyId} = ${ruleResults.companyId}
+                AND ${fits.serviceId} = ${ruleResults.serviceId}
+                AND ${fits.supersededAt} IS NULL
+            )
+        )`,
+      ),
+    );
+  return row !== undefined;
+}
+
+/** Stores the company's rule result for every active service, stamped with the service's rules version, drops results of inactive ones, stamps its lead as evaluated, marks a prospect's fits due when a passing service has no current fit, and refreshes its rank. */
 export async function evaluateCompany(tx: Tx, companyId: string, now: Date): Promise<void> {
   const [company] = await tx
     .select({ id: companies.id })
@@ -153,5 +183,6 @@ export async function evaluateCompany(tx: Tx, companyId: string, now: Date): Pro
   }
   await ensureLead(tx, companyId, now);
   await tx.update(leads).set({ rulesEvaluatedAt: now }).where(eq(leads.companyId, companyId));
+  if (await passesWithoutFit(tx, companyId)) await markFitsDue(tx, companyId);
   await refreshLead(tx, companyId, now);
 }
