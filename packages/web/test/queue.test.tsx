@@ -1,5 +1,6 @@
 import { describe, expect, mock, test } from "bun:test";
 import { screen, within } from "@testing-library/react";
+import { entryTime } from "../src/format";
 import { Queue } from "../src/system/queue";
 import { renderWithClient, reply } from "./helpers";
 
@@ -13,18 +14,36 @@ const stage = (over: object = {}) => ({
 
 const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
 
-const queue = (stages: object = {}, ready = 45) =>
+const queue = (stages: object = {}, ready = 45, reevaluation: object = {}) =>
   mock(async () =>
     reply(200, {
       stages: { ingest: stage(), enrich: stage(), fit: stage(), ...stages },
       ready,
+      reevaluation: { waiting: 0, oldestWaitingSince: null, ...reevaluation },
     }),
   );
 
-const renderQueue = (stages?: object, ready?: number) =>
-  renderWithClient(<Queue />, { pipelines: { queue: { $get: queue(stages, ready) } } });
+const renderQueue = (stages?: object, ready?: number, reevaluation?: object) =>
+  renderWithClient(<Queue />, {
+    pipelines: { queue: { $get: queue(stages, ready, reevaluation) } },
+  });
 
 describe("queue", () => {
+  test("shows the re-evaluation backlog line", async () => {
+    const oldest = minutesAgo(6);
+    renderQueue({}, 45, { waiting: 12, oldestWaitingSince: oldest });
+    expect(
+      await screen.findByText(
+        `12 companies waiting for re-evaluation · oldest ${entryTime(oldest)}`,
+      ),
+    ).toBeTruthy();
+  });
+
+  test("shows the empty line when no company waits for re-evaluation", async () => {
+    renderQueue();
+    expect(await screen.findByText("No companies waiting for re-evaluation")).toBeTruthy();
+  });
+
   test("one table lists each stage's groups with waiting, running and the stage's oldest wait", async () => {
     renderQueue({
       enrich: stage({

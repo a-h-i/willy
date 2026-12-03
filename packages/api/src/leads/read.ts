@@ -18,6 +18,7 @@ import {
   leads,
   leadTransitionServices,
   leadTransitions,
+  reevaluations,
   services,
   signalFlags,
   signals,
@@ -126,6 +127,7 @@ export async function getLead(db: Db, companyId: string, now: Date): Promise<Lea
     pitched,
     contacted,
     [cold],
+    [pending],
   ] = await Promise.all([
     getRankingWeights(db),
     db.select().from(services),
@@ -189,6 +191,10 @@ export async function getLead(db: Db, companyId: string, now: Date): Promise<Lea
         .from(leads)
         .where(eq(leads.companyId, companyId)),
     ),
+    db
+      .select({ pending: sql<boolean>`${reevaluations.done} < ${reevaluations.requested}` })
+      .from(reevaluations)
+      .where(eq(reevaluations.companyId, companyId)),
   ]);
   if (!data) return null;
   await attachLabels(db, [data]);
@@ -277,6 +283,7 @@ export async function getLead(db: Db, companyId: string, now: Date): Promise<Lea
     evaluations: evaluations.sort(bySlug).map((e) => e.view),
     flagCounts: Object.fromEntries(flagRows.map((f) => [f.type, f.n])),
     activeFitJobs: [...new Set(jobSlugs)].sort(),
+    evaluationPending: pending?.pending ?? false,
   };
 }
 

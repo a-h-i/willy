@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import type { JobStatus, QueueStages, Verdict } from "@willy/shared";
+import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
-import { companies, jobs, leads, sources } from "../src/db/schema";
+import { companies, jobs, leads, reevaluations, sources } from "../src/db/schema";
 import { queueStages } from "../src/pipelines/queue";
+import { requestReevaluation } from "../src/reevaluation/mark";
 import { resetDb, testApp, testDb } from "./helpers";
 
 let db: Db;
@@ -204,6 +206,34 @@ describe("queueStages", () => {
     await lead("four.example", "new", "below_cutoff");
 
     expect((await queueStages(db)).ready).toBe(2);
+  });
+});
+
+describe("queueStages re-evaluation backlog", () => {
+  test("the queue reports companies waiting for re-evaluation and the oldest wait", async () => {
+    expect((await queueStages(db)).reevaluation).toEqual({
+      waiting: 0,
+      oldestWaitingSince: null,
+    });
+    const ids: string[] = [];
+    for (const domain of ["a.example", "b.example", "c.example"]) {
+      const [row] = await db
+        .insert(companies)
+        .values({ domain, name: domain })
+        .returning({ id: companies.id });
+      if (!row) throw new Error("company not created");
+      ids.push(row.id);
+    }
+    const [a, b, c] = ids as [string, string, string];
+    await db.transaction((tx) => requestReevaluation(tx, a, ago(10 * MIN_MS)));
+    await db.transaction((tx) => requestReevaluation(tx, b, ago(3 * MIN_MS)));
+    await db.transaction((tx) => requestReevaluation(tx, c, ago(30 * MIN_MS)));
+    await db.update(reevaluations).set({ done: 1 }).where(eq(reevaluations.companyId, c));
+
+    expect((await queueStages(db)).reevaluation).toEqual({
+      waiting: 2,
+      oldestWaitingSince: ago(10 * MIN_MS).toISOString(),
+    });
   });
 });
 

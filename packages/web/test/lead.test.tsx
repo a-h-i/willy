@@ -566,6 +566,24 @@ describe("lead page", () => {
     });
   });
 
+  test("the lead page polls every 5 seconds while a re-evaluation is pending and stops when it is not", async () => {
+    await withFakeTimers(async (advance) => {
+      const fake = fakeLead([
+        detail({ activeFitJobs: [], evaluationPending: true }),
+        detail({ activeFitJobs: [], evaluationPending: false }),
+      ]);
+      renderLead(fake);
+      await screen.findByRole("region", { name: "Lead header" });
+      expect(fake.leads[":companyId"].$get).toHaveBeenCalledTimes(1);
+      expect(screen.getByText("Re-evaluating with the latest data")).toBeTruthy();
+      await advance(5000);
+      await waitFor(() => expect(fake.leads[":companyId"].$get).toHaveBeenCalledTimes(2));
+      await advance(15_000);
+      expect(fake.leads[":companyId"].$get).toHaveBeenCalledTimes(2);
+      expect(screen.queryByText("Re-evaluating with the latest data")).toBeNull();
+    });
+  });
+
   test("the page does not poll while a status move is being sent", async () => {
     await withFakeTimers(async (advance) => {
       const fake = fakeLead([detail({ activeFitJobs: ["devops"] })]);

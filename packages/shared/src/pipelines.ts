@@ -41,5 +41,9 @@ export type QueueStage = z.infer<typeof QueueStageSchema>;
 export const QueueStagesSchema = z.object({
   stages: z.object({ ingest: QueueStageSchema, enrich: QueueStageSchema, fit: QueueStageSchema }),
   ready: z.number().int(),
+  reevaluation: z.object({
+    waiting: z.number().int(),
+    oldestWaitingSince: z.iso.datetime().nullable(),
+  }),
 });
 export type QueueStages = z.infer<typeof QueueStagesSchema>;

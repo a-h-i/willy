@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { QueueStage, QueueStages } from "@willy/shared";
 import { unwrap } from "../api";
 import { useClient } from "../client-context";
+import { entryTime } from "../format";
 import { Card } from "../ui/card";
 
 const REFETCH_MS = 5000;
@@ -109,6 +110,13 @@ export function Queue() {
             ))}
           </table>
         </Card>
+      )}
+      {data && (
+        <p className="m-0 text-caption text-ink-muted">
+          {data.reevaluation.waiting === 0 || !data.reevaluation.oldestWaitingSince
+            ? "No companies waiting for re-evaluation"
+            : `${data.reevaluation.waiting} companies waiting for re-evaluation · oldest ${entryTime(data.reevaluation.oldestWaitingSince)}`}
+        </p>
       )}
     </section>
   );

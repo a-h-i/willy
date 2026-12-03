@@ -16,6 +16,11 @@ interface ReadyRow extends Record<string, unknown> {
   ready: number;
 }
 
+interface BacklogRow extends Record<string, unknown> {
+  waiting: number;
+  oldest: string | null;
+}
+
 /** The queued and leased jobs of the ingest, enrich and fit stages, and the leads ready for review. */
 export async function queueStages(db: DbOrTx): Promise<QueueStages> {
   const rows = await db.execute<StageRow>(sql`
@@ -61,6 +66,11 @@ export async function queueStages(db: DbOrTx): Promise<QueueStages> {
   const [ready] = await db.execute<ReadyRow>(
     sql`select count(*)::int as ready from leads where status = 'ready'`,
   );
+  const [backlog] = await db.execute<BacklogRow>(sql`
+    select count(*)::int as waiting,
+      to_char(min(requested_at) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as oldest
+    from reevaluations where done < requested
+  `);
   const stage = (name: StageName): QueueStage => {
     const row = rows.find((r) => r.stage === name);
     return {
@@ -73,5 +83,6 @@ export async function queueStages(db: DbOrTx): Promise<QueueStages> {
   return {
     stages: { ingest: stage("ingest"), enrich: stage("enrich"), fit: stage("fit") },
     ready: ready?.ready ?? 0,
+    reevaluation: { waiting: backlog?.waiting ?? 0, oldestWaitingSince: backlog?.oldest ?? null },
   };
 }

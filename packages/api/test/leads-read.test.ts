@@ -9,6 +9,7 @@ import {
   jobs,
   leadEntries,
   leads,
+  reevaluations,
   ruleResults,
   services,
   signalFirstSeen,
@@ -18,6 +19,7 @@ import {
 import { setFlag } from "../src/leads/actions";
 import { getLead, leadContext } from "../src/leads/read";
 import { refreshLead } from "../src/leads/refresh";
+import { requestReevaluation } from "../src/reevaluation/mark";
 import { evaluateCompany, evaluationInputs } from "../src/rules/evaluate";
 import { ACTIVATED_AT, insertFit as fixtureFit, resetDb, seedUser, testDb } from "./helpers";
 
@@ -728,5 +730,13 @@ describe("leadContext", () => {
       ],
     });
     expect(ctx.breakdown).toHaveLength(6);
+  });
+  test("a lead with an outstanding mark is evaluationPending and is not once the pass ran", async () => {
+    const c = await company("pending.example");
+    expect((await getLead(db, c.id, now))?.evaluationPending).toBe(false);
+    await db.transaction((tx) => requestReevaluation(tx, c.id, now));
+    expect((await getLead(db, c.id, now))?.evaluationPending).toBe(true);
+    await db.update(reevaluations).set({ done: 1 }).where(eq(reevaluations.companyId, c.id));
+    expect((await getLead(db, c.id, now))?.evaluationPending).toBe(false);
   });
 });

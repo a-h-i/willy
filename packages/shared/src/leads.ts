@@ -232,6 +232,7 @@ export const LeadDetailSchema = z.object({
   evaluations: z.array(ServiceEvaluationViewSchema),
   flagCounts: z.record(z.string(), z.number().int()),
   activeFitJobs: z.array(z.string()),
+  evaluationPending: z.boolean(),
 });
 export type LeadDetail = z.infer<typeof LeadDetailSchema>;
 
