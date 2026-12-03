@@ -1,7 +1,8 @@
-import { type Service, ServicePatchSchema } from "@willy/shared";
+import { FROZEN_SERVICE_FIELDS, ServicePatchSchema, type ServiceView } from "@willy/shared";
 import { type SubmitEvent, useState } from "react";
-import { guarded } from "../../api";
+import { frozenLine, guarded } from "../../api";
 import { useClient } from "../../client-context";
+import { Button } from "../../ui/button";
 import { Form, FormErrors } from "../../ui/field";
 import { useProblems } from "../../ui/form-problems";
 import { EditBar, useEditFocus } from "./edit-bar";
@@ -13,6 +14,9 @@ import {
   toFormState,
 } from "./service-form";
 
+const omit = <T extends object>(obj: T, keys: readonly string[]) =>
+  Object.fromEntries(Object.entries(obj).filter(([key]) => !keys.includes(key)));
+
 /** The Details tab: the service's fields, read-only until Edit, saved on their own with the latest rules and threshold. */
 export function DetailsTab({
   service,
@@ -20,31 +24,39 @@ export function DetailsTab({
   setDraft,
   onSaved,
   onDelete,
+  onToggleActive,
+  onDuplicate,
 }: {
-  service: Service;
+  service: ServiceView;
   draft: FormState | null;
   setDraft: (draft: FormState | null) => void;
   onSaved: () => Promise<unknown>;
   onDelete: () => void;
+  onToggleActive: (active: boolean) => void;
+  onDuplicate: () => void;
 }) {
   const client = useClient();
   const problems = useProblems(SERVICE_ERROR_KEYS);
   const [saved, setSaved] = useState(false);
   const editing = draft !== null;
   const root = useEditFocus(editing);
+  const frozen = service.activatedAt !== null;
 
   const save = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!draft) return;
     return guarded(
       async () => {
-        const { slug: _slug, active: _active, ...fields } = toCandidate(draft);
+        const { slug: _slug, active: _active, ...candidate } = toCandidate(draft);
+        const fields = frozen ? omit(candidate, FROZEN_SERVICE_FIELDS) : candidate;
         const parsed = ServicePatchSchema.safeParse(fields);
         if (!parsed.success) return problems.issues(parsed.error.issues);
         const res = await client.services[":slug"].$patch({
           param: { slug: service.slug },
           json: parsed.data,
         });
+        const frozenReply = await frozenLine(res);
+        if (frozenReply) return problems.reject(frozenReply);
         if (!res.ok) return problems.reply(res, "Could not save the service.");
         problems.clear();
         await onSaved();
@@ -65,13 +77,21 @@ export function DetailsTab({
             errors={problems.fields}
             editing={editing}
             existing
+            frozen={frozen}
           />
           <FormErrors lines={problems.lines} attempt={problems.attempt} />
         </div>
         <EditBar
           editing={editing}
           editLabel={`Edit ${service.name}`}
-          deleteLabel={`Delete service ${service.name}`}
+          service={service}
+          leading={
+            frozen && (
+              <Button size="sm" aria-label={`Duplicate ${service.name}`} onClick={onDuplicate}>
+                Duplicate
+              </Button>
+            )
+          }
           status={saved && !editing ? "Saved" : ""}
           onEdit={() => {
             problems.clear();
@@ -83,6 +103,7 @@ export function DetailsTab({
             setDraft(null);
           }}
           onDelete={onDelete}
+          onToggleActive={onToggleActive}
         />
       </Form>
     </div>

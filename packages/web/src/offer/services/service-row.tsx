@@ -1,4 +1,4 @@
-import type { Service } from "@willy/shared";
+import type { ServiceView } from "@willy/shared";
 import { lazy, Suspense, useEffect, useId, useState } from "react";
 import { BookmarkTabs } from "../../ui/bookmark-tabs";
 import { Switch } from "../../ui/switch";
@@ -19,14 +19,16 @@ export function ServiceRow({
   onOpenChange,
   onToggleActive,
   onDelete,
+  onDuplicate,
   onSaved,
   onUnsavedChange,
 }: {
-  service: Service;
+  service: ServiceView;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onToggleActive: (active: boolean) => void;
   onDelete: () => void;
+  onDuplicate: () => void;
   onSaved: () => Promise<unknown>;
   onUnsavedChange?: (unsaved: boolean) => void;
 }) {
@@ -67,6 +69,7 @@ export function ServiceRow({
             className="flex flex-wrap items-center gap-x-4 gap-y-1 text-caption text-ink-muted"
           >
             <code className="font-mono">{service.slug}</code>
+            {!service.activatedAt && <span className={CHIP}>Draft</span>}
             <span>priority {service.priorityWeight}</span>
             <span className={CHIP}>{plural(service.rules.length, "rule")}</span>
             <span className={CHIP}>LLM at {service.llmThreshold}</span>
@@ -109,6 +112,8 @@ export function ServiceRow({
                 setDraft={setDetails}
                 onSaved={onSaved}
                 onDelete={onDelete}
+                onToggleActive={onToggleActive}
+                onDuplicate={onDuplicate}
               />
             ),
           },
@@ -124,6 +129,7 @@ export function ServiceRow({
                   draft={rules}
                   setDraft={setRules}
                   onDelete={onDelete}
+                  onToggleActive={onToggleActive}
                 />
               </Suspense>
             ),

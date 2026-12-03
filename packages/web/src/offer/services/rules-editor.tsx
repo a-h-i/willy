@@ -3,10 +3,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   type CompanyList,
   type Rule,
-  type Service,
   type ServiceEvaluationView,
   ServicePatchSchema,
   type ServiceRequalifyResult,
+  type ServiceView,
 } from "@willy/shared";
 import { checkExpression } from "@willy/shared/cel";
 import { type ReactNode, type SubmitEvent, useEffect, useId, useRef, useState } from "react";
@@ -90,11 +90,13 @@ export function RulesEditor({
   draft,
   setDraft,
   onDelete,
+  onToggleActive,
 }: {
-  service: Service;
+  service: ServiceView;
   draft: RulesDraft | null;
   setDraft: (draft: RulesDraft | null) => void;
   onDelete: () => void;
+  onToggleActive: (active: boolean) => void;
 }) {
   const client = useClient();
   const queryClient = useQueryClient();
@@ -277,7 +279,7 @@ export function RulesEditor({
         <EditBar
           editing={editing}
           editLabel={`Edit rules of ${service.name}`}
-          deleteLabel={`Delete service ${service.name}`}
+          service={service}
           status={saved && !editing ? "Saved" : ""}
           extra={
             <>
@@ -306,6 +308,7 @@ export function RulesEditor({
             setDraft(null);
           }}
           onDelete={onDelete}
+          onToggleActive={onToggleActive}
         />
       </Form>
     </div>

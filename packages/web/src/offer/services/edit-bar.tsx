@@ -1,3 +1,4 @@
+import type { ServiceView } from "@willy/shared";
 import { type ReactNode, useEffect, useRef } from "react";
 import { Button } from "../../ui/button";
 
@@ -16,32 +17,51 @@ export function useEditFocus(editing: boolean) {
   return root;
 }
 
-/** The bottom bar of a tab: Edit when viewing; Delete service, Cancel and Save when editing; `extra` buttons lead it. */
+/** The bottom bar of a tab: Edit when viewing; Cancel and Save when editing, with Delete service for a draft and Deactivate or Activate for an activated service; `leading` is always shown and `extra` only while editing. */
 export function EditBar({
   editing,
   editLabel,
-  deleteLabel,
+  service,
   status,
+  leading,
   extra,
   onEdit,
   onCancel,
   onDelete,
+  onToggleActive,
 }: {
   editing: boolean;
   editLabel: string;
-  deleteLabel: string;
+  service: ServiceView;
   status?: string;
+  leading?: ReactNode;
   extra?: ReactNode;
   onEdit: () => void;
   onCancel: () => void;
   onDelete: () => void;
+  onToggleActive: (active: boolean) => void;
 }) {
   return (
     <div className="flex min-h-7 flex-wrap items-center gap-2 border-t border-line px-6 py-4">
+      {leading}
       {editing && extra}
-      {editing && (
-        <Button size="sm" variant="danger" aria-label={deleteLabel} onClick={onDelete}>
+      {editing && !service.activatedAt && (
+        <Button
+          size="sm"
+          variant="danger"
+          aria-label={`Delete service ${service.name}`}
+          onClick={onDelete}
+        >
           Delete service
+        </Button>
+      )}
+      {editing && service.activatedAt && (
+        <Button
+          size="sm"
+          aria-label={`${service.active ? "Deactivate" : "Activate"} ${service.name}`}
+          onClick={() => onToggleActive(!service.active)}
+        >
+          {service.active ? "Deactivate" : "Activate"}
         </Button>
       )}
       <p role="status" className="m-0 mr-auto text-caption text-ink-muted">

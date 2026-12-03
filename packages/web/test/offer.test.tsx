@@ -13,7 +13,8 @@ const SERVICE = {
   targetSignals: [],
   disqualifiers: [],
   priorityWeight: 0.5,
-  active: true,
+  active: false,
+  activatedAt: null,
   rules: [],
   llmThreshold: 25,
 };

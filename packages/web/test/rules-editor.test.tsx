@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from "bun:test";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { Service } from "@willy/shared";
+import type { ServiceView } from "@willy/shared";
 import { checkExpression } from "@willy/shared/cel";
 import { useState } from "react";
 import { type RulesDraft, toRulesDraft } from "../src/offer/services/rule-fields";
@@ -10,7 +10,7 @@ import { renderWithClient, reply } from "./helpers";
 
 const COMPANY_ID = "6f1c2b0e-1d6a-4a7e-9a55-0d0c2f4b8a11";
 
-const service = (overrides: Partial<Service> = {}): Service => ({
+const service = (overrides: Partial<ServiceView> = {}): ServiceView => ({
   slug: "web-design",
   name: "Web design",
   pitch: "",
@@ -18,7 +18,8 @@ const service = (overrides: Partial<Service> = {}): Service => ({
   targetSignals: [],
   disqualifiers: [],
   priorityWeight: 0.5,
-  active: true,
+  active: false,
+  activatedAt: null,
   rules: [],
   llmThreshold: 25,
   ...overrides,
@@ -99,17 +100,36 @@ function Harness({
   service: svc,
   editing,
   onDelete,
+  onToggleActive = () => {},
 }: {
-  service: Service;
+  service: ServiceView;
   editing: boolean;
   onDelete: () => void;
+  onToggleActive?: (active: boolean) => void;
 }) {
   const [draft, setDraft] = useState<RulesDraft | null>(editing ? toRulesDraft(svc) : null);
-  return <RulesEditor service={svc} draft={draft} setDraft={setDraft} onDelete={onDelete} />;
+  return (
+    <RulesEditor
+      service={svc}
+      draft={draft}
+      setDraft={setDraft}
+      onDelete={onDelete}
+      onToggleActive={onToggleActive}
+    />
+  );
 }
 
-const render = (svc: Service, fake = fakeClient(), editing = true, onDelete = () => {}) => {
-  renderWithClient(<Harness service={svc} editing={editing} onDelete={onDelete} />, fake);
+const render = (
+  svc: ServiceView,
+  fake = fakeClient(),
+  editing = true,
+  onDelete = () => {},
+  onToggleActive = (_active: boolean) => {},
+) => {
+  renderWithClient(
+    <Harness service={svc} editing={editing} onDelete={onDelete} onToggleActive={onToggleActive} />,
+    fake,
+  );
   return fake;
 };
 
@@ -389,6 +409,22 @@ describe("rules editor", () => {
     const edit = screen.getByLabelText("Steps") as HTMLSelectElement;
     expect(edit.disabled).toBe(false);
     expect(Array.from(edit.selectedOptions, (o) => o.value)).toEqual(["pages"]);
+  });
+
+  test("an activated service offers Deactivate in the bar and no Delete", async () => {
+    const onToggleActive = mock((_active: boolean) => {});
+    render(
+      service({ active: true, activatedAt: "2026-01-01T00:00:00.000Z" }),
+      fakeClient(),
+      true,
+      () => {},
+      onToggleActive,
+    );
+
+    expect(screen.queryByRole("button", { name: /Delete service/ })).toBeNull();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Deactivate Web design" }));
+
+    expect(onToggleActive).toHaveBeenCalledWith(false);
   });
 
   test("Delete service in the bar asks the caller to delete", async () => {

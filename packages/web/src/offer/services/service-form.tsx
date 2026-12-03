@@ -1,4 +1,4 @@
-import { type Service, ServiceSchema, TAG_MAX_LENGTH } from "@willy/shared";
+import { ServiceSchema, type ServiceView, TAG_MAX_LENGTH } from "@willy/shared";
 import { type ChangeEvent, type ReactNode, type SubmitEvent, useState } from "react";
 import { guarded } from "../../api";
 import { useClient } from "../../client-context";
@@ -17,7 +17,6 @@ import {
   TextInput,
 } from "../../ui/field";
 import { useProblems } from "../../ui/form-problems";
-import { Switch } from "../../ui/switch";
 
 export interface FormState {
   slug: string;
@@ -38,7 +37,7 @@ const EMPTY: FormState = {
   targetSignals: [],
   disqualifiers: [],
   priorityWeight: "0.5",
-  active: true,
+  active: false,
 };
 
 export const SERVICE_ERROR_KEYS = [
@@ -51,7 +50,7 @@ export const SERVICE_ERROR_KEYS = [
   "priorityWeight",
 ] as const;
 
-export function toFormState(s: Service): FormState {
+export function toFormState(s: ServiceView): FormState {
   return {
     slug: s.slug,
     name: s.name,
@@ -80,12 +79,14 @@ export function ServiceFields({
   errors,
   editing,
   existing,
+  frozen = false,
 }: {
   state: FormState;
   setState: (update: (cur: FormState) => FormState) => void;
   errors: Record<string, string>;
   editing: boolean;
   existing: boolean;
+  frozen?: boolean;
 }) {
   const text = (key: "slug" | "name" | "pitch" | "priceNotes" | "priorityWeight") => ({
     value: state[key],
@@ -127,34 +128,52 @@ export function ServiceFields({
   return (
     <>
       <FieldGrid>
-        <Field label="Name" error={errors.name}>
-          <TextInput {...text("name")} />
-        </Field>
+        {frozen ? (
+          <ReadField label="Name">{state.name}</ReadField>
+        ) : (
+          <Field label="Name" error={errors.name}>
+            <TextInput {...text("name")} />
+          </Field>
+        )}
         <Field label="Slug" error={errors.slug}>
           <TextInput {...text("slug")} readOnly={existing} className="font-mono" />
         </Field>
       </FieldGrid>
-      <Field label="Pitch" error={errors.pitch}>
-        <Textarea {...text("pitch")} className={GROWING} />
-      </Field>
+      {frozen ? (
+        <ReadField label="Pitch" block>
+          {state.pitch}
+        </ReadField>
+      ) : (
+        <Field label="Pitch" error={errors.pitch}>
+          <Textarea {...text("pitch")} className={GROWING} />
+        </Field>
+      )}
       <Field label="Price notes" error={errors.priceNotes}>
         <Textarea {...text("priceNotes")} className={GROWING} />
       </Field>
       <FieldGrid>
-        <Field label="Target signals" error={errors.targetSignals}>
-          <TagInput
-            maxLength={TAG_MAX_LENGTH}
-            tags={state.targetSignals}
-            onChange={(targetSignals) => setState((cur) => ({ ...cur, targetSignals }))}
-          />
-        </Field>
-        <Field label="Disqualifiers" error={errors.disqualifiers}>
-          <TagInput
-            maxLength={TAG_MAX_LENGTH}
-            tags={state.disqualifiers}
-            onChange={(disqualifiers) => setState((cur) => ({ ...cur, disqualifiers }))}
-          />
-        </Field>
+        {frozen ? (
+          <ReadTags label="Target signals" tags={state.targetSignals} />
+        ) : (
+          <Field label="Target signals" error={errors.targetSignals}>
+            <TagInput
+              maxLength={TAG_MAX_LENGTH}
+              tags={state.targetSignals}
+              onChange={(targetSignals) => setState((cur) => ({ ...cur, targetSignals }))}
+            />
+          </Field>
+        )}
+        {frozen ? (
+          <ReadTags label="Disqualifiers" tags={state.disqualifiers} />
+        ) : (
+          <Field label="Disqualifiers" error={errors.disqualifiers}>
+            <TagInput
+              maxLength={TAG_MAX_LENGTH}
+              tags={state.disqualifiers}
+              onChange={(disqualifiers) => setState((cur) => ({ ...cur, disqualifiers }))}
+            />
+          </Field>
+        )}
       </FieldGrid>
       <FieldGrid>
         <Field label="Priority weight" error={errors.priorityWeight}>
@@ -166,38 +185,36 @@ export function ServiceFields({
             {...text("priorityWeight")}
           />
         </Field>
-        {existing ? (
+        {existing && (
           <ReadField label="Active">
             {state.active ? "Yes, new leads are fitted against it" : "No"}
           </ReadField>
-        ) : (
-          <Switch
-            label="Active"
-            checked={state.active}
-            onCheckedChange={(active) => setState((cur) => ({ ...cur, active }))}
-          />
         )}
       </FieldGrid>
     </>
   );
 }
 
-/** The form that creates a service. */
+/** The form that creates a draft service, prefilled from `copyOf` with an empty slug when given. */
 export function ServiceForm({
   submitLabel,
   primary,
   cancel,
   onSaved,
+  copyOf,
   ...props
 }: {
   submitLabel: string;
   primary?: boolean;
   cancel: ReactNode;
   onSaved: () => Promise<unknown>;
+  copyOf?: ServiceView;
   "aria-label": string;
 }) {
   const client = useClient();
-  const [state, setState] = useState(EMPTY);
+  const [state, setState] = useState<FormState>(
+    copyOf ? { ...toFormState(copyOf), slug: "", active: false } : EMPTY,
+  );
   const problems = useProblems(SERVICE_ERROR_KEYS);
 
   const save = (e: SubmitEvent<HTMLFormElement>) => {
@@ -206,7 +223,11 @@ export function ServiceForm({
       async () => {
         const parsed = ServiceSchema.safeParse(toCandidate(state));
         if (!parsed.success) return problems.issues(parsed.error.issues);
-        const res = await client.services.$post({ json: parsed.data });
+        const res = await client.services.$post({
+          json: copyOf
+            ? { ...parsed.data, rules: copyOf.rules, llmThreshold: copyOf.llmThreshold }
+            : parsed.data,
+        });
         if (res.status === 409) return problems.fieldError("slug", "Slug is already taken.");
         if (!res.ok) return problems.reply(res, "Could not save the service.");
         problems.clear();

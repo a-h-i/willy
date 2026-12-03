@@ -85,5 +85,21 @@ export async function guarded(action: () => Promise<void>, onError: (msg: string
   }
 }
 
+/** The line for a 409 `service_frozen` reply, naming the fields (and the services of an import); null for any other reply. */
+export async function frozenLine(res: Reply): Promise<string | null> {
+  if (res.status !== 409) return null;
+  let body: { error?: string; fields?: string[]; services?: { slug: string; fields: string[] }[] };
+  try {
+    body = (await res.json()) as typeof body;
+  } catch {
+    return null;
+  }
+  if (body.error !== "service_frozen") return null;
+  if (body.fields) return `These fields are frozen: ${body.fields.join(", ")}`;
+  if (!body.services) return null;
+  const named = body.services.map((s) => `${s.slug} (${s.fields.join(", ")})`);
+  return `These fields are frozen: ${named.join("; ")}`;
+}
+
 /** Drops repeated lines so each can serve as a React key. */
 export const uniq = (lines: string[]) => [...new Set(lines)];

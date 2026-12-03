@@ -1,16 +1,35 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { Service } from "@willy/shared";
+import type { ServiceView } from "@willy/shared";
 import { type ChangeEvent, useRef, useState } from "react";
-import { guarded, issueLine, uniq, unwrap } from "../../api";
+import { frozenLine, guarded, issueLine, uniq, unwrap } from "../../api";
 import { useClient } from "../../client-context";
 import { Button } from "../../ui/button";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Dialog, DialogClose } from "../../ui/dialog";
 import { FormErrors } from "../../ui/field";
 import { ListWell, Section } from "../../ui/section";
+import { Switch } from "../../ui/switch";
 import { useDeleteFocus } from "../../ui/use-delete-focus";
 import { ServiceForm } from "./service-form";
 import { ServiceRow } from "./service-row";
+
+const SHOW_INACTIVE_KEY = "willy.services.showInactive";
+
+function readShowInactive() {
+  try {
+    return localStorage.getItem(SHOW_INACTIVE_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+function storeShowInactive(show: boolean) {
+  try {
+    localStorage.setItem(SHOW_INACTIVE_KEY, String(show));
+  } catch {
+    // the choice then lasts only this visit
+  }
+}
 
 /** The services list with its add dialog, import and export, and each row's form and rules editor. */
 export function ServicesSection({
@@ -29,6 +48,9 @@ export function ServicesSection({
   };
   const [importAttempt, setImportAttempt] = useState(0);
   const [adding, setAdding] = useState(false);
+  const [duplicating, setDuplicating] = useState<ServiceView | null>(null);
+  const [showInactive, setShowInactive] = useState(readShowInactive);
+  const [activating, setActivating] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [importResult, setImportResult] = useState<{ ok: boolean; lines: string[] } | null>(null);
@@ -36,15 +58,20 @@ export function ServicesSection({
 
   const services = useQuery({
     queryKey: ["services"],
-    queryFn: async () => unwrap<Service[]>(await client.services.$get()),
+    queryFn: async () => unwrap<ServiceView[]>(await client.services.$get()),
   });
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["services"] });
-  const { wrapper, deleted } = useDeleteFocus(services.data?.map((s) => ({ id: s.slug })));
+  const visible = services.data?.filter(
+    (s) => s.activatedAt === null || s.active || showInactive || s.slug === expanded,
+  );
+  const { wrapper, deleted } = useDeleteFocus(visible?.map((s) => ({ id: s.slug })));
   const deleting = services.data?.find((s) => s.slug === confirming);
+  const activatingService = services.data?.find((s) => s.slug === activating);
 
-  const toggle = (s: Service, active: boolean) =>
+  const toggle = (s: ServiceView, active: boolean) =>
     guarded(async () => {
       setActionError(null);
+      if (active && s.activatedAt === null) return setActivating(s.slug);
       const res = await client.services[":slug"].$patch({
         param: { slug: s.slug },
         json: { active },
@@ -53,7 +80,18 @@ export function ServicesSection({
       await refresh();
     }, setActionError);
 
-  const remove = (s: Service) =>
+  const activate = (s: ServiceView) =>
+    guarded(async () => {
+      setActionError(null);
+      const res = await client.services[":slug"].$patch({
+        param: { slug: s.slug },
+        json: { active: true },
+      });
+      if (!res.ok) return setActionError(`Could not update ${s.name}.`);
+      await refresh();
+    }, setActionError);
+
+  const remove = (s: ServiceView) =>
     guarded(async () => {
       setActionError(null);
       const res = await client.services[":slug"].$delete({ param: { slug: s.slug } });
@@ -91,6 +129,7 @@ export function ServicesSection({
     await guarded(
       async () => {
         const res = await client.services.import.$post({ json });
+        const frozen = res.status === 409 ? await frozenLine(res) : null;
         if (res.status === 200) {
           const { created, updated } = await res.json();
           setImportResult({
@@ -98,6 +137,8 @@ export function ServicesSection({
             lines: [`Imported: ${created} created, ${updated} updated`],
           });
           await refresh();
+        } else if (frozen) {
+          setImportResult({ ok: false, lines: [frozen] });
         } else if (res.status === 400) {
           const { issues } = await res.json();
           setImportResult({ ok: false, lines: uniq(issues.map(issueLine)) });
@@ -122,11 +163,16 @@ export function ServicesSection({
         action={
           <Dialog
             title="Add service"
-            open={adding}
-            onOpenChange={setAdding}
+            open={adding || duplicating !== null}
+            onOpenChange={(open) => {
+              setAdding(open);
+              if (!open) setDuplicating(null);
+            }}
             trigger={<Button>Add service</Button>}
           >
             <ServiceForm
+              key={duplicating?.slug ?? ""}
+              copyOf={duplicating ?? undefined}
               aria-label="Add service"
               submitLabel="Add service"
               primary
@@ -138,6 +184,7 @@ export function ServicesSection({
               onSaved={async () => {
                 await refresh();
                 setAdding(false);
+                setDuplicating(null);
               }}
             />
           </Dialog>
@@ -154,13 +201,21 @@ export function ServicesSection({
             onChange={importBundle}
           />
           <Button onClick={exportBundle}>Export</Button>
+          <Switch
+            label="Show inactive"
+            checked={showInactive}
+            onCheckedChange={(show) => {
+              setShowInactive(show);
+              storeShowInactive(show);
+            }}
+          />
         </div>
         <FormErrors lines={errorLines} attempt={importAttempt} />
         <p role="status" className="m-0 text-caption text-ink-muted empty:hidden">
           {importResult?.ok ? importResult.lines[0] : ""}
         </p>
         <ListWell label="Services">
-          {services.data?.map((s) => (
+          {visible?.map((s) => (
             <ServiceRow
               key={s.slug}
               service={s}
@@ -168,12 +223,25 @@ export function ServicesSection({
               onOpenChange={(open) => setExpanded(open ? s.slug : null)}
               onToggleActive={(active) => toggle(s, active)}
               onDelete={() => setConfirming(s.slug)}
+              onDuplicate={() => setDuplicating(s)}
               onSaved={refresh}
               onUnsavedChange={(unsaved) => markUnsaved(s.slug, unsaved)}
             />
           ))}
         </ListWell>
       </Section>
+      {activatingService && (
+        <ConfirmDialog
+          title="Activate this service?"
+          description="Its name, pitch, target signals and disqualifiers can no longer be changed, and it can no longer be deleted. Leads that pass its rules get a fit."
+          confirmLabel="Activate"
+          open
+          onOpenChange={(open) => {
+            if (!open) setActivating(null);
+          }}
+          onConfirm={() => activate(activatingService)}
+        />
+      )}
       {deleting && (
         <ConfirmDialog
           title={`Delete ${deleting.name}?`}
