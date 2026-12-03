@@ -86,7 +86,7 @@ describe("fit history", () => {
     await ev.findByText(/^1 of 2/);
     await stepOlder(ev, 1);
     const header = ev.getByRole("button", { name: /DevOps/ });
-    expect(header.textContent).toContain("above cutoff 50");
+    expect(header.textContent).toContain("past fit");
     expect(header.textContent).not.toContain("ready");
   });
 
@@ -303,6 +303,66 @@ describe("fits landing", () => {
       expect(await ev.findByText(/^1 of 8/)).toBeTruthy();
       expect(ev.getByText("Reason 8.")).toBeTruthy();
       expect(ev.queryByRole("button", { name: "New fit" })).toBeNull();
+    });
+  });
+
+  test("a fit landing while the oldest of exactly 20 is shown keeps that fit on screen", async () => {
+    await withFakeTimers(async (advance) => {
+      const { land, user } = landing(20);
+      const ev = await evidence();
+      await ev.findByText(/^1 of 20/);
+      await older(ev, user, 19);
+      await ev.findByText(/^20 of 20/);
+      expect(ev.getByText("Reason 1.")).toBeTruthy();
+      land(21);
+      await advance(5000);
+      expect(await ev.findByText(/^21 of 21/)).toBeTruthy();
+      expect(ev.getByText("Reason 1.")).toBeTruthy();
+      expect(ev.getByRole("button", { name: "New fit" })).toBeTruthy();
+    });
+  });
+
+  test("Older on the last loaded fit fetches the next page, then is disabled at the end", async () => {
+    await withFakeTimers(async (advance) => {
+      const { land, user, fake } = landing(20);
+      const ev = await evidence();
+      await ev.findByText(/^1 of 20/);
+      await older(ev, user, 19);
+      land(21);
+      await advance(5000);
+      await ev.findByText(/^21 of 21/);
+      expect((open(ev) as HTMLButtonElement).disabled).toBe(false);
+      await user.click(open(ev));
+      const offsets = () =>
+        fake.leads[":companyId"].fits[":serviceSlug"].$get.mock.calls.map((c) =>
+          Number((c[0] as unknown as { query: { offset: string } }).query.offset),
+        );
+      await waitFor(() => expect(offsets()).toContain(20));
+      await waitFor(() => expect((open(ev) as HTMLButtonElement).disabled).toBe(true));
+      expect(ev.getByText(/^21 of 21/)).toBeTruthy();
+    });
+  });
+
+  test("a failed next-page fetch leaves Older enabled and the click retries", async () => {
+    await withFakeTimers(async (advance) => {
+      const { land, user, fake } = landing(20);
+      const ev = await evidence();
+      await ev.findByText(/^1 of 20/);
+      await older(ev, user, 19);
+      land(21);
+      await advance(5000);
+      await ev.findByText(/^21 of 21/);
+      const get = fake.leads[":companyId"].fits[":serviceSlug"].$get;
+      const real = get.getMockImplementation();
+      get.mockImplementationOnce(() =>
+        Promise.resolve({ ok: false, status: 500, json: async () => ({}) }),
+      );
+      await user.click(open(ev));
+      await advance(5000);
+      expect((open(ev) as HTMLButtonElement).disabled).toBe(false);
+      if (real) get.mockImplementation(real);
+      await user.click(open(ev));
+      await waitFor(() => expect((open(ev) as HTMLButtonElement).disabled).toBe(true));
     });
   });
 

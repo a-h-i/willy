@@ -12,7 +12,6 @@ export interface Config {
   metrics: boolean;
   webOrigin: string;
   storage: StorageConfig | null;
-  buildVersion: string;
 }
 
 type Env = Record<string, string | undefined>;
@@ -27,7 +26,6 @@ export function loadConfig(env: Env = process.env): Config {
     metrics: env.WILLY_METRICS === "1",
     webOrigin: webOrigin(env),
     storage: storageConfig(env),
-    buildVersion: buildVersion(env),
   };
 }
 

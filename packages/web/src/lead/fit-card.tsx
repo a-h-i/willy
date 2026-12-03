@@ -74,10 +74,10 @@ function fitCaption(fit: FitSnapshotView, rulesPass: boolean, ranks: boolean, cu
   return fit.adjustedScore >= cutoff ? `ready · cutoff ${cutoff}` : `below cutoff ${cutoff}`;
 }
 
-function pastCaption(fit: FitSnapshotView, cutoff: number) {
+function pastCaption(fit: FitSnapshotView) {
   if (fit.disqualifiers.some((d) => d.counts)) return "LLM disqualified";
   if (fit.rules?.passed === false) return "rules failed";
-  return fit.adjustedScore >= cutoff ? `above cutoff ${cutoff}` : `below cutoff ${cutoff}`;
+  return "past fit";
 }
 
 function citationSummary(fit: FitSnapshotView) {
@@ -292,7 +292,7 @@ export function FitCard({
       caption={
         current
           ? fitCaption(fit, service.rulesPass, service.ranks, lead.qualifyCutoff)
-          : pastCaption(fit, lead.qualifyCutoff)
+          : pastCaption(fit)
       }
       open={open}
       onOpenChange={onOpenChange}

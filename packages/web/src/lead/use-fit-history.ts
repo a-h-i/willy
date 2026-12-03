@@ -28,7 +28,7 @@ export function useFitHistory(
   enabled = true,
 ): FitHistory {
   const client = useClient();
-  const [shownId, setShownId] = useState<string | null>(null);
+  const [shown, setShown] = useState<FitSnapshotView | null>(null);
   const [leftAt, setLeftAt] = useState<string | null>(null);
 
   const query = useInfiniteQuery({
@@ -58,16 +58,21 @@ export function useFitHistory(
   }, [latest.id, enabled, refetch]);
 
   const pages = query.data?.pages ?? [];
-  const byId = new Map([...pages.flatMap((p) => p.items), latest].map((f) => [f.id, f]));
+  const byId = new Map(
+    [...pages.flatMap((p) => p.items), ...(shown ? [shown] : []), latest].map((f) => [f.id, f]),
+  );
   const fits = [...byId.values()].sort((a, b) => b.seq - a.seq);
-  const found = fits.findIndex((f) => f.id === shownId);
+  const found = fits.findIndex((f) => f.id === shown?.id);
   const index = Math.max(found, 0);
   const lastOffset = pages.at(-1)?.offset ?? 0;
 
   const show = (i: number) => {
     const target = fits[i];
-    if (!target) return;
-    setShownId(i === 0 ? null : target.id);
+    if (!target) {
+      if (i >= fits.length && query.hasNextPage && !query.isFetching) void query.fetchNextPage();
+      return;
+    }
+    setShown(i === 0 ? null : target);
     setLeftAt(i === 0 ? null : (leftAt ?? latest.id));
     if (i - lastOffset >= PREFETCH_AT && query.hasNextPage && !query.isFetching) {
       void query.fetchNextPage();
@@ -82,7 +87,7 @@ export function useFitHistory(
     newer: () => show(index - 1),
     toLatest: () => show(0),
     atLatest: index === 0,
-    atOldest: index >= fits.length - 1,
+    atOldest: index >= fits.length - 1 && !query.hasNextPage,
     newFit: leftAt !== null && leftAt !== latest.id,
     loading: enabled && query.isPending,
   };

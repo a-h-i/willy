@@ -11,7 +11,7 @@ import {
   TAG_LIST_MAX,
 } from "@willy/shared";
 import { and, eq, isNull, sql } from "drizzle-orm";
-import { loadConfig } from "../src/config";
+import { buildVersion } from "../src/config";
 import type { Db } from "../src/db/client";
 import {
   companies,
@@ -850,7 +850,7 @@ describe("fit snapshots", () => {
       lane: "local_llm",
       promptVersion: "qualify-v1",
       workerBuild: "worker-7",
-      apiBuild: loadConfig().buildVersion,
+      apiBuild: buildVersion(),
       flagged: [],
     });
     expect(fit?.snapshot.dossier).toEqual(payload.dossier);
