@@ -3,7 +3,7 @@ import { CompanyListSchema, type CompanyRow, SignalTypeSchema } from "@willy/sha
 import { and, desc, eq, type SQL, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { companies, companySources, signals, sources } from "../db/schema";
-import { startEnrichment } from "../enrich/chain";
+import { startEnrich } from "../flows/enrich";
 import { ErrorSchema, invalidRequestResponse, newRouter } from "../http";
 import { cursorDatetime, decodeCursor, PageQuerySchema, takePage } from "../pagination";
 
@@ -116,7 +116,7 @@ export function companyRoutes(db: Db, now: () => Date = () => new Date()) {
           .from(companies)
           .where(eq(companies.id, id));
         if (!company) return false;
-        await startEnrichment(tx, company, now());
+        await startEnrich(tx, company, now());
         return true;
       });
       return found ? c.json({ queued: true as const }, 202) : c.json({ error: "not_found" }, 404);

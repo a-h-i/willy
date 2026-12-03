@@ -528,7 +528,7 @@ describe("service lifecycle", () => {
       disqualifiers: ["d"],
       activatedAt: null,
     });
-    expect(await sweepRules(db, new Date())).toBe(1);
+    expect(await sweepRules(db, new Date())).toBe(0);
     expect(await db.select().from(ruleResults)).toHaveLength(0);
     expect(await db.select().from(fits)).toHaveLength(0);
 

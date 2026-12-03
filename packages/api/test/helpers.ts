@@ -20,7 +20,8 @@ import type { SignInThrottle } from "../src/auth/throttle";
 import { lockCompany } from "../src/companies/lock";
 import { type NatsConfig, webOrigin } from "../src/config";
 import { createDb, type Db } from "../src/db/client";
-import { fits, services, sessions, users } from "../src/db/schema";
+import { companies, fits, services, sessions, users } from "../src/db/schema";
+import { enqueueStep } from "../src/flows/enqueue";
 import { type IssueRecorder, noIssues } from "../src/issues/record";
 import { type AfterCommit, type AppliedJob, appliers, runAfterCommit } from "../src/jobs/appliers";
 import { completeLeased } from "../src/jobs/complete-leased";
@@ -412,6 +413,19 @@ export async function whileCompanyHeld(
     await held.done;
     await acting.catch(() => {});
   }
+}
+
+/** Queues the crawl (`enrich_pages`) of the company with this domain as its flow step. */
+export async function queueCrawl(db: Db, domain: string, now: Date): Promise<void> {
+  const [company] = await db
+    .select({ id: companies.id, domain: companies.domain })
+    .from(companies)
+    .where(eq(companies.domain, domain));
+  if (!company) throw new Error(`no company ${domain}`);
+  const payload = { domain, baseUrl: `https://${domain}/` };
+  await db.transaction((tx) =>
+    enqueueStep(tx, company, "enrich_pages", "enrich_pages", payload, now),
+  );
 }
 
 /** Runs re-evaluation rounds at `now` until one passes no company, recording Issues to `issues`; returns the passes run. */

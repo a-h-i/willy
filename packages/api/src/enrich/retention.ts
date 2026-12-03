@@ -131,22 +131,7 @@ async function sweepCompany(
           OR ${oldSnapshot(sql`c.snap`, cutoff)})
     )
     SELECT count(*)::int AS n FROM gone`);
-  const inCompanyPosts = sql`${flowResults.companyId} = ${companyId} AND ${flowResults.node} IN (${postsNodes})`;
-  await tx.execute(sql`
-    DELETE FROM ${flowResults}
-    WHERE ${inCompanyPosts}
-      AND EXISTS (SELECT 1 FROM jsonb_array_elements(${itemsOf}) AS i(item)
-        WHERE ${oldItem(sql`i.item`, cutoff)})
-      AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(${itemsOf}) AS i(item)
-        WHERE NOT ${oldItem(sql`i.item`, cutoff)})`);
-  await tx.execute(sql`
-    UPDATE ${flowResults} SET data = jsonb_set(${flowResults.data}, '{items}', (
-      SELECT coalesce(jsonb_agg(i.item ORDER BY i.ord), '[]'::jsonb)
-      FROM jsonb_array_elements(${itemsOf}) WITH ORDINALITY AS i(item, ord)
-      WHERE NOT ${oldItem(sql`i.item`, cutoff)}))
-    WHERE ${inCompanyPosts}
-      AND EXISTS (SELECT 1 FROM jsonb_array_elements(${itemsOf}) AS i(item)
-        WHERE ${oldItem(sql`i.item`, cutoff)})`);
+  // Pages before flow_results, the order a search landing takes them in.
   const oldPages = await tx
     .select({ url: companyPages.url })
     .from(companyPages)
@@ -164,6 +149,22 @@ async function sweepCompany(
       ),
     );
   }
+  const inCompanyPosts = sql`${flowResults.companyId} = ${companyId} AND ${flowResults.node} IN (${postsNodes})`;
+  await tx.execute(sql`
+    DELETE FROM ${flowResults}
+    WHERE ${inCompanyPosts}
+      AND EXISTS (SELECT 1 FROM jsonb_array_elements(${itemsOf}) AS i(item)
+        WHERE ${oldItem(sql`i.item`, cutoff)})
+      AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(${itemsOf}) AS i(item)
+        WHERE NOT ${oldItem(sql`i.item`, cutoff)})`);
+  await tx.execute(sql`
+    UPDATE ${flowResults} SET data = jsonb_set(${flowResults.data}, '{items}', (
+      SELECT coalesce(jsonb_agg(i.item ORDER BY i.ord), '[]'::jsonb)
+      FROM jsonb_array_elements(${itemsOf}) WITH ORDINALITY AS i(item, ord)
+      WHERE NOT ${oldItem(sql`i.item`, cutoff)}))
+    WHERE ${inCompanyPosts}
+      AND EXISTS (SELECT 1 FROM jsonb_array_elements(${itemsOf}) AS i(item)
+        WHERE ${oldItem(sql`i.item`, cutoff)})`);
   const n = gone?.n ?? 0;
   if (n > 0) {
     await countMerge(tx, companyId);

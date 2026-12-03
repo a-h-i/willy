@@ -16,8 +16,11 @@ import {
   signals,
   sources,
 } from "../src/db/schema";
-import { complete, enqueue } from "../src/jobs/queue";
+import { enqueueStep } from "../src/flows/enqueue";
+import { noIssues } from "../src/issues/record";
+import { complete } from "../src/jobs/queue";
 import { setFlag } from "../src/leads/actions";
+import { reevaluateRound } from "../src/reevaluation/loop";
 import { requestReevaluation } from "../src/reevaluation/mark";
 import { evaluateCompany, evaluationInputs } from "../src/rules/evaluate";
 import { sweepRules } from "../src/rules/sweep";
@@ -27,8 +30,8 @@ import { createWorkerToken } from "../src/workers/tokens";
 import {
   ACTIVATED_AT,
   applierOf,
-  captureLogs,
   claimFor,
+  drainReevaluations,
   insertFit,
   resetDb,
   serviceStamp,
@@ -133,10 +136,16 @@ async function storeSignals(companyId: string, list: Signal[]) {
     .onConflictDoNothing();
 }
 
+/** Lands a dns step of the company with these signals; the re-evaluation is left to the caller. */
 async function runDns(domain: string, result: Signal[], logger: Logger = silentLogger) {
-  const { id } = await enqueue(db, "enrich_dns", { domain }, { now: t });
+  const [company] = await db
+    .select({ id: companies.id, domain: companies.domain })
+    .from(companies)
+    .where(eq(companies.domain, domain));
+  if (!company) throw new Error(`no company ${domain}`);
+  await db.transaction((tx) => enqueueStep(tx, company, "enrich_dns", "enrich_dns", { domain }, t));
   const claimed = await claimFor(db, workerId, [...JOBS.enrich_dns.requires], 10, 60, { now: t });
-  const job = claimed.find((j) => j.id === id);
+  const job = claimed.find((j) => j.type === "enrich_dns");
   if (!job) throw new Error("dns job not claimed");
   expect(
     await complete(
@@ -180,12 +189,13 @@ beforeEach(async () => {
 });
 
 describe("evaluateCompany", () => {
-  test("enrich applier writes rule results for every active service", async () => {
+  test("the pass after an enrich landing writes rule results for every active service", async () => {
     const mail = await createService(service("mail", [MX_GOOGLE]));
     const empty = await createService(service("empty", []));
     const loman = await createCompany("loman.example", "Loman Brothers");
 
     await runDns("loman.example", [mx("Google")]);
+    await drainReevaluations(db, t);
 
     expect(await resultsOf(loman.id)).toEqual([
       { serviceId: empty, score: 0, passed: false },
@@ -204,6 +214,7 @@ describe("evaluateCompany", () => {
     });
 
     await runDns("loman.example", [mx("Google")]);
+    await drainReevaluations(db, t);
 
     expect(await resultsOf(loman.id)).toEqual([{ serviceId: mail, score: 0, passed: false }]);
   });
@@ -627,10 +638,11 @@ describe("sweepRules", () => {
   });
 });
 
-describe("evaluation failures in an applier", () => {
-  test("a failing evaluation leaves the enrich job done and the rules to the sweep", async () => {
+describe("evaluation failures in a pass", () => {
+  test("a failing evaluation leaves the enrich landing stored and its mark outstanding; a pass after the backoff evaluates it", async () => {
     const mail = await createService(service("mail", [MX_GOOGLE]));
     const loman = await createCompany("loman.example", "Loman Brothers");
+    await runDns("loman.example", [mx("Google")]);
     await db.execute(sql`
       CREATE FUNCTION fail_lead() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN RAISE EXCEPTION 'lead write failed'; END $$
@@ -638,27 +650,31 @@ describe("evaluation failures in an applier", () => {
     await db.execute(sql`
       CREATE TRIGGER fail_lead BEFORE INSERT ON leads FOR EACH ROW EXECUTE FUNCTION fail_lead()
     `);
-    const logs = captureLogs();
     try {
-      await runDns("loman.example", [mx("Google")], logs.logger);
+      expect(await reevaluateRound(db, t, { logger: silentLogger, issues: noIssues })).toEqual({
+        passed: 0,
+        failed: 1,
+      });
     } finally {
       await db.execute(sql`DROP TRIGGER fail_lead ON leads`);
       await db.execute(sql`DROP FUNCTION fail_lead()`);
     }
 
-    expect(logs.records()).toMatchObject([{ level: 50, domain: "loman.example" }]);
     expect(await db.select().from(signals).where(eq(signals.companyId, loman.id))).toHaveLength(1);
     expect(await resultsOf(loman.id)).toEqual([]);
 
-    expect(await sweepRules(db, fromNow(1_000))).toBe(1);
+    expect(await drainReevaluations(db, new Date(t.getTime() + 1_000))).toBe(0);
+    expect(await drainReevaluations(db, new Date(t.getTime() + 60_000))).toBe(1);
     expect(await resultsOf(loman.id)).toEqual([{ serviceId: mail, score: 30, passed: true }]);
   });
 
-  test("a failing re-evaluation of an evaluated company is redone by the sweep", async () => {
+  test("a failing pass of an evaluated company keeps its results until a later pass", async () => {
     const mail = await createService(service("mail", [MX_GOOGLE]));
     const loman = await createCompany("loman.example", "Loman Brothers");
     await runDns("loman.example", [mx("Outlook")]);
+    await drainReevaluations(db, t);
     expect(await resultsOf(loman.id)).toEqual([{ serviceId: mail, score: 0, passed: false }]);
+    await runDns("loman.example", [mx("Google")]);
     await db.execute(sql`
       CREATE FUNCTION fail_result() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN RAISE EXCEPTION 'rule result write failed'; END $$
@@ -668,14 +684,14 @@ describe("evaluation failures in an applier", () => {
       FOR EACH ROW EXECUTE FUNCTION fail_result()
     `);
     try {
-      await runDns("loman.example", [mx("Google")]);
+      await drainReevaluations(db, t);
     } finally {
       await db.execute(sql`DROP TRIGGER fail_result ON rule_results`);
       await db.execute(sql`DROP FUNCTION fail_result()`);
     }
     expect(await resultsOf(loman.id)).toEqual([{ serviceId: mail, score: 0, passed: false }]);
 
-    expect(await sweepRules(db, fromNow(1_000))).toBe(1);
+    await drainReevaluations(db, new Date(t.getTime() + 60_000));
     expect(await resultsOf(loman.id)).toEqual([{ serviceId: mail, score: 30, passed: true }]);
   });
 });

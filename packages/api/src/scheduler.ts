@@ -4,7 +4,6 @@ import { sweepSessions } from "./auth/sessions";
 import { queueCloudRefreshes } from "./cloud/ranges";
 import type { Db } from "./db/client";
 import { companies, settings, sources } from "./db/schema";
-import { startEnrichment } from "./enrich/chain";
 import {
   POSTS_SWEEP_COMPANIES,
   sweepPosts,
@@ -12,6 +11,7 @@ import {
   TENDER_SWEEP_COMPANIES,
 } from "./enrich/retention";
 import { sweepAttachments } from "./entries/sweep";
+import { startEnrich } from "./flows/enrich";
 import { errorMessage, type IssueRecorder, noIssues, recordExpiredLeases } from "./issues/record";
 import { sweepIssues } from "./issues/sweep";
 import { type EndedAttempt, enqueue, JobValidationError, reapExpired, type Tx } from "./jobs/queue";
@@ -114,7 +114,7 @@ async function refreshStaleCompanies(tx: Tx, now: Date): Promise<number> {
     .limit(REFRESH_DAILY_CAP);
   // Domain order matches the source_run applier, so both lock company rows in the same order.
   stale.sort((a, b) => (a.domain < b.domain ? -1 : a.domain > b.domain ? 1 : 0));
-  for (const company of stale) await startEnrichment(tx, company, now);
+  for (const company of stale) await startEnrich(tx, company, now);
   await tx
     .insert(settings)
     .values({ key: LAST_REFRESH_DAY, value: today })

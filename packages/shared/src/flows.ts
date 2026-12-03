@@ -15,7 +15,19 @@ export const FACTS_NODES = [...FACTS_TIERS, "search"] as const;
 /** Every node of the posts flow. */
 export const POSTS_NODES = ["feeds", "hn", "search_posts"] as const;
 
-export type FlowNode = (typeof FACTS_NODES)[number] | (typeof POSTS_NODES)[number];
+/** Every node of the enrich flow, each named after its job type. */
+export const ENRICH_NODES = [
+  "enrich_dns",
+  "enrich_http",
+  "enrich_pages",
+  "enrich_subdomains",
+  "enrich_jobs",
+  "enrich_github",
+] as const;
+
+export type EnrichNode = (typeof ENRICH_NODES)[number];
+
+export type FlowNode = (typeof FACTS_NODES)[number] | (typeof POSTS_NODES)[number] | EnrichNode;
 
 /** The fact kinds a run looks for. */
 export const CORE_KINDS = ["team_size", "headquarters", "founded"] as const;

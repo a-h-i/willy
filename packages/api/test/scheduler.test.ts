@@ -260,6 +260,15 @@ describe("tick", () => {
     expect((await tick(db, t, silentLogger)).refreshed).toBe(50);
     const oldest50 = ["never.example", ...stale.slice(6).map((c) => c.domain)];
     expect((await dnsJobDomains()).map((j) => j.domain).sort()).toEqual(oldest50.sort());
+    const tags = await db
+      .select({ key: jobs.idempotencyKey, node: jobs.flowNode, domain: companies.domain })
+      .from(jobs)
+      .innerJoin(companies, eq(companies.id, jobs.companyId))
+      .where(eq(jobs.type, "enrich_dns"));
+    expect(tags).toHaveLength(50);
+    expect(
+      tags.every((j) => j.node === "enrich_dns" && j.key === `flow:enrich_dns:${j.domain}`),
+    ).toBe(true);
     expect((await tick(db, at(60 * 60_000), silentLogger)).refreshed).toBe(0);
 
     expect((await tick(db, at(DAY_MS), silentLogger)).refreshed).toBe(6);

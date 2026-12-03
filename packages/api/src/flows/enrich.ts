@@ -1,0 +1,170 @@
+import { type EnrichNode, type EnrichStep, JOBS, type PageKind, type Signal } from "@willy/shared";
+import { siteOf } from "@willy/shared/site";
+import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
+import { companies, companyPages } from "../db/schema";
+import type { AppliedJob } from "../jobs/appliers";
+import type { Tx } from "../jobs/queue";
+import { enqueueStep } from "./enqueue";
+import { acceptSite, queueFactsSteps, startFacts } from "./facts";
+import { followUp } from "./follow-up";
+import { queuePostsSteps } from "./posts";
+import { putResult } from "./results";
+import { stampStep, writeSignals } from "./signals";
+import type { StepNode } from "./steps";
+
+const MAX_ORG_DATA = 10;
+const MAX_FEEDS = 10;
+
+/** Queues the company's first enrich steps, dns and http, and marks enrichment as requested. */
+export async function startEnrich(
+  tx: Tx,
+  company: { id: string; domain: string },
+  now: Date,
+): Promise<void> {
+  const { domain } = company;
+  await enqueueStep(tx, company, "enrich_dns", "enrich_dns", { domain }, now);
+  await enqueueStep(tx, company, "enrich_http", "enrich_http", { domain }, now);
+  await tx.update(companies).set({ enrichRequestedAt: now }).where(eq(companies.id, company.id));
+}
+
+/** Writes the step's signals and stamps it. */
+async function storeSignals(
+  tx: Tx,
+  companyId: string,
+  step: EnrichStep,
+  list: Signal[],
+  job: AppliedJob,
+  now: Date,
+): Promise<void> {
+  await writeSignals(tx, companyId, step, list, job.id);
+  await stampStep(tx, companyId, step, now);
+}
+
+/** A node whose landing stores its signals and queues nothing. */
+function signalsNode(
+  type: "enrich_dns" | "enrich_subdomains" | "enrich_jobs" | "enrich_github",
+  step: EnrichStep,
+): StepNode {
+  return {
+    async store(tx, company, job, now) {
+      const { signals } = JOBS[type].result.parse(job.result);
+      await storeSignals(tx, company.id, step, signals, job, now);
+    },
+  };
+}
+
+/** Replaces the company's site pages, first of each URL, locking in URL order the rows it deletes or takes over; a site page takes over a search page at its URL. */
+async function replaceSitePages(
+  tx: Tx,
+  companyId: string,
+  pages: { url: string; kind: PageKind; text: string }[],
+  now: Date,
+): Promise<void> {
+  const byUrl = new Map(pages.map((p) => [p.url, p] as const).reverse());
+  const rows = [...byUrl.values()]
+    .map((p) => ({ companyId, ...p, fetchedAt: now }))
+    .sort((a, b) => (a.url < b.url ? -1 : a.url > b.url ? 1 : 0));
+  const site = eq(companyPages.source, "site");
+  const met =
+    rows.length === 0
+      ? site
+      : or(
+          site,
+          inArray(
+            companyPages.url,
+            rows.map((r) => r.url),
+          ),
+        );
+  const locked = await tx
+    .select({ url: companyPages.url })
+    .from(companyPages)
+    .where(and(eq(companyPages.companyId, companyId), met))
+    .orderBy(asc(companyPages.url))
+    .for("update");
+  if (locked.length > 0) {
+    await tx.delete(companyPages).where(
+      and(
+        eq(companyPages.companyId, companyId),
+        inArray(
+          companyPages.url,
+          locked.map((p) => p.url),
+        ),
+      ),
+    );
+  }
+  if (rows.length === 0) return;
+  await tx
+    .insert(companyPages)
+    .values(rows)
+    .onConflictDoUpdate({
+      target: [companyPages.companyId, companyPages.url],
+      set: {
+        kind: sql`excluded.kind`,
+        text: sql`excluded.text`,
+        fetchedAt: now,
+        source: "site",
+        title: null,
+        snippet: null,
+        score: null,
+        publishedAt: null,
+        purpose: null,
+      },
+    });
+}
+
+/** The enrich flow's nodes, named after their job types. */
+export const ENRICH_STEP_NODES: Record<EnrichNode, StepNode> = {
+  enrich_dns: signalsNode("enrich_dns", "dns"),
+  enrich_http: {
+    async store(tx, company, job, now) {
+      const { signals } = JOBS.enrich_http.result.parse(job.result);
+      await storeSignals(tx, company.id, "http", signals, job, now);
+    },
+    async next(sp, company, job, now) {
+      const { finalUrl } = JOBS.enrich_http.result.parse(job.result);
+      if (finalUrl === null || siteOf(finalUrl) !== company.domain) return;
+      const payload = { domain: company.domain, baseUrl: finalUrl };
+      await enqueueStep(sp, company, "enrich_pages", "enrich_pages", payload, now, {
+        priority: job.priority,
+      });
+    },
+  },
+  enrich_pages: {
+    async store(tx, company, job, now) {
+      const result = JOBS.enrich_pages.result.parse(job.result);
+      await storeSignals(tx, company.id, "pages", result.signals, job, now);
+      await replaceSitePages(tx, company.id, result.pages, now);
+      const findings = acceptSite(result.orgData.slice(0, MAX_ORG_DATA));
+      const feeds = result.feeds.slice(0, MAX_FEEDS);
+      await putResult(tx, company.id, "site", { findings, feeds }, null, now);
+    },
+    async next(sp, company, job, now, ctx) {
+      const { links } = JOBS.enrich_pages.result.parse(job.result);
+      const { domain, name } = company;
+      const opts = { priority: job.priority };
+      await enqueueStep(
+        sp,
+        company,
+        "enrich_subdomains",
+        "enrich_subdomains",
+        { domain },
+        now,
+        opts,
+      );
+      const jobs = { domain, name, careersLinks: links.careers };
+      await enqueueStep(sp, company, "enrich_jobs", "enrich_jobs", jobs, now, opts);
+      const github = { domain, name, githubLinks: links.github };
+      await enqueueStep(sp, company, "enrich_github", "enrich_github", github, now, opts);
+      await followUp(sp, ctx, { domain, step: "pages" }, async (facts, factsCtx) => {
+        if (!(await startFacts(facts, company, now))) return;
+        await queueFactsSteps(facts, company, now, factsCtx, job.priority);
+        await followUp(facts, factsCtx, { domain, step: "posts" }, (posts) =>
+          queuePostsSteps(posts, company, now, job.priority),
+        );
+      });
+    },
+  },
+  enrich_subdomains: signalsNode("enrich_subdomains", "subdomains"),
+  enrich_jobs: signalsNode("enrich_jobs", "jobs"),
+  enrich_github: signalsNode("enrich_github", "github"),
+};

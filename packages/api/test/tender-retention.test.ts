@@ -24,7 +24,7 @@ import {
   sources,
 } from "../src/db/schema";
 import { sweepTenders } from "../src/enrich/retention";
-import { enqueueStep } from "../src/flows/steps";
+import { enqueueStep } from "../src/flows/enqueue";
 import { runSweeps } from "../src/scheduler";
 import { runSourceNow } from "../src/sources/repo";
 import { createWorkerToken } from "../src/workers/tokens";

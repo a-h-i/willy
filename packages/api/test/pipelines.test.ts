@@ -81,12 +81,18 @@ async function enrichJob(
   status: JobStatus,
   updatedAt: Date = ago(MIN_MS),
 ) {
+  const [company] = await db
+    .select({ id: companies.id })
+    .from(companies)
+    .where(eq(companies.domain, domain));
   await db.insert(jobs).values({
     type: `enrich_${step}`,
     payload: { domain },
     status,
     maxAttempts: 3,
-    idempotencyKey: `enrich:${step}:${domain}`,
+    idempotencyKey: `flow:enrich_${step}:${domain}`,
+    flowNode: `enrich_${step}`,
+    companyId: company?.id ?? null,
     createdAt: updatedAt,
     updatedAt,
   });

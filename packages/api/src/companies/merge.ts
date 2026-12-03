@@ -10,7 +10,7 @@ import {
   sourceRuns,
   sources,
 } from "../db/schema";
-import { startEnrichment } from "../enrich/chain";
+import { startEnrich } from "../flows/enrich";
 import type { AppliedJob, ApplyContext } from "../jobs/appliers";
 import type { Tx } from "../jobs/queue";
 import { sameJson } from "../json";
@@ -113,7 +113,7 @@ async function mergeCompany(
   }
   if (company.inserted) {
     await ensureLead(tx, company.id, now);
-    await startEnrichment(tx, company, now);
+    await startEnrich(tx, company, now);
   }
   if (factsChanged) {
     await requestReevaluation(tx, company.id, now, { logger });

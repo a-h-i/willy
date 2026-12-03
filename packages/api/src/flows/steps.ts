@@ -1,11 +1,10 @@
 import {
   acceptExtract,
-  type Capability,
+  ENRICH_NODES,
   FACTS_TIERS,
   FindingSchema,
   type FlowNode,
   JOBS,
-  type JobType,
   POSTS_NODES,
   truncate,
 } from "@willy/shared";
@@ -13,8 +12,9 @@ import { and, asc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { companies, companyPages } from "../db/schema";
 import type { AppliedJob, Applier, ApplyContext } from "../jobs/appliers";
-import { type DbOrTx, enqueueOnce, type StepJob, stripNul, type Tx } from "../jobs/queue";
+import { type DbOrTx, type StepJob, stripNul, type Tx } from "../jobs/queue";
 import { requestReevaluation } from "../reevaluation/mark";
+import { ENRICH_STEP_NODES } from "./enrich";
 import { acceptWikidata, landSearch, missingKinds, queueSearchReaders } from "./facts";
 import { followUp } from "./follow-up";
 import { putResult } from "./results";
@@ -25,7 +25,7 @@ interface StepCompany {
   name: string;
 }
 
-interface StepNode {
+export interface StepNode {
   /** The step's own write: its accepted result. */
   store(tx: Tx, company: StepCompany, job: AppliedJob, now: Date, ctx: ApplyContext): Promise<void>;
   /** What the landing queues, inside a savepoint. */
@@ -39,8 +39,15 @@ const MODEL_NODES: ReadonlySet<string> = new Set<FlowNode>([
   "search-gemini",
 ]);
 
-/** Nodes whose landing the pass merges into the company's facts or posts signals. */
-const MERGED_NODES: ReadonlySet<FlowNode> = new Set<FlowNode>([...FACTS_TIERS, ...POSTS_NODES]);
+/** Nodes whose landing the pass merges into the company's facts or posts signals; the crawl's lands the `site` tier. */
+const MERGED_NODES: ReadonlySet<FlowNode> = new Set<FlowNode>([
+  ...FACTS_TIERS,
+  ...POSTS_NODES,
+  "enrich_pages",
+]);
+
+/** Nodes whose landing is new evidence about the company. */
+const EVIDENCE_NODES: ReadonlySet<FlowNode> = new Set<FlowNode>(ENRICH_NODES);
 
 const PreparedFindingsSchema = z.array(FindingSchema);
 const MAX_FINDINGS = 20;
@@ -58,6 +65,7 @@ function modelNode(node: FlowNode): StepNode {
 }
 
 const NODES: Partial<Record<FlowNode, StepNode>> = {
+  ...ENRICH_STEP_NODES,
   wikidata: {
     async store(tx, company, job, now) {
       const result = JOBS.wikidata_lookup.result.parse(job.result);
@@ -148,26 +156,7 @@ export async function stepNeeded(db: DbOrTx, job: StepJob): Promise<boolean> {
   return (await missingKinds(db, job.companyId)).length > 0;
 }
 
-/** Queues a flow node's step for the company unless one is active, at `priority` (0 by default), without waiting on an active one. */
-export function enqueueStep(
-  tx: Tx,
-  company: { id: string; domain: string },
-  node: FlowNode,
-  type: JobType,
-  payload: unknown,
-  now: Date,
-  { requires, priority = 0 }: { requires?: Capability[]; priority?: number } = {},
-): Promise<boolean> {
-  return enqueueOnce(tx, type, payload, {
-    now,
-    idempotencyKey: `flow:${node}:${company.domain}`,
-    priority,
-    requires,
-    flow: { node, companyId: company.id },
-  });
-}
-
-/** Lands a completed step without locking its company: the node's own write, its follow-up in a savepoint, then the company's re-evaluation mark, asking for a merge after a facts or posts node. */
+/** Lands a completed step without locking its company: the node's own write, its follow-up in a savepoint, then the company's re-evaluation mark, with evidence after an enrich node and asking for a merge after a facts or posts node or the crawl. */
 export const applyStep: Applier = async (tx, job, now, ctx) => {
   if (job.flowNode === null || job.companyId === null) return;
   const nodeName = job.flowNode as FlowNode;
@@ -187,6 +176,7 @@ export const applyStep: Applier = async (tx, job, now, ctx) => {
     );
   }
   await requestReevaluation(tx, company.id, now, {
+    evidence: EVIDENCE_NODES.has(nodeName),
     merge: MERGED_NODES.has(nodeName),
     logger: ctx.logger,
   });

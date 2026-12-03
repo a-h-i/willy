@@ -2,12 +2,12 @@ import { type Logger, silentLogger } from "@willy/shared/log";
 import { asc, sql } from "drizzle-orm";
 import { lockCompany } from "../companies/lock";
 import type { Db } from "../db/client";
-import { companies, leads, ruleResults, services, signals } from "../db/schema";
+import { companies, ruleResults, services, signals } from "../db/schema";
 import { type IssueRecorder, noIssues, recordSweepFailure } from "../issues/record";
 import { type AfterCommit, type ApplyContext, runAfterCommit } from "../jobs/after-commit";
 import { reevaluateCompany } from "../reevaluation/pass";
 
-/** Re-evaluates companies with signals that were never evaluated or whose rule results don't match the services' current rules versions, one transaction each under the company lock; returns how many were evaluated. */
+/** Re-evaluates companies with signals whose rule results don't match the services' current rules versions, one transaction each under the company lock; returns how many were evaluated. */
 export async function sweepRules(
   db: Db,
   now: Date,
@@ -21,11 +21,7 @@ export async function sweepRules(
     .where(
       sql`EXISTS (SELECT 1 FROM ${signals} WHERE ${signals.companyId} = ${companies.id})
         AND (
-          NOT EXISTS (
-            SELECT 1 FROM ${leads}
-            WHERE ${leads.companyId} = ${companies.id} AND ${leads.rulesEvaluatedAt} IS NOT NULL
-          )
-          OR EXISTS (
+          EXISTS (
             SELECT 1 FROM ${services}
             WHERE ${services.active} AND NOT EXISTS (
               SELECT 1 FROM ${ruleResults}

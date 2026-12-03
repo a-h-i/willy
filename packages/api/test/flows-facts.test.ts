@@ -13,6 +13,7 @@ import {
 } from "@willy/shared";
 import { silentLogger } from "@willy/shared/log";
 import { and, eq, sql } from "drizzle-orm";
+import { lockCompany } from "../src/companies/lock";
 import type { Db } from "../src/db/client";
 import {
   companies,
@@ -32,7 +33,6 @@ import {
 import {
   acceptWikidata,
   landSearch,
-  landSite,
   mergeFacts,
   missingKinds,
   searchQuery,
@@ -40,7 +40,7 @@ import {
 } from "../src/flows/facts";
 import { loadResults, putResult } from "../src/flows/results";
 import { type IssueRecorder, issueRecorder, noIssues } from "../src/issues/record";
-import { complete, enqueue } from "../src/jobs/queue";
+import { complete } from "../src/jobs/queue";
 import { sweepSettledFits } from "../src/qualify/sweep";
 import { requestReevaluation } from "../src/reevaluation/mark";
 import { STARTER_RULES } from "../src/services/seed";
@@ -54,6 +54,7 @@ import {
   drainReevaluations,
   heldTransaction,
   lockWaits,
+  queueCrawl,
   resetDb,
   sessionFor,
   testApp,
@@ -121,14 +122,9 @@ async function createService(slug: string, rules: Rule[], llmThreshold = 25) {
 
 /** Queues and claims an `enrich_pages` job for the domain. */
 async function claimPages(domain: string, now: Date) {
-  const { id } = await enqueue(
-    db,
-    "enrich_pages",
-    { domain, baseUrl: `https://${domain}/` },
-    { now, idempotencyKey: `enrich:pages:${domain}` },
-  );
+  await queueCrawl(db, domain, now);
   const claimed = await claimFor(db, workerId, [...JOBS.enrich_pages.requires], 10, 60, { now });
-  const job = claimed.find((j) => j.id === id);
+  const job = claimed.find((j) => j.type === "enrich_pages");
   if (!job) throw new Error("pages not claimed");
   return job;
 }
@@ -452,7 +448,10 @@ describe("facts flow: the site tier", () => {
 
     const later = new Date(t.getTime() + 3_600_000);
     const outcome = await db.transaction(async (tx) => {
-      await landSite(tx, loman, later);
+      await tx
+        .update(flowResults)
+        .set({ landedAt: later })
+        .where(and(eq(flowResults.companyId, loman.id), eq(flowResults.node, "site")));
       await mergeFacts(tx, loman, later, ctx);
       return mergeFacts(tx, loman, later, ctx);
     });
@@ -1613,7 +1612,7 @@ describe("facts flow: landings and the pass", () => {
     expect(await snapshot()).toEqual(before);
   });
 
-  test("a search landing and post retention on one company's pages both commit", async () => {
+  test("a search landing waits on the page rows post retention holds, not on the company", async () => {
     const loman = await createCompany("loman.example");
     await completePages("loman.example", [], t);
     const old = "https://dir.example/old";
@@ -1627,8 +1626,8 @@ describe("facts flow: landings and the pass", () => {
       fetchedAt: at(-400),
     });
     const search = await claimSearch(at(1));
+    const company = await heldTransaction(db, (tx) => lockCompany(tx, loman.id));
     const retention = await heldTransaction(db, async (tx) => {
-      await tx.execute(sql`SELECT id FROM companies WHERE id = ${loman.id} FOR NO KEY UPDATE`);
       await tx.execute(sql`SELECT url FROM company_pages
         WHERE company_id = ${loman.id} AND url = ${old} ORDER BY url FOR UPDATE`);
       await tx.execute(
@@ -1636,17 +1635,28 @@ describe("facts flow: landings and the pass", () => {
       );
     });
 
-    const landing = completeJob(
-      db,
-      search,
-      { results: [hit("https://dir.example/new")], credits: 1 },
-      { now: at(1) },
-    );
-    await lockWaits(db, 1, landing);
-    retention.release();
-    await retention.done;
+    try {
+      let settled = false;
+      const landing = completeJob(
+        db,
+        search,
+        { results: [hit("https://dir.example/new")], credits: 1 },
+        { now: at(1) },
+      ).finally(() => {
+        settled = true;
+      });
+      await lockWaits(db, 1, landing);
+      expect(settled).toBe(false);
+      retention.release();
+      await retention.done;
 
-    expect(await landing).toBe("ok");
+      const late = Bun.sleep(2_000).then(() => "late");
+      expect(await Promise.race([landing, late])).toBe("ok");
+    } finally {
+      retention.release();
+      company.release();
+      await company.done;
+    }
     expect((await pagesOf(loman.id)).map((p) => p.url)).toContain("https://dir.example/new");
     expect((await pagesOf(loman.id)).map((p) => p.url)).not.toContain(old);
   });
@@ -1675,11 +1685,17 @@ describe("facts flow: a failing follow-up", () => {
     expect(job?.result).toMatchObject({ orgData: [FULL] });
     const pages = await db.select().from(companyPages).where(eq(companyPages.companyId, fault.id));
     expect(pages.map((p) => p.url)).toEqual([ABOUT]);
-    const stored = await db.select().from(signals).where(eq(signals.companyId, fault.id));
+    const stored = await db
+      .select()
+      .from(signals)
+      .where(and(eq(signals.companyId, fault.id), eq(signals.step, "pages")));
     expect(stored.map((s) => s.type)).toEqual(["page"]);
     expect(await runStart(fault.id)).toBeNull();
-    const row = await companyRow(fault.id);
-    expect(row.siteData).toEqual({ orgData: [FULL], feeds: [] });
+    const [site] = await db
+      .select()
+      .from(flowResults)
+      .where(and(eq(flowResults.companyId, fault.id), eq(flowResults.node, "site")));
+    expect(site?.landedAt).toEqual(t);
     const recorded = await db.select().from(issues);
     expect(recorded).toMatchObject([
       {

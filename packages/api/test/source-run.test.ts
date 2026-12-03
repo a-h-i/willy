@@ -92,7 +92,7 @@ async function enrichKeys() {
     .where(eq(jobs.status, "queued"));
   return rows
     .map((r) => r.key)
-    .filter((key) => key?.startsWith("enrich:"))
+    .filter((key) => key?.startsWith("flow:enrich_"))
     .sort();
 }
 
@@ -158,16 +158,21 @@ describe("source run applier", () => {
       }),
     );
     expect(await enrichKeys()).toEqual([
-      "enrich:dns:acme.com",
-      "enrich:dns:beta.io",
-      "enrich:http:acme.com",
-      "enrich:http:beta.io",
+      "flow:enrich_dns:acme.com",
+      "flow:enrich_dns:beta.io",
+      "flow:enrich_http:acme.com",
+      "flow:enrich_http:beta.io",
     ]);
     const [dns] = await db
       .select()
       .from(jobs)
-      .where(eq(jobs.idempotencyKey, "enrich:dns:acme.com"));
-    expect(dns).toMatchObject({ type: "enrich_dns", payload: { domain: "acme.com" } });
+      .where(eq(jobs.idempotencyKey, "flow:enrich_dns:acme.com"));
+    expect(dns).toMatchObject({
+      type: "enrich_dns",
+      flowNode: "enrich_dns",
+      companyId: (await company("acme.com"))?.id,
+      payload: { domain: "acme.com" },
+    });
     const links = await db.select().from(companySources).where(eq(companySources.sourceId, src));
     expect(links).toHaveLength(2);
     const [source] = await db.select().from(sources).where(eq(sources.id, src));
@@ -489,7 +494,10 @@ describe("source run applier", () => {
     expect(
       await db.select().from(companySources).where(eq(companySources.companyId, acme.id)),
     ).toHaveLength(2);
-    const dns = await db.select().from(jobs).where(eq(jobs.idempotencyKey, "enrich:dns:acme.com"));
+    const dns = await db
+      .select()
+      .from(jobs)
+      .where(eq(jobs.idempotencyKey, "flow:enrich_dns:acme.com"));
     expect(dns).toHaveLength(1);
     const runs = await db.select().from(sourceRuns);
     expect(runs.reduce((n, r) => n + r.created, 0)).toBe(2);

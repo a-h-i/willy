@@ -18,7 +18,7 @@ import {
   signalFlags,
   signals,
 } from "../src/db/schema";
-import { applyDns } from "../src/enrich/appliers";
+import { applyStep } from "../src/flows/steps";
 import { noIssues } from "../src/issues/record";
 import {
   RulesDisqualifiedError,
@@ -39,6 +39,7 @@ import { createWorkerToken } from "../src/workers/tokens";
 import {
   ACTIVATED_AT,
   claimFor,
+  drainReevaluations,
   insertFit as fixtureFit,
   QUALIFY_PROMPT,
   resetDb,
@@ -335,22 +336,23 @@ describe("setFlag", () => {
     const c = await company("loman.example");
     await setFlag(db, c.id, MX_KEY, true, now);
     await db.transaction((tx) =>
-      applyDns(
+      applyStep(
         tx,
         {
           id: crypto.randomUUID(),
           type: "enrich_dns",
           payload: { domain: "loman.example" },
           result: { signals: [{ ...MX, observedAt: later(5).toISOString() }] },
-          flowNode: null,
+          flowNode: "enrich_dns",
           priority: 0,
-          companyId: null,
+          companyId: c.id,
           sessionId: null,
         },
         later(5),
         { logger: silentLogger, issues: noIssues, afterCommit: () => {} },
       ),
     );
+    await drainReevaluations(db, later(5));
     const flags = await db.select().from(signalFlags).where(eq(signalFlags.companyId, c.id));
     expect(flags.map((f) => f.signalKey)).toEqual([MX_KEY]);
     expect(await ruleScoreOf(c.id, web)).toBe(0);

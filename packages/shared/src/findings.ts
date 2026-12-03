@@ -16,12 +16,6 @@ export const OrgDataSchema = z.object({
 });
 export type OrgData = z.infer<typeof OrgDataSchema>;
 
-/** What a pages step stored about the company's site: its organizations and its feed links. */
-export interface SiteData {
-  orgData: OrgData[];
-  feeds?: string[];
-}
-
 const FindingSourcesSchema = z
   .array(z.object({ url: z.url(), quote: z.string().min(10).max(300).optional() }))
   .min(1)
@@ -61,6 +55,12 @@ export type Finding = z.infer<typeof FindingSchema>;
 /** What a facts node stores in `flow_results`. */
 export const FactsNodeDataSchema = z.object({ findings: z.array(FindingSchema).max(20) });
 export type FactsNodeData = z.infer<typeof FactsNodeDataSchema>;
+
+/** What the crawl stores as the `site` node: the findings of its organization data and its feed links. */
+export const SiteResultSchema = FactsNodeDataSchema.extend({
+  feeds: z.array(z.string()).max(10).default([]),
+});
+export type SiteResult = z.infer<typeof SiteResultSchema>;
 
 /** One post a posts node found: an item of a feed or a story, cut to these limits. */
 export const PostItemSchema = z.object({

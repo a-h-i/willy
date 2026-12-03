@@ -4,20 +4,20 @@ import {
   type PostItem,
   PostsNodeDataSchema,
   type Signal,
-  type SiteData,
+  SiteResultSchema,
   signalKey,
   truncate,
 } from "@willy/shared";
 import { and, eq } from "drizzle-orm";
 import { companies, signals } from "../db/schema";
-import { writeSignals } from "../enrich/appliers";
 import type { ApplyContext } from "../jobs/appliers";
 import type { Tx } from "../jobs/queue";
 import { getLeadSettings } from "../settings/repo";
+import { enqueueStep } from "./enqueue";
 import { canonical, countMerge, updateProvenance } from "./merge";
 import { loadResults } from "./results";
 import { roleOf } from "./roles";
-import { enqueueStep } from "./steps";
+import { writeSignals } from "./signals";
 
 type PostSignal = Extract<Signal, { type: "post" }>;
 
@@ -63,9 +63,9 @@ function fetchable(href: string): boolean {
   }
 }
 
-/** The feeds step's URLs: the first 3 stored feed links willy may fetch, else the four guessed paths on `https://<domain>`. */
-export function feedUrls(siteData: SiteData | null, domain: string): string[] {
-  const found = (siteData?.feeds ?? []).filter(fetchable).slice(0, MAX_FEEDS);
+/** The feeds step's URLs: the first 3 of the site's feed links willy may fetch, else the four guessed paths on `https://<domain>`. */
+export function feedUrls(feeds: readonly string[], domain: string): string[] {
+  const found = feeds.filter(fetchable).slice(0, MAX_FEEDS);
   return found.length > 0 ? found : GUESSED_PATHS.map((path) => `https://${domain}${path}`);
 }
 
@@ -78,19 +78,16 @@ export function postsQuery(name: string): string {
   );
 }
 
-/** Queues the posts steps a new run asks at `priority`: the feeds step over the site's feed links, the Hacker News search, and the web search when `postSearch` is on. */
+/** Queues the posts steps a new run asks at `priority`: the feeds step over the feed links of the `site` result, the Hacker News search, and the web search when `postSearch` is on. */
 export async function queuePostsSteps(
   tx: Tx,
   company: { id: string; domain: string; name: string },
   now: Date,
   priority = 0,
 ): Promise<void> {
-  const [row] = await tx
-    .select({ siteData: companies.siteData })
-    .from(companies)
-    .where(eq(companies.id, company.id));
-  if (!row) return;
-  const payload = { urls: feedUrls(row.siteData, company.domain), maxFeeds: 3, maxItems: 10 };
+  const [site] = await loadResults(tx, company.id, ["site"]);
+  const feeds = site ? SiteResultSchema.parse(site.data).feeds : [];
+  const payload = { urls: feedUrls(feeds, company.domain), maxFeeds: 3, maxItems: 10 };
   await enqueueStep(tx, company, "feeds", "feed_fetch", payload, now, { priority });
   await enqueueStep(tx, company, "hn", "hn_search", { domain: company.domain, max: 10 }, now, {
     priority,
@@ -211,8 +208,9 @@ export async function mergePosts(
       return !s || canonical(s.value) !== canonical(m.value);
     });
   if (changed) {
-    await writeSignals(tx, company, "posts", merged, null, now, jobIds);
+    await writeSignals(tx, company.id, "posts", merged, null, jobIds);
     await countMerge(tx, company.id);
+    await tx.update(companies).set({ lastEnrichedAt: now }).where(eq(companies.id, company.id));
     ctx.logger.debug({ domain: company.domain, outcome: "changed" }, "posts merged");
     return "changed";
   }

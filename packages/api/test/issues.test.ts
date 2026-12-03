@@ -13,6 +13,7 @@ import {
   signalFirstSeen,
   signals,
 } from "../src/db/schema";
+import { enqueueStep } from "../src/flows/enqueue";
 import { newRouter } from "../src/http";
 import { fingerprint, normaliseMessage } from "../src/issues/fingerprint";
 import { type IssueRecorder, issueRecorder } from "../src/issues/record";
@@ -20,6 +21,7 @@ import { resolveIssue } from "../src/issues/routes";
 import { sweepIssues } from "../src/issues/sweep";
 import { enqueue } from "../src/jobs/queue";
 import { jobRoutes } from "../src/jobs/routes";
+import { reevaluateRound } from "../src/reevaluation/loop";
 import { sweepRules } from "../src/rules/sweep";
 import { createWorkerToken } from "../src/workers/tokens";
 import {
@@ -426,10 +428,16 @@ describe("recording api failures", () => {
     ).toHaveLength(1);
   });
 
-  test("a rule evaluation failing inside an enrich applier records nothing until the sweep fails on it too", async () => {
+  test("an enrich landing records nothing; its failing re-evaluation pass records one Issue for the company", async () => {
     await db.insert(services).values({ ...MAIL, activatedAt: ACTIVATED_AT });
-    await db.insert(companies).values({ domain: "loman.example", name: "Loman" });
-    await enqueue(db, "enrich_dns", { domain: "loman.example" }, { now: t });
+    const [loman] = await db
+      .insert(companies)
+      .values({ domain: "loman.example", name: "Loman" })
+      .returning({ id: companies.id, domain: companies.domain });
+    if (!loman) throw new Error("company not created");
+    await db.transaction((tx) =>
+      enqueueStep(tx, loman, "enrich_dns", "enrich_dns", { domain: loman.domain }, t),
+    );
     const job = await claimOne("enrich_dns");
 
     await withBrokenLead("loman.example", async () => {
@@ -439,11 +447,11 @@ describe("recording api failures", () => {
       expect(res.status).toBe(204);
       expect(await allIssues()).toEqual([]);
 
-      await sweepRules(db, fromNow(1_000), recorder);
+      await reevaluateRound(db, fromNow(1_000), { logger: silentLogger, issues: recorder });
     });
 
     expect(await allIssues()).toMatchObject([
-      { kind: "sweep:rules", detail: { domain: "loman.example" } },
+      { kind: "sweep:reevaluation", detail: { domain: "loman.example" } },
     ]);
   });
 

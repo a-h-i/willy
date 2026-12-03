@@ -3,11 +3,11 @@ import { type Logger, silentLogger } from "@willy/shared/log";
 import { and, asc, eq, sql } from "drizzle-orm";
 import { lockCompany } from "../companies/lock";
 import type { Db } from "../db/client";
-import { companies, enrichSteps, flowRuns } from "../db/schema";
+import { companies, enrichSteps, flowResults, flowRuns } from "../db/schema";
 import { errorMessage, issueRecorder } from "../issues/record";
 import { type AfterCommit, type ApplyContext, runAfterCommit } from "../jobs/appliers";
 import { requestReevaluation } from "../reevaluation/mark";
-import { landSite, queueFactsSteps, startFacts } from "./facts";
+import { queueFactsSteps, startFacts } from "./facts";
 import { queuePostsSteps } from "./posts";
 
 /** True for a company stamped past `pages` that has never had a facts run. */
@@ -62,7 +62,10 @@ export async function backfillRuns(
           .from(companies)
           .where(and(eq(companies.id, id), unstarted));
         if (!company || !(await startFacts(tx, company, now))) return false;
-        await landSite(tx, company, now);
+        await tx
+          .update(flowResults)
+          .set({ landedAt: now })
+          .where(and(eq(flowResults.companyId, company.id), eq(flowResults.node, "site")));
         await queueFactsSteps(tx, company, now, ctx, BACKFILL_PRIORITY);
         await queuePostsSteps(tx, company, now, BACKFILL_PRIORITY);
         await requestReevaluation(tx, company.id, now, { merge: true, logger });

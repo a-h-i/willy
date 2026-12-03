@@ -9,6 +9,7 @@ import {
   companyPages,
   fits,
   flowResults,
+  issues,
   jobs,
   leads,
   reevaluations,
@@ -19,9 +20,9 @@ import {
   signals,
 } from "../src/db/schema";
 import { sweepPosts } from "../src/enrich/retention";
+import { enqueueStep } from "../src/flows/enqueue";
 import { mergePosts } from "../src/flows/posts";
-import { enqueueStep } from "../src/flows/steps";
-import { noIssues } from "../src/issues/record";
+import { issueRecorder, noIssues } from "../src/issues/record";
 import { assessCompany } from "../src/leads/assess";
 import { enqueueFit } from "../src/qualify/enqueue";
 import { putLeadSettings } from "../src/settings/repo";
@@ -439,6 +440,78 @@ describe("post retention", () => {
     expect(outcome).toBe("ok");
     await drainReevaluations(db, t);
     expect(await postUrls(loman.id)).toEqual([fresh]);
+  });
+
+  test("a retention sweep and a posts search landing holding an old posts page both commit", async () => {
+    const workerId = (await createWorkerToken(db, "w1")).id;
+    const loman = await createCompany();
+    const old = "https://news.example/old";
+    const fresh = "https://news.example/fresh";
+    await db.insert(companyPages).values({
+      companyId: loman.id,
+      url: old,
+      kind: "search",
+      source: "search",
+      purpose: "posts",
+      text: "",
+      publishedAt: at(-400),
+      fetchedAt: at(-400),
+    });
+    await db.insert(flowResults).values({
+      companyId: loman.id,
+      node: "search_posts",
+      data: { items: [item(old, at(-400))] },
+      jobId: null,
+      landedAt: at(-400),
+    });
+    const query = { query: "Loman", maxResults: 5, timeRange: "year", excludeDomains: [] };
+    await db.transaction((tx) => enqueueStep(tx, loman, "search_posts", "search_tavily", query, t));
+    const [step] = await claimFor(db, workerId, [...JOBS.search_tavily.requires], 1, 60, {
+      now: t,
+    });
+    if (!step) throw new Error("posts search step not claimed");
+    // An uncommitted page at the landing's new URL holds the landing after it locked the old page.
+    const gate = await heldTransaction(db, (tx) =>
+      tx.insert(companyPages).values({
+        companyId: loman.id,
+        url: fresh,
+        kind: "search",
+        source: "search",
+        purpose: "posts",
+        text: "",
+        publishedAt: at(-1),
+        fetchedAt: t,
+      }),
+    );
+    const recorder = issueRecorder(db, silentLogger, () => t);
+
+    try {
+      const landed = completeJob(
+        db,
+        step,
+        {
+          results: [{ url: fresh, title: "Fresh", snippet: "", text: "", score: 0.5 }],
+          credits: 1,
+        },
+        { now: t },
+      );
+      await lockWaits(db, 1, landed);
+      const swept = sweepPosts(db, t, undefined, recorder);
+      await lockWaits(db, 2, Promise.race([swept, landed]));
+      gate.release();
+      await gate.done;
+
+      const [, outcome] = await Promise.all([swept, landed]);
+      expect(outcome).toBe("ok");
+    } finally {
+      gate.release();
+    }
+    expect(await db.select().from(issues)).toEqual([]);
+    const pages = await db
+      .select({ url: companyPages.url })
+      .from(companyPages)
+      .where(eq(companyPages.companyId, loman.id));
+    expect(pages.map((p) => p.url)).toEqual([fresh]);
   });
 
   test("a landing does not bring back a post older than the retention period and queues no refit", async () => {

@@ -249,12 +249,23 @@ describe("company routes", () => {
     ]);
   });
 
-  test("re-enrich queues dns and http", async () => {
+  test("re-enrich queues dns and http as the company's enrich steps", async () => {
     const co = await addCompany("a.com", "Alpha", NOW);
     const res = await app.request(`/companies/${co.id}/enrich`, { method: "POST" });
     expect(res.status).toBe(202);
-    const types = (await db.select({ type: jobs.type }).from(jobs)).map((j) => j.type).sort();
-    expect(types).toEqual(["enrich_dns", "enrich_http"]);
+    const queued = await db
+      .select({
+        type: jobs.type,
+        node: jobs.flowNode,
+        companyId: jobs.companyId,
+        key: jobs.idempotencyKey,
+      })
+      .from(jobs)
+      .orderBy(jobs.type);
+    expect(queued).toEqual([
+      { type: "enrich_dns", node: "enrich_dns", companyId: co.id, key: "flow:enrich_dns:a.com" },
+      { type: "enrich_http", node: "enrich_http", companyId: co.id, key: "flow:enrich_http:a.com" },
+    ]);
     const [row] = await db.select().from(companies).where(eq(companies.id, co.id));
     expect(row?.enrichRequestedAt?.toISOString()).toBe(NOW.toISOString());
     expect(

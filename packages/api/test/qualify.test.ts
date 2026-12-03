@@ -27,7 +27,7 @@ import {
   signals,
   workerSessions,
 } from "../src/db/schema";
-import { enqueueStep } from "../src/flows/steps";
+import { enqueueStep } from "../src/flows/enqueue";
 import { issueRecorder } from "../src/issues/record";
 import { enqueue, JobValidationError, release } from "../src/jobs/queue";
 import { enqueueFit, HIGH_PRIORITY } from "../src/qualify/enqueue";
@@ -262,28 +262,51 @@ describe("sweepSettledFits", () => {
     expect(await sweep()).toBe(1);
   });
 
-  test("no fit job while an enrich step is leased or was queued within the hour", async () => {
+  test("no fit job while an enrich step is leased", async () => {
     await createService(service("mail", [MX_GOOGLE]));
     const loman = await enrichedCompany("loman.example");
-    const charley = await enrichedCompany("charley.example");
-    await enqueue(
-      db,
-      "enrich_dns",
-      { domain: "loman.example" },
-      { now: at(-3 * HOUR_MS), idempotencyKey: "enrich:dns:loman.example" },
+    await db.transaction((tx) =>
+      enqueueStep(
+        tx,
+        loman,
+        "enrich_dns",
+        "enrich_dns",
+        { domain: loman.domain },
+        at(-3 * HOUR_MS),
+      ),
     );
-    await claimFor(db, workerId, ["tool:dnsx", "job:enrich_dns"], 1, 60, { now: at(-3 * HOUR_MS) });
-    await enqueue(
-      db,
-      "enrich_jobs",
-      { domain: "charley.example", name: "Charley", careersLinks: [] },
-      { now: at(-30 * 60_000), idempotencyKey: "enrich:jobs:charley.example" },
-    );
+    await claimFor(db, workerId, ["tool:dnsx", "job:enrich_dns"], 1, 4 * 3600, {
+      now: at(-3 * HOUR_MS),
+    });
 
     expect(await sweep()).toBe(0);
 
     expect(await fitJobs()).toEqual([]);
     expect((await leadOf(loman.id))?.fitsCheckedAt).toBeNull();
+  });
+
+  test("an enrich step queued 30 minutes ago blocks fits through its company; one queued 2 hours ago does not", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany("loman.example");
+    const charley = await enrichedCompany("charley.example");
+    const queueJobs = (company: { id: string; domain: string }, now: Date) =>
+      db.transaction((tx) =>
+        enqueueStep(
+          tx,
+          company,
+          "enrich_jobs",
+          "enrich_jobs",
+          { domain: company.domain, name: "Loman Brothers", careersLinks: [] },
+          now,
+        ),
+      );
+    await queueJobs(charley, at(-30 * 60_000));
+    await queueJobs(loman, at(-2 * HOUR_MS));
+
+    expect(await sweep()).toBe(1);
+
+    const fitFor = (await fitJobs()).map((j) => (j.payload as QualifyFitPayload).companyId);
+    expect(fitFor).toEqual([loman.id]);
     expect((await leadOf(charley.id))?.fitsCheckedAt).toBeNull();
   });
 
@@ -319,20 +342,6 @@ describe("sweepSettledFits", () => {
     expect((await leadOf(biff.id))?.fitsCheckedAt).toBeNull();
     expect((await leadOf(loman.id))?.fitsCheckedAt).toBeNull();
     expect((await leadOf(happy.id))?.fitsCheckedAt).toBeNull();
-  });
-
-  test("an unclaimable queued step does not block fits", async () => {
-    await createService(service("mail", [MX_GOOGLE]));
-    await enrichedCompany();
-    await enqueue(
-      db,
-      "enrich_github",
-      { domain: "loman.example", name: "Loman", githubLinks: [] },
-      { now: at(-2 * HOUR_MS), idempotencyKey: "enrich:github:loman.example" },
-    );
-
-    expect(await sweep()).toBe(1);
-    expect(await fitJobs()).toHaveLength(1);
   });
 
   test("a service below threshold or disqualified gets no fit job", async () => {

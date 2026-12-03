@@ -43,7 +43,7 @@ export async function listPipelines(
   const rows = await db.execute<PipelineRow>(sql`
     with member as (
       select c.source_run_id as run_id, c.id, c.domain,
-        ${enrichActive(sql`c.domain`, sql`c.id`, now)} as enriching,
+        ${enrichActive(sql`c.id`, now)} as enriching,
         leads.status <> 'new' as ready,
         not ${isProspect} or leads.rules_evaluated_at is not null and not exists (
           select 1 from rule_results rr

@@ -1,14 +1,6 @@
 import type { JobType } from "@willy/shared";
 import { applyCloudRanges } from "../cloud/ranges";
 import { applySourceRun } from "../companies/merge";
-import {
-  applyDns,
-  applyGithub,
-  applyHttp,
-  applyJobs,
-  applyPages,
-  applySubdomains,
-} from "../enrich/appliers";
 import { applyStep } from "../flows/steps";
 import { applyQualifyFit } from "../qualify/applier";
 import type { ApplyContext } from "./after-commit";
@@ -39,12 +31,12 @@ export const appliers: Record<JobType, Applier> = {
   source_run: async (tx, job, now, ctx) => {
     await applySourceRun(tx, job, now, ctx);
   },
-  enrich_dns: applyDns,
-  enrich_http: applyHttp,
-  enrich_pages: applyPages,
-  enrich_subdomains: applySubdomains,
-  enrich_jobs: applyJobs,
-  enrich_github: applyGithub,
+  enrich_dns: applyStep,
+  enrich_http: applyStep,
+  enrich_pages: applyStep,
+  enrich_subdomains: applyStep,
+  enrich_jobs: applyStep,
+  enrich_github: applyStep,
   qualify_fit: applyQualifyFit,
   wikidata_lookup: applyStep,
   search_tavily: applyStep,

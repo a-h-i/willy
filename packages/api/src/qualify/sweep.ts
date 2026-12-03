@@ -1,4 +1,3 @@
-import { EnrichStepSchema } from "@willy/shared";
 import { and, asc, eq, isNull, type SQL, sql } from "drizzle-orm";
 import { lockCompany } from "../companies/lock";
 import type { Db } from "../db/client";
@@ -11,24 +10,12 @@ import { enqueueFit, lockFitJobs } from "./enqueue";
 /** How long a queued enrich or flow step blocks fits; one queued longer waits for a capability no worker offers. */
 export const SETTLE_QUIET_MS = 3_600_000;
 
-/** The enrich steps that run as jobs keyed `enrich:<step>:<domain>`. */
-const ENRICH_JOB_STEPS = EnrichStepSchema.options.filter(
-  (step) => step !== "search" && step !== "facts" && step !== "posts" && step !== "tenders",
-);
-
-/** True when an enrich job for the domain or a flow step of the company is leased or was queued or retried within the quiet period, or the company's re-evaluation is outstanding. */
-export function enrichActive(domain: SQL, companyId: SQL, now: Date): SQL {
-  const keys = sql.join(
-    ENRICH_JOB_STEPS.map((step) => sql`${`enrich:${step}:`} || ${domain}`),
-    sql`, `,
-  );
+/** True when a step of the company is leased or was queued or retried within the quiet period, or the company's re-evaluation is outstanding. */
+export function enrichActive(companyId: SQL, now: Date): SQL {
   const quietSince = sql`${new Date(now.getTime() - SETTLE_QUIET_MS).toISOString()}::timestamptz`;
-  const active = sql`(${jobs.status} = 'leased'
-    OR (${jobs.status} = 'queued' AND greatest(${jobs.createdAt}, ${jobs.updatedAt}) > ${quietSince}))`;
   return sql`(EXISTS (
-    SELECT 1 FROM ${jobs} WHERE ${jobs.idempotencyKey} IN (${keys}) AND ${active}
-  ) OR EXISTS (
-    SELECT 1 FROM ${jobs} WHERE ${jobs.companyId} = ${companyId} AND ${active}
+    SELECT 1 FROM ${jobs} WHERE ${jobs.companyId} = ${companyId} AND (${jobs.status} = 'leased'
+      OR (${jobs.status} = 'queued' AND greatest(${jobs.createdAt}, ${jobs.updatedAt}) > ${quietSince}))
   ) OR EXISTS (
     SELECT 1 FROM ${reevaluations}
     WHERE ${reevaluations.companyId} = ${companyId} AND ${reevaluations.done} < ${reevaluations.requested}
@@ -36,13 +23,9 @@ export function enrichActive(domain: SQL, companyId: SQL, now: Date): SQL {
 }
 
 /** Whether the company has settled: no step leased, none queued within the quiet period and no re-evaluation outstanding. */
-export async function isSettled(
-  db: DbOrTx,
-  company: { id: string; domain: string },
-  now: Date,
-): Promise<boolean> {
+export async function isSettled(db: DbOrTx, company: { id: string }, now: Date): Promise<boolean> {
   const [row] = await db.execute<{ active: boolean }>(
-    sql`SELECT ${enrichActive(sql`${company.domain}::text`, sql`${company.id}::uuid`, now)} AS active`,
+    sql`SELECT ${enrichActive(sql`${company.id}::uuid`, now)} AS active`,
   );
   return row?.active === false;
 }
@@ -108,11 +91,11 @@ async function queueCompanyFits(tx: Tx, companyId: string, now: Date): Promise<n
   );
   if (!(await lockCompany(tx, companyId))) return 0;
   const [company] = await tx
-    .select({ domain: companies.domain })
+    .select({ id: companies.id })
     .from(companies)
     .innerJoin(leads, eq(leads.companyId, companies.id))
     .where(and(eq(companies.id, companyId), fitsDueNow));
-  if (!company || !(await isSettled(tx, { id: companyId, domain: company.domain }, now))) return 0;
+  if (!company || !(await isSettled(tx, company, now))) return 0;
   const lockedIds = new Set(candidates.map((c) => c.serviceId));
   const passing = await passingWithoutFit(tx, companyId);
   // A service that started passing after the job locks waits for the next sweep.
@@ -144,12 +127,7 @@ export async function sweepSettledFits(
     .select({ id: companies.id, domain: companies.domain })
     .from(companies)
     .innerJoin(leads, eq(leads.companyId, companies.id))
-    .where(
-      and(
-        fitsDueNow,
-        sql`NOT ${enrichActive(sql`${companies.domain}`, sql`${companies.id}`, now)}`,
-      ),
-    )
+    .where(and(fitsDueNow, sql`NOT ${enrichActive(sql`${companies.id}`, now)}`))
     .orderBy(asc(companies.domain))
     .limit(limit);
   let created = 0;

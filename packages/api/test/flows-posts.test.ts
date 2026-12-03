@@ -18,7 +18,7 @@ import {
 import { BACKFILL_PRIORITY, backfillRuns } from "../src/flows/backfill";
 import { feedUrls, mergePosts, postsQuery } from "../src/flows/posts";
 import { noIssues } from "../src/issues/record";
-import { enqueue, fail } from "../src/jobs/queue";
+import { fail } from "../src/jobs/queue";
 import { buildDossier } from "../src/qualify/dossier";
 import { requestReevaluation } from "../src/reevaluation/mark";
 import { putLeadSettings } from "../src/settings/repo";
@@ -29,6 +29,7 @@ import {
   completeJob,
   drainReevaluations,
   insertFit,
+  queueCrawl,
   resetDb,
   testDb,
 } from "./helpers";
@@ -65,12 +66,7 @@ async function completePages(
   now: Date,
   { feeds = [], founders = [] }: { feeds?: string[]; founders?: string[] } = {},
 ) {
-  await enqueue(
-    db,
-    "enrich_pages",
-    { domain, baseUrl: `https://${domain}/` },
-    { now, idempotencyKey: `enrich:pages:${domain}` },
-  );
+  await queueCrawl(db, domain, now);
   const [job] = await claimFor(db, workerId, [...JOBS.enrich_pages.requires], 1, 60, { now });
   if (!job) throw new Error("pages not claimed");
   const orgData: OrgData[] = founders.length > 0 ? [{ url: ABOUT, founders }] : [];
@@ -208,24 +204,25 @@ describe("posts flow: queueing the feeds step", () => {
     const feeds = Array.from({ length: 10 }, (_, i) => `https://loman.example/feed/${i}.xml`);
     await completePages("loman.example", t, { feeds });
 
-    expect((await companyRow(loman.id)).siteData?.feeds).toEqual(feeds);
+    const [site] = await db
+      .select({ data: flowResults.data })
+      .from(flowResults)
+      .where(and(eq(flowResults.companyId, loman.id), eq(flowResults.node, "site")));
+    expect(site?.data).toMatchObject({ feeds });
     const steps = await feedJobs();
     expect(steps).toHaveLength(1);
     expect(steps[0]?.payload).toMatchObject({ urls: feeds.slice(0, 3) });
   });
 
   test("feedUrls drops x.com and twitter.com links, and over-long or broken ones", () => {
-    const siteData = {
-      orgData: [],
-      feeds: [
-        "https://x.com/loman/rss",
-        "https://mobile.twitter.com/loman/rss",
-        `https://loman.example/${"a".repeat(2100)}`,
-        "not a url",
-      ],
-    };
-    expect(feedUrls(siteData, "loman.example")).toEqual(GUESSED);
-    expect(feedUrls(null, "loman.example")).toEqual(GUESSED);
+    const feeds = [
+      "https://x.com/loman/rss",
+      "https://mobile.twitter.com/loman/rss",
+      `https://loman.example/${"a".repeat(2100)}`,
+      "not a url",
+    ];
+    expect(feedUrls(feeds, "loman.example")).toEqual(GUESSED);
+    expect(feedUrls([], "loman.example")).toEqual(GUESSED);
   });
 
   test("a backfilled run queues the feeds step after live steps", async () => {

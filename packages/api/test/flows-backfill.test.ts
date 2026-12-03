@@ -15,8 +15,9 @@ import {
   signals,
 } from "../src/db/schema";
 import { backfillRuns, countUnstarted } from "../src/flows/backfill";
-import { enqueueStep } from "../src/flows/steps";
-import { complete, enqueue } from "../src/jobs/queue";
+import { enqueueStep } from "../src/flows/enqueue";
+import { acceptSite } from "../src/flows/facts";
+import { complete } from "../src/jobs/queue";
 import { createWorkerToken } from "../src/workers/tokens";
 import {
   applierOf,
@@ -25,6 +26,7 @@ import {
   drainReevaluations,
   heldTransaction,
   lockWaits,
+  queueCrawl,
   resetDb,
   testDb,
 } from "./helpers";
@@ -77,12 +79,7 @@ const stepKeys = async (node: string) => (await stepJobs(node)).map((j) => j.ide
 
 /** Queues and claims an `enrich_pages` job for the domain. */
 async function claimPages(domain: string, now: Date) {
-  await enqueue(
-    db,
-    "enrich_pages",
-    { domain, baseUrl: `https://${domain}/` },
-    { now, idempotencyKey: `enrich:pages:${domain}` },
-  );
+  await queueCrawl(db, domain, now);
   const [job] = await claimFor(db, workerId, [...JOBS.enrich_pages.requires], 1, 60, { now });
   if (!job) throw new Error("pages not claimed");
   return job;
@@ -118,10 +115,13 @@ describe("backfill: facts runs for companies enriched before them", () => {
 
   test("the backfill starts a run, lands site and marks the company", async () => {
     const loman = await enrichedCompany("loman.example");
-    await db
-      .update(companies)
-      .set({ siteData: { orgData: [FULL], feeds: [] } })
-      .where(eq(companies.id, loman.id));
+    await db.insert(flowResults).values({
+      companyId: loman.id,
+      node: "site",
+      data: { findings: acceptSite([FULL]), feeds: [] },
+      jobId: null,
+      landedAt: at(-1),
+    });
 
     expect(await backfillRuns(db, t, 10)).toMatchObject({ started: 1 });
 
@@ -214,7 +214,13 @@ describe("backfill: facts runs for companies enriched before them", () => {
 
   test("a company whose run fails is recorded as an Issue and does not block the ones after it", async () => {
     const biff = await enrichedCompany("biff.example");
-    await db.execute(sql`UPDATE companies SET site_data = '{"orgData": 5}' WHERE id = ${biff.id}`);
+    await db.insert(flowResults).values({
+      companyId: biff.id,
+      node: "site",
+      data: { findings: [], feeds: 5 },
+      jobId: null,
+      landedAt: at(-1),
+    });
     const charley = await enrichedCompany("charley.example");
     const happy = await enrichedCompany("happy.example");
 
@@ -243,19 +249,19 @@ describe("backfill: facts runs for companies enriched before them", () => {
     expect(first?.payload).toEqual({ domain: live.domain });
   });
 
-  test("a pages completion holding the company makes the backfill skip it, with its steps queued once", async () => {
+  test("a pages completion that started the run first makes the backfill skip it, with its steps queued once", async () => {
     const loman = await enrichedCompany("loman.example");
     const pages = await claimPages("loman.example", t);
     const hold = sql`SELECT pg_advisory_xact_lock(7012)`;
     const gate = await heldTransaction(db, (tx) => tx.execute(hold));
-    const applyPages = applierOf("enrich_pages");
+    const crawl = applierOf("enrich_pages");
     const pagesDone = complete(
       db,
       pages.id,
       pages.leaseToken,
       pagesResult([FULL]),
       async (tx, job, now) => {
-        await applyPages(tx, job, now);
+        await crawl(tx, job, now);
         await tx.execute(hold);
       },
       { now: t },
@@ -274,7 +280,7 @@ describe("backfill: facts runs for companies enriched before them", () => {
     expect(await stepKeys("search")).toEqual(["flow:search:loman.example"]);
   }, 15_000);
 
-  test("a pages completion arriving while the backfill holds the company waits for it and starts no second run", async () => {
+  test("a pages completion arriving while the backfill starts a run waits for it and starts no second run", async () => {
     // The gate's uncommitted same-key step stands in for the backfill blocked inside its own insert.
     const loman = await enrichedCompany("loman.example");
     const pages = await claimPages("loman.example", at(1));

@@ -34,14 +34,14 @@ import {
   workerSessions,
   workers,
 } from "../db/schema";
-import { stampStep, writeSignals } from "../enrich/appliers";
 import type { ApplyContext } from "../jobs/appliers";
 import type { DbOrTx, Tx } from "../jobs/queue";
 import { recordFactsFound } from "../metrics";
 import { getLlmSettings } from "../settings/repo";
+import { enqueueStep } from "./enqueue";
 import { canonical, countMerge, type StoredSignal, stampLanded, updateProvenance } from "./merge";
-import { loadResults, putResult } from "./results";
-import { enqueueStep } from "./steps";
+import { loadResults } from "./results";
+import { stampStep, writeSignals } from "./signals";
 
 interface FactsCompany {
   id: string;
@@ -118,18 +118,9 @@ function siteFindings(org: OrgData): unknown[] {
   return out;
 }
 
-/** Stores the `site` tier from the organization data the pages step stored; the re-evaluation pass merges it. */
-export async function landSite(tx: Tx, company: { id: string }, now: Date): Promise<void> {
-  const [row] = await tx
-    .select({ siteData: companies.siteData })
-    .from(companies)
-    .where(eq(companies.id, company.id));
-  if (!row) return;
-  const findings = (row.siteData?.orgData ?? [])
-    .flatMap(siteFindings)
-    .flatMap(accepted)
-    .slice(0, MAX_FINDINGS);
-  await putResult(tx, company.id, "site", { findings }, null, now);
+/** The accepted findings the site's organization data states, at most 20. */
+export function acceptSite(orgData: OrgData[]): Finding[] {
+  return orgData.flatMap(siteFindings).flatMap(accepted).slice(0, MAX_FINDINGS);
 }
 
 /** The web search for a company: its name without double quotes, cut to 200 chars, quoted, then its domain and what to look for. */
@@ -524,9 +515,10 @@ export async function mergeFacts(
       return !s || identity(s.type, s.value) !== identity(m.type, m.value);
     });
   if (changed) {
-    await writeSignals(tx, company, "facts", merged, null, now, jobIds);
+    await writeSignals(tx, company.id, "facts", merged, null, jobIds);
     await stampLanded(tx, company.id, "facts", FACTS_TIERS);
     await countMerge(tx, company.id);
+    await tx.update(companies).set({ lastEnrichedAt: now }).where(eq(companies.id, company.id));
     const found = merged.filter((m) => !storedByKey.has(signalKey(m)));
     ctx.afterCommit(() => {
       for (const f of found) recordFactsFound(f.type, f.value.provider);
