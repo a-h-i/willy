@@ -121,11 +121,16 @@ function publishedBy(nc: NatsConnection): string[] {
 const resyncs = (subjects: string[]) => subjects.filter((s) => s === "willy.resync").length;
 
 /** A running loop on a fresh durable consumer, ready once its consumer exists; stopped and deleted after the test. */
-async function startLoop(nc: NatsConnection, db: Db, logger: Logger = silentLogger) {
+async function startLoop(
+  nc: NatsConnection,
+  db: Db,
+  logger: Logger = silentLogger,
+  extra: { beatEveryMs?: number } = {},
+) {
   const durable = `t-${crypto.randomUUID()}`;
   const jsm = await jetstreamManager(nc);
   cleanups.push(() => jsm.consumers.delete("REFRESH", durable));
-  const loop = startBackgroundLoop({ db, nc, logger, durable });
+  const loop = startBackgroundLoop({ db, nc, logger, durable, ...extra });
   cleanups.push(() => loop.stop());
   await consumerExists(nc, durable);
   return { loop, durable };
@@ -222,6 +227,24 @@ describe.skipIf(skip)("background loop (real NATS)", () => {
 
     await until(() => resyncs(published) >= 1);
     expect(resyncs(published)).toBe(1);
+  });
+
+  test("the loop publishes willy.beat at start and then every interval until it stops", async () => {
+    const nats = testNats();
+    const { db } = await testApp({ now: () => NOW });
+    const tab = await client(nats, ["willy.beat"]);
+    const { loop } = await startLoop(await backgroundConnection(nats), db, silentLogger, {
+      beatEveryMs: 100,
+    });
+
+    await until(() => tab.received.length >= 3);
+    expect(tab.subjects().slice(0, 3)).toEqual(["willy.beat", "willy.beat", "willy.beat"]);
+
+    await loop.stop();
+    await Bun.sleep(100);
+    const after = tab.received.length;
+    await Bun.sleep(300);
+    expect(tab.received.length).toBe(after);
   });
 
   test("a throwing build publishes data null and the next build runs", async () => {

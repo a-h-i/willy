@@ -1,14 +1,14 @@
-import { useQuery } from "@tanstack/react-query";
-import type { Pipeline, PipelinePage } from "@willy/shared";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { LIVE, type Pipeline, type PipelinePage } from "@willy/shared";
 import { Clock } from "lucide-react";
 import type { CSSProperties } from "react";
 import { unwrap } from "../api";
 import { useClient } from "../client-context";
 import { entryTime } from "../format";
+import { useLiveApply } from "../live/apply";
+import { rememberAsOf } from "../live/as-of";
 import { Card } from "../ui/card";
 import { etaText } from "./eta";
-
-const REFETCH_MS = 5000;
 
 interface Stage {
   name: string;
@@ -112,11 +112,15 @@ function PipelineCard({ pipeline }: { pipeline: Pipeline }) {
 /** The companies in flight, one card per source run. */
 export function Backlog() {
   const client = useClient();
+  const queryClient = useQueryClient();
+  useLiveApply([LIVE.pipelines]);
   const pipelines = useQuery({
     queryKey: ["pipelines"],
-    refetchInterval: REFETCH_MS,
-    queryFn: async () =>
-      unwrap<PipelinePage>(await client.pipelines.$get({ query: { state: "active" } })),
+    queryFn: async () => {
+      const res = await client.pipelines.$get({ query: { state: "active" } });
+      rememberAsOf(queryClient, ["pipelines"], res);
+      return unwrap<PipelinePage>(res);
+    },
   });
   const page = pipelines.data;
   return (

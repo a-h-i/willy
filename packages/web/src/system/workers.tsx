@@ -132,7 +132,7 @@ export function Workers() {
     setRefocus(null);
   }, [refocus]);
 
-  const workers = useWorkers({ refetchInterval: 2000 });
+  const workers = useWorkers();
   const refresh = () => queryClient.invalidateQueries({ queryKey: WORKERS_KEY });
 
   const revoke = (id: string) =>

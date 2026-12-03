@@ -1,30 +1,34 @@
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
-import type { Issue, IssuePage } from "@willy/shared";
+import { type Issue, type IssuePage, LIVE } from "@willy/shared";
 import { CircleCheck } from "lucide-react";
 import { useState } from "react";
 import { guarded, unwrap } from "../api";
 import { useClient } from "../client-context";
 import { relativeTime, shortDate } from "../format";
+import { useLiveApply } from "../live/apply";
+import { rememberAsOf } from "../live/as-of";
 import { Button } from "../ui/button";
 import { Card } from "../ui/card";
 import { EmptyState } from "../ui/empty-state";
 import { Tabs } from "../ui/tabs";
 
-const REFETCH_MS = 15_000;
-
 type State = "open" | "resolved";
 
 function useIssues(state: State) {
   const client = useClient();
+  const queryClient = useQueryClient();
+  useLiveApply([LIVE.issues(state)]);
   return useInfiniteQuery({
     queryKey: ["issues", state],
-    refetchInterval: REFETCH_MS,
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last: IssuePage) => last.nextCursor ?? undefined,
-    queryFn: async ({ pageParam }) =>
-      unwrap<IssuePage>(
-        await client.issues.$get({ query: pageParam ? { state, cursor: pageParam } : { state } }),
-      ),
+    queryFn: async ({ pageParam }) => {
+      const res = await client.issues.$get({
+        query: pageParam ? { state, cursor: pageParam } : { state },
+      });
+      rememberAsOf(queryClient, ["issues", state], res);
+      return unwrap<IssuePage>(res);
+    },
   });
 }
 

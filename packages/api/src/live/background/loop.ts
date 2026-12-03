@@ -10,7 +10,7 @@ import {
   StorageType,
 } from "@nats-io/jetstream";
 import type { NatsConnection, Status } from "@nats-io/transport-node";
-import { LIVE } from "@willy/shared";
+import { BEAT_EVERY_MS, LIVE } from "@willy/shared";
 import type { Logger } from "@willy/shared/log";
 import type { Db } from "../../db/client";
 import { buildPayload } from "./builds";
@@ -73,6 +73,7 @@ export function startBackgroundLoop(opts: {
   logger: Logger;
   durable?: string;
   now?: () => number;
+  beatEveryMs?: number;
 }): { stop(): Promise<void> } {
   const { db, nc, logger } = opts;
   const durable = opts.durable ?? "background";
@@ -190,12 +191,23 @@ export function startBackgroundLoop(opts: {
     }
   })();
 
+  const beat = () => {
+    try {
+      nc.publish(LIVE.beat);
+    } catch (err) {
+      logger.error({ err }, "beat publish failed");
+    }
+  };
+  beat();
+  const beating = setInterval(beat, opts.beatEveryMs ?? BEAT_EVERY_MS);
+
   const consuming = consume();
   const building = build();
 
   return {
     async stop() {
       stopped = true;
+      clearInterval(beating);
       statuses.stop?.();
       idle.wake();
       retry.wake();

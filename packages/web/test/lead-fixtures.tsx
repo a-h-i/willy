@@ -14,6 +14,7 @@ import { AuthProvider } from "../src/auth/use-auth";
 import { ClientProvider } from "../src/client-context";
 import { type Uploader, UploaderProvider } from "../src/lead/upload";
 import { StatusChangeProvider } from "../src/leads/status-change";
+import { type Live, LiveContext } from "../src/live/subscriptions";
 import { LeadView } from "../src/routes/lead";
 import { reply, TEST_USER } from "./helpers";
 
@@ -21,6 +22,14 @@ export const ID = "6f1c2b0e-1d6a-4a7e-9a55-0d0c2f4b8a11";
 export const DAY = 86_400_000;
 export const AT = "2026-11-20T10:00:00.000Z";
 export const ago = (days: number) => new Date(Date.now() - days * DAY).toISOString();
+
+/** A UUID derived from `text`, so a fixture's ids pass the payload schemas. */
+const uuidOf = (text: string) =>
+  `00000000-0000-4000-8000-${[...text]
+    .map((c) => c.charCodeAt(0).toString(16))
+    .join("")
+    .padStart(12, "0")
+    .slice(-12)}`;
 
 export const hosting = {
   type: "hosting",
@@ -58,7 +67,7 @@ export const fit = (overrides: Record<string, unknown> = {}) => {
     rulesPass,
     ranks,
     latest: {
-      id: `${serviceSlug}-${(rest.seq as number | undefined) ?? 1}`,
+      id: uuidOf(`${serviceSlug}-${(rest.seq as number | undefined) ?? 1}`),
       seq: 1,
       serviceSlug,
       serviceName,
@@ -318,7 +327,15 @@ export function renderLead(
     attachments = true,
     uploader,
     leaveLink = false,
-  }: { attachments?: boolean; uploader?: Uploader; leaveLink?: boolean } = {},
+    live,
+    queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  }: {
+    attachments?: boolean;
+    uploader?: Uploader;
+    leaveLink?: boolean;
+    live?: Live;
+    queryClient?: QueryClient;
+  } = {},
 ) {
   const root = createRootRoute({
     component: () => (
@@ -334,7 +351,11 @@ export function renderLead(
     routeTree: root.addChildren([leads, home]),
     history: createMemoryHistory({ initialEntries: [`/leads/${ID}${search}`] }),
   });
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const screen = (
+    <StatusChangeProvider>
+      <RouterProvider router={router} />
+    </StatusChangeProvider>
+  );
   return render(
     <QueryClientProvider client={queryClient}>
       <ClientProvider client={fake as ApiClient}>
@@ -345,9 +366,7 @@ export function renderLead(
           locked={false}
         >
           <UploaderProvider uploader={uploader ?? (async () => {})}>
-            <StatusChangeProvider>
-              <RouterProvider router={router} />
-            </StatusChangeProvider>
+            {live ? <LiveContext.Provider value={live}>{screen}</LiveContext.Provider> : screen}
           </UploaderProvider>
         </AuthProvider>
       </ClientProvider>

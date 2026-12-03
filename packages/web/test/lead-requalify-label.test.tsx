@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
-import { act, cleanup, screen, within } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { LIVE } from "@willy/shared";
 import { reply } from "./helpers";
-import { detail, fakeLead, renderLead } from "./lead-fixtures";
+import { detail, fakeLead, ID, renderLead } from "./lead-fixtures";
+import { liveHub } from "./live-helpers";
 
 const scope = globalThis as { jest?: typeof jest };
 
@@ -17,7 +19,7 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
-test("the queued label clears once the polled lead has no active fit jobs", async () => {
+test("the queued label clears once a lead payload has no active fit jobs", async () => {
   const fake = fakeLead([
     detail({ activeFitJobs: [] }),
     detail({ activeFitJobs: ["devops"] }),
@@ -26,20 +28,25 @@ test("the queued label clears once the polled lead has no active fit jobs", asyn
   fake.leads[":companyId"].requalify.$post.mockImplementation(async () =>
     reply(200, { queued: 1, skipped: [] }),
   );
-  renderLead(fake);
+  const hub = liveHub();
+  renderLead(fake, "", { live: hub.value });
   const ev = within(await screen.findByRole("region", { name: "Fit evaluation" }));
   const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
 
   await user.click(ev.getByRole("button", { name: "Re-qualify" }));
   expect(await ev.findByText("1 queued")).toBeTruthy();
   expect(ev.getByText("re-qualify queued")).toBeTruthy();
-  await act(async () => {
-    jest.advanceTimersByTime(5000);
+  await hub.deliver(LIVE.lead(ID), {
+    asOf: new Date().toISOString(),
+    data: detail({ activeFitJobs: ["devops"] }),
   });
-  await act(async () => {
-    jest.advanceTimersByTime(50);
+  expect(ev.getByText("re-qualify queued")).toBeTruthy();
+  await hub.deliver(LIVE.lead(ID), {
+    asOf: new Date(Date.now() + 1000).toISOString(),
+    data: detail({ activeFitJobs: [] }),
   });
 
-  expect(ev.queryByText("re-qualify queued")).toBeNull();
-  expect(ev.queryByText("1 queued")).toBeNull();
+  await waitFor(() => {
+    if (ev.queryByText("re-qualify queued") || ev.queryByText("1 queued")) throw new Error("shown");
+  });
 });

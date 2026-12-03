@@ -1,6 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useParams, useSearch } from "@tanstack/react-router";
-import type { LeadDetail } from "@willy/shared";
+import { type LeadDetail, LIVE } from "@willy/shared";
 import { useMemo, useRef, useState } from "react";
 import { useClient } from "../client-context";
 import { Attachments } from "../lead/attachments";
@@ -17,14 +17,17 @@ import { SignalsAndLinks } from "../lead/signals";
 import { BoardLink } from "../leads/board-link";
 import { overlayLead } from "../leads/optimistic";
 import { useStatusChange } from "../leads/status-change";
+import { useLiveApply } from "../live/apply";
+import { rememberAsOf } from "../live/as-of";
+import { useLive } from "../live/provider";
 import { buttonClass } from "../ui/button";
 import { Card } from "../ui/card";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 
-const FIT_POLL_MS = 5000;
-
 function LeadView({ id }: { id: string }) {
   const client = useClient();
+  const queryClient = useQueryClient();
+  const live = useLive().state === "live";
   const { pending, sending, moves } = useStatusChange();
   const { cite } = useSearch({ strict: false });
   const [unsavedContacts, setUnsavedContacts] = useState(false);
@@ -41,22 +44,17 @@ function LeadView({ id }: { id: string }) {
 
   const lead = useQuery({
     queryKey: ["lead", id],
-    refetchOnWindowFocus: pending === null && !sending,
-    refetchInterval: (query) => {
-      if (pending !== null || sending) return false;
-      const d = query.state.data;
-      if ((d?.activeFitJobs.length ?? 0) > 0) return FIT_POLL_MS;
-      if (d?.evaluationPending !== true) return false;
-      if (!d.evaluationRetryAt) return FIT_POLL_MS;
-      return Math.max(Date.parse(d.evaluationRetryAt) - Date.now(), FIT_POLL_MS);
-    },
+    refetchOnWindowFocus: pending === null && !sending && !live,
     queryFn: async () => {
       const res = await client.leads[":companyId"].$get({ param: { companyId: id } });
+      rememberAsOf(queryClient, ["lead", id], res);
       if (res.status === 404) return null;
       if (!res.ok) throw new Error(`request failed (${res.status})`);
       return (await res.json()) as LeadDetail;
     },
   });
+
+  useLiveApply([LIVE.lead(id)], pending !== null || sending);
 
   const data = useMemo(
     () => overlayLead(lead.data, moves, lead.dataUpdatedAt),

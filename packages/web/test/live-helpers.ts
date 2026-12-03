@@ -1,4 +1,6 @@
+import { act } from "@testing-library/react";
 import type { Connect, LiveConnection } from "../src/live/connection";
+import type { Live } from "../src/live/subscriptions";
 
 export interface FakeConnection {
   url: string;
@@ -86,5 +88,33 @@ export function fakeLive() {
         for (const [s, onMessage] of [...subs.values()]) if (s === subject) onMessage(data);
       }
     },
+  };
+}
+
+/** A `Live` that delivers to the handlers of the subject it is given, to render a view under without a connection. */
+export function liveHub(state: "live" | "reconnecting" | "off" = "live") {
+  const handlers = new Map<string, Set<(data: Uint8Array) => void>>();
+  const encoder = new TextEncoder();
+  const value: Live = {
+    state,
+    subscribe(subject, handler) {
+      const set = handlers.get(subject) ?? new Set();
+      handlers.set(subject, set);
+      set.add(handler);
+      return () => set.delete(handler);
+    },
+  };
+  const send = (subject: string, text: string) =>
+    act(async () => {
+      for (const handler of [...(handlers.get(subject) ?? [])]) handler(encoder.encode(text));
+    });
+  return {
+    value,
+    /** Delivers `envelope` as JSON on `subject`. */
+    deliver: (subject: string, envelope: unknown) => send(subject, JSON.stringify(envelope)),
+    /** Delivers `text` as it is, JSON or not. */
+    deliverRaw: send,
+    /** How many handlers follow `subject`. */
+    followers: (subject: string) => handlers.get(subject)?.size ?? 0,
   };
 }

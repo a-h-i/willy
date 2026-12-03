@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
 import { focusManager, QueryClient, useQuery } from "@tanstack/react-query";
 import { act, cleanup, screen, waitFor } from "@testing-library/react";
-import { LIVE } from "@willy/shared";
+import { BEAT_MISSING_AFTER_MS, LIVE } from "@willy/shared";
 import { type ReactNode, useState } from "react";
 import { createClient } from "../src/api";
 import { AuthGate } from "../src/auth/auth-gate";
@@ -344,7 +344,9 @@ describe("live connection", () => {
     await advance(1_000);
     await waitFor(() => expect(live.open).toHaveLength(1));
     expect(live.current).not.toBe(first);
-    expect([...(live.current?.subjects ?? [])].sort()).toEqual([LIVE.lead("c1"), LIVE.resync]);
+    expect([...(live.current?.subjects ?? [])].sort()).toEqual(
+      [LIVE.beat, LIVE.lead("c1"), LIVE.resync].sort(),
+    );
   });
 
   test("focus refetches only while not live", async () => {
@@ -376,6 +378,35 @@ describe("live connection", () => {
     refocus();
     await advance(100);
     expect(probeReads).toBe(readsLive);
+  });
+
+  test("a missing beat shows Not live and brings focus refetch back, and a beat returns Live", async () => {
+    const { live } = await connected();
+    await advance(2_000);
+    await advance(BEAT_MISSING_AFTER_MS - 3_000);
+    live.deliver(LIVE.beat, null);
+    await advance(BEAT_MISSING_AFTER_MS - 1_000);
+    expect(statusText()).toBe("Live");
+
+    await advance(1_000);
+    expect(statusText()).toContain("Not live");
+    expect(live.open).toHaveLength(1);
+    const refocus = () =>
+      act(() => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+      });
+    const before = probeReads;
+    refocus();
+    await waitFor(() => expect(probeReads).toBe(before + 1));
+
+    live.deliver(LIVE.beat, null);
+    await waitFor(() => expect(statusText()).toBe("Live"));
+    await advance(2_000);
+    const reads = probeReads;
+    refocus();
+    await advance(100);
+    expect(probeReads).toBe(reads);
   });
 
   test("resync invalidates each active query at most once in 2 seconds", async () => {

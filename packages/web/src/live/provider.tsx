@@ -1,5 +1,5 @@
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
-import { LIVE, type LiveToken } from "@willy/shared";
+import { BEAT_MISSING_AFTER_MS, LIVE, type LiveToken } from "@willy/shared";
 import {
   type ReactNode,
   useCallback,
@@ -41,11 +41,13 @@ class LiveSession {
   #failures = 0;
   #retry: Timer | null = null;
   #off: Timer | null = null;
+  #beatTimer: Timer | null = null;
   #shown: LiveState = "reconnecting";
 
   constructor(deps: SessionDeps) {
     this.#deps = deps;
     this.subjects.add(LIVE.resync, () => invalidateAll(deps.queryClient));
+    this.subjects.add(LIVE.beat, () => this.#beat());
   }
 
   start(): void {
@@ -103,15 +105,39 @@ class LiveSession {
     this.#clearTimers();
     this.subjects.attach(conn);
     this.#show("live");
+    this.#armBeat();
     invalidateAll(this.#deps.queryClient);
     void conn.closed.then(() => {
       if (this.#conn !== conn) return;
       this.#conn = null;
+      this.#clearBeat();
       this.subjects.detach();
       this.#show("reconnecting");
       this.#armOff();
       this.#retryLater(run);
     });
+  }
+
+  /** A beat from the background worker: the tab is live again when it had gone quiet. */
+  #beat(): void {
+    if (!this.#conn) return;
+    const quiet = this.#shown === "off";
+    this.#armBeat();
+    if (!quiet) return;
+    this.#show("live");
+    invalidateAll(this.#deps.queryClient);
+  }
+
+  #armBeat(): void {
+    this.#clearBeat();
+    this.#beatTimer = setTimeout(() => {
+      if (this.#conn) this.#show("off");
+    }, BEAT_MISSING_AFTER_MS);
+  }
+
+  #clearBeat(): void {
+    if (this.#beatTimer) clearTimeout(this.#beatTimer);
+    this.#beatTimer = null;
   }
 
   #retryLater(run: number): void {
@@ -136,6 +162,7 @@ class LiveSession {
   }
 
   #clearTimers(): void {
+    this.#clearBeat();
     if (this.#retry) clearTimeout(this.#retry);
     if (this.#off) clearTimeout(this.#off);
     this.#retry = null;

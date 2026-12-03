@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
-import type { Entry, LogPage } from "@willy/shared";
+import { type Entry, LIVE, type LogPage } from "@willy/shared";
 import { PenLine } from "lucide-react";
 import {
   type DragEvent as ReactDragEvent,
@@ -12,6 +12,9 @@ import { unwrap } from "../api";
 import { useAuth } from "../auth/use-auth";
 import { useClient } from "../client-context";
 import { useStatusChange } from "../leads/status-change";
+import { useLiveApply } from "../live/apply";
+import { rememberAsOf } from "../live/as-of";
+import { useLive } from "../live/provider";
 import { Button } from "../ui/button";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 import { EmptyState } from "../ui/empty-state";
@@ -32,6 +35,7 @@ export function EntryLog({ companyId, footer }: { companyId: string; footer: Rea
   const client = useClient();
   const queryClient = useQueryClient();
   const { pending, sending } = useStatusChange();
+  const live = useLive().state === "live";
   const wrapper = useRef<HTMLElement>(null);
   const focusAfter = useRef<{ id: string; index: number } | null>(null);
   const trigger = useRef<string | null>(null);
@@ -56,17 +60,19 @@ export function EntryLog({ companyId, footer }: { companyId: string; footer: Rea
 
   const log = useInfiniteQuery({
     queryKey: ["lead", companyId, "log"],
-    refetchOnWindowFocus: pending === null && !sending,
+    refetchOnWindowFocus: pending === null && !sending && !live,
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last: LogPage) => last.nextCursor ?? undefined,
-    queryFn: async ({ pageParam }) =>
-      unwrap<LogPage>(
-        await client.leads[":companyId"].log.$get({
-          param: { companyId },
-          query: pageParam ? { cursor: pageParam } : {},
-        }),
-      ),
+    queryFn: async ({ pageParam }) => {
+      const res = await client.leads[":companyId"].log.$get({
+        param: { companyId },
+        query: pageParam ? { cursor: pageParam } : {},
+      });
+      rememberAsOf(queryClient, ["lead", companyId, "log"], res);
+      return unwrap<LogPage>(res);
+    },
   });
+  useLiveApply([LIVE.leadLog(companyId)], pending !== null || sending);
   const items = log.data?.pages.flatMap((p) => p.items) ?? [];
   const entryIds = items.flatMap((i) => (i.kind === "entry" ? [i.entry.id] : []));
   const empty = log.data?.pages[0]?.entryCount === 0;

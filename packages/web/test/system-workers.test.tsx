@@ -7,9 +7,12 @@ import {
 } from "@tanstack/react-router";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { LIVE } from "@willy/shared";
 import type { ReactElement } from "react";
+import { type Live, LiveContext } from "../src/live/subscriptions";
 import { Workers } from "../src/system/workers";
 import { renderWithClient, reply } from "./helpers";
+import { liveHub } from "./live-helpers";
 
 type Prompt = { task: string; version: string; template: string };
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
@@ -63,12 +66,16 @@ const worker = (
   ...over,
 });
 
-const inRouter = (ui: ReactElement, client: object) => {
+const inRouter = (ui: ReactElement, client: object, live?: Live) => {
   const router = createRouter({
     routeTree: createRootRoute({ component: () => ui }),
     history: createMemoryHistory({ initialEntries: ["/"] }),
   });
-  renderWithClient(<RouterProvider router={router} />, client);
+  const routed = <RouterProvider router={router} />;
+  renderWithClient(
+    live ? <LiveContext.Provider value={live}>{routed}</LiveContext.Provider> : routed,
+    client,
+  );
   return router;
 };
 
@@ -97,18 +104,19 @@ describe("workers sections", () => {
     expect(inactive.getByText("never-happy")).toBeTruthy();
   });
 
-  test("a worker whose refetched active flag turns false moves to Inactive", async () => {
+  test("a worker whose active flag turns false in a payload moves to Inactive", async () => {
     const w = worker("fresh-loft");
-    let alive = true;
-    const list = mock(async () => reply(200, [{ ...w, active: alive }]));
-    inRouter(<Workers />, { workers: { $get: list } });
+    const hub = liveHub();
+    const list = mock(async () => reply(200, [w]));
+    inRouter(<Workers />, { workers: { $get: list } }, hub.value);
 
     await waitFor(() => expect(within(section("Active")).getByText("fresh-loft")).toBeTruthy());
-    alive = false;
-
-    await waitFor(() => expect(within(section("Inactive")).getByText("fresh-loft")).toBeTruthy(), {
-      timeout: 4000,
+    await hub.deliver(LIVE.workers, {
+      asOf: new Date().toISOString(),
+      data: [{ ...w, active: false }],
     });
+
+    await waitFor(() => expect(within(section("Inactive")).getByText("fresh-loft")).toBeTruthy());
     expect(within(section("Active")).queryByText("fresh-loft")).toBeNull();
   });
 
@@ -382,15 +390,6 @@ describe("revoke", () => {
     await user.click(screen.getByRole("button", { name: "Confirm revoke fresh-loft" }));
 
     expect(await screen.findByText("Could not revoke the worker.")).toBeTruthy();
-  });
-});
-
-describe("workers polling", () => {
-  test("the list refreshes on its own", async () => {
-    const list = mock(async () => reply(200, []));
-    inRouter(<Workers />, { workers: { $get: list } });
-
-    await waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(1), { timeout: 4000 });
   });
 });
 

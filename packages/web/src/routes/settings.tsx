@@ -1,4 +1,5 @@
 import { getRouteApi } from "@tanstack/react-router";
+import { useLiveSettings } from "../live/apply";
 import { AccountSection } from "../settings/account";
 import { RankingSection } from "../settings/ranking/ranking-section";
 import { SourcesSection } from "../settings/sources/sources-section";
@@ -11,6 +12,7 @@ const route = getRouteApi("/settings");
 
 /** Settings: four addressable sections, the chosen one kept in the URL. */
 export function SettingsScreen() {
+  useLiveSettings();
   const section = route.useSearch({
     select: (search) => search.section ?? "sources",
   });

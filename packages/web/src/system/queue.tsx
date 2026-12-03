@@ -1,11 +1,11 @@
-import { useQuery } from "@tanstack/react-query";
-import type { QueueStage, QueueStages } from "@willy/shared";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { LIVE, type QueueStage, type QueueStages } from "@willy/shared";
 import { unwrap } from "../api";
 import { useClient } from "../client-context";
 import { entryTime } from "../format";
+import { useLiveApply } from "../live/apply";
+import { rememberAsOf } from "../live/as-of";
 import { Card } from "../ui/card";
-
-const REFETCH_MS = 5000;
 
 const STAGES = [
   { key: "ingest", name: "Ingest" },
@@ -68,10 +68,15 @@ function StageRows({ name, stage }: { name: string; stage: QueueStage }) {
 /** The jobs waiting and running at each pipeline stage, and the leads waiting for review. */
 export function Queue() {
   const client = useClient();
+  const queryClient = useQueryClient();
+  useLiveApply([LIVE.queue, LIVE.pipelines]);
   const queue = useQuery({
     queryKey: ["pipelines", "queue"],
-    refetchInterval: REFETCH_MS,
-    queryFn: async () => unwrap<QueueStages>(await client.pipelines.queue.$get()),
+    queryFn: async () => {
+      const res = await client.pipelines.queue.$get();
+      rememberAsOf(queryClient, ["pipelines", "queue"], res);
+      return unwrap<QueueStages>(res);
+    },
   });
   const data = queue.data;
   return (

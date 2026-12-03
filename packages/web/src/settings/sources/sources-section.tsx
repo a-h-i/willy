@@ -1,9 +1,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { SourceView } from "@willy/shared";
+import { LIVE, type SourceView } from "@willy/shared";
 import { useEffect, useState } from "react";
 import { guarded, unwrap } from "../../api";
 import { useClient } from "../../client-context";
 import { relativeTime } from "../../format";
+import { useLiveApply } from "../../live/apply";
+import { rememberAsOf } from "../../live/as-of";
 import { Button } from "../../ui/button";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Dialog } from "../../ui/dialog";
@@ -52,9 +54,13 @@ export function SourcesSection() {
 
   const sources = useQuery({
     queryKey: ["sources"],
-    refetchInterval: 5000,
-    queryFn: async () => unwrap<SourceView[]>(await client.sources.$get()),
+    queryFn: async () => {
+      const res = await client.sources.$get();
+      rememberAsOf(queryClient, ["sources"], res);
+      return unwrap<SourceView[]>(res);
+    },
   });
+  useLiveApply([LIVE.sources]);
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["sources"] });
   const { wrapper, deleted } = useDeleteFocus(sources.data);
   const deleting = sources.data?.find((s) => s.id === confirming);

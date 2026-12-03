@@ -1,6 +1,7 @@
 import { describe, expect, jest, test } from "bun:test";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { LIVE } from "@willy/shared";
 import { reply } from "./helpers";
 import {
   AT,
@@ -8,11 +9,13 @@ import {
   detail,
   fakeLead,
   fitSnapshots,
+  ID,
   leadWithFits,
   renderLead,
   signalCitation,
   withFakeTimers,
 } from "./lead-fixtures";
+import { liveHub } from "./live-helpers";
 
 const evidence = async () => within(await screen.findByRole("region", { name: "Fit evaluation" }));
 
@@ -220,7 +223,7 @@ describe("fit history", () => {
 });
 
 describe("fits landing", () => {
-  /** A lead whose service's fits are `state.snaps`, polled while `state.jobs` says a fit is on its way. */
+  /** A lead whose service's fits are `state.snaps`, followed through live payloads while `state.jobs` says a fit is on its way. */
   function landing(count: number) {
     const state = { snaps: fitSnapshots(count), jobs: ["devops"] };
     const leadNow = () => ({ ...leadWithFits(state.snaps), activeFitJobs: state.jobs });
@@ -237,13 +240,20 @@ describe("fits landing", () => {
         }),
       );
     });
+    const hub = liveHub();
+    const push = () =>
+      hub.deliver(LIVE.lead(ID), {
+        asOf: new Date().toISOString(),
+        data: leadNow(),
+      });
     const land = (count: number) => {
       state.snaps = fitSnapshots(count);
       state.jobs = [];
+      return push();
     };
-    renderLead(fake);
+    renderLead(fake, "", { live: hub.value });
     const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
-    return { state, land, user, fake };
+    return { state, land, push, user, fake };
   }
 
   const older = async (
@@ -258,12 +268,11 @@ describe("fits landing", () => {
   };
 
   test("a new fit landing while the latest is shown replaces it without a chip", async () => {
-    await withFakeTimers(async (advance) => {
+    await withFakeTimers(async () => {
       const { land } = landing(3);
       const ev = await evidence();
       await ev.findByText(/^1 of 3/);
-      land(4);
-      await advance(5000);
+      await land(4);
       expect(await ev.findByText(/^1 of 4/)).toBeTruthy();
       expect(ev.getByText("Reason 4.")).toBeTruthy();
       expect(ev.queryByRole("button", { name: "New fit" })).toBeNull();
@@ -271,15 +280,14 @@ describe("fits landing", () => {
   });
 
   test('a new fit landing while fit 3 of 7 is shown keeps that fit on screen as "4 of 8" and shows a New fit chip', async () => {
-    await withFakeTimers(async (advance) => {
+    await withFakeTimers(async () => {
       const { land, user } = landing(7);
       const ev = await evidence();
       await ev.findByText(/^1 of 7/);
       await older(ev, user, 2);
       await ev.findByText(/^3 of 7/);
       expect(ev.getByText("Reason 5.")).toBeTruthy();
-      land(8);
-      await advance(5000);
+      await land(8);
       expect(await ev.findByText(/^4 of 8/)).toBeTruthy();
       expect(ev.getByText("Reason 5.")).toBeTruthy();
       expect(ev.getByRole("button", { name: "New fit" })).toBeTruthy();
@@ -287,13 +295,12 @@ describe("fits landing", () => {
   });
 
   test('pressing New fit shows the latest as "1 of 8" and removes the chip', async () => {
-    await withFakeTimers(async (advance) => {
+    await withFakeTimers(async () => {
       const { land, user } = landing(7);
       const ev = await evidence();
       await ev.findByText(/^1 of 7/);
       await older(ev, user, 2);
-      land(8);
-      await advance(5000);
+      await land(8);
       await user.click(await ev.findByRole("button", { name: "New fit" }));
       expect(await ev.findByText(/^1 of 8/)).toBeTruthy();
       expect(ev.getByText("Reason 8.")).toBeTruthy();
@@ -302,15 +309,14 @@ describe("fits landing", () => {
   });
 
   test("a fit landing while the oldest of exactly 20 is shown keeps that fit on screen", async () => {
-    await withFakeTimers(async (advance) => {
+    await withFakeTimers(async () => {
       const { land, user } = landing(20);
       const ev = await evidence();
       await ev.findByText(/^1 of 20/);
       await older(ev, user, 19);
       await ev.findByText(/^20 of 20/);
       expect(ev.getByText("Reason 1.")).toBeTruthy();
-      land(21);
-      await advance(5000);
+      await land(21);
       expect(await ev.findByText(/^21 of 21/)).toBeTruthy();
       expect(ev.getByText("Reason 1.")).toBeTruthy();
       expect(ev.getByRole("button", { name: "New fit" })).toBeTruthy();
@@ -318,13 +324,12 @@ describe("fits landing", () => {
   });
 
   test("Older on the last loaded fit fetches the next page, then is disabled at the end", async () => {
-    await withFakeTimers(async (advance) => {
+    await withFakeTimers(async () => {
       const { land, user, fake } = landing(20);
       const ev = await evidence();
       await ev.findByText(/^1 of 20/);
       await older(ev, user, 19);
-      land(21);
-      await advance(5000);
+      await land(21);
       await ev.findByText(/^21 of 21/);
       expect((open(ev) as HTMLButtonElement).disabled).toBe(false);
       await user.click(open(ev));
@@ -344,8 +349,7 @@ describe("fits landing", () => {
       const ev = await evidence();
       await ev.findByText(/^1 of 20/);
       await older(ev, user, 19);
-      land(21);
-      await advance(5000);
+      await land(21);
       await ev.findByText(/^21 of 21/);
       const get = fake.leads[":companyId"].fits[":serviceSlug"].$get;
       const real = get.getMockImplementation();
@@ -360,13 +364,12 @@ describe("fits landing", () => {
   });
 
   test("two fits landing between polls leave none out when stepping back through them", async () => {
-    await withFakeTimers(async (advance) => {
+    await withFakeTimers(async () => {
       const { land, user } = landing(5);
       const ev = await evidence();
       await ev.findByText(/^1 of 5/);
       await older(ev, user, 1);
-      land(7);
-      await advance(5000);
+      await land(7);
       expect(await ev.findByText(/^4 of 7/)).toBeTruthy();
       expect(ev.getByText("Reason 4.")).toBeTruthy();
       await user.click(newer(ev));
@@ -377,7 +380,7 @@ describe("fits landing", () => {
   });
 
   test("a fit landing between page one and page two leaves no duplicate and the counts right", async () => {
-    await withFakeTimers(async (advance) => {
+    await withFakeTimers(async () => {
       const { state, land, user } = landing(45);
       const ev = await evidence();
       await ev.findByText(/^1 of 45/);
@@ -386,8 +389,7 @@ describe("fits landing", () => {
       state.snaps = fitSnapshots(46);
       await older(ev, user, 1);
       await ev.findByText(/^11 of 45/);
-      land(46);
-      await advance(5000);
+      await land(46);
       await ev.findByText(/^12 of 46/);
       const seen = new Set<string>();
       for (let i = 0; i < 34; i++) {
@@ -403,7 +405,7 @@ describe("fits landing", () => {
   });
 
   test('a first fit landing turns a rules-only card into a fit card "1 of 1"', async () => {
-    await withFakeTimers(async (advance) => {
+    await withFakeTimers(async () => {
       const state = {
         lead: detail({
           fits: [],
@@ -426,14 +428,18 @@ describe("fits landing", () => {
       const snaps = fitSnapshots(1);
       const fake = fakeLead([state.lead], undefined, undefined, { devops: snaps });
       fake.leads[":companyId"].$get.mockImplementation(async () => reply(200, state.lead));
-      renderLead(fake);
+      const hub = liveHub();
+      renderLead(fake, "", { live: hub.value });
       const ev = await evidence();
       await userEvent
         .setup({ advanceTimers: jest.advanceTimersByTime })
         .click(await ev.findByRole("button", { name: /DevOps/ }));
       expect(await ev.findByText("No fits yet")).toBeTruthy();
       state.lead = leadWithFits(snaps);
-      await advance(5000);
+      await hub.deliver(LIVE.lead(ID), {
+        asOf: new Date().toISOString(),
+        data: state.lead,
+      });
       expect(await ev.findByText(/^1 of 1 ·/)).toBeTruthy();
       expect(ev.queryByText("No fits yet")).toBeNull();
     });
@@ -441,12 +447,12 @@ describe("fits landing", () => {
 
   test('a flag on the latest fit shows the flagged copy as "1 of N+1" without a chip', async () => {
     await withFakeTimers(async (advance) => {
-      const { state, fake } = landing(3);
+      const { state, push, fake } = landing(3);
       const ev = await evidence();
       await ev.findByText(/^1 of 3/);
       state.snaps = fitSnapshots(4, (i) => (i === 0 ? { trigger: "signal_flagged" } : {}));
       state.jobs = [];
-      await advance(5000);
+      await push();
       expect(await ev.findByText(/^1 of 4/)).toBeTruthy();
       expect(ev.getByText("signal flagged")).toBeTruthy();
       const calls = fake.leads[":companyId"].$get.mock.calls.length;

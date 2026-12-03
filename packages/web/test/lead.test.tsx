@@ -1,6 +1,7 @@
-import { describe, expect, jest, mock, test } from "bun:test";
-import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, mock, test } from "bun:test";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { LIVE } from "@willy/shared";
 import { entryTime } from "../src/format";
 import { reply } from "./helpers";
 import {
@@ -10,10 +11,11 @@ import {
   detail,
   fakeLead,
   fit,
+  ID,
   renderLead,
   status,
-  withFakeTimers,
 } from "./lead-fixtures";
+import { liveHub } from "./live-helpers";
 
 const header = async () => within(await screen.findByRole("region", { name: "Lead header" }));
 const lifecycle = () => within(screen.getByRole("region", { name: "Lifecycle" }));
@@ -549,85 +551,41 @@ describe("lead page", () => {
     expect(await screen.findByText("Lead not found")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Leads" })).toBeTruthy();
   });
-  test("the page polls every 5 seconds while a fit job is active and stops when none is", async () => {
-    await withFakeTimers(async (advance) => {
-      const active = fakeLead([detail({ activeFitJobs: ["devops"] })]);
-      renderLead(active);
-      await screen.findByRole("region", { name: "Lead header" });
-      expect(active.leads[":companyId"].$get).toHaveBeenCalledTimes(1);
-      await advance(5000);
-      await waitFor(() => expect(active.leads[":companyId"].$get).toHaveBeenCalledTimes(2));
-      cleanup();
-
-      const idle = fakeLead([detail({ activeFitJobs: [] })]);
-      renderLead(idle);
-      await screen.findByRole("region", { name: "Lead header" });
-      await advance(15_000);
-      expect(idle.leads[":companyId"].$get).toHaveBeenCalledTimes(1);
+  test("a re-evaluation that is pending shows so until a payload says it is done", async () => {
+    const hub = liveHub();
+    const fake = fakeLead([detail({ activeFitJobs: [], evaluationPending: true })]);
+    renderLead(fake, "", { live: hub.value });
+    await screen.findByRole("region", { name: "Lead header" });
+    expect(screen.getByText("Re-evaluating with the latest data")).toBeTruthy();
+    await hub.deliver(LIVE.lead(ID), {
+      asOf: new Date().toISOString(),
+      data: detail({ evaluationPending: false }),
     });
+    await waitFor(() => {
+      if (screen.queryByText("Re-evaluating with the latest data")) throw new Error("shown");
+    });
+    expect(fake.leads[":companyId"].$get).toHaveBeenCalledTimes(1);
   });
 
-  test("the lead page polls every 5 seconds while a re-evaluation is pending and stops when it is not", async () => {
-    await withFakeTimers(async (advance) => {
-      const fake = fakeLead([
-        detail({ activeFitJobs: [], evaluationPending: true }),
-        detail({ activeFitJobs: [], evaluationPending: false }),
-      ]);
-      renderLead(fake);
-      await screen.findByRole("region", { name: "Lead header" });
-      expect(fake.leads[":companyId"].$get).toHaveBeenCalledTimes(1);
-      expect(screen.getByText("Re-evaluating with the latest data")).toBeTruthy();
-      await advance(5000);
-      await waitFor(() => expect(fake.leads[":companyId"].$get).toHaveBeenCalledTimes(2));
-      await advance(15_000);
-      expect(fake.leads[":companyId"].$get).toHaveBeenCalledTimes(2);
-      expect(screen.queryByText("Re-evaluating with the latest data")).toBeNull();
+  test("a re-evaluation waiting out a failure says when it is retried until a payload says it is done", async () => {
+    const hub = liveHub();
+    const retryAt = new Date(Date.now() + 60_000).toISOString();
+    const fake = fakeLead([
+      detail({ activeFitJobs: [], evaluationPending: true, evaluationRetryAt: retryAt }),
+    ]);
+    renderLead(fake, "", { live: hub.value });
+    await screen.findByRole("region", { name: "Lead header" });
+    expect(
+      screen.getByText(`Re-evaluation failed; retrying at ${entryTime(retryAt)}`),
+    ).toBeTruthy();
+    expect(screen.queryByText("Re-evaluating with the latest data")).toBeNull();
+    await hub.deliver(LIVE.lead(ID), {
+      asOf: new Date().toISOString(),
+      data: detail({ evaluationPending: false }),
     });
-  });
-
-  test("a re-evaluation waiting out a failure says when it is retried and is fetched again only then", async () => {
-    await withFakeTimers(async (advance) => {
-      const retryAt = new Date(Date.now() + 60_000).toISOString();
-      const fake = fakeLead([
-        detail({ activeFitJobs: [], evaluationPending: true, evaluationRetryAt: retryAt }),
-        detail({ activeFitJobs: [], evaluationPending: false }),
-      ]);
-      renderLead(fake);
-      await screen.findByRole("region", { name: "Lead header" });
-      expect(
-        screen.getByText(`Re-evaluation failed; retrying at ${entryTime(retryAt)}`),
-      ).toBeTruthy();
-      expect(screen.queryByText("Re-evaluating with the latest data")).toBeNull();
-      await advance(15_000);
-      expect(fake.leads[":companyId"].$get).toHaveBeenCalledTimes(1);
-      await advance(50_000);
-      await waitFor(() => expect(fake.leads[":companyId"].$get).toHaveBeenCalledTimes(2));
-      expect(screen.queryByText(/Re-evaluation failed/)).toBeNull();
+    await waitFor(() => {
+      if (screen.queryByText(/Re-evaluation failed/)) throw new Error("shown");
     });
-  });
-
-  test("the page does not poll while a status move is being sent", async () => {
-    await withFakeTimers(async (advance) => {
-      const fake = fakeLead([detail({ activeFitJobs: ["devops"] })]);
-      let release: () => void = () => {};
-      fake.leads[":companyId"].transitions.$post.mockImplementation(
-        () =>
-          new Promise((resolve) => {
-            release = () => resolve(reply(201, {}));
-          }),
-      );
-      renderLead(fake);
-      const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
-      const h = await header();
-      await user.click(h.getByRole("button", { name: "Mark contacted" }));
-      const dialog = await screen.findByRole("dialog");
-      await user.click(within(dialog).getByRole("button", { name: "Mark contacted" }));
-      await advance(6500);
-      await waitFor(() => expect(fake.leads[":companyId"].transitions.$post).toHaveBeenCalled());
-      const before = fake.leads[":companyId"].$get.mock.calls.length;
-      await advance(20_000);
-      expect(fake.leads[":companyId"].$get.mock.calls.length).toBe(before);
-      release();
-    });
+    expect(fake.leads[":companyId"].$get).toHaveBeenCalledTimes(1);
   });
 });

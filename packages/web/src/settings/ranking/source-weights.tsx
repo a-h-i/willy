@@ -1,8 +1,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type SourceView, UpdateSourceSchema } from "@willy/shared";
+import { LIVE, type SourceView, UpdateSourceSchema } from "@willy/shared";
 import { type SubmitEvent, useState } from "react";
 import { guarded, unwrap } from "../../api";
 import { useClient } from "../../client-context";
+import { useLiveApply } from "../../live/apply";
+import { rememberAsOf } from "../../live/as-of";
 import { Button } from "../../ui/button";
 import { Field, FieldGrid, Form, FormErrors, NumberInput } from "../../ui/field";
 import { useProblems } from "../../ui/form-problems";
@@ -57,9 +59,15 @@ function SourceWeight({ source }: { source: SourceView }) {
 /** One weight (0 to 1) per source, each saved on its own. */
 export function SourceWeights() {
   const client = useClient();
+  const queryClient = useQueryClient();
+  useLiveApply([LIVE.sources]);
   const sources = useQuery({
     queryKey: ["sources"],
-    queryFn: async () => unwrap<SourceView[]>(await client.sources.$get()),
+    queryFn: async () => {
+      const res = await client.sources.$get();
+      rememberAsOf(queryClient, ["sources"], res);
+      return unwrap<SourceView[]>(res);
+    },
   });
   return (
     <Section title="Source weights">

@@ -1,5 +1,6 @@
 import { useBlocker } from "@tanstack/react-router";
 import { useRef, useState } from "react";
+import { useLiveSettings } from "../live/apply";
 import { ProfilesSection } from "../offer/profiles/profiles-section";
 import { ServicesSection } from "../offer/services/services-section";
 import { WhoWeAre } from "../offer/who-we-are";
@@ -7,6 +8,7 @@ import { ConfirmDialog } from "../ui/confirm-dialog";
 
 /** What you sell and to whom: who we are, the services and their rules, and the customer profiles. */
 export function OfferScreen() {
+  useLiveSettings();
   const [unsavedWho, setUnsavedWho] = useState(false);
   const [unsavedServices, setUnsavedServices] = useState(false);
   const [unsavedProfiles, setUnsavedProfiles] = useState(false);

@@ -18,7 +18,14 @@ export const LIVE = {
   sources: "willy.sources",
   settings: "willy.settings",
   resync: "willy.resync",
+  beat: "willy.beat",
 } as const;
+
+/** How often the background worker publishes `willy.beat`. */
+export const BEAT_EVERY_MS = 10_000;
+
+/** How long a tab goes without a beat before it counts itself not live. */
+export const BEAT_MISSING_AFTER_MS = 30_000;
 
 /** `POST /live/token`'s reply: where the browser's WebSocket connects and when its cookie expires, or not live. */
 export const LiveTokenSchema = z.discriminatedUnion("live", [
