@@ -850,3 +850,26 @@ describe("ready filter URL", () => {
     expect(router.state.location.search).toEqual({ services: ["web"], sources: [HN] });
   });
 });
+
+describe("Export", () => {
+  test("Export links to the workbook with the board's search and filters", async () => {
+    const fake = fakeLeads({ ready: [page([card()])] }, summary({ ready: 1 }));
+    renderLeads(fake, { url: `/?services=["web"]&sources=["${HN}"]` });
+    await statusText("1 ready");
+    await userEvent.type(screen.getByRole("searchbox", { name: "Search leads" }), "acme");
+    await waitFor(() => expect(queriesOf(fake.leads.ready.$get).at(-1)?.q).toBe("acme"));
+    await waitFor(() => {
+      const link = screen.getByRole("link", { name: /Export/ });
+      expect(link.getAttribute("href")).toMatch(
+        new RegExp(`/leads/ready/export\\?q=acme&services=web&sources=${HN}$`),
+      );
+      expect(link.hasAttribute("download")).toBe(true);
+    });
+  });
+
+  test("Export is hidden while nothing is ready", async () => {
+    renderLeads(fakeLeads({}, summary({ ready: 0 })));
+    await screen.findAllByText("0 ready");
+    expect(screen.queryByRole("link", { name: /Export/ })).toBeNull();
+  });
+});

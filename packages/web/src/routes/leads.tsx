@@ -4,11 +4,13 @@ import {
   type LeadCard,
   type OlderInclude,
   READY_FILTER_MAX,
+  readyQueryString,
   ServiceSlugSchema,
   SourceIdSchema,
 } from "@willy/shared";
-import { Archive, List, MessageSquare, Send } from "lucide-react";
+import { Archive, Download, List, MessageSquare, Send } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { apiUrl } from "../api";
 import { AUTH_KEY, useAuth, useSessionLocked } from "../auth/use-auth";
 import { useClient } from "../client-context";
 import { BoardCard } from "../leads/board-card";
@@ -306,6 +308,19 @@ export function LeadsScreen() {
                   <span className="flex items-center gap-2">
                     <ServiceFilter selected={services} onChange={setServices} />
                     <SourceFilter selected={sources} onChange={setSources} />
+                    {(data?.ready ?? 0) > 0 && (
+                      <a
+                        download
+                        href={apiUrl(
+                          `/leads/ready/export?${readyQueryString({ q, services, sources })}`,
+                        )}
+                        title="Download the ready leads as a spreadsheet"
+                        className={buttonClass("pill", "sm")}
+                      >
+                        <Download className="size-4" aria-hidden />
+                        Export
+                      </a>
+                    )}
                     <span className="inline-flex h-8 items-center rounded-pill bg-accent px-4 text-label text-on-pastel">
                       {readyCount}
                     </span>
