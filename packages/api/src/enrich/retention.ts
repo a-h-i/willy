@@ -171,3 +171,77 @@ async function sweepCompany(
   }
   return n;
 }
+
+/** Companies whose old tenders one tick deletes at most. */
+export const TENDER_SWEEP_COMPANIES = 100;
+
+/** True for a `tender` signal observed more than 24 months before `now`. */
+const oldTender = (now: Date) =>
+  sql`${signals.type} = 'tender'
+    AND ${signals.observedAt} < ${now.toISOString()}::timestamptz - interval '24 months'`;
+
+/** Deletes the tenders observed more than 24 months ago of companies holding any, at most `limit` companies a tick in domain order, one transaction each. Returns the tender signals deleted. */
+export async function sweepTenders(
+  db: Db,
+  now: Date,
+  limit = TENDER_SWEEP_COMPANIES,
+  issues: IssueRecorder = noIssues,
+  logger: Logger = silentLogger,
+): Promise<number> {
+  const due = await db
+    .select({ id: companies.id, domain: companies.domain })
+    .from(companies)
+    .where(
+      sql`EXISTS (SELECT 1 FROM ${signals}
+        WHERE ${signals.companyId} = ${companies.id} AND ${oldTender(now)})`,
+    )
+    .orderBy(asc(companies.domain))
+    .limit(limit);
+  let deleted = 0;
+  for (const company of due) {
+    try {
+      deleted += await db.transaction((tx) => sweepCompanyTenders(tx, company.id, now, logger));
+    } catch (err) {
+      await recordSweepFailure(issues, "sweep:tenders", company.domain, err);
+    }
+  }
+  return deleted;
+}
+
+/** Deletes one company's old tenders in key order with the first-seen rows and flags of keys it no longer holds, counting a changed merge and marking it when any went; its company lock comes first, and every writer of the rows it deletes takes that lock first. */
+async function sweepCompanyTenders(
+  tx: Tx,
+  companyId: string,
+  now: Date,
+  logger: Logger,
+): Promise<number> {
+  if (!(await lockCompany(tx, companyId))) return 0;
+  const [gone] = await tx.execute<{ n: number }>(sql`
+    WITH old AS (
+      SELECT ${signals.id} AS id FROM ${signals}
+      WHERE ${signals.companyId} = ${companyId} AND ${oldTender(now)}
+      ORDER BY ${signals.key}
+      FOR UPDATE
+    ), gone AS (
+      DELETE FROM ${signals} USING old
+      WHERE ${signals.id} = old.id
+      RETURNING ${signals.key} AS key
+    ), lost AS (
+      SELECT DISTINCT gone.key FROM gone
+      WHERE NOT EXISTS (SELECT 1 FROM ${signals} s
+        WHERE s.company_id = ${companyId} AND s.key = gone.key AND s.id NOT IN (SELECT id FROM old))
+    ), seen AS (
+      DELETE FROM signal_first_seen s USING lost
+      WHERE s.company_id = ${companyId} AND s.key = lost.key
+    ), flags AS (
+      DELETE FROM signal_flags f USING lost
+      WHERE f.company_id = ${companyId} AND f.signal_key = lost.key
+    )
+    SELECT count(*)::int AS n FROM gone`);
+  const n = gone?.n ?? 0;
+  if (n > 0) {
+    await countMerge(tx, companyId);
+    await requestReevaluation(tx, companyId, now, { merge: true, logger });
+  }
+  return n;
+}
