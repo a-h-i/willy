@@ -21,7 +21,7 @@ import { type IssueRecorder, issueRecorder } from "../src/issues/record";
 import type { ApplyContext } from "../src/jobs/appliers";
 import { ensureLead } from "../src/leads/lifecycle";
 import { reevaluateRound, startReevaluationLoop } from "../src/reevaluation/loop";
-import { requestReevaluation } from "../src/reevaluation/mark";
+import { requestReevaluation, requestReevaluations } from "../src/reevaluation/mark";
 import { PASS_STEPS, type PassSteps, reevaluateCompany } from "../src/reevaluation/pass";
 import {
   ACTIVATED_AT,
@@ -80,7 +80,7 @@ async function createService() {
   return row.id;
 }
 
-const mark = (companyId: string, now: Date, opts?: { evidence?: boolean; merge?: boolean }) =>
+const mark = (companyId: string, now: Date, opts?: Parameters<typeof requestReevaluation>[3]) =>
   db.transaction((tx) => requestReevaluation(tx, companyId, now, opts));
 
 async function markRow(companyId: string) {
@@ -598,5 +598,180 @@ describe("the loop", () => {
     await mark(loman.id, at(2));
     await Bun.sleep(50);
     expect(await outstanding()).toBe(1);
+  });
+});
+
+describe("held fits", () => {
+  /** A prospect passing the mail rule, last checked for fits at `t`. */
+  async function checkedProspect() {
+    await createService();
+    const loman = await createCompany();
+    await db.insert(signals).values({
+      companyId: loman.id,
+      step: "dns",
+      type: "mx_provider",
+      value: { provider: "Google" },
+      url: "https://loman.example",
+      strength: "medium",
+      observedAt: t,
+      key: "mx_provider:google",
+    });
+    await db.update(leads).set({ fitsCheckedAt: t }).where(eq(leads.companyId, loman.id));
+    return loman;
+  }
+
+  const fitsCheckedAt = async (companyId: string) =>
+    (
+      await db.select({ at: leads.fitsCheckedAt }).from(leads).where(eq(leads.companyId, companyId))
+    )[0]?.at;
+
+  test("a mark with holdFits leaves fits_at; one without sets it to requested", async () => {
+    const loman = await createCompany();
+    const biff = await createCompany("biff.example");
+
+    await mark(biff.id, t, { holdFits: true });
+    expect(await markRow(biff.id)).toMatchObject({ requested: 1, fitsAt: null });
+
+    await mark(loman.id, t);
+    expect(await markRow(loman.id)).toMatchObject({ requested: 1, fitsAt: 1 });
+    await mark(loman.id, at(1), { holdFits: true, merge: true });
+    expect(await markRow(loman.id)).toMatchObject({ requested: 2, mergeAt: 2, fitsAt: 1 });
+    await mark(loman.id, at(2));
+    expect(await markRow(loman.id)).toMatchObject({ requested: 3, fitsAt: 3 });
+  });
+
+  test("a pass caused only by a holdFits mark evaluates rules but marks no fit due", async () => {
+    const loman = await checkedProspect();
+
+    await mark(loman.id, at(1), { holdFits: true });
+    expect(await drainReevaluations(db, at(2))).toBe(1);
+
+    const results = await db.select().from(ruleResults).where(eq(ruleResults.companyId, loman.id));
+    expect(results.map((r) => [r.passed, r.evaluatedAt])).toEqual([[true, at(2)]]);
+    expect(await fitsCheckedAt(loman.id)).toEqual(t);
+  });
+
+  test("the next evidence mark lets that pass mark fits", async () => {
+    const loman = await checkedProspect();
+    await mark(loman.id, at(1), { holdFits: true });
+    await drainReevaluations(db, at(2));
+
+    await mark(loman.id, at(3), { evidence: true });
+    await drainReevaluations(db, at(4));
+
+    expect(await fitsCheckedAt(loman.id)).toBeNull();
+  });
+
+  test("a held mark landing on an outstanding evidence mark keeps that pass's fits", async () => {
+    const loman = await checkedProspect();
+    await mark(loman.id, at(1), { evidence: true });
+    await mark(loman.id, at(2), { holdFits: true });
+
+    await drainReevaluations(db, at(3));
+
+    expect(await fitsCheckedAt(loman.id)).toBeNull();
+  });
+});
+
+describe("requestReevaluations", () => {
+  test("requestReevaluations marks many companies in one statement, each like requestReevaluation", async () => {
+    const [biff, happy, loman] = await Promise.all(
+      ["biff.example", "happy.example", "loman.example"].map((d) => createCompany(d)),
+    );
+    if (!biff || !happy || !loman) throw new Error("companies not created");
+    const twin = await createCompany("twin.example");
+    await mark(loman.id, t, { evidence: true });
+    await mark(twin.id, t, { evidence: true });
+
+    await db.transaction((tx) =>
+      requestReevaluations(tx, [loman.id, biff.id, loman.id], at(1), {
+        merge: true,
+        holdFits: true,
+      }),
+    );
+    await mark(twin.id, at(1), { merge: true, holdFits: true });
+
+    const { companyId: _, ...twinRow } = await markRow(twin.id);
+    expect(await markRow(loman.id)).toEqual({ ...twinRow, companyId: loman.id });
+    expect(await markRow(loman.id)).toMatchObject({
+      requested: 2,
+      requestedAt: t,
+      evidenceAt: t,
+      mergeAt: 2,
+      fitsAt: 1,
+    });
+    expect(await markRow(biff.id)).toMatchObject({
+      requested: 1,
+      done: 0,
+      requestedAt: at(1),
+      evidenceAt: null,
+      mergeAt: 1,
+      fitsAt: null,
+    });
+    expect(
+      await db.select().from(reevaluations).where(eq(reevaluations.companyId, happy.id)),
+    ).toEqual([]);
+  });
+
+  test("an empty list marks nothing", async () => {
+    await createCompany();
+
+    await db.transaction((tx) => requestReevaluations(tx, [], t));
+
+    expect(await db.select().from(reevaluations)).toEqual([]);
+  });
+
+  test("a batch mark commits while another transaction holds a company", async () => {
+    const loman = await createCompany();
+    const biff = await createCompany("biff.example");
+    await mark(loman.id, t);
+
+    await whileCompanyHeld(db, loman.id, () =>
+      db.transaction((tx) => requestReevaluations(tx, [loman.id, biff.id], at(1))),
+    );
+
+    expect((await markRow(loman.id)).requested).toBe(2);
+    expect((await markRow(biff.id)).requested).toBe(1);
+  });
+
+  test("a batch mark and a source run marking in domain order both commit", async () => {
+    const [biff] = await db
+      .insert(companies)
+      .values({ id: "ffffffff-0000-4000-8000-000000000000", domain: "biff.example", name: "Biff" })
+      .returning();
+    const [loman] = await db
+      .insert(companies)
+      .values({
+        id: "00000000-0000-4000-8000-000000000000",
+        domain: "loman.example",
+        name: "Loman",
+      })
+      .returning();
+    if (!biff || !loman) throw new Error("companies not created");
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let marked = () => {};
+    const firstMarked = new Promise<void>((resolve) => {
+      marked = resolve;
+    });
+    const run = db.transaction(async (tx) => {
+      await requestReevaluation(tx, biff.id, t);
+      marked();
+      await gate;
+      await requestReevaluation(tx, loman.id, t);
+    });
+    await firstMarked;
+
+    const batch = db.transaction((tx) =>
+      requestReevaluations(tx, [loman.id, biff.id], at(1), { holdFits: true }),
+    );
+    await lockWaits(db, 1, batch);
+    release();
+    await Promise.all([run, batch]);
+
+    expect((await markRow(biff.id)).requested).toBe(2);
+    expect((await markRow(loman.id)).requested).toBe(2);
   });
 });

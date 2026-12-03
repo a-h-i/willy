@@ -5,13 +5,15 @@ import type { ApplyContext } from "../jobs/after-commit";
 import type { AppliedJob } from "../jobs/appliers";
 import { enqueueOnce, type Tx } from "../jobs/queue";
 import { CloudRefreshOutcome, recordCloudRefresh } from "../metrics";
+import { requestReevaluations } from "../reevaluation/mark";
+import { cloudMatchChanged } from "./match";
 
 const INSERT_CHUNK = 2_000;
 const DAY_MS = 86_400_000;
 const REFRESH_AFTER_MS = 7 * DAY_MS;
 const RETRY_AFTER_MS = DAY_MS;
 
-/** Stores a provider's ranges under its state row's lock: a newer version replaces its rows, the same or an older one only marks it checked. */
+/** Stores a provider's ranges under its state row's lock: a newer version replaces its rows and marks the companies whose matches of them changed for a merge with fits held (their mark rows locked after the ranges, in domain order); the same or an older one only marks it checked. */
 export async function applyCloudRanges(
   tx: Tx,
   job: AppliedJob,
@@ -29,6 +31,7 @@ export async function applyCloudRanges(
     .where(eq(cloudRangeState.provider, provider))
     .for("update");
   const changed = BigInt(version) > BigInt(state?.version || "0");
+  let marked = 0;
   if (changed) {
     await tx.delete(cloudRanges).where(eq(cloudRanges.provider, provider));
     for (let i = 0; i < ranges.length; i += INSERT_CHUNK) {
@@ -39,13 +42,19 @@ export async function applyCloudRanges(
       }));
       await tx.insert(cloudRanges).values(rows);
     }
+    const ids = await cloudMatchChanged(tx, provider);
+    await requestReevaluations(tx, ids, now, { merge: true, holdFits: true });
+    marked = ids.length;
   }
   await tx
     .update(cloudRangeState)
     .set(changed ? { version, checkedAt: now, changedAt: now } : { checkedAt: now })
     .where(eq(cloudRangeState.provider, provider));
   const outcome = changed ? CloudRefreshOutcome.Changed : CloudRefreshOutcome.Unchanged;
-  ctx.logger.info({ provider, outcome, version, ranges: ranges.length }, "cloud ranges refreshed");
+  ctx.logger.info(
+    { provider, outcome, version, ranges: ranges.length, marked },
+    "cloud ranges refreshed",
+  );
   ctx.afterCommit(() => recordCloudRefresh(provider, outcome));
 }
 

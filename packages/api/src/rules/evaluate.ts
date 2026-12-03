@@ -165,8 +165,13 @@ async function servicesWithFit(tx: Tx, companyId: string): Promise<Set<string>> 
   return new Set(rows.map((r) => r.serviceId));
 }
 
-/** Stores the company's rule result for every active service, stamped with the service's rules version and, when a service newly passes with no current fit, why: activated for an evaluated lead or its rules changed (kept while it passes); drops results of inactive ones, stamps its lead as evaluated, marks a prospect's fits due when a passing service has no current fit, and refreshes its rank. */
-export async function evaluateCompany(tx: Tx, companyId: string, now: Date): Promise<void> {
+/** Stores the company's rule result for every active service, stamped with the service's rules version and, when a service newly passes with no current fit, why: activated for an evaluated lead or its rules changed (kept while it passes); drops results of inactive ones, stamps its lead as evaluated, with `markFits` (the default) marks a prospect's fits due when a passing service has no current fit, and refreshes its rank. */
+export async function evaluateCompany(
+  tx: Tx,
+  companyId: string,
+  now: Date,
+  opts: { markFits?: boolean } = {},
+): Promise<void> {
   if (!(await lockCompany(tx, companyId))) return;
   const inputs = await evaluationInputs(tx, companyId);
   const activeIds = inputs.services.map((s) => s.id);
@@ -229,6 +234,7 @@ export async function evaluateCompany(tx: Tx, companyId: string, now: Date): Pro
   }
   await ensureLead(tx, companyId, now);
   await tx.update(leads).set({ rulesEvaluatedAt: now }).where(eq(leads.companyId, companyId));
-  if (await passesWithoutFit(tx, companyId)) await markFitsDue(tx, companyId);
+  if ((opts.markFits ?? true) && (await passesWithoutFit(tx, companyId)))
+    await markFitsDue(tx, companyId);
   await refreshLead(tx, companyId, now);
 }

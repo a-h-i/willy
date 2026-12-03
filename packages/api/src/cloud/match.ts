@@ -5,8 +5,8 @@ import {
   type Signal,
   signalKey,
 } from "@willy/shared";
-import { and, eq, type SQL, sql } from "drizzle-orm";
-import { cloudRanges, companyAddresses, signals } from "../db/schema";
+import { and, asc, eq, type SQL, sql } from "drizzle-orm";
+import { cloudRangeState, cloudRanges, companyAddresses, signals } from "../db/schema";
 import { canonical } from "../flows/merge";
 import { stampStep, writeSignals } from "../flows/signals";
 import type { Tx } from "../jobs/queue";
@@ -74,8 +74,13 @@ function cloudSignal(m: CloudMatch): CloudHost {
   };
 }
 
-/** Rewrites the company's `cloud` signals (in key order, under the pass's company lock) from its addresses' matches when their keys or values changed, and stamps the step either way; true when it rewrote them. */
+/** Rewrites the company's `cloud` signals (in key order, under the pass's company lock) from its addresses' matches when their keys or values changed, and stamps the step either way; true when it rewrote them. Holds every provider's range state row FOR SHARE first, so a refresh compares against signals merged before it or is merged after it. */
 export async function mergeCloud(tx: Tx, companyId: string, now: Date): Promise<boolean> {
+  await tx
+    .select({ provider: cloudRangeState.provider })
+    .from(cloudRangeState)
+    .orderBy(asc(cloudRangeState.provider))
+    .for("share");
   const matches = await tx.execute<CloudMatch>(cloudMatchSql({ companyId }));
   const merged = matches.map(cloudSignal);
   const stored = await tx
@@ -89,4 +94,25 @@ export async function mergeCloud(tx: Tx, companyId: string, now: Date): Promise<
   if (changed) await writeSignals(tx, companyId, "cloud", merged, null);
   await stampStep(tx, companyId, "cloud", now);
   return changed;
+}
+
+/** The sorted ids of companies whose current matches of the provider's ranges differ from their stored `cloud` signals of that provider, by host, region or area, either way. */
+export async function cloudMatchChanged(tx: Tx, provider: CloudProvider): Promise<string[]> {
+  const rows = await tx.execute<{ company_id: string }>(sql`
+    WITH current AS (
+      SELECT m.company_id, m.region, m.area, m.host FROM (${cloudMatchSql({ provider })}) m
+    ), stored AS (
+      SELECT ${signals.companyId} AS company_id, ${signals.value}->>'region' AS region,
+        ${signals.value}->>'area' AS area, ${signals.value}->>'host' AS host
+      FROM ${signals}
+      WHERE ${signals.step} = 'cloud' AND ${signals.type} = 'cloud_host'
+        AND ${signals.value}->>'provider' = ${CLOUD_PROVIDER_NAMES[provider]}
+    )
+    SELECT DISTINCT company_id FROM (
+      (SELECT * FROM current EXCEPT SELECT * FROM stored)
+      UNION ALL
+      (SELECT * FROM stored EXCEPT SELECT * FROM current)
+    ) d
+    ORDER BY company_id`);
+  return rows.map((r) => r.company_id);
 }

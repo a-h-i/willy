@@ -5,7 +5,7 @@ import type { Db } from "../db/client";
 import { companies, ruleResults, services, signals } from "../db/schema";
 import { type IssueRecorder, noIssues, recordSweepFailure } from "../issues/record";
 import { type AfterCommit, type ApplyContext, runAfterCommit } from "../jobs/after-commit";
-import { reevaluateCompany } from "../reevaluation/pass";
+import { PASS_STEPS, reevaluateCompany } from "../reevaluation/pass";
 
 /** Re-evaluates companies with signals whose rule results don't match the services' current rules versions, one transaction each under the company lock; returns how many were evaluated. */
 export async function sweepRules(
@@ -49,7 +49,7 @@ export async function sweepRules(
     try {
       const ran = await db.transaction(async (tx) => {
         if (!(await lockCompany(tx, company.id))) return false;
-        await reevaluateCompany(tx, company.id, now, ctx);
+        await reevaluateCompany(tx, company.id, now, ctx, PASS_STEPS, { markFits: true });
         return true;
       });
       if (!ran) continue;

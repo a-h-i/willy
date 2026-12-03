@@ -612,6 +612,23 @@ describe("sweepRules", () => {
     expect(mark).toEqual({ requested: 1, done: 1 });
   });
 
+  test("the rules sweep still marks fits due while only a held mark is outstanding", async () => {
+    const mail = await createService(service("mail", [MX_GOOGLE]));
+    const loman = await createCompany("loman.example", "Loman Brothers");
+    await storeSignals(loman.id, [mx("Google")]);
+    await evaluate(loman.id, fromNow(-60_000));
+    await db.transaction((tx) => requestReevaluation(tx, loman.id, t, { holdFits: true }));
+    await db.update(leads).set({ fitsCheckedAt: t }).where(eq(leads.companyId, loman.id));
+    await db
+      .update(services)
+      .set({ rulesUpdatedAt: fromNow(-30_000) })
+      .where(eq(services.id, mail));
+
+    expect(await sweepRules(db, fromNow(1_000))).toBe(1);
+
+    expect((await leadOf(loman.id))?.fitsCheckedAt).toBeNull();
+  });
+
   test("a rule edit committed while an evaluation is open is picked up by the next sweep", async () => {
     const input = service("mail", [MX_GOOGLE]);
     await createService(input);

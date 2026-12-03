@@ -21,7 +21,7 @@ import { type AfterCommit, type ApplyContext, runAfterCommit } from "../jobs/aft
 import type { Tx } from "../jobs/queue";
 import { enqueueFit, HIGH_PRIORITY, lockFitJobs } from "../qualify/enqueue";
 import { reflagFits } from "../qualify/reflag";
-import { reevaluateCompany } from "../reevaluation/pass";
+import { PASS_STEPS, reevaluateCompany } from "../reevaluation/pass";
 import { LeadNotFoundError } from "./errors";
 import { isProspect } from "./prospect";
 import { type FeedbackContext, leadContext } from "./read";
@@ -143,7 +143,7 @@ export async function setFlag(
     if (!changed) return;
     await record(tx, companyId, flagged ? "flag" : "unflag", context, now, { signalKey });
     await reflagFits(tx, companyId, signalKey, flagged, now, buildVersion());
-    await reevaluateCompany(tx, companyId, now, ctx);
+    await reevaluateCompany(tx, companyId, now, ctx, PASS_STEPS, { markFits: true });
   });
   await runAfterCommit(committed, logger);
 }

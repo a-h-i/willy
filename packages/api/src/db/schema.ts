@@ -505,6 +505,8 @@ export const reevaluations = pgTable(
     evidenceAt: timestamptzMs("evidence_at"),
     /** The `requested` count of the latest mark that asked for a merge. */
     mergeAt: bigint("merge_at", { mode: "number" }),
+    /** The `requested` count of the latest mark that did not hold fits. */
+    fitsAt: bigint("fits_at", { mode: "number" }),
     attempts: integer("attempts").notNull().default(0),
     retryAt: timestamptzMs("retry_at"),
     lastError: text("last_error"),

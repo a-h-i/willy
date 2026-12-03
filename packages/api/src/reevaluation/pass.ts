@@ -78,13 +78,14 @@ export const PASS_STEPS: PassSteps = {
   cloud: mergeCloud,
 };
 
-/** Recomputes the company's derived state and settles the marks it read; the caller holds the company lock. Locks in order: the company (caller), the merged signal rows (facts, posts, contacts, then cloud), current fit rows (stale marks, then flag copies in service id order), the mark row. */
+/** Recomputes the company's derived state and settles the marks it read, marking fits due only when `markFits` or, by default, a mark since the last pass did not hold fits; the caller holds the company lock. Locks in order: the company (caller), the merged signal rows (facts, posts, contacts, then cloud after every range state row FOR SHARE), current fit rows (stale marks, then flag copies in service id order), the mark row. */
 export async function reevaluateCompany(
   tx: Tx,
   companyId: string,
   now: Date,
   ctx: ApplyContext,
   steps: PassSteps = PASS_STEPS,
+  opts: { markFits?: boolean } = {},
 ): Promise<void> {
   const [mark] = await tx
     .select({
@@ -92,6 +93,7 @@ export async function reevaluateCompany(
       done: reevaluations.done,
       mergeAt: reevaluations.mergeAt,
       evidenceAt: reevaluations.evidenceAt,
+      fitsAt: reevaluations.fitsAt,
     })
     .from(reevaluations)
     .where(eq(reevaluations.companyId, companyId));
@@ -135,7 +137,8 @@ export async function reevaluateCompany(
       ),
     );
   await reconcileFlags(tx, companyId, now, buildVersion());
-  await evaluateCompany(tx, companyId, now);
+  const markFits = opts.markFits ?? (mark?.fitsAt != null && mark.fitsAt > done);
+  await evaluateCompany(tx, companyId, now, { markFits });
   await tx
     .update(reevaluations)
     .set({

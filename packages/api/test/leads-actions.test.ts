@@ -242,6 +242,21 @@ describe("setFlag", () => {
     expect(mark).toEqual({ requested: 1, done: 1 });
   });
 
+  test("a flag still marks fits due while only a held mark is outstanding", async () => {
+    await createService("web");
+    const c = await company("loman.example", [MX, RAILS]);
+    await db.transaction((tx) => requestReevaluation(tx, c.id, now, { holdFits: true }));
+    await db.update(leads).set({ fitsCheckedAt: now }).where(eq(leads.companyId, c.id));
+
+    await setFlag(db, c.id, signalKey(RAILS), true, later(1));
+
+    const [lead] = await db
+      .select({ fitsCheckedAt: leads.fitsCheckedAt })
+      .from(leads)
+      .where(eq(leads.companyId, c.id));
+    expect(lead?.fitsCheckedAt).toBeNull();
+  });
+
   test("flag drops the rule score and unflag restores it", async () => {
     const web = await createService("web");
     const c = await company("loman.example");
