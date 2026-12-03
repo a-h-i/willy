@@ -264,7 +264,7 @@ function baseSignals(
     step: "facts",
     type: "team_size",
     url: `https://${domain}/about`,
-    value: { count: 18 + (seq % 30), provider, sources: sourcesOf(domain) },
+    value: { count: teamSizeOf(seq), provider, sources: sourcesOf(domain) },
   });
   list.push({
     step: "facts",
@@ -532,11 +532,10 @@ type FitInput = {
   companyId: string;
   serviceId: string;
   score: number;
-  cited: string[];
-  rationale: string;
+  rationale: { text: string; citationKeys: string[] }[];
 };
 
-/** Inserts a current fit for the service, citing signal keys; the snapshot is a valid minimal one. */
+/** Inserts a current fit for the service with its cited rationale; the snapshot is a valid minimal one. */
 async function addFit(db: Db, now: Date, f: FitInput) {
   const [service] = await db.select().from(services).where(eq(services.id, f.serviceId));
   if (!service) throw new Error(`service ${f.serviceId} not found`);
@@ -580,10 +579,7 @@ async function addFit(db: Db, now: Date, f: FitInput) {
       companyId: f.companyId,
       serviceId: f.serviceId,
       score: f.score,
-      rationale: [
-        { text: f.rationale, citationKeys: f.cited },
-        { text: "Nothing in its public pages suggests an in-house red team.", citationKeys: [] },
-      ],
+      rationale: f.rationale,
       disqualifiers: [],
       citations: [],
       ruleScore: 30,
@@ -662,6 +658,40 @@ const SOURCE_URL = {
   yc: "https://www.ycombinator.com/companies",
 };
 
+/** What a lead's fit rationale rests on: its facts and the signal keys that carry them. */
+interface LeadBasis {
+  name: string;
+  teamSize: number;
+  country: string | null;
+  postUrl: string;
+  postTitle: string;
+}
+
+const countryOf = (spec: { country?: "DE" | "US" }, seq: number) =>
+  spec.country ?? (seq % 2 === 0 ? "DE" : "US");
+const teamSizeOf = (seq: number) => 18 + (seq % 30);
+const POST_TITLE = "Why we moved our customer portal to a public API";
+
+const techKey = (name: string) =>
+  signalKey({ type: "tech", value: { name }, url: "" } as Pick<Signal, "type" | "value" | "url">);
+
+/** Two cited sentences for one service: the technology and post the fit rests on, then the team facts. */
+function rationaleOf(basis: LeadBasis, tech: string, slug: string) {
+  const where = basis.country ? ` in ${basis.country}` : "";
+  const team = [`team_size:${basis.teamSize}`];
+  if (basis.country) team.push(`headquarters:${basis.country.toLowerCase()}`);
+  return [
+    {
+      text: `${basis.name} runs ${tech} and wrote "${basis.postTitle}", so ${slug} fits.`,
+      citationKeys: [techKey(tech), `post:${basis.postUrl}`],
+    },
+    {
+      text: `A team of ${basis.teamSize}${where} is unlikely to have an in-house red team.`,
+      citationKeys: team,
+    },
+  ];
+}
+
 /** Services passing for the company: its technology's tech signal and a current fit each, then the rule results the engine computes; the other active services fail. */
 async function scoreServices(
   db: Db,
@@ -670,7 +700,7 @@ async function scoreServices(
   serviceIds: Map<string, string>,
   passing: string[],
   fit: number,
-  cited: string[],
+  basis: LeadBasis,
 ) {
   const companyId = company.id;
   if (passing.length > 0) {
@@ -694,8 +724,7 @@ async function scoreServices(
       companyId,
       serviceId,
       score: fit - 6 * rank,
-      cited,
-      rationale: `Its public API and customer data portal make ${slug} a fit, and its status page shows recent outages.`,
+      rationale: rationaleOf(basis, TECH_OF.get(slug) as string, slug),
     });
     rank += 1;
   }
@@ -712,12 +741,7 @@ async function ordinaryLead(
 ): Promise<string> {
   const id = await insertCompany(db, spec, now);
   const people = peopleOf(seq, spec.domain);
-  await addSignals(
-    db,
-    id,
-    baseSignals(spec.domain, seq, people, 12, spec.country ?? (seq % 2 === 0 ? "DE" : "US")),
-    now,
-  );
+  await addSignals(db, id, baseSignals(spec.domain, seq, people, 12, countryOf(spec, seq)), now);
   const pageList = PAGE_KINDS.slice(0, 3);
   await addSignals(
     db,
@@ -749,9 +773,14 @@ async function ordinaryLead(
   const fit = spec.fit;
   if (fit !== undefined) {
     const passing = spec.passing ?? rotate(seq);
-    await scoreServices(db, now, { id, domain: spec.domain }, serviceIds, passing, fit, [
-      "tech:react",
-    ]);
+    const basis = {
+      name: spec.name,
+      teamSize: teamSizeOf(seq),
+      country: countryOf(spec, seq),
+      postUrl: `https://blog.${spec.domain}/launch`,
+      postTitle: POST_TITLE,
+    };
+    await scoreServices(db, now, { id, domain: spec.domain }, serviceIds, passing, fit, basis);
   } else {
     await evaluateSeeded(db, now, id);
   }
@@ -893,7 +922,13 @@ async function largeCompany(
     serviceIds,
     ACTIVE_SLUGS,
     spec.fit ?? 80,
-    [`tech:tech 80`],
+    {
+      name: spec.name,
+      teamSize: 48,
+      country: null,
+      postUrl: `https://blog.${spec.domain}/post-0`,
+      postTitle: "Post 0",
+    },
   );
   await db.transaction(async (tx) => {
     await lockCompany(tx, id);
@@ -982,8 +1017,12 @@ async function acmeDrafts(
     companyId: id,
     serviceId: pentest,
     score: 78,
-    cited: ["tech:react"],
-    rationale: "Its public API suggests a penetration test would be useful.",
+    rationale: [
+      {
+        text: "Its public API suggests a penetration test would be useful.",
+        citationKeys: [techKey("Auth0")],
+      },
+    ],
   });
   await db
     .update(fits)
@@ -993,8 +1032,7 @@ async function acmeDrafts(
     companyId: id,
     serviceId: pentest,
     score: current.score,
-    cited: ["tech:react"],
-    rationale: current.rationale[0]?.text ?? "",
+    rationale: current.rationale,
   });
   await db
     .update(fits)
