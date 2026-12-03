@@ -10,7 +10,7 @@ import {
   type UrlSource,
 } from "@willy/shared";
 import { and, eq, isNotNull } from "drizzle-orm";
-import { contacts, signals } from "../db/schema";
+import { contactNameKeys, contacts, signals } from "../db/schema";
 import type { Tx } from "../jobs/queue";
 
 /** A person one source names at a company, with the URLs it found them at. */
@@ -119,7 +119,7 @@ function orderedKinds(kinds: Iterable<ContactRole>): ContactRole[] {
   return ContactRoleSchema.options.filter((r) => set.has(r));
 }
 
-/** Merges what the readers find into the company's contacts; the caller holds the company lock. Adds URLs and badges, fills fields a person has not set, never revives a hidden contact, re-adds a removed URL or deletes, and writes only what is new; a new person without an http(s) URL is skipped. */
+/** Merges what the readers find into the company's contacts, matching any name key a contact has had; the caller holds the company lock. Adds URLs and badges, fills fields a person has not set, never revives a hidden contact, re-adds a removed URL or deletes, and writes only what is new; a new person without an http(s) URL is skipped. */
 export async function mergeContacts(
   tx: Tx,
   companyId: string,
@@ -129,29 +129,42 @@ export async function mergeContacts(
   const findings = (await Promise.all(readers.map((read) => read(tx, companyId)))).flat();
   const groups = groupFindings(findings);
   if (groups.size === 0) return { created: 0, updated: 0, skipped: 0 };
-  const stored = await tx.select().from(contacts).where(eq(contacts.companyId, companyId));
-  const byKey = new Map(stored.map((c) => [c.nameKey, c]));
+  const stored = await tx
+    .select({ key: contactNameKeys.nameKey, contact: contacts })
+    .from(contactNameKeys)
+    .innerJoin(contacts, eq(contacts.id, contactNameKeys.contactId))
+    .where(eq(contactNameKeys.companyId, companyId));
+  const byId = new Map(stored.map(({ contact }) => [contact.id, contact]));
+  const idOf = new Map(stored.map(({ key, contact }) => [key, contact.id]));
   let created = 0;
   let updated = 0;
   let skipped = 0;
   for (const [key, group] of groups) {
-    const existing = byKey.get(key);
+    const id = idOf.get(key);
+    const existing = id === undefined ? undefined : byId.get(id);
     if (!existing) {
       const urls = mergeUrls([], group.urls, now);
       if (!urls) {
         skipped += 1;
         continue;
       }
-      await tx.insert(contacts).values({
-        companyId,
-        name: group.name,
-        nameKey: key,
-        title: group.title ?? null,
-        roleKinds: orderedKinds(group.roleKinds),
-        urls,
-        createdAt: now,
-        updatedAt: now,
-      });
+      const [inserted] = await tx
+        .insert(contacts)
+        .values({
+          companyId,
+          name: group.name,
+          nameKey: key,
+          title: group.title ?? null,
+          roleKinds: orderedKinds(group.roleKinds),
+          urls,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning();
+      if (!inserted) throw new Error("contact insert returned no row");
+      await tx.insert(contactNameKeys).values({ companyId, nameKey: key, contactId: inserted.id });
+      byId.set(inserted.id, inserted);
+      idOf.set(key, inserted.id);
       created += 1;
       continue;
     }
@@ -172,6 +185,7 @@ export async function mergeContacts(
       .update(contacts)
       .set({ ...set, updatedAt: now })
       .where(eq(contacts.id, existing.id));
+    byId.set(existing.id, { ...existing, ...set, updatedAt: now });
     updated += 1;
   }
   return { created, updated, skipped };

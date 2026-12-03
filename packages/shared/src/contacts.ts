@@ -192,3 +192,44 @@ export const ContactsViewSchema = z.object({
   peopleSearchUrl: z.string().nullable(),
 });
 export type ContactsView = z.infer<typeof ContactsViewSchema>;
+
+/** A contact URL as a save takes it: http(s), at most 2 000 characters. */
+const ContactUrlInputSchema = z.url({ protocol: /^https?$/ }).max(2000);
+
+/** The fields a contact save may send; a field left out is kept, `null` clears it. */
+export const ContactFieldsSchema = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  title: z.string().trim().max(200).nullable().optional(),
+  roleKinds: z.array(ContactRoleSchema).min(1).optional(),
+  email: z.email().nullable().optional(),
+  addUrls: z.array(ContactUrlInputSchema).max(20).optional(),
+  removeUrls: z.array(ContactUrlInputSchema).max(20).optional(),
+  knownPersonally: z.boolean().optional(),
+});
+export type ContactFields = z.infer<typeof ContactFieldsSchema>;
+
+/** A new contact, or one merged into the visible contact of the same name. */
+export const ContactCreateSchema = ContactFieldsSchema.extend({
+  name: z.string().trim().min(1).max(120),
+});
+
+/** One contact save: an edit with `contactId`, else a create that needs `name`. */
+export const ContactSaveSchema = ContactFieldsSchema.extend({
+  contactId: z.uuid().optional(),
+}).refine((s) => s.contactId !== undefined || s.name !== undefined, {
+  path: ["name"],
+  message: "name is required without contactId",
+});
+export type ContactSave = z.infer<typeof ContactSaveSchema>;
+
+export const ContactSaveResultSchema = z.object({
+  contact: ContactViewSchema,
+  created: z.boolean(),
+  merged: z.boolean(),
+  unchanged: z.boolean(),
+});
+export type ContactSaveResult = z.infer<typeof ContactSaveResultSchema>;
+
+export const ContactUrlVerifySchema = z.object({ url: ContactUrlInputSchema });
+
+export const ContactChangeResultSchema = z.object({ unchanged: z.boolean() });

@@ -349,6 +349,21 @@ export const contacts = pgTable(
   ],
 );
 
+/** Every name key a contact has had, so a renamed contact is still found by its earlier names. */
+export const contactNameKeys = pgTable(
+  "contact_name_keys",
+  {
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    nameKey: text("name_key").notNull(),
+    contactId: uuid("contact_id")
+      .notNull()
+      .references(() => contacts.id, { onDelete: "cascade" }),
+  },
+  (t) => [primaryKey({ columns: [t.companyId, t.nameKey] })],
+);
+
 export const companySources = pgTable(
   "company_sources",
   {
