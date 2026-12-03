@@ -1,18 +1,29 @@
-import { getRouteApi } from "@tanstack/react-router";
+import { getRouteApi, useBlocker } from "@tanstack/react-router";
+import { useRef, useState } from "react";
 import { useLiveSettings } from "../live/apply";
 import { AccountSection } from "../settings/account";
+import { IndustriesSection } from "../settings/industries/industries-section";
 import { RankingSection } from "../settings/ranking/ranking-section";
 import { SourcesSection } from "../settings/sources/sources-section";
 import { TeamSection } from "../settings/team";
 import { WorkerTokensSection } from "../settings/worker-tokens";
+import { ConfirmDialog } from "../ui/confirm-dialog";
 import { Tabs } from "../ui/tabs";
 import { parseSection } from "./settings-sections";
 
 const route = getRouteApi("/settings");
 
-/** Settings: four addressable sections, the chosen one kept in the URL. */
+/** Settings: five addressable sections, the chosen one kept in the URL. */
 export function SettingsScreen() {
   useLiveSettings();
+  const [unsaved, setUnsaved] = useState(false);
+  const leaving = useRef(false);
+  const blocker = useBlocker({
+    shouldBlockFn: () => true,
+    disabled: !unsaved,
+    enableBeforeUnload: () => unsaved,
+    withResolver: true,
+  });
   const section = route.useSearch({
     select: (search) => search.section ?? "sources",
   });
@@ -32,6 +43,11 @@ export function SettingsScreen() {
             value: "sources",
             label: "Sources",
             content: <SourcesSection />,
+          },
+          {
+            value: "industries",
+            label: "Industries",
+            content: <IndustriesSection onUnsavedChange={setUnsaved} />,
           },
           {
             value: "ranking",
@@ -54,6 +70,21 @@ export function SettingsScreen() {
             content: <WorkerTokensSection />,
           },
         ]}
+      />
+      <ConfirmDialog
+        title="Leave without saving?"
+        description="Your unsaved changes will be lost."
+        confirmLabel="Leave"
+        cancelLabel="Stay"
+        open={blocker.status === "blocked"}
+        onOpenChange={(open) => {
+          if (!open && !leaving.current) blocker.reset?.();
+          leaving.current = false;
+        }}
+        onConfirm={() => {
+          leaving.current = true;
+          blocker.proceed?.();
+        }}
       />
     </div>
   );

@@ -27,6 +27,7 @@ const SETTINGS_KEYS: QueryKey[] = [
   ["sources"],
   ["whoWeAre"],
   ["profiles"],
+  ["industries"],
 ];
 
 interface Target {

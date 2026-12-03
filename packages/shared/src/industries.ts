@@ -39,8 +39,16 @@ export const MAX_INDUSTRIES = 3;
 
 /** What a user writes for an industry anchor. */
 export const AnchorInputSchema = z.object({
-  label: z.string().trim().min(1).max(60),
-  description: z.string().trim().min(1).max(300),
+  label: z
+    .string()
+    .trim()
+    .min(1, "Label is required")
+    .max(60, "Label must be at most 60 characters"),
+  description: z
+    .string()
+    .trim()
+    .min(1, "Description is required")
+    .max(300, "Description must be at most 300 characters"),
 });
 export type AnchorInput = z.infer<typeof AnchorInputSchema>;
 

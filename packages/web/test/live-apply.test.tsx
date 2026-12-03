@@ -479,7 +479,14 @@ describe("System and Settings follow their payloads", () => {
   test("a settings message marks Settings stale without refetching", async () => {
     const hub = liveHub();
     const queryClient = newClient();
-    const keys = [["settings", "ranking"], ["services"], ["blocklist"], ["sources"], ["profiles"]];
+    const keys = [
+      ["settings", "ranking"],
+      ["services"],
+      ["blocklist"],
+      ["sources"],
+      ["profiles"],
+      ["industries"],
+    ];
     for (const key of keys) queryClient.setQueryData(key, { value: 1 });
     const refetches = mock(() => {});
     const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
