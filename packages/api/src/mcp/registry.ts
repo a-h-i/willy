@@ -3,12 +3,15 @@ import { z } from "zod";
 import type { McpTool } from "./tool";
 import { saveContacts } from "./tools/contacts";
 import { saveDrafts } from "./tools/drafts-write";
+import { getLeadBrief, getReadyLeads } from "./tools/leads";
 import { getOffer, getServiceDetails } from "./tools/offer";
 
 export { defineTool, type McpTool, READ_ONLY, type ToolContext } from "./tool";
 
 /** willy's tools in design §7.3's table order. */
 export const TOOLS: McpTool[] = [
+  getReadyLeads,
+  getLeadBrief,
   getOffer,
   getServiceDetails,
   saveDrafts,

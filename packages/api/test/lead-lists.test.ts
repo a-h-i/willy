@@ -800,6 +800,19 @@ describe("cards by id", () => {
     expect(cards.map((c) => c.status)).toEqual(["disqualified", "won", "ready"]);
   });
 
+  test("leadCards returns a contacted lead's card by id", async () => {
+    const id = await lead("sent.example", { status: "contacted", score: 61 });
+    await pitch(id, "contacted", mins(5), ["Service web"]);
+    const [card] = await leadCards(db, [id], NOW);
+    expect(card).toMatchObject({
+      companyId: id,
+      domain: "sent.example",
+      status: "contacted",
+      score: 61,
+      pitched: ["Service web"],
+    });
+  });
+
   test("a card's lastActivityAt is its latest entry when that is newer than its status change", async () => {
     const id = await lead("loman.example", { status: "talking", at: mins(30) });
     expect((await get<LeadCardPage>("/leads/in-talks")).items[0]?.lastActivityAt).toBe(
