@@ -37,7 +37,7 @@ beforeEach(async () => {
 });
 
 describe("source routes", () => {
-  test("seeded sources are disabled and listed", async () => {
+  test("seeded sources are listed, disabled but for the Manual source", async () => {
     const all = await list();
     expect(all.map((s) => s.name).sort()).toEqual([
       "EU GovTech catalogue",
@@ -50,16 +50,17 @@ describe("source routes", () => {
       "UK Find a Tender",
       "YC directory",
     ]);
-    expect(all.every((s) => !s.enabled && s.filterVersion === 1 && s.lastRun === null)).toBe(true);
+    expect(all.filter((s) => s.enabled).map((s) => s.kind)).toEqual(["manual"]);
+    expect(all.every((s) => s.filterVersion === 1 && s.lastRun === null)).toBe(true);
     await seedSources(db);
     expect(await list()).toHaveLength(9);
   });
 
-  test("the Manual source is seeded once, disabled, weight 1", async () => {
+  test("the Manual source is seeded once, enabled, weight 1", async () => {
     await seedSources(db);
     const manual = (await list()).filter((s) => s.kind === "manual");
     expect(manual).toHaveLength(1);
-    expect(manual[0]).toMatchObject({ name: "Manual", enabled: false, weight: 1, config: {} });
+    expect(manual[0]).toMatchObject({ name: "Manual", enabled: true, weight: 1, config: {} });
   });
 
   test("the Manual source takes the next name when Manual is taken", async () => {

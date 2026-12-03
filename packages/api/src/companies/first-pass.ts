@@ -1,4 +1,4 @@
-import { and, eq, gte, isNotNull, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, isNotNull, sql } from "drizzle-orm";
 import { companies, jobs, leads } from "../db/schema";
 import type { Tx } from "../jobs/queue";
 import { isProspect } from "../leads/prospect";
@@ -10,7 +10,7 @@ export async function startFirstPass(tx: Tx, companyId: string, now: Date): Prom
   await tx.update(companies).set({ firstPassAt: now }).where(eq(companies.id, companyId));
 }
 
-/** Ends the company's first pass and lowers its still-queued flow steps to normal priority; its fit jobs keep theirs. The caller holds the company row lock. */
+/** Ends the company's first pass and lowers its queued and leased flow steps to normal priority, skipping a leased row a landing holds; its fit jobs keep theirs. The caller holds the company row lock. */
 export async function endFirstPass(tx: Tx, companyId: string): Promise<void> {
   const ended = await tx
     .update(companies)
@@ -18,19 +18,23 @@ export async function endFirstPass(tx: Tx, companyId: string): Promise<void> {
     .where(and(eq(companies.id, companyId), isNotNull(companies.firstPassAt)))
     .returning({ id: companies.id });
   if (ended.length === 0) return;
-  const lowered = await tx
+  const raised = and(
+    eq(jobs.companyId, companyId),
+    isNotNull(jobs.flowNode),
+    gte(jobs.priority, HIGH_PRIORITY),
+  );
+  const queued = await tx
     .update(jobs)
     .set({ priority: 0 })
-    .where(
-      and(
-        eq(jobs.companyId, companyId),
-        eq(jobs.status, "queued"),
-        isNotNull(jobs.flowNode),
-        gte(jobs.priority, HIGH_PRIORITY),
-      ),
-    )
+    .where(and(raised, eq(jobs.status, "queued")))
     .returning({ id: jobs.id });
-  if (lowered.length > 0) touch(tx, { kind: "queue" });
+  const leased = tx
+    .select({ id: jobs.id })
+    .from(jobs)
+    .where(and(raised, eq(jobs.status, "leased")))
+    .for("update", { skipLocked: true });
+  await tx.update(jobs).set({ priority: 0 }).where(inArray(jobs.id, leased));
+  if (queued.length > 0) touch(tx, { kind: "queue" });
 }
 
 /** True while the company's first pass runs and its lead is a prospect; ends the pass of a company whose lead is not one. The caller holds the company row lock. */

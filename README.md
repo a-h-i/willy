@@ -200,7 +200,7 @@ At start the worker reports a warning to the API (`POST /workers/session/{id}/re
 
 ## Discover & enrich
 
-Sources find companies; enrichers then fill in their signals (DNS, HTTP, pages, subdomains, GitHub). Every built-in source except the Manual source is seeded disabled. To use one, open Settings, Sources, set its limits (for example "max new per run"), enable it and press Run now. Companies and their signals appear as leads, and System, Backlog shows each run's progress through enrichment and fitting.
+Sources find companies; enrichers then fill in their signals (DNS, HTTP, pages, subdomains, GitHub). Every built-in source is seeded disabled except the Manual source, which has no switch and is always on. To use one, open Settings, Sources, set its limits (for example "max new per run"), enable it and press Run now. Companies and their signals appear as leads, and System, Backlog shows each run's progress through enrichment and fitting.
 
 - Tools: `mise install` prepares `httpx`, `dnsx`, `subfinder` and the trafilatura environment (see Worker tools). A step whose tool is missing on the worker stays queued until a worker that has it claims it.
 - `WILLY_GITHUB_TOKEN` (optional): a free GitHub personal access token with no scopes (public data only). Set it where the worker runs to enable the github step; without it those jobs stay queued.
@@ -264,13 +264,13 @@ A lead qualifies when a fit's adjusted score (after "wrong?" flags) reaches the 
 
 ### Manual source
 
-The Manual source is always there: it is never deleted, has no switch or Run now, and never runs on a schedule. Its weight is set under Settings, Ranking and LLM like any source's. Open its row in Settings, Sources for Add company and Recent adds.
+The Manual source is always there and always on: it is never deleted, has no switch or Run now, and never runs on a schedule. Its weight is set under Settings, Ranking and LLM like any source's. Open its row in Settings, Sources for Add company and Recent adds.
 
 - Add company takes one domain, normalised like any source's (a URL such as `https://www.example.com/about` becomes `example.com`).
 - It skips the source filters but not the domain blocklist.
 - It refuses a domain willy already has, saying which source found it and when, with a link to its lead.
 - Recent adds lists each add with who made it and the outcome.
-- A manual add's jobs run at Re-qualify's priority, and the sweeps take it first, until the sweep queues its first fits; those keep that priority until they land. After that its jobs run at normal priority.
+- A manual add's jobs, a Refresh signals included, run at Re-qualify's priority, and the sweeps take it first, until the sweep queues its first fits or the lead leaves the prospects (contacted, disqualified or do not contact); a Re-qualify you click still goes first. The first fits keep that priority until they land; after that its jobs run at normal priority.
 
 ### Ollama
 

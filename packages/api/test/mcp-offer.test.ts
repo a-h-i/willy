@@ -12,6 +12,7 @@ import { services, sources } from "../src/db/schema";
 import type { Actor } from "../src/offer/actor";
 import { createProfile } from "../src/offer/profiles";
 import { setWhoWeAre } from "../src/offer/who-we-are";
+import { seedSources } from "../src/sources/seed";
 import { createMcpToken } from "../src/users/mcp-tokens";
 import { ACTIVATED_AT, testApp } from "./helpers";
 import { callTool, expectWithinBudget } from "./mcp-helpers";
@@ -150,6 +151,17 @@ describe("get_offer", () => {
     expect(result.body.sources).toEqual([
       { id: source?.id, name: "YC W26", kind: "yc", enabled: true },
     ]);
+  });
+
+  test("get_offer lists the Manual source as enabled", async () => {
+    await seedSources(db);
+
+    const result = await call("get_offer", {});
+
+    expect(result.isError).toBe(false);
+    expect(result.body.sources).toContainEqual(
+      expect.objectContaining({ name: "Manual", kind: "manual", enabled: true }),
+    );
   });
 
   test("get_offer with includeInactive lists inactive and unactivated services with their state", async () => {

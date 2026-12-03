@@ -87,7 +87,13 @@ async function serviceList(db: DbOrTx, includeInactive: boolean) {
 
 const sourceList = (db: DbOrTx) =>
   db
-    .select({ id: sources.id, name: sources.name, kind: sources.kind, enabled: sources.enabled })
+    .select({
+      id: sources.id,
+      name: sources.name,
+      kind: sources.kind,
+      // The Manual source has no switch: it is always on.
+      enabled: sql<boolean>`${sources.enabled} OR ${sources.kind} = 'manual'`,
+    })
     .from(sources)
     .orderBy(asc(sources.createdAt), asc(sources.name));
 

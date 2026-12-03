@@ -22,7 +22,6 @@ import {
   signals,
   sources,
 } from "../src/db/schema";
-import { startEnrich } from "../src/flows/enrich";
 import { noIssues } from "../src/issues/record";
 import { enqueue, fail } from "../src/jobs/queue";
 import { requalifyLead } from "../src/leads/actions";
@@ -36,16 +35,12 @@ import { addManualCompany } from "../src/sources/manual";
 import { seedSources } from "../src/sources/seed";
 import { sourceRunPayload } from "../src/sources/tenders";
 import { createWorkerToken } from "../src/workers/tokens";
-import {
-  ACTIVATED_AT,
-  claimFor,
-  completeJob,
-  drainReevaluations,
-  resetDb,
-  seedUser,
-  testDb,
-} from "./helpers";
+import { ACTIVATED_AT, claimFor, completeJob, drainReevaluations, testApp } from "./helpers";
 
+type App = Awaited<ReturnType<typeof testApp>>["app"];
+
+let app: App;
+let clock: Date;
 let db: Db;
 let workerId: string;
 let userId: string;
@@ -210,6 +205,13 @@ async function firstPassAt(companyId: string) {
   return row?.at;
 }
 
+/** Clicks Refresh signals on the company's lead at `now`. */
+async function refresh(companyId: string, now: Date) {
+  clock = now;
+  const res = await app.request(`/companies/${companyId}/enrich`, { method: "POST" });
+  expect(res.status).toBe(202);
+}
+
 const sweep = (now: Date, limit?: number) => sweepSettledFits(db, now, noIssues, limit);
 
 async function claimFit(now: Date) {
@@ -257,9 +259,10 @@ async function evaluatedCompany(domain: string, signal: Signal, now: Date) {
 }
 
 beforeEach(async () => {
-  db = await testDb();
-  await resetDb(db);
-  userId = (await seedUser(db)).id;
+  clock = t;
+  const setup = await testApp({ now: () => clock });
+  ({ app, db } = setup);
+  userId = setup.user.id;
   workerId = (await createWorkerToken(db, "w1")).id;
   await seedSources(db);
   const [manual] = await db.select().from(sources).where(eq(sources.kind, "manual"));
@@ -353,19 +356,32 @@ describe("a manual add's first pass", () => {
     expect(retried.id).toBe(first.id);
   });
 
+  test("a refresh during the first pass queues at HIGH_PRIORITY", async () => {
+    const domain = "acme-tools.io";
+    const id = await addCompany(domain);
+    await land("enrich_dns", { signals: [mx(domain)] }, t);
+    await land("enrich_http", { signals: [], finalUrl: `https://${domain}/` }, t);
+
+    await refresh(id, at(MINUTE));
+    expect(await firstPassAt(id)).toEqual(t);
+    expect(await stepPriority("enrich_dns", domain)).toBe(HIGH_PRIORITY);
+    expect(await stepPriority("enrich_http", domain)).toBe(HIGH_PRIORITY);
+  });
+
   test("a refresh after the first pass queues at normal priority", async () => {
     const id = await addCompany("acme-tools.io");
     await enrich("acme-tools.io", t);
     expect(await sweep(at(2 * HOUR))).toBe(1);
     await landFit(at(2 * HOUR));
 
-    const refresh = at(3 * HOUR);
-    const company = await companyOf("acme-tools.io");
-    await db.transaction((tx) => startEnrich(tx, company, refresh, 0));
-    await enrich("acme-tools.io", refresh, { keywords: ["precision tooling"], teamSize: 12 });
+    const later = at(3 * HOUR);
+    await refresh(id, later);
+    expect(await stepPriority("enrich_dns", "acme-tools.io")).toBe(0);
+    expect(await stepPriority("enrich_http", "acme-tools.io")).toBe(0);
+    await enrich("acme-tools.io", later, { keywords: ["precision tooling"], teamSize: 12 });
     await db.transaction((tx) => markFitsDue(tx, id));
-    await drainReevaluations(db, refresh);
-    expect(await embedPriorities(refresh)).toEqual([0]);
+    await drainReevaluations(db, later);
+    expect(await embedPriorities(later)).toEqual([0]);
 
     expect(await sweep(at(5 * HOUR))).toBe(1);
     expect(await fitPriority(id)).toBe(RULE_SCORE);
@@ -426,6 +442,22 @@ describe("a manual add's first pass", () => {
     expect(await completeJob(db, crawl, crawlResult, { now: t })).toBe("ok");
 
     for (const type of ENRICH_FOLLOW_UPS) expect(await stepPriority(type, domain)).toBe(0);
+  });
+
+  test("a step leased when the first pass ends and then retried runs at normal priority", async () => {
+    const domain = "acme-tools.io";
+    const id = await addCompany(domain);
+    await land("enrich_http", { signals: [], finalUrl: `https://${domain}/` }, t);
+    const [crawl] = await claimFor(db, workerId, [...JOBS.enrich_pages.requires], 1, 600, {
+      now: t,
+    });
+    if (crawl?.type !== "enrich_pages") throw new Error("enrich_pages not claimed");
+
+    await transitionLead(db, id, { to: "contacted", services: ["mail"] }, t, userId);
+    const ended = await fail(db, crawl.id, crawl.leaseToken, "site down", { now: t });
+    expect(ended).toMatchObject({ failed: false });
+
+    expect(await stepPriority("enrich_pages", domain)).toBe(0);
   });
 
   test("a Re-qualify is leased before an earlier first-pass fit", async () => {

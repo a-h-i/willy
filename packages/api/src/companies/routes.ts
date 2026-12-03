@@ -6,6 +6,8 @@ import { companies, companySources, signals, sources } from "../db/schema";
 import { startEnrich } from "../flows/enrich";
 import { ErrorSchema, invalidRequestResponse, newRouter } from "../http";
 import { cursorDatetime, decodeCursor, PageQuerySchema, takePage } from "../pagination";
+import { firstPassPriority } from "./first-pass";
+import { lockCompany } from "./lock";
 
 const ParamsSchema = z.object({ id: z.uuid() });
 const ListQuerySchema = PageQuerySchema.extend({
@@ -111,12 +113,13 @@ export function companyRoutes(db: Db, now: () => Date = () => new Date()) {
     .openapi(enrichRoute, async (c) => {
       const { id } = c.req.valid("param");
       const found = await db.transaction(async (tx) => {
+        if (!(await lockCompany(tx, id))) return false;
         const [company] = await tx
-          .select({ id: companies.id, domain: companies.domain, name: companies.name })
+          .select({ id: companies.id, domain: companies.domain })
           .from(companies)
           .where(eq(companies.id, id));
         if (!company) return false;
-        await startEnrich(tx, company, now());
+        await startEnrich(tx, company, now(), await firstPassPriority(tx, id, 0));
         return true;
       });
       return found ? c.json({ queued: true as const }, 202) : c.json({ error: "not_found" }, 404);

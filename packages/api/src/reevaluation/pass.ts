@@ -109,7 +109,7 @@ export const PASS_STEPS: PassSteps = {
   name: renameFromSite,
 };
 
-/** Recomputes the company's derived state and settles the marks it read, marking fits due only when `markFits` or, by default, a mark since the last pass did not hold fits; a failing industry step records one Issue and the pass goes on. The caller holds the company lock. Locks in order: the company (caller), the merged signal rows (facts, posts, contacts, then cloud after every range state row FOR SHARE), its keyword rows and any embed job it queues, every anchor row FOR SHARE then its tag rows, current fit rows (stale marks, then flag copies in service id order), the mark row. */
+/** Recomputes the company's derived state and settles the marks it read, marking fits due only when `markFits` or, by default, a mark since the last pass did not hold fits; a failing industry step records one Issue and the pass goes on. The caller holds the company lock. Locks in order: the company (caller), the merged signal rows (facts, posts, contacts, then cloud after every range state row FOR SHARE), its keyword rows, its queued and leased flow-step jobs when it ends the first pass, any embed job it queues, every anchor row FOR SHARE then its tag rows, current fit rows (stale marks, then flag copies in service id order), the mark row. */
 export async function reevaluateCompany(
   tx: Tx,
   companyId: string,

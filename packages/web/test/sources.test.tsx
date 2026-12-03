@@ -1,6 +1,13 @@
 import { describe, expect, mock, test } from "bun:test";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactElement } from "react";
 import { SourcesSection } from "../src/settings/sources/sources-section";
 import { renderWithClient, reply } from "./helpers";
 
@@ -27,6 +34,24 @@ const source = (overrides: Record<string, unknown> = {}) => ({
   pendingRun: null,
   ...overrides,
 });
+
+const COMPANY_ID = "0b8f5f0a-2c1e-4c55-8d1c-6c0a1f6f7a01";
+const MANUAL = source({ name: "Manual", kind: "manual", enabled: true, weight: 1, recentAdds: [] });
+const RECENT_ADD = {
+  id: "9d2a7c11-5e0b-4a37-b0c4-3e7d1a9c2b22",
+  domain: "acme-tools.io",
+  at: new Date().toISOString(),
+  by: { id: "3a6e9b44-7d10-4f5b-a8e2-5c1b0d4e6f33", name: "Ahmed" },
+  outcome: "added",
+  companyId: COMPANY_ID,
+};
+
+/** Renders `ui` inside a router, for panels that link to leads. */
+function renderInRouter(ui: ReactElement, fake: object) {
+  const root = createRootRoute({ component: () => ui });
+  const router = createRouter({ routeTree: root, history: createMemoryHistory() });
+  return renderWithClient(<RouterProvider router={router} />, fake);
+}
 
 const RANKING = {
   regions: { europe: 1, us_canada: 1, remote: 1, other: 1, unknown: 1 },
@@ -691,7 +716,7 @@ describe("sources section", () => {
   });
 
   test("the Manual source row has no switch, Run now or Delete", async () => {
-    const fake = fakeSources(() => [source({ name: "Manual", kind: "manual" })]);
+    const fake = fakeSources(() => [MANUAL]);
     renderWithClient(<SourcesSection />, fake);
 
     const row = await rowOf("Manual");
@@ -700,6 +725,31 @@ describe("sources section", () => {
     expect(screen.queryByLabelText("Enabled Manual")).toBeNull();
     expect(screen.queryByLabelText("Run Manual now")).toBeNull();
     expect(screen.queryByLabelText("Delete Manual")).toBeNull();
+  });
+
+  test("the Manual row opens Add company and refreshes the list after an add", async () => {
+    let adds: unknown[] = [];
+    const post = mock(async () => {
+      adds = [RECENT_ADD];
+      return reply(201, { companyId: COMPANY_ID, runId: ID });
+    });
+    const base = fakeSources(() => [{ ...MANUAL, recentAdds: adds }]);
+    const companies = { $post: post };
+    const fake = {
+      ...base,
+      sources: { ...base.sources, ":id": { ...base.sources[":id"], companies } },
+    };
+    renderInRouter(<SourcesSection />, fake);
+    const user = userEvent.setup();
+
+    await user.click((await rowOf("Manual")).getByRole("button", { name: "Open Manual" }));
+    const form = within(await screen.findByRole("form", { name: "Add company" }));
+    await user.type(form.getByLabelText("Domain"), "acme-tools.io");
+    await user.click(form.getByRole("button", { name: "Add company" }));
+
+    const recent = await screen.findByRole("list", { name: "Recent adds" });
+    expect(within(recent).getByText("acme-tools.io")).toBeTruthy();
+    expect(fake.sources.$get).toHaveBeenCalledTimes(2);
   });
 
   test("Cancel closes the Add source dialog without posting", async () => {

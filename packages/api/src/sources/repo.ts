@@ -136,7 +136,8 @@ async function toViews(db: Db, rows: SourceRow[]): Promise<SourceView[]> {
       filterVersion: row.filterVersion,
       intervalMinutes: row.intervalMinutes,
       maxNewPerRun: row.maxNewPerRun,
-      enabled: row.enabled,
+      // The Manual source has no switch: it is always on.
+      enabled: row.enabled || row.kind === "manual",
       weight: row.weight,
       lastRun: run
         ? {
