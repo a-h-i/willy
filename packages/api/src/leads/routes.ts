@@ -7,10 +7,9 @@ import {
   LeadStatusSchema,
   LeadSummarySchema,
   OlderIncludeSchema,
-  READY_FILTER_MAX,
+  ReadyQuerySchema,
   RequalifyResultSchema,
   ServiceSlugSchema,
-  SourceIdSchema,
   TransitionRequestSchema,
   TransitionSchema,
 } from "@willy/shared";
@@ -52,26 +51,8 @@ const body = <T extends z.ZodType>(schema: T) => ({
 const ParamsSchema = z.object({ companyId: z.uuid() });
 const notFound = json("Lead or service not found", ErrorSchema);
 
-const SearchQuerySchema = z.object({
-  q: z.preprocess(
-    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
-    z.string().trim().optional(),
-  ),
-});
-const BoardQuerySchema = PageQuerySchema.extend(SearchQuerySchema.shape);
-const commaList = z.string().transform((s) => s.split(",").filter((part) => part !== ""));
-const orNone = (list: string[] | undefined) => (list?.length ? list : undefined);
-const ReadyFilterSchema = z.object({
-  services: commaList
-    .pipe(z.array(ServiceSlugSchema).max(READY_FILTER_MAX))
-    .transform(orNone)
-    .optional(),
-  sources: commaList
-    .pipe(z.array(SourceIdSchema).max(READY_FILTER_MAX))
-    .transform(orNone)
-    .optional(),
-});
-const ReadyQuerySchema = BoardQuerySchema.extend(ReadyFilterSchema.shape);
+const BoardQuerySchema = PageQuerySchema.extend({ q: ReadyQuerySchema.shape.q });
+const ReadyPageQuerySchema = PageQuerySchema.extend(ReadyQuerySchema.shape);
 const OlderQuerySchema = BoardQuerySchema.extend({
   include: z
     .string()
@@ -79,10 +60,7 @@ const OlderQuerySchema = BoardQuerySchema.extend({
     .pipe(z.array(OlderIncludeSchema))
     .default([]),
 });
-const SummaryQuerySchema = SearchQuerySchema.extend({
-  ...ReadyFilterSchema.shape,
-  since: cursorDatetime.optional(),
-});
+const SummaryQuerySchema = ReadyQuerySchema.extend({ since: cursorDatetime.optional() });
 
 const boardRoute = <P extends string, Q extends typeof BoardQuerySchema>(
   path: P,
@@ -95,7 +73,11 @@ const boardRoute = <P extends string, Q extends typeof BoardQuerySchema>(
     request: { query },
     responses: { 200: json(description, LeadCardPageSchema), 400: invalidRequestResponse },
   });
-const readyRoute = boardRoute("/leads/ready", "Ready leads, best score first", ReadyQuerySchema);
+const readyRoute = boardRoute(
+  "/leads/ready",
+  "Ready leads, best score first",
+  ReadyPageQuerySchema,
+);
 const contactedRoute = boardRoute(
   "/leads/contacted",
   "Contacted leads, newest change first",

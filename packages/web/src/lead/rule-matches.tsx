@@ -1,7 +1,8 @@
-import type {
-  SnapshotRuleMatchView,
-  SnapshotRuleMissView,
-  SnapshotRuleSignal,
+import {
+  ruleMissText,
+  type SnapshotRuleMatchView,
+  type SnapshotRuleMissView,
+  type SnapshotRuleSignal,
 } from "@willy/shared";
 import { Check, Clock, X } from "lucide-react";
 import { EvidenceChip } from "./evidence-chip";
@@ -90,20 +91,6 @@ function MatchItem({ match, ...chips }: { match: SnapshotRuleMatchView } & ChipP
   );
 }
 
-function missText(miss: SnapshotRuleMissView): string {
-  const { reason } = miss;
-  if (reason.kind === "pending") return `not checked yet · waiting on ${reason.steps.join(", ")}`;
-  if (miss.disqualify)
-    return reason.kind === "fact" && !reason.known
-      ? "fact unknown · not triggered · disqualifies"
-      : "not triggered · disqualifies";
-  const lost = `no match · 0 of ${miss.points} points`;
-  if (reason.kind === "short") return `${lost} · found ${reason.found} of ${reason.needed}`;
-  if (reason.kind === "present") return `${lost} · present, expected absent`;
-  if (reason.kind === "fact") return `${lost} · ${reason.known ? "fact is false" : "fact unknown"}`;
-  return lost;
-}
-
 function MissItem({ miss, ...chips }: { miss: SnapshotRuleMissView } & ChipProps) {
   const pending = miss.reason.kind === "pending";
   const notFired = miss.disqualify && !pending;
@@ -118,7 +105,7 @@ function MissItem({ miss, ...chips }: { miss: SnapshotRuleMissView } & ChipProps
         className={pending || notFired ? "text-ink-muted" : "text-danger-text"}
       />
       <code className="font-mono text-evidence">{miss.label}</code>
-      <span className="text-caption text-ink-muted">{missText(miss)}</span>
+      <span className="text-caption text-ink-muted">{ruleMissText(miss)}</span>
       <SignalChips ruleId={miss.ruleId} signals={signals} {...chips} />
     </li>
   );

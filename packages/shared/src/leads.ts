@@ -6,6 +6,7 @@ import { KeywordOriginSchema } from "./industries";
 import { LeadStatusSchema, LifecycleSegmentSchema, VerdictSchema } from "./lifecycle";
 import { numberBetween } from "./numbers";
 import { pageSchema } from "./pagination";
+import { ServiceSlugSchema } from "./services";
 import { EnrichStepSchema, PageKindSchema, SignalSchema } from "./signals";
 import { CompanyDetailSchema } from "./views";
 
@@ -316,6 +317,35 @@ export const READY_FILTER_MAX = 50;
 
 /** A source id in the Ready filter. */
 export const SourceIdSchema = z.uuid();
+
+const commaList = z.string().transform((s) => s.split(",").filter((part) => part !== ""));
+const orNone = (list: string[] | undefined) => (list?.length ? list : undefined);
+
+/** The Ready board's search and filters, as they travel in a query string. */
+export const ReadyQuerySchema = z.object({
+  q: z.preprocess(
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    z.string().trim().optional(),
+  ),
+  services: commaList
+    .pipe(z.array(ServiceSlugSchema).max(READY_FILTER_MAX))
+    .transform(orNone)
+    .optional(),
+  sources: commaList
+    .pipe(z.array(SourceIdSchema).max(READY_FILTER_MAX))
+    .transform(orNone)
+    .optional(),
+});
+export type ReadyQuery = z.infer<typeof ReadyQuerySchema>;
+
+/** The query-string text of a Ready query, with only the keys that are set. */
+export function readyQueryString(query: ReadyQuery): string {
+  const params = new URLSearchParams();
+  if (query.q) params.set("q", query.q);
+  if (query.services?.length) params.set("services", query.services.join(","));
+  if (query.sources?.length) params.set("sources", query.sources.join(","));
+  return params.toString();
+}
 
 export const OlderIncludeSchema = z.enum(["rejections", "disqualified", "fitting"]);
 export type OlderInclude = z.infer<typeof OlderIncludeSchema>;

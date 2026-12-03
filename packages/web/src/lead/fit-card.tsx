@@ -4,6 +4,7 @@ import {
   citationLabels,
   type FitSnapshotView,
   type FitTrigger,
+  fitVerdict,
   type LeadDetail,
   type LeadFit,
   ratingCounts,
@@ -66,13 +67,6 @@ function chipsByOwner(fit: FitSnapshotView) {
     .map((s) => ({ text: s.text, chips: own(s.citations) }));
   const disqualifiers = fit.disqualifiers.map((d) => ({ ...d, chips: own(d.citations) }));
   return { claims, disqualifiers };
-}
-
-function fitCaption(fit: FitSnapshotView, rulesPass: boolean, ranks: boolean, cutoff: number) {
-  if (!rulesPass) return "rules no longer pass";
-  if (fit.disqualifiers.some((d) => d.counts)) return "LLM disqualified";
-  if (!ranks) return "not ranked";
-  return fit.adjustedScore >= cutoff ? `ready · cutoff ${cutoff}` : `below cutoff ${cutoff}`;
 }
 
 function pastCaption(fit: FitSnapshotView) {
@@ -295,7 +289,7 @@ export function FitCard({
       badge={fit.score}
       caption={
         current
-          ? fitCaption(fit, service.rulesPass, service.ranks, lead.qualifyCutoff)
+          ? fitVerdict(fit, service.rulesPass, service.ranks, lead.qualifyCutoff)
           : pastCaption(fit)
       }
       open={open}

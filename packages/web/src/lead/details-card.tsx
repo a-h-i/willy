@@ -1,10 +1,9 @@
-import type { LeadDetail, Region } from "@willy/shared";
+import { formatCount, type LeadDetail, type Region } from "@willy/shared";
 import { shortDate } from "../format";
 import { ClampedText } from "../ui/clamped-text";
 import { ExternalLink } from "../ui/external-link";
 import { FolderCard } from "../ui/folder-card";
 import { IndustrySection } from "./industry-chips";
-import { formatCount } from "./signal-render";
 
 const REGION_WORDS: Record<Region, string> = {
   europe: "Europe",

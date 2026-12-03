@@ -1,9 +1,8 @@
 import * as Collapsible from "@radix-ui/react-collapsible";
-import type { CitationView } from "@willy/shared";
+import { type CitationView, renderSignalValue, SIGNAL_LABELS } from "@willy/shared";
 import { isHttpUrl, shortDate } from "../format";
 import { Button } from "../ui/button";
 import { ExternalLink } from "../ui/external-link";
-import { renderSignalValue, SIGNAL_LABELS } from "./signal-render";
 
 type Parts = {
   key: string;

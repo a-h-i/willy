@@ -1,0 +1,27 @@
+import { expect, test } from "bun:test";
+import { fitVerdict, ruleMissText } from "../src/lead-text";
+
+test("a rule miss reads as the Lead page shows it", () => {
+  expect(
+    ruleMissText({
+      points: 10,
+      disqualify: false,
+      reason: { kind: "short", needed: 3, found: 1, signals: [] },
+    }),
+  ).toBe("no match · 0 of 10 points · found 1 of 3");
+  expect(
+    ruleMissText({ points: null, disqualify: true, reason: { kind: "fact", known: false } }),
+  ).toBe("fact unknown · not triggered · disqualifies");
+});
+
+test("a fit verdict reads as the fit card shows it", () => {
+  expect(fitVerdict({ disqualifiers: [], adjustedScore: 72 }, true, true, 50)).toBe(
+    "ready · cutoff 50",
+  );
+  expect(fitVerdict({ disqualifiers: [], adjustedScore: 40 }, true, true, 50)).toBe(
+    "below cutoff 50",
+  );
+  expect(fitVerdict({ disqualifiers: [], adjustedScore: 72 }, false, true, 50)).toBe(
+    "rules no longer pass",
+  );
+});

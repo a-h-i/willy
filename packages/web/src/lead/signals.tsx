@@ -1,5 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
-import type { CompanyDetail, Signal } from "@willy/shared";
+import {
+  type CompanyDetail,
+  providerLabel,
+  renderSignalValue,
+  SIGNAL_LABELS,
+  type Signal,
+} from "@willy/shared";
 import { useState } from "react";
 import { guarded } from "../api";
 import { useClient } from "../client-context";
@@ -7,7 +13,6 @@ import { shortDate } from "../format";
 import { Button } from "../ui/button";
 import { Card } from "../ui/card";
 import { ExternalLink } from "../ui/external-link";
-import { providerLabel, renderSignalValue, SIGNAL_LABELS } from "./signal-render";
 
 const CAPTION = "text-caption text-ink-muted";
 const GROUP =
