@@ -35,6 +35,8 @@ const t = new Date("2026-12-01T10:00:00.000Z");
 const MINUTE = 60_000;
 const HOUR = 3_600_000;
 const at = (ms: number) => new Date(t.getTime() + ms);
+/** Seeding 51 enriched companies runs about 550 sequential queries: 2.2 s idle, past bun's 5 s default under load. */
+const SEEDING_51_COMPANIES_MS = 30_000;
 const LLM_CAPS = ["llm:ollama:qwen3:32b", "job:qualify_fit"];
 const ctx = { logger: silentLogger, issues: noIssues, afterCommit: () => {} };
 
@@ -492,25 +494,29 @@ describe("stale fits", () => {
     expect((await currentFit(loman.id))?.staleAt).toBeNull();
   });
 
-  test("51 stale prospects do not keep a newly enriched lead from its first fit", async () => {
-    const stale: Company[] = [];
-    for (let i = 0; i < 51; i++) {
-      const c = await enrichedCompany(`a${String(i).padStart(2, "0")}.example`);
-      await fitted(c.id, mail, at(-HOUR));
-      await db
-        .update(fits)
-        .set({ staleAt: at(-30 * MINUTE) })
-        .where(eq(fits.companyId, c.id));
-      stale.push(c);
-    }
-    const newcomer = await enrichedCompany("zz.example");
+  test(
+    "51 stale prospects do not keep a newly enriched lead from its first fit",
+    async () => {
+      const stale: Company[] = [];
+      for (let i = 0; i < 51; i++) {
+        const c = await enrichedCompany(`a${String(i).padStart(2, "0")}.example`);
+        await fitted(c.id, mail, at(-HOUR));
+        await db
+          .update(fits)
+          .set({ staleAt: at(-30 * MINUTE) })
+          .where(eq(fits.companyId, c.id));
+        stale.push(c);
+      }
+      const newcomer = await enrichedCompany("zz.example");
 
-    expect(await sweep(t, 50)).toBe(50);
-    expect(await queuedFor()).not.toContain(newcomer.id);
-    expect(await sweep(at(MINUTE), 50)).toBe(2);
+      expect(await sweep(t, 50)).toBe(50);
+      expect(await queuedFor()).not.toContain(newcomer.id);
+      expect(await sweep(at(MINUTE), 50)).toBe(2);
 
-    const queued = await queuedFor();
-    expect(queued).toContain(newcomer.id);
-    expect(queued).toContain(stale[50]?.id as string);
-  });
+      const queued = await queuedFor();
+      expect(queued).toContain(newcomer.id);
+      expect(queued).toContain(stale[50]?.id as string);
+    },
+    SEEDING_51_COMPANIES_MS,
+  );
 });
