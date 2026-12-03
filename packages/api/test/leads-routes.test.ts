@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import {
+  type FitHistoryPage,
   type LeadCardPage,
   type LeadDetail,
   type RequalifyResult,
@@ -123,6 +124,16 @@ describe("lead routes", () => {
     await fit(good.id, svc, 80);
     const detail = await get<LeadDetail>(`/leads/${good.id}`);
     expect(detail.fits[0]?.serviceSlug).toBe("web");
+  });
+
+  test("a service's fit history returns its fits and refuses a bad page size", async () => {
+    const svc = await service("web");
+    const c = await company("loman.example");
+    await fit(c.id, svc, 80);
+    const page = await get<FitHistoryPage>(`/leads/${c.id}/fits/web?limit=1`);
+    expect(page).toMatchObject({ total: 1, offset: 0, items: [{ serviceSlug: "web", score: 80 }] });
+    expect((await send("GET", `/leads/${c.id}/fits/web?limit=0`)).status).toBe(400);
+    expect((await send("GET", `/leads/${c.id}/fits/nothing`)).status).toBe(404);
   });
 
   test("lead detail carries the status time and whether a user acted", async () => {

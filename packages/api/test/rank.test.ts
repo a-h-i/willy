@@ -1,7 +1,22 @@
-import { describe, expect, test } from "bun:test";
-import { type FitSnapshot, RankingWeightsSchema } from "@willy/shared";
+import { beforeEach, describe, expect, test } from "bun:test";
+import { type FitSnapshot, RankingWeightsSchema, type Signal, signalKey } from "@willy/shared";
+import { desc, eq } from "drizzle-orm";
+import type { Db } from "../src/db/client";
+import { companies, fits, services, signalFirstSeen, signals } from "../src/db/schema";
+import { setFlag } from "../src/leads/actions";
+import { assessCompany } from "../src/leads/assess";
 import type { FitRow, RuleResult } from "../src/leads/rank";
-import { type FitState, fitState, freshness, rankLead, willyVerdict } from "../src/leads/rank";
+import {
+  citationState,
+  type FitState,
+  fitState,
+  freshness,
+  rankLead,
+  willyVerdict,
+} from "../src/leads/rank";
+import { refreshLead } from "../src/leads/refresh";
+import { evaluateCompany } from "../src/rules/evaluate";
+import { ACTIVATED, insertFit, resetDb, testDb } from "./helpers";
 
 const now = new Date("2026-12-01T10:00:00Z");
 const DAY = 86_400_000;
@@ -192,6 +207,26 @@ describe("fitState", () => {
   });
 });
 
+describe("citationState", () => {
+  test("a flagged key the fit does not cite changes nothing", () => {
+    const f = fit("s1", { score: 72 }, ["tech:a", "tech:b"]);
+    expect(citationState(f, new Set(["tech:rule-only"]))).toEqual({
+      adjustedScore: 72,
+      citationsHeld: 2,
+      citationsTotal: 2,
+    });
+  });
+
+  test("a flagged cited key lowers the adjusted score", () => {
+    const f = fit("s1", { score: 72 }, ["tech:a", "tech:b"]);
+    expect(citationState(f, new Set(["tech:a"]))).toEqual({
+      adjustedScore: 36,
+      citationsHeld: 1,
+      citationsTotal: 2,
+    });
+  });
+});
+
 describe("rankLead", () => {
   const base = {
     sources: [],
@@ -364,5 +399,108 @@ describe("willyVerdict", () => {
     });
     const low = state("s2", { adjustedScore: 10 });
     expect(willyVerdict([ok("s1"), ok("s2")], [dq, low], cutoff).reason).toBe("below_cutoff");
+  });
+});
+
+describe("the lead score reads the latest snapshot's flags", () => {
+  let db: Db;
+  const MX: Signal = {
+    step: "dns",
+    type: "mx_provider",
+    value: { provider: "Google" },
+    url: "https://loman.example",
+    strength: "medium",
+    observedAt: now.toISOString(),
+  };
+  const TECH: Signal = {
+    step: "http",
+    type: "tech",
+    value: { name: "Rails" },
+    url: "https://loman.example",
+    strength: "weak",
+    observedAt: now.toISOString(),
+  };
+  const KEYS = [signalKey(MX), signalKey(TECH)];
+
+  beforeEach(async () => {
+    db = await testDb();
+    await resetDb(db);
+  });
+
+  async function setup() {
+    const [service] = await db
+      .insert(services)
+      .values({
+        slug: "web",
+        name: "Web",
+        pitch: "p",
+        ...ACTIVATED,
+        rules: [
+          {
+            id: "mx",
+            label: "Google mail",
+            kind: "signal",
+            filter: 's.type == "mx_provider"',
+            test: { op: "exists" },
+            effect: { points: 30 },
+          },
+        ],
+        llmThreshold: 0,
+      })
+      .returning();
+    const [company] = await db
+      .insert(companies)
+      .values({ domain: "loman.example", name: "Loman" })
+      .returning();
+    if (!service || !company) throw new Error("fixture not created");
+    await db.insert(signals).values(
+      [MX, TECH].map((s) => ({
+        companyId: company.id,
+        step: s.step,
+        type: s.type,
+        value: s.value,
+        url: s.url,
+        strength: s.strength,
+        observedAt: now,
+        key: signalKey(s),
+      })),
+    );
+    await db
+      .insert(signalFirstSeen)
+      .values(KEYS.map((key) => ({ companyId: company.id, key, firstSeenAt: now })));
+    await db.transaction((tx) => evaluateCompany(tx, company.id, now, "signals"));
+    await insertFit(db, {
+      companyId: company.id,
+      serviceId: service.id,
+      score: 80,
+      rationale: [{ text: "Stack fits", citationKeys: KEYS }],
+      createdAt: now,
+    });
+    await db.transaction((tx) => refreshLead(tx, company.id, now));
+    return company.id;
+  }
+
+  async function expectScoreFromLatestSnapshot(companyId: string) {
+    const [latest] = await db
+      .select()
+      .from(fits)
+      .where(eq(fits.companyId, companyId))
+      .orderBy(desc(fits.seq))
+      .limit(1);
+    if (!latest) throw new Error("no fit");
+    const expected = citationState(latest, new Set(latest.snapshot.flagged)).adjustedScore;
+    const lead = await assessCompany(db, companyId, now);
+    expect(lead?.breakdown.find((f) => f.name === "fit")?.value).toBe(expected);
+    expect(lead?.score).toBe(Math.round(expected * 10) / 10);
+    return expected;
+  }
+
+  test("the lead's score equals the score computed from the latest snapshot's flags", async () => {
+    const companyId = await setup();
+    expect(await expectScoreFromLatestSnapshot(companyId)).toBe(80);
+    await setFlag(db, companyId, KEYS[1] as string, true, now);
+    expect(await expectScoreFromLatestSnapshot(companyId)).toBe(40);
+    await setFlag(db, companyId, KEYS[1] as string, false, now);
+    expect(await expectScoreFromLatestSnapshot(companyId)).toBe(80);
   });
 });

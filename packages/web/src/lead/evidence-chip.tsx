@@ -14,7 +14,6 @@ type Parts = {
   dateWord: string;
   flagKey: string | null;
   flagged: boolean;
-  gone: boolean;
   flagName: string;
 };
 
@@ -37,7 +36,6 @@ function partsOf(label: string, c: CitationView): Parts {
       dateWord: "fetched",
       flagKey: null,
       flagged: false,
-      gone: false,
       flagName: "",
     };
   }
@@ -51,7 +49,6 @@ function partsOf(label: string, c: CitationView): Parts {
     dateWord: "first seen",
     flagKey: c.key,
     flagged: c.flagged,
-    gone: c.seen === "no_longer_seen",
     flagName: `Flag ${SIGNAL_LABELS[c.signal.type]} ${value} as wrong`,
   };
 }
@@ -89,9 +86,6 @@ export function EvidenceChip({
         <span className="shrink-0 text-ink-muted">{p.key}</span>
         <span className="truncate">{p.value}</span>
         {p.flagged && <span className="sr-only">flagged</span>}
-        {p.gone && (
-          <span className="shrink-0 font-sans text-caption text-ink-muted">no longer seen</span>
-        )}
       </Collapsible.Trigger>
       <Collapsible.Content className="mt-2 flex max-w-lg flex-col gap-2 rounded-md bg-sunken px-4 py-3">
         {p.raw && (

@@ -36,29 +36,53 @@ export const signalCitation = (overrides: Record<string, unknown> = {}) => ({
   key: "hosting:vercel",
   signal: hosting,
   firstSeenAt: AT,
-  seen: "current",
   flagged: false,
   ...overrides,
 });
 
-export const fit = (overrides: Record<string, unknown> = {}) => ({
-  serviceSlug: "devops",
-  serviceName: "DevOps",
-  score: 80,
-  adjustedScore: 80,
-  citationsHeld: 2,
-  citationsTotal: 3,
-  rationale: [{ text: "Hosts on Vercel.", citations: [signalCitation()], uncited: false }],
-  disqualifiers: [],
-  ratings: null,
-  rulesPass: true,
-  ranks: true,
-  model: "qwen3",
-  promptVersion: "1",
-  createdAt: AT,
-  history: 2,
-  ...overrides,
-});
+/** A lead's fit for one service; `rulesPass`, `ranks`, the service and `history` go on the entry, the rest on its latest fit. */
+export const fit = (overrides: Record<string, unknown> = {}) => {
+  const {
+    serviceSlug = "devops",
+    serviceName = "DevOps",
+    rulesPass = true,
+    ranks = true,
+    history = 2,
+    ...rest
+  } = overrides;
+  return {
+    serviceSlug,
+    serviceName,
+    total: (history as number) + 1,
+    rulesPass,
+    ranks,
+    latest: {
+      id: crypto.randomUUID(),
+      seq: 1,
+      serviceSlug,
+      serviceName,
+      createdAt: AT,
+      trigger: "first",
+      score: 80,
+      adjustedScore: 80,
+      citationsHeld: 2,
+      citationsTotal: 3,
+      rationale: [{ text: "Hosts on Vercel.", citations: [signalCitation()], uncited: false }],
+      disqualifiers: [],
+      ratings: null,
+      rules: null,
+      ruleScore: 30,
+      contactedAt: [],
+      model: "qwen3",
+      lane: "local_llm",
+      promptVersion: "1",
+      promptHash: "0000000000000000",
+      workerBuild: "0.1.0",
+      apiBuild: "0.1.0",
+      ...rest,
+    },
+  };
+};
 
 export const detail = (overrides: Record<string, unknown> = {}) => ({
   company: {

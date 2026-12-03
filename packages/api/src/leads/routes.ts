@@ -1,5 +1,6 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import {
+  FitHistoryPageSchema,
   FlagCountsSchema,
   LeadCardPageSchema,
   LeadDetailSchema,
@@ -33,6 +34,7 @@ import {
   StatusConflictError,
   UnknownServiceError,
 } from "./errors";
+import { fitHistory } from "./fit-history";
 import { transitionLead } from "./lifecycle";
 import { leadSummary, listContacted, listInTalks, listOlder, listReady } from "./lists";
 import { getLead } from "./read";
@@ -121,6 +123,23 @@ const detailRoute = createRoute({
   request: { params: ParamsSchema },
   responses: {
     200: json("One lead", LeadDetailSchema),
+    400: invalidRequestResponse,
+    404: notFound,
+  },
+});
+
+const FitHistoryParamsSchema = ParamsSchema.extend({ serviceSlug: ServiceSlugSchema });
+const FitHistoryQuerySchema = z.object({
+  offset: z.coerce.number().int().min(0).default(0),
+  limit: z.coerce.number().int().min(1).max(20).default(20),
+});
+
+const fitHistoryRoute = createRoute({
+  method: "get",
+  path: "/leads/{companyId}/fits/{serviceSlug}",
+  request: { params: FitHistoryParamsSchema, query: FitHistoryQuerySchema },
+  responses: {
+    200: json("A service's fits, newest first", FitHistoryPageSchema),
     400: invalidRequestResponse,
     404: notFound,
   },
@@ -223,6 +242,13 @@ export function leadRoutes(db: Db, now: () => Date = () => new Date()) {
     .openapi(detailRoute, async (c) => {
       const lead = await getLead(db, c.req.valid("param").companyId, now());
       return lead ? c.json(lead, 200) : c.json({ error: "not_found" }, 404);
+    })
+
+    .openapi(fitHistoryRoute, async (c) => {
+      const { companyId, serviceSlug } = c.req.valid("param");
+      const { offset, limit } = c.req.valid("query");
+      const page = await fitHistory(db, companyId, serviceSlug, offset, limit);
+      return page ? c.json(page, 200) : c.json({ error: "not_found" }, 404);
     })
 
     .openapi(transitionRoute, async (c) => {

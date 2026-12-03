@@ -275,18 +275,6 @@ describe("evidence", () => {
     ).toBeTruthy();
   });
 
-  test("a citation no longer seen says so", async () => {
-    const gone = signalCitation({ seen: "no_longer_seen" });
-    renderLead(
-      fakeLead([
-        detail({ fits: [fit({ rationale: [{ text: "x", citations: [gone], uncited: false }] })] }),
-      ]),
-    );
-    const ev = await evidence();
-    await userEvent.setup().click(ev.getByRole("button", { name: /^s1 Hosting/ }));
-    expect(ev.getAllByText("no longer seen").length).toBeGreaterThan(0);
-  });
-
   test("a page citation has no wrong? and shows its excerpt and fetched date", async () => {
     renderLead(fakeLead([detail({ fits: [fit({ rationale: [twoSentences[1]] })] })]));
     const ev = await evidence();

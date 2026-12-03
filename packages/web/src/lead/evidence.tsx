@@ -3,8 +3,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   type CitationView,
   citationLabels,
-  type FitView,
   type LeadDetail,
+  type LeadFit,
   type RequalifyResult,
   type RuleMatchView,
   type RuleMissView,
@@ -22,6 +22,18 @@ import { EvidenceChip } from "./evidence-chip";
 import { SKIP_REASONS } from "./signal-render";
 
 type Flag = (key: string, flagged: boolean) => void;
+
+/** A service's current fit with its live standing, flattened for rendering. */
+type FitView = LeadFit["latest"] & { rulesPass: boolean; ranks: boolean; history: number };
+
+const fitViewOf = (f: LeadFit): FitView => ({
+  ...f.latest,
+  serviceSlug: f.serviceSlug,
+  serviceName: f.serviceName,
+  rulesPass: f.rulesPass,
+  ranks: f.ranks,
+  history: f.total - 1,
+});
 
 const keyOf = (c: CitationView) => (c.source === "page" ? `page:${c.url}` : c.key);
 
@@ -171,7 +183,6 @@ function SignalChips({
           key: s.key,
           signal: s.signal,
           firstSeenAt: s.firstSeenAt,
-          seen: "current",
           flagged: s.flagged,
         }}
         open={openChips.has(id)}
@@ -405,7 +416,8 @@ export function Evidence({ lead, cite }: { lead: LeadDetail; cite?: string }) {
     setScrollTo(null);
   }, [scrollTo]);
 
-  const topFit = lead.fits.find((f) => f.serviceSlug === topSlug);
+  const fitViews = lead.fits.map(fitViewOf);
+  const topFit = fitViews.find((f) => f.serviceSlug === topSlug);
   // biome-ignore lint/correctness/useExhaustiveDependencies: reveal only sets state
   useEffect(() => {
     if (!cite || !topFit || handledCite.current === cite) return;
@@ -449,7 +461,7 @@ export function Evidence({ lead, cite }: { lead: LeadDetail; cite?: string }) {
         </p>
       )}
       <div className="flex flex-col gap-2">
-        {lead.fits.map((fit) => {
+        {fitViews.map((fit) => {
           const labels = labelsOf(fit);
           const evaluation = evaluationOf(fit.serviceSlug);
           const { claims, disqualifiers } = chipsByOwner(fit);

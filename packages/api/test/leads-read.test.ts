@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { type Rule, type Service, type Signal, signalKey } from "@willy/shared";
+import { type FitSnapshot, type Rule, type Service, type Signal, signalKey } from "@willy/shared";
 import { and, eq, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import {
@@ -15,6 +15,7 @@ import {
   signalFlags,
   signals,
 } from "../src/db/schema";
+import { setFlag } from "../src/leads/actions";
 import { getLead, leadContext } from "../src/leads/read";
 import { refreshLead } from "../src/leads/refresh";
 import { evaluateCompany, evaluationInputs } from "../src/rules/evaluate";
@@ -148,20 +149,25 @@ async function insertFit(
   companyId: string,
   serviceId: string,
   over: Partial<Omit<typeof fits.$inferInsert, "snapshot">> = {},
+  snap: Partial<FitSnapshot> = {},
 ) {
-  const row = await fixtureFit(db, {
-    companyId,
-    serviceId,
-    score: 80,
-    rationale: [{ text: "Runs on Google mail", citationKeys: [MX_KEY] }],
-    disqualifiers: [],
-    citations: [snapshot(MX)],
-    ruleScore: 30,
-    model: "qwen3:32b",
-    promptVersion: "qualify-v1",
-    createdAt: now,
-    ...over,
-  });
+  const row = await fixtureFit(
+    db,
+    {
+      companyId,
+      serviceId,
+      score: 80,
+      rationale: [{ text: "Runs on Google mail", citationKeys: [MX_KEY] }],
+      disqualifiers: [],
+      citations: [snapshot(MX)],
+      ruleScore: 30,
+      model: "qwen3:32b",
+      promptVersion: "qualify-v1",
+      createdAt: now,
+      ...over,
+    },
+    snap,
+  );
   await db.transaction((tx) => refreshLead(tx, companyId, now));
   return row;
 }
@@ -271,9 +277,7 @@ describe("getLead", () => {
       citations: [snapshot(MX), snapshot(JOB)],
     });
     expect((await freshnessOf(c.id))?.value).toBe(1);
-    await db
-      .insert(signalFlags)
-      .values({ companyId: c.id, signalKey: signalKey(JOB), signalType: "job_post" });
+    await setFlag(db, c.id, signalKey(JOB), true, now);
     expect((await freshnessOf(c.id))?.value).toBe(0.5);
   });
 
@@ -386,17 +390,23 @@ describe("getLead", () => {
       ...extra.map((signal) => ({ signal })),
     ]);
     const keys = [MX, ...extra].map(signalKey);
-    await insertFit(c.id, svc, {
-      score: 72,
-      rationale: [{ text: "Stack fits", citationKeys: keys }],
-      citations: [MX, ...extra].map(snapshot),
-    });
-    await db
-      .insert(signalFlags)
-      .values({ companyId: c.id, signalKey: keys[1] as string, signalType: "tech" });
+    await insertFit(
+      c.id,
+      svc,
+      {
+        score: 72,
+        rationale: [{ text: "Stack fits", citationKeys: keys }],
+        citations: [MX, ...extra].map(snapshot),
+      },
+      { flagged: [keys[1] as string] },
+    );
     const lead = await getLead(db, c.id, now);
     expect(lead?.breakdown[0]?.reason).toBe("72 × 2 of 3 citations hold");
-    expect(lead?.fits[0]).toMatchObject({ citationsHeld: 2, citationsTotal: 3, adjustedScore: 48 });
+    expect(lead?.fits[0]?.latest).toMatchObject({
+      citationsHeld: 2,
+      citationsTotal: 3,
+      adjustedScore: 48,
+    });
   });
 
   test("the lead's fit view lists each target with its level", async () => {
@@ -408,7 +418,7 @@ describe("getLead", () => {
         { target: "Hiring salesmen", evidence: "none", citationKeys: [] },
       ],
     });
-    const fit = (await getLead(db, c.id, now))?.fits[0];
+    const fit = (await getLead(db, c.id, now))?.fits[0]?.latest;
     expect(fit?.ratings).toEqual([
       { target: "Uses Google mail", evidence: "strong" },
       { target: "Hiring salesmen", evidence: "none" },
@@ -419,7 +429,7 @@ describe("getLead", () => {
     const svc = await createService("web");
     const c = await company("loman.example");
     await insertFit(c.id, svc);
-    expect((await getLead(db, c.id, now))?.fits[0]?.ratings).toBeNull();
+    expect((await getLead(db, c.id, now))?.fits[0]?.latest.ratings).toBeNull();
   });
 
   test("a signal cited only by a rating counts as evidence for freshness", async () => {
@@ -442,17 +452,23 @@ describe("getLead", () => {
     const extra = sig({ step: "http", type: "tech", value: { name: "Rails" } });
     const c = await company("loman.example", [{ signal: MX }, { signal: extra }]);
     const pageKey = "page:https://loman.example/about";
-    await insertFit(c.id, svc, {
-      score: 60,
-      rationale: [{ text: "Stack fits", citationKeys: [MX_KEY, signalKey(extra), pageKey] }],
-      citations: [MX, extra].map(snapshot),
-    });
-    await db
-      .insert(signalFlags)
-      .values({ companyId: c.id, signalKey: MX_KEY, signalType: "mx_provider" });
+    await insertFit(
+      c.id,
+      svc,
+      {
+        score: 60,
+        rationale: [{ text: "Stack fits", citationKeys: [MX_KEY, signalKey(extra), pageKey] }],
+        citations: [MX, extra].map(snapshot),
+      },
+      { flagged: [MX_KEY] },
+    );
     const lead = await getLead(db, c.id, now);
     expect(lead?.breakdown[0]?.reason).toBe("60 × 2 of 3 citations hold");
-    expect(lead?.fits[0]).toMatchObject({ citationsHeld: 2, citationsTotal: 3, adjustedScore: 40 });
+    expect(lead?.fits[0]?.latest).toMatchObject({
+      citationsHeld: 2,
+      citationsTotal: 3,
+      adjustedScore: 40,
+    });
   });
 
   test("a disqualifier citing only a page does not disqualify (deferred)", async () => {
@@ -462,7 +478,7 @@ describe("getLead", () => {
       disqualifiers: [{ text: "In-house team", citationKeys: ["page:https://loman.example/team"] }],
     });
     const fit = (await getLead(db, c.id, now))?.fits[0];
-    expect(fit?.disqualifiers[0]?.counts).toBe(false);
+    expect(fit?.latest.disqualifiers[0]?.counts).toBe(false);
     expect(fit?.ranks).toBe(true);
   });
 
@@ -475,20 +491,19 @@ describe("getLead", () => {
     await insertFit(c.id, svc);
     await db.delete(signals).where(and(eq(signals.companyId, c.id), eq(signals.step, "dns")));
     const lead = await getLead(db, c.id, now);
-    const citation = lead?.fits[0]?.rationale[0]?.citations[0];
-    expect(citation).toMatchObject({ source: "signal", key: MX_KEY, seen: "no_longer_seen" });
-    expect(lead?.fits[0]?.citationsHeld).toBe(1);
+    const citation = lead?.fits[0]?.latest.rationale[0]?.citations[0];
+    expect(citation).toMatchObject({ source: "signal", key: MX_KEY });
+    expect(lead?.fits[0]?.latest.citationsHeld).toBe(1);
     expect((await freshnessOf(c.id))?.value).toBe(1);
   });
 
-  test("a current cited signal renders as seen with its flag", async () => {
+  test("a cited signal renders with its flag", async () => {
     const svc = await createService("web");
     const c = await company("loman.example");
     await insertFit(c.id, svc);
     const lead = await getLead(db, c.id, now);
-    expect(lead?.fits[0]?.rationale[0]?.citations[0]).toMatchObject({
+    expect(lead?.fits[0]?.latest.rationale[0]?.citations[0]).toMatchObject({
       source: "signal",
-      seen: "current",
       flagged: false,
       signal: { type: "mx_provider" },
     });
@@ -515,7 +530,7 @@ describe("getLead", () => {
         },
       ],
     });
-    const rationale = (await getLead(db, c.id, now))?.fits[0]?.rationale;
+    const rationale = (await getLead(db, c.id, now))?.fits[0]?.latest.rationale;
     expect(rationale?.[0]?.uncited).toBe(false);
     expect(rationale?.[0]?.citations.map((x) => x.source)).toEqual(["signal", "page"]);
     expect(rationale?.[1]?.uncited).toBe(true);
@@ -535,9 +550,9 @@ describe("getLead", () => {
     const lead = await getLead(db, c.id, now);
     const byService = Object.fromEntries((lead?.fits ?? []).map((f) => [f.serviceSlug, f]));
     expect(byService.alpha?.ranks).toBe(false);
-    expect(byService.alpha?.disqualifiers[0]?.counts).toBe(true);
+    expect(byService.alpha?.latest.disqualifiers[0]?.counts).toBe(true);
     expect(byService.beta?.ranks).toBe(true);
-    expect(byService.beta?.disqualifiers[0]?.counts).toBe(false);
+    expect(byService.beta?.latest.disqualifiers[0]?.counts).toBe(false);
     expect(lead?.breakdown.find((f) => f.name === "priority")?.reason).toBe("service beta");
   });
 
@@ -554,14 +569,14 @@ describe("getLead", () => {
     expect(lead?.statusReason).toBe("no_service_passes");
   });
 
-  test("superseded fits do not rank and count as history", async () => {
+  test("superseded fits do not rank and count in the total", async () => {
     const svc = await createService("web");
     const c = await company("loman.example");
     await insertFit(c.id, svc, { score: 95, supersededAt: daysAgo(2) });
     await insertFit(c.id, svc, { score: 60 });
     const lead = await getLead(db, c.id, now);
     expect(lead?.fits).toHaveLength(1);
-    expect(lead?.fits[0]).toMatchObject({ score: 60, history: 1 });
+    expect(lead?.fits[0]).toMatchObject({ total: 2, latest: { score: 60 } });
     expect(lead?.breakdown[0]?.value).toBe(60);
   });
 

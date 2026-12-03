@@ -43,6 +43,25 @@ export function citedSignalKeys(fit: FitRow): string[] {
   return citedKeys(fit).signals;
 }
 
+/** The keys a fit's snapshot lists as flagged. */
+export const flaggedOf = (fit: FitRow): Set<string> =>
+  new Set(Array.isArray(fit.snapshot?.flagged) ? fit.snapshot.flagged : []);
+
+/** The share of a fit's citations that hold against a flagged set; a flagged key that is not cited changes nothing. */
+export function citationState(
+  fit: FitRow,
+  flagged: Set<string>,
+): { adjustedScore: number; citationsHeld: number; citationsTotal: number } {
+  const { signals, pages } = citedKeys(fit);
+  const total = signals.length + pages.length;
+  const held = signals.filter((k) => !flagged.has(k)).length + pages.length;
+  return {
+    adjustedScore: total === 0 ? fit.score : (fit.score * held) / total,
+    citationsHeld: held,
+    citationsTotal: total,
+  };
+}
+
 /** A fit with its score scaled by the share of its citations that hold (pages always hold), and whether it ranks. */
 export function fitState(
   fit: FitRow,
@@ -50,18 +69,13 @@ export function fitState(
   service: { active: boolean; priorityWeight: number },
   flagged: Set<string>,
 ): FitState {
-  const { signals, pages } = citedKeys(fit);
-  const total = signals.length + pages.length;
-  const held = signals.filter((k) => !flagged.has(k)).length + pages.length;
   const llmDisqualified = fit.disqualifiers.some((d) => d.citationKeys.some((k) => !isPageKey(k)));
   const rulesPass = result?.passed ?? false;
   return {
     serviceId: fit.serviceId,
     score: fit.score,
     ruleScore: result?.score ?? fit.ruleScore,
-    adjustedScore: total === 0 ? fit.score : (fit.score * held) / total,
-    citationsHeld: held,
-    citationsTotal: total,
+    ...citationState(fit, flagged),
     rulesPass,
     llmDisqualified,
     ranks: service.active && rulesPass && !llmDisqualified,

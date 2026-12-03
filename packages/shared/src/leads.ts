@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CompanyFactsSchema, RegionSchema, TeamSizeBandSchema } from "./facts";
+import { FitTriggerSchema } from "./fit-snapshot";
 import { RatingLevelSchema } from "./fits";
 import { LeadStatusSchema, LifecycleSegmentSchema, VerdictSchema } from "./lifecycle";
 import { numberBetween } from "./numbers";
@@ -53,7 +54,6 @@ export const CitationViewSchema = z.discriminatedUnion("source", [
     key: z.string(),
     signal: SignalSchema,
     firstSeenAt: z.iso.datetime(),
-    seen: z.enum(["current", "no_longer_seen"]),
     flagged: z.boolean(),
   }),
   z.object({
@@ -66,9 +66,52 @@ export const CitationViewSchema = z.discriminatedUnion("source", [
 ]);
 export type CitationView = z.infer<typeof CitationViewSchema>;
 
-export const FitViewSchema = z.object({
+/** A rule's signal as the fit saw it; `signal` is null when the key is in neither the fit's citations nor its dossier. */
+export const SnapshotRuleSignalSchema = z.object({
+  key: z.string(),
+  signal: SignalSchema.nullable(),
+  flagged: z.boolean(),
+});
+export type SnapshotRuleSignal = z.infer<typeof SnapshotRuleSignalSchema>;
+
+export const SnapshotRuleMatchViewSchema = z.object({
+  ruleId: z.string(),
+  label: z.string(),
+  points: z.number().nullable(),
+  disqualify: z.boolean(),
+  signals: z.array(SnapshotRuleSignalSchema),
+  checked: z.array(z.object({ step: EnrichStepSchema, at: z.string() })),
+});
+export type SnapshotRuleMatchView = z.infer<typeof SnapshotRuleMatchViewSchema>;
+
+export const SnapshotRuleMissViewSchema = z.object({
+  ruleId: z.string(),
+  label: z.string(),
+  points: z.number().nullable(),
+  disqualify: z.boolean(),
+  reason: z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("none") }),
+    z.object({ kind: z.literal("fact"), known: z.boolean() }),
+    z.object({
+      kind: z.literal("short"),
+      needed: z.number(),
+      found: z.number(),
+      signals: z.array(SnapshotRuleSignalSchema),
+    }),
+    z.object({ kind: z.literal("present"), signals: z.array(SnapshotRuleSignalSchema) }),
+    z.object({ kind: z.literal("pending"), steps: z.array(EnrichStepSchema) }),
+  ]),
+});
+export type SnapshotRuleMissView = z.infer<typeof SnapshotRuleMissViewSchema>;
+
+/** One fit, rendered from its own snapshot. */
+export const FitSnapshotViewSchema = z.object({
+  id: z.uuid(),
+  seq: z.number().int(),
   serviceSlug: z.string(),
   serviceName: z.string(),
+  createdAt: z.iso.datetime(),
+  trigger: FitTriggerSchema,
   score: z.number(),
   adjustedScore: z.number(),
   citationsHeld: z.number().int(),
@@ -80,14 +123,44 @@ export const FitViewSchema = z.object({
     z.object({ text: z.string(), citations: z.array(CitationViewSchema), counts: z.boolean() }),
   ),
   ratings: z.array(z.object({ target: z.string(), evidence: RatingLevelSchema })).nullable(),
+  rules: z
+    .object({
+      score: z.number(),
+      threshold: z.number(),
+      passed: z.boolean(),
+      disqualified: z.boolean(),
+      matches: z.array(SnapshotRuleMatchViewSchema),
+      misses: z.array(SnapshotRuleMissViewSchema),
+    })
+    .nullable(),
+  ruleScore: z.number(),
+  contactedAt: z.array(z.iso.datetime()),
+  model: z.string(),
+  lane: z.enum(["local_llm", "remote_llm"]),
+  promptVersion: z.string(),
+  promptHash: z.string(),
+  workerBuild: z.string(),
+  apiBuild: z.string(),
+});
+export type FitSnapshotView = z.infer<typeof FitSnapshotViewSchema>;
+
+export const FitHistoryPageSchema = z.object({
+  total: z.number().int(),
+  offset: z.number().int(),
+  items: z.array(FitSnapshotViewSchema),
+});
+export type FitHistoryPage = z.infer<typeof FitHistoryPageSchema>;
+
+/** A service's current fit with its live standing; `total` counts every fit the service has had. */
+export const LeadFitSchema = z.object({
+  serviceSlug: z.string(),
+  serviceName: z.string(),
+  total: z.number().int(),
   rulesPass: z.boolean(),
   ranks: z.boolean(),
-  model: z.string(),
-  promptVersion: z.string(),
-  createdAt: z.iso.datetime(),
-  history: z.number().int(),
+  latest: FitSnapshotViewSchema,
 });
-export type FitView = z.infer<typeof FitViewSchema>;
+export type LeadFit = z.infer<typeof LeadFitSchema>;
 
 const RuleSignalViewSchema = z.object({
   key: z.string(),
@@ -154,7 +227,7 @@ export const LeadDetailSchema = z.object({
   topService: TopServiceSchema.nullable(),
   breakdown: z.array(FactorSchema),
   qualifyCutoff: z.number(),
-  fits: z.array(FitViewSchema),
+  fits: z.array(LeadFitSchema),
   evaluations: z.array(ServiceEvaluationViewSchema),
   flagCounts: z.record(z.string(), z.number().int()),
   activeFitJobs: z.array(z.string()),

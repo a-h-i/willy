@@ -1,14 +1,11 @@
-import {
-  type CitationView,
-  type Factor,
-  type FitView,
-  type LeadDetail,
-  type LeadStatus,
-  type RuleMatchView,
-  type RuleMissView,
-  type Signal,
-  SignalSchema,
-  type StatusReason,
+import type {
+  Factor,
+  LeadDetail,
+  LeadStatus,
+  RuleMatchView,
+  RuleMissView,
+  Signal,
+  StatusReason,
 } from "@willy/shared";
 import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { companyDetail, signalFromRow } from "../companies/detail";
@@ -27,13 +24,12 @@ import {
 } from "../db/schema";
 import type { DbOrTx } from "../jobs/queue";
 import { getLeadSettings, getRankingWeights } from "../settings/repo";
-import { assess, attachLabels, type CompanyData, loadCompanies, snapshotOf } from "./assess";
+import { assess, attachLabels, type CompanyData, loadCompanies } from "./assess";
+import { contactedFits, snapshotView } from "./fit-history";
 import { lifecycleSegments } from "./history";
 import { probablyColdSql } from "./lists";
 import { isProspect } from "./prospect";
-import { type FitRow, type FitState, isPageKey, type RuleResult } from "./rank";
-
-type ServiceRow = typeof services.$inferSelect;
+import type { RuleResult } from "./rank";
 
 export interface FeedbackContext {
   status: LeadStatus;
@@ -59,93 +55,9 @@ function statusOf(data: CompanyData): { status: LeadStatus; reason: StatusReason
   return { status: data.stored.status, reason: data.stored.reason };
 }
 
-function snapshotSignal(snap: Extract<CitationSnapshot, { source: "signal" }>): Signal {
-  return SignalSchema.parse({
-    type: snap.type,
-    step: snap.step,
-    url: snap.url,
-    observedAt: snap.observedAt,
-    strength: snap.strength,
-    evidence: snap.evidence,
-    value: snap.value,
-  });
-}
-
 interface DetailContext {
   data: CompanyData;
   current: Map<string, { signal: Signal; observedAt: Date }>;
-}
-
-function citationView(key: string, fit: FitRow, ctx: DetailContext): CitationView | undefined {
-  const snap = snapshotOf(fit, key);
-  if (isPageKey(key)) {
-    return snap?.source === "page"
-      ? {
-          source: "page",
-          url: snap.url,
-          kind: snap.kind,
-          excerpt: snap.excerpt,
-          fetchedAt: snap.fetchedAt,
-        }
-      : undefined;
-  }
-  const current = ctx.current.get(key);
-  const flagged = ctx.data.flagged.has(key);
-  if (current) {
-    const firstSeen = ctx.data.firstSeen.get(key) ?? current.observedAt;
-    return {
-      source: "signal",
-      key,
-      signal: current.signal,
-      firstSeenAt: firstSeen.toISOString(),
-      seen: "current",
-      flagged,
-    };
-  }
-  if (snap?.source !== "signal") return undefined;
-  return {
-    source: "signal",
-    key,
-    signal: snapshotSignal(snap),
-    firstSeenAt: (ctx.data.firstSeen.get(key) ?? new Date(snap.observedAt)).toISOString(),
-    seen: "no_longer_seen",
-    flagged,
-  };
-}
-
-function fitView(
-  fit: FitRow,
-  service: ServiceRow,
-  state: FitState,
-  history: number,
-  ctx: DetailContext,
-): FitView {
-  const citations = (keys: string[]) => keys.flatMap((k) => citationView(k, fit, ctx) ?? []);
-  return {
-    serviceSlug: service.slug,
-    serviceName: service.name,
-    score: fit.score,
-    adjustedScore: state.adjustedScore,
-    citationsHeld: state.citationsHeld,
-    citationsTotal: state.citationsTotal,
-    rationale: fit.rationale.map((s) => ({
-      text: s.text,
-      citations: citations(s.citationKeys),
-      uncited: s.citationKeys.length === 0,
-    })),
-    disqualifiers: fit.disqualifiers.map((d) => ({
-      text: d.text,
-      citations: citations(d.citationKeys),
-      counts: d.citationKeys.some((k) => !isPageKey(k)),
-    })),
-    ratings: fit.ratings?.map(({ target, evidence }) => ({ target, evidence })) ?? null,
-    rulesPass: state.rulesPass,
-    ranks: state.ranks,
-    model: fit.model,
-    promptVersion: fit.promptVersion,
-    createdAt: fit.createdAt.toISOString(),
-    history,
-  };
 }
 
 function ruleSignalViews(keys: string[], ctx: DetailContext) {
@@ -206,12 +118,13 @@ export async function getLead(db: Db, companyId: string, now: Date): Promise<Lea
     catalog,
     [data],
     signalRows,
-    history,
+    totals,
     flagRows,
     fitJobs,
     leadSettings,
     lifecycle,
     pitched,
+    contacted,
     [cold],
   ] = await Promise.all([
     getRankingWeights(db),
@@ -225,7 +138,7 @@ export async function getLead(db: Db, companyId: string, now: Date): Promise<Lea
     db
       .select({ serviceId: fits.serviceId, n: sql<number>`count(*)::int` })
       .from(fits)
-      .where(and(eq(fits.companyId, companyId), isNotNull(fits.supersededAt)))
+      .where(eq(fits.companyId, companyId))
       .groupBy(fits.serviceId),
     db
       .select({ type: signalFlags.signalType, n: sql<number>`count(*)::int` })
@@ -265,6 +178,7 @@ export async function getLead(db: Db, companyId: string, now: Date): Promise<Lea
         ),
       )
       .orderBy(leadTransitionServices.serviceName),
+    contactedFits(db, companyId),
     settings.then(({ probablyColdDays }) =>
       db
         .select({
@@ -290,7 +204,7 @@ export async function getLead(db: Db, companyId: string, now: Date): Promise<Lea
       ]),
     ),
   };
-  const historyOf = new Map(history.map((h) => [h.serviceId, h.n]));
+  const totalOf = new Map(totals.map((t) => [t.serviceId, t.n]));
   const bySlug = <T extends { slug: string }>(x: T, y: T) => x.slug.localeCompare(y.slug);
   const fitViews = data.fits.flatMap((fit) => {
     const service = serviceOf.get(fit.serviceId);
@@ -299,7 +213,17 @@ export async function getLead(db: Db, companyId: string, now: Date): Promise<Lea
       ? [
           {
             slug: service.slug,
-            view: fitView(fit, service, state, historyOf.get(fit.serviceId) ?? 0, ctx),
+            view: {
+              serviceSlug: service.slug,
+              serviceName: service.name,
+              total: totalOf.get(fit.serviceId) ?? 1,
+              rulesPass: state.rulesPass,
+              ranks: state.ranks,
+              latest: {
+                ...snapshotView(fit),
+                contactedAt: (contacted.get(fit.id) ?? []).map((d) => d.toISOString()),
+              },
+            },
           },
         ]
       : [];

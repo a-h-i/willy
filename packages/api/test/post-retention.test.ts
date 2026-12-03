@@ -11,6 +11,7 @@ import {
   flowResults,
   jobs,
   leads,
+  ruleResults,
   services,
   signalFirstSeen,
   signalFlags,
@@ -21,6 +22,7 @@ import { mergePosts } from "../src/flows/posts";
 import { enqueueStep } from "../src/flows/steps";
 import { noIssues } from "../src/issues/record";
 import { complete } from "../src/jobs/queue";
+import { assessCompany } from "../src/leads/assess";
 import { enqueueFit } from "../src/qualify/enqueue";
 import { sweepRules } from "../src/rules/sweep";
 import { putLeadSettings } from "../src/settings/repo";
@@ -238,6 +240,53 @@ describe("post retention", () => {
     expect(flags).toEqual([{ key: freshKey }]);
     const [fit] = await db.select({ citations: fits.citations }).from(fits);
     expect(fit?.citations).toEqual([page, snapshot(freshKey)]);
+  });
+
+  test("a flagged post removed by retention still counts as flagged in the lead score", async () => {
+    const loman = await createCompany();
+    const service = await createService();
+    const oldKey = await addPost(loman.id, postUrl("loman.example", "old"), {
+      observedAt: at(-400),
+    });
+    const freshKey = await addPost(loman.id, postUrl("loman.example", "fresh"), {
+      observedAt: at(-10),
+    });
+    await db
+      .insert(signalFlags)
+      .values({ companyId: loman.id, signalKey: oldKey, signalType: "post" });
+    await db.insert(ruleResults).values({
+      companyId: loman.id,
+      serviceId: service.id,
+      score: 30,
+      passed: true,
+      disqualified: false,
+      matches: [],
+      rulesUpdatedAt: t,
+      evaluatedAt: t,
+    });
+    await insertFit(
+      db,
+      {
+        companyId: loman.id,
+        serviceId: service.id,
+        score: 80,
+        rationale: [{ text: "Writes about mail.", citationKeys: [oldKey, freshKey] }],
+        createdAt: at(-1),
+      },
+      { flagged: [oldKey] },
+    );
+    const fitValue = async () =>
+      (await assessCompany(db, loman.id, t))?.breakdown.find((f) => f.name === "fit")?.value;
+    expect(await fitValue()).toBe(40);
+    const before = await assessCompany(db, loman.id, t);
+
+    expect(await sweepPosts(db, t)).toBe(1);
+
+    expect(await db.select().from(signalFlags).where(eq(signalFlags.companyId, loman.id))).toEqual(
+      [],
+    );
+    expect(await fitValue()).toBe(40);
+    expect((await assessCompany(db, loman.id, t))?.score).toBe(before?.score as number);
   });
 
   test("an old post item leaves flow_results and a fresh one stays, and a posts merge afterwards does not bring it back", async () => {

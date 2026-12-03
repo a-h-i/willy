@@ -274,7 +274,7 @@ describe("setFlag", () => {
     expect(current[0]?.id).not.toBe(fit.id);
     expect(current[0]?.snapshot).toMatchObject({ trigger: "signal_flagged", flagged: [MX_KEY] });
     const lead = await getLead(db, c.id, later(1));
-    expect(lead?.fits).toMatchObject([{ createdAt: later(1).toISOString(), history: 1 }]);
+    expect(lead?.fits).toMatchObject([{ total: 2, latest: { createdAt: later(1).toISOString() } }]);
   });
 
   test("a signal no longer seen can be flagged from its fit snapshot", async () => {

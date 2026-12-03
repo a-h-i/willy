@@ -33,6 +33,7 @@ import {
   type FitRow,
   type FitState,
   fitState,
+  flaggedOf,
   type RuleResult,
   rankLead,
   willyVerdict,
@@ -225,10 +226,11 @@ const UNDATED_KEY_PREFIXES = [...FACT_SIGNAL_TYPES, ...PERSON_SIGNAL_TYPES].map(
 function newestEvidence(data: CompanyData, serviceId: string): { at: Date; label: string } | null {
   const fit = data.fits.find((f) => f.serviceId === serviceId);
   const result = data.results.find((r) => r.serviceId === serviceId);
+  const flagged = fit ? flaggedOf(fit) : new Set<string>();
   const keys = [
     ...(fit ? citedSignalKeys(fit) : []),
     ...(result?.matches.flatMap((m) => m.signalKeys) ?? []),
-  ].filter((k) => !data.flagged.has(k) && !UNDATED_KEY_PREFIXES.some((p) => k.startsWith(p)));
+  ].filter((k) => !flagged.has(k) && !UNDATED_KEY_PREFIXES.some((p) => k.startsWith(p)));
   let newest: { at: Date; label: string } | null = null;
   for (const key of keys) {
     const at = firstSeenOf(data, fit, key);
@@ -263,7 +265,7 @@ export function assess(
             fit,
             results.find((r) => r.serviceId === fit.serviceId),
             service,
-            data.flagged,
+            flaggedOf(fit),
           ),
         ]
       : [];
