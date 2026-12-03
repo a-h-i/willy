@@ -154,6 +154,51 @@ describe("services", () => {
     expect(((await created.json()) as Service).targetSignals).toEqual(["a"]);
   });
 
+  describe("service names are unique", () => {
+    type Refusal = { error: string; issues: { path: (string | number)[]; message: string }[] };
+
+    test("creating a name another service has, ignoring case and spaces, is refused under name and writes nothing", async () => {
+      await json("POST", "/services", svc("phishing", { name: "Phishing simulation" }));
+
+      const res = await json(
+        "POST",
+        "/services",
+        svc("phishing-2", { name: "  phishing SIMULATION " }),
+      );
+
+      expect(res.status).toBe(400);
+      const body = (await res.json()) as Refusal;
+      expect(body.error).toBe("invalid_request");
+      expect(body.issues).toEqual([
+        { path: ["name"], message: expect.stringContaining("choose a new name") },
+      ]);
+      expect(await count()).toBe(1);
+    });
+
+    test("renaming to a name another service has is refused, and keeping its own name is not", async () => {
+      await json("POST", "/services", svc("alpha", { name: "Alpha" }));
+      await json("POST", "/services", svc("beta", { name: "Beta" }));
+
+      const taken = await edit("beta", { name: "alpha " });
+      const own = await edit("beta", { name: "BETA", pitch: "New pitch" });
+
+      expect(taken.status).toBe(400);
+      expect(((await taken.json()) as Refusal).issues[0]?.path).toEqual(["name"]);
+      expect(own.status).toBe(200);
+      const [row] = await db.select().from(services).where(eq(services.slug, "beta"));
+      expect(row).toMatchObject({ name: "BETA", pitch: "New pitch" });
+    });
+
+    test("a name another service had before it was renamed is free again", async () => {
+      await json("POST", "/services", svc("alpha", { name: "Alpha" }));
+      await edit("alpha", { name: "Alpha two" });
+
+      const res = await json("POST", "/services", svc("beta", { name: "Alpha" }));
+
+      expect(res.status).toBe(201);
+    });
+  });
+
   describe("PATCH /services/{slug}", () => {
     const STORED_BAD = { targetSignals: ["x".repeat(300), "dup", "dup"] };
 

@@ -224,6 +224,9 @@ export function serviceRoutes(db: Db, now: () => Date = () => new Date()) {
       if ("ok" in out) return c.json(out.service, out.unchanged ? 200 : 201);
       if (out.error === "invalid")
         return c.json({ error: "invalid_rule" as const, issues: out.issues }, 400);
+      if (out.error === "name_taken") {
+        return c.json({ error: "invalid_request" as const, issues: out.issues }, 400);
+      }
       return c.json({ error: "slug_taken" }, 409);
     })
 
@@ -278,6 +281,8 @@ export function serviceRoutes(db: Db, now: () => Date = () => new Date()) {
       switch (out.error) {
         case "invalid":
           return c.json({ error: "invalid_rule" as const, issues: out.issues }, 400);
+        case "name_taken":
+          return c.json({ error: "invalid_request" as const, issues: out.issues }, 400);
         case "changed_since":
         case "service_frozen":
           return c.json(out, 409);

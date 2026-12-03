@@ -137,6 +137,26 @@ describe("services section", () => {
     expect(screen.getByRole("dialog", { name: "Add service" })).toBeTruthy();
   });
 
+  test("a taken name shows under the Name field and keeps the dialog", async () => {
+    const issues = [
+      { path: ["name"], message: "Another service has this name; choose a new name." },
+    ];
+    const fake = fakeServices({
+      $post: mock(async () => reply(400, { error: "invalid_request", issues })),
+    });
+    renderWithClient(<ServicesSection />, fake);
+    const user = userEvent.setup();
+    const form = await openAddDialog(user);
+
+    await user.type(form.getByLabelText("Slug"), "web-design-2");
+    await user.type(form.getByLabelText("Name"), "Web design");
+    await user.click(form.getByRole("button", { name: "Add service" }));
+
+    expect(await form.findByText(issues[0]?.message as string)).toBeTruthy();
+    expect(form.getByLabelText("Name").getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByRole("dialog", { name: "Add service" })).toBeTruthy();
+  });
+
   test("Cancel closes the add dialog without posting", async () => {
     const fake = fakeServices();
     renderWithClient(<ServicesSection />, fake);

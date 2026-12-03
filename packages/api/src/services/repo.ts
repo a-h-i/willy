@@ -200,6 +200,25 @@ export async function insertService(
   return toView(row);
 }
 
+/** Whether a service other than `exceptSlug` has this name, ignoring case and surrounding spaces. */
+export async function nameTakenByOther(
+  db: DbOrTx,
+  name: string,
+  exceptSlug: string,
+): Promise<boolean> {
+  const [row] = await db
+    .select({ one: sql<number>`1` })
+    .from(services)
+    .where(
+      and(
+        sql`lower(btrim(${services.name})) = lower(btrim(${name}))`,
+        ne(services.slug, exceptSlug),
+      ),
+    )
+    .limit(1);
+  return row !== undefined;
+}
+
 /** The stored service under `slug` and whether every field `input` sends equals it. */
 export async function serviceMatching(
   db: DbOrTx,

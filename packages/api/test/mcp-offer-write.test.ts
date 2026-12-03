@@ -320,6 +320,42 @@ describe("save_services", () => {
     expect((await storedService("pentest"))?.rules).toEqual([RULE]);
   });
 
+  test("creating or renaming to a name another service has is name_taken under name with a hint to choose another", async () => {
+    await addService("pentest", "unactivated", { name: "Phishing simulation" });
+    await addService("other", "unactivated", { name: "Other" });
+    const created = {
+      slug: "phishing-copy",
+      name: "phishing simulation",
+      pitch: "",
+      priceNotes: "",
+      targetSignals: [],
+      disqualifiers: [],
+      priorityWeight: 1,
+    };
+
+    const result = await call("save_services", {
+      items: [
+        { create: created },
+        { slug: "other", update: { name: "Phishing Simulation" }, basedOn: T0.toISOString() },
+      ],
+    });
+
+    const [create, rename] = itemsOf(result.body);
+    for (const [item, field] of [
+      [create, "create.name"],
+      [rename, "update.name"],
+    ] as const) {
+      expect(item).toMatchObject({
+        ok: false,
+        error: "name_taken",
+        fields: [expect.objectContaining({ field })],
+      });
+      expect(String(item?.hint)).toContain("choose another name");
+    }
+    expect(await storedService("phishing-copy")).toBeUndefined();
+    expect((await storedService("other"))?.name).toBe("Other");
+  });
+
   test("a create on a taken slug with other fields is slug_taken; an unknown slug is not_found", async () => {
     await addService("pentest", "unactivated");
 
