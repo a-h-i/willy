@@ -240,10 +240,10 @@ describe("save_drafts", () => {
       FOR EACH ROW EXECUTE FUNCTION test_refuse_write()`);
     try {
       const drafted = await call("save_drafts", {
-        items: [draftItem("one.example", biff, email("Hi", "MARKER-BODY-7f3"))],
+        items: [draftItem("one.example", biff, email("Hi", "MARKER-BODY-QZX"))],
       });
       const saved = await call("save_contacts", {
-        items: [{ leadId: "one.example", contactId: biff, email: "marker-7f3@loman.example" }],
+        items: [{ leadId: "one.example", contactId: biff, email: "marker-qzx@loman.example" }],
       });
 
       expect(itemsOf(drafted.body)[0]).toMatchObject({ error: "internal" });
@@ -254,7 +254,7 @@ describe("save_drafts", () => {
         expect(failure).toMatchObject({ cause: "refused by test", code: "P0001", ref: 0 });
         expect(failure.companyId).toBe(one);
       }
-      expect(logs.lines.join("\n")).not.toContain("7f3");
+      expect(logs.lines.join("\n")).not.toMatch(/qzx/i);
     } finally {
       await db.execute(sql`DROP TRIGGER test_refuse_draft ON drafts`);
       await db.execute(sql`DROP TRIGGER test_refuse_contact ON contacts`);
