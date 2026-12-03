@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { type Rule, type Service, signalKey, TENDER_SELECTION_DEFAULT } from "@willy/shared";
 import { silentLogger } from "@willy/shared/log";
 import { and, asc, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { lockCompany } from "../src/companies/lock";
 import type { Db } from "../src/db/client";
 import {
   attachments,
@@ -9,9 +10,11 @@ import {
   issues,
   jobs,
   leads,
+  reevaluations,
   ruleResults,
   services,
   sessions,
+  settings,
   signalFirstSeen,
   signals,
   sources,
@@ -21,8 +24,16 @@ import {
 import { objectKey } from "../src/entries/attachments";
 import { issueRecorder } from "../src/issues/record";
 import { enqueue } from "../src/jobs/queue";
+import { requestReevaluation } from "../src/reevaluation/mark";
 import { evaluateCompany } from "../src/rules/evaluate";
-import { runSweeps, SCHEDULER_LOCK_KEY, startScheduler, tick } from "../src/scheduler";
+import {
+  BACKFILL_DAILY_CAP,
+  backfillM11,
+  runSweeps,
+  SCHEDULER_LOCK_KEY,
+  startScheduler,
+  tick,
+} from "../src/scheduler";
 import { editService } from "../src/services/commands";
 import { openSession } from "../src/workers/sessions";
 import { createWorkerToken } from "../src/workers/tokens";
@@ -30,7 +41,9 @@ import {
   ACTIVATED_AT,
   captureLogs,
   claimFor,
+  heldTransaction,
   IDENTIFY,
+  lockWaits,
   resetDb,
   seedUser,
   serviceStamp,
@@ -256,6 +269,10 @@ describe("tick", () => {
       },
       { domain: "never.example", name: "Never", firstSeenAt: at(-40 * DAY_MS) },
     ]);
+
+    await db
+      .insert(settings)
+      .values({ key: "m11BackfillBefore", value: at(-200 * DAY_MS).toISOString() });
 
     expect((await tick(db, t, silentLogger)).refreshed).toBe(50);
     const oldest50 = ["never.example", ...stale.slice(6).map((c) => c.domain)];
@@ -539,6 +556,175 @@ describe("runSweeps", () => {
     expect(await scoreOf(broken)).toEqual([]);
     expect(await scoreOf(loman)).toEqual([30]);
     expect(await db.select().from(leads).where(eq(leads.companyId, loman))).toHaveLength(1);
+  });
+});
+
+describe("backfillM11", () => {
+  const OLD = at(-30 * DAY_MS);
+  const run = (now: Date) => db.transaction((tx) => backfillM11(tx, now));
+
+  async function oldCompanies(count: number, over: Partial<typeof companies.$inferInsert> = {}) {
+    const rows = Array.from({ length: count }, (_, i) => {
+      const domain = `c${String(i).padStart(3, "0")}.example`;
+      return { domain, name: domain, firstSeenAt: OLD, ...over };
+    });
+    await db.insert(companies).values(rows);
+    return rows.map((r) => r.domain);
+  }
+
+  const crawled = async () =>
+    (
+      await db
+        .select({ domain: companies.domain })
+        .from(companies)
+        .where(sql`${companies.enrichRequestedAt} IS NOT NULL`)
+        .orderBy(sql`${companies.domain} COLLATE "C"`)
+    ).map((r) => r.domain);
+
+  const lookups = async () =>
+    (
+      await db
+        .select({ key: jobs.idempotencyKey })
+        .from(jobs)
+        .where(eq(jobs.type, "wikidata_lookup"))
+        .orderBy(asc(jobs.idempotencyKey))
+    ).map((r) => r.key);
+
+  test("the first tick records the backfill time and queues up to 200 pre-M11 companies in domain order", async () => {
+    const domains = await oldCompanies(BACKFILL_DAILY_CAP + 5);
+    expect(await run(t)).toBe(BACKFILL_DAILY_CAP);
+    const [before] = await db.select().from(settings).where(eq(settings.key, "m11BackfillBefore"));
+    expect(before?.value).toBe(t.toISOString());
+    expect(await crawled()).toEqual(domains.slice(0, BACKFILL_DAILY_CAP));
+    expect(await lookups()).toEqual(
+      domains.slice(0, BACKFILL_DAILY_CAP).map((d) => `flow:wikidata:${d}`),
+    );
+    expect(await db.select().from(reevaluations)).toHaveLength(0);
+  });
+
+  test("a second tick the same day queues none", async () => {
+    await oldCompanies(3);
+    expect(await run(t)).toBe(3);
+    expect(await run(at(60_000))).toBe(0);
+  });
+
+  test("the next day queues the next 200 and later none", async () => {
+    const domains = await oldCompanies(BACKFILL_DAILY_CAP + 5);
+    await run(t);
+    expect(await run(at(DAY_MS))).toBe(5);
+    expect(await crawled()).toEqual(domains);
+    expect(await run(at(2 * DAY_MS))).toBe(0);
+    expect(await lookups()).toHaveLength(BACKFILL_DAILY_CAP + 5);
+  });
+
+  test("a company created after the backfill time is not queued", async () => {
+    await oldCompanies(1);
+    await run(t);
+    await db
+      .insert(companies)
+      .values({ domain: "new.example", name: "new", firstSeenAt: at(1_000) });
+    expect(await run(at(DAY_MS))).toBe(0);
+    expect(await lookups()).not.toContain("flow:wikidata:new.example");
+  });
+
+  test("a company the daily refresh crawled since still gets its Wikidata lookup, once", async () => {
+    await oldCompanies(1);
+    await run(t);
+    await db.delete(jobs);
+    await db.update(companies).set({ enrichRequestedAt: at(60_000) });
+    expect(await run(at(DAY_MS))).toBe(1);
+    expect(await lookups()).toEqual(["flow:wikidata:c000.example"]);
+    const [company] = await db.select().from(companies);
+    expect(company?.enrichRequestedAt).toEqual(at(60_000));
+    expect(await run(at(2 * DAY_MS))).toBe(0);
+  });
+
+  test("two runs at once queue each company once", async () => {
+    await oldCompanies(4);
+    const [one, two] = await Promise.all([run(t), run(t)]);
+    expect([one, two].sort()).toEqual([0, 4]);
+    expect(await lookups()).toHaveLength(4);
+  });
+
+  test("from the second day on, a second run waits for the batch in flight and finds the day done", async () => {
+    await oldCompanies(2);
+    await run(t);
+    await db.delete(jobs);
+    await db.update(companies).set({ enrichRequestedAt: null });
+    const [second] = await db.select().from(companies).where(eq(companies.domain, "c001.example"));
+    if (!second) throw new Error("company missing");
+    const midBatch = await heldTransaction(db, (tx) => lockCompany(tx, second.id));
+    const first = run(at(DAY_MS));
+    await lockWaits(db, 1, first);
+    const other = run(at(DAY_MS + 1_000));
+    await lockWaits(db, 2, other);
+    midBatch.release();
+    await midBatch.done;
+    expect([await first, await other]).toEqual([2, 0]);
+    expect(await lookups()).toHaveLength(2);
+  });
+
+  test("its jobs queue below fresh work", async () => {
+    await oldCompanies(1);
+    await run(t);
+    const rows = await db.select({ priority: jobs.priority }).from(jobs);
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.every((r) => r.priority < 0)).toBe(true);
+  });
+
+  test("a batch and a source run that locks a company, marks it, then locks another both commit", async () => {
+    await oldCompanies(2);
+    await db
+      .insert(settings)
+      .values({ key: "m11BackfillBefore", value: at(-DAY_MS).toISOString() });
+    await db
+      .update(companies)
+      .set({ enrichRequestedAt: null })
+      .where(eq(companies.domain, "c001.example"));
+    await db
+      .update(companies)
+      .set({ enrichRequestedAt: at(-60_000) })
+      .where(eq(companies.domain, "c000.example"));
+    const [a, b] = await db.select().from(companies).orderBy(asc(companies.domain));
+    if (!a || !b) throw new Error("companies missing");
+    let batch: Promise<number> = Promise.resolve(0);
+    const sourceRun = db.transaction(async (tx) => {
+      await lockCompany(tx, a.id);
+      await requestReevaluation(tx, a.id, t);
+      batch = run(t);
+      await lockWaits(db, 1, batch);
+      await tx.update(companies).set({ name: "renamed" }).where(eq(companies.id, b.id));
+    });
+    await sourceRun;
+    expect(await batch).toBe(2);
+  });
+
+  test("once a run picks none, later runs pick nothing", async () => {
+    await oldCompanies(1);
+    await run(t);
+    expect(await run(at(DAY_MS))).toBe(0);
+    await db.insert(companies).values({ domain: "late.example", name: "late", firstSeenAt: OLD });
+    expect(await run(at(2 * DAY_MS))).toBe(0);
+    expect(await lookups()).not.toContain("flow:wikidata:late.example");
+  });
+
+  test("a tick crawls a stale pre-M11 company once, for the refresh, and queues its lookup", async () => {
+    await db.insert(companies).values({
+      domain: "stale.example",
+      name: "stale",
+      firstSeenAt: OLD,
+      lastEnrichedAt: at(-40 * DAY_MS),
+    });
+    expect((await tick(db, t, silentLogger)).refreshed).toBe(1);
+    const dns = await db.select().from(jobs).where(eq(jobs.type, "enrich_dns"));
+    expect(dns).toHaveLength(1);
+    expect(await lookups()).toEqual(["flow:wikidata:stale.example"]);
+  });
+
+  test("the tick runs it", async () => {
+    await oldCompanies(2);
+    await tick(db, t, silentLogger);
+    expect(await lookups()).toHaveLength(2);
   });
 });
 

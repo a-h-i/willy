@@ -20,10 +20,11 @@ export async function startEnrich(
   tx: Tx,
   company: { id: string; domain: string },
   now: Date,
+  priority = 0,
 ): Promise<void> {
   const { domain } = company;
-  await enqueueStep(tx, company, "enrich_dns", "enrich_dns", { domain }, now);
-  await enqueueStep(tx, company, "enrich_http", "enrich_http", { domain }, now);
+  await enqueueStep(tx, company, "enrich_dns", "enrich_dns", { domain }, now, { priority });
+  await enqueueStep(tx, company, "enrich_http", "enrich_http", { domain }, now, { priority });
   await tx.update(companies).set({ enrichRequestedAt: now }).where(eq(companies.id, company.id));
 }
 
