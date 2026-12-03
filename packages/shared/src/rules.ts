@@ -8,10 +8,16 @@ export const RuleEffectSchema = z.union([
 ]);
 export type RuleEffect = z.infer<typeof RuleEffectSchema>;
 
+const signalTests = {
+  exists: { op: z.literal("exists") },
+  missing: { op: z.literal("missing"), steps: z.array(EnrichStepSchema).min(1) },
+  atLeast: { op: z.literal("atLeast"), n: numberBetween(2, 50, { whole: true }) },
+};
+
 export const SignalTestSchema = z.discriminatedUnion("op", [
-  z.object({ op: z.literal("exists") }),
-  z.object({ op: z.literal("missing"), steps: z.array(EnrichStepSchema).min(1) }),
-  z.object({ op: z.literal("atLeast"), n: numberBetween(2, 50, { whole: true }) }),
+  z.object(signalTests.exists),
+  z.object(signalTests.missing),
+  z.object(signalTests.atLeast),
 ]);
 export type SignalTest = z.infer<typeof SignalTestSchema>;
 
@@ -21,14 +27,25 @@ const ruleBase = {
   effect: RuleEffectSchema,
 };
 
+const signalRule = { ...ruleBase, kind: z.literal("signal"), filter: z.string().min(1).max(2000) };
+const factRule = { ...ruleBase, kind: z.literal("fact"), expr: z.string().min(1).max(2000) };
+
 export const RuleSchema = z.discriminatedUnion("kind", [
-  z.object({
-    ...ruleBase,
-    kind: z.literal("signal"),
-    filter: z.string().min(1).max(2000),
-    test: SignalTestSchema,
+  z.object({ ...signalRule, test: SignalTestSchema }),
+  z.object(factRule),
+]);
+
+/** A rule that refuses unknown keys at every level, for agent input. */
+export const StrictRuleSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    ...signalRule,
+    test: z.discriminatedUnion("op", [
+      z.strictObject(signalTests.exists),
+      z.strictObject(signalTests.missing),
+      z.strictObject(signalTests.atLeast),
+    ]),
   }),
-  z.object({ ...ruleBase, kind: z.literal("fact"), expr: z.string().min(1).max(2000) }),
+  z.strictObject(factRule),
 ]);
 export type Rule = z.infer<typeof RuleSchema>;
 export type SignalRule = Extract<Rule, { kind: "signal" }>;

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import type { CustomerProfileFields, Service } from "@willy/shared";
 import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
-import { customerProfiles, services } from "../src/db/schema";
+import { customerProfileServices, customerProfiles, services } from "../src/db/schema";
 import type { Actor } from "../src/offer/actor";
 import {
   createProfile,
@@ -344,6 +344,43 @@ describe("customer profiles", () => {
       services: unknown;
     }[];
     expect(listed?.services).toEqual(profileOf(saved[0] as ProfileWrite).services);
+  });
+
+  test("a profile edit waits for a service row held by its deleter before it touches the links", async () => {
+    await json("POST", "/services", svc("ops", "Ops audit"));
+    await json("POST", "/services", svc("mail", "Mail review"));
+    const made = profileOf(
+      await createProfile(db, { ...PROFILE, serviceSlugs: ["mail"] }, web(), T0),
+    );
+    const linksOf = (tx: Parameters<Parameters<Db["transaction"]>[0]>[0]) =>
+      tx
+        .select()
+        .from(customerProfileServices)
+        .where(eq(customerProfileServices.profileId, made.id))
+        .for("update", { noWait: true });
+
+    const gate = await heldTransaction(db, (tx) =>
+      tx.select().from(services).where(eq(services.slug, "mail")).for("update"),
+    );
+    let edit: Promise<ProfileWrite> | undefined;
+    try {
+      edit = editProfile(
+        db,
+        made.id,
+        { serviceSlugs: ["mail", "ops"] },
+        T0.toISOString(),
+        web(),
+        T1,
+      );
+      await lockWaits(db, 1, edit);
+
+      expect(await db.transaction(linksOf)).toHaveLength(1);
+    } finally {
+      gate.release();
+      await gate.done;
+    }
+
+    expect(profileOf(await edit).services.map((x) => x.slug)).toEqual(["mail", "ops"]);
   });
 
   test("a service deleted while a profile links it is invalid naming it", async () => {

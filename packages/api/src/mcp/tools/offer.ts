@@ -16,10 +16,13 @@ import { getWhoWeAre } from "../../offer/who-we-are";
 import { toolResult } from "../results";
 import { defineTool, READ_ONLY } from "../tool";
 
-type ServiceState = "unactivated" | "active" | "inactive";
+export type ServiceState = "unactivated" | "active" | "inactive";
 
-const stateOf = (row: { active: boolean; activatedAt: Date | null }): ServiceState =>
-  row.active ? "active" : row.activatedAt === null ? "unactivated" : "inactive";
+/** A service's state: active, never activated, or inactive after an activation. */
+export const stateOf = (row: {
+  active: boolean;
+  activatedAt: Date | string | null;
+}): ServiceState => (row.active ? "active" : row.activatedAt === null ? "unactivated" : "inactive");
 
 /** The fields `save_services`' update can change, in create order. */
 const PATCHABLE = [

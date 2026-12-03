@@ -181,7 +181,14 @@ export async function insertService(
 ): Promise<ServiceView | null> {
   const [row] = await db
     .insert(services)
-    .values({ ...input, active: false, activatedAt: null, createdAt: now, ...stamped(actor, now) })
+    .values({
+      ...input,
+      active: false,
+      activatedAt: null,
+      createdAt: now,
+      rulesUpdatedAt: now,
+      ...stamped(actor, now),
+    })
     .onConflictDoNothing({ target: services.slug })
     .returning(VIEW_COLUMNS);
   if (!row) return null;
@@ -262,18 +269,18 @@ export async function setServiceActive(
   return toView(row);
 }
 
-/** Deletes an unactivated service; an activated service is never deleted. */
+/** Deletes an unactivated service and answers its name; an activated service is never deleted. */
 export async function deleteService(
   db: Db,
   slug: string,
-): Promise<"deleted" | "not_found" | "activated"> {
-  const rows = await db
+): Promise<{ deleted: string } | "not_found" | "activated"> {
+  const [row] = await db
     .delete(services)
     .where(and(eq(services.slug, slug), isNull(services.activatedAt)))
-    .returning({ id: services.id });
-  if (rows.length > 0) {
+    .returning({ name: services.name });
+  if (row) {
     touch(db, { kind: "settings" });
-    return "deleted";
+    return { deleted: row.name };
   }
   const [kept] = await db.select({ id: services.id }).from(services).where(eq(services.slug, slug));
   return kept ? "activated" : "not_found";

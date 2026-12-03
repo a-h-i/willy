@@ -99,14 +99,17 @@ function sentFieldsEqual(patch: CustomerProfileFieldPatch): SQL {
   return equal.length === 0 ? sql`true` : sql`(${sql.join(equal, sql` AND `)})`;
 }
 
-/** The ids of the services under `slugs`, or the invalid refusal naming the first unknown one. */
+/** The ids of the services under `slugs`, key-share locked in slug order, or the invalid refusal naming the first unknown one. */
 async function serviceIds(db: DbOrTx, slugs: string[]): Promise<string[] | Invalid> {
   const wanted = sortedUnique(slugs);
   if (wanted.length === 0) return [];
+  // Lock order: service rows, then the profile's links, as a service delete takes them.
   const found = await db
     .select({ id: services.id, slug: services.slug })
     .from(services)
-    .where(inArray(services.slug, wanted));
+    .where(inArray(services.slug, wanted))
+    .orderBy(asc(services.slug))
+    .for("key share");
   const known = new Set(found.map((s) => s.slug));
   const unknown = wanted.filter((s) => !known.has(s));
   if (unknown.length > 0) {

@@ -515,7 +515,7 @@ describe("versions", () => {
       );
     }
 
-    expect(await deleteService(db, "audit")).toBe("deleted");
+    expect(await deleteService(db, "audit")).toEqual({ deleted: "Service audit" });
   });
 
   test("a save racing the delete of its service waits for it and answers not_found", async () => {

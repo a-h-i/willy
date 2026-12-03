@@ -1,13 +1,19 @@
 import { z } from "zod";
 import { numberBetween } from "./numbers";
-import { RuleSchema } from "./rules";
+import { RuleSchema, StrictRuleSchema } from "./rules";
 
-const RuleListBase = z
-  .array(RuleSchema)
-  .max(50)
-  .refine((rules) => new Set(rules.map((r) => r.id)).size === rules.length, {
-    message: "duplicate rule id",
-  });
+const ruleList = <R extends z.ZodType<{ id: string }>>(rule: R) =>
+  z
+    .array(rule)
+    .max(50)
+    .refine((rules) => new Set(rules.map((r) => r.id)).size === rules.length, {
+      message: "duplicate rule id",
+    });
+
+const RuleListBase = ruleList(RuleSchema);
+
+/** A rule list that refuses unknown keys inside each rule, for agent input. */
+export const StrictRuleListSchema = ruleList(StrictRuleSchema);
 
 export const RuleListSchema = RuleListBase.default([]);
 

@@ -47,7 +47,31 @@ export const invalidItem = (
   );
 };
 
-/** Saves each item in order, each through `save` in its own transaction once its lead resolves; an unknown lead is not_found and a thrown save is internal, for that item only. */
+/** Saves each item in order through `save`; a refusal or throw answers that item only, and a throw is logged with `ids` and the cause. */
+export async function eachItem<I, R extends object>(
+  ctx: ToolContext,
+  tool: string,
+  items: I[],
+  ids: (item: I) => Record<string, string | undefined>,
+  save: (item: I) => Promise<R | ItemError>,
+): Promise<(R | ItemError)[]> {
+  const results: (R | ItemError)[] = [];
+  for (const [ref, item] of items.entries()) {
+    const logged = { tool, ref, ...ids(item), tokenId: ctx.actor.tokenId };
+    try {
+      const result = await save(item);
+      const outcome = "error" in result ? result.error : "ok";
+      ctx.logger.debug({ ...logged, outcome }, "mcp item");
+      results.push(result);
+    } catch (err) {
+      ctx.logger.error({ ...failureOf(err), ...logged }, "mcp item failed");
+      results.push(itemError("internal", "the save failed", "retry this item"));
+    }
+  }
+  return results;
+}
+
+/** Saves each item at its lead through `eachItem` once every lead resolves in one query; an unknown lead is not_found for that item. */
 export async function saveEach<I extends { leadId: string }, R extends object>(
   ctx: ToolContext,
   tool: string,
@@ -58,28 +82,14 @@ export async function saveEach<I extends { leadId: string }, R extends object>(
     ctx.db,
     items.map((i) => i.leadId),
   );
-  const results: (R | ItemError)[] = [];
-  for (const [ref, item] of items.entries()) {
-    const lead = leads.get(item.leadId);
-    if (!lead) {
-      results.push(leadNotFound(item.leadId));
-      continue;
-    }
-    try {
-      const result = await save(item, lead);
-      const outcome = "error" in result ? result.error : "ok";
-      ctx.logger.debug(
-        { tool, ref, companyId: lead.companyId, tokenId: ctx.actor.tokenId, outcome },
-        "mcp item",
-      );
-      results.push(result);
-    } catch (err) {
-      ctx.logger.error(
-        { ...failureOf(err), tool, ref, companyId: lead.companyId, tokenId: ctx.actor.tokenId },
-        "mcp item failed",
-      );
-      results.push(itemError("internal", "the save failed", "retry this item"));
-    }
-  }
-  return results;
+  return eachItem(
+    ctx,
+    tool,
+    items,
+    (item) => ({ companyId: leads.get(item.leadId)?.companyId }),
+    async (item) => {
+      const lead = leads.get(item.leadId);
+      return lead ? save(item, lead) : leadNotFound(item.leadId);
+    },
+  );
 }

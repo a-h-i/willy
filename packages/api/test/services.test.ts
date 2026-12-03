@@ -1145,6 +1145,7 @@ describe("offer edits", () => {
     expect(await setServiceState(db, "nope", "deleted", web(), T1)).toEqual({
       ok: true,
       unchanged: true,
+      name: null,
       state: "deleted",
       service: null,
       rescoring: false,

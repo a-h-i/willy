@@ -37,6 +37,8 @@ export type ServiceWrite =
 export type ServiceDeleted = {
   ok: true;
   unchanged: boolean;
+  /** The deleted service's name; null when no service had the slug. */
+  name: string | null;
   state: "deleted";
   service: null;
   rescoring: false;
@@ -151,9 +153,19 @@ export async function setServiceState(
   if (to === "deleted") {
     const outcome = await deleteService(db, slug);
     if (outcome === "activated") return { error: "service_activated" };
-    if (outcome === "deleted") await bumpRankEpoch(db, now);
-    const unchanged = outcome === "not_found";
-    return { ok: true, unchanged, state: "deleted", service: null, rescoring: false };
+    if (outcome === "not_found") {
+      return {
+        ok: true,
+        unchanged: true,
+        name: null,
+        state: "deleted",
+        service: null,
+        rescoring: false,
+      };
+    }
+    await bumpRankEpoch(db, now);
+    const name = outcome.deleted;
+    return { ok: true, unchanged: false, name, state: "deleted", service: null, rescoring: false };
   }
   const changed = await setServiceActive(db, slug, to === "active", actor, now);
   if (changed) {

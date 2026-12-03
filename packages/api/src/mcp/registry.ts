@@ -5,6 +5,12 @@ import { saveContacts } from "./tools/contacts";
 import { saveDrafts } from "./tools/drafts-write";
 import { getLeadBrief, getReadyLeads } from "./tools/leads";
 import { getOffer, getServiceDetails } from "./tools/offer";
+import {
+  saveCustomerProfiles,
+  saveServices,
+  setServiceStates,
+  setWhoWeAre,
+} from "./tools/offer-write";
 
 export { defineTool, type McpTool, READ_ONLY, type ToolContext } from "./tool";
 
@@ -15,6 +21,10 @@ export const TOOLS: McpTool[] = [
   getOffer,
   getServiceDetails,
   saveDrafts,
+  setWhoWeAre,
+  saveServices,
+  setServiceStates,
+  saveCustomerProfiles,
   saveContacts,
 ] as McpTool[];
 
