@@ -87,6 +87,8 @@
   --color-flag-probably-cold: var(--flag-probably-cold);
   --color-delta-up: var(--delta-up);
   --color-delta-down: var(--delta-down);
+  --color-live-on: var(--live-on);
+  --color-live-waiting: var(--live-waiting);
   --color-danger: var(--danger);
   --color-danger-text: var(--danger-text);
   --color-focus: var(--focus);

@@ -13,6 +13,7 @@ import { AuthGate } from "./auth/auth-gate";
 import { useAuth } from "./auth/use-auth";
 import { parseInsightsSearch } from "./insights/search";
 import { StatusChangeProvider } from "./leads/status-change";
+import { LiveProvider } from "./live/provider";
 import { LeadsScreen, parseLeadsSearch } from "./routes/leads";
 import { parseSection, type SettingsSection } from "./routes/settings-sections";
 import { buttonClass } from "./ui/button";
@@ -34,16 +35,18 @@ function Shell() {
   const { user } = useAuth();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   return (
-    <TooltipProvider>
-      <StatusChangeProvider>
-        <div className="flex min-h-dvh flex-wrap items-start gap-6 bg-surface p-6 font-sans text-ink">
-          <NavRail current={railPage(pathname)} user={user} />
-          <main className="min-w-0 flex-[999_1_560px]">
-            <Outlet />
-          </main>
-        </div>
-      </StatusChangeProvider>
-    </TooltipProvider>
+    <LiveProvider>
+      <TooltipProvider>
+        <StatusChangeProvider>
+          <div className="flex min-h-dvh flex-wrap items-start gap-6 bg-surface p-6 font-sans text-ink">
+            <NavRail current={railPage(pathname)} user={user} />
+            <main className="min-w-0 flex-[999_1_560px]">
+              <Outlet />
+            </main>
+          </div>
+        </StatusChangeProvider>
+      </TooltipProvider>
+    </LiveProvider>
   );
 }
 

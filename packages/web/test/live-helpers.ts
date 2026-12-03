@@ -1,0 +1,90 @@
+import type { Connect, LiveConnection } from "../src/live/connection";
+
+export interface FakeConnection {
+  url: string;
+  open: boolean;
+  /** Subjects subscribed on this connection and not yet unsubscribed, once per subscription. */
+  subjects: string[];
+  /** Ends the connection as the server would. */
+  drop(): void;
+}
+
+/** A fake `Connect` that records connections and subscriptions, delivers envelopes and closes on demand. */
+export function fakeLive() {
+  const connections: FakeConnection[] = [];
+  const handlers = new Map<FakeConnection, Map<number, [string, (data: Uint8Array) => void]>>();
+  let refuse = false;
+  let refusals = 0;
+  let attempts = 0;
+  let nextId = 0;
+
+  const connect: Connect = async (url) => {
+    attempts++;
+    if (refusals > 0) {
+      refusals--;
+      throw new Error("connection refused");
+    }
+    if (refuse) throw new Error("connection refused");
+    let ended = () => {};
+    const closed = new Promise<void>((resolve) => {
+      ended = resolve;
+    });
+    const subs = new Map<number, [string, (data: Uint8Array) => void]>();
+    const fake: FakeConnection = {
+      url,
+      open: true,
+      get subjects() {
+        return [...subs.values()].map(([subject]) => subject);
+      },
+      drop() {
+        fake.open = false;
+        subs.clear();
+        ended();
+      },
+    };
+    handlers.set(fake, subs);
+    connections.push(fake);
+    const conn: LiveConnection = {
+      subscribe(subject, onMessage) {
+        const id = nextId++;
+        subs.set(id, [subject, onMessage]);
+        return () => subs.delete(id);
+      },
+      closed,
+      close: async () => fake.drop(),
+    };
+    return conn;
+  };
+
+  return {
+    connect,
+    connections,
+    /** The newest connection, open or not. */
+    get current(): FakeConnection | undefined {
+      return connections.at(-1);
+    },
+    /** Connections still open. */
+    get open(): FakeConnection[] {
+      return connections.filter((c) => c.open);
+    },
+    /** Every connect tried, refused ones included. */
+    get attempts(): number {
+      return attempts;
+    },
+    /** Makes the next `count` connects fail. */
+    refuseNext(count: number) {
+      refusals = count;
+    },
+    /** Makes every following connect fail (true) or succeed again (false). */
+    refuse(on: boolean) {
+      refuse = on;
+    },
+    /** Sends `envelope` as JSON on `subject` to every open connection's subscribers. */
+    deliver(subject: string, envelope: unknown) {
+      const data = new TextEncoder().encode(JSON.stringify(envelope));
+      for (const subs of handlers.values()) {
+        for (const [s, onMessage] of [...subs.values()]) if (s === subject) onMessage(data);
+      }
+    },
+  };
+}
