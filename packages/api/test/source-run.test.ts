@@ -196,6 +196,7 @@ describe("source run applier", () => {
       payload: { sourceId: src, kind: "yc", config: {} },
       result: { candidates: [cand("Acme", "acme.com"), cand("Beta", "beta.io")] },
       flowNode: null,
+      priority: 0,
       companyId: null,
       sessionId: null,
     };

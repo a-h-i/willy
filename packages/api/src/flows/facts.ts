@@ -280,6 +280,7 @@ export async function queueSearchReaders(
   company: { id: string; domain: string; name: string },
   now: Date,
   ctx: ApplyContext,
+  priority = 0,
 ): Promise<void> {
   if ((await missingKinds(tx, company.id)).length === 0) return;
   const documents = await documentsFor(tx, company.id, "search");
@@ -295,12 +296,14 @@ export async function queueSearchReaders(
     const payload = extractPayload(company, facts, documents);
     await enqueueStep(tx, company, "search-local", "llm_extract", payload, now, {
       requires: [local],
+      priority,
     });
   }
   if (factsRemote && (await geminiOffered(tx, now))) {
     const payload = extractPayload(company, factsRemote, documents);
     await enqueueStep(tx, company, "search-gemini", "llm_extract", payload, now, {
       requires: [GEMINI_CAPABILITY],
+      priority,
     });
   } else if (factsRemote) {
     ctx.logger.debug({ domain: company.domain }, "no worker offers gemini; search-gemini skipped");
@@ -544,8 +547,8 @@ export async function mergeFacts(
     });
     await markFitsStale(tx, company.id, now);
     if (leaderSet(stored) !== leaderSet(merged)) {
-      await followUp(tx, ctx, { domain: company.domain, step: "posts" }, async (sp) => {
-        await mergePosts(sp, company, now, ctx);
+      await followUp(tx, ctx, { domain: company.domain, step: "posts" }, async (sp, spCtx) => {
+        await mergePosts(sp, company, now, spCtx);
       });
     }
     ctx.logger.debug({ domain: company.domain, outcome: "changed" }, "facts merged");

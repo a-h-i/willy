@@ -205,11 +205,13 @@ export async function applyPages(
     })
     .where(eq(companies.id, company.id));
   await continueAfterPages(tx, company, result.links, now);
-  await followUp(tx, ctx, { domain, step: "pages" }, async (sp) => {
-    const started = await startFacts(sp, company, now, ctx);
-    await landSite(sp, company, now, ctx);
+  await followUp(tx, ctx, { domain, step: "pages" }, async (sp, spCtx) => {
+    const started = await startFacts(sp, company, now, spCtx);
+    await landSite(sp, company, now, spCtx);
     if (!started) return;
-    await queueFactsSteps(sp, company, now, ctx);
-    await queuePostsSteps(sp, company, now);
+    await queueFactsSteps(sp, company, now, spCtx);
+    await followUp(sp, spCtx, { domain, step: "posts" }, (posts) =>
+      queuePostsSteps(posts, company, now),
+    );
   });
 }

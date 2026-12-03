@@ -308,6 +308,7 @@ describe("setFlag", () => {
           payload: { domain: "loman.example" },
           result: { signals: [{ ...MX, observedAt: later(5).toISOString() }] },
           flowNode: null,
+          priority: 0,
           companyId: null,
           sessionId: null,
         },

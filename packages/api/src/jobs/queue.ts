@@ -26,6 +26,7 @@ export interface CompletedJob {
   payload: unknown;
   result: unknown;
   flowNode: string | null;
+  priority: number;
   companyId: string | null;
   /** The worker session completing the job. */
   sessionId: string | null;
@@ -452,6 +453,7 @@ export async function complete(
         type: jobs.type,
         payload: jobs.payload,
         flowNode: jobs.flowNode,
+        priority: jobs.priority,
         companyId: jobs.companyId,
         sessionId: jobs.leasedBySession,
       })

@@ -1186,6 +1186,17 @@ describe("facts flow: the search readers", () => {
     await sessionFor(db, other, ["llm:gemini"], { now: at(1) });
   }
 
+  test("the readers carry the priority of the search step that queued them", async () => {
+    await putLlmSettings(db, { factsRemote: REMOTE });
+    await geminiWorkerOnline();
+    await startRun();
+    await db.update(jobs).set({ priority: -1 }).where(eq(jobs.type, "search_tavily"));
+    await completeSearch([forty], at(1));
+    const steps = await readerJobs();
+    expect(steps.map((s) => s.flowNode).sort()).toEqual(["search-gemini", "search-local"]);
+    expect(steps.map((s) => s.priority)).toEqual([-1, -1]);
+  });
+
   test("with a remote facts model set and a worker offering Gemini it also queues the gemini reader requiring llm:gemini", async () => {
     await putLlmSettings(db, { factsRemote: REMOTE });
     await geminiWorkerOnline();
@@ -1398,6 +1409,7 @@ describe("facts flow: a failing follow-up", () => {
   afterEach(async () => {
     await db.execute(sql`DROP TRIGGER IF EXISTS willy_test_fault ON companies`);
     await db.execute(sql`DROP TRIGGER IF EXISTS willy_test_fault ON signals`);
+    await db.execute(sql`DROP TRIGGER IF EXISTS willy_test_fault ON jobs`);
     await db.execute(sql`DROP FUNCTION IF EXISTS willy_test_fault()`);
   });
 
@@ -1433,6 +1445,61 @@ describe("facts flow: a failing follow-up", () => {
 
     await completePages("fault.example", [FULL], at(1), recorder);
     expect(await db.select({ count: issues.count }).from(issues)).toEqual([{ count: 2 }]);
+  });
+
+  test("a posts queueing that throws leaves the run started and its facts steps queued, with one Issue for posts", async () => {
+    await db.execute(sql`CREATE OR REPLACE FUNCTION willy_test_fault() RETURNS trigger
+      LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected fault queueing feeds'; END $$`);
+    await db.execute(sql`CREATE TRIGGER willy_test_fault BEFORE INSERT ON jobs
+      FOR EACH ROW WHEN (NEW.type = 'feed_fetch') EXECUTE FUNCTION willy_test_fault()`);
+    const recorder = issueRecorder(db, silentLogger, () => t);
+    const loman = await createCompany("loman.example");
+
+    await completePages("loman.example", [FULL], t, recorder);
+
+    expect((await companyRow(loman.id)).flowsRunAt).toEqual(t);
+    expect((await stepJobs()).map((j) => j.status)).toEqual(["queued"]);
+    expect(await db.select().from(issues)).toMatchObject([
+      { kind: "follow_up_failed", detail: { domain: "loman.example", step: "posts" } },
+    ]);
+  });
+
+  test("a follow-up that fails after its nested posts follow-up failed records only its own Issue", async () => {
+    const recorder = issueRecorder(db, silentLogger, () => t);
+    const loman = await createCompany("loman.example");
+    await completePages("loman.example", [org({ numberOfEmployees: { value: 12 } })], t);
+    const hnItem = {
+      url: "https://news.example/item/1",
+      title: "Loman Brothers launches",
+      text: "A launch",
+      publishedAt: at(-1).toISOString(),
+      platform: "hn",
+      companyFeed: false,
+    };
+    await db.transaction((tx) => putResult(tx, loman.id, "hn", { items: [hnItem] }, null, t));
+    await db.execute(sql`CREATE OR REPLACE FUNCTION willy_test_fault() RETURNS trigger
+      LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected fault merging posts'; END $$`);
+    await db.execute(sql`CREATE TRIGGER willy_test_fault BEFORE INSERT ON signals
+      FOR EACH ROW WHEN (NEW.step = 'posts') EXECUTE FUNCTION willy_test_fault()`);
+    const failing = {
+      ...silentLogger,
+      debug: (...args: unknown[]) => {
+        if (args.includes("facts merged")) throw new Error("injected fault after the posts merge");
+      },
+    } as typeof silentLogger;
+    const job = await claimWikidata(at(1));
+
+    const leaders = [{ name: "Willy Loman", role: "founder" as const }];
+    const outcome = await completeJob(db, job, wikidata({ leaders }), {
+      now: at(1),
+      issues: recorder,
+      logger: failing,
+    });
+
+    expect(outcome).toBe("ok");
+    expect(await db.select().from(issues)).toMatchObject([
+      { kind: "follow_up_failed", detail: { domain: "loman.example", step: "wikidata" } },
+    ]);
   });
 
   test("a merge that throws leaves the wikidata step done with its flow_results row and one Issue, and the next landing merges both", async () => {

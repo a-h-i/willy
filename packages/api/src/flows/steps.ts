@@ -80,12 +80,12 @@ const NODES: Partial<Record<FlowNode, StepNode>> = {
       const pages = await landSearch(tx, company, "company", results, job.id, now, ctx);
       await putResult(tx, company.id, "search", { pages }, job.id, now);
     },
-    async next(sp, company, _job, now, ctx) {
-      await queueSearchReaders(sp, company, now, ctx);
+    async next(sp, company, job, now, ctx) {
+      await queueSearchReaders(sp, company, now, ctx, job.priority);
     },
   },
   feeds: {
-    async store(tx, company, job, now, ctx) {
+    async store(tx, company, job, now) {
       const { items } = JOBS.feed_fetch.result.parse(job.result);
       await putResult(
         tx,
@@ -99,7 +99,7 @@ const NODES: Partial<Record<FlowNode, StepNode>> = {
     next: mergeAndStampPosts,
   },
   hn: {
-    async store(tx, company, job, now, ctx) {
+    async store(tx, company, job, now) {
       const { stories } = JOBS.hn_search.result.parse(job.result);
       await putResult(tx, company.id, "hn", { items: stories }, job.id, now);
     },
@@ -188,7 +188,7 @@ export const applyStep: Applier = async (tx, job, now, ctx) => {
   if (!company) return;
   await node.store(tx, company, job, now, ctx);
   ctx.logger.debug({ domain: company.domain, node: job.flowNode, jobId: job.id }, "step landed");
-  await followUp(tx, ctx, { domain: company.domain, step: job.flowNode }, (sp) =>
-    node.next(sp, company, job, now, ctx),
+  await followUp(tx, ctx, { domain: company.domain, step: job.flowNode }, (sp, spCtx) =>
+    node.next(sp, company, job, now, spCtx),
   );
 };

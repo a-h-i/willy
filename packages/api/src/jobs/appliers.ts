@@ -20,6 +20,7 @@ export interface AppliedJob {
   payload: unknown;
   result: unknown;
   flowNode: string | null;
+  priority: number;
   companyId: string | null;
   /** The worker session completing the job. */
   sessionId: string | null;
