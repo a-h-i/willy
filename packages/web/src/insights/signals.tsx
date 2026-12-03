@@ -54,6 +54,7 @@ export function SignalsCard({
   const selected = options.find((o) => o.slug === service);
   const shown = data?.rows.filter((r) => r.leads >= MIN_SAMPLE && r.leadsWithout >= MIN_SAMPLE);
   const low = data?.rows.filter((r) => r.leads < MIN_SAMPLE || r.leadsWithout < MIN_SAMPLE);
+  const hasRows = (shown?.length ?? 0) > 0 || (showLow && (low?.length ?? 0) > 0);
   const thin = Boolean(data && selected && data.base < MIN_SAMPLE);
   return (
     <Section
@@ -84,13 +85,13 @@ export function SignalsCard({
       )}
       {data && (data.base > 0 || selected) && (
         <>
-          {thin && selected && (
+          {thin && selected && !signals.isPlaceholderData && (
             <p className="m-0 text-body text-ink-muted">
               Too few contacted leads pitched {selected.name} in this period to tell.
             </p>
           )}
-          {data.rows.length > 0 && (
-            <div className={thin ? "opacity-55" : ""}>
+          {hasRows && (
+            <div className={thin || signals.isPlaceholderData ? "text-ink-faint" : ""}>
               <InsightsTable label="Signals" head={HEAD}>
                 {shown?.map((r) => (
                   <SignalLine key={r.feature} row={r} low={false} />
@@ -104,6 +105,7 @@ export function SignalsCard({
               variant="ghost"
               size="sm"
               className="self-start"
+              aria-expanded={showLow}
               onClick={() => setShowLow(!showLow)}
             >
               {showLow ? "Hide" : `Show ${low.length} with too few to tell`}

@@ -88,7 +88,7 @@ describe("insights services card", () => {
 
   test("the unlisted row shows only its wins and says it is not a willy service", async () => {
     render({ services: { rows: [serviceRow()], unlistedWon: 3 } });
-    const row = within(await servicesTable()).getByRole("row", { name: /Unlisted/ });
+    const row = within(await servicesTable()).getByRole("row", { name: /Unlisted service/ });
     expect(
       within(row).getByText("Wins where the client bought something willy doesn't list."),
     ).toBeTruthy();
@@ -104,14 +104,14 @@ describe("insights services card", () => {
   test("no unlisted wins, no unlisted row", async () => {
     render({ services: { rows: [serviceRow()], unlistedWon: 0 } });
     await servicesTable();
-    expect(screen.queryByText("Unlisted")).toBeNull();
+    expect(screen.queryByText("Unlisted service")).toBeNull();
   });
 
   test("a service under the sample size is greyed and tagged", async () => {
     render({ services: { rows: [serviceRow({ contacted: 6, replied: 3 })], unlistedWon: 0 } });
     const row = within(await servicesTable()).getByRole("row", { name: /Data sovereignty/ });
     expect(within(row).getByText("too few to tell")).toBeTruthy();
-    expect(within(row).getByText("Data sovereignty").className).toContain("opacity-55");
+    expect(within(row).getByText("Data sovereignty").className).toContain("text-ink-faint");
   });
 
   test("nothing contacted shows the salesman's door", async () => {
@@ -119,5 +119,33 @@ describe("insights services card", () => {
     expect(await screen.findByText("Nobody's been called on yet.")).toBeTruthy();
     expect(screen.getByText("Every salesman starts with one door.")).toBeTruthy();
     expect(screen.queryByRole("table", { name: "Services" })).toBeNull();
+  });
+
+  test("ready-only rows show the door above the table", async () => {
+    render({
+      services: {
+        rows: [serviceRow({ ready: 98, contacted: 0, replied: 0, won: 0, wonPitched: 0 })],
+        unlistedWon: 0,
+      },
+    });
+    expect(await screen.findByText("Nobody's been called on yet.")).toBeTruthy();
+    expect(await servicesTable()).toBeTruthy();
+  });
+
+  test("a contacted service hides the door", async () => {
+    render({ services: { rows: [serviceRow()], unlistedWon: 0 } });
+    await servicesTable();
+    expect(screen.queryByText("Nobody's been called on yet.")).toBeNull();
+  });
+
+  test("a win with no contact hides the door", async () => {
+    render({
+      services: {
+        rows: [serviceRow({ ready: 5, contacted: 0, replied: 0, won: 1 })],
+        unlistedWon: 0,
+      },
+    });
+    await servicesTable();
+    expect(screen.queryByText("Nobody's been called on yet.")).toBeNull();
   });
 });

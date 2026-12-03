@@ -26,7 +26,7 @@ function ReadyCell({ value }: { value: number }) {
   return (
     <Cell>
       <span
-        className={`font-mono text-evidence font-medium text-ink-muted ${low ? "opacity-55" : ""}`}
+        className={`font-mono text-evidence font-medium ${low ? "text-ink-faint" : "text-ink-muted"}`}
       >
         ({value})
       </span>
@@ -46,7 +46,7 @@ function UnlistedRow({ won }: { won: number }) {
   return (
     <InsightsRow>
       <NameCell
-        name="Unlisted"
+        name="Unlisted service"
         muted
         note="Wins where the client bought something willy doesn't list."
         icon={
@@ -73,19 +73,22 @@ function UnlistedRow({ won }: { won: number }) {
 
 /** Every service's funnel from contact to close, its win rate, time to close and wins by fit score. */
 export function ServicesCard({ section }: { section: ServicesSection }) {
+  const noContact =
+    section.unlistedWon === 0 && section.rows.every((r) => r.contacted === 0 && r.won === 0);
   const empty = section.rows.length === 0 && section.unlistedWon === 0;
   return (
     <Section
       title="Services"
       caption="A lead counts toward every service you pitched, so rows don't add up."
     >
-      {empty ? (
+      {noContact && (
         <EmptyState
           icon={DoorClosed}
           title="Nobody's been called on yet."
           hint="Every salesman starts with one door."
         />
-      ) : (
+      )}
+      {!empty && (
         <>
           <InsightsTable label="Services" head={HEAD}>
             {section.rows.map((r) => {

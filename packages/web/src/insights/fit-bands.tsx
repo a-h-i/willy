@@ -19,16 +19,15 @@ export function FitBands({ bands }: { bands: FitBandRow[] }) {
       className="flex h-11 items-end gap-2"
     >
       {bands.map((b) => (
-        <div
-          key={b.band}
-          className={`flex flex-col items-center gap-1 ${tooFew(b.contacted) ? "opacity-55" : ""}`}
-        >
+        <div key={b.band} className="flex flex-col items-center gap-1">
           <div
             data-bar
-            className="w-5 rounded-t-sm bg-ink-muted"
+            className={`w-5 rounded-t-sm ${tooFew(b.contacted) ? "bg-ink-faint" : "bg-ink-muted"}`}
             style={{ height: `${barHeight(b)}px` }}
           />
-          <span className="font-mono text-caption text-ink-muted">
+          <span
+            className={`font-mono text-caption ${tooFew(b.contacted) ? "text-ink-faint" : "text-ink-muted"}`}
+          >
             {b.won}/{b.contacted}
           </span>
         </div>

@@ -12,7 +12,7 @@ export function InsightsTable({
   children: ReactNode;
 }) {
   return (
-    <Card className="overflow-x-auto">
+    <Card className="overflow-x-auto" tabIndex={0} aria-label={`${label} table`}>
       <table aria-label={label} className="w-full min-w-220 border-collapse">
         <thead>
           <tr>
@@ -81,7 +81,7 @@ export function NameCell({
       <div className="flex flex-col gap-1">
         <div className="flex items-center gap-2">
           <span
-            className={`text-body font-semibold ${mono ? "font-mono" : ""} ${muted ? "text-ink-muted italic" : ""} ${low ? "opacity-55" : ""}`}
+            className={`text-body font-semibold ${mono ? "font-mono" : ""} ${muted ? "italic" : ""} ${low ? "text-ink-faint" : muted ? "text-ink-muted" : ""}`}
           >
             {name}
           </span>

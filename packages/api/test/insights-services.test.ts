@@ -160,12 +160,18 @@ describe("readServices", () => {
     expect(await ids()).toEqual([a]);
     expect(counts(await row(a))).toMatchObject({ ready: 1, contacted: 0 });
 
-    const beforeUpgrade = await lead(new Date(M4_UPGRADE_AT.getTime() - 1));
-    await move(db, beforeUpgrade, "ready", M4_UPGRADE_AT, { services: [b] });
+    const upgradeMove = await lead(new Date(M4_UPGRADE_AT.getTime() - 1));
+    await move(db, upgradeMove, "ready", M4_UPGRADE_AT, { services: [b] });
     expect(await ids()).toEqual([a]);
     const atUpgrade = await lead(M4_UPGRADE_AT);
     await move(db, atUpgrade, "ready", ago(4), { services: [b] });
     expect((await row(b)).ready).toBe(1);
+
+    const earlyOrdinary = await lead(new Date(M4_UPGRADE_AT.getTime() - DAY_MS));
+    await move(db, earlyOrdinary, "ready", new Date(M4_UPGRADE_AT.getTime() + 1), {
+      services: [b],
+    });
+    expect((await row(b)).ready).toBe(2);
 
     const reset = await lead(ago(15));
     await move(db, reset, "ready", ago(14), { services: [b] });
@@ -175,7 +181,7 @@ describe("readServices", () => {
     await contact(resetOnly, ago(12), [b]);
     await move(db, resetOnly, "ready", ago(5), { services: [a], reset: true, actor: "user" });
     expect(counts(await row(a))).toMatchObject({ ready: 1, contacted: 0 });
-    expect(counts(await row(b))).toMatchObject({ ready: 2, contacted: 0 });
+    expect(counts(await row(b))).toMatchObject({ ready: 3, contacted: 0 });
   });
 
   test("time to close per service over pitched leads now won or lost", async () => {

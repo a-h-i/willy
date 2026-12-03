@@ -19,12 +19,6 @@ export async function readServices(
       where to_status = 'ready' and not reset
       order by company_id, at, id
     ),
-    admitted as (
-      select company_id, min(at) as admitted_at
-      from lead_transitions
-      where to_status = 'new'
-      group by company_id
-    ),
     closed as (
       select o.company_id, extract(epoch from max(t.at) - o.first_contact_at) / 86400 as to_close
       from outcome o
@@ -43,9 +37,8 @@ export async function readServices(
       union all
       select f.company_id, s.service_id, s.service_name, 'ready'
       from first_ready f
-      join admitted a on a.company_id = f.company_id
       join lead_transition_services s on s.transition_id = f.id
-      where f.at >= ${since} and a.admitted_at >= ${M4_UPGRADE_AT.toISOString()}::timestamptz
+      where f.at >= ${since} and f.at > ${M4_UPGRADE_AT.toISOString()}::timestamptz
     ),
     per_lead as (
       select service_id, company_id, max(service_name) as service_name,

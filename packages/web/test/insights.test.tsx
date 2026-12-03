@@ -45,6 +45,13 @@ describe("insights page", () => {
     expect((screen.getByLabelText("Period") as HTMLSelectElement).value).toBe("90d");
   });
 
+  test("an unknown period alone leaves the address at /insights", async () => {
+    const { router } = render("/insights?period=7d");
+    await sourcesTable();
+    expect(router.state.location.search).toEqual({});
+    expect(router.state.location.pathname).toBe("/insights");
+  });
+
   test("a failed load says so", async () => {
     const router = createRouter({
       routeTree,
@@ -71,8 +78,8 @@ describe("insights page", () => {
     render("/insights", insights({ sources: [sourceRow({ admitted: 6 })] }));
     const row = within(await sourcesTable()).getByRole("row", { name: /YC directory/ });
     expect(within(row).getByText("too few to tell")).toBeTruthy();
-    expect(within(row).getByText("YC directory").className).toContain("opacity-55");
-    expect(within(row).getByText("too few to tell").closest(".opacity-55")).toBeNull();
+    expect(within(row).getByText("YC directory").className).toContain("text-ink-faint");
+    expect(within(row).getByText("too few to tell").closest(".text-ink-faint")).toBeNull();
   });
 
   test("a conversion over fewer than ten is greyed while the row is not", async () => {
@@ -80,9 +87,9 @@ describe("insights page", () => {
     const row = within(await sourcesTable()).getByRole("row", { name: /YC directory/ });
     expect(within(row).queryByText("too few to tell")).toBeNull();
     const contacted = within(row).getByText("4").closest("td") as HTMLElement;
-    expect(within(contacted).getByText("50%").className).toContain("opacity-55");
+    expect(within(contacted).getByText("50%").className).toContain("text-ink-faint");
     const ready = within(row).getByText("8").closest("td") as HTMLElement;
-    expect(within(ready).getByText("2%").className).not.toContain("opacity-55");
+    expect(within(ready).getByText("2%").className).not.toContain("text-ink-faint");
   });
 
   test("a rate over zero shows a dash", async () => {

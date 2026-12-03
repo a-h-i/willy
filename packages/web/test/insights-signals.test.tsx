@@ -79,9 +79,28 @@ describe("insights signals card", () => {
       .click(screen.getByRole("button", { name: "Show 2 with too few to tell" }));
     const row = within(t).getByRole("row", { name: /cdn:fastly/ });
     expect(within(row).getByText("too few to tell")).toBeTruthy();
-    expect(within(row).getByText("cdn:fastly").className).toContain("opacity-55");
+    expect(within(row).getByText("cdn:fastly").className).toContain("text-ink-faint");
     await userEvent.setup().click(screen.getByRole("button", { name: "Hide" }));
     expect(within(t).queryByText("cdn:fastly")).toBeNull();
+  });
+
+  test("with no comparable row there is no table until the fold opens, and the button says so", async () => {
+    render("/insights", {
+      body: signals({ rows: [signalRow({ feature: "cdn:fastly", leads: 4, leadsWithout: 60 })] }),
+    });
+    const button = await screen.findByRole("button", { name: "Show 1 with too few to tell" });
+    expect(screen.queryByRole("table", { name: "Signals" })).toBeNull();
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    await userEvent.setup().click(button);
+    expect(await table()).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Hide" }).getAttribute("aria-expanded")).toBe("true");
+  });
+
+  test("the scrolling table card is focusable and named", async () => {
+    render("/insights");
+    const region = (await table()).closest("section") as HTMLElement;
+    expect(region.getAttribute("tabindex")).toBe("0");
+    expect(region.getAttribute("aria-label")).toBe("Signals table");
   });
 
   test("vs without with no leads without shows a dash", async () => {
@@ -106,7 +125,7 @@ describe("insights signals card", () => {
         "Too few contacted leads pitched Data sovereignty in this period to tell.",
       ),
     ).toBeTruthy();
-    expect((await table()).closest(".opacity-55")).not.toBeNull();
+    expect((await table()).closest(".text-ink-faint")).not.toBeNull();
   });
 
   test("an unknown service in the address shows All and is never sent", async () => {
