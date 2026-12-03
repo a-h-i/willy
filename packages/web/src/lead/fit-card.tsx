@@ -169,6 +169,7 @@ function Rationale({
 }
 
 interface ItemProps {
+  id?: string;
   name: string;
   badge: number;
   caption: string;
@@ -178,9 +179,10 @@ interface ItemProps {
 }
 
 /** An accordion item: the service, its score badge and caption in the trigger, the body below. */
-export function Item({ name, badge, caption, open, onOpenChange, children }: ItemProps) {
+export function Item({ id, name, badge, caption, open, onOpenChange, children }: ItemProps) {
   return (
     <Collapsible.Root
+      id={id}
       open={open}
       onOpenChange={onOpenChange}
       className="overflow-hidden rounded-lg bg-raised"
@@ -287,6 +289,7 @@ export function FitCard({
 
   return (
     <Item
+      id={`fit-${slug}`}
       name={service.serviceName}
       badge={fit.score}
       caption={

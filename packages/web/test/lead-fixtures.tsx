@@ -5,6 +5,7 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  Link,
   RouterProvider,
 } from "@tanstack/react-router";
 import { act, cleanup, render } from "@testing-library/react";
@@ -239,6 +240,11 @@ export function fakeLead(
           $get: mock(async () => reply(200, { contacts: [], hidden: [], peopleSearchUrl: null })),
           $post: mock(async (_request?: unknown) => reply(201, {})),
         },
+        drafts: {
+          $get: mock(async () => reply(200, { suggested: [], noLongerSuggested: [] })),
+          $post: mock(async (_request?: unknown) => reply(201, {})),
+          versions: { $get: mock(async () => reply(200, { items: [], nextCursor: null })) },
+        },
         fits: {
           ":serviceSlug": {
             $get: mock(
@@ -308,9 +314,20 @@ export function fakeLead(
 export function renderLead(
   fake: object,
   search = "",
-  { attachments = true, uploader }: { attachments?: boolean; uploader?: Uploader } = {},
+  {
+    attachments = true,
+    uploader,
+    leaveLink = false,
+  }: { attachments?: boolean; uploader?: Uploader; leaveLink?: boolean } = {},
 ) {
-  const root = createRootRoute({ component: () => <LeadView id={ID} /> });
+  const root = createRootRoute({
+    component: () => (
+      <>
+        <LeadView id={ID} />
+        {leaveLink && <Link to="/">Leave the lead</Link>}
+      </>
+    ),
+  });
   const leads = createRoute({ getParentRoute: () => root, path: "/leads/$id" });
   const home = createRoute({ getParentRoute: () => root, path: "/leads" });
   const router = createRouter({

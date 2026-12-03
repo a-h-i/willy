@@ -6,12 +6,12 @@ import { useClient } from "../client-context";
 import { Attachments } from "../lead/attachments";
 import { ContactsCard } from "../lead/contacts/contacts-card";
 import { DetailsCard } from "../lead/details-card";
+import { DraftsCard } from "../lead/drafts/drafts-card";
 import { EntryLog } from "../lead/entry-log";
 import { Evidence } from "../lead/evidence";
 import { LeadHeader } from "../lead/header";
 import { LifecycleBar } from "../lead/lifecycle-bar";
 import { nextStates } from "../lead/next-states";
-import { DraftsPlaceholder } from "../lead/placeholders";
 import { QuickEntry } from "../lead/quick-entry";
 import { SignalsAndLinks } from "../lead/signals";
 import { BoardLink } from "../leads/board-link";
@@ -28,11 +28,14 @@ function LeadView({ id }: { id: string }) {
   const { pending, sending, moves } = useStatusChange();
   const { cite } = useSearch({ strict: false });
   const [unsavedContacts, setUnsavedContacts] = useState(false);
+  const [unsavedDraft, setUnsavedDraft] = useState(false);
+  const [showFit, setShowFit] = useState<{ slug: string; n: number } | undefined>();
+  const unsaved = unsavedContacts || unsavedDraft;
   const leaving = useRef(false);
   const blocker = useBlocker({
     shouldBlockFn: () => true,
-    disabled: !unsavedContacts,
-    enableBeforeUnload: () => unsavedContacts,
+    disabled: !unsaved,
+    enableBeforeUnload: () => unsaved,
     withResolver: true,
   });
 
@@ -86,10 +89,17 @@ function LeadView({ id }: { id: string }) {
       </div>
       <div className="flex flex-wrap items-start gap-6">
         <div className="flex min-w-0 flex-[999_1_600px] flex-col gap-6">
-          <Evidence lead={data} cite={cite} />
+          <Evidence lead={data} cite={cite} showFit={showFit} />
           <SignalsAndLinks company={data.company} />
         </div>
-        <DraftsPlaceholder />
+        <div className="flex min-w-0 flex-[1_1_360px] flex-col gap-6">
+          <DraftsCard
+            companyId={id}
+            domain={data.company.domain}
+            onShowFit={(slug) => setShowFit({ slug, n: (showFit?.n ?? 0) + 1 })}
+            onUnsavedChange={setUnsavedDraft}
+          />
+        </div>
       </div>
       <ConfirmDialog
         title="Leave without saving?"

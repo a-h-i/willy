@@ -65,7 +65,15 @@ function Requalify({ lead }: { lead: LeadDetail }) {
 const prefersReducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** One accordion item per service with its fit, claims and cited evidence, rule matches and Re-qualify. */
-export function Evidence({ lead, cite }: { lead: LeadDetail; cite?: string }) {
+export function Evidence({
+  lead,
+  cite,
+  showFit,
+}: {
+  lead: LeadDetail;
+  cite?: string;
+  showFit?: { slug: string; n: number };
+}) {
   const client = useClient();
   const queryClient = useQueryClient();
   const companyId = lead.company.id;
@@ -102,6 +110,13 @@ export function Evidence({ lead, cite }: { lead: LeadDetail; cite?: string }) {
     target?.querySelector("button")?.focus({ preventScroll: true });
     setScrollTo(null);
   }, [scrollTo]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when a new request arrives
+  useEffect(() => {
+    if (!showFit) return;
+    setFitOpen(showFit.slug, true);
+    setScrollTo(`fit-${showFit.slug}`);
+  }, [showFit]);
 
   const topFit = lead.fits.find((f) => f.serviceSlug === topSlug);
   // biome-ignore lint/correctness/useExhaustiveDependencies: reveal only sets state
@@ -161,6 +176,7 @@ export function Evidence({ lead, cite }: { lead: LeadDetail; cite?: string }) {
         {ruleOnly.map((e) => (
           <Item
             key={e.serviceSlug}
+            id={`fit-${e.serviceSlug}`}
             name={e.serviceName}
             badge={e.score}
             caption={`rules only · ${e.disqualified ? "disqualified" : e.passed ? "passes" : "fails"}`}
