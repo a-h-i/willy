@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { beforeAll, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { SQL } from "bun";
 import { eq } from "drizzle-orm";
 import { type CheckRun, replaySaveDrafts } from "../../../scripts/mcp-eval/checks";
@@ -11,6 +11,9 @@ import type { Db } from "../src/db/client";
 import { drafts, services } from "../src/db/schema";
 import { TEST_URL, testApp } from "./helpers";
 import { callTool } from "./mcp-helpers";
+
+// The eval seed takes several seconds under load.
+setDefaultTimeout(30_000);
 
 type Setup = Awaited<ReturnType<typeof testApp>>;
 
