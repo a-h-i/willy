@@ -115,9 +115,13 @@ process.on("SIGTERM", () => stop(0));
 try {
   await runOnce("db", ["docker", "compose", "up", "-d", "--wait", "db"]);
   await runOnce("storage", ["bun", "scripts/storage.ts"]);
+  await runOnce("nats", ["bun", "scripts/nats.ts"]);
   start("api", ["bun", "--watch", "packages/api/src/index.ts"], { WILLY_LOG_FORMAT: "pretty" });
   await waitForApi();
   if (stopping) throw new Error("stopped");
+  start("background", ["bun", "--watch", "packages/api/src/background.ts"], {
+    WILLY_LOG_FORMAT: "pretty",
+  });
   await runOnce("token", ["bun", "packages/api/src/dev-worker-token.ts", envFile]);
   const token = readFileSync(envFile, "utf8").match(/^WILLY_WORKER_TOKEN=(.+)$/m)?.[1];
   if (!token) throw new Error("no worker token in .env.local");

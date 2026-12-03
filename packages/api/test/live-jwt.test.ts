@@ -48,8 +48,11 @@ describe("service credentials", () => {
       allow: [
         "willy.>",
         "$JS.API.INFO",
-        "$JS.API.STREAM.*.REFRESH",
-        "$JS.API.CONSUMER.*.REFRESH.>",
+        "$JS.API.STREAM.CREATE.REFRESH",
+        "$JS.API.STREAM.INFO.REFRESH",
+        "$JS.API.CONSUMER.CREATE.REFRESH.>",
+        "$JS.API.CONSUMER.INFO.REFRESH.>",
+        "$JS.API.CONSUMER.DELETE.REFRESH.>",
         "$JS.API.CONSUMER.MSG.NEXT.REFRESH.>",
         "$JS.ACK.REFRESH.>",
       ],

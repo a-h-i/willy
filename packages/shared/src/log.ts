@@ -4,7 +4,7 @@ import { VERSION } from "./index";
 export type Logger = pino.Logger;
 
 export interface LoggerOptions {
-  service: "willy-api" | "willy-worker";
+  service: "willy-api" | "willy-background" | "willy-worker";
   level?: string;
   pretty?: boolean;
   /** Receives each finished line, newline included; defaults to stdout. */

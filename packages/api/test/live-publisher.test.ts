@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { createServer, type Server, type Socket, connect as tcpConnect } from "node:net";
+import { createServer } from "node:net";
 import { encodeUser } from "@nats-io/jwt";
 import { createUser } from "@nats-io/nkeys";
 import {
@@ -17,6 +17,7 @@ import { connectNats, startRefreshPublisher } from "../src/live/nats";
 import { natsRefreshPublisher, refreshMessages } from "../src/live/publisher";
 import { touch } from "../src/live/touch";
 import { captureLogs, testApp, testDb } from "./helpers";
+import { tcpProxy } from "./tcp-proxy";
 
 interface TestNats {
   url: string;
@@ -38,49 +39,6 @@ async function closedPort(): Promise<number> {
   const { port } = server.address() as { port: number };
   await new Promise((resolve) => server.close(resolve));
   return port;
-}
-
-/** A TCP proxy to `target` whose connections `cut` drops and refuses until `restore`; `dials` counts connections. */
-async function tcpProxy(target: URL, opts: { up?: boolean } = {}) {
-  let up = opts.up ?? true;
-  let dials = 0;
-  const sockets = new Set<Socket>();
-  const server: Server = createServer((client) => {
-    dials++;
-    if (!up) {
-      client.destroy();
-      return;
-    }
-    const upstream = tcpConnect(Number(target.port), target.hostname);
-    client.pipe(upstream);
-    upstream.pipe(client);
-    for (const socket of [client, upstream]) {
-      sockets.add(socket);
-      socket.on("error", () => {});
-      socket.on("close", () => {
-        sockets.delete(socket);
-        client.destroy();
-        upstream.destroy();
-      });
-    }
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  cleanups.push(() => new Promise((resolve) => server.close(resolve)));
-  cleanups.push(() => {
-    for (const socket of sockets) socket.destroy();
-  });
-  const { port } = server.address() as { port: number };
-  return {
-    url: `nats://127.0.0.1:${port}`,
-    dials: () => dials,
-    cut() {
-      up = false;
-      for (const socket of sockets) socket.destroy();
-    },
-    restore() {
-      up = true;
-    },
-  };
 }
 
 /** Resolves with the first status of `type` the connection reports. */
@@ -197,6 +155,7 @@ describe("refresh publisher", () => {
 describe("NATS unreachable", () => {
   test("an unreachable NATS stops retrying after drain", async () => {
     const proxy = await tcpProxy(new URL(`nats://127.0.0.1:${await closedPort()}`), { up: false });
+    cleanups.push(proxy.close);
     const live = startRefreshPublisher(strangerNats(proxy.url), silentLogger, "willy-api-test");
     await until(() => proxy.dials() >= 1);
     expect(proxy.dials()).toBeGreaterThanOrEqual(1);
@@ -275,6 +234,7 @@ describe.skipIf(skip)("refresh publisher (real NATS)", () => {
   test("a reconnect publishes willy.resync and nothing sent while disconnected", async () => {
     const nats = testNats();
     const proxy = await tcpProxy(new URL(nats.url));
+    cleanups.push(proxy.close);
     const before = crypto.randomUUID();
     const after = crypto.randomUUID();
     const watcher = await spy(nats, [
@@ -302,6 +262,7 @@ describe.skipIf(skip)("refresh publisher (real NATS)", () => {
   test("a first connect after NATS comes up publishes willy.resync", async () => {
     const nats = testNats();
     const proxy = await tcpProxy(new URL(nats.url), { up: false });
+    cleanups.push(proxy.close);
     const company = crypto.randomUUID();
     const watcher = await spy(nats, [`refresh.lead.${company}`, "willy.resync"]);
     const live = startRefreshPublisher(

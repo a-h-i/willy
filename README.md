@@ -16,7 +16,7 @@ A dashboard and an API drive pull-based workers that do the jobs, here or on oth
 mise install && bun install && bun run dev
 ```
 
-This starts Postgres and the object store, then the API, the dashboard and one local worker, with prefixed output. Ctrl-C stops them all except Postgres and the object store, which keep running; stop Postgres with `docker compose stop` and the object store with `docker compose --profile storage stop`.
+This starts Postgres, the object store and NATS, then the API, the background worker, the dashboard and one local worker, with prefixed output. Ctrl-C stops them all except Postgres, the object store and NATS, which keep running; stop Postgres with `docker compose stop`, the object store with `docker compose --profile storage stop` and NATS with `docker compose --profile nats stop`.
 
 | What         | Where                             |
 | ------------ | --------------------------------- |
@@ -31,7 +31,7 @@ The local worker's token is saved in `.env.local` (gitignored) and reused on lat
 
 A fresh database has no accounts. The API logs a setup link (`no users yet: finish setup`, with a URL ending in `/?setup=<code>`); open it, then create the first account with a name, an email and a password of 12 to 128 characters. The code is one-time and held in memory, so restarting the API before setup makes a new code and the old link stops working. Once an account exists the dashboard shows Sign in.
 
-To browse without running jobs (and without loading a local LLM), start only Postgres, the object store, the API and the dashboard with `bun run server`; start the worker separately with `bun run worker` when you want it, from the repository root so it reads `.env.local`.
+To browse without running jobs (and without loading a local LLM), start only Postgres, the object store, NATS, the API, the background worker and the dashboard with `bun run server`; start the worker separately with `bun run worker` when you want it, from the repository root so it reads `.env.local`.
 
 ## Configuration
 
@@ -157,9 +157,13 @@ An upload URL lets whoever holds it write an object of any size and type at that
 
 A rerun restarts NATS when its keys or `WILLY_WEB_ORIGIN` changed; `bun run nats:up --force` makes new keys. After changing a port, update `WILLY_NATS_URL` or `WILLY_NATS_WS_URL` in `.env.local` to match; they are not rewritten for you.
 
+### Background worker
+
+The background worker (`bun run background`, started by `bun run dev` and `bun run server`) keeps open pages current. The API sends a refresh request to NATS for each object a write changes; the background worker reads it with the same functions the API's routes use and publishes the result to the browsers that show it, one read at a time, and rebuilds each list (the board, the lists under System, Sources) at most every 2 seconds. Each time it starts or reconnects to NATS it tells open pages to reload what they show. It reads `DATABASE_URL` and the `WILLY_NATS_*` variables like the API, uses at most two database connections, serves no HTTP and exits with an error when NATS is not configured. Without it, or without NATS, pages update when you return to them.
+
 ## Logs and metrics
 
-The API and the worker log JSON, one record per line. `WILLY_LOG_LEVEL` sets the level (default `info`) and `WILLY_LOG_FORMAT=pretty` prints readable lines for the terminal. Set `WILLY_METRICS=1` on the API to serve Prometheus metrics at `GET /metrics`: `willy_http_requests_total`, `willy_http_request_duration_seconds`, `willy_jobs_finished_total`, `willy_jobs`, `willy_lead_transitions_total`, `willy_issues_recorded_total`, `willy_sign_ins_total` (by outcome), `willy_entries_total` (created or deleted), `willy_attachment_objects_deleted_total` (deleted or failed), `willy_attachments` (by state), `willy_sessions` (sessions not yet expired), `willy_worker_sessions` (live worker sessions), `willy_worker_sessions_ended_total` (by reason) and `willy_worker_protocol_rejections_total` (by reason).
+The API, the background worker and the worker log JSON, one record per line. `WILLY_LOG_LEVEL` sets the level (default `info`) and `WILLY_LOG_FORMAT=pretty` prints readable lines for the terminal. Set `WILLY_METRICS=1` on the API to serve Prometheus metrics at `GET /metrics`: `willy_http_requests_total`, `willy_http_request_duration_seconds`, `willy_jobs_finished_total`, `willy_jobs`, `willy_lead_transitions_total`, `willy_issues_recorded_total`, `willy_sign_ins_total` (by outcome), `willy_entries_total` (created or deleted), `willy_attachment_objects_deleted_total` (deleted or failed), `willy_attachments` (by state), `willy_sessions` (sessions not yet expired), `willy_worker_sessions` (live worker sessions), `willy_worker_sessions_ended_total` (by reason) and `willy_worker_protocol_rejections_total` (by reason).
 
 At start the worker reports a warning to the API (`POST /workers/session/{id}/report`) for each enrichment tool it did not find and each LLM provider that is unreachable or lists no models; they appear under System, Issues.
 
