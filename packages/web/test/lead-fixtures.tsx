@@ -57,7 +57,7 @@ export const fit = (overrides: Record<string, unknown> = {}) => {
     rulesPass,
     ranks,
     latest: {
-      id: crypto.randomUUID(),
+      id: `${serviceSlug}-${(rest.seq as number | undefined) ?? 1}`,
       seq: 1,
       serviceSlug,
       serviceName,
@@ -82,6 +82,32 @@ export const fit = (overrides: Record<string, unknown> = {}) => {
       ...rest,
     },
   };
+};
+
+/** A service's fits, newest first, as `count` snapshots whose seq falls from `count`; `each` overrides one by its position. */
+export const fitSnapshots = (
+  count: number,
+  each: (index: number) => Record<string, unknown> = () => ({}),
+  slug = "devops",
+) =>
+  Array.from({ length: count }, (_, i) => {
+    const seq = count - i;
+    const at = new Date(Date.parse(AT) - i * DAY).toISOString();
+    return fit({
+      serviceSlug: slug,
+      createdAt: at,
+      seq,
+      score: 80 - i,
+      adjustedScore: 80 - i,
+      rationale: [{ text: `Reason ${seq}.`, citations: [], uncited: true }],
+      ...each(i),
+    }).latest;
+  });
+
+/** A lead whose service has `count` fits, the newest as its latest. */
+export const leadWithFits = (snapshots: ReturnType<typeof fitSnapshots>, slug = "devops") => {
+  const entry = fit({ serviceSlug: slug, history: snapshots.length - 1 });
+  return detail({ fits: [{ ...entry, latest: snapshots[0] }] });
 };
 
 export const detail = (overrides: Record<string, unknown> = {}) => ({
@@ -197,6 +223,7 @@ export function fakeLead(
   responses: unknown[],
   log: LogPageFixture[] = [{ items: [], nextCursor: null }],
   files: FilesPageFixture[] = [{ items: [], nextCursor: null }],
+  history: Record<string, unknown[]> = {},
 ) {
   let call = 0;
   let logCall = 0;
@@ -206,6 +233,29 @@ export function fakeLead(
       ":companyId": {
         $get: mock(async () => reply(200, responses[Math.min(call++, responses.length - 1)])),
         flags: { $post: mock(async () => reply(204)) },
+        fits: {
+          ":serviceSlug": {
+            $get: mock(
+              async (request: {
+                param: { serviceSlug: string };
+                query: Record<string, string>;
+              }) => {
+                const { serviceSlug } = request.param;
+                const lead = responses[0] as { fits: { serviceSlug: string; latest: unknown }[] };
+                const items =
+                  history[serviceSlug] ??
+                  lead.fits.filter((f) => f.serviceSlug === serviceSlug).map((f) => f.latest);
+                const offset = Number(request.query.offset ?? 0);
+                const limit = Number(request.query.limit ?? 20);
+                return reply(200, {
+                  total: items.length,
+                  offset,
+                  items: items.slice(offset, offset + limit),
+                });
+              },
+            ),
+          },
+        },
         log: {
           $get: mock(async () => {
             const page = log[Math.min(logCall++, log.length - 1)] as LogPageFixture;

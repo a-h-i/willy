@@ -86,11 +86,15 @@ function rulesView(
   const result = snap.ruleResult;
   if (!result) return null;
   const signals = (keys: string[]): SnapshotRuleSignal[] =>
-    keys.map((key) => ({
-      key,
-      signal: signalOf(key, fit, snap.dossier)?.signal ?? null,
-      flagged: flagged.has(key),
-    }));
+    keys.map((key) => {
+      const known = signalOf(key, fit, snap.dossier);
+      return {
+        key,
+        signal: known?.signal ?? null,
+        firstSeenAt: known?.firstSeenAt ?? null,
+        flagged: flagged.has(key),
+      };
+    });
   const match = ({ signalKeys, ...m }: RuleMatch): SnapshotRuleMatchView => ({
     ...m,
     signals: signals(signalKeys),

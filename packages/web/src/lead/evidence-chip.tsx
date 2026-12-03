@@ -63,15 +63,18 @@ export function EvidenceChip({
   open,
   onOpenChange,
   onFlag,
+  observed = false,
 }: {
   id: string;
   label: string;
   citation: CitationView;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onFlag: (key: string, flagged: boolean) => void;
+  onFlag?: (key: string, flagged: boolean) => void;
+  observed?: boolean;
 }) {
   const p = partsOf(label, citation);
+  if (observed) p.dateWord = "observed";
   const { flagKey } = p;
   return (
     <Collapsible.Root
@@ -102,7 +105,7 @@ export function EvidenceChip({
           <span className="text-caption text-ink-muted">
             {p.dateWord} {shortDate(p.date)}
           </span>
-          {flagKey !== null && (
+          {flagKey !== null && onFlag && (
             <Button
               size="sm"
               variant="ghost"

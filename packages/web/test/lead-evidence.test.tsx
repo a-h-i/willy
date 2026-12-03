@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { type RuleMissView, SignalSchema } from "@willy/shared";
+import { SignalSchema, type SnapshotRuleMissView } from "@willy/shared";
 import {
   AT,
   detail,
@@ -87,13 +87,14 @@ const devopsRules = {
       checked: [{ step: "http", at: AT }],
     },
   ],
-  misses: [] as RuleMissView[],
+  misses: [] as SnapshotRuleMissView[],
 };
 
-const missed = (over: Partial<RuleMissView> & Pick<RuleMissView, "ruleId" | "label" | "reason">) =>
-  ({ points: 15, disqualify: false, ...over }) as RuleMissView;
+const missed = (
+  over: Partial<SnapshotRuleMissView> & Pick<SnapshotRuleMissView, "ruleId" | "label" | "reason">,
+) => ({ points: 15, disqualify: false, ...over }) as SnapshotRuleMissView;
 
-const withMisses = (...misses: RuleMissView[]) => ({ ...devopsRules, misses });
+const withMisses = (...misses: SnapshotRuleMissView[]) => ({ ...devopsRules, misses });
 
 describe("evidence", () => {
   test("each service is an accordion item with its score and cutoff line, the top one open", async () => {
@@ -185,6 +186,16 @@ describe("evidence", () => {
       "false",
     );
     await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
+  });
+
+  test("cite works when the latest snapshot lost its service slug", async () => {
+    const entry = fit({ rationale: twoSentences });
+    const broken = { ...entry, latest: { ...entry.latest, serviceSlug: "" } };
+    renderLead(fakeLead([detail({ fits: [broken] })]), "?cite=hosting:vercel");
+    const ev = await evidence();
+    expect(ev.getByRole("button", { name: /^s1 Hosting/ }).getAttribute("aria-expanded")).toBe(
+      "true",
+    );
   });
 
   test("a page citation can be the cite target", async () => {
@@ -305,7 +316,7 @@ describe("evidence", () => {
     const ev = await evidence();
     expect(ev.getByText(/2 of 3 citations hold/)).toBeTruthy();
     expect(ev.getByText(/adjusted 53\.33/)).toBeTruthy();
-    expect(ev.getByText(/2 earlier fits/)).toBeTruthy();
+    expect(ev.getByText(/qwen3 · prompt 1 0000000000000000/)).toBeTruthy();
   });
 
   test('a v3 fit shows "1 strong, 1 partial of 4 targets" and its targets', async () => {
@@ -387,7 +398,7 @@ describe("evidence", () => {
   });
 
   test("rule matches list label, points and signals", async () => {
-    renderLead(fakeLead([detail({ evaluations: [devopsRules] })]));
+    renderLead(fakeLead([detail({ fits: [fit({ rules: devopsRules })] })]));
     const ev = await evidence();
     const matched = ev.getByText("Runs Kubernetes").closest("li") as HTMLElement;
     expect(matched.textContent).toContain("20 points");
@@ -403,7 +414,7 @@ describe("evidence", () => {
     const rules = withMisses(
       missed({ ruleId: "m1", label: "Hiring for SOC 2", points: 30, reason: { kind: "none" } }),
     );
-    renderLead(fakeLead([detail({ evaluations: [rules] })]));
+    renderLead(fakeLead([detail({ fits: [fit({ rules: rules })] })]));
     const ev = await evidence();
     const item = ev.getByText("Hiring for SOC 2").closest("li") as HTMLElement;
     expect(item.textContent).toContain("no match · 0 of 30 points");
@@ -424,7 +435,7 @@ describe("evidence", () => {
         reason: { kind: "short", needed: 3, found: 2, signals: [found] },
       }),
     );
-    renderLead(fakeLead([detail({ evaluations: [rules] })]));
+    renderLead(fakeLead([detail({ fits: [fit({ rules: rules })] })]));
     const ev = await evidence();
     const item = ev.getByText("Many mail hosts").closest("li") as HTMLElement;
     expect(item.textContent).toContain("found 2 of 3");
@@ -439,7 +450,7 @@ describe("evidence", () => {
         reason: { kind: "pending", steps: ["pages"] },
       }),
     );
-    renderLead(fakeLead([detail({ evaluations: [rules] })]));
+    renderLead(fakeLead([detail({ fits: [fit({ rules: rules })] })]));
     const ev = await evidence();
     const item = ev.getByText("No status page").closest("li") as HTMLElement;
     expect(item.textContent).toContain("not checked yet");
@@ -456,7 +467,7 @@ describe("evidence", () => {
         reason: { kind: "fact", known: true },
       }),
     );
-    renderLead(fakeLead([detail({ evaluations: [rules] })]));
+    renderLead(fakeLead([detail({ fits: [fit({ rules: rules })] })]));
     const ev = await evidence();
     const item = ev.getByText("Too big").closest("li") as HTMLElement;
     expect(item.textContent).toContain("not triggered");
@@ -472,7 +483,7 @@ describe("evidence", () => {
         reason: { kind: "fact", known: false },
       }),
     );
-    renderLead(fakeLead([detail({ evaluations: [rules] })]));
+    renderLead(fakeLead([detail({ fits: [fit({ rules: rules })] })]));
     const item = (await evidence()).getByText("Too big").closest("li") as HTMLElement;
     expect(item.textContent).toContain("fact unknown · not triggered");
   });
@@ -481,7 +492,7 @@ describe("evidence", () => {
     const rules = withMisses(
       missed({ ruleId: "m1", label: "Hiring for SOC 2", reason: { kind: "none" } }),
     );
-    renderLead(fakeLead([detail({ evaluations: [rules] })]));
+    renderLead(fakeLead([detail({ fits: [fit({ rules: rules })] })]));
     const ev = await evidence();
     const labels = ev.getAllByRole("listitem").map((li) => li.textContent ?? "");
     const at = (text: string) => labels.findIndex((t) => t.includes(text));
@@ -489,7 +500,7 @@ describe("evidence", () => {
   });
 
   test("a rule match's chip opens to the signal's first-seen date", async () => {
-    renderLead(fakeLead([detail({ evaluations: [devopsRules] })]));
+    renderLead(fakeLead([detail({ fits: [fit({ rules: devopsRules })] })]));
     const ev = await evidence();
     await userEvent.setup().click(ev.getByRole("button", { name: /CNAME target/ }));
     expect(ev.getByText("first seen 10 Nov")).toBeTruthy();

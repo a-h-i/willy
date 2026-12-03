@@ -70,6 +70,7 @@ export type CitationView = z.infer<typeof CitationViewSchema>;
 export const SnapshotRuleSignalSchema = z.object({
   key: z.string(),
   signal: SignalSchema.nullable(),
+  firstSeenAt: z.iso.datetime().nullable(),
   flagged: z.boolean(),
 });
 export type SnapshotRuleSignal = z.infer<typeof SnapshotRuleSignalSchema>;

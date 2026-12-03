@@ -283,6 +283,7 @@ describe("fit history", () => {
     expect(item?.rules?.matches[0]?.signals[0]).toMatchObject({
       key: MX_KEY,
       signal: { type: "mx_provider" },
+      firstSeenAt: at(-5).toISOString(),
     });
   });
 
@@ -292,7 +293,7 @@ describe("fit history", () => {
     await fit(c.id, svc, at(1), { citations: [] }, { ruleResult: RULE_RESULT });
     const [item] = (await history(c.id, "web")).items;
     expect(item?.rules?.matches[0]?.signals).toEqual([
-      { key: MX_KEY, signal: null, flagged: false },
+      { key: MX_KEY, signal: null, firstSeenAt: null, flagged: false },
     ]);
   });
 
