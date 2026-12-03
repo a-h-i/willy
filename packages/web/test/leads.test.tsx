@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   createMemoryHistory,
@@ -85,6 +85,36 @@ const SERVICES = [
   { slug: "legacy", name: "Legacy", active: false },
 ];
 
+const WORKBOOK = "willy-ready-leads-2026-12-03T100000000Z.xlsx";
+
+const workbook = (): Response =>
+  new Response(new Uint8Array([80, 75, 3, 4]), {
+    status: 200,
+    headers: {
+      "content-disposition": `attachment; filename="${WORKBOOK}"; filename*=UTF-8''${WORKBOOK}`,
+    },
+  });
+
+const { createObjectURL, revokeObjectURL } = URL;
+const anchorClick = HTMLAnchorElement.prototype.click;
+
+afterEach(() => {
+  URL.createObjectURL = createObjectURL;
+  URL.revokeObjectURL = revokeObjectURL;
+  HTMLAnchorElement.prototype.click = anchorClick;
+});
+
+/** Catches the files the page saves through a link click, by name. */
+function catchDownloads() {
+  const saved: string[] = [];
+  URL.createObjectURL = mock(() => "blob:workbook");
+  URL.revokeObjectURL = mock(() => {});
+  HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
+    saved.push(this.download);
+  };
+  return saved;
+}
+
 function fakeLeads(pages: Pages, sum: Record<string, unknown> | (() => unknown) = summary()) {
   const lookedAt = mock(async (_arg: { json: { at: string } }, _opts?: unknown) => ({
     ok: true,
@@ -102,7 +132,10 @@ function fakeLeads(pages: Pages, sum: Record<string, unknown> | (() => unknown) 
     services: { $get: mock(async () => reply(200, SERVICES)) },
     sources: { $get: mock(async () => reply(200, SOURCES)) },
     leads: {
-      ready: { $get: list("ready") },
+      ready: {
+        $get: list("ready"),
+        export: { $get: mock(async (_arg: { query: Record<string, string> }) => workbook()) },
+      },
       contacted: { $get: list("contacted") },
       "in-talks": { $get: list("inTalks") },
       older: { $get: list("older") },
@@ -852,24 +885,69 @@ describe("ready filter URL", () => {
 });
 
 describe("Export", () => {
-  test("Export links to the workbook with the board's search and filters", async () => {
+  test("Export saves the workbook for the board's search and filters under the server's file name", async () => {
+    const saved = catchDownloads();
     const fake = fakeLeads({ ready: [page([card()])] }, summary({ ready: 1 }));
     renderLeads(fake, { url: `/?services=["web"]&sources=["${HN}"]` });
     await statusText("1 ready");
     await userEvent.type(screen.getByRole("searchbox", { name: "Search leads" }), "acme");
     await waitFor(() => expect(queriesOf(fake.leads.ready.$get).at(-1)?.q).toBe("acme"));
-    await waitFor(() => {
-      const link = screen.getByRole("link", { name: /Export/ });
-      expect(link.getAttribute("href")).toMatch(
-        new RegExp(`/leads/ready/export\\?q=acme&services=web&sources=${HN}$`),
-      );
-      expect(link.hasAttribute("download")).toBe(true);
-    });
+
+    await userEvent.click(screen.getByRole("button", { name: /Export/ }));
+
+    await waitFor(() => expect(saved).toEqual([WORKBOOK]));
+    expect(queriesOf(fake.leads.ready.export.$get)).toEqual([
+      { q: "acme", services: "web", sources: HN },
+    ]);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  test("Export shows it is busy while the workbook builds and takes one click at a time", async () => {
+    const saved = catchDownloads();
+    const fake = fakeLeads({ ready: [page([card()])] }, summary({ ready: 1 }));
+    let finish: (res: Response) => void = () => {};
+    fake.leads.ready.export.$get.mockImplementation(
+      () => new Promise<Response>((resolve) => (finish = resolve)),
+    );
+    renderLeads(fake);
+    await statusText("1 ready");
+
+    await userEvent.click(screen.getByRole("button", { name: /Export/ }));
+    const busy = await screen.findByRole("button", { name: /Exporting…/ });
+    expect(busy.getAttribute("aria-disabled")).toBe("true");
+    await userEvent.click(busy);
+    expect(fake.leads.ready.export.$get).toHaveBeenCalledTimes(1);
+
+    await act(async () => finish(workbook()));
+    const idle = await screen.findByRole("button", { name: /^Export$/ });
+    expect(idle.hasAttribute("aria-disabled")).toBe(false);
+    expect(saved).toEqual([WORKBOOK]);
+  });
+
+  test("a workbook over the row limit names the sheet in place of the board", async () => {
+    const saved = catchDownloads();
+    const fake = fakeLeads({ ready: [page([card()])] }, summary({ ready: 1 }));
+    fake.leads.ready.export.$get.mockImplementation(
+      async () =>
+        reply(422, {
+          error: "too_many_rows",
+          issues: [{ sheet: "Signal fields", rows: 1_048_577, limit: 1_048_576 }],
+        }) as unknown as Response,
+    );
+    renderLeads(fake);
+    await statusText("1 ready");
+
+    await userEvent.click(screen.getByRole("button", { name: /Export/ }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Signal fields");
+    expect(saved).toEqual([]);
+    expect(screen.getByRole("heading", { name: "Ready" })).toBeTruthy();
   });
 
   test("Export is hidden while nothing is ready", async () => {
     renderLeads(fakeLeads({}, summary({ ready: 0 })));
     await screen.findAllByText("0 ready");
-    expect(screen.queryByRole("link", { name: /Export/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Export/ })).toBeNull();
   });
 });

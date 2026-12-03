@@ -7,33 +7,9 @@ import {
   type ServiceEvaluationView,
   type ServiceView,
 } from "@willy/shared";
+import { col, leadSheet } from "./lead-sheet";
 import type { ExportLead, ExportSnapshot } from "./read";
-import type { Cell, Column, Sheet } from "./workbook";
-
-const col = (name: string, meaning: string, width: number): Column => ({ name, meaning, width });
-
-const LEAD_COLUMNS: Column[] = [
-  col("lead_id", "The lead's id", 38),
-  col("lead_name", "The lead's company name", 28),
-];
-
-const leadCells = (lead: ExportLead): Cell[] => [lead.card.companyId, lead.card.name];
-
-/** One sheet whose rows each start with the lead's id and name. */
-function leadSheet(
-  s: ExportSnapshot,
-  name: string,
-  about: string,
-  columns: Column[],
-  rowsOf: (lead: ExportLead, index: number) => Cell[][],
-): Sheet {
-  return {
-    name,
-    about,
-    columns: [...LEAD_COLUMNS, ...columns],
-    rows: s.leads.flatMap((lead, i) => rowsOf(lead, i).map((row) => [...leadCells(lead), ...row])),
-  };
-}
+import type { Cell, Sheet } from "./workbook";
 
 function serviceState(service: ServiceView): string {
   if (service.active) return "active";

@@ -338,13 +338,13 @@ export const ReadyQuerySchema = z.object({
 });
 export type ReadyQuery = z.infer<typeof ReadyQuerySchema>;
 
-/** The query-string text of a Ready query, with only the keys that are set. */
-export function readyQueryString(query: ReadyQuery): string {
-  const params = new URLSearchParams();
-  if (query.q) params.set("q", query.q);
-  if (query.services?.length) params.set("services", query.services.join(","));
-  if (query.sources?.length) params.set("sources", query.sources.join(","));
-  return params.toString();
+/** The query-string params of a Ready query, with only the keys that are set. */
+export function readyQueryParams(query: ReadyQuery): Record<string, string> {
+  return {
+    ...(query.q && { q: query.q }),
+    ...(query.services?.length && { services: query.services.join(",") }),
+    ...(query.sources?.length && { sources: query.sources.join(",") }),
+  };
 }
 
 export const OlderIncludeSchema = z.enum(["rejections", "disqualified", "fitting"]);

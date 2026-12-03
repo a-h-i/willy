@@ -50,6 +50,7 @@ describe("leadSheets", () => {
       "Contact URL sources",
       "Proposed addressees",
       "Drafts",
+      "Draft outdated reasons",
       "Notes",
       "Attachments",
     ]);
@@ -341,7 +342,7 @@ describe("leadSheets", () => {
     expect(facts[0]).toMatchObject({
       value: "80 people",
       provider: "Wikidata",
-      label: "Team size",
+      label: "Size",
     });
     const sources = (await sheetRows("Fact sources")).filter((r) => r.fact === "team_size");
     expect(sources.map((r) => r.url)).toEqual(["https://src.example/a", "https://src.example/b"]);
@@ -377,5 +378,31 @@ describe("leadSheets", () => {
       provider: "Wikidata",
       signal_key: "team_size:60",
     });
+  });
+
+  test("a flagged leader is left out of Facts and Fact sources, as other flagged facts are", async () => {
+    const { companyId } = await seedOrdinaryLead(db);
+    const leader = (name: string, url: string): SeedSignal =>
+      sig("facts", {
+        type: "leader",
+        url,
+        value: { name, role: "ceo", provider: "site", sources: [url] },
+      });
+    await seedSignals(db, companyId, [
+      leader("Willy Loman", "https://a.example/team"),
+      leader("Ben Loman", "https://b.example/team"),
+    ]);
+    await setFlag(db, companyId, "leader:ben loman", true, NOW);
+    await db
+      .update(leads)
+      .set({ status: "ready", score: 70 })
+      .where(eq(leads.companyId, companyId));
+
+    const facts = (await sheetRows("Facts")).filter((r) => r.fact === "leader");
+    expect(facts.map((r) => r.signal_key)).toEqual(["leader:willy loman"]);
+    const sources = (await sheetRows("Fact sources")).filter((r) => r.fact === "leader");
+    expect(sources.map((r) => r.url)).toEqual(["https://a.example/team"]);
+    const signals = (await sheetRows("Signals")).filter((r) => r.type === "leader");
+    expect(signals.find((r) => r.signal_key === "leader:ben loman")?.flagged).toBe(true);
   });
 });

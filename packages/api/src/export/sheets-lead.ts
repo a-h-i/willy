@@ -1,39 +1,20 @@
 import {
   formatCount,
   type LeadFit,
+  OutdatedReasonSchema,
   PROVIDER_LABELS,
   type Region,
   SIGNAL_LABELS,
   type Signal,
   signalKey,
 } from "@willy/shared";
+import { col, leadSheet } from "./lead-sheet";
 import type { ExportLead, ExportSnapshot } from "./read";
 import { signalFields, signalSummary } from "./signal-cells";
-import { type Cell, type Column, cellText, type Sheet } from "./workbook";
-
-const LEAD_COLUMNS: Column[] = [
-  { name: "lead_id", meaning: "The lead's id.", width: 38 },
-  { name: "lead_name", meaning: "The company's name.", width: 28 },
-];
-
-const col = (name: string, meaning: string, width = 20): Column => ({ name, meaning, width });
+import { type Cell, cellText, type Sheet } from "./workbook";
 
 const text = (s: string | null | undefined): Cell =>
   s === null || s === undefined ? null : cellText(s);
-
-function sheetOf(
-  s: ExportSnapshot,
-  name: string,
-  about: string,
-  columns: Column[],
-  rowsOf: (lead: ExportLead) => Cell[][],
-): Sheet {
-  const rows = s.leads.flatMap((lead) => {
-    const head: Cell[] = [lead.card.companyId, text(lead.detail.company.name)];
-    return rowsOf(lead).map((row) => [...head, ...row]);
-  });
-  return { name, about, columns: [...LEAD_COLUMNS, ...columns], rows };
-}
 
 const signalsOf = (lead: ExportLead): Signal[] =>
   lead.detail.company.signals.flatMap((g) => g.signals);
@@ -63,10 +44,9 @@ const newest = (list: FactSignal[]) =>
     null,
   );
 
-/** The facts the Lead page shows, each with the unflagged signal its value came from, then every leader. */
+/** The facts the Lead page shows, each with the unflagged signal its value came from, then every unflagged leader. */
 function factRows(lead: ExportLead): FactRow[] {
-  const all = signalsOf(lead);
-  const unflagged = all.filter((s) => !lead.flagged.has(signalKey(s)));
+  const unflagged = signalsOf(lead).filter((s) => !lead.flagged.has(signalKey(s)));
   const from = (type: string, match: (s: FactSignal) => boolean) =>
     newest(unflagged.filter((s): s is FactSignal => s.type === type && match(s as FactSignal)));
   const { teamSize, hqCountry, foundedYear, region, isHiring } = lead.detail.facts;
@@ -90,7 +70,7 @@ function factRows(lead: ExportLead): FactRow[] {
     const signal = from("founded", (s) => s.type === "founded" && s.value.year === foundedYear);
     rows.push({ fact: "founded", value: String(foundedYear), signal });
   }
-  for (const s of all)
+  for (const s of unflagged)
     if (s.type === "leader")
       rows.push({ fact: "leader", value: signalSummary(s), signal: s as FactSignal });
   if (region !== undefined)
@@ -100,7 +80,7 @@ function factRows(lead: ExportLead): FactRow[] {
 }
 
 const FACT_LABELS: Record<string, string> = {
-  team_size: "Team size",
+  team_size: "Size",
   headquarters: "Headquarters",
   founded: "Founded",
   leader: "Leader",
@@ -166,6 +146,7 @@ function signalFieldRows(lead: ExportLead): Cell[][] {
     const key = signalKey(signal);
     return signalFields(signal).map((f): Cell[] => [
       key,
+      signal.step,
       signal.type,
       f.field,
       f.item_no,
@@ -204,10 +185,15 @@ function proposedRows(lead: ExportLead): Cell[][] {
   );
 }
 
+const draftedSlots = (lead: ExportLead) =>
+  [...lead.slots.suggested, ...lead.slots.noLongerSuggested].flatMap((slot) =>
+    slot.current ? [{ slot, d: slot.current }] : [],
+  );
+
 function draftRows(lead: ExportLead): Cell[][] {
-  return [...lead.slots.suggested, ...lead.slots.noLongerSuggested].flatMap((slot) => {
-    const d = slot.current;
-    if (!d) return [];
+  const visible = new Set(lead.contacts.contacts.map((c) => c.id));
+  return draftedSlots(lead).flatMap(({ slot, d }) => {
+    const shown = visible.has(d.contact.id);
     const { email, linkedinNote, linkedinFollowup } = d.channels;
     const channels: [string, string | null, string][] = [];
     if (email.subject !== "" || email.body !== "")
@@ -218,8 +204,8 @@ function draftRows(lead: ExportLead): Cell[][] {
       d.id,
       slot.service.slug,
       slot.roleKind,
-      d.contact.id,
-      text(d.contact.name),
+      shown ? d.contact.id : null,
+      shown ? text(d.contact.name) : null,
       slot.state,
       channel,
       text(subject),
@@ -232,6 +218,12 @@ function draftRows(lead: ExportLead): Cell[][] {
       text(d.via),
     ]);
   });
+}
+
+function outdatedRows(lead: ExportLead): Cell[][] {
+  return draftedSlots(lead).flatMap(({ slot, d }) =>
+    slot.outdated.map((reason): Cell[] => [d.id, reason]),
+  );
 }
 
 function noteRows(lead: ExportLead): Cell[][] {
@@ -247,10 +239,10 @@ function attachmentRows(lead: ExportLead): Cell[][] {
 /** The facts, signals, contacts, drafts and notes sheets, one row per item. */
 export function leadSheets(s: ExportSnapshot): Sheet[] {
   return [
-    sheetOf(
+    leadSheet(
       s,
       "Facts",
-      "The latest team size, headquarters and founded signals, every leader, and the derived region and hiring facts.",
+      "The Lead page's facts: the largest team size, the headquarters and the earliest founded year from unflagged signals or else the sources, every unflagged leader, and the region and hiring facts the sources give.",
       [
         col(
           "fact",
@@ -258,17 +250,17 @@ export function leadSheets(s: ExportSnapshot): Sheet[] {
         ),
         col("label", "The fact as the Lead page names it.", 18),
         col("value", "The fact's value as display text.", 30),
-        col("provider", "Who found it; willy for facts derived from the signals.", 24),
-        col("signal_key", "The signal's key; empty for derived facts.", 30),
+        col("provider", "Who found the fact's signal; willy when no signal holds the value.", 24),
+        col("signal_key", "The signal's key; empty when no signal holds the value.", 30),
         col("observed_at", "When the signal was last observed, UTC.", 26),
         col("evidence", "The text the signal was found in.", 40),
       ],
       factsRows,
     ),
-    sheetOf(
+    leadSheet(
       s,
       "Fact sources",
-      "The source URLs of each fact and leader signal.",
+      "The source URLs of each fact and leader signal in Facts.",
       [
         col("fact", "The kind of fact."),
         col("signal_key", "The signal's key.", 30),
@@ -276,12 +268,12 @@ export function leadSheets(s: ExportSnapshot): Sheet[] {
       ],
       factSourceRows,
     ),
-    sheetOf(
+    leadSheet(
       s,
       "Signals",
       "Every signal found on the company, one row each.",
       [
-        col("signal_key", "The signal's stable key.", 30),
+        col("signal_key", "The signal's stable key; two steps can find the same key.", 30),
         col("type", "The signal type.", 16),
         col("label", "The type as the Lead page names it.", 18),
         col("value", "The value as display text; lists are in Signal fields.", 40),
@@ -298,12 +290,17 @@ export function leadSheets(s: ExportSnapshot): Sheet[] {
       ],
       signalRows,
     ),
-    sheetOf(
+    leadSheet(
       s,
       "Signal fields",
       "Each field of each signal's value, one row per field and per list item.",
       [
         col("signal_key", "The signal's key.", 30),
+        col(
+          "step",
+          "The step that found the signal; with signal_key it names one Signals row.",
+          12,
+        ),
         col("type", "The signal type.", 16),
         col("field", "The value's field; nested fields read parent.child.", 20),
         col("item_no", "The 1-based position in a list field; empty for a single value.", 10),
@@ -311,7 +308,7 @@ export function leadSheets(s: ExportSnapshot): Sheet[] {
       ],
       signalFieldRows,
     ),
-    sheetOf(
+    leadSheet(
       s,
       "Contacts",
       "Visible contacts, one row per URL; a contact without URLs has one row.",
@@ -333,7 +330,7 @@ export function leadSheets(s: ExportSnapshot): Sheet[] {
       ],
       contactRows,
     ),
-    sheetOf(
+    leadSheet(
       s,
       "Contact URL sources",
       "Why each contact URL is known, one row per badge.",
@@ -346,7 +343,7 @@ export function leadSheets(s: ExportSnapshot): Sheet[] {
       ],
       contactUrlSourceRows,
     ),
-    sheetOf(
+    leadSheet(
       s,
       "Proposed addressees",
       "The slots each contact is proposed for.",
@@ -358,7 +355,7 @@ export function leadSheets(s: ExportSnapshot): Sheet[] {
       ],
       proposedRows,
     ),
-    sheetOf(
+    leadSheet(
       s,
       "Drafts",
       "Current drafts, one row per written channel.",
@@ -366,9 +363,9 @@ export function leadSheets(s: ExportSnapshot): Sheet[] {
         col("draft_id", "The draft version's id.", 38),
         col("service_slug", "The service the draft pitches.", 18),
         col("role_kind", "The slot's role.", 14),
-        col("addressee_id", "The contact the draft is for.", 38),
-        col("addressee_name", "The contact's name.", 24),
-        col("state", "current or outdated.", 10),
+        col("addressee_id", "The contact the draft is for; empty when that contact is hidden.", 38),
+        col("addressee_name", "The contact's name; empty when the contact is hidden.", 24),
+        col("state", "current or outdated; Draft outdated reasons says why.", 10),
         col("channel", "email, linkedin_note or linkedin_followup.", 18),
         col("subject", "The email subject; empty for other channels.", 30),
         col("body", "The channel's text.", 60),
@@ -381,7 +378,17 @@ export function leadSheets(s: ExportSnapshot): Sheet[] {
       ],
       draftRows,
     ),
-    sheetOf(
+    leadSheet(
+      s,
+      "Draft outdated reasons",
+      "Why each outdated draft is outdated, one row per reason.",
+      [
+        col("draft_id", "The draft version's id.", 38),
+        col("reason", `Why the draft is outdated: ${OutdatedReasonSchema.options.join(", ")}.`, 22),
+      ],
+      outdatedRows,
+    ),
+    leadSheet(
       s,
       "Notes",
       "Notes written on the lead, one row each.",
@@ -393,7 +400,7 @@ export function leadSheets(s: ExportSnapshot): Sheet[] {
       ],
       noteRows,
     ),
-    sheetOf(
+    leadSheet(
       s,
       "Attachments",
       "Files attached to notes, listed by name.",

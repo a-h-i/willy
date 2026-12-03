@@ -4,7 +4,7 @@ import {
   RankingWeightsSchema,
   READY_FILTER_MAX,
   ReadyQuerySchema,
-  readyQueryString,
+  readyQueryParams,
 } from "../src/leads";
 
 test("ranking weights default and have typed inputs", () => {
@@ -19,16 +19,14 @@ test("ranking weights default and have typed inputs", () => {
   expect(RankingWeightsSchema.safeParse({ regions: { europe: 2 } }).success).toBe(false);
 });
 
-test("a Ready query string parses back to the same query", () => {
+test("Ready query params parse back to the same query", () => {
   const q = { q: "acme", services: ["devops", "web"], sources: [crypto.randomUUID()] };
-  const parsed = ReadyQuerySchema.parse(
-    Object.fromEntries(new URLSearchParams(readyQueryString(q))),
-  );
+  const parsed = ReadyQuerySchema.parse(readyQueryParams(q));
   expect(parsed).toEqual(q);
 });
 
-test("an empty Ready query is an empty string and parses to nothing set", () => {
-  expect(readyQueryString({})).toBe("");
+test("an empty Ready query has no params and parses to nothing set", () => {
+  expect(readyQueryParams({})).toEqual({});
   expect(ReadyQuerySchema.parse({ q: "  ", services: "", sources: "" })).toEqual({});
 });
 

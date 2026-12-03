@@ -96,12 +96,13 @@ A lead's fit card keeps every fit of its service. Each fit stores what it was ma
 
 ### Export
 
-Export on the Ready column downloads the ready leads the column shows, with its search and filters applied and no page limit, as one `.xlsx` workbook named for the time of the export. The workbook comes from a single read at one instant and shows what the board and the Lead page show at that moment, in the latest state only: each lead's rank, score and top fit are the board's, facts use the Lead page's values and wording, and a fitted service's rule columns come from its fit. Hidden contacts and removed contact URLs are left out.
+Export on the Ready column downloads the ready leads the column shows, with its search and filters applied and no page limit, as one `.xlsx` workbook named for the time of the export. The workbook comes from a single read at one instant and shows what the board and the Lead page show at that moment, in the latest state only: each lead's rank, score and top fit are the board's, facts use the Lead page's values and wording, and a fitted service's rule columns come from its fit. Hidden contacts and removed contact URLs are left out: a draft whose addressee is hidden keeps its row with the addressee left blank.
 
 - The About sheet comes first. It gives the export time, who exported it, the filters and the lead count, then lists every sheet and column with its meaning.
-- Leads holds one row per lead with its `rank`; Offer, Fits, Rules, Facts, Fact sources, Signals, Contacts, Drafts, Notes, Evidence and the smaller sheets hold one row per item, joined to Leads by `lead_id`. No cell holds JSON or a list: list items, such as a job post's keywords, are rows of their own.
+- Leads holds one row per lead with its `rank`. Offer and Offer terms describe your services and join to the other sheets by `service_slug`. Fits, Rules, Facts, Fact sources, Signals, Contacts, Drafts, Notes, Evidence and the smaller sheets hold one row per item and join to Leads by `lead_id`; a draft's outdated reasons join to Drafts by `draft_id`, and Signal fields join to Signals by `signal_key` with `step`, since two steps can find the same key.
+- No cell holds JSON, and list items, such as a job post's keywords, are rows of their own. The one exception is a contact's `role_kinds`, a comma-joined list of role names from a fixed set.
 - The workbook holds links and short excerpts, not full page text. Times are ISO 8601 in UTC. Text past Excel's 32,767-character cell limit ends with `… [truncated]`, and characters XML forbids are removed.
-- There is no cap on leads; 5,000 leads take about 17 seconds. A sheet that would pass Excel's 1,048,576 rows is refused with a 422 naming the sheet.
+- There is no cap on leads; 5,000 leads take about 17 seconds, and the button reads Exporting… meanwhile. A sheet that would pass Excel's 1,048,576 rows is refused with a 422 naming the sheet; that and any other failure show as a message under the Ready heading.
 
 The same export is `GET /leads/ready/export` with the board's `q`, `services` and `sources` filters, for a signed-in user.
 

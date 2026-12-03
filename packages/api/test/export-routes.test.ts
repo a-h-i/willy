@@ -1,16 +1,21 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { ContactRoleSchema, type LeadCardPage } from "@willy/shared";
 import { eq, inArray } from "drizzle-orm";
+import { hideContact } from "../src/contacts/save";
 import type { Db } from "../src/db/client";
 import {
+  attachments,
   companySources,
   contacts,
+  drafts,
   leadEntries,
   leads,
+  ruleResults,
   services,
   sessions,
   userTokens,
 } from "../src/db/schema";
+import { createEntry } from "../src/entries/write";
 import { captureLogs, TEST_USER, testApp } from "./helpers";
 import { seedSource } from "./insights-fixtures";
 import { seedOrdinaryLead, seedSignals } from "./mcp-helpers";
@@ -127,7 +132,7 @@ const HEADERS: Record<string, string[]> = {
     "currency",
     "deadline",
   ],
-  "Signal fields": [...LEAD, "signal_key", "type", "field", "item_no", "value"],
+  "Signal fields": [...LEAD, "signal_key", "step", "type", "field", "item_no", "value"],
   Contacts: [
     ...LEAD,
     "contact_id",
@@ -161,6 +166,7 @@ const HEADERS: Record<string, string[]> = {
     "saved_by",
     "saved_via",
   ],
+  "Draft outdated reasons": [...LEAD, "draft_id", "reason"],
   Notes: [...LEAD, "note_id", "author", "written_at", "text"],
   Attachments: [...LEAD, "note_id", "file_name", "content_type", "size_bytes", "attached_at"],
 };
@@ -379,6 +385,162 @@ describe("GET /leads/ready/export", () => {
       .map((r) => r.contact_name);
     expect(names.length).toBeGreaterThan(0);
     for (const name of names) expect(name).toBe("Charley Weaver");
+  });
+
+  test("every key in a child sheet joins to its parent sheet", async () => {
+    const { companyId } = await seedOrdinaryLead(db);
+    const note = await createEntry(
+      db,
+      null,
+      companyId,
+      { id: setup.user.id, name: setup.user.name },
+      { text: "Met Bernard.", attachmentIds: [] },
+      new Date(),
+    );
+    const fileId = crypto.randomUUID();
+    await db.insert(attachments).values({
+      id: fileId,
+      companyId,
+      entryId: note.id,
+      uploadedBy: setup.user.id,
+      objectKey: `k/${fileId}`,
+      filename: "pitch.pdf",
+      contentType: "application/pdf",
+      sizeBytes: 1234,
+      createdAt: new Date(),
+    });
+    const [drafted] = await db
+      .select({ id: drafts.id, contactId: drafts.contactId })
+      .from(drafts)
+      .where(eq(drafts.companyId, companyId))
+      .limit(1);
+    const hidden = drafted?.contactId as string;
+    const [visible] = await db
+      .select({ id: contacts.id })
+      .from(contacts)
+      .where(eq(contacts.companyId, companyId))
+      .orderBy(contacts.name)
+      .limit(2)
+      .then((rows) => rows.filter((r) => r.id !== hidden));
+    await db
+      .update(contacts)
+      .set({
+        urls: [
+          {
+            url: "https://x.com/bernard",
+            verified: false,
+            sources: [{ source: "user", seenAt: new Date().toISOString() }],
+          },
+        ],
+      })
+      .where(eq(contacts.id, visible?.id as string));
+    await seedSignals(db, companyId, [
+      {
+        step: "dns",
+        signal: { type: "hosting", url: "https://a.example", value: { provider: "aws" } },
+      },
+      {
+        step: "http",
+        signal: { type: "hosting", url: "https://b.example", value: { provider: "aws" } },
+      },
+      {
+        step: "facts",
+        signal: {
+          type: "team_size",
+          url: "https://site.example/team",
+          value: { count: 40, provider: "site", sources: ["https://site.example/team"] },
+        },
+      },
+    ]);
+    await hideContact(db, hidden, { userId: setup.user.id, via: "web" }, new Date());
+    await db
+      .update(services)
+      .set({ targetSignals: ["Runs Kubernetes"] })
+      .where(eq(services.slug, "ord-1"));
+    await db
+      .update(ruleResults)
+      .set({
+        misses: [
+          {
+            ruleId: "r1",
+            label: "Uses Rails",
+            points: 20,
+            disqualify: false,
+            reason: { kind: "none" },
+          },
+        ],
+      })
+      .where(eq(ruleResults.companyId, companyId));
+    const { book } = await exportOf();
+
+    const values = (sheet: string, column: string) =>
+      rowsOf(book, sheet)
+        .map((r) => r[column] ?? "")
+        .filter((v) => v !== "");
+    const joins = (child: string, column: string, parent: string, key = column) => {
+      const keys = new Set(values(parent, key));
+      const children = values(child, column);
+      expect({ child, column, rows: children.length > 0 }).toEqual({ child, column, rows: true });
+      for (const value of children)
+        expect({ child, column, value, found: keys.has(value) }).toEqual({
+          child,
+          column,
+          value,
+          found: true,
+        });
+    };
+    const nameOf = new Map(rowsOf(book, "Leads").map((r) => [r.lead_id, r.lead_name]));
+    for (const [name, [header = []]] of book) {
+      if (!header.includes("lead_id")) continue;
+      for (const row of rowsOf(book, name))
+        expect({ name, lead_name: nameOf.get(row.lead_id ?? "") }).toEqual({
+          name,
+          lead_name: row.lead_name,
+        });
+    }
+    for (const child of ["Contact URL sources", "Proposed addressees"])
+      joins(child, "contact_id", "Contacts");
+    joins("Drafts", "addressee_id", "Contacts", "contact_id");
+    joins("Attachments", "note_id", "Notes");
+    for (const child of ["Signal fields", "Fact sources", "Facts", "Evidence"])
+      joins(child, "signal_key", "Signals");
+    for (const child of [
+      "Offer terms",
+      "Fits",
+      "Rules",
+      "Evidence",
+      "Drafts",
+      "Proposed addressees",
+    ])
+      joins(child, "service_slug", "Offer");
+    joins("Draft outdated reasons", "draft_id", "Drafts");
+    const signalOf = (r: Record<string, string>) => `${r.signal_key} ${r.step}`;
+    const signals = new Set(rowsOf(book, "Signals").map(signalOf));
+    const fields = rowsOf(book, "Signal fields");
+    for (const row of fields) expect(signals.has(signalOf(row))).toBe(true);
+    expect(fields.filter((r) => r.signal_key === "hosting:aws").map((r) => r.step)).toEqual(
+      expect.arrayContaining(["dns", "http"]),
+    );
+
+    const hiddenDrafts = rowsOf(book, "Drafts").filter((r) => r.draft_id === drafted?.id);
+    expect(hiddenDrafts.length).toBeGreaterThan(0);
+    for (const row of hiddenDrafts)
+      expect([row.addressee_id, row.addressee_name]).toEqual(["", ""]);
+    expect(
+      rowsOf(book, "Draft outdated reasons")
+        .filter((r) => r.draft_id === drafted?.id)
+        .map((r) => r.reason),
+    ).toContain("contact_hidden");
+    for (const rows of book.values())
+      for (const row of rows) for (const cell of row) expect(cell).not.toBe(hidden);
+  });
+
+  test("the file name is readable by a cross-origin request", async () => {
+    const origin = "http://127.0.0.1:5173";
+    const { app } = await testApp({ webOrigin: origin });
+    const res = await app.request("/leads/ready/export", { headers: { origin } });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("access-control-expose-headers")).toContain("Content-Disposition");
   });
 
   test("a bad filter is refused", async () => {

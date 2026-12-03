@@ -136,7 +136,9 @@ export function createApp({
   if (metrics) app.use(metricsMiddleware());
   app.use(requestLog(logger));
   app.use(hostGuard(hosts ?? allowedHosts()));
-  app.use(cors({ origin, credentials: true, exposeHeaders: [AS_OF_HEADER] }));
+  app.use(
+    cors({ origin, credentials: true, exposeHeaders: [AS_OF_HEADER, "Content-Disposition"] }),
+  );
   app.use(originCheck(origin));
   const isPublic = (path: string) => PUBLIC_PATHS.has(path) && (metrics || path !== "/metrics");
   const ownAuth = (path: string) => isWorkerRoute(path) || path === MCP_PATH;

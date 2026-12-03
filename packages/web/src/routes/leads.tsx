@@ -4,13 +4,11 @@ import {
   type LeadCard,
   type OlderInclude,
   READY_FILTER_MAX,
-  readyQueryString,
   ServiceSlugSchema,
   SourceIdSchema,
 } from "@willy/shared";
 import { Archive, Download, List, MessageSquare, Send } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { apiUrl } from "../api";
 import { AUTH_KEY, useAuth, useSessionLocked } from "../auth/use-auth";
 import { useClient } from "../client-context";
 import { BoardCard } from "../leads/board-card";
@@ -20,6 +18,7 @@ import { LeadRow } from "../leads/lead-row";
 import { clearLegacyLookedAt, isNewSince, legacyLookedAt } from "../leads/looked-at";
 import { OlderList } from "../leads/older-list";
 import type { ListName } from "../leads/optimistic";
+import { useReadyExport } from "../leads/ready-export";
 import { ServiceFilter, SourceFilter } from "../leads/ready-filters";
 import { SearchField } from "../leads/search";
 import { useLeadLists } from "../leads/use-lead-lists";
@@ -224,6 +223,7 @@ export function LeadsScreen() {
     dragging,
   );
   const data = summary.data;
+  const exporting = useReadyExport({ q, services, sources });
 
   useSaveLookedAt(data?.asOf ?? null);
 
@@ -309,23 +309,27 @@ export function LeadsScreen() {
                     <ServiceFilter selected={services} onChange={setServices} />
                     <SourceFilter selected={sources} onChange={setSources} />
                     {(data?.ready ?? 0) > 0 && (
-                      <a
-                        download
-                        href={apiUrl(
-                          `/leads/ready/export?${readyQueryString({ q, services, sources })}`,
-                        )}
+                      <Button
+                        variant="pill"
+                        size="sm"
                         title="Download the ready leads as a spreadsheet"
-                        className={buttonClass("pill", "sm")}
+                        aria-disabled={exporting.busy || undefined}
+                        onClick={exporting.run}
                       >
                         <Download className="size-4" aria-hidden />
-                        Export
-                      </a>
+                        {exporting.busy ? "Exporting…" : "Export"}
+                      </Button>
                     )}
                     <span className="inline-flex h-8 items-center rounded-pill bg-accent px-4 text-label text-on-pastel">
                       {readyCount}
                     </span>
                   </span>
                 </div>
+                {exporting.error && (
+                  <p role="alert" className="m-0 px-4 text-caption text-danger-text">
+                    {exporting.error}
+                  </p>
+                )}
                 {readyRows.map((lead) => (
                   <LeadRow
                     key={lead.companyId}
