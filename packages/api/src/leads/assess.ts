@@ -6,6 +6,7 @@ import {
   type Factor,
   factSignalsOf,
   type LeadStatus,
+  PERSON_SIGNAL_TYPES,
   type Verdict,
   type Why,
 } from "@willy/shared";
@@ -192,14 +193,16 @@ function signalLabel(s: { type: string; value: unknown }): string {
   return name ? `${type} ${name}` : type;
 }
 
-/** The newest first-seen among the best fit's cited and matched signals that are not flagged, with the signal's name. */
+const UNDATED_KEY_PREFIXES = [...FACT_SIGNAL_TYPES, ...PERSON_SIGNAL_TYPES].map((t) => `${t}:`);
+
+/** The newest first-seen among the best fit's cited and matched signals that are neither flagged nor facts or leaders, with the signal's name. */
 function newestEvidence(data: CompanyData, serviceId: string): { at: Date; label: string } | null {
   const fit = data.fits.find((f) => f.serviceId === serviceId);
   const result = data.results.find((r) => r.serviceId === serviceId);
   const keys = [
     ...(fit ? citedSignalKeys(fit) : []),
     ...(result?.matches.flatMap((m) => m.signalKeys) ?? []),
-  ].filter((k) => !data.flagged.has(k));
+  ].filter((k) => !data.flagged.has(k) && !UNDATED_KEY_PREFIXES.some((p) => k.startsWith(p)));
   let newest: { at: Date; label: string } | null = null;
   for (const key of keys) {
     const at = firstSeenOf(data, fit, key);

@@ -42,6 +42,15 @@ const JOB_POST: Rule = {
   effect: { points: 10 },
 };
 
+const SMALL_TEAM: Rule = {
+  id: "small-team",
+  label: "Small team",
+  kind: "signal",
+  filter: 's.type == "team_size"',
+  test: { op: "exists" },
+  effect: { points: 30 },
+};
+
 function sig(over: Partial<Signal> & Pick<Signal, "type" | "value" | "step">): Signal {
   return {
     url: "https://loman.example",
@@ -269,6 +278,56 @@ describe("getLead", () => {
       .insert(signalFlags)
       .values({ companyId: c.id, signalKey: signalKey(JOB), signalType: "job_post" });
     expect((await freshnessOf(c.id))?.value).toBe(0.5);
+  });
+
+  test("fact and leader signals are left out of the newest evidence", async () => {
+    const svc = await createService("web", [MX_GOOGLE, JOB_POST]);
+    const team = sig({
+      step: "facts",
+      type: "team_size",
+      value: { count: 12, provider: "wikidata", sources: ["https://wikidata.example/loman"] },
+    });
+    const leader = sig({
+      step: "facts",
+      type: "leader",
+      value: {
+        name: "Willy Loman",
+        role: "ceo",
+        provider: "wikidata",
+        sources: ["https://wikidata.example/loman"],
+      },
+    });
+    const c = await company("loman.example", [
+      { signal: MX, firstSeenAt: daysAgo(200) },
+      { signal: JOB, firstSeenAt: daysAgo(40) },
+      { signal: team, firstSeenAt: now },
+      { signal: leader, firstSeenAt: now },
+    ]);
+    await insertFit(c.id, svc, {
+      rationale: [
+        { text: "Hiring", citationKeys: [signalKey(JOB), signalKey(team), signalKey(leader)] },
+      ],
+      citations: [snapshot(JOB), snapshot(team), snapshot(leader)],
+    });
+    const f = await freshnessOf(c.id);
+    expect(f?.reason).toBe("job post 'Salesman' first seen 40 days ago");
+  });
+
+  test("a fit citing only facts has no dated evidence", async () => {
+    const svc = await createService("web", [SMALL_TEAM]);
+    const team = sig({
+      step: "facts",
+      type: "team_size",
+      value: { count: 12, provider: "wikidata", sources: ["https://wikidata.example/loman"] },
+    });
+    const c = await company("loman.example", [{ signal: team, firstSeenAt: now }]);
+    await insertFit(c.id, svc, {
+      rationale: [{ text: "Small team", citationKeys: [signalKey(team)] }],
+      citations: [snapshot(team)],
+    });
+    const f = await freshnessOf(c.id);
+    expect(f?.value).toBe(0.5);
+    expect(f?.reason).toBe("no dated evidence");
   });
 
   test("re-enrichment alone does not refresh a lead", async () => {
