@@ -158,7 +158,7 @@ export async function tick(db: Db, now: Date, logger: Logger = silentLogger): Pr
     return { result, queued: sources.queued, locked: true };
   });
   // Its own transaction: it takes mark rows, which must never wait while the tick holds company rows.
-  if (locked) await db.transaction((tx) => recordFailedEmbeds(tx, now));
+  if (locked) await db.transaction((tx) => recordFailedEmbeds(tx, now, logger));
   for (const source of queued) {
     logger.info({ sourceId: source.id, sourceName: source.name }, "scheduler queued a source");
   }

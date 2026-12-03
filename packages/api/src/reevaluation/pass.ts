@@ -9,6 +9,7 @@ import { followUp } from "../flows/follow-up";
 import { stampLanded } from "../flows/merge";
 import { mergePosts } from "../flows/posts";
 import { mergeKeywords } from "../industry/keywords";
+import { industryStep } from "../industry/match";
 import { errorMessage } from "../issues/record";
 import type { ApplyContext } from "../jobs/after-commit";
 import type { Tx } from "../jobs/queue";
@@ -25,6 +26,8 @@ export interface PassSteps {
   cloud: typeof mergeCloud;
   /** Rebuilds the company's keywords and queues embeds for their new texts. */
   keywords: typeof mergeKeywords;
+  /** Rewrites the company's industry tags from its keywords' matches. */
+  industries: typeof industryStep;
 }
 
 const MERGE_FAILED: FlowIssueKind = "merge_failed";
@@ -90,9 +93,10 @@ export const PASS_STEPS: PassSteps = {
   },
   cloud: mergeCloud,
   keywords: mergeKeywords,
+  industries: industryStep,
 };
 
-/** Recomputes the company's derived state and settles the marks it read, marking fits due only when `markFits` or, by default, a mark since the last pass did not hold fits; the caller holds the company lock. Locks in order: the company (caller), the merged signal rows (facts, posts, contacts, then cloud after every range state row FOR SHARE), its keyword rows and any embed job it queues, current fit rows (stale marks, then flag copies in service id order), the mark row. */
+/** Recomputes the company's derived state and settles the marks it read, marking fits due only when `markFits` or, by default, a mark since the last pass did not hold fits; a failing industry step records one Issue and the pass goes on. The caller holds the company lock. Locks in order: the company (caller), the merged signal rows (facts, posts, contacts, then cloud after every range state row FOR SHARE), its keyword rows and any embed job it queues, every anchor row FOR SHARE then its tag rows, current fit rows (stale marks, then flag copies in service id order), the mark row. */
 export async function reevaluateCompany(
   tx: Tx,
   companyId: string,
@@ -114,6 +118,15 @@ export async function reevaluateCompany(
   const requested = mark?.requested ?? 0;
   const done = mark?.done ?? 0;
   if (mark?.mergeAt != null && mark.mergeAt > done) await steps.merge(tx, companyId, now, ctx);
+  await followUp(
+    tx,
+    ctx,
+    { companyId, merge: "industries" },
+    async (sp) => {
+      await steps.industries(sp, companyId, now);
+    },
+    MERGE_FAILED,
+  );
   await tx.execute(sql`
     INSERT INTO ${signalFirstSeen} (company_id, key, first_seen_at)
     SELECT ${signals.companyId}, ${signals.key}, min(${signals.observedAt})

@@ -25,6 +25,8 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 - **Activated service**: a service that has been active at least once; its name, pitch, target signals and disqualifiers are frozen and it can only be deactivated.
 - **Signal**: one observed fact about a company, with where it was seen and how strong it is (a DNS record, a technology, a job post, a page).
 - **Cloud host**: the hyperscaler region an apex or www address sits in, from the provider's published ranges.
+- **Industry tag**: one of at most three industries a company is matched to by meaning, from its keywords.
+- **Industry anchor**: an entry of the team's industry vocabulary: a label and a short description that tags are matched against.
 - **Enrichment**: the jobs that collect a company's signals after a source finds it.
 - **Rule**: a CEL expression over a company's signals or facts, worth points or disqualifying, belonging to one service.
 - **Rule score**: the points a company's signals earn against one service's rules. Reaching the service's LLM threshold makes the company due a fit.

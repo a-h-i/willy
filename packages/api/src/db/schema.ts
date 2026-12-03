@@ -883,3 +883,32 @@ export const companyKeywords = pgTable(
     index("company_keywords_text_idx").on(t.text),
   ],
 );
+
+/** The team's industry vocabulary; an archived anchor tags no company. */
+export const industryAnchors = pgTable("industry_anchors", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  key: text("key").notNull().unique(),
+  label: text("label").notNull(),
+  description: text("description").notNull(),
+  createdAt: timestamptzMs("created_at").notNull(),
+  updatedAt: timestamptzMs("updated_at").notNull(),
+  archivedAt: timestamptzMs("archived_at"),
+});
+
+/** A company's live industry tags, at most three, written only by the pass. */
+export const companyIndustries = pgTable(
+  "company_industries",
+  {
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    anchorId: uuid("anchor_id")
+      .notNull()
+      .references(() => industryAnchors.id),
+    score: real("score").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.companyId, t.anchorId] }),
+    index("company_industries_anchor_idx").on(t.anchorId),
+  ],
+);

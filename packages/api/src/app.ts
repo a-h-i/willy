@@ -16,6 +16,7 @@ import { draftRoutes } from "./drafts/routes";
 import { entryRoutes } from "./entries/routes";
 import { hostGuard, isWorkerRoute } from "./host-guard";
 import { type AppEnv, newRouter, type SessionEnv } from "./http";
+import { industryRoutes } from "./industry/routes";
 import { insightRoutes } from "./insights/routes";
 import { errorMessage, type IssueRecorder, noIssues } from "./issues/record";
 import { issueRoutes } from "./issues/routes";
@@ -174,6 +175,7 @@ export function createApp({
     .route("/", draftRoutes(db, now))
     .route("/", entryRoutes(db, now, { storage, issues }))
     .route("/", settingsRoutes(db, now))
+    .route("/", industryRoutes(db, now))
     .route("/", sourceRoutes(db, now))
     .route("/", companyRoutes(db, now))
     .route("/", issueRoutes(db, now))
