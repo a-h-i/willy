@@ -1,6 +1,7 @@
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { type Logger, silentLogger } from "@willy/shared/log";
 import type { z } from "zod";
+import { errorMessage } from "../issues/record";
 
 /** The most characters a tool result's compact JSON may hold. */
 export const RESULT_BUDGET = 40_000;
@@ -108,4 +109,12 @@ export function guardBudget<T extends { truncated?: Truncation[] }>(
     });
   }
   return result;
+}
+
+/** A failure as loggable fields: the innermost cause's message and Postgres code, never the failed query's params. */
+export function failureOf(err: unknown): { cause: string; code?: string } {
+  let inner = err;
+  while (inner instanceof Error && inner.cause instanceof Error) inner = inner.cause;
+  const code = (inner as { code?: unknown } | null)?.code;
+  return { cause: errorMessage(err), ...(typeof code === "string" ? { code } : {}) };
 }

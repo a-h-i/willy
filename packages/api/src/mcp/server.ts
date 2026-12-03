@@ -16,7 +16,7 @@ import { authenticateMcpToken, type McpActor } from "../users/mcp-tokens";
 import { SERVER_INSTRUCTIONS } from "./instructions";
 import { type RateLimiter, rateLimiter } from "./rate-limit";
 import { listedTool, TOOLS } from "./registry";
-import { inputError, toolError } from "./results";
+import { failureOf, inputError, toolError } from "./results";
 
 const BEARER = /^Bearer (\S+)$/i;
 
@@ -85,7 +85,7 @@ async function callTool(
   try {
     return await tool.handler(parsed.data, { db: deps.db, actor, now, logger: deps.logger });
   } catch (err) {
-    deps.logger.error({ err, tool: name, tokenId: actor.tokenId }, "mcp tool failed");
+    deps.logger.error({ ...failureOf(err), tool: name, tokenId: actor.tokenId }, "mcp tool failed");
     return toolError("internal", `${name} failed`, "retry this call");
   }
 }
