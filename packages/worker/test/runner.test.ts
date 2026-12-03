@@ -85,6 +85,8 @@ const config = (over: Partial<WorkerConfig> = {}): WorkerConfig => ({
   logPretty: false,
   tavily: null,
   gemini: null,
+  embed: false,
+  cacheDir: "/tmp/willy-test-cache",
   ...over,
 });
 

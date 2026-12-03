@@ -210,6 +210,16 @@ export const JOBS = {
     requires: ["net"],
     maxAttempts: 3,
   }),
+  embed_texts: defineJob({
+    type: "embed_texts",
+    payload: z.object({
+      model: z.string(),
+      texts: z.array(z.string().min(1).max(400)).min(1).max(128),
+    }),
+    result: z.object({ vectors: z.array(z.array(z.number()).length(256).nullable()).max(128) }),
+    requires: [],
+    maxAttempts: 3,
+  }),
   hn_search: defineJob({
     type: "hn_search",
     payload: z.object({ domain: z.string(), max: z.literal(10) }),
@@ -248,6 +258,8 @@ export type HnSearchPayload = z.infer<typeof JOBS.hn_search.payload>;
 export type HnSearchResult = z.infer<typeof JOBS.hn_search.result>;
 export type CloudRangesPayload = z.infer<typeof JOBS.cloud_ranges.payload>;
 export type CloudRangesResult = z.infer<typeof JOBS.cloud_ranges.result>;
+export type EmbedTextsPayload = z.infer<typeof JOBS.embed_texts.payload>;
+export type EmbedTextsResult = z.infer<typeof JOBS.embed_texts.result>;
 export type LlmExtractPayload = z.infer<typeof JOBS.llm_extract.payload>;
 export type LlmExtractResult = z.infer<typeof JOBS.llm_extract.result>;
 

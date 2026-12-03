@@ -35,6 +35,7 @@ export type Applier = (tx: Tx, job: AppliedJob, now: Date, ctx: ApplyContext) =>
 /** Side effects of a completed job, run inside the completing transaction. */
 export const appliers: Record<JobType, Applier> = {
   ping: async () => {},
+  embed_texts: async () => {},
   source_run: async (tx, job, now, ctx) => {
     await applySourceRun(tx, job, now, ctx.logger);
   },

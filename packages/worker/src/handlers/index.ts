@@ -14,6 +14,7 @@ import { hnSearch } from "../steps/hn-search";
 import { createLlmExtract } from "../steps/llm-extract";
 import { wikidataLookup } from "../steps/wikidata";
 import { cloudRanges } from "./cloud-ranges";
+import { createEmbedTexts } from "./embed-texts";
 import { ping } from "./ping";
 import { sourceRun } from "./source-run";
 
@@ -38,7 +39,7 @@ export const handlers: Handlers = {
   cloud_ranges: cloudRanges,
 };
 
-/** Handlers of the flow steps, which report quota through the worker's cooldowns; `search_tavily` only with a Tavily token, `llm_extract` only with model providers. */
+/** Handlers of the flow steps, which report quota through the worker's cooldowns; `search_tavily` only with a Tavily token, `llm_extract` only with model providers, `embed_texts` only with the embed option. */
 export function withSteps(
   handlers: Handlers,
   deps: {
@@ -46,6 +47,7 @@ export function withSteps(
     tavily?: TavilyConfig | null;
     fetch?: typeof fetch;
     providers?: Record<string, LlmProvider>;
+    embed?: { cacheDir: string; signal?: AbortSignal; log?: (msg: string) => void };
   },
 ): Handlers {
   const steps: Handlers = {
@@ -67,6 +69,7 @@ export function withSteps(
         cooldowns: deps.cooldowns,
       });
   }
+  if (deps.embed) steps.embed_texts = createEmbedTexts({ ...deps.embed, fetch: deps.fetch });
   if (deps.providers) steps.llm_extract = createLlmExtract(deps.providers);
   return steps;
 }

@@ -7,6 +7,7 @@ export * from "./cloud";
 export * from "./companies";
 export * from "./contacts";
 export * from "./countries";
+export * from "./embed";
 export * from "./entries";
 export * from "./facts";
 export * from "./facts-read";

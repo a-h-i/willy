@@ -1,4 +1,5 @@
-import { type Capability, CapabilitySchema } from "@willy/shared";
+import { homedir } from "node:os";
+import { type Capability, CapabilitySchema, EMBED_MODEL, embedCapability } from "@willy/shared";
 import { type LaneLimits, parseLaneLimits } from "./lanes";
 
 export interface TavilyConfig {
@@ -18,6 +19,8 @@ export interface WorkerConfig {
   logPretty: boolean;
   tavily: TavilyConfig | null;
   gemini: GeminiConfig | null;
+  embed: boolean;
+  cacheDir: string;
 }
 
 type Env = Record<string, string | undefined>;
@@ -51,6 +54,11 @@ function geminiOf(env: Env): GeminiConfig | null {
   };
 }
 
+function cacheDirOf(env: Env): string {
+  const base = env.XDG_CACHE_HOME?.trim() || `${env.HOME?.trim() || homedir()}/.cache`;
+  return `${base}/willy`;
+}
+
 export function loadConfig(env: Env = process.env): WorkerConfig {
   const token = env.WILLY_WORKER_TOKEN;
   if (!token) throw new Error("WILLY_WORKER_TOKEN is required");
@@ -59,6 +67,8 @@ export function loadConfig(env: Env = process.env): WorkerConfig {
     .map((c) => c.trim())
     .filter((c) => c !== "")
     .map((c) => CapabilitySchema.parse(c));
+  const embed = env.WILLY_WORKER_EMBED === "1";
+  if (embed) capabilities.push(embedCapability(EMBED_MODEL));
   return {
     apiUrl: (env.WILLY_API_URL ?? "http://127.0.0.1:8787").replace(/\/+$/, ""),
     token,
@@ -68,5 +78,7 @@ export function loadConfig(env: Env = process.env): WorkerConfig {
     logPretty: env.WILLY_LOG_FORMAT === "pretty",
     tavily: tavilyOf(env),
     gemini: geminiOf(env),
+    embed,
+    cacheDir: env.WILLY_WORKER_CACHE_DIR?.trim() || cacheDirOf(env),
   };
 }

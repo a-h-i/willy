@@ -1,13 +1,18 @@
 import { describe, expect, test } from "bun:test";
+import { Tokenizer } from "@huggingface/tokenizers";
 import {
   buildQualifyPrompt,
   DEFAULT_LLM_OPTIONS,
   DossierSchema,
+  EMBED_MODEL,
   JOBS,
   type QualifyFitPayload,
   qualifyOutputSchema,
 } from "@willy/shared";
 import { z } from "zod";
+import { loadConfig } from "../src/config";
+import { ensureModelFiles } from "../src/embed/files";
+import { loadStaticModel } from "../src/embed/static-model";
 import { createQualifyFit } from "../src/handlers/qualify-fit";
 import { DEFAULT_OLLAMA_URL, ollamaProvider } from "../src/llm/ollama";
 import { enrichDns } from "../src/plugins/enrich/dns";
@@ -17,6 +22,7 @@ import { enrichJobs } from "../src/plugins/enrich/jobs";
 import { enrichPages } from "../src/plugins/enrich/pages";
 import { enrichSubdomains } from "../src/plugins/enrich/subdomains";
 import { runTool } from "../src/tools/spawn";
+import embedReference from "./fixtures/embed/embed-reference.json";
 import dossierFixture from "./fixtures/qualify/dossier.json";
 
 const live = process.env.WILLY_LIVE_TESTS === "1";
@@ -140,5 +146,26 @@ describe("qualify fit (WILLY_LIVE_TESTS=1)", () => {
       expect(schema.safeParse(out.output).success).toBe(true);
     },
     620_000,
+  );
+});
+
+describe("embedding model (WILLY_LIVE_TESTS=1, downloads about 530 MB into the cache dir)", () => {
+  test.skipIf(!live)(
+    "the pinned model's vectors match embed-reference.json within cosine 0.999",
+    async () => {
+      const { cacheDir } = loadConfig({ ...process.env, WILLY_WORKER_TOKEN: "t" });
+      const files = await ensureModelFiles(cacheDir, EMBED_MODEL, { signal, log: () => {} });
+      const model = await loadStaticModel(files, EMBED_MODEL.dimensions);
+      const tokenizer = new Tokenizer(await Bun.file(files["tokenizer.json"] as string).json(), {});
+      const vectors = model.embed(embedReference.texts.map((t) => t.text));
+      embedReference.texts.forEach((ref, i) => {
+        expect(tokenizer.encode(ref.text, { add_special_tokens: false }).ids).toEqual(ref.ids);
+        const v = vectors[i];
+        expect(v).not.toBeNull();
+        const dot = ref.vector.reduce((sum, x, j) => sum + x * (v?.[j] ?? 0), 0);
+        expect(dot).toBeGreaterThan(0.999);
+      });
+    },
+    30 * 60_000,
   );
 });

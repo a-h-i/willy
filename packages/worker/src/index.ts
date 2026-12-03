@@ -54,7 +54,14 @@ const providers = {
   }),
 };
 const qualifyHandlers = withQualifyFit(
-  withSteps(handlers, { cooldowns, tavily: config.tavily, providers }),
+  withSteps(handlers, {
+    cooldowns,
+    tavily: config.tavily,
+    providers,
+    embed: config.embed
+      ? { cacheDir: config.cacheDir, signal: ctl.signal, log: (msg) => logger.info(msg) }
+      : undefined,
+  }),
   { ollama },
   llm.capabilities,
 );

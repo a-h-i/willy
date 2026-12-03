@@ -72,4 +72,20 @@ describe("loadConfig", () => {
       loadConfig({ WILLY_WORKER_TOKEN: "t", WILLY_TAVILY_API_TOKEN: "tvly-x", [name]: value }),
     ).toThrow(name);
   });
+
+  test("WILLY_WORKER_EMBED=1 declares the embed capability and unset declares none", () => {
+    const on = loadConfig({ WILLY_WORKER_TOKEN: "t", WILLY_WORKER_EMBED: "1" });
+    expect(on.embed).toBe(true);
+    expect(on.capabilities).toContain("embed:potion-multilingual-128m:73908c3438cf");
+    const off = loadConfig({ WILLY_WORKER_TOKEN: "t" });
+    expect(off.embed).toBe(false);
+    expect(off.capabilities).toEqual([]);
+  });
+
+  test("the cache dir defaults under XDG_CACHE_HOME", () => {
+    const base = { WILLY_WORKER_TOKEN: "t" };
+    expect(loadConfig({ ...base, XDG_CACHE_HOME: "/x/cache" }).cacheDir).toBe("/x/cache/willy");
+    expect(loadConfig({ ...base, HOME: "/home/u" }).cacheDir).toBe("/home/u/.cache/willy");
+    expect(loadConfig({ ...base, WILLY_WORKER_CACHE_DIR: "/y" }).cacheDir).toBe("/y");
+  });
 });
