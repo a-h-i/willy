@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { orgDataOf } from "../src/plugins/jsonld";
+import { orgDataOf, orgNameOf } from "../src/plugins/jsonld";
 
 const PAGE = "https://loman.example/";
 const fixture = () => Bun.file(`${import.meta.dir}/fixtures/web/org-jsonld.html`).text();
@@ -88,5 +88,36 @@ describe("orgDataOf", () => {
     expect(orgDataOf(script({ "@type": "Organization", keywords: ["haulage"] }), PAGE)).toEqual([
       { url: PAGE, founders: [], keywords: ["haulage"] },
     ]);
+  });
+});
+
+describe("orgNameOf", () => {
+  const HOME = "https://acme-tools.io/";
+
+  test("the organization on the page's own domain names it, ahead of an earlier partner", () => {
+    const html =
+      script({ "@type": "Organization", name: "Partner Co", url: "https://partner.example" }) +
+      script({ "@type": "Organization", name: "Acme Tools", url: "https://acme-tools.io" });
+    expect(orgNameOf(html, HOME)).toBe("Acme Tools");
+  });
+
+  test("without one on its domain, the first organization names it", () => {
+    const html = script({
+      "@graph": [
+        { "@type": "WebSite", name: "Acme site" },
+        { "@type": "Corporation", name: " Acme  Tools ", url: "https://elsewhere.example" },
+        { "@type": "Organization", name: "Second" },
+      ],
+    });
+    expect(orgNameOf(html, HOME)).toBe("Acme Tools");
+  });
+
+  test("a page without organization nodes gives no name", () => {
+    expect(orgNameOf(script({ "@type": "WebSite", name: "Acme" }), HOME)).toBeUndefined();
+    expect(orgNameOf("<html></html>", HOME)).toBeUndefined();
+  });
+
+  test("a name-only organization still gives no organization data", () => {
+    expect(orgDataOf(script({ "@type": "Organization", name: "Acme Tools" }), HOME)).toEqual([]);
   });
 });

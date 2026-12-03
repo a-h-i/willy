@@ -200,6 +200,14 @@ async function markOf(companyId: string) {
   return row;
 }
 
+/** A crawl result whose home page names the site `orgName`. */
+const namedCrawl = (orgName: string) => ({
+  signals: [],
+  pages: [],
+  links: { careers: ["https://acme-tools.io/careers"], github: [] },
+  siteMeta: { orgName, keywords: [] },
+});
+
 beforeEach(async () => {
   db = await testDb();
   await resetDb(db);
@@ -334,6 +342,28 @@ describe("enrich flow: the chain", () => {
         payload: { domain: DOMAIN },
       },
     ]);
+  });
+
+  test("the crawl's follow-ups search under the site's name", async () => {
+    const acme = await createCompany("acme-tools.io", "acme-tools.io");
+    const named = await createCompany("acme.example", "Acme");
+
+    await land(acme, "enrich_pages", namedCrawl("Acme Tools"), t);
+    await land(named, "enrich_pages", namedCrawl("Acme Tools"), t);
+
+    const queued = await activeJobs();
+    const payloadOf = (companyId: string, node: string) =>
+      queued.find((j) => j.companyId === companyId && j.node === node)?.payload;
+    expect(payloadOf(acme.id, "enrich_jobs")).toMatchObject({ name: "Acme Tools" });
+    expect(payloadOf(acme.id, "enrich_github")).toMatchObject({ name: "Acme Tools" });
+    expect(payloadOf(acme.id, "search")).toMatchObject({
+      query: expect.stringMatching(/^"Acme Tools" acme-tools\.io /),
+    });
+    expect(payloadOf(named.id, "enrich_jobs")).toMatchObject({ name: "Acme" });
+    expect(payloadOf(named.id, "enrich_github")).toMatchObject({ name: "Acme" });
+    expect(payloadOf(named.id, "search")).toMatchObject({
+      query: expect.stringMatching(/^"Acme" acme\.example /),
+    });
   });
 
   test("a site page takes over a search page at its URL, and the crawl's pages replace its earlier ones", async () => {
@@ -573,6 +603,20 @@ describe("enrich flow: no completion waits on the company", () => {
       ]);
     });
   }
+
+  test("an enrich_pages landing for a company named by its domain commits while the company is held", async () => {
+    const acme = await createCompany("acme-tools.io", "acme-tools.io");
+    const job = await claimStep(acme, "enrich_pages", t);
+    let outcome: unknown;
+
+    await whileCompanyHeld(db, acme.id, async () => {
+      outcome = await completeJob(db, job, namedCrawl("Acme Tools"), { now: t });
+    });
+
+    expect(outcome).toBe("ok");
+    expect((await siteRow(acme.id))?.data).toMatchObject({ name: "Acme Tools" });
+    expect((await companyRow(acme.id)).name).toBe("acme-tools.io");
+  });
 
   test("an enrich_dns completion stores its addresses while another transaction holds the company, replaces the earlier ones and asks the pass for a merge", async () => {
     const loman = await createCompany();

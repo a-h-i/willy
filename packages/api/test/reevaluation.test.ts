@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { type Rule, type Signal, signalKey } from "@willy/shared";
+import { JOBS, type Rule, type Signal, type SiteMeta, signalKey } from "@willy/shared";
 import { silentLogger } from "@willy/shared/log";
 import { eq, sql } from "drizzle-orm";
 import { lockCompany } from "../src/companies/lock";
@@ -16,6 +16,7 @@ import {
   signalFlags,
   signals,
 } from "../src/db/schema";
+import { enqueueStep } from "../src/flows/enqueue";
 import { putResult } from "../src/flows/results";
 import { type IssueRecorder, issueRecorder } from "../src/issues/record";
 import type { ApplyContext } from "../src/jobs/appliers";
@@ -23,9 +24,13 @@ import { ensureLead } from "../src/leads/lifecycle";
 import { reevaluateRound, startReevaluationLoop } from "../src/reevaluation/loop";
 import { requestReevaluation, requestReevaluations } from "../src/reevaluation/mark";
 import { PASS_STEPS, type PassSteps, reevaluateCompany } from "../src/reevaluation/pass";
+import { createWorkerToken } from "../src/workers/tokens";
 import {
   ACTIVATED_AT,
   captureLogs,
+  captureRefresh,
+  claimFor,
+  completeJob,
   drainReevaluations,
   expectOneCurrentFit,
   heldTransaction,
@@ -819,5 +824,64 @@ describe("requestReevaluations", () => {
 
     expect((await markRow(biff.id)).requested).toBe(2);
     expect((await markRow(loman.id)).requested).toBe(2);
+  });
+});
+
+describe("a company named by its site", () => {
+  const DOMAIN = "acme-tools.io";
+
+  async function named(name: string) {
+    const [row] = await db.insert(companies).values({ domain: DOMAIN, name }).returning();
+    if (!row) throw new Error("company not created");
+    return row;
+  }
+
+  /** Lands the company's crawl with this home page meta. */
+  async function landCrawl(company: { id: string; domain: string }, siteMeta: SiteMeta) {
+    const workerId = (await createWorkerToken(db, "w1")).id;
+    const payload = { domain: company.domain, baseUrl: `https://${company.domain}/` };
+    await db.transaction((tx) =>
+      enqueueStep(tx, company, "enrich_pages", "enrich_pages", payload, t),
+    );
+    const [job] = await claimFor(db, workerId, [...JOBS.enrich_pages.requires], 20, 60, {
+      now: t,
+    });
+    if (!job) throw new Error("crawl not claimed");
+    const result = { signals: [], pages: [], links: { careers: [], github: [] }, siteMeta };
+    expect(await completeJob(db, job, result, { now: t })).toBe("ok");
+  }
+
+  test("the pass renames a company still named by its domain", async () => {
+    const acme = await named(DOMAIN);
+    await landCrawl(acme, { orgName: "Acme Tools", siteName: "Acme", keywords: [] });
+    const refresh = captureRefresh();
+    try {
+      await round(at(1));
+    } finally {
+      refresh.restore();
+    }
+
+    expect((await companyRow(acme.id)).name).toBe("Acme Tools");
+    expect(refresh.messages.map((m) => m.subject)).toEqual(
+      expect.arrayContaining([`refresh.card.${acme.id}`, `refresh.lead.${acme.id}`]),
+    );
+  });
+
+  test("the pass keeps a name a source gave", async () => {
+    const acme = await named("Acme");
+    await landCrawl(acme, { orgName: "Acme Tools", keywords: [] });
+
+    await round(at(1));
+
+    expect((await companyRow(acme.id)).name).toBe("Acme");
+  });
+
+  test("og:site_name names it when the home page has no organization", async () => {
+    const acme = await named(DOMAIN);
+    await landCrawl(acme, { siteName: " Acme Tools ", keywords: [] });
+
+    await round(at(1));
+
+    expect((await companyRow(acme.id)).name).toBe("Acme Tools");
   });
 });

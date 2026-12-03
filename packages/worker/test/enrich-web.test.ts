@@ -3,7 +3,7 @@ import { JOBS, type Signal } from "@willy/shared";
 import { parseRobots, ruleAllows } from "../src/net/robots";
 import { enrichGithub } from "../src/plugins/enrich/github";
 import { enrichJobs } from "../src/plugins/enrich/jobs";
-import { enrichPages } from "../src/plugins/enrich/pages";
+import { enrichPages, siteMetaOf } from "../src/plugins/enrich/pages";
 import type { ToolRunner } from "../src/tools/ctx";
 
 const dir = `${import.meta.dir}/fixtures/web`;
@@ -243,6 +243,27 @@ describe("pages", () => {
   test("a home page without meta tags gives empty siteMeta", async () => {
     const out = await enrichPages(payload, ctxOf(router(await siteRoutes()).fetch));
     expect(out.siteMeta).toEqual({ keywords: [] });
+  });
+
+  test("siteMetaOf reads og:site_name", () => {
+    expect(siteMetaOf('<meta property="og:site_name" content=" Acme  Tools ">')).toEqual({
+      siteName: "Acme Tools",
+      keywords: [],
+    });
+  });
+
+  test("enrich_pages names the organization of the home page only", async () => {
+    const routes = await siteRoutes();
+    const org = (name: string) =>
+      `<script type="application/ld+json">${JSON.stringify({ "@type": "Organization", name, url: "https://acme.example" })}</script>`;
+    routes["https://acme.example/"] = html(
+      `<html><head>${org("Acme Tools")}</head><body><p>Acme</p><a href="/company/team">Our team</a></body></html>`,
+    );
+    routes["https://acme.example/company/team"] = html(
+      `<html><head>${org("Team Org")}</head><body><p>Team</p></body></html>`,
+    );
+    const out = await enrichPages(payload, ctxOf(router(routes).fetch));
+    expect(out.siteMeta).toEqual({ orgName: "Acme Tools", keywords: [] });
   });
 
   test("enrich_pages returns feed links", async () => {

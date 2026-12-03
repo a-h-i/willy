@@ -21,8 +21,10 @@ export const OrgDataSchema = z.object({
 });
 export type OrgData = z.infer<typeof OrgDataSchema>;
 
-/** The home page's description, Open Graph description and keywords meta tags. */
+/** The home page's organization name, Open Graph site name, description, Open Graph description and keywords meta tags. */
 export const SiteMetaSchema = z.object({
+  orgName: z.string().max(200).optional(),
+  siteName: z.string().max(200).optional(),
   description: z.string().max(300).optional(),
   ogDescription: z.string().max(300).optional(),
   keywords: z.array(z.string().max(80)).max(10),
@@ -73,9 +75,10 @@ export const FactsNodeDataSchema = z.object({
 });
 export type FactsNodeData = z.infer<typeof FactsNodeDataSchema>;
 
-/** What the crawl stores as the `site` node: the findings of its organization data and its feed links. */
+/** What the crawl stores as the `site` node: the findings of its organization data, its feed links and the site's name. */
 export const SiteResultSchema = FactsNodeDataSchema.extend({
   feeds: z.array(z.string()).max(10).default([]),
+  name: z.string().max(200).optional(),
 });
 export type SiteResult = z.infer<typeof SiteResultSchema>;
 

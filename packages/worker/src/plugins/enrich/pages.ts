@@ -6,7 +6,7 @@ import type { ToolCtx } from "../../tools/ctx";
 import { ToolError } from "../../tools/spawn";
 import { trafilatura } from "../../tools/trafilatura";
 import { decodeEntities, extractFeedLinks, extractLinks, type Link } from "../html";
-import { orgDataOf } from "../jsonld";
+import { orgDataOf, orgNameOf } from "../jsonld";
 import { stamper } from "./common";
 import { neverFetched, normalizeUrl, sitemapCandidates } from "./sitemap";
 
@@ -23,6 +23,7 @@ const HTML = /^(text\/html|application\/xhtml\+xml)\b/i;
 const MAX_TEXT = 50_000;
 const MAX_LINK_TEXT = 40;
 const MAX_META = 300;
+const MAX_SITE_NAME = 200;
 const MAX_META_KEYWORDS = 10;
 const MAX_META_KEYWORD = 80;
 
@@ -101,7 +102,7 @@ const metaText = (raw: string, max: number) => {
   return collapsed ? truncate(collapsed, max).trimEnd() : undefined;
 };
 
-/** A page's first `<meta name="description">`, `<meta property="og:description">` and `<meta name="keywords">` contents. */
+/** A page's first `<meta property="og:site_name">`, `<meta name="description">`, `<meta property="og:description">` and `<meta name="keywords">` contents. */
 export function siteMetaOf(html: string): SiteMeta {
   const found = new Map<string, string>();
   for (const m of html.matchAll(/<meta\s[^>]*>/gi)) {
@@ -117,6 +118,8 @@ export function siteMetaOf(html: string): SiteMeta {
     if (name && content !== undefined && !found.has(name)) found.set(name, content);
   }
   const meta: SiteMeta = { keywords: [] };
+  const siteName = metaText(found.get("og:site_name") ?? "", MAX_SITE_NAME);
+  if (siteName) meta.siteName = siteName;
   const description = metaText(found.get("description") ?? "", MAX_META);
   const ogDescription = metaText(found.get("og:description") ?? "", MAX_META);
   if (description) meta.description = description;
@@ -177,7 +180,11 @@ export async function enrichPages(
     attempted.add(normalizeUrl(res.url));
     const links = extractLinks(res.text, res.url);
     orgData.push(...orgDataOf(res.text, res.url));
-    if (kind === "home") siteMeta = siteMetaOf(res.text);
+    if (kind === "home") {
+      siteMeta = siteMetaOf(res.text);
+      const orgName = orgNameOf(res.text, res.url);
+      if (orgName) siteMeta.orgName = orgName;
+    }
     feeds.push(...extractFeedLinks(res.text, res.url));
     try {
       const { title, text } = await trafilatura(res.text, ctx);

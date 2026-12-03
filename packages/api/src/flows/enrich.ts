@@ -1,9 +1,17 @@
-import { type EnrichNode, type EnrichStep, JOBS, type PageKind, type Signal } from "@willy/shared";
+import {
+  type EnrichNode,
+  type EnrichStep,
+  JOBS,
+  type PageKind,
+  type Signal,
+  type SiteMeta,
+} from "@willy/shared";
 import { siteOf } from "@willy/shared/site";
 import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
-import { companies, companyAddresses, companyPages } from "../db/schema";
+import { companies, companyAddresses, companyPages, flowResults } from "../db/schema";
 import type { AppliedJob } from "../jobs/appliers";
 import type { Tx } from "../jobs/queue";
+import { touch } from "../live/touch";
 import { enqueueStep } from "./enqueue";
 import { acceptSite, queueFactsSteps, siteKeywords, startFacts } from "./facts";
 import { followUp } from "./follow-up";
@@ -137,6 +145,35 @@ async function replaceSitePages(
     });
 }
 
+/** The site's name from the home page: its organization's name, else its Open Graph site name. */
+export function crawlName(meta: SiteMeta): string | undefined {
+  return (meta.orgName ?? meta.siteName)?.trim() || undefined;
+}
+
+/** Renames a company still named by its domain to its site's name from the crawl, touching its card and lead; true when it changed the row. The caller holds the company lock. */
+export async function renameFromSite(tx: Tx, companyId: string): Promise<boolean> {
+  const siteName = sql<string>`${flowResults.data}->>'name'`;
+  const renamed = await tx
+    .update(companies)
+    .set({ name: siteName })
+    .from(flowResults)
+    .where(
+      and(
+        eq(companies.id, companyId),
+        eq(companies.name, companies.domain),
+        eq(flowResults.companyId, companies.id),
+        eq(flowResults.node, "site"),
+        sql`${siteName} IS NOT NULL`,
+        sql`${siteName} <> ${companies.domain}`,
+      ),
+    )
+    .returning({ id: companies.id });
+  if (renamed.length === 0) return false;
+  touch(tx, { kind: "card", companyId });
+  touch(tx, { kind: "lead", companyId });
+  return true;
+}
+
 /** The enrich flow's nodes, named after their job types. */
 export const ENRICH_STEP_NODES: Record<EnrichNode, StepNode> = {
   enrich_dns: {
@@ -169,10 +206,13 @@ export const ENRICH_STEP_NODES: Record<EnrichNode, StepNode> = {
       const findings = acceptSite(orgData);
       const feeds = result.feeds.slice(0, MAX_FEEDS);
       const keywords = siteKeywords(orgData, result.siteMeta);
-      await putResult(tx, company.id, "site", { findings, feeds, keywords }, null, now);
+      const name = crawlName(result.siteMeta);
+      await putResult(tx, company.id, "site", { findings, feeds, keywords, name }, null, now);
     },
-    async next(sp, company, job, now, ctx) {
-      const { links } = JOBS.enrich_pages.result.parse(job.result);
+    async next(sp, stored, job, now, ctx) {
+      const { links, siteMeta } = JOBS.enrich_pages.result.parse(job.result);
+      const siteName = stored.name === stored.domain ? crawlName(siteMeta) : undefined;
+      const company = siteName ? { ...stored, name: siteName } : stored;
       const { domain, name } = company;
       const opts = { priority: job.priority };
       await enqueueStep(

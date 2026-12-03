@@ -4,6 +4,7 @@ import { mergeCloud } from "../cloud/match";
 import { buildVersion } from "../config";
 import { mergeContacts } from "../contacts/merge";
 import { companies, fits, leads, reevaluations, signalFirstSeen, signals } from "../db/schema";
+import { renameFromSite } from "../flows/enrich";
 import { mergeFacts } from "../flows/facts";
 import { followUp } from "../flows/follow-up";
 import { stampLanded } from "../flows/merge";
@@ -28,11 +29,13 @@ export interface PassSteps {
   keywords: typeof mergeKeywords;
   /** Rewrites the company's industry tags from its keywords' matches. */
   industries: typeof industryStep;
+  /** Names a company still named by its domain after its site. */
+  name: typeof renameFromSite;
 }
 
 const MERGE_FAILED: FlowIssueKind = "merge_failed";
 
-/** Merges facts, then posts with their stamp at the newest posts landing, then contacts from the merged facts (its error stripped to the cause's message, so no query values are logged), then the cloud matches through `cloud`, then the keywords through `keywords`, each in its own savepoint; a failing merge records one Issue and the pass goes on. */
+/** Merges facts, then posts with their stamp at the newest posts landing, then contacts from the merged facts (its error stripped to the cause's message, so no query values are logged), then the cloud matches through `cloud`, then the keywords through `keywords`, then the site's name through `name`, each in its own savepoint; a failing merge records one Issue and the pass goes on. */
 export const PASS_STEPS: PassSteps = {
   async merge(tx, companyId, now, ctx) {
     const [company] = await tx
@@ -90,10 +93,20 @@ export const PASS_STEPS: PassSteps = {
       },
       MERGE_FAILED,
     );
+    await followUp(
+      tx,
+      ctx,
+      { domain, merge: "name" },
+      async (sp) => {
+        await this.name(sp, company.id);
+      },
+      MERGE_FAILED,
+    );
   },
   cloud: mergeCloud,
   keywords: mergeKeywords,
   industries: industryStep,
+  name: renameFromSite,
 };
 
 /** Recomputes the company's derived state and settles the marks it read, marking fits due only when `markFits` or, by default, a mark since the last pass did not hold fits; a failing industry step records one Issue and the pass goes on. The caller holds the company lock. Locks in order: the company (caller), the merged signal rows (facts, posts, contacts, then cloud after every range state row FOR SHARE), its keyword rows and any embed job it queues, every anchor row FOR SHARE then its tag rows, current fit rows (stale marks, then flag copies in service id order), the mark row. */

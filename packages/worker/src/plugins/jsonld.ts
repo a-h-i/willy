@@ -1,4 +1,5 @@
 import { type OrgData, truncate } from "@willy/shared";
+import { siteOf } from "@willy/shared/site";
 
 const MAX_ORGS = 10;
 const MAX_FOUNDERS = 5;
@@ -6,6 +7,7 @@ const MAX_TERMS = 10;
 const MAX_TERM = 80;
 const MAX_DESCRIPTION = 300;
 const MAX_CODE = 20;
+const MAX_NAME = 200;
 const SCRIPT =
   /<script\b[^>]*\btype\s*=\s*["']?application\/ld\+json["']?[^>]*>([\s\S]*?)<\/script\s*>/gi;
 
@@ -119,6 +121,30 @@ function orgData(node: Node, url: string): OrgData | undefined {
   if (naics) out.naics = naics;
   if (isicV4) out.isicV4 = isicV4;
   return Object.keys(out).length > 2 || out.founders.length > 0 ? out : undefined;
+}
+
+/** Every node of a page's JSON-LD documents, in page order; malformed documents are skipped. */
+function pageNodes(html: string): Node[] {
+  return [...html.matchAll(SCRIPT)].flatMap(([, body]) => {
+    try {
+      return nodesOf(JSON.parse(body ?? ""));
+    } catch {
+      return [];
+    }
+  });
+}
+
+/** The name of the page's first organization whose `url` is on the page's registrable domain, else of its first organization. */
+export function orgNameOf(html: string, pageUrl: string): string | undefined {
+  const site = siteOf(pageUrl);
+  const named = pageNodes(html)
+    .filter(isOrg)
+    .flatMap((node) => {
+      const name = text(node.name, MAX_NAME);
+      return name ? [{ name, url: node.url }] : [];
+    });
+  const own = named.find((org) => typeof org.url === "string" && siteOf(org.url) === site);
+  return (own ?? named[0])?.name;
 }
 
 /** The schema.org organizations a page's JSON-LD describes, with any of the fields willy reads, at most 10. */
