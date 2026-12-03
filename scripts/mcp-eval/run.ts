@@ -59,7 +59,6 @@ export function claudeCommand(prompt: string, model: string, mcpConfig: string) 
       "--strict-mcp-config",
       "--tools",
       "ToolSearch",
-      "--bare",
       "--setting-sources",
       "project",
       "--allowedTools",
@@ -264,7 +263,9 @@ async function main() {
   const base = values.url;
   const dbUrl = process.env.WILLY_EVAL_DATABASE_URL;
   if (!process.env.ANTHROPIC_API_KEY) {
-    console.error("set ANTHROPIC_API_KEY: the runs use --bare, which reads no stored credentials");
+    console.error(
+      "set ANTHROPIC_API_KEY: each run starts with a fresh, empty CLAUDE_CONFIG_DIR, which holds no credentials",
+    );
     process.exit(1);
   }
   if (!base || !dbUrl) {

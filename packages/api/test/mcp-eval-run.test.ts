@@ -205,7 +205,7 @@ describe("the prompts", () => {
     expect(prompt("linkedin").targetTokens).toBe(4_000);
   });
 
-  test("the claude command pins the model, the mcp config and the allowed tools, keeps ToolSearch as the only built-in and forces tool search on", () => {
+  test("the claude command pins the model, the mcp config and the allowed tools, keeps ToolSearch as the only built-in and forces tool search on, without --bare, which drops ToolSearch", () => {
     const cmd = claudeCommand("Hello there", EVAL_MODEL, "scripts/mcp-eval/mcp.json");
     expect(cmd.env).toEqual({ ENABLE_TOOL_SEARCH: "true" });
     expect(cmd.args).toEqual([
@@ -219,7 +219,6 @@ describe("the prompts", () => {
       "--strict-mcp-config",
       "--tools",
       "ToolSearch",
-      "--bare",
       "--setting-sources",
       "project",
       "--allowedTools",
