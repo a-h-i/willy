@@ -207,7 +207,7 @@ const signalCitation = (key: string) => ({
 });
 
 /** The service's rule result for the company: passed with score 30, or failed with score 10. */
-async function seedRules(db: Db, companyId: string, serviceId: string, passed: boolean) {
+export async function seedRules(db: Db, companyId: string, serviceId: string, passed: boolean) {
   const values = {
     score: passed ? 30 : 10,
     passed,
