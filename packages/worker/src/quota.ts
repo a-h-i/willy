@@ -12,3 +12,14 @@ export class QuotaExhausted extends Error {
     this.name = "QuotaExhausted";
   }
 }
+
+/** A capability this worker offers cannot run for now, such as a model that failed to download or load. */
+export class CapabilityUnavailable extends Error {
+  constructor(
+    readonly capability: Capability,
+    readonly reason: string,
+  ) {
+    super(`${capability} unavailable: ${reason}`);
+    this.name = "CapabilityUnavailable";
+  }
+}

@@ -1,8 +1,15 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { IndustryAnchorViewSchema } from "@willy/shared";
+import {
+  EMBED_MODEL,
+  EmbedStatusSchema,
+  embedCapability,
+  IndustryAnchorViewSchema,
+} from "@willy/shared";
 import { eq } from "drizzle-orm";
 import { companies, companyIndustries, industryAnchors, services } from "../src/db/schema";
-import { heldTransaction, lockWaits, testApp } from "./helpers";
+import { closeSession } from "../src/workers/sessions";
+import { createWorkerToken } from "../src/workers/tokens";
+import { heldTransaction, lockWaits, sessionFor, testApp } from "./helpers";
 
 let ctx: Awaited<ReturnType<typeof testApp>>;
 const t = new Date("2026-12-03T10:00:00.000Z");
@@ -121,6 +128,24 @@ describe("industry anchor routes", () => {
       ["retail", 1, null],
       ["mining", 0, t.toISOString()],
     ]);
+  });
+});
+
+describe("embedding status", () => {
+  test("counts queued embed jobs and the live sessions offering the model", async () => {
+    await created("Logistics");
+    const status = async () =>
+      EmbedStatusSchema.parse(await (await send("GET", "/industries/status")).json());
+    expect(await status()).toEqual({ queuedEmbeds: 1, offeredBy: 0 });
+
+    const workerId = (await createWorkerToken(ctx.db, "w1")).id;
+    await sessionFor(ctx.db, workerId, ["net"], { now: t });
+    const ended = await sessionFor(ctx.db, workerId, [embedCapability(EMBED_MODEL)], { now: t });
+    await closeSession(ctx.db, workerId, ended.id, t);
+    expect(await status()).toEqual({ queuedEmbeds: 1, offeredBy: 0 });
+
+    await sessionFor(ctx.db, workerId, [embedCapability(EMBED_MODEL)], { now: t });
+    expect(await status()).toEqual({ queuedEmbeds: 1, offeredBy: 1 });
   });
 });
 

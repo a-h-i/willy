@@ -14,7 +14,7 @@ import { sweepAttachments } from "./entries/sweep";
 import { BACKFILL_PRIORITY } from "./flows/backfill";
 import { enqueueStep } from "./flows/enqueue";
 import { startEnrich } from "./flows/enrich";
-import { recordFailedEmbeds } from "./industry/embeds";
+import { recordFailedEmbeds, sweepUnheldEmbeds } from "./industry/embeds";
 import { errorMessage, type IssueRecorder, noIssues, recordExpiredLeases } from "./issues/record";
 import { sweepIssues } from "./issues/sweep";
 import { type EndedAttempt, enqueue, JobValidationError, reapExpired, type Tx } from "./jobs/queue";
@@ -254,9 +254,10 @@ export interface SweepResult {
   issuesDeleted: number;
   sessionsDeleted: number;
   attachmentsDeleted: number;
+  embedsDeleted: number;
 }
 
-/** Runs the per-company sweeps that follow a tick (post and tender retention first), each company in its own transaction, then the issue retention, expired-session and attachment sweeps. */
+/** Runs the per-company sweeps that follow a tick (post and tender retention first), each company in its own transaction, then the issue retention, expired-session, attachment and unheld-embed sweeps. */
 export async function runSweeps(
   db: Db,
   now: Date,
@@ -272,6 +273,7 @@ export async function runSweeps(
   const retention = await sweepIssues(db, now);
   const sessionsDeleted = await sweepSessions(db, now);
   const purged = await sweepAttachments(db, opts.storage ?? null, now, issues);
+  const embedsDeleted = await sweepUnheldEmbeds(db, now, logger);
   return {
     postsDeleted,
     tendersDeleted,
@@ -282,6 +284,7 @@ export async function runSweeps(
     issuesDeleted: retention.deleted,
     sessionsDeleted,
     attachmentsDeleted: purged.deleted,
+    embedsDeleted,
   };
 }
 

@@ -19,7 +19,7 @@ import type { WorkerConfig } from "./config";
 import { type Cooldowns, createCooldowns } from "./cooldowns";
 import { handlers as defaultHandlers, type Handlers } from "./handlers";
 import { type LaneName, laneClaim, planLanes } from "./lanes";
-import { QuotaExhausted } from "./quota";
+import { CapabilityUnavailable, QuotaExhausted } from "./quota";
 import { sendReports } from "./report";
 import { createSessionHost, type Fatal } from "./session";
 
@@ -318,6 +318,10 @@ async function executeJob({ job, abort }: Tracked, ctx: JobContext): Promise<Out
   } catch (err) {
     if (err instanceof QuotaExhausted) {
       ctx.cooldowns.start(err.capability, err.opts);
+      return { ok: false, released: err.message };
+    }
+    if (err instanceof CapabilityUnavailable) {
+      ctx.cooldowns.start(err.capability, { unavailable: err.reason });
       return { ok: false, released: err.message };
     }
     return { ok: false, error: errorMessage(err) };

@@ -38,6 +38,7 @@ export const WorkerReportKindSchema = z.enum([
   "llm_unreachable",
   "no_llm_models",
   "quota_exhausted",
+  "capability_unavailable",
 ]);
 export type WorkerReportKind = z.infer<typeof WorkerReportKindSchema>;
 

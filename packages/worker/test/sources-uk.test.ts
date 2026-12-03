@@ -159,6 +159,19 @@ describe("discoverUkFts", () => {
     expect(out.cursor).toBe("2026-12-02T17:23:10.000Z");
   });
 
+  test("a page of only releases not in the expected shape fails the run", async () => {
+    await expect(fts([page([{ id: 7 }, { id: 8 }])])).rejects.toThrow("none in the expected shape");
+  });
+
+  test("a release not in the expected shape is counted as filtered and the others are read", async () => {
+    const all = await releases("fts-tender.json");
+    const base = await fts([page(all), page([])]);
+    const out = await fts([page([...all, { id: 7 }]), page([])]);
+
+    expect(out.candidates).toEqual(base.candidates);
+    expect(out.skipped?.filtered).toBe((base.skipped?.filtered ?? 0) + 1);
+  });
+
   test("a next link on another host is refused", async () => {
     await expect(
       fts([page(await releases("fts-tender.json"), "https://example.com/?cursor=abc")]),

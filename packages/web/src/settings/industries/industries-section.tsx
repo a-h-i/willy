@@ -1,12 +1,13 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AnchorInUseSchema, type IndustryAnchorView } from "@willy/shared";
-import { useRef, useState } from "react";
+import { AnchorInUseSchema, type EmbedStatus, type IndustryAnchorView } from "@willy/shared";
+import { useState } from "react";
 import { guarded, unwrap } from "../../api";
 import { useClient } from "../../client-context";
 import { Button } from "../../ui/button";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { RowCard } from "../../ui/row-card";
 import { ListWell, Section } from "../../ui/section";
+import { useUnsavedForms } from "../../ui/unsaved";
 import { AnchorForm } from "./anchor-form";
 
 interface Refusal {
@@ -15,6 +16,20 @@ interface Refusal {
 }
 
 const companies = (n: number) => `${n} ${n === 1 ? "company" : "companies"}`;
+
+/** A line when embed jobs wait and no live worker offers embedding, else empty. */
+function useWaitingEmbeds() {
+  const client = useClient();
+  const status = useQuery({
+    queryKey: ["industries", "status"],
+    refetchInterval: 30_000,
+    queryFn: async () => unwrap<EmbedStatus>(await client.industries.status.$get()),
+  });
+  const s = status.data;
+  if (!s || s.offeredBy > 0 || s.queuedEmbeds === 0) return "";
+  const jobs = `${s.queuedEmbeds} embedding ${s.queuedEmbeds === 1 ? "job" : "jobs"}`;
+  return `${jobs} waiting — no active worker offers embedding, so no company is tagged`;
+}
 
 /** The industry anchors: an add form, the live anchors with inline edit and Archive, and the archived ones. */
 export function IndustriesSection({
@@ -28,12 +43,7 @@ export function IndustriesSection({
     queryKey: ["industries"],
     queryFn: async () => unwrap<IndustryAnchorView[]>(await client.industries.$get()),
   });
-  const unsavedForms = useRef(new Set<string>());
-  const markUnsaved = (form: string) => (unsaved: boolean) => {
-    if (unsaved) unsavedForms.current.add(form);
-    else unsavedForms.current.delete(form);
-    onUnsavedChange?.(unsavedForms.current.size > 0);
-  };
+  const markUnsaved = useUnsavedForms(onUnsavedChange);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<Refusal | null>(null);
@@ -42,6 +52,7 @@ export function IndustriesSection({
   const live = anchors.data?.filter((a) => a.archivedAt === null) ?? [];
   const archived = anchors.data?.filter((a) => a.archivedAt !== null) ?? [];
   const archiving = anchors.data?.find((a) => a.id === confirming);
+  const waiting = useWaitingEmbeds();
 
   const archive = (a: IndustryAnchorView) =>
     guarded(async () => {
@@ -112,6 +123,13 @@ export function IndustriesSection({
         title="Industries"
         caption="Companies are tagged with the industries closest in meaning to their keywords."
       >
+        <p
+          role="status"
+          aria-label="Embedding status"
+          className="m-0 text-caption text-danger-text"
+        >
+          {waiting}
+        </p>
         <AnchorForm
           submitLabel="Add industry"
           onUnsavedChange={markUnsaved("new")}
@@ -133,8 +151,9 @@ export function IndustriesSection({
               {refusal.label} is named by these service rules. Remove them first.
             </p>
             <ul className="m-0 pl-5">
-              {refusal.rules.map((r) => (
-                <li key={`${r.service}:${r.rule}`}>{`${r.service}: ${r.rule}`}</li>
+              {refusal.rules.map((r, i) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: two rules may share a service and label
+                <li key={i}>{`${r.service}: ${r.rule}`}</li>
               ))}
             </ul>
           </div>

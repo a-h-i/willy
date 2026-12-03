@@ -65,7 +65,7 @@ const NoticeSchema = z.object({
 });
 export type Notice = z.infer<typeof NoticeSchema>;
 
-const SearchSchema = z.object({ notices: z.array(NoticeSchema) });
+const SearchSchema = z.object({ notices: z.array(z.unknown()) });
 
 const OFFSET = "(Z|[+-]\\d{2}:\\d{2})?";
 const DATE_RE = new RegExp(`^(\\d{4}-\\d{2}-\\d{2})${OFFSET}$`);
@@ -164,8 +164,13 @@ function queryOf(config: SourceConfig<"ted">, alpha3: string, since: Date): stri
   return `buyer-country IN (${alpha3}) AND publication-date >= ${day} AND classification-cpv IN (${codes.join(" ")})`;
 }
 
-async function searchAll(query: string, ctx: SourceCtx): Promise<Notice[]> {
+/** Every notice the query finds, with the count of notices not in the expected shape; a page of only such notices fails the run. */
+async function searchAll(
+  query: string,
+  ctx: SourceCtx,
+): Promise<{ notices: Notice[]; invalid: number }> {
   const out: Notice[] = [];
+  let invalid = 0;
   for (let page = 1; page <= MAX_PAGES; page++) {
     const body = JSON.stringify({
       query,
@@ -181,8 +186,16 @@ async function searchAll(query: string, ctx: SourceCtx): Promise<Notice[]> {
       headers: { "Content-Type": "application/json", Accept: "application/json" },
     });
     const { notices } = SearchSchema.parse(await res.json());
-    out.push(...notices);
-    if (notices.length < PAGE_SIZE) return out;
+    const valid = notices.flatMap((n) => {
+      const parsed = NoticeSchema.safeParse(n);
+      return parsed.success ? [parsed.data] : [];
+    });
+    if (notices.length > 0 && valid.length === 0) {
+      throw new Error(`TED page ${page} has ${notices.length} notices, none in the expected shape`);
+    }
+    invalid += notices.length - valid.length;
+    out.push(...valid);
+    if (notices.length < PAGE_SIZE) return { notices: out, invalid };
   }
   throw new Error(`TED search returned more than ${MAX_PAGES} pages: ${query}`);
 }
@@ -202,7 +215,9 @@ export async function discoverTed(
     const alpha3 = alpha3OfAlpha2(country);
     const query = alpha3 ? queryOf(config, alpha3, from) : null;
     if (!query) continue;
-    for (const notice of await searchAll(query, ctx)) {
+    const found = await searchAll(query, ctx);
+    filtered += found.invalid;
+    for (const notice of found.notices) {
       const id = notice["publication-number"];
       if (seen.has(id)) continue;
       seen.add(id);

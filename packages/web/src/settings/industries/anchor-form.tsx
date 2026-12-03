@@ -1,11 +1,12 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { AnchorInputSchema, type IndustryAnchorView } from "@willy/shared";
-import { type ReactNode, type SubmitEvent, useEffect, useState } from "react";
+import { type ReactNode, type SubmitEvent, useState } from "react";
 import { guarded } from "../../api";
 import { useClient } from "../../client-context";
 import { Button } from "../../ui/button";
 import { Field, Form, FormActions, FormErrors, ReadField, TextInput } from "../../ui/field";
 import { useProblems } from "../../ui/form-problems";
+import { useReportUnsaved } from "../../ui/unsaved";
 
 const FIELDS = ["label", "description"] as const;
 type AnchorField = (typeof FIELDS)[number];
@@ -32,11 +33,7 @@ export function AnchorForm({
   const problems = useProblems(FIELDS);
   const unsaved = state.label !== initial.label || state.description !== initial.description;
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reports only when `unsaved` changes
-  useEffect(() => {
-    onUnsavedChange?.(unsaved);
-    return () => onUnsavedChange?.(false);
-  }, [unsaved]);
+  useReportUnsaved(unsaved, onUnsavedChange);
 
   const parsed = AnchorInputSchema.safeParse(state);
   const liveErrors: Partial<Record<AnchorField, string>> = {};

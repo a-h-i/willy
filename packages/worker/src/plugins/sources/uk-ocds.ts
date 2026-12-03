@@ -244,13 +244,17 @@ async function discover(
   for (let n = 0; url; n++) {
     if (n >= MAX_PAGES) throw new Error(`${label} returned more than ${MAX_PAGES} pages`);
     const body = await getPage(url, ctx, feed.refused, feed.backoff);
-    for (const raw of body.releases) {
+    const valid = body.releases.flatMap((raw) => {
       const parsed = ReleaseSchema.safeParse(raw);
-      if (!parsed.success) {
-        filtered++;
-        continue;
-      }
-      const release = parsed.data;
+      return parsed.success ? [parsed.data] : [];
+    });
+    if (body.releases.length > 0 && valid.length === 0) {
+      throw new Error(
+        `${label} page ${n + 1} has ${body.releases.length} releases, none in the expected shape`,
+      );
+    }
+    filtered += body.releases.length - valid.length;
+    for (const release of valid) {
       if (seen.has(release.id)) continue;
       seen.add(release.id);
       const at = isoOf(release.date);

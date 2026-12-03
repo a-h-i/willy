@@ -7,9 +7,10 @@ import { Button } from "../../ui/button";
 import { Field, Form, FormActions, FormErrors, Textarea } from "../../ui/field";
 import { useProblems } from "../../ui/form-problems";
 import { Section } from "../../ui/section";
+import { type UnsavedReporter, useReportUnsaved } from "../../ui/unsaved";
 
 /** The domain blocklist: one domain per line, saved as a whole. */
-export function Blocklist() {
+export function Blocklist({ onUnsavedChange }: { onUnsavedChange?: UnsavedReporter } = {}) {
   const client = useClient();
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState<string | null>(null);
@@ -21,7 +22,9 @@ export function Blocklist() {
     queryFn: async () => unwrap<{ domains: string[] }>(await client.settings.blocklist.$get()),
   });
   const loaded = blocklist.data !== undefined;
-  const text = draft ?? blocklist.data?.domains.join("\n") ?? "";
+  const stored = blocklist.data?.domains.join("\n") ?? "";
+  const text = draft ?? stored;
+  useReportUnsaved(draft !== null && draft !== stored, onUnsavedChange);
 
   const save = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();

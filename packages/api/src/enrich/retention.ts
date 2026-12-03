@@ -30,7 +30,7 @@ const asTime = (text: SQL) =>
 
 /** True for a `post` signal published, or else observed, before the cutoff. */
 const oldSignal = (cutoff: SQL) =>
-  sql`${signals.type} = 'post'
+  sql`${signals.step} = 'posts' AND ${signals.type} = 'post'
     AND coalesce(${asTime(sql`${signals.value}->>'publishedAt'`)}, ${signals.observedAt}) < ${cutoff}`;
 
 /** The items array of a posts node row, empty when it holds none. */
@@ -178,7 +178,7 @@ export const TENDER_SWEEP_COMPANIES = 100;
 
 /** True for a `tender` signal observed more than 24 months before `now`. */
 const oldTender = (now: Date) =>
-  sql`${signals.type} = 'tender'
+  sql`${signals.step} = 'tenders' AND ${signals.type} = 'tender'
     AND ${signals.observedAt} < ${now.toISOString()}::timestamptz - interval '24 months'`;
 
 /** Deletes the tenders observed more than 24 months ago of companies holding any, at most `limit` companies a tick in domain order, one transaction each. Returns the tender signals deleted. */

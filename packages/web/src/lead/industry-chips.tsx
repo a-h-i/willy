@@ -1,10 +1,18 @@
-import type { FitIndustry, LeadIndustry } from "@willy/shared";
+import type { FitIndustry, KeywordOrigin, LeadIndustry } from "@willy/shared";
 import { TagChip } from "../ui/tag-chip";
+
+const ORIGIN_LABELS: Record<KeywordOrigin, string> = {
+  site_meta: "site",
+  facts_model: "facts model",
+  wikidata: "Wikidata",
+  tender: "tender",
+  source_tag: "source tag",
+};
 
 const matchedFrom = (tag: LeadIndustry) =>
   tag.keyword === null || tag.origin === null
     ? undefined
-    : `matched from: ${tag.keyword}, ${tag.origin}`;
+    : `matched from: ${tag.keyword}, ${ORIGIN_LABELS[tag.origin]}`;
 
 /** Up to three industry chips, each naming the keyword it matched from when it is known. */
 export function IndustryChips({ industries }: { industries: (LeadIndustry | FitIndustry)[] }) {

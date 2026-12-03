@@ -21,7 +21,7 @@ import { type IssueRecorder, issueRecorder } from "../src/issues/record";
 import { fail } from "../src/jobs/queue";
 import { ensureLead } from "../src/leads/lifecycle";
 import { requestReevaluation } from "../src/reevaluation/mark";
-import { tick } from "../src/scheduler";
+import { runSweeps, tick } from "../src/scheduler";
 import { createWorkerToken } from "../src/workers/tokens";
 import {
   claimFor,
@@ -353,6 +353,34 @@ describe("the failed-embed sweep in the tick", () => {
 });
 
 describe("embeds on start", () => {
+  test("once a day, rows of texts no keyword or anchor holds are deleted", async () => {
+    const loman = await createCompany("loman.example");
+    await withKeywords(loman.id, ["freight"], t);
+    await completeEmbeds(db, () => unit(0), { now: at(1) });
+    await db.insert(textEmbeddings).values([
+      { model: MODEL, text: "old keyword", embedding: unit(1) },
+      { model: MODEL, text: "Retail — Shops", embedding: null, failedAt: t, failedByJob: true },
+    ]);
+
+    expect((await runSweeps(db, at(2))).embedsDeleted).toBe(2);
+    expect((await db.select().from(textEmbeddings)).map((r) => r.text)).toEqual(["freight"]);
+
+    await db.insert(textEmbeddings).values({ model: MODEL, text: "later", embedding: unit(1) });
+    expect((await runSweeps(db, at(3))).embedsDeleted).toBe(0);
+    expect((await runSweeps(db, days(1))).embedsDeleted).toBe(1);
+  });
+
+  test("the unheld sweep queues a held text whose row is missing", async () => {
+    const loman = await createCompany("loman.example");
+    await withKeywords(loman.id, ["freight"], t);
+    await completeEmbeds(db, () => unit(0), { now: at(1) });
+    await db.delete(textEmbeddings);
+
+    await runSweeps(db, at(2));
+
+    expect(await queuedTexts()).toEqual([["freight"]]);
+  });
+
   test("on start, texts without a vector for the model are queued", async () => {
     const loman = await createCompany("loman.example");
     const wagner = await createCompany("wagner.example");

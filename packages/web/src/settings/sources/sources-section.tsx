@@ -12,6 +12,7 @@ import { Dialog } from "../../ui/dialog";
 import { RowCard } from "../../ui/row-card";
 import { ListWell, Section } from "../../ui/section";
 import { Switch } from "../../ui/switch";
+import { type UnsavedReporter, useUnsavedForms } from "../../ui/unsaved";
 import { useDeleteFocus } from "../../ui/use-delete-focus";
 import { AddListSource } from "./add-list-source";
 import { Blocklist } from "./blocklist";
@@ -39,8 +40,9 @@ function pendingText(run: SourceView["pendingRun"]) {
 }
 
 /** The sources list with its add dialog, then the domain blocklist. */
-export function SourcesSection() {
+export function SourcesSection({ onUnsavedChange }: { onUnsavedChange?: UnsavedReporter } = {}) {
   const client = useClient();
+  const markUnsaved = useUnsavedForms(onUnsavedChange);
   const queryClient = useQueryClient();
   const [editingId, setEditingId] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
@@ -164,7 +166,12 @@ export function SourcesSection() {
                 </>
               }
             >
-              <SourceForm source={s} onClose={() => setEditingId(null)} onSaved={refresh} />
+              <SourceForm
+                source={s}
+                onClose={() => setEditingId(null)}
+                onSaved={refresh}
+                onUnsavedChange={markUnsaved(s.id)}
+              />
             </RowCard>
           ))}
         </ListWell>
@@ -182,7 +189,7 @@ export function SourcesSection() {
           onConfirm={() => remove(deleting)}
         />
       )}
-      <Blocklist />
+      <Blocklist onUnsavedChange={markUnsaved("blocklist")} />
     </div>
   );
 }

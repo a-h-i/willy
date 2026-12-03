@@ -52,12 +52,12 @@ export function groupParties(
       log(`tender party skipped, no domain: ${notice}`);
     } else if (isSharedHost(site)) {
       skipped.shared_host++;
-      log(`tender party skipped, shared host ${site}: ${notice}`);
+      log(`tender party skipped, shared host: ${notice}`);
     } else {
       const group = bySite.get(site) ?? [];
       group.push({ url, party });
       bySite.set(site, group);
-      log(`tender party kept as ${site}: ${notice}`);
+      log(`tender party kept: ${notice}`);
     }
   }
   const candidates: Candidate[] = [];

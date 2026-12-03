@@ -54,6 +54,14 @@ function geminiOf(env: Env): GeminiConfig | null {
   };
 }
 
+/** `WILLY_WORKER_EMBED`: unset, empty or `0` is off, `1` is on, anything else is refused. */
+function embedOf(env: Env): boolean {
+  const raw = env.WILLY_WORKER_EMBED?.trim() ?? "";
+  if (raw === "" || raw === "0") return false;
+  if (raw === "1") return true;
+  throw new Error("WILLY_WORKER_EMBED must be 0 or 1");
+}
+
 function cacheDirOf(env: Env): string {
   const base = env.XDG_CACHE_HOME?.trim() || `${env.HOME?.trim() || homedir()}/.cache`;
   return `${base}/willy`;
@@ -67,7 +75,7 @@ export function loadConfig(env: Env = process.env): WorkerConfig {
     .map((c) => c.trim())
     .filter((c) => c !== "")
     .map((c) => CapabilitySchema.parse(c));
-  const embed = env.WILLY_WORKER_EMBED === "1";
+  const embed = embedOf(env);
   if (embed) capabilities.push(embedCapability(EMBED_MODEL));
   return {
     apiUrl: (env.WILLY_API_URL ?? "http://127.0.0.1:8787").replace(/\/+$/, ""),

@@ -38,6 +38,7 @@ function fakeClient(list: IndustryAnchorView[] = [anchor(), archivedAnchor]) {
   return {
     industries: {
       $get: mock(async () => reply(200, rows)),
+      status: { $get: mock(async () => reply(200, { queuedEmbeds: 0, offeredBy: 1 })) },
       $post: mock(async ({ json }: { json: { label: string; description: string } }) => {
         const created = anchor({ id: "c0de", key: "fintech", companies: 0, ...json });
         rows = [...rows, created];
@@ -72,6 +73,28 @@ const live = () => screen.getByRole("list", { name: "Industries" });
 const archived = () => screen.getByRole("list", { name: "Archived industries" });
 
 describe("settings industries", () => {
+  test("says embedding jobs wait when no active worker offers embedding", async () => {
+    const fake = fakeClient();
+    fake.industries.status.$get = mock(async () => reply(200, { queuedEmbeds: 4, offeredBy: 0 }));
+    renderWithClient(<IndustriesSection />, fake);
+
+    expect(
+      await screen.findByText(
+        "4 embedding jobs waiting — no active worker offers embedding, so no company is tagged",
+      ),
+    ).toBeTruthy();
+  });
+
+  test("says nothing about embedding while a worker offers it", async () => {
+    const fake = fakeClient();
+    fake.industries.status.$get = mock(async () => reply(200, { queuedEmbeds: 4, offeredBy: 1 }));
+    renderWithClient(<IndustriesSection />, fake);
+
+    await screen.findByRole("list", { name: "Industries" });
+    await waitFor(() => expect(fake.industries.status.$get).toHaveBeenCalled());
+    expect(screen.getByRole("status", { name: "Embedding status" }).textContent).toBe("");
+  });
+
   test("the list shows each anchor with its key and company count", async () => {
     renderWithClient(<IndustriesSection />, fakeClient());
 

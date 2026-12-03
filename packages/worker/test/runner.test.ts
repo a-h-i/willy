@@ -12,8 +12,8 @@ import type { WorkerConfig } from "../src/config";
 import { type Cooldowns, createCooldowns } from "../src/cooldowns";
 import { basePromptsFor } from "../src/handlers/qualify-fit";
 import { LANE_DEFAULTS } from "../src/lanes";
-import { QuotaExhausted } from "../src/quota";
-import { quotaReport } from "../src/report";
+import { CapabilityUnavailable, QuotaExhausted } from "../src/quota";
+import { cooldownReport } from "../src/report";
 import { runWorker } from "../src/runner";
 
 type Db = Awaited<ReturnType<typeof testApp>>["db"];
@@ -1128,7 +1128,7 @@ describe("quota cooldowns", () => {
   /** Cooldowns that send each start's report through the worker's bound sender. */
   const reportingCooldowns = () => {
     let send: (r: WorkerReport) => Promise<void> = async () => {};
-    const cooldowns: Cooldowns = createCooldowns({ onStart: (e) => void send(quotaReport(e)) });
+    const cooldowns: Cooldowns = createCooldowns({ onStart: (e) => void send(cooldownReport(e)) });
     return {
       cooldowns,
       bindReport: (s: typeof send) => {
@@ -1294,6 +1294,43 @@ describe("quota cooldowns", () => {
     expect(issue?.lastMessage).toBe("worker w: llm:gemini key rejected");
     expect(issue?.detail).toMatchObject({ capability: "llm:gemini" });
     expect(JSON.stringify(issue)).not.toContain("wly-secret-project");
+  });
+
+  test("an unavailable capability releases its jobs without an attempt, leaves the capability out while cooling, and files one capability_unavailable issue", async () => {
+    const capability = "embed:m";
+    for (const message of ["a", "b"]) {
+      await enqueue(db, "ping", { message }, { requires: [capability] });
+    }
+    const w = start(
+      { capabilities: [capability], lanes: { ...LANE_DEFAULTS, deterministic: 2 } },
+      {
+        fetch: claimsRecorded,
+        handlers: {
+          ping: async () => {
+            throw new CapabilityUnavailable(capability, "downloading x answered 503");
+          },
+        },
+        ...reportingCooldowns(),
+      },
+    );
+    await until((js) => js.some((j) => j.lastError?.startsWith("released:")));
+    const deadline = Date.now() + 2000;
+    while (Date.now() < deadline && (await db.select().from(issues)).length === 0) {
+      await Bun.sleep(50);
+    }
+    await Bun.sleep(300);
+    const last = claims.at(-1);
+    w.stop();
+    await w.done;
+    const after = await listJobs();
+    expect(after.every((j) => j.status === "queued" && j.attempts === 0)).toBe(true);
+    expect(after.map((j) => j.lastError)).toContain(
+      "released: embed:m unavailable: downloading x answered 503",
+    );
+    expect(last && naming(capability)(last)).toBe(false);
+    expect(await db.select().from(issues)).toMatchObject([
+      { kind: "capability_unavailable", source: "worker", count: 1 },
+    ]);
   });
 
   test("a release that loses its lease is dropped and the worker carries on", async () => {

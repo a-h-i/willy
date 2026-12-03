@@ -634,6 +634,35 @@ describe("sources section", () => {
     expect(screen.getByRole("dialog", { name: "Add list source" })).toBeTruthy();
   });
 
+  test("an unsaved source edit reports itself and clears when the form closes", async () => {
+    const onUnsavedChange = mock((_: boolean) => {});
+    renderWithClient(
+      <SourcesSection onUnsavedChange={onUnsavedChange} />,
+      fakeSources(() => [source()]),
+    );
+    const user = userEvent.setup();
+
+    const form = await openEditForm(user, "YC directory");
+    await user.type(form.getByLabelText("Name"), "x");
+    await waitFor(() => expect(onUnsavedChange).toHaveBeenLastCalledWith(true));
+    await user.click(form.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(onUnsavedChange).toHaveBeenLastCalledWith(false));
+  });
+
+  test("an unsaved blocklist reports itself", async () => {
+    const onUnsavedChange = mock((_: boolean) => {});
+    renderWithClient(
+      <SourcesSection onUnsavedChange={onUnsavedChange} />,
+      fakeSources(() => [source()]),
+    );
+    const user = userEvent.setup();
+
+    const box = await screen.findByLabelText("Blocked domains");
+    await waitFor(() => expect((box as HTMLTextAreaElement).disabled).toBe(false));
+    await user.type(box, "x.example");
+    await waitFor(() => expect(onUnsavedChange).toHaveBeenLastCalledWith(true));
+  });
+
   test("Edit opens the form inside the row and Cancel closes it", async () => {
     const fake = fakeSources(() => [source()]);
     renderWithClient(<SourcesSection />, fake);

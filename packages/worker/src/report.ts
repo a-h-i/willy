@@ -47,9 +47,24 @@ export async function sendReports(
 }
 
 /** The warning filed once when a capability starts cooling. */
-export function quotaReport({ capability, until, rejectedKey }: CooldownEvent): WorkerReport {
+export function cooldownReport({
+  capability,
+  until,
+  rejectedKey,
+  unavailable,
+}: CooldownEvent): WorkerReport {
+  const at = `${until.toISOString().slice(11, 16)} UTC`;
+  if (unavailable) {
+    return {
+      ...warning(
+        "capability_unavailable",
+        `${capability} unavailable; retrying at ${at}: ${unavailable}`,
+      ),
+      capability,
+    };
+  }
   const message = rejectedKey
     ? `${capability} key rejected`
-    : `${capability} quota exhausted; cooling until ${until.toISOString().slice(11, 16)} UTC`;
+    : `${capability} quota exhausted; cooling until ${at}`;
   return { ...warning("quota_exhausted", message), capability };
 }

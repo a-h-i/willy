@@ -42,7 +42,7 @@ export function SettingsScreen() {
           {
             value: "sources",
             label: "Sources",
-            content: <SourcesSection />,
+            content: <SourcesSection onUnsavedChange={setUnsaved} />,
           },
           {
             value: "industries",
@@ -52,7 +52,7 @@ export function SettingsScreen() {
           {
             value: "ranking",
             label: "Ranking and LLM",
-            content: <RankingSection />,
+            content: <RankingSection onUnsavedChange={setUnsaved} />,
           },
           {
             value: "account",

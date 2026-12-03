@@ -15,6 +15,7 @@ import { Button } from "../../ui/button";
 import { Field, Form, FormActions, FormErrors, Textarea, TextInput } from "../../ui/field";
 import { type FormIssue, useProblems } from "../../ui/form-problems";
 import { Section } from "../../ui/section";
+import { type UnsavedReporter, useUnsaved } from "../../ui/unsaved";
 
 interface LlmRejection {
   error?: string;
@@ -45,12 +46,12 @@ function useLlmSettings() {
 }
 
 /** The qualify task's model and guidance fragment, and the facts model. */
-export function LlmTaskForm() {
+export function LlmTaskForm({ markUnsaved }: { markUnsaved?: (form: string) => UnsavedReporter }) {
   const llm = useLlmSettings();
   const waiting = useWaitingFits();
   return (
     <>
-      <QualifySection llm={llm} waiting={waiting} />
+      <QualifySection llm={llm} waiting={waiting} onUnsavedChange={markUnsaved?.("qualify")} />
       <Section
         title="Facts model"
         caption="The local model that reads a company's own pages for its team size, headquarters, founding year and leaders."
@@ -60,14 +61,24 @@ export function LlmTaskForm() {
             Could not load the facts model.
           </p>
         )}
-        {llm.data && <FactsModelFields key={llm.data.facts.model} initial={llm.data} />}
+        {llm.data && (
+          <FactsModelFields
+            key={llm.data.facts.model}
+            initial={llm.data}
+            onUnsavedChange={markUnsaved?.("facts")}
+          />
+        )}
       </Section>
       <Section
         title="Remote facts model"
         caption="A Gemini model that also reads a company's search results when a worker has a Gemini key. Leave empty to use only the local model."
       >
         {llm.data && (
-          <FactsRemoteFields key={llm.data.factsRemote?.model ?? ""} initial={llm.data} />
+          <FactsRemoteFields
+            key={llm.data.factsRemote?.model ?? ""}
+            initial={llm.data}
+            onUnsavedChange={markUnsaved?.("factsRemote")}
+          />
         )}
       </Section>
     </>
@@ -77,9 +88,11 @@ export function LlmTaskForm() {
 function QualifySection({
   llm,
   waiting,
+  onUnsavedChange,
 }: {
   llm: ReturnType<typeof useLlmSettings>;
   waiting: string;
+  onUnsavedChange?: UnsavedReporter;
 }) {
   return (
     <Section
@@ -95,18 +108,25 @@ function QualifySection({
           Could not load the qualify settings.
         </p>
       )}
-      {llm.data && <LlmTaskFields initial={llm.data} />}
+      {llm.data && <LlmTaskFields initial={llm.data} onUnsavedChange={onUnsavedChange} />}
     </Section>
   );
 }
 
-function LlmTaskFields({ initial }: { initial: ResolvedLlmSettings }) {
+function LlmTaskFields({
+  initial,
+  onUnsavedChange,
+}: {
+  initial: ResolvedLlmSettings;
+  onUnsavedChange?: UnsavedReporter;
+}) {
   const client = useClient();
   const queryClient = useQueryClient();
   const [model, setModel] = useState(initial.qualify.model);
   const [fragment, setFragment] = useState(initial.qualify.fragment);
   const problems = useProblems(["qualify.model", "qualify.fragment"]);
   const [saved, setSaved] = useState(false);
+  const { markSaved } = useUnsaved({ model, fragment }, onUnsavedChange);
 
   const save = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -127,6 +147,7 @@ function LlmTaskFields({ initial }: { initial: ResolvedLlmSettings }) {
         }
         problems.clear();
         setSaved(true);
+        markSaved();
         await queryClient.invalidateQueries({ queryKey: ["settings", "llm"] });
       },
       (msg) => problems.reject(msg),
@@ -155,12 +176,19 @@ function LlmTaskFields({ initial }: { initial: ResolvedLlmSettings }) {
   );
 }
 
-function FactsModelFields({ initial }: { initial: ResolvedLlmSettings }) {
+function FactsModelFields({
+  initial,
+  onUnsavedChange,
+}: {
+  initial: ResolvedLlmSettings;
+  onUnsavedChange?: UnsavedReporter;
+}) {
   const client = useClient();
   const queryClient = useQueryClient();
   const [model, setModel] = useState(initial.facts.model);
   const problems = useProblems(["facts.model"]);
   const [saved, setSaved] = useState(false);
+  const { markSaved } = useUnsaved(model, onUnsavedChange);
 
   const save = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -188,6 +216,7 @@ function FactsModelFields({ initial }: { initial: ResolvedLlmSettings }) {
         }
         problems.clear();
         setSaved(true);
+        markSaved();
         await queryClient.invalidateQueries({ queryKey: ["settings", "llm"] });
       },
       (msg) => problems.reject(msg),
@@ -208,12 +237,19 @@ function FactsModelFields({ initial }: { initial: ResolvedLlmSettings }) {
   );
 }
 
-function FactsRemoteFields({ initial }: { initial: ResolvedLlmSettings }) {
+function FactsRemoteFields({
+  initial,
+  onUnsavedChange,
+}: {
+  initial: ResolvedLlmSettings;
+  onUnsavedChange?: UnsavedReporter;
+}) {
   const client = useClient();
   const queryClient = useQueryClient();
   const [model, setModel] = useState(initial.factsRemote?.model ?? "");
   const problems = useProblems(["factsRemote.model"]);
   const [saved, setSaved] = useState(false);
+  const { markSaved } = useUnsaved(model, onUnsavedChange);
 
   const save = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -236,6 +272,7 @@ function FactsRemoteFields({ initial }: { initial: ResolvedLlmSettings }) {
         }
         problems.clear();
         setSaved(true);
+        markSaved();
         await queryClient.invalidateQueries({ queryKey: ["settings", "llm"] });
       },
       (msg) => problems.reject(msg),

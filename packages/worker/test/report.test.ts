@@ -4,7 +4,7 @@ import { createLogger } from "@willy/shared/log";
 import { ApiClient } from "../src/client";
 import { discoverLlm } from "../src/llm/capabilities";
 import type { LlmProvider } from "../src/llm/provider";
-import { quotaReport, sendReports, startupReports } from "../src/report";
+import { cooldownReport, sendReports, startupReports } from "../src/report";
 
 const SESSION = "5b1d0e3a-7c4f-4e2a-9d81-3f6a2b9c0e17";
 
@@ -153,10 +153,10 @@ describe("sendReports", () => {
   });
 });
 
-describe("quotaReport", () => {
+describe("cooldownReport", () => {
   test('a quota report reads "search:tavily quota exhausted; cooling until 14:32 UTC"', () => {
     const until = new Date("2026-12-02T14:32:41Z");
-    expect(quotaReport({ capability: "search:tavily", until, rejectedKey: false })).toEqual({
+    expect(cooldownReport({ capability: "search:tavily", until, rejectedKey: false })).toEqual({
       level: "warning",
       kind: "quota_exhausted",
       capability: "search:tavily",
@@ -164,9 +164,26 @@ describe("quotaReport", () => {
     });
   });
 
+  test("an unavailable capability reads its retry time and reason", () => {
+    const until = new Date("2026-12-02T14:32:41Z");
+    expect(
+      cooldownReport({
+        capability: "embed:m",
+        until,
+        rejectedKey: false,
+        unavailable: "downloading x answered 503",
+      }),
+    ).toEqual({
+      level: "warning",
+      kind: "capability_unavailable",
+      capability: "embed:m",
+      message: "embed:m unavailable; retrying at 14:32 UTC: downloading x answered 503",
+    });
+  });
+
   test('a rejected key reads "llm:gemini key rejected"', () => {
     const until = new Date("2026-12-02T14:32:41Z");
-    expect(quotaReport({ capability: "llm:gemini", until, rejectedKey: true })).toEqual({
+    expect(cooldownReport({ capability: "llm:gemini", until, rejectedKey: true })).toEqual({
       level: "warning",
       kind: "quota_exhausted",
       capability: "llm:gemini",

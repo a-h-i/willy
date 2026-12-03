@@ -25,6 +25,11 @@ export function RuleHelp({ industries }: { industries: ReadonlySet<string> | und
             test: it exists, it is missing (needs the named steps to have run), or at least n
             signals match.
           </p>
+          <p className="m-0">
+            A <code className="font-mono">cloud_host</code> signal says where the website is served
+            from, not where the company keeps its data: a shop on a site builder shows the builder's
+            cloud.
+          </p>
           <p className="m-0 break-words">
             Fact: <code className="font-mono">{EXAMPLE_FACT.expr}</code>
             <br />

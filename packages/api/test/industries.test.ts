@@ -25,6 +25,7 @@ import {
 } from "../src/industry/anchors";
 import { queueAllMissingEmbeds } from "../src/industry/embeds";
 import { industryStep, matchIndustries } from "../src/industry/match";
+import { leadIndustries } from "../src/industry/read";
 import { STARTER_ANCHORS, seedAnchors } from "../src/industry/seed";
 import { type IssueRecorder, issueRecorder } from "../src/issues/record";
 import { ensureLead } from "../src/leads/lifecycle";
@@ -34,6 +35,7 @@ import { PASS_STEPS, reevaluateCompany } from "../src/reevaluation/pass";
 import {
   ACTIVATED_AT,
   captureLogs,
+  captureRefresh,
   completeEmbeds,
   drainReevaluations,
   heldTransaction,
@@ -371,6 +373,105 @@ describe("re-matching", () => {
       expect.objectContaining({ marked: 1 }),
     ]);
   });
+
+  test("an archived anchor's tags are not read while the company waits for its pass", async () => {
+    const logistics = await anchor("Logistics", unit(0));
+    vectors.set("freight", unit(0));
+    const loman = await createCompany("loman.example");
+    await withKeywords(loman.id, ["freight"], t);
+    await land(at(1));
+    await drainReevaluations(db, at(2), recorder);
+    expect(await leadIndustries(db, loman.id)).toMatchObject([{ key: "logistics" }]);
+
+    await archiveAnchor(db, logistics, at(3));
+
+    expect(await tagsOf(loman.id)).toEqual(["logistics 1.00"]);
+    expect(await leadIndustries(db, loman.id)).toEqual([]);
+  });
+
+  test("a re-match after a landing refreshes the settings' counts", async () => {
+    await anchor("Logistics", unit(0));
+    vectors.set("freight", unit(0));
+    const loman = await createCompany("loman.example");
+    await withKeywords(loman.id, ["freight"], t);
+    const refresh = captureRefresh();
+    try {
+      await land(at(1));
+      expect(refresh.messages.map((m) => m.subject)).toContain("refresh.settings");
+    } finally {
+      refresh.restore();
+    }
+  });
+
+  test("an edit back to a text that already has a vector re-matches at once", async () => {
+    const logistics = await anchor("Logistics", unit(0));
+    vectors.set("freight", unit(0));
+    const loman = await createCompany("loman.example");
+    await withKeywords(loman.id, ["freight"], t);
+    await land(at(1));
+    await drainReevaluations(db, at(2), recorder);
+    const edited = { label: "Logistics", description: "Warehousing" };
+    await updateAnchor(db, logistics, edited, at(3));
+    vectors.set(anchorText(edited), near(0, 0.3));
+    await land(at(4));
+    await drainReevaluations(db, at(5), recorder);
+    expect(await tagsOf(loman.id)).toEqual([]);
+
+    await updateAnchor(
+      db,
+      logistics,
+      { label: "Logistics", description: "Logistics companies" },
+      at(6),
+    );
+
+    expect(await queuedEmbedTexts()).toEqual([]);
+    const mark = await markOf(loman.id);
+    expect(mark && mark.requested > mark.done).toBe(true);
+    await drainReevaluations(db, at(7), recorder);
+    expect(await tagsOf(loman.id)).toEqual(["logistics 1.00"]);
+  });
+
+  test("an edit that keeps the text marks no company", async () => {
+    const logistics = await anchor("Logistics", unit(0));
+    vectors.set("freight", unit(0));
+    const loman = await createCompany("loman.example");
+    await withKeywords(loman.id, ["freight"], t);
+    await land(at(1));
+    await drainReevaluations(db, at(2), recorder);
+    const settled = await markOf(loman.id);
+
+    await updateAnchor(
+      db,
+      logistics,
+      { label: "Logistics", description: "Logistics companies" },
+      at(3),
+    );
+
+    expect(await markOf(loman.id)).toEqual(settled);
+  });
+
+  test("creating an anchor whose text already has a vector re-matches at once", async () => {
+    const logistics = await anchor("Logistics", unit(0));
+    vectors.set("freight", unit(0));
+    const loman = await createCompany("loman.example");
+    await withKeywords(loman.id, ["freight"], t);
+    await land(at(1));
+    await drainReevaluations(db, at(2), recorder);
+    await archiveAnchor(db, logistics, at(3));
+    await drainReevaluations(db, at(4), recorder);
+    expect(await tagsOf(loman.id)).toEqual([]);
+
+    const out = await createAnchor(
+      db,
+      { label: "Logistics", description: "Logistics companies" },
+      at(5),
+    );
+
+    expect("anchor" in out && out.anchor.key).toBe("logistics-2");
+    expect(await queuedEmbedTexts()).toEqual([]);
+    await drainReevaluations(db, at(6), recorder);
+    expect(await tagsOf(loman.id)).toEqual(["logistics-2 1.00"]);
+  });
 });
 
 describe("keys and seeding", () => {
@@ -452,6 +553,34 @@ describe("locks", () => {
     expect(await outstanding(loman.id)).toBe(true);
     await drainReevaluations(db, at(4), recorder);
     expect(await tagsOf(loman.id)).toEqual([]);
+  });
+
+  test("an edit back to an embedded text waits for a pass matching with the anchor, then marks the company", async () => {
+    const { logistics, loman } = await tagged();
+    const edited = { label: "Logistics", description: "Warehousing" };
+    await updateAnchor(db, logistics, edited, at(2));
+    vectors.set(anchorText(edited), near(0, 0.3));
+    await land(at(3));
+    await drainReevaluations(db, at(4), recorder);
+    expect(await tagsOf(loman.id)).toEqual([]);
+    const pass = await heldTransaction(db, async (tx) => {
+      await lockCompany(tx, loman.id);
+      await industryStep(tx, loman.id, at(5));
+    });
+
+    const reverting = updateAnchor(
+      db,
+      logistics,
+      { label: "Logistics", description: "Logistics companies" },
+      at(5),
+    );
+    await lockWaits(db, 1, reverting);
+    pass.release();
+    await Promise.all([pass.done, reverting]);
+
+    expect(await outstanding(loman.id)).toBe(true);
+    await drainReevaluations(db, at(6), recorder);
+    expect(await tagsOf(loman.id)).toEqual(["logistics 1.00"]);
   });
 
   test("an archive and an anchor's landing mark a company another transaction holds without waiting", async () => {

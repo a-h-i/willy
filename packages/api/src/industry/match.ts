@@ -9,6 +9,7 @@ import { type Logger, silentLogger } from "@willy/shared/log";
 import { asc, eq, type SQL, sql } from "drizzle-orm";
 import { companyIndustries, companyKeywords, industryAnchors, textEmbeddings } from "../db/schema";
 import type { DbOrTx, Tx } from "../jobs/queue";
+import { touch } from "../live/touch";
 import { requestReevaluations } from "../reevaluation/mark";
 
 /** One industry tag a company's keywords earn. */
@@ -125,7 +126,7 @@ async function industryMatchChanged(tx: Tx): Promise<string[]> {
   return rows.map((r) => r.company_id);
 }
 
-/** Marks every company whose matches no longer equal its stored tags for a pass with fits held (mark rows in domain order); returns how many it marked. */
+/** Marks every company whose matches no longer equal its stored tags for a pass with fits held (mark rows in domain order), and refreshes the settings' tag counts; returns how many it marked. */
 export async function rematchAll(
   tx: Tx,
   now: Date,
@@ -133,6 +134,7 @@ export async function rematchAll(
 ): Promise<number> {
   const ids = await industryMatchChanged(tx);
   await requestReevaluations(tx, ids, now, { holdFits: true });
+  touch(tx, { kind: "settings" });
   logger.info({ marked: ids.length }, "industry re-match");
   return ids.length;
 }

@@ -9,13 +9,21 @@ import { Button } from "../../ui/button";
 import { Field, FieldGrid, Form, FormErrors, NumberInput } from "../../ui/field";
 import { useProblems } from "../../ui/form-problems";
 import { Section } from "../../ui/section";
+import { type UnsavedReporter, useUnsaved } from "../../ui/unsaved";
 import { toNumber } from "./number";
 
-function SourceWeight({ source }: { source: SourceView }) {
+function SourceWeight({
+  source,
+  onUnsavedChange,
+}: {
+  source: SourceView;
+  onUnsavedChange?: UnsavedReporter;
+}) {
   const client = useClient();
   const queryClient = useQueryClient();
   const [weight, setWeight] = useState(String(source.weight));
   const problems = useProblems(["weight"]);
+  const { markSaved } = useUnsaved(weight, onUnsavedChange);
 
   const save = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -29,6 +37,7 @@ function SourceWeight({ source }: { source: SourceView }) {
         });
         if (!res.ok) return problems.reply(res, `Could not save the weight of ${source.name}.`);
         problems.clear();
+        markSaved();
         await queryClient.invalidateQueries({ queryKey: ["sources"] });
       },
       (msg) => problems.reject(msg),
@@ -57,7 +66,11 @@ function SourceWeight({ source }: { source: SourceView }) {
 }
 
 /** One weight (0 to 1) per source, each saved on its own. */
-export function SourceWeights() {
+export function SourceWeights({
+  markUnsaved,
+}: {
+  markUnsaved?: (form: string) => UnsavedReporter;
+}) {
   const client = useClient();
   const queryClient = useQueryClient();
   useLiveApply([LIVE.sources]);
@@ -78,7 +91,11 @@ export function SourceWeights() {
       )}
       <FieldGrid>
         {sources.data?.map((s) => (
-          <SourceWeight key={`${s.id}:${s.weight}`} source={s} />
+          <SourceWeight
+            key={`${s.id}:${s.weight}`}
+            source={s}
+            onUnsavedChange={markUnsaved?.(`weight:${s.id}`)}
+          />
         ))}
       </FieldGrid>
     </Section>

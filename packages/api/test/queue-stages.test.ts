@@ -125,6 +125,16 @@ describe("queueStages", () => {
     expect(enrich.groups[0]).toMatchObject({ label: "DNS", waiting: 2 });
   });
 
+  test("queued and running embed jobs show in enrich as Embeddings", async () => {
+    await job("embed_texts", { model: "m", texts: ["a"] });
+    await job("embed_texts", { model: "m", texts: ["b"] }, "leased");
+
+    const { enrich } = (await queueStages(db)).stages;
+    expect(enrich.groups).toEqual([
+      { key: "embed_texts", label: "Embeddings", waiting: 1, running: 1 },
+    ]);
+  });
+
   test("groups with equal waiting counts are ordered by label", async () => {
     await job("enrich_jobs", { domain: "a.example" });
     await job("enrich_dns", { domain: "a.example" });

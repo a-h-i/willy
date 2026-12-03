@@ -9,7 +9,7 @@ import { basePromptsFor, withQualifyFit } from "./handlers/qualify-fit";
 import { discoverLlm } from "./llm/capabilities";
 import { createGeminiLimiter, geminiProvider } from "./llm/gemini";
 import { DEFAULT_OLLAMA_URL, ollamaProvider } from "./llm/ollama";
-import { quotaReport, startupReports } from "./report";
+import { cooldownReport, startupReports } from "./report";
 import { runWorker } from "./runner";
 import { discoverTools } from "./tools/discover";
 
@@ -39,7 +39,7 @@ const [tools, llm] = await Promise.all([
 let report: (r: WorkerReport) => Promise<void> = async () => {};
 const cooldowns = createCooldowns({
   log: logger,
-  onStart: (e) => void report(quotaReport(e)),
+  onStart: (e) => void report(cooldownReport(e)),
 });
 
 const gemini = config.gemini;

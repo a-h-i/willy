@@ -14,6 +14,7 @@ import {
   TextInput,
 } from "../../ui/field";
 import { useProblems } from "../../ui/form-problems";
+import { type UnsavedReporter, useUnsaved } from "../../ui/unsaved";
 import {
   TENDER_ERROR_KEYS,
   TenderFields,
@@ -273,14 +274,17 @@ export function SourceForm({
   source,
   onClose,
   onSaved,
+  onUnsavedChange,
 }: {
   source: SourceView;
   onClose: () => void;
   onSaved: () => Promise<unknown>;
+  onUnsavedChange?: UnsavedReporter;
 }) {
   const client = useClient();
   const [initial] = useState(() => toEditState(source));
   const [state, setState] = useState(initial);
+  useUnsaved(state, onUnsavedChange);
   const problems = useProblems(EDIT_ERROR_KEYS);
 
   const text = (key: keyof Omit<EditState, "list" | "tender">) => ({

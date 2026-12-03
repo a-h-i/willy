@@ -80,6 +80,15 @@ describe("loadConfig", () => {
     const off = loadConfig({ WILLY_WORKER_TOKEN: "t" });
     expect(off.embed).toBe(false);
     expect(off.capabilities).toEqual([]);
+    expect(loadConfig({ WILLY_WORKER_TOKEN: "t", WILLY_WORKER_EMBED: "0" }).embed).toBe(false);
+  });
+
+  test("a WILLY_WORKER_EMBED other than 0 or 1 is refused", () => {
+    for (const value of ["true", "yes", "2"]) {
+      expect(() => loadConfig({ WILLY_WORKER_TOKEN: "t", WILLY_WORKER_EMBED: value })).toThrow(
+        "WILLY_WORKER_EMBED must be 0 or 1",
+      );
+    }
   });
 
   test("the cache dir defaults under XDG_CACHE_HOME", () => {

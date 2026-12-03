@@ -1,17 +1,34 @@
 import { createHash } from "node:crypto";
-import { ANCHOR_TEXT_SEPARATOR, EMBED_MODEL, embedCapability, JOBS, modelId } from "@willy/shared";
+import {
+  ANCHOR_TEXT_SEPARATOR,
+  EMBED_MODEL,
+  type EmbedStatus,
+  embedCapability,
+  JOBS,
+  modelId,
+} from "@willy/shared";
 import { type Logger, silentLogger } from "@willy/shared/log";
-import { eq, sql } from "drizzle-orm";
+import { and, count, eq, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
-import { companyKeywords, industryAnchors, jobs, settings, textEmbeddings } from "../db/schema";
+import {
+  companyKeywords,
+  industryAnchors,
+  jobs,
+  settings,
+  textEmbeddings,
+  workerSessions,
+  workers,
+} from "../db/schema";
 import type { Applier } from "../jobs/appliers";
 import { type DbOrTx, enqueueOnce, type Tx } from "../jobs/queue";
 import { requestReevaluations } from "../reevaluation/mark";
+import { liveSession } from "../workers/live";
 import { anyAnchorText, rematchAll } from "./match";
 
 const BATCH = 128;
 const FAILED_JOB_TTL_MS = 7 * 86_400_000;
 const LAST_SWEEP = "lastFailedEmbedSweep";
+const LAST_UNHELD_SWEEP_DAY = "lastUnheldEmbedSweepDay";
 const SWEEP_OVERLAP_MS = 10 * 60_000;
 
 const textsParam = (texts: string[]) => sql`${JSON.stringify(texts)}::jsonb`;
@@ -42,6 +59,15 @@ async function holdersOf(tx: DbOrTx, texts: string[]): Promise<string[]> {
     WHERE ${companyKeywords.text} IN (SELECT jsonb_array_elements_text(${textsParam(texts)}))
     ORDER BY 1`);
   return rows.map((r) => r.company_id);
+}
+
+/** Whether the text has a row for the current model, a failed one included. */
+export async function hasEmbedRow(tx: DbOrTx, text: string): Promise<boolean> {
+  const [row] = await tx
+    .select({ text: textEmbeddings.text })
+    .from(textEmbeddings)
+    .where(and(eq(textEmbeddings.model, modelId(EMBED_MODEL)), eq(textEmbeddings.text, text)));
+  return row !== undefined;
 }
 
 /** Queues `embed_texts` jobs for the texts with no row for the current model, in batches of 128 sorted by code point, each once while it is active; returns the jobs queued. */
@@ -169,18 +195,77 @@ export async function recordFailedEmbeds(
   return { expired: expired.length, recorded: recorded.length };
 }
 
-/** Queues embeds for every keyword text and non-archived anchor text without a row for the current model; returns the jobs queued. */
-export async function queueAllMissingEmbeds(db: Db, now: Date): Promise<number> {
-  const model = modelId(EMBED_MODEL);
-  return db.transaction(async (tx) => {
-    const rows = await tx.execute<{ text: string }>(sql`
-      SELECT t.text FROM (SELECT ${companyKeywords.text} AS text FROM ${companyKeywords}
-        UNION ${liveAnchorTexts}) t
-      WHERE NOT EXISTS (SELECT 1 FROM ${textEmbeddings} e WHERE e.model = ${model} AND e.text = t.text)`);
-    return queueMissingEmbeds(
-      tx,
-      rows.map((r) => r.text),
-      now,
+/** Queued `embed_texts` jobs and how many live sessions offer the current model. */
+export async function embedStatus(db: DbOrTx, now: Date): Promise<EmbedStatus> {
+  const [queued] = await db
+    .select({ n: count() })
+    .from(jobs)
+    .where(and(eq(jobs.type, "embed_texts"), eq(jobs.status, "queued")));
+  const [offering] = await db
+    .select({ n: count() })
+    .from(workerSessions)
+    .innerJoin(workers, eq(workers.id, workerSessions.workerId))
+    .where(
+      and(
+        liveSession(now),
+        sql`${workerSessions.capabilities} @> ARRAY[${embedCapability(EMBED_MODEL)}]::text[]`,
+      ),
     );
+  return { queuedEmbeds: queued?.n ?? 0, offeredBy: offering?.n ?? 0 };
+}
+
+/** Queues embeds for every keyword text and non-archived anchor text without a row for the current model; returns the jobs queued. */
+async function queueHeldMissing(tx: DbOrTx, now: Date): Promise<number> {
+  const model = modelId(EMBED_MODEL);
+  const rows = await tx.execute<{ text: string }>(sql`
+    SELECT t.text FROM (SELECT ${companyKeywords.text} AS text FROM ${companyKeywords}
+      UNION ${liveAnchorTexts}) t
+    WHERE NOT EXISTS (SELECT 1 FROM ${textEmbeddings} e WHERE e.model = ${model} AND e.text = t.text)`);
+  return queueMissingEmbeds(
+    tx,
+    rows.map((r) => r.text),
+    now,
+  );
+}
+
+/** Queues embeds for every keyword text and non-archived anchor text without a row for the current model; returns the jobs queued. */
+export const queueAllMissingEmbeds = (db: Db, now: Date): Promise<number> =>
+  db.transaction((tx) => queueHeldMissing(tx, now));
+
+/** Once a day, deletes the rows of texts no keyword or anchor holds, then queues the held texts without a row (a pass committing a keyword during the delete can lose its row); returns the rows deleted. Locks in order: the day marker FOR UPDATE, the deleted rows in code-point order, then new jobs. */
+export async function sweepUnheldEmbeds(
+  db: Db,
+  now: Date,
+  logger: Logger = silentLogger,
+): Promise<number> {
+  const today = now.toISOString().slice(0, 10);
+  return db.transaction(async (tx) => {
+    await tx
+      .insert(settings)
+      .values({ key: LAST_UNHELD_SWEEP_DAY, value: "" })
+      .onConflictDoNothing();
+    const [marker] = await tx
+      .select({ value: settings.value })
+      .from(settings)
+      .where(eq(settings.key, LAST_UNHELD_SWEEP_DAY))
+      .for("update");
+    if (marker?.value === today) return 0;
+    const deleted = await tx.execute<{ text: string }>(sql`
+      WITH gone AS (
+        SELECT e.model, e.text FROM ${textEmbeddings} e
+        WHERE NOT EXISTS (SELECT 1 FROM ${companyKeywords} k WHERE k.text = e.text)
+          AND NOT EXISTS (
+            SELECT 1 FROM ${industryAnchors} a
+            WHERE a.label || ${ANCHOR_TEXT_SEPARATOR} || a.description = e.text)
+        ORDER BY e.model COLLATE "C", e.text COLLATE "C"
+        FOR UPDATE
+      )
+      DELETE FROM ${textEmbeddings} d USING gone
+      WHERE d.model = gone.model AND d.text = gone.text
+      RETURNING d.text`);
+    await queueHeldMissing(tx, now);
+    await tx.update(settings).set({ value: today }).where(eq(settings.key, LAST_UNHELD_SWEEP_DAY));
+    if (deleted.length > 0) logger.info({ deleted: deleted.length }, "unheld embeds deleted");
+    return deleted.length;
   });
 }

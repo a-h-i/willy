@@ -1,9 +1,11 @@
 import { describe, expect, mock, test } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
+import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { routeTree } from "../src/router";
 import { RankingSection } from "../src/settings/ranking/ranking-section";
-import { renderWithClient, reply } from "./helpers";
+import { renderWithClient, reply, signedIn } from "./helpers";
 
 const SOURCE_ID = "6f1c2b0e-1d6a-4a7e-9a55-0d0c2f4b8a11";
 
@@ -72,6 +74,39 @@ describe("ranking settings", () => {
     expect(fake.settings.ranking.$put).toHaveBeenCalledWith({
       json: { ...RANKING, regions: { ...RANKING.regions, us_canada: 0.5 } },
     });
+  });
+
+  test("an unsaved ranking edit reports itself and clears once saved", async () => {
+    const onUnsavedChange = mock((_: boolean) => {});
+    renderWithClient(<RankingSection onUnsavedChange={onUnsavedChange} />, fakeClient());
+    const user = userEvent.setup();
+
+    const input = await screen.findByLabelText("Qualify cutoff");
+    await waitFor(() => expect((input as HTMLInputElement).value).toBe("50"));
+    await user.type(input, "5");
+    await waitFor(() => expect(onUnsavedChange).toHaveBeenLastCalledWith(true));
+    await user.clear(input);
+    await user.type(input, "60");
+    await user.click(screen.getByRole("button", { name: "Save ranking" }));
+    await waitFor(() => expect(onUnsavedChange).toHaveBeenLastCalledWith(false));
+  });
+
+  test("switching Settings tabs with an unsaved ranking edit asks first", async () => {
+    const router = createRouter({
+      routeTree,
+      history: createMemoryHistory({ initialEntries: ["/settings?section=ranking"] }),
+    });
+    renderWithClient(<RouterProvider router={router} />, signedIn(fakeClient()));
+    const user = userEvent.setup();
+
+    const input = await screen.findByLabelText("Qualify cutoff");
+    await waitFor(() => expect((input as HTMLInputElement).value).toBe("50"));
+    await user.type(input, "5");
+    await user.click(screen.getByRole("tab", { name: "Industries" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    await user.click(within(dialog).getByRole("button", { name: "Stay" }));
+    expect((screen.getByLabelText("Qualify cutoff") as HTMLInputElement).value).toBe("505");
   });
 
   test("a weight above 1 is rejected before saving", async () => {

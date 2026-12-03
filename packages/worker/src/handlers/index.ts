@@ -69,7 +69,13 @@ export function withSteps(
         cooldowns: deps.cooldowns,
       });
   }
-  if (deps.embed) steps.embed_texts = createEmbedTexts({ ...deps.embed, fetch: deps.fetch });
+  if (deps.embed) {
+    steps.embed_texts = createEmbedTexts({
+      ...deps.embed,
+      fetch: deps.fetch,
+      cooldowns: deps.cooldowns,
+    });
+  }
   if (deps.providers) steps.llm_extract = createLlmExtract(deps.providers);
   return steps;
 }

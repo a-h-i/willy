@@ -1,8 +1,14 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { AnchorInputSchema, AnchorInUseSchema, IndustryAnchorViewSchema } from "@willy/shared";
+import {
+  AnchorInputSchema,
+  AnchorInUseSchema,
+  EmbedStatusSchema,
+  IndustryAnchorViewSchema,
+} from "@willy/shared";
 import type { Db } from "../db/client";
 import { ErrorSchema, invalidRequestResponse, newRouter, type SessionEnv } from "../http";
 import { archiveAnchor, createAnchor, listAnchors, unarchiveAnchor, updateAnchor } from "./anchors";
+import { embedStatus } from "./embeds";
 
 const IdParamsSchema = z.object({ id: z.uuid() });
 
@@ -26,6 +32,17 @@ const listRoute = createRoute({
     200: {
       description: "Every industry anchor, archived ones last, with its tagged companies",
       content: { "application/json": { schema: z.array(IndustryAnchorViewSchema) } },
+    },
+  },
+});
+
+const statusRoute = createRoute({
+  method: "get",
+  path: "/industries/status",
+  responses: {
+    200: {
+      description: "Queued embed jobs and the live sessions offering the embedding model",
+      content: { "application/json": { schema: EmbedStatusSchema } },
     },
   },
 });
@@ -86,14 +103,22 @@ export function industryRoutes(db: Db, now: () => Date = () => new Date()) {
   return newRouter<SessionEnv>()
     .openapi(listRoute, async (c) => c.json(await listAnchors(db), 200))
 
+    .openapi(statusRoute, async (c) => c.json(await embedStatus(db, now()), 200))
+
     .openapi(createAnchorRoute, async (c) => {
-      const out = await createAnchor(db, c.req.valid("json"), now());
+      const out = await createAnchor(db, c.req.valid("json"), now(), c.var.log);
       if ("error" in out) return c.json({ error: out.error }, 409);
       return c.json(out.anchor, 201);
     })
 
     .openapi(updateRoute, async (c) => {
-      const anchor = await updateAnchor(db, c.req.valid("param").id, c.req.valid("json"), now());
+      const anchor = await updateAnchor(
+        db,
+        c.req.valid("param").id,
+        c.req.valid("json"),
+        now(),
+        c.var.log,
+      );
       if (!anchor) return c.json({ error: "not_found" }, 404);
       return c.json(anchor, 200);
     })

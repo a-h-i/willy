@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdir, rename, rm } from "node:fs/promises";
+import { mkdir, readdir, rename, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { EmbedModel } from "@willy/shared";
 import { politeFetch } from "../net/http";
@@ -58,7 +58,20 @@ async function download(
   }
 }
 
-/** The local path of each of the model's files, downloading the missing or corrupt ones. */
+/** Removes the partial downloads in `dir` untouched for longer than a download may take, which only a crashed worker leaves. */
+async function removePartials(dir: string, now = Date.now()): Promise<void> {
+  const names = await readdir(dir).catch(() => [] as string[]);
+  for (const name of names.filter((n) => n.endsWith(".tmp"))) {
+    const path = join(dir, name);
+    const modified = await stat(path).then(
+      (s) => s.mtimeMs,
+      () => now,
+    );
+    if (now - modified > DOWNLOAD_TIMEOUT_MS) await rm(path, { force: true });
+  }
+}
+
+/** The local path of each of the model's files, downloading the missing or corrupt ones after removing partial downloads. */
 export async function ensureModelFiles(
   cacheDir: string,
   model: EmbedModel,
@@ -70,6 +83,7 @@ export async function ensureModelFiles(
     paths[name] = target;
     if (await hasValidFile(target, file)) continue;
     await mkdir(dirname(target), { recursive: true });
+    await removePartials(dirname(target));
     ctx.log(`downloading ${name} of ${model.repo}`);
     await download(
       `https://huggingface.co/${model.repo}/resolve/${model.revision}/${name}`,

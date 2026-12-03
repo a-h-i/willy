@@ -71,6 +71,13 @@ export const IndustryAnchorViewSchema = z.object({
 });
 export type IndustryAnchorView = z.infer<typeof IndustryAnchorViewSchema>;
 
+/** Queued embed jobs and the live worker sessions offering the embedding model. */
+export const EmbedStatusSchema = z.object({
+  queuedEmbeds: z.number().int(),
+  offeredBy: z.number().int(),
+});
+export type EmbedStatus = z.infer<typeof EmbedStatusSchema>;
+
 /** The refusal to archive an anchor that service rules still name. */
 export const AnchorInUseSchema = z.object({
   error: z.literal("anchor_in_use"),

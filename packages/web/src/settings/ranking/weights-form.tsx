@@ -12,6 +12,7 @@ import { Button } from "../../ui/button";
 import { Field, FieldGrid, Form, FormActions, FormErrors, NumberInput } from "../../ui/field";
 import { useProblems } from "../../ui/form-problems";
 import { Section } from "../../ui/section";
+import { type UnsavedReporter, useUnsaved } from "../../ui/unsaved";
 import { toNumber } from "./number";
 
 const REGIONS = [...RegionSchema.options, "unknown"] as const;
@@ -28,7 +29,7 @@ const numbers = (rec: Record<string, string>) =>
   Object.fromEntries(Object.entries(rec).map(([k, v]) => [k, toNumber(v)]));
 
 /** Region and team-size weights and the qualify cutoff, saved together. */
-export function WeightsForm() {
+export function WeightsForm({ onUnsavedChange }: { onUnsavedChange?: UnsavedReporter }) {
   const client = useClient();
   const ranking = useQuery({
     queryKey: ["settings", "ranking"],
@@ -41,12 +42,18 @@ export function WeightsForm() {
           Could not load the ranking weights.
         </p>
       )}
-      {ranking.data && <WeightsFields initial={ranking.data} />}
+      {ranking.data && <WeightsFields initial={ranking.data} onUnsavedChange={onUnsavedChange} />}
     </Section>
   );
 }
 
-function WeightsFields({ initial }: { initial: RankingWeights }) {
+function WeightsFields({
+  initial,
+  onUnsavedChange,
+}: {
+  initial: RankingWeights;
+  onUnsavedChange?: UnsavedReporter;
+}) {
   const client = useClient();
   const queryClient = useQueryClient();
   const [regions, setRegions] = useState(() => strings(initial.regions));
@@ -54,6 +61,7 @@ function WeightsFields({ initial }: { initial: RankingWeights }) {
   const [cutoff, setCutoff] = useState(String(initial.qualifyCutoff));
   const problems = useProblems(KEYS);
   const [saved, setSaved] = useState(false);
+  const { markSaved } = useUnsaved({ regions, teamSize, cutoff }, onUnsavedChange);
 
   const save = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -70,6 +78,7 @@ function WeightsFields({ initial }: { initial: RankingWeights }) {
         if (!res.ok) return problems.reply(res, "Could not save the ranking weights.");
         problems.clear();
         setSaved(true);
+        markSaved();
         await queryClient.invalidateQueries({ queryKey: ["settings", "ranking"] });
       },
       (msg) => problems.reject(msg),

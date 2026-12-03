@@ -133,6 +133,20 @@ describe("discoverTed", () => {
     expect(out.skipped?.filtered).toBe(1);
   });
 
+  test("a notice not in the expected shape is counted as filtered and the others are read", async () => {
+    const all = await notices("ted-award.json");
+    const out = await run([...all, { "publication-number": 7, "buyer-country": ["ROU"] }]);
+
+    expect(out.candidates.length).toBeGreaterThan(0);
+    expect(out.skipped?.filtered).toBe(1);
+  });
+
+  test("a page of only notices not in the expected shape fails the run", async () => {
+    await expect(run([{ "publication-number": 7, "buyer-country": ["ROU"] }])).rejects.toThrow(
+      "none in the expected shape",
+    );
+  });
+
   test("a notice of another form type is filtered", async () => {
     const [tender] = await notices("ted-tender.json");
     if (!tender) throw new Error("fixture missing");

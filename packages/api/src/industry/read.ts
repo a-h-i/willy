@@ -6,11 +6,11 @@ import {
   type LeadIndustry,
   modelId,
 } from "@willy/shared";
-import { desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { companyIndustries, industryAnchors } from "../db/schema";
 import type { DbOrTx } from "../jobs/queue";
 
-/** The companies' stored tags, best score first, ties by key; no scores are recomputed. */
+/** The companies' stored tags of non-archived anchors, best score first, ties by key; no scores are recomputed. */
 export async function storedIndustries(
   db: DbOrTx,
   companyIds: string[],
@@ -27,7 +27,9 @@ export async function storedIndustries(
     })
     .from(companyIndustries)
     .innerJoin(industryAnchors, eq(industryAnchors.id, companyIndustries.anchorId))
-    .where(inArray(companyIndustries.companyId, companyIds))
+    .where(
+      and(inArray(companyIndustries.companyId, companyIds), isNull(industryAnchors.archivedAt)),
+    )
     .orderBy(desc(companyIndustries.score), sql`${industryAnchors.key} COLLATE "C"`);
   for (const { companyId, ...tag } of rows) {
     byCompany.set(companyId, [...(byCompany.get(companyId) ?? []), tag]);

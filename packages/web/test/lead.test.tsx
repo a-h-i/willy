@@ -341,9 +341,7 @@ describe("lead page", () => {
       ).toEqual(["Logistics", "Energy", "Banking"]);
       const user = userEvent.setup();
       await user.hover(within(chips).getByText("Energy"));
-      expect((await screen.findByRole("tooltip")).textContent).toBe(
-        "matched from: solar, site_meta",
-      );
+      expect((await screen.findByRole("tooltip")).textContent).toBe("matched from: solar, site");
     });
 
     test("only the first three of more tags show as chips", async () => {

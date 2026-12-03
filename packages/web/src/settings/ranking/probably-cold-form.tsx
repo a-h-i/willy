@@ -8,10 +8,11 @@ import { Field, Form, FormActions, FormErrors, NumberInput } from "../../ui/fiel
 import { useProblems } from "../../ui/form-problems";
 import { Section } from "../../ui/section";
 import { Switch } from "../../ui/switch";
+import { type UnsavedReporter, useUnsaved } from "../../ui/unsaved";
 import { toNumber } from "./number";
 
 /** The lead settings: probably-cold days, the posts web search and how long posts are kept. */
-export function ProbablyColdForm() {
+export function ProbablyColdForm({ onUnsavedChange }: { onUnsavedChange?: UnsavedReporter }) {
   const client = useClient();
   const leads = useQuery({
     queryKey: ["settings", "leads"],
@@ -24,12 +25,18 @@ export function ProbablyColdForm() {
           Could not load the lead settings.
         </p>
       )}
-      {leads.data && <ProbablyColdFields initial={leads.data} />}
+      {leads.data && <ProbablyColdFields initial={leads.data} onUnsavedChange={onUnsavedChange} />}
     </Section>
   );
 }
 
-function ProbablyColdFields({ initial }: { initial: LeadSettings }) {
+function ProbablyColdFields({
+  initial,
+  onUnsavedChange,
+}: {
+  initial: LeadSettings;
+  onUnsavedChange?: UnsavedReporter;
+}) {
   const client = useClient();
   const queryClient = useQueryClient();
   const [days, setDays] = useState(String(initial.probablyColdDays));
@@ -37,6 +44,7 @@ function ProbablyColdFields({ initial }: { initial: LeadSettings }) {
   const problems = useProblems(["probablyColdDays", "postRetentionDays"]);
   const [postSearch, setPostSearch] = useState(initial.postSearch);
   const [saved, setSaved] = useState(false);
+  const { markSaved } = useUnsaved({ days, retention, postSearch }, onUnsavedChange);
 
   const save = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -53,6 +61,7 @@ function ProbablyColdFields({ initial }: { initial: LeadSettings }) {
         if (!res.ok) return problems.reply(res, "Could not save the lead settings.");
         problems.clear();
         setSaved(true);
+        markSaved();
         await queryClient.invalidateQueries({ queryKey: ["settings", "leads"] });
       },
       (msg) => problems.reject(msg),

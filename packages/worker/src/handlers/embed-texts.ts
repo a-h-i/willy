@@ -1,6 +1,14 @@
-import { EMBED_MODEL, type EmbedModel, type EmbedTextsPayload, modelId } from "@willy/shared";
+import {
+  EMBED_MODEL,
+  type EmbedModel,
+  type EmbedTextsPayload,
+  embedCapability,
+  modelId,
+} from "@willy/shared";
+import type { Cooldowns } from "../cooldowns";
 import { ensureModelFiles } from "../embed/files";
 import { loadStaticModel, type StaticModel } from "../embed/static-model";
+import { CapabilityUnavailable } from "../quota";
 
 export interface EmbedDeps {
   cacheDir: string;
@@ -10,6 +18,7 @@ export interface EmbedDeps {
   /** Lives as long as the worker; the shared load runs under it, not under any one job. */
   signal?: AbortSignal;
   log?: (msg: string) => void;
+  cooldowns?: Cooldowns;
 }
 
 /** The promise, or a rejection as soon as the signal aborts. */
@@ -21,10 +30,11 @@ function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
-/** The `embed_texts` handler; the model is downloaded and loaded once, by the first job, and every job meanwhile awaits that load. */
+/** The `embed_texts` handler; the model is downloaded and loaded once, by the first job, and every job meanwhile awaits that load; a failed load makes the capability unavailable, so the job is released, not failed. */
 export function createEmbedTexts(deps: EmbedDeps) {
   const model = deps.model ?? EMBED_MODEL;
   const load = deps.load ?? loadStaticModel;
+  const capability = embedCapability(model);
   let loading: Promise<StaticModel> | null = null;
 
   const workerSignal = deps.signal ?? new AbortController().signal;
@@ -36,10 +46,19 @@ export function createEmbedTexts(deps: EmbedDeps) {
         fetch: deps.fetch,
       })
         .then((files) => load(files, model.dimensions))
-        .catch((err) => {
-          if (loading === attempt) loading = null;
-          throw err;
-        });
+        .then(
+          (loaded) => {
+            deps.cooldowns?.succeeded(capability);
+            return loaded;
+          },
+          (err) => {
+            if (loading === attempt) loading = null;
+            throw new CapabilityUnavailable(
+              capability,
+              err instanceof Error ? err.message : String(err),
+            );
+          },
+        );
       loading = attempt;
     }
     return loading;

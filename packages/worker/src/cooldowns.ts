@@ -9,11 +9,19 @@ export interface CooldownEvent {
   capability: Capability;
   until: Date;
   rejectedKey: boolean;
+  /** Set when the capability could not run at all, not when its quota ran out. */
+  unavailable?: string;
 }
 
-/** Per-capability cooldowns after a used-up quota, held in this process only. */
+export interface CooldownStart {
+  retryAfter?: Date;
+  rejectedKey?: boolean;
+  unavailable?: string;
+}
+
+/** Per-capability cooldowns after a used-up quota or an unavailable capability, held in this process only. */
 export interface Cooldowns {
-  start(capability: Capability, opts?: { retryAfter?: Date; rejectedKey?: boolean }): void;
+  start(capability: Capability, opts?: CooldownStart): void;
   isCooling(capability: Capability): boolean;
   succeeded(capability: Capability): void;
   until(capability: Capability): Date | null;
@@ -49,7 +57,7 @@ export function createCooldowns(
 
   return {
     isCooling,
-    start(capability, { retryAfter, rejectedKey = false } = {}) {
+    start(capability, { retryAfter, rejectedKey = false, unavailable } = {}) {
       if (isCooling(capability)) return;
       const at = now();
       const wait =
@@ -59,7 +67,7 @@ export function createCooldowns(
       const until = new Date(at + wait);
       starts.set(capability, (starts.get(capability) ?? 0) + 1);
       coolingUntil.set(capability, until.getTime());
-      opts.onStart?.({ capability, until, rejectedKey });
+      opts.onStart?.({ capability, until, rejectedKey, ...(unavailable && { unavailable }) });
       log.info({ capability, until: until.toISOString(), rejectedKey }, "cooldown started");
     },
     succeeded(capability) {

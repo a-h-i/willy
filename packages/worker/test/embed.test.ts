@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EMBED_MODEL, type EmbedModel, embedCapability, JOBS, modelId } from "@willy/shared";
@@ -8,6 +8,7 @@ import { ensureModelFiles } from "../src/embed/files";
 import { loadStaticModel } from "../src/embed/static-model";
 import { handlers, withSteps } from "../src/handlers";
 import { createEmbedTexts } from "../src/handlers/embed-texts";
+import { CapabilityUnavailable } from "../src/quota";
 
 const FIXTURES = join(import.meta.dir, "fixtures/embed");
 const signal = new AbortController().signal;
@@ -123,6 +124,22 @@ describe("ensureModelFiles", () => {
     expect(leftovers).toEqual([]);
   });
 
+  test("a partial download left by a crashed worker is removed; a recent one is kept", async () => {
+    const dir = join(cacheDir, fixtureModel.name, fixtureModel.revision);
+    await mkdir(dir, { recursive: true });
+    const stale = join(dir, "model.safetensors.1.aa.tmp");
+    const recent = join(dir, "model.safetensors.2.bb.tmp");
+    await writeFile(stale, "partial");
+    await writeFile(recent, "partial");
+    const hourAgo = new Date(Date.now() - 3_600_000);
+    await utimes(stale, hourAgo, hourAgo);
+
+    await ensureModelFiles(cacheDir, fixtureModel, { ...ctx, fetch: hub().fetch, spacingMs: 0 });
+
+    const left = (await readdir(dir)).filter((f) => f.endsWith(".tmp"));
+    expect(left).toEqual(["model.safetensors.2.bb.tmp"]);
+  });
+
   test("a file of the wrong size is refused", async () => {
     const short = hub({ "tokenizer.json": new TextEncoder().encode("{}") });
     await expect(
@@ -189,7 +206,7 @@ describe("embed_texts handler", () => {
     expect(h.requested).toHaveLength(2);
   });
 
-  test("a failed load is retried by the next job", async () => {
+  test("a failed load makes the embed capability unavailable, and the next job loads again", async () => {
     let calls = 0;
     const flaky = hub();
     const fetchImpl = ((input: string | URL | Request) =>
@@ -197,7 +214,10 @@ describe("embed_texts handler", () => {
         ? Promise.resolve(new Response("down", { status: 503 }))
         : flaky.fetch(input)) as unknown as typeof fetch;
     const handler = createEmbedTexts({ cacheDir, model: fixtureModel, fetch: fetchImpl });
-    await expect(handler(payload(["cloud"]), ctx)).rejects.toThrow("503");
+    const failed = await handler(payload(["cloud"]), ctx).catch((err: unknown) => err);
+    expect(failed).toBeInstanceOf(CapabilityUnavailable);
+    expect(failed).toMatchObject({ capability: embedCapability(fixtureModel) });
+    expect((failed as Error).message).toContain("503");
     const out = await handler(payload(["cloud"]), ctx);
     near(out.vectors[0] ?? null, [1, 0, 0, 0]);
   });

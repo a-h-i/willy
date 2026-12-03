@@ -12,7 +12,7 @@ import type { Db } from "../db/client";
 import { companyIndustries, industryAnchors, services } from "../db/schema";
 import type { DbOrTx, Tx } from "../jobs/queue";
 import { touch } from "../live/touch";
-import { queueMissingEmbeds } from "./embeds";
+import { hasEmbedRow, queueMissingEmbeds } from "./embeds";
 import { rematchAll } from "./match";
 
 export type AnchorCreate = { anchor: IndustryAnchorView } | { error: "key_taken" };
@@ -77,8 +77,19 @@ const viewOf = async (tx: DbOrTx, id: string) =>
 /** Every anchor, archived ones included. */
 export const listAnchors = (db: DbOrTx) => views(db);
 
-/** Creates an anchor under a fresh key and queues its text's embed; a key taken by a concurrent create is tried once more. */
-export async function createAnchor(db: Db, input: AnchorInput, now: Date): Promise<AnchorCreate> {
+/** Queues the anchor text's embed when it has no row, else re-matches every company at once, as its landing would. */
+async function embedOrRematch(tx: Tx, text: string, now: Date, logger: Logger): Promise<void> {
+  if (await hasEmbedRow(tx, text)) await rematchAll(tx, now, logger);
+  else await queueMissingEmbeds(tx, [text], now);
+}
+
+/** Creates an anchor under a fresh key and queues its text's embed or re-matches; a key taken by a concurrent create is tried once more. */
+export async function createAnchor(
+  db: Db,
+  input: AnchorInput,
+  now: Date,
+  logger: Logger = silentLogger,
+): Promise<AnchorCreate> {
   const fields = AnchorInputSchema.parse(input);
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
@@ -89,7 +100,7 @@ export async function createAnchor(db: Db, input: AnchorInput, now: Date): Promi
           .values({ key, ...fields, createdAt: now, updatedAt: now })
           .returning({ id: industryAnchors.id });
         if (!row) throw new Error("anchor insert returned no row");
-        await queueMissingEmbeds(tx, [anchorText(fields)], now);
+        await embedOrRematch(tx, anchorText(fields), now, logger);
         return viewOf(tx, row.id);
       });
       if (!anchor) throw new Error("created anchor not found");
@@ -102,22 +113,34 @@ export async function createAnchor(db: Db, input: AnchorInput, now: Date): Promi
   return { error: "key_taken" };
 }
 
-/** Sets the anchor's label and description, keeping its key, and queues its text's embed; null when there is no such anchor. */
+/** Sets the anchor's label and description, keeping its key; a changed text queues its embed, or re-matches when the anchor is live and the text has a row; null when there is no such anchor. Locks the anchor row FOR UPDATE, then the marks in domain order. */
 export async function updateAnchor(
   db: Db,
   id: string,
   input: AnchorInput,
   now: Date,
+  logger: Logger = silentLogger,
 ): Promise<IndustryAnchorView | null> {
   const fields = AnchorInputSchema.parse(input);
   const anchor = await db.transaction(async (tx) => {
-    const [row] = await tx
+    const [old] = await tx
+      .select({
+        label: industryAnchors.label,
+        description: industryAnchors.description,
+        archivedAt: industryAnchors.archivedAt,
+      })
+      .from(industryAnchors)
+      .where(eq(industryAnchors.id, id))
+      .for("update");
+    if (!old) return null;
+    await tx
       .update(industryAnchors)
       .set({ ...fields, updatedAt: now })
-      .where(eq(industryAnchors.id, id))
-      .returning({ id: industryAnchors.id });
-    if (!row) return null;
-    await queueMissingEmbeds(tx, [anchorText(fields)], now);
+      .where(eq(industryAnchors.id, id));
+    const text = anchorText(fields);
+    if (text === anchorText(old)) return viewOf(tx, id);
+    if (old.archivedAt) await queueMissingEmbeds(tx, [text], now);
+    else await embedOrRematch(tx, text, now, logger);
     return viewOf(tx, id);
   });
   if (anchor) touch(db, { kind: "settings" });
