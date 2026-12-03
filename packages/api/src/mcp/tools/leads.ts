@@ -8,6 +8,7 @@ import {
 } from "@willy/shared";
 import { z } from "zod";
 import { type SlotSummary, slotSummaries } from "../../drafts/summary";
+import { storedIndustries } from "../../industry/read";
 import { leadCards, listReady } from "../../leads/lists";
 import { BadCursorError } from "../../pagination";
 import { resolveLeads } from "../leads";
@@ -23,14 +24,15 @@ export interface LeadBrief {
   scoreLine: string;
   topService: LeadCard["topService"];
   why: string | null;
+  industries: string[];
   drafts: SlotSummary;
 }
 
 const factorLine = ({ name, value }: Factor) =>
   name === "fit" ? `fit ${Math.round(value)}` : `${name.replaceAll("_", " ")} ×${value.toFixed(1)}`;
 
-/** A lead's card for an agent: ids, score with its breakdown in one line, top service, the why and the draft slot summary. */
-export function leadBrief(card: LeadCard, summary: SlotSummary): LeadBrief {
+/** A lead's card for an agent: ids, score with its breakdown in one line, top service, the why, its industry labels and the draft slot summary. */
+export function leadBrief(card: LeadCard, summary: SlotSummary, industries: string[]): LeadBrief {
   return {
     leadId: card.companyId,
     name: card.name,
@@ -40,6 +42,7 @@ export function leadBrief(card: LeadCard, summary: SlotSummary): LeadBrief {
     scoreLine: card.breakdown.map(factorLine).join(" · "),
     topService: card.topService,
     why: card.why?.text ?? null,
+    industries,
     drafts: summary,
   };
 }
@@ -131,15 +134,16 @@ export const getReadyLeads = defineTool({
       if (error instanceof BadCursorError) return badCursor();
       throw error;
     }
-    const summaries = await slotSummaries(
-      db,
-      page.items.map((card) => card.companyId),
-      now,
-    );
+    const pageIds = page.items.map((card) => card.companyId);
+    const [summaries, industries] = await Promise.all([
+      slotSummaries(db, pageIds, now),
+      storedIndustries(db, pageIds),
+    ]);
     return toolResult({
       leads: page.items.map((card) => {
         const summary = summaries.get(card.companyId);
-        return leadBrief(card, summary as SlotSummary);
+        const labels = (industries.get(card.companyId) ?? []).map((tag) => tag.label);
+        return leadBrief(card, summary as SlotSummary, labels);
       }),
       nextCursor: page.nextCursor === null ? null : wrapCursor(page.nextCursor, filters),
     });
@@ -164,15 +168,17 @@ export const getLeadBrief = defineTool({
     const companyIds = [
       ...new Set([...resolved.values()].flatMap((r) => (r ? [r.companyId] : []))),
     ];
-    const [cards, summaries] = await Promise.all([
+    const [cards, summaries, industries] = await Promise.all([
       leadCards(db, companyIds, now),
       slotSummaries(db, companyIds, now),
+      storedIndustries(db, companyIds),
     ]);
     const byId = new Map(cards.map((card) => [card.companyId, card]));
     const leads = leadIds.map((leadId) => {
       const card = byId.get(resolved.get(leadId)?.companyId ?? "");
       if (!card) return { leadId, error: "not_found", hint: NOT_FOUND_HINT };
-      return leadBrief(card, summaries.get(card.companyId) as SlotSummary);
+      const labels = (industries.get(card.companyId) ?? []).map((tag) => tag.label);
+      return leadBrief(card, summaries.get(card.companyId) as SlotSummary, labels);
     });
     return toolResult({ leads });
   },

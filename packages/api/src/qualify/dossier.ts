@@ -11,6 +11,7 @@ import {
 import type { EvalSignal } from "@willy/shared/cel";
 import { and, asc, eq, sql } from "drizzle-orm";
 import { companies, companyPages, companySources, ruleResults, sources } from "../db/schema";
+import { storedIndustries } from "../industry/read";
 import type { Tx } from "../jobs/queue";
 import { unflaggedSignals } from "../rules/evaluate";
 
@@ -159,6 +160,7 @@ export async function buildDossier(tx: Tx, companyId: string, serviceId: string)
     unflagged,
     matches.map((m) => m.signalKeys),
   );
+  const industries = (await storedIndustries(tx, [companyId])).get(companyId) ?? [];
   const refOf = new Map(chosen.map((s, i) => [s.key, `s${i + 1}`]));
   return {
     company: {
@@ -166,6 +168,7 @@ export async function buildDossier(tx: Tx, companyId: string, serviceId: string)
       domain: company.domain,
       facts: companyFacts(sourceRows, factSignalsOf(unflagged)),
       sourceFacts: sourceRows,
+      industries: industries.map(({ key, label, score }) => ({ key, label, score })),
     },
     signals: chosen.map((s) => toDossierSignal(s, refOf.get(s.key) as string)),
     ruleMatches: matches.map((m) => {

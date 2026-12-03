@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { CompanyFactsSchema, RegionSchema, TeamSizeBandSchema } from "./facts";
 import { FitTriggerSchema } from "./fit-snapshot";
-import { RatingLevelSchema } from "./fits";
+import { FitIndustrySchema, RatingLevelSchema } from "./fits";
+import { KeywordOriginSchema } from "./industries";
 import { LeadStatusSchema, LifecycleSegmentSchema, VerdictSchema } from "./lifecycle";
 import { numberBetween } from "./numbers";
 import { pageSchema } from "./pagination";
@@ -135,6 +136,7 @@ export const FitSnapshotViewSchema = z.object({
     })
     .nullable(),
   ruleScore: z.number(),
+  industries: z.array(FitIndustrySchema),
   contactedAt: z.array(z.iso.datetime()),
   model: z.string(),
   lane: z.enum(["local_llm", "remote_llm"]),
@@ -212,6 +214,16 @@ export const ServiceEvaluationViewSchema = z.object({
 });
 export type ServiceEvaluationView = z.infer<typeof ServiceEvaluationViewSchema>;
 
+/** One of a company's live industry tags, with the keyword that matched it best. */
+export const LeadIndustrySchema = z.object({
+  key: z.string(),
+  label: z.string(),
+  score: z.number(),
+  keyword: z.string().nullable(),
+  origin: KeywordOriginSchema.nullable(),
+});
+export type LeadIndustry = z.infer<typeof LeadIndustrySchema>;
+
 export const LeadDetailSchema = z.object({
   company: CompanyDetailSchema,
   facts: CompanyFactsSchema,
@@ -228,6 +240,7 @@ export const LeadDetailSchema = z.object({
   topService: TopServiceSchema.nullable(),
   breakdown: z.array(FactorSchema),
   qualifyCutoff: z.number(),
+  industries: z.array(LeadIndustrySchema),
   fits: z.array(LeadFitSchema),
   evaluations: z.array(ServiceEvaluationViewSchema),
   flagCounts: z.record(z.string(), z.number().int()),

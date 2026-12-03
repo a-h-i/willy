@@ -13,17 +13,21 @@ import type { Db } from "../src/db/client";
 import {
   type CitationSnapshot,
   companies,
+  companyIndustries,
   fits,
   leadTransitions,
   services,
   signalFirstSeen,
   signals,
 } from "../src/db/schema";
+import { updateAnchor } from "../src/industry/anchors";
 import { setFlag } from "../src/leads/actions";
 import { contactedFits, fitHistory } from "../src/leads/fit-history";
 import { refreshLead } from "../src/leads/refresh";
+import { buildDossier } from "../src/qualify/dossier";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { ACTIVATED, insertFit, testApp } from "./helpers";
+import { tagCompany } from "./industry-fixtures";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
@@ -401,6 +405,40 @@ describe("fit history", () => {
     expect(page.items.map((i) => i.score)).toEqual([55, 80]);
     expect(page.items[1]).toMatchObject({ rules: null, ruleScore: 30 });
     expect(page.items[1]?.rationale[0]?.citations).toEqual([]);
+  });
+});
+
+describe("industries in a snapshot", () => {
+  test("a snapshot's industries are unchanged after an anchor edit and a re-match", async () => {
+    const svc = await service("web");
+    const c = await company();
+    const anchorId = await tagCompany(db, c.id, { label: "Logistics" }, 0.8);
+    const dossier = await db.transaction((tx) => buildDossier(tx, c.id, svc));
+    await fit(c.id, svc, at(1), {}, { dossier });
+
+    await updateAnchor(
+      db,
+      anchorId,
+      { label: "Freight", description: "Freight forwarders" },
+      at(2),
+    );
+    await db.delete(companyIndustries).where(eq(companyIndustries.companyId, c.id));
+
+    const [item] = (await history(c.id, "web")).items;
+    expect(item?.industries).toEqual([{ key: "logistics", label: "Logistics", score: 0.8 }]);
+    const detail = await get<LeadDetail>(`/leads/${c.id}`);
+    expect(detail.industries).toEqual([]);
+    expect(detail.fits[0]?.latest.industries).toEqual(item?.industries);
+  });
+
+  test("an older snapshot without industries renders with none", async () => {
+    const svc = await service("web");
+    const c = await company();
+    const built = await db.transaction((tx) => buildDossier(tx, c.id, svc));
+    const { industries: _, ...withoutTags } = built.company;
+    await fit(c.id, svc, at(1), {}, { dossier: { ...built, company: withoutTags } });
+    const [item] = (await history(c.id, "web")).items;
+    expect(item?.industries).toEqual([]);
   });
 });
 

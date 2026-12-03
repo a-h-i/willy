@@ -3,6 +3,7 @@ import { shortDate } from "../format";
 import { ClampedText } from "../ui/clamped-text";
 import { ExternalLink } from "../ui/external-link";
 import { FolderCard } from "../ui/folder-card";
+import { IndustrySection } from "./industry-chips";
 import { formatCount } from "./signal-render";
 
 const REGION_WORDS: Record<Region, string> = {
@@ -64,6 +65,7 @@ export function DetailsCard({ lead }: { lead: LeadDetail }) {
           </div>
         ))}
       </dl>
+      <IndustrySection industries={lead.industries} />
     </FolderCard>
   );
 }

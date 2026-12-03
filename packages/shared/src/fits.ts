@@ -98,12 +98,21 @@ export const DossierPageSchema = z.object({
 });
 export type DossierPage = z.infer<typeof DossierPageSchema>;
 
+/** An industry tag a fit saw on its company, with the score it had then. */
+export const FitIndustrySchema = z.object({
+  key: z.string(),
+  label: z.string(),
+  score: z.number(),
+});
+export type FitIndustry = z.infer<typeof FitIndustrySchema>;
+
 export const DossierSchema = z.object({
   company: z.object({
     name: z.string(),
     domain: z.string(),
     facts: CompanyFactsSchema,
     sourceFacts: z.array(z.object({ source: z.string(), facts: CandidateFactsSchema })),
+    industries: z.array(FitIndustrySchema).max(3).optional(),
   }),
   signals: z.array(DossierSignalSchema).max(150),
   ruleMatches: z.array(

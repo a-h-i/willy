@@ -19,6 +19,7 @@ import { listReady } from "../src/leads/lists";
 import type { Actor } from "../src/offer/actor";
 import { createMcpToken } from "../src/users/mcp-tokens";
 import { ACTIVATED, countingDb, insertFit, testApp } from "./helpers";
+import { tagCompany } from "./industry-fixtures";
 import { callTool, expectWithinBudget } from "./mcp-helpers";
 
 const NOW = new Date("2026-12-03T09:00:00.000Z");
@@ -166,6 +167,7 @@ describe("get_ready_leads", () => {
         scoreLine: "fit 82 · priority ×1.2 · region ×1.0 · source ×1.1 · freshness ×0.9",
         topService: { slug: "pentest", name: "Service pentest", fitScore: 82 },
         why: "Runs on AWS.",
+        industries: [],
         drafts: { missing: 0, outdated: 0, current: 0, noLongerSuggested: 0, lastSaved: null },
       },
       expect.objectContaining({ leadId: mid, topService: null, why: null }),
@@ -307,7 +309,7 @@ describe("get_ready_leads", () => {
     expect(result.body.error).toBe("invalid");
   });
 
-  test("a page of 25 stays within 16 000 characters", async () => {
+  test("a page of 25 with three tags each stays within 18 000 characters", async () => {
     const pentest = await service("pentest");
     for (let i = 0; i < 25; i++) {
       const id = await lead(`company-number-${i}.example`, {
@@ -318,12 +320,15 @@ describe("get_ready_leads", () => {
         ),
       });
       await fit(id, pentest);
+      for (const label of ["Logistics", "Financial services", "Energy and utilities"]) {
+        await tagCompany(db, id, { label: `${label} ${i}` }, 0.6);
+      }
     }
 
     const result = await call("get_ready_leads", { limit: 25 });
 
     expect(leadIds(result.body)).toHaveLength(25);
-    expect(result.text.length).toBeLessThanOrEqual(16_000);
+    expect(result.text.length).toBeLessThanOrEqual(18_000);
     expectWithinBudget(result);
   });
 });
@@ -385,6 +390,27 @@ describe("slot summaries", () => {
 });
 
 describe("get_lead_brief", () => {
+  test("a brief lists the lead's live tag labels, best first", async () => {
+    const id = await lead("acme.example");
+    const other = await lead("other.example");
+    await tagCompany(db, id, { label: "Banking" }, 0.5);
+    await tagCompany(db, id, { label: "Logistics" }, 0.9);
+    await tagCompany(db, other, { label: "Energy" }, 0.7);
+
+    const result = await call("get_lead_brief", { leadIds: ["acme.example", "other.example"] });
+
+    expect(result.body.leads).toEqual([
+      expect.objectContaining({ leadId: id, industries: ["Logistics", "Banking"] }),
+      expect.objectContaining({ leadId: other, industries: ["Energy"] }),
+    ]);
+  });
+
+  test("the brief of a lead without tags lists none", async () => {
+    await lead("acme.example");
+    const result = await call("get_lead_brief", { leadIds: ["acme.example"] });
+    expect(result.body.leads).toEqual([expect.objectContaining({ industries: [] })]);
+  });
+
   test("get_lead_brief returns a contacted lead's card by domain", async () => {
     const id = await lead("acme.example", { status: "contacted", score: 61 });
 

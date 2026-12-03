@@ -204,6 +204,7 @@ const biffDetail = {
   latestEntry: null,
   score: 80,
   breakdown: [],
+  industries: [],
   fits: [],
   evaluations: [],
   flagCounts: {},

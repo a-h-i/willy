@@ -8,6 +8,7 @@ import { leadBundles } from "../src/mcp/bundle";
 import type { Actor } from "../src/offer/actor";
 import { createMcpToken } from "../src/users/mcp-tokens";
 import { countingDb, testApp } from "./helpers";
+import { tagCompany } from "./industry-fixtures";
 import {
   callTool,
   expectWithinBudget,
@@ -52,6 +53,7 @@ type Slot = {
   preview?: string;
 };
 type Bundle = {
+  industries: string[];
   company: { id: string; name: string; domain: string; status: string };
   facts: Record<string, unknown> & {
     sources: { fact: string; provider: string; urls: string[] }[];
@@ -148,6 +150,16 @@ async function moreTech(companyId: string, n: number) {
 }
 
 describe("get_lead_context", () => {
+  test("the lead context lists them", async () => {
+    const lead = await seedOrdinaryLead(db);
+    await tagCompany(db, lead.companyId, { label: "Banking" }, 0.5);
+    await tagCompany(db, lead.companyId, { label: "Logistics" }, 0.9);
+
+    const [b] = bundles((await context({ leadIds: [lead.domain] })).body);
+
+    expect(b?.industries).toEqual(["Logistics", "Banking"]);
+  });
+
   test("the bundle has facts, signals, contacts, ranked services, latest fits and suggested slots best first", async () => {
     const lead = await seedOrdinaryLead(db);
     await seedSignals(db, lead.companyId, [

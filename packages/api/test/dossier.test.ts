@@ -14,6 +14,7 @@ import {
 import { buildDossier } from "../src/qualify/dossier";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { ACTIVATED_AT, resetDb, testDb } from "./helpers";
+import { tagCompany } from "./industry-fixtures";
 
 let db: Db;
 const t = new Date("2026-12-01T10:00:00Z");
@@ -411,6 +412,25 @@ describe("buildDossier", () => {
         excerpt: "Wagner Company has 120 employees.",
         fetchedAt: t.toISOString(),
       },
+    ]);
+  });
+});
+
+describe("buildDossier industries", () => {
+  test("a fit's dossier carries the company's tags at enqueue", async () => {
+    const serviceId = await createService();
+    const companyId = await createCompany();
+    await tagCompany(db, companyId, { label: "Logistics" }, 0.9);
+    await tagCompany(db, companyId, { label: "Banking" }, 0.5);
+    await tagCompany(db, companyId, { label: "Energy" }, 0.7);
+
+    const dossier = await dossierOf(companyId, serviceId);
+
+    expect(DossierSchema.safeParse(dossier).success).toBe(true);
+    expect(dossier.company.industries).toEqual([
+      { key: "logistics", label: "Logistics", score: expect.closeTo(0.9, 4) },
+      { key: "energy", label: "Energy", score: expect.closeTo(0.7, 4) },
+      { key: "banking", label: "Banking", score: expect.closeTo(0.5, 4) },
     ]);
   });
 });

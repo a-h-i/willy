@@ -31,6 +31,7 @@ import {
   seedUser,
   testDb,
 } from "./helpers";
+import { axis, near, tagCompany } from "./industry-fixtures";
 
 let db: Db;
 const now = new Date("2026-12-01T10:00:00Z");
@@ -191,6 +192,69 @@ async function freshnessOf(companyId: string) {
 beforeEach(async () => {
   db = await testDb();
   await resetDb(db);
+});
+
+describe("getLead industries", () => {
+  test("the lead read gives each tag its top keyword and origin", async () => {
+    const [row] = await db
+      .insert(companies)
+      .values({ domain: "loman.example", name: "Loman" })
+      .returning();
+    const id = row?.id as string;
+    await tagCompany(db, id, { label: "Logistics", vector: axis(0) }, 0.9, [
+      { text: "freight", origin: "site_meta", weight: 0.7, vector: near(0.9) },
+      { text: "trucking", origin: "facts_model", weight: 1, vector: near(0.8) },
+      { text: "gardening", origin: "tender", weight: 0.8, vector: axis(5) },
+    ]);
+    await tagCompany(db, id, { label: "Banking", vector: axis(1) }, 0.5, [
+      { text: "loans", origin: "wikidata", weight: 1, vector: axis(1) },
+    ]);
+    const lead = await getLead(db, id, now);
+    expect(lead?.industries).toEqual([
+      {
+        key: "logistics",
+        label: "Logistics",
+        score: expect.closeTo(0.9, 4),
+        keyword: "trucking",
+        origin: "facts_model",
+      },
+      {
+        key: "banking",
+        label: "Banking",
+        score: expect.closeTo(0.5, 4),
+        keyword: "loans",
+        origin: "wikidata",
+      },
+    ]);
+  });
+
+  test("a tag whose company has no keyword rows has a null keyword and origin", async () => {
+    const [row] = await db
+      .insert(companies)
+      .values({ domain: "loman.example", name: "Loman" })
+      .returning();
+    const id = row?.id as string;
+    await tagCompany(db, id, { label: "Logistics" }, 0.9);
+    const lead = await getLead(db, id, now);
+    expect(lead?.industries).toEqual([
+      {
+        key: "logistics",
+        label: "Logistics",
+        score: expect.closeTo(0.9, 4),
+        keyword: null,
+        origin: null,
+      },
+    ]);
+  });
+
+  test("a lead without tags has none", async () => {
+    const [row] = await db
+      .insert(companies)
+      .values({ domain: "loman.example", name: "Loman" })
+      .returning();
+    const id = row?.id as string;
+    expect((await getLead(db, id, now))?.industries).toEqual([]);
+  });
 });
 
 describe("getLead", () => {

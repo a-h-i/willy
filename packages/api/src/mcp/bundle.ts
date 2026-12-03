@@ -95,6 +95,7 @@ export interface BundleSlot {
 /** Everything an agent needs to work on one lead. */
 export interface LeadBundle {
   company: { id: string; name: string; domain: string; status: LeadStatus };
+  industries: string[];
   facts: CompanyFacts & { sources: { fact: string; provider: string; urls: string[] }[] };
   signals: BundleSignal[];
   contacts: BundleContact[];
@@ -346,6 +347,7 @@ export async function leadBundles(
           domain: lead.company.domain,
           status: lead.status,
         },
+        industries: lead.industries.map((tag) => tag.label),
         facts: factsOf(lead),
         signals,
         contacts,

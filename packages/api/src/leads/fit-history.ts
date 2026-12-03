@@ -171,6 +171,7 @@ export function snapshotView(fit: FitRow): FitSnapshotView {
     ratings: fit.ratings?.map(({ target, evidence }) => ({ target, evidence })) ?? null,
     rules: rulesView(snap, fit, flagged),
     ruleScore: fit.ruleScore,
+    industries: snap.dossier?.company.industries ?? [],
     contactedAt: [],
     model: fit.model,
     lane: snap.lane,

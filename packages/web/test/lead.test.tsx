@@ -315,6 +315,97 @@ describe("lead page", () => {
     expect(details.getByText("2019")).toBeTruthy();
   });
 
+  describe("industry tags", () => {
+    const tag = (key: string, label: string, keyword: string, origin: string, score = 0.7) => ({
+      key,
+      label,
+      score,
+      keyword,
+      origin,
+    });
+
+    test("the lead page shows up to three chips with the matched-from tooltip", async () => {
+      const industries = [
+        tag("logistics", "Logistics", "freight", "facts_model", 0.9),
+        tag("energy", "Energy", "solar", "site_meta"),
+        tag("banking", "Banking", "loans", "wikidata", 0.5),
+      ];
+      renderLead(fakeLead([detail({ industries })]));
+      const details = within(await screen.findByRole("region", { name: "Details" }));
+
+      const chips = details.getByRole("list", { name: "Industry" });
+      expect(
+        within(chips)
+          .getAllByRole("listitem")
+          .map((c) => c.textContent),
+      ).toEqual(["Logistics", "Energy", "Banking"]);
+      const user = userEvent.setup();
+      await user.hover(within(chips).getByText("Energy"));
+      expect((await screen.findByRole("tooltip")).textContent).toBe(
+        "matched from: solar, site_meta",
+      );
+    });
+
+    test("only the first three of more tags show as chips", async () => {
+      const industries = ["a", "b", "c", "d"].map((k) =>
+        tag(k, k.toUpperCase(), "word", "site_meta"),
+      );
+      renderLead(fakeLead([detail({ industries })]));
+      const details = within(await screen.findByRole("region", { name: "Details" }));
+      const chips = details.getByRole("list", { name: "Industry" });
+      expect(
+        within(chips)
+          .getAllByRole("listitem")
+          .map((c) => c.textContent),
+      ).toEqual(["A", "B", "C"]);
+    });
+
+    test("a tag without a matched keyword shows its label and no tooltip", async () => {
+      const industries = [
+        { key: "energy", label: "Energy", score: 0.7, keyword: null, origin: null },
+      ];
+      renderLead(fakeLead([detail({ industries })]));
+      const details = within(await screen.findByRole("region", { name: "Details" }));
+      const user = userEvent.setup();
+      await user.hover(details.getByText("Energy"));
+      expect(screen.queryByRole("tooltip")).toBeNull();
+      expect(details.getByText("Energy").getAttribute("tabindex")).toBeNull();
+    });
+
+    test("a lead without tags shows No industry yet", async () => {
+      renderLead(fakeLead([detail({ industries: [] })]));
+      const details = within(await screen.findByRole("region", { name: "Details" }));
+      expect(details.getByText("No industry yet")).toBeTruthy();
+      expect(details.queryByRole("list", { name: "Industry" })).toBeNull();
+    });
+
+    test("a live lead payload replaces the tags", async () => {
+      const hub = liveHub();
+      renderLead(fakeLead([detail({ industries: [] })]), "", { live: hub.value });
+      const details = within(await screen.findByRole("region", { name: "Details" }));
+      expect(details.getByText("No industry yet")).toBeTruthy();
+      await hub.deliver(LIVE.lead(ID), {
+        asOf: new Date().toISOString(),
+        data: detail({ industries: [tag("energy", "Energy", "solar", "site_meta")] }),
+      });
+      expect(await details.findByText("Energy")).toBeTruthy();
+      expect(details.queryByText("No industry yet")).toBeNull();
+    });
+
+    test("the fit card shows the snapshot's tags, not the live ones", async () => {
+      const live = [tag("energy", "Energy", "solar", "site_meta")];
+      const seen = [{ key: "logistics", label: "Logistics", score: 0.9 }];
+      renderLead(fakeLead([detail({ industries: live, fits: [fit({ industries: seen })] })]));
+      const evidence = within(await screen.findByRole("region", { name: "Fit evaluation" }));
+
+      expect(evidence.getByText("Logistics")).toBeTruthy();
+      expect(evidence.queryByText("Energy")).toBeNull();
+      const details = within(screen.getByRole("region", { name: "Details" }));
+      expect(details.getByText("Energy")).toBeTruthy();
+      expect(details.queryByText("Logistics")).toBeNull();
+    });
+  });
+
   describe("fact signals", () => {
     const provenance = { provider: "wikidata", sources: ["https://wikidata.example/Q1"] };
     const fact = (type: string, value: Record<string, unknown>) => ({

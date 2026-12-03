@@ -13,6 +13,7 @@ import type { ReactNode } from "react";
 import { entryTime, shortDate, twoDecimals } from "../format";
 import { Button } from "../ui/button";
 import { EvidenceChip } from "./evidence-chip";
+import { IndustryChips } from "./industry-chips";
 import { openKey, RuleMatches, SUBHEAD } from "./rule-matches";
 import { useFitHistory } from "./use-fit-history";
 
@@ -311,6 +312,7 @@ export function FitCard({
           {ratingCounts(fit.ratings.map((r) => r.evidence))}
         </p>
       )}
+      {fit.industries.length > 0 && <IndustryChips industries={fit.industries} />}
       <Rationale fit={fit} slug={slug} labels={labels} reveal={state.reveal} />
       {fit.ratings && fit.ratings.length > 0 && (
         <>

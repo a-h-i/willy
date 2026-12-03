@@ -23,6 +23,7 @@ import {
   signalFlags,
   signals,
 } from "../db/schema";
+import { leadIndustries } from "../industry/read";
 import type { DbOrTx } from "../jobs/queue";
 import { getLeadSettings, getRankingWeights } from "../settings/repo";
 import { assess, attachLabels, type CompanyData, loadCompanies } from "./assess";
@@ -128,6 +129,7 @@ export async function getLead(db: Db, companyId: string, now: Date): Promise<Lea
     contacted,
     [cold],
     [pending],
+    industries,
   ] = await Promise.all([
     getRankingWeights(db),
     db.select().from(services),
@@ -198,6 +200,7 @@ export async function getLead(db: Db, companyId: string, now: Date): Promise<Lea
       })
       .from(reevaluations)
       .where(eq(reevaluations.companyId, companyId)),
+    leadIndustries(db, companyId),
   ]);
   if (!data) return null;
   await attachLabels(db, [data]);
@@ -282,6 +285,7 @@ export async function getLead(db: Db, companyId: string, now: Date): Promise<Lea
         : null,
     breakdown: a.breakdown,
     qualifyCutoff: weights.qualifyCutoff,
+    industries,
     fits: fitViews.sort(bySlug).map((f) => f.view),
     evaluations: evaluations.sort(bySlug).map((e) => e.view),
     flagCounts: Object.fromEntries(flagRows.map((f) => [f.type, f.n])),
