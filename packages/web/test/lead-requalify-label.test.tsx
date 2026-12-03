@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import { act, cleanup, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { reply } from "./helpers";
 import { detail, fakeLead, renderLead } from "./lead-fixtures";
 
 const scope = globalThis as { jest?: typeof jest };
@@ -22,11 +23,9 @@ test("the queued label clears once the polled lead has no active fit jobs", asyn
     detail({ activeFitJobs: ["devops"] }),
     detail({ activeFitJobs: [] }),
   ]);
-  fake.leads[":companyId"].requalify.$post.mockImplementation(async () => ({
-    ok: true,
-    status: 200,
-    json: async () => ({ queued: 1, skipped: [] }),
-  }));
+  fake.leads[":companyId"].requalify.$post.mockImplementation(async () =>
+    reply(200, { queued: 1, skipped: [] }),
+  );
   renderLead(fake);
   const ev = within(await screen.findByRole("region", { name: "Fit evaluation" }));
   const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });

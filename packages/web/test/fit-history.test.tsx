@@ -1,6 +1,7 @@
 import { describe, expect, jest, test } from "bun:test";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { reply } from "./helpers";
 import {
   AT,
   contactedLead,
@@ -224,23 +225,17 @@ describe("fits landing", () => {
     const state = { snaps: fitSnapshots(count), jobs: ["devops"] };
     const leadNow = () => ({ ...leadWithFits(state.snaps), activeFitJobs: state.jobs });
     const fake = fakeLead([leadNow()], undefined, undefined, { devops: state.snaps });
-    fake.leads[":companyId"].$get.mockImplementation(async () => ({
-      ok: true,
-      status: 200,
-      json: async () => leadNow(),
-    }));
+    fake.leads[":companyId"].$get.mockImplementation(async () => reply(200, leadNow()));
     fake.leads[":companyId"].fits[":serviceSlug"].$get.mockImplementation((r: unknown) => {
       const { query } = r as { query: Record<string, string> };
       const offset = Number(query.offset);
-      return Promise.resolve({
-        ok: true,
-        status: 200,
-        json: async () => ({
+      return Promise.resolve(
+        reply(200, {
           total: state.snaps.length,
           offset,
           items: state.snaps.slice(offset, offset + Number(query.limit)),
         }),
-      });
+      );
     });
     const land = (count: number) => {
       state.snaps = fitSnapshots(count);
@@ -354,9 +349,7 @@ describe("fits landing", () => {
       await ev.findByText(/^21 of 21/);
       const get = fake.leads[":companyId"].fits[":serviceSlug"].$get;
       const real = get.getMockImplementation();
-      get.mockImplementationOnce(() =>
-        Promise.resolve({ ok: false, status: 500, json: async () => ({}) }),
-      );
+      get.mockImplementationOnce(() => Promise.resolve(reply(500, {})));
       await user.click(open(ev));
       await advance(5000);
       expect((open(ev) as HTMLButtonElement).disabled).toBe(false);
@@ -432,11 +425,7 @@ describe("fits landing", () => {
       };
       const snaps = fitSnapshots(1);
       const fake = fakeLead([state.lead], undefined, undefined, { devops: snaps });
-      fake.leads[":companyId"].$get.mockImplementation(async () => ({
-        ok: true,
-        status: 200,
-        json: async () => state.lead,
-      }));
+      fake.leads[":companyId"].$get.mockImplementation(async () => reply(200, state.lead));
       renderLead(fake);
       const ev = await evidence();
       await userEvent

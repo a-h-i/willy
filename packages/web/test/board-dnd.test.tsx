@@ -9,11 +9,13 @@ import {
 } from "@tanstack/react-router";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { LIVE } from "@willy/shared";
 import type { ReactNode } from "react";
 import type { ApiClient } from "../src/api";
 import { AuthProvider } from "../src/auth/use-auth";
 import { ClientProvider } from "../src/client-context";
 import { StatusChangeProvider } from "../src/leads/status-change";
+import { LiveContext } from "../src/live/subscriptions";
 import { LeadsScreen } from "../src/routes/leads";
 import { reply, TEST_USER } from "./helpers";
 
@@ -109,13 +111,33 @@ function fakeClient(
   };
 }
 
+const liveHandlers = new Set<(data: Uint8Array) => void>();
+const live = {
+  state: "live" as const,
+  subscribe: (subject: string, handler: (data: Uint8Array) => void) => {
+    if (subject !== LIVE.leads) return () => {};
+    liveHandlers.add(handler);
+    return () => liveHandlers.delete(handler);
+  },
+};
+
+/** Sends the `willy.leads` payload as the live connection would. */
+const deliverCards = (cards: unknown[]) =>
+  act(async () => {
+    const body = { asOf: new Date().toISOString(), data: { cards, removed: [] } };
+    for (const handler of [...liveHandlers])
+      handler(new TextEncoder().encode(JSON.stringify(body)));
+  });
+
 function providers(fake: object, children: ReactNode) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return (
     <QueryClientProvider client={queryClient}>
       <ClientProvider client={fake as ApiClient}>
         <AuthProvider user={TEST_USER} attachments signOut={async () => {}} locked={false}>
-          <StatusChangeProvider>{children}</StatusChangeProvider>
+          <LiveContext.Provider value={live}>
+            <StatusChangeProvider>{children}</StatusChangeProvider>
+          </LiveContext.Provider>
         </AuthProvider>
       </ClientProvider>
     </QueryClientProvider>
@@ -237,7 +259,7 @@ describe("dragging leads", () => {
     expect(document.activeElement).toBe(handleOf("Biff Ltd"));
   });
 
-  test("lists do not refetch while a card is being dragged", async () => {
+  test("a live payload during a drag refetches the lists only after the drop is cancelled", async () => {
     const { client } = fakeClient();
     renderBoard(client);
     await screen.findByText("Biff Ltd");
@@ -245,10 +267,11 @@ describe("dragging leads", () => {
     const ready = client.leads.ready.$get;
     const before = ready.mock.calls.length;
     await pickUp("Biff Ltd");
+    await deliverCards([{ ...biff, score: 10 }]);
     await advance(40_000);
     expect(ready.mock.calls.length).toBe(before);
     await user.keyboard("{Escape}");
-    await advance(16_000);
+    await advance(0);
     expect(ready.mock.calls.length).toBeGreaterThan(before);
   });
 

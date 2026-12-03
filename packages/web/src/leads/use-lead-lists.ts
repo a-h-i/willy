@@ -5,33 +5,22 @@ import {
   type UseQueryResult,
   useInfiniteQuery,
   useQuery,
+  useQueryClient,
 } from "@tanstack/react-query";
 import type { LeadCardPage, LeadSummary, OlderInclude } from "@willy/shared";
 import { useMemo, useState } from "react";
 import { unwrap } from "../api";
 import { useAuth } from "../auth/use-auth";
 import { useClient } from "../client-context";
+import { rememberAsOf } from "../live/as-of";
+import { useLiveBoard } from "../live/board";
+import { useLive } from "../live/provider";
+import { LEAD_KEYS, type ReadyFilter } from "./lead-keys";
 import { legacyLookedAt } from "./looked-at";
 import { type ListName, overlayList, overlaySummary, type ShownMove } from "./optimistic";
 import { useStatusChange } from "./status-change";
 
-export const LEAD_KEYS = {
-  all: ["leads"] as const,
-  ready: (q: string, filter: ReadyFilter) => ["leads", "ready", q, filter] as const,
-  contacted: (q: string) => ["leads", "contacted", q] as const,
-  inTalks: (q: string) => ["leads", "inTalks", q] as const,
-  older: (q: string, include: OlderInclude[]) => ["leads", "older", q, include] as const,
-  summary: (q: string, since: string | null, filter: ReadyFilter) =>
-    ["leads", "summary", q, since, filter] as const,
-};
-
-/** The service slugs and source ids that narrow Ready; empty means all. */
-export interface ReadyFilter {
-  services: string[];
-  sources: string[];
-}
-
-const REFETCH_MS = 15_000;
+export { LEAD_KEYS, type ReadyFilter };
 
 const paging = {
   placeholderData: keepPreviousData,
@@ -39,7 +28,7 @@ const paging = {
   getNextPageParam: (last: LeadCardPage) => last.nextCursor ?? undefined,
 };
 
-/** The four board lists and the summary for one search, with Ready and its count narrowed to `filter`, with the shown moves applied, polled except while a move is held or being sent or a card is dragged; `since` is the user's looked-at time read when the page opened. */
+/** The four board lists and the summary for one search, with Ready and its count narrowed to `filter`, with the shown moves applied, kept current by `willy.leads` and refetched on focus only while not live or held; `since` is the user's looked-at time read when the page opened. */
 export function useLeadLists(
   q: string,
   include: OlderInclude[],
@@ -47,12 +36,12 @@ export function useLeadLists(
   dragging = false,
 ) {
   const client = useClient();
+  const queryClient = useQueryClient();
   const { pending, sending, moves } = useStatusChange();
   const held = pending !== null || sending || dragging;
-  const polling = {
-    refetchInterval: held ? (false as const) : REFETCH_MS,
-    refetchOnWindowFocus: !held,
-  };
+  const live = useLive().state === "live";
+  useLiveBoard(held);
+  const polling = { refetchOnWindowFocus: !held && !live };
   const { user } = useAuth();
   const [since] = useState(() => user.leadsLookedAt ?? legacyLookedAt());
   const search = q === "" ? {} : { q };
@@ -69,46 +58,55 @@ export function useLeadLists(
     queryKey: LEAD_KEYS.ready(q, filter),
     ...paging,
     ...polling,
-    queryFn: async ({ pageParam }) =>
-      unwrap<LeadCardPage>(
-        await client.leads.ready.$get({ query: { ...query(pageParam), ...narrowed } }),
-      ),
+    queryFn: async ({ pageParam, queryKey }) => {
+      const res = await client.leads.ready.$get({ query: { ...query(pageParam), ...narrowed } });
+      rememberAsOf(queryClient, queryKey, res);
+      return unwrap<LeadCardPage>(res);
+    },
   });
   const contacted = useInfiniteQuery({
     queryKey: LEAD_KEYS.contacted(q),
     ...paging,
     ...polling,
-    queryFn: async ({ pageParam }) =>
-      unwrap<LeadCardPage>(await client.leads.contacted.$get({ query: query(pageParam) })),
+    queryFn: async ({ pageParam, queryKey }) => {
+      const res = await client.leads.contacted.$get({ query: query(pageParam) });
+      rememberAsOf(queryClient, queryKey, res);
+      return unwrap<LeadCardPage>(res);
+    },
   });
   const inTalks = useInfiniteQuery({
     queryKey: LEAD_KEYS.inTalks(q),
     ...paging,
     ...polling,
-    queryFn: async ({ pageParam }) =>
-      unwrap<LeadCardPage>(await client.leads["in-talks"].$get({ query: query(pageParam) })),
+    queryFn: async ({ pageParam, queryKey }) => {
+      const res = await client.leads["in-talks"].$get({ query: query(pageParam) });
+      rememberAsOf(queryClient, queryKey, res);
+      return unwrap<LeadCardPage>(res);
+    },
   });
   const older = useInfiniteQuery({
     queryKey: LEAD_KEYS.older(q, include),
     ...paging,
     ...polling,
-    queryFn: async ({ pageParam }) =>
-      unwrap<LeadCardPage>(
-        await client.leads.older.$get({
-          query: { ...query(pageParam), ...(include.length > 0 && { include: include.join(",") }) },
-        }),
-      ),
+    queryFn: async ({ pageParam, queryKey }) => {
+      const res = await client.leads.older.$get({
+        query: { ...query(pageParam), ...(include.length > 0 && { include: include.join(",") }) },
+      });
+      rememberAsOf(queryClient, queryKey, res);
+      return unwrap<LeadCardPage>(res);
+    },
   });
   const summary = useQuery({
     queryKey: LEAD_KEYS.summary(q, since, filter),
     placeholderData: keepPreviousData,
     ...polling,
-    queryFn: async () =>
-      unwrap<LeadSummary>(
-        await client.leads.summary.$get({
-          query: { ...search, ...narrowed, ...(since && { since }) },
-        }),
-      ),
+    queryFn: async ({ queryKey }) => {
+      const res = await client.leads.summary.$get({
+        query: { ...search, ...narrowed, ...(since && { since }) },
+      });
+      rememberAsOf(queryClient, queryKey, res);
+      return unwrap<LeadSummary>(res);
+    },
   });
 
   return {

@@ -20,7 +20,12 @@ export function renderWithClient(
 
 /** A minimal fetch-like response for fake client calls. */
 export function reply(status: number, body?: unknown) {
-  return { ok: status >= 200 && status < 300, status, json: async () => body };
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: new Headers(),
+    json: async () => body,
+  };
 }
 
 export const TEST_USER: Me = {

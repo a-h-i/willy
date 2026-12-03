@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { SignalSchema, type SnapshotRuleMissView } from "@willy/shared";
+import { reply } from "./helpers";
 import {
   AT,
   detail,
@@ -554,11 +555,9 @@ describe("evidence", () => {
 
   test("re-qualify posts and reports what was queued and skipped", async () => {
     const fake = fakeLead([detail({ activeFitJobs: ["devops"] })]);
-    fake.leads[":companyId"].requalify.$post.mockImplementation(async () => ({
-      ok: true,
-      status: 200,
-      json: async () => ({ queued: 1, skipped: [{ service: "web", reason: "running" }] }),
-    }));
+    fake.leads[":companyId"].requalify.$post.mockImplementation(async () =>
+      reply(200, { queued: 1, skipped: [{ service: "web", reason: "running" }] }),
+    );
     renderLead(fake);
     const ev = await evidence();
     expect(ev.getByText("re-qualify queued")).toBeTruthy();
@@ -593,11 +592,9 @@ describe("evidence", () => {
 
   test("a lead in talking re-qualifies once confirmed", async () => {
     const fake = fakeLead([detail({ status: "talking", prospect: false })]);
-    fake.leads[":companyId"].requalify.$post.mockImplementation(async () => ({
-      ok: true,
-      status: 200,
-      json: async () => ({ queued: 1, skipped: [] }),
-    }));
+    fake.leads[":companyId"].requalify.$post.mockImplementation(async () =>
+      reply(200, { queued: 1, skipped: [] }),
+    );
     renderLead(fake);
     const ev = await evidence();
     const user = userEvent.setup();
@@ -612,11 +609,9 @@ describe("evidence", () => {
 
   test("a prospect re-qualifies without a dialog", async () => {
     const fake = fakeLead([detail({ status: "cold", prospect: true })]);
-    fake.leads[":companyId"].requalify.$post.mockImplementation(async () => ({
-      ok: true,
-      status: 200,
-      json: async () => ({ queued: 1, skipped: [] }),
-    }));
+    fake.leads[":companyId"].requalify.$post.mockImplementation(async () =>
+      reply(200, { queued: 1, skipped: [] }),
+    );
     renderLead(fake);
     const ev = await evidence();
 
