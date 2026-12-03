@@ -94,6 +94,17 @@ It prints the new password once and ends that user's sessions; it refuses a disa
 
 A lead's fit card keeps every fit of its service. Each fit stores what it was made from: the service as it was, the dossier the model saw, the rule result, the model and its options, the exact prompt sent, the prompt version and hash, and the builds of the worker and the API. Older and Newer step through the fits, the card shows "n of N" with the fit's date and why it was made, and a past fit is read-only. A fit that was current when you contacted the lead is marked "current when contacted". A service with rules and no fit yet says "No fits yet". Flagging a signal as wrong, or removing the flag, adds a fit with the new flag set (and, for a signal it cites, the lower or restored score); no fit is ever rewritten. While a fit is queued or running the page refreshes by itself, and a "New fit" chip appears when one lands while you are looking at an older fit. A fit made before fit history reads "from before fit history". `bun run fits:check` reads every stored snapshot and lists the fits whose snapshot does not parse, with the first failing path; it connects with `DATABASE_URL` like the API, writes nothing and exits 1 when any fail.
 
+### Export
+
+Export on the Ready column downloads the ready leads the column shows, with its search and filters applied and no page limit, as one `.xlsx` workbook named for the time of the export. The workbook comes from a single read at one instant and shows what the board and the Lead page show at that moment, in the latest state only: each lead's rank, score and top fit are the board's, facts use the Lead page's values and wording, and a fitted service's rule columns come from its fit. Hidden contacts and removed contact URLs are left out.
+
+- The About sheet comes first. It gives the export time, who exported it, the filters and the lead count, then lists every sheet and column with its meaning.
+- Leads holds one row per lead with its `rank`; Offer, Fits, Rules, Facts, Fact sources, Signals, Contacts, Drafts, Notes, Evidence and the smaller sheets hold one row per item, joined to Leads by `lead_id`. No cell holds JSON or a list: list items, such as a job post's keywords, are rows of their own.
+- The workbook holds links and short excerpts, not full page text. Times are ISO 8601 in UTC. Text past Excel's 32,767-character cell limit ends with `… [truncated]`, and characters XML forbids are removed.
+- There is no cap on leads; 5,000 leads take about 17 seconds. A sheet that would pass Excel's 1,048,576 rows is refused with a 422 naming the sheet.
+
+The same export is `GET /leads/ready/export` with the board's `q`, `services` and `sources` filters, for a signed-in user.
+
 ### Entries and attachments
 
 The quick-entry bar on a lead writes an entry to its log: a note of up to 10,000 characters and up to 20 attachments, each up to 50 MiB. Entries carry their author and time, any signed-in user can delete any entry, and deleting an entry deletes its attachments. Attachments go to a private bucket: the browser uploads straight to the object store through a presigned URL, and opening one from the attachments panel uses a short-lived presigned download URL. When the API runs without object storage, entries stay text-only.
