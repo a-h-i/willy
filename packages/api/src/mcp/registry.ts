@@ -2,6 +2,8 @@ import type { Tool } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { McpTool } from "./tool";
 import { saveContacts } from "./tools/contacts";
+import { getLeadContext } from "./tools/context";
+import { getDrafts } from "./tools/drafts";
 import { saveDrafts } from "./tools/drafts-write";
 import { getLeadBrief, getReadyLeads } from "./tools/leads";
 import { getOffer, getServiceDetails } from "./tools/offer";
@@ -18,6 +20,8 @@ export { defineTool, type McpTool, READ_ONLY, type ToolContext } from "./tool";
 export const TOOLS: McpTool[] = [
   getReadyLeads,
   getLeadBrief,
+  getLeadContext,
+  getDrafts,
   getOffer,
   getServiceDetails,
   saveDrafts,

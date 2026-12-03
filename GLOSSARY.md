@@ -85,4 +85,5 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 ## Agents
 
 - **Lead brief**: a lead's card as the board shows it, for an agent.
+- **Lead context**: everything an agent needs to work on a lead in one read: facts, signals, contacts, ranked services, latest fits, suggested slots with their drafts.
 - **MCP token**: a personal secret an assistant connects to willy's MCP with; it acts as you, and its name shows as the via on what it saves.

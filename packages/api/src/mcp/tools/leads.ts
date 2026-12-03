@@ -48,7 +48,7 @@ const BAD_CURSOR = "start again without cursor, with the same filters";
 const badCursor = () =>
   toolError("bad_cursor", "that cursor does not belong to this call", BAD_CURSOR);
 
-const NOT_FOUND_HINT = 'lead ids come from get_ready_leads: get_ready_leads { "q": "acme" }';
+export const NOT_FOUND_HINT = 'lead ids come from get_ready_leads: get_ready_leads { "q": "acme" }';
 
 type Filters = { q: string | undefined; services: string[]; sources: string[] };
 
