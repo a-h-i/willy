@@ -57,6 +57,12 @@ function modelNode(node: FlowNode): StepNode {
   };
 }
 
+/** Merges the company's posts, then stamps the posts step and evaluates its rules the first time. */
+const mergeAndStampPosts: StepNode["next"] = async (sp, company, _job, now, ctx) => {
+  await mergePosts(sp, company, now, ctx);
+  if (await stampStep(sp, company.id, "posts", now)) await evaluateOrDefer(sp, company, now, ctx);
+};
+
 const NODES: Partial<Record<FlowNode, StepNode>> = {
   wikidata: {
     async store(tx, company, job, now) {
@@ -89,23 +95,15 @@ const NODES: Partial<Record<FlowNode, StepNode>> = {
         job.id,
         now,
       );
-      if (await stampStep(tx, company.id, "posts", now))
-        await evaluateOrDefer(tx, company, now, ctx);
     },
-    async next(sp, company, _job, now, ctx) {
-      await mergePosts(sp, company, now, ctx);
-    },
+    next: mergeAndStampPosts,
   },
   hn: {
     async store(tx, company, job, now, ctx) {
       const { stories } = JOBS.hn_search.result.parse(job.result);
       await putResult(tx, company.id, "hn", { items: stories }, job.id, now);
-      if (await stampStep(tx, company.id, "posts", now))
-        await evaluateOrDefer(tx, company, now, ctx);
     },
-    async next(sp, company, _job, now, ctx) {
-      await mergePosts(sp, company, now, ctx);
-    },
+    next: mergeAndStampPosts,
   },
   search_posts: {
     async store(tx, company, job, now, ctx) {
@@ -131,12 +129,8 @@ const NODES: Partial<Record<FlowNode, StepNode>> = {
         companyFeed: false,
       }));
       await putResult(tx, company.id, "search_posts", { items }, job.id, now);
-      if (await stampStep(tx, company.id, "posts", now))
-        await evaluateOrDefer(tx, company, now, ctx);
     },
-    async next(sp, company, _job, now, ctx) {
-      await mergePosts(sp, company, now, ctx);
-    },
+    next: mergeAndStampPosts,
   },
   pages: modelNode("pages"),
   "search-local": modelNode("search-local"),

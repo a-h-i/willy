@@ -608,7 +608,7 @@ describe("the check at claim", () => {
     expect(await jobRow(id)).toMatchObject({ status: "queued", attempts: 1, result: null });
   });
 
-  test("a step whose company started a new run after the check is handed out, not skipped", async () => {
+  test("a step whose company committed a new run the check did not see is handed out, even when that run began before the claim", async () => {
     const [company] = await db
       .insert(companies)
       .values({ domain: "loman.example", name: "Loman Brothers", flowsRunAt: t })
@@ -618,12 +618,31 @@ describe("the check at claim", () => {
     const id = await queueStep(flow);
     advance(1);
     const claimed = await claimChecked(async () => {
-      await db.update(companies).set({ flowsRunAt: t }).where(eq(companies.id, company.id));
+      await db
+        .update(companies)
+        .set({ flowsRunAt: new Date(t.getTime() - 500) })
+        .where(eq(companies.id, company.id));
       return false;
     });
     expect(claimed.jobs.map((j) => j.id)).toEqual([id]);
     expect(claimed.skipped).toEqual([]);
     expect(await jobRow(id)).toMatchObject({ status: "leased", attempts: 1 });
+  });
+
+  test("a step left over from a run that began before the claim is skipped", async () => {
+    const [company] = await db
+      .insert(companies)
+      .values({ domain: "loman.example", name: "Loman Brothers", flowsRunAt: t })
+      .returning({ id: companies.id });
+    if (!company) throw new Error("company not created");
+    const id = await queueStep({ node: "pages", companyId: company.id });
+    await db
+      .update(companies)
+      .set({ flowsRunAt: new Date(t.getTime() + 500) })
+      .where(eq(companies.id, company.id));
+    advance(1);
+    const claimed = await claimChecked(async () => false);
+    expect(claimed).toMatchObject({ jobs: [], skipped: [{ id, type: "ping" }] });
   });
 
   test("a step of the company's current run is skipped", async () => {

@@ -6,13 +6,14 @@ import {
   type LlmSettings,
   type LlmSettingsPatch,
   LlmSettingsSchema,
+  modelCapability,
   type RankingWeights,
   RankingWeightsSchema,
   type ResolvedLlmSettings,
 } from "@willy/shared";
-import { eq } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
-import { settings } from "../db/schema";
+import { jobs, settings } from "../db/schema";
 import type { DbOrTx } from "../jobs/queue";
 
 const LLM_TASKS = "llmTasks";
@@ -50,6 +51,28 @@ export async function getLlmSettings(db: DbOrTx): Promise<ResolvedLlmSettings> {
   return resolveLlm(storedLlmSettings(await read(db, LLM_TASKS)));
 }
 
+/** Points the queued local facts model steps at the current facts model: their required capability and payload model; steps already on its capability are left alone. */
+export async function retargetFactsSteps(tx: DbOrTx): Promise<void> {
+  const { facts } = await getLlmSettings(tx);
+  const capability = modelCapability(facts.provider, facts.model);
+  if (capability === null) return;
+  const model = JSON.stringify({ provider: facts.provider, model: facts.model });
+  await tx
+    .update(jobs)
+    .set({
+      requires: sql`ARRAY(SELECT r FROM unnest(${jobs.requires}) AS r WHERE r NOT LIKE 'llm:%') || ${capability}::text`,
+      payload: sql`jsonb_set(${jobs.payload}, '{model}', (${jobs.payload}->'model') || ${model}::jsonb)`,
+    })
+    .where(
+      and(
+        eq(jobs.type, "llm_extract"),
+        eq(jobs.status, "queued"),
+        inArray(jobs.flowNode, ["pages", "search-local"]),
+        sql`NOT (${capability} = ANY(${jobs.requires}))`,
+      ),
+    );
+}
+
 /** Merges the patch's top-level keys into the stored LLM settings under the row lock; returns the result. */
 export async function putLlmSettings(
   db: DbOrTx,
@@ -67,6 +90,7 @@ export async function putLlmSettings(
       .for("update");
     const merged = LlmSettingsSchema.parse({ ...storedLlmSettings(row?.value), ...patch });
     await write(tx, LLM_TASKS, merged);
+    await retargetFactsSteps(tx);
     return resolveLlm(merged);
   });
 }

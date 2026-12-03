@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { JOBS, type OrgData, type PostItem, PostsNodeDataSchema } from "@willy/shared";
 import { silentLogger } from "@willy/shared/log";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import {
   companies,
@@ -405,6 +405,22 @@ describe("posts flow: the merge", () => {
     const again = await db.transaction((tx) => mergePosts(tx, loman, at(2), ctx));
     expect(again).toBe("same");
     expect((await companyRow(loman.id)).mergeSeq).toBe(seq + 1);
+  });
+
+  test("a feeds landing whose merge fails leaves the posts step unstamped", async () => {
+    const loman = await createCompany();
+    await completePages("loman.example", t);
+    await db.execute(sql`CREATE OR REPLACE FUNCTION willy_test_fault() RETURNS trigger
+      LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected fault merging posts'; END $$`);
+    await db.execute(sql`CREATE TRIGGER willy_test_fault BEFORE INSERT ON signals
+      FOR EACH ROW WHEN (NEW.type = 'post') EXECUTE FUNCTION willy_test_fault()`);
+    try {
+      await completeFeeds([item(1)], at(1));
+      expect(await stamp(loman.id)).toBeUndefined();
+    } finally {
+      await db.execute(sql`DROP TRIGGER IF EXISTS willy_test_fault ON signals`);
+      await db.execute(sql`DROP FUNCTION IF EXISTS willy_test_fault()`);
+    }
   });
 
   test("a feeds step that fails every attempt leaves the stored posts as they were", async () => {

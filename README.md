@@ -155,7 +155,7 @@ Facts steps:
 - `wikidata`: a Wikidata lookup by the company's website. No key.
 - `search`: a Tavily web search for the company, stored as pages. Needs `WILLY_TAVILY_API_TOKEN` on a worker.
 - `pages`: the local model (Settings, Ranking and LLM, Facts model, an Ollama model) reads the company's pages for the facts still missing.
-- `search-local` and `search-gemini`: the local model, and a Gemini model when one is set under Remote facts model (needs `WILLY_GEMINI_API_TOKEN` on a worker), read the search pages for the facts still missing.
+- `search-local` and `search-gemini`: the local model, and a Gemini model, `gemini-3.5-flash-lite` unless changed under Remote facts model (on by default; queued once a worker has `WILLY_GEMINI_API_TOKEN`; clear the setting to turn it off), read the search pages for the facts still missing.
 
 A model step is ended at claim, without a model call, when the other steps already filled every core fact. A model answer is kept only when its quotes appear in the page it cites. A change in a company's facts marks its fits stale and a prospect is refitted; a lead you have contacted is left as it is.
 

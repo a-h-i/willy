@@ -1,4 +1,9 @@
-import type { Capability, LeaderRole, WikidataLookupResult } from "@willy/shared";
+import {
+  type Capability,
+  type LeaderRole,
+  truncate,
+  type WikidataLookupResult,
+} from "@willy/shared";
 import type { Cooldowns } from "../cooldowns";
 import { politeFetch } from "../net/http";
 import { QuotaExhausted } from "../quota";
@@ -88,7 +93,7 @@ function itemOf(bindings: Binding[]): Item | null {
   const seen = new Set<string>();
   for (const role of ["ceo", "founder"] as const satisfies LeaderRole[]) {
     for (const { value } of values(role)) {
-      const name = value.trim().slice(0, MAX_NAME);
+      const name = truncate(value.trim(), MAX_NAME);
       if (!name || seen.has(name.toLowerCase())) continue;
       seen.add(name.toLowerCase());
       item.leaders.push({ name, role });

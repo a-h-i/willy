@@ -38,6 +38,14 @@ describe("orgDataOf", () => {
     expect(orgDataOf(html, PAGE)).toEqual([]);
   });
 
+  test("a locality cut inside an emoji keeps no half of it", () => {
+    const org = {
+      "@type": "Organization",
+      address: { addressLocality: `${"x".repeat(99)}😀` },
+    };
+    expect(orgDataOf(script(org), PAGE)[0]?.addressLocality).toBe("x".repeat(99));
+  });
+
   test("twelve organization blocks yield ten and a 500-character locality is cut to 100", () => {
     const org = {
       "@type": "Organization",

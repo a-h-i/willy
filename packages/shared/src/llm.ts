@@ -42,7 +42,7 @@ export const FactsModelSettingSchema = z.object({
 });
 export type FactsModelSetting = z.infer<typeof FactsModelSettingSchema>;
 
-/** The remote model that also reads a company's search results; unset means no remote reader. */
+/** The remote model that also reads a company's search results; null means no remote reader. */
 export const FactsRemoteSettingSchema = z.object({
   provider: z.literal("gemini"),
   model: z
@@ -52,10 +52,15 @@ export const FactsRemoteSettingSchema = z.object({
 });
 export type FactsRemoteSetting = z.infer<typeof FactsRemoteSettingSchema>;
 
+const DEFAULT_FACTS_REMOTE: FactsRemoteSetting = {
+  provider: "gemini",
+  model: "gemini-3.5-flash-lite",
+};
+
 export const LlmSettingsSchema = z.object({
   qualify: LlmTaskSettingSchema,
   facts: FactsModelSettingSchema.optional(),
-  factsRemote: FactsRemoteSettingSchema.nullable().default(null),
+  factsRemote: FactsRemoteSettingSchema.nullable().default(DEFAULT_FACTS_REMOTE),
 });
 export type LlmSettings = z.infer<typeof LlmSettingsSchema>;
 
@@ -75,7 +80,7 @@ export type ResolvedLlmSettings = z.infer<typeof ResolvedLlmSettingsSchema>;
 
 export const DEFAULT_LLM_SETTINGS: LlmSettings = {
   qualify: { provider: "ollama", model: "qwen3:32b", fragment: "" },
-  factsRemote: null,
+  factsRemote: DEFAULT_FACTS_REMOTE,
 };
 
 /** The capability a worker offers for a model, or null when it is not a valid capability. */

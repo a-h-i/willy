@@ -23,7 +23,9 @@ import {
   jobs,
   ruleResults,
   services,
+  settings,
   signals,
+  workerSessions,
 } from "../src/db/schema";
 import {
   acceptWikidata,
@@ -48,6 +50,7 @@ import {
   heldTransaction,
   lockWaits,
   resetDb,
+  sessionFor,
   testApp,
   testDb,
   workerApi,
@@ -226,6 +229,15 @@ beforeEach(async () => {
 });
 
 describe("facts flow: the site tier", () => {
+  test("a pages result whose organization locality ends in half a surrogate pair completes", async () => {
+    const loman = await createCompany("loman.example");
+    const half = `Lisbon${"\ud83d"}`;
+    const job = await claimPages("loman.example", t);
+    const result = pagesResult([org({ addressLocality: half })]);
+    expect(await completeJob(db, job, result, { now: t })).toBe("ok");
+    expect((await companyRow(loman.id)).flowsRunAt).toEqual(t);
+  });
+
   test("pages completing starts a run and the site tier's facts become signals", async () => {
     const loman = await createCompany("loman.example");
     await completePages("loman.example", [FULL], t);
@@ -343,6 +355,24 @@ describe("facts flow: the site tier", () => {
     const [result] = await db.select().from(ruleResults).where(eq(ruleResults.companyId, loman.id));
     expect(result).toMatchObject({ serviceId: svc, score: 10 });
     expect(await missingKinds(db, loman.id)).toEqual(["team_size", "headquarters", "founded"]);
+  });
+
+  test("the first search landing evaluates the rules that check the search step", async () => {
+    const noTeamSize: Rule = {
+      id: "no-team-size",
+      label: "No team size known",
+      kind: "signal",
+      filter: 's.type == "team_size"',
+      test: { op: "missing", steps: ["search"] },
+      effect: { points: 10 },
+    };
+    const svc = await createService("quiet", [noTeamSize]);
+    const loman = await createCompany("loman.example");
+    await completePages("loman.example", [], t);
+    await completeSearch([hit("https://directory.example/loman", 0.9)], at(1));
+
+    const [result] = await db.select().from(ruleResults).where(eq(ruleResults.companyId, loman.id));
+    expect(result).toMatchObject({ serviceId: svc, score: 10 });
   });
 
   test("a same-value re-landing keeps the signal rows and lastEnrichedAt, and the next merge is same", async () => {
@@ -1150,8 +1180,15 @@ describe("facts flow: the search readers", () => {
     expect(payload.documents[0]?.text).toContain("Today 40 people work");
   });
 
-  test("with a remote facts model set it also queues the gemini reader requiring llm:gemini", async () => {
+  /** A live session of another worker offering the Gemini capability. */
+  async function geminiWorkerOnline() {
+    const other = (await createWorkerToken(db, "gemini-worker")).id;
+    await sessionFor(db, other, ["llm:gemini"], { now: at(1) });
+  }
+
+  test("with a remote facts model set and a worker offering Gemini it also queues the gemini reader requiring llm:gemini", async () => {
     await putLlmSettings(db, { factsRemote: REMOTE });
+    await geminiWorkerOnline();
     await startRun();
     await completeSearch([forty, fortyFive], at(1));
 
@@ -1169,7 +1206,120 @@ describe("facts flow: the search readers", () => {
     expect(payload.documents.map((d) => d.url)).toEqual([forty.url, fortyFive.url]);
   });
 
+  test("the default remote model queues the gemini reader once a worker offers Gemini", async () => {
+    await geminiWorkerOnline();
+    await startRun();
+    await completeSearch([forty], at(1));
+    const gemini = (await readerJobs()).find((s) => s.flowNode === "search-gemini");
+    expect(JOBS.llm_extract.payload.parse(gemini?.payload).model).toMatchObject({
+      provider: "gemini",
+      model: "gemini-3.5-flash-lite",
+    });
+  });
+
+  test("without a worker offering Gemini only the local reader is queued", async () => {
+    await putLlmSettings(db, { factsRemote: REMOTE });
+    await sessionFor(db, workerId, [LOCAL], { now: at(1) });
+    await startRun();
+    await completeSearch([forty], at(1));
+    expect((await readerJobs()).map((s) => s.flowNode)).toEqual(["search-local"]);
+  });
+
+  describe("a change of the local facts model", () => {
+    const queuedLocal = async () => {
+      await startRun();
+      await completeSearch([forty], at(1));
+      const [step] = await readerJobs();
+      expect(step).toMatchObject({ flowNode: "search-local", status: "queued" });
+      return step;
+    };
+
+    const GEMMA = "llm:ollama:gemma3:27b";
+
+    test("a facts model change retargets the queued step to the new model", async () => {
+      const step = await queuedLocal();
+      await putLlmSettings(db, { facts: { provider: "ollama", model: "gemma3:27b" } });
+      const [moved] = await readerJobs();
+      expect(moved).toMatchObject({ id: step?.id, status: "queued" });
+      expect(moved?.requires).toContain(GEMMA);
+      expect(moved?.requires).not.toContain(LOCAL);
+      expect(moved?.requires).toContain("job:llm_extract");
+      expect(JOBS.llm_extract.payload.parse(moved?.payload).model).toMatchObject({
+        provider: "ollama",
+        model: "gemma3:27b",
+      });
+    });
+
+    test("a step queued under an old default is retargeted when a worker session starts", async () => {
+      const step = await queuedLocal();
+      await db
+        .insert(settings)
+        .values({
+          key: "llmTasks",
+          value: { qualify: { provider: "ollama", model: "gemma3:27b", fragment: "" } },
+        })
+        .onConflictDoUpdate({
+          target: settings.key,
+          set: { value: { qualify: { provider: "ollama", model: "gemma3:27b", fragment: "" } } },
+        });
+      expect((await readerJobs())[0]?.requires).toContain(LOCAL);
+      await sessionFor(db, workerId, [GEMMA], { now: at(1) });
+      const moved = (await readerJobs()).find((j) => j.id === step?.id);
+      expect(moved?.requires).toContain(GEMMA);
+      expect(moved?.requires).not.toContain(LOCAL);
+    });
+
+    test("a rename to the same capability leaves the steps untouched", async () => {
+      const step = await queuedLocal();
+      await putLlmSettings(db, { facts: { provider: "ollama", model: "QWEN3:32B" } });
+      expect(await readerJobs()).toEqual([step as NonNullable<typeof step>]);
+    });
+
+    test("follows the qualify model while the facts model is unset", async () => {
+      await queuedLocal();
+      await putLlmSettings(db, {
+        qualify: { provider: "ollama", model: "gemma3:27b", fragment: "" },
+      });
+      expect((await readerJobs())[0]?.requires).toContain(GEMMA);
+    });
+
+    test("leaves the steps when the effective facts model is unchanged", async () => {
+      await putLlmSettings(db, { facts: { provider: "ollama", model: "qwen3:32b" } });
+      await queuedLocal();
+      await putLlmSettings(db, {
+        qualify: { provider: "ollama", model: "gemma3:27b", fragment: "" },
+      });
+      expect((await readerJobs())[0]?.requires).toContain(LOCAL);
+    });
+  });
+
+  test("a Gemini session that ended within a day still counts, one that ended earlier does not", async () => {
+    for (const [hours, nodes] of [
+      [1, ["search-gemini", "search-local"]],
+      [25, ["search-local"]],
+    ] as const) {
+      await resetDb(db);
+      workerId = (await createWorkerToken(db, "w1")).id;
+      await geminiWorkerOnline();
+      await db
+        .update(workerSessions)
+        .set({ endedAt: new Date(at(1).getTime() - hours * 3_600_000), endReason: "closed" });
+      await startRun();
+      await completeSearch([forty], at(1));
+      expect((await readerJobs()).map((s) => s.flowNode).sort()).toEqual([...nodes]);
+    }
+  });
+
+  test("an explicit null keeps the gemini reader off even with a Gemini worker", async () => {
+    await geminiWorkerOnline();
+    await putLlmSettings(db, { factsRemote: null });
+    await startRun();
+    await completeSearch([forty], at(1));
+    expect((await readerJobs()).map((s) => s.flowNode)).toEqual(["search-local"]);
+  });
+
   test("clearing the remote facts model stops the gemini reader from being queued", async () => {
+    await geminiWorkerOnline();
     await putLlmSettings(db, { factsRemote: REMOTE });
     await putLlmSettings(db, { factsRemote: null });
     await startRun();
@@ -1200,6 +1350,7 @@ describe("facts flow: the search readers", () => {
       await resetDb(db);
       workerId = (await createWorkerToken(db, "w1")).id;
       await putLlmSettings(db, { factsRemote: REMOTE });
+      await geminiWorkerOnline();
       const loman = await startRun();
       await completeSearch([forty, fortyFive], at(1));
       const land = {
@@ -1227,6 +1378,7 @@ describe("facts flow: the search readers", () => {
 
   test("a gemini step nobody serves leaves the other tiers' facts in place", async () => {
     await putLlmSettings(db, { factsRemote: REMOTE });
+    await geminiWorkerOnline();
     const loman = await startRun();
     await completeSearch([forty], at(1));
     await completeReader(

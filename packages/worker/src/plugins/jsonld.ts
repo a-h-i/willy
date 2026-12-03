@@ -1,4 +1,4 @@
-import type { OrgData } from "@willy/shared";
+import { type OrgData, truncate } from "@willy/shared";
 
 const MAX_ORGS = 10;
 const MAX_FOUNDERS = 5;
@@ -50,7 +50,7 @@ function nodesOf(doc: unknown): Node[] {
 function text(v: unknown, max: number): string | undefined {
   const raw = typeof v === "number" ? String(v) : typeof v === "string" ? v : undefined;
   const trimmed = raw?.trim();
-  return trimmed ? trimmed.slice(0, max) : undefined;
+  return trimmed ? truncate(trimmed, max) : undefined;
 }
 
 function positiveInt(v: unknown): number | undefined {

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import type { LlmSettings, RankingWeights, ResolvedLlmSettings } from "@willy/shared";
 import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
-import { companies, jobs, services } from "../src/db/schema";
+import { companies, jobs, services, settings } from "../src/db/schema";
 import { enqueueFit } from "../src/qualify/enqueue";
 import { testApp } from "./helpers";
 
@@ -17,6 +17,8 @@ const send = (method: string, path: string, body?: unknown) =>
     headers: { "content-type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+
+const DEFAULT_REMOTE = { provider: "gemini", model: "gemini-3.5-flash-lite" } as const;
 
 const NOW = new Date("2026-12-01T10:00:00Z");
 
@@ -150,7 +152,7 @@ describe("settings routes", () => {
 
     const qualify = { provider: "ollama" as const, model: "qwen3:14b", fragment: "Hartford only." };
     expect((await send("PUT", "/settings/llm", { qualify })).status).toBe(200);
-    expect(await llm()).toEqual({ qualify, facts, factsRemote: null });
+    expect(await llm()).toEqual({ qualify, facts, factsRemote: DEFAULT_REMOTE });
 
     expect(
       (await send("PUT", "/settings/llm", { facts: { ...facts, model: "qwen3:8b" } })).status,
@@ -158,11 +160,23 @@ describe("settings routes", () => {
     expect(await llm()).toEqual({
       qualify,
       facts: { ...facts, model: "qwen3:8b" },
-      factsRemote: null,
+      factsRemote: DEFAULT_REMOTE,
     });
   });
 
-  test("the remote facts model is unset by default", async () => {
+  test("the remote facts model is Gemini flash-lite by default", async () => {
+    expect((await llm()).factsRemote).toEqual(DEFAULT_REMOTE);
+  });
+
+  test("a stored setting without the remote key takes the default, one set to null stays off", async () => {
+    const qualify = { provider: "ollama", model: "qwen3:14b", fragment: "" };
+    await db.insert(settings).values({ key: "llmTasks", value: { qualify } });
+    expect((await llm()).factsRemote).toEqual(DEFAULT_REMOTE);
+
+    await db
+      .update(settings)
+      .set({ value: { qualify, factsRemote: null } })
+      .where(eq(settings.key, "llmTasks"));
     expect((await llm()).factsRemote).toBeNull();
   });
 

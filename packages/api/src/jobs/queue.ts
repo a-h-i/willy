@@ -263,30 +263,42 @@ async function stillNeeded(job: StepJob & { id: string }, opts: ClaimOptions): P
   }
 }
 
-/** True unless the job's company started a run after the job was queued. */
-const ofCurrentRun = sql`NOT EXISTS (SELECT 1 FROM ${companies}
-  WHERE ${companies.id} = ${jobs.companyId} AND ${companies.flowsRunAt} > ${jobs.createdAt})`;
+/** True unless the job's company is on a run other than `seen`, the run the check read. */
+const ofSeenRun = (seen: string | null) => sql`NOT EXISTS (SELECT 1 FROM ${companies}
+  WHERE ${companies.id} = ${jobs.companyId}
+    AND ${companies.flowsRunAt} IS DISTINCT FROM ${seen}::timestamptz)`;
 
-/** The value for a skipped job of the current run; the column unchanged otherwise. */
-const ifCurrentRun = (value: SQL, column: Column) =>
-  sql`CASE WHEN ${ofCurrentRun} THEN ${value} ELSE ${column} END`;
+/** The value for a skipped job; the column unchanged otherwise. */
+const ifSeenRun = (seen: string | null, value: SQL, column: Column) =>
+  sql`CASE WHEN ${ofSeenRun(seen)} THEN ${value} ELSE ${column} END`;
 
-/** Ends a held job of its company's current run as done with no result; "kept" when a newer run began, "lost" when the lease was. */
+/** The company's run start as the database holds it, read before a check so the skip can tell a run the check missed. */
+async function runSeen(db: DbOrTx, companyId: string | null): Promise<string | null> {
+  if (companyId === null) return null;
+  const [row] = await db
+    .select({ at: sql<string | null>`${companies.flowsRunAt}::text` })
+    .from(companies)
+    .where(eq(companies.id, companyId));
+  return row?.at ?? null;
+}
+
+/** Ends a held job as done with no result; "kept" when its company is on a run other than `seen`, "lost" when the lease was. */
 async function skip(
   db: DbOrTx,
   id: string,
   leaseToken: string,
   now: Date,
   sessionId: string,
+  seen: string | null,
 ): Promise<{ id: string; type: string } | "kept" | "lost"> {
   const [row] = await db
     .update(jobs)
     .set({
-      status: ifCurrentRun(sql`'done'`, jobs.status),
-      result: ifCurrentRun(sql`NULL`, jobs.result),
-      leaseToken: ifCurrentRun(sql`NULL`, jobs.leaseToken),
-      leaseExpiresAt: ifCurrentRun(sql`NULL`, jobs.leaseExpiresAt),
-      leasedBySession: ifCurrentRun(sql`NULL`, jobs.leasedBySession),
+      status: ifSeenRun(seen, sql`'done'`, jobs.status),
+      result: ifSeenRun(seen, sql`NULL`, jobs.result),
+      leaseToken: ifSeenRun(seen, sql`NULL`, jobs.leaseToken),
+      leaseExpiresAt: ifSeenRun(seen, sql`NULL`, jobs.leaseExpiresAt),
+      leasedBySession: ifSeenRun(seen, sql`NULL`, jobs.leasedBySession),
       updatedAt: now,
     })
     .where(leaseHeld(id, leaseToken, now, sessionId))
@@ -359,8 +371,9 @@ export async function claimLeases(
   const skipped: { id: string; type: string }[] = [];
   for (const row of rows) {
     const leaseToken = row.leaseToken as string;
+    const seen = await runSeen(db, row.companyId);
     if (!(await stillNeeded(row, opts))) {
-      const done = await skip(db, row.id, leaseToken, now, session.id);
+      const done = await skip(db, row.id, leaseToken, now, session.id, seen);
       if (done === "lost") continue;
       if (done !== "kept") {
         skipped.push(done);
@@ -412,9 +425,9 @@ export async function extendLeases(
   return [...rows];
 }
 
-/** Copies a JSON value with every NUL character removed from its strings, since Postgres text and jsonb reject them. */
+/** Copies a JSON value with every NUL character removed and every lone surrogate replaced in its strings, since Postgres text and jsonb reject them. */
 export function stripNul(value: unknown): unknown {
-  if (typeof value === "string") return value.replaceAll("\u0000", "");
+  if (typeof value === "string") return value.replaceAll("\u0000", "").toWellFormed();
   if (Array.isArray(value)) return value.map(stripNul);
   if (value !== null && typeof value === "object") {
     return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, stripNul(v)]));

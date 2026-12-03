@@ -19,12 +19,20 @@ import {
   type SearchPurpose,
   type SearchTavilyResult,
   type Signal,
+  satisfies,
   signalKey,
   truncate,
   type WikidataLookupResult,
 } from "@willy/shared";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
-import { companies, companyPages, flowResults, signals } from "../db/schema";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import {
+  companies,
+  companyPages,
+  flowResults,
+  signals,
+  workerSessions,
+  workers,
+} from "../db/schema";
 import { evaluateOrDefer, replaceSignals, stampStep } from "../enrich/appliers";
 import type { ApplyContext } from "../jobs/appliers";
 import type { DbOrTx, Tx } from "../jobs/queue";
@@ -45,6 +53,8 @@ interface FactsCompany {
 
 type FactSignal = Extract<Signal, { type: FactKind }>;
 
+const GEMINI_CAPABILITY = "llm:gemini";
+const GEMINI_GRACE_MS = 86_400_000;
 const RUN_MS = RUN_DAYS * 86_400_000;
 const MAX_FINDINGS = 20;
 const MAX_LEADERS = 5;
@@ -248,7 +258,23 @@ function extractPayload(
   };
 }
 
-/** Queues the readers of the company's search pages once they are stored: the local model, and the remote one when set; only while a core kind is missing and a company search page has something to read. */
+/** True when a session of an unrevoked worker offering Gemini is live or ended within the last day. */
+async function geminiOffered(tx: Tx, now: Date): Promise<boolean> {
+  const since = new Date(now.getTime() - GEMINI_GRACE_MS);
+  const sessions = await tx
+    .select({ capabilities: workerSessions.capabilities })
+    .from(workerSessions)
+    .innerJoin(workers, eq(workers.id, workerSessions.workerId))
+    .where(
+      and(
+        isNull(workers.revokedAt),
+        sql`COALESCE(${workerSessions.endedAt}, ${workerSessions.expiresAt}) > ${since.toISOString()}::timestamptz`,
+      ),
+    );
+  return sessions.some((s) => satisfies([GEMINI_CAPABILITY], s.capabilities));
+}
+
+/** Queues the readers of the company's search pages once they are stored: the local model, and the remote one when set and a worker offered Gemini within the last day; only while a core kind is missing and a company search page has something to read. */
 export async function queueSearchReaders(
   tx: Tx,
   company: { id: string; domain: string; name: string },
@@ -271,11 +297,13 @@ export async function queueSearchReaders(
       requires: [local],
     });
   }
-  if (factsRemote) {
+  if (factsRemote && (await geminiOffered(tx, now))) {
     const payload = extractPayload(company, factsRemote, documents);
     await enqueueStep(tx, company, "search-gemini", "llm_extract", payload, now, {
-      requires: ["llm:gemini"],
+      requires: [GEMINI_CAPABILITY],
     });
+  } else if (factsRemote) {
+    ctx.logger.debug({ domain: company.domain }, "no worker offers gemini; search-gemini skipped");
   }
 }
 
@@ -342,7 +370,9 @@ export async function landSearch(
           .values(pages)
           .onConflictDoNothing({ target: [companyPages.companyId, companyPages.url] })
           .returning({ url: companyPages.url });
-  if (purpose === "company") await stampStep(tx, company.id, "search", now);
+  if (purpose === "company" && (await stampStep(tx, company.id, "search", now))) {
+    await evaluateOrDefer(tx, company, now, ctx);
+  }
   ctx.logger.debug(
     { domain: company.domain, purpose, pages: stored.length, jobId },
     "search landed",
