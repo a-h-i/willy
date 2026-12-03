@@ -7,6 +7,7 @@ import { Button } from "../../ui/button";
 import { Field, Form, FormActions, FormErrors, NumberInput } from "../../ui/field";
 import { useProblems } from "../../ui/form-problems";
 import { Section } from "../../ui/section";
+import { Switch } from "../../ui/switch";
 import { toNumber } from "./number";
 
 /** The days without an entry or a move after which a lead is flagged probably cold. */
@@ -33,6 +34,7 @@ function ProbablyColdFields({ initial }: { initial: LeadSettings }) {
   const queryClient = useQueryClient();
   const [days, setDays] = useState(String(initial.probablyColdDays));
   const problems = useProblems(["probablyColdDays"]);
+  const [postSearch, setPostSearch] = useState(initial.postSearch);
   const [saved, setSaved] = useState(false);
 
   const save = (e: SubmitEvent<HTMLFormElement>) => {
@@ -40,7 +42,10 @@ function ProbablyColdFields({ initial }: { initial: LeadSettings }) {
     return guarded(
       async () => {
         setSaved(false);
-        const parsed = LeadSettingsSchema.safeParse({ probablyColdDays: toNumber(days) });
+        const parsed = LeadSettingsSchema.safeParse({
+          probablyColdDays: toNumber(days),
+          postSearch,
+        });
         if (!parsed.success) return problems.issues(parsed.error.issues);
         const res = await client.settings.leads.$put({ json: parsed.data });
         if (!res.ok) return problems.reply(res, "Could not save the probably-cold setting.");
@@ -67,6 +72,14 @@ function ProbablyColdFields({ initial }: { initial: LeadSettings }) {
           onChange={(e) => setDays(e.target.value)}
         />
       </Field>
+      <div className="flex max-w-[72ch] flex-col gap-2">
+        <Switch
+          label="Search the web for founders' posts"
+          checked={postSearch}
+          onCheckedChange={setPostSearch}
+        />
+        <p className="m-0 text-caption text-ink-muted">Uses one more search credit per company.</p>
+      </div>
       <FormErrors lines={problems.lines} attempt={problems.attempt} />
       <FormActions status={saved ? "Probably cold saved" : undefined}>
         <Button type="submit" variant="default">

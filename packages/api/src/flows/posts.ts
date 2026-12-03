@@ -6,6 +6,7 @@ import {
   type Signal,
   type SiteData,
   signalKey,
+  truncate,
 } from "@willy/shared";
 import { and, eq } from "drizzle-orm";
 import { companies, signals } from "../db/schema";
@@ -13,6 +14,7 @@ import { evaluateOrDefer, writeSignals } from "../enrich/appliers";
 import type { ApplyContext } from "../jobs/appliers";
 import type { Tx } from "../jobs/queue";
 import { markFitsStale } from "../qualify/stale";
+import { getLeadSettings } from "../settings/repo";
 import { canonical, updateProvenance } from "./merge";
 import { loadResults } from "./results";
 import { roleOf } from "./roles";
@@ -28,6 +30,23 @@ const MAX_POSTS = 20;
 const MAX_ITEMS = 30;
 const MAX_LEADERS = 5;
 const WINDOW_MONTHS = 12;
+const MAX_QUERY_NAME = 200;
+const MAX_QUERY = 400;
+const fold = (text: string) => text.trim().replace(/\s+/g, " ").toLowerCase();
+
+/** True when the folded name stands in the folded text as a whole word. */
+function namedIn(haystack: string, name: string): boolean {
+  if (name === "") return false;
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, "u").test(haystack);
+}
+
+/** A search item with its author set to the first leader its title or text names, or undefined when it names none. */
+function byLeader(item: PostItem, leaders: { name: string }[]): PostItem | undefined {
+  const haystack = fold(`${item.title} ${item.text}`);
+  const leader = leaders.find((l) => namedIn(haystack, fold(l.name)));
+  return leader ? { ...item, author: leader.name } : undefined;
+}
 
 /** True for an http(s) URL willy may fetch: not on linkedin.com, x.com or twitter.com, and not over-long. */
 function fetchable(href: string): boolean {
@@ -50,10 +69,19 @@ export function feedUrls(siteData: SiteData | null, domain: string): string[] {
   return found.length > 0 ? found : GUESSED_PATHS.map((path) => `https://${domain}${path}`);
 }
 
-/** Queues the posts steps a new run asks at `priority`: the feeds step over the site's feed links and the Hacker News search. */
+/** The web search for a company's founders' posts: its name without double quotes, cut to 200 chars, quoted, then who and where to look. */
+export function postsQuery(name: string): string {
+  const quoted = truncate(name.replaceAll('"', ""), MAX_QUERY_NAME);
+  return truncate(
+    `"${quoted}" founder OR CEO OR "co-founder" blog OR interview OR podcast`,
+    MAX_QUERY,
+  );
+}
+
+/** Queues the posts steps a new run asks at `priority`: the feeds step over the site's feed links, the Hacker News search, and the web search when `postSearch` is on. */
 export async function queuePostsSteps(
   tx: Tx,
-  company: { id: string; domain: string },
+  company: { id: string; domain: string; name: string },
   now: Date,
   priority = 0,
 ): Promise<void> {
@@ -67,6 +95,21 @@ export async function queuePostsSteps(
   await enqueueStep(tx, company, "hn", "hn_search", { domain: company.domain, max: 10 }, now, {
     priority,
   });
+  if (!(await getLeadSettings(tx)).postSearch) return;
+  await enqueueStep(
+    tx,
+    company,
+    "search_posts",
+    "search_tavily",
+    {
+      query: postsQuery(company.name),
+      maxResults: 5,
+      timeRange: "year",
+      excludeDomains: [company.domain],
+    },
+    now,
+    { priority },
+  );
 }
 
 interface Landed {
@@ -132,20 +175,21 @@ export async function mergePosts(
 ): Promise<"changed" | "provenance" | "same"> {
   const rows = await loadResults(tx, company.id, POSTS_NODES);
   if (rows.length === 0) return "same";
+  const leaders = await leadersOf(tx, company.id);
   const landed = rows.flatMap((r) => {
     const parsed = PostsNodeDataSchema.safeParse(r.data);
     const items = parsed.success ? parsed.data.items.slice(0, MAX_ITEMS) : [];
-    return items.map((item) => ({
-      item: notAfter(item, r.landedAt),
-      jobId: r.jobId,
-      landedAt: r.landedAt,
-    }));
+    return items.flatMap((stored) => {
+      const item = stored.platform === "search" ? byLeader(stored, leaders) : stored;
+      return item
+        ? [{ item: notAfter(item, r.landedAt), jobId: r.jobId, landedAt: r.landedAt }]
+        : [];
+    });
   });
   const stored = await tx
     .select()
     .from(signals)
     .where(and(eq(signals.companyId, company.id), eq(signals.step, "posts")));
-  const leaders = await leadersOf(tx, company.id);
   const merged: PostSignal[] = [];
   const jobIds = new Map<string, string | null>();
   for (const l of pickItems(landed, now)) {

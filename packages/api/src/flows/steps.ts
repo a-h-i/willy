@@ -5,11 +5,12 @@ import {
   type FlowNode,
   JOBS,
   type JobType,
+  truncate,
 } from "@willy/shared";
-import { eq } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../db/client";
-import { companies, jobs } from "../db/schema";
+import { companies, companyPages, jobs } from "../db/schema";
 import { evaluateOrDefer, stampStep } from "../enrich/appliers";
 import type { AppliedJob, Applier, ApplyContext } from "../jobs/appliers";
 import { type DbOrTx, enqueueOnce, type StepJob, stripNul, type Tx } from "../jobs/queue";
@@ -99,6 +100,37 @@ const NODES: Partial<Record<FlowNode, StepNode>> = {
     async store(tx, company, job, now, ctx) {
       const { stories } = JOBS.hn_search.result.parse(job.result);
       await putResult(tx, company.id, "hn", { items: stories }, job.id, now);
+      if (await stampStep(tx, company.id, "posts", now))
+        await evaluateOrDefer(tx, company, now, ctx);
+    },
+    async next(sp, company, _job, now, ctx) {
+      await mergePosts(sp, company, now, ctx);
+    },
+  },
+  search_posts: {
+    async store(tx, company, job, now, ctx) {
+      const { results } = JOBS.search_tavily.result.parse(job.result);
+      await landSearch(tx, company, "posts", results, job.id, now, ctx);
+      const pages = await tx
+        .select({
+          url: companyPages.url,
+          title: companyPages.title,
+          snippet: companyPages.snippet,
+          publishedAt: companyPages.publishedAt,
+        })
+        .from(companyPages)
+        .where(and(eq(companyPages.companyId, company.id), eq(companyPages.purpose, "posts")))
+        .orderBy(sql`${companyPages.score} DESC NULLS LAST`, asc(companyPages.url))
+        .limit(MAX_POST_ITEMS);
+      const items = pages.map((p) => ({
+        url: p.url,
+        title: truncate(p.title ?? "", 300),
+        text: truncate(p.snippet ?? "", 500),
+        ...(p.publishedAt ? { publishedAt: p.publishedAt.toISOString() } : {}),
+        platform: "search" as const,
+        companyFeed: false,
+      }));
+      await putResult(tx, company.id, "search_posts", { items }, job.id, now);
       if (await stampStep(tx, company.id, "posts", now))
         await evaluateOrDefer(tx, company, now, ctx);
     },

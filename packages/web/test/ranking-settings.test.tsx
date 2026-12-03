@@ -25,8 +25,8 @@ function fakeClient() {
   return {
     settings: {
       leads: {
-        $get: mock(async () => reply(200, { probablyColdDays: 14 })),
-        $put: mock(async () => reply(200, { probablyColdDays: 14 })),
+        $get: mock(async () => reply(200, { probablyColdDays: 14, postSearch: false })),
+        $put: mock(async () => reply(200, { probablyColdDays: 14, postSearch: false })),
       },
       ranking: {
         $get: mock(async () => reply(200, RANKING)),
@@ -461,8 +461,27 @@ describe("ranking settings", () => {
     await user.click(screen.getByRole("button", { name: "Save probably cold" }));
 
     await waitFor(() => expect(fake.settings.leads.$put).toHaveBeenCalledTimes(1));
-    expect(fake.settings.leads.$put).toHaveBeenCalledWith({ json: { probablyColdDays: 30 } });
+    expect(fake.settings.leads.$put).toHaveBeenCalledWith({
+      json: { probablyColdDays: 30, postSearch: false },
+    });
     expect(await screen.findByText("Probably cold saved")).toBeTruthy();
+  });
+
+  test("the switch saves without resetting the cold days", async () => {
+    const fake = fakeClient();
+    renderWithClient(<RankingSection />, fake);
+    const user = userEvent.setup();
+
+    const days = await screen.findByLabelText("Flag as probably cold after (days)");
+    await waitFor(() => expect((days as HTMLInputElement).value).toBe("14"));
+    expect(screen.getByText("Uses one more search credit per company.")).toBeTruthy();
+    await user.click(screen.getByRole("switch", { name: "Search the web for founders' posts" }));
+    await user.click(screen.getByRole("button", { name: "Save probably cold" }));
+
+    await waitFor(() => expect(fake.settings.leads.$put).toHaveBeenCalledTimes(1));
+    expect(fake.settings.leads.$put).toHaveBeenCalledWith({
+      json: { probablyColdDays: 14, postSearch: true },
+    });
   });
 
   test("probably-cold days out of range are refused before saving", async () => {

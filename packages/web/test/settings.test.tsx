@@ -220,7 +220,9 @@ describe("settings", () => {
     await user.type(days, "30");
     await user.click(save);
     await waitFor(() => expect(fake.settings.leads.$put).toHaveBeenCalledTimes(1));
-    expect(fake.settings.leads.$put).toHaveBeenCalledWith({ json: { probablyColdDays: 30 } });
+    expect(fake.settings.leads.$put).toHaveBeenCalledWith({
+      json: { probablyColdDays: 30, postSearch: false },
+    });
     expect(await screen.findByText("Probably cold saved")).toBeTruthy();
     await waitFor(() => expect(days.getAttribute("aria-invalid")).toBeNull());
   });

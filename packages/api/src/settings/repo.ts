@@ -1,6 +1,7 @@
 import {
   DEFAULT_LLM_SETTINGS,
   type LeadSettings,
+  type LeadSettingsPatch,
   LeadSettingsSchema,
   type LlmSettings,
   type LlmSettingsPatch,
@@ -105,6 +106,28 @@ export async function getLeadSettings(db: DbOrTx): Promise<LeadSettings> {
   return parsed.success ? parsed.data : LeadSettingsSchema.parse({});
 }
 
-export async function putLeadSettings(db: DbOrTx, value: LeadSettings): Promise<void> {
-  await write(db, LEAD_SETTINGS, LeadSettingsSchema.parse(value));
+/** Merges the patch's keys into the stored lead settings under the row lock; returns the result. */
+export async function putLeadSettings(db: DbOrTx, patch: LeadSettingsPatch): Promise<LeadSettings> {
+  return db.transaction(async (tx) => {
+    await tx
+      .insert(settings)
+      .values({ key: LEAD_SETTINGS, value: LeadSettingsSchema.parse({}) })
+      .onConflictDoNothing({ target: settings.key });
+    const [row] = await tx
+      .select({ value: settings.value })
+      .from(settings)
+      .where(eq(settings.key, LEAD_SETTINGS))
+      .for("update");
+    const stored = LeadSettingsSchema.safeParse(row?.value);
+    const merged = LeadSettingsSchema.parse({
+      ...(stored.success ? stored.data : {}),
+      ...definedOnly(patch),
+    });
+    await write(tx, LEAD_SETTINGS, merged);
+    return merged;
+  });
+}
+
+function definedOnly<T extends object>(patch: T): Partial<T> {
+  return Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) as Partial<T>;
 }

@@ -5,6 +5,7 @@ import { and, eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import {
   companies,
+  companyPages,
   enrichSteps,
   fits,
   flowResults,
@@ -15,9 +16,11 @@ import {
   signals,
 } from "../src/db/schema";
 import { BACKFILL_PRIORITY, backfillRuns } from "../src/flows/backfill";
-import { feedUrls, mergePosts } from "../src/flows/posts";
+import { feedUrls, mergePosts, postsQuery } from "../src/flows/posts";
 import { noIssues } from "../src/issues/record";
 import { enqueue, fail } from "../src/jobs/queue";
+import { buildDossier } from "../src/qualify/dossier";
+import { putLeadSettings } from "../src/settings/repo";
 import { createWorkerToken } from "../src/workers/tokens";
 import { claimFor, completeJob, resetDb, testDb } from "./helpers";
 
@@ -459,5 +462,145 @@ describe("posts flow: the merge", () => {
 
     expect(await stamp(loman.id)).toEqual(at(1));
     expect(await postSignals(loman.id)).toEqual([]);
+  });
+});
+
+const postsSearchJobs = () => db.select().from(jobs).where(eq(jobs.flowNode, "search_posts"));
+
+/** Claims the queued posts web search and completes it with these hits. */
+async function completePostsSearch(
+  hits: { url: string; title: string; snippet: string; publishedAt?: string }[],
+  now: Date,
+) {
+  const queued = await claimFor(db, workerId, [...JOBS.search_tavily.requires], 10, 60, { now });
+  const [wanted] = await postsSearchJobs();
+  const job = queued.find((j) => j.id === wanted?.id);
+  if (!job) throw new Error("posts search not claimed");
+  const results = hits.map((h) => ({ ...h, text: null, score: 0.5 }));
+  expect(await completeJob(db, job, { results, credits: 1 }, { now })).toBe("ok");
+}
+
+const hit = (n: number, fields: Partial<{ title: string; snippet: string }> = {}) => ({
+  url: `https://press.example/story/${n}`,
+  title: `Story ${n}`,
+  snippet: `Snippet of story ${n}`,
+  publishedAt: at(-n).toISOString(),
+  ...fields,
+});
+
+describe("posts flow: the web search", () => {
+  test("with postSearch off no posts search is queued", async () => {
+    await createCompany();
+    await completePages("loman.example", t);
+
+    expect(await postsSearchJobs()).toEqual([]);
+  });
+
+  test("with it on the run queues the posts query with time range year", async () => {
+    const loman = await createCompany();
+    await putLeadSettings(db, { postSearch: true });
+    await completePages("loman.example", t);
+
+    expect(await postsSearchJobs()).toMatchObject([
+      {
+        companyId: loman.id,
+        status: "queued",
+        type: "search_tavily",
+        idempotencyKey: "flow:search_posts:loman.example",
+        payload: {
+          query: postsQuery("Loman Brothers"),
+          maxResults: 5,
+          timeRange: "year",
+          excludeDomains: ["loman.example"],
+        },
+      },
+    ]);
+    expect(postsQuery("Loman Brothers")).toBe(
+      '"Loman Brothers" founder OR CEO OR "co-founder" blog OR interview OR podcast',
+    );
+  });
+
+  test("a long name with quotes is cleaned and the query stays within 400 characters", () => {
+    const query = postsQuery(`"${"😀".repeat(300)}"`);
+    expect(query.length).toBeLessThanOrEqual(400);
+    expect(query.startsWith('"😀')).toBe(true);
+    expect(query.includes('""')).toBe(false);
+  });
+
+  test("a search page naming a leader becomes a post with that leader's role, one naming nobody does not", async () => {
+    const loman = await createCompany();
+    await putLeadSettings(db, { postSearch: true });
+    await completePages("loman.example", t, { founders: ["Willy Loman"] });
+    await completePostsSearch(
+      [
+        hit(1, { title: "An interview with  WILLY loman" }),
+        hit(2, { snippet: "Why willy loman keeps selling" }),
+        hit(3),
+      ],
+      at(1),
+    );
+
+    const posts = await postSignals(loman.id);
+    expect(posts.map((p) => p.url)).toEqual([
+      "https://press.example/story/1",
+      "https://press.example/story/2",
+    ]);
+    expect(posts).toMatchObject([
+      { strength: "medium", value: { platform: "search", role: "founder" } },
+      { strength: "medium", value: { platform: "search", role: "founder" } },
+    ]);
+    expect(await stamp(loman.id)).toEqual(at(1));
+  });
+
+  test("a leader's name inside a longer word does not make a post, the name as a whole word does", async () => {
+    const loman = await createCompany();
+    await putLeadSettings(db, { postSearch: true });
+    await completePages("loman.example", t, { founders: ["Ann"] });
+    await completePostsSearch(
+      [
+        hit(1, { title: "Annual report" }),
+        hit(2, { snippet: "A word from ann, our founder." }),
+        hit(3, { title: "Joanne speaks" }),
+      ],
+      at(1),
+    );
+
+    expect((await postSignals(loman.id)).map((p) => p.url)).toEqual([
+      "https://press.example/story/2",
+    ]);
+  });
+
+  test("a leader found after the posts search landed turns its page into a post", async () => {
+    const loman = await createCompany();
+    await putLeadSettings(db, { postSearch: true });
+    await completePages("loman.example", t);
+    await completePostsSearch([hit(1, { title: "Willy Loman on the road" })], at(1));
+    expect(await postSignals(loman.id)).toEqual([]);
+
+    await completePages("loman.example", at(2), { founders: ["Willy Loman"] });
+
+    expect(await postSignals(loman.id)).toMatchObject([
+      { url: "https://press.example/story/1", value: { role: "founder" } },
+    ]);
+  });
+
+  test("search pages of purpose posts are stored and are not in the dossier", async () => {
+    const loman = await createCompany();
+    await putLeadSettings(db, { postSearch: true });
+    await completePages("loman.example", t, { founders: ["Willy Loman"] });
+    await completePostsSearch([hit(1, { title: "Willy Loman speaks" }), hit(2)], at(1));
+    const [service] = await db
+      .insert(services)
+      .values({ slug: "svc", name: "S", pitch: "p" })
+      .returning();
+
+    const pages = await db.select().from(companyPages).where(eq(companyPages.purpose, "posts"));
+    const dossier = await db.transaction((tx) => buildDossier(tx, loman.id, service?.id as string));
+
+    expect(pages.map((p) => p.url).sort()).toEqual([
+      "https://press.example/story/1",
+      "https://press.example/story/2",
+    ]);
+    expect(dossier.pages.map((p) => p.url)).not.toContain("https://press.example/story/1");
   });
 });

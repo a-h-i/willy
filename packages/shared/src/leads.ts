@@ -176,8 +176,16 @@ export type FlagCounts = z.infer<typeof FlagCountsSchema>;
 
 export const LeadSettingsSchema = z.object({
   probablyColdDays: numberBetween(1, 365, { whole: true }).default(21),
+  postSearch: z.boolean().default(false),
 });
 export type LeadSettings = z.infer<typeof LeadSettingsSchema>;
+
+/** A change to the lead settings: the keys present replace the stored ones. */
+export const LeadSettingsPatchSchema = z.object({
+  probablyColdDays: numberBetween(1, 365, { whole: true }).optional(),
+  postSearch: z.boolean().optional(),
+});
+export type LeadSettingsPatch = z.infer<typeof LeadSettingsPatchSchema>;
 
 export const LeadCardSchema = z.object({
   companyId: z.uuid(),

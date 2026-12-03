@@ -1,6 +1,7 @@
 import { createRoute, type z } from "@hono/zod-openapi";
 import {
   JOBS,
+  LeadSettingsPatchSchema,
   LeadSettingsSchema,
   LlmSettingsPatchSchema,
   type LlmStatus,
@@ -78,7 +79,7 @@ const getLeadsRoute = createRoute({
 const putLeadsRoute = createRoute({
   method: "put",
   path: "/settings/leads",
-  request: { body: body(LeadSettingsSchema) },
+  request: { body: body(LeadSettingsPatchSchema) },
   responses: { 200: json("Saved", LeadSettingsSchema), 400: invalidRequestResponse },
 });
 
@@ -140,9 +141,7 @@ export function settingsRoutes(db: Db, now: () => Date = () => new Date()) {
     .openapi(getLeadsRoute, async (c) => c.json(await getLeadSettings(db), 200))
 
     .openapi(putLeadsRoute, async (c) => {
-      const value = c.req.valid("json");
-      await putLeadSettings(db, value);
-      return c.json(value, 200);
+      return c.json(await putLeadSettings(db, c.req.valid("json")), 200);
     })
 
     .openapi(getLlmStatusRoute, async (c) => c.json(await llmStatus(db, now()), 200));

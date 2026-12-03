@@ -42,9 +42,25 @@ beforeEach(async () => {
 describe("settings routes", () => {
   test("lead settings default to 21 days and keep a saved value", async () => {
     const read = async () => (await (await send("GET", "/settings/leads")).json()) as unknown;
-    expect(await read()).toEqual({ probablyColdDays: 21 });
+    expect(await read()).toEqual({ probablyColdDays: 21, postSearch: false });
     expect((await send("PUT", "/settings/leads", { probablyColdDays: 30 })).status).toBe(200);
-    expect(await read()).toEqual({ probablyColdDays: 30 });
+    expect(await read()).toEqual({ probablyColdDays: 30, postSearch: false });
+  });
+
+  test("postSearch defaults to off and round-trips", async () => {
+    const read = async () => (await (await send("GET", "/settings/leads")).json()) as unknown;
+    expect(await read()).toMatchObject({ postSearch: false });
+    const res = await send("PUT", "/settings/leads", { postSearch: true });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ probablyColdDays: 21, postSearch: true });
+    expect(await read()).toEqual({ probablyColdDays: 21, postSearch: true });
+  });
+
+  test("saving probably-cold days keeps postSearch", async () => {
+    await send("PUT", "/settings/leads", { postSearch: true });
+    await send("PUT", "/settings/leads", { probablyColdDays: 40 });
+    const read = (await (await send("GET", "/settings/leads")).json()) as unknown;
+    expect(read).toEqual({ probablyColdDays: 40, postSearch: true });
   });
 
   test("ranking weights default, then round-trip", async () => {
