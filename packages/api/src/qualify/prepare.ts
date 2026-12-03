@@ -19,12 +19,23 @@ export interface PreparedFit {
 
 export const PROMPT_CHANGED_IN_LEASE = "prompt_changed_in_lease";
 
-/** Checks a fit's completion against the row its lease token matched: releases it when the rebuilt prompt is not the one handed out, refuses an output the payload's fit schema does not accept. */
+/** The job's last error after a release or an ended attempt for a changed prompt. */
+const CHANGED_BEFORE = new Set([`released: ${PROMPT_CHANGED_IN_LEASE}`, PROMPT_CHANGED_IN_LEASE]);
+
+/** Checks a fit's completion against the row its lease token matched: releases it when the rebuilt prompt is not the one handed out, or ends the attempt when its previous lease ended so too; refuses an output the payload's fit schema does not accept. */
 export function prepareQualifyFit(
-  job: { payload: unknown; leaseLlm: unknown; leasePromptSha256: string | null },
+  job: {
+    payload: unknown;
+    leaseLlm: unknown;
+    leasePromptSha256: string | null;
+    lastError: string | null;
+  },
   result: unknown,
 ): PreparedFit | { release: typeof PROMPT_CHANGED_IN_LEASE } | { invalid: string } {
-  const changed = { release: PROMPT_CHANGED_IN_LEASE } as const;
+  const changed =
+    job.lastError !== null && CHANGED_BEFORE.has(job.lastError)
+      ? { invalid: PROMPT_CHANGED_IN_LEASE }
+      : ({ release: PROMPT_CHANGED_IN_LEASE } as const);
   const lease = LeaseLlmSchema.safeParse(job.leaseLlm);
   if (!lease.success || job.leasePromptSha256 === null) return changed;
   if (lease.data.promptVersion !== QUALIFY_PROMPT_VERSION) return changed;

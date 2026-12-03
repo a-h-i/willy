@@ -11,7 +11,7 @@ function fitKey(companyId: string, serviceId: string): string {
   return `fit:${companyId}:${serviceId}`;
 }
 
-/** Locks the company's active fit jobs for the services, before any company row lock as `complete()` does; returns the services whose fit job is leased. */
+/** Locks the company's active fit jobs for the services in id order, before any company row lock as `complete()` does; returns the services whose fit job is leased. */
 export async function lockFitJobs(
   tx: Tx,
   companyId: string,
@@ -30,7 +30,7 @@ export async function lockFitJobs(
         inArray(jobs.status, ["queued", "leased"]),
       ),
     )
-    .orderBy(asc(jobs.idempotencyKey))
+    .orderBy(asc(jobs.id))
     .for("update");
   return new Set(
     rows

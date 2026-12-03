@@ -21,6 +21,7 @@ async function prepare(
       payload: jobs.payload,
       leaseLlm: jobs.leaseLlm,
       leasePromptSha256: jobs.leasePromptSha256,
+      lastError: jobs.lastError,
     })
     .from(jobs)
     .where(and(eq(jobs.id, id), eq(jobs.leaseToken, leaseToken)));
@@ -30,7 +31,7 @@ async function prepare(
   return "release" in fit || "invalid" in fit ? fit : { prepared: fit };
 }
 
-/** Completes a leased job: prepares its result from the job read once, unlocked, then applies it in `complete()`; a fit whose prompt changed in the lease is released, an output its schema refuses ends the attempt. */
+/** Completes a leased job: prepares its result from the job read once, unlocked, then applies it in `complete()`; a fit whose prompt changed in the lease is released, or ends the attempt when its previous lease ended so too; an output its schema refuses ends the attempt. */
 export async function completeLeased(
   db: Db,
   id: string,

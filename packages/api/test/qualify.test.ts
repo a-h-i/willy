@@ -992,6 +992,35 @@ describe("fit snapshots", () => {
     expect(await fitsOf(loman.id)).toEqual([]);
   });
 
+  test("a fit whose rebuilt prompt keeps differing is released once, then ends an attempt each time until it fails", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await sweep();
+    const drift = async () => {
+      await db
+        .update(jobs)
+        .set({ leaseLlm: sql`jsonb_set(${jobs.leaseLlm}, '{fragments}', '["Biff decides."]')` })
+        .where(eq(jobs.type, "qualify_fit"));
+    };
+
+    const outcomes = [];
+    for (let i = 0; i < 4; i++) {
+      const { outcome } = await runFit({}, at(i * HOUR_MS), { beforeComplete: drift });
+      outcomes.push(outcome);
+    }
+
+    expect(outcomes).toMatchObject([
+      { released: "prompt_changed_in_lease" },
+      { invalid: { failed: false, error: "prompt_changed_in_lease" } },
+      { invalid: { failed: false, error: "prompt_changed_in_lease" } },
+      { invalid: { failed: true, error: "prompt_changed_in_lease" } },
+    ]);
+    expect(await fitJobs()).toMatchObject([
+      { status: "failed", attempts: 3, lastError: "prompt_changed_in_lease" },
+    ]);
+    expect(await fitsOf(loman.id)).toEqual([]);
+  });
+
   test("rules edited between enqueue and landing leave the snapshot with the rule result and rules that queued the fit", async () => {
     const mail = await createService(service("mail", [MX_GOOGLE]));
     const loman = await enrichedCompany();
