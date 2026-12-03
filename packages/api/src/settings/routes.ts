@@ -102,14 +102,14 @@ async function llmStatus(db: Db, now: Date): Promise<LlmStatus> {
   const resolver = llmResolver(settings);
   const requirement = llmTaskRequirement("qualify");
   const fitSessions = await db
-    .select({ capabilities: workerSessions.capabilities, prompts: workerSessions.prompts })
+    .select({ capabilities: workerSessions.capabilities })
     .from(workerSessions)
     .innerJoin(workers, eq(workers.id, workerSessions.workerId))
     .where(
       and(liveSession(now), sql`${workerSessions.capabilities} @> ARRAY[${QUALIFY_FIT}]::text[]`),
     );
   const offeredBy = fitSessions.filter((s) =>
-    resolver.servableTasks(s.capabilities, s.prompts).includes(requirement),
+    resolver.servableTasks(s.capabilities).includes(requirement),
   ).length;
   return { qualify: { model: qualify.model, queuedFits: queued?.n ?? 0, offeredBy } };
 }

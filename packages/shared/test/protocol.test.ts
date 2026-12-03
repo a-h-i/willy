@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { IdentifyRequestSchema } from "../src/protocol";
 
 const identify = {
-  protocolVersion: 1,
+  protocolVersion: 2,
   buildVersion: "0.1.0",
   instance: "singleman-box:4242",
   capabilities: ["net", "tool:httpx", "job:ping", "llm:ollama:qwen3:14b", "cred:github"],

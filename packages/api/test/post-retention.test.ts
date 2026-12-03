@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { JOBS, type PostItem, PostsNodeDataSchema, type QualifyFitResult } from "@willy/shared";
+import { JOBS, type PostItem, PostsNodeDataSchema } from "@willy/shared";
 import { silentLogger } from "@willy/shared/log";
 import { and, asc, eq, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
@@ -21,7 +21,6 @@ import { sweepPosts } from "../src/enrich/retention";
 import { mergePosts } from "../src/flows/posts";
 import { enqueueStep } from "../src/flows/steps";
 import { noIssues } from "../src/issues/record";
-import { complete } from "../src/jobs/queue";
 import { assessCompany } from "../src/leads/assess";
 import { enqueueFit } from "../src/qualify/enqueue";
 import { sweepRules } from "../src/rules/sweep";
@@ -29,13 +28,11 @@ import { putLeadSettings } from "../src/settings/repo";
 import { createWorkerToken } from "../src/workers/tokens";
 import {
   ACTIVATED_AT,
-  applierOf,
   claimFor,
   completeJob,
   heldTransaction,
   insertFit,
   lockWaits,
-  QUALIFY_PROMPT,
   resetDb,
   testDb,
 } from "./helpers";
@@ -488,28 +485,18 @@ describe("post retention", () => {
       ["llm:ollama:qwen3:32b", "job:qualify_fit"],
       1,
       3600,
-      {
-        now: new Date(t.getTime() - 600_000),
-        prompts: [QUALIFY_PROMPT],
-      },
+      { now: new Date(t.getTime() - 600_000) },
     );
     if (!job) throw new Error("fit job not claimed");
 
     expect(await sweepPosts(db, t)).toBe(1);
 
-    const result: QualifyFitResult = {
+    const output = {
       rationale: [{ text: "Writes about mail.", citations: ["s1"] }],
       disqualifiers: [],
       score: 72,
-      citedRefs: ["s1"],
-      provider: "ollama",
-      model: "qwen3:32b",
-      fragments: [],
-      promptVersion: "qualify-v1",
     };
-    expect(
-      await complete(db, job.id, job.leaseToken, result, applierOf("qualify_fit"), { now: t }),
-    ).toBe("ok");
+    expect(await completeJob(db, job, { output }, { now: t })).toBe("ok");
     expect((await currentFits(loman.id)).map((f) => f.staleAt)).toEqual([t]);
   });
 

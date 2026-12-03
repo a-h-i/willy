@@ -1,4 +1,4 @@
-import type { Capability, JobType, ResolvedLlmTask, SearchTavilyPayload } from "@willy/shared";
+import type { Capability, JobType, LlmRequest, SearchTavilyPayload } from "@willy/shared";
 import type { GeminiConfig, TavilyConfig } from "../config";
 import type { Cooldowns } from "../cooldowns";
 import type { LlmProvider } from "../llm/provider";
@@ -19,7 +19,7 @@ import { sourceRun } from "./source-run";
 // biome-ignore lint/suspicious/noExplicitAny: handlers are stored by job type with differing payloads
 export type Handler<P = any, R = unknown> = (
   payload: P,
-  ctx: { signal: AbortSignal; log: (msg: string) => void; llm?: ResolvedLlmTask },
+  ctx: { signal: AbortSignal; log: (msg: string) => void; llm?: LlmRequest },
 ) => Promise<R>;
 
 export type Handlers = Partial<Record<JobType, Handler>>;

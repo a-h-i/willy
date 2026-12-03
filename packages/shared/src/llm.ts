@@ -115,13 +115,26 @@ export const ExtractModelSchema = z.object({
 });
 export type ExtractModel = z.infer<typeof ExtractModelSchema>;
 
-export const ResolvedLlmTaskSchema = z.object({
+/** What a claim fixes for every fit it leases: the model, its options and what the prompt is built with. */
+export const LeaseLlmSchema = z.object({
   provider: z.enum(["ollama"]),
   model: z.string(),
-  fragments: z.array(FragmentSchema).max(MAX_FRAGMENTS),
   options: LlmOptionsSchema,
+  fragments: z.array(FragmentSchema).max(MAX_FRAGMENTS),
+  promptVersion: z.string(),
 });
-export type ResolvedLlmTask = z.infer<typeof ResolvedLlmTaskSchema>;
+export type LeaseLlm = z.infer<typeof LeaseLlmSchema>;
+
+/** The model call a leased job hands the worker to send as it is. */
+export const LlmRequestSchema = z.object({
+  provider: LeaseLlmSchema.shape.provider,
+  model: z.string(),
+  options: LlmOptionsSchema,
+  system: z.string(),
+  user: z.string(),
+  jsonSchema: z.record(z.string(), z.unknown()),
+});
+export type LlmRequest = z.infer<typeof LlmRequestSchema>;
 
 export const LlmStatusSchema = z.object({
   qualify: z.object({

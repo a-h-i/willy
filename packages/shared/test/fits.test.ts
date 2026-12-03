@@ -114,7 +114,29 @@ test("a fit snapshot parses with a known trigger and is refused with one outside
   expect(FitSnapshotSchema.safeParse(SNAPSHOT).success).toBe(true);
   expect(FitSnapshotSchema.safeParse({ ...SNAPSHOT, trigger: "grandfathered" }).success).toBe(true);
   expect(FitSnapshotSchema.safeParse({ ...SNAPSHOT, trigger: "unknown" }).success).toBe(false);
+  expect(FitSnapshotSchema.safeParse({ ...SNAPSHOT, version: 3 }).success).toBe(false);
+});
+
+const V2_SNAPSHOT = {
+  ...SNAPSHOT,
+  version: 2,
+  llm: {
+    provider: "ollama",
+    model: "qwen3:32b",
+    fragments: [],
+    options: { temperature: 0, numCtx: 16384 },
+  },
+  prompt: { system: "You judge.", user: "# Service", sha256: "ab".repeat(32) },
+};
+
+test("a version 2 snapshot needs the model options and the exact prompt, and a version 1 snapshot needs neither", () => {
+  expect(FitSnapshotSchema.safeParse(V2_SNAPSHOT).success).toBe(true);
+  const { prompt: _prompt, ...noPrompt } = V2_SNAPSHOT;
+  expect(FitSnapshotSchema.safeParse(noPrompt).success).toBe(false);
+  expect(FitSnapshotSchema.safeParse({ ...V2_SNAPSHOT, llm: SNAPSHOT.llm }).success).toBe(false);
   expect(FitSnapshotSchema.safeParse({ ...SNAPSHOT, version: 2 }).success).toBe(false);
+  const v1: unknown = { ...SNAPSHOT, prompt: V2_SNAPSHOT.prompt };
+  expect(FitSnapshotSchema.parse(v1)).not.toHaveProperty("prompt");
 });
 
 test("flaggableKeys: the signal keys the fit cites and its rules matched or missed on, without pages, each once", () => {

@@ -4,7 +4,7 @@ import type { Db } from "../src/db/client";
 import { workerSessions, workers } from "../src/db/schema";
 import { closeSession, endSessionsOf, findSession, openSession } from "../src/workers/sessions";
 import { authenticateWorker, createWorkerToken } from "../src/workers/tokens";
-import { heldTransaction, IDENTIFY, lockWaits, testApp } from "./helpers";
+import { heldTransaction, IDENTIFY, lockWaits, QUALIFY_PROMPT, testApp } from "./helpers";
 
 const T = new Date("2026-06-01T12:00:00.000Z");
 const later = (ms: number) => new Date(T.getTime() + ms);
@@ -64,7 +64,7 @@ describe("POST /workers/session", () => {
     const body = (await res.json()) as Record<string, unknown>;
     expect(body).toEqual({
       sessionId: expect.stringMatching(UUID),
-      protocolVersion: 1,
+      protocolVersion: 2,
       heartbeatSeconds: 30,
       leaseSeconds: 120,
       expiresAt: later(120_000).toISOString(),
@@ -73,7 +73,7 @@ describe("POST /workers/session", () => {
     expect(row).toEqual(
       expect.objectContaining({
         id: body.sessionId as string,
-        protocolVersion: 1,
+        protocolVersion: 2,
         instance: IDENTIFY.instance,
         buildVersion: IDENTIFY.buildVersion,
         capabilities: IDENTIFY.capabilities,
@@ -100,12 +100,12 @@ describe("POST /workers/session", () => {
     expect(live.map((s) => s.id).sort()).toEqual([first, second].sort());
   });
 
-  test("protocolVersion 2 is 426 with supported [1], even when the rest of the body is wrong", async () => {
+  test("identify with protocol 1 is 426 with supported [2], even when the rest of the body is wrong", async () => {
     const { app, db } = await setup();
     const { id, token } = await createWorkerToken(db, "loman");
-    const res = await identify(app, token, { protocolVersion: 2, junk: true });
+    const res = await identify(app, token, { protocolVersion: 1, junk: true });
     expect(res.status).toBe(426);
-    expect(await res.json()).toEqual({ error: "unsupported_version", supported: [1] });
+    expect(await res.json()).toEqual({ error: "unsupported_version", supported: [2] });
     expect(await sessionsOf(db, id)).toEqual([]);
   });
 
@@ -129,7 +129,7 @@ describe("POST /workers/session", () => {
       },
       "two prompts of one task": {
         ...IDENTIFY,
-        prompts: [...IDENTIFY.prompts, { ...IDENTIFY.prompts[0], version: "qualify-v3" }],
+        prompts: [QUALIFY_PROMPT, { ...QUALIFY_PROMPT, version: "qualify-v2" }],
       },
       "an instance holding a NUL": { ...IDENTIFY, instance: "box\u0000:1" },
       "501 capabilities": {

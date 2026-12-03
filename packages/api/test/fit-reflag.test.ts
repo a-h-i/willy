@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import {
   type FitSnapshot,
   type QualifyFitPayload,
-  type QualifyFitResult,
   type Rule,
   type Service,
   type Signal,
@@ -22,7 +21,6 @@ import {
   signals,
 } from "../src/db/schema";
 import { sweepPosts } from "../src/enrich/retention";
-import { complete } from "../src/jobs/queue";
 import { setFlag } from "../src/leads/actions";
 import { fitState } from "../src/leads/rank";
 import { enqueueFit } from "../src/qualify/enqueue";
@@ -31,11 +29,11 @@ import { evaluateCompany } from "../src/rules/evaluate";
 import { createWorkerToken } from "../src/workers/tokens";
 import {
   ACTIVATED_AT,
-  applierOf,
   claimFor,
+  completeJob,
   heldTransaction,
+  insertFit,
   lockWaits,
-  QUALIFY_PROMPT,
   resetDb,
   testDb,
 } from "./helpers";
@@ -154,32 +152,25 @@ async function leaseFit(companyId: string, serviceId: string, now: Date) {
     enqueueFit(tx, companyId, serviceId, now, { priority: 0, expedite: true, trigger: "first" }),
   );
   const { id: workerId } = await createWorkerToken(db, `llm-${crypto.randomUUID()}`);
-  const [job] = await claimFor(db, workerId, LLM_CAPS, 1, 600, { now, prompts: [QUALIFY_PROMPT] });
+  const [job] = await claimFor(db, workerId, LLM_CAPS, 1, 600, { now });
   if (!job) throw new Error("fit job not claimed");
   return job;
 }
 
 /** Completes a leased fit job at `now` with a fit citing the given signal keys. */
 async function completeFit(
-  job: { id: string; leaseToken: string; payload: unknown },
+  job: { id: string; type: string; leaseToken: string; payload: unknown },
   now: Date,
   cites: string[] = [MX_KEY],
 ) {
   const payload = job.payload as QualifyFitPayload;
   const refs = payload.dossier.signals.filter((s) => cites.includes(s.key)).map((s) => s.ref);
-  const result: QualifyFitResult = {
+  const output = {
     rationale: [{ text: "Runs on Google mail and Rails.", citations: refs }],
     disqualifiers: [],
     score: 80,
-    citedRefs: refs,
-    provider: "ollama",
-    model: "qwen3:32b",
-    fragments: [],
-    promptVersion: "qualify-v3",
   };
-  const outcome = await complete(db, job.id, job.leaseToken, result, applierOf("qualify_fit"), {
-    now,
-  });
+  const outcome = await completeJob(db, job, { output }, { now });
   expect(outcome).toBe("ok");
 }
 
@@ -352,6 +343,38 @@ describe("a flag writes a new fit snapshot", () => {
     await setFlag(db, c, MX_KEY, true, later(2));
 
     expect(await history(c, web)).toEqual(before);
+  });
+
+  test("flagging a signal of a v1 fit writes a v1 copy, and of a v2 fit a v2 copy with the same prompt", async () => {
+    const web = await createService("web");
+    const mail = await createService("mail");
+    const c = await company();
+    await landFit(c, web);
+    await insertFit(
+      db,
+      {
+        companyId: c,
+        serviceId: mail,
+        rationale: [{ text: "Runs on Google mail", citationKeys: [MX_KEY] }],
+        createdAt: t,
+      },
+      { version: 1 },
+    );
+
+    await setFlag(db, c, MX_KEY, true, later(1));
+
+    const [webCopy, webOld] = await history(c, web);
+    const [mailCopy, mailOld] = await history(c, mail);
+    if (webOld?.snapshot.version !== 2) throw new Error("the landed fit is not version 2");
+    expect(webCopy?.snapshot).toMatchObject({
+      version: 2,
+      trigger: "signal_flagged",
+      prompt: webOld.snapshot.prompt,
+      llm: webOld.snapshot.llm,
+    });
+    expect(mailOld?.snapshot.version).toBe(1);
+    expect(mailCopy?.snapshot).toMatchObject({ version: 1, trigger: "signal_flagged" });
+    expect(mailCopy?.snapshot).not.toHaveProperty("prompt");
   });
 
   test("a stale fit stays stale in its copy", async () => {

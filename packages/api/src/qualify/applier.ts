@@ -1,4 +1,11 @@
-import { type Dossier, JOBS } from "@willy/shared";
+import {
+  type Dossier,
+  type FitOutputV3,
+  type FitRating,
+  fitScore,
+  JOBS,
+  normaliseRatings,
+} from "@willy/shared";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { lockCompany } from "../companies/lock";
 import { buildVersion } from "../config";
@@ -17,6 +24,7 @@ import type { AppliedJob } from "../jobs/appliers";
 import type { Tx } from "../jobs/queue";
 import { refreshLead } from "../leads/refresh";
 import { readGate } from "./enqueue";
+import type { PreparedFit } from "./prepare";
 import { buildSnapshot } from "./snapshot";
 
 /** The citation snapshot of every signal and page in the dossier, by ref. */
@@ -49,13 +57,22 @@ function citables(dossier: Dossier): Map<string, CitationSnapshot> {
   return out;
 }
 
-/** Stores the fit with its snapshot as the current one for its company and service, stale when the facts changed since its dossier, keeping the previous one as superseded history and never dated before it, and refreshes the lead's rank; throws without a completing worker session. */
+/** The score from the normalised ratings, or the model's own score when the service has no targets. */
+function scoreOf(output: FitOutputV3): { score: number; rated: FitRating[] | null } {
+  if (!("ratings" in output)) return { score: output.score, rated: null };
+  const rated = normaliseRatings(output.ratings);
+  return { score: fitScore(rated.map((r) => r.evidence)), rated };
+}
+
+/** Stores the fit with its snapshot as the current one for its company and service, stale when the facts changed since its dossier, keeping the previous one as superseded history and never dated before it, and refreshes the lead's rank; throws without a prepared completion or a completing worker session. */
 export async function applyQualifyFit(tx: Tx, job: AppliedJob, now: Date): Promise<void> {
   const payload = JOBS.qualify_fit.payload.parse(job.payload);
-  const result = JOBS.qualify_fit.result.parse(job.result);
+  const prepared = job.prepared as PreparedFit | undefined;
+  if (!prepared) throw new Error(`job ${job.id}: a fit lands only from a prepared completion`);
+  const { output } = prepared;
   const [session] = job.sessionId
     ? await tx
-        .select({ prompts: workerSessions.prompts, buildVersion: workerSessions.buildVersion })
+        .select({ buildVersion: workerSessions.buildVersion })
         .from(workerSessions)
         .where(eq(workerSessions.id, job.sessionId))
     : [];
@@ -88,10 +105,11 @@ export async function applyQualifyFit(tx: Tx, job: AppliedJob, now: Date): Promi
   };
   const toSentences = (list: { text: string; citations: string[] }[]): FitSentence[] =>
     list.map(({ text, citations }) => ({ text, citationKeys: keysOf(citations) }));
-  const rationale = toSentences(result.rationale);
-  const disqualifiers = toSentences(result.disqualifiers);
+  const rationale = toSentences(output.rationale);
+  const disqualifiers = toSentences(output.disqualifiers);
+  const { score, rated } = scoreOf(output);
   const ratings: FitRatingRow[] | null =
-    result.ratings?.flatMap((r, i) => {
+    rated?.flatMap((r, i) => {
       const target = payload.service.targetSignals[i];
       return target === undefined
         ? []
@@ -112,7 +130,7 @@ export async function applyQualifyFit(tx: Tx, job: AppliedJob, now: Date): Promi
     .where(eq(signalFlags.companyId, company.id));
   const snapshot = buildSnapshot({
     payload,
-    result,
+    prepared,
     jobId: job.id,
     gate,
     session,
@@ -134,16 +152,16 @@ export async function applyQualifyFit(tx: Tx, job: AppliedJob, now: Date): Promi
   await tx.insert(fits).values({
     companyId: company.id,
     serviceId: payload.serviceId,
-    score: result.score,
+    score,
     rationale,
     disqualifiers,
     ratings,
     citations: [...cited.values()],
     ruleScore: rules?.score ?? 0,
-    provider: result.provider,
-    model: result.model,
-    fragments: result.fragments,
-    promptVersion: result.promptVersion,
+    provider: prepared.llm.provider,
+    model: prepared.llm.model,
+    fragments: prepared.llm.fragments,
+    promptVersion: prepared.llm.promptVersion,
     createdAt: at,
     staleAt: company.mergeSeq > (payload.mergeSeq ?? company.mergeSeq) ? at : null,
     snapshot,

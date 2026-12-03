@@ -32,7 +32,6 @@ import {
   captureLogs,
   claimFor,
   insertFit,
-  QUALIFY_PROMPT,
   testApp,
   workerApi,
 } from "./helpers";
@@ -250,21 +249,17 @@ describe("refreshLead", () => {
     const { token } = await createWorkerToken(db, "w1");
     const api = workerApi(app, token, {
       capabilities: ["llm:ollama:qwen3:32b", "job:qualify_fit"],
-      prompts: [QUALIFY_PROMPT],
     });
     const [job] = (await (await api.claim()).json()) as { id: string; leaseToken: string }[];
     if (!job) throw new Error("fit job not claimed");
     clock = new Date(t.getTime() + 60_000);
 
     const res = await api.complete(job.id, job.leaseToken, {
-      rationale: [{ text: "Mail runs on Google.", citations: ["s1"] }],
-      disqualifiers: [],
-      score: 72,
-      citedRefs: ["s1"],
-      provider: "ollama",
-      model: "qwen3:32b",
-      fragments: [],
-      promptVersion: "qualify-v2",
+      output: {
+        rationale: [{ text: "Mail runs on Google.", citations: ["s1"] }],
+        disqualifiers: [],
+        score: 72,
+      },
     });
 
     expect(res.status).toBe(204);

@@ -10,8 +10,7 @@ import {
 import { and, asc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { lockCompany } from "../companies/lock";
-import type { Db } from "../db/client";
-import { companies, companyPages, jobs } from "../db/schema";
+import { companies, companyPages } from "../db/schema";
 import { evaluateOrDefer, stampStep } from "../enrich/appliers";
 import type { AppliedJob, Applier, ApplyContext } from "../jobs/appliers";
 import { type DbOrTx, enqueueOnce, type StepJob, stripNul, type Tx } from "../jobs/queue";
@@ -138,17 +137,16 @@ const NODES: Partial<Record<FlowNode, StepNode>> = {
   "search-gemini": modelNode("search-gemini"),
 };
 
-/** Accepts a model step's findings before its completion opens a transaction: reads the job unlocked and checks each quote against the documents it was sent; undefined for any other job or a result that does not parse. */
-export async function prepareStep(db: Db, jobId: string, result: unknown): Promise<unknown> {
-  const [job] = await db
-    .select({ type: jobs.type, flowNode: jobs.flowNode, payload: jobs.payload })
-    .from(jobs)
-    .where(eq(jobs.id, jobId));
-  if (job?.type !== "llm_extract" || !MODEL_NODES.has(job.flowNode ?? "")) return undefined;
+/** Accepts a model step's findings before its completion opens a transaction, from the job row read unlocked: checks each quote against the documents it was sent; undefined for any other job or a result that does not parse. */
+export function prepareStep(
+  job: { id: string; type: string; flowNode: string | null; payload: unknown },
+  result: unknown,
+): unknown {
+  if (job.type !== "llm_extract" || !MODEL_NODES.has(job.flowNode ?? "")) return undefined;
   const parsed = JOBS.llm_extract.result.safeParse(stripNul(result));
   const payload = JOBS.llm_extract.payload.safeParse(job.payload);
   if (!parsed.success || !payload.success) return undefined;
-  return acceptExtract(parsed.data.output, payload.data.documents, jobId);
+  return acceptExtract(parsed.data.output, payload.data.documents, job.id);
 }
 
 /** False for a facts model step whose company's current run has every core kind. */

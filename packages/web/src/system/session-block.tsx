@@ -31,7 +31,7 @@ function Lane({ lane }: { lane: Session["lanes"][number] }) {
 }
 
 function BasePrompts({ prompts }: { prompts: Session["prompts"] }) {
-  if (prompts.length === 0) return <p className="m-0 text-ink-muted">No base prompts reported</p>;
+  if (prompts.length === 0) return null;
   return (
     <>
       <h6 className="m-0 text-caption text-ink-muted">{`Base prompts (${prompts.length})`}</h6>

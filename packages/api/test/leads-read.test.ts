@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { type FitSnapshot, type Rule, type Service, type Signal, signalKey } from "@willy/shared";
+import { type FitSnapshotV2, type Rule, type Service, type Signal, signalKey } from "@willy/shared";
 import { and, eq, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import {
@@ -149,7 +149,7 @@ async function insertFit(
   companyId: string,
   serviceId: string,
   over: Partial<Omit<typeof fits.$inferInsert, "snapshot">> = {},
-  snap: Partial<FitSnapshot> = {},
+  snap: Partial<FitSnapshotV2> = {},
 ) {
   const row = await fixtureFit(
     db,

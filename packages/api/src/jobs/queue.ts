@@ -1,20 +1,20 @@
 import {
-  type BasePrompt,
   type Capability,
   CapabilitySchema,
   type ClaimedJob,
   expandCapabilities,
   type JobDefinition,
   jobDefinition,
+  type LeaseLlm,
   LlmTaskSchema,
   llmTaskRequirement,
 } from "@willy/shared";
 import { type Logger, silentLogger } from "@willy/shared/log";
 import { and, asc, type Column, desc, eq, gt, inArray, lte, type SQL, sql } from "drizzle-orm";
-import { z } from "zod";
 import type { Db } from "../db/client";
 import { companies, jobs, workerSessions, workers } from "../db/schema";
 import { type LlmResolver, loadLlmResolver } from "../llm/resolve";
+import { fitRequest } from "../qualify/lease-prompt";
 import { liveSession } from "../workers/live";
 
 export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -52,10 +52,9 @@ export interface LeaseGuard extends Clock {
   sessionId?: string;
 }
 
-/** The session a claim leases for: its id and the base prompts it identified. */
+/** The session a claim leases for. */
 export interface ClaimingSession {
   id: string;
-  prompts: BasePrompt[];
 }
 
 /** Thrown when a job type is unknown or its payload does not match the job's schema. */
@@ -71,7 +70,7 @@ const LEASE_EXPIRED = "lease expired";
 const ENQUEUE_ATTEMPTS = 3;
 const MAX_PRIORITY = 1_000_000;
 const LLM_TASK_REQUIREMENTS = new Set<Capability>(LlmTaskSchema.options.map(llmTaskRequirement));
-const LlmContextSchema = z.object({ serviceId: z.uuid() });
+const QUALIFY_FIT = "qualify_fit";
 
 function definitionOf(type: string): JobDefinition<unknown, unknown> {
   const def = jobDefinition(type);
@@ -229,12 +228,47 @@ export async function enqueueOnce(
   return inserted.length > 0;
 }
 
-/** The requirements a claim offering these capabilities satisfies; an LLM task only through its resolved model and the session's prompt. */
-function offer(resolver: LlmResolver, capabilities: Capability[], prompts: BasePrompt[]) {
+/** The requirements a claim offering these capabilities satisfies; an LLM task only through its resolved model. */
+function offer(resolver: LlmResolver, capabilities: Capability[]) {
   return [
     ...expandCapabilities(capabilities).filter((cap) => !LLM_TASK_REQUIREMENTS.has(cap)),
-    ...resolver.servableTasks(capabilities, prompts),
+    ...resolver.servableTasks(capabilities),
   ];
+}
+
+/** The fit's model call and prompt hash, or null when its prompt cannot be built. */
+function fitRequestOf(
+  row: { id: string; payload: unknown },
+  lease: LeaseLlm | null,
+  opts: ClaimOptions,
+) {
+  try {
+    if (lease === null) throw new Error("the claim resolved no model");
+    return fitRequest(row.payload, lease);
+  } catch (err) {
+    (opts.logger ?? silentLogger).error({ err, jobId: row.id }, "prompt build failed");
+    return null;
+  }
+}
+
+/** Stores each leased fit's prompt hash in one statement, only while its lease token is unchanged, locking the rows in id order as `extendLeases` does. */
+async function storePromptHashes(
+  db: DbOrTx,
+  hashes: { id: string; leaseToken: string; sha256: string }[],
+): Promise<void> {
+  if (hashes.length === 0) return;
+  const values = sql.join(
+    hashes.map((h) => sql`(${h.id}::uuid, ${h.leaseToken}::uuid, ${h.sha256})`),
+    sql`, `,
+  );
+  await db.execute(sql`
+    WITH v(id, token, sha) AS (VALUES ${values}),
+    locked AS (
+      SELECT jobs.id FROM jobs JOIN v ON jobs.id = v.id AND jobs.lease_token = v.token
+      ORDER BY jobs.id FOR UPDATE OF jobs)
+    UPDATE jobs SET lease_prompt_sha256 = v.sha
+    FROM locked JOIN v ON v.id = locked.id
+    WHERE jobs.id = locked.id`);
 }
 
 /** The flow fields a claim-time check reads. */
@@ -308,7 +342,7 @@ async function skip(
   return row.status === "done" ? { id: row.id, type: row.type } : "kept";
 }
 
-/** Leases up to `max` due jobs whose requirements `want` and `with_` satisfy and at least one of which `want` does, highest priority first, skipping rows other claimers hold, while the session is live; ends at once a job `opts.needed` answers false for; also returns the jobs it ended so and the attempts it ended because an LLM job lacks its service context. */
+/** Leases up to `max` due jobs whose requirements `want` and `with_` satisfy and at least one of which `want` does, highest priority first, skipping rows other claimers hold, while the session is live; ends at once a job `opts.needed` answers false for; hands each fit the prompt built for it; also returns the jobs it ended so and the attempts it ended because a fit's prompt could not be built. */
 export async function claimLeases(
   db: DbOrTx,
   session: ClaimingSession,
@@ -324,8 +358,9 @@ export async function claimLeases(
 }> {
   const now = opts.now ?? new Date();
   const resolver = await loadLlmResolver(db);
-  const offered = offer(resolver, [...want, ...with_], session.prompts);
-  const wanted = offer(resolver, want, session.prompts);
+  const offered = offer(resolver, [...want, ...with_]);
+  const wanted = offer(resolver, want);
+  const lease = resolver.leaseFor("qualify", [...want, ...with_]);
   // Postgres never inlines a CTE with FOR UPDATE, so the due ids are locked once and LIMIT holds.
   const due = db.$with("due").as(
     db
@@ -358,6 +393,11 @@ export async function claimLeases(
       leasedBySession: session.id,
       attempts: sql`${jobs.attempts} + 1`,
       updatedAt: now,
+      leaseLlm:
+        lease === null
+          ? null
+          : sql`CASE WHEN ${jobs.type} = ${QUALIFY_FIT} THEN ${JSON.stringify(lease)}::jsonb ELSE NULL END`,
+      leasePromptSha256: null,
     })
     .where(and(inArray(jobs.id, db.select({ id: due.id }).from(due)), eq(jobs.status, "queued")))
     .returning();
@@ -370,6 +410,7 @@ export async function claimLeases(
   const claimed: ClaimedJob[] = [];
   const ended: EndedAttempt[] = [];
   const skipped: { id: string; type: string }[] = [];
+  const hashes: { id: string; leaseToken: string; sha256: string }[] = [];
   for (const row of rows) {
     const leaseToken = row.leaseToken as string;
     const seen = await runSeen(db, row.companyId);
@@ -390,19 +431,20 @@ export async function claimLeases(
       leaseSeconds,
       attempt: row.attempts,
     };
-    const task = jobDefinition(row.type)?.llmTask;
-    if (task === undefined) {
+    if (row.type !== QUALIFY_FIT) {
       claimed.push(job);
       continue;
     }
-    const context = LlmContextSchema.safeParse(row.payload);
-    if (!context.success) {
-      const outcome = await fail(db, row.id, leaseToken, "llm_context_missing", { now });
+    const request = fitRequestOf(row, lease, opts);
+    if (request === null) {
+      const outcome = await fail(db, row.id, leaseToken, "prompt_build_failed", { now });
       if (outcome !== "lost") ended.push(outcome);
       continue;
     }
-    claimed.push({ ...job, llm: resolver.resolve(task, { serviceId: context.data.serviceId }) });
+    hashes.push({ id: row.id, leaseToken, sha256: request.sha256 });
+    claimed.push({ ...job, llm: request.llm });
   }
+  await storePromptHashes(db, hashes);
   return { jobs: claimed, ended, skipped };
 }
 
@@ -473,8 +515,6 @@ export async function complete(
     const def = definitionOf(job.type);
     const parsed = def.result.safeParse(stripNul(result));
     if (!parsed.success) return invalid(parsed.error.message);
-    const issue = def.resultIssue?.(job.payload, parsed.data);
-    if (issue) return invalid(issue);
     const stored = parsed.data;
     await apply(tx, { ...job, result: stored }, now);
     await tx

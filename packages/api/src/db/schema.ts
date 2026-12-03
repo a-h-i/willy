@@ -9,6 +9,7 @@ import type {
   IssueLevel,
   IssueSource,
   LeadStatus,
+  LeaseLlm,
   PageKind,
   PageSource,
   RatingLevel,
@@ -145,6 +146,10 @@ export const jobs = pgTable(
     flowNode: text("flow_node"),
     /** The company a step job runs for; no foreign key, a deleted company's step lands without effect. */
     companyId: uuid("company_id"),
+    /** What the latest lease's prompt was built with; set by each claim, null when it leased no fit. */
+    leaseLlm: jsonb("lease_llm").$type<LeaseLlm>(),
+    /** Hex SHA-256 of the prompt the latest lease handed out. */
+    leasePromptSha256: text("lease_prompt_sha256"),
   },
   (t) => [
     index("jobs_status_priority_run_after_idx").on(t.status, desc(t.priority), t.runAfter),

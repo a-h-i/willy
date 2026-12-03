@@ -13,7 +13,7 @@ beforeEach(async () => {
 });
 
 describe("checkSnapshots", () => {
-  test("the check counts fits by trigger and reports a snapshot that does not parse with its path, and writes nothing", async () => {
+  test("the check counts version 1 and version 2 fits by trigger and reports a snapshot that does not parse with its path, and writes nothing", async () => {
     const [company] = await db
       .insert(companies)
       .values({ domain: "loman.example", name: "Loman" })
@@ -27,7 +27,7 @@ describe("checkSnapshots", () => {
     const gone = { supersededAt: new Date("2026-11-20T08:00:00Z") };
     await insertFit(db, { ...ids, ...gone }, { trigger: "first" });
     await insertFit(db, { ...ids, ...gone }, { trigger: "first" });
-    await insertFit(db, { ...ids, ...gone }, { trigger: "signal_flagged" });
+    await insertFit(db, { ...ids, ...gone }, { trigger: "signal_flagged", version: 1 });
     const bad = await insertFit(db, ids);
     await db
       .update(fits)

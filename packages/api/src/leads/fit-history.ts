@@ -3,6 +3,7 @@ import {
   type FitHistoryPage,
   type FitSnapshot,
   FitSnapshotSchema,
+  FitSnapshotV1Schema,
   type FitSnapshotView,
   GRANDFATHERED,
   type RuleMatch,
@@ -126,9 +127,9 @@ function readSnapshot(fit: FitRow) {
   const raw = (fit.snapshot ?? {}) as Partial<Record<keyof FitSnapshot, unknown>>;
   const text = (v: unknown) => (typeof v === "string" ? v : "");
   const service = (raw.service ?? {}) as Partial<Record<string, unknown>>;
-  const trigger = FitSnapshotSchema.shape.trigger.safeParse(raw.trigger);
-  const lane = FitSnapshotSchema.shape.lane.safeParse(raw.lane);
-  const flagged = FitSnapshotSchema.shape.flagged.safeParse(raw.flagged);
+  const trigger = FitSnapshotV1Schema.shape.trigger.safeParse(raw.trigger);
+  const lane = FitSnapshotV1Schema.shape.lane.safeParse(raw.lane);
+  const flagged = FitSnapshotV1Schema.shape.flagged.safeParse(raw.flagged);
   return {
     trigger: trigger.success ? trigger.data : GRANDFATHERED,
     service: { slug: text(service.slug), name: text(service.name), llmThreshold: 0 },

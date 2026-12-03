@@ -1,11 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import {
-  type QualifyFitPayload,
-  type QualifyFitResult,
-  type Rule,
-  type Signal,
-  signalKey,
-} from "@willy/shared";
+import { type QualifyFitPayload, type Rule, type Signal, signalKey } from "@willy/shared";
 import { silentLogger } from "@willy/shared/log";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import type { Db } from "../src/db/client";
@@ -14,7 +8,6 @@ import { mergeFacts } from "../src/flows/facts";
 import { putResult } from "../src/flows/results";
 import { enqueueStep } from "../src/flows/steps";
 import { noIssues } from "../src/issues/record";
-import { complete } from "../src/jobs/queue";
 import { requalifyLead } from "../src/leads/actions";
 import { transitionLead } from "../src/leads/lifecycle";
 import { markFitsStale } from "../src/qualify/stale";
@@ -23,10 +16,9 @@ import { evaluateCompany } from "../src/rules/evaluate";
 import { createWorkerToken } from "../src/workers/tokens";
 import {
   ACTIVATED_AT,
-  applierOf,
   claimFor,
+  completeJob,
   insertFit,
-  QUALIFY_PROMPT,
   resetDb,
   seedUser,
   testDb,
@@ -155,29 +147,19 @@ function sweep(now: Date, limit?: number) {
 
 /** Leases the oldest claimable fit job at `claimAt`. */
 async function claimFit(claimAt: Date) {
-  const [job] = await claimFor(db, workerId, LLM_CAPS, 1, 3600, {
-    now: claimAt,
-    prompts: [QUALIFY_PROMPT],
-  });
+  const [job] = await claimFor(db, workerId, LLM_CAPS, 1, 3600, { now: claimAt });
   if (!job) throw new Error("fit job not claimed");
   return job;
 }
 
 /** Completes a leased fit job at `now`. */
-async function completeFit(job: { id: string; leaseToken: string }, now: Date) {
-  const result: QualifyFitResult = {
+async function completeFit(job: { id: string; type: string; leaseToken: string }, now: Date) {
+  const output = {
     rationale: [{ text: "Uses Google mail.", citations: ["s1"] }],
     disqualifiers: [],
     score: 72,
-    citedRefs: ["s1"],
-    provider: "ollama",
-    model: "qwen3:32b",
-    fragments: [],
-    promptVersion: "qualify-v1",
   };
-  expect(
-    await complete(db, job.id, job.leaseToken, result, applierOf("qualify_fit"), { now }),
-  ).toBe("ok");
+  expect(await completeJob(db, job, { output }, { now })).toBe("ok");
 }
 
 async function runFit(now: Date) {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import type { ResolvedLlmTask, WorkerReport } from "@willy/shared";
+import type { LlmRequest, WorkerReport } from "@willy/shared";
 import { createLogger, silentLogger } from "@willy/shared/log";
 import { asc, desc, eq, sql } from "drizzle-orm";
 import { issues, jobs, workerSessions } from "../../api/src/db/schema";
@@ -10,6 +10,7 @@ import { createWorkerToken } from "../../api/src/workers/tokens";
 import { testApp, testDb } from "../../api/test/helpers";
 import type { WorkerConfig } from "../src/config";
 import { type Cooldowns, createCooldowns } from "../src/cooldowns";
+import { basePromptsFor } from "../src/handlers/qualify-fit";
 import { LANE_DEFAULTS } from "../src/lanes";
 import { QuotaExhausted } from "../src/quota";
 import { quotaReport } from "../src/report";
@@ -248,8 +249,8 @@ describe("worker runtime", () => {
     expect(job).toMatchObject({ status: "queued", attempts: 1, lastError: "boom" });
   });
 
-  test("the worker identifies once with its capabilities, prompts, instance and build version", async () => {
-    const prompts = [{ task: "qualify", version: "qualify-v2", template: "Judge {{guidance}}" }];
+  test("the worker identifies with protocol 2 and reports no qualify prompt", async () => {
+    const prompts = basePromptsFor();
     await enqueue(db, "ping", { message: "p" });
     const api = recording();
     const w = start(
@@ -270,8 +271,8 @@ describe("worker runtime", () => {
     expect(row).toMatchObject({
       instance: "loman-host:4242",
       buildVersion: "0.9.1-salesman",
-      protocolVersion: 1,
-      prompts,
+      protocolVersion: 2,
+      prompts: [],
     });
     expect(row?.capabilities).toEqual(expect.arrayContaining(capabilities));
     expect(row?.lanes).toEqual([
@@ -493,7 +494,7 @@ describe("session heartbeats", () => {
     const [session] = await sessionRows();
     const { jobs: leased } = await claimLeases(
       db,
-      { id: session?.id ?? "", prompts: [] },
+      { id: session?.id ?? "" },
       ["job:enrich_dns", "tool:dnsx"],
       [],
       1,
@@ -781,7 +782,7 @@ describe("session heartbeats", () => {
   }, 15_000);
 });
 
-type FakeJob = { id: string; type: string; llm?: ResolvedLlmTask; requires?: string[] };
+type FakeJob = { id: string; type: string; llm?: LlmRequest; requires?: string[] };
 type Claim = { want: string[]; with: string[]; max: number };
 
 /** Whether a claim takes a job: `want` and `with` cover its requirements and `want` names one of them. */
@@ -804,7 +805,7 @@ function fakeApi(queue: FakeJob[]) {
       return Response.json(
         {
           sessionId,
-          protocolVersion: 1,
+          protocolVersion: 2,
           heartbeatSeconds: 30,
           leaseSeconds: 120,
           expiresAt: new Date(Date.now() + 120_000).toISOString(),
@@ -867,12 +868,14 @@ const fakeJob = (type: string): FakeJob => ({ id: crypto.randomUUID(), type });
 const done = async () => ({ ok: true });
 
 describe("lease context", () => {
-  test("the runner hands the lease's llm config to the handler", async () => {
-    const llm: ResolvedLlmTask = {
+  test("the runner hands the lease's llm request to the handler", async () => {
+    const llm: LlmRequest = {
       provider: "ollama",
       model: "qwen3:32b",
-      fragments: ["Sells on a smile and a shoeshine."],
       options: { temperature: 0, numCtx: 16384 },
+      system: "Sells on a smile and a shoeshine.",
+      user: "# Service",
+      jsonSchema: { type: "object" },
     };
     const api = fakeApi([{ ...fakeJob("qualify_fit"), llm }]);
     const seen: unknown[] = [];

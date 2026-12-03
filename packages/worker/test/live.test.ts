@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { DEFAULT_LLM_OPTIONS, DossierSchema, JOBS } from "@willy/shared";
+import {
+  buildQualifyPrompt,
+  DEFAULT_LLM_OPTIONS,
+  DossierSchema,
+  JOBS,
+  type QualifyFitPayload,
+  qualifyOutputSchema,
+} from "@willy/shared";
+import { z } from "zod";
 import { createQualifyFit } from "../src/handlers/qualify-fit";
 import { DEFAULT_OLLAMA_URL, ollamaProvider } from "../src/llm/ollama";
 import { enrichDns } from "../src/plugins/enrich/dns";
@@ -100,39 +108,36 @@ describe("pinned tools (WILLY_LIVE_TESTS=1)", () => {
 
 describe("qualify fit (WILLY_LIVE_TESTS=1)", () => {
   test.skipIf(!live)(
-    "qwen3:32b fit on the fixture dossier returns a schema-valid result citing refs from the dossier",
+    "qwen3:32b fit on the fixture dossier returns output the payload's fit schema accepts",
     async () => {
-      const dossier = DossierSchema.parse(dossierFixture);
+      const payload: QualifyFitPayload = {
+        companyId: "00000000-0000-4000-8000-000000000001",
+        serviceId: "00000000-0000-4000-8000-000000000002",
+        service: {
+          name: "SOC 2 readiness",
+          pitch: "We get small SaaS teams audit-ready.",
+          targetSignals: ["tech:kubernetes", "hosting:aws"],
+          disqualifiers: ["already has a dedicated security team"],
+        },
+        dossier: DossierSchema.parse(dossierFixture),
+      };
       const ollama = ollamaProvider({
         baseUrl: process.env.WILLY_OLLAMA_URL ?? DEFAULT_OLLAMA_URL,
       });
-      const out = await createQualifyFit({ ollama })(
-        {
-          companyId: "00000000-0000-4000-8000-000000000001",
-          serviceId: "00000000-0000-4000-8000-000000000002",
-          service: {
-            name: "SOC 2 readiness",
-            pitch: "We get small SaaS teams audit-ready.",
-            targetSignals: ["tech:kubernetes", "hosting:aws"],
-            disqualifiers: ["already has a dedicated security team"],
-          },
-          dossier,
+      const options = DEFAULT_LLM_OPTIONS;
+      const schema = qualifyOutputSchema(payload);
+      const out = await createQualifyFit({ ollama })(payload, {
+        signal: AbortSignal.timeout(600_000),
+        log: () => {},
+        llm: {
+          provider: "ollama",
+          model: "qwen3:32b",
+          options,
+          ...buildQualifyPrompt(payload, { fragments: [], options }),
+          jsonSchema: z.toJSONSchema(schema),
         },
-        {
-          signal: AbortSignal.timeout(600_000),
-          log: () => {},
-          llm: {
-            provider: "ollama",
-            model: "qwen3:32b",
-            fragments: [],
-            options: DEFAULT_LLM_OPTIONS,
-          },
-        },
-      );
-      expect(JOBS.qualify_fit.result.safeParse(out).success).toBe(true);
-      const refs = new Set([...dossier.signals, ...dossier.pages].map((x) => x.ref));
-      expect(out.citedRefs.length).toBeGreaterThan(0);
-      for (const ref of out.citedRefs) expect(refs.has(ref)).toBe(true);
+      });
+      expect(schema.safeParse(out.output).success).toBe(true);
     },
     620_000,
   );

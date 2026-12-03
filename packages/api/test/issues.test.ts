@@ -27,7 +27,6 @@ import {
   captureLogs,
   claimFor,
   closedDb,
-  QUALIFY_PROMPT,
   testApp,
   testDb,
   workerApi,
@@ -251,7 +250,7 @@ describe("recording job failures", () => {
     ]);
   });
 
-  test("a claimed fit without a service id is recorded", async () => {
+  test("a claimed fit whose prompt cannot be built is recorded", async () => {
     await db.insert(jobs).values({
       type: "qualify_fit",
       payload: { companyId: crypto.randomUUID() },
@@ -263,7 +262,6 @@ describe("recording job failures", () => {
 
     const res = await workerApi(app, worker.token, {
       capabilities: ["llm:ollama:qwen3:32b", "job:qualify_fit"],
-      prompts: [QUALIFY_PROMPT],
     }).claim();
 
     expect(await res.json()).toEqual([]);
@@ -272,7 +270,7 @@ describe("recording job failures", () => {
         source: "job",
         kind: "qualify_fit",
         level: "warning",
-        lastMessage: "llm_context_missing",
+        lastMessage: "prompt_build_failed",
         detail: { worker: "biff" },
       },
     ]);

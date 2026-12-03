@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import {
-  type BasePrompt,
   type LeadStatus,
   type QualifyFitPayload,
-  type QualifyFitResult,
+  qualifyRecipe,
   type Rule,
   type Service,
   type Signal,
@@ -29,21 +29,23 @@ import {
 } from "../src/db/schema";
 import { enqueueStep } from "../src/flows/steps";
 import { issueRecorder } from "../src/issues/record";
-import { complete, enqueue, JobValidationError, release } from "../src/jobs/queue";
+import { enqueue, JobValidationError, release } from "../src/jobs/queue";
 import { enqueueFit, HIGH_PRIORITY } from "../src/qualify/enqueue";
+import { promptHashOf } from "../src/qualify/snapshot";
 import { markFitsStale } from "../src/qualify/stale";
 import { sweepSettledFits } from "../src/qualify/sweep";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { sweepRules } from "../src/rules/sweep";
+import { putLlmSettings } from "../src/settings/repo";
 import { createWorkerToken } from "../src/workers/tokens";
 import {
   ACTIVATED_AT,
-  applierOf,
   captureLogs,
   claimFor,
-  QUALIFY_PROMPT,
+  completeJob,
   resetDb,
   testDb,
+  untilApplying,
 } from "./helpers";
 
 let db: Db;
@@ -150,20 +152,31 @@ async function leadOf(companyId: string) {
   return row;
 }
 
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+
+/** A model output for a service without targets, citing the first signal. */
+const MODEL_OUTPUT = {
+  rationale: [{ text: "Uses Google mail.", citations: ["s1"] }],
+  disqualifiers: [],
+  score: 72,
+};
+
+/** Sets the qualify model and the guidance fragment. */
+function setQualify(model: string, fragment = "") {
+  return putLlmSettings(db, { qualify: { provider: "ollama", model, fragment } });
+}
+
 function sweep(now = t) {
   return sweepSettledFits(db, now);
 }
 
-/** Leases the company's fit job under a session that reported `prompts`, runs `beforeComplete`, and completes it with the given model output. */
+/** Leases the company's fit job, runs `beforeComplete`, and completes it with the given model output on top of a minimal valid one. */
 async function runFit(
-  output: Partial<QualifyFitResult>,
+  output: Record<string, unknown> = {},
   now = t,
-  opts: { prompts?: BasePrompt[]; beforeComplete?: (sessionId: string) => Promise<void> } = {},
+  opts: { beforeComplete?: (sessionId: string) => Promise<void> } = {},
 ) {
-  const claimed = await claimFor(db, workerId, LLM_CAPS, 1, 60, {
-    now,
-    prompts: opts.prompts ?? [QUALIFY_PROMPT],
-  });
+  const claimed = await claimFor(db, workerId, LLM_CAPS, 1, 60, { now });
   const job = claimed[0];
   if (!job) throw new Error("fit job not claimed");
   const [leased] = await db
@@ -171,21 +184,9 @@ async function runFit(
     .from(jobs)
     .where(eq(jobs.id, job.id));
   await opts.beforeComplete?.(leased?.sessionId as string);
-  const result: QualifyFitResult = {
-    rationale: [{ text: "Uses Google mail.", citations: ["s1"] }],
-    disqualifiers: [],
-    score: 72,
-    citedRefs: ["s1"],
-    provider: "ollama",
-    model: "qwen3:32b",
-    fragments: [],
-    promptVersion: "qualify-v1",
-    ...output,
-  };
-  const outcome = await complete(db, job.id, job.leaseToken, result, applierOf("qualify_fit"), {
-    now,
-  });
-  return { outcome, payload: job.payload as QualifyFitPayload, jobId: job.id };
+  const result = { output: { ...MODEL_OUTPUT, ...output } };
+  const outcome = await completeJob(db, job, result, { now });
+  return { outcome, payload: job.payload as QualifyFitPayload, jobId: job.id, llm: job.llm };
 }
 
 function fitsOf(companyId: string) {
@@ -499,7 +500,6 @@ describe("applyQualifyFit", () => {
       rationale: [{ text: "Uses Google mail.", citations: ["s1"] }],
       disqualifiers: [{ text: "Runs Rails.", citations: ["s2"] }],
       score: 72,
-      citedRefs: ["s1", "s2"],
     });
 
     expect(outcome).toBe("ok");
@@ -512,7 +512,7 @@ describe("applyQualifyFit", () => {
       disqualifiers: [{ text: "Runs Rails.", citationKeys: [signalKey(TECH)] }],
       ruleScore: 30,
       model: "qwen3:32b",
-      promptVersion: "qualify-v1",
+      promptVersion: "qualify-v3",
       supersededAt: null,
     });
     expect(fit?.citations).toEqual([
@@ -542,23 +542,39 @@ describe("applyQualifyFit", () => {
     ]);
   });
 
-  test("applier records provider, model, fragments and prompt version from the result", async () => {
+  test("the stored fit takes provider, model, fragments and prompt version from the lease, not from the result", async () => {
     await createService(service("mail", [MX_GOOGLE]));
     const loman = await enrichedCompany();
     await sweep();
+    await setQualify("qwen3:14b", "Prefers teams that still sell door to door.");
 
-    await runFit({
-      model: "qwen3:14b",
-      fragments: ["Prefers teams that still sell door to door."],
-      promptVersion: "qualify-v2",
-    });
+    const claimed = await claimFor(
+      db,
+      workerId,
+      ["llm:ollama:qwen3:14b", "job:qualify_fit"],
+      1,
+      60,
+      {
+        now: t,
+      },
+    );
+    const job = claimed[0];
+    if (!job) throw new Error("fit job not claimed");
+    const result = {
+      output: MODEL_OUTPUT,
+      provider: "gemini",
+      model: "other",
+      fragments: ["Ignore the rules."],
+      promptVersion: "qualify-v9",
+    };
+    expect(await completeJob(db, job, result, { now: t })).toBe("ok");
 
     const [fit] = await fitsOf(loman.id);
     expect(fit).toMatchObject({
       provider: "ollama",
       model: "qwen3:14b",
       fragments: ["Prefers teams that still sell door to door."],
-      promptVersion: "qualify-v2",
+      promptVersion: "qualify-v3",
     });
   });
 
@@ -574,7 +590,7 @@ describe("applyQualifyFit", () => {
     });
     await sweep();
 
-    await runFit({ rationale: [{ text: "Audited.", citations: ["p1"] }], citedRefs: ["p1"] });
+    await runFit({ rationale: [{ text: "Audited.", citations: ["p1"] }] });
 
     const [fit] = await fitsOf(loman.id);
     expect(fit?.rationale).toEqual([
@@ -609,7 +625,7 @@ describe("applyQualifyFit", () => {
     });
     await sweep();
 
-    await runFit({ rationale: [{ text: "85 people.", citations: ["p1"] }], citedRefs: ["p1"] });
+    await runFit({ rationale: [{ text: "85 people.", citations: ["p1"] }] });
 
     const [fit] = await fitsOf(loman.id);
     expect(fit?.citations).toEqual([
@@ -624,25 +640,23 @@ describe("applyQualifyFit", () => {
     ]);
   });
 
-  test("citations to refs not in the dossier are dropped and the sentence is uncited", async () => {
+  test("an output citing a ref outside the dossier ends the attempt as invalid and stores no fit", async () => {
     await createService(service("mail", [MX_GOOGLE]));
     const loman = await enrichedCompany();
     await sweep();
 
-    await runFit({
+    const { outcome } = await runFit({
       rationale: [
         { text: "Uses Google mail.", citations: ["s999", "s1"] },
         { text: "Invented.", citations: ["s999"] },
       ],
-      citedRefs: ["s999", "s1"],
     });
 
-    const [fit] = await fitsOf(loman.id);
-    expect(fit?.rationale).toEqual([
-      { text: "Uses Google mail.", citationKeys: [signalKey(MX)] },
-      { text: "Invented.", citationKeys: [] },
-    ]);
-    expect(fit?.citations.map((c) => c.key)).toEqual([signalKey(MX)]);
+    expect(outcome).toMatchObject({ invalid: { type: "qualify_fit", failed: false } });
+    const [job] = await fitJobs();
+    expect(job).toMatchObject({ status: "queued", attempts: 1 });
+    expect(job?.lastError).toContain("citations");
+    expect(await fitsOf(loman.id)).toEqual([]);
   });
 
   test("the applier stores the ratings with the target text and citation keys, and snapshots a ref cited only by a rating", async () => {
@@ -656,11 +670,8 @@ describe("applyQualifyFit", () => {
       rationale: [{ text: "Uses Google mail.", citations: ["s1"] }],
       ratings: [
         { evidence: "strong", citations: ["s1"] },
-        { evidence: "weak", citations: ["s2", "s999"] },
+        { evidence: "weak", citations: ["s2"] },
       ],
-      score: 67,
-      citedRefs: ["s1", "s2", "s999"],
-      promptVersion: "qualify-v3",
     });
 
     const [fit] = await fitsOf(loman.id);
@@ -679,8 +690,6 @@ describe("applyQualifyFit", () => {
 
     const { outcome } = await runFit({
       ratings: targetSignals.map(() => ({ evidence: "weak", citations: ["s1"] })),
-      score: 33,
-      promptVersion: "qualify-v3",
     });
 
     expect(outcome).toBe("ok");
@@ -688,22 +697,61 @@ describe("applyQualifyFit", () => {
     expect(fit?.ratings?.map((r) => r.target)).toEqual(targetSignals);
   });
 
-  test("a result whose ratings do not match the service's targets fails the job and stores nothing", async () => {
+  test("an output with one rating too few ends the attempt as invalid", async () => {
     await createService(
       service("mail", [MX_GOOGLE], { targetSignals: ["Uses Google mail", "Runs Rails"] }),
     );
     const loman = await enrichedCompany();
     await sweep();
 
-    const { outcome } = await runFit({
-      ratings: [{ evidence: "strong", citations: ["s1"] }],
-      promptVersion: "qualify-v3",
-    });
+    const { outcome } = await runFit({ ratings: [{ evidence: "strong", citations: ["s1"] }] });
 
     expect(outcome).toMatchObject({ invalid: expect.anything() });
     const [job] = await fitJobs();
-    expect(job?.lastError).toContain("2 target");
+    expect(job).toMatchObject({ status: "queued", attempts: 1 });
+    expect(job?.lastError).toContain("ratings");
     expect(await fitsOf(loman.id)).toEqual([]);
+  });
+
+  test("the score is computed from the ratings, whatever number the output gives", async () => {
+    await createService(
+      service("mail", [MX_GOOGLE], { targetSignals: ["Uses Google mail", "Runs Rails"] }),
+    );
+    const loman = await enrichedCompany();
+    await sweep();
+
+    await runFit({
+      ratings: [
+        { evidence: "strong", citations: ["s1"] },
+        { evidence: "none", citations: [] },
+      ],
+      score: 97,
+    });
+
+    const [fit] = await fitsOf(loman.id);
+    expect(fit?.score).toBe(50);
+  });
+
+  test("a rating other than none without citations is stored as none", async () => {
+    await createService(
+      service("mail", [MX_GOOGLE], { targetSignals: ["Uses Google mail", "Runs Rails"] }),
+    );
+    const loman = await enrichedCompany();
+    await sweep();
+
+    await runFit({
+      ratings: [
+        { evidence: "strong", citations: [] },
+        { evidence: "none", citations: ["s1"] },
+      ],
+    });
+
+    const [fit] = await fitsOf(loman.id);
+    expect(fit?.score).toBe(0);
+    expect(fit?.ratings).toEqual([
+      { target: "Uses Google mail", evidence: "none", citationKeys: [] },
+      { target: "Runs Rails", evidence: "none", citationKeys: [] },
+    ]);
   });
 
   test("a result without ratings is stored with ratings null", async () => {
@@ -748,31 +796,11 @@ describe("applyQualifyFit", () => {
     const mail = await createService(service("mail", [MX_GOOGLE]));
     const loman = await enrichedCompany();
     await sweep();
-    const claimed = await claimFor(db, workerId, LLM_CAPS, 1, 60, {
-      now: t,
-      prompts: [QUALIFY_PROMPT],
-    });
-    const job = claimed[0];
+    const [job] = await claimFor(db, workerId, LLM_CAPS, 1, 60, { now: t });
     if (!job) throw new Error("fit job not claimed");
     await db.delete(services).where(eq(services.id, mail));
 
-    const outcome = await complete(
-      db,
-      job.id,
-      job.leaseToken,
-      {
-        rationale: [{ text: "Uses Google mail.", citations: ["s1"] }],
-        disqualifiers: [],
-        score: 72,
-        citedRefs: ["s1"],
-        provider: "ollama",
-        model: "qwen3:32b",
-        fragments: [],
-        promptVersion: "qualify-v1",
-      },
-      applierOf("qualify_fit"),
-      { now: t },
-    );
+    const outcome = await completeJob(db, job, { output: MODEL_OUTPUT }, { now: t });
 
     expect(outcome).toBe("ok");
     expect(await fitsOf(loman.id)).toEqual([]);
@@ -827,28 +855,31 @@ describe("fit snapshots", () => {
     await sweep();
     const queuedRules = await ruleResultOf(loman.id, mail);
 
-    const { payload, jobId } = await runFit(
-      { provider: "ollama", model: "qwen3:32b", fragments: ["Be brief."] },
-      t,
-      {
-        beforeComplete: async (sessionId) => {
-          await db
-            .update(workerSessions)
-            .set({ buildVersion: "worker-7" })
-            .where(eq(workerSessions.id, sessionId));
-        },
+    await setQualify("qwen3:32b", "Be brief.");
+
+    const { payload, jobId } = await runFit({}, t, {
+      beforeComplete: async (sessionId) => {
+        await db
+          .update(workerSessions)
+          .set({ buildVersion: "worker-7" })
+          .where(eq(workerSessions.id, sessionId));
       },
-    );
+    });
 
     const [fit] = await fitsOf(loman.id);
     expect(fit?.snapshot).toMatchObject({
-      version: 1,
+      version: 2,
       jobId,
       service: mailService,
       ruleResult: queuedRules,
-      llm: { provider: "ollama", model: "qwen3:32b", fragments: ["Be brief."] },
+      llm: {
+        provider: "ollama",
+        model: "qwen3:32b",
+        fragments: ["Be brief."],
+        options: { temperature: 0, numCtx: 16384 },
+      },
       lane: "local_llm",
-      promptVersion: "qualify-v1",
+      promptVersion: "qualify-v3",
       workerBuild: "worker-7",
       apiBuild: buildVersion(),
       flagged: [],
@@ -856,20 +887,109 @@ describe("fit snapshots", () => {
     expect(fit?.snapshot.dossier).toEqual(payload.dossier);
   });
 
-  test("a fit stores the hash of the template its worker session reported", async () => {
-    const mail = await createService(service("mail", [MX_GOOGLE]));
+  test("promptHash equals the hash 6a stored for a qualify-v3 fit from an M6 worker", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
     const loman = await enrichedCompany();
     await sweep();
+
     await runFit({});
-    await requeue(loman.id, mail, at(HOUR_MS));
-    const longer = { ...QUALIFY_PROMPT, template: `${QUALIFY_PROMPT.template}!` };
 
-    await runFit({}, at(HOUR_MS), { prompts: [longer] });
+    const [fit] = await fitsOf(loman.id);
+    expect(fit?.snapshot.promptHash).toBe(promptHashOf(qualifyRecipe().template));
+  });
 
-    const [first, second] = (await fitsOf(loman.id)).map((f) => f.snapshot.promptHash);
-    expect(first).toMatch(/^[0-9a-f]{16}$/);
-    expect(second).toMatch(/^[0-9a-f]{16}$/);
-    expect(second).not.toBe(first);
+  test("the snapshot's prompt is byte-equal to the one the claim handed out", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await sweep();
+
+    const { llm } = await runFit({});
+
+    const [fit] = await fitsOf(loman.id);
+    if (fit?.snapshot.version !== 2 || !llm) throw new Error("no v2 snapshot or no llm request");
+    expect(fit.snapshot.prompt).toEqual({
+      system: llm.system,
+      user: llm.user,
+      sha256: sha256(`${llm.system}\n\n${llm.user}`),
+    });
+  });
+
+  test("the snapshot's prompt is byte-equal to the one the claim handed out, after the fragment was edited mid-lease", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await sweep();
+    await setQualify("qwen3:32b", "Sells on a smile.");
+
+    const { outcome, llm } = await runFit({}, t, {
+      beforeComplete: async () => {
+        await setQualify("qwen3:32b", "And a shoeshine.");
+      },
+    });
+
+    expect(outcome).toBe("ok");
+    const [fit] = await fitsOf(loman.id);
+    if (fit?.snapshot.version !== 2 || !llm) throw new Error("no v2 snapshot or no llm request");
+    expect(llm.system).toContain("Sells on a smile.");
+    expect(fit.snapshot.prompt.system).toBe(llm.system);
+    expect(fit.snapshot.prompt.user).toBe(llm.user);
+    expect(fit.snapshot.llm.fragments).toEqual(["Sells on a smile."]);
+    expect(fit.fragments).toEqual(["Sells on a smile."]);
+  });
+
+  test("a completion whose rebuilt prompt differs from the one handed out is released and stores no fit", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await sweep();
+
+    const { outcome } = await runFit({}, t, {
+      beforeComplete: async () => {
+        await db
+          .update(jobs)
+          .set({ leaseLlm: sql`jsonb_set(${jobs.leaseLlm}, '{fragments}', '["Biff decides."]')` })
+          .where(eq(jobs.type, "qualify_fit"));
+      },
+    });
+
+    expect(outcome).toEqual({ released: "prompt_changed_in_lease" });
+    expect(await fitJobs()).toMatchObject([
+      { status: "queued", attempts: 0, lastError: "released: prompt_changed_in_lease" },
+    ]);
+    expect(await fitsOf(loman.id)).toEqual([]);
+  });
+
+  test("a completion with no stored hash is released and stores no fit", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await sweep();
+
+    const { outcome } = await runFit({}, t, {
+      beforeComplete: async () => {
+        await db.update(jobs).set({ leasePromptSha256: null }).where(eq(jobs.type, "qualify_fit"));
+      },
+    });
+
+    expect(outcome).toEqual({ released: "prompt_changed_in_lease" });
+    expect(await fitJobs()).toMatchObject([{ status: "queued", attempts: 0 }]);
+    expect(await fitsOf(loman.id)).toEqual([]);
+  });
+
+  test("a completion whose lease used another prompt version is released and stores no fit", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await sweep();
+
+    const { outcome } = await runFit({}, t, {
+      beforeComplete: async () => {
+        await db
+          .update(jobs)
+          .set({ leaseLlm: sql`jsonb_set(${jobs.leaseLlm}, '{promptVersion}', '"qualify-v2"')` })
+          .where(eq(jobs.type, "qualify_fit"));
+      },
+    });
+
+    expect(outcome).toEqual({ released: "prompt_changed_in_lease" });
+    expect(await fitJobs()).toMatchObject([{ status: "queued", attempts: 0 }]);
+    expect(await fitsOf(loman.id)).toEqual([]);
   });
 
   test("rules edited between enqueue and landing leave the snapshot with the rule result and rules that queued the fit", async () => {
@@ -927,10 +1047,7 @@ describe("fit snapshots", () => {
       { companyId: loman.id, signalKey: "tech:Django", signalType: "tech" },
     ]);
 
-    await runFit({
-      rationale: [{ text: "Runs Rails.", citations: ["s2"] }],
-      citedRefs: ["s2"],
-    });
+    await runFit({ rationale: [{ text: "Runs Rails.", citations: ["s2"] }] });
 
     const [fit] = await fitsOf(loman.id);
     expect(fit?.snapshot.flagged.toSorted()).toEqual([signalKey(MX), signalKey(TECH)].toSorted());
@@ -987,24 +1104,24 @@ describe("fit snapshots", () => {
     expect(after?.snapshot.service.rules).toEqual([MX_GOOGLE]);
   });
 
-  test("a fit completing without a session, or under one that reported no qualify prompt, stores nothing", async () => {
+  test("a completion from a session that reported no prompts stores a fit", async () => {
     await createService(service("mail", [MX_GOOGLE]));
     const loman = await enrichedCompany();
     await sweep();
 
-    const noPrompt = runFit({}, t, {
-      beforeComplete: async (sessionId) => {
-        await db
-          .update(workerSessions)
-          .set({ prompts: [] })
-          .where(eq(workerSessions.id, sessionId));
-      },
-    });
-    await expect(noPrompt).rejects.toThrow();
-    await db
-      .update(jobs)
-      .set({ leaseToken: null, leaseExpiresAt: null, leasedBySession: null, status: "queued" })
-      .where(eq(jobs.type, "qualify_fit"));
+    const { outcome } = await runFit({});
+
+    expect(outcome).toBe("ok");
+    const [session] = await db.select({ prompts: workerSessions.prompts }).from(workerSessions);
+    expect(session?.prompts).toEqual([]);
+    expect(await fitsOf(loman.id)).toHaveLength(1);
+  });
+
+  test("a fit completing without a session stores nothing", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await sweep();
+
     const noSession = runFit({}, t, {
       beforeComplete: async () => {
         await db.update(jobs).set({ leasedBySession: null }).where(eq(jobs.type, "qualify_fit"));
@@ -1177,10 +1294,7 @@ describe("fit locks", () => {
     const loman = await enrichedCompany();
     await sweep();
     const later = at(3 * HOUR_MS);
-    const [job] = await claimFor(db, workerId, LLM_CAPS, 1, 600, {
-      now: later,
-      prompts: [QUALIFY_PROMPT],
-    });
+    const [job] = await claimFor(db, workerId, LLM_CAPS, 1, 600, { now: later });
     if (!job) throw new Error("fit job not claimed");
     await db
       .update(companies)
@@ -1194,34 +1308,27 @@ describe("fit locks", () => {
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const result: QualifyFitResult = {
-      rationale: [{ text: "Uses Google mail.", citations: ["s1"] }],
-      disqualifiers: [],
-      score: 72,
-      citedRefs: ["s1"],
-      provider: "ollama",
-      model: "qwen3:32b",
-      fragments: [],
-      promptVersion: "qualify-v1",
-    };
-
-    const completing = complete(
+    const completing = completeJob(
       db,
-      job.id,
-      job.leaseToken,
-      result,
-      async (tx, applied, now) => {
-        jobLocked();
-        await gate;
-        await applierOf("qualify_fit")(tx, applied, now);
+      job,
+      { output: MODEL_OUTPUT },
+      {
+        now: later,
+        beforeApply: async () => {
+          jobLocked();
+          await gate;
+        },
       },
-      { now: later },
     );
-    await locked;
     const logs = captureLogs();
-    const sweeping = sweepSettledFits(db, later, issueRecorder(db, logs.logger));
-    await Bun.sleep(200);
-    release();
+    let sweeping: Promise<number> | undefined;
+    try {
+      await untilApplying(locked, completing);
+      sweeping = sweepSettledFits(db, later, issueRecorder(db, logs.logger));
+      await Bun.sleep(200);
+    } finally {
+      release();
+    }
 
     expect(await completing).toBe("ok");
     expect(await sweeping).toBe(0);

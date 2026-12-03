@@ -4,7 +4,7 @@ import { CapabilitySchema } from "./capabilities";
 import { BasePromptSchema } from "./llm";
 
 /** The worker protocol version this API serves. */
-export const WORKER_PROTOCOL_VERSION = 1;
+export const WORKER_PROTOCOL_VERSION = 2;
 
 /** The base prompts a worker serves, one per task. */
 export const BasePromptsSchema = z

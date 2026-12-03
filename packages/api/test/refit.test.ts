@@ -1,30 +1,23 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import {
-  type QualifyFitResult,
-  type Rule,
-  type Service,
-  type Signal,
-  signalKey,
-} from "@willy/shared";
+import { type Rule, type Service, type Signal, signalKey } from "@willy/shared";
 import { and, eq, isNull } from "drizzle-orm";
 import { backfillArgs } from "../src/cli/m6-backfill";
 import type { Db } from "../src/db/client";
 import { companies, fits, jobs, leads, services, signalFirstSeen, signals } from "../src/db/schema";
-import { complete } from "../src/jobs/queue";
 import { enqueueFit } from "../src/qualify/enqueue";
 import { refitOldPromptFits } from "../src/qualify/refit";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { createWorkerToken } from "../src/workers/tokens";
 import {
   ACTIVATED_AT,
-  applierOf,
   claimFor,
+  completeJob,
   heldTransaction,
   insertFit,
   lockWaits,
-  QUALIFY_PROMPT,
   resetDb,
   testDb,
+  untilApplying,
 } from "./helpers";
 
 let db: Db;
@@ -126,19 +119,16 @@ function fitsOf(companyId: string) {
   return db.select().from(fits).where(eq(fits.companyId, companyId)).orderBy(fits.createdAt);
 }
 
-const V3_RESULT: QualifyFitResult = {
-  rationale: [{ text: "Uses Google mail.", citations: ["s1"] }],
-  disqualifiers: [],
-  score: 70,
-  citedRefs: ["s1"],
-  provider: "ollama",
-  model: "qwen3:32b",
-  fragments: [],
-  promptVersion: V3,
+const V3_RESULT = {
+  output: {
+    rationale: [{ text: "Uses Google mail.", citations: ["s1"] }],
+    disqualifiers: [],
+    score: 70,
+  },
 };
 
 function claimFit(now: Date) {
-  return claimFor(db, workerId, LLM_CAPS, 1, 600, { now, prompts: [QUALIFY_PROMPT] });
+  return claimFor(db, workerId, LLM_CAPS, 1, 600, { now });
 }
 
 beforeEach(async () => {
@@ -245,11 +235,7 @@ describe("refitOldPromptFits", () => {
     const done = at(HOUR_MS);
     const [job] = await claimFit(done);
     if (!job) throw new Error("fit job not claimed");
-    expect(
-      await complete(db, job.id, job.leaseToken, V3_RESULT, applierOf("qualify_fit"), {
-        now: done,
-      }),
-    ).toBe("ok");
+    expect(await completeJob(db, job, V3_RESULT, { now: done })).toBe("ok");
 
     const [replaced, current] = await fitsOf(loman.id);
     expect(replaced?.supersededAt).toEqual(done);
@@ -269,38 +255,40 @@ describe("refitOldPromptFits", () => {
     const biffHeld = await heldTransaction(db, (tx) =>
       tx.select().from(companies).where(eq(companies.id, biff.id)).for("update"),
     );
-    const refitting = refitOldPromptFits(db, V3, later);
-    await lockWaits(db, 1, refitting);
-    await db.transaction((tx) =>
-      enqueueFit(tx, loman.id, mail, later, { priority: 30, expedite: false, trigger: "first" }),
-    );
-    const [job] = await claimFit(later);
-    if (!job) throw new Error("fit job not claimed");
-    let jobLocked = () => {};
-    const locked = new Promise<void>((resolve) => {
-      jobLocked = resolve;
-    });
     let release = () => {};
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const completing = complete(
-      db,
-      job.id,
-      job.leaseToken,
-      V3_RESULT,
-      async (tx, applied, now) => {
-        jobLocked();
-        await gate;
-        await applierOf("qualify_fit")(tx, applied, now);
-      },
-      { now: later },
-    );
-    await locked;
-    biffHeld.release();
-    await biffHeld.done;
-    await lockWaits(db, 1, refitting);
-    release();
+    let refitting: Promise<number> | undefined;
+    let completing: Promise<unknown> | undefined;
+    try {
+      refitting = refitOldPromptFits(db, V3, later);
+      await lockWaits(db, 1, refitting);
+      await db.transaction((tx) =>
+        enqueueFit(tx, loman.id, mail, later, { priority: 30, expedite: false, trigger: "first" }),
+      );
+      const [job] = await claimFit(later);
+      if (!job) throw new Error("fit job not claimed");
+      let jobLocked = () => {};
+      const locked = new Promise<void>((resolve) => {
+        jobLocked = resolve;
+      });
+      completing = completeJob(db, job, V3_RESULT, {
+        now: later,
+        beforeApply: async () => {
+          jobLocked();
+          await gate;
+        },
+      });
+      await untilApplying(locked, completing);
+      biffHeld.release();
+      await biffHeld.done;
+      await lockWaits(db, 1, refitting);
+    } finally {
+      biffHeld.release();
+      release();
+      await biffHeld.done.catch(() => {});
+    }
 
     expect(await completing).toBe("ok");
     expect(await refitting).toBe(1);

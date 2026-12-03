@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import {
   type FitHistoryPage,
+  FitSnapshotSchema,
   type LeadDetail,
   type Rule,
   type RuleResultCopy,
@@ -361,6 +362,22 @@ describe("fit history", () => {
     const [item] = (await history(c.id, "web")).items;
     expect(item).toMatchObject({ serviceSlug: "web", serviceName: "Service web" });
     expect(item?.rationale[0]?.citations).toHaveLength(1);
+  });
+
+  test("a v1 snapshot parses and renders in the history beside a v2 one", async () => {
+    const svc = await service("web");
+    const c = await company();
+    const v1 = { version: 1, ruleResult: RULE_RESULT, promptHash: "1111111111111111" } as const;
+    await fit(c.id, svc, at(1), { score: 61 }, v1);
+    await fit(c.id, svc, at(2), { score: 62 }, { ruleResult: RULE_RESULT });
+    const stored = await db.select({ snapshot: fits.snapshot }).from(fits).orderBy(fits.createdAt);
+    expect(stored.map((f) => FitSnapshotSchema.parse(f.snapshot).version)).toEqual([1, 2]);
+
+    const page = await history(c.id, "web");
+    expect(page.items.map((i) => i.score)).toEqual([62, 61]);
+    expect(page.items[1]).toMatchObject({ promptHash: "1111111111111111", ruleScore: 30 });
+    expect(page.items[1]?.rules).not.toBeNull();
+    expect(page.items[1]?.rationale[0]?.citations).toHaveLength(1);
   });
 
   test("a grandfathered fit has rules null and its rule score", async () => {

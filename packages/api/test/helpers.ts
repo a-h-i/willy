@@ -3,8 +3,8 @@ import {
   type BasePrompt,
   type Capability,
   type ClaimedJob,
-  type FitSnapshot,
   FitSnapshotSchema,
+  type FitSnapshotV2,
   type IdentifyRequest,
   type JobType,
   SESSION_HEADER,
@@ -21,10 +21,10 @@ import { lockCompany } from "../src/companies/lock";
 import { webOrigin } from "../src/config";
 import { createDb, type Db } from "../src/db/client";
 import { fits, services, sessions, users } from "../src/db/schema";
-import { prepareStep } from "../src/flows/steps";
 import { type IssueRecorder, noIssues } from "../src/issues/record";
 import { type AfterCommit, type AppliedJob, appliers, runAfterCommit } from "../src/jobs/appliers";
-import { claimLeases, complete, type DbOrTx, type Tx } from "../src/jobs/queue";
+import { completeLeased } from "../src/jobs/complete-leased";
+import { claimLeases, type DbOrTx, type Tx } from "../src/jobs/queue";
 import type { ObjectStore } from "../src/storage/store";
 import { openSession } from "../src/workers/sessions";
 
@@ -38,9 +38,9 @@ export const QUALIFY_PROMPT: BasePrompt = {
   template: "Score {{company}} for {{service}}.",
 };
 
-/** An identify body for a worker with every lane, the qualify prompt and one lane off. */
+/** An identify body for a worker with every lane and one lane off, reporting no prompts. */
 export const IDENTIFY: IdentifyRequest = {
-  protocolVersion: 1,
+  protocolVersion: 2,
   buildVersion: "0.1.0",
   instance: "salesman-box:4242",
   capabilities: [
@@ -61,7 +61,7 @@ export const IDENTIFY: IdentifyRequest = {
     { lane: "remote_llm", limit: 0, capabilities: [] },
     { lane: "metered_api", limit: 4, capabilities: ["cred:github"] },
   ],
-  prompts: [QUALIFY_PROMPT],
+  prompts: [],
 };
 
 /** A debug-level logger and the records written to it. */
@@ -83,30 +83,39 @@ export function applierOf(
     appliers[type](tx, job, now, { logger, issues, afterCommit: (fn) => committed.push(fn) });
 }
 
-/** Completes a leased job with its type's applier, after `prepareStep` as the route does, and runs the applier's after-commit work once it committed. */
+/** Completes a leased job as the route does, through `completeLeased` with its type's applier, after `beforeApply` inside the transaction, and runs the applier's after-commit work once it committed. */
 export async function completeJob(
   db: Db,
   job: { id: string; type: string; leaseToken: string },
   result: unknown,
-  opts: { now: Date; logger?: Logger; issues?: IssueRecorder },
+  opts: {
+    now: Date;
+    logger?: Logger;
+    issues?: IssueRecorder;
+    beforeApply?: (tx: Tx) => Promise<void>;
+  },
 ) {
   const logger = opts.logger ?? silentLogger;
   const committed: AfterCommit[] = [];
   const applier = applierOf(job.type as JobType, logger, opts.issues, committed);
-  const prepared = await prepareStep(db, job.id, result);
-  const apply = (tx: Tx, done: AppliedJob, now: Date) => applier(tx, { ...done, prepared }, now);
-  const outcome = await complete(db, job.id, job.leaseToken, result, apply, { now: opts.now });
+  const apply = async (tx: Tx, done: AppliedJob, now: Date) => {
+    await opts.beforeApply?.(tx);
+    await applier(tx, done, now);
+  };
+  const outcome = await completeLeased(db, job.id, job.leaseToken, result, apply, {
+    now: opts.now,
+  });
   if (outcome === "ok") await runAfterCommit(committed, logger);
   return outcome;
 }
 
 type FitInsert = typeof fits.$inferInsert;
 
-/** Inserts a fit with fixture defaults and a valid snapshot of its service as stored now; `snapshot` overrides snapshot fields. */
+/** Inserts a fit with fixture defaults and a valid version 2 snapshot of its service as stored now; `snapshot` overrides snapshot fields, and `version: 1` writes a 6a snapshot without the options and prompt. */
 export async function insertFit(
   db: DbOrTx,
   values: Partial<Omit<FitInsert, "snapshot">> & Pick<FitInsert, "companyId" | "serviceId">,
-  snapshot: Partial<FitSnapshot> = {},
+  snapshot: Partial<Omit<FitSnapshotV2, "version">> & { version?: 1 | 2 } = {},
 ) {
   const [service] = await db.select().from(services).where(eq(services.id, values.serviceId));
   if (!service) throw new Error(`service ${values.serviceId} not found`);
@@ -125,7 +134,7 @@ export async function insertFit(
   const { slug, name, pitch, priceNotes, targetSignals, disqualifiers } = service;
   const { priorityWeight, active, rules, llmThreshold } = service;
   const full = FitSnapshotSchema.parse({
-    version: 1,
+    version: 2,
     trigger: "first",
     jobId: null,
     service: {
@@ -134,10 +143,16 @@ export async function insertFit(
     },
     dossier: null,
     ruleResult: null,
-    llm: { provider: fit.provider, model: fit.model, fragments: fit.fragments },
+    llm: {
+      provider: fit.provider,
+      model: fit.model,
+      fragments: fit.fragments,
+      options: { temperature: 0, numCtx: 16384 },
+    },
     lane: "local_llm",
     promptVersion: fit.promptVersion,
     promptHash: "0000000000000000",
+    prompt: { system: "You judge.", user: "# Service", sha256: "0".repeat(64) },
     workerBuild: "0.1.0",
     apiBuild: "0.1.0",
     flagged: [],
@@ -334,6 +349,16 @@ export async function heldTransaction(
   });
   await Promise.race([holding, done]);
   return { release, done };
+}
+
+/** Waits for `applying`; fails at once with the outcome when `completing` settles first. */
+export async function untilApplying(applying: Promise<void>, completing: Promise<unknown>) {
+  await Promise.race([
+    applying,
+    completing.then((outcome) => {
+      throw new Error(`completion ended before the applier: ${JSON.stringify(outcome)}`);
+    }),
+  ]);
 }
 
 /** Runs `act` while another transaction holds `lockCompany` on the company; fails unless `act` settles within 2 000 ms. */

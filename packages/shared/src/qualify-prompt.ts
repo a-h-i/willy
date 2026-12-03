@@ -1,5 +1,11 @@
 import type { z } from "zod";
-import { type DossierPage, type DossierSignal, dossierRefs, fitOutputSchemaV3 } from "./fits";
+import {
+  type DossierPage,
+  type DossierSignal,
+  dossierRefs,
+  type FitOutputV3,
+  fitOutputSchemaV3,
+} from "./fits";
 import type { QualifyFitPayload } from "./jobs";
 import {
   type BasePrompt,
@@ -219,6 +225,6 @@ export function buildQualifyPrompt(
   return { system, user };
 }
 
-export function qualifyOutputSchema(payload: QualifyFitPayload): z.ZodType {
+export function qualifyOutputSchema(payload: QualifyFitPayload): z.ZodType<FitOutputV3> {
   return fitOutputSchemaV3(dossierRefs(payload.dossier), payload.service.targetSignals.length);
 }

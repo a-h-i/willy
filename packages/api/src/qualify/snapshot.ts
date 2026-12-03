@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
 import {
-  type BasePrompt,
   type FitGate,
-  type FitSnapshot,
+  type FitSnapshotV2,
   flaggableKeys,
   GRANDFATHERED,
   type QualifyFitPayload,
-  type QualifyFitResult,
+  qualifyRecipe,
 } from "@willy/shared";
+import type { PreparedFit } from "./prepare";
 
 interface Cites {
   citationKeys: string[];
@@ -23,32 +23,32 @@ export function laneOfProvider(provider: string): "local_llm" | "remote_llm" {
   return provider === "ollama" ? "local_llm" : "remote_llm";
 }
 
-/** The snapshot of a fit landing from a qualify_fit job; throws when the session reported no qualify prompt. */
+/** The snapshot of a fit landing from a qualify_fit job, with the lease's model and the exact prompt it was sent. */
 export function buildSnapshot(input: {
   payload: QualifyFitPayload;
-  result: QualifyFitResult;
+  prepared: PreparedFit;
   jobId: string;
   gate: FitGate;
-  session: { prompts: BasePrompt[]; buildVersion: string };
+  session: { buildVersion: string };
   flags: Set<string>;
   fit: { rationale: Cites[]; disqualifiers: Cites[]; ratings: Cites[] | null };
   apiBuild: string;
-}): FitSnapshot {
-  const { payload, result, gate, session } = input;
-  const prompt = session.prompts.find((p) => p.task === "qualify");
-  if (!prompt) throw new Error(`job ${input.jobId}: its worker session reported no qualify prompt`);
+}): FitSnapshotV2 {
+  const { payload, prepared, gate } = input;
+  const { provider, model, fragments, options, promptVersion } = prepared.llm;
   return {
-    version: 1,
+    version: 2,
     trigger: payload.trigger ?? GRANDFATHERED,
     jobId: input.jobId,
     service: gate.service,
     dossier: payload.dossier,
     ruleResult: gate.ruleResult,
-    llm: { provider: result.provider, model: result.model, fragments: result.fragments },
-    lane: laneOfProvider(result.provider),
-    promptVersion: result.promptVersion,
-    promptHash: promptHashOf(prompt.template),
-    workerBuild: session.buildVersion,
+    llm: { provider, model, fragments, options },
+    lane: laneOfProvider(provider),
+    promptVersion,
+    promptHash: promptHashOf(qualifyRecipe().template),
+    prompt: prepared.prompt,
+    workerBuild: input.session.buildVersion,
     apiBuild: input.apiBuild,
     flagged: flaggableKeys(input.fit, gate.ruleResult).filter((k) => input.flags.has(k)),
   };

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { DossierSchema } from "./fits";
+import { LlmOptionsSchema } from "./llm";
 import { RuleMatchSchema, RuleMissSchema, RuleSchema } from "./rules";
 import type { Service } from "./services";
 
@@ -61,8 +62,8 @@ export const FitGateSchema = z.object({
 });
 export type FitGate = z.infer<typeof FitGateSchema>;
 
-/** Everything a fit was made from, stored with it and never changed. */
-export const FitSnapshotSchema = z.object({
+/** A fit's snapshot as 6a wrote it, from the base prompt its worker reported. */
+export const FitSnapshotV1Schema = z.object({
   version: z.literal(1),
   trigger: FitTriggerSchema,
   jobId: z.uuid().nullable(),
@@ -77,6 +78,26 @@ export const FitSnapshotSchema = z.object({
   apiBuild: z.string(),
   flagged: z.array(z.string()),
 });
+export type FitSnapshotV1 = z.infer<typeof FitSnapshotV1Schema>;
+
+/** A fit's snapshot with the model options and the exact prompt the API handed out. */
+export const FitSnapshotV2Schema = FitSnapshotV1Schema.extend({
+  version: z.literal(2),
+  llm: z.object({
+    provider: z.string(),
+    model: z.string(),
+    fragments: z.array(z.string()),
+    options: LlmOptionsSchema,
+  }),
+  prompt: z.object({ system: z.string(), user: z.string(), sha256: z.string() }),
+});
+export type FitSnapshotV2 = z.infer<typeof FitSnapshotV2Schema>;
+
+/** Everything a fit was made from, stored with it and never changed. */
+export const FitSnapshotSchema = z.discriminatedUnion("version", [
+  FitSnapshotV1Schema,
+  FitSnapshotV2Schema,
+]);
 export type FitSnapshot = z.infer<typeof FitSnapshotSchema>;
 
 interface Cites {

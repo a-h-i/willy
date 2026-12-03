@@ -62,7 +62,7 @@ const outcome = await runWorker(config, {
   logger,
   signal: ctl.signal,
   handlers: qualifyHandlers,
-  prompts: basePromptsFor(qualifyHandlers),
+  prompts: basePromptsFor(),
   extraCapabilities: [
     ...tools.capabilities,
     ...llm.capabilities,

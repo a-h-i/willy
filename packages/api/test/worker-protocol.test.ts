@@ -286,20 +286,40 @@ describe("POST /workers/session/{id}/claim", () => {
     }
   });
 
-  test("qualify_fit is leased only by a claim whose want holds the resolved model, on a session that identified the prompt", async () => {
+  test("a fit completion whose prompt changed in the lease is 409 lease_lost and the fit is queued again without using an attempt", async () => {
+    const { app, db } = await setup();
+    const { token } = await createWorkerToken(db, "loman");
+    const { id } = await fit(db, T);
+    const session = await identify(app, token, [MODEL, "job:qualify_fit"]);
+    const [job] = await claimed(
+      await claim(app, token, session, { want: [MODEL, "job:qualify_fit"] }),
+    );
+    if (!job) throw new Error("fit not leased");
+    await db.update(jobs).set({ leasePromptSha256: null }).where(eq(jobs.id, id));
+
+    const output = { rationale: [{ text: "Sells.", citations: [] }], disqualifiers: [], score: 50 };
+    const res = await send(app, `/jobs/${id}/complete`, token, {
+      body: { leaseToken: job.leaseToken, result: { output } },
+      session,
+    });
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "lease_lost" });
+    expect(await jobRow(db, id)).toMatchObject({ status: "queued", attempts: 0 });
+  });
+
+  test("qualify_fit is leased only by a claim whose want holds the resolved model, whatever prompts the session reported", async () => {
     const { app, db } = await setup();
     const { token } = await createWorkerToken(db, "loman");
     const { id } = await fit(db, T);
     const caps = ["net", MODEL, "job:qualify_fit"];
-    const withOnly = await identify(app, token, caps, { prompts: [QUALIFY_PROMPT] });
+    const withOnly = await identify(app, token, caps);
     const noPrompt = await identify(app, token, caps);
-    const both = await identify(app, token, caps, { prompts: [QUALIFY_PROMPT] });
 
     const modelInWith = { want: ["net"], with: [MODEL, "job:qualify_fit"] };
     const modelInWant = { want: [MODEL], with: ["job:qualify_fit"] };
     expect(await claimed(await claim(app, token, withOnly, modelInWith))).toEqual([]);
-    expect(await claimed(await claim(app, token, noPrompt, modelInWant))).toEqual([]);
-    const got = await claimed(await claim(app, token, both, modelInWant));
+    const got = await claimed(await claim(app, token, noPrompt, modelInWant));
     expect(got.map((j) => j.id)).toEqual([id]);
     expect(got[0]?.llm).toMatchObject({ provider: "ollama", model: "qwen3:32b" });
   });
@@ -524,7 +544,7 @@ describe("tokens and sessions", () => {
         id: first,
         instance: "box:1",
         buildVersion: IDENTIFY.buildVersion,
-        protocolVersion: 1,
+        protocolVersion: 2,
         createdAt: new Date(T.getTime() + 121_000).toISOString(),
         lastHeartbeatAt: new Date(T.getTime() + 121_000).toISOString(),
         lanes: [],

@@ -36,7 +36,7 @@ const session = (
   id: `7a2d3c1f-2e7b-4b8f-8b66-1e1d3a5c9b${String(++seq).padStart(2, "0")}`,
   instance: "loman-host:4242",
   buildVersion: "0.1.0",
-  protocolVersion: 1,
+  protocolVersion: 2,
   createdAt: "2026-01-01T00:00:00.000Z",
   lastHeartbeatAt: ago(30_000),
   lanes: [{ lane: "deterministic", limit: 10, capabilities: ["browser"] }] as Lane[],
@@ -183,13 +183,14 @@ describe("worker card accordion", () => {
     expect(screen.getByText("No live sessions")).toBeTruthy();
   });
 
-  test("a session with no prompts says so", async () => {
+  test("a session that reports no prompts shows no base prompts line", async () => {
     render([worker("fresh-loft")]);
     const user = userEvent.setup();
 
     await user.click(await screen.findByRole("button", { name: /^fresh-loft/ }));
 
-    expect(screen.getByText("No base prompts reported")).toBeTruthy();
+    expect(screen.getByText("loman-host:4242")).toBeTruthy();
+    expect(screen.queryByText(/base prompts/i)).toBeNull();
   });
 });
 
@@ -237,7 +238,7 @@ describe("worker sessions", () => {
           session({
             instance: "loman-host:4242",
             buildVersion: "0.3.1",
-            protocolVersion: 1,
+            protocolVersion: 2,
             createdAt: ago(2 * 3_600_000),
             lastHeartbeatAt: ago(30_000),
             running: 3,
@@ -250,7 +251,7 @@ describe("worker sessions", () => {
     expect(screen.getAllByRole("listitem", { name: /host:/ })).toHaveLength(2);
     const block = within(screen.getByRole("listitem", { name: "loman-host:4242" }));
     expect(block.getByText("build 0.3.1")).toBeTruthy();
-    expect(block.getByText("protocol v1")).toBeTruthy();
+    expect(block.getByText("protocol v2")).toBeTruthy();
     expect(block.getByText("started 2h ago")).toBeTruthy();
     expect(block.getByText("heartbeat 0m ago")).toBeTruthy();
     expect(block.getByText("3 running")).toBeTruthy();
