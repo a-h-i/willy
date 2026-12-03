@@ -16,6 +16,7 @@ import { type UnsavedReporter, useUnsavedForms } from "../../ui/unsaved";
 import { useDeleteFocus } from "../../ui/use-delete-focus";
 import { AddListSource } from "./add-list-source";
 import { Blocklist } from "./blocklist";
+import { ManualSourcePanel } from "./manual-source";
 import { hours, SourceForm } from "./source-form";
 
 const TICK_MS = 5000;
@@ -140,6 +141,7 @@ export function SourcesSection({ onUnsavedChange }: { onUnsavedChange?: UnsavedR
                   {pendingText(s.pendingRun)}
                 </span>
               }
+              toggleLabel={s.kind === "manual" ? "Open" : undefined}
               open={editingId === s.id}
               onOpenChange={(open) => setEditingId(open ? s.id : null)}
               actions={
@@ -168,7 +170,13 @@ export function SourcesSection({ onUnsavedChange }: { onUnsavedChange?: UnsavedR
                 )
               }
             >
-              {s.kind === "manual" ? undefined : (
+              {s.kind === "manual" ? (
+                <ManualSourcePanel
+                  source={s}
+                  onAdded={refresh}
+                  onUnsavedChange={markUnsaved(s.id)}
+                />
+              ) : (
                 <SourceForm
                   source={s}
                   onClose={() => setEditingId(null)}
