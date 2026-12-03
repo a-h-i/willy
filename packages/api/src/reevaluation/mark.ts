@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import { reevaluations } from "../db/schema";
 import type { Tx } from "../jobs/queue";
 
-/** Asks for one more re-evaluation pass of the company; `evidence` raises its evidence time to `now`, `merge` asks the pass to merge facts and posts; logged at debug to `logger`. */
+/** Asks for one more re-evaluation pass of the company; `evidence` raises its evidence time to `now`, `merge` asks the pass to merge facts, posts and contacts; logged at debug to `logger`. */
 export async function requestReevaluation(
   tx: Tx,
   companyId: string,

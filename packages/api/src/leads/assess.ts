@@ -28,6 +28,7 @@ import {
 } from "../db/schema";
 import type { DbOrTx } from "../jobs/queue";
 import { getRankingWeights } from "../settings/repo";
+import { isProspect } from "./prospect";
 import {
   citedSignalKeys,
   type FitRow,
@@ -337,4 +338,67 @@ export async function assessCompany(
     topServiceId: a.topFit?.serviceId ?? null,
     why: a.topFit ? whyOf(a.topFit.rationale) : null,
   };
+}
+
+/** An active service whose current fit counts in ranking and reaches the ranking cutoff. */
+export interface PassingService {
+  serviceId: string;
+  slug: string;
+  name: string;
+  fitId: string;
+  fitScore: number;
+  adjustedScore: number;
+}
+
+/** Each company's passing services, best adjusted score first, with its facts; no passing service for a lead that is not a prospect. */
+export async function passingWithFacts(
+  db: DbOrTx,
+  companyIds: string[],
+  now: Date,
+): Promise<Map<string, { passing: PassingService[]; facts: CompanyFacts }>> {
+  const out = new Map<string, { passing: PassingService[]; facts: CompanyFacts }>();
+  if (companyIds.length === 0) return out;
+  const [weights, catalog, list, prospects] = await Promise.all([
+    getRankingWeights(db),
+    db.select().from(services),
+    loadCompanies(db, companyIds),
+    db
+      .select({ companyId: leads.companyId })
+      .from(leads)
+      .where(and(inArray(leads.companyId, companyIds), isProspect)),
+  ]);
+  const prospectIds = new Set(prospects.map((p) => p.companyId));
+  const serviceOf = new Map(catalog.map((s) => [s.id, s]));
+  for (const data of list) {
+    const passing: PassingService[] = [];
+    if (prospectIds.has(data.id)) {
+      for (const state of assess(data, catalog, weights, now).fitStates) {
+        const service = serviceOf.get(state.serviceId);
+        const fit = data.fits.find((f) => f.serviceId === state.serviceId);
+        if (!service?.active || !fit || !state.ranks) continue;
+        if (state.adjustedScore < weights.qualifyCutoff) continue;
+        passing.push({
+          serviceId: service.id,
+          slug: service.slug,
+          name: service.name,
+          fitId: fit.id,
+          fitScore: fit.score,
+          adjustedScore: state.adjustedScore,
+        });
+      }
+      passing.sort((a, b) => b.adjustedScore - a.adjustedScore || a.slug.localeCompare(b.slug));
+    }
+    out.set(data.id, { passing, facts: data.facts });
+  }
+  return out;
+}
+
+/** Each company's passing services, best adjusted score first; empty for a lead that is not a prospect. */
+export async function passingServices(
+  db: DbOrTx,
+  companyIds: string[],
+  now: Date,
+): Promise<Map<string, PassingService[]>> {
+  const found = await passingWithFacts(db, companyIds, now);
+  return new Map([...found].map(([id, { passing }]) => [id, passing]));
 }

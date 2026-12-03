@@ -21,7 +21,8 @@
     "nats:up": "bun scripts/nats.ts",
     "user:password": "bun packages/api/src/cli/user-password.ts",
     "fits:check": "bun packages/api/src/cli/fits-check.ts",
-    "m6:backfill": "bun packages/api/src/cli/m6-backfill.ts"
+    "m6:backfill": "bun packages/api/src/cli/m6-backfill.ts",
+    "contacts:backfill": "bun packages/api/src/cli/contacts-backfill.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",

@@ -14,6 +14,9 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 - **Ready**: a lead with a fit at or above the ranking cutoff, kept in rank order on the board.
 - **Transition**: one change of a lead's status, recorded with who made it, when, and for `contacted` and `won` which services.
 - **Entry**: something logged on a lead by a team member, optionally with attachments.
+- **Contact**: a person at a company: name, title, roles, email and the URLs where they were found.
+- **Contact role**: the kind of person a draft is for: founder, executive, technical, sales, product, other.
+- **Proposed addressee**: the contact willy suggests for a role and service; any contact may be chosen.
 
 ## Assessment
 

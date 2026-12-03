@@ -4,6 +4,8 @@ import type {
   CloudArea,
   CloudProvider,
   ContactRole,
+  ContactUrl,
+  EmailSource,
   EnrichStep,
   Factor,
   Filters,
@@ -315,6 +317,38 @@ export const companies = pgTable(
     mergeSeq: integer("merge_seq").notNull().default(0),
   },
   (t) => [index("companies_source_run_id_idx").on(t.sourceRunId)],
+);
+
+export const contacts = pgTable(
+  "contacts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    nameKey: text("name_key").notNull(),
+    title: text("title"),
+    roleKinds: text("role_kinds")
+      .array()
+      .$type<ContactRole[]>()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    email: text("email"),
+    emailSource: text("email_source").$type<EmailSource>(),
+    knownPersonally: boolean("known_personally").notNull().default(false),
+    urls: jsonb("urls").$type<ContactUrl[]>().notNull().default([]),
+    /** Scalar fields a person set; the merge never overwrites them. */
+    userFields: text("user_fields").array().notNull().default(sql`'{}'::text[]`),
+    hiddenAt: timestamptzMs("hidden_at"),
+    hiddenBy: uuid("hidden_by").references(() => users.id),
+    createdAt: timestamptzMs("created_at").notNull(),
+    updatedAt: timestamptzMs("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("contacts_company_name_key_idx").on(t.companyId, t.nameKey),
+    check("contacts_hidden_by_whom", sql`(${t.hiddenAt} IS NULL) = (${t.hiddenBy} IS NULL)`),
+  ],
 );
 
 export const companySources = pgTable(

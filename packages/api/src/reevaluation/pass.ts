@@ -1,10 +1,12 @@
 import { type FlowIssueKind, POSTS_NODES } from "@willy/shared";
 import { and, eq, isNotNull, isNull, lt, sql } from "drizzle-orm";
+import { mergeContacts } from "../contacts/merge";
 import { companies, fits, leads, reevaluations, signalFirstSeen, signals } from "../db/schema";
 import { mergeFacts } from "../flows/facts";
 import { followUp } from "../flows/follow-up";
 import { stampLanded } from "../flows/merge";
 import { mergePosts } from "../flows/posts";
+import { errorMessage } from "../issues/record";
 import type { ApplyContext } from "../jobs/after-commit";
 import type { Tx } from "../jobs/queue";
 import { isProspect } from "../leads/prospect";
@@ -18,7 +20,7 @@ export interface PassSteps {
 
 const MERGE_FAILED: FlowIssueKind = "merge_failed";
 
-/** Merges facts, then posts with their stamp at the newest posts landing, each in its own savepoint; a failing merge records one Issue and the pass goes on. */
+/** Merges facts, then posts with their stamp at the newest posts landing, then contacts from the merged facts (its error stripped to the cause's message, so no query values are logged), each in its own savepoint; a failing merge records one Issue and the pass goes on. */
 export const PASS_STEPS: PassSteps = {
   async merge(tx, companyId, now, ctx) {
     const [company] = await tx
@@ -43,6 +45,18 @@ export const PASS_STEPS: PassSteps = {
       async (sp, spCtx) => {
         await mergePosts(sp, company, now, spCtx);
         await stampLanded(sp, company.id, "posts", POSTS_NODES);
+      },
+      MERGE_FAILED,
+    );
+    await followUp(
+      tx,
+      ctx,
+      { domain, merge: "contacts" },
+      async (sp) => {
+        const merged = await mergeContacts(sp, company.id, now).catch((err: unknown) => {
+          throw new Error(errorMessage(err));
+        });
+        ctx.logger.debug({ companyId, ...merged }, "contacts merged");
       },
       MERGE_FAILED,
     );

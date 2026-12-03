@@ -10,6 +10,7 @@ import { newSetupCode } from "./auth/setup-code";
 import { type SignInThrottle, signInThrottle } from "./auth/throttle";
 import { companyRoutes } from "./companies/routes";
 import { allowedHosts, webOrigin as configuredWebOrigin, type NatsConfig } from "./config";
+import { contactRoutes } from "./contacts/routes";
 import type { Db } from "./db/client";
 import { entryRoutes } from "./entries/routes";
 import { hostGuard, isWorkerRoute } from "./host-guard";
@@ -168,6 +169,7 @@ export function createApp({
     .route("/", serviceRoutes(db, now))
     .route("/", offerRoutes(db, now))
     .route("/", leadRoutes(db, now, { issues }))
+    .route("/", contactRoutes(db, now))
     .route("/", entryRoutes(db, now, { storage, issues }))
     .route("/", settingsRoutes(db, now))
     .route("/", sourceRoutes(db, now))
