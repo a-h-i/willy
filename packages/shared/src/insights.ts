@@ -64,3 +64,26 @@ export const InsightsSchema = z.object({
   services: ServicesSectionSchema,
 });
 export type Insights = z.infer<typeof InsightsSchema>;
+
+/** The fewest base leads with a feature for Signals to show its row. */
+export const FEATURE_MIN_LEADS = 3;
+
+export const SignalRowSchema = z.object({
+  feature: z.string(),
+  leads: z.number().int(),
+  replied: z.number().int(),
+  won: z.number().int(),
+  leadsWithout: z.number().int(),
+  repliedWithout: z.number().int(),
+  wonWithout: z.number().int(),
+  replyDeltaPts: z.number().nullable(),
+  winDeltaPts: z.number().nullable(),
+});
+export type SignalRow = z.infer<typeof SignalRowSchema>;
+
+export const SignalsSectionSchema = z.object({
+  rows: z.array(SignalRowSchema),
+  base: z.number().int(),
+  withoutEvidence: z.number().int(),
+});
+export type SignalsSection = z.infer<typeof SignalsSectionSchema>;

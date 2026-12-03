@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { InsightsSchema } from "@willy/shared";
+import { InsightsSchema, SignalsSectionSchema } from "@willy/shared";
 import type { Db } from "../src/db/client";
 import { testApp } from "./helpers";
-import { move, seedLead, seedService, seedSource } from "./insights-fixtures";
+import { move, seedLead, seedService, seedSignal, seedSource } from "./insights-fixtures";
 
 const NOW = new Date("2026-12-20T12:00:00Z");
 const DAY_MS = 86_400_000;
@@ -71,5 +71,43 @@ describe("GET /insights", () => {
     const res = await app.request("/insights?period=7d");
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({ error: "invalid_request" });
+  });
+});
+
+describe("GET /insights/signals", () => {
+  async function seedPitched(serviceIds: string[]) {
+    for (const [i, serviceId] of serviceIds.entries()) {
+      const id = await seedLead(db, { domain: `lead-${i}.example`, admittedAt: ago(60) });
+      await move(db, id, "contacted", ago(10), { services: [serviceId] });
+      await seedSignal(db, id, { type: "hosting", value: { provider: "AWS" } }, ago(20));
+    }
+  }
+
+  test("GET /insights/signals without a service reads All", async () => {
+    const audit = await seedService(db, "audit", "Audit");
+    const build = await seedService(db, "build", "Build");
+    await seedPitched([audit, audit, audit, build]);
+    const res = await app.request("/insights/signals");
+    expect(res.status).toBe(200);
+    const body = SignalsSectionSchema.parse(await res.json());
+    expect(body.base).toBe(4);
+    expect(body.rows.map((r) => [r.feature, r.leads])).toEqual([["hosting:aws", 4]]);
+    const filtered = await app.request("/insights/signals?period=30d&service=audit");
+    expect(filtered.status).toBe(200);
+    expect(SignalsSectionSchema.parse(await filtered.json()).base).toBe(3);
+  });
+
+  test("an unknown service is not_found", async () => {
+    const res = await app.request("/insights/signals?service=nope");
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: "not_found" });
+  });
+
+  test("a malformed service or period is invalid_request", async () => {
+    for (const query of ["service=Not%20a%20slug", "period=7d"]) {
+      const res = await app.request(`/insights/signals?${query}`);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ error: "invalid_request" });
+    }
   });
 });
