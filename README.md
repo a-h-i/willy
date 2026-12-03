@@ -8,7 +8,7 @@ A dashboard and an API drive pull-based workers that do the jobs, here or on oth
 ## Prerequisites
 
 - [mise](https://mise.jdx.dev) (installs the pinned Bun version)
-- Docker (runs Postgres 19 and the object store; the API needs Postgres 18 or later)
+- Docker (runs Postgres 19 with pgvector and the object store; the API needs Postgres 18 or later with the `vector` extension available)
 
 ## Run
 
@@ -37,6 +37,8 @@ To browse without running jobs (and without loading a local LLM), start only Pos
 
 The API applies its database migrations when it starts. To upgrade, stop the old API before you start the new one: an old API still serving while the migration runs can write what the new schema no longer expects, and two APIs starting together run the same migration twice. Workers can keep running while the API is replaced. Restart the background worker with the API so both run the same build.
 
+A migration runs `CREATE EXTENSION vector` (pgvector). The bundled Postgres image has it and its role is a superuser; on any other Postgres, install pgvector and run the API as a role allowed to create the extension, or create it once as a superuser (`CREATE EXTENSION vector;` in the willy database) before the upgrade. Industry tags need a worker started with `WILLY_WORKER_EMBED=1`, which downloads a model on first use (see Industries). Companies that existed before the upgrade are re-crawled and looked up by a daily scheduler step, 200 a day at backfill priority, until none are left; nothing needs to be run.
+
 ## Configuration
 
 The worker reads these environment variables:
@@ -56,6 +58,8 @@ The worker reads these environment variables:
 | `WILLY_TAVILY_RPM`, `WILLY_TAVILY_RPD`    | no limit                 | Tavily searches this worker starts at most per minute and per day (until local midnight)            |
 | `WILLY_GEMINI_API_TOKEN`                  | unset                    | Gemini API key; the worker runs the remote facts model steps only when it is set                    |
 | `WILLY_GEMINI_RPM`, `WILLY_GEMINI_RPD`    | no limit                 | Gemini calls this worker starts at most per minute and per day (until midnight Pacific)             |
+| `WILLY_WORKER_EMBED`                      | unset                    | `1` loads the embedding model and offers `embed_texts` jobs (see Industries)                        |
+| `WILLY_WORKER_CACHE_DIR`                  | `$XDG_CACHE_HOME/willy`  | Where the embedding model is stored (`~/.cache/willy` when `XDG_CACHE_HOME` is unset)               |
 | `WILLY_LOG_LEVEL`                         | `info`                   | `error`, `warn`, `info` or `debug`; `debug` logs every claim, heartbeat and result                  |
 | `WILLY_LOG_FORMAT`                        | JSON                     | `pretty` prints one readable line per record                                                        |
 
@@ -202,6 +206,20 @@ Sources find companies; enrichers then fill in their signals (DNS, HTTP, pages, 
 - `WILLY_GITHUB_TOKEN` (optional): a free GitHub personal access token with no scopes (public data only). Set it where the worker runs to enable the github step; without it those jobs stay queued.
 - `WILLY_LIVE_TESTS=1 mise exec -- bun run test` (the mise tools must be on `PATH`) also runs opt-in smoke tests against the real tools and sites (the github one needs the token).
 - Politeness: the crawler sends an honest User-Agent, obeys `robots.txt`, fetches at most 10 pages per company and makes at most 1 request per second per host.
+
+## Tender and cloud sources
+
+Besides `yc`, `hn` and `list`, three sources read public procurement notices: `ted` (EU Tenders Electronic Daily, for the countries you pick; seeded as "TED (RO, GR, IE)"), `uk_fts` (UK Find a Tender) and `uk_cf` (UK Contracts Finder). Each is seeded disabled with a default selection of IT CPV codes, the roles `buyer` and `winner` and keywords in English, Romanian and Greek; Settings, Sources edits the selection (roles, CPV codes, keywords, and countries for TED). A notice's buyer or winner becomes a company when its website resolves to a registrable domain; a notice whose party has no domain, or only a website on a domain many public bodies share (a government portal, for example), is dropped and counted under the run's drop reasons (`no_domain`, `shared_host`). Each notice kept becomes a `tender` signal on the company: its source, notice, role, title, value, deadline and CPV codes.
+
+willy also checks every company's addresses against the published IP ranges of AWS, Azure and Google Cloud. A match adds a `cloud_host` signal with the provider, region, area (`EU`, `UK`, `US`, `GCC`, `edge` or `other`) and host. The worker job `cloud_ranges` downloads each provider's file; the scheduler queues a refresh for a provider unchecked for 7 days (a failed one retries after a day), and companies whose hosts moved into or out of a range are re-marked.
+
+The job types are `source_run`, `enrich_dns`, `enrich_http`, `enrich_pages`, `enrich_subdomains`, `enrich_jobs`, `enrich_github`, `qualify_fit`, `wikidata_lookup`, `search_tavily`, `llm_extract`, `feed_fetch`, `hn_search`, `cloud_ranges`, `embed_texts` and `ping`.
+
+## Industries
+
+Settings, Industries holds your industry anchors: a label and a short description each. A company's keywords come from its pages' metadata, the facts model, Wikidata, tender notices (a buyer's activity, else its CPV labels; a winner's CPV labels) and source tags. Keywords and anchors are embedded, and a company is tagged with the anchors its keywords match closely enough, at most three, shown as chips on the Lead page with the keyword each came from. Editing an anchor moves the tags of live leads; a past fit card keeps the tags it was made with. Archiving an anchor removes its tags. A service rule can test `company.industries`; an anchor a rule names cannot be archived until the rule is changed, and the refusal names the service and the rule.
+
+Embedding runs on a worker started with `WILLY_WORKER_EMBED=1` (`bun run dev` passes the variable on to its local worker; set it in the shell first). The model is `minishlab/potion-multilingual-128M`, fetched from Hugging Face on first use into `WILLY_WORKER_CACHE_DIR`, checked against pinned hashes and reused after that. The download is about 531 MB and plan for about 1.25 GB of memory on that worker (the 512 MB model table and the parsed tokenizer). Without such a worker, `embed_texts` jobs stay queued and no company is tagged.
 
 ## Company facts and posts
 
