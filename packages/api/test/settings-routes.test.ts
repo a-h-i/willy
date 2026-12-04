@@ -367,8 +367,28 @@ describe("settings routes", () => {
     const res = await send("GET", "/settings/llm/models");
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual([
-      { provider: "ollama", model: "qwen3:32b" },
-      { provider: "openai", model: "deepseek-chat" },
+      { provider: "ollama", model: "qwen3:32b", search: false },
+      { provider: "openai", model: "deepseek-chat", search: false },
+    ]);
+  });
+
+  test("offered models fold the search capability into a flag", async () => {
+    const live = (await createWorkerToken(db, "live")).id;
+    await sessionFor(db, live, ["llm:openai:deepseek-flash", "llm:openai:deepseek-flash:search"]);
+
+    const res = await send("GET", "/settings/llm/models");
+    expect(await res.json()).toEqual([
+      { provider: "openai", model: "deepseek-flash", search: true },
+    ]);
+  });
+
+  test("an ollama tag named search stays a model", async () => {
+    const live = (await createWorkerToken(db, "live")).id;
+    await sessionFor(db, live, ["llm:ollama:qwen3:search"]);
+
+    const res = await send("GET", "/settings/llm/models");
+    expect(await res.json()).toEqual([
+      { provider: "ollama", model: "qwen3:search", search: false },
     ]);
   });
 

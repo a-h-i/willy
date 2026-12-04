@@ -1,13 +1,19 @@
-import { type Capability, truncate } from "@willy/shared";
+import { type Capability, parseBrief, type ResearchUsage, truncate } from "@willy/shared";
 import { z } from "zod";
 import type { Cooldowns } from "../cooldowns";
 import { createLimiter, type Limiter, nextMidnightUtc } from "../net/limits";
 import { CapabilityUnavailable, QuotaExhausted } from "../quota";
-import { LlmOutputError, type LlmProvider } from "./provider";
+import { LlmOutputError, type LlmProvider, type ResearchAnswer } from "./provider";
 
 const QUOTA: Capability = "llm:openai";
 const TIMEOUT_MS = 300_000;
 const MAX_ERROR_TEXT = 200;
+const RESEARCH_MAX_TOKENS = 16_000;
+
+/** The models of each host that search the web with `deepseek_web_search`. */
+export const SEARCH_MODELS: Record<string, readonly string[]> = {
+  "api.deepseek.com": ["deepseek-flash"],
+};
 const JSON_INSTRUCTION = "Answer with one JSON object that matches this JSON Schema:";
 const FENCE = /^```(?:json)?\s*\n([\s\S]*?)\n?```$/;
 
@@ -26,6 +32,34 @@ interface ErrorBody {
 }
 
 const MODEL_MISSING = /\bmodel\b.*\b(not exist|not found|does not exist|doesn't exist)\b/i;
+
+interface ResearchBody {
+  choices?: { message?: { content?: unknown } }[];
+  usage?: {
+    prompt_tokens?: unknown;
+    completion_tokens?: unknown;
+    prompt_cache_hit_tokens?: unknown;
+    server_tool_use?: Record<string, unknown>;
+  };
+}
+
+const count = (value: unknown) =>
+  typeof value === "number" && Number.isInteger(value) ? value : 0;
+
+function researchUsage(usage: ResearchBody["usage"]): ResearchUsage {
+  const serverToolUse = Object.fromEntries(
+    Object.entries(usage?.server_tool_use ?? {}).flatMap(([name, n]) =>
+      typeof n === "number" && Number.isInteger(n) ? [[name, n]] : [],
+    ),
+  );
+  const cached = usage?.prompt_cache_hit_tokens;
+  return {
+    promptTokens: count(usage?.prompt_tokens),
+    completionTokens: count(usage?.completion_tokens),
+    ...(typeof cached === "number" && Number.isInteger(cached) && { cachedTokens: cached }),
+    serverToolUse,
+  };
+}
 
 const ModelsSchema = z.object({ data: z.array(z.object({ id: z.string() })) });
 
@@ -113,6 +147,9 @@ export function openaiProvider(deps: OpenAiDeps): LlmProvider {
           model: req.model,
           stream: false,
           temperature: req.options.temperature,
+          ...(req.thinking !== undefined && {
+            thinking: { type: req.thinking ? "enabled" : "disabled" },
+          }),
           response_format: { type: "json_object" },
           messages: [
             {
@@ -139,8 +176,71 @@ export function openaiProvider(deps: OpenAiDeps): LlmProvider {
     return { text, blank: text.trim() === "" && choice?.finish_reason === "stop" };
   };
 
+  /** One research completion; 5xx and timeouts are plain errors, quota answers are `QuotaExhausted`. */
+  const researchOnce = async (
+    req: Parameters<NonNullable<LlmProvider["research"]>>[0],
+  ): Promise<{ text: string; usage: ResearchUsage }> => {
+    if (deps.cooldowns.isCooling(QUOTA)) throw new QuotaExhausted(QUOTA);
+    await deps.limiter.acquire(req.signal);
+    let body: ResearchBody;
+    try {
+      const res = await doFetch(`${deps.baseUrl}/chat/completions`, {
+        method: "POST",
+        redirect: "error",
+        headers: { ...headers, "content-type": "application/json" },
+        signal: AbortSignal.any([req.signal, AbortSignal.timeout(deps.timeoutMs ?? TIMEOUT_MS)]),
+        body: JSON.stringify({
+          model: req.model,
+          stream: false,
+          max_tokens: RESEARCH_MAX_TOKENS,
+          thinking: { type: "enabled" },
+          tools: [{ type: "deepseek_web_search" }],
+          messages: [
+            { role: "system", content: req.system },
+            { role: "user", content: req.prompt },
+          ],
+        }),
+      });
+      if (res.status >= 500) {
+        const detail = ((await res.text().catch(() => "")) || "").trim();
+        throw new Error(
+          `openai research answered ${res.status}${detail ? `: ${redacted(detail)}` : ""}`,
+        );
+      }
+      if (!res.ok) return await fail(res, req.model);
+      body = (await res.json()) as ResearchBody;
+    } catch (err) {
+      if (req.signal.aborted) throw err;
+      if (err instanceof DOMException && ["TimeoutError", "AbortError"].includes(err.name)) {
+        throw new Error("openai research timed out");
+      }
+      throw err;
+    }
+    deps.cooldowns.succeeded(QUOTA);
+    const content = body.choices?.[0]?.message?.content;
+    return { text: typeof content === "string" ? content : "", usage: researchUsage(body.usage) };
+  };
+
+  const hostModels = SEARCH_MODELS[new URL(deps.baseUrl).hostname];
+  const searching: Pick<LlmProvider, "research" | "searchModels"> = hostModels
+    ? {
+        searchModels: (listed) => hostModels.filter((m) => listed.includes(m)),
+        async research(req): Promise<ResearchAnswer> {
+          const started = performance.now();
+          for (let attempt = 0; attempt < 2; attempt++) {
+            const { text, usage } = await researchOnce(req);
+            const brief = parseBrief(text);
+            if (brief.sources.length === 0) continue;
+            return { ...brief, usage, seconds: (performance.now() - started) / 1000 };
+          }
+          throw new Error("empty brief");
+        },
+      }
+    : {};
+
   return {
     name: "openai",
+    ...searching,
 
     async listModels(signal) {
       const res = await doFetch(`${deps.baseUrl}/models`, { headers, signal, redirect: "error" });

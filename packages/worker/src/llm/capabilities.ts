@@ -8,7 +8,7 @@ export interface LlmProblem {
   kind: "llm_unreachable" | "no_llm_models" | "llm_key_rejected";
 }
 
-/** One `llm:<provider>:<model>` capability per model the providers list, and the providers that were unreachable or listed no models. */
+/** One `llm:<provider>:<model>` capability per model the providers list, with `:search` beside each model that can research, and the providers that were unreachable or listed no models. */
 export async function discoverLlm(
   providers: LlmProvider[],
   signal: AbortSignal,
@@ -27,11 +27,13 @@ export async function discoverLlm(
           problem: rejected ? ("llm_key_rejected" as const) : ("llm_unreachable" as const),
         };
       }
+      const searching = new Set(provider.searchModels?.(models));
       const capabilities = models.flatMap((model) => {
         const cap = modelCapability(provider.name, model);
         if (!cap)
           log.debug({ provider: provider.name, model }, "skipping model: not a valid capability");
-        return cap ? [cap] : [];
+        if (!cap) return [];
+        return searching.has(model) ? [cap, `${cap}:search`] : [cap];
       });
       return {
         capabilities,

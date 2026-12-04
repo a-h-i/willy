@@ -32,6 +32,7 @@ export * from "./pipelines";
 export * from "./plugins";
 export * from "./protocol";
 export * from "./qualify-prompt";
+export * from "./research";
 export * from "./rules";
 export * from "./search";
 export * from "./security-headers";

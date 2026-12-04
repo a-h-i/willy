@@ -105,21 +105,28 @@ const getLlmModelsRoute = createRoute({
   },
 });
 
-/** The `llm:<provider>:<model>` capabilities of live sessions, de-duplicated and sorted by provider then model. */
+/** The `llm:<provider>:<model>` capabilities of live sessions, with `:search` folded into a flag, de-duplicated and sorted by provider then model. */
 async function offeredModels(db: Db, now: Date): Promise<OfferedModel[]> {
-  const rows = await db.execute<{ provider: string; model: string }>(sql`
-    SELECT DISTINCT split_part(cap, ':', 2) COLLATE "C" AS provider,
-           substr(cap, length(split_part(cap, ':', 2)) + 6) COLLATE "C" AS model
-    FROM ${workerSessions}
-    JOIN ${workers} ON ${workers.id} = ${workerSessions.workerId}
-    CROSS JOIN LATERAL unnest(${workerSessions.capabilities}) AS cap
-    WHERE ${liveSession(now)}
-      AND split_part(cap, ':', 2) IN (${sql.join(
-        LlmProviderNameSchema.options.map((p) => sql`${p}`),
-        sql`, `,
-      )})
-      AND split_part(cap, ':', 3) <> ''
-    ORDER BY provider, model`);
+  const rows = await db.execute<{ provider: string; model: string; search: boolean }>(sql`
+    SELECT provider, model, bool_or(is_search) AS search
+    FROM (
+      SELECT split_part(cap, ':', 2) AS provider,
+             CASE WHEN split_part(cap, ':', 2) = 'openai' AND cap LIKE '%:search'
+                  THEN regexp_replace(substr(cap, length(split_part(cap, ':', 2)) + 6), ':search$', '')
+                  ELSE substr(cap, length(split_part(cap, ':', 2)) + 6) END AS model,
+             split_part(cap, ':', 2) = 'openai' AND cap LIKE '%:search' AS is_search
+      FROM ${workerSessions}
+      JOIN ${workers} ON ${workers.id} = ${workerSessions.workerId}
+      CROSS JOIN LATERAL unnest(${workerSessions.capabilities}) AS cap
+      WHERE ${liveSession(now)}
+        AND split_part(cap, ':', 2) IN (${sql.join(
+          LlmProviderNameSchema.options.map((p) => sql`${p}`),
+          sql`, `,
+        )})
+        AND split_part(cap, ':', 3) <> ''
+    ) offered
+    GROUP BY provider, model
+    ORDER BY provider COLLATE "C", model COLLATE "C"`);
   return OfferedModelSchema.array().parse([...rows]);
 }
 

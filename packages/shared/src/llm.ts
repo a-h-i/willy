@@ -100,8 +100,12 @@ export function modelRequirement(provider: LlmProviderName, model: string): Capa
   return provider === "gemini" ? "llm:gemini" : capability;
 }
 
-/** A model a live worker session offers. */
-export const OfferedModelSchema = z.object({ provider: LlmProviderNameSchema, model: z.string() });
+/** A model a live worker session offers; `search` when one also offers it with web search. */
+export const OfferedModelSchema = z.object({
+  provider: LlmProviderNameSchema,
+  model: z.string(),
+  search: z.boolean(),
+});
 export type OfferedModel = z.infer<typeof OfferedModelSchema>;
 
 export const LlmTaskSchema = z.enum(["qualify"]);

@@ -235,6 +235,13 @@ A worker can offer the models of one OpenAI-compatible API, such as DeepSeek's (
 - The worker lists the endpoint's models at start and offers `llm:openai:<model>` for each name that is lower case without `:` or `/` (on most aggregators that is none). Restart the worker after the endpoint adds or drops a model.
 - Answers use JSON mode.
 - A blank answer that stopped normally is asked for once more before the call fails.
+- On a host with a web search tool the worker also offers `llm:openai:<model>:search` for each model that host searches with. Today that is `deepseek-flash` on `api.deepseek.com`.
+
+  | Host               | Search models    |
+  | ------------------ | ---------------- |
+  | `api.deepseek.com` | `deepseek-flash` |
+
+- A research call asks the model, with thinking on and DeepSeek's web search tool, for a brief whose sources are inline links. The worker numbers each distinct `http` or `https` link as `[wN]` (up to 20 sources) and keeps the sentence of its first citation. Research waits up to 5 minutes. A blank brief or one without sources is asked for once more, then fails as an empty brief. A timeout or a 5xx fails the call without stopping the endpoint's offer; quota answers act as for any call.
 - A 429, 502-504 or a timeout, or the RPM/RPD limit, stops offering the endpoint until it resets. A 402 means the provider balance ran out: the endpoint stays unoffered until the account is topped up, and the job's last error shows the provider's message. A rejected key files a worker Issue. A model the endpoint no longer has stops being offered for a while and files an Issue.
 - RPM and RPD count per worker process: two workers on one key each get the full limit, and a restart resets the count.
 - Workers on different endpoints that offer the same model name are treated as one model.

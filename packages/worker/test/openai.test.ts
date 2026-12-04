@@ -404,3 +404,128 @@ describe("openaiProvider", () => {
     expect(seen[0]?.path).toBe("/v1/chat/completions");
   });
 });
+
+describe("openaiProvider on a search host", () => {
+  const BRIEF =
+    "Acme sells ovens [Acme](https://acme.io/a). It raised funds [TC](https://tc.com/x).";
+  const answer = (content: string, usage: object = {}) =>
+    Response.json({
+      choices: [{ message: { content }, finish_reason: "stop" }],
+      usage: {
+        prompt_tokens: 1200,
+        prompt_cache_hit_tokens: 300,
+        completion_tokens: 800,
+        server_tool_use: { web_search_requests: 10 },
+        ...usage,
+      },
+    });
+
+  /** A provider on api.deepseek.com whose fetch is answered by `reply`, recording each request body. */
+  function onDeepseek(
+    reply: (n: number) => Response | Promise<Response>,
+    host = "api.deepseek.com",
+  ) {
+    const bodies: Record<string, unknown>[] = [];
+    const cooldowns = createCooldowns();
+    const provider = openaiProvider({
+      baseUrl: `https://${host}`,
+      apiKey: KEY,
+      limiter: createOpenAiLimiter({ rpm: null, rpd: null }, () => NOW),
+      cooldowns,
+      now: () => NOW,
+      fetch: (async (_url: string, init?: RequestInit) => {
+        bodies.push(JSON.parse(String(init?.body ?? "{}")));
+        return reply(bodies.length);
+      }) as unknown as typeof fetch,
+    });
+    return { provider, bodies };
+  }
+
+  const research = (provider: ReturnType<typeof openaiProvider>) =>
+    provider.research?.({
+      model: "deepseek-flash",
+      system: "Research.",
+      prompt: "posthog.com",
+      signal: new AbortController().signal,
+    }) ?? Promise.reject(new Error("no research"));
+
+  test("research sends the web search tool with thinking on and no response format", async () => {
+    const { provider, bodies } = onDeepseek(() => answer(BRIEF));
+    const out = await research(provider);
+    expect(bodies[0]).toMatchObject({
+      model: "deepseek-flash",
+      tools: [{ type: "deepseek_web_search" }],
+      thinking: { type: "enabled" },
+      stream: false,
+      max_tokens: 16000,
+    });
+    expect(bodies[0]).not.toHaveProperty("response_format");
+    expect(out.text).toBe("Acme sells ovens [w1]. It raised funds [w2].");
+    expect(out.sources.map((s) => s.url)).toEqual(["https://acme.io/a", "https://tc.com/x"]);
+    expect(out.usage).toEqual({
+      promptTokens: 1200,
+      completionTokens: 800,
+      cachedTokens: 300,
+      serverToolUse: { web_search_requests: 10 },
+    });
+  });
+
+  test("research asks once more for a blank brief or one without sources, then fails with empty brief", async () => {
+    const twice = onDeepseek(() => answer("No links here."));
+    expect((await fails(research(twice.provider))).message).toBe("empty brief");
+    expect(twice.bodies).toHaveLength(2);
+
+    const blankThenGood = onDeepseek((n) => answer(n === 1 ? "  " : BRIEF));
+    expect((await research(blankThenGood.provider)).sources).toHaveLength(2);
+    expect(blankThenGood.bodies).toHaveLength(2);
+  });
+
+  test("research timeouts and 5xx are plain errors, not quota", async () => {
+    const down = onDeepseek(() => new Response("", { status: 503 }));
+    const err503 = await fails(research(down.provider));
+    expect(err503).not.toBeInstanceOf(QuotaExhausted);
+    expect(err503.message).toBe("openai research answered 503");
+
+    const detailed = onDeepseek(() => new Response("upstream busy", { status: 502 }));
+    expect((await fails(research(detailed.provider))).message).toBe(
+      "openai research answered 502: upstream busy",
+    );
+
+    const slow = onDeepseek(() => {
+      throw new DOMException("timed out", "TimeoutError");
+    });
+    expect(await fails(research(slow.provider))).not.toBeInstanceOf(QuotaExhausted);
+
+    const broke = onDeepseek(() =>
+      Response.json({ error: { message: "Insufficient Balance" } }, { status: 402 }),
+    );
+    const err402 = await fails(research(broke.provider));
+    expect(err402).toBeInstanceOf(QuotaExhausted);
+    expect(err402.opts?.reason).toBe("Insufficient Balance");
+
+    const limited = onDeepseek(
+      () => new Response("{}", { status: 429, headers: { "Retry-After": "30" } }),
+    );
+    const err429 = await fails(research(limited.provider));
+    expect(err429).toBeInstanceOf(QuotaExhausted);
+    expect(err429.opts?.retryAfter).toEqual(new Date(NOW.getTime() + 30_000));
+  });
+
+  test("generateJson with thinking false disables thinking; without it the body is unchanged", async () => {
+    const { provider, bodies } = onDeepseek(() => completion('{"score":1}'));
+    await provider.generateJson({ ...request(), thinking: false });
+    await provider.generateJson(request());
+    expect(bodies[0]?.thinking).toEqual({ type: "disabled" });
+    expect(bodies[1]).not.toHaveProperty("thinking");
+  });
+
+  test("searchModels lists only tabled models the host serves", () => {
+    const { provider } = onDeepseek(() => answer(BRIEF));
+    expect(provider.searchModels?.(["deepseek-flash", "deepseek-v4-pro"])).toEqual([
+      "deepseek-flash",
+    ]);
+    const other = onDeepseek(() => answer(BRIEF), "openrouter.ai");
+    expect(other.provider.searchModels).toBeUndefined();
+    expect(other.provider.research).toBeUndefined();
+  });
+});

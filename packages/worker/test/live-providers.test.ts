@@ -191,4 +191,35 @@ describe("live providers (WILLY_LIVE_TESTS=1)", () => {
     },
     150_000,
   );
+
+  test.skipIf(!live || !openaiKey)(
+    "one DeepSeek research answers a cited brief",
+    async () => {
+      const provider = openaiProvider({
+        baseUrl: openaiBaseUrl,
+        apiKey: openaiKey ?? "",
+        cooldowns: createCooldowns(),
+        limiter: createOpenAiLimiter({ rpm: null, rpd: 2 }),
+      });
+      try {
+        const answer = await provider.research?.({
+          model: "deepseek-flash",
+          system: "You research companies on the web and cite every claim with a markdown link.",
+          prompt:
+            "Research posthog.com.\nSay what the company sells.\nSay how large it is and who it serves.",
+          signal: AbortSignal.timeout(300_000),
+        });
+        expect(answer).toBeDefined();
+        const sources = answer?.sources ?? [];
+        expect(sources.length).toBeGreaterThanOrEqual(1);
+        for (const source of sources) expect(source.url.startsWith("https://")).toBe(true);
+        const cited = [...(answer?.text ?? "").matchAll(/\[w(\d+)\]/g)].map((m) => Number(m[1]));
+        for (const n of cited) expect(sources.map((s) => s.n)).toContain(n);
+      } catch (err) {
+        expect(String((err as Error).message)).not.toContain(openaiKey ?? "");
+        throw err;
+      }
+    },
+    330_000,
+  );
 });
