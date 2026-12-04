@@ -61,6 +61,9 @@ const CODES = (() => {
   return { byName, codes };
 })();
 
+/** Every country code `countryCode` accepts. */
+export const COUNTRY_CODES: readonly string[] = [...CODES.codes].sort();
+
 /** The ISO 3166-1 alpha-2 code of a code or an English country name, or undefined. */
 export function countryCode(input: string): string | undefined {
   const text = input.trim();

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ContactRoleSchema } from "./contacts";
-import { countryCode } from "./countries";
+import { COUNTRY_CODES, countryCode } from "./countries";
 import { ServiceSlugSchema } from "./services";
 
 export const WHO_WE_ARE_MAX = 4000;
@@ -38,7 +38,7 @@ const ProfileFieldsObject = z.object({
   name: z.string().trim().min(1).max(80),
   sizeMin: z.number().int().min(1).nullable(),
   sizeMax: z.number().int().min(1).nullable(),
-  regions: z.array(CountryCodeSchema).max(30),
+  regions: z.array(CountryCodeSchema).max(COUNTRY_CODES.length),
   stages: words(10, 80),
   industries: words(10, 80),
   roleKinds: z.array(ContactRoleSchema).max(ContactRoleSchema.options.length),

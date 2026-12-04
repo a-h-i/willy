@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import type { CustomerProfileFields, Service } from "@willy/shared";
+import { COUNTRY_CODES, type CustomerProfileFields, type Service } from "@willy/shared";
 import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import { customerProfileServices, customerProfiles, services } from "../src/db/schema";
@@ -430,6 +430,13 @@ describe("customer profiles", () => {
       error: "invalid",
       issues: [{ path: ["sizeMax"], message: "Must be at least the minimum size" }],
     });
+  });
+
+  test("a profile may list every country", async () => {
+    const res = await json("POST", "/offer/profiles", { ...PROFILE, regions: [...COUNTRY_CODES] });
+    expect(res.status).toBe(201);
+    const [row] = await db.select().from(customerProfiles);
+    expect(row?.regions).toHaveLength(COUNTRY_CODES.length);
   });
 
   test("a region that is not a country code is invalid", async () => {
