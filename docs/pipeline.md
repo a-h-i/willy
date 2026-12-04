@@ -97,7 +97,7 @@ Facts merge by precedence, best first: remote-model search, local-model search, 
 | `search-local`  | The local model reads the search pages for facts still missing                                                    | `search` pages                                                                                              |
 | `search-remote` | The remote facts model (Settings, Ranking and LLM; `gemini-3.5-flash-lite` unless changed) reads the search pages | A worker offering that model (`WILLY_GEMINI_API_TOKEN`, or `WILLY_OPENAI_*` for an OpenAI-compatible model) |
 
-- The remote facts model is on by default and queued once a worker offered the chosen model within the last day. Clear the setting to turn it off.
+- The remote facts model is chosen by provider and name, from the names connected workers offer or typed. It is on by default and queued once a worker offered the chosen model within the last day. Clear the setting to turn it off.
 - Changing it points queued remote steps at the new model, or ends them when no worker offered that model within the last day; clearing it ends them.
 - A model step is ended at claim, without a model call, when the other steps already filled every core fact.
 - A model answer is kept only when its quotes appear in the page it cites.

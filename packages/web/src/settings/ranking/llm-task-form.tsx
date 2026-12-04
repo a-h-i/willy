@@ -3,17 +3,18 @@ import {
   FactsModelSettingSchema,
   FactsRemoteSettingSchema,
   FRAGMENT_MAX_CHARS,
+  type LlmProviderName,
   LlmSettingsPatchSchema,
   type LlmStatus,
-  modelCapability,
   modelRequirement,
+  type OfferedModel,
   type ResolvedLlmSettings,
 } from "@willy/shared";
-import { type SubmitEvent, useState } from "react";
+import { type SubmitEvent, useId, useState } from "react";
 import { guarded, unwrap } from "../../api";
 import { useClient } from "../../client-context";
 import { Button } from "../../ui/button";
-import { Field, Form, FormActions, FormErrors, Textarea, TextInput } from "../../ui/field";
+import { Field, Form, FormActions, FormErrors, Select, Textarea, TextInput } from "../../ui/field";
 import { type FormIssue, useProblems } from "../../ui/form-problems";
 import { Section } from "../../ui/section";
 import { type UnsavedReporter, useUnsaved } from "../../ui/unsaved";
@@ -46,6 +47,93 @@ function useLlmSettings() {
   });
 }
 
+const PROVIDER_LABELS: Record<LlmProviderName, string> = {
+  ollama: "Ollama",
+  gemini: "Gemini",
+  openai: "OpenAI-compatible",
+};
+
+function useOfferedModels() {
+  const client = useClient();
+  return useQuery({
+    queryKey: ["settings", "llm", "models"],
+    queryFn: async () => unwrap<OfferedModel[]>(await client.settings.llm.models.$get()),
+  });
+}
+
+interface ModelChoiceValue {
+  provider: LlmProviderName;
+  model: string;
+}
+
+/** A provider select and a model field suggesting the names connected workers offer. */
+function ModelChoice({
+  label,
+  value,
+  onChange,
+  error,
+}: {
+  label: string;
+  value: ModelChoiceValue;
+  onChange: (value: ModelChoiceValue) => void;
+  error?: string;
+}) {
+  const listId = useId();
+  const offered = useOfferedModels().data ?? [];
+  const names = offered.filter((m) => m.provider === value.provider).map((m) => m.model);
+  const typed = value.model.trim();
+  const hasList = value.provider !== "gemini";
+  const invalid = typed !== "" && modelRequirement(value.provider, typed) === null;
+  const help = hasList
+    ? [
+        names.length === 0
+          ? `No connected worker offers any ${PROVIDER_LABELS[value.provider]} model right now.`
+          : "",
+        typed !== "" && !invalid && !names.includes(typed)
+          ? `No connected worker offers ${typed}.`
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" ")
+    : "";
+  const switchProvider = (provider: LlmProviderName) => {
+    const keep = offered.some((m) => m.provider === provider && m.model === value.model);
+    onChange({ provider, model: keep ? value.model : "" });
+  };
+  return (
+    <>
+      <Field label="Provider">
+        <Select
+          value={value.provider}
+          onChange={(e) => switchProvider(e.target.value as LlmProviderName)}
+        >
+          {(Object.keys(PROVIDER_LABELS) as LlmProviderName[]).map((p) => (
+            <option key={p} value={p}>
+              {PROVIDER_LABELS[p]}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      <Field
+        label={label}
+        help={help || undefined}
+        error={error ?? (invalid ? "That is not a valid model name." : undefined)}
+      >
+        <TextInput
+          list={listId}
+          value={value.model}
+          onChange={(e) => onChange({ ...value, model: e.target.value })}
+        />
+        <datalist id={listId}>
+          {names.map((n) => (
+            <option key={n} value={n} />
+          ))}
+        </datalist>
+      </Field>
+    </>
+  );
+}
+
 /** The qualify task's model and guidance fragment, and the facts model. */
 export function LlmTaskForm({ markUnsaved }: { markUnsaved?: (form: string) => UnsavedReporter }) {
   const llm = useLlmSettings();
@@ -72,11 +160,11 @@ export function LlmTaskForm({ markUnsaved }: { markUnsaved?: (form: string) => U
       </Section>
       <Section
         title="Remote facts model"
-        caption="A Gemini model that also reads a company's search results when a worker has a Gemini key. Leave empty to use only the local model."
+        caption="A second model that also reads a company's search results, when a worker offers it. Leave empty to use only the local model."
       >
         {llm.data && (
           <FactsRemoteFields
-            key={llm.data.factsRemote?.model ?? ""}
+            key={`${llm.data.factsRemote?.provider ?? ""}:${llm.data.factsRemote?.model ?? ""}`}
             initial={llm.data}
             onUnsavedChange={markUnsaved?.("factsRemote")}
           />
@@ -123,11 +211,14 @@ function LlmTaskFields({
 }) {
   const client = useClient();
   const queryClient = useQueryClient();
-  const [model, setModel] = useState(initial.qualify.model);
+  const [choice, setChoice] = useState<ModelChoiceValue>({
+    provider: initial.qualify.provider,
+    model: initial.qualify.model,
+  });
   const [fragment, setFragment] = useState(initial.qualify.fragment);
   const problems = useProblems(["qualify.model", "qualify.fragment"]);
   const [saved, setSaved] = useState(false);
-  const { markSaved } = useUnsaved({ model, fragment }, onUnsavedChange);
+  const { markSaved } = useUnsaved({ choice, fragment }, onUnsavedChange);
 
   const save = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -135,9 +226,12 @@ function LlmTaskFields({
       async () => {
         setSaved(false);
         const parsed = LlmSettingsPatchSchema.safeParse({
-          qualify: { provider: "ollama", model: model.trim(), fragment },
+          qualify: { provider: choice.provider, model: choice.model.trim(), fragment },
         });
         if (!parsed.success) return problems.issues(parsed.error.issues);
+        const { qualify } = parsed.data;
+        if (qualify && modelRequirement(qualify.provider, qualify.model) === null)
+          return problems.fieldError("qualify.model", "That is not a valid model name.");
         const res = await client.settings.llm.$put({ json: parsed.data });
         if (!res.ok) {
           const body = res.status === 400 ? ((await res.json()) as LlmRejection) : null;
@@ -157,10 +251,12 @@ function LlmTaskFields({
 
   return (
     <Form aria-label="LLM task" onSubmit={save}>
-      <p className="m-0 text-caption text-ink-muted">Provider: ollama</p>
-      <Field label="Model" error={problems.fields["qualify.model"]}>
-        <TextInput value={model} onChange={(e) => setModel(e.target.value)} />
-      </Field>
+      <ModelChoice
+        label="Model"
+        value={choice}
+        onChange={setChoice}
+        error={problems.fields["qualify.model"]}
+      />
       <Field
         label="Guidance fragment"
         help={FRAGMENT_HELP}
@@ -205,7 +301,7 @@ function FactsModelFields({
             parsed.error.issues.map((i) => ({ ...i, path: ["facts", ...i.path] })),
           );
         }
-        if (modelCapability(parsed.data.provider, parsed.data.model) === null)
+        if (modelRequirement(parsed.data.provider, parsed.data.model) === null)
           return problems.fieldError("facts.model", "That is not a valid model name.");
         const res = await client.settings.llm.$put({ json: { facts: parsed.data } });
         if (!res.ok) {
@@ -239,7 +335,7 @@ function FactsModelFields({
 }
 
 const MOVED_REMOTE =
-  "Saved; queued remote facts steps move to it, or end when no worker offered it today";
+  "Saved; queued remote facts steps move to it, or end when no worker offered it within the last day";
 const ENDED_REMOTE = "Saved; queued remote facts steps end";
 
 function FactsRemoteFields({
@@ -251,19 +347,22 @@ function FactsRemoteFields({
 }) {
   const client = useClient();
   const queryClient = useQueryClient();
-  const [model, setModel] = useState(initial.factsRemote?.model ?? "");
+  const [choice, setChoice] = useState<ModelChoiceValue>({
+    provider: initial.factsRemote?.provider ?? "gemini",
+    model: initial.factsRemote?.model ?? "",
+  });
   const problems = useProblems(["factsRemote.model"]);
   const [saved, setSaved] = useState<string>();
-  const { markSaved } = useUnsaved(model, onUnsavedChange);
+  const { markSaved } = useUnsaved(choice, onUnsavedChange);
 
   const save = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     return guarded(
       async () => {
         setSaved(undefined);
-        const name = model.trim();
+        const name = choice.model.trim();
         const parsed = name
-          ? FactsRemoteSettingSchema.safeParse({ provider: "gemini", model: name })
+          ? FactsRemoteSettingSchema.safeParse({ provider: choice.provider, model: name })
           : null;
         const invalid = () =>
           problems.fieldError("factsRemote.model", "That is not a valid model name.");
@@ -289,10 +388,12 @@ function FactsRemoteFields({
 
   return (
     <Form aria-label="Remote facts model setting" onSubmit={save}>
-      <p className="m-0 text-caption text-ink-muted">Provider: gemini</p>
-      <Field label="Remote facts model" error={problems.fields["factsRemote.model"]}>
-        <TextInput value={model} onChange={(e) => setModel(e.target.value)} />
-      </Field>
+      <ModelChoice
+        label="Remote facts model"
+        value={choice}
+        onChange={setChoice}
+        error={problems.fields["factsRemote.model"]}
+      />
       <FormErrors lines={problems.lines} attempt={problems.attempt} />
       <FormActions status={saved}>
         <Button type="submit">Save remote facts model</Button>

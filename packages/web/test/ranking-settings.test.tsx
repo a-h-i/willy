@@ -21,6 +21,11 @@ const LLM = {
   factsRemote: null,
 };
 
+const MODELS = [
+  { provider: "ollama", model: "qwen3:32b" },
+  { provider: "openai", model: "deepseek-flash" },
+];
+
 const LEADS = { probablyColdDays: 14, postSearch: false, postRetentionDays: 365 };
 
 const STATUS_OFFERED = { qualify: { model: "qwen3:32b", queuedFits: 0, offeredBy: 1 } };
@@ -40,6 +45,7 @@ function fakeClient() {
         $get: mock(async () => reply(200, LLM)),
         $put: mock(async () => reply(200, LLM)),
         status: { $get: mock(async () => reply(200, STATUS_OFFERED)) },
+        models: { $get: mock(async () => reply(200, MODELS)) },
       },
     },
     sources: {
@@ -263,7 +269,7 @@ describe("ranking settings", () => {
     });
     expect(
       await screen.findByText(
-        "Saved; queued remote facts steps move to it, or end when no worker offered it today",
+        "Saved; queued remote facts steps move to it, or end when no worker offered it within the last day",
       ),
     ).toBeTruthy();
 
@@ -325,6 +331,232 @@ describe("ranking settings", () => {
     await waitFor(() =>
       expect((screen.getByLabelText("Facts model") as HTMLInputElement).value).toBe("llama3.3:70b"),
     );
+  });
+
+  const formOf = (name: string) => within(screen.getByRole("form", { name }));
+
+  test("the qualify form saves the chosen provider with the model", async () => {
+    const fake = fakeClient();
+    renderWithClient(<RankingSection />, fake);
+    const user = userEvent.setup();
+
+    await screen.findByRole("form", { name: "LLM task" });
+    const form = formOf("LLM task");
+    await user.selectOptions(form.getByLabelText("Provider"), "OpenAI-compatible");
+    const model = form.getByLabelText("Model");
+    await user.clear(model);
+    await user.type(model, "deepseek-flash");
+    await user.click(screen.getByRole("button", { name: "Save qualify settings" }));
+
+    await waitFor(() => expect(fake.settings.llm.$put).toHaveBeenCalledTimes(1));
+    expect(fake.settings.llm.$put).toHaveBeenCalledWith({
+      json: { qualify: { provider: "openai", model: "deepseek-flash", fragment: "" } },
+    });
+  });
+
+  test("the model field suggests the models connected workers offer for the chosen provider", async () => {
+    const fake = fakeClient();
+    renderWithClient(<RankingSection />, fake);
+    const user = userEvent.setup();
+
+    await screen.findByRole("form", { name: "LLM task" });
+    const form = formOf("LLM task");
+    const suggestions = () =>
+      Array.from(
+        screen.getByRole("form", { name: "LLM task" }).querySelectorAll("datalist option"),
+      ).map((o) => (o as HTMLOptionElement).value);
+    await user.selectOptions(form.getByLabelText("Provider"), "OpenAI-compatible");
+    await waitFor(() => expect(suggestions()).toEqual(["deepseek-flash"]));
+    await user.selectOptions(form.getByLabelText("Provider"), "Ollama");
+    await waitFor(() => expect(suggestions()).toEqual(["qwen3:32b"]));
+    expect(suggestions()).not.toContain("deepseek-flash");
+  });
+
+  test("the remote facts model saves an OpenAI-compatible model", async () => {
+    const fake = fakeClient();
+    renderWithClient(<RankingSection />, fake);
+    const user = userEvent.setup();
+
+    await screen.findByRole("form", { name: "Remote facts model setting" });
+    const form = formOf("Remote facts model setting");
+    await user.selectOptions(form.getByLabelText("Provider"), "OpenAI-compatible");
+    await user.type(form.getByLabelText("Remote facts model"), "deepseek-v4-pro");
+    await user.click(screen.getByRole("button", { name: "Save remote facts model" }));
+
+    await waitFor(() => expect(fake.settings.llm.$put).toHaveBeenCalledTimes(1));
+    expect(fake.settings.llm.$put).toHaveBeenCalledWith({
+      json: { factsRemote: { provider: "openai", model: "deepseek-v4-pro" } },
+    });
+  });
+
+  test("an OpenAI-compatible model name with capitals is refused before saving", async () => {
+    const fake = fakeClient();
+    renderWithClient(<RankingSection />, fake);
+    const user = userEvent.setup();
+
+    await screen.findByRole("form", { name: "Remote facts model setting" });
+    const form = formOf("Remote facts model setting");
+    await user.selectOptions(form.getByLabelText("Provider"), "OpenAI-compatible");
+    const input = form.getByLabelText("Remote facts model");
+    await user.type(input, "DeepSeek-V3");
+    await user.click(screen.getByRole("button", { name: "Save remote facts model" }));
+
+    expect(await screen.findByText("That is not a valid model name.")).toBeTruthy();
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(fake.settings.llm.$put).not.toHaveBeenCalled();
+  });
+
+  test("the forms show the stored provider", async () => {
+    const fake = fakeClient();
+    fake.settings.llm.$get = mock(async () =>
+      reply(200, {
+        ...LLM,
+        qualify: { provider: "openai", model: "deepseek-flash", fragment: "" },
+      }),
+    );
+    renderWithClient(<RankingSection />, fake);
+
+    await waitFor(() =>
+      expect(
+        (formOf("LLM task").getByLabelText("Provider") as HTMLSelectElement).selectedOptions[0]
+          ?.textContent,
+      ).toBe("OpenAI-compatible"),
+    );
+  });
+
+  test("with fits on an OpenAI-compatible model the facts model field still shows the Ollama model", async () => {
+    const fake = fakeClient();
+    const stored = {
+      qualify: { provider: "openai", model: "deepseek-flash", fragment: "" },
+      facts: { provider: "ollama", model: "qwen3:32b" },
+      factsRemote: null,
+    };
+    fake.settings.llm.$get = mock(async () => reply(200, stored));
+    fake.settings.llm.$put = mock(async () => reply(200, stored));
+    renderWithClient(<RankingSection />, fake);
+    const user = userEvent.setup();
+
+    const facts = await screen.findByLabelText("Facts model");
+    await waitFor(() => expect((facts as HTMLInputElement).value).toBe("qwen3:32b"));
+    await user.click(screen.getByRole("button", { name: "Save qualify settings" }));
+    await waitFor(() => expect(fake.settings.llm.$put).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(fake.settings.llm.$get.mock.calls.length).toBeGreaterThan(1));
+    expect((screen.getByLabelText("Facts model") as HTMLInputElement).value).toBe("qwen3:32b");
+  });
+
+  test("switching provider clears a name the new provider does not offer and keeps an offered one", async () => {
+    const fake = fakeClient();
+    renderWithClient(<RankingSection />, fake);
+    const user = userEvent.setup();
+
+    await screen.findByRole("form", { name: "LLM task" });
+    const form = formOf("LLM task");
+    const model = form.getByLabelText("Model") as HTMLInputElement;
+    await waitFor(() => expect(model.value).toBe("qwen3:32b"));
+    await waitFor(() => expect(fake.settings.llm.models.$get).toHaveBeenCalled());
+    await user.selectOptions(form.getByLabelText("Provider"), "OpenAI-compatible");
+    await waitFor(() => expect(model.value).toBe(""));
+    await user.type(model, "deepseek-flash");
+    await user.selectOptions(form.getByLabelText("Provider"), "Ollama");
+    await waitFor(() => expect(model.value).toBe(""));
+    await user.type(model, "qwen3:32b");
+    await user.selectOptions(form.getByLabelText("Provider"), "Gemini");
+    await waitFor(() => expect(model.value).toBe(""));
+  });
+
+  test("an offered name survives a provider switch to a provider that offers it too", async () => {
+    const fake = fakeClient();
+    fake.settings.llm.models.$get = mock(async () =>
+      reply(200, [
+        { provider: "ollama", model: "shared-name" },
+        { provider: "openai", model: "shared-name" },
+      ]),
+    );
+    fake.settings.llm.$get = mock(async () =>
+      reply(200, { ...LLM, qualify: { provider: "ollama", model: "shared-name", fragment: "" } }),
+    );
+    renderWithClient(<RankingSection />, fake);
+    const user = userEvent.setup();
+
+    await screen.findByRole("form", { name: "LLM task" });
+    const form = formOf("LLM task");
+    const model = form.getByLabelText("Model") as HTMLInputElement;
+    await waitFor(() => expect(model.value).toBe("shared-name"));
+    await waitFor(() => expect(fake.settings.llm.models.$get).toHaveBeenCalled());
+    await user.selectOptions(form.getByLabelText("Provider"), "OpenAI-compatible");
+    await waitFor(() =>
+      expect((form.getByLabelText("Provider") as HTMLSelectElement).value).toBe("openai"),
+    );
+    expect(model.value).toBe("shared-name");
+  });
+
+  test("an invalid OpenAI-compatible name shows its error while typing", async () => {
+    const fake = fakeClient();
+    renderWithClient(<RankingSection />, fake);
+    const user = userEvent.setup();
+
+    await screen.findByRole("form", { name: "LLM task" });
+    const form = formOf("LLM task");
+    await user.selectOptions(form.getByLabelText("Provider"), "OpenAI-compatible");
+    const model = form.getByLabelText("Model");
+    await user.type(model, "DeepSeek-V3");
+    await waitFor(() =>
+      expect(screen.queryByText("That is not a valid model name.")?.textContent).toBe(
+        "That is not a valid model name.",
+      ),
+    );
+    expect(model.getAttribute("aria-invalid")).toBe("true");
+    await user.clear(model);
+    await user.type(model, "deepseek-flash");
+    await waitFor(() =>
+      expect(screen.queryByText("That is not a valid model name.")?.textContent).toBeUndefined(),
+    );
+  });
+
+  test("a provider no worker offers says so, and a name nobody offers warns but still saves", async () => {
+    const fake = fakeClient();
+    fake.settings.llm.models.$get = mock(async () => reply(200, []));
+    renderWithClient(<RankingSection />, fake);
+    const user = userEvent.setup();
+
+    await screen.findByRole("form", { name: "LLM task" });
+    const form = formOf("LLM task");
+    await user.selectOptions(form.getByLabelText("Provider"), "OpenAI-compatible");
+    await waitFor(() =>
+      expect(
+        screen.queryByText(/No connected worker offers any OpenAI-compatible model right now/)
+          ?.textContent,
+      ).toContain("right now"),
+    );
+    const model = form.getByLabelText("Model");
+    await user.type(model, "deepseek-flash");
+    await waitFor(() =>
+      expect(
+        screen.queryByText(/No connected worker offers deepseek-flash\./)?.textContent,
+      ).toContain("deepseek-flash"),
+    );
+    await user.click(screen.getByRole("button", { name: "Save qualify settings" }));
+    await waitFor(() => expect(fake.settings.llm.$put).toHaveBeenCalledTimes(1));
+    expect(fake.settings.llm.$put).toHaveBeenCalledWith({
+      json: { qualify: { provider: "openai", model: "deepseek-flash", fragment: "" } },
+    });
+  });
+
+  test("Gemini has no model list: typing a name shows no warning and saves", async () => {
+    const fake = fakeClient();
+    renderWithClient(<RankingSection />, fake);
+    const user = userEvent.setup();
+
+    await screen.findByRole("form", { name: "LLM task" });
+    const form = formOf("LLM task");
+    await user.selectOptions(form.getByLabelText("Provider"), "Gemini");
+    await user.type(form.getByLabelText("Model"), "gemini-3.5-flash");
+    expect(screen.queryByText(/No connected worker offers/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Save qualify settings" }));
+    await waitFor(() => expect(fake.settings.llm.$put).toHaveBeenCalledTimes(1));
+    expect(fake.settings.llm.$put).toHaveBeenCalledWith({
+      json: { qualify: { provider: "gemini", model: "gemini-3.5-flash", fragment: "" } },
+    });
   });
 
   test("a fragment over 2000 characters is refused before saving and the count shows it", async () => {
