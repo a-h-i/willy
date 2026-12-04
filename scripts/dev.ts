@@ -1,36 +1,37 @@
 import { readFileSync } from "node:fs";
-import { superviseWorker, watchSources } from "./worker-supervisor";
+import { createWorkerPool, DEV_USAGE, parseDevArgs, pipe, spawnWorkerProcess } from "./worker-pool";
+import { watchSources } from "./worker-supervisor";
 
 const root = new URL("..", import.meta.url).pathname;
 const apiUrl = process.env.WILLY_API_URL ?? `http://127.0.0.1:${process.env.WILLY_PORT ?? 8787}`;
 const envFile = `${root}.env.local`;
-const withWorker = !process.argv.includes("--no-worker");
+const parsedArgs = parseDevArgs(process.argv.slice(2));
+if ("error" in parsedArgs) {
+  console.error(`${parsedArgs.error}\n${DEV_USAGE}`);
+  process.exit(2);
+}
+const workerCount = parsedArgs.workers;
 
 const children: Bun.Subprocess[] = [];
 let stopping = false;
 
+let pool: ReturnType<typeof createWorkerPool> | undefined;
+let signals = 0;
+
 function stop(code: number): void {
-  if (!stopping) {
-    stopping = true;
-    for (const child of children) child.kill("SIGTERM");
+  signals += 1;
+  if (signals > 1) {
+    for (const child of children) child.kill("SIGKILL");
+    void pool?.stop();
+    process.exit(1);
   }
+  stopping = true;
+  if (workerCount > 0) console.log(`stopping ${workerCount} workers (Ctrl-C again to kill)`);
+  for (const child of children) child.kill("SIGTERM");
   setTimeout(() => {
     for (const child of children) child.kill("SIGKILL");
-    process.exit(code);
   }, 3000).unref();
-  Promise.all(children.map((c) => c.exited)).then(() => process.exit(code));
-}
-
-async function pipe(stream: ReadableStream<Uint8Array>, label: string): Promise<void> {
-  const decoder = new TextDecoder();
-  let pending = "";
-  for await (const chunk of stream) {
-    pending += decoder.decode(chunk, { stream: true });
-    const lines = pending.split("\n");
-    pending = lines.pop() ?? "";
-    for (const line of lines) console.log(`[${label}] ${line}`);
-  }
-  if (pending) console.log(`[${label}] ${pending}`);
+  Promise.all([...children.map((c) => c.exited), pool?.stop()]).then(() => process.exit(code));
 }
 
 function start(
@@ -79,34 +80,23 @@ async function waitForApi(): Promise<void> {
 
 const WORKER_SOURCES = [`${root}packages/worker/src`, `${root}packages/shared/src`];
 
-/** Runs the worker under supervision and restarts it, after it has closed its session, when its sources change. */
-function startWorker(token: string): void {
-  const worker = superviseWorker({
-    spawn: () => {
-      const child = start(
-        "worker",
-        ["mise", "exec", "--", "bun", "packages/worker/src/index.ts"],
-        {
-          WILLY_API_URL: apiUrl,
-          WILLY_WORKER_TOKEN: token,
-          WILLY_OLLAMA_URL: process.env.WILLY_OLLAMA_URL ?? "http://127.0.0.1:11434",
-          WILLY_LOG_FORMAT: "pretty",
-        },
-        root,
-        () => {},
-      );
-      void child.exited.then(() => {
-        const index = children.indexOf(child);
-        if (index >= 0) children.splice(index, 1);
-      });
-      return child;
-    },
+/** Runs the workers under supervision and restarts them, after their sessions closed, when their sources change. */
+function startWorkers(token: string): void {
+  pool = createWorkerPool({
+    count: workerCount,
+    spawn: (index) =>
+      spawnWorkerProcess(workerCount === 1 ? "worker" : `worker ${index}`, root, {
+        WILLY_API_URL: apiUrl,
+        WILLY_WORKER_TOKEN: token,
+        WILLY_OLLAMA_URL: process.env.WILLY_OLLAMA_URL ?? "http://127.0.0.1:11434",
+        WILLY_LOG_FORMAT: "pretty",
+      }),
     ready: waitForApi,
-    isStopping: () => stopping,
-    log: (message) => console.log(`[worker] ${message}`),
+    log: (index, message) =>
+      console.log(`[${workerCount === 1 ? "worker" : `worker ${index}`}] ${message}`),
   });
-  worker.start();
-  watchSources(WORKER_SOURCES, worker.restart);
+  pool.start();
+  watchSources(WORKER_SOURCES, pool.restart);
 }
 
 process.on("SIGINT", () => stop(0));
@@ -125,7 +115,7 @@ try {
   await runOnce("token", ["bun", "packages/api/src/dev-worker-token.ts", envFile]);
   const token = readFileSync(envFile, "utf8").match(/^WILLY_WORKER_TOKEN=(.+)$/m)?.[1];
   if (!token) throw new Error("no worker token in .env.local");
-  if (withWorker) startWorker(token);
+  if (workerCount > 0) startWorkers(token);
   const webDir = `${root}packages/web`;
   const vite = `${webDir}/node_modules/vite/bin/vite.js`;
   start("web", [process.execPath, vite], { VITE_WILLY_API_URL: apiUrl }, webDir);

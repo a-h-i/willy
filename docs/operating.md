@@ -33,6 +33,13 @@ The worker reads these environment variables. Run it from the same version as th
 - `WILLY_WORKER_*_MAX_PARALLEL` set how many jobs each kind of work runs at once on one worker. `-1` is unlimited (runs as 500), `0` turns the kind off.
 - The worker's lanes are the four kinds above: local tools or network, local model (Ollama), remote model, and keyed API.
 
+### Several workers
+
+- `bun run workers -- -n <count>` runs `count` workers (1 to 16, default 2) against `WILLY_API_URL` with `WILLY_WORKER_TOKEN`, restarting one that crashes and all of them when the worker sources change. `bun run dev -- --workers <count>` does the same inside dev.
+- The first Ctrl-C (or SIGTERM) stops every worker as described under Worker sessions and exits once all have; a second one kills them.
+- Each worker has all four lanes, so `count` workers run `count` times every `WILLY_WORKER_*_MAX_PARALLEL`. That includes Ollama's local model lane and memory: about 1 GB per worker, more with `WILLY_WORKER_EMBED`.
+- To get more concurrency cheaply, raise `WILLY_WORKER_*_MAX_PARALLEL` on one worker first.
+
 ### API variables
 
 - `WILLY_PORT` (default `8787`): the port the API listens on. A worker started by `bun run dev` reaches the API there unless `WILLY_API_URL` says otherwise; point `WILLY_API_URL` of other workers and `VITE_WILLY_API_URL` of a built dashboard at it too.

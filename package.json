@@ -15,6 +15,7 @@
     "dev": "bun scripts/dev.ts",
     "server": "bun scripts/dev.ts --no-worker",
     "worker": "mise exec -- bun packages/worker/src/index.ts",
+    "workers": "mise exec -- bun scripts/workers.ts",
     "background": "bun packages/api/src/background.ts",
     "db:generate": "cd packages/api && bunx drizzle-kit generate",
     "db:up": "docker compose up -d --wait db",

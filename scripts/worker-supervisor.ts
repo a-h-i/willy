@@ -2,7 +2,7 @@ import { watch } from "node:fs";
 
 export interface Proc {
   exited: Promise<number>;
-  kill(signal: "SIGTERM"): void;
+  kill(signal: "SIGTERM" | "SIGKILL"): void;
 }
 
 /** Calls `onChange` once, `delayMs` after the last change under any of `dirs`; returns a function that stops watching. */
