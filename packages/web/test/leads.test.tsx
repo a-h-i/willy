@@ -692,6 +692,14 @@ describe("leads page", () => {
     expect(screen.getByRole("link", { name: "Open System" })).toBeTruthy();
   });
 
+  test("an empty Ready with nothing left to fit says so with a nod instead of a zero count", async () => {
+    renderLeads(fakeLeads({}, summary({ fitting: 0 })));
+    expect(
+      await screen.findByText('Nothing left to fit. "A salesman is got to dream, boy."'),
+    ).toBeTruthy();
+    expect(screen.queryByText(/still fitting/)?.textContent).toBeUndefined();
+  });
+
   test("empty Contacted, In talks and Older columns show their copy", async () => {
     renderLeads(fakeLeads({}));
     expect(await screen.findByText("Nobody's talking yet. Keep your shoes shined.")).toBeTruthy();

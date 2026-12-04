@@ -489,7 +489,11 @@ function ReadyEmpty({
       <EmptyState
         icon={List}
         title="No leads today. Even Willy took Sundays off."
-        hint={`willy is still fitting ${fitting} ${fitting === 1 ? "company" : "companies"}.`}
+        hint={
+          fitting === 0
+            ? 'Nothing left to fit. "A salesman is got to dream, boy."'
+            : `willy is still fitting ${fitting} ${fitting === 1 ? "company" : "companies"}.`
+        }
         action={
           <Link to="/system" className={buttonClass("default", "sm")}>
             Open System
