@@ -31,6 +31,12 @@ export const FEATURE_SQL: { [T in Signal["type"]]: SQL | null } = {
   robots_disallowed: null,
   founded: null,
   job_post: null,
+  security_headers: null,
+  tls_host: null,
+  email_auth: null,
+  dnssec: null,
+  security_txt: null,
+  eol_software: null,
 };
 
 /** Fact types whose evidence is any first-seen key of their type, so a refreshed value keeps its feature. */

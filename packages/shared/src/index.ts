@@ -34,6 +34,7 @@ export * from "./protocol";
 export * from "./qualify-prompt";
 export * from "./rules";
 export * from "./search";
+export * from "./security-headers";
 export * from "./services";
 export * from "./signal-text";
 export * from "./signals";

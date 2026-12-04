@@ -23,6 +23,14 @@ What the enrichers record:
 - **Sitemap pages**: after the pages it found by following links, the pages step reads the site's sitemap (the first one `robots.txt` lists, else `/sitemap.xml`; one child of a sitemap index; no `.gz` files) and fetches up to 10 more pages from it, stored as `sitemap` pages for the facts steps. It prefers URLs with a higher sitemap priority and orders equal ones in a fixed pseudo-random way. Pages already fetched, other hosts, files that are not pages (PDFs, images, scripts, data files), URLs `robots.txt` disallows and LinkedIn and X are skipped.
 - **Politeness**: the crawler sends an honest User-Agent, obeys `robots.txt`, fetches at most 10 linked pages and 10 sitemap pages per company and makes at most 1 request per second per host.
 
+### Security posture
+
+Security signals describe what a browser or a DNS lookup sees: response headers, TLS, email authentication, DNSSEC, `security.txt` and end-of-life software.
+
+- Passive only. willy never scans ports, hunts for exposed files, guesses admin paths or runs vulnerability templates; the one well-known file it reads is `/.well-known/security.txt`.
+- A signal is context for rules and fits, not a finding. It is background for a conversation, never a report to send.
+- An unknown gives no signal rather than a missing one: a blocked host or a failed lookup records nothing.
+
 ## Tender and cloud sources
 
 Besides `yc`, `hn` and `list` (see [List sources](#list-sources)), three sources read public procurement notices:

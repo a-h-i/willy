@@ -479,3 +479,93 @@ describe("matches() patterns", () => {
     });
   });
 });
+
+describe("security signal fields", () => {
+  const secSignal = (type: EvalSignal["type"], value: EvalSignal["value"]): EvalSignal => ({
+    key: signalKey({ type, url: "https://acme.io", value } as never),
+    type,
+    step: "http",
+    strength: "strong",
+    url: "https://acme.io",
+    observedAt: "2026-11-30T00:00:00Z",
+    firstSeenAt: "2026-11-30T00:00:00Z",
+    value,
+  });
+  const headers = (host: string, score: number) =>
+    secSignal("security_headers", {
+      host,
+      https: true,
+      score,
+      missing: [],
+      weak: [],
+      weaknesses: [],
+      cookies: 0,
+      leaks: [],
+    });
+  const eol = (isEol: boolean) =>
+    secSignal("eol_software", {
+      host: "acme.io",
+      product: "php",
+      version: "7.4.33",
+      cycle: "7.4",
+      isEol,
+    });
+  const dmarc = (value: Record<string, unknown>) => secSignal("email_auth", value as never);
+  const rule = (id: string, filter: string, points: number): Rule => ({
+    ...soc2,
+    id,
+    filter,
+    effect: { points },
+  });
+  const starter = [
+    rule(
+      "weak-headers-app",
+      `s.type == "security_headers" && s.value.host.matches("^(app|dashboard|console|portal|my)[.][^.]+[.]") && s.value.score < 50`,
+      10,
+    ),
+    rule("eol-software", `s.type == "eol_software" && s.value.isEol`, 5),
+    rule("email-not-enforced", `s.type == "email_auth" && s.value.dmarc in ["missing", "none"]`, 5),
+  ];
+
+  test("security fields check and bind, bools included", () => {
+    for (const f of [
+      "s.value.weak.size() > 0",
+      '"hsts" in s.value.missing',
+      "s.value.score < 50",
+      "s.value.daysLeft < 30",
+      's.value.weaknesses.exists(w, w.startsWith("tls:legacy"))',
+      's.value.dmarc in ["missing", "none"]',
+      "s.value.isEol",
+      "s.value.signed == false",
+      "s.value.present && s.value.expired",
+    ]) {
+      expect(checkExpression("signal", f)).toEqual({ ok: true });
+    }
+  });
+
+  test("the proposed starter rules score a weak app host, end-of-life software and unenforced DMARC", () => {
+    const weak = [headers("app.acme.io", 45), eol(true), dmarc({ dmarc: "none", spf: "softfail" })];
+    expect(evaluate(starter, weak).score).toBe(20);
+    const fine = [
+      headers("www.acme.io", 45),
+      eol(false),
+      dmarc({ dmarc: "reject", spf: "hardfail" }),
+    ];
+    expect(evaluate(starter, fine).score).toBe(0);
+    expect(evaluate(starter, [dmarc({ spf: "missing" })]).score).toBe(0);
+  });
+
+  test("a bool and an int field bind from signal values", () => {
+    const expired = rule("expired", `s.type == "tls_host" && s.value.daysLeft < 0`, 5);
+    const tls = secSignal("tls_host", {
+      host: "acme.io",
+      protocol: "tls1.2",
+      daysLeft: -3,
+      weaknesses: [],
+    });
+    expect(evaluate([expired], [tls]).score).toBe(5);
+    const unsigned = rule("unsigned", `s.type == "dnssec" && s.value.signed == false`, 5);
+    expect(evaluate([unsigned], [secSignal("dnssec", { signed: false })]).score).toBe(5);
+    expect(evaluate([unsigned], [secSignal("dnssec", { signed: true })]).score).toBe(0);
+  });
+});

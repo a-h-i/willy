@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CloudAreaSchema } from "./cloud";
+import { SECURITY_HEADER_KEYS } from "./security-headers";
 import { TenderRecordSchema } from "./tenders";
 
 export const EnrichStepSchema = z.enum([
@@ -190,6 +191,67 @@ export const SignalSchema = z.discriminatedUnion("type", [
       host: z.string(),
     }),
   ),
+  signal(
+    "security_headers",
+    z.object({
+      host: z.string(),
+      https: z.boolean(),
+      score: z.number().int().min(0).max(100),
+      missing: z.array(z.enum(SECURITY_HEADER_KEYS)),
+      weak: z.array(z.enum(SECURITY_HEADER_KEYS)),
+      weaknesses: z.array(z.string()),
+      cookies: z.number().int().min(0),
+      leaks: z.array(z.string()),
+    }),
+  ),
+  signal(
+    "tls_host",
+    z.object({
+      host: z.string(),
+      protocol: z.string(),
+      notAfter: z.string().optional(),
+      daysLeft: z.number().int().optional(),
+      weaknesses: z.array(z.string()),
+    }),
+  ),
+  signal(
+    "email_auth",
+    z.object({
+      dmarc: z.enum(["missing", "invalid", "none", "quarantine", "reject"]).optional(),
+      dmarcPct: z.number().int().min(0).max(100).optional(),
+      spf: z.enum([
+        "missing",
+        "multiple",
+        "pass-all",
+        "neutral",
+        "softfail",
+        "hardfail",
+        "no-all",
+        "redirect",
+      ]),
+    }),
+  ),
+  signal("dnssec", z.object({ signed: z.boolean() })),
+  signal(
+    "security_txt",
+    z.object({
+      host: z.string(),
+      present: z.boolean(),
+      expired: z.boolean(),
+      contact: z.boolean(),
+    }),
+  ),
+  signal(
+    "eol_software",
+    z.object({
+      host: z.string(),
+      product: z.string(),
+      version: z.string(),
+      cycle: z.string(),
+      isEol: z.boolean(),
+      eolFrom: z.string().optional(),
+    }),
+  ),
 ]);
 export type Signal = z.infer<typeof SignalSchema>;
 
@@ -221,6 +283,12 @@ const IDENTITY: { [T in Signal["type"]]: (v: SignalValue<T>) => (string | undefi
   post: () => [],
   tender: (v) => [v.source, v.noticeId, v.role],
   cloud_host: (v) => [v.provider, v.region, v.host],
+  security_headers: (v) => [v.host],
+  tls_host: (v) => [v.host],
+  email_auth: () => [],
+  dnssec: () => [],
+  security_txt: () => [],
+  eol_software: (v) => [v.product, v.host],
 };
 
 export const FACT_SIGNAL_TYPES = ["team_size", "headquarters", "founded"] as const;

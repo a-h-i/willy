@@ -1,3 +1,4 @@
+import type { SecurityHeaderKey } from "./security-headers";
 import type { FactsProviderName, Signal } from "./signals";
 
 type SignalOf<T extends Signal["type"]> = Extract<Signal, { type: T }>["value"];
@@ -25,6 +26,12 @@ export const SIGNAL_LABELS: Record<Signal["type"], string> = {
   post: "Post",
   tender: "Tender",
   cloud_host: "Cloud host",
+  security_headers: "Security headers",
+  tls_host: "TLS",
+  email_auth: "Email authentication",
+  dnssec: "DNSSEC",
+  security_txt: "security.txt",
+  eol_software: "End-of-life software",
 };
 
 export const PROVIDER_LABELS: Record<FactsProviderName, string> = {
@@ -37,6 +44,66 @@ export const PROVIDER_LABELS: Record<FactsProviderName, string> = {
 
 /** A whole number with thousands separators. */
 export const formatCount = (n: number) => n.toLocaleString("en");
+
+const HEADER_NAMES: Record<SecurityHeaderKey, string> = {
+  hsts: "HSTS",
+  csp: "CSP",
+  frame: "framing",
+  xcto: "nosniff",
+  referrer: "Referrer",
+  permissions: "Permissions",
+  cookies: "cookies",
+};
+
+const WEAKNESS_PREFIX: Record<SecurityHeaderKey, string> = {
+  hsts: "hsts:",
+  csp: "csp:",
+  frame: "frame:",
+  xcto: "xcto:",
+  referrer: "referrer:",
+  permissions: "permissions:",
+  cookies: "cookie:",
+};
+
+const TLS_ACCEPTED: Record<string, string> = {
+  "tls:legacy-1.0": "TLS 1.0",
+  "tls:legacy-1.1": "TLS 1.1",
+  "tls:3des": "3DES",
+  "tls:cbc-sha1": "CBC-SHA1",
+};
+
+const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;
+
+function renderSecurityHeaders(v: SignalOf<"security_headers">): string {
+  const weak = v.weak.map((key) => {
+    const reasons = v.weaknesses
+      .filter((w) => w.startsWith(WEAKNESS_PREFIX[key]))
+      .map((w) => w.slice(WEAKNESS_PREFIX[key].length));
+    return reasons.length > 0 ? `${HEADER_NAMES[key]} (${reasons.join(", ")})` : HEADER_NAMES[key];
+  });
+  return [
+    `${v.host} ${v.score}/100`,
+    v.missing.length > 0 && `missing ${v.missing.map((key) => HEADER_NAMES[key]).join(", ")}`,
+    weak.length > 0 && `weak ${weak.join(", ")}`,
+    v.leaks.length > 0 && `leaks ${v.leaks.join(", ")}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function renderTlsHost(v: SignalOf<"tls_host">): string {
+  const protocol = v.protocol.replace(/^tls(\d)\.(\d)$/i, "TLS $1.$2");
+  const expiry =
+    v.daysLeft === undefined
+      ? undefined
+      : v.daysLeft >= 0
+        ? `expires in ${plural(v.daysLeft, "day")}`
+        : `expired ${plural(-v.daysLeft, "day")} ago`;
+  const accepted = v.weaknesses.map((w) => TLS_ACCEPTED[w] ?? w.replace(/^tls:/, ""));
+  return [`${v.host} ${protocol}`, expiry, accepted.length > 0 && `accepts ${accepted.join(", ")}`]
+    .filter(Boolean)
+    .join(" · ");
+}
 
 const RENDERERS: Renderers = {
   mx_provider: (v) => v.provider,
@@ -83,6 +150,21 @@ const RENDERERS: Renderers = {
       .filter(Boolean)
       .join(" · "),
   cloud_host: (v) => `${v.provider} ${v.region} (${v.area})`,
+  security_headers: renderSecurityHeaders,
+  tls_host: renderTlsHost,
+  email_auth: (v) =>
+    `DMARC ${v.dmarc ?? "unknown"}${v.dmarcPct === undefined ? "" : ` (pct ${v.dmarcPct})`} · SPF ${v.spf}`,
+  dnssec: (v) => (v.signed ? "signed" : "not signed"),
+  security_txt: (v) =>
+    v.present
+      ? [`present on ${v.host}`, !v.contact && "no contact", v.expired && "expired"]
+          .filter(Boolean)
+          .join(" · ")
+      : `none on ${v.host}`,
+  eol_software: (v) =>
+    `${v.product} ${v.version} on ${v.host} · ${
+      v.isEol ? `end of life${v.eolFrom ? ` since ${v.eolFrom}` : ""}` : "supported"
+    }`,
 };
 
 /** The provider of a fact or leader signal, which the signal list shows as a chip. */
