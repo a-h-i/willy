@@ -40,7 +40,7 @@ export interface StepNode {
 }
 
 /** Facts nodes answered by a model, whose findings `prepareStep` accepts before the completion. */
-const MODEL_NODES: ReadonlySet<string> = new Set<FlowNode>([
+export const MODEL_NODES: ReadonlySet<string> = new Set<FlowNode>([
   "pages",
   "search-local",
   "search-gemini",

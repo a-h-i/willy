@@ -11,7 +11,7 @@ import {
   TAG_LIST_MAX,
 } from "@willy/shared";
 import { silentLogger } from "@willy/shared/log";
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { lockCompany } from "../src/companies/lock";
 import { buildVersion } from "../src/config";
 import type { Db } from "../src/db/client";
@@ -19,6 +19,8 @@ import {
   companies,
   companyPages,
   fits,
+  flowResults,
+  flowRuns,
   jobs,
   leads,
   leadTransitions,
@@ -30,7 +32,9 @@ import {
   workerSessions,
 } from "../src/db/schema";
 import { enqueueStep } from "../src/flows/enqueue";
-import { issueRecorder } from "../src/issues/record";
+import { startFacts } from "../src/flows/facts";
+import { putResult } from "../src/flows/results";
+import { issueRecorder, noIssues } from "../src/issues/record";
 import { enqueue, JobValidationError, release } from "../src/jobs/queue";
 import { enqueueFit, HIGH_PRIORITY } from "../src/qualify/enqueue";
 import { promptHashOf } from "../src/qualify/snapshot";
@@ -41,6 +45,7 @@ import { evaluateCompany } from "../src/rules/evaluate";
 import { sweepRules } from "../src/rules/sweep";
 import { putLlmSettings } from "../src/settings/repo";
 import { createWorkerToken } from "../src/workers/tokens";
+import { factsDone } from "./facts-done";
 import {
   ACTIVATED_AT,
   captureLogs,
@@ -62,7 +67,8 @@ let workerId: string;
 const t = new Date("2026-12-01T10:00:00Z");
 const HOUR_MS = 3_600_000;
 const LLM_CAPS = ["llm:ollama:qwen3:32b", "job:qualify_fit"];
-const STEP_CAPS = ["net", "job:wikidata_lookup"];
+const STEP_CAPS = ["net", "cred:github", "job:enrich_github"];
+const WIKIDATA_CAPS = ["net", "job:wikidata_lookup"];
 
 function at(offsetMs: number) {
   return new Date(t.getTime() + offsetMs);
@@ -140,8 +146,12 @@ async function storeSignals(companyId: string, list: Signal[]) {
     .onConflictDoNothing();
 }
 
-/** A company enriched two hours ago with a Google MX signal and evaluated against the services. */
-async function enrichedCompany(domain = "loman.example", list: Signal[] = [MX]) {
+/** A company enriched two hours ago with a Google MX signal and evaluated against the services, with its facts finished unless `facts` is false. */
+async function enrichedCompany(
+  domain = "loman.example",
+  list: Signal[] = [MX],
+  opts: { facts?: boolean } = {},
+) {
   const [row] = await db
     .insert(companies)
     .values({ domain, name: "Loman Brothers", lastEnrichedAt: at(-2 * HOUR_MS) })
@@ -149,7 +159,31 @@ async function enrichedCompany(domain = "loman.example", list: Signal[] = [MX]) 
   if (!row) throw new Error("company not created");
   await storeSignals(row.id, list);
   await db.transaction((tx) => evaluateCompany(tx, row.id, at(-2 * HOUR_MS)));
+  if (opts.facts !== false) await factsDone(db, row.id, at(-2 * HOUR_MS));
   return row;
+}
+
+/** A minimal valid `llm_extract` payload for a facts model step. */
+const EXTRACT = {
+  model: { provider: "ollama", model: "qwen3:32b", options: { temperature: 0, numCtx: 16384 } },
+  prompt: { version: "facts-v1", system: "s", user: "u" },
+  documents: [],
+  schema: { type: "object" },
+};
+const EXTRACT_CAP = "llm:ollama:qwen3:32b";
+
+/** The company's wikidata and search steps, by node. */
+function factsSteps(companyId: string) {
+  return db
+    .select({
+      flowNode: jobs.flowNode,
+      type: jobs.type,
+      priority: jobs.priority,
+      status: jobs.status,
+    })
+    .from(jobs)
+    .where(and(eq(jobs.companyId, companyId), inArray(jobs.flowNode, ["wikidata", "search"])))
+    .orderBy(jobs.flowNode);
 }
 
 function fitJobs() {
@@ -326,7 +360,14 @@ describe("sweepSettledFits", () => {
     const happy = await enrichedCompany("happy.example");
     const step = (company: { id: string; domain: string }, now: Date) =>
       db.transaction((tx) =>
-        enqueueStep(tx, company, "wikidata", "wikidata_lookup", { domain: company.domain }, now),
+        enqueueStep(
+          tx,
+          company,
+          "enrich_github",
+          "enrich_github",
+          { domain: company.domain, name: "Loman Brothers", githubLinks: [] },
+          now,
+        ),
       );
     const claimStep = async (now: Date, leaseSeconds: number) => {
       const [job] = await claimFor(db, workerId, STEP_CAPS, 1, leaseSeconds, { now });
@@ -351,6 +392,153 @@ describe("sweepSettledFits", () => {
     expect((await leadOf(loman.id))?.fitsCheckedAt).toBeNull();
     expect((await leadOf(happy.id))?.fitsCheckedAt).toBeNull();
   });
+
+  test("a company with no facts run gets one from the sweep and no fit until it ends", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany("loman.example", [MX], { facts: false });
+
+    expect(await sweep()).toBe(0);
+
+    const runs = await db.select().from(flowRuns).where(eq(flowRuns.companyId, loman.id));
+    expect(runs.map((r) => r.startedAt)).toEqual([t]);
+    expect(await factsSteps(loman.id)).toEqual([
+      { flowNode: "search", type: "search_tavily", priority: 0, status: "queued" },
+      { flowNode: "wikidata", type: "wikidata_lookup", priority: 0, status: "queued" },
+    ]);
+    expect(await fitJobs()).toEqual([]);
+    expect((await leadOf(loman.id))?.fitsCheckedAt).toBeNull();
+  });
+
+  test("a fit waits for a facts step queued two days ago, and runs once it fails", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await db.transaction((tx) =>
+      enqueueStep(tx, loman, "search-gemini", "llm_extract", EXTRACT, at(-48 * HOUR_MS), {
+        requires: [EXTRACT_CAP],
+      }),
+    );
+
+    expect(await sweep()).toBe(0);
+    expect(await fitJobs()).toEqual([]);
+
+    await db.update(jobs).set({ status: "failed" }).where(eq(jobs.flowNode, "search-gemini"));
+    expect(await sweep()).toBe(1);
+
+    const [job] = await fitJobs();
+    const payload = job?.payload as QualifyFitPayload;
+    expect(payload.dossier.company.facts.teamSize).toBeUndefined();
+  });
+
+  test("a leased facts step holds the fit however old", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await db.transaction((tx) =>
+      enqueueStep(
+        tx,
+        loman,
+        "wikidata",
+        "wikidata_lookup",
+        { domain: loman.domain },
+        at(-5 * HOUR_MS),
+      ),
+    );
+    await claimFor(db, workerId, WIKIDATA_CAPS, 1, 8 * 3600, { now: at(-5 * HOUR_MS) });
+
+    expect(await sweep()).toBe(0);
+    expect(await fitJobs()).toEqual([]);
+  });
+
+  test("a queued search-local step stops holding the fit once the run has every core kind", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    const findings = [
+      { kind: "team_size", value: { count: 40 } },
+      { kind: "headquarters", value: { country: "US" } },
+      { kind: "founded", value: { year: 1949 } },
+    ];
+    await db.transaction(async (tx) => {
+      await putResult(tx, loman.id, "search-gemini", { findings }, null, at(-HOUR_MS));
+      await enqueueStep(tx, loman, "search-local", "llm_extract", EXTRACT, at(-2 * HOUR_MS), {
+        requires: [EXTRACT_CAP],
+      });
+    });
+    const withoutFounded = { findings: findings.filter((f) => f.kind !== "founded") };
+
+    expect(await sweep()).toBe(1);
+
+    await db.delete(jobs).where(eq(jobs.type, "qualify_fit"));
+    await db.update(leads).set({ fitsCheckedAt: null }).where(eq(leads.companyId, loman.id));
+    await db.transaction((tx) =>
+      putResult(tx, loman.id, "search-gemini", withoutFounded, null, at(-HOUR_MS)),
+    );
+    expect(await sweep()).toBe(0);
+    expect(await fitJobs()).toEqual([]);
+  });
+
+  test("companies waiting on facts do not take the sweep's batch", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
+    for (const domain of ["biff.example", "charley.example", "happy.example"]) {
+      const company = await enrichedCompany(domain);
+      await db.transaction((tx) =>
+        enqueueStep(
+          tx,
+          company,
+          "search",
+          "search_tavily",
+          { query: "Loman Brothers", maxResults: 5, excludeDomains: [domain] },
+          at(-3 * HOUR_MS),
+        ),
+      );
+    }
+    const willy = await enrichedCompany("willy.example");
+
+    expect(await sweepSettledFits(db, t, noIssues, 2)).toBe(1);
+
+    const fitFor = (await fitJobs()).map((j) => (j.payload as QualifyFitPayload).companyId);
+    expect(fitFor).toEqual([willy.id]);
+  });
+
+  test("a crawl landing site and starting the run while the sweep starts the same run does not deadlock", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany("loman.example", [MX], { facts: false });
+    await db
+      .insert(flowResults)
+      .values({ companyId: loman.id, node: "site", data: {}, landedAt: at(-2 * HOUR_MS) });
+    const site = and(eq(flowResults.companyId, loman.id), eq(flowResults.node, "site"));
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let held = () => {};
+    const holding = new Promise<void>((resolve) => {
+      held = resolve;
+    });
+    // Stands in for a crawl landing: it stores site, then starts the run, and never locks the company.
+    const crawl = db.transaction(async (tx) => {
+      await tx
+        .update(flowResults)
+        .set({ landedAt: at(1_000) })
+        .where(site);
+      held();
+      await gate;
+      await startFacts(tx, loman, at(1_000));
+    });
+    await holding;
+    const logs = captureLogs();
+    const sweeping = sweepSettledFits(db, t, issueRecorder(db, logs.logger));
+    try {
+      await lockWaits(db, 1, sweeping);
+    } finally {
+      release();
+    }
+
+    await crawl;
+    expect(await sweeping).toBe(0);
+    expect(logs.records()).toEqual([]);
+    const runs = await db.select().from(flowRuns).where(eq(flowRuns.companyId, loman.id));
+    expect(runs.map((r) => r.startedAt)).toEqual([at(1_000)]);
+    expect(await factsSteps(loman.id)).toEqual([]);
+  }, 15_000);
 
   test("a service below threshold or disqualified gets no fit job", async () => {
     const mail = await createService(service("mail", [MX_GOOGLE]));

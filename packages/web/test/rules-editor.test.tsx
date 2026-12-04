@@ -396,6 +396,25 @@ describe("rules editor", () => {
     });
   });
 
+  test("the requalify line counts companies waiting for facts", async () => {
+    const fake = fakeClient();
+    fake.services[":slug"].requalify.$post = mock(async () =>
+      reply(200, {
+        queued: 2,
+        skipped: [{ reason: "waiting_for_facts", count: 3 }],
+      }),
+    );
+    render(service(), fake);
+    const user = userEvent.setup();
+
+    await openTestTool(user);
+    await user.click(screen.getByRole("button", { name: "Re-qualify affected leads" }));
+
+    expect(
+      await screen.findByText("2 queued; 0 already being qualified; 3 waiting for facts"),
+    ).toBeTruthy();
+  });
+
   test("re-qualify is disabled while the rules have unsaved changes", async () => {
     const fake = render(service({ rules: [smallTeam] }));
     const user = userEvent.setup();

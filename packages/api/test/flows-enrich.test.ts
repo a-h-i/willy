@@ -26,6 +26,7 @@ import { ensureLead } from "../src/leads/lifecycle";
 import { sweepSettledFits } from "../src/qualify/sweep";
 import { sweepRules } from "../src/rules/sweep";
 import { createWorkerToken } from "../src/workers/tokens";
+import { factsDone } from "./facts-done";
 import {
   ACTIVATED_AT,
   claimFor,
@@ -499,6 +500,7 @@ describe("enrich flow: the chain", () => {
       llmThreshold: 25,
     });
     const loman = await createCompany();
+    await factsDone(db, loman.id, at(-120));
     await db.transaction((tx) => ensureLead(tx, loman.id, at(-120)));
     await db
       .update(leads)

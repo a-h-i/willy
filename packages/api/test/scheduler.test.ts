@@ -37,6 +37,7 @@ import {
 import { editService } from "../src/services/commands";
 import { openSession } from "../src/workers/sessions";
 import { createWorkerToken } from "../src/workers/tokens";
+import { factsDone } from "./facts-done";
 import {
   ACTIVATED_AT,
   captureLogs,
@@ -363,6 +364,7 @@ const fromNow = (ms: number) => new Date(Date.now() + ms);
 async function companyWithMail(domain: string) {
   const [company] = await db.insert(companies).values({ domain, name: domain }).returning();
   if (!company) throw new Error("company not created");
+  await factsDone(db, company.id, t);
   const signal = {
     step: "dns" as const,
     type: "mx_provider" as const,

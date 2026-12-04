@@ -32,6 +32,7 @@ import { markFitsDue, sweepSettledFits } from "../src/qualify/sweep";
 import { requestReevaluation, requestReevaluations } from "../src/reevaluation/mark";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { createWorkerToken } from "../src/workers/tokens";
+import { factsDone } from "./facts-done";
 import {
   ACTIVATED_AT,
   captureRefresh,
@@ -108,6 +109,7 @@ async function service(slug = "mail", rules: Rule[] = [MX_GOOGLE]) {
 async function company(domain = "loman.example") {
   const [row] = await db.insert(companies).values({ domain, name: domain }).returning();
   if (!row) throw new Error("company not created");
+  await factsDone(db, row.id, t);
   const key = signalKey(MX);
   await db.insert(signals).values({
     companyId: row.id,

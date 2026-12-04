@@ -32,6 +32,7 @@ import { transitionLead } from "../src/leads/lifecycle";
 import { refreshLead } from "../src/leads/refresh";
 import { sweepSettledFits } from "../src/qualify/sweep";
 import { evaluateCompany } from "../src/rules/evaluate";
+import { factsDone } from "./facts-done";
 import { ACTIVATED_AT, heldTransaction, insertFit, lockWaits, testApp } from "./helpers";
 
 type Setup = Awaited<ReturnType<typeof testApp>>;
@@ -90,6 +91,7 @@ async function createService(slug: string, name: string) {
 async function company(domain: string) {
   const [row] = await db.insert(companies).values({ domain, name: domain }).returning();
   if (!row) throw new Error("company not created");
+  await factsDone(db, row.id, t);
   await db.insert(signals).values({
     companyId: row.id,
     step: MX.step,

@@ -43,8 +43,11 @@ import { RuleHelp } from "./rule-help";
 const FIX_FIRST = "Fix the rules before testing.";
 
 const requalifyLine = ({ queued, skipped }: ServiceRequalifyResult) => {
-  const running = skipped.find((s) => s.reason === "running")?.count ?? 0;
-  return `${queued} queued; ${running} already being qualified`;
+  const count = (reason: ServiceRequalifyResult["skipped"][number]["reason"]) =>
+    skipped.find((s) => s.reason === reason)?.count ?? 0;
+  const line = `${queued} queued; ${count("running")} already being qualified`;
+  const waiting = count("waiting_for_facts");
+  return waiting > 0 ? `${line}; ${waiting} waiting for facts` : line;
 };
 
 async function issuesOf(res: { status: number; json(): Promise<unknown> }): Promise<FormIssue[]> {

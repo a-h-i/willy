@@ -13,7 +13,7 @@ import type { AppliedJob } from "../jobs/appliers";
 import type { Tx } from "../jobs/queue";
 import { touch } from "../live/touch";
 import { enqueueStep } from "./enqueue";
-import { acceptSite, queueFactsSteps, siteKeywords, startFacts } from "./facts";
+import { acceptSite, queueFactsSteps, queueLatePagesStep, siteKeywords, startFacts } from "./facts";
 import { followUp } from "./follow-up";
 import { queuePostsSteps } from "./posts";
 import { putResult } from "./results";
@@ -229,7 +229,10 @@ export const ENRICH_STEP_NODES: Record<EnrichNode, StepNode> = {
       const github = { domain, name, githubLinks: links.github };
       await enqueueStep(sp, company, "enrich_github", "enrich_github", github, now, opts);
       await followUp(sp, ctx, { domain, step: "pages" }, async (facts, factsCtx) => {
-        if (!(await startFacts(facts, company, now))) return;
+        if (!(await startFacts(facts, company, now))) {
+          await queueLatePagesStep(facts, company, now, factsCtx, job.priority);
+          return;
+        }
         await queueFactsSteps(facts, company, now, factsCtx, job.priority);
         await followUp(facts, factsCtx, { domain, step: "posts" }, (posts) =>
           queuePostsSteps(posts, company, now, job.priority),

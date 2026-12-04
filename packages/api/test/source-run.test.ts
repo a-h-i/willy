@@ -21,6 +21,7 @@ import { sweepSettledFits } from "../src/qualify/sweep";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { seedSources } from "../src/sources/seed";
 import { createWorkerToken } from "../src/workers/tokens";
+import { factsDone } from "./facts-done";
 import { ACTIVATED, applierOf, claimFor, drainReevaluations, resetDb, testDb } from "./helpers";
 
 let db: Db;
@@ -354,6 +355,7 @@ describe("source run applier", () => {
     await runSource(yc, [cand("Loman", "loman.example", { teamSize: 10 })]);
     const loman = await company("loman.example");
     if (!loman) throw new Error("company not merged");
+    await factsDone(db, loman.id, t);
     await db.transaction((tx) => evaluateCompany(tx, loman.id, t));
     t = new Date(t.getTime() + DAY_MS);
     expect(await sweepSettledFits(db, t)).toBe(0);

@@ -26,6 +26,7 @@ import { refreshLead } from "../src/leads/refresh";
 import { sweepSettledFits } from "../src/qualify/sweep";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { createWorkerToken } from "../src/workers/tokens";
+import { factsDone } from "./facts-done";
 import {
   ACTIVATED_AT,
   applierOf,
@@ -114,6 +115,7 @@ async function company(domain: string, list: Signal[] = [MX]) {
     .values({ domain, name: domain, lastEnrichedAt: new Date(t.getTime() - 2 * HOUR) })
     .returning();
   if (!row) throw new Error("company not created");
+  await factsDone(db, row.id, t);
   const rows = list.map((s) => ({
     companyId: row.id,
     step: s.step,

@@ -269,7 +269,7 @@ export async function runSweeps(
   const postsDeleted = await sweepPosts(db, now, POSTS_SWEEP_COMPANIES, issues, logger);
   const tendersDeleted = await sweepTenders(db, now, TENDER_SWEEP_COMPANIES, issues, logger);
   const rulesEvaluated = await sweepRules(db, now, issues, undefined, logger);
-  const fitsQueued = await sweepSettledFits(db, now, issues);
+  const fitsQueued = await sweepSettledFits(db, now, issues, undefined, logger);
   const ranksRefreshed = await sweepLeadRanks(db, now, issues);
   const retention = await sweepIssues(db, now);
   const sessionsDeleted = await sweepSessions(db, now);

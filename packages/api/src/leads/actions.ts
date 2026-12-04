@@ -16,12 +16,14 @@ import {
   signalFlags,
   signals,
 } from "../db/schema";
+import { startFactsRun } from "../flows/backfill";
 import { type IssueRecorder, noIssues } from "../issues/record";
 import { type AfterCommit, type ApplyContext, runAfterCommit } from "../jobs/after-commit";
 import type { Tx } from "../jobs/queue";
 import { touch } from "../live/touch";
 import { enqueueFit, HIGH_PRIORITY, lockFitJobs } from "../qualify/enqueue";
 import { reflagFits } from "../qualify/reflag";
+import { factsState, markFitsDue } from "../qualify/sweep";
 import { PASS_STEPS, reevaluateCompany } from "../reevaluation/pass";
 import { LeadNotFoundError } from "./errors";
 import { isProspect } from "./prospect";
@@ -150,31 +152,32 @@ export async function setFlag(
   await runAfterCommit(committed, logger);
 }
 
-export type RequalifyOutcome = "queued" | "running";
+export type RequalifyOutcome = "queued" | "running" | "waiting_for_facts";
+type RequalifySkip = Exclude<RequalifyOutcome, "queued">;
 
 export interface RequalifyResult {
   queued: number;
-  skipped: { service: string; reason: Exclude<RequalifyOutcome, "queued"> }[];
+  skipped: { service: string; reason: RequalifySkip }[];
 }
 
-/** Queues a high-priority fit due now unless one is running, and records the request with its outcome. */
+/** Queues a high-priority fit due now unless `skip` says why not, and records the request with its outcome. */
 async function queueRequalify(
   tx: Tx,
   companyId: string,
   serviceId: string,
   ruleScore: number,
-  running: boolean,
+  skip: RequalifySkip | null,
   context: FeedbackContext,
   now: Date,
 ): Promise<RequalifyOutcome> {
-  if (!running) {
+  if (!skip) {
     await enqueueFit(tx, companyId, serviceId, now, {
       priority: HIGH_PRIORITY + ruleScore,
       expedite: true,
       trigger: "requalified",
     });
   }
-  const outcome: RequalifyOutcome = running ? "running" : "queued";
+  const outcome: RequalifyOutcome = skip ?? "queued";
   await record(tx, companyId, "requalify", { ...context, outcome }, now, { serviceId });
   return outcome;
 }
@@ -222,13 +225,12 @@ async function queuePicks(
 ): Promise<RequalifyResult> {
   const out: RequalifyResult = { queued: 0, skipped: [] };
   for (const pick of picks) {
-    const running = leased.has(pick.serviceId);
     const outcome = await queueRequalify(
       tx,
       companyId,
       pick.serviceId,
       pick.score,
-      running,
+      leased.has(pick.serviceId) ? "running" : null,
       context,
       now,
     );
@@ -362,22 +364,44 @@ function affectedLeads(db: Db | Tx, serviceId: string, companyId?: string) {
     .orderBy(asc(companies.domain));
 }
 
-/** Queues fresh fits for a service's affected leads, one transaction per company in domain order. */
-export async function requalifyService(db: Db, slug: string, now: Date): Promise<RequalifyResult> {
+/** Queues fresh fits for a service's affected leads, one transaction per company in domain order; a company still waiting on facts is skipped, and one with no facts run gets it started. */
+export async function requalifyService(
+  db: Db,
+  slug: string,
+  now: Date,
+  logger: Logger = silentLogger,
+): Promise<RequalifyResult> {
   const service = await activeService(db, slug);
   const affected = await affectedLeads(db, service.id);
   const out: RequalifyResult = { queued: 0, skipped: [] };
   for (const { id: companyId } of affected) {
+    const committed: AfterCommit[] = [];
+    const ctx: ApplyContext = { logger, issues: noIssues, afterCommit: (fn) => committed.push(fn) };
     const outcome = await db.transaction(async (tx) => {
       const leased = await lockFitJobs(tx, companyId, [service.id]);
       await lockCompany(tx, companyId);
       const [still] = await affectedLeads(tx, service.id, companyId);
       if (!still) return null;
       const context = await leadContext(tx, companyId, now);
-      const running = leased.has(service.id);
+      const facts = await factsState(tx, companyId);
+      if (facts.unstarted) {
+        const [company] = await tx
+          .select({ id: companies.id, domain: companies.domain, name: companies.name })
+          .from(companies)
+          .where(eq(companies.id, companyId));
+        if (company) await startFactsRun(tx, company, now, ctx, 0);
+        await markFitsDue(tx, companyId);
+      }
+      const skip =
+        facts.active || facts.unstarted
+          ? "waiting_for_facts"
+          : leased.has(service.id)
+            ? "running"
+            : null;
       touchLead(tx, companyId);
-      return queueRequalify(tx, companyId, service.id, still.score, running, context, now);
+      return queueRequalify(tx, companyId, service.id, still.score, skip, context, now);
     });
+    await runAfterCommit(committed, logger);
     if (outcome) tally(out, service.slug, outcome);
   }
   return out;

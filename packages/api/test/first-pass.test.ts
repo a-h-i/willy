@@ -2,8 +2,10 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import {
   type Candidate,
   DEFAULT_FILTERS,
+  FACTS_NODES,
   JOBS,
   type JobType,
+  RUN_DAYS,
   type Rule,
   type Signal,
   signalKey,
@@ -35,6 +37,7 @@ import { addManualCompany } from "../src/sources/manual";
 import { seedSources } from "../src/sources/seed";
 import { sourceRunPayload } from "../src/sources/tenders";
 import { createWorkerToken } from "../src/workers/tokens";
+import { factsDone } from "./facts-done";
 import { ACTIVATED_AT, claimFor, completeJob, drainReevaluations, testApp } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
@@ -173,6 +176,21 @@ async function companyOf(domain: string) {
   return row;
 }
 
+/** Ends the company's queued facts steps as failed, so its facts count as finished. */
+async function endFacts(domain: string) {
+  const { id } = await companyOf(domain);
+  await db
+    .update(jobs)
+    .set({ status: "failed" })
+    .where(
+      and(
+        eq(jobs.companyId, id),
+        eq(jobs.status, "queued"),
+        inArray(jobs.flowNode, [...FACTS_NODES]),
+      ),
+    );
+}
+
 /** The priority of the active job under this key. */
 async function priorityOf(key: string): Promise<number | undefined> {
   const [row] = await db
@@ -309,6 +327,7 @@ describe("a manual add's first pass", () => {
     await enrich("acme-tools.io", t);
     expect(await embedPriorities(t)).toEqual([HIGH_PRIORITY]);
 
+    await endFacts("acme-tools.io");
     expect(await sweep(at(2 * HOUR))).toBe(1);
     expect(await fitPriority(id)).toBe(HIGH_PRIORITY);
   });
@@ -323,6 +342,7 @@ describe("a manual add's first pass", () => {
     expect(await embedPriorities(t)).toEqual([0]);
     expect(await firstPassAt(id)).toBeNull();
 
+    await endFacts("acme-tools.io");
     expect(await sweep(at(2 * HOUR))).toBe(1);
     expect(await fitPriority(id)).toBe(RULE_SCORE);
   });
@@ -332,6 +352,7 @@ describe("a manual add's first pass", () => {
     await enrich("acme-tools.io", t);
     expect(await firstPassAt(id)).toEqual(t);
 
+    await endFacts("acme-tools.io");
     expect(await sweep(at(2 * HOUR))).toBe(1);
     expect(await firstPassAt(id)).toBeNull();
     expect(await fitPriority(id)).toBe(HIGH_PRIORITY);
@@ -340,10 +361,12 @@ describe("a manual add's first pass", () => {
   test("a first fit retried after a failed attempt keeps HIGH_PRIORITY", async () => {
     const listed = await listCompany("listed.io", at(-HOUR));
     await enrich("listed.io", at(-HOUR));
+    await endFacts("listed.io");
     expect(await sweep(at(HOUR))).toBe(1);
     expect(await fitPriority(listed)).toBe(RULE_SCORE);
     const manual = await addCompany("acme-tools.io", at(HOUR));
     await enrich("acme-tools.io", at(HOUR));
+    await endFacts("acme-tools.io");
     expect(await sweep(at(3 * HOUR))).toBe(1);
 
     const first = await claimFit(at(3 * HOUR));
@@ -371,6 +394,7 @@ describe("a manual add's first pass", () => {
   test("a refresh after the first pass queues at normal priority", async () => {
     const id = await addCompany("acme-tools.io");
     await enrich("acme-tools.io", t);
+    await endFacts("acme-tools.io");
     expect(await sweep(at(2 * HOUR))).toBe(1);
     await landFit(at(2 * HOUR));
 
@@ -392,6 +416,7 @@ describe("a manual add's first pass", () => {
     await enrich("acme-tools.io", t, { passing: false });
     expect(await firstPassAt(id)).toEqual(t);
 
+    await endFacts("acme-tools.io");
     expect(await sweep(at(2 * HOUR))).toBe(0);
     expect(await firstPassAt(id)).toBeNull();
   });
@@ -414,6 +439,7 @@ describe("a manual add's first pass", () => {
     await drainReevaluations(db, t);
     expect(await stepPriority("enrich_pages", domain)).toBe(HIGH_PRIORITY);
 
+    await factsDone(db, id, at(-(RUN_DAYS + 1) * 24 * HOUR));
     expect(await sweep(at(2 * HOUR))).toBe(1);
     expect(await firstPassAt(id)).toBeNull();
     expect(await fitPriority(id)).toBe(HIGH_PRIORITY);
@@ -463,6 +489,7 @@ describe("a manual add's first pass", () => {
   test("a Re-qualify is leased before an earlier first-pass fit", async () => {
     const manual = await addCompany("acme-tools.io");
     await enrich("acme-tools.io", t);
+    await endFacts("acme-tools.io");
     expect(await sweep(at(2 * HOUR))).toBe(1);
     const nginx: Signal = {
       step: "http",
@@ -479,6 +506,20 @@ describe("a manual add's first pass", () => {
 
     const leased = await claimFit(at(2 * HOUR + 2 * MINUTE));
     expect(leased.payload).toMatchObject({ companyId: other });
+  });
+});
+
+describe("a first pass's facts run", () => {
+  test("a first-pass company's facts run starts from the sweep at HIGH_PRIORITY", async () => {
+    const seeded = at(-2 * HOUR);
+    const zeta = await evaluatedCompany("zeta.io", mx("zeta.io"), seeded);
+    await db.transaction((tx) => startFirstPass(tx, zeta, seeded));
+
+    expect(await sweep(t)).toBe(0);
+
+    expect(await stepPriority("wikidata_lookup", "zeta.io")).toBe(HIGH_PRIORITY);
+    expect(await stepPriority("search", "zeta.io")).toBe(HIGH_PRIORITY);
+    expect(await fitPriority(zeta)).toBeUndefined();
   });
 });
 
@@ -504,6 +545,7 @@ describe("first-pass companies ahead of a backlog", () => {
       const zeta = await evaluatedCompany("zeta.io", mx("zeta.io"), seeded);
       await db.transaction((tx) => startFirstPass(tx, zeta, seeded));
 
+      for (const c of [...backlog.map((b) => b.id), zeta]) await factsDone(db, c, seeded);
       await sweep(t, 50);
 
       expect(await fitPriority(zeta)).toBe(HIGH_PRIORITY);

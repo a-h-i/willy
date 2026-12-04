@@ -1,13 +1,15 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { type Rule, type Service, type Signal, signalKey } from "@willy/shared";
 import { silentLogger } from "@willy/shared/log";
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import {
   type CitationSnapshot,
   companies,
   feedbackEvents,
   fits,
+  flowResults,
+  flowRuns,
   jobs,
   leads,
   leadTransitions,
@@ -18,6 +20,8 @@ import {
   signalFlags,
   signals,
 } from "../src/db/schema";
+import { enqueueStep } from "../src/flows/enqueue";
+import { startFacts } from "../src/flows/facts";
 import { applyStep } from "../src/flows/steps";
 import { noIssues } from "../src/issues/record";
 import {
@@ -36,11 +40,13 @@ import { sweepSettledFits } from "../src/qualify/sweep";
 import { requestReevaluation } from "../src/reevaluation/mark";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { createWorkerToken } from "../src/workers/tokens";
+import { factsDone } from "./facts-done";
 import {
   ACTIVATED_AT,
   claimFor,
   drainReevaluations,
   insertFit as fixtureFit,
+  lockWaits,
   QUALIFY_PROMPT,
   resetDb,
   seedUser,
@@ -119,8 +125,8 @@ async function createService(slug: string, rules: Rule[] = [MX_GOOGLE]) {
   return row.id;
 }
 
-/** A company with the stored signals, evaluated against the active services. */
-async function company(domain: string, list: Signal[] = [MX]) {
+/** A company with the stored signals, evaluated against the active services, with finished facts unless `facts` is false. */
+async function company(domain: string, list: Signal[] = [MX], opts: { facts?: boolean } = {}) {
   const [row] = await db.insert(companies).values({ domain, name: domain }).returning();
   if (!row) throw new Error("company not created");
   if (list.length > 0) {
@@ -141,6 +147,7 @@ async function company(domain: string, list: Signal[] = [MX]) {
       .values(rows.map((r) => ({ companyId: row.id, key: r.key, firstSeenAt: r.observedAt })));
   }
   await db.transaction((tx) => evaluateCompany(tx, row.id, now));
+  if (opts.facts !== false) await factsDone(db, row.id, now);
   return row;
 }
 
@@ -776,4 +783,97 @@ describe("requalifyService", () => {
     const [event] = await eventsOf(running.id);
     expect(event?.context).toMatchObject({ outcome: "running" });
   });
+
+  test("service re-qualify skips companies waiting on facts", async () => {
+    const web = await createService("web");
+    const done = await company("done.example");
+    const waiting = await company("waiting.example");
+    const search = { query: "waiting", maxResults: 5, excludeDomains: [waiting.domain] };
+    await db.transaction((tx) =>
+      enqueueStep(tx, waiting, "search", "search_tavily", search, later(-180)),
+    );
+
+    expect(await requalifyService(db, "web", later(1))).toEqual({
+      queued: 1,
+      skipped: [{ service: "web", reason: "waiting_for_facts" }],
+    });
+
+    const queued = (await fitJobs()).map((j) => (j.payload as { companyId: string }).companyId);
+    expect(queued).toEqual([done.id]);
+    const [event] = await eventsOf(waiting.id);
+    expect(event).toMatchObject({ serviceId: web, context: { outcome: "waiting_for_facts" } });
+  });
+
+  test("service re-qualify starts the facts run of a company with none and queues no fit; the sweep fits it once the run ends", async () => {
+    const web = await createService("web");
+    const fresh = await company("fresh.example", [MX], { facts: false });
+    await db.update(leads).set({ fitsCheckedAt: now }).where(eq(leads.companyId, fresh.id));
+
+    expect(await requalifyService(db, "web", later(1))).toEqual({
+      queued: 0,
+      skipped: [{ service: "web", reason: "waiting_for_facts" }],
+    });
+
+    const [run] = await db.select().from(flowRuns).where(eq(flowRuns.companyId, fresh.id));
+    expect(run?.startedAt).toEqual(later(1));
+    const steps = await db
+      .select({ flowNode: jobs.flowNode, status: jobs.status })
+      .from(jobs)
+      .where(and(eq(jobs.companyId, fresh.id), inArray(jobs.flowNode, ["wikidata", "search"])))
+      .orderBy(jobs.flowNode);
+    expect(steps).toEqual([
+      { flowNode: "search", status: "queued" },
+      { flowNode: "wikidata", status: "queued" },
+    ]);
+    expect(await fitJobs()).toEqual([]);
+
+    await db.update(jobs).set({ status: "failed" }).where(eq(jobs.companyId, fresh.id));
+    await drainReevaluations(db, later(2));
+    expect(await sweepSettledFits(db, later(120))).toBe(1);
+    const [fit] = await fitJobs();
+    expect(fit?.idempotencyKey).toBe(`fit:${fresh.id}:${web}`);
+  });
+
+  test("a crawl landing site and starting the run while service re-qualify starts the same run does not deadlock", async () => {
+    await createService("web");
+    const fresh = await company("fresh.example", [MX], { facts: false });
+    await db
+      .insert(flowResults)
+      .values({ companyId: fresh.id, node: "site", data: {}, landedAt: now });
+    const site = and(eq(flowResults.companyId, fresh.id), eq(flowResults.node, "site"));
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let held = () => {};
+    const holding = new Promise<void>((resolve) => {
+      held = resolve;
+    });
+    // Stands in for a crawl landing: it stores site, then starts the run, and never locks the company.
+    const crawl = db.transaction(async (tx) => {
+      await tx
+        .update(flowResults)
+        .set({ landedAt: later(2) })
+        .where(site);
+      held();
+      await gate;
+      await startFacts(tx, fresh, later(2));
+    });
+    await holding;
+    const requalifying = requalifyService(db, "web", later(1));
+    try {
+      await lockWaits(db, 1, requalifying);
+    } finally {
+      release();
+    }
+
+    await crawl;
+    expect(await requalifying).toEqual({
+      queued: 0,
+      skipped: [{ service: "web", reason: "waiting_for_facts" }],
+    });
+    const runs = await db.select().from(flowRuns).where(eq(flowRuns.companyId, fresh.id));
+    expect(runs.map((r) => r.startedAt)).toEqual([later(2)]);
+    expect(await fitJobs()).toEqual([]);
+  }, 15_000);
 });

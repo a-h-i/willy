@@ -27,12 +27,13 @@ import {
   truncate,
   type WikidataLookupResult,
 } from "@willy/shared";
-import { and, asc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lt, or, type SQL, sql } from "drizzle-orm";
 import {
   companies,
   companyPages,
   flowResults,
   flowRuns,
+  jobs,
   signals,
   workerSessions,
   workers,
@@ -240,6 +241,34 @@ export async function queueFactsSteps(
     now,
     { priority },
   );
+  await queuePagesStep(tx, company, now, ctx, priority);
+}
+
+/** Queues the `pages` step of a run that started before the crawl landed, unless the run already has one. */
+export async function queueLatePagesStep(
+  tx: Tx,
+  company: { id: string; domain: string; name: string },
+  now: Date,
+  ctx: ApplyContext,
+  priority = 0,
+): Promise<void> {
+  const [row] = await tx.execute<{ has: boolean }>(sql`SELECT EXISTS (
+    SELECT 1 FROM ${jobs} JOIN ${flowRuns} ON ${flowRuns.companyId} = ${jobs.companyId}
+    WHERE ${jobs.companyId} = ${company.id} AND ${jobs.flowNode} = 'pages'
+      AND ${jobs.createdAt} >= ${flowRuns.startedAt}
+  ) AS has`);
+  if (row?.has !== false) return;
+  await queuePagesStep(tx, company, now, ctx, priority);
+}
+
+/** Queues the `pages` step only while a core kind is missing and the site has a page to read. */
+async function queuePagesStep(
+  tx: Tx,
+  company: { id: string; domain: string; name: string },
+  now: Date,
+  ctx: ApplyContext,
+  priority: number,
+): Promise<void> {
   if ((await missingKinds(tx, company.id)).length === 0) return;
   const documents = await documentsFor(tx, company.id, "site");
   if (documents.length === 0) return;
@@ -247,7 +276,7 @@ export async function queueFactsSteps(
   const capability = modelCapability(facts.provider, facts.model);
   if (capability === null) {
     ctx.logger.debug(
-      { domain: company.domain, model: facts.model },
+      { companyId: company.id, model: facts.model },
       "facts model is not a capability",
     );
     return;
@@ -569,14 +598,14 @@ export async function mergeFacts(
   return outcome;
 }
 
-/** Core kinds no tier has found in the company's current run. */
-export async function missingKinds(db: DbOrTx, companyId: string): Promise<FactKind[]> {
+/** The kinds of the findings any tier landed in the company's current run, one row per finding. */
+function foundKinds(companyId: SQL): SQL {
   const tiers = sql.join(
     FACTS_TIERS.map((t) => sql`${t}`),
     sql`, `,
   );
-  const found = await db.execute<{ kind: string }>(sql`
-    SELECT DISTINCT finding->>'kind' AS kind
+  return sql`
+    SELECT finding->>'kind' AS kind
     FROM ${flowResults}
     JOIN ${flowRuns} ON ${flowRuns.companyId} = ${flowResults.companyId}
     CROSS JOIN LATERAL jsonb_array_elements(
@@ -585,8 +614,24 @@ export async function missingKinds(db: DbOrTx, companyId: string): Promise<FactK
     ) AS finding
     WHERE ${flowResults.companyId} = ${companyId}
       AND ${flowResults.node} IN (${tiers})
-      AND ${flowResults.landedAt} >= ${flowRuns.startedAt}
-  `);
+      AND ${flowResults.landedAt} >= ${flowRuns.startedAt}`;
+}
+
+/** True when the company's current run has found every core kind. */
+export function coreKindsFound(companyId: SQL): SQL {
+  const core = sql.join(
+    CORE_KINDS.map((k) => sql`${k}`),
+    sql`, `,
+  );
+  return sql`((SELECT count(DISTINCT found.kind) FROM (${foundKinds(companyId)}) AS found
+    WHERE found.kind IN (${core})) = ${CORE_KINDS.length}::int)`;
+}
+
+/** Core kinds no tier has found in the company's current run. */
+export async function missingKinds(db: DbOrTx, companyId: string): Promise<FactKind[]> {
+  const found = await db.execute<{ kind: string }>(
+    sql`SELECT DISTINCT found.kind FROM (${foundKinds(sql`${companyId}::uuid`)}) AS found`,
+  );
   const kinds = new Set(found.map((f) => f.kind));
   return CORE_KINDS.filter((k) => !kinds.has(k));
 }

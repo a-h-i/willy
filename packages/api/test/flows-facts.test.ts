@@ -12,7 +12,7 @@ import {
   type WikidataLookupResult,
 } from "@willy/shared";
 import { silentLogger } from "@willy/shared/log";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { lockCompany } from "../src/companies/lock";
 import type { Db } from "../src/db/client";
 import {
@@ -416,6 +416,10 @@ describe("facts flow: the site tier", () => {
 
     const [result] = await db.select().from(ruleResults).where(eq(ruleResults.companyId, big.id));
     expect(result).toMatchObject({ serviceId: starter, disqualified: true, passed: false });
+    await db
+      .update(jobs)
+      .set({ status: "failed" })
+      .where(inArray(jobs.flowNode, [...shared.FACTS_NODES]));
     await sweepSettledFits(db, at(1));
     const fitsFor = await db
       .select({ companyId: sql<string>`${jobs.payload}->>'companyId'` })
@@ -957,6 +961,27 @@ describe("facts flow: the pages tier", () => {
     await drainReevaluations(db, now);
     return job.id;
   }
+
+  test("a crawl landing on a run started without pages queues the pages step", async () => {
+    const loman = await createCompany("loman.example");
+    await db.transaction((tx) => startFacts(tx, loman, t));
+
+    await completeSite([PT_2019], [page("about", ABOUT_40)], at(1));
+
+    const steps = await extractJobs();
+    expect(steps.map((s) => [s.flowNode, s.status, s.companyId])).toEqual([
+      ["pages", "queued", loman.id],
+    ]);
+  });
+
+  test("a crawl landing on a run that has every core kind queues no pages step", async () => {
+    const loman = await createCompany("loman.example");
+    await db.transaction((tx) => startFacts(tx, loman, t));
+
+    await completeSite([FULL], [page("about", ABOUT_40)], at(1));
+
+    expect(await extractJobs()).toEqual([]);
+  });
 
   test("a run queues the pages step for the facts model when a core kind is missing after site", async () => {
     const loman = await createCompany("loman.example");

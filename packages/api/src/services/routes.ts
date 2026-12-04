@@ -315,7 +315,7 @@ export function serviceRoutes(db: Db, now: () => Date = () => new Date()) {
     .openapi(requalifyRoute, async (c) => {
       try {
         const result = await requalifyService(db, c.req.valid("param").slug, now());
-        const counts = new Map<"running", number>();
+        const counts = new Map<(typeof result.skipped)[number]["reason"], number>();
         for (const s of result.skipped) counts.set(s.reason, (counts.get(s.reason) ?? 0) + 1);
         const skipped = [...counts].map(([reason, count]) => ({ reason, count }));
         return c.json({ queued: result.queued, skipped }, 200);

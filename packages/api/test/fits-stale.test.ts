@@ -16,6 +16,7 @@ import { requestReevaluation } from "../src/reevaluation/mark";
 import { reevaluateCompany } from "../src/reevaluation/pass";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { createWorkerToken } from "../src/workers/tokens";
+import { factsDone } from "./facts-done";
 import {
   ACTIVATED_AT,
   claimFor,
@@ -105,6 +106,7 @@ async function enrichedCompany(domain = "loman.example"): Promise<Company> {
     .insert(signalFirstSeen)
     .values({ companyId: row.id, key, firstSeenAt: new Date(MX.observedAt) });
   await db.transaction((tx) => evaluateCompany(tx, row.id, at(-2 * HOUR)));
+  await factsDone(db, row.id, at(-2 * HOUR));
   return row;
 }
 
@@ -420,7 +422,14 @@ describe("stale fits", () => {
     const loman = await enrichedCompany();
     await fitted(loman.id, mail);
     await db.transaction((tx) =>
-      enqueueStep(tx, loman, "wikidata", "wikidata_lookup", { domain: loman.domain }, at(HOUR)),
+      enqueueStep(
+        tx,
+        loman,
+        "enrich_github",
+        "enrich_github",
+        { domain: loman.domain, name: loman.name, githubLinks: [] },
+        at(HOUR),
+      ),
     );
     await land(loman, 85, at(HOUR));
     expect(await sweep(at(90 * MINUTE))).toBe(0);

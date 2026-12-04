@@ -1,9 +1,24 @@
+import { FACTS_NODES } from "@willy/shared";
+import { type Logger, silentLogger } from "@willy/shared/log";
 import { and, asc, eq, isNull, type SQL, sql } from "drizzle-orm";
 import { endFirstPass, inFirstPass } from "../companies/first-pass";
 import { lockCompany } from "../companies/lock";
 import type { Db } from "../db/client";
-import { companies, fits, jobs, leads, reevaluations, ruleResults, services } from "../db/schema";
+import {
+  companies,
+  fits,
+  flowRuns,
+  jobs,
+  leads,
+  reevaluations,
+  ruleResults,
+  services,
+} from "../db/schema";
+import { startFactsRun } from "../flows/backfill";
+import { coreKindsFound } from "../flows/facts";
+import { MODEL_NODES } from "../flows/steps";
 import { type IssueRecorder, noIssues, recordSweepFailure } from "../issues/record";
+import { type AfterCommit, type ApplyContext, runAfterCommit } from "../jobs/after-commit";
 import type { DbOrTx, Tx } from "../jobs/queue";
 import { isProspect } from "../leads/prospect";
 import { touch } from "../live/touch";
@@ -22,6 +37,40 @@ export function enrichActive(companyId: SQL, now: Date): SQL {
     SELECT 1 FROM ${reevaluations}
     WHERE ${reevaluations.companyId} = ${companyId} AND ${reevaluations.done} < ${reevaluations.requested}
   ))`;
+}
+
+const nodeList = (nodes: Iterable<string>) =>
+  sql.join(
+    [...nodes].map((n) => sql`${n}`),
+    sql`, `,
+  );
+
+/** True while a facts step of the company is queued or leased at any age; a queued model step stops counting once the run has every core kind. */
+export function factsActive(companyId: SQL): SQL {
+  return sql`EXISTS (
+    SELECT 1 FROM ${jobs}
+    WHERE ${jobs.companyId} = ${companyId}
+      AND ${jobs.flowNode} IN (${nodeList(FACTS_NODES)})
+      AND (${jobs.status} = 'leased' OR (${jobs.status} = 'queued'
+        AND (${jobs.flowNode} NOT IN (${nodeList(MODEL_NODES)}) OR NOT ${coreKindsFound(companyId)})))
+  )`;
+}
+
+/** True when the company has never had a facts run. */
+function factsUnstarted(companyId: SQL): SQL {
+  return sql`NOT EXISTS (SELECT 1 FROM ${flowRuns} WHERE ${flowRuns.companyId} = ${companyId})`;
+}
+
+/** Whether a facts step of the company is active and whether it has never had a facts run. */
+export async function factsState(
+  db: DbOrTx,
+  companyId: string,
+): Promise<{ active: boolean; unstarted: boolean }> {
+  const id = sql`${companyId}::uuid`;
+  const [row] = await db.execute<{ active: boolean; unstarted: boolean }>(
+    sql`SELECT ${factsActive(id)} AS active, ${factsUnstarted(id)} AS unstarted`,
+  );
+  return { active: row?.active === true, unstarted: row?.unstarted === true };
 }
 
 /** Whether the company has settled: no step leased, none queued within the quiet period and no re-evaluation outstanding. */
@@ -84,8 +133,13 @@ function passingWithoutFit(tx: Tx, companyId: string) {
     .orderBy(asc(ruleResults.serviceId));
 }
 
-/** Queues fit jobs for one company's passing services whose current fit is missing or stale and not running, locking fit jobs before the company; stamps the lead unless a service was skipped, which ends a first pass. */
-async function queueCompanyFits(tx: Tx, companyId: string, now: Date): Promise<number> {
+/** Queues fit jobs for one company's passing services whose current fit is missing or stale and not running, locking fit jobs before the company; waits while facts are active and starts a missing facts run; stamps the lead unless a service was skipped, which ends a first pass. */
+async function queueCompanyFits(
+  tx: Tx,
+  companyId: string,
+  now: Date,
+  ctx: ApplyContext,
+): Promise<number> {
   const candidates = await passingWithoutFit(tx, companyId);
   const leased = await lockFitJobs(
     tx,
@@ -94,12 +148,23 @@ async function queueCompanyFits(tx: Tx, companyId: string, now: Date): Promise<n
   );
   if (!(await lockCompany(tx, companyId))) return 0;
   const [company] = await tx
-    .select({ id: companies.id })
+    .select({
+      id: companies.id,
+      domain: companies.domain,
+      name: companies.name,
+      factsActive: factsActive(sql`${companies.id}`),
+      factsUnstarted: factsUnstarted(sql`${companies.id}`),
+    })
     .from(companies)
     .innerJoin(leads, eq(leads.companyId, companies.id))
     .where(and(eq(companies.id, companyId), fitsDueNow));
   if (!company || !(await isSettled(tx, company, now))) return 0;
   const firstPass = await inFirstPass(tx, companyId);
+  if (company.factsActive) return 0;
+  if (company.factsUnstarted) {
+    await startFactsRun(tx, company, now, ctx, firstPass ? HIGH_PRIORITY : 0);
+    return 0;
+  }
   const lockedIds = new Set(candidates.map((c) => c.serviceId));
   const passing = await passingWithoutFit(tx, companyId);
   // A service that started passing after the job locks waits for the next sweep.
@@ -122,24 +187,34 @@ async function queueCompanyFits(tx: Tx, companyId: string, now: Date): Promise<n
   return created;
 }
 
-/** Queues fit jobs for prospects due for fits whose enrichment settled, first-pass companies first, one transaction per company; returns how many jobs were created. */
+/** Queues fit jobs for prospects due for fits whose enrichment and facts settled, first-pass companies first, one transaction per company; returns how many jobs were created. */
 export async function sweepSettledFits(
   db: Db,
   now: Date,
   issues: IssueRecorder = noIssues,
   limit = 50,
+  logger: Logger = silentLogger,
 ): Promise<number> {
   const due = await db
     .select({ id: companies.id, domain: companies.domain })
     .from(companies)
     .innerJoin(leads, eq(leads.companyId, companies.id))
-    .where(and(fitsDueNow, sql`NOT ${enrichActive(sql`${companies.id}`, now)}`))
+    .where(
+      and(
+        fitsDueNow,
+        sql`NOT ${enrichActive(sql`${companies.id}`, now)}`,
+        sql`NOT ${factsActive(sql`${companies.id}`)}`,
+      ),
+    )
     .orderBy(sql`${companies.firstPassAt} IS NULL`, asc(companies.domain))
     .limit(limit);
   let created = 0;
   for (const company of due) {
+    const committed: AfterCommit[] = [];
+    const ctx: ApplyContext = { logger, issues, afterCommit: (fn) => committed.push(fn) };
     try {
-      created += await db.transaction((tx) => queueCompanyFits(tx, company.id, now));
+      created += await db.transaction((tx) => queueCompanyFits(tx, company.id, now, ctx));
+      await runAfterCommit(committed, logger);
     } catch (err) {
       await recordSweepFailure(issues, "sweep:fits", company.domain, err);
     }

@@ -36,6 +36,7 @@ import {
 } from "../src/services/commands";
 import { importServices } from "../src/services/repo";
 import { STARTER_RULES, seedServices, seedStarterRules } from "../src/services/seed";
+import { factsDone } from "./facts-done";
 import {
   ACTIVATED_AT,
   drainReevaluations,
@@ -912,6 +913,7 @@ describe("service activation fits", () => {
       .values({ domain, name: domain })
       .returning({ id: companies.id });
     if (!co) throw new Error("company not created");
+    await factsDone(db, co.id, MX_SIGNAL.observedAt);
     await db
       .insert(signals)
       .values({ ...MX_SIGNAL, companyId: co.id, value: { provider }, key: `mx-${provider}` });

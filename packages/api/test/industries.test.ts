@@ -32,6 +32,7 @@ import { ensureLead } from "../src/leads/lifecycle";
 import { sweepSettledFits } from "../src/qualify/sweep";
 import { requestReevaluation } from "../src/reevaluation/mark";
 import { PASS_STEPS, reevaluateCompany } from "../src/reevaluation/pass";
+import { factsDone } from "./facts-done";
 import {
   ACTIVATED_AT,
   captureLogs,
@@ -66,6 +67,7 @@ const land = (now: Date) => completeEmbeds(db, (text) => vectors.get(text) ?? nu
 async function createCompany(domain: string) {
   const [row] = await db.insert(companies).values({ domain, name: domain }).returning();
   if (!row) throw new Error("company not created");
+  await factsDone(db, row.id, t);
   await db.transaction((tx) => ensureLead(tx, row.id, t));
   return row;
 }
