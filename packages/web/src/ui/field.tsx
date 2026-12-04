@@ -1,3 +1,4 @@
+import { ChevronDown } from "lucide-react";
 import {
   type ComponentProps,
   createContext,
@@ -55,7 +56,8 @@ export function Field({
 }
 
 const PILL_SHELL = "h-10 rounded-pill bg-sunken px-4 inset-ring inset-ring-line-strong";
-const PILL = `${PILL_SHELL} w-full min-w-0 border-0 text-body text-ink outline-none placeholder:text-ink-muted`;
+const PILL = `${PILL_SHELL} min-w-0 border-0 text-body text-ink outline-none placeholder:text-ink-muted`;
+const WIDE = "w-full max-w-md";
 
 function join(base: string, extra?: string) {
   return extra ? `${base} ${extra}` : base;
@@ -73,25 +75,37 @@ function useControlProps() {
 
 /** A 40px pill input on `sunken`, ringed in `line-strong`; takes its id and description from its `Field`. */
 export function TextInput({ className, ...props }: ComponentProps<"input">) {
-  return <input {...useControlProps()} className={join(PILL, className)} {...props} />;
+  return <input {...useControlProps()} className={join(`${PILL} ${WIDE}`, className)} {...props} />;
 }
 
-/** A pill input for numbers. */
+/** A pill input for numbers, sized for a few digits. */
 export function NumberInput({ className, ...props }: ComponentProps<"input">) {
   return (
     <input
       type="number"
       inputMode="decimal"
       {...useControlProps()}
-      className={join(PILL, className)}
+      className={join(`${PILL} w-32`, className)}
       {...props}
     />
   );
 }
 
-/** A native select in the pill shape. */
+/** A native select in the pill shape, with the theme's chevron in place of the browser's arrow. */
 export function Select({ className, ...props }: ComponentProps<"select">) {
-  return <select {...useControlProps()} className={join(PILL, className)} {...props} />;
+  return (
+    <span className={`relative flex ${WIDE}`}>
+      <select
+        {...useControlProps()}
+        className={join(`${PILL} w-full appearance-none pr-10`, className)}
+        {...props}
+      />
+      <ChevronDown
+        aria-hidden
+        className="pointer-events-none absolute top-1/2 right-4 size-4 -translate-y-1/2 text-ink-muted"
+      />
+    </span>
+  );
 }
 
 /** A `Select` with its label inside the pill. */
