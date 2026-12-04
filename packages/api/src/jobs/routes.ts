@@ -152,6 +152,7 @@ export function jobRoutes(
             }
           },
           guard(session.id),
+          logger,
         );
       } catch (err) {
         if (!(err instanceof ApplyError)) throw err;

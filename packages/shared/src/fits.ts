@@ -30,9 +30,11 @@ export function ratingCounts(levels: RatingLevel[]): string {
   return `${counts.length ? counts.join(", ") : "none"} of ${levels.length} targets`;
 }
 
+const RATING_CITATIONS_MAX = 50;
+
 export const FitRatingSchema = z.object({
   evidence: RatingLevelSchema,
-  citations: z.array(z.string().max(20)).max(5),
+  citations: z.array(z.string().max(20)).max(RATING_CITATIONS_MAX),
 });
 export type FitRating = z.infer<typeof FitRatingSchema>;
 
@@ -76,9 +78,27 @@ export function fitOutputSchemaV3(refs: string[], targets: number): z.ZodType<Fi
   return z.object({
     ...claims(cites),
     ratings: z
-      .array(z.object({ evidence: RatingLevelSchema, citations: cites(5) }))
+      .array(z.object({ evidence: RatingLevelSchema, citations: cites(RATING_CITATIONS_MAX) }))
       .length(targets),
   });
+}
+
+/** A fit output with each rating's citations cut to the first 50; every other violation is left for the schema to refuse. */
+export function normalizeFitOutput(output: unknown): { output: unknown; trimmed: number } {
+  if (typeof output !== "object" || output === null || !("ratings" in output)) {
+    return { output, trimmed: 0 };
+  }
+  const { ratings } = output;
+  if (!Array.isArray(ratings)) return { output, trimmed: 0 };
+  let trimmed = 0;
+  const cut = ratings.map((r: unknown) => {
+    if (typeof r !== "object" || r === null || !("citations" in r)) return r;
+    const { citations } = r;
+    if (!Array.isArray(citations) || citations.length <= RATING_CITATIONS_MAX) return r;
+    trimmed++;
+    return { ...r, citations: citations.slice(0, RATING_CITATIONS_MAX) };
+  });
+  return { output: { ...output, ratings: cut }, trimmed };
 }
 
 export const FitOutputSchema = fitOutput((max) => z.array(z.string().max(20)).max(max));

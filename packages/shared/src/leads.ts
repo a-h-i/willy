@@ -125,7 +125,15 @@ export const FitSnapshotViewSchema = z.object({
   disqualifiers: z.array(
     z.object({ text: z.string(), citations: z.array(CitationViewSchema), counts: z.boolean() }),
   ),
-  ratings: z.array(z.object({ target: z.string(), evidence: RatingLevelSchema })).nullable(),
+  ratings: z
+    .array(
+      z.object({
+        target: z.string(),
+        evidence: RatingLevelSchema,
+        citations: z.array(CitationViewSchema),
+      }),
+    )
+    .nullable(),
   rules: z
     .object({
       score: z.number(),

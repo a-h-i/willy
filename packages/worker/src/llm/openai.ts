@@ -95,6 +95,49 @@ export function openaiProvider(deps: OpenAiDeps): LlmProvider {
     throw new Error(`openai answered ${status}${message ? `: ${redacted(message)}` : ""}`);
   };
 
+  /** One chat completion; a blank answer that stopped normally is flagged so the caller may ask again. */
+  const complete = async (
+    req: Parameters<LlmProvider["generateJson"]>[0],
+  ): Promise<{ text: string; blank: boolean }> => {
+    if (deps.cooldowns.isCooling(QUOTA)) throw new QuotaExhausted(QUOTA);
+    await deps.limiter.acquire(req.signal);
+    let res: Response;
+    let body: { choices?: { message?: { content?: unknown }; finish_reason?: unknown }[] };
+    try {
+      res = await doFetch(`${deps.baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        signal: AbortSignal.any([req.signal, AbortSignal.timeout(deps.timeoutMs ?? TIMEOUT_MS)]),
+        body: JSON.stringify({
+          model: req.model,
+          stream: false,
+          temperature: req.options.temperature,
+          response_format: { type: "json_object" },
+          messages: [
+            {
+              role: "system",
+              content: `${req.system}\n\n${JSON_INSTRUCTION}\n${JSON.stringify(req.jsonSchema)}`,
+            },
+            { role: "user", content: req.prompt },
+          ],
+        }),
+      });
+      if (!res.ok) return await fail(res, req.model);
+      body = (await res.json()) as typeof body;
+    } catch (err) {
+      if (req.signal.aborted || err instanceof QuotaExhausted) throw err;
+      if (err instanceof DOMException && ["TimeoutError", "AbortError"].includes(err.name)) {
+        throw new QuotaExhausted(QUOTA);
+      }
+      throw err;
+    }
+    deps.cooldowns.succeeded(QUOTA);
+    const choice = body.choices?.[0];
+    const text = choice?.message?.content;
+    if (typeof text !== "string") throw new LlmOutputError("model answered with no text");
+    return { text, blank: text.trim() === "" && choice?.finish_reason === "stop" };
+  };
+
   return {
     name: "openai",
 
@@ -110,45 +153,14 @@ export function openaiProvider(deps: OpenAiDeps): LlmProvider {
     generate: unsupported,
 
     async generateJson(req) {
-      if (deps.cooldowns.isCooling(QUOTA)) throw new QuotaExhausted(QUOTA);
-      await deps.limiter.acquire(req.signal);
-      let res: Response;
-      let body: { choices?: { message?: { content?: unknown } }[] };
+      let answer = await complete(req);
+      if (answer.blank) answer = await complete(req);
       try {
-        res = await doFetch(`${deps.baseUrl}/chat/completions`, {
-          method: "POST",
-          headers: { ...headers, "content-type": "application/json" },
-          signal: AbortSignal.any([req.signal, AbortSignal.timeout(deps.timeoutMs ?? TIMEOUT_MS)]),
-          body: JSON.stringify({
-            model: req.model,
-            stream: false,
-            temperature: req.options.temperature,
-            response_format: { type: "json_object" },
-            messages: [
-              {
-                role: "system",
-                content: `${req.system}\n\n${JSON_INSTRUCTION}\n${JSON.stringify(req.jsonSchema)}`,
-              },
-              { role: "user", content: req.prompt },
-            ],
-          }),
-        });
-        if (!res.ok) return await fail(res, req.model);
-        body = (await res.json()) as typeof body;
-      } catch (err) {
-        if (req.signal.aborted || err instanceof QuotaExhausted) throw err;
-        if (err instanceof DOMException && ["TimeoutError", "AbortError"].includes(err.name)) {
-          throw new QuotaExhausted(QUOTA);
-        }
-        throw err;
-      }
-      deps.cooldowns.succeeded(QUOTA);
-      const text = body.choices?.[0]?.message?.content;
-      if (typeof text !== "string") throw new LlmOutputError("model answered with no text");
-      try {
-        return JSON.parse(unfenced(text));
+        return JSON.parse(unfenced(answer.text));
       } catch {
-        throw new LlmOutputError(`model output is not JSON: ${truncate(text, MAX_ERROR_TEXT)}`);
+        throw new LlmOutputError(
+          `model output is not JSON: ${truncate(answer.text, MAX_ERROR_TEXT)}`,
+        );
       }
     },
   };

@@ -329,10 +329,10 @@ describe("evidence", () => {
 
   test('a v3 fit shows "1 strong, 1 partial of 4 targets" and its targets', async () => {
     const ratings = [
-      { target: "Runs Kubernetes", evidence: "strong" },
-      { target: "Hiring platform engineers", evidence: "partial" },
-      { target: "Multi-region", evidence: "none" },
-      { target: "SOC 2", evidence: "none" },
+      { target: "Runs Kubernetes", evidence: "strong", citations: [] },
+      { target: "Hiring platform engineers", evidence: "partial", citations: [] },
+      { target: "Multi-region", evidence: "none", citations: [] },
+      { target: "SOC 2", evidence: "none", citations: [] },
     ];
     renderLead(
       fakeLead([detail({ fits: [fit({ ratings, score: 42, promptVersion: "qualify-v3" })] })]),
@@ -350,6 +350,30 @@ describe("evidence", () => {
       "Multi-region — none",
       "SOC 2 — none",
     ]);
+  });
+
+  test("a target shows five citations and expands to the rest and back", async () => {
+    const cites = Array.from({ length: 6 }, (_, i) => signalCitation({ key: `hosting:k${i}` }));
+    const ratings = [{ target: "Runs Kubernetes", evidence: "strong", citations: cites }];
+    renderLead(
+      fakeLead([
+        detail({ fits: [fit({ rationale: [], ratings, score: 42, promptVersion: "qualify-v3" })] }),
+      ]),
+    );
+    const ev = await evidence();
+    const item = within(ev.getByRole("list", { name: "Targets" })).getByRole("listitem");
+    expect(item.textContent).toContain("[s5]");
+    expect(item.textContent).not.toContain("[s6]");
+    const user = userEvent.setup();
+    const toggle = within(item).getByRole("button", { name: "+1 more" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    await user.click(toggle);
+    expect(item.textContent).toContain("[s6]");
+    expect(
+      within(item).getByRole("button", { name: "show fewer" }).getAttribute("aria-expanded"),
+    ).toBe("true");
+    await user.click(within(item).getByRole("button", { name: "show fewer" }));
+    await waitFor(() => expect(item.textContent?.includes("[s6]")).toBe(false));
   });
 
   test("a v2 fit shows no ratings line", async () => {

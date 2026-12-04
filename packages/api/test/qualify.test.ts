@@ -22,6 +22,7 @@ import {
   fits,
   flowResults,
   flowRuns,
+  issues,
   jobs,
   leads,
   leadTransitions,
@@ -37,6 +38,7 @@ import { startFacts } from "../src/flows/facts";
 import { putResult } from "../src/flows/results";
 import { issueRecorder, noIssues } from "../src/issues/record";
 import { enqueue, JobValidationError, release } from "../src/jobs/queue";
+import { snapshotView } from "../src/leads/fit-history";
 import { enqueueFit, HIGH_PRIORITY } from "../src/qualify/enqueue";
 import { promptHashOf } from "../src/qualify/snapshot";
 import { isSettled, sweepSettledFits } from "../src/qualify/sweep";
@@ -1001,6 +1003,58 @@ describe("applyQualifyFit", () => {
     expect(outcome).toBe("ok");
     const [fit] = await fitsOf(loman.id);
     expect(fit?.ratings?.map((r) => r.target)).toEqual(targetSignals);
+  });
+
+  test("a rating with six citations is stored with all six and raises no Issue", async () => {
+    await createService(
+      service("mail", [MX_GOOGLE], { targetSignals: ["Uses Google mail", "Runs Rails"] }),
+    );
+    const techs = Array.from({ length: 5 }, (_, i) => ({ ...TECH, value: { name: `Tech ${i}` } }));
+    const loman = await enrichedCompany("loman.example", [MX, ...techs]);
+    await sweep();
+
+    const { outcome } = await runFit({
+      ratings: [
+        { evidence: "strong", citations: ["s1", "s2", "s3", "s4", "s5", "s6"] },
+        { evidence: "none", citations: [] },
+      ],
+    });
+
+    expect(outcome).toBe("ok");
+    const [fit] = await fitsOf(loman.id);
+    expect(fit?.ratings?.[0]?.citationKeys).toHaveLength(6);
+    expect(snapshotView(fit as typeof fits.$inferSelect).ratings?.[0]?.citations).toHaveLength(6);
+    expect(await db.select().from(issues)).toEqual([]);
+  });
+
+  test("a rating with 51 citations is stored with the first 50 and raises no Issue", async () => {
+    await createService(
+      service("mail", [MX_GOOGLE], { targetSignals: ["Uses Google mail", "Runs Rails"] }),
+    );
+    const loman = await enrichedCompany();
+    await sweep();
+
+    const { outcome } = await runFit({
+      ratings: [
+        { evidence: "strong", citations: Array.from({ length: 51 }, () => "s1") },
+        { evidence: "none", citations: [] },
+      ],
+    });
+
+    expect(outcome).toBe("ok");
+    expect(await fitsOf(loman.id)).toHaveLength(1);
+    expect(await db.select().from(issues)).toEqual([]);
+  });
+
+  test("an output invalid for another reason is still rejected", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await sweep();
+
+    const { outcome } = await runFit({ score: 101 });
+
+    expect(outcome).toMatchObject({ invalid: { type: "qualify_fit" } });
+    expect(await fitsOf(loman.id)).toEqual([]);
   });
 
   test("an output with one rating too few ends the attempt as invalid", async () => {

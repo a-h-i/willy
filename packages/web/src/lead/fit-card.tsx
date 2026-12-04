@@ -10,7 +10,7 @@ import {
   ratingCounts,
 } from "@willy/shared";
 import { ChevronDown } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { entryTime, shortDate, twoDecimals } from "../format";
 import { Button } from "../ui/button";
 import { EvidenceChip } from "./evidence-chip";
@@ -48,7 +48,9 @@ export const keyOf = (c: CitationView) => (c.source === "page" ? `page:${c.url}`
 
 export function labelsOf(fit: FitSnapshotView) {
   return citationLabels(
-    [...fit.rationale, ...fit.disqualifiers].map((s) => ({ citationKeys: s.citations.map(keyOf) })),
+    [...fit.rationale, ...fit.disqualifiers, ...(fit.ratings ?? [])].map((s) => ({
+      citationKeys: s.citations.map(keyOf),
+    })),
   );
 }
 
@@ -66,7 +68,57 @@ function chipsByOwner(fit: FitSnapshotView) {
     .filter((s) => s.citations.length > 0)
     .map((s) => ({ text: s.text, chips: own(s.citations) }));
   const disqualifiers = fit.disqualifiers.map((d) => ({ ...d, chips: own(d.citations) }));
-  return { claims, disqualifiers };
+  const targets = own((fit.ratings ?? []).flatMap((r) => r.citations));
+  return { claims, disqualifiers, targets };
+}
+
+const SHOWN_CITATIONS = 5;
+
+/** A target's citation labels as links: the first few, the rest behind a "+N more" toggle. */
+function RatingCitations({
+  citations,
+  slug,
+  fitId,
+  labels,
+  reveal,
+}: {
+  citations: CitationView[];
+  slug: string;
+  fitId: string;
+  labels: Map<string, string>;
+  reveal: Reveal;
+}) {
+  const [open, setOpen] = useState(false);
+  const link = (c: CitationView) => {
+    const label = labels.get(keyOf(c));
+    if (!label) return null;
+    const id = chipId(slug, label);
+    return (
+      <a
+        key={id}
+        href={`#${id}`}
+        onClick={(e) => {
+          e.preventDefault();
+          reveal.open(slug, id, fitId);
+        }}
+        className="ml-1 font-mono text-caption font-medium text-status-replied no-underline hover:underline"
+      >
+        [{label}]
+      </a>
+    );
+  };
+  const rest = citations.slice(SHOWN_CITATIONS);
+  return (
+    <Collapsible.Root open={open} onOpenChange={setOpen} className="inline">
+      {citations.slice(0, SHOWN_CITATIONS).map(link)}
+      <Collapsible.Content className="inline">{rest.map(link)}</Collapsible.Content>
+      {rest.length > 0 && (
+        <Collapsible.Trigger className="ml-2 cursor-pointer border-0 bg-transparent p-0 font-sans text-caption font-medium text-status-replied hover:underline">
+          {open ? "show fewer" : `+${rest.length} more`}
+        </Collapsible.Trigger>
+      )}
+    </Collapsible.Root>
+  );
 }
 
 function pastCaption(fit: FitSnapshotView) {
@@ -271,7 +323,7 @@ export function FitCard({
   const { fit } = history;
   const current = history.atLatest;
   const labels = labelsOf(fit);
-  const { claims, disqualifiers } = chipsByOwner(fit);
+  const { claims, disqualifiers, targets } = chipsByOwner(fit);
   const onFlag = current ? state.onFlag : undefined;
   const chips = {
     slug,
@@ -318,9 +370,17 @@ export function FitCard({
               // biome-ignore lint/suspicious/noArrayIndexKey: targets can repeat
               <li key={i}>
                 {r.target} — {r.evidence}
+                <RatingCitations
+                  citations={r.citations}
+                  slug={slug}
+                  fitId={fit.id}
+                  labels={labels}
+                  reveal={state.reveal}
+                />
               </li>
             ))}
           </ul>
+          {targets.length > 0 && <ChipsFor citations={targets} {...chips} />}
         </>
       )}
       {claims.length > 0 && (

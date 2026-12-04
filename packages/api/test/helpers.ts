@@ -122,9 +122,15 @@ export async function completeJob(
     await applier(tx, done, now);
     await opts.afterApply?.(tx);
   };
-  const outcome = await completeLeased(db, job.id, job.leaseToken, result, apply, {
-    now: opts.now,
-  });
+  const outcome = await completeLeased(
+    db,
+    job.id,
+    job.leaseToken,
+    result,
+    apply,
+    { now: opts.now },
+    logger,
+  );
   if (outcome === "ok") await runAfterCommit(committed, logger);
   return outcome;
 }

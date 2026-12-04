@@ -168,7 +168,12 @@ export function snapshotView(fit: FitRow): FitSnapshotView {
       citations: citations(d.citationKeys),
       counts: d.citationKeys.some((k) => !isPageKey(k)),
     })),
-    ratings: fit.ratings?.map(({ target, evidence }) => ({ target, evidence })) ?? null,
+    ratings:
+      fit.ratings?.map(({ target, evidence, citationKeys }) => ({
+        target,
+        evidence,
+        citations: citations(citationKeys),
+      })) ?? null,
     rules: rulesView(snap, fit, flagged),
     ruleScore: fit.ruleScore,
     industries: snap.dossier?.company.industries ?? [],

@@ -1,3 +1,4 @@
+import { type Logger, silentLogger } from "@willy/shared/log";
 import { and, eq } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { jobs } from "../db/schema";
@@ -12,6 +13,7 @@ async function prepare(
   id: string,
   leaseToken: string,
   result: unknown,
+  logger: Logger,
 ): Promise<{ prepared?: unknown } | { release: string } | { invalid: string } | "lost"> {
   const [job] = await db
     .select({
@@ -27,7 +29,9 @@ async function prepare(
     .where(and(eq(jobs.id, id), eq(jobs.leaseToken, leaseToken)));
   if (!job) return "lost";
   if (job.type !== "qualify_fit") return { prepared: prepareStep(job, result) };
-  const fit = prepareQualifyFit(job, result);
+  const fit = prepareQualifyFit(job, result, (trimmed) =>
+    logger.debug({ jobId: id, trimmed }, "fit citations trimmed"),
+  );
   return "release" in fit || "invalid" in fit ? fit : { prepared: fit };
 }
 
@@ -39,8 +43,9 @@ export async function completeLeased(
   result: unknown,
   apply: (tx: Tx, job: AppliedJob, now: Date) => Promise<void>,
   opts: LeaseGuard = {},
+  logger: Logger = silentLogger,
 ): Promise<"ok" | "lost" | { invalid: EndedAttempt } | { released: string }> {
-  const prepared = await prepare(db, id, leaseToken, result);
+  const prepared = await prepare(db, id, leaseToken, result, logger);
   if (prepared === "lost") return "lost";
   if ("release" in prepared) {
     const released = await release(db, id, leaseToken, prepared.release, opts);

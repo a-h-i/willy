@@ -4,6 +4,7 @@ import {
   JOBS,
   type LeaseLlm,
   LeaseLlmSchema,
+  normalizeFitOutput,
   QUALIFY_PROMPT_VERSION,
   qualifyOutputSchema,
 } from "@willy/shared";
@@ -22,7 +23,7 @@ export const PROMPT_CHANGED_IN_LEASE = "prompt_changed_in_lease";
 /** The job's last error after a release or an ended attempt for a changed prompt. */
 const CHANGED_BEFORE = new Set([`released: ${PROMPT_CHANGED_IN_LEASE}`, PROMPT_CHANGED_IN_LEASE]);
 
-/** Checks a fit's completion against the row its lease token matched: releases it when the rebuilt prompt is not the one handed out, or ends the attempt when its previous lease ended so too; refuses an output the payload's fit schema does not accept. */
+/** Checks a fit's completion against the row its lease token matched: releases it when the rebuilt prompt is not the one handed out, or ends the attempt when its previous lease ended so too; refuses an output the payload's fit schema does not accept once its over-long citation lists are trimmed. */
 export function prepareQualifyFit(
   job: {
     payload: unknown;
@@ -31,6 +32,7 @@ export function prepareQualifyFit(
     lastError: string | null;
   },
   result: unknown,
+  onTrim: (trimmed: number) => void = () => {},
 ): PreparedFit | { release: typeof PROMPT_CHANGED_IN_LEASE } | { invalid: string } {
   const changed =
     job.lastError !== null && CHANGED_BEFORE.has(job.lastError)
@@ -46,7 +48,9 @@ export function prepareQualifyFit(
   if (sha256 !== job.leasePromptSha256) return changed;
   const parsed = JOBS.qualify_fit.result.safeParse(stripNul(result));
   if (!parsed.success) return { invalid: parsed.error.message };
-  const output = qualifyOutputSchema(payload.data).safeParse(parsed.data.output);
+  const normalized = normalizeFitOutput(parsed.data.output);
+  if (normalized.trimmed > 0) onTrim(normalized.trimmed);
+  const output = qualifyOutputSchema(payload.data).safeParse(normalized.output);
   if (!output.success) return { invalid: output.error.message };
   return { llm: lease.data, prompt: { system, user, sha256 }, output: output.data };
 }

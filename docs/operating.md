@@ -228,6 +228,7 @@ A worker can offer the models of one OpenAI-compatible API, such as DeepSeek's (
 
 - The worker lists the endpoint's models at start and offers `llm:openai:<model>` for each name that is lower case without `:` or `/` (on most aggregators that is none). Restart the worker after the endpoint adds or drops a model.
 - Answers use JSON mode.
+- A blank answer that stopped normally is asked for once more before the call fails.
 - A 429, 502-504 or a timeout, or the RPM/RPD limit, stops offering the endpoint until it resets. A 402 means the provider balance ran out: the endpoint stays unoffered until the account is topped up, and the job's last error shows the provider's message. A rejected key files a worker Issue. A model the endpoint no longer has stops being offered for a while and files an Issue.
 - RPM and RPD count per worker process: two workers on one key each get the full limit, and a restart resets the count.
 - Workers on different endpoints that offer the same model name are treated as one model.

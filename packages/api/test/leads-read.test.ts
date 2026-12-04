@@ -494,7 +494,7 @@ describe("getLead", () => {
       ],
     });
     const fit = (await getLead(db, c.id, now))?.fits[0]?.latest;
-    expect(fit?.ratings).toEqual([
+    expect(fit?.ratings?.map(({ target, evidence }) => ({ target, evidence }))).toEqual([
       { target: "Uses Google mail", evidence: "strong" },
       { target: "Hiring salesmen", evidence: "none" },
     ]);
