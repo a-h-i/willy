@@ -1,0 +1,60 @@
+[
+  {
+    "additionalPlain": "Placeholder closing text.",
+    "additional": "<div>Placeholder closing. Learn more at <a href=\"https://www.acme.example/careers/life-at-acme/\">Life at Acme</a>.</div>",
+    "categories": {
+      "commitment": "Full-time",
+      "location": "Remote",
+      "team": "Platform",
+      "allLocations": ["Remote"]
+    },
+    "createdAt": 1786469891368,
+    "descriptionPlain": "Placeholder role: own the SRE practice. GDPR and ISO 27001 awareness.",
+    "description": "<div><strong>Placeholder</strong> role: own the SRE practice. GDPR and ISO 27001 awareness.</div>",
+    "id": "sre-1",
+    "lists": [
+      {
+        "text": "Requirements",
+        "content": "<li>Azure or GCP</li>"
+      }
+    ],
+    "text": "Site Reliability Engineer",
+    "country": "EX",
+    "workplaceType": "hybrid",
+    "opening": "<div><strong>Placeholder</strong> role: own the SRE practice. GDPR and ISO 27001 awareness.</div>",
+    "openingPlain": "Placeholder role: own the SRE practice. GDPR and ISO 27001 awareness.",
+    "descriptionBody": "<div>Placeholder body.</div>",
+    "descriptionBodyPlain": "Placeholder body.",
+    "hostedUrl": "https://jobs.lever.co/acme/sre-1",
+    "applyUrl": "https://jobs.lever.co/acme/sre-1/apply"
+  },
+  {
+    "additionalPlain": "Placeholder closing text.",
+    "additional": "<div>Placeholder closing. Learn more at <a href=\"https://acme.example/careers/\">Careers at Acme</a>.</div>",
+    "categories": {
+      "commitment": "Full-time",
+      "location": "Exampleville",
+      "team": "Platform",
+      "allLocations": ["Exampleville"]
+    },
+    "createdAt": 1786469891368,
+    "descriptionPlain": "Placeholder description.",
+    "description": "<div>Placeholder role. See the <a href=\"https://acme.example/privacy\">privacy notice</a>.</div>",
+    "id": "fin-2",
+    "lists": [
+      {
+        "text": "Requirements",
+        "content": "<li>Placeholder</li>"
+      }
+    ],
+    "text": "Finance Associate",
+    "country": "EX",
+    "workplaceType": "hybrid",
+    "opening": "<div>Placeholder role.</div>",
+    "openingPlain": "Placeholder description.",
+    "descriptionBody": "<div>Placeholder body.</div>",
+    "descriptionBodyPlain": "Placeholder body.",
+    "hostedUrl": "https://jobs.lever.co/acme/fin-2",
+    "applyUrl": "https://jobs.lever.co/acme/fin-2/apply"
+  }
+]

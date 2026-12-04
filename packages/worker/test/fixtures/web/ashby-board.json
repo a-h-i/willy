@@ -1,0 +1,49 @@
+{
+  "jobs": [
+    {
+      "id": "sec-1",
+      "title": "Security Engineer",
+      "department": "Product",
+      "team": "Engineering",
+      "employmentType": "FullTime",
+      "location": "Exampleville",
+      "secondaryLocations": [],
+      "publishedAt": "2021-04-27T20:13:45.158+00:00",
+      "isListed": true,
+      "isRemote": true,
+      "workplaceType": "Remote",
+      "address": {
+        "postalAddress": {
+          "addressCountry": "Exampleland"
+        }
+      },
+      "jobUrl": "https://jobs.ashbyhq.com/acme/sec-1",
+      "applyUrl": "https://jobs.ashbyhq.com/acme/sec-1/application",
+      "descriptionHtml": "<p>Placeholder description. Compliance automation. Security.</p><ul><li><p><a target=\"_blank\" rel=\"noopener noreferrer nofollow\" href=\"https://acme.example/readme\">Read Me</a> placeholder</p></li></ul>",
+      "descriptionPlain": "Placeholder description. Compliance automation. Security."
+    },
+    {
+      "id": "eng-2",
+      "title": "Fullstack Engineer",
+      "department": "Product",
+      "team": "Engineering",
+      "employmentType": "FullTime",
+      "location": "Exampleville",
+      "secondaryLocations": [],
+      "publishedAt": "2021-04-27T20:13:45.158+00:00",
+      "isListed": true,
+      "isRemote": true,
+      "workplaceType": "Remote",
+      "address": {
+        "postalAddress": {
+          "addressCountry": "Exampleland"
+        }
+      },
+      "jobUrl": "https://jobs.ashbyhq.com/acme/eng-2",
+      "applyUrl": "https://jobs.ashbyhq.com/acme/eng-2/application",
+      "descriptionHtml": "<p>Placeholder description.</p><ul><li><p><a target=\"_blank\" rel=\"noopener noreferrer nofollow\" href=\"https://acme.example/readme\">Read Me</a> placeholder</p></li></ul>",
+      "descriptionPlain": "Placeholder description."
+    }
+  ],
+  "apiVersion": "1"
+}

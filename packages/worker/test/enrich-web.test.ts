@@ -342,42 +342,210 @@ describe("jobs", () => {
     ]);
   });
 
+  const GH = "https://boards-api.greenhouse.io/v1/boards/acme/jobs?content=true";
+  const LEVER = "https://api.lever.co/v0/postings/acme?mode=json";
+  const ASHBY = "https://api.ashbyhq.com/posting-api/job-board/acme";
+  const WORKABLE = "https://apply.workable.com/api/v1/widget/accounts/acme";
+  const guessed = { ...jobsPayload, careersLinks: [] };
+  const elsewhere = async (name: string, site = "other.example") =>
+    (await fixture(name)).replaceAll("acme.example", site);
+
   test("a guessed-slug job post says so in its evidence", async () => {
     const { fetch } = router({
-      "https://api.lever.co/v0/postings/acme?mode=json": json(await fixture("lever.json")),
-      "https://api.ashbyhq.com/posting-api/job-board/acme": json(await fixture("ashby.json")),
-      "https://apply.workable.com/api/v1/widget/accounts/acme": json(
-        await fixture("workable.json"),
-      ),
+      [LEVER]: json(await fixture("lever-board.json")),
+      [ASHBY]: json(await fixture("ashby-board.json")),
+      [WORKABLE]: json(await fixture("workable-account.json")),
     });
-    const out = await enrichJobs({ ...jobsPayload, careersLinks: [] }, ctxOf(fetch));
+    const out = await enrichJobs(guessed, ctxOf(fetch));
     expect(ofType(out.signals, "job_post").map((s) => [s.url, s.evidence])).toEqual([
-      ["https://jobs.lever.co/acme/sre-1", "lever board acme, slug guessed from the name"],
-      ["https://jobs.ashbyhq.com/acme/sec-1", "ashby board acme, slug guessed from the name"],
+      [
+        "https://jobs.lever.co/acme/sre-1",
+        "lever board acme, slug guessed from the name, links the company's site",
+      ],
+      [
+        "https://jobs.lever.co/acme/fin-2",
+        "lever board acme, slug guessed from the name, links the company's site",
+      ],
+      [
+        "https://jobs.ashbyhq.com/acme/sec-1",
+        "ashby board acme, slug guessed from the name, links the company's site",
+      ],
+      [
+        "https://jobs.ashbyhq.com/acme/eng-2",
+        "ashby board acme, slug guessed from the name, links the company's site",
+      ],
       [
         "https://apply.workable.com/acme/j/plat1",
-        "workable board acme, slug guessed from the name",
+        "workable board acme, slug guessed from the name, links the company's site",
+      ],
+      [
+        "https://apply.workable.com/acme/j/off2",
+        "workable board acme, slug guessed from the name, links the company's site",
       ],
     ]);
   });
 
   test("reads lever, ashby and workable boards from guessed slugs", async () => {
     const { fetch } = router({
-      "https://api.lever.co/v0/postings/acme?mode=json": json(await fixture("lever.json")),
-      "https://api.ashbyhq.com/posting-api/job-board/acme": json(await fixture("ashby.json")),
-      "https://apply.workable.com/api/v1/widget/accounts/acme": json(
-        await fixture("workable.json"),
-      ),
+      [LEVER]: json(await fixture("lever-board.json")),
+      [ASHBY]: json(await fixture("ashby-board.json")),
+      [WORKABLE]: json(await fixture("workable-account.json")),
     });
-    const out = await enrichJobs({ ...jobsPayload, careersLinks: [] }, ctxOf(fetch));
+    const out = await enrichJobs(guessed, ctxOf(fetch));
     const posts = ofType(out.signals, "job_post");
     expect(posts.map((s) => [s.value.board, s.value.title, s.value.keywords])).toEqual([
       ["lever", "Site Reliability Engineer", ["ISO 27001", "SRE", "GCP", "Azure", "GDPR"]],
+      ["lever", "Finance Associate", []],
       ["ashby", "Security Engineer", ["security", "compliance"]],
+      ["ashby", "Fullstack Engineer", []],
       ["workable", "Platform Engineer", ["platform"]],
+      ["workable", "Office Manager", []],
     ]);
     expect(posts[0]?.strength).toBe("medium");
-    expect(posts[2]?.value.location).toBe("Exampleville Exampleland");
+    expect(posts[4]?.value.location).toBe("Exampleville Exampleland");
+  });
+
+  test("a guessed greenhouse board whose jobs sit on the lead's site counts", async () => {
+    const { fetch } = router({ [GH]: json(await fixture("greenhouse-board.json")) });
+    const out = await enrichJobs(guessed, ctxOf(fetch));
+    const posts = ofType(out.signals, "job_post");
+    expect(posts.map((s) => s.value.title)).toEqual([
+      "Senior DevOps Engineer",
+      "Account Executive",
+    ]);
+    expect(posts[0]?.strength).toBe("medium");
+    expect(posts[0]?.evidence).toBe(
+      "greenhouse board acme, slug guessed from the name, links the company's site",
+    );
+  });
+
+  test("a guessed greenhouse board whose jobs sit on greenhouse is dropped", async () => {
+    const logs: string[] = [];
+    const { fetch } = router({ [GH]: json(await fixture("greenhouse.json")) });
+    const out = await enrichJobs(guessed, ctxOf(fetch, { log: (m: string) => logs.push(m) }));
+    expect(ofType(out.signals, "job_post")).toEqual([]);
+    expect(logs.some((l) => l.endsWith("dropped"))).toBe(true);
+  });
+
+  test("a guessed greenhouse board whose jobs sit on another company's site is dropped", async () => {
+    const { fetch } = router({ [GH]: json(await elsewhere("greenhouse-board.json")) });
+    const out = await enrichJobs(guessed, ctxOf(fetch));
+    expect(ofType(out.signals, "job_post")).toEqual([]);
+  });
+
+  test("a guessed lever board whose postings link the lead's site counts", async () => {
+    const { fetch } = router({ [LEVER]: json(await fixture("lever-board.json")) });
+    const out = await enrichJobs(guessed, ctxOf(fetch));
+    expect(ofType(out.signals, "job_post").map((s) => s.value.board)).toEqual(["lever", "lever"]);
+  });
+
+  test("a guessed ashby board whose descriptions link the lead's site counts", async () => {
+    const { fetch } = router({ [ASHBY]: json(await fixture("ashby-board.json")) });
+    const out = await enrichJobs(guessed, ctxOf(fetch));
+    expect(ofType(out.signals, "job_post").map((s) => s.value.board)).toEqual(["ashby", "ashby"]);
+  });
+
+  test("a guessed workable board whose account description links the lead's site counts", async () => {
+    const { fetch } = router({ [WORKABLE]: json(await fixture("workable-account.json")) });
+    const out = await enrichJobs(guessed, ctxOf(fetch));
+    expect(ofType(out.signals, "job_post").map((s) => s.value.board)).toEqual([
+      "workable",
+      "workable",
+    ]);
+
+    const bare = JSON.parse(await fixture("workable-account.json"));
+    bare.description = null;
+    const none = await enrichJobs(
+      guessed,
+      ctxOf(router({ [WORKABLE]: json(JSON.stringify(bare)) }).fetch),
+    );
+    expect(ofType(none.signals, "job_post")).toEqual([]);
+  });
+
+  test("a guessed board linking the brand on another TLD is dropped", async () => {
+    const { fetch } = router({ [LEVER]: json(await elsewhere("lever-board.json", "acme.com.au")) });
+    const out = await enrichJobs(
+      { domain: "acme.com", name: "Acme", careersLinks: [] },
+      ctxOf(fetch),
+    );
+    expect(ofType(out.signals, "job_post")).toEqual([]);
+  });
+
+  test("a board linking a subdomain of the lead counts", async () => {
+    const body = (await fixture("ashby-board.json")).replaceAll(
+      "https://acme.example/readme",
+      "https://careers.acme.example/",
+    );
+    const { fetch } = router({ [ASHBY]: json(body) });
+    const out = await enrichJobs(guessed, ctxOf(fetch));
+    expect(ofType(out.signals, "job_post")).toHaveLength(2);
+  });
+
+  test("a slug linked for greenhouse is checked like a guess on lever", async () => {
+    const { fetch } = router({
+      "https://boards-api.greenhouse.io/v1/boards/acmeexample/jobs?content=true": json(
+        await fixture("greenhouse.json"),
+      ),
+      "https://api.lever.co/v0/postings/acmeexample?mode=json": json(
+        await elsewhere("lever-board.json"),
+      ),
+    });
+    const out = await enrichJobs(jobsPayload, ctxOf(fetch));
+    const posts = ofType(out.signals, "job_post");
+    expect(posts.map((s) => [s.value.board, s.strength])).toEqual([
+      ["greenhouse", "strong"],
+      ["greenhouse", "strong"],
+    ]);
+  });
+
+  test("a slug the site links on two boards counts on both without the check", async () => {
+    const lever = JSON.parse(await fixture("lever-board.json")).map((j: object) => ({
+      ...j,
+      description: "",
+      additional: "",
+    }));
+    const { fetch } = router({
+      "https://boards-api.greenhouse.io/v1/boards/acme/jobs?content=true": json(
+        await fixture("greenhouse.json"),
+      ),
+      [LEVER]: json(JSON.stringify(lever)),
+    });
+    const out = await enrichJobs(
+      {
+        ...jobsPayload,
+        careersLinks: ["https://boards.greenhouse.io/acme", "https://jobs.lever.co/acme"],
+      },
+      ctxOf(fetch),
+    );
+    expect(ofType(out.signals, "job_post").map((s) => [s.value.board, s.strength])).toEqual([
+      ["greenhouse", "strong"],
+      ["greenhouse", "strong"],
+      ["lever", "strong"],
+      ["lever", "strong"],
+    ]);
+  });
+
+  test("a board linking a look-alike host is dropped", async () => {
+    const { fetch } = router({
+      [ASHBY]: json(await elsewhere("ashby-board.json", "acme.example.evil.io")),
+    });
+    const out = await enrichJobs(guessed, ctxOf(fetch));
+    expect(ofType(out.signals, "job_post")).toEqual([]);
+  });
+
+  test("a bare link followed by punctuation still counts", async () => {
+    const bare = JSON.parse(await fixture("workable-account.json"));
+    bare.description = "<p>Visit https://acme.example, today.</p>";
+    const { fetch } = router({ [WORKABLE]: json(JSON.stringify(bare)) });
+    const out = await enrichJobs(guessed, ctxOf(fetch));
+    expect(ofType(out.signals, "job_post")).toHaveLength(2);
+  });
+
+  test("an empty board is skipped without a dropped line", async () => {
+    const logs: string[] = [];
+    const { fetch } = router({ [GH]: json(JSON.stringify({ jobs: [] })) });
+    await enrichJobs(guessed, ctxOf(fetch, { log: (m: string) => logs.push(m) }));
+    expect(logs.some((l) => l.endsWith("dropped"))).toBe(false);
   });
 
   test("tolerates boards that 404 or fail", async () => {
@@ -387,10 +555,12 @@ describe("jobs", () => {
         "boom",
         { status: 500 },
       ),
-      "https://api.lever.co/v0/postings/acmeexample?mode=json": json(await fixture("lever.json")),
+      "https://api.lever.co/v0/postings/acmeexample?mode=json": json(
+        await fixture("lever-board.json"),
+      ),
     });
     const out = await enrichJobs(jobsPayload, ctxOf(fetch, { log: (m: string) => logs.push(m) }));
-    expect(ofType(out.signals, "job_post").map((s) => s.value.board)).toEqual(["lever"]);
+    expect(ofType(out.signals, "job_post").map((s) => s.value.board)).toEqual(["lever", "lever"]);
     expect(logs.some((l) => l.includes("HTTP 500"))).toBe(true);
   });
 

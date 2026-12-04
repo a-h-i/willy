@@ -1,0 +1,20 @@
+{
+  "name": "Acme Example",
+  "description": "<p>Placeholder account text. <a href=\"http://www.acme.example/\" rel=\"nofollow\" class=\"external\">Find out more</a></p>",
+  "jobs": [
+    {
+      "title": "Platform Engineer",
+      "url": "https://apply.workable.com/acme/j/plat1",
+      "city": "Exampleville",
+      "state": "",
+      "country": "Exampleland"
+    },
+    {
+      "title": "Office Manager",
+      "url": "https://apply.workable.com/acme/j/off2",
+      "city": "Exampleville",
+      "state": "",
+      "country": "Exampleland"
+    }
+  ]
+}
