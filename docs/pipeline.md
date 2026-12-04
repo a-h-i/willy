@@ -40,6 +40,13 @@ The pages step reads `/.well-known/security.txt` on the home page's host after t
 - `contact` means a `Contact` field with a value; `expired` means an `Expires` date in the past.
 - Other statuses, errors and a robots refusal record no `security_txt` signal. This is one extra request per company.
 
+#### Email authentication and DNSSEC
+
+The dns step adds two signals to the apex.
+
+- `email_auth`: the DMARC policy and `pct` from the `_dmarc` TXT record (`pct` only below 100), and SPF from the apex record's `all` qualifier or, without one, its `redirect=`. No DMARC record, or an NXDOMAIN, is `missing`; a failed `_dmarc` lookup leaves DMARC out as unknown. No signal when the apex does not answer.
+- `dnssec`: one DS query to the system resolver. A DS record is `signed: true`, none is `signed: false`; a failure or a timeout gives no signal.
+
 ## Tender and cloud sources
 
 Besides `yc`, `hn` and `list` (see [List sources](#list-sources)), three sources read public procurement notices:

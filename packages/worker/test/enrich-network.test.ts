@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { JOBS, type Signal } from "@willy/shared";
-import { enrichDns } from "../src/plugins/enrich/dns";
+import { type DnsDeps, enrichDnsWith } from "../src/plugins/enrich/dns";
 import { enrichHttp } from "../src/plugins/enrich/http";
 import { enrichSubdomains, pickHosts } from "../src/plugins/enrich/subdomains";
 import type { ToolRunner } from "../src/tools/ctx";
+import { dmarcRecords } from "../src/tools/dnsx";
 import { runTool } from "../src/tools/spawn";
 
 const dir = `${import.meta.dir}/fixtures`;
@@ -26,11 +27,19 @@ function fake(
 const ofType = <T extends Signal["type"]>(signals: Signal[], type: T) =>
   signals.filter((s): s is Extract<Signal, { type: T }> => s.type === type);
 
+/** The dns step with the DMARC and DNSSEC lookups answering nothing unless a test overrides them. */
+const dnsWith = (deps: Partial<DnsDeps> = {}) =>
+  enrichDnsWith({ dnssec: async () => undefined, dmarc: async () => undefined, ...deps });
+
+const line = (o: object) => JSON.stringify(o);
+const apexLine = (txt: string[]) => line({ host: "acme.example", txt });
+const emailAuth = (out: { signals: Signal[] }) => ofType(out.signals, "email_auth");
+
 describe("dns", () => {
   test("dnsx output maps to mx, txt vendor and dns host signals", async () => {
     const calls: { cmd: string; args: string[]; stdin?: string }[] = [];
     const ctx = fake({ dnsx: await fixture("dnsx.jsonl") }, calls);
-    const out = await enrichDns({ domain: "acme.example" }, ctx);
+    const out = await dnsWith()({ domain: "acme.example" }, ctx);
     expect(JOBS.enrich_dns.result.safeParse(out).success).toBe(true);
     expect(calls[0]?.stdin).toBe("acme.example\nwww.acme.example\n");
 
@@ -58,7 +67,7 @@ describe("dns", () => {
   });
 
   test("an MX signal carries its record", async () => {
-    const out = await enrichDns(
+    const out = await dnsWith()(
       { domain: "acme.example" },
       fake({ dnsx: await fixture("dnsx.jsonl") }),
     );
@@ -79,7 +88,7 @@ describe("dns", () => {
     ]
       .map((l) => JSON.stringify(l))
       .join("\n");
-    const out = await enrichDns({ domain: "acme.example" }, fake({ dnsx: lines }));
+    const out = await dnsWith()({ domain: "acme.example" }, fake({ dnsx: lines }));
     expect(ofType(out.signals, "hosting").map((s) => s.value)).toEqual([
       { provider: "Netlify", host: "acme.example" },
       { provider: "Netlify", host: "www.acme.example" },
@@ -87,7 +96,7 @@ describe("dns", () => {
   });
 
   test("MX evidence takes the priority from the all lines", async () => {
-    const out = await enrichDns(
+    const out = await dnsWith()(
       { domain: "acme.example" },
       fake({ dnsx: await fixture("dnsx.jsonl") }),
     );
@@ -96,12 +105,12 @@ describe("dns", () => {
 
   test("MX evidence without a priority has no double space", async () => {
     const line = JSON.stringify({ host: "n.example", mx: ["aspmx.l.google.com"] });
-    const out = await enrichDns({ domain: "n.example" }, fake({ dnsx: line }));
+    const out = await dnsWith()({ domain: "n.example" }, fake({ dnsx: line }));
     expect(ofType(out.signals, "mx_provider")[0]?.evidence).toBe("MX aspmx.l.google.com");
   });
 
   test("a TXT vendor signal carries the matched record as evidence", async () => {
-    const out = await enrichDns(
+    const out = await dnsWith()(
       { domain: "acme.example" },
       fake({ dnsx: await fixture("dnsx.jsonl") }),
     );
@@ -116,12 +125,12 @@ describe("dns", () => {
       host: "q.example",
       txt: [`stripe-verification=${"a".repeat(600)}`],
     });
-    const out = await enrichDns({ domain: "q.example" }, fake({ dnsx: line }));
+    const out = await dnsWith()({ domain: "q.example" }, fake({ dnsx: line }));
     expect(ofType(out.signals, "txt_vendor")[0]?.evidence).toHaveLength(500);
   });
 
   test("empty tool output gives no signals", async () => {
-    expect(await enrichDns({ domain: "gone.example" }, fake({ dnsx: "" }))).toEqual({
+    expect(await dnsWith()({ domain: "gone.example" }, fake({ dnsx: "" }))).toEqual({
       signals: [],
       addresses: [],
     });
@@ -136,7 +145,7 @@ describe("dns", () => {
       aaaa: ["2001:db8::7"],
     });
     const stdout = `${await fixture("dnsx.jsonl")}${other}\n${bad}\n`;
-    const out = await enrichDns({ domain: "acme.example" }, fake({ dnsx: stdout }, calls));
+    const out = await dnsWith()({ domain: "acme.example" }, fake({ dnsx: stdout }, calls));
     expect(calls[0]?.args).toContain("-aaaa");
     expect(out.addresses).toEqual([
       { host: "acme.example", ip: "203.0.113.10" },
@@ -151,7 +160,7 @@ describe("dns", () => {
       host: "q.example",
       txt: ['"v=spf1 include:servers.mcsv.net " "~all"'],
     });
-    const out = await enrichDns({ domain: "q.example" }, fake({ dnsx: line }));
+    const out = await dnsWith()({ domain: "q.example" }, fake({ dnsx: line }));
     expect(ofType(out.signals, "txt_vendor").map((s) => s.value.vendor)).toEqual(["Mailchimp"]);
   });
 
@@ -160,14 +169,167 @@ describe("dns", () => {
       host: "q.example",
       txt: ["v=spf1 include:sendgrid.net.evil.test ~all"],
     });
-    const out = await enrichDns({ domain: "q.example" }, fake({ dnsx: line }));
-    expect(out.signals).toEqual([]);
+    const out = await dnsWith()({ domain: "q.example" }, fake({ dnsx: line }));
+    expect(out.signals.filter((s) => s.type !== "email_auth")).toEqual([]);
   });
 
   test("a null MX record gives no mx signal", async () => {
     const line = JSON.stringify({ host: "n.example", mx: [""], ns: [], txt: [] });
-    const out = await enrichDns({ domain: "n.example" }, fake({ dnsx: line }));
-    expect(out.signals).toEqual([]);
+    const out = await dnsWith()({ domain: "n.example" }, fake({ dnsx: line }));
+    expect(out.signals.filter((s) => s.type !== "email_auth")).toEqual([]);
+  });
+
+  test("DMARC policy and pct and the SPF all qualifier make one email_auth signal", async () => {
+    const out = await dnsWith({
+      dmarc: async () => ["v=DMARC1; p=quarantine; pct=50; rua=mailto:d@acme.example"],
+    })(
+      { domain: "acme.example" },
+      fake({ dnsx: apexLine(["v=spf1 include:_spf.google.com ~all"]) }),
+    );
+    expect(emailAuth(out)).toHaveLength(1);
+    expect(emailAuth(out)[0]).toMatchObject({
+      step: "dns",
+      url: "https://acme.example",
+      strength: "strong",
+      value: { dmarc: "quarantine", dmarcPct: 50, spf: "softfail" },
+    });
+    expect(JOBS.enrich_dns.result.safeParse(out).success).toBe(true);
+  });
+
+  test("pct 100 is left out and -all is hardfail", async () => {
+    const out = await dnsWith({ dmarc: async () => ["V=DMARC1; P=Reject; pct=100"] })(
+      { domain: "acme.example" },
+      fake({ dnsx: apexLine(["V=SPF1 ip4:192.0.2.1 -all"]) }),
+    );
+    expect(emailAuth(out)[0]?.value).toEqual({ dmarc: "reject", spf: "hardfail" });
+  });
+
+  test("an NXDOMAIN or empty DMARC answer and no SPF record are missing", async () => {
+    const out = await dnsWith({ dmarc: async () => [] })(
+      { domain: "acme.example" },
+      fake({ dnsx: line({ host: "acme.example", a: ["192.0.2.1"] }) }),
+    );
+    expect(emailAuth(out)[0]?.value).toEqual({ dmarc: "missing", spf: "missing" });
+  });
+
+  test("a failed DMARC lookup leaves dmarc out", async () => {
+    const out = await dnsWith({ dmarc: async () => undefined })(
+      { domain: "acme.example" },
+      fake({ dnsx: apexLine(["v=spf1 -all"]) }),
+    );
+    expect(emailAuth(out)[0]?.value).toEqual({ spf: "hardfail" });
+  });
+
+  test("two DMARC records or one without a known p= are invalid", async () => {
+    const dnsx = apexLine(["v=spf1 -all"]);
+    for (const records of [
+      ["v=DMARC1; p=none", "v=DMARC1; p=reject"],
+      ["v=DMARC1; rua=mailto:d@acme.example"],
+      ["v=DMARC1; p=bogus; pct=40"],
+    ]) {
+      const out = await dnsWith({ dmarc: async () => records })(
+        { domain: "acme.example" },
+        fake({ dnsx }),
+      );
+      expect(emailAuth(out)[0]?.value).toEqual({ dmarc: "invalid", spf: "hardfail" });
+    }
+  });
+
+  test("two SPF records are multiple; +all and a bare all are pass-all; ?all neutral; redirect= without all is redirect; neither is no-all", async () => {
+    const spf = async (txt: string[]) => {
+      const out = await dnsWith()({ domain: "acme.example" }, fake({ dnsx: apexLine(txt) }));
+      return emailAuth(out)[0]?.value.spf;
+    };
+    expect(await spf(["v=spf1 -all", "v=spf1 ~all"])).toBe("multiple");
+    expect(await spf(["v=spf1 +all"])).toBe("pass-all");
+    expect(await spf(["v=spf1 all"])).toBe("pass-all");
+    expect(await spf(["v=spf1 ?all"])).toBe("neutral");
+    expect(await spf(["v=spf1 redirect=_spf.acme.example"])).toBe("redirect");
+    expect(await spf(["v=spf1 ip4:192.0.2.1"])).toBe("no-all");
+    expect(await spf(["v=spf10 -all", "google-site-verification=x"])).toBe("missing");
+  });
+
+  test("no apex answer gives no email_auth", async () => {
+    const out = await dnsWith({ dmarc: async () => ["v=DMARC1; p=none"] })(
+      { domain: "acme.example" },
+      fake({ dnsx: line({ host: "www.acme.example", a: ["192.0.2.1"] }) }),
+    );
+    expect(emailAuth(out)).toEqual([]);
+    const empty = await dnsWith()({ domain: "acme.example" }, fake({ dnsx: "" }));
+    expect(emailAuth(empty)).toEqual([]);
+  });
+
+  test("a DNSSEC answer becomes a dnssec signal; no answer gives none", async () => {
+    const ofDnssec = async (signed: boolean | undefined) => {
+      const out = await dnsWith({ dnssec: async () => signed })(
+        { domain: "acme.example" },
+        fake({ dnsx: "" }),
+      );
+      return ofType(out.signals, "dnssec");
+    };
+    const yes = await ofDnssec(true);
+    expect(yes.map((s) => s.value)).toEqual([{ signed: true }]);
+    expect(yes[0]).toMatchObject({ step: "dns", url: "https://acme.example", strength: "strong" });
+    expect((await ofDnssec(false)).map((s) => s.value)).toEqual([{ signed: false }]);
+    expect(await ofDnssec(undefined)).toEqual([]);
+  });
+
+  test("the DMARC lookup gets the domain and the DNSSEC lookup the job signal", async () => {
+    const seen: string[] = [];
+    await dnsWith({
+      dmarc: async (d) => {
+        seen.push(`dmarc ${d}`);
+        return undefined;
+      },
+      dnssec: async (d, s) => {
+        seen.push(`dnssec ${d} ${s === signal}`);
+        return undefined;
+      },
+    })({ domain: "Acme.Example" }, fake({ dnsx: "" }));
+    expect(seen.sort()).toEqual(["dmarc acme.example", "dnssec acme.example true"]);
+  });
+});
+
+/** A runner answering the _dmarc call and the main call by their stdin. */
+const dmarcRunner = (dmarcOut: string, calls: { args: string[]; stdin?: string }[] = []) => {
+  const run: ToolRunner = async (_cmd, args, opts) => {
+    calls.push({ args, stdin: opts.stdin });
+    return { stdout: opts.stdin?.startsWith("_dmarc.") ? dmarcOut : "", stderr: "", code: 0 };
+  };
+  return { run, signal, log };
+};
+
+describe("dmarcRecords", () => {
+  const dmarc = (out: string, calls: { args: string[]; stdin?: string }[] = []) =>
+    dmarcRecords("acme.example", dmarcRunner(out, calls));
+
+  test("reads NOERROR TXT, NXDOMAIN as none and silence as unknown", async () => {
+    const calls: { args: string[]; stdin?: string }[] = [];
+    const host = "_dmarc.acme.example";
+    expect(
+      await dmarc(line({ host, status_code: "NOERROR", txt: ["v=DMARC1; p=none"] }), calls),
+    ).toEqual(["v=DMARC1; p=none"]);
+    expect(calls[0]?.args).toContain("-rcode");
+    expect(calls[0]?.stdin).toBe("_dmarc.acme.example\n");
+    expect(await dmarc(line({ host, status_code: "NXDOMAIN" }))).toEqual([]);
+    expect(await dmarc(line({ host, status_code: "NOERROR" }))).toEqual([]);
+    expect(await dmarc("")).toBeUndefined();
+    expect(await dmarc(line({ host, status_code: "SERVFAIL" }))).toBeUndefined();
+  });
+
+  test("a _dmarc CNAME never becomes a cname_target", async () => {
+    const cname = line({
+      host: "_dmarc.acme.example",
+      status_code: "NOERROR",
+      cname: ["acme.dmarc-vendor.example."],
+      txt: ["v=DMARC1; p=none"],
+    });
+    const out = await dnsWith({ dmarc: (d, ctx) => dmarcRecords(d, ctx) })(
+      { domain: "acme.example" },
+      dmarcRunner(cname),
+    );
+    expect(ofType(out.signals, "cname_target")).toEqual([]);
+    expect(emailAuth(out)).toEqual([]);
   });
 });
 
@@ -487,7 +649,7 @@ describe("subdomains", () => {
 describe("tool failure", () => {
   test("tool failure fails the job", async () => {
     const run: ToolRunner = (_cmd, args, opts) => runTool(`${dir}/bin/failer`, args, opts);
-    await expect(enrichDns({ domain: "acme.example" }, { run, signal, log })).rejects.toThrow(
+    await expect(dnsWith()({ domain: "acme.example" }, { run, signal, log })).rejects.toThrow(
       /exited with code 3/,
     );
     await expect(enrichHttp({ domain: "acme.example" }, { run, signal, log })).rejects.toThrow(

@@ -14,6 +14,7 @@ const DnsxLine = z.looseObject({
   a: list,
   aaaa: list,
   all: list,
+  status_code: z.string().nullish(),
 });
 
 const Ip = z.union([z.ipv4(), z.ipv6()]);
@@ -24,6 +25,8 @@ export interface DnsxResult {
   ns: string[];
   cname: { host: string; target: string }[];
   addresses: { host: string; ip: string }[];
+  /** dnsx printed a line for the apex. */
+  apexAnswered: boolean;
 }
 
 const hostName = (value: string) =>
@@ -82,10 +85,18 @@ export async function dnsx(domain: string, ctx: ToolCtx): Promise<DnsxResult> {
     ["-json", "-silent", "-resp", "-a", "-aaaa", "-mx", "-txt", "-ns", "-cname"],
     { signal: ctx.signal, stdin: `${domain}\nwww.${domain}\n`, timeoutMs: TIMEOUT_MS },
   );
-  const out: DnsxResult = { mx: [], txt: [], ns: [], cname: [], addresses: [] };
+  const out: DnsxResult = {
+    mx: [],
+    txt: [],
+    ns: [],
+    cname: [],
+    addresses: [],
+    apexAnswered: false,
+  };
   for (const line of jsonLines(stdout, DnsxLine)) {
     const host = hostName(line.host);
     if (host === domain) {
+      out.apexAnswered = true;
       const priorities = mxPriorities(line.all ?? []);
       for (const record of line.mx ?? []) {
         const host = hostName(record);
@@ -107,5 +118,20 @@ export async function dnsx(domain: string, ctx: ToolCtx): Promise<DnsxResult> {
     ns: unique(out.ns),
     cname: out.cname.filter((c) => c.target),
     addresses: [...new Map(out.addresses.map((a) => [`${a.host} ${a.ip}`, a])).values()],
+    apexAnswered: out.apexAnswered,
   };
+}
+
+/** The TXT values at `_dmarc.<domain>`: `[]` when none exist, undefined when the lookup gave no usable answer. */
+export async function dmarcRecords(domain: string, ctx: ToolCtx): Promise<string[] | undefined> {
+  const name = `_dmarc.${domain}`;
+  const { stdout } = await runnerOf(ctx)(
+    "dnsx",
+    ["-json", "-silent", "-resp", "-txt", "-rcode", "noerror,nxdomain"],
+    { signal: ctx.signal, stdin: `${name}\n`, timeoutMs: TIMEOUT_MS },
+  );
+  const answer = jsonLines(stdout, DnsxLine).find((line) => hostName(line.host) === name);
+  if (answer?.status_code === "NXDOMAIN") return [];
+  if (answer?.status_code === "NOERROR") return (answer.txt ?? []).map(txtValue);
+  return undefined;
 }
