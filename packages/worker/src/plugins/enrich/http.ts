@@ -9,21 +9,16 @@ import {
   type HostDeps,
   hostingSignals,
   isAppHost,
+  parseTech,
   securitySignals,
   stamper,
   underDomain,
 } from "./common";
+import { eolLookup, eolSignals } from "./eol";
 
 type Job = (typeof JOBS)["enrich_http"];
 
 const RATE_LIMIT = 2;
-
-/** "Name:version" as reported by httpx tech detection. */
-const parseTech = (tech: string) => {
-  const [name = tech, ...rest] = tech.split(":");
-  const version = rest.join(":").trim();
-  return { name: name.trim(), ...(version ? { version } : {}) };
-};
 
 /** Probes the site's home page and turns its response into hosting, CDN, TLS, tech and security signals; an app host is left to the subdomains step. */
 export const enrichHttpWith =
@@ -63,7 +58,12 @@ export const enrichHttpWith =
     }
     const host = answeringHost(home);
     if (host && underDomain(host, domain) && !isAppHost(host, domain)) {
-      signals.push(...(await securitySignals(home, host, stamp, deps, ctx.signal, observedAt)));
+      const judged = [{ host, url: home.final_url ?? home.url, tech: home.tech ?? [] }];
+      const [security, eol] = await Promise.all([
+        securitySignals(home, host, stamp, deps, ctx.signal, observedAt),
+        eolSignals(judged, deps.eol, stamp, ctx.signal),
+      ]);
+      signals.push(...security, ...eol);
     }
     return JOBS.enrich_http.result.parse({
       signals: signals.slice(0, 500),
@@ -71,4 +71,7 @@ export const enrichHttpWith =
     });
   };
 
-export const enrichHttp = enrichHttpWith({ tlsProbe: (h, s) => probeWeakTls(h, { signal: s }) });
+export const enrichHttp = enrichHttpWith({
+  tlsProbe: (h, s) => probeWeakTls(h, { signal: s }),
+  eol: eolLookup,
+});

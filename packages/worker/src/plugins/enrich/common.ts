@@ -6,6 +6,7 @@ import {
 } from "@willy/shared";
 import type { TlsWeakness } from "../../net/tls-probe";
 import type { HttpxResult } from "../../tools/httpx";
+import type { EolLookup } from "./eol";
 import {
   firstMatch,
   HOSTING_CNAME_RULES,
@@ -133,8 +134,16 @@ export const hostingSignals = (
   }));
 };
 
-/** Network modules of the steps that judge a host's headers and TLS. */
+/** "Name:version" as reported by httpx tech detection. */
+export const parseTech = (tech: string) => {
+  const [name = tech, ...rest] = tech.split(":");
+  const version = rest.join(":").trim();
+  return { name: name.trim(), ...(version ? { version } : {}) };
+};
+
+/** Network modules of the steps that judge a host's headers, TLS and software versions. */
 export interface HostDeps {
+  eol: EolLookup;
   tlsProbe: (host: string, signal: AbortSignal) => Promise<TlsWeakness[]>;
 }
 

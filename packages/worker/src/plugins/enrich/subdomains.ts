@@ -18,6 +18,7 @@ import {
   stamper,
   underDomain,
 } from "./common";
+import { eolLookup, eolSignals } from "./eol";
 
 type Job = (typeof JOBS)["enrich_subdomains"];
 type Kind = Extract<Signal, { type: "subdomain" }>["value"]["kind"];
@@ -81,7 +82,7 @@ export function appHostResponses(
   return [...byHost].map(([host, r]) => ({ host, r }));
 }
 
-/** Finds subdomains passively, resolves the app hosts, probes a capped set and reports each one's kind and hosting, and each app host's headers and TLS; an app host that redirects to the main site gets none of its own. */
+/** Finds subdomains passively, resolves the app hosts, probes a capped set and reports each one's kind and hosting, and each app host's headers, TLS and end-of-life software; an app host that redirects to the main site gets none of its own. */
 export const enrichSubdomainsWith =
   (deps: HostDeps) =>
   async (payload: z.infer<Job["payload"]>, ctx: ToolCtx): Promise<z.infer<Job["result"]>> => {
@@ -96,7 +97,7 @@ export const enrichSubdomainsWith =
     const wildcard = looked.resolved.includes(wildcardProbe);
     const apps = wildcard ? { resolved: [], cname: [] } : looked;
     const hosts = pickHosts(domain, [...apps.resolved, ...found]);
-    const probed = await httpx(hosts, ctx, { techDetect: false, rateLimit: RATE_LIMIT });
+    const probed = await httpx(hosts, ctx, { techDetect: true, rateLimit: RATE_LIMIT });
     const hostingOf = new Map<string, string>();
     const toMainSite = new Set<string>();
     const hostings = new Map<string, Extract<Signal, { type: "hosting" }>>();
@@ -135,16 +136,30 @@ export const enrichSubdomainsWith =
         value: { host, kind, ...(hosting ? { hosting } : {}) },
       };
     });
-    const security = await Promise.all(
-      appHostResponses(probed, domain, toMainSite).map(({ host, r }) =>
-        securitySignals(r, host, stamp, deps, ctx.signal, observedAt),
+    const appResponses = appHostResponses(probed, domain, toMainSite);
+    const [security, eol] = await Promise.all([
+      Promise.all(
+        appResponses.map(({ host, r }) =>
+          securitySignals(r, host, stamp, deps, ctx.signal, observedAt),
+        ),
       ),
-    );
+      eolSignals(
+        appResponses.map(({ host, r }) => ({
+          host,
+          url: r.final_url ?? r.url,
+          tech: r.tech ?? [],
+        })),
+        deps.eol,
+        stamp,
+        ctx.signal,
+      ),
+    ]);
     return JOBS.enrich_subdomains.result.parse({
-      signals: [...subdomains, ...hostings.values(), ...security.flat()],
+      signals: [...subdomains, ...hostings.values(), ...security.flat(), ...eol],
     });
   };
 
 export const enrichSubdomains = enrichSubdomainsWith({
   tlsProbe: (h, s) => probeWeakTls(h, { signal: s }),
+  eol: eolLookup,
 });

@@ -3,6 +3,7 @@ import { JOBS, judgeSecurityHeaders, type Signal } from "@willy/shared";
 import type { TlsWeakness } from "../src/net/tls-probe";
 import type { HostDeps } from "../src/plugins/enrich/common";
 import { type DnsDeps, enrichDnsWith } from "../src/plugins/enrich/dns";
+import type { EolLookup, EolRelease } from "../src/plugins/enrich/eol";
 import { enrichHttp, enrichHttpWith } from "../src/plugins/enrich/http";
 import {
   enrichSubdomains,
@@ -44,6 +45,7 @@ const emailAuth = (out: { signals: Signal[] }) => ofType(out.signals, "email_aut
 /** Network modules of the http and subdomains steps, with a TLS probe finding nothing. */
 const hostDeps = (over: Partial<HostDeps> = {}): HostDeps => ({
   tlsProbe: async () => [],
+  eol: async () => undefined,
   ...over,
 });
 
@@ -690,7 +692,7 @@ describe("subdomains", () => {
     expect(sub["docs.acme.example"]).toMatchObject({ kind: "docs", hosting: "GitHub Pages" });
     expect(sub["app.acme.example"]).toEqual({ host: "app.acme.example", kind: "app" });
     expect(sub["x.acme.example"]).toEqual({ host: "x.acme.example", kind: "other" });
-    expect(calls.find((c) => c.cmd === "httpx")?.args).not.toContain("-tech-detect");
+    expect(calls.find((c) => c.cmd === "httpx")?.args).toContain("-tech-detect");
   });
 
   test("hosts that are not plain dns names are dropped before probing", async () => {
@@ -977,6 +979,115 @@ describe("subdomains", () => {
     expect(ofType(out.signals, "tls_host").map((s) => s.value)).toEqual([
       { host: "app.acme.example", protocol: "tls1.3", weaknesses: [] },
     ]);
+  });
+});
+
+/** An endoflife.date lookup answering from `byProduct`; records the products asked. */
+const fakeEol = (byProduct: Record<string, EolRelease[]>) => {
+  const asked: string[] = [];
+  const eol: EolLookup = async (product) => {
+    asked.push(product);
+    return byProduct[product];
+  };
+  return { asked, eol };
+};
+
+const nginxRelease = [{ name: "1.24", isEol: true, eolFrom: "2024-04-23" }];
+const homeWith = (tech: string[], extra: object = {}) =>
+  JSON.stringify({ url: "https://acme.example", status_code: 200, tech, ...extra });
+const eolOf = (out: { signals: Signal[] }) => ofType(out.signals, "eol_software");
+
+describe("end-of-life software", () => {
+  test("a detected version with a known cycle becomes eol_software", async () => {
+    const out = await enrichHttpWith(hostDeps({ eol: fakeEol({ nginx: nginxRelease }).eol }))(
+      { domain: "acme.example" },
+      fake({ httpx: homeWith(["Nginx:1.24.0"]) }),
+    );
+    expect(eolOf(out)).toMatchObject([
+      {
+        step: "http",
+        strength: "medium",
+        evidence: "httpx tech: Nginx:1.24.0",
+        value: {
+          host: "acme.example",
+          product: "nginx",
+          version: "1.24.0",
+          cycle: "1.24",
+          isEol: true,
+          eolFrom: "2024-04-23",
+        },
+      },
+    ]);
+  });
+
+  test("a supported cycle is emitted with isEol false and no eolFrom", async () => {
+    const out = await enrichHttpWith(
+      hostDeps({ eol: fakeEol({ php: [{ name: "8.3", isEol: false, eolFrom: null }] }).eol }),
+    )({ domain: "acme.example" }, fake({ httpx: homeWith(["PHP:8.3.1"]) }));
+    expect(eolOf(out).map((s) => s.value)).toEqual([
+      { host: "acme.example", product: "php", version: "8.3.1", cycle: "8.3", isEol: false },
+    ]);
+  });
+
+  test("tech without a version, without a mapped product or without a cycle gives none", async () => {
+    const lookup = fakeEol({
+      nginx: nginxRelease,
+      php: [{ name: "8.3", isEol: false, eolFrom: null }],
+    });
+    const out = await enrichHttpWith(hostDeps({ eol: lookup.eol }))(
+      { domain: "acme.example" },
+      fake({ httpx: homeWith(["Nginx", "Cloudflare:1.0", "PHP:5.6.40"]) }),
+    );
+    expect(eolOf(out)).toEqual([]);
+    expect(lookup.asked).toEqual(["php"]);
+  });
+
+  test("a failed lookup drops only the eol signals", async () => {
+    const out = await enrichHttpWith(hostDeps({ eol: () => Promise.reject(new Error("down")) }))(
+      { domain: "acme.example" },
+      fake({ httpx: homeWith(["Nginx:1.24.0"]) }),
+    );
+    expect(eolOf(out)).toEqual([]);
+    expect(ofType(out.signals, "tech")).toHaveLength(1);
+  });
+
+  test("the subdomains step detects tech and gives eol_software for app hosts only", async () => {
+    const calls: { cmd: string; args: string[]; stdin?: string }[] = [];
+    const out = await enrichSubdomainsWith(
+      hostDeps({
+        eol: fakeEol({ php: [{ name: "7.4", isEol: true, eolFrom: "2022-11-28" }] }).eol,
+      }),
+    )(
+      { domain: "acme.example" },
+      fake(
+        {
+          subfinder: JSON.stringify({ host: "status.acme.example" }),
+          dnsx: JSON.stringify({ host: "app.acme.example", a: ["203.0.113.5"] }),
+          httpx: [
+            { url: "https://app.acme.example", status_code: 200, tech: ["PHP:7.4.33"] },
+            { url: "https://status.acme.example", status_code: 200, tech: ["PHP:7.4.33"] },
+          ]
+            .map((l) => JSON.stringify(l))
+            .join("\n"),
+        },
+        calls,
+      ),
+    );
+    expect(calls.find((c) => c.cmd === "httpx")?.args).toContain("-tech-detect");
+    expect(eolOf(out).map((s) => [s.step, s.value.host, s.value.product])).toEqual([
+      ["subdomains", "app.acme.example", "php"],
+    ]);
+  });
+
+  test("the http step leaves an app host's versions to the subdomains step", async () => {
+    const lookup = fakeEol({ nginx: nginxRelease });
+    const out = await enrichHttpWith(hostDeps({ eol: lookup.eol }))(
+      { domain: "acme.example" },
+      fake({ httpx: await fixture("httpx.jsonl") }),
+    );
+    expect(eolOf(out)).toEqual([]);
+    expect(lookup.asked).toEqual([]);
+    expect(ofType(out.signals, "tech").length).toBeGreaterThan(0);
   });
 });
 

@@ -63,6 +63,16 @@ The http step judges the host the home page answers on; the subdomains step judg
   The score adds each key's points, half for weak. `leaks` lists headers that disclose a software version (`Server`, `X-Powered-By` and others).
 - **TLS** (`tls_host`) is recorded when the final connection is https: the protocol and the certificate's expiry (`notAfter`, `daysLeft`, left out when httpx reports no readable date) from that connection, plus three handshakes that offer only one weak class each: TLS 1.0-1.1, 3DES and CBC with SHA-1. A host that accepts one has that weakness (`tls:legacy-1.0`, `tls:legacy-1.1`, `tls:3des`, `tls:cbc-sha1`). The handshakes send no data, check no certificate and give up after 8 seconds each. Empty weaknesses can also mean the handshakes could not complete, so a rule tests for a weakness, never for its absence.
 
+#### End-of-life software
+
+The http and subdomains steps run httpx tech detection on every probed subdomain, not only the home page. Detection reads the `Server` and `X-Powered-By` headers, the generator meta tag and script file names such as `jquery-3.5.1.min.js`, and reports `Name:version`. The same hosts that get header signals get `eol_software`: the host the home page answers on, and the app hosts.
+
+- Products checked: nginx, Apache HTTP Server, PHP, WordPress, Drupal, Joomla, jQuery, AngularJS, Node.js, Django, Ruby on Rails, Laravel, Apache Tomcat and OpenSSL. A tech without a version, or not on the list, gives no signal.
+- The cycle is the longest endoflife.date release name that equals the version or is followed in it by a non-digit, so `1.24.0` is cycle `1.24` (never `1.2`) and `1.0.2k` is cycle `1.0.2`. A version with no matching release gives no signal.
+- `eol_software` is `medium` strength, one per product and host, with `isEol` and, for an end-of-life cycle, `eolFrom`. A supported cycle is recorded with `isEol: false`. The version is as observed: a backported fix does not show.
+- Unlike headers, versions are not gated on the response status: a `Server` banner on a 403 is still a fact about the host.
+- endoflife.date data is cached for 24 hours per product. When it is unreachable or answers an error, the last answer is used and the product is not asked again for five minutes; with none ever fetched there is no end-of-life signal.
+
 ## Tender and cloud sources
 
 Besides `yc`, `hn` and `list` (see [List sources](#list-sources)), three sources read public procurement notices:

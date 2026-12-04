@@ -26,6 +26,7 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 - **Activated service**: a service that has been active at least once; its name, pitch, target signals and disqualifiers are frozen and it can only be deactivated.
 - **Signal**: one observed fact about a company, with where it was seen and how strong it is (a DNS record, a technology, a job post, a page).
 - **Security signal**: a passive observation of a company's security posture (response headers, TLS, email authentication, DNSSEC, security.txt, end-of-life software), context for rules and fits, never a vulnerability finding.
+- **End-of-life cycle**: the release line of a detected product version (nginx `1.24` for `1.24.0`) that endoflife.date marks supported or end-of-life.
 - **Cloud host**: the hyperscaler region an apex or www address sits in, from the provider's published ranges.
 - **Industry tag**: one of at most three industries a company is matched to by meaning, from its keywords.
 - **Industry anchor**: an entry of the team's industry vocabulary: a label and a short description that tags are matched against.

@@ -210,6 +210,10 @@ Then:
 
 At start the worker checks which of them run and offers `tool:<name>` for each, `cred:github` when `WILLY_GITHUB_TOKEN` is set, and `net`. A step whose tool is missing on the worker stays queued until a worker that has it claims it.
 
+## End-of-life data
+
+For the products it detects, the worker calls `https://endoflife.date/api/v1/products/{product}` and caches each answer for 24 hours; a 429 pauses all such requests until its `Retry-After`. The data is MIT-licensed and credited to endoflife.date.
+
 ## Ollama
 
 Fits run on the model chosen in Settings, Ranking and LLM: an Ollama model on a worker that reaches Ollama, or a Gemini or OpenAI-compatible model in the remote lane (`WILLY_WORKER_REMOTE_LLM_MAX_PARALLEL`). A fit also waits for the company's local facts steps, which run on the facts model, so willy needs a worker that offers it. The facts model can be any of the same providers. Settings chooses each model by provider and name, from the names connected workers offer or typed. Moving fits off Ollama keeps the facts model it had.

@@ -12,7 +12,7 @@ import { enrichSubdomainsWith } from "../src/plugins/enrich/subdomains";
 import type { ToolRunner } from "../src/tools/ctx";
 
 let db: Db;
-const hostDeps = (): HostDeps => ({ tlsProbe: async () => [] });
+const hostDeps = (): HostDeps => ({ tlsProbe: async () => [], eol: async () => undefined });
 const now = new Date("2026-12-01T10:00:00.000Z");
 const DOMAIN = "acme.example";
 
