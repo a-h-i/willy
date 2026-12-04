@@ -404,6 +404,8 @@ function signalRuleOutcome(
   return { match: { signalKeys: [], checked } };
 }
 
+const MISSING_KEY = /^No such key:/;
+
 function factOutcome(expr: string, company: Record<string, unknown>, onError: () => void): Outcome {
   try {
     const result = compile("fact", expr)?.(company);
@@ -411,7 +413,7 @@ function factOutcome(expr: string, company: Record<string, unknown>, onError: ()
     return { miss: { kind: "fact", known: result === false } };
   } catch (error) {
     if (error instanceof EvaluationError) {
-      onError();
+      if (!MISSING_KEY.test(error.message)) onError();
       return { miss: { kind: "fact", known: false } };
     }
     throw error;

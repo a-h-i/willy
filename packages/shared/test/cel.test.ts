@@ -92,6 +92,42 @@ describe("evaluateRules", () => {
     expect(evaluate([rule("company.teamSize > 50")], [], { teamSize: 60 }).score).toBe(10);
   });
 
+  describe("fact rule errors", () => {
+    const sizeRule = (expr: string): Rule => ({
+      kind: "fact",
+      id: "size",
+      label: "Size",
+      expr,
+      effect: { points: 10 },
+    });
+    const run = (expr: string, facts: object) => {
+      const errors: number[] = [];
+      const result = evaluateRules([sizeRule(expr)], 25, [], facts, {}, NOW, (index) =>
+        errors.push(index),
+      );
+      return { errors, result };
+    };
+
+    test("an unknown fact is a quiet non-match", () => {
+      const { errors, result } = run("company.teamSize >= 200", {});
+      expect(errors).toEqual([]);
+      expect(result.matches).toEqual([]);
+      expect(result.misses[0]?.reason).toEqual({ kind: "fact", known: false });
+    });
+
+    test("a known fact matches", () => {
+      const { errors, result } = run("company.teamSize >= 200", { teamSize: 300 });
+      expect(errors).toEqual([]);
+      expect(result.matches).toHaveLength(1);
+    });
+
+    test("a broken expression on present data still reports an error", () => {
+      const { errors, result } = run('company.teamSize + "x" > 1', { teamSize: 300 });
+      expect(errors).toEqual([0]);
+      expect(result.matches).toEqual([]);
+    });
+  });
+
   test("teamSize > 50 disqualifies", () => {
     const big: Rule = {
       kind: "fact",

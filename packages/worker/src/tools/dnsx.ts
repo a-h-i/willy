@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { runnerOf, type ToolCtx } from "./ctx";
 import { jsonLines } from "./spawn";
@@ -48,6 +49,25 @@ const mxPriorities = (all: string[]) =>
     }),
   );
 
+const resolverCache = new Map<string, string[]>();
+
+/** The `-r` arguments naming the nameservers of a resolv.conf, read once per path; none when the file or its nameservers are missing. */
+function resolverArgs(ctx: ToolCtx): string[] {
+  const path = ctx.resolvConf ?? "/etc/resolv.conf";
+  let servers = resolverCache.get(path);
+  if (!servers) {
+    try {
+      servers = [...readFileSync(path, "utf8").matchAll(/^\s*nameserver\s+(\S+)/gm)].map(
+        (m) => m[1] as string,
+      );
+    } catch {
+      servers = [];
+    }
+    resolverCache.set(path, servers);
+  }
+  return servers.length > 0 ? ["-r", servers.join(",")] : [];
+}
+
 const unique = (values: string[]) => [...new Set(values)];
 
 /** Resolves each host and returns those with an A, AAAA or CNAME answer, with their CNAME targets. */
@@ -58,7 +78,7 @@ export async function resolveHosts(
   if (hosts.length === 0) return { resolved: [], cname: [] };
   const { stdout } = await runnerOf(ctx)(
     "dnsx",
-    ["-json", "-silent", "-resp", "-a", "-aaaa", "-cname"],
+    [...resolverArgs(ctx), "-json", "-silent", "-resp", "-a", "-aaaa", "-cname"],
     {
       signal: ctx.signal,
       stdin: `${hosts.join("\n")}\n`,
@@ -82,7 +102,10 @@ export async function resolveHosts(
 export async function dnsx(domain: string, ctx: ToolCtx): Promise<DnsxResult> {
   const { stdout } = await runnerOf(ctx)(
     "dnsx",
-    ["-json", "-silent", "-resp", "-a", "-aaaa", "-mx", "-txt", "-ns", "-cname"],
+    [
+      ...resolverArgs(ctx),
+      ...["-json", "-silent", "-resp", "-a", "-aaaa", "-mx", "-txt", "-ns", "-cname"],
+    ],
     { signal: ctx.signal, stdin: `${domain}\nwww.${domain}\n`, timeoutMs: TIMEOUT_MS },
   );
   const out: DnsxResult = {
@@ -126,7 +149,7 @@ export async function dnsx(domain: string, ctx: ToolCtx): Promise<DnsxResult> {
 export async function dmarcRecords(domain: string, ctx: ToolCtx): Promise<string[] | undefined> {
   const name = `_dmarc.${domain}`;
   const lookup = async (args: string[]) => {
-    const { stdout } = await runnerOf(ctx)("dnsx", args, {
+    const { stdout } = await runnerOf(ctx)("dnsx", [...resolverArgs(ctx), ...args], {
       signal: ctx.signal,
       stdin: `${name}\n`,
       timeoutMs: TIMEOUT_MS,

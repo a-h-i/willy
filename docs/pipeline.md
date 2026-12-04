@@ -47,6 +47,8 @@ The dns step adds two signals to the apex.
 - `email_auth`: the DMARC policy and `pct` from the `_dmarc` TXT record (`pct` only below 100), and SPF from the apex record's `all` qualifier or, without one, its `redirect=`. No DMARC record, or an NXDOMAIN, is `missing`; a failed `_dmarc` lookup leaves DMARC out as unknown. No signal when the apex does not answer.
 - `dnssec`: one DS query to the system resolver. A DS record is `signed: true`, none is `signed: false`; a failure or a timeout gives no signal.
 
+DNS lookups go through the system's resolvers from /etc/resolv.conf.
+
 #### Headers and TLS
 
 The http step judges the host the home page answers on; the subdomains step judges `app.`, `dashboard.`, `console.` and `portal.`. A host the home page reaches by redirect to one of those is left to the subdomains step. An app host that sends users to the main site or ends on another subdomain is not judged. A home page or app host that ends outside the company's domain gets no header or TLS signals.

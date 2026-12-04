@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { JOBS, judgeSecurityHeaders, type Signal } from "@willy/shared";
 import type { TlsWeakness } from "../src/net/tls-probe";
 import type { HostDeps } from "../src/plugins/enrich/common";
@@ -11,7 +14,7 @@ import {
   pickHosts,
 } from "../src/plugins/enrich/subdomains";
 import type { ToolRunner } from "../src/tools/ctx";
-import { dmarcRecords } from "../src/tools/dnsx";
+import { dmarcRecords, dnsx, resolveHosts } from "../src/tools/dnsx";
 import { runTool } from "../src/tools/spawn";
 
 const dir = `${import.meta.dir}/fixtures`;
@@ -1103,5 +1106,47 @@ describe("tool failure", () => {
     await expect(
       enrichSubdomains({ domain: "acme.example" }, { run, signal, log }),
     ).rejects.toThrow(/exited with code 3/);
+  });
+});
+
+describe("dnsx resolvers", () => {
+  const withConf = async (content: string | undefined) => {
+    const path = `${await mkdtemp(join(tmpdir(), "resolv-"))}/resolv.conf`;
+    if (content !== undefined) await Bun.write(path, content);
+    return path;
+  };
+  const argsOf = async (resolvConf: string, call: "dnsx" | "hosts" | "dmarc") => {
+    const calls: { cmd: string; args: string[] }[] = [];
+    const ctx = { ...fake({ dnsx: "" }, calls), resolvConf };
+    if (call === "dnsx") await dnsx("acme.example", ctx);
+    else if (call === "hosts") await resolveHosts(["a.acme.example"], ctx);
+    else await dmarcRecords("acme.example", ctx);
+    return calls.map((c) => c.args);
+  };
+
+  test("the nameservers of resolv.conf are passed with -r", async () => {
+    const path = await withConf("nameserver 127.0.0.53\n");
+    for (const call of ["dnsx", "hosts", "dmarc"] as const) {
+      for (const args of await argsOf(path, call)) {
+        expect(args.slice(args.indexOf("-r"), args.indexOf("-r") + 2)).toEqual([
+          "-r",
+          "127.0.0.53",
+        ]);
+      }
+    }
+  });
+
+  test("IPv4 and IPv6 nameservers join in order; comments and search lines are ignored", async () => {
+    const path = await withConf(
+      "# nameserver 9.9.9.9\nsearch corp.example\n; nameserver 8.8.4.4\nnameserver 10.0.0.2\nnameserver  fd00::1  \n",
+    );
+    const [args] = await argsOf(path, "dnsx");
+    expect(args?.[args.indexOf("-r") + 1]).toBe("10.0.0.2,fd00::1");
+  });
+
+  test("a missing file or no nameservers passes no -r", async () => {
+    for (const path of [await withConf(undefined), await withConf("search corp.example\n")]) {
+      for (const args of await argsOf(path, "dnsx")) expect(args).not.toContain("-r");
+    }
   });
 });
