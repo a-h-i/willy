@@ -1,0 +1,160 @@
+# Pipeline
+
+How willy finds companies, collects evidence and ranks them. Words are defined in the [glossary](../GLOSSARY.md).
+
+```text
+sources -> enrich -> facts and posts -> fit per service -> Ready board
+```
+
+## Discover & enrich
+
+Sources find companies; enrichers then fill in their signals (DNS, HTTP, pages, subdomains, GitHub).
+
+- Every built-in source is seeded disabled, except the Manual source, which is always on.
+- To use one: Settings, Sources, set its limits (for example "max new per run"), enable it and press Run now.
+- Companies and their signals appear as leads. System, Backlog shows each run's progress through enrichment and fitting.
+- The tools a step needs come from `mise install` (see [Worker tools](operating.md#worker-tools)).
+- `WILLY_GITHUB_TOKEN` (optional): a free GitHub personal access token with no scopes (public data only). Set it where the worker runs to enable the GitHub step; without it those jobs stay queued.
+
+What the enrichers record:
+
+- **Job boards**: boards the site links to count. A board found by guessing the company's name counts only when its own content links the company's domain: a Greenhouse job's page address, a Lever or Ashby posting's text, or a Workable account's description. A job's keywords are what its posting text mentions.
+- **Hosting**: each hosting signal names the host it describes. The subdomains step also checks `app.`, `dashboard.`, `console.` and `portal.` under the domain (unless it has wildcard DNS). Hosting that leaves the company's domain is dropped.
+- **Politeness**: the crawler sends an honest User-Agent, obeys `robots.txt`, fetches at most 10 pages per company and makes at most 1 request per second per host.
+
+## Tender and cloud sources
+
+Besides `yc`, `hn` and `list`, three sources read public procurement notices:
+
+| Source   | Reads                                                                                  |
+| -------- | -------------------------------------------------------------------------------------- |
+| `ted`    | EU Tenders Electronic Daily, for the countries you pick (seeded as "TED (RO, GR, IE)") |
+| `uk_fts` | UK Find a Tender                                                                       |
+| `uk_cf`  | UK Contracts Finder                                                                    |
+
+- Each is seeded disabled with a default selection of IT CPV codes, the roles `buyer` and `winner`, and keywords in English, Romanian and Greek. Settings, Sources edits the selection (roles, CPV codes, keywords, and countries for TED).
+- A notice's buyer or winner becomes a company when its website resolves to a registrable domain.
+- A notice whose party has no domain, or only a website on a domain many public bodies share (a government portal, for example), is dropped and counted under the run's drop reasons (`no_domain`, `shared_host`).
+- Each notice kept becomes a `tender` signal on the company: its source, notice, role, title, value, deadline and CPV codes.
+
+Cloud hosts:
+
+- willy checks every company's addresses against the published IP ranges of AWS, Azure and Google Cloud.
+- A match adds a `cloud_host` signal with the provider, region, area (`EU`, `UK`, `US`, `GCC`, `edge` or `other`) and host.
+- Each provider's ranges are refreshed after 7 days (a failed refresh retries after a day), and companies whose hosts moved into or out of a range are re-marked.
+- The signal says where the website is served from, not where the company keeps its data: a shop on a site builder such as Shopify or Wix shows that builder's cloud and region.
+
+## Industries
+
+Settings, Industries holds your industry anchors: a label and a short description each.
+
+- A company's keywords come from its pages' metadata, the facts model, Wikidata, tender notices (a buyer's activity, else its CPV labels; a winner's CPV labels) and source tags.
+- Keywords and anchors are embedded. A company is tagged with the anchors its keywords match closely enough, at most three, shown as chips on the Lead page with the keyword each came from.
+- Editing an anchor moves the tags of live leads; a past fit card keeps the tags it was made with. Archiving an anchor removes its tags.
+- A company's fit can be judged before its keywords are embedded, so its first fit card may carry no tags or older ones. A later tag change does not judge it again; its next evidence does.
+- A service rule can test `company.industries`. An anchor a rule names cannot be archived until the rule is changed; the refusal names the service and the rule.
+
+Embedding runs on a worker started with `WILLY_WORKER_EMBED=1` (`bun run dev` passes the variable on to its local worker; set it in the shell first):
+
+- The model is `minishlab/potion-multilingual-128M`, fetched from Hugging Face on first use into `WILLY_WORKER_CACHE_DIR`, checked against pinned hashes and reused after that.
+- The download is about 531 MB; plan for about 1.25 GB of memory on that worker.
+- While the model cannot be downloaded or loaded, the worker stops offering embedding, files a worker Issue and retries with growing waits up to an hour.
+- Without such a worker no company is tagged. Settings, Industries says how many texts are waiting, and System's queue counts them under Enrich as Embeddings.
+
+## Company facts and posts
+
+Each company gets a run of steps that collect its facts (team size, headquarters, founding year, leaders) and its founders' and company posts. A step whose worker is not running waits in the backlog and is merged when it lands.
+
+### Facts steps
+
+Facts merge by precedence, best first: Gemini search, local-model search, Wikidata, the site's own structured data, the local model reading the site's pages. A kind a later run does not find keeps its stored value.
+
+| Step            | What it does                                                                                                      | Needs                                |
+| --------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| `site`          | Reads the organization data (JSON-LD) the pages step found on the company's own pages                             | No key                               |
+| `wikidata`      | Looks the company up on Wikidata by its website                                                                   | No key                               |
+| `search`        | A Tavily web search for the company, stored as pages                                                              | `WILLY_TAVILY_API_TOKEN` on a worker |
+| `pages`         | The local model (Settings, Ranking and LLM, Facts model, an Ollama model) reads the pages for facts still missing | An Ollama model                      |
+| `search-local`  | The local model reads the search pages for facts still missing                                                    | `search` pages                       |
+| `search-gemini` | A Gemini model (`gemini-3.5-flash-lite` unless changed under Remote facts model) reads the search pages           | `WILLY_GEMINI_API_TOKEN` on a worker |
+
+- The remote facts model is on by default and queued once a worker has `WILLY_GEMINI_API_TOKEN`. Clear the setting to turn it off.
+- A model step is ended at claim, without a model call, when the other steps already filled every core fact.
+- A model answer is kept only when its quotes appear in the page it cites.
+
+### Facts and fits
+
+- A company's fits wait for its facts steps, however long a step waits for a worker.
+- Once every core fact (team size, headquarters, founded) is found, queued facts steps no longer hold the fits.
+- System shows the waiting steps: Queue counts them under Enrich (Wikidata, Web search, Facts model), and Backlog counts the company as enriching, with an estimate of "waiting for a worker" when no facts step finished in the last 15 minutes.
+- A failed facts step counts as finished, and the fit then reads that the team size is unknown.
+- A company whose site was never crawled still gets a facts run (search and Wikidata need only its name and domain).
+- A change in a company's facts marks its fits stale and a prospect is refitted; a lead you have contacted is left as it is.
+
+### Posts steps
+
+| Step           | What it does                                        | Needs                                                                                                                                                          |
+| -------------- | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `feeds`        | The RSS and Atom feeds the company's pages link to  | No key                                                                                                                                                         |
+| `hn`           | Hacker News stories linking to the company's domain | No key                                                                                                                                                         |
+| `search_posts` | A web search for posts by the company's leaders     | `WILLY_TAVILY_API_TOKEN` and the "Search the web for founders' posts" switch in Settings, Ranking and LLM (off by default; one more search credit per company) |
+
+### Runs and backfill
+
+- A run lasts 90 days: the next pages completion after that starts a new one, and its findings replace the previous run's.
+- Posts older than the retention setting (default 365 days) are swept.
+
+To start runs for companies enriched earlier, and to refit fits made with another prompt version:
+
+```sh
+bun run m6:backfill -- runs --limit <n>
+bun run m6:backfill -- fits --version <prompt version> [--limit <n>]
+```
+
+- `runs` starts a run for up to `n` companies that have none.
+- `fits` queues a fit for each prospect whose current fit used another prompt version (default limit 200); the old fit stays current until the new one replaces it.
+
+### Bake-off scripts
+
+`scripts/bakeoff/` holds scripts that run a model or a facts step over your own exported companies and write comparison reports: `export-fits.ts`, `fit.ts`, `fit-report.ts`, `export-companies.ts`, `facts-search.ts`, `facts.ts`, `facts-report.ts`. The exports read `DATABASE_URL` in a read-only transaction; the runs call the local Ollama or the keyed providers.
+
+## Qualify & rank
+
+### Services and rules
+
+- A service is unactivated until you first activate it. An unactivated service is fully editable and can be deleted.
+- Activating asks for confirmation and freezes its name, pitch, target signals and disqualifiers. An activated service can then only be deactivated; Duplicate on its Details tab opens a new unactivated service prefilled from it.
+- A service import is refused when it would change a frozen field.
+- Activating a service, or editing its rules, queues fits for the prospects that now pass.
+- Each service carries rules (Services, rules editor): a CEL expression over a company's facts and signals, worth points or disqualifying.
+- `matches()` takes a regex without inline flags such as `(?i)`; lower-case the text with `lowerAscii()` and write the pattern in lower case. A rule whose `matches()` pattern does not compile is refused when saved.
+- The seeded hosting rules score the app hosts, not the marketing site, and the seeded hiring rules read the job title.
+- Rule scores are computed locally for every company and refreshed when its signals change. A company that reaches a service's threshold gets one fit, queued by its rule score.
+
+### Fits
+
+A fit is an LLM judgement of one service against one company's dossier: a rating (none, weak, partial or strong) for each of the service's target signals, a rationale and disqualifiers, each citing signals or pages.
+
+- The score is the rating points as a share of all strong. A service without target signals keeps the model's own 0 to 100 score.
+- Citations that the dossier does not contain are dropped. Page citations count with signal citations.
+- Flagging a cited signal as wrong ("wrong?") lowers the score at once, and the lead shows how many citations hold.
+- Fits run on a local model; see [Ollama](operating.md#ollama).
+- The qualify guidance fragment (Settings, Ranking and LLM, up to 2000 characters) is added to the prompt's instructions, for facts and priorities the fit should weigh, such as your territory or the customers you favour. It counts against the prompt's context, so a long fragment leaves less room for the company's dossier. A fragment that changes how strictly to score shifts this task's scores against the rest of the leads, since fits already scored keep their scores until re-qualified.
+
+### Ranking
+
+- A lead qualifies when a fit's adjusted score (after "wrong?" flags) reaches the ranking cutoff (Settings, Ranking and LLM, default 50).
+- Leads are ranked by lead score: the adjusted fit weighted by service priority, region, team size, source and freshness. The weights order leads but never move one across the cutoff.
+- Leads below the cutoff, disqualified by the LLM or passing no service stay `new` with that reason.
+- Re-qualify queues a fresh fit at the head of the line. On one lead it is not held by facts. Re-qualify on a service skips companies that have no fit for the service and still wait for facts, and says how many.
+- A company named only by its domain, from any source, takes the name from its home page.
+
+### Manual source
+
+The Manual source is always there and always on: it is never deleted, has no switch or Run now, and never runs on a schedule. Its weight is set under Settings, Ranking and LLM like any source's. Open its row in Settings, Sources for Add company and Recent adds.
+
+- Add company takes one domain, normalised like any source's (a URL such as `https://www.example.com/about` becomes `example.com`).
+- It skips the source filters but not the domain blocklist.
+- It refuses a domain willy already has, saying which source found it and when, with a link to its lead.
+- Recent adds lists each add with who made it and the outcome.
+- A manual add's jobs, a Refresh signals included, run at Re-qualify's priority until the first fits are queued or the lead leaves the prospects (contacted, disqualified or do not contact). A Re-qualify you click still goes first.

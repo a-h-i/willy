@@ -1,0 +1,235 @@
+# Operating willy
+
+## Configuration
+
+### Worker variables
+
+The worker reads these environment variables. Run it from the same version as the API.
+
+| Variable                                  | Default                  | Meaning                                                                                                                    |
+| ----------------------------------------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| `WILLY_API_URL`                           | `http://127.0.0.1:8787`  | Base URL of the API                                                                                                        |
+| `WILLY_WORKER_TOKEN`                      | from `.env.local`        | The token `bun run dev` or `bun run server` writes to `.env.local`                                                         |
+| `WILLY_CAPABILITIES`                      | empty                    | Comma-separated extra capabilities to offer, beyond the job types it handles                                               |
+| `WILLY_WORKER_DETERMINISTIC_MAX_PARALLEL` | `10`                     | Jobs run at once that need only local tools or the network; `-1` unlimited (runs as 500), `0` off                          |
+| `WILLY_WORKER_LOCAL_LLM_MAX_PARALLEL`     | `1`                      | Jobs run at once on a local model (Ollama); `-1` unlimited (runs as 500), `0` off                                          |
+| `WILLY_WORKER_REMOTE_LLM_MAX_PARALLEL`    | `2`                      | Jobs run at once on a remote model provider; `-1` unlimited (runs as 500), `0` off                                         |
+| `WILLY_WORKER_METERED_API_MAX_PARALLEL`   | `4`                      | Jobs run at once against a keyed API (such as `cred:github`); `-1` unlimited (runs as 500), `0` off                        |
+| `WILLY_BUILD_VERSION`                     | the package version      | Build version the worker sends when it identifies                                                                          |
+| `WILLY_OLLAMA_URL`                        | `http://127.0.0.1:11434` | Base URL of Ollama, for `qualify_fit` and local facts jobs                                                                 |
+| `WILLY_TAVILY_API_TOKEN`                  | unset                    | Tavily API key; the worker runs web search steps only when it is set                                                       |
+| `WILLY_TAVILY_RPM`, `WILLY_TAVILY_RPD`    | no limit                 | Tavily searches this worker starts at most per minute and per day (until local midnight)                                   |
+| `WILLY_GEMINI_API_TOKEN`                  | unset                    | Gemini API key; the worker runs the remote facts model steps only when it is set                                           |
+| `WILLY_GEMINI_RPM`, `WILLY_GEMINI_RPD`    | no limit                 | Gemini calls this worker starts at most per minute and per day (until midnight Pacific)                                    |
+| `WILLY_WORKER_EMBED`                      | unset                    | `1` loads the embedding model and offers `embed_texts` (see [Industries](pipeline.md#industries)); only `0` or `1` allowed |
+| `WILLY_WORKER_CACHE_DIR`                  | `$XDG_CACHE_HOME/willy`  | Where the embedding model is stored (`~/.cache/willy` when `XDG_CACHE_HOME` is unset)                                      |
+| `WILLY_LOG_LEVEL`                         | `info`                   | `error`, `warn`, `info` or `debug`; `debug` logs every claim, heartbeat and result                                         |
+
+- `WILLY_WORKER_*_MAX_PARALLEL` set how many jobs each kind of work runs at once on one worker. `-1` is unlimited (runs as 500), `0` turns the kind off.
+- The worker's lanes are the four kinds above: local tools or network, local model (Ollama), remote model, and keyed API.
+
+### API variables
+
+- `WILLY_HOST` (default `127.0.0.1`): set `0.0.0.0` to make the API reachable. Expose it only on a trusted network, or through a tunnel or VPN.
+- `WILLY_WEB_ORIGIN` (default `http://127.0.0.1:5173`): the one origin the dashboard is opened at, exactly as in the browser's address bar. `http://localhost:5173` is a different origin from the default. It sets:
+  - the API's CORS rule;
+  - the `Origin` every dashboard write must carry (any other gets 403 `forbidden_origin`);
+  - the setup link the API logs;
+  - the session cookie's `Secure` flag and name (`__Host-willy_session` when the origin is `https:`);
+  - the CORS rule `bun run storage:up` sets on the local bucket (run it again after changing the variable).
+- `VITE_WILLY_API_URL` (default `http://127.0.0.1:8787`): the API a dashboard built with `bun run web:build` calls. It must point at the same API.
+- `WILLY_ALLOWED_HOSTS`: the dashboard and API answer only to `127.0.0.1`, `localhost`, `[::1]` and `WILLY_HOST` (unless it is `0.0.0.0`); any other `Host` gets 403 `forbidden_host`. To use another name, list it comma-separated, as `host` (any port) or `host:port`, for example `WILLY_ALLOWED_HOSTS=willy.lan,192.168.1.5:8787`. Worker routes need only their token, so workers can use any hostname.
+- The session is a cookie, so the dashboard and the API must be served from the same site.
+
+### Who can reach what
+
+- The dashboard needs a signed-in session.
+- Worker routes open with a worker token.
+- `GET /health`, `GET /openapi.json`, `/auth/status`, `/auth/setup`, `/auth/login`, `/auth/logout` (and `GET /metrics` when enabled) are open to everyone.
+- `/mcp` needs a personal MCP token (see [Drafting with your assistant](assistant.md)).
+
+### Worker sessions
+
+- A worker token only authenticates. Each worker process opens its own session, and several processes can share one token.
+- A session lives about two minutes past its last heartbeat. A clean stop finishes running jobs and closes it; if a process dies, its jobs return to the queue with an attempt used.
+- System lists only live sessions. Revoking a token ends its sessions at once.
+- A fit's prompt is built by the API when a worker claims it, so a worker needs no prompt of its own. A fit whose prompt no longer matches when its result arrives is released.
+
+## Accounts
+
+- Everyone with an account has equal rights.
+- In Settings, Account and team, any user can add a teammate (name, email and an initial password, passed on outside willy), disable or re-enable a teammate and set a new password for one.
+- Nobody can disable or reset themselves there, and accounts are never deleted.
+- Disabling or resetting ends that person's sessions at once. Changing your own password ends your other sessions.
+- Sessions last 30 days and are renewed while in use.
+
+A locked-out user gets a new password from the machine that runs the API:
+
+```sh
+bun run user:password -- <email>
+```
+
+It prints the new password once, ends that user's sessions and refuses a disabled user.
+
+## Object storage
+
+Attachments go to an S3-compatible object store. Without one, entries stay text-only.
+
+### Local
+
+`bun run dev` and `bun run server` start the local store (Garage, in Docker) through `bun run storage:up`. Start it only that way, never with a bare `docker compose up`. The command:
+
+- generates the keys and writes the `WILLY_S3_*` values to `.env.local` (gitignored, mode 0600);
+- creates the bucket and sets its CORS rule for the dashboard origin.
+
+To remove the store and its data:
+
+```sh
+docker compose --profile storage down -v
+```
+
+After changing `WILLY_S3_PORT`, update `WILLY_S3_ENDPOINT` in `.env.local` to match; the endpoint is not rewritten for you.
+
+### In production
+
+Point the API at any S3-compatible store with these variables:
+
+| Variable                                               | Meaning                                          |
+| ------------------------------------------------------ | ------------------------------------------------ |
+| `WILLY_S3_ENDPOINT`                                    | Endpoint the API and browsers both reach         |
+| `WILLY_S3_REGION`                                      | Region (default `garage`)                        |
+| `WILLY_S3_BUCKET`                                      | Bucket for attachments                           |
+| `WILLY_S3_ACCESS_KEY_ID`, `WILLY_S3_SECRET_ACCESS_KEY` | A key with read, write and delete on that bucket |
+| `WILLY_S3_VIRTUAL_HOSTED`                              | `1` for providers that want bucket-in-host URLs  |
+
+Without the endpoint, bucket and both keys the API runs without attachments. Set up the store with:
+
+- a private bucket, with a key limited to it;
+- an endpoint the users' browsers can reach, over https when the dashboard is served over https;
+- a CORS rule on the bucket that allows `PUT` from the dashboard's origin.
+
+Hetzner Object Storage, for example: endpoint `https://<location>.your-objectstorage.com`, the location (for example `fsn1`) as the region, and `WILLY_S3_VIRTUAL_HOSTED=1`.
+
+An upload URL lets whoever holds it write an object of any size and type at that one key for 10 minutes. It goes only to the signed-in user who asked for it, and the size is checked on the stored object when the entry is written. `WILLY_S3_RPC_SECRET`, `WILLY_S3_ADMIN_TOKEN` and `WILLY_S3_ADMIN_PORT` configure only the local Garage.
+
+## NATS
+
+NATS pushes live updates to the dashboard. `bun run nats:up` starts the local server (in Docker, memory only) the same way `storage:up` starts the object store. Start it only that way, never with a bare `docker compose up`; stop it with `docker compose --profile nats stop`. The command:
+
+- generates the operator and account keys in `nats/keys/` (gitignored, mode 0600) and writes `nats/nats.conf`;
+- adds `WILLY_NATS_URL`, `WILLY_NATS_WS_URL`, `WILLY_NATS_SIGNING_SEED` and `WILLY_NATS_ACCOUNT` to `.env.local`;
+- waits until the server reports healthy.
+
+| Port                                                | Default |
+| --------------------------------------------------- | ------- |
+| Client (`WILLY_NATS_PORT`)                          | 55436   |
+| WebSocket (`WILLY_NATS_WS_PORT`)                    | 55437   |
+| Monitoring, health only (`WILLY_NATS_MONITOR_PORT`) | 55438   |
+
+- The WebSocket listener accepts only `WILLY_WEB_ORIGIN`. A rerun restarts NATS when its keys or `WILLY_WEB_ORIGIN` changed.
+- After changing a port, update `WILLY_NATS_URL` or `WILLY_NATS_WS_URL` in `.env.local` to match; they are not rewritten for you.
+- Keep the client and monitoring ports off the network.
+
+### Browser tokens
+
+- The dashboard connects over a WebSocket at `WILLY_NATS_WS_URL`.
+- The API hands each signed-in browser a subscribe-only token in an `httpOnly` cookie, valid for 24 hours. The dashboard asks for a new one when under an hour is left.
+- Signing out or disabling a user does not revoke a token already issued; it expires 24 hours after it was issued.
+
+### Rotating keys
+
+Run `bun run nats:up --force`, then restart the API and the background worker so they sign with the new key. NATS restarts, every open tab loses its connection, asks for a new token and reconnects.
+
+### Serving over https
+
+The WebSocket must be https too, on the API's host name: the cookie belongs to that host, so a separate host for NATS gets no cookie and is refused.
+
+- Proxy `wss://<api host>/nats` to NATS's WebSocket port on loopback (`127.0.0.1:55437`, or `WILLY_NATS_WS_PORT`), which speaks plain `ws`; the proxy terminates TLS.
+- The proxy must upgrade the connection and pass the browser's `Origin` header through unchanged.
+
+For nginx, inside the API's `server` block:
+
+```nginx
+location /nats {
+  proxy_pass http://127.0.0.1:55437;
+  proxy_http_version 1.1;
+  proxy_set_header Upgrade $http_upgrade;
+  proxy_set_header Connection "upgrade";
+  proxy_set_header Origin $http_origin;
+  proxy_read_timeout 120s;
+}
+```
+
+Then:
+
+1. Set `WILLY_NATS_WS_URL=wss://<api host>/nats`.
+2. Set an https `WILLY_WEB_ORIGIN`.
+3. Rerun `bun run nats:up` (it rewrites the allowed origin and renames the cookie to `__Host-willy_nats`).
+4. Restart the API.
+
+## Background worker
+
+`bun run background` (started by `bun run dev` and `bun run server`) keeps open pages current: it publishes changes to the browsers that show them.
+
+- It reads `DATABASE_URL` and the `WILLY_NATS_*` variables like the API, serves no HTTP and exits with an error when NATS is not configured.
+- When it starts or reconnects to NATS, open pages reload what they show.
+- A page shows Live while it is connected to a running background worker. Stopping the worker turns the indicator to Not live within 30 seconds; it turns Live again once the worker is back.
+- Without the background worker, or without NATS, pages update when you return to them.
+- Restart it with the API so both run the same build.
+
+## Logs and metrics
+
+- The API, the background worker and the worker log JSON, one record per line.
+- `WILLY_LOG_LEVEL` sets the level (default `info`); `WILLY_LOG_FORMAT=pretty` prints readable lines for the terminal.
+- At start the worker reports a warning for each enrichment tool it did not find and each model provider that is unreachable or lists no models. They appear under System, Issues.
+- Set `WILLY_METRICS=1` on the API to serve Prometheus metrics at `GET /metrics`:
+
+| Metric                                                                                                                                                               | Counts                                                                    |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `willy_http_requests_total`, `willy_http_request_duration_seconds`                                                                                                   | HTTP requests and their duration                                          |
+| `willy_jobs_finished_total`, `willy_jobs`                                                                                                                            | Jobs finished and in the queue                                            |
+| `willy_lead_transitions_total`, `willy_issues_recorded_total`                                                                                                        | Lead moves and issues raised                                              |
+| `willy_sign_ins_total` (by outcome), `willy_sessions`                                                                                                                | Sign-ins, and sessions not yet expired                                    |
+| `willy_entries_total` (created or deleted), `willy_attachments` (by state), `willy_attachment_objects_deleted_total` (deleted or failed)                             | Entries and attachments                                                   |
+| `willy_worker_sessions`, `willy_worker_sessions_ended_total` (by reason), `willy_worker_protocol_rejections_total` (by reason)                                       | Live worker sessions, how they ended, rejected worker requests            |
+| `willy_live_refresh_requests_total` (by result)                                                                                                                      | Refresh requests sent to NATS or dropped                                  |
+| `willy_facts_found_total` (by kind and provider), `willy_tender_notices_total` (by source and outcome), `willy_cloud_ranges_refresh_total` (by provider and outcome) | Facts added, tender records of source runs, cloud range refreshes applied |
+
+## Worker tools
+
+`mise install` pins the tools the worker's enrichment steps use, and prepares the trafilatura environment:
+
+- `httpx`, `dnsx` and `subfinder` (ProjectDiscovery);
+- `uv`, for `tools/trafilatura`, a small Python project behind the `willy-trafilatura` launcher in `tools/bin` (on `PATH` through mise).
+
+At start the worker checks which of them run and offers `tool:<name>` for each, `cred:github` when `WILLY_GITHUB_TOKEN` is set, and `net`. A step whose tool is missing on the worker stays queued until a worker that has it claims it.
+
+## Ollama
+
+Fits run on a worker that can reach Ollama.
+
+- The worker finds it at `WILLY_OLLAMA_URL` (default `http://127.0.0.1:11434`) and offers `llm:ollama:<model>` for every installed model.
+- It discovers models when it starts: restart it after pulling a model (`ollama pull qwen3:32b`). Until then fits for that model wait in the backlog.
+- Choose the model in Settings, Ranking and LLM. While fits are queued and no live worker offers it, that tab shows "N fits waiting — no active worker offers <model>".
+- A worker runs at most `WILLY_WORKER_LOCAL_LLM_MAX_PARALLEL` fits on Ollama at once (default 1); other jobs keep running.
+- A model change applies from the next fit a worker picks up; queued fits are not rewritten.
+- Requests use a 16384-token context and `keep_alive` 30m, so the model stays loaded between fits.
+- `qwen3:32b` at that context runs 100% on a 24 GB GPU and a fit takes about a minute. At 20480 it spills partly to CPU, so the context is not raised. On a smaller GPU use a smaller model.
+
+For the guidance fragment added to the fit prompt, see [Qualify & rank](pipeline.md#qualify--rank).
+
+## Upgrading
+
+- The API applies its database migrations when it starts. Stop the old API before you start the new one: an old API still serving during a migration can write what the new schema no longer expects, and two APIs starting together run the same migration twice.
+- Workers can keep running while the API is replaced. Restart the background worker with the API.
+- Industry tags need a worker started with `WILLY_WORKER_EMBED=1`, which downloads a model on first use (see [Industries](pipeline.md#industries)).
+- Companies that existed before an upgrade are re-crawled and looked up by a daily step, 200 a day, until none are left. Nothing needs to be run.
+
+Two migrations create Postgres extensions:
+
+| Extension                    | Used for                       | Command, outside the bundled image               |
+| ---------------------------- | ------------------------------ | ------------------------------------------------ |
+| `vector` (pgvector)          | Industry tags                  | `CREATE EXTENSION vector;` in the willy database |
+| `pg_trgm` (Postgres contrib) | Lead-name suggestions over MCP | `CREATE EXTENSION pg_trgm;`                      |
+
+The bundled Postgres image has pgvector and its role is a superuser. On any other Postgres, install pgvector and either run the API as a role allowed to create the extensions or create them once as a superuser before the upgrade.
