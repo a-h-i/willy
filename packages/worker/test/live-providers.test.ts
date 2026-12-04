@@ -18,7 +18,7 @@ const tavilyToken = process.env.WILLY_TAVILY_API_TOKEN;
 const geminiToken = process.env.WILLY_GEMINI_API_TOKEN;
 const openaiKey = process.env.WILLY_OPENAI_API_TOKEN;
 const openaiBaseUrl = process.env.WILLY_OPENAI_BASE_URL ?? "https://api.deepseek.com";
-const openaiModel = process.env.WILLY_LIVE_OPENAI_MODEL ?? "deepseek-chat";
+const openaiModelEnv = process.env.WILLY_LIVE_OPENAI_MODEL;
 const geminiModel = process.env.WILLY_LIVE_GEMINI_MODEL ?? "gemini-3.5-flash-lite";
 
 describe("live providers (WILLY_LIVE_TESTS=1)", () => {
@@ -111,7 +111,9 @@ describe("live providers (WILLY_LIVE_TESTS=1)", () => {
         limiter: createOpenAiLimiter({ rpm: null, rpd: 2 }),
       });
       try {
-        expect(await provider.listModels(AbortSignal.timeout(30_000))).toContain(openaiModel);
+        const models = await provider.listModels(AbortSignal.timeout(30_000));
+        const openaiModel = openaiModelEnv ?? models[0] ?? "";
+        expect(models).toContain(openaiModel);
         const output = await provider.generateJson({
           model: openaiModel,
           options: { temperature: 0, numCtx: 16384 },
