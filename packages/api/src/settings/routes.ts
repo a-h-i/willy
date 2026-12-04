@@ -13,6 +13,7 @@ import {
   OfferedModelSchema,
   RankingWeightsSchema,
   ResolvedLlmSettingsSchema,
+  researchRequirement,
 } from "@willy/shared";
 import { and, count, eq, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
@@ -171,7 +172,9 @@ export function settingsRoutes(db: Db, now: () => Date = () => new Date()) {
     .openapi(putLlmRoute, async (c) => {
       const patch = c.req.valid("json");
       const models = [patch.qualify, patch.facts, patch.factsRemote].filter((m) => m != null);
-      if (models.some((m) => modelRequirement(m.provider, m.model) === null)) {
+      const researchInvalid =
+        patch.research != null && researchRequirement(patch.research) === null;
+      if (researchInvalid || models.some((m) => modelRequirement(m.provider, m.model) === null)) {
         return c.json({ error: "invalid_model" }, 400);
       }
       return c.json(await putLlmSettings(db, patch, now()), 200);

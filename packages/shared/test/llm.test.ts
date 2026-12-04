@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
-import { FRAGMENT_MAX_CHARS, LlmSettingsSchema } from "../src/llm";
+import {
+  DEFAULT_LLM_SETTINGS,
+  FRAGMENT_MAX_CHARS,
+  LlmSettingsSchema,
+  researchRequirement,
+} from "../src/llm";
 
 const parse = (fragment: string) =>
   LlmSettingsSchema.safeParse({ qualify: { provider: "ollama", model: "qwen3:32b", fragment } });
@@ -33,4 +38,19 @@ test("stored settings without a facts model parse, and a facts model may be any 
   expect(facts("anthropic", "claude")).toBe(false);
   expect(facts("ollama", "")).toBe(false);
   expect(facts("ollama", "m".repeat(201))).toBe(false);
+});
+
+test("research is off by default", () => {
+  const qualify = { provider: "ollama", model: "qwen3:32b" };
+  expect(LlmSettingsSchema.parse({ qualify }).research).toBeNull();
+  expect(DEFAULT_LLM_SETTINGS.research).toBeNull();
+});
+
+test("researchRequirement adds the search segment", () => {
+  expect(researchRequirement({ provider: "openai", model: "deepseek-flash" })).toBe(
+    "llm:openai:deepseek-flash:search",
+  );
+  expect(researchRequirement({ provider: "openai", model: "Bad:Model" })).toBeNull();
+  expect(researchRequirement({ provider: "gemini", model: "gemini-3.5-flash" })).toBeNull();
+  expect(researchRequirement({ provider: "ollama", model: "qwen3:32b" })).toBeNull();
 });

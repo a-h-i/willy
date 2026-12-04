@@ -8,6 +8,7 @@ import {
   type LlmStatus,
   modelRequirement,
   type OfferedModel,
+  ResearchModelSettingSchema,
   type ResolvedLlmSettings,
 } from "@willy/shared";
 import { type SubmitEvent, useState } from "react";
@@ -201,6 +202,18 @@ export function LlmTaskForm({ markUnsaved }: { markUnsaved?: (form: string) => U
             key={`${llm.data.factsRemote?.provider ?? ""}:${llm.data.factsRemote?.model ?? ""}`}
             initial={llm.data}
             onUnsavedChange={markUnsaved?.("factsRemote")}
+          />
+        )}
+      </Section>
+      <Section
+        title="Research model"
+        caption="A searching model that researches a company on the web. Research stays off until you choose one."
+      >
+        {llm.data && (
+          <ResearchFields
+            key={`${llm.data.research?.provider ?? ""}:${llm.data.research?.model ?? ""}`}
+            initial={llm.data}
+            onUnsavedChange={markUnsaved?.("research")}
           />
         )}
       </Section>
@@ -433,6 +446,82 @@ function FactsRemoteFields({
       <FormErrors lines={problems.lines} attempt={problems.attempt} />
       <FormActions status={saved}>
         <Button type="submit">Save remote facts model</Button>
+      </FormActions>
+    </Form>
+  );
+}
+
+const RESEARCH_OFF = "";
+
+const researchKey = (m: ModelChoiceValue) => `${m.provider}${OTHER}${m.model}`;
+
+function ResearchFields({
+  initial,
+  onUnsavedChange,
+}: {
+  initial: ResolvedLlmSettings;
+  onUnsavedChange?: UnsavedReporter;
+}) {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  const models = useOfferedModels();
+  const current = initial.research;
+  const [picked, setPicked] = useState(current ? researchKey(current) : RESEARCH_OFF);
+  const problems = useProblems(["research.model"]);
+  const [saved, setSaved] = useState<string>();
+  const { markSaved } = useUnsaved(picked, onUnsavedChange);
+
+  const searching = (models.data ?? []).filter((m) => m.search);
+  const options: ModelChoiceValue[] = searching.map((m) => ({
+    provider: m.provider,
+    model: m.model,
+  }));
+  if (current && !options.some((o) => researchKey(o) === researchKey(current)))
+    options.push(current);
+
+  const save = (e: SubmitEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    return guarded(
+      async () => {
+        setSaved(undefined);
+        const choice = options.find((o) => researchKey(o) === picked);
+        const parsed = choice ? ResearchModelSettingSchema.safeParse(choice) : null;
+        if (parsed && !parsed.success)
+          return problems.fieldError("research.model", "That is not a valid model name.");
+        const res = await client.settings.llm.$put({
+          json: { research: parsed ? parsed.data : null },
+        });
+        if (!res.ok) {
+          const body = res.status === 400 ? ((await res.json()) as LlmRejection) : null;
+          if (body?.error === "invalid_model")
+            return problems.fieldError("research.model", "That is not a valid model name.");
+          if (body?.issues?.length) return problems.issues(body.issues);
+          return problems.reject("Could not save the research model.");
+        }
+        problems.clear();
+        setSaved(parsed ? "Saved" : "Saved; research is off");
+        markSaved();
+        await queryClient.invalidateQueries({ queryKey: ["settings", "llm"] });
+      },
+      (msg) => problems.reject(msg),
+    );
+  };
+
+  return (
+    <Form aria-label="Research model setting" onSubmit={save}>
+      <Field label="Research model" error={problems.fields["research.model"]}>
+        <Select value={picked} onChange={(e) => setPicked(e.target.value)}>
+          <option value={RESEARCH_OFF}>None (research off)</option>
+          {options.map((o) => (
+            <option key={researchKey(o)} value={researchKey(o)}>
+              {o.model}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      <FormErrors lines={problems.lines} attempt={problems.attempt} />
+      <FormActions status={saved}>
+        <Button type="submit">Save research model</Button>
       </FormActions>
     </Form>
   );

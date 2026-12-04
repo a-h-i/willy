@@ -424,6 +424,62 @@ describe("ranking settings", () => {
     });
   });
 
+  test("the Research model picker lists only models offered with search", async () => {
+    const fake = fakeClient();
+    fake.settings.llm.models.$get = mock(async () =>
+      reply(200, [
+        { provider: "openai", model: "deepseek-flash", search: true },
+        { provider: "openai", model: "gpt-x", search: false },
+      ]),
+    );
+    renderWithClient(<RankingSection />, fake);
+    const user = userEvent.setup();
+
+    await screen.findByRole("form", { name: "Research model setting" });
+    const form = formOf("Research model setting");
+    await waitFor(() =>
+      expect(optionTexts(form.getByLabelText("Research model") as HTMLSelectElement)).toEqual([
+        "None (research off)",
+        "deepseek-flash",
+      ]),
+    );
+    await user.selectOptions(form.getByLabelText("Research model"), "deepseek-flash");
+    await user.click(screen.getByRole("button", { name: "Save research model" }));
+
+    await waitFor(() => expect(fake.settings.llm.$put).toHaveBeenCalledTimes(1));
+    expect(fake.settings.llm.$put).toHaveBeenCalledWith({
+      json: { research: { provider: "openai", model: "deepseek-flash" } },
+    });
+  });
+
+  test("choosing None saves research off, and a saved model no longer offered stays listed", async () => {
+    const saved = { provider: "openai", model: "gone-model" };
+    const fake = fakeClient();
+    fake.settings.llm.$get = mock(async () => reply(200, { ...LLM, research: saved }));
+    fake.settings.llm.models.$get = mock(async () =>
+      reply(200, [{ provider: "openai", model: "deepseek-flash", search: true }]),
+    );
+    renderWithClient(<RankingSection />, fake);
+    const user = userEvent.setup();
+
+    await screen.findByRole("form", { name: "Research model setting" });
+    const form = formOf("Research model setting");
+    await waitFor(() =>
+      expect(optionTexts(form.getByLabelText("Research model") as HTMLSelectElement)).toEqual([
+        "None (research off)",
+        "deepseek-flash",
+        "gone-model",
+      ]),
+    );
+    expect((form.getByLabelText("Research model") as HTMLSelectElement).value).not.toBe("");
+    await user.selectOptions(form.getByLabelText("Research model"), "None (research off)");
+    await user.click(screen.getByRole("button", { name: "Save research model" }));
+
+    await waitFor(() => expect(fake.settings.llm.$put).toHaveBeenCalledTimes(1));
+    expect(fake.settings.llm.$put).toHaveBeenCalledWith({ json: { research: null } });
+    expect(await screen.findByText("Saved; research is off")).toBeTruthy();
+  });
+
   test("the facts model form saves a provider and an offered model", async () => {
     const fake = fakeClient();
     renderWithClient(<RankingSection />, fake);

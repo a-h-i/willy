@@ -52,6 +52,13 @@ export const FactsRemoteSettingSchema = z.object({
 });
 export type FactsRemoteSetting = z.infer<typeof FactsRemoteSettingSchema>;
 
+/** The searching model that researches a company's web presence; null means research is off. */
+export const ResearchModelSettingSchema = z.object({
+  provider: LlmProviderNameSchema,
+  model: z.string().min(1).max(200),
+});
+export type ResearchModelSetting = z.infer<typeof ResearchModelSettingSchema>;
+
 const DEFAULT_FACTS_REMOTE: FactsRemoteSetting = {
   provider: "gemini",
   model: "gemini-3.5-flash-lite",
@@ -61,14 +68,16 @@ export const LlmSettingsSchema = z.object({
   qualify: LlmTaskSettingSchema,
   facts: FactsModelSettingSchema.optional(),
   factsRemote: FactsRemoteSettingSchema.nullable().default(DEFAULT_FACTS_REMOTE),
+  research: ResearchModelSettingSchema.nullable().default(null),
 });
 export type LlmSettings = z.infer<typeof LlmSettingsSchema>;
 
-/** A change to the LLM settings: the keys present replace the stored ones, `factsRemote: null` unsets it. */
+/** A change to the LLM settings: the keys present replace the stored ones, `factsRemote: null` or `research: null` unsets it. */
 export const LlmSettingsPatchSchema = z.object({
   qualify: LlmTaskSettingSchema.optional(),
   facts: FactsModelSettingSchema.optional(),
   factsRemote: FactsRemoteSettingSchema.nullable().optional(),
+  research: ResearchModelSettingSchema.nullable().optional(),
 });
 export type LlmSettingsPatch = z.infer<typeof LlmSettingsPatchSchema>;
 
@@ -81,6 +90,7 @@ export type ResolvedLlmSettings = z.infer<typeof ResolvedLlmSettingsSchema>;
 export const DEFAULT_LLM_SETTINGS: LlmSettings = {
   qualify: { provider: "ollama", model: "qwen3:32b", fragment: "" },
   factsRemote: DEFAULT_FACTS_REMOTE,
+  research: null,
 };
 
 /** The capability a worker offers for a model, or null when it is not a valid capability. */
@@ -98,6 +108,15 @@ export function modelRequirement(provider: LlmProviderName, model: string): Capa
   const capability = modelCapability(provider, model);
   if (capability === null) return null;
   return provider === "gemini" ? "llm:gemini" : capability;
+}
+
+/** The capability a research job on this model requires: the model's own plus `:search`; null when the name is invalid or the provider offers no search. */
+export function researchRequirement(setting: ResearchModelSetting): Capability | null {
+  if (setting.provider !== "openai") return null;
+  const capability = modelRequirement(setting.provider, setting.model);
+  if (capability === null) return null;
+  const searching = `${capability}:search`;
+  return CapabilitySchema.safeParse(searching).success ? searching : null;
 }
 
 /** A model a live worker session offers; `search` when one also offers it with web search. */

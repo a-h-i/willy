@@ -155,7 +155,7 @@ describe("settings routes", () => {
 
     const qualify = { provider: "ollama" as const, model: "qwen3:14b", fragment: "Hartford only." };
     expect((await send("PUT", "/settings/llm", { qualify })).status).toBe(200);
-    expect(await llm()).toEqual({ qualify, facts, factsRemote: DEFAULT_REMOTE });
+    expect(await llm()).toEqual({ qualify, facts, factsRemote: DEFAULT_REMOTE, research: null });
 
     expect(
       (await send("PUT", "/settings/llm", { facts: { ...facts, model: "qwen3:8b" } })).status,
@@ -164,6 +164,7 @@ describe("settings routes", () => {
       qualify,
       facts: { ...facts, model: "qwen3:8b" },
       factsRemote: DEFAULT_REMOTE,
+      research: null,
     });
   });
 
@@ -193,7 +194,7 @@ describe("settings routes", () => {
     expect((await send("PUT", "/settings/llm", { facts })).status).toBe(200);
     const qualify = { provider: "ollama" as const, model: "qwen3:14b", fragment: "" };
     expect((await send("PUT", "/settings/llm", { qualify })).status).toBe(200);
-    expect(await llm()).toEqual({ qualify, facts, factsRemote });
+    expect(await llm()).toEqual({ qualify, facts, factsRemote, research: null });
   });
 
   test("clearing the remote facts model unsets it", async () => {
@@ -218,6 +219,37 @@ describe("settings routes", () => {
     });
     expect(((await res.json()) as { error: string }).error).toBe("invalid_model");
     expect((await llm()).factsRemote).toEqual(factsRemote);
+  });
+
+  test("the research model is set and cleared through the LLM settings", async () => {
+    expect((await llm()).research).toBeNull();
+    const research = { provider: "openai" as const, model: "deepseek-flash" };
+    const saved = await send("PUT", "/settings/llm", { research });
+    expect(saved.status).toBe(200);
+    expect(((await saved.json()) as ResolvedLlmSettings).research).toEqual(research);
+    expect((await llm()).research).toEqual(research);
+
+    const cleared = await send("PUT", "/settings/llm", { research: null });
+    expect(((await cleared.json()) as ResolvedLlmSettings).research).toBeNull();
+    expect((await llm()).research).toBeNull();
+
+    const bad = await send("PUT", "/settings/llm", {
+      research: { provider: "openai", model: "" },
+    });
+    expect(bad.status).toBe(400);
+    const body = (await bad.json()) as { error: unknown; issues: { path: string[] }[] };
+    expect(body.error).toBeDefined();
+    expect(body.issues.map((i) => i.path.join("."))).toContain("research.model");
+
+    for (const research of [
+      { provider: "gemini", model: "gemini-3.5-flash" },
+      { provider: "ollama", model: "qwen3:32b" },
+    ]) {
+      const refused = await send("PUT", "/settings/llm", { research });
+      expect(refused.status).toBe(400);
+      expect(((await refused.json()) as { error: string }).error).toBe("invalid_model");
+    }
+    expect((await llm()).research).toBeNull();
   });
 
   test("an OpenAI-compatible or Ollama remote facts model is saved and read back", async () => {

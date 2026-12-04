@@ -11,6 +11,8 @@
 | **Offer**    | Your Services and their rules: unactivated services, activated services, and a Show inactive switch for deactivated ones                                                                                    |
 | **Settings** | Sources (including the always-present Manual source), Ranking and LLM, Account and team, and Worker tokens (create a token for a worker here, revoke it, and pass it to the worker as `WILLY_WORKER_TOKEN`) |
 
+Settings, Ranking and LLM also has a Research model, chosen from the models a connected worker offers with web search (on `api.deepseek.com`, `deepseek-flash`); it starts on "None (research off)".
+
 On the Leads page, move a lead between states by dragging it or from its menu. A move can be undone from its toast for a few seconds; do not contact asks to confirm and cannot be undone.
 
 ## Offer

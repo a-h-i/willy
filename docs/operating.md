@@ -235,7 +235,7 @@ A worker can offer the models of one OpenAI-compatible API, such as DeepSeek's (
 - The worker lists the endpoint's models at start and offers `llm:openai:<model>` for each name that is lower case without `:` or `/` (on most aggregators that is none). Restart the worker after the endpoint adds or drops a model.
 - Answers use JSON mode.
 - A blank answer that stopped normally is asked for once more before the call fails.
-- On a host with a web search tool the worker also offers `llm:openai:<model>:search` for each model that host searches with. Today that is `deepseek-flash` on `api.deepseek.com`.
+- On a host with a web search tool the worker also offers `llm:openai:<model>:search` for each model that host searches with. Today that is `deepseek-flash` on `api.deepseek.com`. Settings, Ranking and LLM lists these models under Research model.
 
   | Host               | Search models    |
   | ------------------ | ---------------- |

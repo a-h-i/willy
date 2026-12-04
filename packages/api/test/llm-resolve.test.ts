@@ -380,6 +380,7 @@ describe("LLM task resolved at lease time", () => {
       llmResolver({
         qualify: { provider: "ollama", model: "qwen3:32b", fragment },
         factsRemote: null,
+        research: null,
       });
     expect(withFragment(FRAGMENT).leaseFor("qualify", LLM_CAPS)?.fragments).toEqual([FRAGMENT]);
     expect(withFragment("").leaseFor("qualify", LLM_CAPS)?.fragments).toEqual([]);
