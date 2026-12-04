@@ -12,53 +12,27 @@ import { etaText } from "./eta";
 
 interface Stage {
   name: string;
-  count: number;
-  done: number;
-  of: number;
+  value: string;
   caption: string;
-  fill?: string;
+  bar?: { done: number; of: number; fill: string };
 }
 
 function stagesOf({ stages: s }: Pipeline): Stage[] {
   return [
+    { name: "admitted", value: `${s.admitted}`, caption: "from the source list" },
     {
-      name: "admitted",
-      count: s.admitted,
-      done: s.admitted,
-      of: s.admitted,
-      caption: "from the source list",
-    },
-    {
-      name: "enriching",
-      count: s.enriching,
-      done: s.settled,
-      of: s.admitted,
-      caption: `${s.settled} of ${s.admitted} done`,
-      fill: "var(--status-contacted)",
-    },
-    {
-      name: "settled",
-      count: s.settled,
-      done: s.settled,
-      of: s.admitted,
-      caption: "signals complete",
+      name: "enriched",
+      value: `${s.settled} / ${s.admitted}`,
+      caption: s.enriching === 0 ? "all done" : `${s.enriching} in progress`,
+      bar: { done: s.settled, of: s.admitted, fill: "var(--status-contacted)" },
     },
     {
       name: "fitted",
-      count: s.fitted,
-      done: s.fitted,
-      of: s.settled,
-      caption: `${s.fitted} of ${s.settled} judged`,
-      fill: "var(--status-contacted)",
+      value: `${s.fitted} / ${s.admitted}`,
+      caption: s.fitted === s.admitted ? "all judged" : `${s.fitted} judged so far`,
+      bar: { done: s.fitted, of: s.admitted, fill: "var(--status-contacted)" },
     },
-    {
-      name: "leads",
-      count: s.ready,
-      done: s.ready,
-      of: s.admitted,
-      caption: "ready so far",
-      fill: "var(--accent)",
-    },
+    { name: "leads", value: `${s.ready}`, caption: `of ${s.fitted} fitted` },
   ];
 }
 
@@ -72,14 +46,16 @@ function StageColumn({ run, stage }: { run: string; stage: Stage }) {
   return (
     <div className="flex min-w-0 flex-[1_1_140px] flex-col gap-2">
       <span className="text-caption text-ink-muted">{stage.name}</span>
-      <span className="text-title">{stage.count}</span>
-      <progress
-        className="stage-bar"
-        aria-label={`${run} ${stage.name}`}
-        value={stage.done}
-        max={Math.max(stage.of, 1)}
-        style={stage.fill ? ({ "--stage-fill": stage.fill } as CSSProperties) : undefined}
-      />
+      <span className="text-title">{stage.value}</span>
+      {stage.bar && (
+        <progress
+          className="stage-bar"
+          aria-label={`${run} ${stage.name}`}
+          value={stage.bar.done}
+          max={Math.max(stage.bar.of, 1)}
+          style={{ "--stage-fill": stage.bar.fill } as CSSProperties}
+        />
+      )}
       <span className="text-caption text-ink-muted">{stage.caption}</span>
     </div>
   );

@@ -18,19 +18,24 @@ const pipelines = (items: object[], totals = { fitting: 394, activeRuns: items.l
   mock(async () => reply(200, { items, nextCursor: null, totals }));
 
 describe("backlog", () => {
-  test("a pipeline card shows its five stages with counts and the estimate", async () => {
-    renderWithClient(<Backlog />, { pipelines: { $get: pipelines([pipeline()]) } });
+  test("a pipeline card shows four stages, each bar against the admitted total", async () => {
+    const stages = { admitted: 500, enriching: 181, settled: 319, fitted: 319, ready: 18 };
+    renderWithClient(<Backlog />, { pipelines: { $get: pipelines([pipeline({ stages })]) } });
 
     expect(await screen.findByText("European remote companies")).toBeTruthy();
     expect(screen.getByText("394 companies in new across 1 source run")).toBeTruthy();
     expect(screen.getByText("about 40 min left")).toBeTruthy();
-    const bar = screen.getByRole("progressbar", { name: "European remote companies fitted" });
-    expect(bar.getAttribute("value")).toBe("251");
-    expect(bar.getAttribute("max")).toBe("375");
-    for (const count of ["412", "37", "375", "251", "18"]) {
-      expect(screen.getByText(count)).toBeTruthy();
+    expect(screen.getAllByText("319 / 500")).toHaveLength(2);
+    expect(screen.getByText("181 in progress")).toBeTruthy();
+    expect(screen.getByText("319 judged so far")).toBeTruthy();
+    expect(screen.getByText("of 319 fitted")).toBeTruthy();
+    expect(screen.getByText("from the source list")).toBeTruthy();
+    expect(screen.queryByText("settled")).toBeNull();
+    for (const name of ["enriched", "fitted"]) {
+      const bar = screen.getByRole("progressbar", { name: `European remote companies ${name}` });
+      expect(bar.getAttribute("value")).toBe("319");
+      expect(bar.getAttribute("max")).toBe("500");
     }
-    expect(screen.getByText("251 of 375 judged")).toBeTruthy();
   });
 
   test("a pipeline with work left and no estimate waits for a worker", async () => {
