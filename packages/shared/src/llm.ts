@@ -38,9 +38,9 @@ export const LlmTaskSettingSchema = z.object({
 });
 export type LlmTaskSetting = z.infer<typeof LlmTaskSettingSchema>;
 
-/** The local model the facts tiers ask. */
+/** The model the local facts tiers ask. */
 export const FactsModelSettingSchema = z.object({
-  provider: z.literal("ollama"),
+  provider: LlmProviderNameSchema,
   model: z.string().min(1).max(200),
 });
 export type FactsModelSetting = z.infer<typeof FactsModelSettingSchema>;

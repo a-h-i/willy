@@ -238,10 +238,12 @@ describe("settings routes", () => {
     expect(res.status).toBe(400);
     expect(((await res.json()) as { error: string }).error).toBe("invalid_model");
     expect((await llm()).facts.model).toBe("qwen3:32b");
-    const remote = await send("PUT", "/settings/llm", {
-      facts: { provider: "gemini", model: "gemini-2.5-flash" },
+    const openai = await send("PUT", "/settings/llm", {
+      facts: { provider: "openai", model: "DeepSeek-V3" },
     });
-    expect(remote.status).toBe(400);
+    expect(openai.status).toBe(400);
+    expect(((await openai.json()) as { error: string }).error).toBe("invalid_model");
+    expect((await llm()).facts).toEqual({ provider: "ollama", model: "qwen3:32b" });
   });
 
   test("an OpenAI-compatible or Gemini qualify model is saved and read back", async () => {
@@ -297,12 +299,51 @@ describe("settings routes", () => {
     }
   });
 
+  test("a facts model saved as openai is stored and moves the queued local facts steps, leaving leased ones", async () => {
+    const ids = [await queueFactsStep("pages"), await queueFactsStep("search-local")];
+    const leased = await queueFactsStep("pages");
+    await db.update(jobs).set({ status: "leased" }).where(eq(jobs.id, leased));
+    const facts = { provider: "openai" as const, model: "deepseek-flash" };
+
+    const res = await send("PUT", "/settings/llm", { facts });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as ResolvedLlmSettings).facts).toEqual(facts);
+    expect((await llm()).facts).toEqual(facts);
+
+    const steps = await db.select().from(jobs).where(inArray(jobs.id, ids));
+    expect(steps).toHaveLength(2);
+    for (const step of steps) {
+      expect(step.status).toBe("queued");
+      expect(step.requires).toEqual(["job:llm_extract", "llm:openai:deepseek-flash"]);
+      expect(step.payload).toEqual({ model: { ...facts, options: OPTIONS } });
+    }
+    const [held] = await db.select().from(jobs).where(eq(jobs.id, leased));
+    expect(held?.requires).toContain(QWEN);
+    expect(held?.payload).toEqual({
+      model: { provider: "ollama", model: "qwen3:32b", options: OPTIONS },
+    });
+  });
+
   test("a qualify model other than the default moved to openai keeps its facts model", async () => {
     const local = { provider: "ollama", model: "qwen3:14b", fragment: "" };
     expect((await send("PUT", "/settings/llm", { qualify: local })).status).toBe(200);
     const qualify = { provider: "openai", model: "deepseek-chat", fragment: "" };
     expect((await send("PUT", "/settings/llm", { qualify })).status).toBe(200);
     expect((await llm()).facts).toEqual({ provider: "ollama", model: "qwen3:14b" });
+  });
+
+  test("the Ollama fallback applies only while no facts model is saved", async () => {
+    const local = { provider: "ollama", model: "qwen3:14b", fragment: "" };
+    expect((await send("PUT", "/settings/llm", { qualify: local })).status).toBe(200);
+    const openai = { provider: "openai", model: "deepseek-chat", fragment: "" };
+    expect((await send("PUT", "/settings/llm", { qualify: openai })).status).toBe(200);
+    expect((await llm()).facts).toEqual({ provider: "ollama", model: "qwen3:14b" });
+
+    const facts = { provider: "gemini" as const, model: "gemini-3.5-flash-lite" };
+    expect((await send("PUT", "/settings/llm", { facts })).status).toBe(200);
+    const gemini = { provider: "gemini", model: "gemini-2.5-flash", fragment: "" };
+    expect((await send("PUT", "/settings/llm", { qualify: gemini })).status).toBe(200);
+    expect((await llm()).facts).toEqual(facts);
   });
 
   test("stored settings with a non-Ollama qualify and no facts model resolve the facts model to the default Ollama model", async () => {

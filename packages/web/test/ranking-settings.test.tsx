@@ -208,7 +208,7 @@ describe("ranking settings", () => {
     renderWithClient(<RankingSection />, fake);
     const user = userEvent.setup();
 
-    const input = await screen.findByLabelText("Facts model");
+    const input = await screen.findByLabelText("Facts model name");
     await waitFor(() => expect((input as HTMLInputElement).value).toBe("gemma3:27b"));
     await user.clear(input);
     await user.type(input, " qwen3:14b ");
@@ -277,9 +277,9 @@ describe("ranking settings", () => {
     renderWithClient(<RankingSection />, fake);
     const user = userEvent.setup();
 
-    const input = await screen.findByLabelText("Facts model");
-    await waitFor(() => expect((input as HTMLInputElement).value).toBe("qwen3:32b"));
-    await user.clear(input);
+    await modelSelectLoaded("Facts model setting", "Facts model");
+    await user.selectOptions(screen.getByLabelText("Facts model"), "Other model…");
+    const input = screen.getByLabelText("Facts model name");
     await user.type(input, "bad name!");
     await user.click(screen.getByRole("button", { name: "Save facts model" }));
 
@@ -305,7 +305,7 @@ describe("ranking settings", () => {
     await user.click(screen.getByRole("button", { name: "Save qualify settings" }));
 
     await waitFor(() =>
-      expect((screen.getByLabelText("Facts model") as HTMLInputElement).value).toBe("llama3.3:70b"),
+      expect(modelValue("Facts model setting", "Facts model name")).toBe("llama3.3:70b"),
     );
   });
 
@@ -422,6 +422,30 @@ describe("ranking settings", () => {
     expect(fake.settings.llm.$put).toHaveBeenCalledWith({
       json: { factsRemote: { provider: "openai", model: "deepseek-flash" } },
     });
+  });
+
+  test("the facts model form saves a provider and an offered model", async () => {
+    const fake = fakeClient();
+    renderWithClient(<RankingSection />, fake);
+    const user = userEvent.setup();
+
+    await screen.findByRole("form", { name: "Facts model setting" });
+    const form = formOf("Facts model setting");
+    await user.selectOptions(form.getByLabelText("Provider"), "OpenAI-compatible");
+    await modelSelectLoaded("Facts model setting", "Facts model");
+    expect(optionTexts(modelSelect("Facts model setting", "Facts model"))).toEqual([
+      "Choose a model",
+      "deepseek-flash",
+      "Other model…",
+    ]);
+    await user.selectOptions(form.getByLabelText("Facts model"), "deepseek-flash");
+    await user.click(screen.getByRole("button", { name: "Save facts model" }));
+
+    await waitFor(() => expect(fake.settings.llm.$put).toHaveBeenCalledTimes(1));
+    expect(fake.settings.llm.$put).toHaveBeenCalledWith({
+      json: { facts: { provider: "openai", model: "deepseek-flash" } },
+    });
+    expect(await screen.findByText("Saved; queued facts steps move to it")).toBeTruthy();
   });
 
   test("a failed models query shows a text input and no hint", async () => {

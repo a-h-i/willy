@@ -177,7 +177,7 @@ export function LlmTaskForm({ markUnsaved }: { markUnsaved?: (form: string) => U
       <QualifySection llm={llm} waiting={waiting} onUnsavedChange={markUnsaved?.("qualify")} />
       <Section
         title="Facts model"
-        caption="The local model that reads a company's own pages for its team size, headquarters, founding year and leaders."
+        caption="The model that reads a company's own pages for its team size, headquarters, founding year and leaders."
       >
         {llm.isError && (
           <p role="alert" className="m-0 text-caption text-danger-text">
@@ -186,7 +186,7 @@ export function LlmTaskForm({ markUnsaved }: { markUnsaved?: (form: string) => U
         )}
         {llm.data && (
           <FactsModelFields
-            key={llm.data.facts.model}
+            key={`${llm.data.facts.provider}:${llm.data.facts.model}`}
             initial={llm.data}
             onUnsavedChange={markUnsaved?.("facts")}
           />
@@ -316,10 +316,10 @@ function FactsModelFields({
 }) {
   const client = useClient();
   const queryClient = useQueryClient();
-  const [model, setModel] = useState(initial.facts.model);
+  const [choice, setChoice] = useState<ModelChoiceValue>(initial.facts);
   const problems = useProblems(["facts.model"]);
   const [saved, setSaved] = useState(false);
-  const { markSaved } = useUnsaved(model, onUnsavedChange);
+  const { markSaved } = useUnsaved(choice, onUnsavedChange);
 
   const save = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -327,8 +327,8 @@ function FactsModelFields({
       async () => {
         setSaved(false);
         const parsed = FactsModelSettingSchema.safeParse({
-          provider: "ollama",
-          model: model.trim(),
+          provider: choice.provider,
+          model: choice.model.trim(),
         });
         if (!parsed.success) {
           return problems.issues(
@@ -356,10 +356,12 @@ function FactsModelFields({
 
   return (
     <Form aria-label="Facts model setting" onSubmit={save}>
-      <p className="m-0 text-caption text-ink-muted">Provider: ollama</p>
-      <Field label="Facts model" error={problems.fields["facts.model"]}>
-        <TextInput value={model} onChange={(e) => setModel(e.target.value)} />
-      </Field>
+      <ModelChoice
+        label="Facts model"
+        value={choice}
+        onChange={setChoice}
+        error={problems.fields["facts.model"]}
+      />
       <FormErrors lines={problems.lines} attempt={problems.attempt} />
       <FormActions status={saved ? "Saved; queued facts steps move to it" : undefined}>
         <Button type="submit">Save facts model</Button>

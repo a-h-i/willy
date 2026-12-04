@@ -210,7 +210,7 @@ At start the worker checks which of them run and offers `tool:<name>` for each, 
 
 ## Ollama
 
-Fits run on the model chosen in Settings, Ranking and LLM: an Ollama model on a worker that reaches Ollama, or a Gemini or OpenAI-compatible model in the remote lane (`WILLY_WORKER_REMOTE_LLM_MAX_PARALLEL`). A fit also waits for the company's local facts steps, which run on the Ollama facts model, so willy still needs a worker that reaches Ollama. Settings chooses the model by provider and name, from the names connected workers offer or typed. Moving fits off Ollama keeps the facts model it had.
+Fits run on the model chosen in Settings, Ranking and LLM: an Ollama model on a worker that reaches Ollama, or a Gemini or OpenAI-compatible model in the remote lane (`WILLY_WORKER_REMOTE_LLM_MAX_PARALLEL`). A fit also waits for the company's local facts steps, which run on the facts model, so willy needs a worker that offers it. The facts model can be any of the same providers. Settings chooses each model by provider and name, from the names connected workers offer or typed. Moving fits off Ollama keeps the facts model it had.
 
 - The worker finds it at `WILLY_OLLAMA_URL` (default `http://127.0.0.1:11434`) and offers `llm:ollama:<model>` for every installed model.
 - It discovers models when it starts: restart it after pulling a model (`ollama pull qwen3:32b`). Until then fits for that model wait in the backlog.

@@ -22,13 +22,15 @@ test("stored settings without a fragment parse with an empty one", () => {
   expect(parsed.qualify.fragment).toBe("");
 });
 
-test("stored settings without a facts model parse, and a facts model must be a local one", () => {
+test("stored settings without a facts model parse, and a facts model may be any provider", () => {
   const qualify = { provider: "ollama", model: "qwen3:32b" };
   expect(LlmSettingsSchema.parse({ qualify }).facts).toBeUndefined();
   const facts = (provider: string, model: string) =>
     LlmSettingsSchema.safeParse({ qualify, facts: { provider, model } }).success;
   expect(facts("ollama", "qwen3:14b")).toBe(true);
-  expect(facts("gemini", "gemini-2.5-flash")).toBe(false);
+  expect(facts("gemini", "gemini-2.5-flash")).toBe(true);
+  expect(facts("openai", "deepseek-flash")).toBe(true);
+  expect(facts("anthropic", "claude")).toBe(false);
   expect(facts("ollama", "")).toBe(false);
   expect(facts("ollama", "m".repeat(201))).toBe(false);
 });
