@@ -432,6 +432,52 @@ describe("buildDossier", () => {
   });
 });
 
+describe("buildDossier traits", () => {
+  test("trait signals are always in the dossier", async () => {
+    const serviceId = await createService();
+    const companyId = await createCompany();
+    const strong = (type: string, value: (i: number) => Record<string, string>) =>
+      Array.from(
+        { length: 30 },
+        (_, i): Signal =>
+          ({
+            step: "dns",
+            type,
+            value: value(i),
+            url: "https://wagner.example",
+            strength: "strong",
+            observedAt: minutesBefore(i),
+          }) as Signal,
+      );
+    const traits = (["usesLlmApis", "aiSpend", "incidents"] as const).map(
+      (trait, i): Signal => ({
+        step: "research",
+        type: "trait",
+        value: { trait, answer: "yes", sources: ["https://news.example/wagner"] },
+        url: "https://wagner.example",
+        strength: "weak",
+        observedAt: minutesBefore(1000 + i),
+      }),
+    );
+    await storeSignals(companyId, [
+      ...Array.from({ length: 40 }, (_, i) => jobPost(i)),
+      ...strong("mx_provider", (i) => ({ provider: `mx-${i}` })),
+      ...strong("txt_vendor", (i) => ({ vendor: `v-${i}` })),
+      ...strong("dns_host", (i) => ({ provider: `d-${i}` })),
+      ...strong("cdn", (i) => ({ provider: `c-${i}` })),
+      ...strong("tls_issuer", (i) => ({ issuer: `t-${i}` })),
+      ...traits,
+    ]);
+
+    const dossier = await dossierOf(companyId, serviceId);
+
+    expect(dossier.signals).toHaveLength(150);
+    const traitKeys = dossier.signals.filter((s) => s.type === "trait").map((s) => s.key);
+    expect(traitKeys.sort()).toEqual(traits.map(signalKey).sort());
+    expect(DossierSchema.safeParse(dossier).success).toBe(true);
+  });
+});
+
 describe("buildDossier industries", () => {
   test("a fit's dossier carries the company's tags at enqueue", async () => {
     const serviceId = await createService();

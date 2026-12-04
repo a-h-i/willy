@@ -51,5 +51,6 @@ export function buildSnapshot(input: {
     workerBuild: input.session.buildVersion,
     apiBuild: input.apiBuild,
     flagged: flaggableKeys(input.fit, gate.ruleResult).filter((k) => input.flags.has(k)),
+    ...(payload.research ? { research: payload.research } : {}),
   };
 }

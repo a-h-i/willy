@@ -12,3 +12,15 @@ test("labels number citations in order of first appearance, signals and pages ap
     ["k1", "s2"],
   ]);
 });
+
+test("web citations label w1 in order of first appearance", () => {
+  const labels = citationLabels([
+    { citationKeys: ["web:ab", "s:1"] },
+    { citationKeys: ["web:cd", "web:ab"] },
+  ]);
+  expect([...labels]).toEqual([
+    ["web:ab", "w1"],
+    ["s:1", "s1"],
+    ["web:cd", "w2"],
+  ]);
+});

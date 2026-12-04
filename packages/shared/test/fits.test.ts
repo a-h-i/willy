@@ -1,7 +1,14 @@
 import { expect, test } from "bun:test";
 import { z } from "zod";
 import { FitSnapshotSchema, flaggableKeys, type RuleResultCopy } from "../src/fit-snapshot";
-import { fitOutputSchema, fitOutputSchemaV3, fitScore, ratingCounts } from "../src/fits";
+import {
+  DossierSchema,
+  dossierRefs,
+  fitOutputSchema,
+  fitOutputSchemaV3,
+  fitScore,
+  ratingCounts,
+} from "../src/fits";
 import { modelCapability, modelRequirement } from "../src/llm";
 
 const output = (citation: string, over: Record<string, unknown> = {}) => ({
@@ -210,4 +217,38 @@ test("a Gemini model requires llm:gemini, any other model its own capability, an
   expect(modelRequirement("gemini", "Bad Name")).toBeNull();
   expect(modelRequirement("openai", "deepseek-chat")).toBe("llm:openai:deepseek-chat");
   expect(modelRequirement("ollama", "qwen3:32b")).toBe("llm:ollama:qwen3:32b");
+});
+
+test("fit citations may name w refs from the dossier only", () => {
+  const source = (n: number) => ({
+    n,
+    ref: `w${n}`,
+    url: `https://acme.io/${n}`,
+    title: `Acme ${n}`,
+    citedText: "Acme sells seats.",
+  });
+  const dossier = {
+    company: { name: "Acme", domain: "acme.io", facts: {}, sourceFacts: [] },
+    signals: [],
+    ruleMatches: [],
+    pages: [],
+    research: { brief: "## Company\nAcme sells seats [w1] [w2].", sources: [source(1), source(2)] },
+  };
+  const schema = fitOutputSchemaV3(dossierRefs(DossierSchema.parse(dossier)), 1);
+  const rated = (citations: string[]) => ({
+    rationale: [{ text: "Sells seats.", citations }],
+    disqualifiers: [],
+    ratings: [{ evidence: "strong", citations }],
+  });
+  expect(schema.safeParse(rated(["w1"])).success).toBe(true);
+  expect(schema.safeParse(rated(["w9"])).success).toBe(false);
+});
+
+test("flaggableKeys leaves out web keys", () => {
+  const fit = {
+    rationale: [{ citationKeys: ["web:ab", "trait:usesLlmApis:yes"] }],
+    disqualifiers: [{ citationKeys: ["web:cd"] }],
+    ratings: null,
+  };
+  expect(flaggableKeys(fit, null)).toEqual(["trait:usesLlmApis:yes"]);
 });

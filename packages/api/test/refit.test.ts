@@ -8,11 +8,21 @@ import {
 } from "@willy/shared";
 import { and, eq, isNull } from "drizzle-orm";
 import type { Db } from "../src/db/client";
-import { companies, fits, jobs, leads, services, signalFirstSeen, signals } from "../src/db/schema";
+import {
+  companies,
+  companyResearch,
+  fits,
+  jobs,
+  leads,
+  services,
+  signalFirstSeen,
+  signals,
+} from "../src/db/schema";
 import { BACKFILL_PRIORITY } from "../src/flows/backfill";
 import { refreshProspects } from "../src/leads/refresh-prospects";
 import { enqueueFit } from "../src/qualify/enqueue";
 import { evaluateCompany } from "../src/rules/evaluate";
+import { putLlmSettings } from "../src/settings/repo";
 import { createWorkerToken } from "../src/workers/tokens";
 import {
   ACTIVATED_AT,
@@ -155,6 +165,32 @@ beforeEach(async () => {
 });
 
 describe("prospects refresh --fits --version", () => {
+  test("with research off a qualify-v4 fit stays current", async () => {
+    const mail = await createService("mail", [MX_GOOGLE]);
+    const loman = await evaluatedCompany("loman.example");
+    const happy = await evaluatedCompany("happy.example");
+    await currentFit(loman.id, mail, "qualify-v4");
+    await currentFit(happy.id, mail, "qualify-v3");
+
+    expect(await refit(t)).toBe(1);
+    expect((await fitJobs()).map((j) => j.idempotencyKey)).toEqual([`fit:${happy.id}:${mail}`]);
+
+    await putLlmSettings(db, { research: { provider: "openai", model: "deepseek-flash" } });
+    await db.insert(companyResearch).values({
+      companyId: loman.id,
+      status: "done",
+      provider: "openai",
+      model: "deepseek-flash",
+      brief: "## Company\nLoman sells supplies.",
+      createdAt: at(-HOUR_MS),
+      finishedAt: at(-HOUR_MS),
+      expiresAt: at(30 * 24 * HOUR_MS),
+    });
+
+    expect(await refit(at(1_000))).toBe(1);
+    expect((await fitJobs()).map((j) => j.idempotencyKey)).toContain(`fit:${loman.id}:${mail}`);
+  });
+
   test("refit queues one fit job per current fit of another prompt version, skips disqualified rules, inactive services and leads that are not prospects, and a second run creates none", async () => {
     const mail = await createService("mail", [MX_GOOGLE]);
     const banned = await createService("banned", [

@@ -35,8 +35,8 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 - **Rule score**: the points a company's signals earn against one service's rules. Reaching the service's LLM threshold makes the company due a fit.
 - **Re-evaluation**: recomputing a company's derived state — merged facts and posts, rule results, score, rank and status — in one pass after anything about it changed; many changes before a pass cost one pass.
 - **Rule miss**: a rule that did not match, kept with the reason, shown in a lead's evidence.
-- **Fit**: an LLM judgement of one service against one company: a rationale, disqualifiers and a rating per target signal, each citing signals or pages, and a 0 to 100 score computed from the ratings.
-- **Fit snapshot**: everything a fit was made from, stored with it and never changed: the dossier sent to the model, the service and rule result as they were when it was queued, the exact prompt and model, and why the fit was made.
+- **Fit**: an LLM judgement of one service against one company: a rationale, disqualifiers and a rating per target signal, each citing signals, pages or web sources, and a 0 to 100 score computed from the ratings.
+- **Fit snapshot**: everything a fit was made from, stored with it and never changed: the dossier sent to the model, the service and rule result as they were when it was queued, the exact prompt and model, the research brief it read or why it read none, and why the fit was made.
 - **Fit trigger**: why a fit was made: the first for a service, changed evidence, a service you activated, rules you changed, your re-qualify, a new prompt, a prospect refresh, or a flag.
 - **Rating**: how well a fit's evidence supports one target signal of the service: `none`, `weak`, `partial` or `strong` (0 to 3 points). The fit score is the points as a share of all strong; a service without target signals keeps the model's own score.
 - **Ranking cutoff**: the fit score a lead needs to become `ready` (Settings, Ranking and LLM).
@@ -51,6 +51,7 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 - **Post**: something the company or one of its leaders published in the last 12 months, or within the post retention when shorter (a blog item from the site's feeds), stored as a signal with its author's role: a known leader's role (`team` for a leader without one), `company` for an unsigned item on a company feed, else `unknown`.
 - **Post retention**: a post is deleted `postRetentionDays` (default 365) after it was published, or observed when it has no date, with its first-seen row, flag, fit citation, stored items and posts search pages; old step jobs keep their row but lose their payload and result.
 - **Research brief**: a model's cited description of a company, written with its own web search, in fixed sections with up to 20 numbered sources (`w1`…); the latest one is current for 30 days.
+- **Web citation**: a fit's citation of a research brief's source (`w1`…), kept with its URL, title, cited sentence and when the brief was researched; it always holds and has no "wrong?".
 - **Search page**: a web search result about a company (title, snippet, text, score) stored beside its site pages as evidence; never a page on the company's own site.
 
 ## Offer

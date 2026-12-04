@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { CandidateFactsSchema } from "./companies";
 import { CompanyFactsSchema } from "./facts";
+import { BriefSourceSchema, MAX_BRIEF_CHARS, MAX_BRIEF_SOURCES } from "./research";
 import { PageKindSchema, SignalSchema } from "./signals";
 import { cutAtSpace } from "./text";
 
@@ -190,6 +191,15 @@ export const FitIndustrySchema = z.object({
 });
 export type FitIndustry = z.infer<typeof FitIndustrySchema>;
 
+/** The company's research brief as a fit reads it, with its sources as `w` refs. */
+export const DossierResearchSchema = z.object({
+  brief: z.string().max(MAX_BRIEF_CHARS),
+  sources: z
+    .array(BriefSourceSchema.extend({ ref: z.string().regex(/^w\d{1,2}$/) }))
+    .max(MAX_BRIEF_SOURCES),
+});
+export type DossierResearch = z.infer<typeof DossierResearchSchema>;
+
 export const DossierSchema = z.object({
   company: z.object({
     name: z.string(),
@@ -207,11 +217,16 @@ export const DossierSchema = z.object({
     }),
   ),
   pages: z.array(DossierPageSchema).max(8),
+  research: DossierResearchSchema.nullable().optional(),
 });
 export type Dossier = z.infer<typeof DossierSchema>;
 
 export function dossierRefs(d: Dossier): string[] {
-  return [...d.signals.map((s) => s.ref), ...d.pages.map((p) => p.ref)];
+  return [
+    ...d.signals.map((s) => s.ref),
+    ...d.pages.map((p) => p.ref),
+    ...(d.research?.sources.map((w) => w.ref) ?? []),
+  ];
 }
 
 /** A rating other than none needs a citation to count; a none rating cites nothing. */

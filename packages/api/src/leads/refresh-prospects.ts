@@ -23,7 +23,9 @@ import { errorMessage, issueRecorder } from "../issues/record";
 import { type AfterCommit, type ApplyContext, runAfterCommit } from "../jobs/after-commit";
 import type { Tx } from "../jobs/queue";
 import { enqueueFit, HIGH_PRIORITY, lockFitJobs } from "../qualify/enqueue";
+import { oldPromptFits } from "../qualify/refit";
 import { enrichActive, factsActive, markFitsDue } from "../qualify/sweep";
+import { getLlmSettings } from "../settings/repo";
 import { isProspect } from "./prospect";
 
 export const REFRESH_FLOWS = ["signals", "facts", "runs", "contacts", "fits"] as const;
@@ -152,36 +154,30 @@ const contactsFlow: FlowDef = {
   },
 };
 
-/** The company's services a fit refresh is for: active ones its rules pass, or with `version`, those whose current fit used another prompt version and whose rules do not disqualify. */
-function fitTargets(companyId: SQL, version: string | undefined): SQL {
+/** The company's services a fit refresh is for: active ones its rules pass, or with `version`, those whose current fit is of an old prompt. */
+function fitTargets(companyId: SQL, version: string | undefined, researchOn: boolean): SQL {
   if (version === undefined) {
     return sql`SELECT ${ruleResults.serviceId} AS service_id FROM ${ruleResults}
       JOIN ${services} ON ${services.id} = ${ruleResults.serviceId}
       WHERE ${ruleResults.companyId} = ${companyId} AND ${ruleResults.passed}
         AND NOT ${ruleResults.disqualified} AND ${services.active}`;
   }
-  return sql`SELECT ${fits.serviceId} AS service_id FROM ${fits}
-    JOIN ${services} ON ${services.id} = ${fits.serviceId}
-    LEFT JOIN ${ruleResults} ON ${ruleResults.companyId} = ${fits.companyId}
-      AND ${ruleResults.serviceId} = ${fits.serviceId}
-    WHERE ${fits.companyId} = ${companyId} AND ${fits.supersededAt} IS NULL
-      AND ${fits.promptVersion} <> ${version} AND ${services.active}
-      AND ${ruleResults.disqualified} IS NOT TRUE`;
+  return oldPromptFits(companyId, version, researchOn);
 }
 
 /** The fit targets with no fit job queued or leased. */
-function unqueuedFitTargets(companyId: SQL, version: string | undefined): SQL {
-  return sql`SELECT t.service_id FROM (${fitTargets(companyId, version)}) t
+function unqueuedFitTargets(companyId: SQL, version: string | undefined, researchOn: boolean): SQL {
+  return sql`SELECT t.service_id FROM (${fitTargets(companyId, version, researchOn)}) t
     WHERE NOT EXISTS (SELECT 1 FROM ${jobs}
       WHERE ${jobs.idempotencyKey} = 'fit:' || ${companyId} || ':' || t.service_id
         AND ${jobs.status} IN ${ACTIVE})`;
 }
 
-function fitsFlow(version: string | undefined, now: Date): FlowDef {
+function fitsFlow(version: string | undefined, researchOn: boolean, now: Date): FlowDef {
   const id = sql`${companies.id}`;
   return {
-    eligible: sql`EXISTS (${fitTargets(id, version)})`,
-    queued: sql`NOT EXISTS (${unqueuedFitTargets(id, version)})`,
+    eligible: sql`EXISTS (${fitTargets(id, version, researchOn)})`,
+    queued: sql`NOT EXISTS (${unqueuedFitTargets(id, version, researchOn)})`,
     held: sql`(${factsActive(id)} OR ${enrichActive(id, now)})`,
     async defer(tx, companyId, at) {
       await tx
@@ -192,7 +188,7 @@ function fitsFlow(version: string | undefined, now: Date): FlowDef {
             eq(fits.companyId, companyId),
             isNull(fits.supersededAt),
             isNull(fits.staleAt),
-            sql`${fits.serviceId} IN (${fitTargets(sql`${companyId}::uuid`, version)})`,
+            sql`${fits.serviceId} IN (${fitTargets(sql`${companyId}::uuid`, version, researchOn)})`,
           ),
         );
       await markFitsDue(tx, companyId);
@@ -211,7 +207,7 @@ function fitsFlow(version: string | undefined, now: Date): FlowDef {
     },
     async queue(tx, company, now) {
       const due = await tx.execute<{ service_id: string }>(
-        sql`${unqueuedFitTargets(sql`${company.id}::uuid`, version)} ORDER BY 1`,
+        sql`${unqueuedFitTargets(sql`${company.id}::uuid`, version, researchOn)} ORDER BY 1`,
       );
       const priority = (await inFirstPass(tx, company.id)) ? HIGH_PRIORITY : BACKFILL_PRIORITY;
       for (const { service_id: serviceId } of due) {
@@ -226,7 +222,7 @@ function fitsFlow(version: string | undefined, now: Date): FlowDef {
   };
 }
 
-function flowDef(flow: RefreshFlow, opts: RefreshOptions, now: Date): FlowDef {
+function flowDef(flow: RefreshFlow, opts: RefreshOptions, now: Date, researchOn: boolean): FlowDef {
   switch (flow) {
     case "signals":
       return signalsFlow;
@@ -237,7 +233,7 @@ function flowDef(flow: RefreshFlow, opts: RefreshOptions, now: Date): FlowDef {
     case "contacts":
       return contactsFlow;
     case "fits":
-      return fitsFlow(opts.version, now);
+      return fitsFlow(opts.version, researchOn, now);
   }
 }
 
@@ -354,9 +350,11 @@ export async function refreshProspects(
   logger: Logger = silentLogger,
 ): Promise<Partial<Record<RefreshFlow, FlowCounts>>> {
   const out: Partial<Record<RefreshFlow, FlowCounts>> = {};
+  const researchOn = (await getLlmSettings(db)).research !== null;
   for (const flow of REFRESH_FLOWS) {
     if (!opts.flows.includes(flow)) continue;
-    out[flow] = await refreshFlow(db, flow, flowDef(flow, opts, now), now, opts, logger);
+    const def = flowDef(flow, opts, now, researchOn);
+    out[flow] = await refreshFlow(db, flow, def, now, opts, logger);
   }
   return out;
 }

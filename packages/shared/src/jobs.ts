@@ -5,7 +5,7 @@ import { CloudProviderSchema } from "./cloud";
 import { CandidateSchema } from "./companies";
 import { EMBED_MODEL, embedCapability } from "./embed";
 import { ExtractDocumentSchema, OrgDataSchema, PostItemSchema, SiteMetaSchema } from "./findings";
-import { FitGateSchema, FitTriggerSchema } from "./fit-snapshot";
+import { FitGateSchema, FitResearchSchema, FitTriggerSchema } from "./fit-snapshot";
 import { DossierSchema } from "./fits";
 import {
   ExtractModelSchema,
@@ -172,6 +172,8 @@ export const JOBS = {
       mergeSeq: z.number().int().optional(),
       gate: FitGateSchema.optional(),
       trigger: FitTriggerSchema.optional(),
+      /** The company's research when the dossier was built. */
+      research: FitResearchSchema.optional(),
     }),
     /** The model's answer as it came back, unchecked. */
     result: z.object({ output: z.unknown() }),

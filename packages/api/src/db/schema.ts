@@ -714,7 +714,7 @@ export interface FitSentence {
   citationKeys: string[];
 }
 
-/** What a cited signal or page looked like when the fit was made. */
+/** What a cited signal, page or web source looked like when the fit was made. */
 export type CitationSnapshot =
   | {
       source: "signal";
@@ -735,6 +735,14 @@ export type CitationSnapshot =
       kind: PageKind;
       excerpt: string;
       fetchedAt: string;
+    }
+  | {
+      source: "web";
+      key: `web:${string}`;
+      url: string;
+      title: string;
+      citedText: string;
+      researchedAt: string;
     };
 
 /** A fit's rating of one target signal of its service, with the keys of the evidence it cites. */

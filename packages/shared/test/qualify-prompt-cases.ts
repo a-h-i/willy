@@ -194,6 +194,67 @@ export function qualifyCases(): QualifyCase[] {
         numCtx,
       });
   }
+  const researched = (opts: Parameters<typeof makePayload>[0], brief: string, sources: number) => {
+    const payload = makePayload(opts);
+    payload.dossier.research = {
+      brief,
+      sources: Array.from({ length: sources }, (_, i) => ({
+        n: i + 1,
+        ref: `w${i + 1}`,
+        url: `https://www.source${i}.example/a/b?c=${i}`,
+        title: `Source ${i} ${"t".repeat(i * 7)}\n  title`,
+        citedText: "cited",
+      })),
+    };
+    for (let i = 0; i < 3; i++)
+      payload.dossier.signals.push({
+        ref: `s${opts.signals + i + 1}`,
+        key: `trait:t${i}:yes`,
+        type: "trait",
+        step: "research",
+        url: "https://example.test",
+        observedAt: "2026-01-01T00:00:00.000Z",
+        firstSeenAt: "2026-01-01T00:00:00.000Z",
+        strength: "weak",
+        value: { trait: "usesLlmApis", answer: "yes", sources: ["w1"] },
+      } as never);
+    return payload;
+  };
+  const section = (name: string, chars: number) =>
+    `${`## ${name}\n${"brief ".repeat(Math.ceil(chars / 6))}`.slice(0, chars - 1)}\n`;
+  const briefs: [string, string][] = [
+    ["short", "Acme sells seats [w1]."],
+    ["preamble and sections", `Intro line.\n${section("Company", 900)}${section("Product", 1500)}`],
+    ["six sections", ["A", "B", "C", "D", "E", "F"].map((n) => section(n, 900)).join("")],
+    ["one long section", section("Only", 9000)],
+    ["empty", ""],
+  ];
+  for (const numCtx of NUM_CTXS)
+    for (const [name, brief] of briefs)
+      for (const sources of [0, 3, 20])
+        cases.push({
+          name: `ctx ${numCtx} research ${name} sources ${sources}`,
+          payload: researched({ signals: 200, pages: 8, evidence: 120 }, brief, sources),
+          fragments: [],
+          numCtx,
+        });
+  for (const pad of [15_000, 16_000, 17_000, 18_000])
+    cases.push({
+      name: `ctx 8192 research squeezed by pitch ${pad}`,
+      payload: researched(
+        { signals: 20, pages: 4, pitch: "p".repeat(pad) },
+        briefs[2]?.[1] ?? "",
+        5,
+      ),
+      fragments: [],
+      numCtx: 8192,
+    });
+  cases.push({
+    name: "ctx 4096 research squeezed",
+    payload: researched({ signals: 20, pages: 4 }, briefs[2]?.[1] ?? "", 5),
+    fragments: [],
+    numCtx: 4096,
+  });
   for (let evidence = 100; evidence <= 124; evidence++) {
     const pad = boundaryPad(110, numCtx);
     cases.push({

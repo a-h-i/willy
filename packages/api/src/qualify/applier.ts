@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
 import {
   type Dossier,
   type FitOutputV3,
   type FitRating,
+  type FitResearch,
   fitScore,
   JOBS,
   normaliseRatings,
@@ -24,8 +26,15 @@ import { readGate } from "./enqueue";
 import type { PreparedFit } from "./prepare";
 import { buildSnapshot } from "./snapshot";
 
-/** The citation snapshot of every signal and page in the dossier, by ref. */
-function citables(dossier: Dossier): Map<string, CitationSnapshot> {
+/** The citation key of a web source. */
+const webKey = (url: string): `web:${string}` =>
+  `web:${createHash("sha1").update(url).digest("hex")}`;
+
+/** The citation snapshot of every signal, page and web source in the dossier, by ref; web sources only from a brief the fit read. */
+function citables(
+  dossier: Dossier,
+  research: FitResearch | undefined,
+): Map<string, CitationSnapshot> {
   const out = new Map<string, CitationSnapshot>();
   for (const s of dossier.signals) {
     out.set(s.ref, {
@@ -49,6 +58,17 @@ function citables(dossier: Dossier): Map<string, CitationSnapshot> {
       kind: p.kind,
       excerpt: p.excerpt,
       fetchedAt: p.fetchedAt,
+    });
+  }
+  if (research?.state !== "done") return out;
+  for (const w of dossier.research?.sources ?? []) {
+    out.set(w.ref, {
+      source: "web",
+      key: webKey(w.url),
+      url: w.url,
+      title: w.title,
+      citedText: w.citedText,
+      researchedAt: research.researchedAt,
     });
   }
   return out;
@@ -88,7 +108,7 @@ export async function applyQualifyFit(
     .for("key share");
   if (!service) return;
 
-  const byRef = citables(payload.dossier);
+  const byRef = citables(payload.dossier, payload.research);
   const cited = new Map<string, CitationSnapshot>();
   const keysOf = (citations: string[]): string[] => {
     const keys = new Set<string>();

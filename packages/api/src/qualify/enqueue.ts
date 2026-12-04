@@ -3,6 +3,7 @@ import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { companies, jobs, ruleResults, services } from "../db/schema";
 import { enqueue, type Tx } from "../jobs/queue";
 import { touch } from "../live/touch";
+import { fitResearch } from "../research/state";
 import { buildDossier } from "./dossier";
 
 /** Priority of on-demand fits, above automatic ones ordered by rule score. */
@@ -84,7 +85,7 @@ async function queuedTrigger(tx: Tx, companyId: string, serviceId: string) {
   return row?.trigger ?? null;
 }
 
-/** Queues (or refreshes) the fit job for a company and service, with the company's merge count, the fit's gate and its trigger, which stays `requalified` on a refresh; the caller holds the company row lock. */
+/** Queues (or refreshes) the fit job for a company and service, with the company's merge count, the fit's gate, its trigger and the research it reads, which stays `requalified` on a refresh; the caller holds the company row lock. */
 export async function enqueueFit(
   tx: Tx,
   companyId: string,
@@ -103,14 +104,16 @@ export async function enqueueFit(
     .select({ mergeSeq: companies.mergeSeq })
     .from(companies)
     .where(eq(companies.id, companyId));
+  const research = await fitResearch(tx, companyId);
   const payload: QualifyFitPayload = {
     companyId,
     serviceId,
     service: { name, pitch, targetSignals, disqualifiers },
-    dossier: await buildDossier(tx, companyId, serviceId),
+    dossier: await buildDossier(tx, companyId, serviceId, research.dossier),
     mergeSeq: company?.mergeSeq ?? 0,
     gate,
     trigger,
+    research: research.state,
   };
   touch(tx, { kind: "lead", companyId });
   return enqueue(tx, "qualify_fit", payload, {

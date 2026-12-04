@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isWebKey } from "./citations";
 import { DossierSchema } from "./fits";
 import { LlmOptionsSchema } from "./llm";
 import { RuleMatchSchema, RuleMissSchema, RuleSchema } from "./rules";
@@ -63,6 +64,22 @@ export const FitGateSchema = z.object({
 });
 export type FitGate = z.infer<typeof FitGateSchema>;
 
+/** The company's research as a fit saw it: the brief it read, or why it read none. */
+export const FitResearchSchema = z.discriminatedUnion("state", [
+  z.object({
+    state: z.literal("done"),
+    researchId: z.uuid(),
+    provider: z.string(),
+    model: z.string(),
+    researchedAt: z.iso.datetime(),
+  }),
+  z.object({
+    state: z.enum(["none", "waiting", "failed", "skipped"]),
+    reason: z.string().max(200).optional(),
+  }),
+]);
+export type FitResearch = z.infer<typeof FitResearchSchema>;
+
 /** A fit's snapshot as 6a wrote it, from the base prompt its worker reported. */
 export const FitSnapshotV1Schema = z.object({
   version: z.literal(1),
@@ -91,6 +108,7 @@ export const FitSnapshotV2Schema = FitSnapshotV1Schema.extend({
     options: LlmOptionsSchema,
   }),
   prompt: z.object({ system: z.string(), user: z.string(), sha256: z.string() }),
+  research: FitResearchSchema.optional(),
 });
 export type FitSnapshotV2 = z.infer<typeof FitSnapshotV2Schema>;
 
@@ -105,7 +123,7 @@ interface Cites {
   citationKeys: string[];
 }
 
-/** The signal keys a fit cites plus those its rule result matched or missed on, each once. */
+/** The signal keys a fit cites plus those its rule result matched or missed on, each once, without page and web keys. */
 export function flaggableKeys(
   fit: { rationale: Cites[]; disqualifiers: Cites[]; ratings: Cites[] | null },
   ruleResult: RuleResultCopy | null,
@@ -116,5 +134,7 @@ export function flaggableKeys(
   const matched = ruleResult?.matches.flatMap((m) => m.signalKeys) ?? [];
   const missed =
     ruleResult?.misses.flatMap((m) => ("signalKeys" in m.reason ? m.reason.signalKeys : [])) ?? [];
-  return [...new Set([...cited, ...matched, ...missed])].filter((k) => !k.startsWith("page:"));
+  return [...new Set([...cited, ...matched, ...missed])].filter(
+    (k) => !k.startsWith("page:") && !isWebKey(k),
+  );
 }

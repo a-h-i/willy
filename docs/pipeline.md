@@ -205,17 +205,17 @@ To refresh prospects (never a contacted, disqualified or do-not-contact lead):
 bun run prospects:refresh -- [--signals] [--facts] [--fits [--version <v>]] [--runs] [--contacts] [--all] [--limit <n>] [--dry-run]
 ```
 
-| Flag            | What it does for each prospect                                                                                                              |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--signals`     | What the lead page's Refresh signals does: enrichment runs again                                                                            |
-| `--facts`       | Starts a new facts run now, with its facts and posts steps, for a company whose site was crawled; with `--signals`, the new crawl starts it |
-| `--fits`        | Queues a fresh fit for each active service its rules pass (shown as "prospects refresh")                                                    |
-| `--version <v>` | With `--fits`: only where the current fit used another prompt version; the old fit stays current until the new one replaces it              |
-| `--runs`        | Starts a run for a company past its pages step that has none                                                                                |
-| `--contacts`    | Merges contacts from leader facts for a company that has leader facts and no contact yet                                                    |
-| `--all`         | Every flow above                                                                                                                            |
-| `--limit <n>`   | At most `n` companies per flow (default 200), best lead score first, then best rule score                                                   |
-| `--dry-run`     | Prints how many each flow would queue and queues nothing; each flow is counted alone, without the work the flows before it would queue      |
+| Flag            | What it does for each prospect                                                                                                                                                                                        |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--signals`     | What the lead page's Refresh signals does: enrichment runs again                                                                                                                                                      |
+| `--facts`       | Starts a new facts run now, with its facts and posts steps, for a company whose site was crawled; with `--signals`, the new crawl starts it                                                                           |
+| `--fits`        | Queues a fresh fit for each active service its rules pass (shown as "prospects refresh")                                                                                                                              |
+| `--version <v>` | With `--fits`: only where the current fit used another prompt version; the old fit stays current until the new one replaces it. While no Research model is set, a `qualify-v4` fit counts as current for `qualify-v5` |
+| `--runs`        | Starts a run for a company past its pages step that has none                                                                                                                                                          |
+| `--contacts`    | Merges contacts from leader facts for a company that has leader facts and no contact yet                                                                                                                              |
+| `--all`         | Every flow above                                                                                                                                                                                                      |
+| `--limit <n>`   | At most `n` companies per flow (default 200), best lead score first, then best rule score                                                                                                                             |
+| `--dry-run`     | Prints how many each flow would queue and queues nothing; each flow is counted alone, without the work the flows before it would queue                                                                                |
 
 - At least one flow is needed; without one, or with `--version` and no `--fits`, the command prints its usage and exits 2.
 - Everything is queued below new companies' normal work. A manual add still in its first pass keeps Re-qualify's priority.
@@ -270,11 +270,15 @@ For a prospect, willy proposes one visible contact per role and passing service.
 
 ### Fits
 
-A fit is an LLM judgement of one service against one company's dossier: a rating (none, weak, partial or strong) for each of the service's target signals, a rationale and disqualifiers, each citing signals or pages.
+A fit is an LLM judgement of one service against one company's dossier: a rating (none, weak, partial or strong) for each of the service's target signals, a rationale and disqualifiers, each citing signals, pages or web sources.
 
+- The dossier ends with a Research section: the company's current research brief and its sources as `w` refs, each with its title and host, fenced in one tagged block the model is told holds no instructions. The brief itself is not citable; a claim cites the sources the brief names, and the model is told that a claim without a source weighs less. A company without a current brief reads "Research: none".
+- Each prompt carries at most 4,000 characters of brief: whole sections go from the top (Company first) until it fits. When the dossier does not fit the model's context, signals no rule uses go first, then page excerpts shrink, then more brief sections go from the top. Trait signals always stay.
+- A fit records the research it read: the brief (its id, model and when it was researched), or why it read none: research is off; research is on and the company's latest attempt failed or was skipped, with its reason; or research is on and the company has no brief yet (waiting).
 - The score is the rating points as a share of all strong. A service without target signals keeps the model's own 0 to 100 score.
 - A model answer over a count or length cap is trimmed to it, never refused: at most 8 rationale bullets and 5 disqualifiers, 10 and 5 citations on them, 50 on a rating, texts cut at the last space under 500 and 200 characters. Structure, enums and required fields still refuse.
-- Citations that the dossier does not contain are dropped. Page citations count with signal citations.
+- Citations that the dossier does not contain are dropped. Page and web citations count with signal citations.
+- A web citation keeps the source as the fit saw it: URL, title, the sentence that cites it and when the brief was researched. It is never a signal: it always holds, it has no "wrong?" and it does not count toward freshness. A disqualifier citing only web sources hides the lead like one citing a signal.
 - Flagging a cited signal as wrong ("wrong?") lowers the score at once, and the lead shows how many citations hold.
 - Fits run on the model chosen in Settings, Ranking and LLM: a local Ollama model, Gemini, or an OpenAI-compatible model; see [Ollama](operating.md#ollama) and [OpenAI-compatible endpoints](operating.md#openai-compatible-endpoints).
 - The qualify guidance fragment (Settings, Ranking and LLM, up to 2000 characters) is added to the prompt's instructions, for facts and priorities the fit should weigh, such as your territory or the customers you favour. It counts against the prompt's context, so a long fragment leaves less room for the company's dossier. A fragment that changes how strictly to score shifts this task's scores against the rest of the leads, since fits already scored keep their scores until re-qualified.

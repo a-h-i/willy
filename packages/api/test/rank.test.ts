@@ -14,6 +14,7 @@ import { assessCompany } from "../src/leads/assess";
 import type { FitRow, RuleResult } from "../src/leads/rank";
 import {
   citationState,
+  citedSignalKeys,
   type FitState,
   fitState,
   freshness,
@@ -221,6 +222,31 @@ describe("fitState", () => {
   test("an inactive service's fit does not rank", () => {
     const s = fitState(fit("s1"), result("s1"), { active: false, priorityWeight: 1 }, new Set());
     expect(s.ranks).toBe(false);
+  });
+});
+
+describe("web citations", () => {
+  const WEB = "web:ab";
+  const TRAIT = "trait:usesLlmApis:yes";
+
+  test("a disqualifier citing only web sources hides the lead", () => {
+    const f = fit("s1", {
+      disqualifiers: [{ text: "Already has a security team", citationKeys: [WEB] }],
+    });
+    const s = fitState(f, result("s1"), ACTIVE, new Set());
+    expect(s.llmDisqualified).toBe(true);
+    expect(s.ranks).toBe(false);
+  });
+
+  test("web citations are not signal keys", () => {
+    expect(citedSignalKeys(fit("s1", {}, [WEB, TRAIT]))).toEqual([TRAIT]);
+  });
+
+  test("web citations always hold", () => {
+    const f = fit("s1", { score: 80 }, [WEB, TRAIT]);
+    const held = { adjustedScore: 40, citationsHeld: 1, citationsTotal: 2 };
+    expect(citationState(f, new Set([TRAIT]))).toEqual(held);
+    expect(citationState(f, new Set([TRAIT, WEB]))).toEqual(held);
   });
 });
 

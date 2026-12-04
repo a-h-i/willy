@@ -1,6 +1,7 @@
 import {
   type CompanyFacts,
   type Factor,
+  isWebKey,
   type RankingWeights,
   type RatingLevel,
   type RuleMatch,
@@ -31,12 +32,16 @@ export interface FitState {
 
 export const isPageKey = (key: string) => key.startsWith("page:");
 
-/** The distinct signal and page keys a fit's rationale and ratings cite. */
-export function citedKeys(fit: FitRow): { signals: string[]; pages: string[] } {
+/** The distinct signal, page and web keys a fit's rationale and ratings cite. */
+export function citedKeys(fit: FitRow): { signals: string[]; pages: string[]; web: string[] } {
   const keys = [
     ...new Set([...fit.rationale, ...(fit.ratings ?? [])].flatMap((s) => s.citationKeys)),
   ];
-  return { signals: keys.filter((k) => !isPageKey(k)), pages: keys.filter(isPageKey) };
+  return {
+    signals: keys.filter((k) => !isPageKey(k) && !isWebKey(k)),
+    pages: keys.filter(isPageKey),
+    web: keys.filter(isWebKey),
+  };
 }
 
 /** The distinct signal keys a fit's rationale and ratings cite. */
@@ -53,9 +58,9 @@ export function citationState(
   fit: FitRow,
   flagged: Set<string>,
 ): { adjustedScore: number; citationsHeld: number; citationsTotal: number } {
-  const { signals, pages } = citedKeys(fit);
-  const total = signals.length + pages.length;
-  const held = signals.filter((k) => !flagged.has(k)).length + pages.length;
+  const { signals, pages, web } = citedKeys(fit);
+  const total = signals.length + pages.length + web.length;
+  const held = signals.filter((k) => !flagged.has(k)).length + pages.length + web.length;
   return {
     adjustedScore: total === 0 ? fit.score : (fit.score * held) / total,
     citationsHeld: held,
@@ -63,7 +68,7 @@ export function citationState(
   };
 }
 
-/** A fit with its score scaled by the share of its citations that hold (pages always hold), and whether it ranks. */
+/** A fit with its score scaled by the share of its citations that hold (pages and web sources always hold), and whether it ranks. */
 export function fitState(
   fit: FitRow,
   result: RuleResult | undefined,

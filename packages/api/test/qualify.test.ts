@@ -19,6 +19,7 @@ import type { Db } from "../src/db/client";
 import {
   companies,
   companyPages,
+  companyResearch,
   fits,
   flowResults,
   flowRuns,
@@ -44,6 +45,7 @@ import { promptHashOf } from "../src/qualify/snapshot";
 import { isSettled, sweepSettledFits } from "../src/qualify/sweep";
 import { requestReevaluation } from "../src/reevaluation/mark";
 import { reevaluateCompany } from "../src/reevaluation/pass";
+import { queueResearch } from "../src/research/queue";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { sweepRules } from "../src/rules/sweep";
 import { putLlmSettings } from "../src/settings/repo";
@@ -1992,5 +1994,124 @@ describe("a fit lands without the company lock", () => {
       [80, second.id],
       [40, first.id],
     ]);
+  });
+});
+
+describe("researched fits", () => {
+  const RESEARCH_MODEL = { provider: "openai", model: "deepseek-flash" } as const;
+  const SOURCE = {
+    n: 1,
+    url: "https://news.example/loman-raises",
+    title: "Loman raises a seed round",
+    citedText: "Loman raised a seed round in 2026.",
+  };
+
+  /** Stores a done brief for the company, finished an hour before `t`. */
+  async function storeBrief(companyId: string) {
+    const [row] = await db
+      .insert(companyResearch)
+      .values({
+        companyId,
+        status: "done",
+        provider: RESEARCH_MODEL.provider,
+        model: RESEARCH_MODEL.model,
+        brief: "## Funding\nLoman raised a seed round [w1].",
+        sources: [SOURCE],
+        createdAt: at(-2 * HOUR_MS),
+        finishedAt: at(-HOUR_MS),
+      })
+      .returning({ id: companyResearch.id });
+    if (!row) throw new Error("brief not stored");
+    return row.id;
+  }
+
+  test("a fit citing a web source stores a web citation snapshot", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    const researchId = await storeBrief(loman.id);
+    await sweep();
+
+    const { payload } = await runFit({
+      rationale: [{ text: "Raised a seed round.", citations: ["w1"] }],
+    });
+
+    expect(payload.dossier.research?.sources.map((s) => s.ref)).toEqual(["w1"]);
+    const key = `web:${createHash("sha1").update(SOURCE.url).digest("hex")}` as const;
+    const [fit] = await fitsOf(loman.id);
+    expect(fit?.rationale).toEqual([{ text: "Raised a seed round.", citationKeys: [key] }]);
+    expect(fit?.citations).toEqual([
+      {
+        source: "web",
+        key,
+        url: SOURCE.url,
+        title: SOURCE.title,
+        citedText: SOURCE.citedText,
+        researchedAt: at(-HOUR_MS).toISOString(),
+      },
+    ]);
+    const snapshot = fit?.snapshot as { research?: unknown };
+    expect(snapshot.research).toEqual({
+      state: "done",
+      researchId,
+      provider: RESEARCH_MODEL.provider,
+      model: RESEARCH_MODEL.model,
+      researchedAt: at(-HOUR_MS).toISOString(),
+    });
+  });
+
+  test("a fit queued with research on and the company not yet researched records waiting", async () => {
+    const mailId = await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await putLlmSettings(db, { research: RESEARCH_MODEL });
+
+    await db.transaction(async (tx) => {
+      await lockCompany(tx, loman.id);
+      await enqueueFit(tx, loman.id, mailId, t, {
+        priority: HIGH_PRIORITY,
+        expedite: true,
+        trigger: "requalified",
+      });
+    });
+
+    const [job] = await fitJobs();
+    expect((job?.payload as QualifyFitPayload | undefined)?.research).toEqual({ state: "waiting" });
+  });
+
+  test("a fit queued with research off records none", async () => {
+    const mailId = await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+
+    await db.transaction(async (tx) => {
+      await lockCompany(tx, loman.id);
+      await enqueueFit(tx, loman.id, mailId, t, {
+        priority: HIGH_PRIORITY,
+        expedite: true,
+        trigger: "requalified",
+      });
+    });
+
+    const [job] = await fitJobs();
+    expect((job?.payload as QualifyFitPayload | undefined)?.research).toEqual({ state: "none" });
+  });
+
+  test("a fit queued while research waits records waiting and no brief", async () => {
+    const mailId = await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    await putLlmSettings(db, { research: RESEARCH_MODEL });
+    await db.transaction((tx) => queueResearch(tx, loman, RESEARCH_MODEL, t, 0));
+
+    await db.transaction(async (tx) => {
+      await lockCompany(tx, loman.id);
+      await enqueueFit(tx, loman.id, mailId, t, {
+        priority: HIGH_PRIORITY,
+        expedite: true,
+        trigger: "requalified",
+      });
+    });
+
+    const [job] = await fitJobs();
+    const payload = job?.payload as QualifyFitPayload;
+    expect(payload.research).toEqual({ state: "waiting" });
+    expect(payload.dossier.research ?? null).toBeNull();
   });
 });

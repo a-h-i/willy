@@ -2,6 +2,7 @@ import {
   companyFacts,
   type Dossier,
   type DossierPage,
+  type DossierResearch,
   type DossierSignal,
   factSignalsOf,
   type PageKind,
@@ -48,9 +49,11 @@ function byStrengthThenNewest(a: EvalSignal, b: EvalSignal): number {
   );
 }
 
-/** Rule-matched signals first (each rule's capped), then the rest under the per-type cap, up to the total cap. */
+/** Rule-matched signals first (each rule's capped), then the rest under the per-type cap, up to the total cap less the traits, then every trait. */
 function selectSignals(all: EvalSignal[], matchedKeys: string[][]): EvalSignal[] {
-  const sorted = [...all].sort(byStrengthThenNewest);
+  const traits = all.filter((s) => s.type === "trait").sort(byStrengthThenNewest);
+  const sorted = all.filter((s) => s.type !== "trait").sort(byStrengthThenNewest);
+  const cap = MAX_DOSSIER_SIGNALS - traits.length;
   const chosen = new Map<string, EvalSignal>();
   const perType = new Map<string, number>();
   const take = (s: EvalSignal) => {
@@ -61,18 +64,18 @@ function selectSignals(all: EvalSignal[], matchedKeys: string[][]): EvalSignal[]
     const wanted = new Set(keys);
     let taken = 0;
     for (const s of sorted) {
-      if (chosen.size >= MAX_DOSSIER_SIGNALS || taken >= MAX_SIGNALS_PER_RULE) break;
+      if (chosen.size >= cap || taken >= MAX_SIGNALS_PER_RULE) break;
       if (!wanted.has(s.key)) continue;
       taken++;
       if (!chosen.has(s.key)) take(s);
     }
   }
   for (const s of sorted) {
-    if (chosen.size >= MAX_DOSSIER_SIGNALS) break;
+    if (chosen.size >= cap) break;
     if (chosen.has(s.key) || (perType.get(s.type) ?? 0) >= MAX_PER_TYPE) continue;
     take(s);
   }
-  return [...chosen.values()];
+  return [...chosen.values(), ...traits];
 }
 
 function toDossierSignal(s: EvalSignal, ref: string): DossierSignal {
@@ -137,8 +140,13 @@ async function dossierPages(tx: Tx, companyId: string): Promise<DossierPage[]> {
   return pages;
 }
 
-/** What the LLM sees about a company for one service: facts, capped signals and pages with refs, and the service's rule matches. */
-export async function buildDossier(tx: Tx, companyId: string, serviceId: string): Promise<Dossier> {
+/** What the LLM sees about a company for one service: facts, capped signals and pages with refs, the service's rule matches, and the research brief when there is one. */
+export async function buildDossier(
+  tx: Tx,
+  companyId: string,
+  serviceId: string,
+  research: DossierResearch | null = null,
+): Promise<Dossier> {
   const [company] = await tx
     .select({ name: companies.name, domain: companies.domain })
     .from(companies)
@@ -180,5 +188,6 @@ export async function buildDossier(tx: Tx, companyId: string, serviceId: string)
       };
     }),
     pages: await dossierPages(tx, companyId),
+    ...(research ? { research } : {}),
   };
 }
