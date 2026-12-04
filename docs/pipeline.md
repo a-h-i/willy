@@ -195,7 +195,7 @@ bun run m6:backfill -- fits --version <prompt version> [--limit <n>]
 
 ### Bake-off scripts
 
-`scripts/bakeoff/` holds scripts that run a model or a facts step over your own exported companies and write comparison reports: `export-fits.ts`, `fit.ts`, `fit-report.ts`, `export-companies.ts`, `facts-search.ts`, `facts.ts`, `facts-report.ts`. The exports read `DATABASE_URL` in a read-only transaction; the runs call the local Ollama or the keyed providers.
+`scripts/bakeoff/` holds scripts that run a model or a facts step over your own exported companies and write comparison reports: `export-fits.ts`, `fit.ts`, `fit-report.ts`, `export-companies.ts`, `facts-search.ts`, `facts.ts`, `facts-report.ts`, `judged.ts`. The exports read `DATABASE_URL` in a read-only transaction; the runs call the local Ollama or the keyed providers. `judged.ts --arm baseline [--provider openai|ollama] [--model <m>] --out <dir>` fits each judged case in `.scratch/m6/bakeoff/judge/` on that provider (default `openai`, `deepseek-flash`) and writes `judged-baseline.json`; fits on a remote provider go through its JSON mode.
 
 ## Contacts
 

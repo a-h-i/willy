@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { DEFAULT_LLM_OPTIONS, DossierSchema } from "@willy/shared";
+import { DEFAULT_LLM_OPTIONS, DossierSchema, fitScore } from "@willy/shared";
 import {
   type ComparisonRow,
   compareRuns,
@@ -81,6 +81,49 @@ describe("runFitCase", () => {
       ],
     });
     expect((await runFitCase(provider, fitCase, llm, signal)).disqualified).toBe(true);
+  });
+});
+
+describe("runFitCase on a remote provider", () => {
+  const output = {
+    rationale: [claim],
+    disqualifiers: [],
+    ratings: [
+      { evidence: "strong", citations: [ref] },
+      { evidence: "none", citations: [] },
+    ],
+  };
+
+  test("a remote provider fits through generateJson", async () => {
+    let generated = 0;
+    const provider: LlmProvider = {
+      name: "openai",
+      listModels: async () => [],
+      generateJson: async () => output,
+      generate: async () => {
+        generated++;
+        throw new Error("generate must not be called");
+      },
+    };
+    const r = await runFitCase(provider, fitCase, llm, signal);
+    expect(r.ok).toBe(true);
+    expect(r.score).toBe(fitScore(["strong", "none"]));
+    expect(generated).toBe(0);
+  });
+
+  test("a disqualifier citing only page refs does not disqualify", async () => {
+    const fit = (cite: string) =>
+      runFitCase(
+        providerReturning({
+          ...output,
+          disqualifiers: [{ text: "Has a security team.", citations: [cite] }],
+        }),
+        fitCase,
+        llm,
+        signal,
+      );
+    expect((await fit("p1")).disqualified).toBe(false);
+    expect((await fit("s2")).disqualified).toBe(true);
   });
 });
 

@@ -10,8 +10,11 @@ import {
   type QualifyFitPayload,
   type RatingLevel,
 } from "@willy/shared";
+import { z } from "zod";
 import type { LlmProvider } from "../llm/provider";
 import { agreement, spearman } from "./stats";
+
+const PAGE_REF = /^p\d+$/;
 
 export interface FitCase {
   companyId: string;
@@ -82,15 +85,30 @@ export async function runFitCase(
   };
   try {
     const { system, user } = buildQualifyPrompt(payload, { fragments: [], options: llm.options });
-    const output = await provider.generate({
-      model: llm.model,
-      options: llm.options,
-      system,
-      prompt: user,
-      schema: fitOutputSchemaV3(dossierRefs(c.dossier), c.service.targetSignals.length),
-      signal,
-    });
-    const disqualified = output.disqualifiers.length > 0;
+    const schema = fitOutputSchemaV3(dossierRefs(c.dossier), c.service.targetSignals.length);
+    const output =
+      provider.name === "ollama"
+        ? await provider.generate({
+            model: llm.model,
+            options: llm.options,
+            system,
+            prompt: user,
+            schema,
+            signal,
+          })
+        : schema.parse(
+            await provider.generateJson({
+              model: llm.model,
+              options: llm.options,
+              system,
+              prompt: user,
+              jsonSchema: z.toJSONSchema(schema) as Record<string, unknown>,
+              signal,
+            }),
+          );
+    const disqualified = output.disqualifiers.some((d) =>
+      d.citations.some((ref) => !PAGE_REF.test(ref)),
+    );
     if (!("ratings" in output))
       return { caseId: id, ok: true, score: output.score, disqualified, seconds: seconds() };
     const ratings: FitRating[] = normaliseRatings(output.ratings);
