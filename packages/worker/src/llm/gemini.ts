@@ -114,6 +114,7 @@ export function geminiProvider(deps: GeminiDeps): LlmProvider {
       await deps.limiter.acquire(req.signal);
       const res = await doFetch(`${ENDPOINT}/${encodeURIComponent(req.model)}:generateContent`, {
         method: "POST",
+        redirect: "error",
         headers: { "content-type": "application/json", "x-goog-api-key": deps.token },
         signal: AbortSignal.any([req.signal, AbortSignal.timeout(TIMEOUT_MS)]),
         body: JSON.stringify({

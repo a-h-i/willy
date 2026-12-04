@@ -173,12 +173,14 @@ describe("posts flow: queueing the feeds step", () => {
         urls: ["https://loman.example/feed.xml", "https://blog.loman.example/atom.xml"],
         maxFeeds: 3,
         maxItems: 10,
+        domain: "loman.example",
       },
     });
     expect(byCompany[biff.id]?.payload).toEqual({
       urls: GUESSED.map((u) => u.replace("loman", "biff")),
       maxFeeds: 3,
       maxItems: 10,
+      domain: "biff.example",
     });
   });
 

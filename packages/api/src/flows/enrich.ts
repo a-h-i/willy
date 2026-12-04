@@ -6,7 +6,7 @@ import {
   type Signal,
   type SiteMeta,
 } from "@willy/shared";
-import { siteOf } from "@willy/shared/site";
+import { isNonCompanySite, siteOf } from "@willy/shared/site";
 import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
 import { companies, companyAddresses, companyPages, flowResults } from "../db/schema";
 import type { AppliedJob } from "../jobs/appliers";
@@ -190,7 +190,8 @@ export const ENRICH_STEP_NODES: Record<EnrichNode, StepNode> = {
     },
     async next(sp, company, job, now) {
       const { finalUrl } = JOBS.enrich_http.result.parse(job.result);
-      if (finalUrl === null || siteOf(finalUrl) !== company.domain) return;
+      if (finalUrl === null) return;
+      if (siteOf(finalUrl) !== company.domain && isNonCompanySite(finalUrl)) return;
       const payload = { domain: company.domain, baseUrl: finalUrl };
       await enqueueStep(sp, company, "enrich_pages", "enrich_pages", payload, now, {
         priority: job.priority,

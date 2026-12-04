@@ -128,7 +128,7 @@ export const hostingSignals = (
   if (!host || !underDomain(host, domain)) return [];
   return hostingFromResponse(r).map((h) => ({
     type: "hosting",
-    ...stamp(r.url, h.strength),
+    ...stamp(r.final_url ?? r.url, h.strength),
     evidence: h.evidence,
     value: { provider: h.provider, host },
   }));

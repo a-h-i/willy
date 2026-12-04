@@ -91,6 +91,7 @@ async function loadRobots(origin: string, ctx: FetchCtx): Promise<Robots> {
   try {
     const res = await fetchFollowing(`${origin}/robots.txt`, ctx);
     if (!res) return { rules: "deny-all", sitemaps: [] };
+    if (res.parked) return { rules: "allow-all", sitemaps: [] };
     if (res.status >= 500 || res.status === 429) {
       return { rules: "deny-all", sitemaps: [], unavailable: true };
     }

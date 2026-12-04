@@ -16,8 +16,9 @@ const newestFirst = (a: PostItem, b: PostItem) =>
 /** Fetches the feed URLs in order through robots and the polite fetch until `maxFeeds` have yielded items, keeping the `maxItems` newest of each; a URL that fails or answers non-2xx is skipped, and the step throws when every URL failed (no answer, 5xx, 429 or unreadable robots.txt) and none answered. */
 export async function feedFetch(
   payload: FeedFetchPayload,
-  ctx: FetchCtx,
+  run: FetchCtx,
 ): Promise<FeedFetchResult> {
+  const ctx: FetchCtx = { ...run, leadSite: payload.domain };
   const items: PostItem[] = [];
   let feeds = 0;
   let answered = false;

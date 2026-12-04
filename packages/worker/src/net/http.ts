@@ -17,7 +17,7 @@ export interface PoliteFetchOptions {
 
 const DEFAULT_TIMEOUT_MS = 60_000;
 
-const MAX_REDIRECTS = 20;
+const MAX_REDIRECTS = 5;
 const REFUSED_SITES = ["linkedin.com", "x.com", "twitter.com"];
 const CREDENTIAL_HEADERS = ["authorization", "cookie", "proxy-authorization"];
 const BODY_HEADERS = ["content-type", "content-length"];
@@ -28,7 +28,7 @@ function refusedSite(url: URL): string | undefined {
   return REFUSED_SITES.find((site) => host === site || host.endsWith(`.${site}`));
 }
 
-/** Fetches with the willy User-Agent, at most one request start per second per host, within one deadline for every hop; a 301, 302 or 303 hop continues as a GET without a body, a 307 or 308 hop keeps both; drops credentials once a hop changes origin; refuses linkedin.com, x.com and twitter.com as the URL and as any redirect hop. */
+/** Fetches with the willy User-Agent, at most one request start per second per host, within one deadline for every hop, following at most five redirects; a 301, 302 or 303 hop continues as a GET without a body, a 307 or 308 hop keeps both; drops credentials once a hop changes origin; refuses linkedin.com, x.com and twitter.com as the URL and as any redirect hop. */
 export async function politeFetch(url: string, opts: PoliteFetchOptions): Promise<Response> {
   const headers = new Headers(opts.headers);
   headers.set("User-Agent", USER_AGENT);

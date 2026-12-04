@@ -81,7 +81,12 @@ export async function queuePostsSteps(
 ): Promise<void> {
   const [site] = await loadResults(tx, company.id, ["site"]);
   const feeds = site ? SiteResultSchema.parse(site.data).feeds : [];
-  const payload = { urls: feedUrls(feeds, company.domain), maxFeeds: 3, maxItems: 10 };
+  const payload = {
+    urls: feedUrls(feeds, company.domain),
+    maxFeeds: 3,
+    maxItems: 10,
+    domain: company.domain,
+  };
   await enqueueStep(tx, company, "feeds", "feed_fetch", payload, now, { priority });
   await enqueueStep(tx, company, "hn", "hn_search", { domain: company.domain, max: 10 }, now, {
     priority,

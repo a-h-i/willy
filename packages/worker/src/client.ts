@@ -43,7 +43,8 @@ export class ApiClient {
   constructor(baseUrl: string, token: string, doFetch: typeof fetch = fetch) {
     this.api = hc<AppType>(baseUrl, {
       headers: { authorization: `Bearer ${token}` },
-      fetch: doFetch,
+      fetch: (input: Parameters<typeof fetch>[0], init?: RequestInit) =>
+        doFetch(input, { ...init, redirect: "error" }),
     });
   }
 

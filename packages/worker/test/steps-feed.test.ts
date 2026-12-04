@@ -59,6 +59,74 @@ describe("feed_fetch", () => {
     expect(JOBS.feed_fetch.result.parse(out)).toEqual(out);
   });
 
+  test("a feed URL on the lead's site redirecting to another site is followed; one off the lead's site is not", async () => {
+    const { fetch, requested } = router({
+      ...ROBOTS,
+      "https://acme.example/feed": new Response(null, {
+        status: 301,
+        headers: { location: "https://blog.other.example/acme/rss" },
+      }),
+      "https://feeds.third.example/acme": new Response(null, {
+        status: 301,
+        headers: { location: "https://elsewhere.example/acme/rss" },
+      }),
+      "https://blog.other.example/robots.txt": new Response("", { status: 404 }),
+      "https://blog.other.example/acme/rss": xml(rss("blog", 2)),
+      "https://elsewhere.example/acme/rss": xml(rss("else", 2)),
+    });
+
+    const out = await feedFetch(
+      {
+        ...payload(["https://feeds.third.example/acme", "https://acme.example/feed"]),
+        domain: "acme.example",
+      },
+      ctxOf(fetch),
+    );
+
+    expect(out.items.map((i) => i.title)).toEqual(["blog 1", "blog 0"]);
+    expect(requested).not.toContain("https://elsewhere.example/acme/rss");
+  });
+
+  test("a robots.txt on the lead's site that redirects to another site's robots.txt is obeyed", async () => {
+    const routes = (rules: string) => ({
+      "https://acme.example/robots.txt": new Response(null, {
+        status: 301,
+        headers: { location: "https://acme.io/robots.txt" },
+      }),
+      "https://acme.io/robots.txt": new Response(`User-agent: *\n${rules}\n`),
+      "https://acme.example/feed": xml(rss("blog", 1)),
+      "https://acme.example/private/feed": xml(rss("private", 1)),
+    });
+    const urls = ["https://acme.example/private/feed", "https://acme.example/feed"];
+
+    const strict = router(routes("Disallow: /private"));
+    const out = await feedFetch({ ...payload(urls), domain: "acme.example" }, ctxOf(strict.fetch));
+    expect(out.items.map((i) => i.title)).toEqual(["blog 0"]);
+    expect(strict.requested).not.toContain("https://acme.example/private/feed");
+
+    const open = router(routes("Disallow:"));
+    const all = await feedFetch({ ...payload(urls), domain: "acme.example" }, ctxOf(open.fetch));
+    expect(all.items.map((i) => i.title).sort()).toEqual(["blog 0", "private 0"]);
+  });
+
+  test("a feed URL redirecting to a parking host is not fetched and yields nothing", async () => {
+    const { fetch, requested } = router({
+      ...ROBOTS,
+      "https://acme.example/feed": new Response(null, {
+        status: 302,
+        headers: { location: "https://sedo.com/acme.example" },
+      }),
+    });
+
+    const out = await feedFetch(
+      { ...payload(["https://acme.example/feed"]), domain: "acme.example" },
+      ctxOf(fetch),
+    );
+
+    expect(out).toEqual({ items: [] });
+    expect(requested).not.toContain("https://sedo.com/acme.example");
+  });
+
   test("a feed URL that redirects to linkedin.com is not followed", async () => {
     const { fetch, requested } = router({
       ...ROBOTS,

@@ -82,8 +82,8 @@ export const orderEntries = (entries: SitemapEntry[]): SitemapEntry[] =>
   [...entries].sort((a, b) => b.priority - a.priority || seed(a.url) - seed(b.url));
 
 async function readSitemap(url: string, home: string, ctx: FetchCtx) {
+  if (!sameSite(home, url)) return undefined;
   const allowed = async (hop: string) =>
-    sameSite(home, hop) &&
     !neverFetched(hop) &&
     (await robotsAllows(hop, new URL(hop).pathname + new URL(hop).search, ctx));
   try {

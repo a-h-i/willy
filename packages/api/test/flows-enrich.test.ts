@@ -254,16 +254,25 @@ describe("enrich flow: the chain", () => {
     expect((await companyRow(loman.id)).enrichRequestedAt).toEqual(at(5));
   });
 
-  test("http on the company's site queues enrich_pages with the final URL; a redirect off-site or no final URL queues none", async () => {
+  test("http queues enrich_pages with the final URL, on the company's site or another company site; a site that never identifies one company or no final URL queues none", async () => {
     const loman = await createCompany();
     const charley = await createCompany("charley.example", "Charley");
     const happy = await createCompany("happy.example", "Happy");
+    const biff = await createCompany("biff.example", "Biff");
 
     await land(loman, "enrich_http", { signals: [], finalUrl: `https://www.${DOMAIN}/` }, t);
     await land(charley, "enrich_http", { signals: [], finalUrl: "https://linktr.ee/charley" }, t);
     await land(happy, "enrich_http", { signals: [], finalUrl: null }, t);
+    await land(biff, "enrich_http", { signals: [], finalUrl: "https://biff.io/" }, t);
 
     expect(await activeJobs()).toEqual([
+      {
+        type: "enrich_pages",
+        key: "flow:enrich_pages:biff.example",
+        node: "enrich_pages",
+        companyId: biff.id,
+        payload: { domain: "biff.example", baseUrl: "https://biff.io/" },
+      },
       {
         type: "enrich_pages",
         key: `flow:enrich_pages:${DOMAIN}`,
@@ -443,6 +452,7 @@ describe("enrich flow: the chain", () => {
       urls: [feed],
       maxFeeds: 3,
       maxItems: 10,
+      domain: DOMAIN,
     });
   });
 

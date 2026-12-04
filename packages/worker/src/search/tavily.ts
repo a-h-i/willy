@@ -75,6 +75,7 @@ export async function tavilySearch(
   await deps.limiter.acquire(deps.signal);
   const res = await deps.fetch(ENDPOINT, {
     method: "POST",
+    redirect: "error",
     headers: { Authorization: `Bearer ${deps.token}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       query: req.query,

@@ -106,6 +106,7 @@ export function openaiProvider(deps: OpenAiDeps): LlmProvider {
     try {
       res = await doFetch(`${deps.baseUrl}/chat/completions`, {
         method: "POST",
+        redirect: "error",
         headers: { ...headers, "content-type": "application/json" },
         signal: AbortSignal.any([req.signal, AbortSignal.timeout(deps.timeoutMs ?? TIMEOUT_MS)]),
         body: JSON.stringify({
@@ -142,7 +143,7 @@ export function openaiProvider(deps: OpenAiDeps): LlmProvider {
     name: "openai",
 
     async listModels(signal) {
-      const res = await doFetch(`${deps.baseUrl}/models`, { headers, signal });
+      const res = await doFetch(`${deps.baseUrl}/models`, { headers, signal, redirect: "error" });
       if (res.status === 401 || res.status === 403) {
         throw new QuotaExhausted(QUOTA, { rejectedKey: true });
       }

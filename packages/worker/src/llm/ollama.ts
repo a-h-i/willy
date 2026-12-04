@@ -19,7 +19,7 @@ export function ollamaProvider(opts: OllamaOptions): LlmProvider {
   const baseUrl = opts.baseUrl.replace(/\/+$/, "");
 
   const call = async (path: string, init: RequestInit) => {
-    const res = await doFetch(`${baseUrl}${path}`, init);
+    const res = await doFetch(`${baseUrl}${path}`, { ...init, redirect: "error" });
     if (res.ok) return res.json();
     throw new Error(`ollama ${path} returned ${res.status}: ${await res.text()}`);
   };
@@ -35,6 +35,7 @@ export function ollamaProvider(opts: OllamaOptions): LlmProvider {
   }): Promise<unknown> => {
     const res = await doFetch(`${baseUrl}/api/chat`, {
       method: "POST",
+      redirect: "error",
       headers: { "content-type": "application/json" },
       signal: AbortSignal.any([req.signal, AbortSignal.timeout(opts.timeoutMs ?? 900_000)]),
       body: JSON.stringify({

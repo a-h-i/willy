@@ -144,16 +144,103 @@ describe("pages", () => {
     expect(requested).toContain("https://www.acme.example/robots.txt");
   });
 
-  test("a redirect to another site skips the page", async () => {
+  test("a redirect from the lead's site to another site is followed and the page records the final URL", async () => {
     const routes = await siteRoutes();
     routes["https://acme.example/security"] = new Response(null, {
       status: 302,
-      headers: { location: "https://elsewhere.example/security" },
+      headers: { location: "https://trust.elsewhere.example/acme" },
+    });
+    routes["https://trust.elsewhere.example/robots.txt"] = new Response("", { status: 404 });
+    routes["https://trust.elsewhere.example/acme"] = html(await fixture("security.html"));
+    const { fetch, requested } = router(routes);
+    const out = await enrichPages(payload, ctxOf(fetch));
+    expect(out.pages.find((p) => p.kind === "security")?.url).toBe(
+      "https://trust.elsewhere.example/acme",
+    );
+    const page = ofType(out.signals, "page").find((s) => s.value.kind === "security");
+    expect(page?.url).toBe("https://trust.elsewhere.example/acme");
+    expect(requested).toContain("https://trust.elsewhere.example/robots.txt");
+  });
+
+  test("a robots.txt redirecting to another site gives no false robots_disallowed", async () => {
+    const routes = await siteRoutes();
+    routes["https://acme.example/robots.txt"] = new Response(null, {
+      status: 301,
+      headers: { location: "https://acme.io/robots.txt" },
+    });
+    routes["https://acme.io/robots.txt"] = new Response("User-agent: *\nDisallow:\n");
+    const { fetch } = router(routes);
+    const out = await enrichPages(payload, ctxOf(fetch));
+    expect(ofType(out.signals, "robots_disallowed")).toEqual([]);
+    expect(out.pages[0]).toMatchObject({ kind: "home", url: "https://acme.example/" });
+  });
+
+  test("a lead page redirecting to a platform gives no page, org data, links or signals from it", async () => {
+    const routes = await siteRoutes();
+    routes["https://acme.example/company/team"] = new Response(null, {
+      status: 301,
+      headers: { location: "https://medium.com/acme/team" },
+    });
+    routes["https://medium.com/robots.txt"] = new Response("", { status: 404 });
+    routes["https://medium.com/acme/team"] = html(
+      `<title>Medium</title><p>platform</p><a href="https://github.com/medium">GitHub</a><script type="application/ld+json">${JSON.stringify(
+        {
+          "@context": "https://schema.org",
+          "@type": "Organization",
+          name: "Medium",
+          url: "https://medium.com",
+          foundingDate: "2012",
+          numberOfEmployees: 200,
+        },
+      )}</script>`,
+    );
+    const { fetch } = router(routes);
+    const out = await enrichPages(payload, ctxOf(fetch));
+    expect(out.pages.some((p) => p.url.includes("medium.com"))).toBe(false);
+    expect(out.signals.some((s) => s.url.includes("medium.com"))).toBe(false);
+    expect(out.orgData.some((o) => JSON.stringify(o).includes("Medium"))).toBe(false);
+    expect(out.links.github).not.toContain("https://github.com/medium");
+  });
+
+  test("robots.txt refusing a foreign hop stops the chain", async () => {
+    const routes = await siteRoutes();
+    routes["https://acme.example/security"] = new Response(null, {
+      status: 302,
+      headers: { location: "https://trust.elsewhere.example/acme" },
+    });
+    routes["https://trust.elsewhere.example/robots.txt"] = new Response(
+      "User-agent: *\nDisallow: /\n",
+    );
+    routes["https://trust.elsewhere.example/acme"] = html(await fixture("security.html"));
+    const { fetch, requested } = router(routes);
+    const out = await enrichPages(payload, ctxOf(fetch));
+    expect(requested).not.toContain("https://trust.elsewhere.example/acme");
+    expect(out.pages.map((p) => p.kind)).not.toContain("security");
+  });
+
+  test("a home page redirecting to a parking host gives no pages and no signals", async () => {
+    const routes = await siteRoutes();
+    routes["https://acme.example/"] = new Response(null, {
+      status: 302,
+      headers: { location: "https://www.hugedomains.com/domain_profile.cfm?d=acme.example" },
+    });
+    routes["https://acme.example/robots.txt"] = new Response(null, {
+      status: 302,
+      headers: { location: "https://www.hugedomains.com/robots.txt" },
+    });
+    routes["https://acme.example/.well-known/security.txt"] = new Response(null, {
+      status: 302,
+      headers: { location: "https://www.hugedomains.com/" },
+    });
+    routes["https://acme.example/sitemap.xml"] = new Response(null, {
+      status: 302,
+      headers: { location: "https://www.hugedomains.com/" },
     });
     const { fetch, requested } = router(routes);
     const out = await enrichPages(payload, ctxOf(fetch));
-    expect(out.pages.map((p) => p.kind)).not.toContain("security");
-    expect(requested).not.toContain("https://elsewhere.example/security");
+    expect(out.pages).toEqual([]);
+    expect(out.signals).toEqual([]);
+    expect(requested.some((u) => u.includes("hugedomains.com"))).toBe(false);
   });
 
   test("a redirect loop stops after five hops", async () => {
@@ -397,15 +484,21 @@ describe("pages security.txt", () => {
     expect(txt).toHaveLength(0);
   });
 
-  test("pages never follow a redirect off the site", async () => {
-    const routes = await siteRoutes();
-    routes["https://acme.example/security"] = new Response(null, {
-      status: 301,
-      headers: { location: "https://other.example/security" },
-    });
-    routes["https://other.example/security"] = html(await fixture("security.html"));
+  test("a page linked from a home page off the lead's site does not follow a redirect off that site", async () => {
+    const routes: Record<string, Reply> = {
+      "https://acme.io/robots.txt": new Response("", { status: 404 }),
+      "https://acme.io/": html('<title>Acme</title><p>home</p><a href="/security">Security</a>'),
+      "https://acme.io/security": new Response(null, {
+        status: 301,
+        headers: { location: "https://other.example/security" },
+      }),
+      "https://other.example/security": html(await fixture("security.html")),
+    };
     const { fetch, requested } = router(routes);
-    const out = await enrichPages(payload, ctxOf(fetch));
+    const out = await enrichPages(
+      { domain: "acme.example", baseUrl: "https://acme.io/" },
+      ctxOf(fetch),
+    );
     expect(requested).not.toContain("https://other.example/security");
     expect(out.pages.some((p) => p.url.startsWith("https://other.example"))).toBe(false);
   });

@@ -1,11 +1,14 @@
-import { siteOf } from "@willy/shared/site";
+import { siteInfo, siteOf } from "@willy/shared/site";
 import { politeFetch } from "./http";
+import { isParkingUrl } from "./parking";
 
 export interface FetchCtx {
   signal: AbortSignal;
   log: (msg: string) => void;
   fetch?: typeof fetch;
   spacingMs?: number;
+  /** The lead's domain: a chain starting there may redirect to other sites. */
+  leadSite?: string;
 }
 
 export const MAX_BODY_BYTES = 2 * 1024 * 1024;
@@ -22,6 +25,8 @@ export interface Fetched {
   ok: boolean;
   contentType: string;
   text: string;
+  /** The chain reached a parking or domain-sale host, which was not fetched; status 0, no text. */
+  parked?: true;
 }
 
 /** Reads at most `limit` bytes of a body and cancels the rest; `truncated` says more was available. */
@@ -46,8 +51,9 @@ export async function readCapped(
 }
 
 /**
- * GETs a URL, following up to five redirects to http(s) URLs on the same registrable site (any site
- * with `opts.crossSite`) and applying `opts.beforeHop` to every URL; null when a hop is refused or leaves the site.
+ * GETs a URL, following up to five redirects to http(s) URLs: to any site when the URL is on `ctx.leadSite`
+ * (unless that sits under a private suffix such as github.io) or `opts.crossSite` is set, else on the URL's own registrable site. Applies `opts.beforeHop` to every URL;
+ * null when a hop is refused or leaves the allowed sites, `parked` when a hop reaches a parking host.
  */
 export async function fetchFollowing(
   url: string,
@@ -59,6 +65,9 @@ export async function fetchFollowing(
     crossSite?: boolean;
   } = {},
 ): Promise<Fetched | null> {
+  const fromLead =
+    ctx.leadSite !== undefined && sameSite(url, ctx.leadSite) && !siteInfo(ctx.leadSite)?.isPrivate;
+  const anySite = opts.crossSite || fromLead;
   let current = url;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     if (opts.beforeHop && !(await opts.beforeHop(current))) return null;
@@ -84,7 +93,10 @@ export async function fetchFollowing(
       return null;
     }
     if (next.protocol !== "http:" && next.protocol !== "https:") return null;
-    if (!opts.crossSite && !sameSite(url, next.href)) return null;
+    if (isParkingUrl(next.href)) {
+      return { url: next.href, status: 0, ok: false, contentType: "", text: "", parked: true };
+    }
+    if (!anySite && !sameSite(url, next.href)) return null;
     current = next.href;
   }
   return null;

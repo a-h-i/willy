@@ -210,6 +210,27 @@ describe("sitemap discovery", () => {
     expect(requested).not.toContain("https://x.com/acme");
   });
 
+  test("a sitemap and a sitemap page redirecting from the lead's site to another site are followed", async () => {
+    const CDN = "https://cdn.other.example";
+    const { fetch } = router({
+      ...site(""),
+      [`${ORIGIN}/sitemap.xml`]: new Response(null, {
+        status: 301,
+        headers: { location: `${CDN}/acme/sitemap.xml` },
+      }),
+      [`${CDN}/robots.txt`]: new Response("", { status: 404 }),
+      [`${CDN}/acme/sitemap.xml`]: xml(urlset([`${ORIGIN}/moved`])),
+      [`${ORIGIN}/moved`]: new Response(null, {
+        status: 301,
+        headers: { location: "https://blog.other.example/acme" },
+      }),
+      "https://blog.other.example/robots.txt": new Response("", { status: 404 }),
+      "https://blog.other.example/acme": page("Moved"),
+    });
+    const out = await enrichPages(payload, ctxOf(fetch));
+    expect(sitemapPages(out).map((p) => p.url)).toEqual(["https://blog.other.example/acme"]);
+  });
+
   test("robots rules apply to sitemap pages without a signal", async () => {
     const { fetch, requested } = router(
       site(

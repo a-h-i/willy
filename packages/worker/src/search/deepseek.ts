@@ -89,6 +89,7 @@ async function post(req: WebSearchPayload, deps: DeepSeekDeps): Promise<Response
   try {
     return await deps.fetch(ENDPOINT, {
       method: "POST",
+      redirect: "error",
       headers: { Authorization: `Bearer ${deps.token}`, "Content-Type": "application/json" },
       body: JSON.stringify({
         query: queryOf(req, (deps.now ?? (() => new Date()))()),

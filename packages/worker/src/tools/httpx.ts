@@ -33,7 +33,7 @@ export interface HttpxOptions {
   rateLimit: number;
 }
 
-/** Probes URLs (following redirects) and returns the reachable ones. */
+/** Probes URLs (following at most five redirects) and returns the reachable ones. */
 export async function httpx(
   urls: string[],
   ctx: ToolCtx,
@@ -50,6 +50,9 @@ export async function httpx(
     "-tls-grab",
     "-irh",
     "-follow-redirects",
+    // httpx counts requests, not redirects: 6 requests follow at most 5 redirects.
+    "-max-redirects",
+    "6",
     "-rl",
     String(opts.rateLimit),
     "-timeout",

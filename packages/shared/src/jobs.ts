@@ -247,6 +247,7 @@ export const JOBS = {
       urls: z.array(z.url()).min(1).max(7),
       maxFeeds: z.literal(3),
       maxItems: z.literal(10),
+      domain: z.string().optional(),
     }),
     result: z.object({ items: z.array(PostItemSchema).max(30) }),
     requires: ["net"],

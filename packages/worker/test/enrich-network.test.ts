@@ -393,6 +393,7 @@ describe("http", () => {
     expect(out.finalUrl).toBe("https://app.acme.example/home");
     expect(calls[0]?.args).toContain("-tech-detect");
     expect(calls[0]?.args.join(" ")).toContain("-rl 2");
+    expect(calls[0]?.args.join(" ")).toContain("-max-redirects 6");
     expect(calls[0]?.args.join(" ")).toContain("User-Agent: willy/");
 
     const hosting = ofType(out.signals, "hosting");
@@ -400,8 +401,11 @@ describe("http", () => {
     expect(hosting[0]).toMatchObject({
       strength: "strong",
       step: "http",
-      url: "https://acme.example",
+      url: "https://app.acme.example/home",
     });
+    expect(new Set(out.signals.map((s) => s.url))).toEqual(
+      new Set(["https://app.acme.example/home"]),
+    );
     expect(ofType(out.signals, "cdn").map((s) => s.value)).toEqual([{ provider: "cloudflare" }]);
     expect(ofType(out.signals, "cdn")[0]?.evidence).toBe("cdn: cloudflare");
     expect(ofType(out.signals, "tls_issuer")[0]?.evidence).toBe("TLS issuer: Example Trust");
@@ -613,14 +617,55 @@ describe("http", () => {
     expect(ofType(out.signals, "security_headers").map((s) => s.value.https)).toEqual([false]);
   });
 
-  test("a home page answering off the domain gets neither signal", async () => {
+  test("a home page landing on another domain gets both signals keyed by the final host", async () => {
     const probe = recordingProbe();
     const out = await enrichHttpWith(hostDeps({ tlsProbe: probe.tlsProbe }))(
       { domain: "acme.example" },
-      fake({ httpx: homeLine({ final_url: "https://other.example/" }) }),
+      fake({ httpx: homeLine({ final_url: "https://www.acme.io/" }) }),
     );
-    expect(ofType(out.signals, "security_headers")).toEqual([]);
-    expect(ofType(out.signals, "tls_host")).toEqual([]);
+    const headers = ofType(out.signals, "security_headers");
+    expect(headers.map((s) => [s.url, s.value.host])).toEqual([
+      ["https://www.acme.io/", "www.acme.io"],
+    ]);
+    const tls = ofType(out.signals, "tls_host");
+    expect(tls.map((s) => [s.url, s.value.host])).toEqual([
+      ["https://www.acme.io/", "www.acme.io"],
+    ]);
+    expect(probe.hosts).toEqual(["www.acme.io"]);
+    expect(out.finalUrl).toBe("https://www.acme.io/");
+  });
+
+  test("a home page landing on a site that never identifies one company gives no signals", async () => {
+    const probe = recordingProbe();
+    const out = await enrichHttpWith(hostDeps({ tlsProbe: probe.tlsProbe }))(
+      { domain: "acme.example" },
+      fake({
+        httpx: homeLine({
+          final_url: "https://linktr.ee/acme",
+          tech: ["Next.js"],
+          cdn_name: "cloudflare",
+          cdn_type: "waf",
+        }),
+      }),
+    );
+    expect(out.signals).toEqual([]);
+    expect(probe.hosts).toEqual([]);
+  });
+
+  test("a home page landing on a parking host gives no signals and no final url", async () => {
+    const probe = recordingProbe();
+    const out = await enrichHttpWith(hostDeps({ tlsProbe: probe.tlsProbe }))(
+      { domain: "acme.example" },
+      fake({
+        httpx: homeLine({
+          final_url: "https://www.afternic.com/forsale/acme.example",
+          tech: ["Nginx"],
+          cdn_name: "cloudflare",
+          cdn_type: "waf",
+        }),
+      }),
+    );
+    expect(out).toEqual({ signals: [], finalUrl: null });
     expect(probe.hosts).toEqual([]);
   });
 

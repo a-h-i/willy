@@ -1,4 +1,5 @@
 import { JOBS, type PageKind, type Signal, type SiteMeta, truncate } from "@willy/shared";
+import { isNonCompanySite } from "@willy/shared/site";
 import type { z } from "zod";
 import { robotsAllows } from "../../net/robots";
 import { type FetchCtx, fetchFollowing, sameSite } from "../../net/web";
@@ -136,8 +137,9 @@ export function siteMetaOf(html: string): SiteMeta {
 /** Fetches a company's key pages politely and returns their text, page signals, careers and GitHub links, feed links and the organizations their JSON-LD describes. */
 export async function enrichPages(
   payload: z.infer<Job["payload"]>,
-  ctx: PagesCtx,
+  run: PagesCtx,
 ): Promise<z.infer<Job["result"]>> {
+  const ctx: PagesCtx = { ...run, leadSite: payload.domain };
   const stamp = stamper("pages", new Date().toISOString());
   const signals: Signal[] = [];
   const pages: z.infer<Job["result"]>["pages"] = [];
@@ -179,6 +181,7 @@ export async function enrichPages(
     }
     if (!res?.ok) return [];
     if (!HTML.test(res.contentType)) return [];
+    if (!sameSite(res.url, payload.domain) && isNonCompanySite(res.url)) return [];
     attempted.add(normalizeUrl(res.url));
     const links = extractLinks(res.text, res.url);
     orgData.push(...orgDataOf(res.text, res.url));
