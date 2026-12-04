@@ -1,4 +1,4 @@
-import { WORKER_REPORT_MAX_MESSAGE, type WorkerReport } from "@willy/shared";
+import { type Capability, WORKER_REPORT_MAX_MESSAGE, type WorkerReport } from "@willy/shared";
 import type { Logger } from "@willy/shared/log";
 import type { CooldownEvent } from "./cooldowns";
 import type { LlmProblem } from "./llm/capabilities";
@@ -20,12 +20,16 @@ export function startupReports(
     ...tools.missing.map((bin) =>
       warning("tool_missing", `${bin} not found on PATH or not the expected tool`),
     ),
-    ...llm.problems.map(({ provider, kind }) =>
-      warning(
+    ...llm.problems.map(({ provider, kind }) => {
+      if (kind === "llm_key_rejected") {
+        const capability: Capability = `llm:${provider}`;
+        return { ...warning("quota_exhausted", `${capability} key rejected`), capability };
+      }
+      return warning(
         kind,
         kind === "llm_unreachable" ? `${provider} unreachable` : `${provider} lists no models`,
-      ),
-    ),
+      );
+    }),
   ];
 }
 

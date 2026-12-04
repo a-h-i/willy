@@ -39,6 +39,15 @@ test('model capability adds :latest and rejects "hf.co/x/y"', () => {
   expect(modelCapability("ollama", "hf.co/x/y")).toBeNull();
 });
 
+test("another provider's model name is its capability as it is, or none", () => {
+  expect(modelCapability("openai", "deepseek-chat")).toBe("llm:openai:deepseek-chat");
+  expect(modelCapability("openai", "gpt-4.1")).toBe("llm:openai:gpt-4.1");
+  expect(modelCapability("openai", "DeepSeek-V3")).toBeNull();
+  expect(modelCapability("openai", "deepseek-ai/deepseek-v3")).toBeNull();
+  expect(modelCapability("openai", "ft:a:b")).toBeNull();
+  expect(modelCapability("openai", "")).toBeNull();
+});
+
 test("fitScore: strong, partial, none, none is 42; all strong 100; all none 0; one weak 33; partial, partial, weak 56", () => {
   expect(fitScore(["strong", "partial", "none", "none"])).toBe(42);
   expect(fitScore(["strong", "strong", "strong"])).toBe(100);

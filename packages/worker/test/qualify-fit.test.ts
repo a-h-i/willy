@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { DossierSchema, type LlmRequest, type QualifyFitPayload } from "@willy/shared";
+import { createCooldowns } from "../src/cooldowns";
 import { basePromptsFor, createQualifyFit, withQualifyFit } from "../src/handlers/qualify-fit";
+import { createGeminiLimiter, geminiProvider } from "../src/llm/gemini";
 import { ollamaProvider } from "../src/llm/ollama";
 import { type JsonRequest, LlmOutputError, type LlmProvider } from "../src/llm/provider";
 import fixture from "./fixtures/qualify/dossier.json";
@@ -83,6 +85,26 @@ describe("qualify_fit handler", () => {
       })) as unknown as typeof globalThis.fetch;
     const ollama = ollamaProvider({ baseUrl: "http://ollama.test", fetch });
     await expect(createQualifyFit({ ollama })(payload, ctx)).rejects.toBeInstanceOf(LlmOutputError);
+  });
+});
+
+describe("qualify_fit on gemini", () => {
+  test("a qualify_fit lease naming gemini runs through the Gemini provider with the qualify schema as responseJsonSchema", async () => {
+    const bodies: { generationConfig: { responseJsonSchema: unknown } }[] = [];
+    const fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return Response.json({ candidates: [{ content: { parts: [{ text: "{}" }] } }] });
+    }) as typeof globalThis.fetch;
+    const gemini = geminiProvider({
+      token: "AIza-test",
+      cooldowns: createCooldowns(),
+      limiter: createGeminiLimiter({ rpm: null, rpd: null }),
+      fetch,
+    });
+    const handlers = withQualifyFit({}, { gemini }, ["llm:gemini"]);
+    expect(handlers.qualify_fit).toBeDefined();
+    await handlers.qualify_fit?.(payload, { ...ctx, llm: { ...llm, provider: "gemini" } });
+    expect(bodies[0]?.generationConfig.responseJsonSchema).toEqual(llm.jsonSchema);
   });
 });
 

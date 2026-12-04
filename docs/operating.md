@@ -16,11 +16,14 @@ The worker reads these environment variables. Run it from the same version as th
 | `WILLY_WORKER_REMOTE_LLM_MAX_PARALLEL`    | `2`                      | Jobs run at once on a remote model provider; `-1` unlimited (runs as 500), `0` off                                         |
 | `WILLY_WORKER_METERED_API_MAX_PARALLEL`   | `4`                      | Jobs run at once against a keyed API (such as `cred:github`); `-1` unlimited (runs as 500), `0` off                        |
 | `WILLY_BUILD_VERSION`                     | the package version      | Build version the worker sends when it identifies                                                                          |
-| `WILLY_OLLAMA_URL`                        | `http://127.0.0.1:11434` | Base URL of Ollama, for `qualify_fit` and local facts jobs                                                                 |
+| `WILLY_OLLAMA_URL`                        | `http://127.0.0.1:11434` | Base URL of Ollama, for local models                                                                                       |
 | `WILLY_TAVILY_API_TOKEN`                  | unset                    | Tavily API key; the worker runs web search steps only when it is set                                                       |
 | `WILLY_TAVILY_RPM`, `WILLY_TAVILY_RPD`    | no limit                 | Tavily searches this worker starts at most per minute and per day (until local midnight)                                   |
 | `WILLY_GEMINI_API_TOKEN`                  | unset                    | Gemini API key; the worker runs the remote facts model steps only when it is set                                           |
 | `WILLY_GEMINI_RPM`, `WILLY_GEMINI_RPD`    | no limit                 | Gemini calls this worker starts at most per minute and per day (until midnight Pacific)                                    |
+| `WILLY_OPENAI_BASE_URL`                   | unset                    | Base URL of an OpenAI-compatible API such as `https://api.deepseek.com`; set together with the key                         |
+| `WILLY_OPENAI_API_TOKEN`                  | unset                    | API key of that endpoint; set together with the base URL                                                                   |
+| `WILLY_OPENAI_RPM`, `WILLY_OPENAI_RPD`    | no limit                 | Calls this worker starts at most per minute and per day (until midnight UTC)                                               |
 | `WILLY_WORKER_EMBED`                      | unset                    | `1` loads the embedding model and offers `embed_texts` (see [Industries](pipeline.md#industries)); only `0` or `1` allowed |
 | `WILLY_WORKER_CACHE_DIR`                  | `$XDG_CACHE_HOME/willy`  | Where the embedding model is stored (`~/.cache/willy` when `XDG_CACHE_HOME` is unset)                                      |
 | `WILLY_LOG_LEVEL`                         | `info`                   | `error`, `warn`, `info` or `debug`; `debug` logs every claim, heartbeat and result                                         |
@@ -218,6 +221,17 @@ Fits run on a worker that can reach Ollama.
 - `qwen3:32b` at that context runs 100% on a 24 GB GPU and a fit takes about a minute. At 20480 it spills partly to CPU, so the context is not raised. On a smaller GPU use a smaller model.
 
 For the guidance fragment added to the fit prompt, see [Qualify & rank](pipeline.md#qualify--rank).
+
+## OpenAI-compatible endpoints
+
+A worker can offer the models of one OpenAI-compatible API, such as DeepSeek's (`WILLY_OPENAI_BASE_URL` and `WILLY_OPENAI_API_TOKEN`).
+
+- The worker lists the endpoint's models at start and offers `llm:openai:<model>` for each name that is lower case without `:` or `/` (on most aggregators that is none). Restart the worker after the endpoint adds or drops a model.
+- Answers use JSON mode.
+- A 429, 402, 502-504 or a timeout, or the RPM/RPD limit, stops offering the endpoint until it resets. A rejected key files a worker Issue. A model the endpoint no longer has stops being offered for a while and files an Issue.
+- RPM and RPD count per worker process: two workers on one key each get the full limit, and a restart resets the count.
+- Workers on different endpoints that offer the same model name are treated as one model.
+- Spending is capped in the provider's own billing console, not by willy.
 
 ## Upgrading
 

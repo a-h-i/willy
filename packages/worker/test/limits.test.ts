@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { createLimiter, nextLocalMidnight, nextMidnightPacific } from "../src/net/limits";
+import {
+  createLimiter,
+  nextLocalMidnight,
+  nextMidnightPacific,
+  nextMidnightUtc,
+} from "../src/net/limits";
 import { QuotaExhausted } from "../src/quota";
 
 const signal = new AbortController().signal;
@@ -130,4 +135,13 @@ describe("nextMidnightPacific", () => {
       "2026-11-02T08:00:00.000Z",
     );
   });
+});
+
+test("nextMidnightUtc is the coming 00:00 UTC", () => {
+  expect(nextMidnightUtc(new Date("2026-12-04T23:59:59Z")).toISOString()).toBe(
+    "2026-12-05T00:00:00.000Z",
+  );
+  expect(nextMidnightUtc(new Date("2026-12-05T00:00:00Z")).toISOString()).toBe(
+    "2026-12-06T00:00:00.000Z",
+  );
 });

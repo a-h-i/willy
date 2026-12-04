@@ -9,6 +9,7 @@ import { basePromptsFor, withQualifyFit } from "./handlers/qualify-fit";
 import { discoverLlm } from "./llm/capabilities";
 import { createGeminiLimiter, geminiProvider } from "./llm/gemini";
 import { DEFAULT_OLLAMA_URL, ollamaProvider } from "./llm/ollama";
+import { createOpenAiLimiter, openaiProvider } from "./llm/openai";
 import { cooldownReport, startupReports } from "./report";
 import { runWorker } from "./runner";
 import { discoverTools } from "./tools/discover";
@@ -26,25 +27,34 @@ const ctl = new AbortController();
 process.on("SIGINT", () => ctl.abort());
 process.on("SIGTERM", () => ctl.abort());
 
-const ollama = ollamaProvider({ baseUrl: process.env.WILLY_OLLAMA_URL ?? DEFAULT_OLLAMA_URL });
-const [tools, llm] = await Promise.all([
-  discoverTools(process.env),
-  discoverLlm(
-    [ollama],
-    AbortSignal.any([ctl.signal, AbortSignal.timeout(LLM_DISCOVERY_TIMEOUT_MS)]),
-    logger,
-  ),
-]);
-
 let report: (r: WorkerReport) => Promise<void> = async () => {};
 const cooldowns = createCooldowns({
   log: logger,
   onStart: (e) => void report(cooldownReport(e)),
 });
 
+const ollama = ollamaProvider({ baseUrl: process.env.WILLY_OLLAMA_URL ?? DEFAULT_OLLAMA_URL });
+const openai = config.openai
+  ? openaiProvider({
+      baseUrl: config.openai.baseUrl,
+      apiKey: config.openai.apiKey,
+      limiter: createOpenAiLimiter({ rpm: config.openai.rpm, rpd: config.openai.rpd }),
+      cooldowns,
+    })
+  : null;
+const [tools, llm] = await Promise.all([
+  discoverTools(process.env),
+  discoverLlm(
+    openai ? [ollama, openai] : [ollama],
+    AbortSignal.any([ctl.signal, AbortSignal.timeout(LLM_DISCOVERY_TIMEOUT_MS)]),
+    logger,
+  ),
+]);
+
 const gemini = config.gemini;
 const providers = {
   ollama,
+  ...(openai && { openai }),
   ...(gemini && {
     gemini: geminiProvider({
       token: gemini.token,
@@ -62,8 +72,8 @@ const qualifyHandlers = withQualifyFit(
       ? { cacheDir: config.cacheDir, signal: ctl.signal, log: (msg) => logger.info(msg) }
       : undefined,
   }),
-  { ollama },
-  llm.capabilities,
+  providers,
+  [...llm.capabilities, ...stepCapabilities(config.tavily, config.gemini)],
 );
 const outcome = await runWorker(config, {
   logger,

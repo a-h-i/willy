@@ -97,4 +97,47 @@ describe("loadConfig", () => {
     expect(loadConfig({ ...base, HOME: "/home/u" }).cacheDir).toBe("/home/u/.cache/willy");
     expect(loadConfig({ ...base, WILLY_WORKER_CACHE_DIR: "/y" }).cacheDir).toBe("/y");
   });
+
+  test("WILLY_OPENAI_BASE_URL and WILLY_OPENAI_API_TOKEN give an openai config with no limits by default", () => {
+    const c = loadConfig({
+      WILLY_WORKER_TOKEN: "t",
+      WILLY_OPENAI_BASE_URL: "https://api.deepseek.com/",
+      WILLY_OPENAI_API_TOKEN: "sk-test",
+    });
+    expect(c.openai).toEqual({
+      baseUrl: "https://api.deepseek.com",
+      apiKey: "sk-test",
+      rpm: null,
+      rpd: null,
+    });
+  });
+
+  test("WILLY_OPENAI_RPM and WILLY_OPENAI_RPD are read and must be positive integers", () => {
+    const base = {
+      WILLY_WORKER_TOKEN: "t",
+      WILLY_OPENAI_BASE_URL: "https://api.deepseek.com",
+      WILLY_OPENAI_API_TOKEN: "sk-test",
+    };
+    const c = loadConfig({ ...base, WILLY_OPENAI_RPM: "5", WILLY_OPENAI_RPD: "100" });
+    expect(c.openai).toMatchObject({ rpm: 5, rpd: 100 });
+    expect(() => loadConfig({ ...base, WILLY_OPENAI_RPM: "0" })).toThrow("WILLY_OPENAI_RPM");
+    expect(() => loadConfig({ ...base, WILLY_OPENAI_RPD: "1.5" })).toThrow("WILLY_OPENAI_RPD");
+  });
+
+  test("an openai base URL without a key, or a key without a base URL, refuses to start", () => {
+    expect(() =>
+      loadConfig({ WILLY_WORKER_TOKEN: "t", WILLY_OPENAI_BASE_URL: "https://api.deepseek.com" }),
+    ).toThrow("WILLY_OPENAI_API_TOKEN");
+    expect(() =>
+      loadConfig({ WILLY_WORKER_TOKEN: "t", WILLY_OPENAI_API_TOKEN: "sk-test" }),
+    ).toThrow("WILLY_OPENAI_BASE_URL");
+    expect(() =>
+      loadConfig({
+        WILLY_WORKER_TOKEN: "t",
+        WILLY_OPENAI_BASE_URL: "ftp://x",
+        WILLY_OPENAI_API_TOKEN: "sk-test",
+      }),
+    ).toThrow("WILLY_OPENAI_BASE_URL");
+    expect(loadConfig({ WILLY_WORKER_TOKEN: "t" }).openai).toBeNull();
+  });
 });

@@ -7,7 +7,13 @@ import { EMBED_MODEL, embedCapability } from "./embed";
 import { ExtractDocumentSchema, OrgDataSchema, PostItemSchema, SiteMetaSchema } from "./findings";
 import { FitGateSchema, FitTriggerSchema } from "./fit-snapshot";
 import { DossierSchema } from "./fits";
-import { ExtractModelSchema, LlmRequestSchema, type LlmTask, llmTaskRequirement } from "./llm";
+import {
+  ExtractModelSchema,
+  LlmProviderNameSchema,
+  LlmRequestSchema,
+  type LlmTask,
+  llmTaskRequirement,
+} from "./llm";
 import { SourceConfigSchemas } from "./plugins";
 import { LeaderRoleSchema, PageKindSchema, SignalSchema } from "./signals";
 
@@ -222,7 +228,7 @@ export const JOBS = {
     }),
     result: z.object({
       output: z.unknown(),
-      provider: z.enum(["ollama", "gemini"]),
+      provider: LlmProviderNameSchema,
       model: z.string(),
     }),
     requires: [],

@@ -8,6 +8,7 @@ import {
 } from "@willy/shared";
 import { createCooldowns } from "../src/cooldowns";
 import { createGeminiLimiter, geminiProvider } from "../src/llm/gemini";
+import { createOpenAiLimiter, openaiProvider } from "../src/llm/openai";
 import { createLimiter, nextLocalMidnight } from "../src/net/limits";
 import { tavilySearch } from "../src/search/tavily";
 import { wikidataLookup } from "../src/steps/wikidata";
@@ -15,6 +16,9 @@ import { wikidataLookup } from "../src/steps/wikidata";
 const live = process.env.WILLY_LIVE_TESTS === "1";
 const tavilyToken = process.env.WILLY_TAVILY_API_TOKEN;
 const geminiToken = process.env.WILLY_GEMINI_API_TOKEN;
+const openaiKey = process.env.WILLY_OPENAI_API_TOKEN;
+const openaiBaseUrl = process.env.WILLY_OPENAI_BASE_URL ?? "https://api.deepseek.com";
+const openaiModel = process.env.WILLY_LIVE_OPENAI_MODEL ?? "deepseek-chat";
 const geminiModel = process.env.WILLY_LIVE_GEMINI_MODEL ?? "gemini-3.5-flash-lite";
 
 describe("live providers (WILLY_LIVE_TESTS=1)", () => {
@@ -87,5 +91,41 @@ describe("live providers (WILLY_LIVE_TESTS=1)", () => {
       expect(FactsOutputSchema.safeParse(output).success).toBe(true);
     },
     120_000,
+  );
+
+  test.skipIf(!live || !openaiKey)(
+    "one OpenAI-compatible call answers with the documented shape",
+    async () => {
+      const prompt = factsPrompt({ name: "Loman Brothers", domain: "loman.example" });
+      const documents = [
+        {
+          ref: "d1",
+          url: "https://directory.example/loman",
+          text: "Loman Brothers was founded in 1949 and has about 85 employees.",
+        },
+      ];
+      const provider = openaiProvider({
+        baseUrl: openaiBaseUrl,
+        apiKey: openaiKey ?? "",
+        cooldowns: createCooldowns(),
+        limiter: createOpenAiLimiter({ rpm: null, rpd: 2 }),
+      });
+      try {
+        expect(await provider.listModels(AbortSignal.timeout(30_000))).toContain(openaiModel);
+        const output = await provider.generateJson({
+          model: openaiModel,
+          options: { temperature: 0, numCtx: 16384 },
+          system: prompt.system,
+          prompt: `${prompt.user}\n\n${renderDocuments(documents)}`,
+          jsonSchema: FACTS_OUTPUT_SCHEMA,
+          signal: AbortSignal.timeout(90_000),
+        });
+        expect(FactsOutputSchema.safeParse(output).success).toBe(true);
+      } catch (err) {
+        expect(String((err as Error).message)).not.toContain(openaiKey ?? "");
+        throw err;
+      }
+    },
+    150_000,
   );
 });

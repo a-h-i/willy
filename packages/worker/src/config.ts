@@ -10,6 +10,13 @@ export interface TavilyConfig {
 
 export type GeminiConfig = TavilyConfig;
 
+export interface OpenAiConfig {
+  baseUrl: string;
+  apiKey: string;
+  rpm: number | null;
+  rpd: number | null;
+}
+
 export interface WorkerConfig {
   apiUrl: string;
   token: string;
@@ -19,6 +26,7 @@ export interface WorkerConfig {
   logPretty: boolean;
   tavily: TavilyConfig | null;
   gemini: GeminiConfig | null;
+  openai: OpenAiConfig | null;
   embed: boolean;
   cacheDir: string;
 }
@@ -54,6 +62,24 @@ function geminiOf(env: Env): GeminiConfig | null {
   };
 }
 
+function openaiOf(env: Env): OpenAiConfig | null {
+  const baseUrl = env.WILLY_OPENAI_BASE_URL?.trim();
+  const apiKey = env.WILLY_OPENAI_API_TOKEN?.trim();
+  if (!baseUrl && !apiKey) return null;
+  if (!baseUrl) throw new Error("WILLY_OPENAI_BASE_URL is required with WILLY_OPENAI_API_TOKEN");
+  if (!apiKey) throw new Error("WILLY_OPENAI_API_TOKEN is required with WILLY_OPENAI_BASE_URL");
+  const protocol = URL.canParse(baseUrl) ? new URL(baseUrl).protocol : "";
+  if (protocol !== "http:" && protocol !== "https:") {
+    throw new Error("WILLY_OPENAI_BASE_URL must be an http or https URL");
+  }
+  return {
+    baseUrl: baseUrl.replace(/\/+$/, ""),
+    apiKey,
+    rpm: limitOf(env, "WILLY_OPENAI_RPM"),
+    rpd: limitOf(env, "WILLY_OPENAI_RPD"),
+  };
+}
+
 /** `WILLY_WORKER_EMBED`: unset, empty or `0` is off, `1` is on, anything else is refused. */
 function embedOf(env: Env): boolean {
   const raw = env.WILLY_WORKER_EMBED?.trim() ?? "";
@@ -86,6 +112,7 @@ export function loadConfig(env: Env = process.env): WorkerConfig {
     logPretty: env.WILLY_LOG_FORMAT === "pretty",
     tavily: tavilyOf(env),
     gemini: geminiOf(env),
+    openai: openaiOf(env),
     embed,
     cacheDir: env.WILLY_WORKER_CACHE_DIR?.trim() || cacheDirOf(env),
   };

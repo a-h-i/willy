@@ -83,11 +83,16 @@ export const DEFAULT_LLM_SETTINGS: LlmSettings = {
   factsRemote: DEFAULT_FACTS_REMOTE,
 };
 
+export const LlmProviderNameSchema = z.enum(["ollama", "gemini", "openai"]);
+export type LlmProviderName = z.infer<typeof LlmProviderNameSchema>;
+
 /** The capability a worker offers for a model, or null when it is not a valid capability. */
 export function modelCapability(provider: string, model: string): Capability | null {
+  const kind = provider.toLowerCase();
+  if (kind !== "ollama" && (model.includes(":") || model !== model.toLowerCase())) return null;
   const name = model.toLowerCase();
-  const tagged = name.includes(":") ? name : `${name}:latest`;
-  const cap = `llm:${provider.toLowerCase()}:${tagged}`;
+  const tagged = kind === "ollama" && !name.includes(":") ? `${name}:latest` : name;
+  const cap = `llm:${kind}:${tagged}`;
   return CapabilitySchema.safeParse(cap).success ? cap : null;
 }
 
@@ -109,7 +114,7 @@ export const DEFAULT_LLM_OPTIONS: LlmOptions = { temperature: 0, numCtx: 16384 }
 
 /** The model an `llm_extract` step runs on, fixed when it is queued. */
 export const ExtractModelSchema = z.object({
-  provider: z.enum(["ollama", "gemini"]),
+  provider: LlmProviderNameSchema,
   model: z.string().min(1).max(200),
   options: LlmOptionsSchema,
 });
@@ -117,7 +122,7 @@ export type ExtractModel = z.infer<typeof ExtractModelSchema>;
 
 /** What a claim fixes for every fit it leases: the model, its options and what the prompt is built with. */
 export const LeaseLlmSchema = z.object({
-  provider: z.enum(["ollama"]),
+  provider: LlmProviderNameSchema,
   model: z.string(),
   options: LlmOptionsSchema,
   fragments: z.array(FragmentSchema).max(MAX_FRAGMENTS),

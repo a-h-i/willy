@@ -1,10 +1,11 @@
 import { type Capability, modelCapability } from "@willy/shared";
 import { type Logger, silentLogger } from "@willy/shared/log";
+import { QuotaExhausted } from "../quota";
 import type { LlmProvider } from "./provider";
 
 export interface LlmProblem {
   provider: string;
-  kind: "llm_unreachable" | "no_llm_models";
+  kind: "llm_unreachable" | "no_llm_models" | "llm_key_rejected";
 }
 
 /** One `llm:<provider>:<model>` capability per model the providers list, and the providers that were unreachable or listed no models. */
@@ -20,7 +21,11 @@ export async function discoverLlm(
         models = await provider.listModels(signal);
       } catch (err) {
         log.debug({ err, provider: provider.name }, "provider unreachable");
-        return { capabilities: [], problem: "llm_unreachable" as const };
+        const rejected = err instanceof QuotaExhausted && err.opts.rejectedKey;
+        return {
+          capabilities: [],
+          problem: rejected ? ("llm_key_rejected" as const) : ("llm_unreachable" as const),
+        };
       }
       const capabilities = models.flatMap((model) => {
         const cap = modelCapability(provider.name, model);
