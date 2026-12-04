@@ -47,11 +47,8 @@ export type FactsModelSetting = z.infer<typeof FactsModelSettingSchema>;
 
 /** The remote model that also reads a company's search results; null means no remote reader. */
 export const FactsRemoteSettingSchema = z.object({
-  provider: z.literal("gemini"),
-  model: z
-    .string()
-    .regex(/^[a-z0-9._-]+$/)
-    .max(200),
+  provider: LlmProviderNameSchema,
+  model: z.string().min(1).max(200),
 });
 export type FactsRemoteSetting = z.infer<typeof FactsRemoteSettingSchema>;
 

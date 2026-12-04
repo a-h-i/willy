@@ -2,7 +2,7 @@ import type { FactsProviderName } from "./signals";
 
 /** The facts tiers in precedence order, best first. */
 export const FACTS_TIERS = [
-  "search-gemini",
+  "search-remote",
   "search-local",
   "wikidata",
   "site",

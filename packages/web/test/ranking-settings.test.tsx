@@ -234,9 +234,7 @@ describe("ranking settings", () => {
     expect(fake.settings.llm.$put).toHaveBeenCalledWith({
       json: { facts: { provider: "ollama", model: "qwen3:14b" } },
     });
-    expect(
-      await screen.findByText("Saved; applies to facts steps queued from now on"),
-    ).toBeTruthy();
+    expect(await screen.findByText("Saved; queued facts steps move to it")).toBeTruthy();
 
     fake.settings.llm.$put = mock(async () => reply(400, { error: "invalid_model" }));
     await user.clear(input);
@@ -264,13 +262,16 @@ describe("ranking settings", () => {
       json: { factsRemote: { provider: "gemini", model: "gemini-3.5-flash" } },
     });
     expect(
-      await screen.findByText("Saved; applies to facts steps queued from now on"),
+      await screen.findByText(
+        "Saved; queued remote facts steps move to it, or end when no worker offered it today",
+      ),
     ).toBeTruthy();
 
     await user.clear(input);
     await user.click(screen.getByRole("button", { name: "Save remote facts model" }));
     await waitFor(() => expect(fake.settings.llm.$put).toHaveBeenCalledTimes(2));
     expect(fake.settings.llm.$put).toHaveBeenLastCalledWith({ json: { factsRemote: null } });
+    expect(await screen.findByText("Saved; queued remote facts steps end")).toBeTruthy();
   });
 
   test("a remote model name with spaces or capitals is refused before saving", async () => {

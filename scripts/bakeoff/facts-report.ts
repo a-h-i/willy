@@ -76,7 +76,7 @@ const bestOf = (items: typeof scored) =>
     (a, b) =>
       worth(b.score) - worth(a.score) || a.score.secondsPerCompany - b.score.secondsPerCompany,
   )[0];
-const tiers = ["search-gemini", "search-local", "wikidata", "site", "pages"] as const;
+const tiers = ["search-remote", "search-local", "wikidata", "site", "pages"] as const;
 const best = tiers.flatMap((t) => {
   const b = bestOf(scored.filter((r) => r.run.tier === t));
   return b ? [{ tier: t, worth: worth(b.score), label: b.run.label }] : [];

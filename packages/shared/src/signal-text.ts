@@ -28,7 +28,7 @@ export const SIGNAL_LABELS: Record<Signal["type"], string> = {
 };
 
 export const PROVIDER_LABELS: Record<FactsProviderName, string> = {
-  "search-gemini": "Web search + Gemini",
+  "search-remote": "Web search + remote model",
   "search-local": "Web search + local model",
   wikidata: "Wikidata",
   site: "Company site data",

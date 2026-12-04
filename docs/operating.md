@@ -19,7 +19,7 @@ The worker reads these environment variables. Run it from the same version as th
 | `WILLY_OLLAMA_URL`                        | `http://127.0.0.1:11434` | Base URL of Ollama, for local models                                                                                       |
 | `WILLY_TAVILY_API_TOKEN`                  | unset                    | Tavily API key; the worker runs web search steps only when it is set                                                       |
 | `WILLY_TAVILY_RPM`, `WILLY_TAVILY_RPD`    | no limit                 | Tavily searches this worker starts at most per minute and per day (until local midnight)                                   |
-| `WILLY_GEMINI_API_TOKEN`                  | unset                    | Gemini API key; the worker runs the remote facts model steps only when it is set                                           |
+| `WILLY_GEMINI_API_TOKEN`                  | unset                    | Gemini API key; the worker offers Gemini models only when it is set                                                        |
 | `WILLY_GEMINI_RPM`, `WILLY_GEMINI_RPD`    | no limit                 | Gemini calls this worker starts at most per minute and per day (until midnight Pacific)                                    |
 | `WILLY_OPENAI_BASE_URL`                   | unset                    | Base URL of an OpenAI-compatible API such as `https://api.deepseek.com`; set together with the key                         |
 | `WILLY_OPENAI_API_TOKEN`                  | unset                    | API key of that endpoint; set together with the base URL                                                                   |

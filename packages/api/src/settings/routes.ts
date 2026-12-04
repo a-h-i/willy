@@ -167,7 +167,7 @@ export function settingsRoutes(db: Db, now: () => Date = () => new Date()) {
       if (models.some((m) => modelRequirement(m.provider, m.model) === null)) {
         return c.json({ error: "invalid_model" }, 400);
       }
-      return c.json(await putLlmSettings(db, patch), 200);
+      return c.json(await putLlmSettings(db, patch, now()), 200);
     })
 
     .openapi(getLeadsRoute, async (c) => c.json(await getLeadSettings(db), 200))

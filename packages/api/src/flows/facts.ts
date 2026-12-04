@@ -14,7 +14,7 @@ import {
   factsPrompt,
   keywordText,
   MAX_KEYWORDS,
-  modelCapability,
+  modelRequirement,
   type OrgData,
   type PageKind,
   RUN_DAYS,
@@ -22,26 +22,17 @@ import {
   type SearchTavilyResult,
   type Signal,
   type SiteMeta,
-  satisfies,
   signalKey,
   truncate,
   type WikidataLookupResult,
 } from "@willy/shared";
-import { and, asc, eq, inArray, isNull, lt, or, type SQL, sql } from "drizzle-orm";
-import {
-  companies,
-  companyPages,
-  flowResults,
-  flowRuns,
-  jobs,
-  signals,
-  workerSessions,
-  workers,
-} from "../db/schema";
+import { and, asc, eq, inArray, lt, or, type SQL, sql } from "drizzle-orm";
+import { companies, companyPages, flowResults, flowRuns, jobs, signals } from "../db/schema";
 import type { ApplyContext } from "../jobs/appliers";
 import type { DbOrTx, Tx } from "../jobs/queue";
 import { recordFactsFound } from "../metrics";
 import { getLlmSettings } from "../settings/repo";
+import { offeredWithinDay } from "../workers/offered";
 import { enqueueStep } from "./enqueue";
 import { canonical, countMerge, type StoredSignal, stampLanded, updateProvenance } from "./merge";
 import { loadResults } from "./results";
@@ -55,8 +46,6 @@ interface FactsCompany {
 
 type FactSignal = Extract<Signal, { type: FactKind }>;
 
-const GEMINI_CAPABILITY = "llm:gemini";
-const GEMINI_GRACE_MS = 86_400_000;
 const RUN_MS = RUN_DAYS * 86_400_000;
 const MAX_FINDINGS = 20;
 const MAX_LEADERS = 5;
@@ -273,7 +262,7 @@ async function queuePagesStep(
   const documents = await documentsFor(tx, company.id, "site");
   if (documents.length === 0) return;
   const { facts } = await getLlmSettings(tx);
-  const capability = modelCapability(facts.provider, facts.model);
+  const capability = modelRequirement(facts.provider, facts.model);
   if (capability === null) {
     ctx.logger.debug(
       { companyId: company.id, model: facts.model },
@@ -302,23 +291,7 @@ function extractPayload(
   };
 }
 
-/** True when a session of an unrevoked worker offering Gemini is live or ended within the last day. */
-async function geminiOffered(tx: Tx, now: Date): Promise<boolean> {
-  const since = new Date(now.getTime() - GEMINI_GRACE_MS);
-  const sessions = await tx
-    .select({ capabilities: workerSessions.capabilities })
-    .from(workerSessions)
-    .innerJoin(workers, eq(workers.id, workerSessions.workerId))
-    .where(
-      and(
-        isNull(workers.revokedAt),
-        sql`COALESCE(${workerSessions.endedAt}, ${workerSessions.expiresAt}) > ${since.toISOString()}::timestamptz`,
-      ),
-    );
-  return sessions.some((s) => satisfies([GEMINI_CAPABILITY], s.capabilities));
-}
-
-/** Queues the readers of the company's search pages once they are stored: the local model, and the remote one when set and a worker offered Gemini within the last day; only while a core kind is missing and a company search page has something to read. */
+/** Queues the readers of the company's search pages once they are stored: the local model, and the remote one when set and a worker offered its model within the last day; only while a core kind is missing and a company search page has something to read. */
 export async function queueSearchReaders(
   tx: Tx,
   company: { id: string; domain: string; name: string },
@@ -330,7 +303,7 @@ export async function queueSearchReaders(
   const documents = await documentsFor(tx, company.id, "search");
   if (documents.length === 0) return;
   const { facts, factsRemote } = await getLlmSettings(tx);
-  const local = modelCapability(facts.provider, facts.model);
+  const local = modelRequirement(facts.provider, facts.model);
   if (local === null) {
     ctx.logger.debug(
       { domain: company.domain, model: facts.model },
@@ -343,14 +316,19 @@ export async function queueSearchReaders(
       priority,
     });
   }
-  if (factsRemote && (await geminiOffered(tx, now))) {
+  if (!factsRemote) return;
+  const remote = modelRequirement(factsRemote.provider, factsRemote.model);
+  if (remote !== null && (await offeredWithinDay(tx, remote, now))) {
     const payload = extractPayload(company, factsRemote, documents);
-    await enqueueStep(tx, company, "search-gemini", "llm_extract", payload, now, {
-      requires: [GEMINI_CAPABILITY],
+    await enqueueStep(tx, company, "search-remote", "llm_extract", payload, now, {
+      requires: [remote],
       priority,
     });
-  } else if (factsRemote) {
-    ctx.logger.debug({ domain: company.domain }, "no worker offers gemini; search-gemini skipped");
+  } else {
+    ctx.logger.debug(
+      { domain: company.domain },
+      "no worker offers the remote facts model; search-remote skipped",
+    );
   }
 }
 

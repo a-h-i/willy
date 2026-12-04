@@ -193,7 +193,7 @@ function offered(output: unknown): number | null {
 
 async function readDocuments(
   c: FactsCase,
-  tier: "search-gemini" | "search-local" | "pages",
+  tier: "search-remote" | "search-local" | "pages",
   model: ExtractModel | null,
   deps: TierDeps,
 ): Promise<{ findings: Finding[]; rejected: number }> {

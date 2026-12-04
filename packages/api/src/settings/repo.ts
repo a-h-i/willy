@@ -6,7 +6,7 @@ import {
   type LlmSettings,
   type LlmSettingsPatch,
   LlmSettingsSchema,
-  modelCapability,
+  modelRequirement,
   type RankingWeights,
   RankingWeightsSchema,
   type ResolvedLlmSettings,
@@ -16,6 +16,7 @@ import type { Db } from "../db/client";
 import { jobs, settings } from "../db/schema";
 import type { DbOrTx } from "../jobs/queue";
 import { touch } from "../live/touch";
+import { offeredWithinDay } from "../workers/offered";
 
 const LLM_TASKS = "llmTasks";
 const RANKING_WEIGHTS = "rankingWeights";
@@ -54,34 +55,64 @@ export async function getLlmSettings(db: DbOrTx): Promise<ResolvedLlmSettings> {
   return resolveLlm(storedLlmSettings(await read(db, LLM_TASKS)));
 }
 
-/** Points the queued local facts model steps at the current facts model: their required capability and payload model; steps already on its capability are left alone. */
-export async function retargetFactsSteps(tx: DbOrTx): Promise<void> {
-  const { facts } = await getLlmSettings(tx);
-  const capability = modelCapability(facts.provider, facts.model);
-  if (capability === null) return;
-  const model = JSON.stringify({ provider: facts.provider, model: facts.model });
-  const retargeted = await tx
-    .update(jobs)
-    .set({
-      requires: sql`ARRAY(SELECT r FROM unnest(${jobs.requires}) AS r WHERE r NOT LIKE 'llm:%') || ${capability}::text`,
-      payload: sql`jsonb_set(${jobs.payload}, '{model}', (${jobs.payload}->'model') || ${model}::jsonb)`,
-    })
-    .where(
-      and(
-        eq(jobs.type, "llm_extract"),
-        eq(jobs.status, "queued"),
-        inArray(jobs.flowNode, ["pages", "search-local"]),
-        sql`NOT (${capability} = ANY(${jobs.requires}))`,
-      ),
-    )
-    .returning({ id: jobs.id });
-  if (retargeted.length > 0) touch(tx, { kind: "queue" });
+/** The `llm:` requirement swapped for `capability` and the payload model pointed at `model`. */
+function retarget(capability: string, model: { provider: string; model: string }) {
+  const json = JSON.stringify({ provider: model.provider, model: model.model });
+  return {
+    requires: sql`ARRAY(SELECT r FROM unnest(${jobs.requires}) AS r WHERE r NOT LIKE 'llm:%') || ${capability}::text`,
+    payload: sql`jsonb_set(${jobs.payload}, '{model}', (${jobs.payload}->'model') || ${json}::jsonb)`,
+  };
+}
+
+/** Queued `llm_extract` steps of these nodes whose requirements lack `capability`, or all of them when it is null. */
+const queuedSteps = (nodes: string[], capability: string | null) =>
+  and(
+    eq(jobs.type, "llm_extract"),
+    eq(jobs.status, "queued"),
+    inArray(jobs.flowNode, nodes),
+    capability === null ? undefined : sql`NOT (${capability} = ANY(${jobs.requires}))`,
+  );
+
+/** Points the queued facts model steps at the current facts models: the local steps at the facts model, the remote ones at the remote model, and ends the remote ones as skipped when it is unset or no worker offered it within the last day; steps already on their model are left alone. */
+export async function retargetFactsSteps(tx: DbOrTx, now: Date): Promise<void> {
+  const { facts, factsRemote } = await getLlmSettings(tx);
+  let retargeted = 0;
+  let ended = 0;
+  const local = modelRequirement(facts.provider, facts.model);
+  if (local !== null) {
+    const rows = await tx
+      .update(jobs)
+      .set(retarget(local, facts))
+      .where(queuedSteps(["pages", "search-local"], local))
+      .returning({ id: jobs.id });
+    retargeted += rows.length;
+  }
+  const remote = factsRemote && modelRequirement(factsRemote.provider, factsRemote.model);
+  const offered = remote ? await offeredWithinDay(tx, remote, now) : false;
+  if (factsRemote && remote && offered) {
+    const rows = await tx
+      .update(jobs)
+      .set(retarget(remote, factsRemote))
+      .where(queuedSteps(["search-remote"], remote))
+      .returning({ id: jobs.id });
+    retargeted += rows.length;
+  } else if (factsRemote === null || remote) {
+    const skipped = await tx
+      .update(jobs)
+      .set({ status: "done", result: null, updatedAt: now })
+      .where(queuedSteps(["search-remote"], null))
+      .returning({ id: jobs.id });
+    ended = skipped.length;
+  }
+  if (retargeted + ended > 0) touch(tx, { kind: "queue" });
+  if (ended > 0) touch(tx, { kind: "pipelines" });
 }
 
 /** Merges the patch's top-level keys into the stored LLM settings under the row lock, keeping an unset facts model when qualify leaves Ollama; returns the result. */
 export async function putLlmSettings(
   db: DbOrTx,
   patch: LlmSettingsPatch,
+  now = new Date(),
 ): Promise<ResolvedLlmSettings> {
   return db.transaction(async (tx) => {
     await tx
@@ -99,7 +130,7 @@ export async function putLlmSettings(
     const facts = keepFacts ? { facts: resolveLlm(stored).facts } : {};
     const merged = LlmSettingsSchema.parse({ ...stored, ...facts, ...patch });
     await write(tx, LLM_TASKS, merged);
-    await retargetFactsSteps(tx);
+    await retargetFactsSteps(tx, now);
     touch(tx, { kind: "settings" });
     return resolveLlm(merged);
   });

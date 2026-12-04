@@ -208,12 +208,27 @@ describe("settings routes", () => {
     await send("PUT", "/settings/llm", { factsRemote });
     for (const bad of [
       { provider: "gemini", model: "Bad Model!" },
+      { provider: "openai", model: "DeepSeek-V3" },
       { provider: "gemini", model: "" },
-      { provider: "ollama", model: "qwen3:8b" },
     ]) {
       expect((await send("PUT", "/settings/llm", { factsRemote: bad })).status).toBe(400);
     }
+    const res = await send("PUT", "/settings/llm", {
+      factsRemote: { provider: "gemini", model: "Bad Model!" },
+    });
+    expect(((await res.json()) as { error: string }).error).toBe("invalid_model");
     expect((await llm()).factsRemote).toEqual(factsRemote);
+  });
+
+  test("an OpenAI-compatible or Ollama remote facts model is saved and read back", async () => {
+    for (const factsRemote of [
+      { provider: "openai" as const, model: "deepseek-flash" },
+      { provider: "ollama" as const, model: "qwen3:8b" },
+    ]) {
+      const res = await send("PUT", "/settings/llm", { factsRemote });
+      expect(res.status).toBe(200);
+      expect((await llm()).factsRemote).toEqual(factsRemote);
+    }
   });
 
   test("an invalid facts model is refused with invalid_model", async () => {

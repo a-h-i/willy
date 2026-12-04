@@ -39,7 +39,7 @@ export const FactKindSchema = z.enum(["team_size", "headquarters", "founded", "l
 export type FactKind = z.infer<typeof FactKindSchema>;
 
 export const FactsProviderNameSchema = z.enum([
-  "search-gemini",
+  "search-remote",
   "search-local",
   "wikidata",
   "site",

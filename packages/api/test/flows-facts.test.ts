@@ -1318,7 +1318,7 @@ describe("facts flow: the search readers", () => {
     const wanted = (await readerJobs()).find((j) => j.flowNode === node);
     const job = claimed.find((j) => j.id === wanted?.id);
     if (!job) throw new Error(`${node} not claimed`);
-    const provider = node === "search-gemini" ? REMOTE : { provider: "ollama", model: "qwen3:32b" };
+    const provider = node === "search-remote" ? REMOTE : { provider: "ollama", model: "qwen3:32b" };
     expect(await completeJob(db, job, { output: answer, ...provider }, { now })).toBe("ok");
     await drainReevaluations(db, now);
     return job.id;
@@ -1377,19 +1377,19 @@ describe("facts flow: the search readers", () => {
     await db.update(jobs).set({ priority: -1 }).where(eq(jobs.type, "search_tavily"));
     await completeSearch([forty], at(1));
     const steps = await readerJobs();
-    expect(steps.map((s) => s.flowNode).sort()).toEqual(["search-gemini", "search-local"]);
+    expect(steps.map((s) => s.flowNode).sort()).toEqual(["search-local", "search-remote"]);
     expect(steps.map((s) => s.priority)).toEqual([-1, -1]);
   });
 
-  test("with a remote facts model set and a worker offering Gemini it also queues the gemini reader requiring llm:gemini", async () => {
+  test("with a remote facts model set and a worker offering Gemini it also queues the remote reader requiring llm:gemini", async () => {
     await putLlmSettings(db, { factsRemote: REMOTE });
     await geminiWorkerOnline();
     await startRun();
     await completeSearch([forty, fortyFive], at(1));
 
     const steps = await readerJobs();
-    expect(steps.map((s) => s.flowNode).sort()).toEqual(["search-gemini", "search-local"]);
-    const gemini = steps.find((s) => s.flowNode === "search-gemini");
+    expect(steps.map((s) => s.flowNode).sort()).toEqual(["search-local", "search-remote"]);
+    const gemini = steps.find((s) => s.flowNode === "search-remote");
     expect(gemini?.requires).toContain("llm:gemini");
     expect(gemini?.requires.some((r) => r.startsWith("llm:ollama"))).toBe(false);
     const payload = JOBS.llm_extract.payload.parse(gemini?.payload);
@@ -1401,11 +1401,11 @@ describe("facts flow: the search readers", () => {
     expect(payload.documents.map((d) => d.url)).toEqual([forty.url, fortyFive.url]);
   });
 
-  test("the default remote model queues the gemini reader once a worker offers Gemini", async () => {
+  test("the default remote model queues the remote reader once a worker offers Gemini", async () => {
     await geminiWorkerOnline();
     await startRun();
     await completeSearch([forty], at(1));
-    const gemini = (await readerJobs()).find((s) => s.flowNode === "search-gemini");
+    const gemini = (await readerJobs()).find((s) => s.flowNode === "search-remote");
     expect(JOBS.llm_extract.payload.parse(gemini?.payload).model).toMatchObject({
       provider: "gemini",
       model: "gemini-3.5-flash-lite",
@@ -1418,6 +1418,77 @@ describe("facts flow: the search readers", () => {
     await startRun();
     await completeSearch([forty], at(1));
     expect((await readerJobs()).map((s) => s.flowNode)).toEqual(["search-local"]);
+  });
+
+  const FLASH = { provider: "openai" as const, model: "deepseek-flash" };
+  const FLASH_CAP = "llm:openai:deepseek-flash";
+  const PRO_CAP = "llm:openai:deepseek-v4-pro";
+
+  /** A live session of another worker offering these capabilities. */
+  async function remoteWorkerOnline(capabilities: string[]) {
+    const other = (await createWorkerToken(db, "remote-worker")).id;
+    await sessionFor(db, other, capabilities, { now: at(1) });
+  }
+
+  test("with an OpenAI-compatible remote model and a worker offering it the remote reader is queued requiring that model", async () => {
+    await putLlmSettings(db, { factsRemote: FLASH });
+    await remoteWorkerOnline([FLASH_CAP]);
+    await startRun();
+    await completeSearch([forty], at(1));
+
+    const steps = await readerJobs();
+    expect(steps.map((s) => s.flowNode).sort()).toEqual(["search-local", "search-remote"]);
+    const remote = steps.find((s) => s.flowNode === "search-remote");
+    expect(remote?.requires).toContain(FLASH_CAP);
+    expect(remote?.requires).not.toContain("llm:gemini");
+    expect(JOBS.llm_extract.payload.parse(remote?.payload).model).toEqual({
+      ...FLASH,
+      options: { temperature: 0, numCtx: 16384 },
+    });
+  });
+
+  test("a worker offering only another OpenAI-compatible model does not get the remote reader queued", async () => {
+    await putLlmSettings(db, { factsRemote: FLASH });
+    await remoteWorkerOnline([PRO_CAP]);
+    await startRun();
+    await completeSearch([forty], at(1));
+    expect((await readerJobs()).map((s) => s.flowNode)).toEqual(["search-local"]);
+  });
+
+  test("saving another remote model points queued search-remote steps at it", async () => {
+    await putLlmSettings(db, { factsRemote: FLASH });
+    await remoteWorkerOnline([FLASH_CAP, PRO_CAP]);
+    await startRun();
+    await completeSearch([forty], at(1));
+    const queued = (await readerJobs()).find((s) => s.flowNode === "search-remote");
+    const [leased] = await db
+      .insert(jobs)
+      .values({
+        ...(queued as NonNullable<typeof queued>),
+        id: undefined,
+        status: "leased",
+        idempotencyKey: "leased-remote",
+      })
+      .returning();
+
+    await putLlmSettings(
+      db,
+      { factsRemote: { provider: "openai", model: "deepseek-v4-pro" } },
+      at(1),
+    );
+
+    const after = await readerJobs();
+    const moved = after.find((s) => s.id === queued?.id);
+    expect(moved?.status).toBe("queued");
+    expect(moved?.requires).toContain(PRO_CAP);
+    expect(moved?.requires).not.toContain(FLASH_CAP);
+    expect(moved?.requires).toContain("job:llm_extract");
+    expect(JOBS.llm_extract.payload.parse(moved?.payload).model).toEqual({
+      provider: "openai",
+      model: "deepseek-v4-pro",
+      options: { temperature: 0, numCtx: 16384 },
+    });
+    expect(after.find((s) => s.id === leased?.id)).toEqual(leased as NonNullable<typeof leased>);
   });
 
   describe("a change of the local facts model", () => {
@@ -1490,7 +1561,7 @@ describe("facts flow: the search readers", () => {
 
   test("a Gemini session that ended within a day still counts, one that ended earlier does not", async () => {
     for (const [hours, nodes] of [
-      [1, ["search-gemini", "search-local"]],
+      [1, ["search-local", "search-remote"]],
       [25, ["search-local"]],
     ] as const) {
       await resetDb(db);
@@ -1505,7 +1576,7 @@ describe("facts flow: the search readers", () => {
     }
   });
 
-  test("an explicit null keeps the gemini reader off even with a Gemini worker", async () => {
+  test("an explicit null keeps the remote reader off even with a Gemini worker", async () => {
     await geminiWorkerOnline();
     await putLlmSettings(db, { factsRemote: null });
     await startRun();
@@ -1513,7 +1584,7 @@ describe("facts flow: the search readers", () => {
     expect((await readerJobs()).map((s) => s.flowNode)).toEqual(["search-local"]);
   });
 
-  test("clearing the remote facts model stops the gemini reader from being queued", async () => {
+  test("clearing the remote facts model stops the remote reader from being queued", async () => {
     await geminiWorkerOnline();
     await putLlmSettings(db, { factsRemote: REMOTE });
     await putLlmSettings(db, { factsRemote: null });
@@ -1537,7 +1608,7 @@ describe("facts flow: the search readers", () => {
     expect(await readerJobs()).toEqual([]);
   });
 
-  test("the gemini reader's value wins over the local reader's and over wikidata's, whatever order they land in", async () => {
+  test("the remote reader's value wins over the local reader's and over wikidata's, whatever order they land in", async () => {
     for (const order of [
       ["local", "wikidata", "gemini"],
       ["gemini", "wikidata", "local"],
@@ -1558,7 +1629,7 @@ describe("facts flow: the search readers", () => {
           ),
         gemini: () =>
           completeReader(
-            "search-gemini",
+            "search-remote",
             ["llm:gemini"],
             answerOf(45, "d2", "About 45 people work"),
             at(2),
@@ -1571,7 +1642,7 @@ describe("facts flow: the search readers", () => {
     }
   });
 
-  test("a gemini step nobody serves leaves the other tiers' facts in place", async () => {
+  test("a remote step nobody serves leaves the other tiers' facts in place", async () => {
     await putLlmSettings(db, { factsRemote: REMOTE });
     await geminiWorkerOnline();
     const loman = await startRun();
@@ -1584,7 +1655,7 @@ describe("facts flow: the search readers", () => {
     );
 
     expect(await keysOf(loman.id)).toContain("team_size:40");
-    const gemini = (await readerJobs()).find((s) => s.flowNode === "search-gemini");
+    const gemini = (await readerJobs()).find((s) => s.flowNode === "search-remote");
     expect(gemini?.status).toBe("queued");
   });
 });

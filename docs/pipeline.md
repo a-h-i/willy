@@ -86,18 +86,19 @@ Each company gets a run of steps that collect its facts (team size, headquarters
 
 ### Facts steps
 
-Facts merge by precedence, best first: Gemini search, local-model search, Wikidata, the site's own structured data, the local model reading the site's pages. A kind a later run does not find keeps its stored value.
+Facts merge by precedence, best first: remote-model search, local-model search, Wikidata, the site's own structured data, the local model reading the site's pages. A kind a later run does not find keeps its stored value.
 
-| Step            | What it does                                                                                                      | Needs                                |
-| --------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
-| `site`          | Reads the organization data (JSON-LD) the pages step found on the company's own pages                             | No key                               |
-| `wikidata`      | Looks the company up on Wikidata by its website                                                                   | No key                               |
-| `search`        | A Tavily web search for the company, stored as pages                                                              | `WILLY_TAVILY_API_TOKEN` on a worker |
-| `pages`         | The local model (Settings, Ranking and LLM, Facts model, an Ollama model) reads the pages for facts still missing | An Ollama model                      |
-| `search-local`  | The local model reads the search pages for facts still missing                                                    | `search` pages                       |
-| `search-gemini` | A Gemini model (`gemini-3.5-flash-lite` unless changed under Remote facts model) reads the search pages           | `WILLY_GEMINI_API_TOKEN` on a worker |
+| Step            | What it does                                                                                                      | Needs                                                                                                       |
+| --------------- | ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `site`          | Reads the organization data (JSON-LD) the pages step found on the company's own pages                             | No key                                                                                                      |
+| `wikidata`      | Looks the company up on Wikidata by its website                                                                   | No key                                                                                                      |
+| `search`        | A Tavily web search for the company, stored as pages                                                              | `WILLY_TAVILY_API_TOKEN` on a worker                                                                        |
+| `pages`         | The local model (Settings, Ranking and LLM, Facts model, an Ollama model) reads the pages for facts still missing | An Ollama model                                                                                             |
+| `search-local`  | The local model reads the search pages for facts still missing                                                    | `search` pages                                                                                              |
+| `search-remote` | The remote facts model (Settings, Ranking and LLM; `gemini-3.5-flash-lite` unless changed) reads the search pages | A worker offering that model (`WILLY_GEMINI_API_TOKEN`, or `WILLY_OPENAI_*` for an OpenAI-compatible model) |
 
-- The remote facts model is on by default and queued once a worker has `WILLY_GEMINI_API_TOKEN`. Clear the setting to turn it off.
+- The remote facts model is on by default and queued once a worker offered the chosen model within the last day. Clear the setting to turn it off.
+- Changing it points queued remote steps at the new model, or ends them when no worker offered that model within the last day; clearing it ends them.
 - A model step is ended at claim, without a model call, when the other steps already filled every core fact.
 - A model answer is kept only when its quotes appear in the page it cites.
 

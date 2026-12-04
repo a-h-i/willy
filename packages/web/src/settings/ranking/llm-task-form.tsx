@@ -6,6 +6,7 @@ import {
   LlmSettingsPatchSchema,
   type LlmStatus,
   modelCapability,
+  modelRequirement,
   type ResolvedLlmSettings,
 } from "@willy/shared";
 import { type SubmitEvent, useState } from "react";
@@ -230,12 +231,16 @@ function FactsModelFields({
         <TextInput value={model} onChange={(e) => setModel(e.target.value)} />
       </Field>
       <FormErrors lines={problems.lines} attempt={problems.attempt} />
-      <FormActions status={saved ? "Saved; applies to facts steps queued from now on" : undefined}>
+      <FormActions status={saved ? "Saved; queued facts steps move to it" : undefined}>
         <Button type="submit">Save facts model</Button>
       </FormActions>
     </Form>
   );
 }
+
+const MOVED_REMOTE =
+  "Saved; queued remote facts steps move to it, or end when no worker offered it today";
+const ENDED_REMOTE = "Saved; queued remote facts steps end";
 
 function FactsRemoteFields({
   initial,
@@ -248,20 +253,23 @@ function FactsRemoteFields({
   const queryClient = useQueryClient();
   const [model, setModel] = useState(initial.factsRemote?.model ?? "");
   const problems = useProblems(["factsRemote.model"]);
-  const [saved, setSaved] = useState(false);
+  const [saved, setSaved] = useState<string>();
   const { markSaved } = useUnsaved(model, onUnsavedChange);
 
   const save = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     return guarded(
       async () => {
-        setSaved(false);
+        setSaved(undefined);
         const name = model.trim();
         const parsed = name
           ? FactsRemoteSettingSchema.safeParse({ provider: "gemini", model: name })
           : null;
-        if (parsed && !parsed.success)
-          return problems.fieldError("factsRemote.model", "That is not a valid model name.");
+        const invalid = () =>
+          problems.fieldError("factsRemote.model", "That is not a valid model name.");
+        if (parsed && !parsed.success) return invalid();
+        if (parsed && modelRequirement(parsed.data.provider, parsed.data.model) === null)
+          return invalid();
         const res = await client.settings.llm.$put({
           json: { factsRemote: parsed ? parsed.data : null },
         });
@@ -271,7 +279,7 @@ function FactsRemoteFields({
           return problems.reject("Could not save the remote facts model.");
         }
         problems.clear();
-        setSaved(true);
+        setSaved(parsed ? MOVED_REMOTE : ENDED_REMOTE);
         markSaved();
         await queryClient.invalidateQueries({ queryKey: ["settings", "llm"] });
       },
@@ -286,7 +294,7 @@ function FactsRemoteFields({
         <TextInput value={model} onChange={(e) => setModel(e.target.value)} />
       </Field>
       <FormErrors lines={problems.lines} attempt={problems.attempt} />
-      <FormActions status={saved ? "Saved; applies to facts steps queued from now on" : undefined}>
+      <FormActions status={saved}>
         <Button type="submit">Save remote facts model</Button>
       </FormActions>
     </Form>

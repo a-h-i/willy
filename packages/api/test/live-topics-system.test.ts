@@ -178,7 +178,7 @@ describe("jobs", () => {
       runAfter: t,
       updatedAt: t,
     });
-    await retargetFactsSteps(db);
+    await retargetFactsSteps(db, t);
     expect(subjects()).toEqual(["refresh.queue"]);
   });
 });

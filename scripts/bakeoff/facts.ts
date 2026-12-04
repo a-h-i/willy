@@ -23,8 +23,8 @@ const { out, values } = parse(["tier", "provider", "model", "label"], ["tier", "
 const tier = FactsProviderNameSchema.parse(values.tier);
 const label = String(values.label);
 if (!/^[a-z0-9][a-z0-9._-]*$/i.test(label)) throw new Error("--label must be a plain file name");
-const needsModel = tier === "search-gemini" || tier === "search-local" || tier === "pages";
-const provider = (values.provider ?? (tier === "search-gemini" ? "gemini" : "ollama")) as string;
+const needsModel = tier === "search-remote" || tier === "search-local" || tier === "pages";
+const provider = (values.provider ?? (tier === "search-remote" ? "gemini" : "ollama")) as string;
 if (provider !== "ollama" && provider !== "gemini")
   throw new Error("--provider is ollama or gemini");
 if (needsModel && !values.model) throw new Error(`--model is required for the ${tier} tier`);
@@ -66,7 +66,7 @@ if (model?.provider === "gemini") {
 }
 
 let cases = JSON.parse(await Bun.file(join(out, "facts-companies.json")).text()) as FactsCase[];
-if (tier === "search-gemini" || tier === "search-local") {
+if (tier === "search-remote" || tier === "search-local") {
   const frozen = JSON.parse(await Bun.file(join(out, "facts-search.json")).text()) as {
     domain: string;
     results: SearchTavilyResult["results"];
@@ -79,7 +79,7 @@ if (tier === "search-gemini" || tier === "search-local") {
 }
 if (tier === "site") cases = cases.filter((c) => c.hasSiteData !== false);
 if (tier === "pages") cases = cases.filter((c) => c.siteDocuments.length > 0);
-if (tier === "search-gemini" || tier === "search-local") {
+if (tier === "search-remote" || tier === "search-local") {
   cases = cases.filter((c) => c.searchDocuments.length > 0);
 }
 console.log(`${cases.length} companies to run`);
