@@ -1,4 +1,10 @@
-import type { EnrichStep, Signal, SignalStrength } from "@willy/shared";
+import {
+  type EnrichStep,
+  judgeSecurityHeaders,
+  type Signal,
+  type SignalStrength,
+} from "@willy/shared";
+import type { TlsWeakness } from "../../net/tls-probe";
 import type { HttpxResult } from "../../tools/httpx";
 import {
   firstMatch,
@@ -106,6 +112,12 @@ export const answeringHost = (r: HttpxResult): string | null => {
 export const underDomain = (host: string, domain: string) =>
   host === domain || host.endsWith(`.${domain}`);
 
+export const APP_HOST_LABELS = ["app", "dashboard", "console", "portal"] as const;
+
+/** Whether `host` is one of the fixed app hosts of `domain`. */
+export const isAppHost = (host: string, domain: string): boolean =>
+  APP_HOST_LABELS.some((label) => host === `${label}.${domain}`);
+
 export const hostingSignals = (
   r: HttpxResult,
   stamp: ReturnType<typeof stamper>,
@@ -120,3 +132,89 @@ export const hostingSignals = (
     value: { provider: h.provider, host },
   }));
 };
+
+/** Network modules of the steps that judge a host's headers and TLS. */
+export interface HostDeps {
+  tlsProbe: (host: string, signal: AbortSignal) => Promise<TlsWeakness[]>;
+}
+
+/** httpx's header object as HTTP header names; repeated headers joined with ", ", other values dropped. */
+export function headersOf(header: HttpxResult["header"]): Record<string, string> | undefined {
+  if (!header || typeof header !== "object" || Array.isArray(header)) return undefined;
+  const headers: Record<string, string> = {};
+  for (const [name, value] of Object.entries(header)) {
+    const joined =
+      typeof value === "string"
+        ? value
+        : Array.isArray(value)
+          ? value.filter((v): v is string => typeof v === "string").join(", ")
+          : undefined;
+    if (joined !== undefined) headers[name.toLowerCase().replaceAll("_", "-")] = joined;
+  }
+  return headers;
+}
+
+type TlsHostValue = Extract<Signal, { type: "tls_host" }>["value"];
+const PROTOCOLS: Record<string, string> = {
+  tls10: "tls1.0",
+  tls11: "tls1.1",
+  tls12: "tls1.2",
+  tls13: "tls1.3",
+};
+
+/** A host's TLS protocol and certificate expiry; expiry only when `not_after` parses. */
+export function tlsHostValue(
+  host: string,
+  tls: NonNullable<HttpxResult["tls"]>,
+  observedAt: Date,
+  weaknesses: TlsWeakness[],
+): TlsHostValue {
+  const raw = tls.tls_version ?? "";
+  const key = raw.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const parsed = Date.parse(tls.not_after ?? "");
+  return {
+    host,
+    protocol: PROTOCOLS[key] ?? raw,
+    ...(Number.isFinite(parsed)
+      ? {
+          notAfter: new Date(parsed).toISOString(),
+          daysLeft: Math.floor((parsed - observedAt.getTime()) / 86_400_000),
+        }
+      : {}),
+    weaknesses,
+  };
+}
+
+const JUDGED_STATUS = (status: number | null | undefined) =>
+  status != null && ((status >= 200 && status < 300) || status === 401);
+
+/** security_headers for a real answer and tls_host for a final https connection, both for `host`. */
+export async function securitySignals(
+  r: HttpxResult,
+  host: string,
+  stamp: ReturnType<typeof stamper>,
+  deps: HostDeps,
+  signal: AbortSignal,
+  observedAt: Date,
+): Promise<Signal[]> {
+  const url = r.final_url ?? r.url;
+  const https = url.toLowerCase().startsWith("https:");
+  const signals: Signal[] = [];
+  const headers = headersOf(r.header);
+  if (headers && JUDGED_STATUS(r.status_code)) {
+    signals.push({
+      type: "security_headers",
+      ...stamp(url, "strong"),
+      value: judgeSecurityHeaders({ host, https, headers }),
+    });
+  }
+  if (https && r.tls) {
+    const weaknesses = await deps.tlsProbe(host, signal).catch(() => []);
+    signals.push({
+      type: "tls_host",
+      ...stamp(url, "strong"),
+      value: tlsHostValue(host, r.tls, observedAt, weaknesses),
+    });
+  }
+  return signals;
+}

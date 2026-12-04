@@ -1,8 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { JOBS, type Signal } from "@willy/shared";
+import { JOBS, judgeSecurityHeaders, type Signal } from "@willy/shared";
+import type { TlsWeakness } from "../src/net/tls-probe";
+import type { HostDeps } from "../src/plugins/enrich/common";
 import { type DnsDeps, enrichDnsWith } from "../src/plugins/enrich/dns";
-import { enrichHttp } from "../src/plugins/enrich/http";
-import { enrichSubdomains, pickHosts } from "../src/plugins/enrich/subdomains";
+import { enrichHttp, enrichHttpWith } from "../src/plugins/enrich/http";
+import {
+  enrichSubdomains,
+  enrichSubdomainsWith,
+  pickHosts,
+} from "../src/plugins/enrich/subdomains";
 import type { ToolRunner } from "../src/tools/ctx";
 import { dmarcRecords } from "../src/tools/dnsx";
 import { runTool } from "../src/tools/spawn";
@@ -34,6 +40,24 @@ const dnsWith = (deps: Partial<DnsDeps> = {}) =>
 const line = (o: object) => JSON.stringify(o);
 const apexLine = (txt: string[]) => line({ host: "acme.example", txt });
 const emailAuth = (out: { signals: Signal[] }) => ofType(out.signals, "email_auth");
+
+/** Network modules of the http and subdomains steps, with a TLS probe finding nothing. */
+const hostDeps = (over: Partial<HostDeps> = {}): HostDeps => ({
+  tlsProbe: async () => [],
+  ...over,
+});
+
+/** A TLS probe that records the hosts it was asked about and answers `found`. */
+function recordingProbe(found: TlsWeakness[] = []) {
+  const hosts: string[] = [];
+  const tlsProbe = async (host: string) => {
+    hosts.push(host);
+    return found;
+  };
+  return { hosts, tlsProbe };
+}
+
+const DAY_MS = 86_400_000;
 
 describe("dns", () => {
   test("dnsx output maps to mx, txt vendor and dns host signals", async () => {
@@ -337,7 +361,7 @@ describe("http", () => {
   test("httpx output maps to hosting, cdn, tls and tech signals and final url", async () => {
     const calls: { cmd: string; args: string[]; stdin?: string }[] = [];
     const ctx = fake({ httpx: await fixture("httpx.jsonl") }, calls);
-    const out = await enrichHttp({ domain: "acme.example" }, ctx);
+    const out = await enrichHttpWith(hostDeps())({ domain: "acme.example" }, ctx);
     expect(JOBS.enrich_http.result.safeParse(out).success).toBe(true);
     expect(out.finalUrl).toBe("https://app.acme.example/home");
     expect(calls[0]?.args).toContain("-tech-detect");
@@ -375,7 +399,7 @@ describe("http", () => {
       final_url: "https://www.acme.example/",
       header: { x_vercel_id: "fra1::abcde-1" },
     });
-    const out = await enrichHttp({ domain: "acme.example" }, fake({ httpx: line }));
+    const out = await enrichHttpWith(hostDeps())({ domain: "acme.example" }, fake({ httpx: line }));
     expect(ofType(out.signals, "hosting").map((s) => s.value)).toEqual([
       { provider: "Vercel", host: "www.acme.example" },
     ]);
@@ -387,12 +411,12 @@ describe("http", () => {
       final_url: "https://acme.notion.site/",
       header: { x_vercel_id: "fra1::abcde-1" },
     });
-    const out = await enrichHttp({ domain: "acme.example" }, fake({ httpx: line }));
+    const out = await enrichHttpWith(hostDeps())({ domain: "acme.example" }, fake({ httpx: line }));
     expect(ofType(out.signals, "hosting")).toEqual([]);
   });
 
   test("a hosting header signal carries the header line", async () => {
-    const out = await enrichHttp(
+    const out = await enrichHttpWith(hostDeps())(
       { domain: "acme.example" },
       fake({ httpx: await fixture("httpx.jsonl") }),
     );
@@ -402,7 +426,7 @@ describe("http", () => {
   test("an http-only site is probed by bare host and reports its http url with ip-owner hosting", async () => {
     const calls: { cmd: string; args: string[]; stdin?: string }[] = [];
     const ctx = fake({ httpx: await fixture("httpx-http-only.jsonl") }, calls);
-    const out = await enrichHttp({ domain: "Plain.example" }, ctx);
+    const out = await enrichHttpWith(hostDeps())({ domain: "Plain.example" }, ctx);
     expect(calls[0]?.stdin).toBe("plain.example\n");
     expect(out.finalUrl).toBe("http://plain.example");
     expect(ofType(out.signals, "hosting")).toMatchObject([
@@ -413,8 +437,193 @@ describe("http", () => {
 
   test("an unreachable site gives no signals and no final url", async () => {
     const failed = JSON.stringify({ url: "https://down.example", failed: true });
-    const out = await enrichHttp({ domain: "down.example" }, fake({ httpx: failed }));
+    const out = await enrichHttpWith(hostDeps())(
+      { domain: "down.example" },
+      fake({ httpx: failed }),
+    );
     expect(out).toEqual({ signals: [], finalUrl: null });
+  });
+
+  const HOME_HEADERS = {
+    strict_transport_security: "max-age=31536000; includeSubDomains",
+    x_frame_options: "DENY",
+    x_content_type_options: "nosniff",
+    set_cookie: ["sid=abc; Path=/; Secure; HttpOnly; SameSite=Lax", "theme=dark; Path=/"],
+    server: "nginx",
+  };
+  const certFor = (days: number) => ({
+    issuer_org: ["Example Trust"],
+    tls_version: "tls13",
+    not_after: new Date(Date.now() + days * DAY_MS + 3_600_000).toISOString(),
+  });
+  const homeLine = (over: object = {}) =>
+    JSON.stringify({
+      url: "https://acme.example",
+      final_url: "https://acme.example/",
+      status_code: 200,
+      header: HOME_HEADERS,
+      tls: certFor(41),
+      ...over,
+    });
+
+  test("the home page gives security_headers and tls_host for its answering host", async () => {
+    const probe = recordingProbe(["tls:legacy-1.1"]);
+    const tls = certFor(41);
+    const out = await enrichHttpWith(hostDeps({ tlsProbe: probe.tlsProbe }))(
+      { domain: "acme.example" },
+      fake({ httpx: homeLine({ tls }) }),
+    );
+    expect(JOBS.enrich_http.result.safeParse(out).success).toBe(true);
+    const headers = ofType(out.signals, "security_headers");
+    expect(headers.map((s) => s.value)).toEqual([
+      judgeSecurityHeaders({
+        host: "acme.example",
+        https: true,
+        headers: {
+          "strict-transport-security": "max-age=31536000; includeSubDomains",
+          "x-frame-options": "DENY",
+          "x-content-type-options": "nosniff",
+          "set-cookie": "sid=abc; Path=/; Secure; HttpOnly; SameSite=Lax, theme=dark; Path=/",
+          server: "nginx",
+        },
+      }),
+    ]);
+    expect(headers[0]?.value.cookies).toBe(2);
+    expect(headers[0]).toMatchObject({
+      step: "http",
+      strength: "strong",
+      url: "https://acme.example/",
+    });
+    const hosts = ofType(out.signals, "tls_host");
+    expect(hosts.map((s) => s.value)).toEqual([
+      {
+        host: "acme.example",
+        protocol: "tls1.3",
+        notAfter: tls.not_after,
+        daysLeft: 41,
+        weaknesses: ["tls:legacy-1.1"],
+      },
+    ]);
+    expect(hosts[0]).toMatchObject({
+      step: "http",
+      strength: "strong",
+      url: "https://acme.example/",
+    });
+    expect(probe.hosts).toEqual(["acme.example"]);
+  });
+
+  test("httpx's joined Set-Cookie string with Expires dates counts each cookie", async () => {
+    const setCookie =
+      "sid=abc; Expires=Thu, 01 Jan 2027 00:00:00 GMT; Path=/; Secure; HttpOnly, theme=dark; Expires=Fri, 02 Jan 2027 00:00:00 GMT; Path=/";
+    const out = await enrichHttpWith(hostDeps())(
+      { domain: "acme.example" },
+      fake({ httpx: homeLine({ header: { ...HOME_HEADERS, set_cookie: setCookie } }) }),
+    );
+    const value = ofType(out.signals, "security_headers")[0]?.value;
+    expect(value?.cookies).toBe(2);
+    expect(value?.weaknesses).toContain("cookie:no-secure");
+    expect(value?.weaknesses).not.toContain("cookie:no-httponly");
+    expect(value?.weak).toContain("cookies");
+  });
+
+  test("a 401 is judged; 403, 429 and 503 answers and a line without header give no security_headers", async () => {
+    const run = (line: string) =>
+      enrichHttpWith(hostDeps())({ domain: "acme.example" }, fake({ httpx: line }));
+    expect(
+      ofType((await run(homeLine({ status_code: 401 }))).signals, "security_headers"),
+    ).toHaveLength(1);
+    for (const status of [403, 429, 503]) {
+      const out = await run(homeLine({ status_code: status }));
+      expect(ofType(out.signals, "security_headers")).toEqual([]);
+      expect(ofType(out.signals, "tls_host")).toHaveLength(1);
+    }
+    const bare = await run(homeLine({ header: undefined }));
+    expect(ofType(bare.signals, "security_headers")).toEqual([]);
+    expect(ofType(bare.signals, "tls_host")).toHaveLength(1);
+  });
+
+  test("an expired certificate has negative daysLeft", async () => {
+    const out = await enrichHttpWith(hostDeps())(
+      { domain: "acme.example" },
+      fake({ httpx: homeLine({ tls: certFor(-3) }) }),
+    );
+    expect(ofType(out.signals, "tls_host")[0]?.value.daysLeft).toBe(-3);
+  });
+
+  test("an unparsable or missing not_after leaves notAfter and daysLeft out and keeps the step's signals", async () => {
+    for (const tls of [
+      { tls_version: "tls13" },
+      { tls_version: "tls13", not_after: "not a date" },
+    ]) {
+      const out = await enrichHttpWith(hostDeps({ tlsProbe: async () => ["tls:3des"] }))(
+        { domain: "acme.example" },
+        fake({
+          httpx: homeLine({
+            tls,
+            header: { ...HOME_HEADERS, x_vercel_id: "fra1::a" },
+            tech: ["Nginx:1.24.0"],
+          }),
+        }),
+      );
+      expect(JOBS.enrich_http.result.safeParse(out).success).toBe(true);
+      expect(ofType(out.signals, "tls_host").map((s) => s.value)).toEqual([
+        { host: "acme.example", protocol: "tls1.3", weaknesses: ["tls:3des"] },
+      ]);
+      expect(ofType(out.signals, "hosting")).toHaveLength(1);
+      expect(ofType(out.signals, "tech")).toHaveLength(1);
+      expect(ofType(out.signals, "security_headers")).toHaveLength(1);
+    }
+  });
+
+  test("a home page ending on http gets no tls_host and no handshake; its headers are judged with https false", async () => {
+    const probe = recordingProbe(["tls:3des"]);
+    const out = await enrichHttpWith(hostDeps({ tlsProbe: probe.tlsProbe }))(
+      { domain: "acme.example" },
+      fake({ httpx: homeLine({ final_url: "http://acme.example/" }) }),
+    );
+    expect(ofType(out.signals, "tls_host")).toEqual([]);
+    expect(probe.hosts).toEqual([]);
+    expect(ofType(out.signals, "security_headers").map((s) => s.value.https)).toEqual([false]);
+  });
+
+  test("a home page answering off the domain gets neither signal", async () => {
+    const probe = recordingProbe();
+    const out = await enrichHttpWith(hostDeps({ tlsProbe: probe.tlsProbe }))(
+      { domain: "acme.example" },
+      fake({ httpx: homeLine({ final_url: "https://other.example/" }) }),
+    );
+    expect(ofType(out.signals, "security_headers")).toEqual([]);
+    expect(ofType(out.signals, "tls_host")).toEqual([]);
+    expect(probe.hosts).toEqual([]);
+  });
+
+  test("a home page answering on an app host is left to the subdomains step", async () => {
+    const probe = recordingProbe();
+    const out = await enrichHttpWith(hostDeps({ tlsProbe: probe.tlsProbe }))(
+      { domain: "acme.example" },
+      fake({ httpx: await fixture("httpx.jsonl") }),
+    );
+    expect(ofType(out.signals, "security_headers")).toEqual([]);
+    expect(ofType(out.signals, "tls_host")).toEqual([]);
+    expect(probe.hosts).toEqual([]);
+  });
+
+  test("a line without tls gets no tls_host", async () => {
+    const probe = recordingProbe();
+    const out = await enrichHttpWith(hostDeps({ tlsProbe: probe.tlsProbe }))(
+      { domain: "acme.example" },
+      fake({ httpx: homeLine({ tls: undefined }) }),
+    );
+    expect(ofType(out.signals, "tls_host")).toEqual([]);
+    expect(probe.hosts).toEqual([]);
+    expect(ofType(out.signals, "security_headers")).toHaveLength(1);
+  });
+
+  test("a failed handshake probe leaves the weaknesses empty", async () => {
+    const out = await enrichHttpWith(
+      hostDeps({ tlsProbe: () => Promise.reject(new Error("socket hang up")) }),
+    )({ domain: "acme.example" }, fake({ httpx: homeLine() }));
+    expect(ofType(out.signals, "tls_host").map((s) => s.value.weaknesses)).toEqual([[]]);
   });
 });
 
@@ -438,7 +647,7 @@ describe("subdomains", () => {
       },
       calls,
     );
-    const out = await enrichSubdomains({ domain: "acme.example" }, ctx);
+    const out = await enrichSubdomainsWith(hostDeps())({ domain: "acme.example" }, ctx);
     expect(JOBS.enrich_subdomains.result.safeParse(out).success).toBe(true);
     const sub = Object.fromEntries(
       ofType(out.signals, "subdomain").map((s) => [s.value.host, s.value]),
@@ -472,7 +681,7 @@ describe("subdomains", () => {
       .map((host) => JSON.stringify({ host }))
       .join("\n");
     const calls: { cmd: string; args: string[]; stdin?: string }[] = [];
-    const out = await enrichSubdomains(
+    const out = await enrichSubdomainsWith(hostDeps())(
       { domain: "acme.example" },
       fake({ subfinder: lines }, calls),
     );
@@ -492,21 +701,27 @@ describe("subdomains", () => {
       probed = (opts.stdin ?? "").trim().split("\n");
       return { stdout: "", stderr: "", code: 0 };
     };
-    const out = await enrichSubdomains({ domain: "acme.example" }, { run, signal, log });
+    const out = await enrichSubdomainsWith(hostDeps())(
+      { domain: "acme.example" },
+      { run, signal, log },
+    );
     expect(ofType(out.signals, "subdomain")).toHaveLength(20);
     expect(probed).toHaveLength(20);
   });
 
   test("no subdomains skips the probe", async () => {
     const calls: { cmd: string; args: string[]; stdin?: string }[] = [];
-    const out = await enrichSubdomains({ domain: "acme.example" }, fake({ subfinder: "" }, calls));
+    const out = await enrichSubdomainsWith(hostDeps())(
+      { domain: "acme.example" },
+      fake({ subfinder: "" }, calls),
+    );
     expect(out).toEqual({ signals: [] });
     expect(calls.map((c) => c.cmd).sort()).toEqual(["dnsx", "subfinder"]);
   });
 
   test("an app host found by subfinder and by the lookup is probed once", async () => {
     const calls: { cmd: string; args: string[]; stdin?: string }[] = [];
-    const out = await enrichSubdomains(
+    const out = await enrichSubdomainsWith(hostDeps())(
       { domain: "acme.example" },
       fake(
         {
@@ -529,7 +744,7 @@ describe("subdomains", () => {
 
   test("app hosts that resolve are probed and their hosting is a signal", async () => {
     const calls: { cmd: string; args: string[]; stdin?: string }[] = [];
-    const out = await enrichSubdomains(
+    const out = await enrichSubdomainsWith(hostDeps())(
       { domain: "acme.example" },
       fake(
         {
@@ -579,7 +794,10 @@ describe("subdomains", () => {
           : "";
       return { stdout: out, stderr: "", code: 0 };
     };
-    const out = await enrichSubdomains({ domain: "acme.example" }, { run, signal, log });
+    const out = await enrichSubdomainsWith(hostDeps())(
+      { domain: "acme.example" },
+      { run, signal, log },
+    );
     expect(calls.some((c) => c.cmd === "httpx")).toBe(false);
     expect(out).toEqual({ signals: [] });
   });
@@ -600,14 +818,17 @@ describe("subdomains", () => {
             });
       return { stdout, stderr: "", code: 0 };
     };
-    const out = await enrichSubdomains({ domain: "acme.example" }, { run, signal, log });
+    const out = await enrichSubdomainsWith(hostDeps())(
+      { domain: "acme.example" },
+      { run, signal, log },
+    );
     expect(ofType(out.signals, "hosting").map((s) => s.value)).toEqual([
       { provider: "GitHub Pages", host: "docs.acme.example" },
     ]);
   });
 
   test("an app host's CNAME gives its hosting", async () => {
-    const out = await enrichSubdomains(
+    const out = await enrichSubdomainsWith(hostDeps())(
       { domain: "acme.example" },
       fake({ dnsx: appHost("app.acme.example", { cname: ["cname.vercel-dns.com."] }) }),
     );
@@ -617,7 +838,7 @@ describe("subdomains", () => {
   });
 
   test("an app host redirecting off the domain gives no hosting signal", async () => {
-    const out = await enrichSubdomains(
+    const out = await enrichSubdomainsWith(hostDeps())(
       { domain: "acme.example" },
       fake({
         dnsx: appHost("app.acme.example", { a: ["203.0.113.5"] }),
@@ -633,7 +854,7 @@ describe("subdomains", () => {
 
   test("an app host whose CNAME points at a platform but redirects to the apex gives no app hosting", async () => {
     for (const final of ["https://acme.example/", "https://www.acme.example/login"]) {
-      const out = await enrichSubdomains(
+      const out = await enrichSubdomainsWith(hostDeps())(
         { domain: "acme.example" },
         fake({
           dnsx: appHost("app.acme.example", { cname: ["cname.vercel-dns.com."] }),
@@ -643,6 +864,97 @@ describe("subdomains", () => {
       const hosts = ofType(out.signals, "hosting").map((s) => s.value.host);
       expect(hosts).not.toContain("app.acme.example");
     }
+  });
+
+  test("app hosts get both signals; other subdomains and app hosts sending users to the main site get none", async () => {
+    const probe = recordingProbe(["tls:cbc-sha1"]);
+    const tls = { tls_version: "tls12", not_after: "2027-03-01T00:00:00Z" };
+    const header = { x_content_type_options: "nosniff" };
+    const probed = [
+      {
+        url: "https://app.acme.example",
+        final_url: "https://app.acme.example/login",
+        status_code: 200,
+        header,
+        tls,
+      },
+      { url: "https://status.acme.example", status_code: 200, header, tls },
+      {
+        url: "https://console.acme.example",
+        final_url: "https://www.acme.example/",
+        status_code: 200,
+        header,
+        tls,
+      },
+    ];
+    const out = await enrichSubdomainsWith(hostDeps({ tlsProbe: probe.tlsProbe }))(
+      { domain: "acme.example" },
+      fake({
+        subfinder: JSON.stringify({ host: "status.acme.example" }),
+        dnsx: [
+          appHost("app.acme.example", { a: ["203.0.113.5"] }),
+          appHost("console.acme.example", { a: ["203.0.113.6"] }),
+        ].join("\n"),
+        httpx: probed.map((l) => JSON.stringify(l)).join("\n"),
+      }),
+    );
+    expect(JOBS.enrich_subdomains.result.safeParse(out).success).toBe(true);
+    const headers = ofType(out.signals, "security_headers");
+    expect(headers.map((s) => s.value.host)).toEqual(["app.acme.example"]);
+    expect(headers[0]).toMatchObject({
+      step: "subdomains",
+      strength: "strong",
+      url: "https://app.acme.example/login",
+    });
+    expect(ofType(out.signals, "tls_host").map((s) => s.value)).toMatchObject([
+      {
+        host: "app.acme.example",
+        protocol: "tls1.2",
+        notAfter: "2027-03-01T00:00:00.000Z",
+        weaknesses: ["tls:cbc-sha1"],
+      },
+    ]);
+    expect(probe.hosts).toEqual(["app.acme.example"]);
+    expect(ofType(out.signals, "subdomain")).toHaveLength(3);
+  });
+
+  test("an app host ending on another subdomain is not judged", async () => {
+    const probe = recordingProbe();
+    const out = await enrichSubdomainsWith(hostDeps({ tlsProbe: probe.tlsProbe }))(
+      { domain: "acme.example" },
+      fake({
+        dnsx: appHost("app.acme.example", { a: ["203.0.113.5"] }),
+        httpx: JSON.stringify({
+          url: "https://app.acme.example",
+          final_url: "https://login.acme.example/",
+          status_code: 200,
+          header: { x_content_type_options: "nosniff" },
+          tls: { tls_version: "tls13" },
+        }),
+      }),
+    );
+    expect(ofType(out.signals, "security_headers")).toEqual([]);
+    expect(ofType(out.signals, "tls_host")).toEqual([]);
+    expect(probe.hosts).toEqual([]);
+  });
+
+  test("a failed handshake probe leaves an app host's weaknesses empty", async () => {
+    const out = await enrichSubdomainsWith(
+      hostDeps({ tlsProbe: () => Promise.reject(new Error("timeout")) }),
+    )(
+      { domain: "acme.example" },
+      fake({
+        dnsx: appHost("app.acme.example", { a: ["203.0.113.5"] }),
+        httpx: JSON.stringify({
+          url: "https://app.acme.example",
+          status_code: 200,
+          tls: { tls_version: "tls13" },
+        }),
+      }),
+    );
+    expect(ofType(out.signals, "tls_host").map((s) => s.value)).toEqual([
+      { host: "app.acme.example", protocol: "tls1.3", weaknesses: [] },
+    ]);
   });
 });
 

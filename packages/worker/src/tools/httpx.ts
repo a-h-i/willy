@@ -16,7 +16,12 @@ const HttpxLine = z.looseObject({
   tech: z.array(z.string()).nullish(),
   header: z.record(z.string(), z.unknown()).nullish(),
   tls: z
-    .looseObject({ issuer_org: z.array(z.string()).nullish(), issuer_cn: z.string().nullish() })
+    .looseObject({
+      issuer_org: z.array(z.string()).nullish(),
+      issuer_cn: z.string().nullish(),
+      tls_version: z.string().nullish(),
+      not_after: z.string().nullish(),
+    })
     .nullish(),
   failed: z.boolean().nullish(),
 });

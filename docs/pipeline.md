@@ -21,7 +21,7 @@ What the enrichers record:
 - **Job boards**: boards the site links to count. A board found by guessing the company's name counts only when its own content links the company's domain: a Greenhouse job's page address, a Lever or Ashby posting's text, or a Workable account's description. A job's keywords are what its posting text mentions.
 - **Hosting**: each hosting signal names the host it describes. The subdomains step also checks `app.`, `dashboard.`, `console.` and `portal.` under the domain (unless it has wildcard DNS). Hosting that leaves the company's domain is dropped.
 - **Sitemap pages**: after the pages it found by following links, the pages step reads the site's sitemap (the first one `robots.txt` lists, else `/sitemap.xml`; one child of a sitemap index; no `.gz` files) and fetches up to 10 more pages from it, stored as `sitemap` pages for the facts steps. It prefers URLs with a higher sitemap priority and orders equal ones in a fixed pseudo-random way. Pages already fetched, other hosts, files that are not pages (PDFs, images, scripts, data files), URLs `robots.txt` disallows and LinkedIn and X are skipped.
-- **Politeness**: the crawler sends an honest User-Agent, obeys `robots.txt`, fetches at most 10 linked pages and 10 sitemap pages per company and makes at most 1 request per second per host.
+- **Politeness**: the crawler sends an honest User-Agent, obeys `robots.txt`, fetches at most 10 linked pages and 10 sitemap pages per company and makes at most 1 request per second per host. The http and subdomains steps open at most three extra TLS handshakes per judged host, one at a time.
 
 ### Security posture
 
@@ -46,6 +46,22 @@ The dns step adds two signals to the apex.
 
 - `email_auth`: the DMARC policy and `pct` from the `_dmarc` TXT record (`pct` only below 100), and SPF from the apex record's `all` qualifier or, without one, its `redirect=`. No DMARC record, or an NXDOMAIN, is `missing`; a failed `_dmarc` lookup leaves DMARC out as unknown. No signal when the apex does not answer.
 - `dnssec`: one DS query to the system resolver. A DS record is `signed: true`, none is `signed: false`; a failure or a timeout gives no signal.
+
+#### Headers and TLS
+
+The http step judges the host the home page answers on; the subdomains step judges `app.`, `dashboard.`, `console.` and `portal.`. A host the home page reaches by redirect to one of those is left to the subdomains step. An app host that sends users to the main site or ends on another subdomain is not judged. A home page or app host that ends outside the company's domain gets no header or TLS signals.
+
+- **Headers** (`security_headers`) are judged only when the final answer is a 2xx or a 401; a block page, rate limit or server error records nothing. Cookies are those of the final response. Each key is `ok`, `weak` or `missing`, following the OWASP Secure Headers Project:
+  - `hsts` (20 points): `max-age` of at least one year and `includeSubDomains`; a site that ends on plain http has it missing.
+  - `csp` (25): an enforced `Content-Security-Policy` without `'unsafe-inline'` (unless a nonce or hash is present), `'unsafe-eval'`, wildcard or http sources, and with `default-src` and `frame-ancestors`. A report-only policy alone is weak.
+  - `frame` (15): `X-Frame-Options` `DENY` or `SAMEORIGIN`, or a CSP `frame-ancestors` without `*`.
+  - `xcto` (15): `X-Content-Type-Options: nosniff`.
+  - `referrer` (15): a `Referrer-Policy` other than `unsafe-url` or `no-referrer-when-downgrade`.
+  - `permissions` (10): any `Permissions-Policy`.
+  - `cookies`: weak when a cookie lacks `Secure`, or a session cookie lacks `HttpOnly`.
+
+  The score adds each key's points, half for weak. `leaks` lists headers that disclose a software version (`Server`, `X-Powered-By` and others).
+- **TLS** (`tls_host`) is recorded when the final connection is https: the protocol and the certificate's expiry (`notAfter`, `daysLeft`, left out when httpx reports no readable date) from that connection, plus three handshakes that offer only one weak class each: TLS 1.0-1.1, 3DES and CBC with SHA-1. A host that accepts one has that weakness (`tls:legacy-1.0`, `tls:legacy-1.1`, `tls:3des`, `tls:cbc-sha1`). The handshakes send no data, check no certificate and give up after 8 seconds each. Empty weaknesses can also mean the handshakes could not complete, so a rule tests for a weakness, never for its absence.
 
 ## Tender and cloud sources
 
