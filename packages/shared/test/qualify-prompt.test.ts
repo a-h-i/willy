@@ -9,7 +9,7 @@ import {
   qualifyOutputSchema,
   qualifyRecipe,
 } from "../src";
-import golden from "./fixtures/qualify-v3.json";
+import golden from "./fixtures/qualify-v4.json";
 import { makePayload, qualifyCases } from "./qualify-prompt-cases";
 import { buildQualifyPrompt as oracle, qualifyBasePrompt } from "./qualify-prompt-oracle";
 
@@ -50,7 +50,7 @@ describe("the qualify prompt", () => {
     expect(kept("boundary evidence 60 pad +0")).toBe(0);
   });
 
-  test("each case's output matches its recorded qualify-v3 hash", () => {
+  test("each case's output matches its recorded qualify-v4 hash", () => {
     const recorded = golden as Record<string, string>;
     const actual = Object.fromEntries(
       cases.map((c) => {
@@ -61,8 +61,39 @@ describe("the qualify prompt", () => {
         return [c.name, sha(system, user)];
       }),
     );
-    expect(QUALIFY_PROMPT_VERSION).toBe("qualify-v3");
+    expect(QUALIFY_PROMPT_VERSION).toBe("qualify-v4");
     expect(actual).toEqual(recorded);
+  });
+
+  const userOf = (name: string) => {
+    const c = cases.find((x) => x.name === name);
+    if (!c) throw new Error(name);
+    return buildQualifyPrompt(c.payload, { fragments: c.fragments, options: options(c.numCtx) })
+      .user;
+  };
+
+  test("a dossier with no team size says it is unknown", () => {
+    expect(userOf("no team size")).toContain(
+      "Facts: {}\nTeam size: unknown; no source states it.\n",
+    );
+    expect(userOf("ctx 8192 signals 1 pages 0")).not.toContain("Team size:");
+  });
+
+  test("job keywords read as mentions in the posting text", () => {
+    const user = userOf("job post with keywords");
+    expect(user).toContain(
+      '[s3] job_post {"board":"lever","title":"Senior Accountant"} (medium) mentions in posting text: ISO 27001, compliance; evidence: lever board acme, slug guessed from the name\n',
+    );
+    expect(user).not.toContain("keywords");
+  });
+
+  test("a job post with no keywords has no mentions", () => {
+    const user = userOf("job post with empty keywords");
+    expect(user).toContain(
+      '[s3] job_post {"board":"lever","title":"Senior Accountant"} (medium) evidence: lever board acme, slug guessed from the name\n',
+    );
+    expect(user).not.toContain("mentions");
+    expect(user).not.toContain("keywords");
   });
 
   test("the recipe is the M6 base prompt", () => {

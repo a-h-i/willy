@@ -9,7 +9,7 @@ import {
   type QualifyFitPayload,
 } from "../src";
 
-export const QUALIFY_PROMPT_VERSION = "qualify-v3";
+export const QUALIFY_PROMPT_VERSION = "qualify-v4";
 const GUIDANCE_PLACEHOLDER = "{{guidance}}";
 const REPLY_TOKENS = 2048;
 const CHARS_PER_TOKEN = 3.5;
@@ -105,9 +105,20 @@ function clip(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
+function splitKeywords(s: DossierSignal): { value: unknown; mentions: string } {
+  if (s.type !== "job_post" || typeof s.value !== "object" || s.value === null)
+    return { value: s.value, mentions: "" };
+  const { keywords, ...rest } = s.value as { keywords?: string[] };
+  return {
+    value: rest,
+    mentions: keywords?.length ? ` mentions in posting text: ${keywords.join(", ")};` : "",
+  };
+}
+
 function signalLine(s: DossierSignal): string {
   const evidence = s.evidence ? ` evidence: ${clip(s.evidence, MAX_EVIDENCE_CHARS)}` : "";
-  return `[${s.ref}] ${s.type} ${JSON.stringify(s.value)} (${s.strength})${evidence}`;
+  const { value, mentions } = splitKeywords(s);
+  return `[${s.ref}] ${s.type} ${JSON.stringify(value)} (${s.strength})${mentions}${evidence}`;
 }
 
 function pageBlock(p: DossierPage, excerptChars: number): string {
@@ -154,6 +165,7 @@ export function buildQualifyPrompt(
       `Name: ${company.name}`,
       `Domain: ${company.domain}`,
       `Facts: ${JSON.stringify(company.facts)}`,
+      ...(company.facts.teamSize === undefined ? ["Team size: unknown; no source states it."] : []),
       ...company.sourceFacts.map((f) => `Source ${f.source}: ${JSON.stringify(f.facts)}`),
       "",
       "# Signals",

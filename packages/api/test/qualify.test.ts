@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import {
   type LeadStatus,
+  QUALIFY_PROMPT_VERSION,
   type QualifyFitPayload,
   qualifyRecipe,
   type Rule,
@@ -734,7 +735,7 @@ describe("applyQualifyFit", () => {
       disqualifiers: [{ text: "Runs Rails.", citationKeys: [signalKey(TECH)] }],
       ruleScore: 30,
       model: "qwen3:32b",
-      promptVersion: "qualify-v3",
+      promptVersion: QUALIFY_PROMPT_VERSION,
       supersededAt: null,
     });
     expect(fit?.citations).toEqual([
@@ -796,7 +797,7 @@ describe("applyQualifyFit", () => {
       provider: "ollama",
       model: "qwen3:14b",
       fragments: ["Prefers teams that still sell door to door."],
-      promptVersion: "qualify-v3",
+      promptVersion: QUALIFY_PROMPT_VERSION,
     });
   });
 
@@ -1114,7 +1115,7 @@ describe("fit snapshots", () => {
         options: { temperature: 0, numCtx: 16384 },
       },
       lane: "local_llm",
-      promptVersion: "qualify-v3",
+      promptVersion: QUALIFY_PROMPT_VERSION,
       workerBuild: "worker-7",
       apiBuild: buildVersion(),
       flagged: [],

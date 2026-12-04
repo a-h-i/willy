@@ -19,6 +19,7 @@ export function makePayload(opts: {
   evidence?: number;
   excerpt?: number;
   pitch?: string;
+  facts?: Record<string, unknown>;
 }): QualifyFitPayload {
   const signals = Array.from({ length: opts.signals }, (_, i) => ({
     ref: `s${i + 1}`,
@@ -55,7 +56,7 @@ export function makePayload(opts: {
       company: {
         name: "Loman Supply Co",
         domain: "loman-supply.example",
-        facts: { teamSize: 24 },
+        facts: opts.facts ?? { teamSize: 24 },
         sourceFacts: [{ source: "example-directory", facts: { country: "Germany" } }],
       },
       signals,
@@ -132,6 +133,40 @@ export function qualifyCases(): QualifyCase[] {
       numCtx,
     });
   }
+  cases.push({
+    name: "no team size",
+    payload: makePayload({ signals: 1, pages: 0, facts: {} }),
+    fragments: [],
+    numCtx: 8192,
+  });
+  const jobPost = (keywords: string[]) => {
+    const payload = makePayload({ signals: 2, pages: 0 });
+    payload.dossier.signals.push({
+      ref: "s3",
+      key: "job_post:lever:senior-accountant",
+      type: "job_post",
+      step: "jobs",
+      url: "https://jobs.lever.co/acme",
+      observedAt: "2026-11-01T00:00:00.000Z",
+      firstSeenAt: "2026-10-01T00:00:00.000Z",
+      strength: "medium",
+      evidence: "lever board acme, slug guessed from the name",
+      value: { board: "lever", title: "Senior Accountant", keywords },
+    } as never);
+    return payload;
+  };
+  cases.push({
+    name: "job post with keywords",
+    payload: jobPost(["ISO 27001", "compliance"]),
+    fragments: [],
+    numCtx: 8192,
+  });
+  cases.push({
+    name: "job post with empty keywords",
+    payload: jobPost([]),
+    fragments: [],
+    numCtx: 8192,
+  });
   const numCtx = 8192;
   const duplicated = makePayload({ signals: 200, pages: 3, ruleSignals: [1] });
   for (const i of [5, 40, 90, 150]) {

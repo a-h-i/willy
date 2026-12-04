@@ -9,6 +9,7 @@ import {
   type IdentifyRequest,
   JOBS,
   type JobType,
+  QUALIFY_PROMPT_VERSION,
   SESSION_HEADER,
 } from "@willy/shared";
 import { createLogger, type Logger, silentLogger } from "@willy/shared/log";
@@ -44,7 +45,7 @@ export const TEST_URL =
 /** A qualify base prompt as a worker reports it. */
 export const QUALIFY_PROMPT: BasePrompt = {
   task: "qualify",
-  version: "qualify-v3",
+  version: QUALIFY_PROMPT_VERSION,
   template: "Score {{company}} for {{service}}.",
 };
 

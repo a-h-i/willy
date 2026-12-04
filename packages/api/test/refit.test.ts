@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { type Rule, type Service, type Signal, signalKey } from "@willy/shared";
+import {
+  QUALIFY_PROMPT_VERSION,
+  type Rule,
+  type Service,
+  type Signal,
+  signalKey,
+} from "@willy/shared";
 import { and, eq, isNull } from "drizzle-orm";
 import { backfillArgs } from "../src/cli/m6-backfill";
 import type { Db } from "../src/db/client";
@@ -26,7 +32,7 @@ const t = new Date("2026-12-01T10:00:00.000Z");
 const HOUR_MS = 3_600_000;
 const at = (offsetMs: number) => new Date(t.getTime() + offsetMs);
 const LLM_CAPS = ["llm:ollama:qwen3:32b", "job:qualify_fit"];
-const V3 = "qualify-v3";
+const CURRENT = QUALIFY_PROMPT_VERSION;
 
 const MX_GOOGLE: Rule = {
   id: "mx-google",
@@ -119,7 +125,7 @@ function fitsOf(companyId: string) {
   return db.select().from(fits).where(eq(fits.companyId, companyId)).orderBy(fits.createdAt);
 }
 
-const V3_RESULT = {
+const CURRENT_RESULT = {
   output: {
     rationale: [{ text: "Uses Google mail.", citations: ["s1"] }],
     disqualifiers: [],
@@ -153,11 +159,11 @@ describe("refitOldPromptFits", () => {
     await currentFit(loman.id, banned);
     await currentFit(loman.id, retired);
     await currentFit(happy.id, mail, "qualify-v1");
-    await currentFit(charley.id, mail, V3);
+    await currentFit(charley.id, mail, CURRENT);
     await currentFit(biff.id, mail);
     await db.update(leads).set({ status: "contacted" }).where(eq(leads.companyId, biff.id));
 
-    expect(await refitOldPromptFits(db, V3, t)).toBe(2);
+    expect(await refitOldPromptFits(db, CURRENT, t)).toBe(2);
 
     const queued = await fitJobs();
     expect(queued.map((j) => [j.idempotencyKey, j.priority, j.runAfter, j.status])).toEqual(
@@ -167,7 +173,7 @@ describe("refitOldPromptFits", () => {
       ].sort(([a], [b]) => String(a).localeCompare(String(b))),
     );
 
-    expect(await refitOldPromptFits(db, V3, at(1_000))).toBe(0);
+    expect(await refitOldPromptFits(db, CURRENT, at(1_000))).toBe(0);
     expect((await fitJobs()).map((j) => [j.idempotencyKey, j.updatedAt])).toEqual(
       queued.map((j) => [j.idempotencyKey, j.updatedAt]),
     );
@@ -178,7 +184,7 @@ describe("refitOldPromptFits", () => {
     const loman = await evaluatedCompany("loman.example");
     await currentFit(loman.id, mail);
 
-    expect(await refitOldPromptFits(db, V3, t)).toBe(1);
+    expect(await refitOldPromptFits(db, CURRENT, t)).toBe(1);
 
     expect((await fitJobs()).map((j) => (j.payload as { trigger?: string }).trigger)).toEqual([
       "prompt_changed",
@@ -192,12 +198,12 @@ describe("refitOldPromptFits", () => {
     const biff = await evaluatedCompany("biff.example");
     for (const company of [loman, happy, biff]) await currentFit(company.id, mail);
 
-    expect(await refitOldPromptFits(db, V3, t, 2)).toBe(2);
+    expect(await refitOldPromptFits(db, CURRENT, t, 2)).toBe(2);
     expect((await fitJobs()).map((j) => j.idempotencyKey).sort()).toEqual(
       [`fit:${biff.id}:${mail}`, `fit:${happy.id}:${mail}`].sort(),
     );
 
-    expect(await refitOldPromptFits(db, V3, t, 2)).toBe(1);
+    expect(await refitOldPromptFits(db, CURRENT, t, 2)).toBe(1);
     expect(await fitJobs()).toHaveLength(3);
   });
 
@@ -207,10 +213,10 @@ describe("refitOldPromptFits", () => {
     const loman = await evaluatedCompany("loman.example");
     await currentFit(biff.id, mail);
     await currentFit(loman.id, mail);
-    expect(await refitOldPromptFits(db, V3, t, 1)).toBe(1);
+    expect(await refitOldPromptFits(db, CURRENT, t, 1)).toBe(1);
     await claimFit(t);
 
-    expect(await refitOldPromptFits(db, V3, at(1_000), 1)).toBe(1);
+    expect(await refitOldPromptFits(db, CURRENT, at(1_000), 1)).toBe(1);
 
     expect((await fitJobs()).map((j) => [j.idempotencyKey, j.status])).toEqual(
       [
@@ -220,12 +226,12 @@ describe("refitOldPromptFits", () => {
     );
   });
 
-  test("the old fit stays current until the v3 fit replaces it", async () => {
+  test("the old fit stays current until the current fit replaces it", async () => {
     const mail = await createService("mail", [MX_GOOGLE]);
     const loman = await evaluatedCompany("loman.example");
     await currentFit(loman.id, mail);
 
-    await refitOldPromptFits(db, V3, t);
+    await refitOldPromptFits(db, CURRENT, t);
 
     const [old] = await fitsOf(loman.id);
     expect(old?.supersededAt).toBeNull();
@@ -235,13 +241,13 @@ describe("refitOldPromptFits", () => {
     const done = at(HOUR_MS);
     const [job] = await claimFit(done);
     if (!job) throw new Error("fit job not claimed");
-    expect(await completeJob(db, job, V3_RESULT, { now: done })).toBe("ok");
+    expect(await completeJob(db, job, CURRENT_RESULT, { now: done })).toBe("ok");
 
     const [replaced, current] = await fitsOf(loman.id);
     expect(replaced?.supersededAt).toEqual(done);
     expect(current?.supersededAt).toBeNull();
-    expect(current?.promptVersion).toBe(V3);
-    expect(await refitOldPromptFits(db, V3, at(2 * HOUR_MS))).toBe(0);
+    expect(current?.promptVersion).toBe(CURRENT);
+    expect(await refitOldPromptFits(db, CURRENT, at(2 * HOUR_MS))).toBe(0);
   });
 
   test("a refit and a fit job completing for the same company do not deadlock", async () => {
@@ -262,7 +268,7 @@ describe("refitOldPromptFits", () => {
     let refitting: Promise<number> | undefined;
     let completing: Promise<unknown> | undefined;
     try {
-      refitting = refitOldPromptFits(db, V3, later);
+      refitting = refitOldPromptFits(db, CURRENT, later);
       await lockWaits(db, 1, refitting);
       await db.transaction((tx) =>
         enqueueFit(tx, loman.id, mail, later, { priority: 30, expedite: false, trigger: "first" }),
@@ -273,7 +279,7 @@ describe("refitOldPromptFits", () => {
       const locked = new Promise<void>((resolve) => {
         jobLocked = resolve;
       });
-      completing = completeJob(db, job, V3_RESULT, {
+      completing = completeJob(db, job, CURRENT_RESULT, {
         now: later,
         beforeApply: async () => {
           jobLocked();
@@ -296,7 +302,7 @@ describe("refitOldPromptFits", () => {
       .select({ promptVersion: fits.promptVersion })
       .from(fits)
       .where(and(eq(fits.companyId, loman.id), isNull(fits.supersededAt)));
-    expect(current).toEqual([{ promptVersion: V3 }]);
+    expect(current).toEqual([{ promptVersion: CURRENT }]);
     expect((await fitJobs()).map((j) => [j.idempotencyKey, j.status])).toEqual(
       [
         [`fit:${biff.id}:${mail}`, "queued"],
@@ -308,14 +314,14 @@ describe("refitOldPromptFits", () => {
 
 describe("refit: the command line", () => {
   test("fits takes a required --version and an optional --limit, 200 by default", () => {
-    expect(backfillArgs(["fits", "--version", V3])).toEqual({
+    expect(backfillArgs(["fits", "--version", CURRENT])).toEqual({
       command: "fits",
-      version: V3,
+      version: CURRENT,
       limit: 200,
     });
-    expect(backfillArgs(["--", "fits", "--version", V3, "--limit", "5"])).toEqual({
+    expect(backfillArgs(["--", "fits", "--version", CURRENT, "--limit", "5"])).toEqual({
       command: "fits",
-      version: V3,
+      version: CURRENT,
       limit: 5,
     });
     expect(backfillArgs(["fits", "--limit", "7", "--version", "qualify-v4"])).toEqual({
@@ -328,11 +334,11 @@ describe("refit: the command line", () => {
   test("fits refuses a missing or empty version, a bad limit or an unknown option", () => {
     expect(backfillArgs(["fits"])).toBeNull();
     expect(backfillArgs(["fits", "--limit", "5"])).toBeNull();
-    expect(backfillArgs(["fits", "--version", V3, "--limit", "0"])).toBeNull();
-    expect(backfillArgs(["fits", "--version", V3, "--limit"])).toBeNull();
+    expect(backfillArgs(["fits", "--version", CURRENT, "--limit", "0"])).toBeNull();
+    expect(backfillArgs(["fits", "--version", CURRENT, "--limit"])).toBeNull();
     expect(backfillArgs(["fits", "--version"])).toBeNull();
     expect(backfillArgs(["fits", "--version", "--limit", "5"])).toBeNull();
-    expect(backfillArgs(["fits", "--version", V3, "--force"])).toBeNull();
-    expect(backfillArgs(["fits", "--version", V3, "--limit", "5", "--limit", "6"])).toBeNull();
+    expect(backfillArgs(["fits", "--version", CURRENT, "--force"])).toBeNull();
+    expect(backfillArgs(["fits", "--version", CURRENT, "--limit", "5", "--limit", "6"])).toBeNull();
   });
 });
