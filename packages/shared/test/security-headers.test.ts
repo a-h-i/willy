@@ -170,6 +170,18 @@ describe("judgeSecurityHeaders", () => {
     expect(wild.weaknesses).toContain("frame:wildcard-ancestors");
   });
 
+  test("a wildcard frame-ancestors overrides x-frame-options", () => {
+    for (const ancestors of ["*", "https:", "http:"]) {
+      const r = judge({
+        ...OWASP,
+        "x-frame-options": "DENY",
+        "content-security-policy": `default-src 'self'; frame-ancestors ${ancestors}`,
+      });
+      expect(r.weak).toContain("frame");
+      expect(r.weaknesses).toContain("frame:wildcard-ancestors");
+    }
+  });
+
   test("x-content-type-options other than nosniff is xcto:invalid", () => {
     const r = judge({ ...OWASP, "x-content-type-options": "sniff" });
     expect(r.weak).toEqual(["xcto"]);

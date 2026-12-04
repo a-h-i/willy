@@ -304,6 +304,8 @@ function compile(kind: RuleKind, expr: string): Compiled | null {
   return fn;
 }
 
+const MISSING_KEY = /^No such key:/;
+
 function isTrue(
   kind: RuleKind,
   expr: string,
@@ -314,7 +316,7 @@ function isTrue(
     return compile(kind, expr)?.(context) === true;
   } catch (error) {
     if (error instanceof EvaluationError) {
-      onError();
+      if (!MISSING_KEY.test(error.message)) onError();
       return false;
     }
     throw error;
@@ -403,8 +405,6 @@ function signalRuleOutcome(
   });
   return { match: { signalKeys: [], checked } };
 }
-
-const MISSING_KEY = /^No such key:/;
 
 function factOutcome(expr: string, company: Record<string, unknown>, onError: () => void): Outcome {
   try {

@@ -381,6 +381,22 @@ describe("pages security.txt", () => {
     expect(txt).toHaveLength(0);
   });
 
+  test("a 403 emits nothing", async () => {
+    const { txt } = await secOf({ [SEC]: new Response("no", { status: 403 }) });
+    expect(txt).toHaveLength(0);
+  });
+
+  test("a redirect to another site whose robots disallows the path is not fetched", async () => {
+    const final = "https://other.example/.well-known/security.txt";
+    const { requested, txt } = await secOf({
+      [SEC]: new Response(null, { status: 301, headers: { location: final } }),
+      "https://other.example/robots.txt": new Response("User-agent: *\nDisallow: /.well-known/\n"),
+      [final]: text("Contact: mailto:sec@other.example"),
+    });
+    expect(requested).not.toContain(final);
+    expect(txt).toHaveLength(0);
+  });
+
   test("pages never follow a redirect off the site", async () => {
     const routes = await siteRoutes();
     routes["https://acme.example/security"] = new Response(null, {

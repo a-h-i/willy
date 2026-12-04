@@ -606,6 +606,35 @@ describe("security signal fields", () => {
     expect(evaluate(starter, [dmarc({ spf: "missing" })]).score).toBe(0);
   });
 
+  describe("signal filter errors", () => {
+    const policyRule = rule("policy", `s.type == "email_auth" && s.value.dmarc == "none"`, 5);
+    const run = (signals: EvalSignal[], filter = policyRule) => {
+      const errors: number[] = [];
+      const result = evaluateRules([filter], 25, signals, {}, {}, NOW, (index) =>
+        errors.push(index),
+      );
+      return { errors, result };
+    };
+
+    test("a value field the signal lacks is a quiet non-match", () => {
+      const { errors, result } = run([dmarc({ spf: "missing" })]);
+      expect(errors).toEqual([]);
+      expect(result.matches).toEqual([]);
+    });
+
+    test("a present value field matches", () => {
+      const { errors, result } = run([dmarc({ dmarc: "none" })]);
+      expect(errors).toEqual([]);
+      expect(result.matches).toHaveLength(1);
+    });
+
+    test("a broken filter on present data still reports an error", () => {
+      const broken = rule("broken", `s.type == "email_auth" && s.value.spf + 1 > 0`, 5);
+      const { errors } = run([dmarc({ spf: "missing" })], broken);
+      expect(errors).toEqual([0]);
+    });
+  });
+
   test("a bool and an int field bind from signal values", () => {
     const expired = rule("expired", `s.type == "tls_host" && s.value.daysLeft < 0`, 5);
     const tls = secSignal("tls_host", {

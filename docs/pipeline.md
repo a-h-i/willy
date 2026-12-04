@@ -49,9 +49,11 @@ The dns step adds two signals to the apex.
 
 DNS lookups go through the system's resolvers from /etc/resolv.conf.
 
+A value field a signal lacks (an unknown `dmarc`, `daysLeft`) makes a signal filter that reads it a quiet non-match, not a rule error.
+
 #### Headers and TLS
 
-The http step judges the host the home page answers on; the subdomains step judges `app.`, `dashboard.`, `console.` and `portal.`. A host the home page reaches by redirect to one of those is left to the subdomains step. An app host that sends users to the main site or ends on another subdomain is not judged. A home page or app host that ends outside the company's domain gets no header or TLS signals.
+The http step judges the host the home page answers on; the subdomains step judges `app.`, `dashboard.`, `console.` and `portal.`. A host the home page reaches by redirect to one of those is left to the subdomains step. An app host that sends users to the main site or ends on another subdomain is not judged. A home page or app host that ends outside the company's domain gets no header or TLS signals. With wildcard DNS, an app host the home page lands on is judged only when subdomain discovery finds it.
 
 - **Headers** (`security_headers`) are judged only when the final answer is a 2xx or a 401; a block page, rate limit or server error records nothing. Cookies are those of the final response. Each key is `ok`, `weak` or `missing`, following the OWASP Secure Headers Project:
   - `hsts` (20 points): `max-age` of at least one year and `includeSubDomains`; a site that ends on plain http has it missing.

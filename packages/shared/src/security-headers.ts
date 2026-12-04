@@ -98,13 +98,16 @@ function judgeCsp(enforced: Policy[], reportOnly: string | undefined): Judgement
 }
 
 function judgeFrame(xfo: string | undefined, enforced: Policy[]): Judgement {
-  const xfoValues = xfo === undefined ? [] : tokens(xfo, ",");
-  if (xfoValues.length > 0 && xfoValues.every((v) => v === "deny" || v === "sameorigin"))
-    return ok();
   const ancestors = enforced.map((p) => p.get("frame-ancestors")).filter((a) => a !== undefined);
-  if (ancestors.some((a) => !a.includes("*"))) return ok();
-  if (ancestors.length > 0) return weak(["frame:wildcard-ancestors"]);
-  return xfoValues.length > 0 ? weak(["frame:invalid-xfo"]) : missing();
+  if (ancestors.length > 0) {
+    const open = (a: string[]) => a.some((s) => s === "*" || s === "https:" || s === "http:");
+    return ancestors.some((a) => !open(a)) ? ok() : weak(["frame:wildcard-ancestors"]);
+  }
+  const xfoValues = xfo === undefined ? [] : tokens(xfo, ",");
+  if (xfoValues.length === 0) return missing();
+  return xfoValues.every((v) => v === "deny" || v === "sameorigin")
+    ? ok()
+    : weak(["frame:invalid-xfo"]);
 }
 
 function judgeXcto(value: string | undefined): Judgement {
