@@ -97,7 +97,7 @@ describe("issues", () => {
     expect(await screen.findByText("fit: Ollama request timed out 1")).toBeTruthy();
     expect(screen.getByText("error")).toBeTruthy();
     expect(screen.getByText("job · fit")).toBeTruthy();
-    expect(screen.getByText("23")).toBeTruthy();
+    expect(screen.getByText("23 events")).toBeTruthy();
     expect(screen.getByText("first seen 28 Nov")).toBeTruthy();
     expect(screen.getByText("last seen 12m ago")).toBeTruthy();
 
@@ -109,6 +109,69 @@ describe("issues", () => {
     await waitFor(() =>
       expect(screen.queryByText("fit: Ollama request timed out 1")?.textContent).toBeUndefined(),
     );
+  });
+
+  test("opening an issue shows its message with line breaks and its details; closing hides them", async () => {
+    const message = '[\n  { "path": ["name"] }\n]';
+    renderWithClient(<Issues />, {
+      issues: {
+        $get: mock(async () =>
+          reply(200, {
+            items: [issue(1, { lastMessage: message, detail: { jobId: "job-77", worker: "w-1" } })],
+            nextCursor: null,
+            openCount: 1,
+          }),
+        ),
+      },
+    });
+    const user = userEvent.setup();
+    const title = "fit: Ollama request timed out 1";
+    const toggle = await screen.findByRole("button", { name: `Details ${title}` });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("job-77")?.textContent).toBeUndefined();
+
+    await user.click(toggle);
+
+    const block = screen.getByText((_, el) => el?.tagName === "PRE" && el.textContent === message);
+    expect(block.className).toContain("whitespace-pre-wrap");
+    expect(screen.getByText("jobId")).toBeTruthy();
+    expect(screen.getByText("job-77")).toBeTruthy();
+    expect(screen.getByText("worker")).toBeTruthy();
+    expect(screen.getByText("w-1")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: `Hide ${title}` }));
+
+    await waitFor(() => expect(screen.queryByText("job-77")?.textContent).toBeUndefined());
+    expect(screen.queryByText("jobId")?.textContent).toBeUndefined();
+  });
+
+  test("an issue with no message says so, and Resolve works while it is open", async () => {
+    let resolved = false;
+    const resolve = mock(async () => {
+      resolved = true;
+      return reply(204);
+    });
+    renderWithClient(<Issues />, {
+      issues: {
+        $get: mock(async () =>
+          reply(200, {
+            items: resolved ? [] : [issue(1)],
+            nextCursor: null,
+            openCount: resolved ? 0 : 1,
+          }),
+        ),
+        ":id": { resolve: { $post: resolve } },
+      },
+    });
+    const user = userEvent.setup();
+    const title = "fit: Ollama request timed out 1";
+
+    await user.click(await screen.findByRole("button", { name: `Details ${title}` }));
+    expect(screen.getByText("No message")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: `Resolve ${title}` }));
+
+    expect(resolve).toHaveBeenCalledWith({ param: { id: issue(1).id } });
+    await waitFor(() => expect(screen.queryByText(title)?.textContent).toBeUndefined());
   });
 
   test("Load more pages issues with the cursor; the Resolved tab lists resolved ones without Resolve", async () => {
