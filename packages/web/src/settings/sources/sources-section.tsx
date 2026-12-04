@@ -134,6 +134,7 @@ export function SourcesSection({ onUnsavedChange }: { onUnsavedChange?: UnsavedR
               facts={[
                 s.kind,
                 ...(s.kind === "manual" ? [] : [`every ${hours(s.intervalMinutes)} h`]),
+                `weight ${s.weight}`,
                 <LastRun key="last" run={s.lastRun} now={now} />,
               ]}
               chips={
@@ -174,6 +175,7 @@ export function SourcesSection({ onUnsavedChange }: { onUnsavedChange?: UnsavedR
                 <ManualSourcePanel
                   source={s}
                   onAdded={refresh}
+                  onSaved={refresh}
                   onUnsavedChange={markUnsaved(s.id)}
                 />
               ) : (

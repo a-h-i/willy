@@ -56,15 +56,25 @@ const add = (over: Partial<ManualAdd>): ManualAdd => ({
 async function renderPanel(
   post: ReturnType<typeof mock>,
   source = manual(),
-  extra: { onAdded?: () => Promise<unknown>; onUnsavedChange?: (u: boolean) => void } = {},
+  extra: {
+    onAdded?: () => Promise<unknown>;
+    onSaved?: () => Promise<unknown>;
+    put?: ReturnType<typeof mock>;
+    onUnsavedChange?: (u: boolean) => void;
+  } = {},
 ) {
-  const fake = { sources: { ":id": { companies: { $post: post } } } };
+  const fake = {
+    sources: {
+      ":id": { companies: { $post: post }, $put: extra.put ?? mock(async () => reply(200, {})) },
+    },
+  };
   const onAdded = extra.onAdded ?? mock(async () => {});
   const root = createRootRoute({
     component: () => (
       <ManualSourcePanel
         source={source}
         onAdded={onAdded}
+        onSaved={extra.onSaved ?? mock(async () => {})}
         onUnsavedChange={extra.onUnsavedChange}
       />
     ),
@@ -82,6 +92,46 @@ async function renderPanel(
 }
 
 describe("manual source panel", () => {
+  test("the weight saves on its own", async () => {
+    const put = mock(async () => reply(200, {}));
+    const onSaved = mock(async () => {});
+    await renderPanel(
+      mock(async () => reply(201, {})),
+      manual(),
+      { put, onSaved },
+    );
+    const user = userEvent.setup();
+
+    const weight = within(await screen.findByRole("form", { name: "Manual weight" }));
+    expect((weight.getByLabelText("Weight") as HTMLInputElement).value).toBe("1");
+    await user.clear(weight.getByLabelText("Weight"));
+    await user.type(weight.getByLabelText("Weight"), "0.4");
+    await user.click(weight.getByRole("button", { name: "Save weight" }));
+
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith({ param: { id: SOURCE_ID }, json: { weight: 0.4 } }),
+    );
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+  });
+
+  test("a weight outside 0 to 1 is refused under the field", async () => {
+    const put = mock(async () => reply(200, {}));
+    await renderPanel(
+      mock(async () => reply(201, {})),
+      manual(),
+      { put },
+    );
+    const user = userEvent.setup();
+
+    const weight = within(await screen.findByRole("form", { name: "Manual weight" }));
+    await user.clear(weight.getByLabelText("Weight"));
+    await user.type(weight.getByLabelText("Weight"), "3");
+    await user.click(weight.getByRole("button", { name: "Save weight" }));
+
+    expect(await screen.findByText("Use a number from 0 to 1")).toBeTruthy();
+    expect(put).not.toHaveBeenCalled();
+  });
+
   test("an invalid domain is refused under the field before sending", async () => {
     const post = mock(async () => reply(201, {}));
     const { form } = await renderPanel(post);

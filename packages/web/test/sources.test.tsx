@@ -30,6 +30,7 @@ const source = (overrides: Record<string, unknown> = {}) => ({
   intervalMinutes: 1440,
   maxNewPerRun: 200,
   enabled: false,
+  weight: 0.7,
   lastRun: null,
   pendingRun: null,
   ...overrides,
@@ -254,6 +255,45 @@ describe("sources section", () => {
       param: { id: ID },
       json: { intervalMinutes: 360, filters: { ...FILTERS, maxTeamSize: null } },
     });
+  });
+
+  test("editing the weight saves it with the other fields", async () => {
+    const fake = fakeSources(() => [source()]);
+    renderWithClient(<SourcesSection />, fake);
+    const user = userEvent.setup();
+
+    const form = await openEditForm(user, "YC directory");
+    expect((form.getByLabelText("Weight") as HTMLInputElement).value).toBe("0.7");
+    await user.clear(form.getByLabelText("Weight"));
+    await user.type(form.getByLabelText("Weight"), "0.3");
+    await user.type(form.getByLabelText("Name"), " 2");
+    await user.click(form.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(fake.sources[":id"].$put).toHaveBeenCalledTimes(1));
+    expect(fake.sources[":id"].$put).toHaveBeenCalledWith({
+      param: { id: ID },
+      json: { name: "YC directory 2", weight: 0.3 },
+    });
+  });
+
+  test("a weight outside 0 to 1 shows under the field and does not save", async () => {
+    const fake = fakeSources(() => [source()]);
+    renderWithClient(<SourcesSection />, fake);
+    const user = userEvent.setup();
+
+    const form = await openEditForm(user, "YC directory");
+    const input = form.getByLabelText("Weight");
+    await user.clear(input);
+    await user.type(input, "3");
+    await user.click(form.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(input.getAttribute("aria-invalid")).toBe("true"));
+    const described = (input.getAttribute("aria-describedby") ?? "")
+      .split(" ")
+      .map((id) => document.getElementById(id)?.textContent)
+      .join(" ");
+    expect(described).toContain("Use a number from 0 to 1");
+    expect(fake.sources[":id"].$put).not.toHaveBeenCalled();
   });
 
   test("saving only the name sends only the name", async () => {

@@ -197,7 +197,7 @@ A fit is an LLM judgement of one service against one company's dossier: a rating
 
 ### Manual source
 
-The Manual source is always there and always on: it is never deleted, has no switch or Run now, and never runs on a schedule. Its weight is set under Settings, Ranking and LLM like any source's. Open its row in Settings, Sources for Add company and Recent adds.
+The Manual source is always there and always on: it is never deleted, has no switch or Run now, and never runs on a schedule. Open its row in Settings, Sources for its weight, Add company and Recent adds.
 
 - Add company takes one domain, normalised like any source's (a URL such as `https://www.example.com/about` becomes `example.com`).
 - It skips the source filters but not the domain blocklist.

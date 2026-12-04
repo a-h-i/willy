@@ -41,6 +41,7 @@ interface EditState {
   name: string;
   intervalHours: string;
   maxNewPerRun: string;
+  weight: string;
   hnMode: string;
   list: ListConfigState;
   tender: TenderState | null;
@@ -113,6 +114,7 @@ function toEditState(s: SourceView): EditState {
     name: s.name,
     intervalHours: hours(s.intervalMinutes, 4),
     maxNewPerRun: String(s.maxNewPerRun),
+    weight: String(s.weight),
     hnMode: s.kind === "hn" ? s.config.mode : "show_hn",
     list,
     tender:
@@ -153,6 +155,7 @@ function validateEdit(kind: Kind, f: EditState, initial: EditState) {
     name: f.name,
     intervalMinutes: Math.round(numberOrNaN(f.intervalHours) * 60),
     maxNewPerRun: numberOrNaN(f.maxNewPerRun),
+    weight: numberOrNaN(f.weight),
     config: config.success ? config.data : undefined,
     filters: {
       maxTeamSize: numberOrNull(f.maxTeamSize),
@@ -179,6 +182,7 @@ function validateEdit(kind: Kind, f: EditState, initial: EditState) {
   if (f.name !== initial.name) changed.name = all.name;
   if (f.intervalHours !== initial.intervalHours) changed.intervalMinutes = all.intervalMinutes;
   if (f.maxNewPerRun !== initial.maxNewPerRun) changed.maxNewPerRun = all.maxNewPerRun;
+  if (f.weight !== initial.weight) changed.weight = all.weight;
   if (JSON.stringify(configCandidate(kind, f)) !== JSON.stringify(configCandidate(kind, initial))) {
     changed.config = all.config;
   }
@@ -259,6 +263,7 @@ const EDIT_ERROR_KEYS = [
   "name",
   "intervalMinutes",
   "maxNewPerRun",
+  "weight",
   "config.mode",
   ...LIST_ERROR_KEYS,
   ...TENDER_ERROR_KEYS,
@@ -323,6 +328,9 @@ export function SourceForm({
         </Field>
         <Field label="Max new per run" error={problems.fields.maxNewPerRun}>
           <NumberInput {...text("maxNewPerRun")} />
+        </Field>
+        <Field label="Weight" error={problems.fields.weight}>
+          <NumberInput step="0.1" min="0" max="1" {...text("weight")} />
         </Field>
         {source.kind === "hn" && (
           <Field label="Mode" error={problems.fields["config.mode"]}>

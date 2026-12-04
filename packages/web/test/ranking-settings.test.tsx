@@ -7,8 +7,6 @@ import { routeTree } from "../src/router";
 import { RankingSection } from "../src/settings/ranking/ranking-section";
 import { renderWithClient, reply, signedIn } from "./helpers";
 
-const SOURCE_ID = "6f1c2b0e-1d6a-4a7e-9a55-0d0c2f4b8a11";
-
 const RANKING = {
   regions: { europe: 1, us_canada: 0.8, remote: 0.9, other: 1, unknown: 1 },
   teamSize: { "1-10": 1, "11-50": 1, "51-200": 1, "201+": 1, unknown: 1 },
@@ -47,12 +45,6 @@ function fakeClient() {
         status: { $get: mock(async () => reply(200, STATUS_OFFERED)) },
         models: { $get: mock(async () => reply(200, MODELS)) },
       },
-    },
-    sources: {
-      $get: mock(async () =>
-        reply(200, [{ id: SOURCE_ID, name: "YC directory", kind: "yc", weight: 0.7 }]),
-      ),
-      ":id": { $put: mock(async () => reply(200, {})) },
     },
     signals: { "flag-counts": { $get: mock(async () => reply(200, { tech: 2, hiring: 1 })) } },
   };
@@ -147,22 +139,12 @@ describe("ranking settings", () => {
     expect(fake.settings.ranking.$put).not.toHaveBeenCalled();
   });
 
-  test("source weight saves", async () => {
-    const fake = fakeClient();
-    renderWithClient(<RankingSection />, fake);
-    const user = userEvent.setup();
+  test("the tab no longer has source weights", async () => {
+    renderWithClient(<RankingSection />, fakeClient());
 
-    const input = await screen.findByLabelText("Weight YC directory");
-    await waitFor(() => expect((input as HTMLInputElement).value).toBe("0.7"));
-    await user.clear(input);
-    await user.type(input, "0.3");
-    await user.click(screen.getByRole("button", { name: "Save weight YC directory" }));
-
-    await waitFor(() => expect(fake.sources[":id"].$put).toHaveBeenCalledTimes(1));
-    expect(fake.sources[":id"].$put).toHaveBeenCalledWith({
-      param: { id: SOURCE_ID },
-      json: { weight: 0.3 },
-    });
+    await screen.findByLabelText("Qualify cutoff");
+    await waitFor(() => expect(screen.queryByText("Source weights")?.textContent).toBeUndefined());
+    expect(screen.queryByLabelText("Weight YC directory")).toBeNull();
   });
 
   test("model and fragment save together and an invalid_model error is shown", async () => {
@@ -944,40 +926,6 @@ describe("ranking settings", () => {
     expect(await screen.findByText("Could not save the lead settings.")).toBeTruthy();
   });
 
-  test("a source weight outside 0 to 1 is refused before saving", async () => {
-    const fake = fakeClient();
-    renderWithClient(<RankingSection />, fake);
-    const user = userEvent.setup();
-
-    const input = await screen.findByLabelText("Weight YC directory");
-    await waitFor(() => expect((input as HTMLInputElement).value).toBe("0.7"));
-    await user.clear(input);
-    await user.type(input, "3");
-    await user.click(screen.getByRole("button", { name: "Save weight YC directory" }));
-
-    await waitFor(() => expect(input.getAttribute("aria-invalid")).toBe("true"));
-    expect(described(input)).toContain("Use a number from 0 to 1");
-    expect(document.activeElement).toBe(input);
-    expect(fake.sources[":id"].$put).not.toHaveBeenCalled();
-  });
-
-  test("Enter in a source weight saves it", async () => {
-    const fake = fakeClient();
-    renderWithClient(<RankingSection />, fake);
-    const user = userEvent.setup();
-
-    const input = await screen.findByLabelText("Weight YC directory");
-    await waitFor(() => expect((input as HTMLInputElement).value).toBe("0.7"));
-    await user.clear(input);
-    await user.type(input, "0.2{Enter}");
-
-    await waitFor(() => expect(fake.sources[":id"].$put).toHaveBeenCalledTimes(1));
-    expect(fake.sources[":id"].$put).toHaveBeenCalledWith({
-      param: { id: SOURCE_ID },
-      json: { weight: 0.2 },
-    });
-  });
-
   test("a failed load of the qualify settings and of the flag counts says so", async () => {
     const fake = fakeClient();
     fake.settings.llm.$get = mock(async () => reply(500, {}));
@@ -986,18 +934,6 @@ describe("ranking settings", () => {
 
     expect(await screen.findByText("Could not load the qualify settings.")).toBeTruthy();
     expect(await screen.findByText("Could not load the flagged signals.")).toBeTruthy();
-  });
-
-  test("a failed source weight save names the source", async () => {
-    const fake = fakeClient();
-    fake.sources[":id"].$put = mock(async () => reply(500, {}));
-    renderWithClient(<RankingSection />, fake);
-    const user = userEvent.setup();
-
-    await screen.findByLabelText("Weight YC directory");
-    await user.click(screen.getByRole("button", { name: "Save weight YC directory" }));
-
-    expect(await screen.findByText("Could not save the weight of YC directory.")).toBeTruthy();
   });
 
   test("a failed load of the ranking weights says so", async () => {
