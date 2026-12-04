@@ -117,30 +117,43 @@ function toCandidate(f: ProfileFormState) {
   };
 }
 
-/** Adds a customer profile, or edits `profile` against the stamp it was loaded at; list fields take one entry per line. */
+/** Adds a customer profile, or edits `profile` in place with Save, Discard and Delete against the stamp it was loaded at; list fields take one entry per line. */
 export function ProfileForm({
   profile,
   submitLabel,
   cancel,
   onSaved,
+  onDelete,
   onUnsavedChange,
 }: {
   profile?: CustomerProfileView;
   submitLabel: string;
   cancel?: ReactNode;
   onSaved: () => Promise<unknown>;
+  onDelete?: () => void;
   onUnsavedChange?: (unsaved: boolean) => void;
 }) {
   const client = useClient();
   const queryClient = useQueryClient();
   const services = useQuery(servicesQuery(client));
-  const [from, setFrom] = useState(profile);
-  const [state, setState] = useState(profile ? toProfileState(profile) : EMPTY);
+  const [loaded, setLoaded] = useState(profile ? toProfileState(profile) : EMPTY);
+  const [stamp, setStamp] = useState(profile?.updatedAt);
+  const [state, setState] = useState(loaded);
+  const [saved, setSaved] = useState(false);
   const [changed, setChanged] = useState<ChangedSince | null>(null);
   const problems = useProblems(PROFILE_KEYS);
   const root = useRef<HTMLDivElement>(null);
   const focusFirstField = useFocusFirstField(root);
-  const unsaved = JSON.stringify(state) !== JSON.stringify(from ? toProfileState(from) : EMPTY);
+  const unsaved = JSON.stringify(state) !== JSON.stringify(loaded);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: follows the profile only while it has no edits
+  useEffect(() => {
+    if (!profile || unsaved || profile.updatedAt === stamp) return;
+    const fresh = toProfileState(profile);
+    setLoaded(fresh);
+    setState(fresh);
+    setStamp(profile.updatedAt);
+  }, [profile?.updatedAt]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reports only when `unsaved` changes
   useEffect(() => {
@@ -151,7 +164,17 @@ export function ProfileForm({
   const text =
     (key: Exclude<keyof ProfileFormState, "roleKinds" | "serviceSlugs">) =>
     (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
-      setState({ ...state, [key]: e.target.value });
+      change({ ...state, [key]: e.target.value });
+  const change = (next: ProfileFormState) => {
+    setSaved(false);
+    setState(next);
+  };
+  const discard = () => {
+    problems.clear();
+    setChanged(null);
+    setSaved(false);
+    setState(loaded);
+  };
   const bind = (key: Exclude<keyof ProfileFormState, "roleKinds" | "serviceSlugs">) => ({
     value: state[key],
     onChange: text(key),
@@ -164,10 +187,9 @@ export function ProfileForm({
       problems.issues(parsed.error.issues);
       return null;
     }
-    if (!from) return { kind: "create" as const, fields: parsed.data };
-    const loaded = toCandidate(toProfileState(from));
-    const patch = { ...editedFields(parsed.data, loaded), basedOn: from.updatedAt };
-    return { kind: "edit" as const, id: from.id, patch };
+    if (!profile || !stamp) return { kind: "create" as const, fields: parsed.data };
+    const patch = { ...editedFields(parsed.data, toCandidate(loaded)), basedOn: stamp };
+    return { kind: "edit" as const, id: profile.id, patch };
   }
 
   const save = (e: SubmitEvent<HTMLFormElement>) => {
@@ -192,6 +214,11 @@ export function ProfileForm({
         if (!res.ok) return problems.reply(res, "Could not save the profile.");
         problems.clear();
         setChanged(null);
+        if (next.kind === "edit") {
+          setLoaded(state);
+          setStamp(((await res.json()) as CustomerProfileView).updatedAt);
+          setSaved(true);
+        }
         await queryClient.invalidateQueries({ queryKey: ["services"] });
         await onSaved();
       },
@@ -202,13 +229,14 @@ export function ProfileForm({
   const reload = () =>
     guarded(
       async () => {
-        if (!from) return;
+        if (!profile) return;
         const list = await queryClient.fetchQuery({ ...profilesQuery(client), staleTime: 0 });
-        const fresh = list.find((p) => p.id === from.id);
+        const fresh = list.find((p) => p.id === profile.id);
         if (!fresh) return problems.reject("This profile was deleted.");
-        const edited = editedFields(state, toProfileState(from));
+        const edited = editedFields(state, loaded);
         setState({ ...toProfileState(fresh), ...edited });
-        setFrom(fresh);
+        setLoaded(toProfileState(fresh));
+        setStamp(fresh.updatedAt);
         setChanged(null);
         focusFirstField();
       },
@@ -249,7 +277,7 @@ export function ProfileForm({
             legend="Roles to contact"
             options={ContactRoleSchema.options.map((r) => ({ value: r, label: ROLE_LABELS[r] }))}
             selected={state.roleKinds}
-            onChange={(next) => setState({ ...state, roleKinds: next as ContactRole[] })}
+            onChange={(next) => change({ ...state, roleKinds: next as ContactRole[] })}
             error={problems.fields.roleKinds}
           />
           <Field label="Titles" help="One per line" error={problems.fields.titles}>
@@ -266,17 +294,41 @@ export function ProfileForm({
           legend="Services"
           options={(services.data ?? []).map((s) => ({ value: s.slug, label: s.name }))}
           selected={state.serviceSlugs}
-          onChange={(next) => setState({ ...state, serviceSlugs: next })}
+          onChange={(next) => change({ ...state, serviceSlugs: next })}
           error={problems.fields.serviceSlugs}
         />
         <FormErrors lines={problems.lines} attempt={problems.attempt} />
         {changed && <ChangedSinceNotice changed={changed} onReload={reload} />}
-        <FormActions>
-          <Button type="submit" variant="primary">
-            {submitLabel}
-          </Button>
-          {cancel}
-        </FormActions>
+        {profile ? (
+          <div className="flex min-h-7 flex-wrap items-center gap-2 border-t border-line pt-4">
+            {onDelete && (
+              <Button
+                size="sm"
+                variant="danger"
+                aria-label={`Delete ${profile.name}`}
+                onClick={onDelete}
+              >
+                Delete
+              </Button>
+            )}
+            <p role="status" className="m-0 mr-auto text-caption text-ink-muted">
+              {saved && !unsaved ? "Saved" : ""}
+            </p>
+            <Button size="sm" variant="ghost" onClick={discard}>
+              Discard
+            </Button>
+            <Button size="sm" type="submit">
+              Save
+            </Button>
+          </div>
+        ) : (
+          <FormActions>
+            <Button type="submit" variant="primary">
+              {submitLabel}
+            </Button>
+            {cancel}
+          </FormActions>
+        )}
       </Form>
     </div>
   );

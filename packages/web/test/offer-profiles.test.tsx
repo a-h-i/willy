@@ -1,5 +1,6 @@
 import { describe, expect, mock, test } from "bun:test";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient } from "@tanstack/react-query";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ProfilesSection } from "../src/offer/profiles/profiles-section";
 import { ServicesSection } from "../src/offer/services/services-section";
@@ -240,11 +241,14 @@ describe("customer profiles", () => {
     expect(await form.findByText("Unknown service: ops")).toBeTruthy();
   });
 
-  test("deleting a profile asks first and cancelling sends nothing", async () => {
+  test("Delete is only inside the expanded profile and still asks to confirm", async () => {
     const fake = fakeClient({ profiles: [profile()] });
     renderWithClient(<ProfilesSection />, fake);
     const user = userEvent.setup();
 
+    expect(await screen.findByText("Scaling SaaS")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Delete Scaling SaaS" })).toBeNull();
+    await user.click(await screen.findByRole("button", { name: "Scaling SaaS" }));
     await user.click(await screen.findByRole("button", { name: "Delete Scaling SaaS" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Delete Scaling SaaS?" }));
     await user.click(dialog.getByRole("button", { name: "Cancel" }));
@@ -261,17 +265,64 @@ describe("customer profiles", () => {
     await waitFor(() => expect(fake.offer.profiles[":id"].$delete).toHaveBeenCalledTimes(1));
   });
 
-  test("saving a profile edit returns focus to its Edit button", async () => {
-    const fake = fakeClient({ profiles: [profile()] });
+  test("a collapsed profile shows its region count, not the codes", async () => {
+    const regions = ["DE", "AT", "CH", "FR", "ES"];
+    renderWithClient(<ProfilesSection />, fakeClient({ profiles: [profile({ regions })] }));
+
+    const row = within((await screen.findByText("Scaling SaaS")).closest("li") as HTMLElement);
+    expect(row.getByText("5 countries")).toBeTruthy();
+    expect(row.queryByText(/DE/)).toBeNull();
+    expect(row.getByRole("button", { name: "Scaling SaaS" }).getAttribute("aria-expanded")).toBe(
+      "false",
+    );
+  });
+
+  test("a collapsed profile with three or fewer regions lists the codes", async () => {
+    renderWithClient(
+      <ProfilesSection />,
+      fakeClient({ profiles: [profile({ regions: ["DE", "AT"] })] }),
+    );
+
+    expect(await screen.findByText("DE, AT")).toBeTruthy();
+  });
+
+  test("expanding a profile shows its pains and triggers and saves edits in place", async () => {
+    const fake = fakeClient({
+      profiles: [profile({ pains: ["slow deploys"], triggers: ["new CTO"] })],
+    });
     renderWithClient(<ProfilesSection />, fake);
     const user = userEvent.setup();
 
-    await user.click(await screen.findByRole("button", { name: "Edit Scaling SaaS" }));
-    await user.type(await screen.findByLabelText("Pains"), "outages");
+    const toggle = await screen.findByRole("button", { name: "Scaling SaaS" });
+    await user.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect((screen.getByLabelText("Pains") as HTMLTextAreaElement).value).toBe("slow deploys");
+    expect((screen.getByLabelText("Triggers") as HTMLTextAreaElement).value).toBe("new CTO");
+    expect(screen.queryByText("Unsaved changes")).toBeNull();
+
+    await user.type(screen.getByLabelText("Pains"), "{enter}outages");
+    expect(screen.getByText("Unsaved changes")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Save" }));
 
-    await waitFor(() => expect(screen.queryByLabelText("Pains")?.textContent).toBeUndefined());
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit Scaling SaaS" }));
+    await waitFor(() => expect(fake.offer.profiles[":id"].$patch).toHaveBeenCalledTimes(1));
+    expect(fake.offer.profiles[":id"].$patch).toHaveBeenCalledWith({
+      param: { id: profile().id },
+      json: { pains: ["slow deploys", "outages"], basedOn: STAMP },
+    });
+    expect(await screen.findByText("Saved")).toBeTruthy();
+    expect(screen.queryByText("Unsaved changes")?.textContent).toBeUndefined();
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  test("Discard drops the edits of an expanded profile", async () => {
+    renderWithClient(<ProfilesSection />, fakeClient({ profiles: [profile()] }));
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Scaling SaaS" }));
+    await user.type(screen.getByLabelText("Pains"), "outages");
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+
+    expect((screen.getByLabelText("Pains") as HTMLTextAreaElement).value).toBe("");
   });
 
   test("each profile shows its last change", async () => {
@@ -280,6 +331,63 @@ describe("customer profiles", () => {
     const row = within((await screen.findByText("Scaling SaaS")).closest("li") as HTMLElement);
     expect(row.getByText(/^Last changed .+ by Biff Loman via claude-desktop$/)).toBeTruthy();
     expect(row.getByText("Ops audit")).toBeTruthy();
+  });
+
+  test("a live update to an opened, unedited profile shows in its form and saves without a conflict", async () => {
+    const fake = fakeClient({ profiles: [profile()] });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderWithClient(<ProfilesSection />, fake, queryClient);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Scaling SaaS" }));
+    const NEWER = "2026-12-03T10:00:00.000Z";
+    act(() => {
+      queryClient.setQueryData(
+        ["profiles"],
+        [profile({ pains: ["churn"], updatedAt: NEWER, updatedBy: BIFF })],
+      );
+    });
+    await waitFor(() =>
+      expect((screen.getByLabelText("Pains") as HTMLTextAreaElement).value).toBe("churn"),
+    );
+    await user.type(screen.getByLabelText("Triggers"), "new CTO");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(fake.offer.profiles[":id"].$patch).toHaveBeenCalledTimes(1));
+    expect(fake.offer.profiles[":id"].$patch).toHaveBeenCalledWith({
+      param: { id: profile().id },
+      json: { triggers: ["new CTO"], basedOn: NEWER },
+    });
+  });
+
+  test("edits survive collapsing and re-expanding a profile", async () => {
+    renderWithClient(<ProfilesSection />, fakeClient({ profiles: [profile()] }));
+    const user = userEvent.setup();
+
+    const toggle = await screen.findByRole("button", { name: "Scaling SaaS" });
+    await user.click(toggle);
+    await user.type(screen.getByLabelText("Pains"), "outages");
+    await user.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByText("Unsaved changes")).toBeTruthy();
+    await user.click(toggle);
+
+    expect((screen.getByLabelText("Pains") as HTMLTextAreaElement).value).toBe("outages");
+  });
+
+  test("Discard after a save returns to the saved values", async () => {
+    renderWithClient(<ProfilesSection />, fakeClient({ profiles: [profile()] }));
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Scaling SaaS" }));
+    await user.type(screen.getByLabelText("Pains"), "outages");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Saved");
+    await user.type(screen.getByLabelText("Pains"), " again");
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+
+    expect((screen.getByLabelText("Pains") as HTMLTextAreaElement).value).toBe("outages");
+    expect(screen.queryByText("Unsaved changes")?.textContent).toBeUndefined();
   });
 
   test("a changed_since reply on a profile names who changed it", async () => {
@@ -295,7 +403,7 @@ describe("customer profiles", () => {
     renderWithClient(<ProfilesSection />, fake);
     const user = userEvent.setup();
 
-    await user.click(await screen.findByRole("button", { name: "Edit Scaling SaaS" }));
+    await user.click(await screen.findByRole("button", { name: "Scaling SaaS" }));
     await user.type(await screen.findByLabelText("Pains"), "outages");
     await user.click(screen.getByRole("button", { name: "Save" }));
 

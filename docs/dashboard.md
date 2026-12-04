@@ -38,7 +38,7 @@ Import and Export move all services as one JSON file (`willy-services.json`). Im
 
 ### Customer profiles
 
-A profile describes who buys: size range, regions, stages, industries, the roles to contact, titles, pains, triggers and the services it applies to. Add profile creates one; a profile's row opens its form in place, with Delete. A profile's roles and services shape the suggested addressees ([Addressees](pipeline.md#addressees)).
+A profile describes who buys: size range, regions, stages, industries, the roles to contact, titles, pains, triggers and the services it applies to. Add profile creates one; a profile's row shows its name, services and a short facts line (the region count when there are more than three), and expands into its whole form in place, with Save, Discard and Delete. A profile's roles and services shape the suggested addressees ([Addressees](pipeline.md#addressees)).
 
 ### Changed since
 

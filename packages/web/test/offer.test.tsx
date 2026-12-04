@@ -160,8 +160,22 @@ describe("offer", () => {
     const { router } = renderAt("/offer", fakeClient([SERVICE], [PROFILE]));
     const user = userEvent.setup();
 
-    await user.click(await screen.findByRole("button", { name: "Edit Scaling SaaS" }));
+    await user.click(await screen.findByRole("button", { name: "Scaling SaaS" }));
     await user.type(await screen.findByLabelText("Pains"), "outages");
+    await leave(user);
+
+    expect(await screen.findByRole("dialog", { name: "Leave without saving?" })).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/offer");
+  });
+
+  test("leaving Offer with an unsaved edit in a collapsed profile asks first", async () => {
+    const { router } = renderAt("/offer", fakeClient([SERVICE], [PROFILE]));
+    const user = userEvent.setup();
+
+    const toggle = await screen.findByRole("button", { name: "Scaling SaaS" });
+    await user.click(toggle);
+    await user.type(await screen.findByLabelText("Pains"), "outages");
+    await user.click(toggle);
     await leave(user);
 
     expect(await screen.findByRole("dialog", { name: "Leave without saving?" })).toBeTruthy();
@@ -172,7 +186,7 @@ describe("offer", () => {
     const { router } = renderAt("/offer", fakeClient([SERVICE], [PROFILE]));
     const user = userEvent.setup();
 
-    await user.click(await screen.findByRole("button", { name: "Edit Scaling SaaS" }));
+    await user.click(await screen.findByRole("button", { name: "Scaling SaaS" }));
     await screen.findByLabelText("Pains");
     await leave(user);
 
