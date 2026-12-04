@@ -57,7 +57,7 @@ The worker reads these environment variables. Run it from the same version as th
 ### Worker sessions
 
 - A worker token only authenticates. Each worker process opens its own session, and several processes can share one token.
-- A session lives about two minutes past its last heartbeat. A clean stop finishes running jobs and closes it; if a process dies, its jobs return to the queue with an attempt used.
+- A session lives about two minutes past its last heartbeat. A clean stop gives running jobs 30 seconds to finish, releases the rest back to the queue without using an attempt, and closes the session; if a process dies, its jobs return to the queue with an attempt used.
 - System lists only live sessions. Revoking a token ends its sessions at once.
 - A fit's prompt is built by the API when a worker claims it, so a worker needs no prompt of its own. A fit whose prompt no longer matches when its result arrives is released.
 

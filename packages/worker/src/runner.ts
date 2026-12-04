@@ -42,6 +42,8 @@ export interface RunOptions {
   bindReport?(send: (report: WorkerReport) => Promise<void>): void;
   instance?: string;
   buildVersion?: string;
+  /** How long a stop waits for running jobs before aborting and releasing them. */
+  stopGraceMs?: number;
 }
 
 const CLAIM_WAIT_SECONDS = 25;
@@ -52,6 +54,8 @@ const MAX_BACKOFF_MS = 30_000;
 const COOLING_RECHECK_MS = 1000;
 const MAX_RELEASE_REASON_LENGTH = 200;
 const STRAY_RELEASE_REASON = "not running on this worker";
+const STOP_GRACE_MS = 30_000;
+const STOP_RELEASE_REASON = "worker stopping";
 
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -98,6 +102,7 @@ export async function runWorker(
   let claims = new AbortController();
   let strays = new Set<string>();
   let fatal: Fatal | null = null;
+  let cutOff = false;
   const onFatal = (outcome: Fatal) => {
     fatal ??= outcome;
     for (const t of tracked.values()) t.abort.abort();
@@ -176,7 +181,8 @@ export async function runWorker(
   const runJob = async (t: Tracked) => {
     const { job } = t;
     try {
-      const outcome = await executeJob(t, { handlers, cooldowns, log });
+      const ran = await executeJob(t, { handlers, cooldowns, log });
+      const outcome: Outcome = cutOff ? { ok: false, released: STOP_RELEASE_REASON } : ran;
       t.settled = true;
       if (fatal) {
         log.debug({ jobId: job.id }, "job dropped; worker stopping");
@@ -283,7 +289,17 @@ export async function runWorker(
       .filter((l) => l.limit > 0 && l.capabilities.length > 0)
       .map((l) => claimLoop(l.lane, l.limit)),
   ]);
-  await Promise.all(running);
+  const drained = Promise.all(running);
+  const grace = await Promise.race([
+    drained.then(() => "drained" as const),
+    Bun.sleep(opts.stopGraceMs ?? STOP_GRACE_MS).then(() => "cut" as const),
+  ]);
+  if (grace === "cut") {
+    cutOff = true;
+    log.info({ running: tracked.size }, "stop grace over; releasing running jobs");
+    for (const t of tracked.values()) t.abort.abort();
+    await drained;
+  }
   if (fatal) {
     log.error({ outcome: fatal }, "worker refused; stopping");
     return fatal;

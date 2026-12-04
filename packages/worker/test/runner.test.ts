@@ -413,6 +413,36 @@ describe("worker runtime", () => {
     expect(rows.map((r) => r.endReason)).toEqual(["closed"]);
   });
 
+  test("a stop while a job never finishes aborts it after the grace period, returns it to the queue and closes the session", async () => {
+    await reserve({ heartbeatSeconds: 1, leaseSeconds: 3 });
+    await enqueue(db, "ping", { message: "p" });
+    const started = gate();
+    let aborted = false;
+    const w = start(
+      {},
+      {
+        stopGraceMs: 500,
+        handlers: {
+          ping: untilAborted(
+            () => (aborted = true),
+            async () => started.open(),
+          ),
+        },
+      },
+    );
+    await started.opened;
+    w.stop();
+    const outcome = await Promise.race([w.done, Bun.sleep(4000).then(() => "timed out")]);
+    const rows = await sessionRows();
+    const [job] = await listJobs();
+    expect({ outcome, aborted, job: job?.status, ended: rows.map((r) => r.endReason) }).toEqual({
+      outcome: "stopped",
+      aborted: true,
+      job: "queued",
+      ended: ["closed"],
+    });
+  });
+
   test("a stop while the API is unreachable still ends as stopped", async () => {
     const down = intercept(() => Promise.reject(new TypeError("connection refused")));
     const w = start({}, { fetch: down });
