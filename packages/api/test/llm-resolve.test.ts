@@ -421,6 +421,49 @@ describe("LLM task resolved at lease time", () => {
     expect(claimed[0]?.llm).toMatchObject({ provider: "ollama", model: "qwen3:32b" });
   });
 
+  test("with an OpenAI-compatible qualify model a session offering llm:openai:deepseek-chat leases the fit and the lease names provider openai", async () => {
+    const qualify = { provider: "openai", model: "deepseek-chat", fragment: "" };
+    expect((await send("PUT", "/settings/llm", { qualify })).status).toBe(200);
+    const queued = await lomanFit(await hartford());
+    const claimed = await lease(["llm:openai:deepseek-chat", "job:qualify_fit"]);
+    expect(claimed.map((j) => j.id)).toEqual([queued.id]);
+    expect(claimed[0]?.llm).toMatchObject({ provider: "openai", model: "deepseek-chat" });
+    expect((await jobRow(queued.id)).leaseLlm).toMatchObject({
+      provider: "openai",
+      model: "deepseek-chat",
+    });
+  });
+
+  test("a session offering only llm:openai or another openai model leases no fit for deepseek-chat", async () => {
+    const qualify = { provider: "openai", model: "deepseek-chat", fragment: "" };
+    expect((await send("PUT", "/settings/llm", { qualify })).status).toBe(200);
+    await lomanFit(await hartford());
+    for (const cap of ["llm:openai", "llm:openai:deepseek-reasoner", "llm:ollama:qwen3:32b"]) {
+      expect(await lease([cap, "job:qualify_fit"])).toEqual([]);
+    }
+  });
+
+  test("with a Gemini qualify model a session offering llm:gemini leases the fit", async () => {
+    const qualify = { provider: "gemini", model: "gemini-3.5-flash-lite", fragment: "" };
+    expect((await send("PUT", "/settings/llm", { qualify })).status).toBe(200);
+    const queued = await lomanFit(await hartford());
+    const claimed = await lease(["llm:gemini", "job:qualify_fit"]);
+    expect(claimed.map((j) => j.id)).toEqual([queued.id]);
+    expect(claimed[0]?.llm).toMatchObject({ provider: "gemini", model: "gemini-3.5-flash-lite" });
+  });
+
+  test("the status counts a session offering the OpenAI-compatible model as offering", async () => {
+    const qualify = { provider: "openai", model: "deepseek-chat", fragment: "" };
+    expect((await send("PUT", "/settings/llm", { qualify })).status).toBe(200);
+    const status = async () =>
+      (await (await send("GET", "/settings/llm/status")).json()) as LlmStatus;
+    await sessionFor(db, workerId, ["llm:openai", "job:qualify_fit"]);
+    await sessionFor(db, workerId, LLM_CAPS);
+    expect((await status()).qualify).toMatchObject({ model: "deepseek-chat", offeredBy: 0 });
+    await sessionFor(db, workerId, ["llm:openai:deepseek-chat", "job:qualify_fit"]);
+    expect((await status()).qualify.offeredBy).toBe(1);
+  });
+
   test("the status counts a session offering the model and reporting no prompt as offering", async () => {
     const serviceId = await hartford();
     await lomanFit(serviceId, 0, "loman.example");

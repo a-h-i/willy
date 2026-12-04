@@ -3,11 +3,14 @@ import {
   JOBS,
   LeadSettingsPatchSchema,
   LeadSettingsSchema,
+  LlmProviderNameSchema,
   LlmSettingsPatchSchema,
   type LlmStatus,
   LlmStatusSchema,
   llmTaskRequirement,
-  modelCapability,
+  modelRequirement,
+  type OfferedModel,
+  OfferedModelSchema,
   RankingWeightsSchema,
   ResolvedLlmSettingsSchema,
 } from "@willy/shared";
@@ -91,6 +94,35 @@ const getLlmStatusRoute = createRoute({
   },
 });
 
+const getLlmModelsRoute = createRoute({
+  method: "get",
+  path: "/settings/llm/models",
+  responses: {
+    200: json(
+      "The models live worker sessions offer, by provider and name",
+      OfferedModelSchema.array(),
+    ),
+  },
+});
+
+/** The `llm:<provider>:<model>` capabilities of live sessions, de-duplicated and sorted by provider then model. */
+async function offeredModels(db: Db, now: Date): Promise<OfferedModel[]> {
+  const rows = await db.execute<{ provider: string; model: string }>(sql`
+    SELECT DISTINCT split_part(cap, ':', 2) COLLATE "C" AS provider,
+           substr(cap, length(split_part(cap, ':', 2)) + 6) COLLATE "C" AS model
+    FROM ${workerSessions}
+    JOIN ${workers} ON ${workers.id} = ${workerSessions.workerId}
+    CROSS JOIN LATERAL unnest(${workerSessions.capabilities}) AS cap
+    WHERE ${liveSession(now)}
+      AND split_part(cap, ':', 2) IN (${sql.join(
+        LlmProviderNameSchema.options.map((p) => sql`${p}`),
+        sql`, `,
+      )})
+      AND split_part(cap, ':', 3) <> ''
+    ORDER BY provider, model`);
+  return OfferedModelSchema.array().parse([...rows]);
+}
+
 /** Queued fits and how many live sessions can serve the qualify task. */
 async function llmStatus(db: Db, now: Date): Promise<LlmStatus> {
   const settings = await getLlmSettings(db);
@@ -131,8 +163,8 @@ export function settingsRoutes(db: Db, now: () => Date = () => new Date()) {
 
     .openapi(putLlmRoute, async (c) => {
       const patch = c.req.valid("json");
-      const models = [patch.qualify, patch.facts].filter((m) => m !== undefined);
-      if (models.some((m) => modelCapability(m.provider, m.model) === null)) {
+      const models = [patch.qualify, patch.facts, patch.factsRemote].filter((m) => m != null);
+      if (models.some((m) => modelRequirement(m.provider, m.model) === null)) {
         return c.json({ error: "invalid_model" }, 400);
       }
       return c.json(await putLlmSettings(db, patch), 200);
@@ -144,5 +176,7 @@ export function settingsRoutes(db: Db, now: () => Date = () => new Date()) {
       return c.json(await putLeadSettings(db, c.req.valid("json")), 200);
     })
 
-    .openapi(getLlmStatusRoute, async (c) => c.json(await llmStatus(db, now()), 200));
+    .openapi(getLlmStatusRoute, async (c) => c.json(await llmStatus(db, now()), 200))
+
+    .openapi(getLlmModelsRoute, async (c) => c.json(await offeredModels(db, now()), 200));
 }

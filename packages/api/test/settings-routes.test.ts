@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import type { LlmSettings, RankingWeights, ResolvedLlmSettings } from "@willy/shared";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import type { Db } from "../src/db/client";
-import { companies, jobs, services, settings } from "../src/db/schema";
+import { companies, jobs, services, settings, workers } from "../src/db/schema";
 import { enqueueFit } from "../src/qualify/enqueue";
-import { testApp } from "./helpers";
+import { closeSession } from "../src/workers/sessions";
+import { createWorkerToken } from "../src/workers/tokens";
+import { sessionFor, testApp } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
@@ -225,6 +227,93 @@ describe("settings routes", () => {
       facts: { provider: "gemini", model: "gemini-2.5-flash" },
     });
     expect(remote.status).toBe(400);
+  });
+
+  test("an OpenAI-compatible or Gemini qualify model is saved and read back", async () => {
+    for (const qualify of [
+      { provider: "openai" as const, model: "deepseek-chat", fragment: "" },
+      { provider: "gemini" as const, model: "gemini-3.5-flash-lite", fragment: "" },
+    ]) {
+      const res = await send("PUT", "/settings/llm", { qualify });
+      expect(res.status).toBe(200);
+      expect((await llm()).qualify).toEqual(qualify);
+    }
+  });
+
+  test("an OpenAI-compatible model name that is not its own capability is refused with invalid_model", async () => {
+    for (const model of ["DeepSeek-V3", "ft:a:b"]) {
+      const res = await send("PUT", "/settings/llm", { qualify: { provider: "openai", model } });
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { error: string }).error).toBe("invalid_model");
+    }
+    expect((await llm()).qualify).toEqual({ provider: "ollama", model: "qwen3:32b", fragment: "" });
+  });
+
+  const QWEN = "llm:ollama:qwen3:32b";
+  const OPTIONS = { temperature: 0, numCtx: 16384 };
+
+  async function queueFactsStep(flowNode: "pages" | "search-local") {
+    const [row] = await db
+      .insert(jobs)
+      .values({
+        type: "llm_extract",
+        payload: { model: { provider: "ollama", model: "qwen3:32b", options: OPTIONS } },
+        requires: ["job:llm_extract", QWEN],
+        status: "queued",
+        maxAttempts: 3,
+        flowNode,
+        runAfter: NOW,
+      })
+      .returning({ id: jobs.id });
+    return row?.id as string;
+  }
+
+  test("a qualify model moved to openai keeps the facts model and the queued pages and search-local steps keep their requirement", async () => {
+    const ids = [await queueFactsStep("pages"), await queueFactsStep("search-local")];
+    const qualify = { provider: "openai", model: "deepseek-chat", fragment: "" };
+    expect((await send("PUT", "/settings/llm", { qualify })).status).toBe(200);
+
+    expect((await llm()).facts).toEqual({ provider: "ollama", model: "qwen3:32b" });
+    const steps = await db.select().from(jobs).where(inArray(jobs.id, ids));
+    expect(steps).toHaveLength(2);
+    for (const step of steps) {
+      expect(step.requires).toContain(QWEN);
+      expect((step.payload as { model: { model: string } }).model.model).toBe("qwen3:32b");
+    }
+  });
+
+  test("a qualify model other than the default moved to openai keeps its facts model", async () => {
+    const local = { provider: "ollama", model: "qwen3:14b", fragment: "" };
+    expect((await send("PUT", "/settings/llm", { qualify: local })).status).toBe(200);
+    const qualify = { provider: "openai", model: "deepseek-chat", fragment: "" };
+    expect((await send("PUT", "/settings/llm", { qualify })).status).toBe(200);
+    expect((await llm()).facts).toEqual({ provider: "ollama", model: "qwen3:14b" });
+  });
+
+  test("stored settings with a non-Ollama qualify and no facts model resolve the facts model to the default Ollama model", async () => {
+    await db.insert(settings).values({
+      key: "llmTasks",
+      value: { qualify: { provider: "openai", model: "deepseek-chat", fragment: "" } },
+    });
+    expect((await llm()).facts).toEqual({ provider: "ollama", model: "qwen3:32b" });
+  });
+
+  test("the offered models are the llm models of live sessions, by provider and name", async () => {
+    const live = (await createWorkerToken(db, "live")).id;
+    await sessionFor(db, live, ["net", "llm:openai:deepseek-chat", "llm:ollama:qwen3:32b"]);
+    await sessionFor(db, live, ["llm:gemini", "llm:ollama:qwen3:32b"]);
+    const ended = await sessionFor(db, live, ["llm:ollama:gemma3:27b"]);
+    await closeSession(db, live, ended.id, new Date());
+    const revoked = (await createWorkerToken(db, "revoked")).id;
+    await sessionFor(db, revoked, ["llm:openai:deepseek-v4-pro"]);
+    await db.update(workers).set({ revokedAt: new Date() }).where(eq(workers.id, revoked));
+
+    const res = await send("GET", "/settings/llm/models");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual([
+      { provider: "ollama", model: "qwen3:32b" },
+      { provider: "openai", model: "deepseek-chat" },
+    ]);
   });
 
   test("saving llm settings touches no job rows", async () => {

@@ -20,8 +20,11 @@ export type BasePrompt = z.infer<typeof BasePromptSchema>;
 
 export const FragmentSchema = z.string().max(FRAGMENT_MAX_CHARS);
 
+export const LlmProviderNameSchema = z.enum(["ollama", "gemini", "openai"]);
+export type LlmProviderName = z.infer<typeof LlmProviderNameSchema>;
+
 export const LlmTaskSettingSchema = z.object({
-  provider: z.enum(["ollama"]),
+  provider: LlmProviderNameSchema,
   model: z.string().min(1).max(200),
   fragment: z
     .string()
@@ -83,9 +86,6 @@ export const DEFAULT_LLM_SETTINGS: LlmSettings = {
   factsRemote: DEFAULT_FACTS_REMOTE,
 };
 
-export const LlmProviderNameSchema = z.enum(["ollama", "gemini", "openai"]);
-export type LlmProviderName = z.infer<typeof LlmProviderNameSchema>;
-
 /** The capability a worker offers for a model, or null when it is not a valid capability. */
 export function modelCapability(provider: string, model: string): Capability | null {
   const kind = provider.toLowerCase();
@@ -95,6 +95,17 @@ export function modelCapability(provider: string, model: string): Capability | n
   const cap = `llm:${kind}:${tagged}`;
   return CapabilitySchema.safeParse(cap).success ? cap : null;
 }
+
+/** The capability a job on this model requires: `llm:gemini` for any Gemini model, else the model's own; null when the name is invalid. */
+export function modelRequirement(provider: LlmProviderName, model: string): Capability | null {
+  const capability = modelCapability(provider, model);
+  if (capability === null) return null;
+  return provider === "gemini" ? "llm:gemini" : capability;
+}
+
+/** A model a live worker session offers. */
+export const OfferedModelSchema = z.object({ provider: LlmProviderNameSchema, model: z.string() });
+export type OfferedModel = z.infer<typeof OfferedModelSchema>;
 
 export const LlmTaskSchema = z.enum(["qualify"]);
 export type LlmTask = z.infer<typeof LlmTaskSchema>;

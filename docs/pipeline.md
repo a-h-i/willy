@@ -183,7 +183,7 @@ A fit is an LLM judgement of one service against one company's dossier: a rating
 - The score is the rating points as a share of all strong. A service without target signals keeps the model's own 0 to 100 score.
 - Citations that the dossier does not contain are dropped. Page citations count with signal citations.
 - Flagging a cited signal as wrong ("wrong?") lowers the score at once, and the lead shows how many citations hold.
-- Fits run on a local model; see [Ollama](operating.md#ollama).
+- Fits run on the model chosen in Settings, Ranking and LLM: a local Ollama model, Gemini, or an OpenAI-compatible model; see [Ollama](operating.md#ollama) and [OpenAI-compatible endpoints](operating.md#openai-compatible-endpoints).
 - The qualify guidance fragment (Settings, Ranking and LLM, up to 2000 characters) is added to the prompt's instructions, for facts and priorities the fit should weigh, such as your territory or the customers you favour. It counts against the prompt's context, so a long fragment leaves less room for the company's dossier. A fragment that changes how strictly to score shifts this task's scores against the rest of the leads, since fits already scored keep their scores until re-qualified.
 
 ### Ranking

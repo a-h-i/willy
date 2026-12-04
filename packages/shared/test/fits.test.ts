@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { z } from "zod";
 import { FitSnapshotSchema, flaggableKeys, type RuleResultCopy } from "../src/fit-snapshot";
 import { fitOutputSchema, fitOutputSchemaV3, fitScore, ratingCounts } from "../src/fits";
-import { modelCapability } from "../src/llm";
+import { modelCapability, modelRequirement } from "../src/llm";
 
 const output = (citation: string, over: Record<string, unknown> = {}) => ({
   rationale: [{ text: "Runs Kubernetes", citations: [citation] }],
@@ -203,4 +203,11 @@ test("flaggableKeys: the signal keys the fit cites and its rules matched or miss
 test("a snapshot keeps a stored service as it was, even one the service edit limits would refuse", () => {
   const service = { ...SNAPSHOT.service, slug: "Mail Service", priorityWeight: 2 };
   expect(FitSnapshotSchema.safeParse({ ...SNAPSHOT, service }).success).toBe(true);
+});
+
+test("a Gemini model requires llm:gemini, any other model its own capability, an invalid name nothing", () => {
+  expect(modelRequirement("gemini", "gemini-3.5-flash-lite")).toBe("llm:gemini");
+  expect(modelRequirement("gemini", "Bad Name")).toBeNull();
+  expect(modelRequirement("openai", "deepseek-chat")).toBe("llm:openai:deepseek-chat");
+  expect(modelRequirement("ollama", "qwen3:32b")).toBe("llm:ollama:qwen3:32b");
 });

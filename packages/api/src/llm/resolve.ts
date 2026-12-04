@@ -6,7 +6,7 @@ import {
   type LlmTask,
   LlmTaskSchema,
   llmTaskRequirement,
-  modelCapability,
+  modelRequirement,
   QUALIFY_PROMPT_VERSION,
   satisfies,
 } from "@willy/shared";
@@ -24,7 +24,7 @@ export interface LlmResolver {
 export function llmResolver(settings: LlmSettings): LlmResolver {
   const leaseFor = (task: LlmTask, offered: Capability[]): LeaseLlm | null => {
     const chosen = [settings[task]].find(({ provider, model }) => {
-      const capability = modelCapability(provider, model);
+      const capability = modelRequirement(provider, model);
       return capability !== null && satisfies([capability], offered);
     });
     if (!chosen) return null;

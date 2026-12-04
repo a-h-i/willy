@@ -44,10 +44,12 @@ function storedLlmSettings(value: unknown): LlmSettings {
 }
 
 function resolveLlm(value: LlmSettings): ResolvedLlmSettings {
-  return { ...value, facts: value.facts ?? { provider: "ollama", model: value.qualify.model } };
+  const model =
+    value.qualify.provider === "ollama" ? value.qualify.model : DEFAULT_LLM_SETTINGS.qualify.model;
+  return { ...value, facts: value.facts ?? { provider: "ollama", model } };
 }
 
-/** The LLM settings, or the defaults when none are stored or the stored value is invalid; the facts model is the qualify model unless set. */
+/** The LLM settings, or the defaults when none are stored or the stored value is invalid; an unset facts model is an Ollama qualify model, else the default one. */
 export async function getLlmSettings(db: DbOrTx): Promise<ResolvedLlmSettings> {
   return resolveLlm(storedLlmSettings(await read(db, LLM_TASKS)));
 }
@@ -76,7 +78,7 @@ export async function retargetFactsSteps(tx: DbOrTx): Promise<void> {
   if (retargeted.length > 0) touch(tx, { kind: "queue" });
 }
 
-/** Merges the patch's top-level keys into the stored LLM settings under the row lock; returns the result. */
+/** Merges the patch's top-level keys into the stored LLM settings under the row lock, keeping an unset facts model when qualify leaves Ollama; returns the result. */
 export async function putLlmSettings(
   db: DbOrTx,
   patch: LlmSettingsPatch,
@@ -91,7 +93,11 @@ export async function putLlmSettings(
       .from(settings)
       .where(eq(settings.key, LLM_TASKS))
       .for("update");
-    const merged = LlmSettingsSchema.parse({ ...storedLlmSettings(row?.value), ...patch });
+    const stored = storedLlmSettings(row?.value);
+    const keepFacts =
+      stored.facts === undefined && patch.qualify && patch.qualify.provider !== "ollama";
+    const facts = keepFacts ? { facts: resolveLlm(stored).facts } : {};
+    const merged = LlmSettingsSchema.parse({ ...stored, ...facts, ...patch });
     await write(tx, LLM_TASKS, merged);
     await retargetFactsSteps(tx);
     touch(tx, { kind: "settings" });
