@@ -118,6 +118,32 @@ bun run m6:backfill -- fits --version <prompt version> [--limit <n>]
 
 `scripts/bakeoff/` holds scripts that run a model or a facts step over your own exported companies and write comparison reports: `export-fits.ts`, `fit.ts`, `fit-report.ts`, `export-companies.ts`, `facts-search.ts`, `facts.ts`, `facts-report.ts`. The exports read `DATABASE_URL` in a read-only transaction; the runs call the local Ollama or the keyed providers.
 
+## Contacts
+
+A contact is a person at a company. willy keeps them per lead, and the people on the team and their assistants add and edit them (see [Contacts](dashboard.md#contacts)).
+
+- **Source:** the company's current `leader` facts. Each leader becomes a contact with their name, the role their fact gives, and the fact's source pages as URLs badged "leader fact".
+- **When:** after a facts run lands, in the same re-evaluation pass as the posts. `bun run contacts:backfill [-- --limit <n>]` merges the same way for companies that have leader facts and no contact yet, in domain order.
+- **Tender sources:** the TED source never asks for contact points, so a tender notice adds no contact.
+
+### Merging
+
+- A person is matched by name, ignoring case, diacritics and extra spaces, and by any spelling a contact has had, so a rename does not make the old name a new person.
+- A new person needs at least one http(s) URL, or they are skipped. URLs are stored in one spelling: no `www.`, fragment, trailing slash or `utm_*` parameters.
+- A contact keeps at most 20 URLs. A new source of a URL it already has adds a badge to it.
+- A merge sets the title and adds the leader role's role to a contact whose title or roles nobody set by hand. A title, roles or email that a person or an assistant set is never overwritten.
+- A merge never un-hides a contact, never re-adds a URL someone removed, and never deletes a contact or a URL.
+- A leader role gives the contact role: founder, CEO as executive, CTO as technical; any other is `other`.
+
+### Addressees
+
+For a prospect, willy proposes one visible contact per role and passing service. Those proposals are the suggested slots that drafts attach to.
+
+- Roles considered are those that some visible contact holds. For a service they come in the order of the first customer profile that names them, among the profiles linked to the service that fit the company's known team size and country; roles no profile names come last, in the fixed order founder, executive, technical, sales, product, other.
+- For a role, the best contact has, in this order: more of the profiles' title keywords at the start of a word of their title, an email, more verified URLs, more badges, then the name.
+- A hidden contact is never proposed. Any visible contact may still be chosen by hand.
+- A draft is marked outdated when its contact was edited (including a merge that added a URL or a role) or hidden since the draft was written.
+
 ## Qualify & rank
 
 ### Services and rules

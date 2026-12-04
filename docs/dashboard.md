@@ -37,6 +37,18 @@ A lead's fit card keeps every fit of its service.
 - While a fit is queued or running the page refreshes by itself, and a "New fit" chip appears when one lands while you are looking at an older fit.
 - `bun run fits:check` reads every stored snapshot and lists the fits whose snapshot does not parse, with the first failing path. It connects with `DATABASE_URL` like the API, writes nothing and exits 1 when any fail.
 
+### Contacts
+
+The Lead page's Contacts card shows the lead's visible contacts one sheet at a time, with Previous and Next and a count. Proposed addressees come first, in slot order (see [Addressees](pipeline.md#addressees)), then the rest by name. A sheet shows the name, title, role chips, the email with whether it was added by hand or by an assistant, the customer profiles the person matches, and their URLs.
+
+- **Add contact** takes a name, title, email, roles and URLs (one per line). A contact needs at least one URL, or "I know this person" ticked. A name already in use is refused; a hidden name must be unhidden first.
+- **Edit** changes the name, title, email, roles and "I know this person"; URLs are added and removed on the sheet (Add URL, Remove). A title, roles or email you set is kept when contacts are next merged ([Merging](pipeline.md#merging)).
+- **URLs** each show a badge per source with its date: "leader fact", a user's name or an assistant token's name. A URL you or an assistant added counts as verified; one found by willy shows "unverified" until you press Mark verified. Remove takes a URL off the contact for good. LinkedIn and X links are shown but marked "not scraped"; willy never fetches them.
+- **Hide** asks to confirm and takes the person off the card. Hidden people appear under "Hidden (n)" with Unhide. Neither willy's merge nor an assistant re-adds a hidden person.
+- **Find people** links to a LinkedIn people search for the company while no contact has a LinkedIn URL.
+- Editing or hiding a contact marks the drafts addressed to them outdated.
+- The export lists visible contacts only, with their emails (see [Export](#export)).
+
 ## Export
 
 Export on the Ready column downloads the ready leads the column shows, with its search and filters applied and no page limit, as one `.xlsx` workbook named for the time of the export.

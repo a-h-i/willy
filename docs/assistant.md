@@ -21,3 +21,10 @@ willy does not write outreach itself. Your own assistant (Claude Code, for examp
 3. Ask your assistant about your leads. It reads the offer once (`get_offer`), picks Ready leads, reads each lead's context and saves drafts for several leads in one call.
 
 The URL's host must be one the API answers to (see [Configuration](operating.md#api-variables)); any other host gets 403 `forbidden_host`, which Claude Code reports as a failed connection.
+
+## Contacts
+
+- `get_lead_context` returns a lead's visible contacts with their URLs and the suggested slots with their proposed addressees (see [Addressees](pipeline.md#addressees)). `save_contacts` adds or edits up to 10 people, by `contactId` or, without one, by name; the rules are in [Merging](pipeline.md#merging) and [Contacts](dashboard.md#contacts).
+- A URL it adds counts as verified and is badged with the token's name. It adds and removes URLs but never replaces the list, and a new contact needs a URL or `knownPersonally: true`.
+- A hidden person is refused with `contact_hidden`: ask the user.
+- A draft without a `contactId` goes to the current draft's addressee, else the slot's proposed addressee; any contact of the lead may be chosen. With neither, willy answers `no_contact`.
