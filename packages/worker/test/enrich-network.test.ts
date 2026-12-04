@@ -324,21 +324,43 @@ const dmarcRunner = (dmarcOut: string, calls: { args: string[]; stdin?: string }
 };
 
 describe("dmarcRecords", () => {
-  const dmarc = (out: string, calls: { args: string[]; stdin?: string }[] = []) =>
-    dmarcRecords("acme.example", dmarcRunner(out, calls));
+  const host = "_dmarc.acme.example";
+  /** Answers by call: the `-txt` call gets `txtOut`, the plain call `plainOut`. */
+  const byCall = (txtOut: string, plainOut: string, calls: { args: string[] }[] = []) => {
+    const run: ToolRunner = async (_cmd, args) => {
+      calls.push({ args });
+      return { stdout: args.includes("-txt") ? txtOut : plainOut, stderr: "", code: 0 };
+    };
+    return { run, signal, log };
+  };
 
-  test("reads NOERROR TXT, NXDOMAIN as none and silence as unknown", async () => {
-    const calls: { args: string[]; stdin?: string }[] = [];
-    const host = "_dmarc.acme.example";
-    expect(
-      await dmarc(line({ host, status_code: "NOERROR", txt: ["v=DMARC1; p=none"] }), calls),
-    ).toEqual(["v=DMARC1; p=none"]);
-    expect(calls[0]?.args).toContain("-rcode");
-    expect(calls[0]?.stdin).toBe("_dmarc.acme.example\n");
-    expect(await dmarc(line({ host, status_code: "NXDOMAIN" }))).toEqual([]);
-    expect(await dmarc(line({ host, status_code: "NOERROR" }))).toEqual([]);
-    expect(await dmarc("")).toBeUndefined();
-    expect(await dmarc(line({ host, status_code: "SERVFAIL" }))).toBeUndefined();
+  test("a TXT answer is returned with no second call", async () => {
+    const calls: { args: string[] }[] = [];
+    const txt = line({ host, status_code: "NOERROR", txt: ["v=DMARC1; p=none"] });
+    expect(await dmarcRecords("acme.example", byCall(txt, "", calls))).toEqual([
+      "v=DMARC1; p=none",
+    ]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.args).toContain("-txt");
+  });
+
+  test("no TXT line and a plain NXDOMAIN is none", async () => {
+    const calls: { args: string[] }[] = [];
+    const plain = line({ host, status_code: "NXDOMAIN" });
+    expect(await dmarcRecords("acme.example", byCall("", plain, calls))).toEqual([]);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.args).not.toContain("-txt");
+  });
+
+  test("no TXT line and a plain NOERROR is none", async () => {
+    const plain = line({ host, status_code: "NOERROR", a: ["192.0.2.1"] });
+    expect(await dmarcRecords("acme.example", byCall("", plain))).toEqual([]);
+  });
+
+  test("no answer to either call is unknown", async () => {
+    expect(await dmarcRecords("acme.example", byCall("", ""))).toBeUndefined();
+    const servfail = line({ host, status_code: "SERVFAIL" });
+    expect(await dmarcRecords("acme.example", byCall("", servfail))).toBeUndefined();
   });
 
   test("a _dmarc CNAME never becomes a cname_target", async () => {

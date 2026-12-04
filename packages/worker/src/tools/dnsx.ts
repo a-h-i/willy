@@ -125,13 +125,18 @@ export async function dnsx(domain: string, ctx: ToolCtx): Promise<DnsxResult> {
 /** The TXT values at `_dmarc.<domain>`: `[]` when none exist, undefined when the lookup gave no usable answer. */
 export async function dmarcRecords(domain: string, ctx: ToolCtx): Promise<string[] | undefined> {
   const name = `_dmarc.${domain}`;
-  const { stdout } = await runnerOf(ctx)(
-    "dnsx",
-    ["-json", "-silent", "-resp", "-txt", "-rcode", "noerror,nxdomain"],
-    { signal: ctx.signal, stdin: `${name}\n`, timeoutMs: TIMEOUT_MS },
-  );
-  const answer = jsonLines(stdout, DnsxLine).find((line) => hostName(line.host) === name);
-  if (answer?.status_code === "NXDOMAIN") return [];
-  if (answer?.status_code === "NOERROR") return (answer.txt ?? []).map(txtValue);
+  const lookup = async (args: string[]) => {
+    const { stdout } = await runnerOf(ctx)("dnsx", args, {
+      signal: ctx.signal,
+      stdin: `${name}\n`,
+      timeoutMs: TIMEOUT_MS,
+    });
+    return jsonLines(stdout, DnsxLine).find((line) => hostName(line.host) === name);
+  };
+  const withTxt = await lookup(["-json", "-silent", "-resp", "-txt", "-rcode", "noerror,nxdomain"]);
+  if (withTxt?.status_code === "NOERROR" && withTxt.txt?.length) return withTxt.txt.map(txtValue);
+  // With -txt dnsx prints nothing for a name without TXT, so ask for the default record to tell missing from unknown.
+  const plain = await lookup(["-json", "-silent", "-rcode", "noerror,nxdomain"]);
+  if (plain?.status_code === "NXDOMAIN" || plain?.status_code === "NOERROR") return [];
   return undefined;
 }
