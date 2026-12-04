@@ -48,7 +48,7 @@ describe("dns", () => {
     expect(values("cname_target")).toEqual([
       { host: "www.acme.example", target: "cname.vercel-dns.com" },
     ]);
-    expect(values("hosting")).toEqual([{ provider: "Vercel" }]);
+    expect(values("hosting")).toEqual([{ provider: "Vercel", host: "www.acme.example" }]);
 
     const mx = out.signals.find((s) => s.type === "mx_provider");
     expect(mx).toMatchObject({ step: "dns", url: "https://acme.example", strength: "strong" });
@@ -70,6 +70,20 @@ describe("dns", () => {
     expect(ofType(out.signals, "hosting")[0]?.evidence).toBe(
       "CNAME www.acme.example → cname.vercel-dns.com",
     );
+  });
+
+  test("the apex and www CNAMEs give one hosting signal per host", async () => {
+    const lines = [
+      { host: "acme.example", cname: ["apex-loadbalancer.netlify.com."] },
+      { host: "www.acme.example", cname: ["acme.netlify.app."] },
+    ]
+      .map((l) => JSON.stringify(l))
+      .join("\n");
+    const out = await enrichDns({ domain: "acme.example" }, fake({ dnsx: lines }));
+    expect(ofType(out.signals, "hosting").map((s) => s.value)).toEqual([
+      { provider: "Netlify", host: "acme.example" },
+      { provider: "Netlify", host: "www.acme.example" },
+    ]);
   });
 
   test("MX evidence takes the priority from the all lines", async () => {
@@ -169,7 +183,7 @@ describe("http", () => {
     expect(calls[0]?.args.join(" ")).toContain("User-Agent: willy/");
 
     const hosting = ofType(out.signals, "hosting");
-    expect(hosting.map((s) => s.value)).toEqual([{ provider: "Vercel" }]);
+    expect(hosting.map((s) => s.value)).toEqual([{ provider: "Vercel", host: "app.acme.example" }]);
     expect(hosting[0]).toMatchObject({
       strength: "strong",
       step: "http",
@@ -190,6 +204,18 @@ describe("http", () => {
       { name: "Next.js" },
       { name: "React" },
       { name: "Nginx", version: "1.24.0" },
+    ]);
+  });
+
+  test("home page hosting carries the host that answered", async () => {
+    const line = JSON.stringify({
+      url: "https://acme.example",
+      final_url: "https://www.acme.example/",
+      header: { x_vercel_id: "fra1::abcde-1" },
+    });
+    const out = await enrichHttp({ domain: "acme.example" }, fake({ httpx: line }));
+    expect(ofType(out.signals, "hosting").map((s) => s.value)).toEqual([
+      { provider: "Vercel", host: "www.acme.example" },
     ]);
   });
 
@@ -303,7 +329,68 @@ describe("subdomains", () => {
     const calls: { cmd: string; args: string[]; stdin?: string }[] = [];
     const out = await enrichSubdomains({ domain: "acme.example" }, fake({ subfinder: "" }, calls));
     expect(out).toEqual({ signals: [] });
-    expect(calls.map((c) => c.cmd)).toEqual(["subfinder"]);
+    expect(calls.map((c) => c.cmd).sort()).toEqual(["dnsx", "subfinder"]);
+  });
+
+  const appHost = (host: string, extra: object) => JSON.stringify({ host, ...extra });
+
+  test("app hosts that resolve are probed and their hosting is a signal", async () => {
+    const calls: { cmd: string; args: string[]; stdin?: string }[] = [];
+    const out = await enrichSubdomains(
+      { domain: "acme.example" },
+      fake(
+        {
+          dnsx: appHost("app.acme.example", { a: ["203.0.113.5"] }),
+          httpx: JSON.stringify({
+            url: "https://app.acme.example",
+            header: { x_vercel_id: "fra1::abcde-1" },
+          }),
+        },
+        calls,
+      ),
+    );
+    expect(
+      calls
+        .find((c) => c.cmd === "dnsx")
+        ?.stdin?.trim()
+        .split("\n"),
+    ).toEqual([
+      "app.acme.example",
+      "dashboard.acme.example",
+      "console.acme.example",
+      "portal.acme.example",
+    ]);
+    expect(ofType(out.signals, "hosting")).toMatchObject([
+      { value: { provider: "Vercel", host: "app.acme.example" }, step: "subdomains" },
+    ]);
+    expect(ofType(out.signals, "subdomain").map((s) => s.value)).toMatchObject([
+      { host: "app.acme.example", kind: "app", hosting: "Vercel" },
+    ]);
+  });
+
+  test("an app host's CNAME gives its hosting", async () => {
+    const out = await enrichSubdomains(
+      { domain: "acme.example" },
+      fake({ dnsx: appHost("app.acme.example", { cname: ["cname.vercel-dns.com."] }) }),
+    );
+    expect(ofType(out.signals, "hosting").map((s) => s.value)).toEqual([
+      { provider: "Vercel", host: "app.acme.example" },
+    ]);
+  });
+
+  test("an app host redirecting off the domain gives no hosting signal", async () => {
+    const out = await enrichSubdomains(
+      { domain: "acme.example" },
+      fake({
+        dnsx: appHost("app.acme.example", { a: ["203.0.113.5"] }),
+        httpx: JSON.stringify({
+          url: "https://app.acme.example",
+          final_url: "https://login.idp.example/sso",
+          header: { x_vercel_id: "fra1::abcde-1" },
+        }),
+      }),
+    );
+    expect(ofType(out.signals, "hosting")).toEqual([]);
   });
 });
 

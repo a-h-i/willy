@@ -94,13 +94,25 @@ export function hostingFromResponse(r: HttpxResult): Hosting[] {
   return found.filter((h, i) => found.findIndex((o) => o.provider === h.provider) === i);
 }
 
+/** The hostname a probe ended on, or null when its URL does not parse. */
+export const answeringHost = (r: HttpxResult): string | null => {
+  try {
+    return new URL(r.final_url ?? r.url).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+};
+
 export const hostingSignals = (
   r: HttpxResult,
   stamp: ReturnType<typeof stamper>,
-): Extract<Signal, { type: "hosting" }>[] =>
-  hostingFromResponse(r).map((h) => ({
+): Extract<Signal, { type: "hosting" }>[] => {
+  const host = answeringHost(r);
+  if (!host) return [];
+  return hostingFromResponse(r).map((h) => ({
     type: "hosting",
     ...stamp(r.url, h.strength),
     evidence: h.evidence,
-    value: { provider: h.provider },
+    value: { provider: h.provider, host },
   }));
+};

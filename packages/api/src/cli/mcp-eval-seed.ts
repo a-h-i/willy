@@ -259,7 +259,7 @@ function baseSignals(
     step: "dns",
     type: "hosting",
     url: `https://${domain}/`,
-    value: { provider: "AWS" },
+    value: { provider: "AWS", host: domain },
   });
   list.push({
     step: "facts",
@@ -895,7 +895,7 @@ async function largeCompany(
     step: "dns",
     type: "hosting",
     url: `https://${spec.domain}/`,
-    value: { provider: "AWS" },
+    value: { provider: "AWS", host: spec.domain },
   });
   list.push({
     step: "facts",

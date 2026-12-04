@@ -67,12 +67,12 @@ export async function enrichDns(
       value: { host, target },
     });
     const hosting = hostingFromCname(host, target);
-    if (hosting && once(`hosting:${hosting.provider}`)) {
+    if (hosting && once(`hosting:${hosting.provider}|${host}`)) {
       signals.push({
         type: "hosting",
         ...stamp(url, hosting.strength),
         evidence: clip(hosting.evidence),
-        value: { provider: hosting.provider },
+        value: { provider: hosting.provider, host },
       });
     }
   }

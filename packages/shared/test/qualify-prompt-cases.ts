@@ -30,7 +30,7 @@ export function makePayload(opts: {
     firstSeenAt: "2026-10-01T00:00:00.000Z",
     strength: STRENGTHS[i % 3],
     evidence: "e".repeat(opts.evidence ?? 300),
-    value: { provider: `provider-${i}-${"x".repeat(60)}` },
+    value: { provider: `provider-${i}-${"x".repeat(60)}`, host: "example.test" },
   }));
   const pages = Array.from({ length: opts.pages }, (_, i) => ({
     ref: `p${i + 1}`,
