@@ -79,12 +79,8 @@ describe("GET /insights/signals", () => {
     for (const [i, serviceId] of serviceIds.entries()) {
       const id = await seedLead(db, { domain: `lead-${i}.example`, admittedAt: ago(60) });
       await move(db, id, "contacted", ago(10), { services: [serviceId] });
-      await seedSignal(
-        db,
-        id,
-        { type: "hosting", value: { provider: "AWS", host: "acme.example" } },
-        ago(20),
-      );
+      const host = `lead-${i}.example`;
+      await seedSignal(db, id, { type: "hosting", value: { provider: "AWS", host } }, ago(20));
     }
   }
 

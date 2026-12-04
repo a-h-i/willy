@@ -245,10 +245,7 @@ describe("readSignals", () => {
       base: 3,
       withoutEvidence: 3,
     });
-    expect(counts(await row("hosting:aws"))).toMatchObject({
-      leads: 3,
-      leadsWithout: 0,
-    });
+    expect(counts(await row("hosting:aws"))).toMatchObject({ leads: 3, leadsWithout: 0 });
   });
 
   test("reply and win rates against base leads without the feature", async () => {

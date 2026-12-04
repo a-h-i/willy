@@ -219,6 +219,16 @@ describe("http", () => {
     ]);
   });
 
+  test("a home page redirecting to a third-party host gives no hosting signal", async () => {
+    const line = JSON.stringify({
+      url: "https://acme.example",
+      final_url: "https://acme.notion.site/",
+      header: { x_vercel_id: "fra1::abcde-1" },
+    });
+    const out = await enrichHttp({ domain: "acme.example" }, fake({ httpx: line }));
+    expect(ofType(out.signals, "hosting")).toEqual([]);
+  });
+
   test("a hosting header signal carries the header line", async () => {
     const out = await enrichHttp(
       { domain: "acme.example" },
@@ -330,6 +340,27 @@ describe("subdomains", () => {
     const out = await enrichSubdomains({ domain: "acme.example" }, fake({ subfinder: "" }, calls));
     expect(out).toEqual({ signals: [] });
     expect(calls.map((c) => c.cmd).sort()).toEqual(["dnsx", "subfinder"]);
+  });
+
+  test("an app host found by subfinder and by the lookup is probed once", async () => {
+    const calls: { cmd: string; args: string[]; stdin?: string }[] = [];
+    const out = await enrichSubdomains(
+      { domain: "acme.example" },
+      fake(
+        {
+          subfinder: JSON.stringify({ host: "app.acme.example" }),
+          dnsx: JSON.stringify({ host: "app.acme.example", a: ["203.0.113.5"] }),
+          httpx: JSON.stringify({
+            url: "https://app.acme.example",
+            header: { x_vercel_id: "fra1::abcde-1" },
+          }),
+        },
+        calls,
+      ),
+    );
+    expect(calls.find((c) => c.cmd === "httpx")?.stdin).toBe("app.acme.example\n");
+    expect(ofType(out.signals, "subdomain")).toHaveLength(1);
+    expect(ofType(out.signals, "hosting")).toHaveLength(1);
   });
 
   const appHost = (host: string, extra: object) => JSON.stringify({ host, ...extra });

@@ -27,7 +27,7 @@ export async function enrichHttp(
   });
   if (!home) return JOBS.enrich_http.result.parse({ signals: [], finalUrl: null });
 
-  const signals: Signal[] = hostingSignals(home, stamp);
+  const signals: Signal[] = hostingSignals(home, stamp, payload.domain.toLowerCase());
   if (home.cdn_name && home.cdn_type !== "cloud") {
     signals.push({
       type: "cdn",

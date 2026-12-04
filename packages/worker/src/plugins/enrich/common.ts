@@ -103,12 +103,16 @@ export const answeringHost = (r: HttpxResult): string | null => {
   }
 };
 
+export const underDomain = (host: string, domain: string) =>
+  host === domain || host.endsWith(`.${domain}`);
+
 export const hostingSignals = (
   r: HttpxResult,
   stamp: ReturnType<typeof stamper>,
+  domain: string,
 ): Extract<Signal, { type: "hosting" }>[] => {
   const host = answeringHost(r);
-  if (!host) return [];
+  if (!host || !underDomain(host, domain)) return [];
   return hostingFromResponse(r).map((h) => ({
     type: "hosting",
     ...stamp(r.url, h.strength),

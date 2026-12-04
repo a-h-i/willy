@@ -11,6 +11,7 @@ import {
   hostingFromCname,
   hostingFromResponse,
   stamper,
+  underDomain,
 } from "./common";
 
 type Job = (typeof JOBS)["enrich_subdomains"];
@@ -43,9 +44,9 @@ export const subdomainKind = (host: string): Kind => KINDS[host.split(".")[0] ??
 
 /** Hosts under the domain, excluding the apex, www and wildcards; known kinds first, then shortest. */
 export function pickHosts(domain: string, found: string[]): string[] {
-  const hosts = found
-    .map((h) => h.trim().toLowerCase())
-    .filter((h) => HOST_PATTERN.test(h) && h.endsWith(`.${domain}`) && h !== `www.${domain}`);
+  const hosts = [...new Set(found.map((h) => h.trim().toLowerCase()))].filter(
+    (h) => HOST_PATTERN.test(h) && h.endsWith(`.${domain}`) && h !== `www.${domain}`,
+  );
   const rank = (h: string) => (subdomainKind(h) === "other" ? 1 : 0);
   return hosts
     .sort((a, b) => rank(a) - rank(b) || a.length - b.length || a.localeCompare(b))
@@ -60,9 +61,6 @@ const hostOf = (url: string): string | null => {
   }
 };
 
-const underDomain = (host: string, domain: string) =>
-  host === domain || host.endsWith(`.${domain}`);
-
 /** Finds subdomains passively, resolves the app hosts, probes a capped set and reports each one's kind and hosting. */
 export async function enrichSubdomains(
   payload: z.infer<Job["payload"]>,
@@ -70,11 +68,13 @@ export async function enrichSubdomains(
 ): Promise<z.infer<Job["result"]>> {
   const stamp = stamper("subdomains", new Date().toISOString());
   const domain = payload.domain.toLowerCase();
-  const found = await subfinder(domain, ctx);
-  const apps = await resolveHosts(
-    APP_HOST_LABELS.map((label) => `${label}.${domain}`),
-    ctx,
-  );
+  const [found, apps] = await Promise.all([
+    subfinder(domain, ctx),
+    resolveHosts(
+      APP_HOST_LABELS.map((label) => `${label}.${domain}`),
+      ctx,
+    ),
+  ]);
   const hosts = pickHosts(domain, [...apps.resolved, ...found]);
   const probed = await httpx(hosts, ctx, { techDetect: false, rateLimit: RATE_LIMIT });
   const hostingOf = new Map<string, string>();
