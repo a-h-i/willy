@@ -23,6 +23,7 @@ import {
   signalFlags,
   signals,
 } from "../src/db/schema";
+import { refreshLead } from "../src/leads/refresh";
 import type { Actor } from "../src/offer/actor";
 import { sweepSettledFits } from "../src/qualify/sweep";
 import { requestReevaluation, requestReevaluations } from "../src/reevaluation/mark";
@@ -993,6 +994,31 @@ describe("service activation fits", () => {
       "qualify_fit",
       "qualify_fit",
     ]);
+  });
+
+  test("saving a rank rule on an active service re-ranks its leads on the next rules sweep", async () => {
+    await json("POST", "/services", svc("alpha", { rules: [MX_GOOGLE], llmThreshold: 5 }));
+    await setState("alpha", "active");
+    const loman = await companyWithMail("loman.example", "Google");
+    await sweepRules(db, new Date());
+    const alpha = await stored("alpha");
+    await insertFit(db, {
+      companyId: loman,
+      serviceId: alpha?.id as string,
+      score: 80,
+      rationale: [{ text: "Uses Google mail", citationKeys: [] }],
+    });
+    await db.transaction((tx) => refreshLead(tx, loman, new Date()));
+    const score = async () =>
+      (await db.select().from(leads).where(eq(leads.companyId, loman)))[0]?.score;
+    const before = await score();
+    expect(before).not.toBeNull();
+
+    const slow: Rule = { ...MX_GOOGLE, id: "slow", label: "Slow buyer", effect: { rank: 0.5 } };
+    expect((await edit("alpha", { rules: [MX_GOOGLE, slow] })).status).toBe(200);
+    await sweepRules(db, new Date(Date.now() + 60_000));
+
+    expect(await score()).toBe(Math.round((before as number) * 0.5 * 10) / 10);
   });
 
   test("activating through the state route stamps activatedAt and the rules sweep queues fits", async () => {

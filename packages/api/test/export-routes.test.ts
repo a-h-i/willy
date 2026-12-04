@@ -45,6 +45,7 @@ const HEADERS: Record<string, string[]> = {
     "rule_test_count",
     "rule_points",
     "rule_disqualifies",
+    "rule_rank",
   ],
   "Offer terms": ["service_slug", "term", "text"],
   Leads: [
@@ -99,6 +100,7 @@ const HEADERS: Record<string, string[]> = {
     "matched",
     "points",
     "disqualifies",
+    "rank",
     "detail",
   ],
   Evidence: [

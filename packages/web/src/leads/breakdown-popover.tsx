@@ -5,6 +5,7 @@ import { Button } from "../ui/button";
 
 /** The "score" button and the factors behind the score, each with its reason. */
 export function BreakdownPopover({ score, factors }: { score: number | null; factors: Factor[] }) {
+  const keyed = factors.map((f, i) => ({ id: `${f.name}-${i}`, f }));
   return (
     <Popover.Root>
       <Popover.Trigger asChild>
@@ -19,8 +20,8 @@ export function BreakdownPopover({ score, factors }: { score: number | null; fac
           className="z-30 max-w-sm rounded-md bg-overlay p-4 text-label text-ink shadow-float"
         >
           <ul className="m-0 flex list-none flex-col gap-2 p-0">
-            {factors.map((f) => (
-              <li key={f.name}>
+            {keyed.map(({ id, f }) => (
+              <li key={id}>
                 <span className="font-semibold">{f.name}</span>{" "}
                 <span className="font-mono text-ink-muted">{twoDecimals(f.value)}</span>: {f.reason}
               </li>

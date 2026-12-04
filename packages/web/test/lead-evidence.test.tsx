@@ -442,6 +442,39 @@ describe("evidence", () => {
     expect(dq.textContent).not.toContain("not matched");
   });
 
+  test("a matched rank rule says its factor and a missed one says it did not apply", async () => {
+    const rules = {
+      ...withMisses(
+        missed({
+          ruleId: "m2",
+          label: "Far away",
+          points: null,
+          rank: 0.8,
+          reason: { kind: "none" },
+        }),
+      ),
+      matches: [
+        {
+          ruleId: "m1",
+          label: "Big team",
+          points: null,
+          disqualify: false,
+          rank: 0.7,
+          signals: [],
+          checked: [],
+        },
+      ],
+    };
+    renderLead(fakeLead([detail({ fits: [fit({ rules })] })]));
+    const ev = await evidence();
+    expect((ev.getByText("Big team").closest("li") as HTMLElement).textContent).toContain(
+      "rank ×0.7",
+    );
+    expect((ev.getByText("Far away").closest("li") as HTMLElement).textContent).toContain(
+      "no match · rank ×0.8 not applied",
+    );
+  });
+
   test("a missed points rule says no match and how many points it would give", async () => {
     const rules = withMisses(
       missed({ ruleId: "m1", label: "Hiring for SOC 2", points: 30, reason: { kind: "none" } }),

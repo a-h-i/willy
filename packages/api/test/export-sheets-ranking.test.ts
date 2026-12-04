@@ -182,6 +182,33 @@ describe("rankingSheets", () => {
     });
   });
 
+  test("a matched rank rule shows its factor on the Rules sheet", async () => {
+    const { ids } = await seedLeads();
+    const company = ids[0] as string;
+    const serviceId = (await topOf("ord-4")) as string;
+    await db
+      .update(ruleResults)
+      .set({
+        matches: [
+          {
+            ruleId: "slow",
+            label: "Slow buyer",
+            points: null,
+            disqualify: false,
+            rank: 0.8,
+            signalKeys: [],
+            checked: [],
+          },
+        ],
+      })
+      .where(and(eq(ruleResults.companyId, company), eq(ruleResults.serviceId, serviceId)));
+
+    const { sheets } = await build();
+
+    const row = rowsOf(sheets, "Rules").find((r) => r.lead_id === company && r.rule_id === "slow");
+    expect(row).toMatchObject({ matched: true, points: null, rank: 0.8 });
+  });
+
   test("a fitted service shows the fit's rule result, not the live one", async () => {
     const { ids } = await seedLeads();
     const company = ids[0] as string;
@@ -270,6 +297,13 @@ describe("rankingSheets", () => {
         effect: { disqualify: true },
         expr: "teamSize > 50",
       },
+      {
+        id: "slow",
+        label: "Slow buyer",
+        kind: "fact",
+        effect: { rank: 0.8 },
+        expr: "teamSize > 20",
+      },
     ];
     await db.insert(services).values([
       {
@@ -297,7 +331,7 @@ describe("rankingSheets", () => {
     expect(offer.find((r) => r.service_slug === "ord-1")?.state).toBe("active");
     expect(offer.find((r) => r.service_slug === "never")?.rule_id).toBeNull();
     const ruled = offer.filter((r) => r.service_slug === "ruled");
-    expect(ruled).toHaveLength(2);
+    expect(ruled).toHaveLength(3);
     expect(ruled[0]).toMatchObject({
       rule_id: "rails",
       rule_kind: "signal",
@@ -306,6 +340,7 @@ describe("rankingSheets", () => {
       rule_test_count: 2,
       rule_points: 20,
       rule_disqualifies: false,
+      rule_rank: null,
     });
     expect(ruled[1]).toMatchObject({
       rule_id: "big",
@@ -313,6 +348,12 @@ describe("rankingSheets", () => {
       rule_expression: "teamSize > 50",
       rule_points: null,
       rule_disqualifies: true,
+    });
+    expect(ruled[2]).toMatchObject({
+      rule_id: "slow",
+      rule_points: null,
+      rule_disqualifies: false,
+      rule_rank: 0.8,
     });
     const terms = rowsOf(sheets, "Offer terms").filter((r) => r.service_slug === "ruled");
     expect(terms.map((r) => [r.term, r.text])).toEqual([

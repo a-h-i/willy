@@ -107,6 +107,21 @@ describe("evaluateRules", () => {
     expect(result.matches[1]).toMatchObject({ points: null, disqualify: true });
   });
 
+  test("a matching rank rule is recorded with its factor and adds no points", () => {
+    const slow: Rule = {
+      kind: "fact",
+      id: "big",
+      label: "Big team",
+      expr: "company.teamSize > 50",
+      effect: { rank: 0.8 },
+    };
+    const result = evaluate([soc2, slow], [jobPost("Lead", ["SOC 2"])], { teamSize: 80 });
+    expect(result.score).toBe(30);
+    expect(result.passed).toBe(true);
+    expect(result.disqualified).toBe(false);
+    expect(result.matches[1]).toMatchObject({ points: null, disqualify: false, rank: 0.8 });
+  });
+
   test("atLeast 3 needs three accepted signals and records all three", () => {
     const rule: Rule = { ...soc2, id: "many", test: { op: "atLeast", n: 3 } };
     const posts = ["a", "b", "c"].map((t) => jobPost(t, ["SOC 2"]));

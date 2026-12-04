@@ -65,7 +65,8 @@ function PreviewResult({ result }: { result: ServiceEvaluationView }) {
       <ul className="m-0 flex list-none flex-col gap-1 p-0 text-caption text-ink-muted">
         {result.matches.map((m) => (
           <li key={m.ruleId}>
-            {m.label} {m.disqualify ? "disqualifies" : `+${m.points}`}
+            {m.label}{" "}
+            {m.disqualify ? "disqualifies" : m.rank != null ? `rank ×${m.rank}` : `+${m.points}`}
           </li>
         ))}
       </ul>

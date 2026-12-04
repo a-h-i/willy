@@ -26,12 +26,12 @@ A text of up to 4,000 characters describing your team, with a live count and a l
 Add service opens a form; Duplicate, on the Details tab of an activated service, opens it prefilled from that service. Each service row has two tabs.
 
 - **Details** holds the name, slug, pitch, price notes, target signals, disqualifiers and priority weight. Edit, then Save.
-- **Rules** holds the threshold and the rules, read-only until Edit. Add rule, Insert example signal rule and Insert example fact rule add a rule; How rules work explains the expression language, the fields a rule can read and the industry keys.
+- **Rules** holds the threshold and the rules, read-only until Edit. Each rule's Effect is points, disqualify or "Lower rank ×" with a factor above 0 and below 1 (step 0.05), shown as "rank ×0.8" in the rule's match lines. Add rule, Insert example signal rule and Insert example fact rule add a rule; How rules work explains the expression language, the fields a rule can read and the industry keys.
 - **Activate** asks for confirmation, then freezes the name, slug, pitch, target signals and disqualifiers and queues fits for the leads that pass. Deactivate stops new rule checks and fits for the service, and the leads it touched are evaluated again without it. Delete removes a service that was never activated, with its rules and fits. Show inactive lists the deactivated services.
 
 Rule preview and re-qualify sit in the Rules tab under "Test the rules against a company".
 
-- **Test against company:** find a company, choose it and test. It scores that company against the rules as edited, saved or not, and shows the score against the threshold, whether it passes or is disqualified, and the points each matching rule gave. Nothing is saved.
+- **Test against company:** find a company, choose it and test. It scores that company against the rules as edited, saved or not, and shows the score against the threshold, whether it passes or is disqualified, and the points each matching rule gave, or its rank factor. Nothing is saved.
 - **Re-qualify affected leads** queues fresh fits with the saved rules; it is disabled while the rules have unsaved edits. It reports how many were queued and how many are already being qualified or waiting for facts.
 
 Import and Export move all services as one JSON file (`willy-services.json`). Import adds services that are new and updates the ones with a known slug. A file that is not valid JSON or has an invalid rule is refused with the problems listed, and a file that would change a frozen field of an activated service is refused naming it. The same bundle is `GET /services/export` and `POST /services/import` for a signed-in user.

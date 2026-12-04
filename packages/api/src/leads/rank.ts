@@ -3,6 +3,7 @@ import {
   type Factor,
   type RankingWeights,
   type RatingLevel,
+  type RuleMatch,
   ratingCounts,
   teamSizeBand,
   type Verdict,
@@ -97,6 +98,7 @@ interface RankInput {
   sources: { name: string; weight: number }[];
   facts: CompanyFacts;
   newestEvidence: (serviceId: string) => { at: Date; label: string } | null;
+  matches: (serviceId: string) => RuleMatch[];
   weights: RankingWeights;
   now: Date;
 }
@@ -161,6 +163,9 @@ export function rankLead(input: RankInput): {
     { name: "region", value: regionWeight, reason: region },
     { name: "team_size", value: teamWeight, reason: band },
   ];
+  for (const m of input.matches(best.serviceId)) {
+    if (m.rank != null) breakdown.push({ name: "rule", value: m.rank, reason: m.label });
+  }
   const product = breakdown.reduce((acc, f) => acc * f.value, 1);
   return {
     score: Math.round(product * 10) / 10,

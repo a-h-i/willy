@@ -198,7 +198,7 @@ For a prospect, willy proposes one visible contact per role and passing service.
 - Activating asks for confirmation and freezes its name, pitch, target signals and disqualifiers. An activated service can then only be deactivated; Duplicate on its Details tab opens a new unactivated service prefilled from it.
 - A service import is refused when it would change a frozen field.
 - Activating a service, or editing its rules, queues fits for the prospects that now pass.
-- Each service carries rules (Services, rules editor): a CEL expression over a company's facts and signals, worth points or disqualifying.
+- Each service carries rules (Services, rules editor): a CEL expression over a company's facts and signals, worth points, disqualifying, or lowering the lead's rank. A rank rule has a factor strictly between 0 and 1, applies to the lead score when it matches for the lead's best service, adds no points and never changes the rule score, pass or fail, or the fit; each match shows in the score breakdown.
 - `matches()` takes a regex without inline flags such as `(?i)`; lower-case the text with `lowerAscii()` and write the pattern in lower case. A rule whose `matches()` pattern does not compile is refused when saved.
 - The seeded hosting rules score the app hosts, not the marketing site, and the seeded hiring rules read the job title.
 - Rule scores are computed locally for every company and refreshed when its signals change. A company that reaches a service's threshold gets one fit, queued by its rule score.
@@ -216,7 +216,7 @@ A fit is an LLM judgement of one service against one company's dossier: a rating
 ### Ranking
 
 - A lead qualifies when a fit's adjusted score (after "wrong?" flags) reaches the ranking cutoff (Settings, Ranking and LLM, default 50).
-- Leads are ranked by lead score: the adjusted fit weighted by service priority, region, team size, source and freshness. The weights order leads but never move one across the cutoff.
+- Leads are ranked by lead score: the adjusted fit weighted by service priority, region, team size, source and freshness. The weights and rank rules order leads but never move one across the cutoff, which tests the adjusted fit alone.
 - Leads below the cutoff, disqualified by the LLM or passing no service stay `new` with that reason.
 - Re-qualify queues a fresh fit at the head of the line. On one lead it is not held by facts. Re-qualify on a service skips companies that have no fit for the service and still wait for facts, and says how many.
 - A company named only by its domain, from any source, takes the name from its home page.

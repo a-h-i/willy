@@ -154,7 +154,7 @@ export async function buildDossier(tx: Tx, companyId: string, serviceId: string)
     .select({ matches: ruleResults.matches })
     .from(ruleResults)
     .where(and(eq(ruleResults.companyId, companyId), eq(ruleResults.serviceId, serviceId)));
-  const matches = result?.matches ?? [];
+  const matches = (result?.matches ?? []).filter((m) => m.rank == null);
   const unflagged = await unflaggedSignals(tx, companyId);
   const chosen = selectSignals(
     unflagged,

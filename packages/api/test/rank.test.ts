@@ -1,8 +1,14 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { type FitSnapshot, RankingWeightsSchema, type Signal, signalKey } from "@willy/shared";
+import {
+  type FitSnapshot,
+  RankingWeightsSchema,
+  type Rule,
+  type Signal,
+  signalKey,
+} from "@willy/shared";
 import { desc, eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
-import { companies, fits, services, signalFirstSeen, signals } from "../src/db/schema";
+import { companies, fits, ruleResults, services, signalFirstSeen, signals } from "../src/db/schema";
 import { setFlag } from "../src/leads/actions";
 import { assessCompany } from "../src/leads/assess";
 import type { FitRow, RuleResult } from "../src/leads/rank";
@@ -107,6 +113,16 @@ function state(serviceId: string, over: Partial<FitState> = {}): FitState {
     ...over,
   };
 }
+
+const rankMatch = (label: string, rank: number) => ({
+  ruleId: label,
+  label,
+  points: null,
+  disqualify: false,
+  rank,
+  signalKeys: [],
+  checked: [],
+});
 
 const svc = (id: string, priorityWeight = 1) => ({ id, slug: id, priorityWeight });
 
@@ -233,9 +249,53 @@ describe("rankLead", () => {
     sources: [],
     facts: {},
     newestEvidence: () => null,
+    matches: () => [],
     weights,
     now,
   };
+
+  const fresh = { newestEvidence: () => ({ at: now, label: "post" }) };
+
+  test("a matched rank rule lowers the score and is listed in the breakdown", () => {
+    const out = rankLead({
+      ...base,
+      fits: [state("s1", { adjustedScore: 80 })],
+      services: [svc("s1")],
+      matches: () => [rankMatch("Big team", 0.5), rankMatch("Far away", 0.8)],
+      ...fresh,
+    });
+    expect(out.score).toBe(32);
+    const rules = out.breakdown.filter((f) => f.name === "rule");
+    expect(rules.map((f) => [f.value, f.reason])).toEqual([
+      [0.5, "Big team"],
+      [0.8, "Far away"],
+    ]);
+  });
+
+  test("a rank rule of a service that is not the best has no effect", () => {
+    const out = rankLead({
+      ...base,
+      fits: [state("a", { adjustedScore: 90 }), state("b", { adjustedScore: 60 })],
+      services: [svc("a"), svc("b")],
+      matches: (id) => (id === "b" ? [rankMatch("Big team", 0.5)] : []),
+      ...fresh,
+    });
+    expect(out.topServiceId).toBe("a");
+    expect(out.score).toBe(90);
+    expect(out.breakdown.some((f) => f.name === "rule")).toBe(false);
+  });
+
+  test("a rank rule does not change which service is best", () => {
+    const out = rankLead({
+      ...base,
+      fits: [state("a", { adjustedScore: 90 }), state("b", { adjustedScore: 60 })],
+      services: [svc("a"), svc("b")],
+      matches: (id) => (id === "a" ? [rankMatch("Big team", 0.1)] : []),
+      ...fresh,
+    });
+    expect(out.topServiceId).toBe("a");
+    expect(out.score).toBe(9);
+  });
 
   test("score is the product of the factors and the breakdown lists each", () => {
     const out = rankLead({
@@ -428,7 +488,7 @@ describe("the lead score reads the latest snapshot's flags", () => {
     await resetDb(db);
   });
 
-  async function setup() {
+  async function setup(extraRules: Rule[] = []) {
     const [service] = await db
       .insert(services)
       .values({
@@ -445,6 +505,7 @@ describe("the lead score reads the latest snapshot's flags", () => {
             test: { op: "exists" },
             effect: { points: 30 },
           },
+          ...extraRules,
         ],
         llmThreshold: 0,
       })
@@ -503,5 +564,38 @@ describe("the lead score reads the latest snapshot's flags", () => {
     expect(await expectScoreFromLatestSnapshot(companyId)).toBe(40);
     await setFlag(db, companyId, KEYS[1] as string, false, now);
     expect(await expectScoreFromLatestSnapshot(companyId)).toBe(80);
+  });
+
+  const BIG: Rule = {
+    id: "tech",
+    label: "Rails shop",
+    kind: "signal",
+    filter: 's.type == "tech"',
+    test: { op: "exists" },
+    effect: { rank: 0.5 },
+  };
+
+  test("a matching rank rule lowers the lead's score and nothing else", async () => {
+    const plain = await assessCompany(db, await setup(), now);
+    await resetDb(db);
+    const companyId = await setup([BIG]);
+    const lead = await assessCompany(db, companyId, now);
+    expect(plain?.score).toBe(80);
+    expect(lead?.score).toBe(40);
+    expect(lead?.breakdown.find((f) => f.name === "rule")).toMatchObject({
+      value: 0.5,
+      reason: "Rails shop",
+    });
+    expect(lead?.breakdown.find((f) => f.name === "fit")?.value).toBe(80);
+    expect(lead?.verdict).toEqual(plain?.verdict);
+    const [stored] = await db
+      .select()
+      .from(ruleResults)
+      .where(eq(ruleResults.companyId, companyId));
+    expect(stored).toMatchObject({ score: 30, passed: true, disqualified: false });
+    expect(stored?.matches.find((m) => m.ruleId === "tech")).toMatchObject({
+      points: null,
+      rank: 0.5,
+    });
   });
 });

@@ -90,6 +90,7 @@ function matchViews(result: RuleResult, ctx: DetailContext): RuleMatchView[] {
     label: m.label,
     points: m.points,
     disqualify: m.disqualify,
+    rank: m.rank,
     signals: ruleSignalViews(m.signalKeys, ctx),
     checked: m.checked,
   }));

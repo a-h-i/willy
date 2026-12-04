@@ -268,6 +268,7 @@ export function assess(
     sources: data.sources,
     facts: data.facts,
     newestEvidence: (serviceId) => newestEvidence(data, serviceId),
+    matches: (serviceId) => results.find((r) => r.serviceId === serviceId)?.matches ?? [],
     weights,
     now,
   });

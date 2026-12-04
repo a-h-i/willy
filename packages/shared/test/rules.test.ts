@@ -53,3 +53,11 @@ test("v1 bundle parses with empty rules and threshold 25", () => {
   });
   expect(parsed.services[0]).toMatchObject({ rules: [], llmThreshold: 25 });
 });
+
+test("a rank effect is a factor strictly between 0 and 1", () => {
+  expect(RuleEffectSchema.safeParse({ rank: 0.8 }).success).toBe(true);
+  for (const rank of [0, 1, 1.2]) {
+    expect(RuleEffectSchema.safeParse({ rank }).success).toBe(false);
+  }
+  expect(RuleEffectSchema.safeParse({ rank: 0.8, points: 5 }).success).toBe(false);
+});

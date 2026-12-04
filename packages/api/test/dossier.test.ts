@@ -191,6 +191,22 @@ describe("buildDossier", () => {
     ]);
   });
 
+  test("a matched rank rule is left out of the dossier while a points rule stays", async () => {
+    const rank: Rule = {
+      ...SOC2_POSTS,
+      id: "slow",
+      label: "Slow buyer",
+      effect: { rank: 0.8 },
+    };
+    const serviceId = await createService([SOC2_POSTS, rank]);
+    const companyId = await createCompany();
+    await storeSignals(companyId, [jobPost(1, ["SOC 2"])]);
+
+    const dossier = await dossierOf(companyId, serviceId);
+
+    expect(dossier.ruleMatches.map((m) => m.label)).toEqual(["Hiring for SOC 2"]);
+  });
+
   test("a rule matching 600 signals still yields a dossier within the schema", async () => {
     const serviceId = await createService([SOC2_POSTS]);
     const companyId = await createCompany();

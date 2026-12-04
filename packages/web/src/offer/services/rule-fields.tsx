@@ -5,6 +5,7 @@ import {
   type FactRule,
   type IndustryAnchorView,
   type Rule,
+  RuleEffectSchema,
   type Service,
   type ServiceView,
   type SignalRule,
@@ -49,8 +50,26 @@ export const RULE_ERROR_KEYS = [
   "test.n",
   "test",
   "effect.points",
+  "effect.rank",
   "effect",
 ] as const;
+
+type EffectKind = "points" | "disqualify" | "rank";
+const EFFECT_DEFAULTS: Record<EffectKind, Rule["effect"]> = {
+  points: { points: 10 },
+  disqualify: { disqualify: true },
+  rank: { rank: 0.8 },
+};
+const EFFECT_WORDS: Record<EffectKind, string> = {
+  points: "points",
+  disqualify: "disqualify",
+  rank: "Lower rank ×",
+};
+const effectKind = (effect: Rule["effect"]): EffectKind =>
+  "points" in effect ? "points" : "rank" in effect ? "rank" : "disqualify";
+
+const issuesOf = (r: { success: boolean; error?: { issues: { message: string }[] } }) =>
+  r.error?.issues.map((i) => i.message) ?? [];
 
 export const newId = (rules: Rule[]) => {
   let n = rules.length + 1;
@@ -119,7 +138,13 @@ export function RuleCard({
     blank ? [] : liveAt(expressionField(rule)),
   );
   const stepsError = errorOf("test.steps", liveAt("test.steps"));
-  const points = "points" in rule.effect ? rule.effect.points : null;
+  const { effect } = rule;
+  const rank = "rank" in effect ? effect.rank : null;
+  const rankError = errorOf(
+    "effect.rank",
+    rank === null ? [] : issuesOf(RuleEffectSchema.safeParse(effect)),
+  );
+  const points = "points" in effect ? effect.points : null;
 
   if (!editing) return <RuleView rule={rule} position={position} />;
 
@@ -206,16 +231,14 @@ export function RuleCard({
         <FieldGrid>
           <Field label="Effect" error={errors.effect}>
             <Select
-              value={points === null ? "disqualify" : "points"}
+              value={effectKind(effect)}
               onChange={(e) =>
-                onChange({
-                  ...rule,
-                  effect: e.target.value === "points" ? { points: 10 } : { disqualify: true },
-                })
+                onChange({ ...rule, effect: EFFECT_DEFAULTS[e.target.value as EffectKind] })
               }
             >
               <option value="points">points</option>
               <option value="disqualify">disqualify</option>
+              <option value="rank">{EFFECT_WORDS.rank}</option>
             </Select>
           </Field>
           {points !== null && (
@@ -223,6 +246,15 @@ export function RuleCard({
               <NumberInput
                 value={Number.isNaN(points) ? "" : points}
                 onChange={(e) => onChange({ ...rule, effect: { points: Number(e.target.value) } })}
+              />
+            </Field>
+          )}
+          {rank !== null && (
+            <Field label="Rank ×" error={rankError}>
+              <NumberInput
+                step={0.05}
+                value={Number.isNaN(rank) ? "" : rank}
+                onChange={(e) => onChange({ ...rule, effect: { rank: Number(e.target.value) } })}
               />
             </Field>
           )}
@@ -293,8 +325,9 @@ function RuleView({ rule, position }: { rule: Rule; position: number }) {
           </FieldGrid>
         )}
         <FieldGrid>
-          <ReadField label="Effect">{"points" in rule.effect ? "points" : "disqualify"}</ReadField>
+          <ReadField label="Effect">{EFFECT_WORDS[effectKind(rule.effect)]}</ReadField>
           {"points" in rule.effect && <ReadField label="Points">{rule.effect.points}</ReadField>}
+          {"rank" in rule.effect && <ReadField label="Rank ×">{rule.effect.rank}</ReadField>}
         </FieldGrid>
       </div>
     </fieldset>

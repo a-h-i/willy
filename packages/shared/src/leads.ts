@@ -17,7 +17,7 @@ export type StatusReason = z.infer<typeof StatusReasonSchema>;
 const TopServiceSchema = z.object({ slug: z.string(), name: z.string(), fitScore: z.number() });
 
 export const FactorSchema = z.object({
-  name: z.enum(["fit", "priority", "source", "freshness", "region", "team_size"]),
+  name: z.enum(["fit", "priority", "source", "freshness", "region", "team_size", "rule"]),
   value: z.number(),
   reason: z.string(),
 });
@@ -82,6 +82,7 @@ export const SnapshotRuleMatchViewSchema = z.object({
   label: z.string(),
   points: z.number().nullable(),
   disqualify: z.boolean(),
+  rank: z.number().nullable().optional(),
   signals: z.array(SnapshotRuleSignalSchema),
   checked: z.array(z.object({ step: EnrichStepSchema, at: z.string() })),
 });
@@ -92,6 +93,7 @@ export const SnapshotRuleMissViewSchema = z.object({
   label: z.string(),
   points: z.number().nullable(),
   disqualify: z.boolean(),
+  rank: z.number().nullable().optional(),
   reason: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("none") }),
     z.object({ kind: z.literal("fact"), known: z.boolean() }),
@@ -186,6 +188,7 @@ export const RuleMatchViewSchema = z.object({
   label: z.string(),
   points: z.number().nullable(),
   disqualify: z.boolean(),
+  rank: z.number().nullable().optional(),
   signals: z.array(RuleSignalViewSchema),
   checked: z.array(z.object({ step: EnrichStepSchema, at: z.iso.datetime() })),
 });
@@ -196,6 +199,7 @@ export const RuleMissViewSchema = z.object({
   label: z.string(),
   points: z.number().nullable(),
   disqualify: z.boolean(),
+  rank: z.number().nullable().optional(),
   reason: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("none") }),
     z.object({ kind: z.literal("fact"), known: z.boolean() }),

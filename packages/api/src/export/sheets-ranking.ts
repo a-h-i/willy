@@ -20,14 +20,25 @@ function ruleCells(rule: Rule): Cell[] {
   const effect = rule.effect;
   const points = "points" in effect ? effect.points : null;
   const disqualifies = "disqualify" in effect;
+  const rank = "rank" in effect ? effect.rank : null;
   if (rule.kind === "fact") {
-    return [rule.id, rule.label, rule.kind, rule.expr, null, null, points, disqualifies];
+    return [rule.id, rule.label, rule.kind, rule.expr, null, null, points, disqualifies, rank];
   }
   const count = rule.test.op === "exists" ? 1 : rule.test.op === "atLeast" ? rule.test.n : null;
-  return [rule.id, rule.label, rule.kind, rule.filter, rule.test.op, count, points, disqualifies];
+  return [
+    rule.id,
+    rule.label,
+    rule.kind,
+    rule.filter,
+    rule.test.op,
+    count,
+    points,
+    disqualifies,
+    rank,
+  ];
 }
 
-const EMPTY_RULE: Cell[] = [null, null, null, null, null, null, null, null];
+const EMPTY_RULE: Cell[] = [null, null, null, null, null, null, null, null, null];
 
 function offerSheet(s: ExportSnapshot): Sheet {
   const rows = s.services.flatMap((service): Cell[][] => {
@@ -60,8 +71,9 @@ function offerSheet(s: ExportSnapshot): Sheet {
       col("rule_expression", "The rule's signal filter or fact expression", 50),
       col("rule_test_op", "How a signal rule counts matching signals", 12),
       col("rule_test_count", "How many signals a signal rule needs, empty for missing", 12),
-      col("rule_points", "Points a match adds, empty for a disqualifying rule", 10),
+      col("rule_points", "Points a match adds, empty for a disqualifying or rank rule", 10),
       col("rule_disqualifies", "True when a match disqualifies the service", 12),
+      col("rule_rank", "Factor a match multiplies the lead score by, empty unless a rank rule", 10),
     ],
     rows,
   };
@@ -281,8 +293,9 @@ function rulesSheet(s: ExportSnapshot): Sheet {
       col("rule_id", "The rule's id", 20),
       col("rule_label", "What the rule says", 40),
       col("matched", "True when the rule matched", 10),
-      col("points", "Points the rule is worth, empty for a disqualifying rule", 10),
+      col("points", "Points the rule is worth, empty for a disqualifying or rank rule", 10),
       col("disqualifies", "True when a match disqualifies the service", 12),
+      col("rank", "Factor a match multiplies the lead score by, empty unless a rank rule", 10),
       col("detail", "Why a missed rule earned nothing", 50),
     ],
     (lead) => {
@@ -300,6 +313,7 @@ function rulesSheet(s: ExportSnapshot): Sheet {
           true,
           m.points,
           m.disqualify,
+          m.rank ?? null,
           null,
         ]),
         ...ev.misses.map((m): Cell[] => [
@@ -309,6 +323,7 @@ function rulesSheet(s: ExportSnapshot): Sheet {
           false,
           m.points,
           m.disqualify,
+          m.rank ?? null,
           ruleMissText(m),
         ]),
       ]);

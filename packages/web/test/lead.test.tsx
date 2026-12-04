@@ -52,6 +52,23 @@ describe("lead page", () => {
     expect(await screen.findByText("YC directory 0.5", { exact: false })).toBeTruthy();
   });
 
+  test("the breakdown lists each rank rule, also two with the same label", async () => {
+    renderLead(
+      fakeLead([
+        detail({
+          breakdown: [
+            { name: "fit", value: 80, reason: "80, no citations" },
+            { name: "rule", value: 0.8, reason: "Big team" },
+            { name: "rule", value: 0.9, reason: "Big team" },
+          ],
+        }),
+      ]),
+    );
+    const user = userEvent.setup();
+    await user.click((await header()).getByRole("button", { name: /^score/ }));
+    expect(await screen.findAllByText("Big team", { exact: false })).toHaveLength(2);
+  });
+
   test("a contacted lead offers Mark replied as primary, Talking as a pill, and the rest in the menu", async () => {
     renderLead(fakeLead([contactedLead()]));
     const user = userEvent.setup();

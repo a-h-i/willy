@@ -321,6 +321,75 @@ describe("rules editor", () => {
     });
   });
 
+  test("a rank effect is set with a number, checked live and saved", async () => {
+    const fake = render(service({ rules: [smallTeam] }));
+    const user = userEvent.setup();
+
+    const rule = within(screen.getByRole("group", { name: "Rule 1" }));
+    await user.selectOptions(rule.getByLabelText("Effect"), "rank");
+    const factor = rule.getByLabelText("Rank ×");
+    expect((factor as HTMLInputElement).value).toBe("0.8");
+    expect(factor.getAttribute("step")).toBe("0.05");
+
+    await user.clear(factor);
+    await user.type(factor, "1.2");
+    await waitFor(() =>
+      expect(rule.queryByText("Use a number above 0 and below 1")?.textContent).toBeDefined(),
+    );
+
+    await user.clear(factor);
+    await user.type(factor, "0.6");
+    await waitFor(() =>
+      expect(rule.queryByText("Use a number above 0 and below 1")?.textContent).toBeUndefined(),
+    );
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(fake.services[":slug"].$patch).toHaveBeenCalledTimes(1));
+    expect(fake.services[":slug"].$patch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        json: expect.objectContaining({
+          rules: [{ ...smallTeam, effect: { rank: 0.6 } }],
+        }),
+      }),
+    );
+  });
+
+  test("the preview shows a matching rank rule as its factor", async () => {
+    const fake = fakeClient();
+    fake.services[":slug"].rules.preview.$post = mock(async () =>
+      reply(200, {
+        score: 10,
+        threshold: 25,
+        passed: false,
+        disqualified: false,
+        matches: [
+          {
+            ruleId: "slow",
+            label: "Slow buyer",
+            points: null,
+            disqualify: false,
+            rank: 0.8,
+            signals: [],
+            checked: [],
+          },
+        ],
+        misses: [],
+      }),
+    );
+    render(service({ rules: [smallTeam] }), fake);
+    const user = userEvent.setup();
+    await openTestTool(user);
+    await user.selectOptions(await screen.findByLabelText("Company"), COMPANY_ID);
+    await user.click(screen.getByRole("button", { name: "Test against company" }));
+    expect(await screen.findByText(/Slow buyer rank ×0.8/)).toBeTruthy();
+  });
+
+  test("the view shows a rank effect with its factor", () => {
+    render(service({ rules: [{ ...smallTeam, effect: { rank: 0.8 } }] }), fakeClient(), false);
+    expect(screen.getByText("Lower rank ×")).toBeTruthy();
+    expect(screen.getByText("0.8")).toBeTruthy();
+  });
+
   test("a changed_since reply on the rules offers Reload, which keeps the typed threshold and focuses the form", async () => {
     const fresh = service({
       rules: [smallTeam],

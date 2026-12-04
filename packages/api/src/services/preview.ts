@@ -56,6 +56,7 @@ export async function previewRules(
     label: m.label,
     points: m.points,
     disqualify: m.disqualify,
+    rank: m.rank,
     signals: signalViews(m.signalKeys),
     checked: m.checked,
   }));

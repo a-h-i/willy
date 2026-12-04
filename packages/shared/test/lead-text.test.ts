@@ -14,6 +14,12 @@ test("a rule miss reads as the Lead page shows it", () => {
   ).toBe("fact unknown · not triggered · disqualifies");
 });
 
+test("a missed rank rule says its factor did not apply", () => {
+  expect(
+    ruleMissText({ points: null, disqualify: false, rank: 0.8, reason: { kind: "none" } }),
+  ).toBe("no match · rank ×0.8 not applied");
+});
+
 test("a fit verdict reads as the fit card shows it", () => {
   expect(fitVerdict({ disqualifiers: [], adjustedScore: 72 }, true, true, 50)).toBe(
     "ready · cutoff 50",

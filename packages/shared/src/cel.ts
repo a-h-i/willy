@@ -455,6 +455,7 @@ export function evaluateRules(
       label: rule.label,
       points: "points" in rule.effect ? rule.effect.points : null,
       disqualify: "disqualify" in rule.effect,
+      ...("rank" in rule.effect && { rank: rule.effect.rank }),
     };
     if ("match" in outcome) matches.push({ ...head, ...outcome.match });
     else misses.push({ ...head, reason: outcome.miss });

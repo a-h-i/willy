@@ -30,7 +30,7 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 - **Industry tag**: one of at most three industries a company is matched to by meaning, from its keywords.
 - **Industry anchor**: an entry of the team's industry vocabulary: a label and a short description that tags are matched against.
 - **Enrichment**: the jobs that collect a company's signals after a source finds it.
-- **Rule**: a CEL expression over a company's signals or facts, worth points or disqualifying, belonging to one service.
+- **Rule**: a CEL expression over a company's signals or facts, worth points, disqualifying or lowering the lead's rank, belonging to one service.
 - **Rule score**: the points a company's signals earn against one service's rules. Reaching the service's LLM threshold makes the company due a fit.
 - **Re-evaluation**: recomputing a company's derived state — merged facts and posts, rule results, score, rank and status — in one pass after anything about it changed; many changes before a pass cost one pass.
 - **Rule miss**: a rule that did not match, kept with the reason, shown in a lead's evidence.
@@ -39,7 +39,7 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 - **Fit trigger**: why a fit was made: the first for a service, changed evidence, a service you activated, rules you changed, your re-qualify, a new prompt, or a flag.
 - **Rating**: how well a fit's evidence supports one target signal of the service: `none`, `weak`, `partial` or `strong` (0 to 3 points). The fit score is the points as a share of all strong; a service without target signals keeps the model's own score.
 - **Ranking cutoff**: the fit score a lead needs to become `ready` (Settings, Ranking and LLM).
-- **Lead score**: the number leads are ranked by: the best adjusted fit, weighted by service priority, region, team size, source and freshness.
+- **Lead score**: the number leads are ranked by: the best adjusted fit, weighted by service priority, region, team size, source and freshness, and lowered by the best service's matching rank rules.
 - **Flow**: the steps that collect one kind of evidence about a company (facts, posts) and the merge that turns their results into signals.
 - **Run**: one round of a company's flows; a new one starts when the last is over 90 days old, and its findings replace the previous run's.
 - **Backfill**: the one-off command (`bun run m6:backfill -- runs --limit <n>`) that starts a run for companies enriched before runs existed; their site facts fill at their next pages step. Its `fits --version <v> [--limit <n>]` form queues a fit job for each prospect's current fit made with another prompt version; the old fit stays current until the new one replaces it.

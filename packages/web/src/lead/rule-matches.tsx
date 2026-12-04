@@ -82,6 +82,7 @@ function MatchItem({ match, ...chips }: { match: SnapshotRuleMatchView } & ChipP
       <span className="text-caption text-ink-muted">
         matched
         {match.points !== null && ` · ${match.points} points`}
+        {match.rank != null && ` · rank ×${match.rank}`}
         {match.disqualify && " · disqualifies"}
         {match.checked.length > 0 &&
           ` · none found after ${steps}${at ? ` (checked ${at.slice(0, 10)})` : ""}`}

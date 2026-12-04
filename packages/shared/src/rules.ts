@@ -2,6 +2,8 @@ import { z } from "zod";
 import { numberBetween } from "./numbers";
 import { EnrichStepSchema } from "./signals";
 
+const rankError = "Use a number above 0 and below 1";
+
 export const RuleEffectSchema = z
   .union([
     z.strictObject({
@@ -14,8 +16,17 @@ export const RuleEffectSchema = z
         .literal(true)
         .describe("true makes the service fail for the company whenever the rule matches"),
     }),
+    z.strictObject({
+      rank: z
+        .number({ error: rankError })
+        .gt(0, { error: rankError })
+        .lt(1, { error: rankError })
+        .describe(
+          "multiplies the lead score when the rule matches; lowers rank without changing points, pass or fail, or the fit",
+        ),
+    }),
   ])
-  .describe("what a match does: add points or disqualify");
+  .describe("what a match does: add points, disqualify or lower the lead's rank");
 export type RuleEffect = z.infer<typeof RuleEffectSchema>;
 
 const signalTests = {
@@ -109,6 +120,7 @@ export const RuleMatchSchema = z.object({
   label: z.string(),
   points: z.number().nullable(),
   disqualify: z.boolean(),
+  rank: z.number().nullable().optional(),
   signalKeys: z.array(z.string()),
   checked: z.array(z.object({ step: EnrichStepSchema, at: z.string() })),
 });
@@ -128,6 +140,7 @@ export const RuleMissSchema = z.object({
   label: z.string(),
   points: z.number().nullable(),
   disqualify: z.boolean(),
+  rank: z.number().nullable().optional(),
   reason: RuleMissReasonSchema,
 });
 export type RuleMiss = z.infer<typeof RuleMissSchema>;
