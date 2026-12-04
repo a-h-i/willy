@@ -81,7 +81,7 @@ export const SignalSchema = z.discriminatedUnion("type", [
   signal("txt_vendor", z.object({ vendor: z.string() })),
   signal("dns_host", z.object({ provider: z.string() })),
   signal("cname_target", z.object({ host: z.string(), target: z.string() })),
-  signal("hosting", z.object({ provider: z.string() })),
+  signal("hosting", z.object({ provider: z.string(), host: z.string() })),
   signal("cdn", z.object({ provider: z.string() })),
   signal("tls_issuer", z.object({ issuer: z.string() })),
   signal(
@@ -204,7 +204,7 @@ const IDENTITY: { [T in Signal["type"]]: (v: SignalValue<T>) => (string | undefi
   txt_vendor: (v) => [v.vendor],
   dns_host: (v) => [v.provider],
   cname_target: (v) => [v.host],
-  hosting: (v) => [v.provider],
+  hosting: (v) => [v.provider, v.host],
   cdn: (v) => [v.provider],
   tls_issuer: (v) => [v.issuer],
   tech: (v) => [v.name],

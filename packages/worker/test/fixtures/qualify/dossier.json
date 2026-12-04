@@ -13,7 +13,7 @@
   "signals": [
     {
       "ref": "s1",
-      "key": "hosting:aws",
+      "key": "hosting:aws|loman-supply.example",
       "firstSeenAt": "2026-11-01T10:00:00.000Z",
       "type": "hosting",
       "step": "http",
@@ -21,7 +21,7 @@
       "observedAt": "2026-11-01T10:00:00.000Z",
       "strength": "medium",
       "evidence": "Server header and IP range point to AWS",
-      "value": { "provider": "AWS" }
+      "value": { "provider": "AWS", "host": "loman-supply.example" }
     },
     {
       "ref": "s2",

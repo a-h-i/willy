@@ -177,7 +177,7 @@ describe("evidence", () => {
   test("arriving with cite opens that chip and scrolls to it", async () => {
     renderLead(
       fakeLead([detail({ fits: [fit({ rationale: twoSentences })] })]),
-      "?cite=hosting:vercel",
+      "?cite=hosting:vercel|loman.example",
     );
     const ev = await evidence();
     expect(ev.getByRole("button", { name: /^s1 Hosting/ }).getAttribute("aria-expanded")).toBe(
@@ -192,7 +192,7 @@ describe("evidence", () => {
   test("cite works when the latest snapshot lost its service slug", async () => {
     const entry = fit({ rationale: twoSentences });
     const broken = { ...entry, latest: { ...entry.latest, serviceSlug: "" } };
-    renderLead(fakeLead([detail({ fits: [broken] })]), "?cite=hosting:vercel");
+    renderLead(fakeLead([detail({ fits: [broken] })]), "?cite=hosting:vercel|loman.example");
     const ev = await evidence();
     expect(ev.getByRole("button", { name: /^s1 Hosting/ }).getAttribute("aria-expanded")).toBe(
       "true",
@@ -226,7 +226,9 @@ describe("evidence", () => {
       "https://loman.example/",
     );
     expect(ev.getByText("first seen 20 Nov")).toBeTruthy();
-    expect(ev.getByRole("button", { name: "Flag Hosting Vercel as wrong" })).toBeTruthy();
+    expect(
+      ev.getByRole("button", { name: "Flag Hosting Vercel on loman.example as wrong" }),
+    ).toBeTruthy();
   });
 
   test("a non-http source renders no link", async () => {
@@ -262,15 +264,17 @@ describe("evidence", () => {
     const user = userEvent.setup();
     await user.click(ev.getByRole("button", { name: /^s1 Hosting/ }));
 
-    await user.click(ev.getByRole("button", { name: "Flag Hosting Vercel as wrong" }));
+    await user.click(
+      ev.getByRole("button", { name: "Flag Hosting Vercel on loman.example as wrong" }),
+    );
     await waitFor(() =>
       expect(fake.leads[":companyId"].flags.$post).toHaveBeenLastCalledWith({
         param: { companyId: ID },
-        json: { signalKey: "hosting:vercel", flagged: true },
+        json: { signalKey: "hosting:vercel|loman.example", flagged: true },
       }),
     );
     const pressed = await ev.findByRole("button", {
-      name: "Flag Hosting Vercel as wrong",
+      name: "Flag Hosting Vercel on loman.example as wrong",
       pressed: true,
     });
     expect(ev.getByRole("button", { name: /^s1 Hosting/ }).className).toContain("line-through");
@@ -279,11 +283,14 @@ describe("evidence", () => {
     await waitFor(() =>
       expect(fake.leads[":companyId"].flags.$post).toHaveBeenLastCalledWith({
         param: { companyId: ID },
-        json: { signalKey: "hosting:vercel", flagged: false },
+        json: { signalKey: "hosting:vercel|loman.example", flagged: false },
       }),
     );
     expect(
-      await ev.findByRole("button", { name: "Flag Hosting Vercel as wrong", pressed: false }),
+      await ev.findByRole("button", {
+        name: "Flag Hosting Vercel on loman.example as wrong",
+        pressed: false,
+      }),
     ).toBeTruthy();
   });
 
@@ -663,7 +670,7 @@ describe("signals and links", () => {
     const dnsGroup = sig.getByText("dns").closest("div") as HTMLElement;
     expect(within(dnsGroup).getByText(/api\.loman\.example → x\.eu-central-1/)).toBeTruthy();
     expect(within(dnsGroup).getByText("18 Nov")).toBeTruthy();
-    expect(sig.getByText("Vercel")).toBeTruthy();
+    expect(sig.getByText("Vercel on loman.example")).toBeTruthy();
     expect(sig.queryByText("pages")).toBeNull();
 
     expect(sig.getByRole("link", { name: "YC directory" }).getAttribute("href")).toBe(

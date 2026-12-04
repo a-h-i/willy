@@ -437,11 +437,19 @@ describe("GET /leads/ready/export", () => {
     await seedSignals(db, companyId, [
       {
         step: "dns",
-        signal: { type: "hosting", url: "https://a.example", value: { provider: "aws" } },
+        signal: {
+          type: "hosting",
+          url: "https://a.example",
+          value: { provider: "aws", host: "acme.example" },
+        },
       },
       {
         step: "http",
-        signal: { type: "hosting", url: "https://b.example", value: { provider: "aws" } },
+        signal: {
+          type: "hosting",
+          url: "https://b.example",
+          value: { provider: "aws", host: "acme.example" },
+        },
       },
       {
         step: "facts",
@@ -518,9 +526,9 @@ describe("GET /leads/ready/export", () => {
     const signals = new Set(rowsOf(book, "Signals").map(signalOf));
     const fields = rowsOf(book, "Signal fields");
     for (const row of fields) expect(signals.has(signalOf(row))).toBe(true);
-    expect(fields.filter((r) => r.signal_key === "hosting:aws").map((r) => r.step)).toEqual(
-      expect.arrayContaining(["dns", "http"]),
-    );
+    expect(
+      fields.filter((r) => r.signal_key === "hosting:aws|acme.example").map((r) => r.step),
+    ).toEqual(expect.arrayContaining(["dns", "http"]));
 
     const hiddenDrafts = rowsOf(book, "Drafts").filter((r) => r.draft_id === drafted?.id);
     expect(hiddenDrafts.length).toBeGreaterThan(0);

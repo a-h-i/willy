@@ -29,7 +29,7 @@ beforeEach(async () => {
 });
 
 const FACTS = { provider: "wikidata" as const, sources: ["https://wikidata.example/"] };
-const AWS: SeedSignal = { type: "hosting", value: { provider: "AWS" } };
+const AWS: SeedSignal = { type: "hosting", value: { provider: "AWS", host: "acme.example" } };
 const FASTLY: SeedSignal = { type: "cdn", value: { provider: "Fastly" } };
 const team = (count: number): SeedSignal => ({ type: "team_size", value: { count, ...FACTS } });
 const page = (kind: "security" | "about" | "team"): SeedSignal => ({
@@ -140,7 +140,7 @@ describe("readSignals", () => {
   test("values differing only by surrounding spaces give one feature", async () => {
     await times(2, () => contacted([AWS, job("Backend engineer", ["Rust"])]));
     await contacted([
-      { type: "hosting", value: { provider: "AWS " } },
+      { type: "hosting", value: { provider: "AWS ", host: "acme.example" } },
       job("Platform engineer", [" Rust "]),
     ]);
     expect(leadsBy(await section())).toEqual({ "hosting:aws": 3, "job:rust": 3 });
@@ -191,7 +191,7 @@ describe("readSignals", () => {
     await times(3, async () => {
       const id = await lead();
       await move(db, id, "contacted", ago(10), { services: [a] });
-      await seedFirstSeen(db, id, "hosting:aws", ago(20));
+      await seedFirstSeen(db, id, "hosting:aws|acme.example", ago(20));
     });
     const s = await section();
     expect(s).toEqual({ rows: [], base: 0, withoutEvidence: 3 });

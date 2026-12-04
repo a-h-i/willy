@@ -40,3 +40,10 @@ test("fact keys carry their value, a leader its name and a post its URL with the
     ),
   ).toBe("post:https://blog.acme.example/Launch");
 });
+
+test("one provider on two hosts gives two keys", () => {
+  const key = (host: string) =>
+    signalKey({ type: "hosting", url: SITE, value: { provider: "Vercel", host } });
+  expect(key("acme.io")).toBe("hosting:vercel|acme.io");
+  expect(key("app.acme.io")).toBe("hosting:vercel|app.acme.io");
+});

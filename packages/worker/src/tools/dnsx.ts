@@ -47,6 +47,34 @@ const mxPriorities = (all: string[]) =>
 
 const unique = (values: string[]) => [...new Set(values)];
 
+/** Resolves each host and returns those with an A, AAAA or CNAME answer, with their CNAME targets. */
+export async function resolveHosts(
+  hosts: string[],
+  ctx: ToolCtx,
+): Promise<{ resolved: string[]; cname: { host: string; target: string }[] }> {
+  if (hosts.length === 0) return { resolved: [], cname: [] };
+  const { stdout } = await runnerOf(ctx)(
+    "dnsx",
+    ["-json", "-silent", "-resp", "-a", "-aaaa", "-cname"],
+    {
+      signal: ctx.signal,
+      stdin: `${hosts.join("\n")}\n`,
+      timeoutMs: TIMEOUT_MS,
+    },
+  );
+  const resolved: string[] = [];
+  const cname: { host: string; target: string }[] = [];
+  for (const line of jsonLines(stdout, DnsxLine)) {
+    const host = hostName(line.host);
+    const targets = (line.cname ?? []).map(hostName).filter(Boolean);
+    if (targets.length > 0 || (line.a ?? []).length > 0 || (line.aaaa ?? []).length > 0) {
+      resolved.push(host);
+    }
+    for (const target of targets) cname.push({ host, target });
+  }
+  return { resolved: unique(resolved), cname };
+}
+
 /** Looks up MX, TXT, NS, CNAME, A and AAAA records of the apex and its www host. */
 export async function dnsx(domain: string, ctx: ToolCtx): Promise<DnsxResult> {
   const { stdout } = await runnerOf(ctx)(

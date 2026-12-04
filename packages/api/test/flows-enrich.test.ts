@@ -730,7 +730,7 @@ describe("enrich flow: no completion waits on the company", () => {
     const hosting = (step: Signal["step"], provider: string): Signal => ({
       step,
       type: "hosting",
-      value: { provider },
+      value: { provider, host: DOMAIN },
       url: `https://${DOMAIN}`,
       strength: "medium",
       observedAt: OBSERVED,
@@ -760,11 +760,11 @@ describe("enrich flow: no completion waits on the company", () => {
 
     expect(outcomes).toEqual(["ok", "ok"]);
     expect((await signalsOf(loman.id)).map((s) => `${s.step} ${s.key}`)).toEqual([
-      "dns hosting:fly",
-      "dns hosting:vercel",
+      `dns hosting:fly|${DOMAIN}`,
+      `dns hosting:vercel|${DOMAIN}`,
       "dns mx_provider:google",
-      "http hosting:fly",
-      "http hosting:vercel",
+      `http hosting:fly|${DOMAIN}`,
+      `http hosting:vercel|${DOMAIN}`,
     ]);
   });
 });

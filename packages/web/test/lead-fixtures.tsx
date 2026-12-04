@@ -38,12 +38,12 @@ export const hosting = {
   observedAt: AT,
   strength: "strong",
   evidence: "Server: Vercel",
-  value: { provider: "Vercel" },
+  value: { provider: "Vercel", host: "loman.example" },
 };
 
 export const signalCitation = (overrides: Record<string, unknown> = {}) => ({
   source: "signal",
-  key: "hosting:vercel",
+  key: "hosting:vercel|loman.example",
   signal: hosting,
   firstSeenAt: AT,
   flagged: false,
