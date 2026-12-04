@@ -9,7 +9,7 @@
     "lint": "biome check .",
     "format": "biome check --write .",
     "typecheck": "bun run --workspaces typecheck",
-    "test": "for d in packages/*/; do (cd \"$d\" && bun test) || exit 1; done",
+    "test": "for d in packages/*/; do (cd \"$d\" && bun run test) || exit 1; done",
     "web": "bun run --filter @willy/web dev",
     "web:build": "bun run --filter @willy/web build",
     "dev": "bun scripts/dev.ts",
