@@ -1,5 +1,6 @@
 import type {
   BasePrompt,
+  BriefSource,
   CandidateFacts,
   CloudArea,
   CloudProvider,
@@ -20,6 +21,7 @@ import type {
   PageKind,
   PageSource,
   RatingLevel,
+  ResearchUsage,
   Rule,
   RuleFitReason,
   RuleMatch,
@@ -197,10 +199,13 @@ export const jobs = pgTable(
     index("jobs_embed_failed_idx")
       .on(t.updatedAt)
       .where(sql`${t.type} = 'embed_texts' AND ${t.status} = 'failed'`),
+    index("jobs_research_failed_idx")
+      .on(t.updatedAt)
+      .where(sql`${t.type} = 'research' AND ${t.status} = 'failed'`),
     index("jobs_step_retention_idx")
       .on(t.updatedAt)
       .where(
-        sql`${t.status} IN ('done', 'failed') AND ${t.type} IN ('feed_fetch', 'hn_search', 'web_search', 'llm_extract') AND ${t.payload} <> '{}'::jsonb`,
+        sql`${t.status} IN ('done', 'failed') AND ${t.type} IN ('feed_fetch', 'hn_search', 'web_search', 'llm_extract', 'research', 'traits') AND ${t.payload} <> '{}'::jsonb`,
       ),
   ],
 );
@@ -922,4 +927,31 @@ export const companyIndustries = pgTable(
     primaryKey({ columns: [t.companyId, t.anchorId] }),
     index("company_industries_anchor_idx").on(t.anchorId),
   ],
+);
+
+/** One research attempt on a company; the latest `done` row holds its current brief. */
+export const companyResearch = pgTable(
+  "company_research",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    jobId: uuid("job_id").unique(),
+    status: text("status").$type<"done" | "failed" | "skipped">().notNull(),
+    reason: text("reason"),
+    provider: text("provider").notNull(),
+    model: text("model").notNull(),
+    promptVersion: text("prompt_version"),
+    promptHash: text("prompt_hash"),
+    serviceSlugs: jsonb("service_slugs").$type<string[]>().notNull().default([]),
+    brief: text("brief"),
+    sources: jsonb("sources").$type<BriefSource[]>().notNull().default([]),
+    usage: jsonb("usage").$type<ResearchUsage>(),
+    createdAt: timestamptzMs("created_at").notNull().defaultNow(),
+    startedAt: timestamptzMs("started_at"),
+    finishedAt: timestamptzMs("finished_at").notNull(),
+    expiresAt: timestamptzMs("expires_at"),
+  },
+  (t) => [index("company_research_company_finished_idx").on(t.companyId, desc(t.finishedAt))],
 );

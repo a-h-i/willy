@@ -21,6 +21,7 @@ import { type EndedAttempt, enqueue, JobValidationError, reapExpired, type Tx } 
 import { sweepLeadRanks } from "./leads/rank-sweep";
 import { recordWorkerSessionsEnded, WorkerSessionEnd } from "./metrics";
 import { sweepSettledFits } from "./qualify/sweep";
+import { recordResearchFailures } from "./research/store";
 import { sweepRules } from "./rules/sweep";
 import { SOURCE_RUN_PRIORITY } from "./sources/repo";
 import { sourceRunPayload } from "./sources/tenders";
@@ -256,9 +257,10 @@ export interface SweepResult {
   sessionsDeleted: number;
   attachmentsDeleted: number;
   embedsDeleted: number;
+  researchFailed: number;
 }
 
-/** Runs the per-company sweeps that follow a tick (post and tender retention first), each company in its own transaction, then the issue retention, expired-session, attachment and unheld-embed sweeps. */
+/** Runs the per-company sweeps that follow a tick (post and tender retention first), each company in its own transaction, then the issue retention, expired-session, attachment and unheld-embed sweeps, and records failed research. */
 export async function runSweeps(
   db: Db,
   now: Date,
@@ -275,6 +277,7 @@ export async function runSweeps(
   const sessionsDeleted = await sweepSessions(db, now);
   const purged = await sweepAttachments(db, opts.storage ?? null, now, issues);
   const embedsDeleted = await sweepUnheldEmbeds(db, now, logger);
+  const researchFailed = await recordResearchFailures(db, now);
   return {
     postsDeleted,
     tendersDeleted,
@@ -286,6 +289,7 @@ export async function runSweeps(
     sessionsDeleted,
     attachmentsDeleted: purged.deleted,
     embedsDeleted,
+    researchFailed,
   };
 }
 
@@ -340,6 +344,9 @@ export function startScheduler(
       }
       if (swept.tendersDeleted > 0) {
         logger.debug({ tendersDeleted: swept.tendersDeleted }, "tender retention sweep");
+      }
+      if (swept.researchFailed > 0) {
+        logger.debug({ researchFailed: swept.researchFailed }, "research failure sweep");
       }
       if (swept.attachmentsDeleted > 0) {
         logger.debug({ attachmentsDeleted: swept.attachmentsDeleted }, "attachment sweep");

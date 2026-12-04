@@ -27,7 +27,14 @@ export const ENRICH_NODES = [
 
 export type EnrichNode = (typeof ENRICH_NODES)[number];
 
-export type FlowNode = (typeof FACTS_NODES)[number] | (typeof POSTS_NODES)[number] | EnrichNode;
+/** The research flow's nodes: the brief, then the traits read from it. */
+export const RESEARCH_NODES = ["research", "traits"] as const;
+
+export type FlowNode =
+  | (typeof FACTS_NODES)[number]
+  | (typeof POSTS_NODES)[number]
+  | EnrichNode
+  | (typeof RESEARCH_NODES)[number];
 
 /** The fact kinds a run looks for. */
 export const CORE_KINDS = ["team_size", "headquarters", "founded"] as const;

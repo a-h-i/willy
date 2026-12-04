@@ -15,6 +15,13 @@ import {
   llmTaskRequirement,
 } from "./llm";
 import { SourceConfigSchemas } from "./plugins";
+import {
+  BriefSourceSchema,
+  MAX_BRIEF_CHARS,
+  MAX_BRIEF_SOURCES,
+  ResearchUsageSchema,
+} from "./research";
+import { MAX_RESEARCH_PROMPT } from "./research-prompt";
 import { MAX_SEARCH_QUERY } from "./search";
 import { LeaderRoleSchema, PageKindSchema, SignalSchema } from "./signals";
 
@@ -241,6 +248,29 @@ export const JOBS = {
     maxAttempts: 3,
     needsOneLlm: true,
   }),
+  research: defineJob({
+    type: "research",
+    payload: z.object({
+      model: z.object({ provider: LlmProviderNameSchema, model: z.string() }),
+      prompt: z.object({
+        version: z.string().max(50),
+        system: z.string().max(MAX_RESEARCH_PROMPT),
+        user: z.string().max(MAX_RESEARCH_PROMPT),
+      }),
+      promptHash: z.string(),
+      serviceSlugs: z.array(z.string()),
+      /** Whether the queued research holds the company's fits until it ends. */
+      holdsFits: z.boolean(),
+    }),
+    result: z.object({
+      text: z.string().max(MAX_BRIEF_CHARS),
+      sources: z.array(BriefSourceSchema).max(MAX_BRIEF_SOURCES),
+      usage: ResearchUsageSchema,
+      seconds: z.number().nonnegative(),
+    }),
+    requires: [],
+    maxAttempts: 2,
+  }),
   feed_fetch: defineJob({
     type: "feed_fetch",
     payload: z.object({
@@ -308,6 +338,8 @@ export type EmbedTextsPayload = z.infer<typeof JOBS.embed_texts.payload>;
 export type EmbedTextsResult = z.infer<typeof JOBS.embed_texts.result>;
 export type LlmExtractPayload = z.infer<typeof JOBS.llm_extract.payload>;
 export type LlmExtractResult = z.infer<typeof JOBS.llm_extract.result>;
+export type ResearchPayload = z.infer<typeof JOBS.research.payload>;
+export type ResearchResult = z.infer<typeof JOBS.research.result>;
 
 export type QualifyFitPayload = z.infer<typeof JOBS.qualify_fit.payload>;
 export type QualifyFitResult = z.infer<typeof JOBS.qualify_fit.result>;
