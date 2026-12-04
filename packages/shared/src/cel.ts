@@ -117,7 +117,34 @@ export function checkExpression(kind: RuleKind, expr: string): CheckResult {
   const result = envs[kind].check(expr);
   if (!result.valid) return { ok: false, message: result.error?.message ?? "invalid expression" };
   if (result.type !== "bool") return { ok: false, message: "expression must be true or false" };
-  return { ok: true };
+  const pattern = matchesProblem(envs[kind].parse(expr).ast);
+  return pattern === null ? { ok: true } : { ok: false, message: pattern };
+}
+
+const INLINE_FLAG = /\(\?[a-z]/i;
+
+function patternProblem(pattern: string): string | null {
+  if (INLINE_FLAG.test(pattern))
+    return "matches() takes no inline flags such as (?i); lower-case the text with lowerAscii() and write the pattern in lower case";
+  try {
+    new RegExp(pattern);
+  } catch (error) {
+    return `matches() pattern does not compile: ${error instanceof Error ? error.message : String(error)}`;
+  }
+  return null;
+}
+
+/** The first problem with a string-literal `matches()` pattern in the expression, or null. */
+function matchesProblem(node: ASTNode): string | null {
+  const pattern = node.op === "rcall" && node.args[0] === "matches" ? node.args[2][0] : undefined;
+  const literal = pattern ? stringOf(pattern) : null;
+  const own = literal === null ? null : patternProblem(literal);
+  if (own !== null) return own;
+  for (const child of children(node)) {
+    const found = matchesProblem(child);
+    if (found !== null) return found;
+  }
+  return null;
 }
 
 const isIndustries = (node: ASTNode) =>
@@ -256,11 +283,19 @@ function compile(kind: RuleKind, expr: string): Compiled | null {
   return fn;
 }
 
-function isTrue(kind: RuleKind, expr: string, context: Record<string, unknown>): boolean {
+function isTrue(
+  kind: RuleKind,
+  expr: string,
+  context: Record<string, unknown>,
+  onError: () => void,
+): boolean {
   try {
     return compile(kind, expr)?.(context) === true;
   } catch (error) {
-    if (error instanceof EvaluationError) return false;
+    if (error instanceof EvaluationError) {
+      onError();
+      return false;
+    }
     throw error;
   }
 }
@@ -348,18 +383,21 @@ function signalRuleOutcome(
   return { match: { signalKeys: [], checked } };
 }
 
-function factOutcome(expr: string, company: Record<string, unknown>): Outcome {
+function factOutcome(expr: string, company: Record<string, unknown>, onError: () => void): Outcome {
   try {
     const result = compile("fact", expr)?.(company);
     if (result === true) return { match: { signalKeys: [], checked: [] } };
     return { miss: { kind: "fact", known: result === false } };
   } catch (error) {
-    if (error instanceof EvaluationError) return { miss: { kind: "fact", known: false } };
+    if (error instanceof EvaluationError) {
+      onError();
+      return { miss: { kind: "fact", known: false } };
+    }
     throw error;
   }
 }
 
-/** Scores a company's signals and facts against a service's rules. */
+/** Scores a company's signals and facts against a service's rules; `onRuleError` gets the index of a rule whose expression threw, once per rule. */
 export function evaluateRules(
   rules: Rule[],
   threshold: number,
@@ -367,19 +405,28 @@ export function evaluateRules(
   company: EvalCompany,
   completed: Partial<Record<EnrichStep, Date>>,
   now: Date,
+  onRuleError?: (ruleIndex: number) => void,
 ): ServiceEvaluation {
   const unique = dedupeByKey(signals);
   const bound = unique.map((s) => ({ key: s.key, context: { s: bindSignal(s, now) } }));
   const context = { company: bindFacts(company) };
   const matches: RuleMatch[] = [];
   const misses: RuleMiss[] = [];
-  for (const rule of rules) {
+  for (const [index, rule] of rules.entries()) {
+    let reported = false;
+    const onError = () => {
+      if (reported) return;
+      reported = true;
+      onRuleError?.(index);
+    };
     const outcome =
       rule.kind === "fact"
-        ? factOutcome(rule.expr, context)
+        ? factOutcome(rule.expr, context, onError)
         : signalRuleOutcome(
             rule,
-            bound.filter((b) => isTrue("signal", rule.filter, b.context)).map((b) => b.key),
+            bound
+              .filter((b) => isTrue("signal", rule.filter, b.context, onError))
+              .map((b) => b.key),
             completed,
           );
     const head = {

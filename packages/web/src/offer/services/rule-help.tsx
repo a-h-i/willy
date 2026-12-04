@@ -36,6 +36,17 @@ export function RuleHelp({ industries }: { industries: ReadonlySet<string> | und
             Unknown size: <code className="font-mono">!has(company.teamSize)</code>
             <br />
             Signal filter: <code className="font-mono">{EXAMPLE_SIGNAL.filter}</code>
+            <br />
+            Title regex:{" "}
+            <code className="font-mono">
+              {'s.value.title.lowerAscii().matches("devops|platform engineer")'}
+            </code>
+          </p>
+          <p className="m-0">
+            <code className="font-mono">matches()</code> takes a regular expression. Inline flags
+            such as <code className="font-mono">(?i)</code> are not supported: lower-case the text
+            with <code className="font-mono">lowerAscii()</code> and write the pattern in lower
+            case.
           </p>
           <h4 className="m-0 text-label text-ink">Fields</h4>
           <ul className="m-0 flex list-none flex-col gap-1 p-0">

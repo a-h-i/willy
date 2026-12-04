@@ -178,7 +178,7 @@ export async function reevaluateCompany(
     );
   await reconcileFlags(tx, companyId, now, buildVersion());
   const markFits = opts.markFits ?? (mark?.fitsAt != null && mark.fitsAt > done);
-  await evaluateCompany(tx, companyId, now, { markFits });
+  await evaluateCompany(tx, companyId, now, { markFits, logger: ctx.logger });
   await tx
     .update(reevaluations)
     .set({

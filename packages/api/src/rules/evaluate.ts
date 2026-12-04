@@ -7,6 +7,7 @@ import {
   type RuleFitReason,
 } from "@willy/shared";
 import { type EvalSignal, evaluateRules } from "@willy/shared/cel";
+import type { Logger } from "@willy/shared/log";
 import { and, asc, desc, eq, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
 import { lockCompany } from "../companies/lock";
 import {
@@ -186,7 +187,7 @@ export async function evaluateCompany(
   tx: Tx,
   companyId: string,
   now: Date,
-  opts: { markFits?: boolean } = {},
+  opts: { markFits?: boolean; logger?: Logger } = {},
 ): Promise<void> {
   if (!(await lockCompany(tx, companyId))) return;
   const inputs = await evaluationInputs(tx, companyId);
@@ -220,6 +221,8 @@ export async function evaluateCompany(
       { ...inputs.facts, industries: inputs.industries },
       inputs.completed,
       now,
+      (ruleIndex) =>
+        opts.logger?.warn({ serviceId: service.id, ruleIndex }, "rule expression failed"),
     );
     return {
       companyId,

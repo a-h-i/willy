@@ -233,6 +233,40 @@ describe("rules editor", () => {
     expect(screen.queryByText("mining")).toBeNull();
   });
 
+  test("the help says matches() takes a regex without (?i)", async () => {
+    render(service());
+    await userEvent.setup().click(screen.getByRole("button", { name: "How rules work" }));
+
+    expect(
+      await screen.findByText(
+        (_, el) =>
+          el?.tagName === "P" &&
+          el.textContent ===
+            "matches() takes a regular expression. Inline flags such as (?i) are not supported: lower-case the text with lowerAscii() and write the pattern in lower case.",
+      ),
+    ).toBeTruthy();
+  });
+
+  test("the rule editor refuses (?i) before saving", async () => {
+    const fake = render(service());
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole("button", { name: "Add rule" }));
+    const rule = within(screen.getByRole("group", { name: "Rule 1" }));
+    await user.selectOptions(rule.getByLabelText("Kind"), "signal");
+    await user.type(rule.getByLabelText("Label"), "Devops");
+    await user.type(rule.getByLabelText("Expression"), 's.value.title.matches("(?i)devops")');
+
+    expect(
+      await rule.findByText(
+        (_, el) => el?.tagName === "P" && !!el.textContent?.includes("lowerAscii()"),
+      ),
+    ).toBeTruthy();
+    expect(rule.getByLabelText("Expression").getAttribute("aria-invalid")).toBe("true");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(fake.services[":slug"].$patch).not.toHaveBeenCalled();
+  });
+
   test("a missing rule cannot be saved without a step", async () => {
     const fake = render(service());
     const user = userEvent.setup();

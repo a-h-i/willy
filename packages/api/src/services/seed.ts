@@ -22,6 +22,8 @@ const exists = (id: string, label: string, filter: string, points: number): Rule
   effect: { points },
 });
 
+const APP_HOST = 's.value.host.matches("^(app|dashboard|console|portal|my)[.][^.]+[.]")';
+
 const TOO_BIG = fact("team-over-50", "More than 50 people", "company.teamSize > 50", {
   disqualify: true,
 });
@@ -37,8 +39,8 @@ export const STARTER_RULES: Record<string, { rules: Rule[]; llmThreshold: number
       }),
       exists(
         "launch-platform",
-        "Hosted on a launch platform",
-        's.type == "hosting" && s.value.provider in ["Vercel", "Netlify", "Render", "Fly.io", "Heroku", "Firebase", "Cloudflare Pages"]',
+        "App on a launch platform",
+        `s.type == "hosting" && ${APP_HOST} && s.value.provider in ["Vercel", "Netlify", "Render", "Fly.io", "Heroku", "Firebase", "Cloudflare Pages"]`,
         10,
       ),
       exists(
@@ -60,8 +62,8 @@ export const STARTER_RULES: Record<string, { rules: Rule[]; llmThreshold: number
       ),
       exists(
         "compliance-hiring",
-        "Job post mentions compliance",
-        's.type == "job_post" && s.value.keywords.exists(k, k in ["SOC 2", "ISO 27001", "GDPR", "compliance"])',
+        "Hiring for compliance or privacy roles",
+        's.type == "job_post" && s.value.title.lowerAscii().matches("compliance|grc|governance|privacy|data protection|information security|infosec|ciso|soc ?2|iso ?27001")',
         25,
       ),
       exists(
@@ -79,8 +81,8 @@ export const STARTER_RULES: Record<string, { rules: Rule[]; llmThreshold: number
     rules: [
       exists(
         "managed-hosting",
-        "Hosted on a managed platform",
-        's.type == "hosting" && s.value.provider in ["Vercel", "Netlify", "Heroku", "Render", "Fly.io", "AWS Amplify", "Google Cloud Run", "Azure App Service"]',
+        "App on a managed platform",
+        `s.type == "hosting" && ${APP_HOST} && s.value.provider in ["Vercel", "Netlify", "Heroku", "Render", "Fly.io", "AWS Amplify", "Google Cloud Run", "Azure App Service"]`,
         20,
       ),
       {
@@ -93,8 +95,8 @@ export const STARTER_RULES: Record<string, { rules: Rule[]; llmThreshold: number
       },
       exists(
         "platform-hiring",
-        "Hiring for DevOps or platform roles",
-        's.type == "job_post" && s.value.keywords.exists(k, k in ["DevOps", "SRE", "Kubernetes", "Terraform"])',
+        "Hiring for DevOps, SRE or platform roles",
+        's.type == "job_post" && s.value.title.lowerAscii().matches("dev ?(sec)?ops|site reliability|(^|[^a-z])sre([^a-z]|$)|(^|[^a-z])platform.*engineer|engineer.*[^a-z]platform|infrastructure engineer|production engineer|kubernetes|cloud engineer")',
         25,
       ),
       exists(

@@ -462,3 +462,20 @@ describe("industries", () => {
     ]);
   });
 });
+
+describe("matches() patterns", () => {
+  test("a matches() pattern that does not compile is refused", () => {
+    const inline = checkExpression("signal", 's.value.title.matches("(?i)devops")');
+    expect(inline.ok).toBe(false);
+    if (!inline.ok) expect(inline.message).toContain("lowerAscii()");
+
+    const broken = checkExpression("signal", 's.value.title.matches("(devops")');
+    expect(broken.ok).toBe(false);
+    if (!broken.ok)
+      expect(broken.message.startsWith("matches() pattern does not compile")).toBe(true);
+
+    expect(checkExpression("signal", 's.value.title.lowerAscii().matches("devops")')).toEqual({
+      ok: true,
+    });
+  });
+});

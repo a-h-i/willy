@@ -401,6 +401,30 @@ describe("services", () => {
     expect(await count()).toBe(1);
   });
 
+  test("a rule whose matches() pattern does not compile is refused as invalid_rule on create and patch", async () => {
+    type Refusal = { error: string; issues: { path: (string | number)[]; message: string }[] };
+    const withFilter = (filter: string) => [{ ...MX_GOOGLE, filter }];
+
+    const created = await json(
+      "POST",
+      "/services",
+      svc("alpha", { rules: withFilter('s.value.title.matches("(?i)devops")') }),
+    );
+    expect(created.status).toBe(400);
+    const createErr = (await created.json()) as Refusal;
+    expect(createErr.error).toBe("invalid_rule");
+    expect(createErr.issues[0]?.path).toEqual(["rules", 0, "filter"]);
+    expect(createErr.issues[0]?.message).toContain("lowerAscii()");
+
+    await json("POST", "/services", svc("beta"));
+    const patched = await edit("beta", { rules: withFilter('s.value.title.matches("(devops")') });
+    expect(patched.status).toBe(400);
+    const patchErr = (await patched.json()) as Refusal;
+    expect(patchErr.error).toBe("invalid_rule");
+    expect(patchErr.issues[0]?.path).toEqual(["rules", 0, "filter"]);
+    expect(patchErr.issues[0]?.message.startsWith("matches() pattern does not compile")).toBe(true);
+  });
+
   test("export writes bundle version 2 with rules; a v1 import keeps existing behaviour", async () => {
     await json("POST", "/services", svc("one", { rules: [MX_GOOGLE], llmThreshold: 40 }));
     const exported = (await (await json("GET", "/services/export")).json()) as ServicesBundle;
@@ -544,12 +568,12 @@ describe("services", () => {
       step: "pages",
       value: { kind: "trust" },
     };
-    const jobPost = (keywords: string[]): EvalSignal => ({
+    const jobPost = (keywords: string[], title = "Engineer"): EvalSignal => ({
       ...base,
-      key: `job_post:${keywords.join("-")}`,
+      key: `job_post:${title}:${keywords.join("-")}`,
       type: "job_post",
       step: "jobs",
-      value: { board: "lever", title: "Engineer", keywords },
+      value: { board: "lever", title, keywords },
     });
 
     const evaluate = (slug: string, signals: EvalSignal[], facts: CompanyFacts) => {
@@ -559,9 +583,13 @@ describe("services", () => {
     };
 
     test("a fixture company with a SOC 2 job post and a trust page passes data-sovereignty", () => {
-      const result = evaluate("data-sovereignty", [trustPage, jobPost(["SOC 2"])], {
-        teamSize: 12,
-      });
+      const result = evaluate(
+        "data-sovereignty",
+        [trustPage, jobPost(["SOC 2"], "Compliance Lead")],
+        {
+          teamSize: 12,
+        },
+      );
       expect(result.passed).toBe(true);
       expect(result.score).toBe(45);
     });

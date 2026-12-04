@@ -60,7 +60,9 @@ const signalRule = {
     .string()
     .min(1)
     .max(2000)
-    .describe("a CEL expression over a signal that picks the signals the rule looks at"),
+    .describe(
+      'a CEL expression over a signal that picks the signals the rule looks at; text.matches(regex) takes a regex with no inline flags such as (?i): lower-case first, as in s.value.title.lowerAscii().matches("devops|sre")',
+    ),
 };
 const factRule = {
   ...ruleBase,
@@ -69,7 +71,9 @@ const factRule = {
     .string()
     .min(1)
     .max(2000)
-    .describe("a CEL expression over the company's facts that is true when the rule matches"),
+    .describe(
+      'a CEL expression over the company\'s facts that is true when the rule matches; text.matches(regex) takes a regex with no inline flags such as (?i): lower-case first, as in company.hqCountry.lowerAscii().matches("^(de|fr|nl)$")',
+    ),
 };
 
 export const RuleSchema = z.discriminatedUnion("kind", [

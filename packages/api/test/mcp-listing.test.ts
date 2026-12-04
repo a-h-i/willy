@@ -46,4 +46,13 @@ describe("the listed tool schemas", () => {
 
     expect(listed.match(/true when the rule matches/g)).toHaveLength(1);
   });
+
+  test("save_services tells rule authors how matches() works", () => {
+    const listed = JSON.stringify(
+      listedTool(TOOLS.find((t) => t.name === "save_services") as never),
+    );
+
+    expect(listed).toContain("lowerAscii().matches(");
+    expect(listed).toContain("(?i)");
+  });
 });

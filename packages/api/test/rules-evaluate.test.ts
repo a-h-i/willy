@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { JOBS, type Rule, type Service, type Signal, signalKey } from "@willy/shared";
+import { type EvalSignal, evaluateRules } from "@willy/shared/cel";
 import { type Logger, silentLogger } from "@willy/shared/log";
 import { and, eq, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
@@ -32,6 +33,7 @@ import { createWorkerToken } from "../src/workers/tokens";
 import {
   ACTIVATED_AT,
   applierOf,
+  captureLogs,
   claimFor,
   drainReevaluations,
   insertFit,
@@ -191,6 +193,25 @@ beforeEach(async () => {
 });
 
 describe("evaluateCompany", () => {
+  test("a rule whose pattern fails at evaluation logs one warning with ids only", async () => {
+    const broken: Rule = {
+      ...MX_GOOGLE,
+      id: "broken",
+      filter: 's.value.provider.matches("(" + "google")',
+    };
+    const serviceId = await createService(service("mail", [MX_GOOGLE, broken]));
+    const loman = await createCompany("loman.example", "Loman Brothers");
+    await storeSignals(loman.id, [mx("Google"), mx("Microsoft", "2026-12-01T09:30:00.000Z")]);
+    const { logger, records } = captureLogs();
+
+    await db.transaction((tx) => evaluateCompany(tx, loman.id, t, { logger }));
+
+    const warnings = records().filter((r) => r.level === "WARN" || r.level === 40);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatchObject({ serviceId, ruleIndex: 1 });
+    expect((await resultsOf(loman.id))[0]?.score).toBe(30);
+  });
+
   test("the pass after an enrich landing writes rule results for every active service", async () => {
     const mail = await createService(service("mail", [MX_GOOGLE]));
     const empty = await createService(service("empty", []));
@@ -751,5 +772,92 @@ describe("evaluation failures in a pass", () => {
 
     await drainReevaluations(db, new Date(t.getTime() + 60_000));
     expect(await resultsOf(loman.id)).toEqual([{ serviceId: mail, score: 30, passed: true }]);
+  });
+});
+
+describe("seeded rules read titles and app hosts", () => {
+  const observed = "2026-11-30T00:00:00Z";
+  const NOW = new Date("2026-12-01T00:00:00Z");
+
+  const evalSignal = (
+    type: Signal["type"],
+    value: unknown,
+    step: EvalSignal["step"],
+  ): EvalSignal => ({
+    key: signalKey({ type, url: "https://acme.io", value } as never),
+    type,
+    step,
+    strength: "medium",
+    url: "https://acme.io",
+    observedAt: observed,
+    firstSeenAt: observed,
+    value: value as never,
+  });
+
+  const matched = (slug: string, ruleId: string, signal: EvalSignal) =>
+    evaluateRules(STARTER_RULES[slug]?.rules ?? [], 25, [signal], {}, {}, NOW).matches.some(
+      (m) => m.ruleId === ruleId,
+    );
+
+  const post = (title: string, keywords: string[]) =>
+    evalSignal("job_post", { board: "greenhouse", title, keywords }, "jobs");
+
+  const host = (provider: string, name: string) =>
+    evalSignal("hosting", { provider, host: name }, "dns");
+
+  test("seeded role rules match titles, not boilerplate", () => {
+    for (const title of ["Compliance Manager", "Data Protection Officer", "GRC Analyst"])
+      expect(matched("data-sovereignty", "compliance-hiring", post(title, []))).toBe(true);
+    expect(
+      matched(
+        "data-sovereignty",
+        "compliance-hiring",
+        post("Senior Accountant", ["ISO 27001", "compliance"]),
+      ),
+    ).toBe(false);
+    expect(
+      matched("data-sovereignty", "compliance-hiring", post("Registered Nurse", ["compliance"])),
+    ).toBe(false);
+
+    for (const title of [
+      "Site Reliability Engineer",
+      "SRE, Payments",
+      "Platform Engineer",
+      "DevOps Lead",
+      "Staff Software Engineer, Platform",
+      "Software Engineer - Platform",
+      "DevSecOps Engineer",
+      "Dev Ops Engineer",
+      "Production Engineer",
+      "Platform Engineering Manager",
+    ])
+      expect(matched("own-your-stack", "platform-hiring", post(title, []))).toBe(true);
+    for (const title of ["Platform Product Manager", "Platform Partnerships Lead"])
+      expect(matched("own-your-stack", "platform-hiring", post(title, []))).toBe(false);
+    expect(
+      matched(
+        "own-your-stack",
+        "platform-hiring",
+        post("Senior Backend Engineer", ["Kubernetes", "Terraform"]),
+      ),
+    ).toBe(false);
+    expect(
+      matched("own-your-stack", "platform-hiring", post("Fraud and Misrepresentation Analyst", [])),
+    ).toBe(false);
+  });
+
+  test("seeded hosting rules read app hosts only", () => {
+    const rules = [
+      ["production-readiness", "launch-platform"],
+      ["own-your-stack", "managed-hosting"],
+    ] as const;
+    for (const [slug, id] of rules) {
+      expect(matched(slug, id, host("Vercel", "app.acme.io"))).toBe(true);
+      expect(matched(slug, id, host("Vercel", "dashboard.acme.io"))).toBe(true);
+      expect(matched(slug, id, host("Netlify", "acme.io"))).toBe(false);
+      expect(matched(slug, id, host("Netlify", "www.acme.io"))).toBe(false);
+      expect(matched(slug, id, host("Vercel", "apps.acme.io"))).toBe(false);
+      expect(matched(slug, id, host("Vercel", "console.dev"))).toBe(false);
+    }
   });
 });
