@@ -4,7 +4,12 @@ import type { Capability } from "@willy/shared";
 export class QuotaExhausted extends Error {
   constructor(
     readonly capability: Capability,
-    readonly opts: { retryAfter?: Date; rejectedKey?: boolean; reason?: string } = {},
+    readonly opts: {
+      retryAfter?: Date;
+      rejectedKey?: boolean;
+      reason?: string;
+      quiet?: boolean;
+    } = {},
   ) {
     super(
       `${capability} ${opts.rejectedKey ? "key rejected" : "quota exhausted"}${opts.reason ? `: ${opts.reason}` : ""}`,

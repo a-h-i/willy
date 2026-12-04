@@ -107,8 +107,8 @@ describe("spanningLanes", () => {
     expect(spanningLanes(JOBS.hn_search.requires).size).toBe(0);
   });
 
-  test("search_tavily names only the metered lane", () => {
-    expect([...spanningLanes(JOBS.search_tavily.requires)]).toEqual(["metered_api"]);
+  test("web_search names only the metered lane", () => {
+    expect([...spanningLanes(JOBS.web_search.requires)]).toEqual(["metered_api"]);
   });
 
   test("llm_extract requiring an ollama model names only the local lane", () => {

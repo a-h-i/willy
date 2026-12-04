@@ -77,7 +77,7 @@ if (import.meta.main) {
   const eligible = await countUnstarted(db);
   logger.info(
     { eligible, limit: args.limit, maxCredits: Math.min(args.limit, eligible) },
-    "backfilling facts runs, 1 Tavily credit each",
+    "backfilling facts runs, 1 web search each",
   );
   const outcome = await backfillRuns(db, new Date(), args.limit, logger);
   logger.info({ ...outcome, limit: args.limit }, "facts runs backfilled");

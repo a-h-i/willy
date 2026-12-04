@@ -1,9 +1,8 @@
 // One frozen Tavily company search per exported company; spends one credit each.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import type { SearchTavilyResult } from "../../packages/shared/src/index";
+import { companySearchQuery, type WebSearchResult } from "../../packages/shared/src/index";
 import type { FactsCase } from "../../packages/worker/src/bakeoff/facts";
-import { searchQuery } from "../../packages/worker/src/bakeoff/facts";
 import { createCooldowns } from "../../packages/worker/src/cooldowns";
 import { createTavilyLimiter, tavilySearch } from "../../packages/worker/src/search/tavily";
 import { parse } from "./args";
@@ -30,14 +29,14 @@ const deps = {
 interface Entry {
   domain: string;
   query: string;
-  results: SearchTavilyResult["results"];
+  results: WebSearchResult["results"];
   credits: number;
   error?: string;
 }
 
 const entries: Entry[] = [];
 for (const c of cases) {
-  const query = searchQuery(c.name, c.domain);
+  const query = companySearchQuery(c.name, c.domain);
   try {
     const r = await tavilySearch({ query, maxResults: 5, excludeDomains: [c.domain] }, deps);
     entries.push({ domain: c.domain, query, results: r.results, credits: r.credits });

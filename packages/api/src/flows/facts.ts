@@ -1,5 +1,6 @@
 import {
   CORE_KINDS,
+  companySearchQuery,
   countryCode,
   DEFAULT_LLM_OPTIONS,
   type ExtractDocument,
@@ -19,11 +20,11 @@ import {
   type PageKind,
   RUN_DAYS,
   type SearchPurpose,
-  type SearchTavilyResult,
   type Signal,
   type SiteMeta,
   signalKey,
   truncate,
+  type WebSearchResult,
   type WikidataLookupResult,
 } from "@willy/shared";
 import { and, asc, eq, inArray, lt, or, type SQL, sql } from "drizzle-orm";
@@ -49,8 +50,6 @@ type FactSignal = Extract<Signal, { type: FactKind }>;
 const RUN_MS = RUN_DAYS * 86_400_000;
 const MAX_FINDINGS = 20;
 const MAX_LEADERS = 5;
-const MAX_QUERY_NAME = 200;
-const MAX_QUERY = 400;
 const SEARCH_RESULTS = 5;
 const MAX_SEARCH_PAGES = 10;
 const MAX_DOCUMENTS = 10;
@@ -64,7 +63,7 @@ const DOCUMENT_KINDS = [
   "sitemap",
 ] as const satisfies PageKind[];
 
-type SearchHit = SearchTavilyResult["results"][number];
+type SearchHit = WebSearchResult["results"][number];
 
 /** Starts a facts run when the company has none or its last one is over `RUN_DAYS` old; true when this call started it. */
 export async function startFacts(tx: Tx, company: { id: string }, now: Date): Promise<boolean> {
@@ -150,12 +149,6 @@ export function wikidataKeywords(result: WikidataLookupResult): string[] {
   return keywordList(result.item?.industries ?? []);
 }
 
-/** The web search for a company: its name without double quotes, cut to 200 chars, quoted, then its domain and what to look for. */
-export function searchQuery(name: string, domain: string): string {
-  const quoted = truncate(name.replaceAll('"', ""), MAX_QUERY_NAME);
-  return truncate(`"${quoted}" ${domain} company employees headquarters founded`, MAX_QUERY);
-}
-
 /** The company's pages a model reads, at most 10 with refs `d1`…: its own `home`, `about`, `team` and `careers` pages then its sitemap pages, or its company search pages as snippet and text, each cut to 3 000 characters of page text. */
 export async function documentsFor(
   db: DbOrTx,
@@ -221,9 +214,9 @@ export async function queueFactsSteps(
     tx,
     company,
     "search",
-    "search_tavily",
+    "web_search",
     {
-      query: searchQuery(company.name, company.domain),
+      query: companySearchQuery(company.name, company.domain),
       maxResults: SEARCH_RESULTS,
       excludeDomains: [company.domain],
     },

@@ -15,6 +15,7 @@ import { LANE_DEFAULTS } from "../src/lanes";
 import { CapabilityUnavailable, QuotaExhausted } from "../src/quota";
 import { cooldownReport } from "../src/report";
 import { runWorker } from "../src/runner";
+import { type Searcher, webSearch } from "../src/search/web";
 
 type Db = Awaited<ReturnType<typeof testApp>>["db"];
 type JobRow = {
@@ -1170,6 +1171,41 @@ describe("quota cooldowns", () => {
     await w.done;
     expect(next.want).not.toContain("search:tavily");
     expect(next.want).toContain("net");
+  });
+
+  test("a web search whose only searcher hits its quota files one Issue and leaves search:web out of the next claim", async () => {
+    await enqueue(db, "ping", { message: "p" });
+    const reporting = reportingCooldowns();
+    const tavily: Searcher = {
+      provider: "tavily",
+      capability: "search:tavily",
+      search: async () => {
+        throw new QuotaExhausted("search:tavily");
+      },
+    };
+    const ping = (_: unknown, ctx: { signal: AbortSignal }) =>
+      webSearch(
+        { query: "q", maxResults: 1, excludeDomains: [] },
+        { searchers: [tavily], cooldowns: reporting.cooldowns, signal: ctx.signal },
+      );
+    const w = start(
+      { capabilities: ["net", "search:web"], lanes: { ...LANE_DEFAULTS, deterministic: 1 } },
+      { fetch: claimsRecorded, handlers: { ping }, ...reporting },
+    );
+    const [job] = await until(released);
+    const next = await pingClaim(1);
+    const deadline = Date.now() + 2000;
+    while (Date.now() < deadline && (await db.select().from(issues)).length === 0) {
+      await Bun.sleep(50);
+    }
+    await Bun.sleep(200);
+    w.stop();
+    await w.done;
+    expect(await db.select().from(issues)).toMatchObject([
+      { kind: "quota_exhausted", detail: { capability: "search:tavily" } },
+    ]);
+    expect(next.want).not.toContain("search:web");
+    expect(job).toMatchObject({ status: "queued", attempts: 0 });
   });
 
   test("a cooling prefix hides its models", async () => {

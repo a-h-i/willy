@@ -15,6 +15,7 @@ import {
   llmTaskRequirement,
 } from "./llm";
 import { SourceConfigSchemas } from "./plugins";
+import { MAX_SEARCH_QUERY } from "./search";
 import { LeaderRoleSchema, PageKindSchema, SignalSchema } from "./signals";
 
 const SignalsSchema = z.array(SignalSchema).max(500);
@@ -26,6 +27,10 @@ const sourceRunPayload = <K extends string, C extends z.ZodType>(kind: K, config
     config,
     since: z.iso.datetime().optional(),
   });
+
+/** The web search providers a worker can answer a `web_search` with. */
+export const SearchProviderSchema = z.enum(["deepseek", "tavily"]);
+export type SearchProvider = z.infer<typeof SearchProviderSchema>;
 
 export const JobStatusSchema = z.enum(["queued", "leased", "done", "failed"]);
 export type JobStatus = z.infer<typeof JobStatusSchema>;
@@ -188,10 +193,10 @@ export const JOBS = {
     requires: ["net"],
     maxAttempts: 3,
   }),
-  search_tavily: defineJob({
-    type: "search_tavily",
+  web_search: defineJob({
+    type: "web_search",
     payload: z.object({
-      query: z.string().max(400),
+      query: z.string().min(1).max(MAX_SEARCH_QUERY),
       maxResults: z.number().int().min(1).max(10),
       excludeDomains: z.array(z.string()).max(150),
       timeRange: z.literal("year").optional(),
@@ -210,8 +215,9 @@ export const JOBS = {
         )
         .max(10),
       credits: z.number().int(),
+      provider: SearchProviderSchema.default("tavily"),
     }),
-    requires: ["net", "search:tavily"],
+    requires: ["net", "search:web"],
     maxAttempts: 3,
   }),
   llm_extract: defineJob({
@@ -289,8 +295,8 @@ export const JOBS = {
 export type SourceRunPayload = z.infer<typeof JOBS.source_run.payload>;
 export type SourceRunOutput = z.infer<typeof JOBS.source_run.result>;
 export type WikidataLookupResult = z.infer<typeof JOBS.wikidata_lookup.result>;
-export type SearchTavilyPayload = z.infer<typeof JOBS.search_tavily.payload>;
-export type SearchTavilyResult = z.infer<typeof JOBS.search_tavily.result>;
+export type WebSearchPayload = z.infer<typeof JOBS.web_search.payload>;
+export type WebSearchResult = z.infer<typeof JOBS.web_search.result>;
 export type FeedFetchPayload = z.infer<typeof JOBS.feed_fetch.payload>;
 export type FeedFetchResult = z.infer<typeof JOBS.feed_fetch.result>;
 export type HnSearchPayload = z.infer<typeof JOBS.hn_search.payload>;

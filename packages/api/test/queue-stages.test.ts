@@ -138,12 +138,12 @@ describe("queueStages", () => {
 
   test("the queue counts queued facts steps", async () => {
     await job("wikidata_lookup", { domain: "a.example" }, "queued", { flowNode: "wikidata" });
-    await job("search_tavily", { query: "a" }, "queued", { flowNode: "search" });
-    await job("search_tavily", { query: "b" }, "leased", { flowNode: "search" });
+    await job("web_search", { query: "a" }, "queued", { flowNode: "search" });
+    await job("web_search", { query: "b" }, "leased", { flowNode: "search" });
     await job("llm_extract", { documents: [] }, "queued", { flowNode: "pages" });
     await job("llm_extract", { documents: [] }, "queued", { flowNode: "search-remote" });
     // A posts search is not a facts step.
-    await job("search_tavily", { query: "c" }, "queued", { flowNode: "search_posts" });
+    await job("web_search", { query: "c" }, "queued", { flowNode: "search_posts" });
 
     const { enrich } = (await queueStages(db)).stages;
     expect(enrich.waiting).toBe(4);

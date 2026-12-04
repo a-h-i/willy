@@ -514,7 +514,7 @@ async function completePostsSearch(
   hits: { url: string; title: string; snippet: string; publishedAt?: string }[],
   now: Date,
 ) {
-  const queued = await claimFor(db, workerId, [...JOBS.search_tavily.requires], 10, 60, { now });
+  const queued = await claimFor(db, workerId, [...JOBS.web_search.requires], 10, 60, { now });
   const [wanted] = await postsSearchJobs();
   const job = queued.find((j) => j.id === wanted?.id);
   if (!job) throw new Error("posts search not claimed");
@@ -548,7 +548,7 @@ describe("posts flow: the web search", () => {
       {
         companyId: loman.id,
         status: "queued",
-        type: "search_tavily",
+        type: "web_search",
         idempotencyKey: "flow:search_posts:loman.example",
         payload: {
           query: postsQuery("Loman Brothers"),
@@ -563,11 +563,12 @@ describe("posts flow: the web search", () => {
     );
   });
 
-  test("a long name with quotes is cleaned and the query stays within 400 characters", () => {
+  test("a long name with quotes is cleaned and the query stays within 111 characters", () => {
     const query = postsQuery(`"${"😀".repeat(300)}"`);
-    expect(query.length).toBeLessThanOrEqual(400);
+    expect(query.length).toBeLessThanOrEqual(111);
     expect(query.startsWith('"😀')).toBe(true);
     expect(query.includes('""')).toBe(false);
+    expect(query.endsWith("podcast")).toBe(true);
   });
 
   test("a search page naming a leader becomes a post with that leader's role, one naming nobody does not", async () => {

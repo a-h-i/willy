@@ -1,4 +1,4 @@
-import type { Capability, JobType, LlmRequest, SearchTavilyPayload } from "@willy/shared";
+import type { Capability, JobType, LlmRequest, WebSearchPayload } from "@willy/shared";
 import type { GeminiConfig, TavilyConfig } from "../config";
 import type { Cooldowns } from "../cooldowns";
 import type { LlmProvider } from "../llm/provider";
@@ -8,7 +8,8 @@ import { enrichHttp } from "../plugins/enrich/http";
 import { enrichJobs } from "../plugins/enrich/jobs";
 import { enrichPages } from "../plugins/enrich/pages";
 import { enrichSubdomains } from "../plugins/enrich/subdomains";
-import { createTavilyLimiter, tavilySearch } from "../search/tavily";
+import { createTavilyLimiter, tavilySearcher } from "../search/tavily";
+import { WEB_SEARCH, webSearch } from "../search/web";
 import { feedFetch } from "../steps/feed-fetch";
 import { hnSearch } from "../steps/hn-search";
 import { createLlmExtract } from "../steps/llm-extract";
@@ -39,7 +40,7 @@ export const handlers: Handlers = {
   cloud_ranges: cloudRanges,
 };
 
-/** Handlers of the flow steps, which report quota through the worker's cooldowns; `search_tavily` only with a Tavily token, `llm_extract` only with model providers, `embed_texts` only with the embed option. */
+/** Handlers of the flow steps, which report quota through the worker's cooldowns; `web_search` only with a Tavily token, `llm_extract` only with model providers, `embed_texts` only with the embed option. */
 export function withSteps(
   handlers: Handlers,
   deps: {
@@ -59,15 +60,16 @@ export function withSteps(
   };
   const tavily = deps.tavily;
   if (tavily) {
-    const limiter = createTavilyLimiter(tavily);
-    steps.search_tavily = (payload: SearchTavilyPayload, ctx) =>
-      tavilySearch(payload, {
+    const searchers = [
+      tavilySearcher({
         token: tavily.token,
         fetch: deps.fetch ?? fetch,
-        signal: ctx.signal,
-        limiter,
+        limiter: createTavilyLimiter(tavily),
         cooldowns: deps.cooldowns,
-      });
+      }),
+    ];
+    steps.web_search = (payload: WebSearchPayload, ctx) =>
+      webSearch(payload, { searchers, cooldowns: deps.cooldowns, signal: ctx.signal });
   }
   if (deps.embed) {
     steps.embed_texts = createEmbedTexts({
@@ -80,10 +82,10 @@ export function withSteps(
   return steps;
 }
 
-/** The capabilities the flow steps add to the worker's offer: `search:tavily` with a Tavily token, bare `llm:gemini` with a Gemini token. */
-export function stepCapabilities(
-  tavily: TavilyConfig | null,
-  gemini: GeminiConfig | null = null,
-): Capability[] {
-  return [...(tavily ? ["search:tavily"] : []), ...(gemini ? ["llm:gemini"] : [])];
+/** The capabilities the flow steps add to the worker's offer: `search:web` with a Tavily token, bare `llm:gemini` with a Gemini token. */
+export function stepCapabilities(config: {
+  tavily: TavilyConfig | null;
+  gemini: GeminiConfig | null;
+}): Capability[] {
+  return [...(config.tavily ? [WEB_SEARCH] : []), ...(config.gemini ? ["llm:gemini"] : [])];
 }

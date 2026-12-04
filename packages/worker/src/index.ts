@@ -73,18 +73,14 @@ const qualifyHandlers = withQualifyFit(
       : undefined,
   }),
   providers,
-  [...llm.capabilities, ...stepCapabilities(config.tavily, config.gemini)],
+  [...llm.capabilities, ...stepCapabilities(config)],
 );
 const outcome = await runWorker(config, {
   logger,
   signal: ctl.signal,
   handlers: qualifyHandlers,
   prompts: basePromptsFor(),
-  extraCapabilities: [
-    ...tools.capabilities,
-    ...llm.capabilities,
-    ...stepCapabilities(config.tavily, config.gemini),
-  ],
+  extraCapabilities: [...tools.capabilities, ...llm.capabilities, ...stepCapabilities(config)],
   cooldowns,
   instance: `${hostname()}:${process.pid}`,
   buildVersion: process.env.WILLY_BUILD_VERSION || version,

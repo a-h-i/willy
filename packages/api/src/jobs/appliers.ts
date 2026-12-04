@@ -40,7 +40,7 @@ export const appliers: Record<JobType, Applier> = {
   enrich_github: applyStep,
   qualify_fit: applyQualifyFit,
   wikidata_lookup: applyStep,
-  search_tavily: applyStep,
+  web_search: applyStep,
   llm_extract: applyStep,
   feed_fetch: applyStep,
   hn_search: applyStep,

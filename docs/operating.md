@@ -238,6 +238,7 @@ A worker can offer the models of one OpenAI-compatible API, such as DeepSeek's (
 
 - The API applies its database migrations when it starts. Stop the old API before you start the new one: an old API still serving during a migration can write what the new schema no longer expects, and two APIs starting together run the same migration twice.
 - Workers can keep running while the API is replaced. Restart the background worker with the API.
+- Upgrade workers together with the API: a worker on the old version claims no web search.
 - Industry tags need a worker started with `WILLY_WORKER_EMBED=1`, which downloads a model on first use (see [Industries](pipeline.md#industries)).
 - Companies that existed before an upgrade are re-crawled and looked up by a daily step, 200 a day, until none are left. Nothing needs to be run.
 

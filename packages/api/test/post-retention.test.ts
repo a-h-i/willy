@@ -465,8 +465,8 @@ describe("post retention", () => {
       landedAt: at(-400),
     });
     const query = { query: "Loman", maxResults: 5, timeRange: "year", excludeDomains: [] };
-    await db.transaction((tx) => enqueueStep(tx, loman, "search_posts", "search_tavily", query, t));
-    const [step] = await claimFor(db, workerId, [...JOBS.search_tavily.requires], 1, 60, {
+    await db.transaction((tx) => enqueueStep(tx, loman, "search_posts", "web_search", query, t));
+    const [step] = await claimFor(db, workerId, [...JOBS.web_search.requires], 1, 60, {
       now: t,
     });
     if (!step) throw new Error("posts search step not claimed");
@@ -630,11 +630,11 @@ describe("post retention", () => {
       .values([
         job("feed_fetch", "done", at(-366)),
         job("hn_search", "done", at(-366)),
-        job("search_tavily", "done", at(-366)),
+        job("web_search", "done", at(-366)),
         job("llm_extract", "done", at(-366)),
         job("feed_fetch", "queued", at(-366)),
         job("hn_search", "leased", at(-366)),
-        job("search_tavily", "done", at(-364)),
+        job("web_search", "done", at(-364)),
         job("qualify_fit", "done", at(-366)),
         job("llm_extract", "failed", at(-366)),
       ])

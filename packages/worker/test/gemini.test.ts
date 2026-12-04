@@ -71,9 +71,10 @@ const failure = (p: Promise<unknown>) =>
 
 describe("the worker's Gemini offer", () => {
   test("the worker declares llm:gemini only with a token", () => {
-    expect(stepCapabilities(null)).not.toContain("llm:gemini");
-    expect(stepCapabilities(null, null)).not.toContain("llm:gemini");
-    expect(stepCapabilities(null, { token: KEY, rpm: null, rpd: null })).toEqual(["llm:gemini"]);
+    expect(stepCapabilities({ tavily: null, gemini: null })).not.toContain("llm:gemini");
+    expect(
+      stepCapabilities({ tavily: null, gemini: { token: KEY, rpm: null, rpd: null } }),
+    ).toEqual(["llm:gemini"]);
   });
 
   test("llm_extract requiring llm:gemini names only the remote lane", () => {

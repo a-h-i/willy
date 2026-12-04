@@ -17,7 +17,7 @@ export const POSTS_SWEEP_COMPANIES = 100;
 const JOBS_SWEEP_LIMIT = 1000;
 
 /** Inlined so the planner can match the partial index `jobs_step_retention_idx`. */
-const stepJobTypes = sql.raw("'feed_fetch', 'hn_search', 'search_tavily', 'llm_extract'");
+const stepJobTypes = sql.raw("'feed_fetch', 'hn_search', 'web_search', 'llm_extract'");
 
 const postsNodes = sql.join(
   POSTS_NODES.map((n) => sql`${n}`),

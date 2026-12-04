@@ -430,7 +430,7 @@ describe("requalifyLead", () => {
     const waiting = await company("waiting.example");
     const search = { query: "waiting", maxResults: 5, excludeDomains: [waiting.domain] };
     await db.transaction((tx) =>
-      enqueueStep(tx, waiting, "search", "search_tavily", search, later(-180)),
+      enqueueStep(tx, waiting, "search", "web_search", search, later(-180)),
     );
 
     expect(await requalifyLead(db, waiting.id, "web", later(1), userId)).toEqual({
@@ -807,7 +807,7 @@ describe("requalifyService", () => {
     const waiting = await company("waiting.example");
     const search = { query: "waiting", maxResults: 5, excludeDomains: [waiting.domain] };
     await db.transaction((tx) =>
-      enqueueStep(tx, waiting, "search", "search_tavily", search, later(-180)),
+      enqueueStep(tx, waiting, "search", "web_search", search, later(-180)),
     );
 
     expect(await requalifyService(db, "web", later(1))).toEqual({
@@ -827,7 +827,7 @@ describe("requalifyService", () => {
     await insertFit(fitted.id, web);
     const search = { query: "fitted", maxResults: 5, excludeDomains: [fitted.domain] };
     await db.transaction((tx) =>
-      enqueueStep(tx, fitted, "search", "search_tavily", search, later(-180)),
+      enqueueStep(tx, fitted, "search", "web_search", search, later(-180)),
     );
 
     expect(await requalifyService(db, "web", later(1))).toEqual({ queued: 1, skipped: [] });

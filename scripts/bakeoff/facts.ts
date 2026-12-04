@@ -5,7 +5,7 @@ import {
   DEFAULT_LLM_OPTIONS,
   type ExtractModel,
   FactsProviderNameSchema,
-  type SearchTavilyResult,
+  type WebSearchResult,
 } from "../../packages/shared/src/index";
 import {
   type FactsCase,
@@ -69,7 +69,7 @@ let cases = JSON.parse(await Bun.file(join(out, "facts-companies.json")).text())
 if (tier === "search-remote" || tier === "search-local") {
   const frozen = JSON.parse(await Bun.file(join(out, "facts-search.json")).text()) as {
     domain: string;
-    results: SearchTavilyResult["results"];
+    results: WebSearchResult["results"];
   }[];
   const byDomain = new Map(frozen.map((e) => [e.domain, e.results]));
   cases = cases.map((c) => ({

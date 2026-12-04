@@ -1,14 +1,15 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import * as shared from "@willy/shared";
 import {
+  companySearchQuery,
   FACTS_OUTPUT_SCHEMA,
   factsPrompt,
   JOBS,
   type OrgData,
   type Rule,
-  type SearchTavilyResult,
   type Service,
   type Signal,
+  type WebSearchResult,
   type WikidataLookupResult,
 } from "@willy/shared";
 import { silentLogger } from "@willy/shared/log";
@@ -35,7 +36,6 @@ import {
   landSearch,
   mergeFacts,
   missingKinds,
-  searchQuery,
   startFacts,
 } from "../src/flows/facts";
 import { loadResults, putResult } from "../src/flows/results";
@@ -174,7 +174,7 @@ async function completeWikidata(
   return job.id;
 }
 
-type SearchHit = SearchTavilyResult["results"][number];
+type SearchHit = WebSearchResult["results"][number];
 
 const hit = (url: string, score = 0.5): SearchHit => ({
   url,
@@ -184,14 +184,14 @@ const hit = (url: string, score = 0.5): SearchHit => ({
   score,
 });
 
-/** Claims the queued `search_tavily` step. */
+/** Claims the queued `web_search` step. */
 async function claimSearch(now: Date) {
-  const [job] = await claimFor(db, workerId, [...JOBS.search_tavily.requires], 1, 60, { now });
+  const [job] = await claimFor(db, workerId, [...JOBS.web_search.requires], 1, 60, { now });
   if (!job) throw new Error("search step not claimed");
   return job;
 }
 
-/** Claims and completes the queued `search_tavily` step with these results, then runs the re-evaluation. */
+/** Claims and completes the queued `web_search` step with these results, then runs the re-evaluation. */
 async function completeSearch(results: SearchHit[], now: Date): Promise<string> {
   const job = await claimSearch(now);
   expect(await completeJob(db, job, { results, credits: 1 }, { now })).toBe("ok");
@@ -706,7 +706,7 @@ describe("facts flow: the search step", () => {
     const loman = await createCompany("loman.example");
     await completePages("loman.example", [FULL], t);
 
-    const queued = await db.select().from(jobs).where(eq(jobs.type, "search_tavily"));
+    const queued = await db.select().from(jobs).where(eq(jobs.type, "web_search"));
     expect(queued).toMatchObject([
       {
         status: "queued",
@@ -722,33 +722,34 @@ describe("facts flow: the search step", () => {
         },
       },
     ]);
-    expect(queued[0]?.requires).toContain("search:tavily");
+    expect(queued[0]?.requires).toContain("search:web");
   });
 
-  test("a 300-character name with quotes still queues the search", async () => {
-    const name = `"Loman" ${"Brothers ".repeat(33)}`.slice(0, 300);
-    await createCompany("loman.example", name);
-
-    await completePages("loman.example", [FULL], t);
-
-    const [job] = await db.select().from(jobs).where(eq(jobs.type, "search_tavily"));
-    const { query } = JOBS.search_tavily.payload.parse(job?.payload);
-    expect(query.length).toBeLessThanOrEqual(400);
-    const quoted = /^"([^"]*)" loman\.example company/.exec(query);
-    expect(quoted?.[1]).toHaveLength(200);
-    expect(searchQuery('Biff "the" Loman', "b.example")).toBe(
+  test("a 300-character name with quotes is cut first so the query keeps its domain and words within 111", () => {
+    const query = companySearchQuery(
+      `"Loman" ${"Brothers ".repeat(33)}`.slice(0, 300),
+      "loman.example",
+    );
+    expect(query.length).toBeLessThanOrEqual(111);
+    expect(query.endsWith('" loman.example company employees headquarters founded')).toBe(true);
+    expect(companySearchQuery('Biff "the" Loman', "b.example")).toBe(
       '"Biff the Loman" b.example company employees headquarters founded',
     );
   });
 
-  test("a name with an emoji at the 200-character cut still queues the search", async () => {
-    await createCompany("loman.example", `${"W".repeat(199)}\u{1F4BC} Loman`);
+  test("a name with an emoji at the cut keeps the pair whole", () => {
+    const words = " loman.example company employees headquarters founded";
+    const room = 111 - words.length - 2;
+    const query = companySearchQuery(`${"W".repeat(room - 1)}\u{1F4BC} Loman`, "loman.example");
+    expect(query.isWellFormed()).toBe(true);
+    expect(query).toBe(`"${"W".repeat(room - 1)}"${words}`);
+  });
 
-    await completePages("loman.example", [FULL], t);
-
-    const [job] = await db.select().from(jobs).where(eq(jobs.type, "search_tavily"));
-    const { query } = JOBS.search_tavily.payload.parse(job?.payload);
-    expect(query).toBe(`"${"W".repeat(199)}" loman.example company employees headquarters founded`);
+  test("a domain too long to leave room for the name gives the words cut to 111 without quotes", () => {
+    const query = companySearchQuery("Loman Brothers", `${"d".repeat(112)}.example`);
+    expect(query.length).toBeLessThanOrEqual(111);
+    expect(query.startsWith('"')).toBe(false);
+    expect(query.startsWith("ddd")).toBe(true);
   });
 
   test("search landing stores at most 10 search pages of kind search, stamps search and keeps site pages", async () => {
@@ -1374,7 +1375,7 @@ describe("facts flow: the search readers", () => {
     await putLlmSettings(db, { factsRemote: REMOTE });
     await geminiWorkerOnline();
     await startRun();
-    await db.update(jobs).set({ priority: -1 }).where(eq(jobs.type, "search_tavily"));
+    await db.update(jobs).set({ priority: -1 }).where(eq(jobs.type, "web_search"));
     await completeSearch([forty], at(1));
     const steps = await readerJobs();
     expect(steps.map((s) => s.flowNode).sort()).toEqual(["search-local", "search-remote"]);

@@ -53,7 +53,7 @@ export async function queueStages(db: DbOrTx): Promise<QueueStages> {
                when 'enrich_github' then 'GitHub'
                when 'embed_texts' then 'Embeddings'
                when 'wikidata_lookup' then 'Wikidata'
-               when 'search_tavily' then 'Web search'
+               when 'web_search' then 'Web search'
                when 'llm_extract' then 'Facts model'
                else l.key end
              else min(l.label) end as label,

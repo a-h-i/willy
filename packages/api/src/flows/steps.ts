@@ -84,7 +84,7 @@ const NODES: Partial<Record<FlowNode, StepNode>> = {
   },
   search: {
     async store(tx, company, job, now, ctx) {
-      const { results } = JOBS.search_tavily.result.parse(job.result);
+      const { results } = JOBS.web_search.result.parse(job.result);
       const pages = await landSearch(tx, company, "company", results, job.id, now, ctx);
       await putResult(tx, company.id, "search", { pages }, job.id, now);
     },
@@ -113,7 +113,7 @@ const NODES: Partial<Record<FlowNode, StepNode>> = {
   },
   search_posts: {
     async store(tx, company, job, now, ctx) {
-      const { results } = JOBS.search_tavily.result.parse(job.result);
+      const { results } = JOBS.web_search.result.parse(job.result);
       await landSearch(tx, company, "posts", results, job.id, now, ctx);
       const pages = await tx
         .select({

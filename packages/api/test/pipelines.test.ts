@@ -186,7 +186,7 @@ describe("listPipelines", () => {
     const runId = await run(await source(), ago(3 * 60 * MIN_MS));
     const held = await company("held.example", runId);
     await db.insert(jobs).values({
-      type: "search_tavily",
+      type: "web_search",
       payload: { query: "held" },
       status: "queued",
       maxAttempts: 3,
@@ -215,7 +215,7 @@ describe("listPipelines", () => {
     await factsDone(db, found, ago(2 * HOUR_MS));
     await db.transaction((tx) => putResult(tx, found, "site", { findings }, null, ago(HOUR_MS)));
     await db.insert(jobs).values({
-      type: "search_tavily",
+      type: "web_search",
       payload: { query: "found" },
       status: "queued",
       maxAttempts: 3,

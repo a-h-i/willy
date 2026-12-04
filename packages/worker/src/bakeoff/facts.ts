@@ -11,10 +11,10 @@ import {
   factsPrompt,
   type OrgData,
   renderDocuments,
-  type SearchTavilyResult,
   type TeamSizeBand,
   teamSizeBand,
   truncate,
+  type WebSearchResult,
   type WikidataLookupResult,
 } from "@willy/shared";
 import { createCooldowns } from "../cooldowns";
@@ -25,8 +25,6 @@ const MAX_FINDINGS = 20;
 const MAX_DOCUMENTS = 10;
 const DOCUMENT_PAGE_CHARS = 3000;
 const MAX_DOCUMENT_CHARS = 4500;
-const MAX_QUERY_NAME = 200;
-const MAX_QUERY = 400;
 const FOUNDED_TOLERANCE = 1;
 
 export interface FactsCase {
@@ -152,12 +150,6 @@ export function wikidataFindings(result: WikidataLookupResult): Finding[] {
   return out.flatMap(accepted).slice(0, MAX_FINDINGS);
 }
 
-/** The company web search the facts flow asks: the name without double quotes, quoted, then the domain and what to look for. */
-export function searchQuery(name: string, domain: string): string {
-  const quoted = truncate(name.replaceAll('"', ""), MAX_QUERY_NAME);
-  return truncate(`"${quoted}" ${domain} company employees headquarters founded`, MAX_QUERY);
-}
-
 function onSite(url: string, domain: string): boolean {
   const host = new URL(url).hostname.toLowerCase().replace(/\.$/, "");
   const site = domain.toLowerCase();
@@ -166,7 +158,7 @@ function onSite(url: string, domain: string): boolean {
 
 /** The documents a model reads from a frozen search: results off the company's site, best score first, at most 10 with refs `d1`…. */
 export function searchDocumentsOf(
-  results: SearchTavilyResult["results"],
+  results: WebSearchResult["results"],
   domain: string,
 ): ExtractDocument[] {
   return results

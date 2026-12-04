@@ -1,56 +1,77 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { JOBS } from "@willy/shared";
 import { createCooldowns } from "../src/cooldowns";
 import { handlers, stepCapabilities, withSteps } from "../src/handlers";
+import { fakeSearchServer } from "./fake-search";
 import fixture from "./fixtures/providers/tavily-search.json";
 
 const ctx = { signal: new AbortController().signal, log: () => {} };
+const payload = {
+  query: '"Loman Brothers" loman.example',
+  maxResults: 5,
+  excludeDomains: ["loman.example"],
+};
 
-describe("the search_tavily step", () => {
-  test("a worker without a Tavily token declares neither search:tavily nor job:search_tavily", () => {
+let stop = () => {};
+afterEach(() => stop());
+
+/** A fake Tavily answering every search with `answer`. */
+function tavilyServer(answer: () => Response) {
+  const server = fakeSearchServer(answer);
+  stop = server.stop;
+  return server;
+}
+
+describe("the web_search step", () => {
+  test("a worker without a search key declares neither search:web nor job:web_search", () => {
     const steps = withSteps(handlers, { cooldowns: createCooldowns(), tavily: null });
 
-    expect(Object.keys(steps)).not.toContain("search_tavily");
-    expect(stepCapabilities(null)).not.toContain("search:tavily");
+    expect(Object.keys(steps)).not.toContain("web_search");
+    expect(stepCapabilities({ tavily: null, gemini: null })).not.toContain("search:web");
   });
 
-  test("a worker with a Tavily token declares search:tavily and answers search_tavily", async () => {
+  test("a worker with a Tavily token declares search:web and answers web_search with provider tavily", async () => {
     const tavily = { token: "tvly-test", rpm: null, rpd: null };
-    let requested = 0;
-    const fetch = (async () => {
-      requested++;
-      return new Response(JSON.stringify(fixture), { status: 200 });
-    }) as unknown as typeof globalThis.fetch;
-    const steps = withSteps(handlers, { cooldowns: createCooldowns(), tavily, fetch });
-    const handler = steps.search_tavily;
-    if (!handler) throw new Error("no search_tavily handler");
+    const server = tavilyServer(() => Response.json(fixture));
+    const steps = withSteps(handlers, {
+      cooldowns: createCooldowns(),
+      tavily,
+      fetch: server.fetch,
+    });
+    const handler = steps.web_search;
+    if (!handler) throw new Error("no web_search handler");
 
-    const result = await handler(
-      { query: '"Loman Brothers" loman.example', maxResults: 5, excludeDomains: ["loman.example"] },
-      ctx,
-    );
+    const result = await handler(payload, ctx);
 
-    expect(stepCapabilities(tavily)).toEqual(["search:tavily"]);
-    expect(requested).toBe(1);
-    expect(JOBS.search_tavily.result.parse(result)).toMatchObject({ credits: 1 });
+    expect(stepCapabilities({ tavily, gemini: null })).toEqual(["search:web"]);
+    expect(server.seen.map((r) => r.path)).toEqual(["/search"]);
+    expect(JOBS.web_search.result.parse(result)).toMatchObject({ credits: 1, provider: "tavily" });
+  });
+
+  test("a Tavily quota answer refuses the job as search:web quota exhausted", async () => {
+    const tavily = { token: "tvly-test", rpm: null, rpd: null };
+    const server = tavilyServer(() => new Response("{}", { status: 432 }));
+    const handler = withSteps(handlers, {
+      cooldowns: createCooldowns(),
+      tavily,
+      fetch: server.fetch,
+    }).web_search;
+
+    await expect(handler?.(payload, ctx)).rejects.toThrow("search:web quota exhausted");
   });
 
   test("the rpd limit holds across calls of one worker", async () => {
     const tavily = { token: "tvly-test", rpm: null, rpd: 1 };
-    let requested = 0;
-    const fetch = (async () => {
-      requested++;
-      return new Response(JSON.stringify(fixture), { status: 200 });
-    }) as unknown as typeof globalThis.fetch;
+    const server = tavilyServer(() => Response.json(fixture));
     const handler = withSteps(handlers, {
       cooldowns: createCooldowns(),
       tavily,
-      fetch,
-    }).search_tavily;
-    const payload = { query: "q", maxResults: 1, excludeDomains: [] };
+      fetch: server.fetch,
+    }).web_search;
+    const one = { query: "q", maxResults: 1, excludeDomains: [] };
 
-    await handler?.(payload, ctx);
-    await expect(handler?.(payload, ctx)).rejects.toThrow("search:tavily quota exhausted");
-    expect(requested).toBe(1);
+    await handler?.(one, ctx);
+    await expect(handler?.(one, ctx)).rejects.toThrow("search:web quota exhausted");
+    expect(server.seen).toHaveLength(1);
   });
 });

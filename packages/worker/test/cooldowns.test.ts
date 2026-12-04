@@ -111,6 +111,13 @@ describe("cooldowns", () => {
     ]);
   });
 
+  test("a quiet cooldown cools the capability without an event", () => {
+    const { cooldowns, events } = setup();
+    cooldowns.start("search:web", { quiet: true });
+    expect(cooldowns.isCooling("search:web")).toBe(true);
+    expect(events).toEqual([]);
+  });
+
   test("an expired cooldown is logged as ended once and other capabilities are unaffected", () => {
     const { cooldowns, expire, messages } = setup();
     cooldowns.start("search:tavily");

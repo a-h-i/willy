@@ -58,7 +58,7 @@ describe("live providers (WILLY_LIVE_TESTS=1)", () => {
           cooldowns: createCooldowns(),
         },
       );
-      expect(JOBS.search_tavily.result.parse(result)).toEqual(result);
+      expect(JOBS.web_search.result.parse(result)).toEqual({ ...result, provider: "tavily" });
       expect(result.credits).toBeGreaterThanOrEqual(0);
     },
     60_000,

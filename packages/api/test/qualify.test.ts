@@ -405,7 +405,7 @@ describe("sweepSettledFits", () => {
     const runs = await db.select().from(flowRuns).where(eq(flowRuns.companyId, loman.id));
     expect(runs.map((r) => r.startedAt)).toEqual([t]);
     expect(await factsSteps(loman.id)).toEqual([
-      { flowNode: "search", type: "search_tavily", priority: 0, status: "queued" },
+      { flowNode: "search", type: "web_search", priority: 0, status: "queued" },
       { flowNode: "wikidata", type: "wikidata_lookup", priority: 0, status: "queued" },
     ]);
     expect(await fitJobs()).toEqual([]);
@@ -544,7 +544,7 @@ describe("sweepSettledFits", () => {
         tx,
         loman,
         "search",
-        "search_tavily",
+        "web_search",
         { query: "Loman Brothers", maxResults: 5, excludeDomains: [loman.domain] },
         at(-2 * HOUR_MS),
       );
@@ -570,7 +570,7 @@ describe("sweepSettledFits", () => {
           tx,
           company,
           "search",
-          "search_tavily",
+          "web_search",
           { query: "Loman Brothers", maxResults: 5, excludeDomains: [domain] },
           at(-3 * HOUR_MS),
         ),
