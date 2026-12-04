@@ -5,6 +5,7 @@ export function ruleMissText(
   miss: Pick<RuleMissView | SnapshotRuleMissView, "points" | "disqualify" | "rank" | "reason">,
 ): string {
   const { reason } = miss;
+  if (reason.kind === "unresearched") return "not researched yet";
   if (reason.kind === "pending") return `not checked yet · waiting on ${reason.steps.join(", ")}`;
   if (miss.disqualify)
     return reason.kind === "fact" && !reason.known

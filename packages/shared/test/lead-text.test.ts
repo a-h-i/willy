@@ -31,3 +31,9 @@ test("a fit verdict reads as the fit card shows it", () => {
     "rules no longer pass",
   );
 });
+
+test("an unresearched miss reads not researched yet, even on a disqualifier", () => {
+  const reason = { kind: "unresearched" } as const;
+  expect(ruleMissText({ points: 10, disqualify: false, reason })).toBe("not researched yet");
+  expect(ruleMissText({ points: null, disqualify: true, reason })).toBe("not researched yet");
+});

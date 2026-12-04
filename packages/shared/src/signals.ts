@@ -2,6 +2,7 @@ import { z } from "zod";
 import { CloudAreaSchema } from "./cloud";
 import { SECURITY_HEADER_KEYS } from "./security-headers";
 import { TenderRecordSchema } from "./tenders";
+import { isTraitAnswer, TRAITS } from "./traits";
 
 export const EnrichStepSchema = z.enum([
   "dns",
@@ -15,6 +16,7 @@ export const EnrichStepSchema = z.enum([
   "posts",
   "tenders",
   "cloud",
+  "research",
 ]);
 export type EnrichStep = z.infer<typeof EnrichStepSchema>;
 
@@ -252,6 +254,17 @@ export const SignalSchema = z.discriminatedUnion("type", [
       eolFrom: z.string().optional(),
     }),
   ),
+  signal(
+    "trait",
+    z
+      .object({
+        trait: z.enum(TRAITS),
+        answer: z.string(),
+        sources: z.array(z.string()).max(20),
+      })
+      .refine((v) => isTraitAnswer(v.trait, v.answer), { path: ["answer"] })
+      .refine((v) => v.trait !== "compliance" || v.sources.length > 0, { path: ["sources"] }),
+  ),
 ]);
 export type Signal = z.infer<typeof SignalSchema>;
 
@@ -289,6 +302,7 @@ const IDENTITY: { [T in Signal["type"]]: (v: SignalValue<T>) => (string | undefi
   dnssec: () => [],
   security_txt: () => [],
   eol_software: (v) => [v.product, v.host],
+  trait: () => [],
 };
 
 export const FACT_SIGNAL_TYPES = ["team_size", "headquarters", "founded"] as const;
@@ -297,6 +311,10 @@ export const PERSON_SIGNAL_TYPES = ["leader"] as const;
 /** Stable identity of a signal: its type plus the trimmed, lower-cased identity fields; a post is keyed by its trimmed URL. */
 export function signalKey(s: Pick<Signal, "type" | "value" | "url">): string {
   if (s.type === "post") return `post:${s.url.trim()}`;
+  if (s.type === "trait") {
+    const { trait, answer } = s.value as SignalValue<"trait">;
+    return `trait:${trait}:${answer}`;
+  }
   const parts = (IDENTITY[s.type] as (v: unknown) => (string | undefined)[])(s.value);
   return `${s.type}:${parts.map((p) => (p ?? "").trim().toLowerCase()).join("|")}`;
 }

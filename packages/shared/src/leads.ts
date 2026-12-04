@@ -105,6 +105,7 @@ export const SnapshotRuleMissViewSchema = z.object({
     }),
     z.object({ kind: z.literal("present"), signals: z.array(SnapshotRuleSignalSchema) }),
     z.object({ kind: z.literal("pending"), steps: z.array(EnrichStepSchema) }),
+    z.object({ kind: z.literal("unresearched") }),
   ]),
 });
 export type SnapshotRuleMissView = z.infer<typeof SnapshotRuleMissViewSchema>;
@@ -211,6 +212,7 @@ export const RuleMissViewSchema = z.object({
     }),
     z.object({ kind: z.literal("present"), signals: z.array(RuleSignalViewSchema) }),
     z.object({ kind: z.literal("pending"), steps: z.array(EnrichStepSchema) }),
+    z.object({ kind: z.literal("unresearched") }),
   ]),
 });
 export type RuleMissView = z.infer<typeof RuleMissViewSchema>;

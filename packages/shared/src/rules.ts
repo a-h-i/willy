@@ -132,6 +132,7 @@ export const RuleMissReasonSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("short"), needed: z.number(), signalKeys: z.array(z.string()) }),
   z.object({ kind: z.literal("present"), signalKeys: z.array(z.string()) }),
   z.object({ kind: z.literal("pending"), steps: z.array(EnrichStepSchema) }),
+  z.object({ kind: z.literal("unresearched") }),
 ]);
 export type RuleMissReason = z.infer<typeof RuleMissReasonSchema>;
 

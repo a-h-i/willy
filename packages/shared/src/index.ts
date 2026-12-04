@@ -40,5 +40,6 @@ export * from "./signal-text";
 export * from "./signals";
 export * from "./tenders";
 export * from "./text";
+export * from "./traits";
 export * from "./views";
 export * from "./workers";

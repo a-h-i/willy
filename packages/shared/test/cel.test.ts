@@ -649,3 +649,61 @@ describe("security signal fields", () => {
     expect(evaluate([unsigned], [secSignal("dnssec", { signed: true })]).score).toBe(0);
   });
 });
+
+describe("traits", () => {
+  const factRule = (expr: string): Rule => ({
+    kind: "fact",
+    id: "t",
+    label: "T",
+    expr,
+    effect: { points: 10 },
+  });
+
+  test("trait fields type-check in fact rules", () => {
+    expect(checkExpression("fact", 'company.usesLlmApis == "yes"')).toEqual({ ok: true });
+    expect(checkExpression("fact", '"soc2" in company.compliance')).toEqual({ ok: true });
+    expect(checkExpression("fact", 'company.stage in ["seed", "series_a"]')).toEqual({ ok: true });
+  });
+
+  test("checkRules refuses a literal outside a trait's values", () => {
+    expect(checkRules([factRule('company.stage == "series_c"')])).toEqual([
+      { path: ["rules", 0, "expr"], message: 'unknown stage "series_c"' },
+    ]);
+    expect(checkRules([factRule('"hipaa" in company.compliance')])).toEqual([
+      { path: ["rules", 0, "expr"], message: 'unknown compliance "hipaa"' },
+    ]);
+    expect(checkRules([factRule('company.stage in ["seed", "nope"]')])).toEqual([
+      { path: ["rules", 0, "expr"], message: 'unknown stage "nope"' },
+    ]);
+    expect(checkRules([factRule('company.usesLlmApis == "yes"')])).toEqual([]);
+  });
+
+  test("a missed trait rule on an unresearched company is unresearched", () => {
+    const rule = factRule('company.usesLlmApis == "yes"');
+    const miss = (company: object) =>
+      evaluateRules([rule], 0, [], company, {}, NOW).misses[0]?.reason;
+    expect(miss({ researched: false })).toEqual({ kind: "unresearched" });
+    expect(miss({ researched: true, usesLlmApis: "no" })).toEqual({ kind: "fact", known: true });
+    expect(miss({})).toEqual({ kind: "fact", known: false });
+  });
+
+  test("a trait rule matches on the trait fields", () => {
+    const rule = factRule('"soc2" in company.compliance');
+    expect(
+      evaluateRules([rule], 0, [], { researched: true, compliance: ["soc2"] }, {}, NOW).score,
+    ).toBe(10);
+  });
+});
+
+test("checkRules refuses a trait literal written with an index", () => {
+  const rule: Rule = {
+    kind: "fact",
+    id: "t",
+    label: "T",
+    expr: 'company["stage"] == "series_c"',
+    effect: { points: 1 },
+  };
+  expect(checkRules([rule])).toEqual([
+    { path: ["rules", 0, "expr"], message: 'unknown stage "series_c"' },
+  ]);
+});

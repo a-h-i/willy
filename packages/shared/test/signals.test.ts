@@ -147,3 +147,19 @@ test("a score over 100, an unknown header key and an unknown dmarc policy are re
     SignalSchema.safeParse(sec("email_auth", { dmarc: "strict", spf: "pass-all" })).success,
   ).toBe(false);
 });
+
+test("a trait signal keys on its answer", () => {
+  const value = { trait: "usesLlmApis", answer: "yes", sources: ["https://acme.io"] };
+  const signal = { ...base, step: "research", strength: "medium", type: "trait", value };
+  expect(SignalSchema.safeParse(signal).success).toBe(true);
+  expect(signalKey(SignalSchema.parse(signal))).toBe("trait:usesLlmApis:yes");
+  expect(SignalSchema.safeParse({ ...signal, value: { ...value, answer: "maybe" } }).success).toBe(
+    false,
+  );
+  expect(
+    SignalSchema.safeParse({
+      ...signal,
+      value: { trait: "compliance", answer: "yes", sources: [] },
+    }).success,
+  ).toBe(false);
+});

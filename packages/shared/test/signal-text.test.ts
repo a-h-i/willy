@@ -117,3 +117,18 @@ describe("security signal text", () => {
     );
   });
 });
+
+describe("trait signal text", () => {
+  test("a trait signal reads as its label and answer", () => {
+    expect(render("trait", { trait: "usesLlmApis", answer: "yes", sources: [] })).toBe(
+      "Uses LLM APIs: yes",
+    );
+    expect(render("trait", { trait: "compliance", answer: "soc2", sources: [] })).toBe(
+      "Compliance pressure: SOC 2",
+    );
+    expect(render("trait", { trait: "stage", answer: "series_a", sources: [] })).toBe(
+      "Stage: Series A",
+    );
+    expect(SIGNAL_LABELS.trait).toBe("Trait");
+  });
+});

@@ -1,5 +1,6 @@
 import type { SecurityHeaderKey } from "./security-headers";
 import type { FactsProviderName, Signal } from "./signals";
+import { TRAIT_MENU } from "./traits";
 
 type SignalOf<T extends Signal["type"]> = Extract<Signal, { type: T }>["value"];
 type Renderers = { [T in Signal["type"]]: (value: SignalOf<T>) => string };
@@ -32,6 +33,7 @@ export const SIGNAL_LABELS: Record<Signal["type"], string> = {
   dnssec: "DNSSEC",
   security_txt: "security.txt",
   eol_software: "End-of-life software",
+  trait: "Trait",
 };
 
 export const PROVIDER_LABELS: Record<FactsProviderName, string> = {
@@ -165,7 +167,24 @@ const RENDERERS: Renderers = {
     `${v.product} ${v.version} on ${v.host} · ${
       v.isEol ? `end of life${v.eolFrom ? ` since ${v.eolFrom}` : ""}` : "supported"
     }`,
+  trait: (v) => {
+    const { label, list } = TRAIT_MENU[v.trait];
+    return `${label}: ${list || v.trait === "stage" ? answerLabel(v.answer) : v.answer}`;
+  },
 };
+
+const ANSWER_LABELS: Record<string, string> = {
+  soc2: "SOC 2",
+  iso27001: "ISO 27001",
+  gdpr_dpa: "GDPR DPA",
+  enterprise: "Enterprise customers",
+  pre_seed: "Pre-seed",
+  series_a: "Series A",
+  series_b_plus: "Series B+",
+};
+
+const answerLabel = (answer: string) =>
+  ANSWER_LABELS[answer] ?? answer.charAt(0).toUpperCase() + answer.slice(1);
 
 /** The provider of a fact or leader signal, which the signal list shows as a chip. */
 export function providerLabel(signal: Signal): string | undefined {

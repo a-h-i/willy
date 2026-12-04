@@ -9,6 +9,7 @@ import type {
   SignalRule,
 } from "./rules";
 import type { EnrichStep, Signal } from "./signals";
+import { readsTraits, TRAIT_MENU, TRAITS, type TraitFields, type TraitName } from "./traits";
 
 type RuleKind = "signal" | "fact";
 type FieldTable = Record<string, string>;
@@ -78,6 +79,8 @@ const SIGNAL_VALUE_FIELDS: FieldTable = {
   cycle: "string",
   isEol: "bool",
   eolFrom: "string",
+  trait: "string",
+  answer: "string",
 };
 
 const SIGNAL_FIELDS: FieldTable = {
@@ -96,6 +99,7 @@ const COMPANY_FIELDS: FieldTable = {
   foundedYear: "int",
   hqCountry: "string",
   industries: "list<string>",
+  ...Object.fromEntries(TRAITS.map((t) => [t, TRAIT_MENU[t].list ? "list<string>" : "string"])),
 };
 
 const LIMITS = { maxAstNodes: 1000, maxDepth: 50, maxListElements: 200 };
@@ -249,6 +253,45 @@ export const industryKeysOfRules = (rules: Rule[]): string[] =>
     ...new Set(rules.flatMap((rule) => (rule.kind === "fact" ? industryKeysOf(rule.expr) : []))),
   ].sort();
 
+const isTraitField = (node: ASTNode): TraitName | null => {
+  if ((node.op !== "." && node.op !== "[]") || node.args[0].op !== "id") return null;
+  if (node.args[0].args !== "company") return null;
+  const name = node.op === "." ? node.args[1] : stringOf(node.args[1]);
+  return (TRAITS as readonly (string | null)[]).includes(name) ? (name as TraitName) : null;
+};
+
+/** The trait literals a fact expression compares with `==`, `!=` or `in`, as trait and literal. */
+function traitLiterals(node: ASTNode, found: [TraitName, string][]): void {
+  if (node.op === "==" || node.op === "!=") {
+    const [left, right] = node.args;
+    const trait = isTraitField(left) ?? isTraitField(right);
+    const literal = stringOf(isTraitField(left) ? right : left);
+    if (trait && literal !== null) found.push([trait, literal]);
+  }
+  if (node.op === "in") {
+    const [left, right] = node.args;
+    const member = isTraitField(right);
+    const single = stringOf(left);
+    if (member && single !== null) found.push([member, single]);
+    const trait = isTraitField(left);
+    if (trait) for (const literal of stringsOf(right)) found.push([trait, literal]);
+  }
+  for (const child of children(node)) traitLiterals(child, found);
+}
+
+/** The literals in a fact expression that are outside the values of the trait they are compared with. */
+function unknownTraitLiterals(expr: string): [TraitName, string][] {
+  let ast: ASTNode;
+  try {
+    ast = envs.fact.parse(expr).ast;
+  } catch {
+    return [];
+  }
+  const found: [TraitName, string][] = [];
+  traitLiterals(ast, found);
+  return found.filter(([trait, literal]) => !TRAIT_MENU[trait].values.includes(literal));
+}
+
 const TENDERS_MISSING_MESSAGE = "tenders are never checked for a company without one; use exists";
 
 /** The checker's complaints about a rule list, each with its path into the list; with `industries`, the live keys, a key outside it is unknown. */
@@ -262,9 +305,11 @@ export function checkRules(
     const text = rule.kind === "signal" ? rule.filter : rule.expr;
     const result = checkExpression(rule.kind, text);
     if (!result.ok) issues.push({ path: ["rules", i, field], message: result.message });
-    else if (rule.kind === "fact" && industries) {
-      for (const key of industryKeysOf(rule.expr))
-        if (!industries.has(key))
+    else if (rule.kind === "fact") {
+      for (const [trait, literal] of unknownTraitLiterals(rule.expr))
+        issues.push({ path: ["rules", i, field], message: `unknown ${trait} "${literal}"` });
+      for (const key of industries ? industryKeysOf(rule.expr) : [])
+        if (!industries?.has(key))
           issues.push({ path: ["rules", i, field], message: `unknown industry "${key}"` });
     }
     if (rule.kind === "signal" && rule.test.op === "missing" && rule.test.steps.includes("tenders"))
@@ -351,7 +396,8 @@ function bindSignal(s: EvalSignal, now: Date): Record<string, unknown> {
 }
 
 /** A company's facts and its live industry keys. */
-export type EvalCompany = CompanyFacts & { industries?: string[] };
+export type EvalCompany = CompanyFacts &
+  Partial<TraitFields> & { industries?: string[]; researched?: boolean };
 
 function bindFacts(facts: EvalCompany): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -420,6 +466,11 @@ function factOutcome(expr: string, company: Record<string, unknown>, onError: ()
   }
 }
 
+const UNRESEARCHED: Outcome = { miss: { kind: "unresearched" } };
+
+const unresearchedOr = (outcome: Outcome, rule: Rule, unresearched: boolean): Outcome =>
+  "miss" in outcome && unresearched && readsTraits(rule) ? UNRESEARCHED : outcome;
+
 /** Scores a company's signals and facts against a service's rules; `onRuleError` gets the index of a rule whose expression threw, once per rule. */
 export function evaluateRules(
   rules: Rule[],
@@ -444,7 +495,11 @@ export function evaluateRules(
     };
     const outcome =
       rule.kind === "fact"
-        ? factOutcome(rule.expr, context, onError)
+        ? unresearchedOr(
+            factOutcome(rule.expr, context, onError),
+            rule,
+            company.researched === false,
+          )
         : signalRuleOutcome(
             rule,
             bound
