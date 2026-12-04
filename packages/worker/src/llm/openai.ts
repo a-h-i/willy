@@ -79,7 +79,10 @@ export function openaiProvider(deps: OpenAiDeps): LlmProvider {
         retryAfter: retryAfterHeader(res.headers.get("Retry-After"), now()),
       });
     }
-    if (status === 402 || status === 502 || status === 503 || status === 504) {
+    if (status === 402) {
+      throw new QuotaExhausted(QUOTA, message ? { reason: redacted(message) } : {});
+    }
+    if (status === 502 || status === 503 || status === 504) {
       throw new QuotaExhausted(QUOTA);
     }
     const code = body?.error?.code;

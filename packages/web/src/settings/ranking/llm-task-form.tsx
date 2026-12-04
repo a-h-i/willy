@@ -10,7 +10,7 @@ import {
   type OfferedModel,
   type ResolvedLlmSettings,
 } from "@willy/shared";
-import { type SubmitEvent, useId, useState } from "react";
+import { type SubmitEvent, useState } from "react";
 import { guarded, unwrap } from "../../api";
 import { useClient } from "../../client-context";
 import { Button } from "../../ui/button";
@@ -66,7 +66,16 @@ interface ModelChoiceValue {
   model: string;
 }
 
-/** A provider select and a model field suggesting the names connected workers offer. */
+const OTHER = "\u0000other";
+
+/** The one-sentence hint under a model name; empty when it needs none. */
+function modelHint(label: string, offered: boolean, empty: boolean, typed: string, valid: boolean) {
+  if (!offered) return "";
+  if (empty && typed === "") return `No connected worker offers any ${label} model right now.`;
+  return typed !== "" && valid ? `No connected worker offers ${typed}.` : "";
+}
+
+/** A provider select and a model select of the names connected workers offer, with a typed name as the way out. */
 function ModelChoice({
   label,
   value,
@@ -78,28 +87,45 @@ function ModelChoice({
   onChange: (value: ModelChoiceValue) => void;
   error?: string;
 }) {
-  const listId = useId();
-  const offered = useOfferedModels().data ?? [];
-  const names = offered.filter((m) => m.provider === value.provider).map((m) => m.model);
+  const models = useOfferedModels();
+  const [otherPicked, setOtherPicked] = useState(false);
+  const loaded = models.isSuccess && value.provider !== "gemini";
+  const names = (models.data ?? [])
+    .filter((m) => m.provider === value.provider)
+    .map((m) => m.model);
   const typed = value.model.trim();
-  const hasList = value.provider !== "gemini";
   const invalid = typed !== "" && modelRequirement(value.provider, typed) === null;
-  const help = hasList
-    ? [
-        names.length === 0
-          ? `No connected worker offers any ${PROVIDER_LABELS[value.provider]} model right now.`
-          : "",
-        typed !== "" && !invalid && !names.includes(typed)
-          ? `No connected worker offers ${typed}.`
-          : "",
-      ]
-        .filter(Boolean)
-        .join(" ")
-    : "";
+  const other = otherPicked || (typed !== "" && !names.includes(typed));
+  const selectsFromList = loaded && names.length > 0;
+  const showsInput = !selectsFromList || other;
+  const hint = modelHint(
+    PROVIDER_LABELS[value.provider],
+    loaded,
+    names.length === 0,
+    typed,
+    !invalid && !names.includes(typed),
+  );
+  const fieldError = error ?? (invalid ? "That is not a valid model name." : undefined);
   const switchProvider = (provider: LlmProviderName) => {
-    const keep = offered.some((m) => m.provider === provider && m.model === value.model);
+    const keep =
+      !models.isSuccess ||
+      (models.data ?? []).some((m) => m.provider === provider && m.model === value.model);
+    setOtherPicked(false);
     onChange({ provider, model: keep ? value.model : "" });
   };
+  const pick = (choice: string) => {
+    setOtherPicked(choice === OTHER);
+    onChange({ ...value, model: choice === OTHER ? "" : choice });
+  };
+  const input = (
+    <TextInput
+      value={value.model}
+      onChange={(e) => {
+        if (selectsFromList) setOtherPicked(true);
+        onChange({ ...value, model: e.target.value });
+      }}
+    />
+  );
   return (
     <>
       <Field label="Provider">
@@ -114,22 +140,30 @@ function ModelChoice({
           ))}
         </Select>
       </Field>
-      <Field
-        label={label}
-        help={help || undefined}
-        error={error ?? (invalid ? "That is not a valid model name." : undefined)}
-      >
-        <TextInput
-          list={listId}
-          value={value.model}
-          onChange={(e) => onChange({ ...value, model: e.target.value })}
-        />
-        <datalist id={listId}>
-          {names.map((n) => (
-            <option key={n} value={n} />
-          ))}
-        </datalist>
-      </Field>
+      {selectsFromList ? (
+        <>
+          <Field label={label} error={showsInput ? undefined : fieldError}>
+            <Select value={other ? OTHER : value.model} onChange={(e) => pick(e.target.value)}>
+              {value.model === "" && !other && <option value="">Choose a model</option>}
+              {names.map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+              <option value={OTHER}>Other model…</option>
+            </Select>
+          </Field>
+          {showsInput && (
+            <Field label={`${label} name`} help={hint || undefined} error={fieldError}>
+              {input}
+            </Field>
+          )}
+        </>
+      ) : (
+        <Field label={label} help={hint || undefined} error={fieldError}>
+          {input}
+        </Field>
+      )}
     </>
   );
 }

@@ -43,7 +43,8 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 - **Run**: one round of a company's flows; a new one starts when the last is over 90 days old, and its findings replace the previous run's.
 - **Backfill**: the one-off command (`bun run m6:backfill -- runs --limit <n>`) that starts a run for companies enriched before runs existed; their site facts fill at their next pages step. Its `fits --version <v> [--limit <n>]` form queues a fit job for each prospect's current fit made with another prompt version; the old fit stays current until the new one replaces it.
 - **Fact**: team size, headquarters or founding year of a company, stored as a signal with its source.
-- **Facts model**: the local model that reads a company's own pages, or its search pages, for facts; a fact it gives is kept only when its quote is found in the page it cites (Settings, Ranking and LLM; the qualify model unless set).
+- **Facts model**: the local model that reads a company's own pages, or its search pages, for facts; a fact it gives is kept only when its quote is found in the page it cites (Settings, Ranking and LLM; when none is saved, the qualify model while that is an Ollama model, else the default Ollama model; saving a qualify model off Ollama keeps the facts model it had).
+- **Remote facts model**: the optional second model (Gemini or an OpenAI-compatible one) that also reads a company's search results; with none set, only the facts model reads (Settings, Ranking and LLM).
 - **Post**: something the company or one of its leaders published in the last 12 months, or within the post retention when shorter (a blog item from the site's feeds), stored as a signal with its author's role: a known leader's role (`team` for a leader without one), `company` for an unsigned item on a company feed, else `unknown`.
 - **Post retention**: a post is deleted `postRetentionDays` (default 365) after it was published, or observed when it has no date, with its first-seen row, flag, fit citation, stored items and posts search pages; old step jobs keep their row but lose their payload and result.
 - **Search page**: a web search result about a company (title, snippet, text, score) stored beside its site pages as evidence; never a page on the company's own site.
@@ -77,7 +78,7 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 - **Worker**: a process that claims jobs, runs them and reports the outcome. Workers are interchangeable and may come and go.
 - **Worker token**: the secret a worker authenticates with. One token may serve several workers.
 - **Session**: one running worker process as the server knows it: its instance name, build, lanes and capabilities. Heartbeats keep it and its leases alive.
-- **Capability**: something a worker can do (`tool:httpx`, `net`, `cred:github`, `llm:ollama:<model>`). A job is claimed only by a session that declares every capability it requires.
+- **Capability**: something a worker can do (`tool:httpx`, `net`, `cred:github`, `llm:ollama:<model>`, `llm:openai:<model>`). A job is claimed only by a session that declares every capability it requires.
 - **Lane**: a group of capabilities with its own concurrency limit on a worker: deterministic local, local LLM, remote LLM, metered API.
 - **Lease**: a session's hold on a claimed job; it expires unless heartbeats extend it, and the job then returns to the queue.
 - **Issue**: a problem willy recorded for you to look at, shown under System.

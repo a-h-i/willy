@@ -207,6 +207,19 @@ describe("openaiProvider", () => {
     }
   });
 
+  test("a 402 carries the provider's message, without the key", async () => {
+    const { provider } = setup(
+      () =>
+        new Response(JSON.stringify({ error: { message: `Insufficient Balance ${KEY}` } }), {
+          status: 402,
+        }),
+    );
+    const err = await fails(provider.generateJson(request()));
+    expect(err).toBeInstanceOf(QuotaExhausted);
+    expect(err.message).toContain("Insufficient Balance");
+    expect(err.message).not.toContain(KEY);
+  });
+
   test("a 502, 503 or 504 cools llm:openai with no retry time", async () => {
     let status = 502;
     const { provider } = setup(() => new Response("{}", { status }));
