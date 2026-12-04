@@ -11,12 +11,17 @@ export interface CooldownEvent {
   rejectedKey: boolean;
   /** Set when the capability could not run at all, not when its quota ran out. */
   unavailable?: string;
+  /** The provider's reason the quota ran out. */
+  reason?: string;
 }
 
 export interface CooldownStart {
   retryAfter?: Date;
   rejectedKey?: boolean;
   unavailable?: string;
+  reason?: string;
+  /** A fixed cooldown length instead of the backoff. */
+  forMs?: number;
   /** Cools without an `onStart` event. */
   quiet?: boolean;
 }
@@ -59,18 +64,28 @@ export function createCooldowns(
 
   return {
     isCooling,
-    start(capability, { retryAfter, rejectedKey = false, unavailable, quiet = false } = {}) {
+    start(
+      capability,
+      { retryAfter, rejectedKey = false, unavailable, reason, forMs, quiet = false } = {},
+    ) {
       if (isCooling(capability)) return;
       const at = now();
       const wait =
-        retryAfter && retryAfter.getTime() > at
+        forMs ??
+        (retryAfter && retryAfter.getTime() > at
           ? Math.min(retryAfter.getTime() - at, RETRY_AFTER_MAX_MS)
-          : backoffMs(capability);
+          : backoffMs(capability));
       const until = new Date(at + wait);
       starts.set(capability, (starts.get(capability) ?? 0) + 1);
       coolingUntil.set(capability, until.getTime());
       if (!quiet)
-        opts.onStart?.({ capability, until, rejectedKey, ...(unavailable && { unavailable }) });
+        opts.onStart?.({
+          capability,
+          until,
+          rejectedKey,
+          ...(unavailable && { unavailable }),
+          ...(reason && { reason }),
+        });
       log.info({ capability, until: until.toISOString(), rejectedKey }, "cooldown started");
     },
     succeeded(capability) {

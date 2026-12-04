@@ -164,6 +164,18 @@ describe("cooldownReport", () => {
     });
   });
 
+  test("a quota report names the provider's reason", () => {
+    const until = new Date("2026-12-02T14:32:41Z");
+    expect(
+      cooldownReport({
+        capability: "search:deepseek",
+        until,
+        rejectedKey: false,
+        reason: "Insufficient Balance",
+      }).message,
+    ).toBe("search:deepseek quota exhausted: Insufficient Balance; cooling until 14:32 UTC");
+  });
+
   test("an unavailable capability reads its retry time and reason", () => {
     const until = new Date("2026-12-02T14:32:41Z");
     expect(

@@ -127,13 +127,48 @@ describe("the web_search step", () => {
       expect(result).toMatchObject({ provider: "tavily" });
     });
 
-    test("a DeepSeek 500 fails the job without a Tavily search", async () => {
+    test("a DeepSeek 500 runs the same job on Tavily and the next job skips DeepSeek", async () => {
+      const server = bothServer(() => new Response("{}", { status: 500 }));
+      const events: string[] = [];
+      const cooldowns = createCooldowns({ onStart: (e) => events.push(e.capability) });
+      const handler = handlerOf(server, { deepseek, tavily }, cooldowns);
+
+      const first = await handler?.(payload, ctx);
+      const second = await handler?.(payload, ctx);
+
+      expect([first, second]).toMatchObject([{ provider: "tavily" }, { provider: "tavily" }]);
+      expect(server.seen.filter((r) => r.path === "/v1/tools/search")).toHaveLength(1);
+      expect(events).toEqual([]);
+    });
+
+    test("a DeepSeek-only worker fails the job on a 500", async () => {
       const server = bothServer(() => new Response("{}", { status: 500 }));
 
-      await expect(handlerOf(server, { deepseek, tavily })?.(payload, ctx)).rejects.toThrow(
+      await expect(handlerOf(server, { deepseek, tavily: null })?.(payload, ctx)).rejects.toThrow(
         "deepseek search answered 500",
       );
-      expect(server.seen.some((r) => r.path === "/search")).toBe(false);
+    });
+
+    test("a 402 reaches the Issue and the job error with its message and never the token", async () => {
+      const server = bothServer(() =>
+        Response.json(
+          { error: { message: `Insufficient Balance ${deepseek.token}` } },
+          { status: 402 },
+        ),
+      );
+      const events: { reason?: string }[] = [];
+      const cooldowns = createCooldowns({ onStart: (e) => events.push(e) });
+
+      const err = (await handlerOf(
+        server,
+        { deepseek, tavily: null },
+        cooldowns,
+      )?.(payload, ctx).catch((e: unknown) => e)) as Error;
+
+      expect(events[0]?.reason).toContain("Insufficient Balance");
+      expect(events[0]?.reason).not.toContain(deepseek.token);
+      expect(err.message).toContain("Insufficient Balance");
+      expect(err.message).not.toContain(deepseek.token);
     });
 
     test("a DeepSeek-only worker refuses the job quietly as search:web on a 402", async () => {

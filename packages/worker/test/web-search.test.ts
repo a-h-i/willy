@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { SearchProvider } from "@willy/shared";
 import { type CooldownEvent, createCooldowns } from "../src/cooldowns";
 import { QuotaExhausted } from "../src/quota";
-import { type Searcher, type SearchOutcome, webSearch } from "../src/search/web";
+import { type Searcher, SearchFault, type SearchOutcome, webSearch } from "../src/search/web";
 
 const T0 = Date.parse("2026-12-04T10:00:00Z");
 const request = { query: '"Loman Brothers" loman.example', maxResults: 5, excludeDomains: [] };
@@ -67,6 +67,41 @@ describe("web search over the searcher chain", () => {
     expect(await run([deepseek, tavily])).toEqual({ ...outcome, provider: "tavily" });
     expect(cooldowns.isCooling("search:deepseek")).toBe(true);
     expect(tavily.calls).toBe(1);
+  });
+
+  test("a cooldown event carries the searcher's reason", async () => {
+    const { run, events } = setup();
+    const deepseek = searcher("deepseek", async () => {
+      throw new QuotaExhausted("search:deepseek", { reason: "insufficient balance" });
+    });
+
+    await run([deepseek, searcher("tavily", async () => outcome)]);
+
+    expect(events[0]?.reason).toBe("insufficient balance");
+  });
+
+  test("a fault cools the searcher for 60 s without an event and the same job runs on the next", async () => {
+    const { run, cooldowns, events } = setup();
+    const deepseek = searcher("deepseek", async () => {
+      throw new SearchFault("deepseek search answered 503");
+    });
+    const tavily = searcher("tavily", async () => outcome);
+
+    expect(await run([deepseek, tavily])).toEqual({ ...outcome, provider: "tavily" });
+    expect(cooldowns.until("search:deepseek")).toEqual(new Date(T0 + 60_000));
+    expect(events).toEqual([]);
+    await run([deepseek, tavily]);
+    expect(deepseek.calls).toBe(1);
+  });
+
+  test("a fault of the only searcher fails the job and cools nothing", async () => {
+    const { run, cooldowns } = setup();
+    const deepseek = searcher("deepseek", async () => {
+      throw new SearchFault("deepseek search answered 503");
+    });
+
+    await expect(run([deepseek])).rejects.toThrow("deepseek search answered 503");
+    expect(cooldowns.isCooling("search:deepseek")).toBe(false);
   });
 
   test("a cooling searcher is skipped without a call", async () => {

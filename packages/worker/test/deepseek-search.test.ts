@@ -1,8 +1,9 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import type { WebSearchPayload } from "@willy/shared";
 import { createCooldowns } from "../src/cooldowns";
 import { QuotaExhausted } from "../src/quota";
 import { createDeepSeekSearchLimiter, deepseekSearch } from "../src/search/deepseek";
+import { SearchFault } from "../src/search/web";
 import { fakeSearchServer } from "./fake-search";
 
 const TOKEN = "sk-test-0123456789";
@@ -28,8 +29,6 @@ const hit = (url: string, extra: Record<string, unknown> = {}) => ({
 });
 
 let servers: { stop(): void }[] = [];
-
-import { afterEach } from "bun:test";
 
 afterEach(() => {
   for (const s of servers) s.stop();
@@ -194,14 +193,42 @@ describe("deepseekSearch", () => {
     expect(at).toBeLessThanOrEqual(Date.now() + 31_000);
   });
 
-  test.each([408, 500])("%d is an ordinary error without the key", async (status) => {
+  test("402 without a message still has a reason", async () => {
+    const { run } = setup(() => new Response("{}", { status: 402 }));
+
+    const err = (await failure(run())) as QuotaExhausted;
+
+    expect(err.opts.reason).toBe("insufficient balance");
+  });
+
+  test("a non-string summary falls back to the snippet", async () => {
+    const { run } = setup(() =>
+      Response.json({ results: [hit("https://news.example/a", { summary: {} })] }),
+    );
+
+    const out = await run();
+
+    expect(out.results[0]?.snippet).toBe("a snippet");
+  });
+
+  test("a network error is a fault without the key", async () => {
+    const { server, run } = setup(() => Response.json({}));
+    server.stop();
+
+    const err = (await failure(run())) as Error;
+
+    expect(err).toBeInstanceOf(SearchFault);
+    expect(err.message).not.toContain(TOKEN);
+  });
+
+  test.each([408, 500])("%d is a fault without the key", async (status) => {
     const { run } = setup(() =>
       Response.json({ error: { message: `broken ${TOKEN}` } }, { status }),
     );
 
     const err = (await failure(run())) as Error;
 
-    expect(err).not.toBeInstanceOf(QuotaExhausted);
+    expect(err).toBeInstanceOf(SearchFault);
     expect(err.message).toContain(`deepseek search answered ${status}`);
     expect(err.message).not.toContain(TOKEN);
   });

@@ -56,6 +56,7 @@ export function cooldownReport({
   until,
   rejectedKey,
   unavailable,
+  reason,
 }: CooldownEvent): WorkerReport {
   const at = `${until.toISOString().slice(11, 16)} UTC`;
   if (unavailable) {
@@ -69,6 +70,6 @@ export function cooldownReport({
   }
   const message = rejectedKey
     ? `${capability} key rejected`
-    : `${capability} quota exhausted; cooling until ${at}`;
+    : `${capability} quota exhausted${reason ? `: ${reason}` : ""}; cooling until ${at}`;
   return { ...warning("quota_exhausted", message), capability };
 }

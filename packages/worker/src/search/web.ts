@@ -7,6 +7,16 @@ export const WEB_SEARCH: Capability = "search:web";
 
 export type SearchOutcome = Omit<WebSearchResult, "provider">;
 
+/** A searcher's outage (timeout, network error, 408 or 5xx); the chain moves on while a later searcher exists. */
+export class SearchFault extends Error {
+  constructor(message: string, opts?: ErrorOptions) {
+    super(message, opts);
+    this.name = "SearchFault";
+  }
+}
+
+export const FAULT_COOLDOWN_MS = 60_000;
+
 /** One web search provider; `capability` is its own cooldown key. */
 export interface Searcher {
   provider: SearchProvider;
@@ -14,7 +24,7 @@ export interface Searcher {
   search(req: WebSearchPayload, signal: AbortSignal): Promise<SearchOutcome>;
 }
 
-/** Runs the search on the first searcher not cooling that answers; a quota answer cools that searcher and moves on; with none left, refuses quietly as `search:web` until the earliest cooldown ends. */
+/** Runs the search on the first searcher not cooling that answers; a quota answer or an outage cools that searcher (an outage for 60 s, quietly) and moves on, an outage of the last searcher failing the job; with none left, refuses quietly as `search:web` until the earliest cooldown ends. */
 export async function webSearch(
   req: WebSearchPayload,
   deps: { searchers: Searcher[]; cooldowns: Cooldowns; signal: AbortSignal },
@@ -22,7 +32,7 @@ export async function webSearch(
   const { cooldowns } = deps;
   const kept: Date[] = [];
   let last: QuotaExhausted | undefined;
-  for (const searcher of deps.searchers) {
+  for (const [i, searcher] of deps.searchers.entries()) {
     const cooling = cooldowns.until(searcher.capability);
     if (cooling) {
       kept.push(cooling);
@@ -32,6 +42,13 @@ export async function webSearch(
       const outcome = await searcher.search(req, deps.signal);
       return { ...outcome, provider: searcher.provider };
     } catch (err) {
+      if (err instanceof SearchFault && i < deps.searchers.length - 1) {
+        cooldowns.start(searcher.capability, {
+          forMs: FAULT_COOLDOWN_MS,
+          quiet: true,
+        });
+        continue;
+      }
       if (!(err instanceof QuotaExhausted)) throw err;
       last = err;
       cooldowns.start(err.capability, err.opts);

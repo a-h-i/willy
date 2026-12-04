@@ -121,7 +121,7 @@ Facts merge by precedence, best first: remote-model search, facts-model search, 
 | `search-local`  | The facts model reads the search pages for facts still missing                                                    | `search` pages                                                                                              |
 | `search-remote` | The remote facts model (Settings, Ranking and LLM; `gemini-3.5-flash-lite` unless changed) reads the search pages | A worker offering that model (`WILLY_GEMINI_API_TOKEN`, or `WILLY_OPENAI_*` for an OpenAI-compatible model) |
 
-- A worker with both search keys searches DeepSeek first and runs the same search on Tavily when DeepSeek's balance or rate limit runs out, until DeepSeek's cooldown ends.
+- A worker with both search keys searches DeepSeek first and runs the same search on Tavily when DeepSeek's balance, rate limit or key fails, or DeepSeek is down (a timeout, network error, 408 or 5xx), until DeepSeek's cooldown ends (a minute for an outage). A worker with only DeepSeek fails the search on an outage and retries it.
 - The facts model can be an Ollama, Gemini or OpenAI-compatible model, chosen by provider and name like the remote one. Changing it points queued `pages` and `search-local` steps at the new model; they wait for a worker that offers it.
 - The remote facts model is chosen by provider and name, from the names connected workers offer or typed. It is on by default and queued once a worker offered the chosen model within the last day. Clear the setting to turn it off.
 - Changing it points queued remote steps at the new model, or ends them when no worker offered that model within the last day; clearing it ends them.

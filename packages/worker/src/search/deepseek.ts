@@ -3,7 +3,7 @@ import type { Cooldowns } from "../cooldowns";
 import { createLimiter, type Limiter, nextMidnightUtc } from "../net/limits";
 import { QuotaExhausted } from "../quota";
 import { httpUrl, redacted, retryAfterOf, scoreOf, text } from "./fields";
-import type { Searcher, SearchOutcome } from "./web";
+import { type Searcher, SearchFault, type SearchOutcome } from "./web";
 
 const ENDPOINT = "https://api.deepseek.com/v1/tools/search";
 const QUOTA: Capability = "search:deepseek";
@@ -64,7 +64,7 @@ function mapResult(item: unknown): SearchResult[] {
     {
       url,
       title: text(raw.title, MAX_TITLE),
-      snippet: text(raw.summary || raw.snippet, MAX_SNIPPET),
+      snippet: text(raw.summary, MAX_SNIPPET) || text(raw.snippet, MAX_SNIPPET),
       text: typeof raw.content === "string" ? text(raw.content, MAX_TEXT) : null,
       score: scoreOf(raw.rerank_score),
       ...(published ? { publishedAt: published } : {}),
@@ -84,6 +84,26 @@ async function errorMessage(res: Response): Promise<string> {
   return typeof message === "string" ? message : "";
 }
 
+/** The search request; a timeout or network error becomes a `SearchFault`, a worker stop passes through. */
+async function post(req: WebSearchPayload, deps: DeepSeekDeps): Promise<Response> {
+  try {
+    return await deps.fetch(ENDPOINT, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${deps.token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        query: queryOf(req, (deps.now ?? (() => new Date()))()),
+        count: COUNT,
+        need_content: true,
+      }),
+      signal: AbortSignal.any([deps.signal, AbortSignal.timeout(TIMEOUT_MS)]),
+    });
+  } catch (err) {
+    if (deps.signal.aborted) throw err;
+    const kind = err instanceof Error ? err.name : "error";
+    throw new SearchFault(`deepseek search failed: ${kind}`, { cause: err });
+  }
+}
+
 /** One DeepSeek search; quota answers become `QuotaExhausted("search:deepseek")`. */
 export async function deepseekSearch(
   req: WebSearchPayload,
@@ -91,23 +111,14 @@ export async function deepseekSearch(
 ): Promise<SearchOutcome> {
   if (deps.cooldowns.isCooling(QUOTA)) throw new QuotaExhausted(QUOTA);
   await deps.limiter.acquire(deps.signal);
-  const res = await deps.fetch(ENDPOINT, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${deps.token}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      query: queryOf(req, (deps.now ?? (() => new Date()))()),
-      count: COUNT,
-      need_content: true,
-    }),
-    signal: AbortSignal.any([deps.signal, AbortSignal.timeout(TIMEOUT_MS)]),
-  });
+  const res = await post(req, deps);
   if (res.status === 401) {
     await res.body?.cancel();
     throw new QuotaExhausted(QUOTA, { rejectedKey: true });
   }
   if (res.status === 402) {
     const message = redacted(await errorMessage(res), deps.token);
-    throw new QuotaExhausted(QUOTA, message ? { reason: message } : {});
+    throw new QuotaExhausted(QUOTA, { reason: message || "insufficient balance" });
   }
   if (res.status === 429) {
     await res.body?.cancel();
@@ -115,7 +126,7 @@ export async function deepseekSearch(
   }
   if (!res.ok) {
     const message = redacted(await errorMessage(res), deps.token);
-    throw new Error(`deepseek search answered ${res.status}${message ? `: ${message}` : ""}`);
+    throw new SearchFault(`deepseek search answered ${res.status}${message ? `: ${message}` : ""}`);
   }
   deps.cooldowns.succeeded(QUOTA);
   const body = (await res.json()) as { results?: unknown };
