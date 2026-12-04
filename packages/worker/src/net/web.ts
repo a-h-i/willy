@@ -46,13 +46,18 @@ export async function readCapped(
 }
 
 /**
- * GETs a URL, following up to five redirects to http(s) URLs on the same registrable site and
- * applying `opts.beforeHop` to every URL; null when a hop is refused or leaves the site.
+ * GETs a URL, following up to five redirects to http(s) URLs on the same registrable site (any site
+ * with `opts.crossSite`) and applying `opts.beforeHop` to every URL; null when a hop is refused or leaves the site.
  */
 export async function fetchFollowing(
   url: string,
   ctx: FetchCtx,
-  opts: { beforeHop?: (url: string) => Promise<boolean>; accept?: RegExp; maxBytes?: number } = {},
+  opts: {
+    beforeHop?: (url: string) => Promise<boolean>;
+    accept?: RegExp;
+    maxBytes?: number;
+    crossSite?: boolean;
+  } = {},
 ): Promise<Fetched | null> {
   let current = url;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
@@ -79,7 +84,7 @@ export async function fetchFollowing(
       return null;
     }
     if (next.protocol !== "http:" && next.protocol !== "https:") return null;
-    if (!sameSite(url, next.href)) return null;
+    if (!opts.crossSite && !sameSite(url, next.href)) return null;
     current = next.href;
   }
   return null;

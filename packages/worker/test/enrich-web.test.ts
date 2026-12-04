@@ -284,6 +284,117 @@ describe("pages", () => {
   });
 });
 
+describe("pages security.txt", () => {
+  const SEC = "https://acme.example/.well-known/security.txt";
+  const text = (body: string, init?: ResponseInit) =>
+    new Response(body, { ...init, headers: { "content-type": "text/plain; charset=utf-8" } });
+  const secOf = async (extra: Record<string, Reply>, ctxExtra: object = {}) => {
+    const { fetch, requested } = router({ ...(await siteRoutes()), ...extra });
+    const out = await enrichPages(payload, ctxOf(fetch, ctxExtra));
+    return { out, requested, txt: ofType(out.signals, "security_txt") };
+  };
+
+  test("a security.txt with Contact is present", async () => {
+    const { txt } = await secOf({
+      [SEC]: text("Contact: mailto:security@acme.example\nExpires: 2099-01-01T00:00:00Z"),
+    });
+    expect(txt).toHaveLength(1);
+    expect(txt[0]?.value).toEqual({
+      host: "acme.example",
+      present: true,
+      expired: false,
+      contact: true,
+    });
+    expect(txt[0]?.url).toBe(SEC);
+    expect(txt[0]?.step).toBe("pages");
+    expect(txt[0]?.strength).toBe("strong");
+  });
+
+  test("a past Expires is expired and a missing Contact says so", async () => {
+    const { txt } = await secOf({
+      [SEC]: text("Expires: 2020-01-01T00:00:00Z\nPolicy: https://acme.example/policy"),
+    });
+    expect(txt[0]?.value).toEqual({
+      host: "acme.example",
+      present: true,
+      expired: true,
+      contact: false,
+    });
+  });
+
+  test("a 404 is not present", async () => {
+    const { txt } = await secOf({});
+    expect(txt[0]?.value).toEqual({
+      host: "acme.example",
+      present: false,
+      expired: false,
+      contact: false,
+    });
+  });
+
+  test("an HTML page answering 200 is not present", async () => {
+    const { txt } = await secOf({ [SEC]: html("<p>Contact: us</p>") });
+    expect(txt[0]?.value.present).toBe(false);
+  });
+
+  test("a redirect to another site is followed and records its host", async () => {
+    const final = "https://other.example/.well-known/security.txt";
+    const { txt } = await secOf({
+      [SEC]: new Response(null, { status: 301, headers: { location: final } }),
+      [final]: text("Contact: mailto:sec@other.example"),
+    });
+    expect(txt[0]?.value).toEqual({
+      host: "other.example",
+      present: true,
+      expired: false,
+      contact: true,
+    });
+    expect(txt[0]?.url).toBe(final);
+  });
+
+  test("a fetch error emits nothing", async () => {
+    const { out, txt } = await secOf({
+      [SEC]: () => {
+        throw new Error("boom");
+      },
+    });
+    expect(txt).toHaveLength(0);
+    expect(out.pages.length).toBeGreaterThan(0);
+  });
+
+  test("robots disallowing /.well-known/ fetches nothing and records the disallow", async () => {
+    const { out, requested, txt } = await secOf({
+      "https://acme.example/robots.txt": new Response("User-agent: *\nDisallow: /.well-known/\n"),
+      [SEC]: text("Contact: mailto:security@acme.example"),
+    });
+    expect(requested).not.toContain(SEC);
+    expect(txt).toHaveLength(0);
+    expect(
+      ofType(out.signals, "robots_disallowed").some((s) =>
+        s.value.path.startsWith("/.well-known/"),
+      ),
+    ).toBe(true);
+  });
+
+  test("a 500 emits nothing", async () => {
+    const { txt } = await secOf({ [SEC]: new Response("oops", { status: 500 }) });
+    expect(txt).toHaveLength(0);
+  });
+
+  test("pages never follow a redirect off the site", async () => {
+    const routes = await siteRoutes();
+    routes["https://acme.example/security"] = new Response(null, {
+      status: 301,
+      headers: { location: "https://other.example/security" },
+    });
+    routes["https://other.example/security"] = html(await fixture("security.html"));
+    const { fetch, requested } = router(routes);
+    const out = await enrichPages(payload, ctxOf(fetch));
+    expect(requested).not.toContain("https://other.example/security");
+    expect(out.pages.some((p) => p.url.startsWith("https://other.example"))).toBe(false);
+  });
+});
+
 describe("jobs", () => {
   const jobsPayload = {
     domain: "acme.example",

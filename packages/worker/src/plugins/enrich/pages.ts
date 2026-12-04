@@ -8,6 +8,7 @@ import { trafilatura } from "../../tools/trafilatura";
 import { decodeEntities, extractFeedLinks, extractLinks, type Link } from "../html";
 import { orgDataOf, orgNameOf } from "../jsonld";
 import { stamper } from "./common";
+import { securityTxtOf } from "./security-txt";
 import { neverFetched, normalizeUrl, sitemapCandidates } from "./sitemap";
 
 type Job = (typeof JOBS)["enrich_pages"];
@@ -19,6 +20,7 @@ const MAX_SITEMAP_ATTEMPTS = 20;
 const MAX_ORG_DATA = 10;
 const MAX_FEEDS = 10;
 const MAX_URL = 2000;
+const TEXT_PLAIN = /^text\/plain\b/i;
 const HTML = /^(text\/html|application\/xhtml\+xml)\b/i;
 const MAX_TEXT = 50_000;
 const MAX_LINK_TEXT = 40;
@@ -204,11 +206,40 @@ export async function enrichPages(
     return links;
   };
 
+  const readSecurityTxt = async (home: string) => {
+    const url = new URL("/.well-known/security.txt", home).href;
+    let res: Awaited<ReturnType<typeof fetchFollowing>>;
+    try {
+      res = await fetchFollowing(url, ctx, {
+        beforeHop: guard,
+        accept: TEXT_PLAIN,
+        maxBytes: 32_768,
+        crossSite: true,
+      });
+    } catch (err) {
+      ctx.signal.throwIfAborted();
+      ctx.log(`security.txt ${url}: ${err instanceof Error ? err.message : err}`);
+      return;
+    }
+    if (!res || !(res.ok || res.status === 404 || res.status === 410)) return;
+    const found = res.ok && TEXT_PLAIN.test(res.contentType);
+    const parsed = found
+      ? securityTxtOf(res.text, new Date())
+      : { present: false, contact: false, expired: false };
+    signals.push({
+      type: "security_txt",
+      ...stamp(res.url, "strong"),
+      value: { host: new URL(res.url).hostname, ...parsed },
+    });
+  };
+
   const homeLinks = await fetchPage(payload.baseUrl, "home");
   const homePage = pages[0]?.url ?? payload.baseUrl;
   for (const { url, kind } of classifyLinks(homePage, homeLinks).slice(0, MAX_PAGES - 1)) {
     await fetchPage(url, kind);
   }
+
+  await readSecurityTxt(homePage);
 
   const sitemapStored = () => pages.filter((p) => p.kind === "sitemap").length;
   let attempts = 0;

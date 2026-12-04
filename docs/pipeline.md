@@ -31,6 +31,15 @@ Security signals describe what a browser or a DNS lookup sees: response headers,
 - A signal is context for rules and fits, not a finding. It is background for a conversation, never a report to send.
 - An unknown gives no signal rather than a missing one: a blocked host or a failed lookup records nothing.
 
+#### security.txt
+
+The pages step reads `/.well-known/security.txt` on the home page's host after the home page.
+
+- Redirects are followed, to other sites too (RFC 9116 allows it), at most five; the signal records the host that finally served the file. `robots.txt` is obeyed on every hop.
+- `present` means a text file with at least one RFC 9116 field (`Contact`, `Expires`, `Encryption`, `Acknowledgments`, `Preferred-Languages`, `Canonical`, `Policy`, `Hiring`, `CSAF`). A 404 or 410, or a 200 that is not plain text (a soft-404 page), is `present: false`.
+- `contact` means a `Contact` field with a value; `expired` means an `Expires` date in the past.
+- Other statuses, errors and a robots refusal record no `security_txt` signal. This is one extra request per company.
+
 ## Tender and cloud sources
 
 Besides `yc`, `hn` and `list` (see [List sources](#list-sources)), three sources read public procurement notices:
