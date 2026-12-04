@@ -2,6 +2,7 @@ import { z } from "zod";
 import { CandidateFactsSchema } from "./companies";
 import { CompanyFactsSchema } from "./facts";
 import { PageKindSchema, SignalSchema } from "./signals";
+import { cutAtSpace } from "./text";
 
 export const RatingLevelSchema = z.enum(["none", "weak", "partial", "strong"]);
 export type RatingLevel = z.infer<typeof RatingLevelSchema>;
@@ -38,15 +39,32 @@ export const FitRatingSchema = z.object({
 });
 export type FitRating = z.infer<typeof FitRatingSchema>;
 
+const RATIONALE_MAX = 8;
+const RATIONALE_TEXT_MAX = 500;
+const RATIONALE_CITATIONS_MAX = 10;
+const DISQUALIFIERS_MAX = 5;
+const DISQUALIFIER_TEXT_MAX = 200;
+const DISQUALIFIER_CITATIONS_MAX = 5;
+
 function claims<C extends z.ZodType>(cites: (max: number) => C) {
   return {
     rationale: z
-      .array(z.object({ text: z.string().min(1).max(500), citations: cites(10) }))
+      .array(
+        z.object({
+          text: z.string().min(1).max(RATIONALE_TEXT_MAX),
+          citations: cites(RATIONALE_CITATIONS_MAX),
+        }),
+      )
       .min(1)
-      .max(8),
+      .max(RATIONALE_MAX),
     disqualifiers: z
-      .array(z.object({ text: z.string().min(1).max(200), citations: cites(5) }))
-      .max(5),
+      .array(
+        z.object({
+          text: z.string().min(1).max(DISQUALIFIER_TEXT_MAX),
+          citations: cites(DISQUALIFIER_CITATIONS_MAX),
+        }),
+      )
+      .max(DISQUALIFIERS_MAX),
   };
 }
 
@@ -83,22 +101,68 @@ export function fitOutputSchemaV3(refs: string[], targets: number): z.ZodType<Fi
   });
 }
 
-/** A fit output with each rating's citations cut to the first 50; every other violation is left for the schema to refuse. */
-export function normalizeFitOutput(output: unknown): { output: unknown; trimmed: number } {
-  if (typeof output !== "object" || output === null || !("ratings" in output)) {
-    return { output, trimmed: 0 };
+type Cut = { value: unknown; trimmed: number };
+
+function cutList(value: unknown, max: number, each: (item: unknown) => Cut): Cut {
+  if (!Array.isArray(value)) return { value, trimmed: 0 };
+  const kept = value.slice(0, max).map(each);
+  return {
+    value: kept.map((k) => k.value),
+    trimmed: value.length - kept.length + kept.reduce((n, k) => n + k.trimmed, 0),
+  };
+}
+
+function cutField(item: unknown, field: string, cut: (value: unknown) => Cut): Cut {
+  if (typeof item !== "object" || item === null || !(field in item)) {
+    return { value: item, trimmed: 0 };
   }
-  const { ratings } = output;
-  if (!Array.isArray(ratings)) return { output, trimmed: 0 };
-  let trimmed = 0;
-  const cut = ratings.map((r: unknown) => {
-    if (typeof r !== "object" || r === null || !("citations" in r)) return r;
-    const { citations } = r;
-    if (!Array.isArray(citations) || citations.length <= RATING_CITATIONS_MAX) return r;
-    trimmed++;
-    return { ...r, citations: citations.slice(0, RATING_CITATIONS_MAX) };
+  const { value, trimmed } = cut((item as Record<string, unknown>)[field]);
+  return { value: { ...item, [field]: value }, trimmed };
+}
+
+function cutText(value: unknown, max: number): Cut {
+  if (typeof value !== "string" || value.length <= max) return { value, trimmed: 0 };
+  return { value: cutAtSpace(value, max), trimmed: 1 };
+}
+
+function cutClaims(value: unknown, max: number, textMax: number, citesMax: number): Cut {
+  return cutList(value, max, (item) => {
+    const text = cutField(item, "text", (v) => cutText(v, textMax));
+    const cites = cutField(text.value, "citations", (v) =>
+      cutList(v, citesMax, (c) => ({ value: c, trimmed: 0 })),
+    );
+    return { value: cites.value, trimmed: text.trimmed + cites.trimmed };
   });
-  return { output: { ...output, ratings: cut }, trimmed };
+}
+
+/** A fit output with every count and length cap trimmed to its limit: claims to their maximum, their texts cut at the last space, their citations and each rating's citations to the first; every other violation is left for the schema to refuse. */
+export function normalizeFitOutput(output: unknown): { output: unknown; trimmed: number } {
+  if (typeof output !== "object" || output === null) return { output, trimmed: 0 };
+  const parts: [string, (value: unknown) => Cut][] = [
+    ["rationale", (v) => cutClaims(v, RATIONALE_MAX, RATIONALE_TEXT_MAX, RATIONALE_CITATIONS_MAX)],
+    [
+      "disqualifiers",
+      (v) => cutClaims(v, DISQUALIFIERS_MAX, DISQUALIFIER_TEXT_MAX, DISQUALIFIER_CITATIONS_MAX),
+    ],
+    [
+      "ratings",
+      (v) =>
+        cutList(v, Number.POSITIVE_INFINITY, (r) =>
+          cutField(r, "citations", (c) =>
+            cutList(c, RATING_CITATIONS_MAX, (x) => ({ value: x, trimmed: 0 })),
+          ),
+        ),
+    ],
+  ];
+  let trimmed = 0;
+  const cut: Record<string, unknown> = { ...output };
+  for (const [field, run] of parts) {
+    if (!(field in cut)) continue;
+    const result = run(cut[field]);
+    cut[field] = result.value;
+    trimmed += result.trimmed;
+  }
+  return { output: cut, trimmed };
 }
 
 export const FitOutputSchema = fitOutput((max) => z.array(z.string().max(20)).max(max));

@@ -171,6 +171,21 @@ describe("acceptExtract", () => {
     expect(acceptExtract({ ...empty, leaders: "Willy" }, [ABOUT], JOB)).toEqual([]);
   });
 
+  test("a leader name over 120 characters is cut at a space instead of dropping the leader", () => {
+    const name = `Willy ${"Loman ".repeat(25)}`.trim();
+    const doc = { ref: "d1", url: "https://loman.example/", text: `${name}, founder` };
+    const findings = acceptExtract(
+      { ...empty, leaders: [{ name, role: "founder", ref: "d1", quote: `${name}, founder` }] },
+      [doc],
+      JOB,
+    );
+    expect(findings).toHaveLength(1);
+    const found = findings[0];
+    const cut = found?.kind === "leader" ? found.value.name : "";
+    expect(cut.length).toBeLessThanOrEqual(120);
+    expect(cut.endsWith("Loman")).toBe(true);
+  });
+
   test("a leader is kept only when the quote names them", () => {
     const leader = (name: string, quote: string) =>
       acceptExtract({ ...empty, leaders: [{ name, role: "ceo", ref: "d2", quote }] }, [TEAM], JOB);

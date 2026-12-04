@@ -3,7 +3,7 @@ import { countryCode } from "./countries";
 import { type ExtractDocument, type Finding, FindingSchema } from "./findings";
 import { keywordText } from "./industries";
 import { LeaderRoleSchema } from "./signals";
-import { truncate } from "./text";
+import { cutAtSpace, truncate } from "./text";
 
 export const FACTS_PROMPT_VERSION = "facts-v2";
 
@@ -12,6 +12,7 @@ const MAX_DOMAIN = 253;
 const MAX_USER = 4000;
 const MAX_QUOTE = 300;
 const MAX_CITY = 100;
+const MAX_LEADER_NAME = 120;
 const MAX_LEADERS = 5;
 const MAX_INDUSTRIES = 5;
 
@@ -143,7 +144,11 @@ export function acceptExtract(
     out.push(...finding("founded", { year: founded.year }, source(founded, [founded.year])));
   const people = leaders.flatMap((l) =>
     namesLeader(l.name, l.quote)
-      ? finding("leader", { name: l.name.trim(), role: l.role }, source(l))
+      ? finding(
+          "leader",
+          { name: cutAtSpace(l.name.trim(), MAX_LEADER_NAME), role: l.role },
+          source(l),
+        )
       : [],
   );
   const industries = parsed.data.industries.flatMap((i) => {

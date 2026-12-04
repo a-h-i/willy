@@ -241,6 +241,7 @@ For a prospect, willy proposes one visible contact per role and passing service.
 A fit is an LLM judgement of one service against one company's dossier: a rating (none, weak, partial or strong) for each of the service's target signals, a rationale and disqualifiers, each citing signals or pages.
 
 - The score is the rating points as a share of all strong. A service without target signals keeps the model's own 0 to 100 score.
+- A model answer over a count or length cap is trimmed to it, never refused: at most 8 rationale bullets and 5 disqualifiers, 10 and 5 citations on them, 50 on a rating, texts cut at the last space under 500 and 200 characters. Structure, enums and required fields still refuse.
 - Citations that the dossier does not contain are dropped. Page citations count with signal citations.
 - Flagging a cited signal as wrong ("wrong?") lowers the score at once, and the lead shows how many citations hold.
 - Fits run on the model chosen in Settings, Ranking and LLM: a local Ollama model, Gemini, or an OpenAI-compatible model; see [Ollama](operating.md#ollama) and [OpenAI-compatible endpoints](operating.md#openai-compatible-endpoints).

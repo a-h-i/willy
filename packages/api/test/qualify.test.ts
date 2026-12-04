@@ -1046,6 +1046,100 @@ describe("applyQualifyFit", () => {
     expect(await db.select().from(issues)).toEqual([]);
   });
 
+  describe("count and length caps on a fit's claims trim instead of rejecting", () => {
+    async function runCapped(output: Record<string, unknown>) {
+      await createService(service("mail", [MX_GOOGLE]));
+      const techs = Array.from({ length: 11 }, (_, i) => ({
+        ...TECH,
+        value: { name: `Tech ${i}` },
+      }));
+      const loman = await enrichedCompany("loman.example", [MX, ...(techs as Signal[])]);
+      await sweep();
+      const { outcome } = await runFit(output);
+      return { outcome, fit: (await fitsOf(loman.id))[0] };
+    }
+
+    test("a rationale bullet with 11 citations is stored with the first 10", async () => {
+      const { outcome, fit } = await runCapped({
+        rationale: [
+          {
+            text: "Uses Google mail.",
+            citations: Array.from({ length: 11 }, (_, i) => `s${i + 1}`),
+          },
+        ],
+      });
+      expect(outcome).toBe("ok");
+      expect(fit?.rationale?.[0]?.citationKeys).toHaveLength(10);
+    });
+
+    test("9 rationale bullets are stored as the first 8", async () => {
+      const { outcome, fit } = await runCapped({
+        rationale: Array.from({ length: 9 }, (_, i) => ({
+          text: `Bullet ${i}.`,
+          citations: ["s1"],
+        })),
+      });
+      expect(outcome).toBe("ok");
+      expect(fit?.rationale?.map((r) => r.text)).toEqual(
+        Array.from({ length: 8 }, (_, i) => `Bullet ${i}.`),
+      );
+    });
+
+    test("6 disqualifiers with 6 citations each are stored as 5 with 5 citations", async () => {
+      const { outcome, fit } = await runCapped({
+        disqualifiers: Array.from({ length: 6 }, (_, i) => ({
+          text: `Reason ${i}.`,
+          citations: Array.from({ length: 6 }, (_, j) => `s${j + 1}`),
+        })),
+      });
+      expect(outcome).toBe("ok");
+      expect(fit?.disqualifiers).toHaveLength(5);
+      expect(fit?.disqualifiers?.[0]?.citationKeys).toHaveLength(5);
+    });
+
+    test("a 520-character bullet text is cut at the last space under 500", async () => {
+      const text = `${"word ".repeat(104)}`.trim();
+      expect(text.length).toBe(519);
+      const { outcome, fit } = await runCapped({ rationale: [{ text, citations: ["s1"] }] });
+      expect(outcome).toBe("ok");
+      const stored = fit?.rationale?.[0]?.text ?? "";
+      expect(stored.length).toBeLessThanOrEqual(500);
+      expect(stored.endsWith("word")).toBe(true);
+      expect(text.startsWith(stored)).toBe(true);
+    });
+
+    test("a 220-character disqualifier text is cut under 200 at a space", async () => {
+      const text = "word ".repeat(44).trim();
+      const { outcome, fit } = await runCapped({ disqualifiers: [{ text, citations: ["s1"] }] });
+      expect(outcome).toBe("ok");
+      const stored = fit?.disqualifiers?.[0]?.text ?? "";
+      expect(stored.length).toBeLessThanOrEqual(200);
+      expect(stored.endsWith("word")).toBe(true);
+    });
+
+    test("an unknown enum or a missing field is still rejected", async () => {
+      const bad = await runCapped({ rationale: [{ citations: ["s1"] }] });
+      expect(bad.outcome).toMatchObject({ invalid: { type: "qualify_fit" } });
+      expect(bad.fit).toBeUndefined();
+    });
+
+    test("an unknown rating level is still rejected", async () => {
+      await createService(
+        service("mail", [MX_GOOGLE], { targetSignals: ["Uses Google mail", "Runs Rails"] }),
+      );
+      const loman = await enrichedCompany();
+      await sweep();
+      const { outcome } = await runFit({
+        ratings: [
+          { evidence: "huge", citations: ["s1"] },
+          { evidence: "none", citations: [] },
+        ],
+      });
+      expect(outcome).toMatchObject({ invalid: { type: "qualify_fit" } });
+      expect(await fitsOf(loman.id)).toEqual([]);
+    });
+  });
+
   test("an output invalid for another reason is still rejected", async () => {
     await createService(service("mail", [MX_GOOGLE]));
     const loman = await enrichedCompany();
