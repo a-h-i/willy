@@ -119,7 +119,7 @@ describe("services section", () => {
         llmThreshold: 25,
       },
     });
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog")?.textContent).toBeUndefined());
   });
 
   test("a taken slug shows under the Slug field and keeps the dialog", async () => {
@@ -165,7 +165,7 @@ describe("services section", () => {
 
     await user.click(form.getByRole("button", { name: "Cancel" }));
 
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog")?.textContent).toBeUndefined());
     expect(fake.services.$post).not.toHaveBeenCalled();
   });
 
@@ -530,7 +530,7 @@ describe("services section", () => {
       ),
     );
 
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog")?.textContent).toBeUndefined());
     expect(fake.services[":slug"].$delete).not.toHaveBeenCalled();
   });
 
@@ -713,7 +713,7 @@ describe("services section", () => {
         basedOn: svc.updatedAt,
       },
     });
-    await waitFor(() => expect(panel.queryByLabelText("Name")).toBeNull());
+    await waitFor(() => expect(panel.queryByLabelText("Name")?.textContent).toBeUndefined());
     expect(await panel.findByText("Saved")).toBeTruthy();
   });
 

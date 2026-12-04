@@ -593,7 +593,7 @@ describe("evidence", () => {
     ).toBeTruthy();
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
 
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog")?.textContent).toBeUndefined());
     expect(fake.leads[":companyId"].requalify.$post).not.toHaveBeenCalled();
   });
 

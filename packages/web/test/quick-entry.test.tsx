@@ -176,7 +176,7 @@ describe("the quick-entry bar", () => {
       param: { companyId: ID },
       json: { text: "Sent the audit", attachmentIds: [id] },
     });
-    await waitFor(() => expect(bar.queryByText("trust-page.png")).toBeNull());
+    await waitFor(() => expect(bar.queryByText("trust-page.png")?.textContent).toBeUndefined());
   });
 
   test("a failed upload offers Try again and blocks adding until removed or retried", async () => {
@@ -371,7 +371,9 @@ describe("the quick-entry bar", () => {
     state.status = authStatus({ user: TEST_USER });
     await user.type(screen.getByLabelText("Password"), "correct horse battery");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
-    await waitFor(() => expect(screen.queryByRole("heading", { name: "Sign in" })).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByRole("heading", { name: "Sign in" })?.textContent).toBeUndefined(),
+    );
 
     const again = within(screen.getByRole("form", { name: "Add an entry" }));
     expect((again.getByRole("textbox", { name: "Note" }) as HTMLTextAreaElement).value).toBe(

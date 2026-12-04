@@ -524,7 +524,9 @@ describe("leads page", () => {
     expect(screen.getByText("First Ltd")).toBeTruthy();
     expect(queriesOf(fake.leads.ready.$get).at(-1)?.cursor).toBe("1");
     await waitFor(() =>
-      expect(screen.queryByRole("button", { name: "Load more ready leads" })).toBeNull(),
+      expect(
+        screen.queryByRole("button", { name: "Load more ready leads" })?.textContent,
+      ).toBeUndefined(),
     );
   });
 
@@ -579,7 +581,9 @@ describe("leads page", () => {
     await userEvent.click(screen.getByRole("button", { name: "Clear search" }));
     expect(box.value).toBe("");
     await waitFor(() =>
-      expect(screen.queryByRole("heading", { name: 'No leads match "hetzner".' })).toBeNull(),
+      expect(
+        screen.queryByRole("heading", { name: 'No leads match "hetzner".' })?.textContent,
+      ).toBeUndefined(),
     );
   });
 

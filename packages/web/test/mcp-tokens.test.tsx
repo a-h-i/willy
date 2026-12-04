@@ -122,7 +122,7 @@ describe("MCP tokens", () => {
 
     await user.click(screen.getByRole("button", { name: "Done" }));
 
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog")?.textContent).toBeUndefined());
     const list = await listOf();
     expect(await within(list).findByText("Claude Code")).toBeTruthy();
     expect(within(list).getByText("Never used")).toBeTruthy();
@@ -166,7 +166,9 @@ describe("MCP tokens", () => {
 
     expect(fake.revoke).toHaveBeenCalledWith({ param: { id: first.id } });
     const list = await listOf();
-    await waitFor(() => expect(within(list).queryByText("Claude Code")).toBeNull());
+    await waitFor(() =>
+      expect(within(list).queryByText("Claude Code")?.textContent).toBeUndefined(),
+    );
     expect(await screen.findByText("Claude Code is revoked.")).toBeTruthy();
     await waitFor(() => expect(document.activeElement).toBe(list));
   });
@@ -180,7 +182,7 @@ describe("MCP tokens", () => {
     const dialog = within(await screen.findByRole("dialog", { name: "Revoke Claude Code?" }));
     await user.click(dialog.getByRole("button", { name: "Cancel" }));
 
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog")?.textContent).toBeUndefined());
     expect(fake.revoke).not.toHaveBeenCalled();
     expect(within(await listOf()).getByText("Claude Code")).toBeTruthy();
   });

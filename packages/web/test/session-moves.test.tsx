@@ -100,7 +100,9 @@ async function signBackIn(state: { status: ReturnType<typeof authStatus> }, as =
   state.status = authStatus({ user: as });
   await user.type(screen.getByLabelText("Password"), "correct horse battery");
   await user.click(screen.getByRole("button", { name: "Sign in" }));
-  await waitFor(() => expect(screen.queryByRole("heading", { name: "Sign in" })).toBeNull());
+  await waitFor(() =>
+    expect(screen.queryByRole("heading", { name: "Sign in" })?.textContent).toBeUndefined(),
+  );
 }
 
 describe("a held move and the session", () => {
@@ -188,7 +190,7 @@ describe("a held move and the session", () => {
     await user.click(await screen.findByRole("button", { name: "Move" }));
     await user.type(await screen.findByLabelText("Reason (optional)"), "Went with a rival");
     await user.click(screen.getByRole("button", { name: "Cancel" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog")?.textContent).toBeUndefined());
 
     await user.click(screen.getByRole("button", { name: "Move" }));
     const reason = (await screen.findByLabelText("Reason (optional)")) as HTMLTextAreaElement;

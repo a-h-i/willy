@@ -638,7 +638,7 @@ describe("sources section", () => {
     await user.type(form.getByLabelText("Domain column"), "Site");
     await user.click(form.getByRole("button", { name: "Add source" }));
 
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog")?.textContent).toBeUndefined());
     expect(await rowOf("Awesome list")).toBeTruthy();
   });
 
@@ -701,7 +701,9 @@ describe("sources section", () => {
 
     await user.click(within(form).getByRole("button", { name: "Cancel" }));
     await waitFor(() =>
-      expect(screen.queryByRole("form", { name: "Edit YC directory" })).toBeNull(),
+      expect(
+        screen.queryByRole("form", { name: "Edit YC directory" })?.textContent,
+      ).toBeUndefined(),
     );
   });
 
@@ -760,7 +762,7 @@ describe("sources section", () => {
     const form = await openAddDialog(user);
     await user.click(form.getByRole("button", { name: "Cancel" }));
 
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog")?.textContent).toBeUndefined());
     expect(fake.sources.$post).not.toHaveBeenCalled();
   });
 
@@ -780,7 +782,7 @@ describe("sources section", () => {
       ),
     );
 
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog")?.textContent).toBeUndefined());
     expect(fake.sources[":id"].$delete).not.toHaveBeenCalled();
   });
 

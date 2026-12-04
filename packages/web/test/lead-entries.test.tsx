@@ -185,7 +185,7 @@ describe("the entry log", () => {
     expect(fake.leads[":companyId"].entries[":entryId"].$delete).toHaveBeenCalledWith({
       param: { companyId: ID, entryId: first.entry.id },
     });
-    await waitFor(() => expect(panel.queryByText("First")).toBeNull());
+    await waitFor(() => expect(panel.queryByText("First")?.textContent).toBeUndefined());
     expect(panel.getByText("Second")).toBeTruthy();
     const remaining = panel.getByRole("button", { name: /^Delete entry .* by/ });
     await waitFor(() => expect(document.activeElement).toBe(remaining));
@@ -200,7 +200,7 @@ describe("the entry log", () => {
     await user.click(
       within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete entry" }),
     );
-    await waitFor(() => expect(panel.queryByRole("article")).toBeNull());
+    await waitFor(() => expect(panel.queryByRole("article")?.textContent).toBeUndefined());
     await waitFor(() =>
       expect(document.activeElement).toBe(screen.getByRole("region", { name: "Entries" })),
     );

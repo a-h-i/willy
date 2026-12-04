@@ -307,7 +307,9 @@ describe("a session that ends under an open page", () => {
     await user.type(screen.getByLabelText("Password"), "correct horse battery");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
 
-    await waitFor(() => expect(screen.queryByRole("heading", { name: "Sign in" })).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByRole("heading", { name: "Sign in" })?.textContent).toBeUndefined(),
+    );
     expect((screen.getByLabelText("Note") as HTMLTextAreaElement).value).toBe(
       "Call back on Tuesday",
     );
@@ -331,7 +333,9 @@ describe("a session that ends under an open page", () => {
     await user.type(screen.getByLabelText("Password"), "correct horse battery");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
 
-    await waitFor(() => expect(screen.queryByRole("heading", { name: "Sign in" })).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByRole("heading", { name: "Sign in" })?.textContent).toBeUndefined(),
+    );
     expect(queries.getQueryData(["leads"])).toBeUndefined();
     expect((screen.getByLabelText("Note") as HTMLTextAreaElement).value).toBe("");
   });

@@ -233,7 +233,7 @@ describe("live board", () => {
     const { deliver } = renderBoard(fake);
     await screen.findByText("Loman 1");
     await deliver({ removed: [id(1)] });
-    await waitFor(() => expect(screen.queryByText("Loman 1")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("Loman 1")?.textContent).toBeUndefined());
     expect(screen.getByText("Loman 2")).toBeTruthy();
   });
 

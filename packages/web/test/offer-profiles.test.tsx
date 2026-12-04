@@ -144,7 +144,9 @@ describe("who we are conflicts", () => {
     ).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Reload" }));
 
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Reload" })).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Reload" })?.textContent).toBeUndefined(),
+    );
     expect(text.value).toBe("We fix sites. Fast.");
     expect(document.activeElement).toBe(text);
   });
@@ -247,7 +249,7 @@ describe("customer profiles", () => {
     const dialog = within(await screen.findByRole("dialog", { name: "Delete Scaling SaaS?" }));
     await user.click(dialog.getByRole("button", { name: "Cancel" }));
 
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog")?.textContent).toBeUndefined());
     expect(fake.offer.profiles[":id"].$delete).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Delete Scaling SaaS" }));
     await user.click(
@@ -268,7 +270,7 @@ describe("customer profiles", () => {
     await user.type(await screen.findByLabelText("Pains"), "outages");
     await user.click(screen.getByRole("button", { name: "Save" }));
 
-    await waitFor(() => expect(screen.queryByLabelText("Pains")).toBeNull());
+    await waitFor(() => expect(screen.queryByLabelText("Pains")?.textContent).toBeUndefined());
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit Scaling SaaS" }));
   });
 
@@ -305,7 +307,9 @@ describe("customer profiles", () => {
       json: { pains: ["outages"], basedOn: STAMP },
     });
     await user.click(screen.getByRole("button", { name: "Reload" }));
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Reload" })).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Reload" })?.textContent).toBeUndefined(),
+    );
     expect((screen.getByLabelText("Pains") as HTMLTextAreaElement).value).toBe("outages");
     expect(document.activeElement).toBe(screen.getByLabelText("Name"));
   });

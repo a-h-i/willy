@@ -50,6 +50,9 @@ Code paths are under `packages/`.
 
 - Test behaviour through the public surface against real Postgres: routes, commands, job handlers, rendered pages.
 - Each new test is seen red before the code that makes it pass.
+- In web tests, a wait for an element to leave asserts on its text
+  (`waitFor(() => expect(screen.queryByText("x")?.textContent).toBeUndefined())`): an expect that fails on a DOM
+  element prints the whole happy-dom tree and blocks the event loop for seconds.
 - Code around a metric or a database constraint gets normal behaviour tests; the metric or constraint itself is not a
   test subject.
 

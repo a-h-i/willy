@@ -314,7 +314,7 @@ describe("dragging leads", () => {
     await user.keyboard(" ");
     const dialog = await screen.findByRole("dialog", { name: "Re-qualify this lead?" });
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog")?.textContent).toBeUndefined());
     expect(inColumn("contacted", "Charley Ltd")).toBe(true);
     expect(posts).not.toHaveBeenCalled();
   });

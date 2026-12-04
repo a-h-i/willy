@@ -84,7 +84,7 @@ describe("worker tokens", () => {
 
     await user.click(await screen.findByRole("button", { name: "Done" }));
 
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog")?.textContent).toBeUndefined());
     expect(document.body.textContent).not.toContain(TOKEN);
     await user.click(screen.getByRole("button", { name: "Create token" }));
     expect(document.body.textContent).not.toContain(TOKEN);
@@ -103,7 +103,7 @@ describe("worker tokens", () => {
 
     expect(screen.getByText(/WILLY_WORKER_TOKEN=willy_wk/)).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Done" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog")?.textContent).toBeUndefined());
   });
 
   test("the token block takes focus when the token appears", async () => {
@@ -239,7 +239,7 @@ describe("worker tokens", () => {
       const dialog = await screen.findByRole("dialog", { name: `Revoke ${name}?` });
       const text = dialog.textContent ?? "";
       await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
-      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      await waitFor(() => expect(screen.queryByRole("dialog")?.textContent).toBeUndefined());
       return text;
     };
     expect(await confirmFor("busy")).toContain("Revoking ends its 2 live sessions.");
@@ -332,7 +332,7 @@ describe("worker tokens", () => {
 
     await user.keyboard("{Escape}");
 
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog")?.textContent).toBeUndefined());
   });
 
   test("the empty state offers to create a token", async () => {

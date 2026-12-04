@@ -483,7 +483,9 @@ describe("moving leads", () => {
     const dialog = await screen.findByRole("dialog", { name: "Re-qualify this lead?" });
     await user.click(within(dialog).getByRole("button", { name: "Re-qualify" }));
     await advance(UNDO_MS);
-    await waitFor(() => expect(within(toasts()).queryByText(/Charley Ltd/)).toBeNull());
+    await waitFor(() =>
+      expect(within(toasts()).queryByText(/Charley Ltd/)?.textContent).toBeUndefined(),
+    );
     expect(screen.queryByText(/changed elsewhere|Could not move/)).toBeNull();
   });
 
@@ -566,7 +568,7 @@ describe("moving leads", () => {
       ),
     ).toBeTruthy();
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog")?.textContent).toBeUndefined());
     expect(inColumn("contacted", "Charley Ltd")).toBe(true);
     await advance(UNDO_MS * 2);
     expect(posts).not.toHaveBeenCalled();

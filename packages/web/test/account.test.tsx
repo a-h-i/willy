@@ -140,7 +140,7 @@ describe("account", () => {
     await user.type(dialog.getByLabelText("New password"), NEW_PASSWORD);
     await user.click(dialog.getByRole("button", { name: "Change password" }));
 
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog")?.textContent).toBeUndefined());
     expect(fake.put).toHaveBeenCalledWith({
       json: { current: "old-password-here", next: NEW_PASSWORD },
     });
@@ -176,7 +176,7 @@ describe("account", () => {
     await user.type(dialog.getByLabelText("New password"), NEW_PASSWORD);
     await user.click(dialog.getByRole("button", { name: "Change password" }));
 
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog")?.textContent).toBeUndefined());
     expect(fake.list.mock.calls.length).toBe(lists);
     expect(queries.getQueryData(["users"])).toBeDefined();
     expect(await rowOf("Biff Loman")).toBeTruthy();
@@ -253,7 +253,7 @@ describe("team", () => {
       json: { name: "Happy Loman", email: "happy@loman.example", password: NEW_PASSWORD },
     });
     expect(await rowOf("Happy Loman")).toBeTruthy();
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog")?.textContent).toBeUndefined());
   });
 
   test("an email in use shows the error", async () => {
@@ -316,7 +316,7 @@ describe("team", () => {
       within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }),
     );
 
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog")?.textContent).toBeUndefined());
     expect(fake.users[":id"].disable.$post).not.toHaveBeenCalled();
   });
 
@@ -339,7 +339,7 @@ describe("team", () => {
       param: { id: OTHER_USER.id },
       json: { password: NEW_PASSWORD },
     });
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog")?.textContent).toBeUndefined());
     await waitFor(() =>
       expect(document.activeElement).toBe(
         screen.getByRole("button", { name: "Set password Biff Loman" }),
@@ -368,7 +368,7 @@ describe("team", () => {
     );
     expect(fake.users[":id"].disable.$post).not.toHaveBeenCalled();
     await waitFor(async () =>
-      expect((await rowOf("Biff Loman")).queryByText("disabled")).toBeNull(),
+      expect((await rowOf("Biff Loman")).queryByText("disabled")?.textContent).toBeUndefined(),
     );
   });
 
@@ -391,7 +391,9 @@ describe("team", () => {
 
     expect(await screen.findByText("Could not update Biff Loman.")).toBeTruthy();
     await waitFor(() => expect(fake.list.mock.calls.length).toBeGreaterThan(lists));
-    await waitFor(() => expect(screen.queryByText("biff@loman.example")).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByText("biff@loman.example")?.textContent).toBeUndefined(),
+    );
   });
 
   test("an add that is throttled says how long to wait", async () => {
@@ -495,7 +497,9 @@ describe("team", () => {
 
     expect(await rowOf("Biff Loman")).toBeTruthy();
     expect(fake.list).toHaveBeenLastCalledWith({ query: { cursor: "1" } });
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Load more" })).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Load more" })?.textContent).toBeUndefined(),
+    );
     expect(document.activeElement).toBe(screen.getByRole("list", { name: "Team" }));
   });
 });

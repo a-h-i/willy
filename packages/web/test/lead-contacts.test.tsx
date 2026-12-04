@@ -190,7 +190,7 @@ describe("the contacts card", () => {
       param: { companyId: ID },
       json: { name: "Biff Loman", addUrls: ["https://example.org/biff"] },
     });
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog")?.textContent).toBeUndefined());
   });
 
   test("a bad email is flagged as you type", async () => {
@@ -254,7 +254,7 @@ describe("the contacts card", () => {
     await user.click(dialog.getByRole("button", { name: "Save contact" }));
     expect(await dialog.findByText("A contact with this name already exists.")).toBeTruthy();
     await user.click(dialog.getByRole("button", { name: "Open Biff Loman" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog")?.textContent).toBeUndefined());
     expect(c.getByText("CEO")).toBeTruthy();
     expect(c.getByText("2 / 2")).toBeTruthy();
   });

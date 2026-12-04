@@ -106,7 +106,9 @@ describe("issues", () => {
     );
 
     expect(resolve).toHaveBeenCalledWith({ param: { id: issue(1).id } });
-    await waitFor(() => expect(screen.queryByText("fit: Ollama request timed out 1")).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByText("fit: Ollama request timed out 1")?.textContent).toBeUndefined(),
+    );
   });
 
   test("Load more pages issues with the cursor; the Resolved tab lists resolved ones without Resolve", async () => {
