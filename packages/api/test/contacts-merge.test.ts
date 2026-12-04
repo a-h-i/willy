@@ -2,12 +2,12 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import type { ContactUrl, FactsProviderName } from "@willy/shared";
 import { silentLogger } from "@willy/shared/log";
 import { asc, eq, sql } from "drizzle-orm";
-import { backfillContacts } from "../src/cli/contacts-backfill";
 import { type ContactReader, mergeContacts } from "../src/contacts/merge";
 import type { Db } from "../src/db/client";
-import { companies, contacts, issues, signals } from "../src/db/schema";
+import { companies, contacts, issues, leads, signals } from "../src/db/schema";
 import { putResult } from "../src/flows/results";
 import { type IssueRecorder, issueRecorder } from "../src/issues/record";
+import { refreshProspects } from "../src/leads/refresh-prospects";
 import { requestReevaluation } from "../src/reevaluation/mark";
 import { captureLogs, drainReevaluations, resetDb, seedUser, testDb } from "./helpers";
 
@@ -277,14 +277,17 @@ describe("contacts from leader facts", () => {
     expect((await contactsOf(loman.id)).map((c) => c.hiddenAt)).toEqual([null]);
   });
 
-  test("the backfill creates contacts for companies with leaders and a second run creates none", async () => {
+  test("--contacts creates contacts for prospects with leaders and no contact, and a second run creates none", async () => {
     const loman = await createCompany("loman.example");
     const wagner = await createCompany("wagner.example");
+    const biff = await createCompany("biff.example");
     await createCompany("charley.example");
-    for (const [company, name] of [
-      [loman, "Willy Loman"],
-      [wagner, "Howard Wagner"],
+    for (const [company, name, status] of [
+      [loman, "Willy Loman", "ready"],
+      [wagner, "Howard Wagner", "new"],
+      [biff, "Biff Loman", "disqualified"],
     ] as const) {
+      await db.insert(leads).values({ companyId: company.id, status, statusAt: t });
       await db.insert(signals).values({
         companyId: company.id,
         step: "facts",
@@ -301,15 +304,15 @@ describe("contacts from leader facts", () => {
         },
       });
     }
+    const refresh = async (limit = 200) =>
+      (await refreshProspects(db, t, { flows: ["contacts"], limit, dryRun: false })).contacts;
+    const none = { queued: 0, alreadyQueued: 0, deferred: 0, skipped: 0, failed: 0 };
 
-    const first = await backfillContacts(db, t, { limit: 1 });
-    const second = await backfillContacts(db, t);
-    const third = await backfillContacts(db, t);
-
-    expect(first).toEqual({ companies: 1, created: 1, skipped: 0 });
-    expect(second).toEqual({ companies: 1, created: 1, skipped: 0 });
-    expect(third).toEqual({ companies: 0, created: 0, skipped: 0 });
+    expect(await refresh(1)).toEqual({ ...none, queued: 1 });
+    expect(await refresh()).toEqual({ ...none, queued: 1 });
+    expect(await refresh()).toEqual(none);
     expect((await contactsOf(loman.id)).map((c) => c.name)).toEqual(["Willy Loman"]);
     expect((await contactsOf(wagner.id)).map((c) => c.name)).toEqual(["Howard Wagner"]);
+    expect(await contactsOf(biff.id)).toEqual([]);
   });
 });

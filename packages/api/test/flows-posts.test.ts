@@ -15,10 +15,11 @@ import {
   signalFirstSeen,
   signals,
 } from "../src/db/schema";
-import { BACKFILL_PRIORITY, backfillRuns } from "../src/flows/backfill";
+import { BACKFILL_PRIORITY } from "../src/flows/backfill";
 import { feedUrls, mergePosts, postsQuery } from "../src/flows/posts";
 import { noIssues } from "../src/issues/record";
 import { fail } from "../src/jobs/queue";
+import { refreshProspects } from "../src/leads/refresh-prospects";
 import { buildDossier } from "../src/qualify/dossier";
 import { requestReevaluation } from "../src/reevaluation/mark";
 import { putLeadSettings } from "../src/settings/repo";
@@ -227,11 +228,12 @@ describe("posts flow: queueing the feeds step", () => {
     expect(feedUrls([], "loman.example")).toEqual(GUESSED);
   });
 
-  test("a backfilled run queues the feeds step after live steps", async () => {
+  test("a refreshed run queues the feeds step after live steps", async () => {
     const loman = await createCompany();
     await db.insert(enrichSteps).values({ companyId: loman.id, step: "pages", completedAt: t });
+    await db.insert(leads).values({ companyId: loman.id, status: "new", statusAt: t });
 
-    await backfillRuns(db, t, 10);
+    await refreshProspects(db, t, { flows: ["runs"], limit: 10, dryRun: false });
 
     expect(await feedJobs()).toMatchObject([
       { companyId: loman.id, priority: BACKFILL_PRIORITY, payload: { urls: GUESSED } },

@@ -15,6 +15,7 @@ export const FitTriggerSchema = z.enum([
   "rules_changed",
   "requalified",
   "prompt_changed",
+  "refreshed",
   "signal_flagged",
   "signal_unflagged",
   GRANDFATHERED,

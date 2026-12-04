@@ -7,11 +7,11 @@ import {
   signalKey,
 } from "@willy/shared";
 import { and, eq, isNull } from "drizzle-orm";
-import { backfillArgs } from "../src/cli/m6-backfill";
 import type { Db } from "../src/db/client";
 import { companies, fits, jobs, leads, services, signalFirstSeen, signals } from "../src/db/schema";
+import { BACKFILL_PRIORITY } from "../src/flows/backfill";
+import { refreshProspects } from "../src/leads/refresh-prospects";
 import { enqueueFit } from "../src/qualify/enqueue";
-import { refitOldPromptFits } from "../src/qualify/refit";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { createWorkerToken } from "../src/workers/tokens";
 import {
@@ -137,13 +137,24 @@ function claimFit(now: Date) {
   return claimFor(db, workerId, LLM_CAPS, 1, 600, { now });
 }
 
+/** Runs `prospects:refresh --fits --version <current>` and returns the companies it queued for. */
+async function refit(now: Date, limit = 200) {
+  const out = await refreshProspects(db, now, {
+    flows: ["fits"],
+    version: CURRENT,
+    limit,
+    dryRun: false,
+  });
+  return out.fits?.queued;
+}
+
 beforeEach(async () => {
   db = await testDb();
   await resetDb(db);
   workerId = (await createWorkerToken(db, "w1")).id;
 });
 
-describe("refitOldPromptFits", () => {
+describe("prospects refresh --fits --version", () => {
   test("refit queues one fit job per current fit of another prompt version, skips disqualified rules, inactive services and leads that are not prospects, and a second run creates none", async () => {
     const mail = await createService("mail", [MX_GOOGLE]);
     const banned = await createService("banned", [
@@ -163,17 +174,17 @@ describe("refitOldPromptFits", () => {
     await currentFit(biff.id, mail);
     await db.update(leads).set({ status: "contacted" }).where(eq(leads.companyId, biff.id));
 
-    expect(await refitOldPromptFits(db, CURRENT, t)).toBe(2);
+    expect(await refit(t)).toBe(2);
 
     const queued = await fitJobs();
     expect(queued.map((j) => [j.idempotencyKey, j.priority, j.runAfter, j.status])).toEqual(
       [
-        [`fit:${happy.id}:${mail}`, 30, t, "queued"],
-        [`fit:${loman.id}:${mail}`, 30, t, "queued"],
+        [`fit:${happy.id}:${mail}`, BACKFILL_PRIORITY, t, "queued"],
+        [`fit:${loman.id}:${mail}`, BACKFILL_PRIORITY, t, "queued"],
       ].sort(([a], [b]) => String(a).localeCompare(String(b))),
     );
 
-    expect(await refitOldPromptFits(db, CURRENT, at(1_000))).toBe(0);
+    expect(await refit(at(1_000))).toBe(0);
     expect((await fitJobs()).map((j) => [j.idempotencyKey, j.updatedAt])).toEqual(
       queued.map((j) => [j.idempotencyKey, j.updatedAt]),
     );
@@ -184,26 +195,26 @@ describe("refitOldPromptFits", () => {
     const loman = await evaluatedCompany("loman.example");
     await currentFit(loman.id, mail);
 
-    expect(await refitOldPromptFits(db, CURRENT, t)).toBe(1);
+    expect(await refit(t)).toBe(1);
 
     expect((await fitJobs()).map((j) => (j.payload as { trigger?: string }).trigger)).toEqual([
       "prompt_changed",
     ]);
   });
 
-  test("each run takes at most limit fits in domain order and the next run goes on from there", async () => {
+  test("each run takes at most limit companies, best first then by domain, and the next run goes on from there", async () => {
     const mail = await createService("mail", [MX_GOOGLE]);
     const loman = await evaluatedCompany("loman.example");
     const happy = await evaluatedCompany("happy.example");
     const biff = await evaluatedCompany("biff.example");
     for (const company of [loman, happy, biff]) await currentFit(company.id, mail);
 
-    expect(await refitOldPromptFits(db, CURRENT, t, 2)).toBe(2);
+    expect(await refit(t, 2)).toBe(2);
     expect((await fitJobs()).map((j) => j.idempotencyKey).sort()).toEqual(
       [`fit:${biff.id}:${mail}`, `fit:${happy.id}:${mail}`].sort(),
     );
 
-    expect(await refitOldPromptFits(db, CURRENT, t, 2)).toBe(1);
+    expect(await refit(t, 2)).toBe(1);
     expect(await fitJobs()).toHaveLength(3);
   });
 
@@ -213,10 +224,10 @@ describe("refitOldPromptFits", () => {
     const loman = await evaluatedCompany("loman.example");
     await currentFit(biff.id, mail);
     await currentFit(loman.id, mail);
-    expect(await refitOldPromptFits(db, CURRENT, t, 1)).toBe(1);
+    expect(await refit(t, 1)).toBe(1);
     await claimFit(t);
 
-    expect(await refitOldPromptFits(db, CURRENT, at(1_000), 1)).toBe(1);
+    expect(await refit(at(1_000), 1)).toBe(1);
 
     expect((await fitJobs()).map((j) => [j.idempotencyKey, j.status])).toEqual(
       [
@@ -231,7 +242,7 @@ describe("refitOldPromptFits", () => {
     const loman = await evaluatedCompany("loman.example");
     await currentFit(loman.id, mail);
 
-    await refitOldPromptFits(db, CURRENT, t);
+    await refit(t);
 
     const [old] = await fitsOf(loman.id);
     expect(old?.supersededAt).toBeNull();
@@ -247,7 +258,7 @@ describe("refitOldPromptFits", () => {
     expect(replaced?.supersededAt).toEqual(done);
     expect(current?.supersededAt).toBeNull();
     expect(current?.promptVersion).toBe(CURRENT);
-    expect(await refitOldPromptFits(db, CURRENT, at(2 * HOUR_MS))).toBe(0);
+    expect(await refit(at(2 * HOUR_MS))).toBe(0);
   });
 
   test("a refit and a fit job completing for the same company do not deadlock", async () => {
@@ -265,10 +276,10 @@ describe("refitOldPromptFits", () => {
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    let refitting: Promise<number> | undefined;
+    let refitting: Promise<number | undefined> | undefined;
     let completing: Promise<unknown> | undefined;
     try {
-      refitting = refitOldPromptFits(db, CURRENT, later);
+      refitting = refit(later);
       await lockWaits(db, 1, refitting);
       await db.transaction((tx) =>
         enqueueFit(tx, loman.id, mail, later, { priority: 30, expedite: false, trigger: "first" }),
@@ -309,36 +320,5 @@ describe("refitOldPromptFits", () => {
         [`fit:${loman.id}:${mail}`, "done"],
       ].sort(([a], [b]) => String(a).localeCompare(String(b))),
     );
-  });
-});
-
-describe("refit: the command line", () => {
-  test("fits takes a required --version and an optional --limit, 200 by default", () => {
-    expect(backfillArgs(["fits", "--version", CURRENT])).toEqual({
-      command: "fits",
-      version: CURRENT,
-      limit: 200,
-    });
-    expect(backfillArgs(["--", "fits", "--version", CURRENT, "--limit", "5"])).toEqual({
-      command: "fits",
-      version: CURRENT,
-      limit: 5,
-    });
-    expect(backfillArgs(["fits", "--limit", "7", "--version", "qualify-v4"])).toEqual({
-      command: "fits",
-      version: "qualify-v4",
-      limit: 7,
-    });
-  });
-
-  test("fits refuses a missing or empty version, a bad limit or an unknown option", () => {
-    expect(backfillArgs(["fits"])).toBeNull();
-    expect(backfillArgs(["fits", "--limit", "5"])).toBeNull();
-    expect(backfillArgs(["fits", "--version", CURRENT, "--limit", "0"])).toBeNull();
-    expect(backfillArgs(["fits", "--version", CURRENT, "--limit"])).toBeNull();
-    expect(backfillArgs(["fits", "--version"])).toBeNull();
-    expect(backfillArgs(["fits", "--version", "--limit", "5"])).toBeNull();
-    expect(backfillArgs(["fits", "--version", CURRENT, "--force"])).toBeNull();
-    expect(backfillArgs(["fits", "--version", CURRENT, "--limit", "5", "--limit", "6"])).toBeNull();
   });
 });

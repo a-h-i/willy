@@ -8,7 +8,6 @@ import {
   signalKey,
 } from "@willy/shared";
 import { and, eq } from "drizzle-orm";
-import { backfillContacts } from "../src/cli/contacts-backfill";
 import type { Db } from "../src/db/client";
 import {
   companies,
@@ -27,6 +26,7 @@ import { enqueue } from "../src/jobs/queue";
 import { requalifyLead, requalifyService, setFlag } from "../src/leads/actions";
 import { ensureLead, transitionLead } from "../src/leads/lifecycle";
 import { sweepLeadRanks } from "../src/leads/rank-sweep";
+import { refreshProspects } from "../src/leads/refresh-prospects";
 import { enqueueFit } from "../src/qualify/enqueue";
 import { markFitsDue, sweepSettledFits } from "../src/qualify/sweep";
 import { requestReevaluation, requestReevaluations } from "../src/reevaluation/mark";
@@ -431,12 +431,13 @@ describe("7a writes", () => {
     expect(subjects()).toEqual([lead(loman.id)]);
   });
 
-  test("the contacts backfill publishes the lead of each company it merges", async () => {
+  test("the contacts refresh publishes the lead of each company it merges", async () => {
     const [row] = await db
       .insert(companies)
       .values({ domain: "loman.example", name: "Loman" })
       .returning();
     const id = row?.id as string;
+    await db.insert(leads).values({ companyId: id, status: "new", statusAt: t });
     await db.insert(signals).values({
       companyId: id,
       step: "facts",
@@ -449,9 +450,9 @@ describe("7a writes", () => {
     });
     clear();
 
-    const out = await backfillContacts(db, t);
+    const out = await refreshProspects(db, t, { flows: ["contacts"], limit: 200, dryRun: false });
 
-    expect(out.created).toBe(1);
+    expect(out.contacts?.queued).toBe(1);
     expect(subjects()).toEqual([lead(id)]);
   });
 });

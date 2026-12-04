@@ -39,6 +39,7 @@ const TRIGGER_LABELS: Record<FitTrigger, string> = {
   rules_changed: "rules changed",
   requalified: "re-qualified",
   prompt_changed: "new prompt",
+  refreshed: "prospects refresh",
   signal_flagged: "signal flagged",
   signal_unflagged: "flag removed",
   grandfathered: "from before fit history",

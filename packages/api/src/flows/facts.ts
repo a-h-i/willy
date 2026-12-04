@@ -65,15 +65,20 @@ const DOCUMENT_KINDS = [
 
 type SearchHit = WebSearchResult["results"][number];
 
-/** Starts a facts run when the company has none or its last one is over `RUN_DAYS` old; true when this call started it. */
-export async function startFacts(tx: Tx, company: { id: string }, now: Date): Promise<boolean> {
+/** Starts a facts run when the company has none, its last one is over `RUN_DAYS` old, or `restart` is set; true when this call started it. */
+export async function startFacts(
+  tx: Tx,
+  company: { id: string },
+  now: Date,
+  restart = false,
+): Promise<boolean> {
   const started = await tx
     .insert(flowRuns)
     .values({ companyId: company.id, startedAt: now })
     .onConflictDoUpdate({
       target: flowRuns.companyId,
       set: { startedAt: sql`excluded.started_at` },
-      setWhere: lt(flowRuns.startedAt, new Date(now.getTime() - RUN_MS)),
+      setWhere: restart ? undefined : lt(flowRuns.startedAt, new Date(now.getTime() - RUN_MS)),
     })
     .returning({ companyId: flowRuns.companyId });
   return started.length > 0;

@@ -22,8 +22,7 @@
     "nats:up": "bun scripts/nats.ts",
     "user:password": "bun packages/api/src/cli/user-password.ts",
     "fits:check": "bun packages/api/src/cli/fits-check.ts",
-    "m6:backfill": "bun packages/api/src/cli/m6-backfill.ts",
-    "contacts:backfill": "bun packages/api/src/cli/contacts-backfill.ts",
+    "prospects:refresh": "bun packages/api/src/cli/prospects-refresh.ts",
     "mcp-eval:seed": "bun packages/api/src/cli/mcp-eval-seed.ts",
     "mcp-eval:run": "bun scripts/mcp-eval/run.ts"
   },

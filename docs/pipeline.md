@@ -178,20 +178,37 @@ Facts merge by precedence, best first: remote-model search, facts-model search, 
 | `hn`           | Hacker News stories linking to the company's domain | No key                                                                                                                                                                                        |
 | `search_posts` | A web search for posts by the company's leaders     | `WILLY_DEEPSEEK_API_TOKEN` or `WILLY_TAVILY_API_TOKEN`, and the "Search the web for founders' posts" switch in Settings, Ranking and LLM (off by default; one more search credit per company) |
 
-### Runs and backfill
+### Runs
 
 - A run lasts 90 days: the next pages completion after that starts a new one, and its findings replace the previous run's.
 - Posts older than the retention setting (default 365 days) are swept.
 
-To start runs for companies enriched earlier, and to refit fits made with another prompt version:
+### Refreshing prospects
+
+To refresh prospects (never a contacted, disqualified or do-not-contact lead):
 
 ```sh
-bun run m6:backfill -- runs --limit <n>
-bun run m6:backfill -- fits --version <prompt version> [--limit <n>]
+bun run prospects:refresh -- [--signals] [--facts] [--fits [--version <v>]] [--runs] [--contacts] [--all] [--limit <n>] [--dry-run]
 ```
 
-- `runs` starts a run for up to `n` companies that have none.
-- `fits` queues a fit for each prospect whose current fit used another prompt version (default limit 200); the old fit stays current until the new one replaces it.
+| Flag            | What it does for each prospect                                                                                                              |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--signals`     | What the lead page's Refresh signals does: enrichment runs again                                                                            |
+| `--facts`       | Starts a new facts run now, with its facts and posts steps, for a company whose site was crawled; with `--signals`, the new crawl starts it |
+| `--fits`        | Queues a fresh fit for each active service its rules pass (shown as "prospects refresh")                                                    |
+| `--version <v>` | With `--fits`: only where the current fit used another prompt version; the old fit stays current until the new one replaces it              |
+| `--runs`        | Starts a run for a company past its pages step that has none                                                                                |
+| `--contacts`    | Merges contacts from leader facts for a company that has leader facts and no contact yet                                                    |
+| `--all`         | Every flow above                                                                                                                            |
+| `--limit <n>`   | At most `n` companies per flow (default 200), best lead score first, then best rule score                                                   |
+| `--dry-run`     | Prints how many each flow would queue and queues nothing; each flow is counted alone, without the work the flows before it would queue      |
+
+- At least one flow is needed; without one, or with `--version` and no `--fits`, the command prints its usage and exits 2.
+- Everything is queued below new companies' normal work. A manual add still in its first pass keeps Re-qualify's priority.
+- A company that already has the flow's work queued or running is skipped and counted as already queued.
+- `--facts` queues a web search for every company it refreshes (one search credit each, plus the founders' posts search when that switch is on) and remote-model reads; the run's 90 days start again.
+- A company whose enrichment or facts steps are still running, including ones this command just queued, gets its fits deferred: its current fits are marked stale and the fits sweep queues them once that work has landed, at the usual fit priority. So `--signals --fits`, `--facts --fits` and `--all` refit after the new evidence is in.
+- It prints one line per flow with how many it queued, found already queued, deferred and skipped (and failed, when any did; a failure is also recorded as an Issue and makes the command exit 1).
 
 ### Bake-off scripts
 
@@ -202,7 +219,7 @@ bun run m6:backfill -- fits --version <prompt version> [--limit <n>]
 A contact is a person at a company. willy keeps them per lead, and the people on the team and their assistants add and edit them (see [Contacts](dashboard.md#contacts)).
 
 - **Source:** the company's current `leader` facts. Each leader becomes a contact with their name, the role their fact gives, and the fact's source pages as URLs badged "leader fact".
-- **When:** after a facts run lands, in the same re-evaluation pass as the posts. `bun run contacts:backfill [-- --limit <n>]` merges the same way for companies that have leader facts and no contact yet, in domain order.
+- **When:** after a facts run lands, in the same re-evaluation pass as the posts. `bun run prospects:refresh -- --contacts` merges the same way for prospects that have leader facts and no contact yet ([Refreshing prospects](#refreshing-prospects)).
 - **Tender sources:** the TED source never asks for contact points, so a tender notice adds no contact.
 
 ### Merging

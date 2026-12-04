@@ -14,21 +14,21 @@ bun run lint && bun run test
 
 Run them from the repository root.
 
-| Script                                             | What it does                                                                                                                                                       |
-| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `bun run dev`                                      | Starts Postgres, the object store and NATS, then the API, the background worker, one local worker and the dashboard, restarting the worker when its sources change |
-| `bun run server`                                   | The same without the local worker, for a worker you run yourself or on another machine                                                                             |
-| `bun run worker`                                   | One worker, with the `mise` tools on `PATH`; it reads `WILLY_API_URL` and `WILLY_WORKER_TOKEN` ([Worker variables](operating.md#worker-variables))                 |
-| `bun run background`                               | The background worker that keeps open pages current ([Background worker](operating.md#background-worker))                                                          |
-| `bun run web`                                      | Only the dashboard's dev server; `bun run web:build` builds it                                                                                                     |
-| `bun run db:up`                                    | Starts the Postgres container and waits until it is healthy                                                                                                        |
-| `bun run db:generate`                              | Writes a migration from a change to the schema; commit it with the change                                                                                          |
-| `bun run storage:up`, `bun run nats:up`            | Start the object store and NATS ([Object storage](operating.md#object-storage), [NATS](operating.md#nats))                                                         |
-| `bun run lint`, `bun run format`                   | Check the code with Biome; `format` also fixes what it can                                                                                                         |
-| `bun run typecheck`                                | Type-checks every package                                                                                                                                          |
-| `bun run user:password`, `bun run fits:check`      | Reset an account's password ([Accounts](operating.md#accounts)); check stored fits ([Fit history](dashboard.md#fit-history))                                       |
-| `bun run m6:backfill`, `bun run contacts:backfill` | One-off backfills ([Runs and backfill](pipeline.md#runs-and-backfill))                                                                                             |
-| `bun run mcp-eval:seed`, `bun run mcp-eval:run`    | The MCP evaluation, below                                                                                                                                          |
+| Script                                          | What it does                                                                                                                                                       |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `bun run dev`                                   | Starts Postgres, the object store and NATS, then the API, the background worker, one local worker and the dashboard, restarting the worker when its sources change |
+| `bun run server`                                | The same without the local worker, for a worker you run yourself or on another machine                                                                             |
+| `bun run worker`                                | One worker, with the `mise` tools on `PATH`; it reads `WILLY_API_URL` and `WILLY_WORKER_TOKEN` ([Worker variables](operating.md#worker-variables))                 |
+| `bun run background`                            | The background worker that keeps open pages current ([Background worker](operating.md#background-worker))                                                          |
+| `bun run web`                                   | Only the dashboard's dev server; `bun run web:build` builds it                                                                                                     |
+| `bun run db:up`                                 | Starts the Postgres container and waits until it is healthy                                                                                                        |
+| `bun run db:generate`                           | Writes a migration from a change to the schema; commit it with the change                                                                                          |
+| `bun run storage:up`, `bun run nats:up`         | Start the object store and NATS ([Object storage](operating.md#object-storage), [NATS](operating.md#nats))                                                         |
+| `bun run lint`, `bun run format`                | Check the code with Biome; `format` also fixes what it can                                                                                                         |
+| `bun run typecheck`                             | Type-checks every package                                                                                                                                          |
+| `bun run user:password`, `bun run fits:check`   | Reset an account's password ([Accounts](operating.md#accounts)); check stored fits ([Fit history](dashboard.md#fit-history))                                       |
+| `bun run prospects:refresh`                     | Refreshes prospects' signals, facts, fits, runs or contacts ([Refreshing prospects](pipeline.md#refreshing-prospects))                                             |
+| `bun run mcp-eval:seed`, `bun run mcp-eval:run` | The MCP evaluation, below                                                                                                                                          |
 
 ## MCP evaluation
 
