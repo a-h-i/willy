@@ -84,6 +84,7 @@ const config = (over: Partial<WorkerConfig> = {}): WorkerConfig => ({
   lanes: LANE_DEFAULTS,
   logLevel: "info",
   logPretty: false,
+  deepseek: null,
   tavily: null,
   gemini: null,
   openai: null,

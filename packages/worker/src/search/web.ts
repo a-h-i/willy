@@ -21,6 +21,7 @@ export async function webSearch(
 ): Promise<WebSearchResult> {
   const { cooldowns } = deps;
   const kept: Date[] = [];
+  let last: QuotaExhausted | undefined;
   for (const searcher of deps.searchers) {
     const cooling = cooldowns.until(searcher.capability);
     if (cooling) {
@@ -32,11 +33,16 @@ export async function webSearch(
       return { ...outcome, provider: searcher.provider };
     } catch (err) {
       if (!(err instanceof QuotaExhausted)) throw err;
+      last = err;
       cooldowns.start(err.capability, err.opts);
       const until = cooldowns.until(err.capability);
       if (until) kept.push(until);
     }
   }
   const earliest = kept.reduce<Date | undefined>((a, b) => (a && a <= b ? a : b), undefined);
-  throw new QuotaExhausted(WEB_SEARCH, { retryAfter: earliest, quiet: true });
+  throw new QuotaExhausted(WEB_SEARCH, {
+    retryAfter: earliest,
+    quiet: true,
+    ...(last && { reason: last.message }),
+  });
 }

@@ -8,6 +8,8 @@ export interface TavilyConfig {
   rpd: number | null;
 }
 
+export type DeepSeekConfig = TavilyConfig;
+
 export type GeminiConfig = TavilyConfig;
 
 export interface OpenAiConfig {
@@ -24,6 +26,7 @@ export interface WorkerConfig {
   lanes: LaneLimits;
   logLevel: string;
   logPretty: boolean;
+  deepseek: DeepSeekConfig | null;
   tavily: TavilyConfig | null;
   gemini: GeminiConfig | null;
   openai: OpenAiConfig | null;
@@ -49,6 +52,16 @@ function tavilyOf(env: Env): TavilyConfig | null {
     token,
     rpm: limitOf(env, "WILLY_TAVILY_RPM"),
     rpd: limitOf(env, "WILLY_TAVILY_RPD"),
+  };
+}
+
+function deepseekOf(env: Env): DeepSeekConfig | null {
+  const token = env.WILLY_DEEPSEEK_API_TOKEN?.trim();
+  if (!token) return null;
+  return {
+    token,
+    rpm: limitOf(env, "WILLY_DEEPSEEK_SEARCH_RPM"),
+    rpd: limitOf(env, "WILLY_DEEPSEEK_SEARCH_RPD"),
   };
 }
 
@@ -110,6 +123,7 @@ export function loadConfig(env: Env = process.env): WorkerConfig {
     lanes: parseLaneLimits(env),
     logLevel: env.WILLY_LOG_LEVEL || "info",
     logPretty: env.WILLY_LOG_FORMAT === "pretty",
+    deepseek: deepseekOf(env),
     tavily: tavilyOf(env),
     gemini: geminiOf(env),
     openai: openaiOf(env),

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { JOBS } from "@willy/shared";
 import { createCooldowns } from "../src/cooldowns";
 import { handlers, stepCapabilities, withSteps } from "../src/handlers";
+import { QuotaExhausted } from "../src/quota";
 import { fakeSearchServer } from "./fake-search";
 import fixture from "./fixtures/providers/tavily-search.json";
 
@@ -27,7 +28,9 @@ describe("the web_search step", () => {
     const steps = withSteps(handlers, { cooldowns: createCooldowns(), tavily: null });
 
     expect(Object.keys(steps)).not.toContain("web_search");
-    expect(stepCapabilities({ tavily: null, gemini: null })).not.toContain("search:web");
+    expect(stepCapabilities({ deepseek: null, tavily: null, gemini: null })).not.toContain(
+      "search:web",
+    );
   });
 
   test("a worker with a Tavily token declares search:web and answers web_search with provider tavily", async () => {
@@ -43,7 +46,7 @@ describe("the web_search step", () => {
 
     const result = await handler(payload, ctx);
 
-    expect(stepCapabilities({ tavily, gemini: null })).toEqual(["search:web"]);
+    expect(stepCapabilities({ deepseek: null, tavily, gemini: null })).toEqual(["search:web"]);
     expect(server.seen.map((r) => r.path)).toEqual(["/search"]);
     expect(JOBS.web_search.result.parse(result)).toMatchObject({ credits: 1, provider: "tavily" });
   });
@@ -73,5 +76,97 @@ describe("the web_search step", () => {
     await handler?.(one, ctx);
     await expect(handler?.(one, ctx)).rejects.toThrow("search:web quota exhausted");
     expect(server.seen).toHaveLength(1);
+  });
+  describe("with DeepSeek", () => {
+    const deepseek = { token: "sk-test", rpm: null, rpd: null };
+    const tavily = { token: "tvly-test", rpm: null, rpd: null };
+    const deepseekHit = {
+      results: [{ url: "https://news.example/d", title: "D", summary: "s", rerank_score: 1 }],
+    };
+
+    /** One fake server answering DeepSeek's and Tavily's paths. */
+    function bothServer(onDeepseek: () => Response) {
+      const server = fakeSearchServer((req) =>
+        req.path === "/v1/tools/search" ? onDeepseek() : Response.json(fixture),
+      );
+      stop = server.stop;
+      return server;
+    }
+
+    const handlerOf = (
+      server: { fetch: typeof fetch },
+      config: object,
+      cooldowns = createCooldowns(),
+    ) => withSteps(handlers, { cooldowns, fetch: server.fetch, ...config }).web_search;
+
+    test("a worker with both keys searches DeepSeek first and names it in the result", async () => {
+      const server = bothServer(() => Response.json(deepseekHit));
+
+      const result = await handlerOf(server, { deepseek, tavily })?.(payload, ctx);
+
+      expect(JOBS.web_search.result.parse(result)).toMatchObject({ provider: "deepseek" });
+      expect(server.seen.map((r) => r.path)).toEqual(["/v1/tools/search"]);
+    });
+
+    test("DeepSeek's 402 runs the same job on Tavily and the next job skips DeepSeek", async () => {
+      const server = bothServer(() => new Response("{}", { status: 402 }));
+      const handler = handlerOf(server, { deepseek, tavily });
+
+      const first = await handler?.(payload, ctx);
+      const second = await handler?.(payload, ctx);
+
+      expect([first, second]).toMatchObject([{ provider: "tavily" }, { provider: "tavily" }]);
+      expect(server.seen.filter((r) => r.path === "/v1/tools/search")).toHaveLength(1);
+    });
+
+    test("DeepSeek's 429 runs the same job on Tavily", async () => {
+      const server = bothServer(() => new Response("{}", { status: 429 }));
+
+      const result = await handlerOf(server, { deepseek, tavily })?.(payload, ctx);
+
+      expect(result).toMatchObject({ provider: "tavily" });
+    });
+
+    test("a DeepSeek 500 fails the job without a Tavily search", async () => {
+      const server = bothServer(() => new Response("{}", { status: 500 }));
+
+      await expect(handlerOf(server, { deepseek, tavily })?.(payload, ctx)).rejects.toThrow(
+        "deepseek search answered 500",
+      );
+      expect(server.seen.some((r) => r.path === "/search")).toBe(false);
+    });
+
+    test("a DeepSeek-only worker refuses the job quietly as search:web on a 402", async () => {
+      const server = bothServer(() => new Response("{}", { status: 402 }));
+      const events: string[] = [];
+      const cooldowns = createCooldowns({ onStart: (e) => events.push(e.capability) });
+
+      const err = await handlerOf(
+        server,
+        { deepseek, tavily: null },
+        cooldowns,
+      )?.(payload, ctx).catch((e: unknown) => e);
+
+      expect(err).toBeInstanceOf(QuotaExhausted);
+      expect((err as QuotaExhausted).capability).toBe("search:web");
+      expect((err as QuotaExhausted).opts.quiet).toBe(true);
+      expect(events).toEqual(["search:deepseek"]);
+    });
+
+    test("once DeepSeek's rpd is used the job runs on Tavily", async () => {
+      const server = bothServer(() => Response.json(deepseekHit));
+      const handler = handlerOf(server, { deepseek: { ...deepseek, rpd: 1 }, tavily });
+
+      const first = await handler?.(payload, ctx);
+      const second = await handler?.(payload, ctx);
+
+      expect([first, second]).toMatchObject([{ provider: "deepseek" }, { provider: "tavily" }]);
+    });
+
+    test("either key offers search:web and neither offers it", () => {
+      expect(stepCapabilities({ deepseek, tavily: null, gemini: null })).toEqual(["search:web"]);
+      expect(stepCapabilities({ deepseek: null, tavily, gemini: null })).toEqual(["search:web"]);
+      expect(stepCapabilities({ deepseek: null, tavily: null, gemini: null })).toEqual([]);
+    });
   });
 });

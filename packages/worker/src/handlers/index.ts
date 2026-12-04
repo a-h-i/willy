@@ -1,5 +1,5 @@
 import type { Capability, JobType, LlmRequest, WebSearchPayload } from "@willy/shared";
-import type { GeminiConfig, TavilyConfig } from "../config";
+import type { DeepSeekConfig, GeminiConfig, TavilyConfig } from "../config";
 import type { Cooldowns } from "../cooldowns";
 import type { LlmProvider } from "../llm/provider";
 import { enrichDns } from "../plugins/enrich/dns";
@@ -8,6 +8,7 @@ import { enrichHttp } from "../plugins/enrich/http";
 import { enrichJobs } from "../plugins/enrich/jobs";
 import { enrichPages } from "../plugins/enrich/pages";
 import { enrichSubdomains } from "../plugins/enrich/subdomains";
+import { createDeepSeekSearchLimiter, deepseekSearcher } from "../search/deepseek";
 import { createTavilyLimiter, tavilySearcher } from "../search/tavily";
 import { WEB_SEARCH, webSearch } from "../search/web";
 import { feedFetch } from "../steps/feed-fetch";
@@ -40,11 +41,12 @@ export const handlers: Handlers = {
   cloud_ranges: cloudRanges,
 };
 
-/** Handlers of the flow steps, which report quota through the worker's cooldowns; `web_search` only with a Tavily token, `llm_extract` only with model providers, `embed_texts` only with the embed option. */
+/** Handlers of the flow steps, which report quota through the worker's cooldowns; `web_search` only with a DeepSeek or Tavily token, `llm_extract` only with model providers, `embed_texts` only with the embed option. */
 export function withSteps(
   handlers: Handlers,
   deps: {
     cooldowns: Cooldowns;
+    deepseek?: DeepSeekConfig | null;
     tavily?: TavilyConfig | null;
     fetch?: typeof fetch;
     providers?: Record<string, LlmProvider>;
@@ -58,16 +60,30 @@ export function withSteps(
     hn_search: (payload: { domain: string }, ctx) =>
       hnSearch(payload.domain, { signal: ctx.signal, cooldowns: deps.cooldowns }),
   };
-  const tavily = deps.tavily;
-  if (tavily) {
-    const searchers = [
-      tavilySearcher({
-        token: tavily.token,
-        fetch: deps.fetch ?? fetch,
-        limiter: createTavilyLimiter(tavily),
-        cooldowns: deps.cooldowns,
-      }),
-    ];
+  const { deepseek, tavily } = deps;
+  const searchers = [
+    ...(deepseek
+      ? [
+          deepseekSearcher({
+            token: deepseek.token,
+            fetch: deps.fetch ?? fetch,
+            limiter: createDeepSeekSearchLimiter(deepseek),
+            cooldowns: deps.cooldowns,
+          }),
+        ]
+      : []),
+    ...(tavily
+      ? [
+          tavilySearcher({
+            token: tavily.token,
+            fetch: deps.fetch ?? fetch,
+            limiter: createTavilyLimiter(tavily),
+            cooldowns: deps.cooldowns,
+          }),
+        ]
+      : []),
+  ];
+  if (searchers.length > 0) {
     steps.web_search = (payload: WebSearchPayload, ctx) =>
       webSearch(payload, { searchers, cooldowns: deps.cooldowns, signal: ctx.signal });
   }
@@ -82,10 +98,14 @@ export function withSteps(
   return steps;
 }
 
-/** The capabilities the flow steps add to the worker's offer: `search:web` with a Tavily token, bare `llm:gemini` with a Gemini token. */
+/** The capabilities the flow steps add to the worker's offer: `search:web` with a DeepSeek or Tavily token, bare `llm:gemini` with a Gemini token. */
 export function stepCapabilities(config: {
+  deepseek: DeepSeekConfig | null;
   tavily: TavilyConfig | null;
   gemini: GeminiConfig | null;
 }): Capability[] {
-  return [...(config.tavily ? [WEB_SEARCH] : []), ...(config.gemini ? ["llm:gemini"] : [])];
+  return [
+    ...(config.deepseek || config.tavily ? [WEB_SEARCH] : []),
+    ...(config.gemini ? ["llm:gemini"] : []),
+  ];
 }

@@ -100,11 +100,12 @@ Facts merge by precedence, best first: remote-model search, facts-model search, 
 | --------------- | ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `site`          | Reads the organization data (JSON-LD) the pages step found on the company's own pages                             | No key                                                                                                      |
 | `wikidata`      | Looks the company up on Wikidata by its website                                                                   | No key                                                                                                      |
-| `search`        | A Tavily web search for the company, stored as pages                                                              | `WILLY_TAVILY_API_TOKEN` on a worker                                                                        |
+| `search`        | A web search for the company (DeepSeek, else Tavily), stored as pages                                             | `WILLY_DEEPSEEK_API_TOKEN` or `WILLY_TAVILY_API_TOKEN` on a worker                                          |
 | `pages`         | The facts model (Settings, Ranking and LLM, Facts model) reads the pages for facts still missing                  | A worker offering that model                                                                                |
 | `search-local`  | The facts model reads the search pages for facts still missing                                                    | `search` pages                                                                                              |
 | `search-remote` | The remote facts model (Settings, Ranking and LLM; `gemini-3.5-flash-lite` unless changed) reads the search pages | A worker offering that model (`WILLY_GEMINI_API_TOKEN`, or `WILLY_OPENAI_*` for an OpenAI-compatible model) |
 
+- A worker with both search keys searches DeepSeek first and runs the same search on Tavily when DeepSeek's balance or rate limit runs out, until DeepSeek's cooldown ends.
 - The facts model can be an Ollama, Gemini or OpenAI-compatible model, chosen by provider and name like the remote one. Changing it points queued `pages` and `search-local` steps at the new model; they wait for a worker that offers it.
 - The remote facts model is chosen by provider and name, from the names connected workers offer or typed. It is on by default and queued once a worker offered the chosen model within the last day. Clear the setting to turn it off.
 - Changing it points queued remote steps at the new model, or ends them when no worker offered that model within the last day; clearing it ends them.
@@ -122,11 +123,11 @@ Facts merge by precedence, best first: remote-model search, facts-model search, 
 
 ### Posts steps
 
-| Step           | What it does                                        | Needs                                                                                                                                                          |
-| -------------- | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `feeds`        | The RSS and Atom feeds the company's pages link to  | No key                                                                                                                                                         |
-| `hn`           | Hacker News stories linking to the company's domain | No key                                                                                                                                                         |
-| `search_posts` | A web search for posts by the company's leaders     | `WILLY_TAVILY_API_TOKEN` and the "Search the web for founders' posts" switch in Settings, Ranking and LLM (off by default; one more search credit per company) |
+| Step           | What it does                                        | Needs                                                                                                                                                                                         |
+| -------------- | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `feeds`        | The RSS and Atom feeds the company's pages link to  | No key                                                                                                                                                                                        |
+| `hn`           | Hacker News stories linking to the company's domain | No key                                                                                                                                                                                        |
+| `search_posts` | A web search for posts by the company's leaders     | `WILLY_DEEPSEEK_API_TOKEN` or `WILLY_TAVILY_API_TOKEN`, and the "Search the web for founders' posts" switch in Settings, Ranking and LLM (off by default; one more search credit per company) |
 
 ### Runs and backfill
 

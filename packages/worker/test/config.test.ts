@@ -26,6 +26,32 @@ describe("loadConfig", () => {
     expect(c.lanes).toEqual({ deterministic: 3, local_llm: 0, remote_llm: 500, metered_api: 700 });
   });
 
+  test("without WILLY_DEEPSEEK_API_TOKEN deepseek is null", () => {
+    expect(
+      loadConfig({ WILLY_WORKER_TOKEN: "t", WILLY_DEEPSEEK_SEARCH_RPM: "10" }).deepseek,
+    ).toBeNull();
+  });
+
+  test("reads the DeepSeek token and its search limits", () => {
+    const c = loadConfig({
+      WILLY_WORKER_TOKEN: "t",
+      WILLY_DEEPSEEK_API_TOKEN: "sk-x",
+      WILLY_DEEPSEEK_SEARCH_RPM: "30",
+      WILLY_DEEPSEEK_SEARCH_RPD: "1000",
+    });
+    expect(c.deepseek).toEqual({ token: "sk-x", rpm: 30, rpd: 1000 });
+  });
+
+  test("a WILLY_DEEPSEEK_SEARCH_RPM of 0 is refused", () => {
+    expect(() =>
+      loadConfig({
+        WILLY_WORKER_TOKEN: "t",
+        WILLY_DEEPSEEK_API_TOKEN: "sk-x",
+        WILLY_DEEPSEEK_SEARCH_RPM: "0",
+      }),
+    ).toThrow("WILLY_DEEPSEEK_SEARCH_RPM must be a positive integer");
+  });
+
   test("without WILLY_TAVILY_API_TOKEN tavily is null", () => {
     expect(loadConfig({ WILLY_WORKER_TOKEN: "t", WILLY_TAVILY_RPM: "10" }).tavily).toBeNull();
   });

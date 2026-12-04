@@ -98,6 +98,33 @@ describe("web search over the searcher chain", () => {
     expect(events.map((e) => e.capability)).toEqual(["search:deepseek", "search:tavily"]);
   });
 
+  test("the refusal carries the last searcher's reason into the job error", async () => {
+    const { run } = setup();
+    const deepseek = searcher("deepseek", async () => {
+      throw new QuotaExhausted("search:deepseek", { reason: "insufficient balance" });
+    });
+    const tavily = searcher("tavily", async () => {
+      throw new QuotaExhausted("search:tavily", { rejectedKey: true });
+    });
+
+    const quota = (await failure(run([deepseek, tavily]))) as QuotaExhausted;
+
+    expect(quota.message).toBe("search:web quota exhausted: search:tavily key rejected");
+    expect(quota.opts.reason).toBe("search:tavily key rejected");
+  });
+
+  test("a refusal from searchers already cooling has no reason", async () => {
+    const { run, cooldowns } = setup();
+    cooldowns.start("search:deepseek");
+    cooldowns.start("search:tavily");
+
+    const quota = (await failure(
+      run([searcher("deepseek", async () => outcome)]),
+    )) as QuotaExhausted;
+
+    expect(quota.opts.reason).toBeUndefined();
+  });
+
   test("an ordinary error fails the job without trying the next searcher", async () => {
     const { run } = setup();
     const deepseek = searcher("deepseek", async () => {

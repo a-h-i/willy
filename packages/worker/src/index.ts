@@ -66,6 +66,7 @@ const providers = {
 const qualifyHandlers = withQualifyFit(
   withSteps(handlers, {
     cooldowns,
+    deepseek: config.deepseek,
     tavily: config.tavily,
     providers,
     embed: config.embed
