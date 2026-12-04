@@ -12,7 +12,7 @@ import { createWorkerToken } from "../src/workers/tokens";
 import { captureLogs, testApp } from "./helpers";
 
 const NOW = new Date("2026-12-01T10:00:00Z");
-const MAX_BODY_BYTES = 262_144;
+const MAX_BODY_BYTES = 524_288;
 const UNKNOWN_ID = "0b5e6c1e-2a43-4c6e-9d7c-5d3f8c0e1a01";
 
 type Setup = Awaited<ReturnType<typeof testApp>>;
@@ -123,7 +123,18 @@ describe("live payload builds", () => {
     expect((data as { items: unknown[] }).items).toHaveLength(1);
   });
 
-  test("a build over 256 KiB publishes data null", async () => {
+  test("a build between 256 and 512 KiB is published", async () => {
+    const id = await lead();
+    const mid = await entry(id, "x".repeat(300_000));
+    const [result] = await buildPayload(
+      db,
+      { subject: `leadLog.${id}`, itemIds: [mid] },
+      { now: () => NOW },
+    );
+    expect(JSON.parse(result?.body as string).data).not.toBeNull();
+  });
+
+  test("a build over 512 KiB publishes data null and logs at debug", async () => {
     const logs = captureLogs();
     const id = await lead();
     const big = await entry(id, "x".repeat(MAX_BODY_BYTES));
@@ -135,7 +146,8 @@ describe("live payload builds", () => {
     const envelope = JSON.parse(result?.body as string);
     expect(envelope.data).toBeNull();
     expect(envelope.deleted).toBeUndefined();
-    expect(logs.records().some((r) => r.level === 40)).toBe(true);
+    expect(logs.records().some((r) => r.level === 20)).toBe(true);
+    expect(logs.records().some((r) => (r.level as number) >= 40)).toBe(false);
   });
 
   test("a throwing build publishes data null", async () => {

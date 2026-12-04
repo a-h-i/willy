@@ -12,7 +12,7 @@ import { listSources } from "../../sources/repo";
 import { listWorkers } from "../../workers/tokens";
 import { databaseNow } from "../as-of";
 
-const MAX_BODY_BYTES = 262_144;
+const MAX_BODY_BYTES = 524_288;
 const PAGE_LIMIT = 50;
 
 type Read = { data: unknown } | { deleted: true };
@@ -126,7 +126,7 @@ export async function buildPayload(
     }
     const built = message({ data: parsed.data });
     if (Buffer.byteLength(built.body) > MAX_BODY_BYTES) {
-      logger.warn({ subject: target.subject }, "live payload over the size cap");
+      logger.debug({ subject: target.subject }, "live payload over the size cap");
       return [message({ data: null })];
     }
     return [built];
