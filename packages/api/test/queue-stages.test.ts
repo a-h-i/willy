@@ -17,13 +17,14 @@ async function job(
   type: string,
   payload: object,
   status: JobStatus = "queued",
-  at: { createdAt?: Date; runAfter?: Date } = {},
+  at: { createdAt?: Date; runAfter?: Date; flowNode?: string } = {},
 ) {
   const createdAt = at.createdAt ?? ago(MIN_MS);
   await db.insert(jobs).values({
     type,
     payload,
     status,
+    flowNode: at.flowNode ?? null,
     maxAttempts: 3,
     idempotencyKey: `k${seq++}`,
     createdAt,
@@ -132,6 +133,25 @@ describe("queueStages", () => {
     const { enrich } = (await queueStages(db)).stages;
     expect(enrich.groups).toEqual([
       { key: "embed_texts", label: "Embeddings", waiting: 1, running: 1 },
+    ]);
+  });
+
+  test("the queue counts queued facts steps", async () => {
+    await job("wikidata_lookup", { domain: "a.example" }, "queued", { flowNode: "wikidata" });
+    await job("search_tavily", { query: "a" }, "queued", { flowNode: "search" });
+    await job("search_tavily", { query: "b" }, "leased", { flowNode: "search" });
+    await job("llm_extract", { documents: [] }, "queued", { flowNode: "pages" });
+    await job("llm_extract", { documents: [] }, "queued", { flowNode: "search-gemini" });
+    // A posts search is not a facts step.
+    await job("search_tavily", { query: "c" }, "queued", { flowNode: "search_posts" });
+
+    const { enrich } = (await queueStages(db)).stages;
+    expect(enrich.waiting).toBe(4);
+    expect(enrich.running).toBe(1);
+    expect(enrich.groups.map(({ label, waiting, running }) => [label, waiting, running])).toEqual([
+      ["Facts model", 2, 0],
+      ["Web search", 1, 1],
+      ["Wikidata", 1, 0],
     ]);
   });
 

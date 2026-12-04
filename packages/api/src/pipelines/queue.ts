@@ -1,4 +1,4 @@
-import type { QueueStage, QueueStages } from "@willy/shared";
+import { FACTS_NODES, type QueueStage, type QueueStages } from "@willy/shared";
 import { sql } from "drizzle-orm";
 import type { DbOrTx } from "../jobs/queue";
 
@@ -21,7 +21,12 @@ interface BacklogRow extends Record<string, unknown> {
   oldest: string | null;
 }
 
-/** The queued and leased jobs of the ingest, enrich (embeddings included) and fit stages, and the leads ready for review. */
+const factsNodes = sql.join(
+  FACTS_NODES.map((n) => sql`${n}`),
+  sql`, `,
+);
+
+/** The queued and leased jobs of the ingest, enrich (embeddings and facts steps included) and fit stages, and the leads ready for review. */
 export async function queueStages(db: DbOrTx): Promise<QueueStages> {
   const rows = await db.execute<StageRow>(sql`
     with live as (
@@ -34,7 +39,8 @@ export async function queueStages(db: DbOrTx): Promise<QueueStages> {
         j.status, greatest(j.run_after, j.created_at) as since
       from jobs j
       where j.status in ('queued', 'leased')
-        and (j.type in ('source_run', 'qualify_fit', 'embed_texts') or starts_with(j.type, 'enrich_'))
+        and (j.type in ('source_run', 'qualify_fit', 'embed_texts') or starts_with(j.type, 'enrich_')
+          or j.flow_node in (${factsNodes}))
     ), grouped as (
       select l.stage, l.key,
         case when l.stage = 'ingest' then coalesce(min(s.name), l.key)
@@ -46,6 +52,9 @@ export async function queueStages(db: DbOrTx): Promise<QueueStages> {
                when 'enrich_jobs' then 'Job posts'
                when 'enrich_github' then 'GitHub'
                when 'embed_texts' then 'Embeddings'
+               when 'wikidata_lookup' then 'Wikidata'
+               when 'search_tavily' then 'Web search'
+               when 'llm_extract' then 'Facts model'
                else l.key end
              else min(l.label) end as label,
         count(*) filter (where l.status = 'queued')::int as waiting,

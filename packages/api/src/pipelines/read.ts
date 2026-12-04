@@ -1,14 +1,20 @@
-import type { PipelinePage } from "@willy/shared";
+import { FACTS_NODES, type PipelinePage } from "@willy/shared";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
+import { coreKindsFound } from "../flows/facts";
 import type { DbOrTx } from "../jobs/queue";
 import { isProspect } from "../leads/prospect";
 import { cursorDatetime, decodeCursor, takePage } from "../pagination";
-import { enrichActive } from "../qualify/sweep";
+import { enrichActive, factsActive } from "../qualify/sweep";
 
 export type PipelineState = "active" | "all";
 
 const PipelineShape = z.tuple([cursorDatetime, z.uuid()]);
+
+const factsNodes = sql.join(
+  FACTS_NODES.map((n) => sql`${n}`),
+  sql`, `,
+);
 
 /** The window over which finished jobs measure throughput. */
 const THROUGHPUT_WINDOW_S = 900;
@@ -43,7 +49,7 @@ export async function listPipelines(
   const rows = await db.execute<PipelineRow>(sql`
     with member as (
       select c.source_run_id as run_id, c.id, c.domain,
-        ${enrichActive(sql`c.id`, now)} as enriching,
+        (${enrichActive(sql`c.id`, now)} or ${factsActive(sql`c.id`)}) as enriching,
         leads.status <> 'new' as ready,
         not ${isProspect} or leads.rules_evaluated_at is not null and not exists (
           select 1 from rule_results rr
@@ -68,6 +74,7 @@ export async function listPipelines(
       group by m.run_id
     ), finished as (
       select count(*) filter (where starts_with(j.type, 'enrich_'))::int as enrich,
+        count(*) filter (where j.flow_node in (${factsNodes}))::int as facts,
         count(*) filter (where j.type = 'qualify_fit')::int as fit
       from jobs j
       where j.status in ('done', 'failed') and j.updated_at > ${since}::timestamptz
@@ -86,9 +93,11 @@ export async function listPipelines(
       p.id as run_id, p.source, p.admitted, p.enriching, p.fitted, p.ready,
       to_char(p.started_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as started_at,
       case
-        when (a.enrich > 0 and f.enrich = 0) or (a.fit > 0 and f.fit = 0) then null
+        when (a.enrich > 0 and f.enrich = 0) or (a.facts > 0 and f.facts = 0)
+          or (a.fit > 0 and f.fit = 0) then null
         else round(
           coalesce(a.enrich * ${THROUGHPUT_WINDOW_S}::float8 / nullif(f.enrich, 0), 0)
+          + coalesce(a.facts * ${THROUGHPUT_WINDOW_S}::float8 / nullif(f.facts, 0), 0)
           + coalesce(a.fit * ${THROUGHPUT_WINDOW_S}::float8 / nullif(f.fit, 0), 0)
         )::int
       end as eta_seconds
@@ -96,10 +105,13 @@ export async function listPipelines(
     left join page p on true
     left join lateral (
       select count(*) filter (where starts_with(j.type, 'enrich_'))::int as enrich,
+        count(*) filter (where j.flow_node in (${factsNodes})
+          and (j.status = 'leased' or not ${coreKindsFound(sql`m.id`)}))::int as facts,
         count(*) filter (where j.type = 'qualify_fit')::int as fit
       from member m
       join jobs j on j.status in ('queued', 'leased')
         and ((starts_with(j.type, 'enrich_') and j.payload->>'domain' = m.domain)
+          or (j.flow_node in (${factsNodes}) and j.company_id = m.id)
           or (j.type = 'qualify_fit' and j.payload->>'companyId' = m.id::text))
       where m.run_id = p.id
     ) a on true

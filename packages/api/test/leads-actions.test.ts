@@ -425,6 +425,23 @@ describe("requalifyLead", () => {
     expect(event).toMatchObject({ kind: "requalify", serviceId: web });
   });
 
+  test("re-qualify of one lead queues its fit while a facts step is queued", async () => {
+    const web = await createService("web");
+    const waiting = await company("waiting.example");
+    const search = { query: "waiting", maxResults: 5, excludeDomains: [waiting.domain] };
+    await db.transaction((tx) =>
+      enqueueStep(tx, waiting, "search", "search_tavily", search, later(-180)),
+    );
+
+    expect(await requalifyLead(db, waiting.id, "web", later(1), userId)).toEqual({
+      queued: 1,
+      skipped: [],
+    });
+
+    const [job] = await fitJobs();
+    expect(job?.idempotencyKey).toBe(`fit:${waiting.id}:${web}`);
+  });
+
   test("re-qualify of a lead whose automatic job is backing off runs now", async () => {
     const web = await createService("web");
     const c = await company("loman.example");
@@ -802,6 +819,21 @@ describe("requalifyService", () => {
     expect(queued).toEqual([done.id]);
     const [event] = await eventsOf(waiting.id);
     expect(event).toMatchObject({ serviceId: web, context: { outcome: "waiting_for_facts" } });
+  });
+
+  test("service re-qualify of a fitted company mid facts run queues its fit", async () => {
+    const web = await createService("web");
+    const fitted = await company("fitted.example");
+    await insertFit(fitted.id, web);
+    const search = { query: "fitted", maxResults: 5, excludeDomains: [fitted.domain] };
+    await db.transaction((tx) =>
+      enqueueStep(tx, fitted, "search", "search_tavily", search, later(-180)),
+    );
+
+    expect(await requalifyService(db, "web", later(1))).toEqual({ queued: 1, skipped: [] });
+
+    const [job] = await fitJobs();
+    expect(job?.idempotencyKey).toBe(`fit:${fitted.id}:${web}`);
   });
 
   test("service re-qualify starts the facts run of a company with none and queues no fit; the sweep fits it once the run ends", async () => {

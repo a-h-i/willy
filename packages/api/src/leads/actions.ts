@@ -364,7 +364,7 @@ function affectedLeads(db: Db | Tx, serviceId: string, companyId?: string) {
     .orderBy(asc(companies.domain));
 }
 
-/** Queues fresh fits for a service's affected leads, one transaction per company in domain order; a company still waiting on facts is skipped, and one with no facts run gets it started. */
+/** Queues fresh fits for a service's affected leads, one transaction per company in domain order; a company with no fit for the service that still waits on facts is skipped, and one with no facts run gets it started. */
 export async function requalifyService(
   db: Db,
   slug: string,
@@ -392,8 +392,18 @@ export async function requalifyService(
         if (company) await startFactsRun(tx, company, now, ctx, 0);
         await markFitsDue(tx, companyId);
       }
+      const [current] = await tx
+        .select({ id: fits.id })
+        .from(fits)
+        .where(
+          and(
+            eq(fits.companyId, companyId),
+            eq(fits.serviceId, service.id),
+            isNull(fits.supersededAt),
+          ),
+        );
       const skip =
-        facts.active || facts.unstarted
+        !current && (facts.active || facts.unstarted)
           ? "waiting_for_facts"
           : leased.has(service.id)
             ? "running"

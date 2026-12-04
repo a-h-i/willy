@@ -468,6 +468,20 @@ describe("subdomains", () => {
     );
     expect(ofType(out.signals, "hosting")).toEqual([]);
   });
+
+  test("an app host whose CNAME points at a platform but redirects to the apex gives no app hosting", async () => {
+    for (const final of ["https://acme.example/", "https://www.acme.example/login"]) {
+      const out = await enrichSubdomains(
+        { domain: "acme.example" },
+        fake({
+          dnsx: appHost("app.acme.example", { cname: ["cname.vercel-dns.com."] }),
+          httpx: JSON.stringify({ url: "https://app.acme.example", final_url: final }),
+        }),
+      );
+      const hosts = ofType(out.signals, "hosting").map((s) => s.value.host);
+      expect(hosts).not.toContain("app.acme.example");
+    }
+  });
 });
 
 describe("tool failure", () => {

@@ -430,6 +430,20 @@ describe("sweepSettledFits", () => {
     expect(payload.dossier.company.facts.teamSize).toBeUndefined();
   });
 
+  test("a fit run after its facts steps failed tells the model the team size is unknown", async () => {
+    await setQualify("qwen3:32b");
+    await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany("loman.example", [MX], { facts: false });
+    expect(await sweep()).toBe(0);
+    await db.update(jobs).set({ status: "failed" }).where(eq(jobs.companyId, loman.id));
+
+    await drainReevaluations(db, at(HOUR_MS / 2));
+    expect(await sweep(at(HOUR_MS))).toBe(1);
+
+    const { llm } = await runFit({}, at(HOUR_MS));
+    expect(llm?.user).toContain("Team size: unknown; no source states it.");
+  });
+
   test("a leased facts step holds the fit however old", async () => {
     await createService(service("mail", [MX_GOOGLE]));
     const loman = await enrichedCompany();
@@ -474,6 +488,37 @@ describe("sweepSettledFits", () => {
     );
     expect(await sweep()).toBe(0);
     expect(await fitJobs()).toEqual([]);
+  });
+
+  test("a queued search step stops holding the fit once the run has every core kind", async () => {
+    await createService(service("mail", [MX_GOOGLE]));
+    const loman = await enrichedCompany();
+    const findings = [
+      { kind: "team_size", value: { count: 40 } },
+      { kind: "headquarters", value: { country: "US" } },
+      { kind: "founded", value: { year: 1949 } },
+    ];
+    await db.transaction(async (tx) => {
+      await putResult(tx, loman.id, "site", { findings }, null, at(-HOUR_MS));
+      await enqueueStep(
+        tx,
+        loman,
+        "search",
+        "search_tavily",
+        { query: "Loman Brothers", maxResults: 5, excludeDomains: [loman.domain] },
+        at(-2 * HOUR_MS),
+      );
+      await enqueueStep(
+        tx,
+        loman,
+        "wikidata",
+        "wikidata_lookup",
+        { domain: loman.domain },
+        at(-2 * HOUR_MS),
+      );
+    });
+
+    expect(await sweep()).toBe(1);
   });
 
   test("companies waiting on facts do not take the sweep's batch", async () => {

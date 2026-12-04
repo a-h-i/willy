@@ -61,7 +61,7 @@ const hostOf = (url: string): string | null => {
   }
 };
 
-/** Finds subdomains passively, resolves the app hosts, probes a capped set and reports each one's kind and hosting. */
+/** Finds subdomains passively, resolves the app hosts, probes a capped set and reports each one's kind and hosting; an app host that redirects to the main site gets no CNAME hosting. */
 export async function enrichSubdomains(
   payload: z.infer<Job["payload"]>,
   ctx: ToolCtx,
@@ -78,6 +78,7 @@ export async function enrichSubdomains(
   const hosts = pickHosts(domain, [...apps.resolved, ...found]);
   const probed = await httpx(hosts, ctx, { techDetect: false, rateLimit: RATE_LIMIT });
   const hostingOf = new Map<string, string>();
+  const toMainSite = new Set<string>();
   const hostings = new Map<string, Extract<Signal, { type: "hosting" }>>();
   const addHosting = (host: string, h: Hosting) => {
     const key = `${h.provider}|${host}`;
@@ -96,10 +97,12 @@ export async function enrichSubdomains(
     const provider = providers[0]?.provider;
     if (provider && !hostingOf.has(host)) hostingOf.set(host, provider);
     const answered = answeringHost(r);
+    if (answered === domain || answered === `www.${domain}`) toMainSite.add(host);
     if (!answered || !underDomain(answered, domain)) continue;
     for (const h of providers) addHosting(answered, h);
   }
   for (const { host, target } of apps.cname) {
+    if (toMainSite.has(host)) continue;
     const h = hostingFromCname(host, target);
     if (h) addHosting(host, h);
   }

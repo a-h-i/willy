@@ -16,7 +16,6 @@ import {
 } from "../db/schema";
 import { startFactsRun } from "../flows/backfill";
 import { coreKindsFound } from "../flows/facts";
-import { MODEL_NODES } from "../flows/steps";
 import { type IssueRecorder, noIssues, recordSweepFailure } from "../issues/record";
 import { type AfterCommit, type ApplyContext, runAfterCommit } from "../jobs/after-commit";
 import type { DbOrTx, Tx } from "../jobs/queue";
@@ -45,14 +44,13 @@ const nodeList = (nodes: Iterable<string>) =>
     sql`, `,
   );
 
-/** True while a facts step of the company is queued or leased at any age; a queued model step stops counting once the run has every core kind. */
+/** True while a facts step of the company is leased, or queued at any age while the run lacks a core kind. */
 export function factsActive(companyId: SQL): SQL {
   return sql`EXISTS (
     SELECT 1 FROM ${jobs}
     WHERE ${jobs.companyId} = ${companyId}
       AND ${jobs.flowNode} IN (${nodeList(FACTS_NODES)})
-      AND (${jobs.status} = 'leased' OR (${jobs.status} = 'queued'
-        AND (${jobs.flowNode} NOT IN (${nodeList(MODEL_NODES)}) OR NOT ${coreKindsFound(companyId)})))
+      AND (${jobs.status} = 'leased' OR (${jobs.status} = 'queued' AND NOT ${coreKindsFound(companyId)}))
   )`;
 }
 

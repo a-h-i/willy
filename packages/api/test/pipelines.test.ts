@@ -14,12 +14,15 @@ import {
   sourceRuns,
   sources,
 } from "../src/db/schema";
+import { putResult } from "../src/flows/results";
 import { listPipelines } from "../src/pipelines/read";
+import { factsDone } from "./facts-done";
 import { ACTIVATED, insertFit, resetDb, testApp, testDb } from "./helpers";
 
 let db: Db;
 const now = new Date("2026-12-01T12:00:00.000Z");
 const MIN_MS = 60_000;
+const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
 
 const ago = (ms: number) => new Date(now.getTime() - ms);
@@ -177,6 +180,57 @@ describe("listPipelines", () => {
     const page = await listPipelines(db, { state: "active", limit: 50 }, now);
 
     expect(page.items[0]?.stages).toMatchObject({ admitted: 2, enriching: 1, settled: 1 });
+  });
+
+  test("a run whose company waits on a facts step for over an hour reads as enriching, waiting for a worker", async () => {
+    const runId = await run(await source(), ago(3 * 60 * MIN_MS));
+    const held = await company("held.example", runId);
+    await db.insert(jobs).values({
+      type: "search_tavily",
+      payload: { query: "held" },
+      status: "queued",
+      maxAttempts: 3,
+      idempotencyKey: "flow:search:held.example",
+      flowNode: "search",
+      companyId: held,
+      createdAt: ago(2 * 60 * MIN_MS),
+      updatedAt: ago(2 * 60 * MIN_MS),
+    });
+    await enrichJob("other.example", "pages", "done", ago(5 * MIN_MS));
+
+    const page = await listPipelines(db, { state: "active", limit: 50 }, now);
+
+    expect(page.items[0]?.stages).toMatchObject({ admitted: 1, enriching: 1, settled: 0 });
+    expect(page.items[0]?.etaSeconds).toBeNull();
+  });
+
+  test("a run whose company has every core kind and a queued search step is not waiting for a worker", async () => {
+    const runId = await run(await source(), ago(3 * 60 * MIN_MS));
+    const found = await company("found.example", runId);
+    const findings = [
+      { kind: "team_size", value: { count: 40 } },
+      { kind: "headquarters", value: { country: "US" } },
+      { kind: "founded", value: { year: 1949 } },
+    ];
+    await factsDone(db, found, ago(2 * HOUR_MS));
+    await db.transaction((tx) => putResult(tx, found, "site", { findings }, null, ago(HOUR_MS)));
+    await db.insert(jobs).values({
+      type: "search_tavily",
+      payload: { query: "found" },
+      status: "queued",
+      maxAttempts: 3,
+      idempotencyKey: "flow:search:found.example",
+      flowNode: "search",
+      companyId: found,
+      createdAt: ago(2 * HOUR_MS),
+      updatedAt: ago(2 * HOUR_MS),
+    });
+    await enrichJob("found.example", "dns", "leased");
+    await enrichJob("other.example", "pages", "done", ago(5 * MIN_MS));
+
+    const page = await listPipelines(db, { state: "active", limit: 50 }, now);
+
+    expect(page.items[0]?.etaSeconds).not.toBeNull();
   });
 
   test("a run that created nothing is not listed", async () => {
