@@ -20,11 +20,12 @@ What the enrichers record:
 
 - **Job boards**: boards the site links to count. A board found by guessing the company's name counts only when its own content links the company's domain: a Greenhouse job's page address, a Lever or Ashby posting's text, or a Workable account's description. A job's keywords are what its posting text mentions.
 - **Hosting**: each hosting signal names the host it describes. The subdomains step also checks `app.`, `dashboard.`, `console.` and `portal.` under the domain (unless it has wildcard DNS). Hosting that leaves the company's domain is dropped.
-- **Politeness**: the crawler sends an honest User-Agent, obeys `robots.txt`, fetches at most 10 pages per company and makes at most 1 request per second per host.
+- **Sitemap pages**: after the pages it found by following links, the pages step reads the site's sitemap (the first one `robots.txt` lists, else `/sitemap.xml`; one child of a sitemap index; no `.gz` files) and fetches up to 10 more pages from it, stored as `sitemap` pages for the facts steps. It prefers URLs with a higher sitemap priority and orders equal ones in a fixed pseudo-random way. Pages already fetched, other hosts, files that are not pages (PDFs, images, scripts, data files), URLs `robots.txt` disallows and LinkedIn and X are skipped.
+- **Politeness**: the crawler sends an honest User-Agent, obeys `robots.txt`, fetches at most 10 linked pages and 10 sitemap pages per company and makes at most 1 request per second per host.
 
 ## Tender and cloud sources
 
-Besides `yc`, `hn` and `list`, three sources read public procurement notices:
+Besides `yc`, `hn` and `list` (see [List sources](#list-sources)), three sources read public procurement notices:
 
 | Source   | Reads                                                                                  |
 | -------- | -------------------------------------------------------------------------------------- |
@@ -43,6 +44,24 @@ Cloud hosts:
 - A match adds a `cloud_host` signal with the provider, region, area (`EU`, `UK`, `US`, `GCC`, `edge` or `other`) and host.
 - Each provider's ranges are refreshed after 7 days (a failed refresh retries after a day), and companies whose hosts moved into or out of a range are re-marked.
 - The signal says where the website is served from, not where the company keeps its data: a shop on a site builder such as Shopify or Wix shows that builder's cloud and region.
+
+## List sources
+
+A `list` source reads a public table, a Markdown table or a CSV file, at a URL and turns each row into a company. Settings, Sources, Add list source takes any such URL.
+
+- **Format:** `markdown` reads the first pipe table in the document; `csv` reads RFC 4180 rows. The first row is the header.
+- **Columns:** the name column and the domain column are required; country, tags and status are optional, and extra columns are kept as they are. Columns are matched by header, ignoring case, and a header that is not found fails the run.
+- **Cells:** in a Markdown table a link's text is the cell's text and its target is the cell's link. A company's website is the domain cell's link, else its text. A row without a name is skipped; one without a website has no domain.
+- **Tags** split on commas and semicolons; a status is lower-cased and can be excluded by the source's "Excluded statuses" filter.
+
+The seeded sources are "EuropeanRemote" (a Markdown list of European remote software companies, every week) and "EU GovTech catalogue" (a CSV file).
+
+### `europeanremote`
+
+The EuropeanRemote list links each company to its page on europeanremote.com rather than to its own website. The `europeanremote` resolver, chosen in the source's Resolver field, opens that team page and takes the link labelled "Website" as the company's website.
+
+- A link to another site passes through unchanged.
+- A row whose page has no company website, links back to europeanremote.com, cannot be fetched or is disallowed by `robots.txt` gets no domain.
 
 ## Industries
 

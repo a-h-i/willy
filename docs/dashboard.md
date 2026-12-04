@@ -13,6 +13,56 @@
 
 On the Leads page, move a lead between states by dragging it or from its menu. A move can be undone from its toast for a few seconds; do not contact asks to confirm and cannot be undone.
 
+## Offer
+
+The Offer page holds Who we are, Services and Customer profiles, in that order. Drafts draw on all three, and the ranking uses the services ([Services and rules](pipeline.md#qualify--rank)). Leaving the page with unsaved edits asks first.
+
+### Who we are
+
+A text of up to 4,000 characters describing your team, with a live count and a line saying who last changed it. Save writes it; a change makes the drafts that used the old text outdated.
+
+### Services
+
+Add service opens a form; Duplicate, on the Details tab of an activated service, opens it prefilled from that service. Each service row has two tabs.
+
+- **Details** holds the name, slug, pitch, price notes, target signals, disqualifiers and priority weight. Edit, then Save.
+- **Rules** holds the threshold and the rules, read-only until Edit. Add rule, Insert example signal rule and Insert example fact rule add a rule; How rules work explains the expression language, the fields a rule can read and the industry keys.
+- **Activate** asks for confirmation, then freezes the name, slug, pitch, target signals and disqualifiers and queues fits for the leads that pass. Deactivate stops new rule checks and fits for the service, and the leads it touched are evaluated again without it. Delete removes a service that was never activated, with its rules and fits. Show inactive lists the deactivated services.
+
+Rule preview and re-qualify sit in the Rules tab under "Test the rules against a company".
+
+- **Test against company:** find a company, choose it and test. It scores that company against the rules as edited, saved or not, and shows the score against the threshold, whether it passes or is disqualified, and the points each matching rule gave. Nothing is saved.
+- **Re-qualify affected leads** queues fresh fits with the saved rules; it is disabled while the rules have unsaved edits. It reports how many were queued and how many are already being qualified or waiting for facts.
+
+Import and Export move all services as one JSON file (`willy-services.json`). Import adds services that are new and updates the ones with a known slug. A file that is not valid JSON or has an invalid rule is refused with the problems listed, and a file that would change a frozen field of an activated service is refused naming it. The same bundle is `GET /services/export` and `POST /services/import` for a signed-in user.
+
+### Customer profiles
+
+A profile describes who buys: size range, regions, stages, industries, the roles to contact, titles, pains, triggers and the services it applies to. Add profile creates one; a profile's row opens its form in place, with Delete. A profile's roles and services shape the suggested addressees ([Addressees](pipeline.md#addressees)).
+
+### Changed since
+
+The forms save against the version they loaded. When a teammate or an assistant saved the same Who we are, service or profile meanwhile, the save is refused with "Changed by `<name>` at `<time>` via `<via>`" and a Reload button. Reload brings in the new version and keeps your own edits on top; save again to apply them.
+
+## Insights
+
+Pick a period (last 30 days, last 90 days, last 12 months or all time; 90 days by default). Each table follows the leads that entered in that period up to now. A row with fewer than 10 leads in its base is greyed: too few to tell.
+
+- **Sources** has one row per source that found a lead in the period. A lead counts toward every source that found it, so rows do not add up. The columns are admitted (leads first seen), then ready, contacted, in talks and won, each with a bar of its share of admitted and the percentage from the step before. "To ready" is the median time from admitted to first ready; "to close" is the median time from first contact to won or lost, with the number of closed leads it covers.
+- **Services** has one row per service pitched, won or made ready in the period. A lead counts toward every service pitched at its latest contact, so rows do not add up. The columns are ready (leads that became ready in the period), contacted, replied (with the rate), talking, won, lost, win rate (won over contacted), time to close, and wins by fit score band (under 60, 60 to 79, 80 and up) as won over contacted. "Unlisted service" holds wins where the client bought something willy does not list.
+- **Signals** shows, for contacted leads, which signals they had when contacted, for all services or one chosen in Service. For each signal it shows the leads with it, their reply rate and win rate, and the difference in percentage points against contacted leads without it. It is a correlation, not a cause. Signals with too few leads on either side are hidden behind "Show n with too few to tell", and evidence willy has since dropped no longer counts.
+
+Read it to see where to spend effort: a source with many admitted and few ready needs its filters or limits tuned (Settings, Sources); a service that gets few replies needs a new pitch (activated services are duplicated, not edited, see [Services](#services)); a signal with a high reply rate is worth adding to a service's target signals or rules.
+
+## System
+
+The page has four sections, top to bottom. It updates by itself while a background worker runs ([Background worker](operating.md#background-worker)).
+
+- **Queue** counts the jobs at each stage (Ingest, Enrich, Fit), grouped by source, signal or service: how many are waiting, how many are running and, per stage, how long the oldest has waited. A stage with nothing queued says so. The header gives the number of leads ready to review, and the line below the table the companies waiting to be re-evaluated, with the oldest wait. A count that grows while "running" stays at 0 means no worker can run that work: look at Workers for one that offers it ([Worker tools](operating.md#worker-tools), [Ollama](operating.md#ollama)).
+- **Backlog** has one card per source run in flight, with its stages: admitted, enriching, settled (signals complete), fitted (judged) and leads (ready so far), each with a count and a progress bar. The estimate of the time left reads "waiting for a worker" when no worker can take the run's next step, and "waiting for the next sweep" when the work is done but the leads have not moved yet. "Nothing in flight" shows the number of companies still in new.
+- **Issues** lists the warnings and errors willy and its workers raised, grouped by cause. Each shows its level, title, source and kind, how many events it covers and when it was first and last seen. Open issues come first; Resolve moves one to Resolved. An issue that happens again reopens, an open issue quiet for 14 days resolves itself, and a resolved one is deleted after 30 days. Fix the cause named in the title, then resolve it; if it comes back, it was not fixed.
+- **Workers** lists the workers that pull jobs, active ones first, with the number of live sessions or when each was last seen. Open one to see each session's build, protocol version, start, last heartbeat, running jobs, lanes with their limits and capabilities, and the base prompts it uses. A worker with no live session is inactive: start it again (`bun run worker`), or check its token under Settings, Worker tokens. Revoke ends a worker's sessions at once and cannot be undone; create a new token for it instead ([Worker sessions](operating.md#worker-sessions)).
+
 ## Lead lifecycle
 
 - A company becomes a lead (`new`) when a source finds it.
@@ -48,6 +98,16 @@ The Lead page's Contacts card shows the lead's visible contacts one sheet at a t
 - **Find people** links to a LinkedIn people search for the company while no contact has a LinkedIn URL.
 - Editing or hiding a contact marks the drafts addressed to them outdated.
 - The export lists visible contacts only, with their emails (see [Export](#export)).
+
+### Drafts
+
+The Lead page's Drafts card holds the outreach for the lead, one slot per role and service ([Addressees](pipeline.md#addressees)). Your assistant writes drafts over MCP ([Drafting with your assistant](assistant.md)); you can also write one here.
+
+- **Slots** are listed by service, best fit first, each as a role and its proposed addressee with a state: Missing (nothing written), Current, or Outdated. Slots that were written but are no longer suggested come last as "No longer suggested".
+- **Versions:** every save, by you or an assistant, is a new version of its slot and none is overwritten. The newest is the current version. Older and Newer step through them; each shows its author, the token it came through, the addressee, and the fit it was written against.
+- **Outdated:** the current version lists why it is out of date: a newer fit, Who we are or a matching profile changed, or the contact changed or was hidden. Saving a new version clears it.
+- **Write** and **Edit** open a form with the addressee, email subject and body, LinkedIn note and LinkedIn follow-up. Save draft stores it as a new version; Edit starts from the current version.
+- **Sending:** willy does not send. The Email, LinkedIn note and LinkedIn follow-up tabs show each channel's text with its length and a Copy button (Copy subject and Copy body for email). An empty slot offers a one-line prompt to hand to your assistant.
 
 ## Export
 

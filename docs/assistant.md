@@ -22,9 +22,28 @@ willy does not write outreach itself. Your own assistant (Claude Code, for examp
 
 The URL's host must be one the API answers to (see [Configuration](operating.md#api-variables)); any other host gets 403 `forbidden_host`, which Claude Code reports as a failed connection.
 
+## What your assistant can do
+
+The server offers 12 tools. The server describes each one's arguments, limits and errors to the assistant itself.
+
+| Tool                     | What it does                                                                                                                                                                         |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `get_ready_leads`        | Lists the Ready leads best first, as the board's Ready column shows them, with score, top service, reason and the state of their drafts. Filters by search text, service and source. |
+| `get_lead_brief`         | Gives the same card for leads you already know, by id or domain, in any state.                                                                                                       |
+| `get_lead_context`       | Reads everything needed to work on a lead: facts, signals, contacts, fits per service, and the suggested draft slots with their proposed addressees.                                 |
+| `get_drafts`             | Reads the current draft of every slot of a lead, or specific versions, optionally with older versions.                                                                               |
+| `get_offer`              | Reads Who we are, the services, the customer profiles and the lead sources.                                                                                                          |
+| `get_service_details`    | Reads a service in full, with its rules, threshold and which fields are frozen, and the signal types rules may use.                                                                  |
+| `save_drafts`            | Saves drafts for several leads in one call. Each save is a new version of its slot.                                                                                                  |
+| `save_contacts`          | Adds or edits people at a lead and their URLs.                                                                                                                                       |
+| `set_who_we_are`         | Replaces the Who we are text.                                                                                                                                                        |
+| `save_services`          | Creates services or edits their fields. A rules or threshold change re-scores leads in the background.                                                                               |
+| `set_service_states`     | Activates, deactivates or deletes services. Activating re-scores leads in the background.                                                                                            |
+| `save_customer_profiles` | Creates, edits or deletes customer profiles and links them to services.                                                                                                              |
+
 ## Contacts
 
-- `get_lead_context` returns a lead's visible contacts with their URLs and the suggested slots with their proposed addressees (see [Addressees](pipeline.md#addressees)). `save_contacts` adds or edits up to 10 people, by `contactId` or, without one, by name; the rules are in [Merging](pipeline.md#merging) and [Contacts](dashboard.md#contacts).
+- `get_lead_context` returns a lead's visible contacts with their URLs and the suggested slots with their proposed addressees (see [Addressees](pipeline.md#addressees)). `save_contacts` adds or edits people, by `contactId` or, without one, by name; the rules are in [Merging](pipeline.md#merging) and [Contacts](dashboard.md#contacts).
 - A URL it adds counts as verified and is badged with the token's name. It adds and removes URLs but never replaces the list, and a new contact needs a URL or `knownPersonally: true`.
 - A hidden person is refused with `contact_hidden`: ask the user.
 - A draft without a `contactId` goes to the current draft's addressee, else the slot's proposed addressee; any contact of the lead may be chosen. With neither, willy answers `no_contact`.

@@ -30,6 +30,7 @@ The worker reads these environment variables. Run it from the same version as th
 
 ### API variables
 
+- `WILLY_PORT` (default `8787`): the port the API listens on. A worker started by `bun run dev` reaches the API there unless `WILLY_API_URL` says otherwise; point `WILLY_API_URL` of other workers and `VITE_WILLY_API_URL` of a built dashboard at it too.
 - `WILLY_HOST` (default `127.0.0.1`): set `0.0.0.0` to make the API reachable. Expose it only on a trusted network, or through a tunnel or VPN.
 - `WILLY_WEB_ORIGIN` (default `http://127.0.0.1:5173`): the one origin the dashboard is opened at, exactly as in the browser's address bar. `http://localhost:5173` is a different origin from the default. It sets:
   - the API's CORS rule;

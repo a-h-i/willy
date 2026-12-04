@@ -16,9 +16,9 @@ jobs), `web` (React). Words willy uses are defined in [GLOSSARY.md](GLOSSARY.md)
 | Contacts and addressees                                      | [docs/pipeline.md](docs/pipeline.md#contacts)                | `api/src/contacts/`, `web/src/lead/contacts/`                                                  |
 | Services, rules, fits, ranking                               | [docs/pipeline.md](docs/pipeline.md#qualify--rank)           | `api/src/qualify/`, `shared/src/rules.ts`, `shared/src/cel.ts`, `shared/src/qualify-prompt.ts` |
 | The job queue and flows                                      | [docs/pipeline.md](docs/pipeline.md#runs-and-backfill)       | `api/src/jobs/`, `api/src/flows/`                                                              |
-| Board, lead page, lifecycle, export                          | [docs/dashboard.md](docs/dashboard.md)                       | `web/src/`, `api/src/leads/`, `api/src/export/`                                                |
+| Board, lead page, offer, insights, system, lifecycle, export | [docs/dashboard.md](docs/dashboard.md)                       | `web/src/`, `api/src/leads/`, `api/src/export/`                                                |
 | The MCP server and drafts                                    | [docs/assistant.md](docs/assistant.md)                       | `api/src/mcp/`, `api/src/drafts/`                                                              |
-| Checks, tests, live tests, MCP evals                         | [docs/development.md](docs/development.md)                   | `scripts/mcp-eval/`                                                                            |
+| Scripts, checks, tests, live tests, MCP evals                | [docs/development.md](docs/development.md)                   | `scripts/mcp-eval/`                                                                            |
 | A word willy uses                                            | [GLOSSARY.md](GLOSSARY.md)                                   |                                                                                                |
 
 Code paths are under `packages/`.
