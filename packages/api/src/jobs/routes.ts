@@ -167,7 +167,7 @@ export function jobRoutes(
         return c.json({ error: "apply_failed" }, 500);
       }
       logger.debug({ jobId: id, sessionId: session.id, lost: outcome === "lost" }, "complete");
-      if (outcome === "ok") await runAfterCommit(committed, logger);
+      if (outcome === "ok") await runAfterCommit(committed, logger, db);
       if (outcome === "lost") return c.json({ error: "lease_lost" }, 409);
       if (outcome !== "ok" && "released" in outcome) {
         logger.info({ jobId: id, reason: outcome.released }, "fit released at completion");

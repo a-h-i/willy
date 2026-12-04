@@ -54,7 +54,7 @@ export async function sweepRules(
       });
       if (!ran) continue;
       evaluated++;
-      await runAfterCommit(committed, logger);
+      await runAfterCommit(committed, logger, db);
     } catch (err) {
       await recordSweepFailure(issues, "sweep:rules", company.domain, err);
     }

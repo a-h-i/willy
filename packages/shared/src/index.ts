@@ -43,5 +43,6 @@ export * from "./signals";
 export * from "./tenders";
 export * from "./text";
 export * from "./traits";
+export * from "./traits-prompt";
 export * from "./views";
 export * from "./workers";

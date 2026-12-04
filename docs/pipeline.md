@@ -180,6 +180,9 @@ A research step asks a model with its own web search (a worker offering `llm:ope
 - Every attempt is kept as done or failed (with the error, once the step has failed twice). The latest done attempt is the company's current brief; it expires 30 days after it finished.
 - A company's first brief marks its fits stale, so a prospect is refitted; a later brief does not by itself.
 - Old attempts are pruned: each company keeps its current brief, the attempts since that brief or its latest run, and its last three attempts.
+- Each landed brief queues a traits step on the same model, without search and with its thinking off. It reads only the brief and its numbered sources, fenced as data (an oversized prompt has its source URLs cut, then its last sources dropped, then the brief's end cut), and answers the trait menu: per trait a value, the source numbers it rests on and a one-sentence reason. An answer of `unknown`, a value off the menu or one with no source from the brief's list is dropped; a reason over 300 characters is cut. A traits answer that is not valid JSON is asked once more, then the brief stands with no traits.
+- Accepted traits are signals of type `trait` on the `research` step, one per answer and one per compliance pressure, each with its reason as evidence and its source URLs. Traits read from an older brief than the current one are ignored, and the traits step is queued again for the current brief; until its traits land, the company keeps the traits it had.
+- A refresh changes signals only when a trait changes: a trait whose answer and sources are the same keeps its signal as it was, so the company's fits stay current; a changed, new or dropped trait rewrites the research signals and marks fits stale.
 
 ### Posts steps
 
@@ -262,6 +265,7 @@ For a prospect, willy proposes one visible contact per role and passing service.
 - Each service carries rules (Services, rules editor): a CEL expression over a company's facts and signals, worth points, disqualifying, or lowering the lead's rank. A rank rule has a factor strictly between 0 and 1, applies to the lead score when it matches for the lead's best service, adds no points and never changes the rule score, pass or fail, or the fit; each match shows in the score breakdown.
 - `matches()` takes a regex without inline flags such as `(?i)`; lower-case the text with `lowerAscii()` and write the pattern in lower case. A rule whose `matches()` pattern does not compile is refused when saved.
 - The seeded hosting rules score the app hosts, not the marketing site, and the seeded hiring rules read the job title.
+- Rules can test a company's traits as fields: `seniorEngLead`, `builtOnNoCode`, `usesLlmApis`, `incidents`, `raisedRecently` and `aiSpend` (`yes`, `no` or `unknown`), `stage` (`bootstrapped`, `pre_seed`, `seed`, `series_a`, `series_b_plus`, `public`, `acquired` or `unknown`) and `compliance` (a list of `soc2`, `iso27001`, `gdpr_dpa`, `enterprise`), for example `company.usesLlmApis == "yes"` or `"soc2" in company.compliance`. A trait with no signal, or whose signal is flagged wrong, reads `unknown` (an empty list for compliance). A rule that reads a trait and misses on a company with no brief yet reads "not researched yet" on the Lead page.
 - Rule scores are computed locally for every company and refreshed when its signals change. A company that reaches a service's threshold gets one fit, queued by its rule score.
 
 ### Fits

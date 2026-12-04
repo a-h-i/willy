@@ -20,6 +20,7 @@ import { createEmbedTexts } from "./embed-texts";
 import { ping } from "./ping";
 import { createResearch } from "./research";
 import { sourceRun } from "./source-run";
+import { createTraits } from "./traits";
 
 // biome-ignore lint/suspicious/noExplicitAny: handlers are stored by job type with differing payloads
 export type Handler<P = any, R = unknown> = (
@@ -42,7 +43,7 @@ export const handlers: Handlers = {
   cloud_ranges: cloudRanges,
 };
 
-/** Handlers of the flow steps, which report quota through the worker's cooldowns; `web_search` only with a DeepSeek or Tavily token, `llm_extract` only with model providers, `research` only with an OpenAI provider that can research, `embed_texts` only with the embed option. */
+/** Handlers of the flow steps, which report quota through the worker's cooldowns; `web_search` only with a DeepSeek or Tavily token, `llm_extract` and `traits` only with model providers, `research` only with an OpenAI provider that can research, `embed_texts` only with the embed option. */
 export function withSteps(
   handlers: Handlers,
   deps: {
@@ -95,7 +96,10 @@ export function withSteps(
       cooldowns: deps.cooldowns,
     });
   }
-  if (deps.providers) steps.llm_extract = createLlmExtract(deps.providers);
+  if (deps.providers) {
+    steps.llm_extract = createLlmExtract(deps.providers);
+    steps.traits = createTraits(deps.providers);
+  }
   if (deps.providers?.openai?.research) steps.research = createResearch(deps.providers);
   return steps;
 }

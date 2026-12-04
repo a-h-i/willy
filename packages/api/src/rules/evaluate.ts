@@ -5,8 +5,9 @@ import {
   factSignalsOf,
   type Rule,
   type RuleFitReason,
+  traitFields,
 } from "@willy/shared";
-import { type EvalSignal, evaluateRules } from "@willy/shared/cel";
+import { type EvalCompany, type EvalSignal, evaluateRules } from "@willy/shared/cel";
 import type { Logger } from "@willy/shared/log";
 import { and, asc, desc, eq, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
 import { lockCompany } from "../companies/lock";
@@ -28,10 +29,12 @@ import { ensureLead } from "../leads/lifecycle";
 import { isProspect } from "../leads/prospect";
 import { refreshLead } from "../leads/refresh";
 import { markFitsDue } from "../qualify/sweep";
+import { currentBrief } from "../research/store";
 
 export interface EvaluationInputs {
   signals: EvalSignal[];
-  facts: CompanyFacts;
+  /** Source facts, trait fields and whether the company has a brief. */
+  facts: CompanyFacts & Omit<EvalCompany, "industries">;
   /** The keys of the company's live industry tags. */
   industries: string[];
   completed: Partial<Record<EnrichStep, Date>>;
@@ -98,7 +101,7 @@ async function industryKeys(db: DbOrTx, companyId: string): Promise<string[]> {
   return rows.map((r) => r.key);
 }
 
-/** Everything a company's rules are evaluated against: unflagged signals, source facts, industry tags, completed steps and the active services. */
+/** Everything a company's rules are evaluated against: unflagged signals, source facts, trait fields, whether it was researched, industry tags, completed steps and the active services. */
 export async function evaluationInputs(db: DbOrTx, companyId: string): Promise<EvaluationInputs> {
   const sources = await db
     .select({ facts: companySources.facts })
@@ -107,7 +110,11 @@ export async function evaluationInputs(db: DbOrTx, companyId: string): Promise<E
   const unflagged = await unflaggedSignals(db, companyId);
   return {
     signals: unflagged,
-    facts: companyFacts(sources, factSignalsOf(unflagged)),
+    facts: {
+      ...companyFacts(sources, factSignalsOf(unflagged)),
+      ...traitFields(unflagged),
+      researched: (await currentBrief(db, companyId)) !== null,
+    },
     industries: await industryKeys(db, companyId),
     completed: await completedSteps(db, companyId),
     services: await db

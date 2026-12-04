@@ -149,7 +149,7 @@ export async function setFlag(
     touchLead(tx, companyId);
     await reevaluateCompany(tx, companyId, now, ctx, PASS_STEPS, { markFits: true });
   });
-  await runAfterCommit(committed, logger);
+  await runAfterCommit(committed, logger, db);
 }
 
 export type RequalifyOutcome = "queued" | "running" | "waiting_for_facts";
@@ -411,7 +411,7 @@ export async function requalifyService(
       touchLead(tx, companyId);
       return queueRequalify(tx, companyId, service.id, still.score, skip, context, now);
     });
-    await runAfterCommit(committed, logger);
+    await runAfterCommit(committed, logger, db);
     if (outcome) tally(out, service.slug, outcome);
   }
   return out;

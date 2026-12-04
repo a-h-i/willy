@@ -61,7 +61,7 @@ export async function reevaluateRound(
       });
       if (!ran) continue;
       passed += 1;
-      await runAfterCommit(committed, ctx.logger);
+      await runAfterCommit(committed, ctx.logger, db);
     } catch (err) {
       failed += 1;
       try {

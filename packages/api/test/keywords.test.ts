@@ -16,6 +16,7 @@ import { putResult } from "../src/flows/results";
 import { writeSignals } from "../src/flows/signals";
 import { mergeKeywords } from "../src/industry/keywords";
 import { type IssueRecorder, issueRecorder } from "../src/issues/record";
+import type { AfterCommit } from "../src/jobs/after-commit";
 import { ensureLead } from "../src/leads/lifecycle";
 import { requestReevaluation } from "../src/reevaluation/mark";
 import { PASS_STEPS, reevaluateCompany } from "../src/reevaluation/pass";
@@ -233,7 +234,7 @@ describe("company keywords", () => {
     const loman = await createCompany();
     await put(loman.id, "wikidata", { findings: [], keywords: ["logistics"] });
     await db.transaction((tx) => requestReevaluation(tx, loman.id, t, { merge: true }));
-    const committed: (() => Promise<void> | void)[] = [];
+    const committed: AfterCommit[] = [];
     const faulty = {
       ...PASS_STEPS,
       keywords: async () => {
@@ -251,7 +252,7 @@ describe("company keywords", () => {
         faulty,
       );
     });
-    for (const work of committed) await work();
+    for (const work of committed) await work(db);
 
     expect(await db.select().from(issues)).toMatchObject([
       { kind: "merge_failed", detail: { domain: "loman.example", merge: "keywords" }, count: 1 },

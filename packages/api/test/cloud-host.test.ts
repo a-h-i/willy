@@ -15,6 +15,7 @@ import {
 } from "../src/db/schema";
 import { enqueueStep } from "../src/flows/enqueue";
 import { type IssueRecorder, issueRecorder } from "../src/issues/record";
+import type { AfterCommit } from "../src/jobs/after-commit";
 import { ensureLead } from "../src/leads/lifecycle";
 import { PASS_STEPS, reevaluateCompany } from "../src/reevaluation/pass";
 import { createWorkerToken } from "../src/workers/tokens";
@@ -252,7 +253,7 @@ describe("the cloud merge in the pass", () => {
     await addRanges(EU_CENTRAL);
     const loman = await createCompany();
     await landDns("loman.example", [{ host: "loman.example", ip: "3.120.4.5" }], t);
-    const committed: (() => Promise<void> | void)[] = [];
+    const committed: AfterCommit[] = [];
     const faulty = {
       ...PASS_STEPS,
       cloud: async () => {
@@ -270,7 +271,7 @@ describe("the cloud merge in the pass", () => {
         faulty,
       );
     });
-    for (const work of committed) await work();
+    for (const work of committed) await work(db);
 
     expect(await db.select().from(issues)).toMatchObject([
       { kind: "merge_failed", detail: { domain: "loman.example", merge: "cloud" }, count: 1 },

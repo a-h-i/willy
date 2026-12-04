@@ -212,7 +212,7 @@ export async function sweepSettledFits(
     const ctx: ApplyContext = { logger, issues, afterCommit: (fn) => committed.push(fn) };
     try {
       created += await db.transaction((tx) => queueCompanyFits(tx, company.id, now, ctx));
-      await runAfterCommit(committed, logger);
+      await runAfterCommit(committed, logger, db);
     } catch (err) {
       await recordSweepFailure(issues, "sweep:fits", company.domain, err);
     }

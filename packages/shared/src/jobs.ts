@@ -24,6 +24,7 @@ import {
 import { MAX_RESEARCH_PROMPT } from "./research-prompt";
 import { MAX_SEARCH_QUERY } from "./search";
 import { LeaderRoleSchema, PageKindSchema, SignalSchema } from "./signals";
+import { MAX_TRAITS_PROMPT } from "./traits-prompt";
 
 const SignalsSchema = z.array(SignalSchema).max(500);
 
@@ -271,6 +272,24 @@ export const JOBS = {
     requires: [],
     maxAttempts: 2,
   }),
+  traits: defineJob({
+    type: "traits",
+    payload: z.object({
+      /** The research row whose brief the traits are read from. */
+      researchId: z.uuid(),
+      model: ExtractModelSchema,
+      prompt: z.object({
+        version: z.string().max(50),
+        system: z.string().max(20000),
+        user: z.string().max(MAX_TRAITS_PROMPT),
+      }),
+      schema: z.record(z.string(), z.unknown()),
+    }),
+    result: z.object({ output: z.unknown() }),
+    requires: [],
+    maxAttempts: 1,
+    needsOneLlm: true,
+  }),
   feed_fetch: defineJob({
     type: "feed_fetch",
     payload: z.object({
@@ -340,6 +359,8 @@ export type LlmExtractPayload = z.infer<typeof JOBS.llm_extract.payload>;
 export type LlmExtractResult = z.infer<typeof JOBS.llm_extract.result>;
 export type ResearchPayload = z.infer<typeof JOBS.research.payload>;
 export type ResearchResult = z.infer<typeof JOBS.research.result>;
+export type TraitsPayload = z.infer<typeof JOBS.traits.payload>;
+export type TraitsResult = z.infer<typeof JOBS.traits.result>;
 
 export type QualifyFitPayload = z.infer<typeof JOBS.qualify_fit.payload>;
 export type QualifyFitResult = z.infer<typeof JOBS.qualify_fit.result>;

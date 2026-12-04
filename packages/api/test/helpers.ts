@@ -131,7 +131,7 @@ export async function completeJob(
     { now: opts.now },
     logger,
   );
-  if (outcome === "ok") await runAfterCommit(committed, logger);
+  if (outcome === "ok") await runAfterCommit(committed, logger, db);
   return outcome;
 }
 

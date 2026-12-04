@@ -7,6 +7,7 @@ import type { Db } from "../src/db/client";
 import {
   companies,
   companyIndustries,
+  companyResearch,
   companySources,
   fits,
   industryAnchors,
@@ -859,5 +860,60 @@ describe("seeded rules read titles and app hosts", () => {
       expect(matched(slug, id, host("Vercel", "apps.acme.io"))).toBe(false);
       expect(matched(slug, id, host("Vercel", "console.dev"))).toBe(false);
     }
+  });
+});
+
+describe("trait fields", () => {
+  const LLM_UNKNOWN: Rule = {
+    id: "llm-unknown",
+    label: "LLM use unknown",
+    kind: "fact",
+    expr: 'company.usesLlmApis == "unknown"',
+    effect: { points: 10 },
+  };
+  const LLM_YES: Rule = { ...LLM_UNKNOWN, id: "llm-yes", expr: 'company.usesLlmApis == "yes"' };
+  const usesLlm: Signal = {
+    step: "research",
+    type: "trait",
+    value: { trait: "usesLlmApis", answer: "yes", sources: ["https://loman.example/ai"] },
+    url: "https://loman.example/ai",
+    strength: "medium",
+    observedAt: "2026-12-01T09:00:00.000Z",
+  };
+
+  async function missesOf(companyId: string) {
+    const [row] = await db.select().from(ruleResults).where(eq(ruleResults.companyId, companyId));
+    return row?.misses.map((m) => [m.ruleId, m.reason]) ?? [];
+  }
+
+  test("a flagged trait reads unknown", async () => {
+    const serviceId = await createService(service("llm", [LLM_UNKNOWN]));
+    const loman = await createCompany("loman.example", "Loman Brothers");
+    await db.insert(companyResearch).values({
+      companyId: loman.id,
+      status: "done",
+      provider: "openai",
+      model: "deepseek-flash",
+      brief: "## Company\nLoman.",
+      createdAt: t,
+      finishedAt: t,
+    });
+    await storeSignals(loman.id, [usesLlm]);
+    await evaluate(loman.id);
+    expect(await resultsOf(loman.id)).toEqual([{ serviceId, score: 0, passed: false }]);
+
+    await setFlag(db, loman.id, signalKey(usesLlm), true, t);
+
+    expect((await evaluationInputs(db, loman.id)).facts.usesLlmApis).toBe("unknown");
+    expect(await resultsOf(loman.id)).toEqual([{ serviceId, score: 10, passed: false }]);
+  });
+
+  test("a trait rule miss before any brief is unresearched", async () => {
+    await createService(service("llm", [LLM_YES]));
+    const loman = await createCompany("loman.example", "Loman Brothers");
+
+    await evaluate(loman.id);
+
+    expect(await missesOf(loman.id)).toEqual([["llm-yes", { kind: "unresearched" }]]);
   });
 });

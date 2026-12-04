@@ -28,6 +28,7 @@ import { industryStep, matchIndustries } from "../src/industry/match";
 import { leadIndustries } from "../src/industry/read";
 import { STARTER_ANCHORS, seedAnchors } from "../src/industry/seed";
 import { type IssueRecorder, issueRecorder } from "../src/issues/record";
+import type { AfterCommit } from "../src/jobs/after-commit";
 import { ensureLead } from "../src/leads/lifecycle";
 import { sweepSettledFits } from "../src/qualify/sweep";
 import { requestReevaluation } from "../src/reevaluation/mark";
@@ -223,7 +224,7 @@ describe("matching", () => {
   test("an industry step that throws records an Issue and the pass still settles", async () => {
     const loman = await createCompany("loman.example");
     await db.transaction((tx) => requestReevaluation(tx, loman.id, t));
-    const committed: (() => Promise<void> | void)[] = [];
+    const committed: AfterCommit[] = [];
     const faulty = {
       ...PASS_STEPS,
       industries: async () => {
@@ -241,7 +242,7 @@ describe("matching", () => {
         faulty,
       );
     });
-    for (const work of committed) await work();
+    for (const work of committed) await work(db);
 
     expect(await db.select().from(issues)).toMatchObject([
       { kind: "merge_failed", detail: { companyId: loman.id, merge: "industries" }, count: 1 },

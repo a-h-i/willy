@@ -327,7 +327,7 @@ async function refreshFlow(
     const ctx: ApplyContext = { logger, issues, afterCommit: (fn) => committed.push(fn) };
     try {
       const outcome = await queueOne(db, def, id, now, ctx);
-      await runAfterCommit(committed, logger);
+      await runAfterCommit(committed, logger, db);
       counts[outcome]++;
       logger.debug({ flow, companyId: id, outcome }, "prospect refreshed");
     } catch (err) {

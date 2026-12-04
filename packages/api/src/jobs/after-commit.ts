@@ -1,7 +1,9 @@
 import type { Logger } from "@willy/shared/log";
+import type { Db } from "../db/client";
 import type { IssueRecorder } from "../issues/record";
 
-export type AfterCommit = () => void | Promise<void>;
+/** Work run after the commit, handed the database for any write of its own. */
+export type AfterCommit = (db: Db) => void | Promise<void>;
 
 export interface ApplyContext {
   logger: Logger;
@@ -10,11 +12,11 @@ export interface ApplyContext {
   afterCommit(fn: AfterCommit): void;
 }
 
-/** Runs the functions an applier registered, in order, logging any that throws. */
-export async function runAfterCommit(fns: AfterCommit[], logger: Logger): Promise<void> {
+/** Runs the functions an applier registered, in order, with the database, logging any that throws. */
+export async function runAfterCommit(fns: AfterCommit[], logger: Logger, db: Db): Promise<void> {
   for (const fn of fns) {
     try {
-      await fn();
+      await fn(db);
     } catch (err) {
       logger.error({ err }, "after-commit work failed");
     }

@@ -17,11 +17,12 @@ import type { Tx } from "../jobs/queue";
 import { isProspect } from "../leads/prospect";
 import { touch } from "../live/touch";
 import { reconcileFlags } from "../qualify/reflag";
+import { mergeTraits } from "../research/traits";
 import { evaluateCompany } from "../rules/evaluate";
 
 /** The parts of a pass that tests replace. */
 export interface PassSteps {
-  /** Merges the company's landed facts and posts results, its contacts and its cloud matches into its signals. */
+  /** Merges the company's landed facts, traits and posts results, its contacts and its cloud matches into its signals. */
   merge(this: PassSteps, tx: Tx, companyId: string, now: Date, ctx: ApplyContext): Promise<void>;
   /** Rewrites the company's cloud signals from its addresses. */
   cloud: typeof mergeCloud;
@@ -35,7 +36,7 @@ export interface PassSteps {
 
 const MERGE_FAILED: FlowIssueKind = "merge_failed";
 
-/** Merges facts, then posts with their stamp at the newest posts landing, then contacts from the merged facts (its error stripped to the cause's message, so no query values are logged), then the cloud matches through `cloud`, then the keywords through `keywords`, then the site's name through `name`, each in its own savepoint; a failing merge records one Issue and the pass goes on. */
+/** Merges facts, then traits read from the current brief, then posts with their stamp at the newest posts landing, then contacts from the merged facts (its error stripped to the cause's message, so no query values are logged), then the cloud matches through `cloud`, then the keywords through `keywords`, then the site's name through `name`, each in its own savepoint; a failing merge records one Issue and the pass goes on. */
 export const PASS_STEPS: PassSteps = {
   async merge(tx, companyId, now, ctx) {
     const [company] = await tx
@@ -50,6 +51,16 @@ export const PASS_STEPS: PassSteps = {
       { domain, merge: "facts" },
       async (sp, spCtx) => {
         await mergeFacts(sp, company, now, spCtx);
+      },
+      MERGE_FAILED,
+    );
+    await followUp(
+      tx,
+      ctx,
+      { domain, merge: "traits" },
+      async (sp) => {
+        const outcome = await mergeTraits(sp, company.id, now);
+        ctx.logger.debug({ companyId, outcome }, "traits merged");
       },
       MERGE_FAILED,
     );

@@ -5,6 +5,7 @@ import { applyStep } from "../flows/steps";
 import { applyEmbedTexts } from "../industry/embeds";
 import { applyQualifyFit } from "../qualify/applier";
 import { applyResearch } from "../research/apply";
+import { applyTraits } from "../research/traits";
 import type { ApplyContext } from "./after-commit";
 import type { Tx } from "./queue";
 
@@ -44,6 +45,7 @@ export const appliers: Record<JobType, Applier> = {
   web_search: applyStep,
   llm_extract: applyStep,
   research: applyResearch,
+  traits: applyTraits,
   feed_fetch: applyStep,
   hn_search: applyStep,
   cloud_ranges: applyCloudRanges,
