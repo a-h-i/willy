@@ -146,9 +146,13 @@ async function prospect(domain = "loman.example", opts = { facts: true, evaluate
 const researchOn = (model: { provider: "deepseek"; model: string } = MODEL) =>
   putLlmSettings(db, { research: model }, at(-3 * HOUR_MS));
 
-/** A worker session offering the research model's search at `now`. */
+/** A worker session offering `capability`. */
 const offer = (now: Date, capability = SEARCH) =>
-  sessionFor(db, workerId, [capability as never], { now });
+  sessionFor(db, workerId, [capability] as never, { now });
+
+/** A worker session offering the research search and the traits model's plain capability. */
+const offerWithTraits = (now: Date) =>
+  sessionFor(db, workerId, [SEARCH, TRAITS_CAPS[0]] as never, { now });
 
 const sweep = (now: Date) => sweepSettledFits(db, now);
 
@@ -552,11 +556,16 @@ describe("retargeting research on a settings change", () => {
     await service();
     await prospect();
     await researchOn();
-    await offer(t);
+    await offerWithTraits(t);
     await sweep(t);
     await landResearch(at(MINUTE_MS));
 
-    await offer(at(2 * MINUTE_MS), "llm:deepseek:deepseek-pro:search");
+    await sessionFor(
+      db,
+      workerId,
+      ["llm:deepseek:deepseek-pro:search", "llm:deepseek:deepseek-pro"],
+      { now: at(2 * MINUTE_MS) },
+    );
     await putLlmSettings(
       db,
       { research: { provider: "deepseek", model: "deepseek-pro" } },
@@ -567,6 +576,52 @@ describe("retargeting research on a settings change", () => {
     expect(moved?.requires).not.toContain("llm:deepseek:deepseek-flash");
 
     await putLlmSettings(db, { research: null }, at(3 * MINUTE_MS));
+    expect(await jobsOf("traits")).toMatchObject([{ status: "done", result: null }]);
+  });
+
+  test("changing the traits model points queued traits at it when offered, ends them when not", async () => {
+    await service();
+    await prospect();
+    await researchOn();
+    await offerWithTraits(t);
+    await sweep(t);
+    await landResearch(at(MINUTE_MS));
+
+    await offer(at(2 * MINUTE_MS), "llm:anthropic:claude-haiku-5-5");
+    await putLlmSettings(
+      db,
+      { traits: { provider: "anthropic", model: "claude-haiku-5-5" } },
+      at(2 * MINUTE_MS),
+    );
+    const [moved] = await jobsOf("traits");
+    expect(moved?.status).toBe("queued");
+    expect(moved?.requires).toContain("llm:anthropic:claude-haiku-5-5");
+    expect(moved?.requires).not.toContain("llm:deepseek:deepseek-flash");
+    expect(JOBS.traits.payload.parse(moved?.payload).model.provider).toBe("anthropic");
+
+    await putLlmSettings(
+      db,
+      { traits: { provider: "anthropic", model: "claude-sonnet-5-5" } },
+      at(3 * MINUTE_MS),
+    );
+    expect(await jobsOf("traits")).toMatchObject([{ status: "done", result: null }]);
+  });
+
+  test("clearing research ends queued traits even with a traits model set", async () => {
+    await service();
+    await prospect();
+    await researchOn();
+    await offer(t);
+    await sweep(t);
+    await putLlmSettings(
+      db,
+      { traits: { provider: "anthropic", model: "claude-haiku-5-5" } },
+      at(10_000),
+    );
+    await landResearch(at(MINUTE_MS));
+    expect(await jobsOf("traits")).toMatchObject([{ status: "queued" }]);
+
+    await putLlmSettings(db, { research: null }, at(2 * MINUTE_MS));
     expect(await jobsOf("traits")).toMatchObject([{ status: "done", result: null }]);
   });
 

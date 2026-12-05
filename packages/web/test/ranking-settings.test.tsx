@@ -472,6 +472,115 @@ describe("ranking settings", () => {
     });
   });
 
+  const RESEARCH_SAVED = { provider: "deepseek", model: "deepseek-flash" };
+  const withResearch = (fake: ReturnType<typeof fakeClient>, extra = {}) => {
+    fake.settings.llm.$get = mock(async () =>
+      reply(200, { ...LLM, research: RESEARCH_SAVED, ...extra }),
+    );
+  };
+
+  test("the traits model shows Same as research when unset and lists every offered model, not only searching ones", async () => {
+    const fake = fakeClient();
+    withResearch(fake);
+    renderWithClient(<RankingSection />, fake);
+
+    await formReady("Traits model setting", "Traits model");
+    const traits = modelSelect("Traits model setting", "Traits model");
+    expect(optionTexts(traits)).toEqual([
+      "Same as research",
+      "qwen3:32b · Ollama",
+      "gemini-3.5-flash-lite · Gemini",
+      "deepseek-flash · DeepSeek",
+    ]);
+    expect(selectedText(traits)).toBe("Same as research");
+    expect(traits.disabled).toBe(false);
+  });
+
+  test("picking a traits model saves provider and model; Same as research saves traits null", async () => {
+    const fake = fakeClient();
+    withResearch(fake);
+    renderWithClient(<RankingSection />, fake);
+    const user = userEvent.setup();
+
+    await formReady("Traits model setting", "Traits model");
+    await user.selectOptions(
+      modelSelect("Traits model setting", "Traits model"),
+      "gemini-3.5-flash-lite · Gemini",
+    );
+    await user.click(screen.getByRole("button", { name: "Save traits model" }));
+    await waitFor(() => expect(fake.settings.llm.$put).toHaveBeenCalledTimes(1));
+    expect(fake.settings.llm.$put).toHaveBeenLastCalledWith({
+      json: { traits: { provider: "gemini", model: "gemini-3.5-flash-lite" } },
+    });
+
+    await user.selectOptions(
+      modelSelect("Traits model setting", "Traits model"),
+      "Same as research",
+    );
+    await user.click(screen.getByRole("button", { name: "Save traits model" }));
+    await waitFor(() => expect(fake.settings.llm.$put).toHaveBeenCalledTimes(2));
+    expect(fake.settings.llm.$put).toHaveBeenLastCalledWith({ json: { traits: null } });
+  });
+
+  test("with research None the traits select shows None and is disabled", async () => {
+    renderWithClient(<RankingSection />, fakeClient());
+
+    await formReady("Traits model setting", "Traits model");
+    const traits = modelSelect("Traits model setting", "Traits model");
+    await waitFor(() => expect(traits.disabled).toBe(true));
+    expect(selectedText(traits)).toBe("None");
+  });
+
+  test("a refused traits model shows the API's issue on its field", async () => {
+    const fake = fakeClient();
+    withResearch(fake);
+    fake.settings.llm.$put = mock(async () =>
+      reply(400, {
+        error: "invalid_request",
+        issues: [{ path: ["traits"], message: "A traits model needs a research model" }],
+      }),
+    );
+    renderWithClient(<RankingSection />, fake);
+    const user = userEvent.setup();
+
+    await formReady("Traits model setting", "Traits model");
+    await user.selectOptions(
+      modelSelect("Traits model setting", "Traits model"),
+      "gemini-3.5-flash-lite · Gemini",
+    );
+    await user.click(screen.getByRole("button", { name: "Save traits model" }));
+
+    expect(await screen.findByText("A traits model needs a research model")).toBeTruthy();
+    const traits = modelSelect("Traits model setting", "Traits model");
+    expect(traits.getAttribute("aria-invalid")).toBe("true");
+    expect(described(traits)).toContain("A traits model needs a research model");
+  });
+
+  test("each model section states its rule beside its input", async () => {
+    renderWithClient(<RankingSection />, fakeClient());
+    await formReady("Research model setting", "Research model", "deepseek-flash · DeepSeek");
+    await formReady("Traits model setting", "Traits model");
+
+    const section = (title: string) =>
+      within(screen.getByRole("heading", { name: title }).closest("section") as HTMLElement);
+    const any = "Any offered model; there is no None.";
+    expect(section("Qualify LLM task").getByText(any)).toBeTruthy();
+    expect(section("Facts model").getByText(any)).toBeTruthy();
+    expect(
+      section("Remote facts model").getByText(/None leaves the search results to the facts model/),
+    ).toBeTruthy();
+    expect(
+      section("Research model").getByText(
+        "Lists only models that search the web. None turns research off, clears the Traits model and turns traits off.",
+      ),
+    ).toBeTruthy();
+    expect(
+      section("Traits model").getByText(
+        "Any offered model. Same as research runs traits on the Research model. Setting Research to None clears the Traits model, and it cannot be set while Research is None.",
+      ),
+    ).toBeTruthy();
+  });
+
   test("when the models fail to load the saved model stays selected and the form says so", async () => {
     const fake = fakeClient();
     fake.settings.llm.models.$get = mock(async () => reply(500, {}));

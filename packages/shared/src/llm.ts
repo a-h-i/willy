@@ -68,6 +68,13 @@ export const ResearchModelSettingSchema = z.object({
 });
 export type ResearchModelSetting = z.infer<typeof ResearchModelSettingSchema>;
 
+/** The model that reads a research brief into traits; unset means the research model. */
+export const TraitsModelSettingSchema = z.object({
+  provider: LlmProviderNameSchema,
+  model: z.string().min(1).max(200),
+});
+export type TraitsModelSetting = z.infer<typeof TraitsModelSettingSchema>;
+
 const DEFAULT_FACTS_REMOTE: FactsRemoteSetting = {
   provider: "gemini",
   model: "gemini-3.5-flash-lite",
@@ -78,15 +85,17 @@ export const LlmSettingsSchema = z.object({
   facts: FactsModelSettingSchema.optional(),
   factsRemote: FactsRemoteSettingSchema.nullable().default(DEFAULT_FACTS_REMOTE),
   research: ResearchModelSettingSchema.nullable().default(null),
+  traits: TraitsModelSettingSchema.optional(),
 });
 export type LlmSettings = z.infer<typeof LlmSettingsSchema>;
 
-/** A change to the LLM settings: the keys present replace the stored ones, `factsRemote: null` or `research: null` unsets it. */
+/** A change to the LLM settings: the keys present replace the stored ones, `factsRemote: null`, `research: null` or `traits: null` unsets it. */
 export const LlmSettingsPatchSchema = z.object({
   qualify: LlmTaskSettingSchema.optional(),
   facts: FactsModelSettingSchema.optional(),
   factsRemote: FactsRemoteSettingSchema.nullable().optional(),
   research: ResearchModelSettingSchema.nullable().optional(),
+  traits: TraitsModelSettingSchema.nullable().optional(),
 });
 export type LlmSettingsPatch = z.infer<typeof LlmSettingsPatchSchema>;
 
@@ -126,12 +135,15 @@ export function researchRequirement(setting: ResearchModelSetting): Capability |
   return CapabilitySchema.safeParse(searching).success ? searching : null;
 }
 
-/** The model traits run on: the research model, null when research is off. */
+/** The model traits run on: the traits setting, else the research model; null when research is off. */
 export function traitsModel(
-  settings: Pick<LlmSettings, "research">,
+  settings: Pick<LlmSettings, "research" | "traits">,
 ): { provider: LlmProviderName; model: string } | null {
-  const { research } = settings;
-  return research === null ? null : { provider: research.provider, model: research.model };
+  const { research, traits } = settings;
+  const model = traits ?? research;
+  return research === null || model === null || model === undefined
+    ? null
+    : { provider: model.provider, model: model.model };
 }
 
 /** A model a live worker session offers; `search` when one also offers it with web search. */

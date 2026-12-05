@@ -252,6 +252,64 @@ describe("settings routes", () => {
     expect((await llm()).research).toBeNull();
   });
 
+  test("a traits model is saved, read back, and null returns it to unset", async () => {
+    const research = { provider: "deepseek" as const, model: "deepseek-flash" };
+    const traits = { provider: "anthropic" as const, model: "claude-haiku-5-5" };
+    expect((await send("PUT", "/settings/llm", { research })).status).toBe(200);
+    expect("traits" in (await llm())).toBe(false);
+
+    const saved = await send("PUT", "/settings/llm", { traits });
+    expect(saved.status).toBe(200);
+    expect(((await saved.json()) as ResolvedLlmSettings).traits).toEqual(traits);
+    expect((await llm()).traits).toEqual(traits);
+
+    const cleared = await send("PUT", "/settings/llm", { traits: null });
+    expect(cleared.status).toBe(200);
+    expect("traits" in ((await cleared.json()) as object)).toBe(false);
+    expect("traits" in (await llm())).toBe(false);
+
+    const bad = await send("PUT", "/settings/llm", {
+      traits: { provider: "gemini", model: "Bad Model!" },
+    });
+    expect(bad.status).toBe(400);
+    expect(((await bad.json()) as { error: string }).error).toBe("invalid_model");
+  });
+
+  test("a traits model with research None is refused under traits and nothing changes", async () => {
+    const traits = { provider: "anthropic" as const, model: "claude-haiku-5-5" };
+    const before = await llm();
+    const refused = await send("PUT", "/settings/llm", { traits });
+    expect(refused.status).toBe(400);
+    const body = (await refused.json()) as {
+      error: string;
+      issues: { path: string[]; message: string }[];
+    };
+    expect(body.error).toBe("invalid_request");
+    expect(body.issues.map((i) => i.path)).toEqual([["traits"]]);
+    expect(await llm()).toEqual(before);
+
+    const research = { provider: "deepseek" as const, model: "deepseek-flash" };
+    const both = await send("PUT", "/settings/llm", { research: null, traits });
+    expect(both.status).toBe(400);
+    expect(await llm()).toEqual(before);
+    expect((await send("PUT", "/settings/llm", { research, traits })).status).toBe(200);
+  });
+
+  test("clearing research also clears the traits model", async () => {
+    const research = { provider: "deepseek" as const, model: "deepseek-flash" };
+    const traits = { provider: "anthropic" as const, model: "claude-haiku-5-5" };
+    await send("PUT", "/settings/llm", { research, traits });
+    expect((await llm()).traits).toEqual(traits);
+
+    const cleared = await send("PUT", "/settings/llm", { research: null });
+    expect(cleared.status).toBe(200);
+    expect((await llm()).research).toBeNull();
+    expect("traits" in (await llm())).toBe(false);
+
+    await send("PUT", "/settings/llm", { research });
+    expect("traits" in (await llm())).toBe(false);
+  });
+
   test("an Anthropic or DeepSeek research model is saved; an OpenAI-compatible one is refused with invalid_model", async () => {
     for (const research of [
       { provider: "anthropic" as const, model: "claude-sonnet-5-5" },

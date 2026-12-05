@@ -121,6 +121,20 @@ const mergeSeq = async (companyId: string) =>
   (await db.select().from(companies).where(eq(companies.id, companyId)))[0]?.mergeSeq ?? 0;
 
 describe("traits", () => {
+  test("a research landing queues traits on the traits model, not the research model", async () => {
+    await putLlmSettings(db, { traits: { provider: "anthropic", model: "claude-haiku-5-5" } }, t);
+    const { company } = await world();
+
+    await landResearch(company, t);
+
+    const [job] = await db.select().from(jobs).where(eq(jobs.type, "traits"));
+    expect(job?.requires).toContain("llm:anthropic:claude-haiku-5-5");
+    expect(job?.requires).not.toContain("llm:deepseek:deepseek-flash");
+    const payload = JOBS.traits.payload.parse(job?.payload);
+    expect(payload.model.provider).toBe("anthropic");
+    expect(payload.model.model).toBe("claude-haiku-5-5");
+  });
+
   test("a research landing queues traits on the research setting's model with thinking off", async () => {
     const { company } = await world();
 

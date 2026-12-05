@@ -10,6 +10,7 @@ import {
   type OfferedModel,
   ResearchModelSettingSchema,
   type ResolvedLlmSettings,
+  TraitsModelSettingSchema,
 } from "@willy/shared";
 import { type SubmitEvent, useState } from "react";
 import { guarded, unwrap } from "../../api";
@@ -70,6 +71,11 @@ interface ModelChoiceValue {
 }
 
 const NONE = "";
+const ANY_MODEL_RULE = "Any offered model; there is no None.";
+const RESEARCH_RULE =
+  "Lists only models that search the web. None turns research off, clears the Traits model and turns traits off.";
+const TRAITS_RULE =
+  "Any offered model. Same as research runs traits on the Research model. Setting Research to None clears the Traits model, and it cannot be set while Research is None.";
 const KEY_SEPARATOR = "\u0000";
 
 const keyOf = (m: ModelChoiceValue) => `${m.provider}${KEY_SEPARATOR}${m.model}`;
@@ -85,14 +91,20 @@ function ModelSelect({
   value,
   onChange,
   optional,
+  emptyLabel = "None",
+  disabled,
   searchOnly,
+  help,
   error,
 }: {
   label: string;
   value: ModelChoiceValue | null;
   onChange: (value: ModelChoiceValue | null) => void;
   optional?: boolean;
+  emptyLabel?: string;
+  disabled?: boolean;
   searchOnly?: boolean;
+  help?: string;
   error?: string;
 }) {
   const models = useOfferedModels();
@@ -106,14 +118,15 @@ function ModelSelect({
     entries.push({ choice: value, text: `${labelOf(value)}${gone}` });
   }
   return (
-    <Field label={label} error={error}>
+    <Field label={label} help={help} error={error}>
       <Select
+        disabled={disabled}
         value={value ? keyOf(match ?? value) : NONE}
         onChange={(e) =>
           onChange(entries.find((o) => keyOf(o.choice) === e.target.value)?.choice ?? null)
         }
       >
-        {optional && <option value={NONE}>None</option>}
+        {optional && <option value={NONE}>{emptyLabel}</option>}
         {entries.map((o) => (
           <option key={keyOf(o.choice)} value={keyOf(o.choice)}>
             {o.text}
@@ -134,7 +147,7 @@ function ModelsLoadError() {
   );
 }
 
-/** The qualify task's model and guidance fragment, and the facts model. */
+/** The qualify task's model and guidance fragment, and the facts, remote facts, research and traits models. */
 export function LlmTaskForm({ markUnsaved }: { markUnsaved?: (form: string) => UnsavedReporter }) {
   const llm = useLlmSettings();
   const waiting = useWaitingFits();
@@ -173,13 +186,22 @@ export function LlmTaskForm({ markUnsaved }: { markUnsaved?: (form: string) => U
       </Section>
       <Section
         title="Research model"
-        caption="A searching model that researches a company on the web. None turns research off."
+        caption="A searching model that researches a company on the web."
       >
         {llm.data && (
           <ResearchFields
             key={`${llm.data.research?.provider ?? ""}:${llm.data.research?.model ?? ""}`}
             initial={llm.data}
             onUnsavedChange={markUnsaved?.("research")}
+          />
+        )}
+      </Section>
+      <Section title="Traits model" caption="The model that reads a research brief into traits.">
+        {llm.data && (
+          <TraitsFields
+            key={`${llm.data.research?.provider ?? ""}:${llm.data.research?.model ?? ""}:${llm.data.traits?.provider ?? ""}:${llm.data.traits?.model ?? ""}`}
+            initial={llm.data}
+            onUnsavedChange={markUnsaved?.("traits")}
           />
         )}
       </Section>
@@ -265,6 +287,7 @@ function LlmTaskFields({
         label="Model"
         value={choice}
         onChange={(v) => v && setChoice(v)}
+        help={ANY_MODEL_RULE}
         error={problems.fields["qualify.model"]}
       />
       <Field
@@ -334,6 +357,7 @@ function FactsModelFields({
         label="Facts model"
         value={choice}
         onChange={(v) => v && setChoice(v)}
+        help={ANY_MODEL_RULE}
         error={problems.fields["facts.model"]}
       />
       <FormErrors lines={problems.lines} attempt={problems.attempt} />
@@ -455,11 +479,75 @@ function ResearchFields({
         onChange={setChoice}
         optional
         searchOnly
+        help={RESEARCH_RULE}
         error={problems.fields["research.model"]}
       />
       <FormErrors lines={problems.lines} attempt={problems.attempt} />
       <FormActions status={saved}>
         <Button type="submit">Save research model</Button>
+      </FormActions>
+    </Form>
+  );
+}
+
+function TraitsFields({
+  initial,
+  onUnsavedChange,
+}: {
+  initial: ResolvedLlmSettings;
+  onUnsavedChange?: UnsavedReporter;
+}) {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  const researchOff = !initial.research;
+  const [choice, setChoice] = useState<ModelChoiceValue | null>(initial.traits ?? null);
+  const problems = useProblems(["traits"]);
+  const [saved, setSaved] = useState<string>();
+  const { markSaved } = useUnsaved(choice, onUnsavedChange);
+
+  const save = (e: SubmitEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    return guarded(
+      async () => {
+        setSaved(undefined);
+        const parsed = choice ? TraitsModelSettingSchema.safeParse(choice) : null;
+        const invalid = () => problems.fieldError("traits", "That is not a valid model name.");
+        if (parsed && !parsed.success) return invalid();
+        const res = await client.settings.llm.$put({
+          json: { traits: parsed ? parsed.data : null },
+        });
+        if (!res.ok) {
+          const body = res.status === 400 ? ((await res.json()) as LlmRejection) : null;
+          if (body?.error === "invalid_model") return invalid();
+          if (body?.issues?.length) return problems.issues(body.issues);
+          return problems.reject("Could not save the traits model.");
+        }
+        problems.clear();
+        setSaved("Saved");
+        markSaved();
+        await queryClient.invalidateQueries({ queryKey: ["settings", "llm"] });
+      },
+      (msg) => problems.reject(msg),
+    );
+  };
+
+  return (
+    <Form aria-label="Traits model setting" onSubmit={save}>
+      <ModelSelect
+        label="Traits model"
+        value={researchOff ? null : choice}
+        onChange={setChoice}
+        optional
+        emptyLabel={researchOff ? "None" : "Same as research"}
+        disabled={researchOff}
+        help={TRAITS_RULE}
+        error={problems.fields.traits}
+      />
+      <FormErrors lines={problems.lines} attempt={problems.attempt} />
+      <FormActions status={saved}>
+        <Button type="submit" disabled={researchOff}>
+          Save traits model
+        </Button>
       </FormActions>
     </Form>
   );

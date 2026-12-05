@@ -11,6 +11,7 @@ import {
   RankingWeightsSchema,
   type ResolvedLlmSettings,
   researchRequirement,
+  traitsModel,
 } from "@willy/shared";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
@@ -118,26 +119,21 @@ const queuedOfType = (type: "research" | "traits", capability: string | null) =>
     capability === null ? undefined : sql`NOT (${capability} = ANY(${jobs.requires}))`,
   );
 
-/** Points queued research at the research model's search and queued traits at the model itself when a worker offered it within the last day; otherwise ends queued research as a `no_worker` skip, and with research off with no row, and ends queued traits. */
+/** Retargets queued research and traits to their models when a worker offered them within the day, else ends them. */
 export async function retargetResearch(tx: Tx, now: Date): Promise<void> {
-  const { research } = await getLlmSettings(tx);
-  const search = research && researchRequirement(research);
-  const plain = research && modelRequirement(research.provider, research.model);
+  const settings = await getLlmSettings(tx);
+  const { research } = settings;
+  const end = { status: "done" as const, result: null, updatedAt: now };
   let changed = 0;
-  if (research && search && plain && (await offeredWithinDay(tx, search, now))) {
-    for (const [type, capability] of [
-      ["research", search],
-      ["traits", plain],
-    ] as const) {
-      const rows = await tx
-        .update(jobs)
-        .set(retarget(capability, research))
-        .where(queuedOfType(type, capability))
-        .returning({ id: jobs.id });
-      changed += rows.length;
-    }
+  const search = research && researchRequirement(research);
+  if (research && search && (await offeredWithinDay(tx, search, now))) {
+    const rows = await tx
+      .update(jobs)
+      .set(retarget(search, research))
+      .where(queuedOfType("research", search))
+      .returning({ id: jobs.id });
+    changed += rows.length;
   } else {
-    const end = { status: "done" as const, result: null, updatedAt: now };
     const ended = await tx
       .update(jobs)
       .set(end)
@@ -148,23 +144,37 @@ export async function retargetResearch(tx: Tx, now: Date): Promise<void> {
         if (companyId !== null) await recordSkip(tx, companyId, "no_worker", research, now);
       }
     }
-    const traits = await tx
+    changed += ended.length;
+  }
+  const traits = traitsModel(settings);
+  const plain = traits && modelRequirement(traits.provider, traits.model);
+  if (traits && plain && (await offeredWithinDay(tx, plain, now))) {
+    const rows = await tx
+      .update(jobs)
+      .set(retarget(plain, traits))
+      .where(queuedOfType("traits", plain))
+      .returning({ id: jobs.id });
+    changed += rows.length;
+  } else {
+    const rows = await tx
       .update(jobs)
       .set(end)
       .where(queuedOfType("traits", null))
       .returning({ id: jobs.id });
-    changed += ended.length + traits.length;
-    if (changed > 0) touch(tx, { kind: "pipelines" });
+    changed += rows.length;
   }
-  if (changed > 0) touch(tx, { kind: "queue" });
+  if (changed > 0) {
+    touch(tx, { kind: "pipelines" });
+    touch(tx, { kind: "queue" });
+  }
 }
 
-/** Merges the patch's top-level keys into the stored LLM settings under the row lock, keeping an unset facts model when qualify leaves Ollama; returns the result. */
+/** Merges the patch into the stored LLM settings under the row lock; research null drops traits, and traits without research is refused. */
 export async function putLlmSettings(
   db: DbOrTx,
   patch: LlmSettingsPatch,
   now = new Date(),
-): Promise<ResolvedLlmSettings> {
+): Promise<ResolvedLlmSettings | { refused: "traits_need_research" }> {
   return db.transaction(async (tx) => {
     await tx
       .insert(settings)
@@ -179,7 +189,14 @@ export async function putLlmSettings(
     const keepFacts =
       stored.facts === undefined && patch.qualify && patch.qualify.provider !== "ollama";
     const facts = keepFacts ? { facts: resolveLlm(stored).facts } : {};
-    const merged = LlmSettingsSchema.parse({ ...stored, ...facts, ...patch });
+    const { traits: _, ...rest } = { ...stored, ...facts, ...patch };
+    const research = rest.research ?? null;
+    if (patch.traits && research === null) return { refused: "traits_need_research" as const };
+    const traits = patch.traits === undefined ? stored.traits : patch.traits;
+    const merged = LlmSettingsSchema.parse({
+      ...rest,
+      ...(research === null || traits == null ? {} : { traits }),
+    });
     await write(tx, LLM_TASKS, merged);
     await retargetFactsSteps(tx, now);
     await retargetResearch(tx, now);

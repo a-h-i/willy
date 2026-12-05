@@ -1,4 +1,4 @@
-import { createRoute, type z } from "@hono/zod-openapi";
+import { createRoute, z } from "@hono/zod-openapi";
 import {
   JOBS,
   LeadSettingsPatchSchema,
@@ -19,7 +19,7 @@ import {
 import { and, count, eq, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { jobs, workerSessions, workers } from "../db/schema";
-import { ErrorSchema, invalidRequestResponse, newRouter } from "../http";
+import { ErrorSchema, InvalidRequestSchema, invalidRequestResponse, newRouter } from "../http";
 import { llmResolver } from "../llm/resolve";
 import { liveSession } from "../workers/live";
 import {
@@ -71,7 +71,10 @@ const putLlmRoute = createRoute({
       "Saved, merged into the stored settings; applies from the next lease",
       ResolvedLlmSettingsSchema,
     ),
-    400: json("Invalid request or not a valid model name", ErrorSchema),
+    400: json(
+      "Invalid request, not a valid model name, or a traits model without research",
+      z.union([ErrorSchema, InvalidRequestSchema]),
+    ),
   },
 });
 
@@ -176,13 +179,23 @@ export function settingsRoutes(db: Db, now: () => Date = () => new Date()) {
 
     .openapi(putLlmRoute, async (c) => {
       const patch = c.req.valid("json");
-      const models = [patch.qualify, patch.facts, patch.factsRemote].filter((m) => m != null);
+      const models = [patch.qualify, patch.facts, patch.factsRemote, patch.traits].filter(
+        (m) => m != null,
+      );
       const researchInvalid =
         patch.research != null && researchRequirement(patch.research) === null;
       if (researchInvalid || models.some((m) => modelRequirement(m.provider, m.model) === null)) {
         return c.json({ error: "invalid_model" }, 400);
       }
-      return c.json(await putLlmSettings(db, patch, now()), 200);
+      const saved = await putLlmSettings(db, patch, now());
+      if ("refused" in saved) {
+        const message = "A traits model needs a research model";
+        return c.json(
+          { error: "invalid_request" as const, issues: [{ path: ["traits"], message }] },
+          400,
+        );
+      }
+      return c.json(saved, 200);
     })
 
     .openapi(getLeadsRoute, async (c) => c.json(await getLeadSettings(db), 200))
