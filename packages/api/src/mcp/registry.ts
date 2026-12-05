@@ -5,6 +5,7 @@ import { saveContacts } from "./tools/contacts";
 import { getLeadContext } from "./tools/context";
 import { getDrafts } from "./tools/drafts";
 import { saveDrafts } from "./tools/drafts-write";
+import { getFull } from "./tools/full";
 import { getLeadBrief, getReadyLeads } from "./tools/leads";
 import { getOffer, getServiceDetails } from "./tools/offer";
 import {
@@ -21,6 +22,7 @@ export const TOOLS: McpTool[] = [
   getReadyLeads,
   getLeadBrief,
   getLeadContext,
+  getFull,
   getDrafts,
   getOffer,
   getServiceDetails,

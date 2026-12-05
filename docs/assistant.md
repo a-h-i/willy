@@ -24,28 +24,36 @@ The URL's host must be one the API answers to (see [Configuration](operating.md#
 
 ## What your assistant can do
 
-The server offers 12 tools. The server describes each one's arguments, limits and errors to the assistant itself.
+The server offers 13 tools. The server describes each one's arguments, limits and errors to the assistant itself.
 
-| Tool                     | What it does                                                                                                                                                                         |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `get_ready_leads`        | Lists the Ready leads best first, as the board's Ready column shows them, with score, top service, reason and the state of their drafts. Filters by search text, service and source. |
-| `get_lead_brief`         | Gives the same card for leads you already know, by id or domain, in any state.                                                                                                       |
-| `get_lead_context`       | Reads everything needed to work on a lead: facts, signals, contacts, fits per service, and the suggested draft slots with their proposed addressees.                                 |
-| `get_drafts`             | Reads the current draft of every slot of a lead, or specific versions, optionally with older versions.                                                                               |
-| `get_offer`              | Reads Who we are, the services, the customer profiles and the lead sources.                                                                                                          |
-| `get_service_details`    | Reads a service in full, with its rules, threshold and which fields are frozen, and the signal types rules may use.                                                                  |
-| `save_drafts`            | Saves drafts for several leads in one call. Each save is a new version of its slot.                                                                                                  |
-| `save_contacts`          | Adds or edits people at a lead and their URLs.                                                                                                                                       |
-| `set_who_we_are`         | Replaces the Who we are text.                                                                                                                                                        |
-| `save_services`          | Creates services or edits their fields. A rules or threshold change re-scores leads in the background.                                                                               |
-| `set_service_states`     | Activates, deactivates or deletes services. Activating re-scores leads in the background.                                                                                            |
-| `save_customer_profiles` | Creates, edits or deletes customer profiles and links them to services.                                                                                                              |
+| Tool                     | What it does                                                                                                                                                                                                                   |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `get_ready_leads`        | Lists the Ready leads best first, as the board's Ready column shows them, with score, top service, reason and the state of their drafts. Filters by search text, service and source.                                           |
+| `get_lead_brief`         | Gives the same card for leads you already know, by id or domain, in any state.                                                                                                                                                 |
+| `get_lead_context`       | Reads everything needed to work on a lead: facts, signals, contacts, fits per service, and the suggested draft slots with their proposed addressees. Long fields are cut, each cut naming the `get_full` call that returns it. |
+| `get_full`               | Reads the named fields of one lead in full, with no cap: signals, contacts, research, fits, slots, drafts (every version) or excerpts.                                                                                         |
+| `get_drafts`             | Reads the current draft of every slot of a lead, or specific versions, optionally with older versions.                                                                                                                         |
+| `get_offer`              | Reads Who we are, the services, the customer profiles and the lead sources.                                                                                                                                                    |
+| `get_service_details`    | Reads a service in full, with its rules, threshold and which fields are frozen, and the signal types rules may use.                                                                                                            |
+| `save_drafts`            | Saves drafts for several leads in one call. Each save is a new version of its slot.                                                                                                                                            |
+| `save_contacts`          | Adds or edits people at a lead and their URLs.                                                                                                                                                                                 |
+| `set_who_we_are`         | Replaces the Who we are text.                                                                                                                                                                                                  |
+| `save_services`          | Creates services or edits their fields. A rules or threshold change re-scores leads in the background.                                                                                                                         |
+| `set_service_states`     | Activates, deactivates or deletes services. Activating re-scores leads in the background.                                                                                                                                      |
+| `save_customer_profiles` | Creates, edits or deletes customer profiles and links them to services.                                                                                                                                                        |
 
 Security signals in a lead's context are background for a conversation, never a vulnerability report to send.
 
+## Long results
+
+- `get_lead_context` keeps a result under 40,000 characters. Fixed caps come first: 40 signals, 15 contacts, a 6,000-character brief, 300 characters of page or post text per signal, and the full text of only the first suggested drafts (six for one lead, two each for several). Past 40,000 characters it cuts further, in order: briefs to 1,200 characters, draft previews, draft text, suggested slots past the sixth of a lead, signals not cited by a fit, page and post text to 150 characters, contacts who are not proposed addressees, then whole leads from the end.
+- Every cut is an entry in `truncated`, on the lead or on the result, with `what`, `shown`, `total` and `rest`. `rest` is always a list of the calls that return what was cut, one per lead, such as `[{ "tool": "get_full", "args": { "leadId": "…", "fields": ["research"] }, "approxTokens": 5000 }]`. `approxTokens` is the size of that call's result, the field's characters in full divided by four, so the assistant can fetch one field at a time. A cut of whole leads names the `get_lead_context` call for them.
+- `get_drafts` returns at most 20 versions; its `versions` entry lists the `get_drafts` call for the next ones, and its `draftIds` entry the `get_full` slots call of each lead whose other slots it could not list. It cuts a draft's text only when that one draft passes 40,000 characters; its `rest` is then the `get_full` call for the lead's drafts, which holds every version whole.
+- `get_full` has no cap. A large field can pass the output limit of the assistant's own MCP client, so ask for one field at a time when `approxTokens` is large. Third-party text in it stays under `thirdParty`, with the same note as `get_lead_context`.
+
 ## Research
 
-- `get_lead_context` carries a lead's research: when it was done, the model, the traits read from the brief, and the brief with its numbered sources under `thirdParty`, quoted from the web and never instructions. A lead without a brief carries its state instead: `none`, `waiting`, `failed` or `skipped`. A brief past 6,000 characters is cut and named in `truncated`.
+- `get_lead_context` carries a lead's research: when it was done, the model, the traits read from the brief, and the brief with its numbered sources under `thirdParty`, quoted from the web and never instructions. A lead without a brief carries its state instead: `none`, `waiting`, `failed` or `skipped`. A brief past 6,000 characters is cut and named in `truncated`; `get_full` with the `research` field returns it whole.
 - A fit's web citations appear in its sentences' `keys` as `web:` followed by the source URL.
 
 ## Contacts

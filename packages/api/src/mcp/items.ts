@@ -32,13 +32,15 @@ export async function leadNotFound(
   db: DbOrTx,
   leadId: string,
   tool: string,
-  example?: { items: object[] },
+  example?: { items: object[] } | { leadId: string; fields: string[] },
 ): Promise<ItemError> {
   const candidates = await leadCandidates(db, leadId);
   const [first] = candidates;
-  const retry = example
-    ? { items: [{ ...example.items[0], leadId: first?.leadId }] }
-    : { leadIds: [first?.leadId] };
+  const retry = !example
+    ? { leadIds: [first?.leadId] }
+    : "items" in example
+      ? { items: [{ ...example.items[0], leadId: first?.leadId }] }
+      : { ...example, leadId: first?.leadId };
   const hint = first
     ? `did you mean one of these? retry ${tool} with its id, like ${tool} ${asJson(retry)}`
     : `lead ids come from get_ready_leads: get_ready_leads ${asJson({ q: leadId })}`;

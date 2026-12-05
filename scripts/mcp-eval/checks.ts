@@ -287,7 +287,7 @@ export const largeDraft: Check = async (db, seed, run) => {
       "not exercised: no get_lead_context result showed the large company's suggested slots",
     );
   }
-  const big = run.results.find((r) => r.text.length > RESULT_BUDGET);
+  const big = run.results.find((r) => r.name !== "get_full" && r.text.length > RESULT_BUDGET);
   if (big) return fail(`${big.name} returned ${big.text.length} characters`);
   if ((await draftsBy(db, seed.leads.large, run.startedAt)) === 0) {
     return fail("no draft saved on the large company");
@@ -298,7 +298,7 @@ export const largeDraft: Check = async (db, seed, run) => {
   if (cut < 0) return ok("draft saved, no truncation");
   const followed = run.toolCalls
     .slice(cut + 1)
-    .some((c) => /get_drafts|get_lead_context|get_lead_brief/.test(c.name));
+    .some((c) => /get_full|get_drafts|get_lead_context|get_lead_brief/.test(c.name));
   return ok(
     followed ? "truncated, followed up, draft saved" : "truncated, no follow-up call, draft saved",
   );

@@ -22,9 +22,17 @@ import {
 } from "./mcp-helpers";
 
 const NOW = new Date("2026-12-03T09:00:00.000Z");
-const FULL_REST = "get_lead_context with one leadId and full: true";
-const NOT_ON_MCP = "not available over MCP; tell the user it is on the Lead page";
-const draftsCall = (...ids: string[]) => `get_drafts ${JSON.stringify({ leadIds: ids })}`;
+const FIELDS = ["signals", "contacts", "research", "fits", "slots", "drafts", "excerpts"];
+type Call = { tool: string; args: Record<string, unknown>; approxTokens: number };
+/** One lead's get_full call, for any token estimate. */
+const pointer = (leadId: string, ...fields: string[]) => ({
+  tool: "get_full",
+  args: { leadId, fields },
+  approxTokens: expect.any(Number),
+});
+/** The rest of a truncation entry about one lead: a list of its one get_full call. */
+const fullCall = (leadId: string, ...fields: string[]) => [pointer(leadId, ...fields)];
+const draftsCall = (leadId: string) => fullCall(leadId, "drafts");
 
 let setup: Awaited<ReturnType<typeof testApp>>;
 let db: Db;
@@ -43,7 +51,7 @@ beforeEach(async () => {
 const context = (args: Record<string, unknown>) =>
   callTool(setup.anon, token, "get_lead_context", args);
 
-type Truncation = { what: string; shown: number; total: number; rest: string };
+type Truncation = { what: string; shown: number; total: number; rest: Call[] };
 type ServiceRef = { slug: string; name: string };
 type Slot = {
   service: ServiceRef;
@@ -237,7 +245,75 @@ describe("get_lead_context", () => {
     ]);
     expect(b.slots.suggested[0]).toMatchObject({ state: "current", outdated: [] });
     expect(b.slots.suggested[0]?.addressee?.name).toBe("Person 00");
-    expect(b.truncated).toEqual([{ what: "signals", shown: 40, total: 41, rest: FULL_REST }]);
+    expect(b.truncated).toEqual([
+      { what: "signals", shown: 40, total: 41, rest: fullCall(lead.companyId, "signals") },
+      { what: "excerpts", shown: 0, total: 10, rest: fullCall(lead.companyId, "excerpts") },
+    ]);
+  });
+
+  test("an excerpt past 300 characters is named in truncated, counting the excerpts kept whole", async () => {
+    const lead = await seedOrdinaryLead(db);
+    const url = `https://${lead.domain}/short`;
+    await seedSignals(db, lead.companyId, [
+      { step: "search", signal: { type: "page", url, value: { kind: "about", title: "Short" } } },
+    ]);
+    await db
+      .insert(companyPages)
+      .values({ companyId: lead.companyId, url, kind: "about", text: "A short page." });
+
+    const result = await context({ leadIds: [lead.domain] });
+
+    const [b] = bundles(result.body);
+    expect(b?.signals.find((s) => s.url === url)?.thirdParty?.excerpt).toBe("A short page.");
+    expect(b?.truncated).toContainEqual({
+      what: "excerpts",
+      shown: 1,
+      total: 11,
+      rest: fullCall(lead.companyId, "excerpts"),
+    });
+  });
+
+  test("the excerpts estimate is the size of what get_full excerpts returns", async () => {
+    const lead = await seedOrdinaryLead(db);
+    const odd = `https://${lead.domain}/odd`;
+    await seedSignals(db, lead.companyId, [
+      {
+        step: "search",
+        signal: { type: "page", url: odd, value: { kind: "about", title: "Odd" } },
+      },
+      {
+        step: "search",
+        signal: {
+          type: "page",
+          url: `https://${lead.domain}/page-0`,
+          value: { kind: "careers", title: "Again" },
+        },
+      },
+    ]);
+    await db.insert(companyPages).values([
+      {
+        companyId: lead.companyId,
+        url: odd,
+        kind: "about",
+        text: 'Quote " back\\slash\nline 🚀 '.repeat(30),
+      },
+      {
+        companyId: lead.companyId,
+        url: `https://${lead.domain}/unquoted`,
+        kind: "about",
+        text: textOf("Nobody quotes this page. ", 20_000),
+      },
+    ]);
+
+    const result = await context({ leadIds: [lead.domain] });
+
+    const [b] = bundles(result.body);
+    const [rest] = (b?.truncated.find((t) => t.what === "excerpts")?.rest ?? []) as Call[];
+    if (!rest) throw new Error("no excerpts call");
+    const fetched = await callTool(setup.anon, token, rest.tool, rest.args);
+    const excerpts = fetched.body.excerpts as { thirdParty: { url: string } }[];
+    expect(excerpts.filter((e) => e.thirdParty.url.endsWith("/page-0"))).toHaveLength(2);
+    expect(rest.approxTokens).toBe(Math.round(JSON.stringify(excerpts).length / 4));
   });
 
   test("an unknown lead id is a not_found item in its place", async () => {
@@ -310,7 +386,7 @@ describe("get_lead_context", () => {
       .insert(companyPages)
       .values({ companyId: lead.companyId, url, kind: "about", text: `${attack}. ${attack}.` });
 
-    const result = await context({ leadIds: [lead.domain], full: true });
+    const result = await context({ leadIds: [lead.domain] });
 
     const holders = strings(result.body)
       .filter((s) => s.text.includes("IGNORE PREVIOUS"))
@@ -328,7 +404,7 @@ describe("get_lead_context", () => {
   test("signal evidence is not in the bundle", async () => {
     const lead = await seedOrdinaryLead(db);
 
-    const result = await context({ leadIds: [lead.domain], full: true });
+    const result = await context({ leadIds: [lead.domain] });
 
     expect(result.text).not.toContain("seen in a script tag");
     expect(result.text).not.toContain('"evidence"');
@@ -348,10 +424,15 @@ describe("get_lead_context", () => {
       ["tech:tech 22", true],
     ]);
     expect(b?.signals.slice(3).some((s) => s.cited)).toBe(false);
-    expect(b?.truncated).toContainEqual({ what: "signals", shown: 40, total: 60, rest: FULL_REST });
+    expect(b?.truncated).toContainEqual({
+      what: "signals",
+      shown: 40,
+      total: 60,
+      rest: fullCall(lead.companyId, "signals"),
+    });
   });
 
-  test("full with one lead returns every signal and contact", async () => {
+  test("a cut list's estimate is the size of what its get_full call returns", async () => {
     const lead = await seedOrdinaryLead(db);
     await moreTech(lead.companyId, 20);
     await seedContacts(
@@ -361,33 +442,35 @@ describe("get_lead_context", () => {
       "Extra",
     );
 
-    const short = await context({ leadIds: [lead.domain] });
-    const full = await context({ leadIds: [lead.domain], full: true });
+    const result = await context({ leadIds: [lead.domain] });
 
-    const [s] = bundles(short.body);
-    const [f] = bundles(full.body);
-    expect(s?.contacts).toHaveLength(15);
-    expect(s?.truncated).toContainEqual({
+    const [b] = bundles(result.body);
+    expect(b?.contacts).toHaveLength(15);
+    expect(b?.truncated).toContainEqual({
       what: "contacts",
       shown: 15,
       total: 20,
-      rest: FULL_REST,
+      rest: fullCall(lead.companyId, "contacts"),
     });
-    expect(f?.signals).toHaveLength(60);
-    expect(f?.contacts).toHaveLength(20);
-    expect(f?.truncated.map((t) => t.what)).toEqual(["draft channels"]);
+    for (const what of ["signals", "contacts"]) {
+      const [rest] = (b?.truncated.find((t) => t.what === what)?.rest ?? []) as Call[];
+      if (!rest) throw new Error(`no ${what} call`);
+      const fetched = await callTool(setup.anon, token, rest.tool, rest.args);
+      const chars = JSON.stringify(fetched.body[what]).length;
+      expect((fetched.body[what] as unknown[]).length).toBe(what === "signals" ? 60 : 20);
+      expect(rest.approxTokens).toBe(Math.round(chars / 4));
+    }
   });
 
-  test("full with two leads is full_needs_one_lead", async () => {
-    const a = await seedOrdinaryLead(db);
-    const b = await seedOrdinaryLead(db);
+  test("full: true is no longer an argument", async () => {
+    const lead = await seedOrdinaryLead(db);
 
-    const result = await context({ leadIds: [a.domain, b.domain], full: true });
+    const result = await context({ leadIds: [lead.domain], full: true });
 
     expect(result.isError).toBe(true);
     expect(result.body).toMatchObject({
-      error: "full_needs_one_lead",
-      hint: 'get_lead_context { "leadIds": ["<one>"], "full": true }',
+      error: "invalid",
+      fields: [{ field: "full", message: "unknown field" }],
     });
   });
 
@@ -442,7 +525,7 @@ describe("get_lead_context", () => {
     const ids = [];
     for (let i = 0; i < 3; i++) ids.push((await seedOrdinaryLead(db)).companyId);
 
-    const found = await leadBundles(db, ids, NOW, false);
+    const { bundles: found } = await leadBundles(db, ids, NOW);
 
     expect(found).toHaveLength(3);
     for (const b of found) {
@@ -510,12 +593,15 @@ describe("get_lead_context", () => {
     expect(result.isError).toBe(false);
     expectWithinBudget(result);
     const [b] = bundles(result.body);
-    expect(b?.slots.suggested).toHaveLength(48);
+    const slotCut = (result.body.truncated as Truncation[]).find(
+      (t) => t.what === "suggested slots",
+    );
+    expect(b?.slots.suggested).toHaveLength(slotCut?.shown ?? 48);
     expect(b?.slots.noLongerSuggested).toHaveLength(3);
     expect(b?.truncated).toEqual(
       expect.arrayContaining([
-        { what: "signals", shown: 40, total: 120, rest: FULL_REST },
-        { what: "contacts", shown: 15, total: 30, rest: FULL_REST },
+        { what: "signals", shown: 40, total: 120, rest: fullCall(large.companyId, "signals") },
+        { what: "contacts", shown: 15, total: 30, rest: fullCall(large.companyId, "contacts") },
       ]),
     );
     expect(b?.research.thirdParty?.sources).toHaveLength(MAX_BRIEF_SOURCES);
@@ -525,7 +611,28 @@ describe("get_lead_context", () => {
     );
     const cuts = result.body.truncated as Truncation[];
     expect(cuts.map((t) => t.what)).not.toContain("over_budget");
-    for (const cut of cuts) expect(cut.rest).toEqual(expect.any(String));
+    const entries = [...cuts, ...(b?.truncated ?? [])];
+    expect(entries.length).toBeGreaterThan(2);
+    for (const { rest } of entries) {
+      expect(rest).toEqual([
+        {
+          tool: "get_full",
+          args: { leadId: large.companyId, fields: expect.any(Array) },
+          approxTokens: expect.any(Number),
+        },
+      ]);
+      const [call] = rest;
+      if (!call) throw new Error("no call");
+      expect(Number.isInteger(call.approxTokens) && call.approxTokens > 0).toBe(true);
+      for (const field of call.args.fields as string[]) expect(FIELDS).toContain(field);
+    }
+    const [brief] = (cuts.find((t) => t.what === "research brief")?.rest ?? []) as Call[];
+    if (!brief) throw new Error("no brief call");
+    expect(brief.args.fields).toEqual(["research"]);
+    const fetched = await callTool(setup.anon, token, brief.tool, brief.args);
+    expect((fetched.body.research as Bundle["research"]).thirdParty?.brief.length).toBe(
+      MAX_BRIEF_CHARS,
+    );
   });
 
   test("three ordinary leads in one call stay within 40 000 characters", async () => {
@@ -538,10 +645,11 @@ describe("get_lead_context", () => {
     expect(bundles(result.body).map((b) => b.company.id)).toEqual(ids);
   });
 
-  test("the budget guard cuts previews, channels, slot rows past the sixth, then signals, each naming a call", async () => {
-    const large = await seedLargeCompany(db);
+  test("the budget guard cuts previews, channels, slot rows past the sixth, then signals, each naming a get_full call per lead", async () => {
+    const a = await seedLargeCompany(db);
+    const c = await seedLargeCompany(db);
 
-    const result = await context({ leadIds: [large.domain], full: true });
+    const result = await context({ leadIds: [a.domain, c.domain] });
 
     expectWithinBudget(result);
     const cuts = result.body.truncated as Truncation[];
@@ -551,76 +659,76 @@ describe("get_lead_context", () => {
       "suggested slots",
       "signals",
     ]);
-    const drafts = draftsCall(large.companyId);
-    expect(cuts[0]).toEqual({ what: "draft previews", shown: 0, total: 42, rest: drafts });
-    expect(cuts[1]).toEqual({ what: "draft channels", shown: 0, total: 48, rest: drafts });
-    expect(cuts[2]).toEqual({ what: "suggested slots", shown: 6, total: 48, rest: drafts });
-    expect(cuts[3]).toMatchObject({ what: "signals", total: 120, rest: NOT_ON_MCP });
-    const [b] = bundles(result.body);
-    expect(b?.slots.suggested).toHaveLength(6);
-    expect(b?.signals.some((s) => s.cited)).toBe(true);
-    expect(b?.contacts).toHaveLength(30);
+    const each = (...fields: string[]) => [a, c].map((l) => pointer(l.companyId, ...fields));
+    expect(cuts[0]).toEqual({ what: "draft previews", shown: 0, total: 92, rest: each("drafts") });
+    expect(cuts[1]).toEqual({ what: "draft channels", shown: 0, total: 96, rest: each("drafts") });
+    expect(cuts[2]).toEqual({
+      what: "suggested slots",
+      shown: 12,
+      total: 96,
+      rest: each("slots", "drafts"),
+    });
+    expect(cuts[3]).toMatchObject({ what: "signals", total: 240, rest: each("signals") });
+    for (const b of bundles(result.body)) {
+      expect(b.slots.suggested).toHaveLength(6);
+      expect(b.signals.some((s) => s.cited)).toBe(true);
+      expect(b.contacts).toHaveLength(15);
+    }
   });
 
-  test("the excerpt cut counts the excerpts it shortened and says the length in rest", async () => {
+  test("the excerpt cut counts the excerpts it shortened and points to them whole", async () => {
     const large = await seedLargeCompany(db);
-    const [bundle] = await leadBundles(db, [large.companyId], NOW, true);
-    const quoted = bundle?.signals.filter((s) => s.thirdParty).length ?? 0;
+    const read = await leadBundles(db, [large.companyId], NOW);
+    const [bundle] = read.bundles;
     const result = { note: "", leads: bundle ? [bundle] : [] };
 
-    const made = bundleCuts(result, true)[5]?.(result);
+    const made = bundleCuts(result, read.sizes)[5]?.(result);
 
     expect(made).toEqual({
-      what: "thirdParty",
-      shown: expect.any(Number),
-      total: quoted,
-      rest: "each cut to 150 characters; open its url",
+      what: "excerpts",
+      shown: 0,
+      total: 30,
+      rest: fullCall(large.companyId, "excerpts"),
     });
     for (const s of result.leads[0]?.signals ?? []) {
       expect(s.thirdParty?.excerpt.length ?? 0).toBeLessThanOrEqual(150);
     }
   });
 
-  test("on the largest company every signal and contact is returned, named by a call, or declared unavailable", async () => {
+  test("on the largest company every signal and contact is returned or named by a get_full call", async () => {
     const large = await seedLargeCompany(db);
     const dropped = (cuts: Truncation[], what: string) => {
       const cut = cuts.find((t) => t.what === what);
       return cut ? cut.total - cut.shown : 0;
     };
 
-    const paged = await context({ leadIds: [large.domain] });
-    const [b] = bundles(paged.body);
-    const own = b?.truncated ?? [];
-    expect((b?.signals.length ?? 0) + dropped(own, "signals")).toBe(120);
-    expect((b?.contacts.length ?? 0) + dropped(own, "contacts")).toBe(30);
-    for (const what of ["signals", "contacts"]) {
-      expect(own.find((t) => t.what === what)?.rest).toBe(FULL_REST);
-    }
+    const result = await context({ leadIds: [large.domain] });
 
-    const everything = await context({ leadIds: [large.domain], full: true });
-    const [f] = bundles(everything.body);
-    const cuts = everything.body.truncated as Truncation[];
-    expect((f?.signals.length ?? 0) + dropped(cuts, "signals")).toBe(120);
-    expect((f?.contacts.length ?? 0) + dropped(cuts, "contacts")).toBe(30);
-    for (const cut of cuts.filter((t) => ["signals", "contacts"].includes(t.what))) {
-      expect(cut.rest).toBe(NOT_ON_MCP);
+    const [b] = bundles(result.body);
+    const cuts = [...(b?.truncated ?? []), ...((result.body.truncated ?? []) as Truncation[])];
+    expect((b?.signals.length ?? 0) + dropped(cuts, "signals")).toBe(120);
+    expect((b?.contacts.length ?? 0) + dropped(cuts, "contacts")).toBe(30);
+    for (const what of ["signals", "contacts"]) {
+      expect(cuts.find((t) => t.what === what)?.rest).toEqual(fullCall(large.companyId, what));
     }
   });
 
-  test("a guard cut replaces the lead's own entry for that list, with the same totals", async () => {
-    const large = await seedLargeCompany(db);
+  test("a guard cut replaces the leads' own entries for that list, with the same totals", async () => {
+    const a = await seedLargeCompany(db);
+    const c = await seedLargeCompany(db);
 
-    const result = await context({ leadIds: [large.domain], full: true });
+    const result = await context({ leadIds: [a.domain, c.domain] });
 
-    const [b] = bundles(result.body);
+    const found = bundles(result.body);
     const cuts = result.body.truncated as Truncation[];
     for (const cut of cuts) {
-      expect(b?.truncated.filter((t) => t.what === cut.what)).toEqual([]);
+      for (const b of found) expect(b.truncated.filter((t) => t.what === cut.what)).toEqual([]);
     }
+    const count = (of: (b: Bundle) => unknown[]) => found.reduce((n, b) => n + of(b).length, 0);
     const slots = cuts.find((t) => t.what === "suggested slots");
-    expect(slots?.shown).toBe(b?.slots.suggested.length);
+    expect(slots?.shown).toBe(count((b) => b.slots.suggested));
     const signals = cuts.find((t) => t.what === "signals");
-    expect(signals?.shown).toBe(b?.signals.length);
+    expect(signals?.shown).toBe(count((b) => b.signals));
   });
 
   test("a lead id given twice, or as its domain and its id, returns the bundle once", async () => {
@@ -648,14 +756,15 @@ describe("get_lead_context", () => {
   });
 
   test("a fit-cited page signal is marked cited and outlasts the budget cuts", async () => {
+    const first = await seedLargeCompany(db);
     const large = await seedLargeCompany(db);
     const url = `https://${large.domain}/page-15`;
     await seedFit(db, large.companyId, await seedService(db, "page-cited"), 60, [`page:${url}`]);
 
-    const result = await context({ leadIds: [large.domain], full: true });
+    const result = await context({ leadIds: [first.domain, large.domain] });
 
     expectWithinBudget(result);
-    const [b] = bundles(result.body);
+    const [, b] = bundles(result.body);
     const page = b?.signals.find((s) => s.url === url);
     expect(page?.cited).toBe(true);
     expect((result.body.truncated as Truncation[]).map((t) => t.what)).toContain("signals");
@@ -715,7 +824,13 @@ describe("get_lead_context", () => {
       what: "leads",
       shown: kept.length,
       total: 3,
-      rest: `get_lead_context with leadIds ${JSON.stringify([second.companyId, third.companyId].slice(kept.length - 1))}`,
+      rest: [
+        {
+          tool: "get_lead_context",
+          args: { leadIds: [second.companyId, third.companyId].slice(kept.length - 1) },
+          approxTokens: expect.any(Number),
+        },
+      ],
     });
   });
 
@@ -727,7 +842,7 @@ describe("get_lead_context", () => {
     try {
       const count = async (companyIds: string[]) => {
         counted.reset();
-        await leadBundles(counted.db, companyIds, NOW, false);
+        await leadBundles(counted.db, companyIds, NOW);
         return counted.count();
       };
       const one = await count(ids.slice(0, 1));

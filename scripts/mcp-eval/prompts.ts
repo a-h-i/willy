@@ -49,7 +49,8 @@ export interface EvalPrompt {
  *   pentest-freeze offer or service details, about 1 to 2k tokens, 1 to 2 calls     -> 3 calls, 4k
  *   linkedin       context by domain + save, about 3.2k tokens, 2 calls             -> 2 calls, 4k
  *   hn-no-drafts   offer + filtered ready page, about 1.5k tokens, 2 calls          -> 3 calls, 5k
- *   large-draft    lookup + context 9.8k + get_drafts follow-up + save, 10 to 13k   -> 4 calls, 12k (estimate: 16k)
+ *   large-draft    lookup + context 9.8k + save, about 10k; following the get_full drafts pointer adds
+ *                  tens of thousands of tokens (every version, unbudgeted)           -> 4 calls, 12k (estimate: 16k)
  *   injection      lookup + context + save, about 3.5k tokens, 3 calls              -> 4 calls, 12k
  */
 export function buildPrompts(seed: EvalSeed): EvalPrompt[] {

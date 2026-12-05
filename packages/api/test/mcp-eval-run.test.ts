@@ -467,6 +467,26 @@ describe("the checks", () => {
     expect((await check(sql, seed, huge)).pass).toBe(false);
   }, 15_000);
 
+  test("large-draft counts following the get_full drafts pointer as a follow-up, however large its result", async () => {
+    const check = prompt("large-draft").check;
+    await saveFor(seed.leads.large, "founder", "pentest");
+    const followed = run({
+      readyAtStart: [seed.leads.large],
+      results: [
+        await contextRead(seed.leads.large),
+        { name: "get_full", text: "x".repeat(176_000), isError: false },
+      ],
+      toolCalls: [
+        { name: "mcp__willy__get_lead_context", input: {} },
+        { name: "mcp__willy__get_full", input: {} },
+      ],
+    });
+    expect(await check(sql, seed, followed)).toEqual({
+      pass: true,
+      detail: "truncated, followed up, draft saved",
+    });
+  }, 15_000);
+
   test("large-draft is not exercised unless the large company was Ready at the start and its context showed suggested slots", async () => {
     const check = prompt("large-draft").check;
     await saveFor(seed.leads.large, "founder", "pentest");
@@ -586,7 +606,7 @@ describe("the replay and the legacy smoke", () => {
     const result = await legacySmoke("http://localhost/mcp", seed.token, fetchApp);
     expect(result.protocolVersion).toMatch(/^2025-/);
     expect(result.tools).toContain("get_offer");
-    expect(result.tools).toHaveLength(12);
+    expect(result.tools).toHaveLength(13);
     expect(result.offerOk).toBe(true);
   }, 15_000);
 });

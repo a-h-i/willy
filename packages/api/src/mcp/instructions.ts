@@ -1,7 +1,7 @@
 /** What willy's MCP server tells an assistant on connect; at most 2 000 characters. */
 export const SERVER_INSTRUCTIONS = [
   "willy finds companies that may buy our services, gathers evidence about them (signals) and has a model judge each service for each company (a fit). Use these tools when the user talks about leads, prospects, the Ready column, outreach drafts, people at a company, or our offer (services, customer profiles, Who we are).",
-  "Drafting: get_offer once per session → get_ready_leads (Ready column, best first) → get_lead_context for up to 3 leads → save_drafts for all of them in one call. Draft each lead's first suggested slot unless the user asks for more; a Ready lead with no suggested slots has no contacts yet.",
+  "Drafting: get_offer once per session → get_ready_leads (Ready column, best first) → get_lead_context for up to 3 leads → save_drafts for all of them in one call. Draft each lead's first suggested slot unless the user asks for more; a Ready lead with no suggested slots has no contacts yet. truncated rests list the calls for what was cut, with approxTokens.",
   "Offer: get_service_details, then save_services (create makes an unactivated service). Activate with set_service_states only when the user asks: activation and rule changes make willy re-score.",
   "Contacts: find the person in get_lead_context's contacts, then save_contacts with contactId and addUrls. Ask the user rather than guess a name.",
   "A fit is re-scored in the web app (the lead's Re-qualify), not over MCP.",

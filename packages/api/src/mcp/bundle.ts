@@ -4,9 +4,11 @@ import {
   type ContactRole,
   type ContactView,
   type DraftChannels,
+  type DraftView,
   FACT_SIGNAL_TYPES,
   type LeadDetail,
   type LeadResearchView,
+  type LeadSlots,
   type LeadStatus,
   type OutdatedReason,
   type Signal,
@@ -16,14 +18,15 @@ import {
   signalKey,
   truncate,
 } from "@willy/shared";
-import { inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { listContacts } from "../contacts/read";
 import type { Db } from "../db/client";
-import { companyPages } from "../db/schema";
+import { companyPages, contacts as contactRows, drafts } from "../db/schema";
+import { draftViews } from "../drafts/save";
 import { leadSlots } from "../drafts/slots";
 import { getLead } from "../leads/read";
 import type { ItemError } from "./items";
-import type { BudgetCut, OverBudget, Truncation } from "./results";
+import type { BudgetCut, OverBudget, ToolCall, Truncation } from "./results";
 
 /** The most characters of page or post text one signal carries. */
 const EXCERPT_CHARS = 300;
@@ -37,12 +40,38 @@ const OLD_PREVIEW_CHARS = 100;
 const BRIEF_CHARS = 6000;
 const CUT_BRIEF_CHARS = 1200;
 
-const FULL_REST = "get_lead_context with one leadId and full: true";
-const PAGE_REST = "not available over MCP; tell the user it is on the Lead page";
 /** The suggested slots of each lead kept in full by the budget's slot cut. */
 const SLOTS_KEPT = 6;
 
-const draftsRest = (leadIds: string[]) => `get_drafts ${JSON.stringify({ leadIds })}`;
+/** The fields get_full returns, each a key of the bundle or a list it cuts. */
+export const FULL_FIELDS = [
+  "signals",
+  "contacts",
+  "research",
+  "fits",
+  "slots",
+  "drafts",
+  "excerpts",
+] as const;
+export type FullField = (typeof FULL_FIELDS)[number];
+
+/** The characters of each field of one lead as get_full returns it. */
+type FieldSizes = Record<FullField, number>;
+
+/** Each bundled lead's field sizes, by company id. */
+export type LeadSizes = Map<string, FieldSizes>;
+
+/** The get_full call that returns the fields of one lead in full, with its size in tokens. */
+const fullCall = (sizes: LeadSizes, leadId: string, fields: FullField[]): ToolCall => ({
+  tool: "get_full",
+  args: { leadId, fields },
+  approxTokens: Math.round(fields.reduce((n, f) => n + (sizes.get(leadId)?.[f] ?? 0), 0) / 4),
+});
+
+/** One get_full call per lead. */
+const fullCalls = (sizes: LeadSizes, leadIds: string[], fields: FullField[]) =>
+  leadIds.map((id) => fullCall(sizes, id, fields));
+
 const service = (s: { slug: string; name: string }) => ({ slug: s.slug, name: s.name });
 
 /** Text quoted from a page or post, with where it came from. */
@@ -155,19 +184,12 @@ const STRENGTH_ORDER: Record<SignalStrength, number> = { strong: 0, medium: 1, w
 const citedKeys = (citations: CitationView[]) =>
   citations.map((c) => (c.source === "signal" ? c.key : `${c.source}:${c.url}`));
 
-function researchOf(research: LeadResearchView, truncated: Truncation[]): BundleResearch {
+/** The research with its brief cut to `max` characters. */
+function researchOf(research: LeadResearchView, max = Number.POSITIVE_INFINITY): BundleResearch {
   if (research.state !== "done") {
     return "reason" in research
       ? { state: research.state, reason: research.reason }
       : { state: research.state };
-  }
-  if (research.brief.length > BRIEF_CHARS) {
-    truncated.push({
-      what: "research brief",
-      shown: BRIEF_CHARS,
-      total: research.brief.length,
-      rest: "the brief was cut at 6000 characters; the lead page's Research panel holds it whole",
-    });
   }
   return {
     researchedAt: research.researchedAt,
@@ -175,13 +197,16 @@ function researchOf(research: LeadResearchView, truncated: Truncation[]): Bundle
     traits: research.traits,
     ...(research.traitsMissing ? { traitsMissing: true as const } : {}),
     thirdParty: {
-      brief: truncate(research.brief, BRIEF_CHARS),
+      brief: truncate(research.brief, max),
       sources: research.sources.map(({ n, url, title }) => ({ n, url, title })),
     },
   };
 }
 
-function signalsOf(lead: LeadDetail, pageText: Map<string, string>): BundleSignal[] {
+type Ranked = { signal: Signal; key: string; isCited: boolean };
+
+/** Every signal of the lead: fit-cited first, then by strength, newest first. */
+function rankedSignals(lead: LeadDetail): Ranked[] {
   const cited = new Set(
     lead.fits.flatMap((f) =>
       [...f.latest.rationale, ...f.latest.disqualifiers].flatMap((s) => citedKeys(s.citations)),
@@ -195,27 +220,47 @@ function signalsOf(lead: LeadDetail, pageText: Map<string, string>): BundleSigna
       return { signal: s, key, isCited };
     });
   const order = (s: Signal) => STRENGTH_ORDER[s.strength];
-  const ranked = all.toSorted(
+  return all.toSorted(
     (a, b) =>
       Number(b.isCited) - Number(a.isCited) ||
       order(a.signal) - order(b.signal) ||
       b.signal.observedAt.localeCompare(a.signal.observedAt),
   );
-  return ranked.map(({ signal, key, isCited }) => {
-    const text =
-      signal.type === "page"
-        ? pageText.get(signal.url)
-        : signal.type === "post"
-          ? signal.evidence
-          : undefined;
+}
+
+const signalOf = ({ signal, key, isCited }: Ranked): BundleSignal => ({
+  key,
+  type: signal.type,
+  value: signal.value,
+  url: signal.url,
+  strength: signal.strength,
+  ...(isCited ? { cited: true as const } : {}),
+});
+
+/** The page or post text quoted for a signal, when it has one. */
+const textOf = (signal: Signal, pageText: Map<string, string>) =>
+  signal.type === "page"
+    ? pageText.get(signal.url)
+    : signal.type === "post"
+      ? signal.evidence
+      : undefined;
+
+/** The whole quoted text of each signal that has one. */
+function excerptsOf(ranked: Ranked[], pageText: Map<string, string>) {
+  return ranked.flatMap(({ signal, key }) => {
+    const text = textOf(signal, pageText);
+    return text ? [{ key, thirdParty: { excerpt: text, url: signal.url } }] : [];
+  });
+}
+
+function signalsOf(ranked: Ranked[], pageText: Map<string, string>): BundleSignal[] {
+  return ranked.map((r) => {
+    const text = textOf(r.signal, pageText);
     return {
-      key,
-      type: signal.type,
-      value: signal.value,
-      url: signal.url,
-      strength: signal.strength,
-      ...(isCited ? { cited: true as const } : {}),
-      ...(text ? { thirdParty: { excerpt: truncate(text, EXCERPT_CHARS), url: signal.url } } : {}),
+      ...signalOf(r),
+      ...(text
+        ? { thirdParty: { excerpt: truncate(text, EXCERPT_CHARS), url: r.signal.url } }
+        : {}),
     };
   });
 }
@@ -308,7 +353,8 @@ const fitOf = (f: LeadDetail["fits"][number]): BundleFit => ({
   at: f.latest.createdAt,
 });
 
-function slotOf(slot: SlotView, withChannels: boolean): BundleSlot {
+/** A slot with its current draft's channels, a preview of them, or neither. */
+function slotOf(slot: SlotView, show: "channels" | "preview" | null): BundleSlot {
   const draft = slot.current;
   return {
     service: service(slot.service),
@@ -321,80 +367,284 @@ function slotOf(slot: SlotView, withChannels: boolean): BundleSlot {
     ...(draft
       ? {
           emailWords: draft.emailWords,
-          ...(withChannels
+          ...(show === "channels"
             ? { channels: draft.channels }
-            : { preview: draftPreview(draft.channels, PREVIEW_CHARS) }),
+            : show === "preview"
+              ? { preview: draftPreview(draft.channels, PREVIEW_CHARS) }
+              : {}),
         }
       : {}),
   };
 }
 
-/** Each page's text cut to the excerpt length, by company and url, in one query. */
-async function pageExcerpts(
+/** The reads one lead's fields are built from. */
+type LeadReads = {
+  lead: LeadDetail;
+  contacts: ContactView[];
+  slots: LeadSlots;
+  pageText: Map<string, string>;
+  older: DraftView[];
+};
+
+/** One draft version as get_full returns it. */
+const versionOf = (view: DraftView) => ({
+  draftId: view.id,
+  current: view.supersededAt === null,
+  addressee: { id: view.contact.id, name: view.contact.name },
+  createdAt: view.createdAt,
+  channels: view.channels,
+});
+
+/** Every drafted slot of the lead, suggested ones first, each with all its versions newest first. */
+const draftsOf = (slots: LeadSlots, older: DraftView[]) =>
+  [
+    ...slots.suggested.map((slot) => ({ slot, suggested: true })),
+    ...slots.noLongerSuggested.map((slot) => ({ slot, suggested: false })),
+  ].flatMap(({ slot, suggested }) => {
+    const current = slot.current;
+    if (!current) return [];
+    const earlier = older.filter(
+      (v) =>
+        v.service.slug === slot.service.slug && v.roleKind === slot.roleKind && v.seq < current.seq,
+    );
+    return [
+      {
+        service: service(slot.service),
+        roleKind: slot.roleKind,
+        suggested,
+        versions: [current, ...earlier].map(versionOf),
+      },
+    ];
+  });
+
+/** One field of the lead, in full. */
+function fullField(reads: LeadReads, field: FullField): unknown {
+  const { lead, slots, pageText } = reads;
+  switch (field) {
+    case "signals":
+      return rankedSignals(lead).map(signalOf);
+    case "contacts":
+      return reads.contacts.map(contactOf);
+    case "research":
+      return researchOf(lead.research);
+    case "fits":
+      return lead.fits.map(fitOf);
+    case "slots":
+      return {
+        suggested: slots.suggested.map((slot) => slotOf(slot, null)),
+        noLongerSuggested: slots.noLongerSuggested.flatMap((slot) =>
+          slot.current
+            ? [
+                {
+                  service: service(slot.service),
+                  roleKind: slot.roleKind,
+                  draftId: slot.current.id,
+                },
+              ]
+            : [],
+        ),
+      };
+    case "drafts":
+      return draftsOf(slots, reads.older);
+    case "excerpts":
+      return excerptsOf(rankedSignals(lead), pageText);
+  }
+}
+
+/** The named fields of one lead in full, in the order named, or null when the company has no lead. */
+export async function leadFields(
   db: Db,
-  companyIds: string[],
-): Promise<Map<string, Map<string, string>>> {
+  companyId: string,
+  now: Date,
+  fields: FullField[],
+): Promise<
+  ({ lead: { id: string; name: string; domain: string } } & Record<string, unknown>) | null
+> {
+  const [lead, people, slots, pages, older] = await Promise.all([
+    getLead(db, companyId, now),
+    listContacts(db, companyId, now),
+    leadSlots(db, companyId, now),
+    fields.includes("excerpts")
+      ? db
+          .select({ url: companyPages.url, text: companyPages.text })
+          .from(companyPages)
+          .where(eq(companyPages.companyId, companyId))
+      : [],
+    fields.includes("drafts")
+      ? draftViews(db, and(eq(drafts.companyId, companyId), isNotNull(drafts.supersededAt)))
+      : [],
+  ]);
+  if (!lead || !people || !slots) return null;
+  const reads = {
+    lead,
+    contacts: people.contacts,
+    slots,
+    pageText: new Map(pages.map((p) => [p.url, p.text])),
+    older,
+  };
+  return {
+    lead: { id: lead.company.id, name: lead.company.name, domain: lead.company.domain },
+    ...Object.fromEntries(fields.map((f) => [f, fullField(reads, f)])),
+  };
+}
+
+/** The get_full call for the fields of one lead, sized from a read of them; null when the company has no lead. */
+export async function fullCallFor(
+  db: Db,
+  companyId: string,
+  now: Date,
+  fields: FullField[],
+): Promise<ToolCall | null> {
+  const found = await leadFields(db, companyId, now, fields);
+  if (!found) return null;
+  const chars = fields.reduce((n, f) => n + JSON.stringify(found[f]).length, 0);
+  return {
+    tool: "get_full",
+    args: { leadId: companyId, fields },
+    approxTokens: Math.round(chars / 4),
+  };
+}
+
+/** A company's pages as get_lead_context reads them: each text cut to the excerpt length, the length of the whole text as JSON, and whether the cut kept it whole. */
+type Pages = { text: Map<string, string>; json: Map<string, number>; whole: Map<string, boolean> };
+
+/** A company's older draft versions as counts: how many, and their channels' and addressees' characters. */
+type OlderDrafts = { count: number; chars: number };
+
+/** The characters of an older version in get_full drafts besides its channels and addressee name. */
+const VERSION_FRAME =
+  `${JSON.stringify(
+    versionOf({
+      id: "00000000-0000-4000-8000-000000000000",
+      contact: { id: "00000000-0000-4000-8000-000000000000", name: "" },
+      createdAt: new Date(0).toISOString(),
+      supersededAt: "x",
+      channels: {},
+    } as unknown as DraftView),
+  )},`.length - "{}".length;
+
+/** Each field's characters in full, page text and older drafts counted from their sizes rather than read. */
+function sizesOf(reads: LeadReads, pages: Pages, older: OlderDrafts): FieldSizes {
+  const sizes = Object.fromEntries(
+    FULL_FIELDS.map((f) => [f, JSON.stringify(fullField(reads, f)).length]),
+  ) as FieldSizes;
+  for (const { signal } of rankedSignals(reads.lead)) {
+    const json = signal.type === "page" ? pages.json.get(signal.url) : undefined;
+    const shown = pages.text.get(signal.url);
+    if (json !== undefined && shown !== undefined)
+      sizes.excerpts += json - JSON.stringify(shown).length;
+  }
+  sizes.drafts += older.chars + older.count * VERSION_FRAME;
+  return sizes;
+}
+
+/** The pages of each company, by company and url, in one query. */
+async function pagesOf(db: Db, companyIds: string[]): Promise<Map<string, Pages>> {
   const rows = await db
     .select({
       companyId: companyPages.companyId,
       url: companyPages.url,
       text: sql<string>`left(${companyPages.text}, ${EXCERPT_CHARS})`,
+      json: sql<number>`(length(to_json(${companyPages.text})::text)
+        + length(${companyPages.text})
+        - length(regexp_replace(${companyPages.text}, '[\\U00010000-\\U0010FFFF]', '', 'g')))::int`,
+      whole: sql<boolean>`length(${companyPages.text}) <= ${EXCERPT_CHARS}`,
     })
     .from(companyPages)
     .where(inArray(companyPages.companyId, companyIds));
-  const out = new Map<string, Map<string, string>>();
+  const out = new Map<string, Pages>();
   for (const r of rows) {
-    const pages = out.get(r.companyId) ?? new Map<string, string>();
-    pages.set(r.url, r.text);
+    const pages = out.get(r.companyId) ?? { text: new Map(), json: new Map(), whole: new Map() };
+    pages.text.set(r.url, r.text);
+    pages.json.set(r.url, r.json);
+    pages.whole.set(r.url, r.whole);
     out.set(r.companyId, pages);
   }
   return out;
 }
 
-/** The lead bundles of the companies, in their order, from the Lead page's own reads; unknown companies are left out. */
+/** Each company's older draft versions as counts, in one query. */
+async function olderDraftsOf(db: Db, companyIds: string[]): Promise<Map<string, OlderDrafts>> {
+  const rows = await db
+    .select({
+      companyId: drafts.companyId,
+      count: sql<number>`count(*)::int`,
+      chars: sql<number>`sum(length(${drafts.channels}::text) + length(${contactRows.name}))::int`,
+    })
+    .from(drafts)
+    .innerJoin(contactRows, eq(contactRows.id, drafts.contactId))
+    .where(and(inArray(drafts.companyId, companyIds), isNotNull(drafts.supersededAt)))
+    .groupBy(drafts.companyId);
+  return new Map(rows.map((r) => [r.companyId, { count: r.count, chars: r.chars }]));
+}
+
+/** The lead bundles of the companies, in their order, from the Lead page's own reads, with each lead's field sizes; unknown companies are left out. */
 export async function leadBundles(
   db: Db,
   companyIds: string[],
   now: Date,
-  full: boolean,
-): Promise<LeadBundle[]> {
-  if (companyIds.length === 0) return [];
-  const [excerpts, ...reads] = await Promise.all([
-    pageExcerpts(db, companyIds),
+): Promise<{ bundles: LeadBundle[]; sizes: LeadSizes }> {
+  const sizes: LeadSizes = new Map();
+  if (companyIds.length === 0) return { bundles: [], sizes };
+  const [pagesByCompany, olderByCompany, ...reads] = await Promise.all([
+    pagesOf(db, companyIds),
+    olderDraftsOf(db, companyIds),
     ...companyIds.map((id) =>
       Promise.all([getLead(db, id, now), listContacts(db, id, now), leadSlots(db, id, now)]),
     ),
   ]);
   const withChannels = channelSlots(companyIds.length);
-  return reads.flatMap(([lead, people, slots], i) => {
+  const bundles = reads.flatMap(([lead, people, slots], i) => {
     if (!lead || !people || !slots) return [];
+    const id = lead.company.id;
+    const pages = pagesByCompany.get(companyIds[i] as string) ?? {
+      text: new Map<string, string>(),
+      json: new Map<string, number>(),
+      whole: new Map<string, boolean>(),
+    };
+    const pageText = pages.text;
+    const ranked = rankedSignals(lead);
+    sizes.set(
+      id,
+      sizesOf(
+        { lead, contacts: people.contacts, slots, pageText, older: [] },
+        pages,
+        olderByCompany.get(id) ?? { count: 0, chars: 0 },
+      ),
+    );
     const truncated: Truncation[] = [];
-    const cap = <T>(what: string, list: T[], max: number): T[] => {
-      if (full || list.length <= max) return list;
-      truncated.push({ what, shown: max, total: list.length, rest: FULL_REST });
+    const cut = (what: string, shown: number, total: number, fields: FullField[]) =>
+      truncated.push({ what, shown, total, rest: fullCalls(sizes, [id], fields) });
+    const cap = <T>(what: "signals" | "contacts", list: T[], max: number): T[] => {
+      if (list.length <= max) return list;
+      cut(what, max, list.length, [what]);
       return list.slice(0, max);
     };
-    const signals = cap(
-      "signals",
-      signalsOf(lead, excerpts.get(companyIds[i] as string) ?? new Map()),
-      SIGNALS_SHOWN,
-    );
+    const signals = cap("signals", signalsOf(ranked, pageText), SIGNALS_SHOWN);
+    const quoted = excerptsOf(ranked, pageText);
+    const isWhole = (r: Ranked) =>
+      r.signal.type === "page"
+        ? pages.whole.get(r.signal.url) === true
+        : (r.signal.evidence ?? "").length <= EXCERPT_CHARS;
+    const whole = ranked
+      .slice(0, signals.length)
+      .filter((r) => textOf(r.signal, pageText) && isWhole(r)).length;
+    if (whole < quoted.length) cut("excerpts", whole, quoted.length, ["excerpts"]);
     const contacts = cap("contacts", people.contacts.map(contactOf), CONTACTS_SHOWN);
-    const suggested = slots.suggested.map((slot, n) => slotOf(slot, n < withChannels));
+    const suggested = slots.suggested.map((slot, n) =>
+      slotOf(slot, n < withChannels ? "channels" : "preview"),
+    );
     const drafted = suggested.filter((s) => s.draftId !== null);
     const carried = drafted.filter((s) => s.channels !== undefined).length;
-    if (carried < drafted.length) {
-      truncated.push({
-        what: "draft channels",
-        shown: carried,
-        total: drafted.length,
-        rest: draftsRest([lead.company.id]),
-      });
+    if (carried < drafted.length) cut("draft channels", carried, drafted.length, ["drafts"]);
+    const research = researchOf(lead.research, BRIEF_CHARS);
+    if (lead.research.state === "done" && lead.research.brief.length > BRIEF_CHARS) {
+      cut("research brief", BRIEF_CHARS, lead.research.brief.length, ["research"]);
     }
     return [
       {
         company: {
-          id: lead.company.id,
+          id,
           name: lead.company.name,
           domain: lead.company.domain,
           status: lead.status,
@@ -405,7 +655,7 @@ export async function leadBundles(
         contacts,
         services: servicesOf(lead),
         fits: lead.fits.map(fitOf),
-        research: researchOf(lead.research, truncated),
+        research,
         slots: {
           suggested,
           noLongerSuggested: slots.noLongerSuggested.flatMap((slot) =>
@@ -425,6 +675,7 @@ export async function leadBundles(
       },
     ];
   });
+  return { bundles, sizes };
 }
 
 /** A get_lead_context result: the data note, each lead's bundle or refusal, and the budget's cuts. */
@@ -440,43 +691,59 @@ const bundlesIn = (result: ContextResult) =>
 const sum = (list: LeadBundle[], count: (b: LeadBundle) => number) =>
   list.reduce((n, b) => n + count(b), 0);
 
-/** Removes the last item `drop` picks from the last bundle that has one; false when none has. */
+/** Removes the last item `drop` picks from the last bundle that has one, and returns that bundle; null when none has. */
 function dropLast<T>(
   bundles: LeadBundle[],
   listOf: (b: LeadBundle) => T[],
   drop: (item: T) => boolean,
-) {
+): LeadBundle | null {
   for (const bundle of bundles.toReversed()) {
     const list = listOf(bundle);
     const at = list.findLastIndex(drop);
     if (at >= 0) {
       list.splice(at, 1);
-      return true;
+      return bundle;
     }
   }
-  return false;
+  return null;
 }
 
-/** Removes the lead-level entries about `what`, which the result-level entry now speaks for. */
+/** Removes the lead-level entries about `what`, which the result-level entry now speaks for, and returns the leads that had one. */
 const dropOwn = (bundles: LeadBundle[], what: string) => {
-  for (const b of bundles) b.truncated = b.truncated.filter((t) => t.what !== what);
+  const had = bundles.filter((b) => b.truncated.some((t) => t.what === what));
+  for (const b of had) b.truncated = b.truncated.filter((t) => t.what !== what);
+  return had.map((b) => b.company.id);
 };
 
-/** The budget's cuts for a get_lead_context result, in order: research briefs to their first section, suggested slots' previews, full draft channels to previews (largest first), suggested slots past the first six of a lead, signals beyond the fit-cited ones, excerpts to 150 characters, contacts other than proposed addressees, then whole leads from the end. */
-export function bundleCuts(result: ContextResult, full: boolean): BudgetCut<ContextResult>[] {
-  const rest = full ? PAGE_REST : FULL_REST;
+/** The budget's cuts for a get_lead_context result, in order: research briefs to their first section, suggested slots' previews, full draft channels to previews (largest first), suggested slots past the first six of a lead, signals beyond the fit-cited ones, excerpts to 150 characters, contacts other than proposed addressees, then whole leads from the end. Each names the get_full calls that return what it cut. */
+export function bundleCuts(result: ContextResult, sizes: LeadSizes): BudgetCut<ContextResult>[] {
   const initial = bundlesIn(result);
-  const ids = initial.map((b) => b.company.id);
   const before = (b: LeadBundle, what: string, shown: number) =>
     b.truncated.find((t) => t.what === what)?.total ?? shown;
   const signalTotal = sum(initial, (b) => before(b, "signals", b.signals.length));
   const contactTotal = sum(initial, (b) => before(b, "contacts", b.contacts.length));
+  const excerptTotal = sum(initial, (b) =>
+    before(b, "excerpts", b.signals.filter((s) => s.thirdParty).length),
+  );
   const withPreview = (b: LeadBundle) => b.slots.suggested.filter((s) => s.preview !== undefined);
   const previewTotal = sum(initial, (b) => withPreview(b).length);
   const withChannels = (b: LeadBundle) => b.slots.suggested.filter((s) => s.channels !== undefined);
   const draftedTotal = sum(initial, (b) => b.slots.suggested.filter((s) => s.draftId).length);
   const slotTotal = sum(initial, (b) => b.slots.suggested.length);
   const removed: string[] = [];
+  let removedChars = 0;
+
+  const cutLeads = new Map<string, Set<string>>();
+  /** Records the leads cut for `what` and returns the get_full calls for all of them, in result order. */
+  const restFor = (what: string, ids: string[], fields: FullField[]) => {
+    const cut = cutLeads.get(what) ?? new Set<string>();
+    cutLeads.set(what, cut);
+    for (const id of ids) cut.add(id);
+    const leadIds = initial.map((b) => b.company.id).filter((id) => cut.has(id));
+    return fullCalls(sizes, leadIds, fields);
+  };
+  const withBundle = <T>(bundles: LeadBundle[], listOf: (b: LeadBundle) => T[]) =>
+    bundles.flatMap((bundle) => listOf(bundle).map((item) => ({ bundle, item })));
 
   const researched = (b: LeadBundle) => ("thirdParty" in b.research ? [b.research.thirdParty] : []);
   const briefTotal = sum(initial, (b) =>
@@ -484,50 +751,47 @@ export function bundleCuts(result: ContextResult, full: boolean): BudgetCut<Cont
   );
   const briefs: BudgetCut<ContextResult> = (r) => {
     const bundles = bundlesIn(r);
-    const long = bundles.flatMap(researched).filter((t) => t.brief.length > CUT_BRIEF_CHARS);
-    const last = long.at(-1);
+    const last = withBundle(bundles, researched)
+      .filter(({ item }) => item.brief.length > CUT_BRIEF_CHARS)
+      .at(-1);
     if (!last) return null;
-    last.brief = truncate(last.brief, CUT_BRIEF_CHARS);
-    dropOwn(bundles, "research brief");
+    last.item.brief = truncate(last.item.brief, CUT_BRIEF_CHARS);
+    const own = dropOwn(bundles, "research brief");
     return {
       what: "research brief",
       shown: CUT_BRIEF_CHARS,
       total: briefTotal,
-      rest: `each brief cut to ${CUT_BRIEF_CHARS} characters, its sources kept; the lead page's Research panel holds it whole`,
+      rest: restFor("research brief", [...own, last.bundle.company.id], ["research"]),
     };
   };
   const previews: BudgetCut<ContextResult> = (r) => {
     const bundles = bundlesIn(r);
-    const slot = bundles.flatMap(withPreview).at(-1);
-    if (!slot) return null;
-    delete slot.preview;
+    const last = withBundle(bundles, withPreview).at(-1);
+    if (!last) return null;
+    delete last.item.preview;
     return {
       what: "draft previews",
       shown: sum(bundles, (b) => withPreview(b).length),
       total: previewTotal,
-      rest: draftsRest(ids),
+      rest: restFor("draft previews", [last.bundle.company.id], ["drafts"]),
     };
   };
   const channels: BudgetCut<ContextResult> = (r) => {
     const bundles = bundlesIn(r);
-    const largest = bundles
-      .flatMap(withChannels)
-      .reduce<BundleSlot | null>(
-        (best, s) =>
-          best === null || JSON.stringify(s.channels).length > JSON.stringify(best.channels).length
-            ? s
-            : best,
-        null,
-      );
-    if (!largest?.channels) return null;
-    largest.preview = draftPreview(largest.channels, PREVIEW_CHARS);
-    delete largest.channels;
-    dropOwn(bundles, "draft channels");
+    const size = (s: BundleSlot) => JSON.stringify(s.channels).length;
+    const largest = withBundle(bundles, withChannels).reduce<{
+      bundle: LeadBundle;
+      item: BundleSlot;
+    } | null>((best, s) => (best === null || size(s.item) > size(best.item) ? s : best), null);
+    if (!largest?.item.channels) return null;
+    largest.item.preview = draftPreview(largest.item.channels, PREVIEW_CHARS);
+    delete largest.item.channels;
+    const own = dropOwn(bundles, "draft channels");
     return {
       what: "draft channels",
       shown: sum(bundles, (b) => withChannels(b).length),
       total: draftedTotal,
-      rest: draftsRest(ids),
+      rest: restFor("draft channels", [...own, largest.bundle.company.id], ["drafts"]),
     };
   };
   const slots: BudgetCut<ContextResult> = (r) => {
@@ -541,57 +805,59 @@ export function bundleCuts(result: ContextResult, full: boolean): BudgetCut<Cont
       what: "suggested slots",
       shown: sum(bundles, (b) => b.slots.suggested.length),
       total: slotTotal,
-      rest: draftsRest(ids),
+      rest: restFor("suggested slots", [bundle.company.id], ["slots", "drafts"]),
     };
   };
   const signals: BudgetCut<ContextResult> = (r) => {
     const bundles = bundlesIn(r);
-    if (
-      !dropLast(
-        bundles,
-        (b) => b.signals,
-        (s) => !s.cited,
-      )
-    )
-      return null;
-    dropOwn(bundles, "signals");
+    const cut = dropLast(
+      bundles,
+      (b) => b.signals,
+      (s) => !s.cited,
+    );
+    if (!cut) return null;
+    const own = dropOwn(bundles, "signals");
     return {
       what: "signals",
       shown: sum(bundles, (b) => b.signals.length),
       total: signalTotal,
-      rest,
+      rest: restFor("signals", [...own, cut.company.id], ["signals"]),
     };
   };
   const excerpts: BudgetCut<ContextResult> = (r) => {
-    const quoted = bundlesIn(r)
-      .flatMap((b) => b.signals)
-      .flatMap((s) => (s.thirdParty ? [s.thirdParty] : []));
-    const long = quoted.filter((t) => t.excerpt.length > CUT_EXCERPT_CHARS);
+    const bundles = bundlesIn(r);
+    const quoted = withBundle(bundles, (b) =>
+      b.signals.flatMap((s) => (s.thirdParty ? [s.thirdParty] : [])),
+    );
+    const long = quoted.filter(({ item }) => item.excerpt.length > CUT_EXCERPT_CHARS);
     if (long.length === 0) return null;
-    for (const t of long) t.excerpt = truncate(t.excerpt, CUT_EXCERPT_CHARS);
+    for (const { item } of long) item.excerpt = truncate(item.excerpt, CUT_EXCERPT_CHARS);
+    const own = dropOwn(bundles, "excerpts");
     return {
-      what: "thirdParty",
+      what: "excerpts",
       shown: quoted.length - long.length,
-      total: quoted.length,
-      rest: `each cut to ${CUT_EXCERPT_CHARS} characters; open its url`,
+      total: excerptTotal,
+      rest: restFor(
+        "excerpts",
+        [...own, ...long.map(({ bundle }) => bundle.company.id)],
+        ["excerpts"],
+      ),
     };
   };
   const contacts: BudgetCut<ContextResult> = (r) => {
     const bundles = bundlesIn(r);
-    if (
-      !dropLast(
-        bundles,
-        (b) => b.contacts,
-        (c) => c.proposedFor.length === 0,
-      )
-    )
-      return null;
-    dropOwn(bundles, "contacts");
+    const cut = dropLast(
+      bundles,
+      (b) => b.contacts,
+      (c) => c.proposedFor.length === 0,
+    );
+    if (!cut) return null;
+    const own = dropOwn(bundles, "contacts");
     return {
       what: "contacts",
       shown: sum(bundles, (b) => b.contacts.length),
       total: contactTotal,
-      rest,
+      rest: restFor("contacts", [...own, cut.company.id], ["contacts"]),
     };
   };
   const leads: BudgetCut<ContextResult> = (r) => {
@@ -600,11 +866,18 @@ export function bundleCuts(result: ContextResult, full: boolean): BudgetCut<Cont
     if (bundles.length < 2 || !last) return null;
     r.leads.splice(r.leads.lastIndexOf(last), 1);
     removed.unshift(last.company.id);
+    removedChars += JSON.stringify(last).length;
     return {
       what: "leads",
       shown: bundles.length - 1,
       total: initial.length,
-      rest: `get_lead_context with leadIds ${JSON.stringify(removed)}`,
+      rest: [
+        {
+          tool: "get_lead_context",
+          args: { leadIds: [...removed] },
+          approxTokens: Math.round(removedChars / 4),
+        },
+      ],
     };
   };
   return [briefs, previews, channels, slots, signals, excerpts, contacts, leads];

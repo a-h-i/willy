@@ -5,9 +5,17 @@ import { companies, drafts, services } from "../../db/schema";
 import { outdatedReasons } from "../../drafts/outdated";
 import { draftViews } from "../../drafts/save";
 import { leadSlots } from "../../drafts/slots";
+import { fullCallFor } from "../bundle";
 import { asJson, type ItemError, itemError, LeadIdInput, leadNotFound } from "../items";
 import { type ResolvedLead, resolveLeads } from "../leads";
-import { guardBudget, RESULT_BUDGET, type Truncation, toolError, toolResult } from "../results";
+import {
+  guardBudget,
+  RESULT_BUDGET,
+  type ToolCall,
+  type Truncation,
+  toolError,
+  toolResult,
+} from "../results";
 import { defineTool, READ_ONLY } from "../tool";
 
 /** The most versions one get_drafts call returns. */
@@ -15,7 +23,6 @@ const MAX_VERSIONS = 20;
 const DRAFT_NOT_FOUND_HINT =
   'draft ids come from get_lead_context: get_lead_context { "leadIds": ["<lead>"] }';
 const EXAMPLE = { draftIds: ["3f0c2a9e-6b1d-4c8e-9a7f-2d5e8b1c4a60"], history: true };
-const CHANNELS_CUT = { what: "channels", rest: "open the draft on the Lead page" } as const;
 
 type Lead = { id: string; name: string; domain: string };
 
@@ -43,7 +50,7 @@ type NotFound = ItemError;
 type DraftsResult = {
   drafts: VersionOut[];
   notFound?: NotFound[];
-  truncated?: (Truncation & { draftIds?: string[]; olderDraftIds?: string[] })[];
+  truncated?: Truncation[];
 };
 
 const versionOut = ({ view, lead }: Entry, reasons: Map<string, OutdatedReason[]>): VersionOut => ({
@@ -138,12 +145,15 @@ const size = (result: DraftsResult) => JSON.stringify(result).length;
 
 const slotOf = ({ view, lead }: Entry) => `${lead.id}:${view.service.slug}:${view.roleKind}`;
 
-/** The result with the shown versions and the rest named in `truncated`: each remaining slot by its newest remaining version, at most one call's worth. */
+/** What get_drafts calls next: the get_full slots call of each lead it read, when it read more slots than one call lists. */
+type Next = { history: boolean; slotCalls: Map<string, ToolCall> };
+
+/** The result with the shown versions and the rest named in `truncated`: each remaining slot by its newest remaining version, at most one call's worth, then the leads whose other slots no call lists. */
 function assemble(
   shown: VersionOut[],
   rest: Entry[],
   notFound: NotFound[],
-  history: boolean,
+  { history, slotCalls }: Next,
 ): DraftsResult {
   const result: DraftsResult = { drafts: shown };
   if (notFound.length > 0) result.notFound = notFound;
@@ -151,26 +161,33 @@ function assemble(
   const seen = new Set<string>();
   const slots = rest.filter((e) => !seen.has(slotOf(e)) && seen.add(slotOf(e)));
   const listed = slots.slice(0, MAX_VERSIONS);
-  const draftIds = listed.filter((e) => !e.history).map((e) => e.view.id);
-  const olderDraftIds = listed.filter((e) => e.history).map((e) => e.view.id);
+  const listedSlots = new Set(listed.map(slotOf));
+  const returned = rest.filter((e) => listedSlots.has(slotOf(e)));
+  const chars = returned.reduce((n, e) => n + JSON.stringify(versionOut(e, new Map())).length, 0);
   result.truncated = [
     {
       what: "versions",
       shown: shown.length,
       total: shown.length + rest.length,
-      rest: history
-        ? "get_drafts with these draftIds and history: true"
-        : "get_drafts with these draftIds",
-      ...(draftIds.length > 0 ? { draftIds } : {}),
-      ...(olderDraftIds.length > 0 ? { olderDraftIds } : {}),
+      rest: [
+        {
+          tool: "get_drafts",
+          args: { draftIds: listed.map((e) => e.view.id), ...(history ? { history } : {}) },
+          approxTokens: Math.round(chars / 4),
+        },
+      ],
     },
   ];
   if (slots.length > listed.length) {
+    const leads = [...new Set(slots.slice(listed.length).map((e) => e.lead.id))];
     result.truncated.push({
       what: "draftIds",
       shown: listed.length,
       total: slots.length,
-      rest: "get_lead_context lists every slot's draftId",
+      rest: leads.flatMap((id) => {
+        const call = slotCalls.get(id);
+        return call ? [call] : [];
+      }),
     });
   }
   return result;
@@ -184,13 +201,15 @@ function cutToBudget(
   version: VersionOut,
   rest: Entry[],
   notFound: NotFound[],
-  history: boolean,
+  next: Next,
+  whole: ToolCall[],
 ): VersionOut {
   const total = channelChars(version.channels);
+  const cutOf = (shown: number) => ({ what: "channels", shown, total, rest: whole });
   const cut: VersionOut = {
     ...version,
     channels: { ...version.channels, email: { ...version.channels.email } },
-    truncated: { ...CHANNELS_CUT, shown: total, total },
+    truncated: cutOf(total),
   };
   const texts: [() => string, (t: string) => void][] = [
     [() => cut.channels.email.body, (t) => (cut.channels.email.body = t)],
@@ -199,20 +218,20 @@ function cutToBudget(
     [() => cut.channels.email.subject, (t) => (cut.channels.email.subject = t)],
   ];
   for (;;) {
-    const over = size(assemble([cut], rest, notFound, history)) - RESULT_BUDGET;
+    const over = size(assemble([cut], rest, notFound, next)) - RESULT_BUDGET;
     if (over <= 0) return cut;
     const longest = texts.reduce((a, b) => (b[0]().length > a[0]().length ? b : a));
     const [get, set] = longest;
     if (get().length === 0) return cut;
     set(get().slice(0, Math.max(0, get().length - over - 16)));
-    cut.truncated = { ...CHANNELS_CUT, shown: channelChars(cut.channels), total };
+    cut.truncated = cutOf(channelChars(cut.channels));
   }
 }
 
 export const getDrafts = defineTool({
   name: "get_drafts",
   title: "Drafts and versions",
-  description: `Read drafts: the current version of every slot of up to 5 leads (leadIds), or up to 20 versions by draftIds — one of the two; history: true adds older versions newest first. Each version carries emailWords, the word count of its email body. At most 20 versions a call; the rest are listed under truncated. get_lead_context already carries the first slots' drafts — use this for the others, older versions, or slots no longer suggested. Example: { "draftIds": ["…"], "history": true }.`,
+  description: `Read drafts: the current version of every slot of up to 5 leads (leadIds), or up to 20 versions by draftIds — one of the two; history: true adds older versions newest first. Each version carries emailWords, the word count of its email body. At most 20 versions a call; the rest are listed under truncated. get_lead_context already carries the first slots' drafts — use this for the others, older versions, slots no longer suggested, or several leads; get_full with fields ["drafts"] returns one lead's drafts with every version whole, uncapped. Example: { "draftIds": ["…"], "history": true }.`,
   annotations: READ_ONLY,
   input: z.strictObject({
     leadIds: z
@@ -277,19 +296,28 @@ export const getDrafts = defineTool({
       db,
       entries.map((e) => e.view.id),
     );
+    const leadIdsRead = [...new Set(entries.map((e) => e.lead.id))];
+    const manySlots = new Set(entries.map(slotOf)).size > MAX_VERSIONS;
+    const slotCalls = new Map<string, ToolCall>();
+    for (const id of manySlots ? leadIdsRead : []) {
+      const call = await fullCallFor(db, id, now, ["slots"]);
+      if (call) slotCalls.set(id, call);
+    }
+    const next: Next = { history, slotCalls };
     const shown: VersionOut[] = [];
     for (const [i, entry] of entries.entries()) {
       if (shown.length === MAX_VERSIONS) break;
       const version = versionOut(entry, reasons);
       const rest = entries.slice(i + 1);
-      if (size(assemble([...shown, version], rest, notFound, history)) <= RESULT_BUDGET) {
+      if (size(assemble([...shown, version], rest, notFound, next)) <= RESULT_BUDGET) {
         shown.push(version);
       } else if (shown.length === 0) {
-        shown.push(cutToBudget(version, rest, notFound, history));
+        const whole = await fullCallFor(db, version.lead.id, now, ["drafts"]);
+        shown.push(cutToBudget(version, rest, notFound, next, whole ? [whole] : []));
       } else break;
     }
     const result = guardBudget(
-      assemble(shown, entries.slice(shown.length), notFound, history),
+      assemble(shown, entries.slice(shown.length), notFound, next),
       [],
       logger,
     );

@@ -93,8 +93,16 @@ export function inputError(
   return toolError("invalid", message, exampleOf(tool), { fields });
 }
 
+/** A call that returns what a cut left out, with the size of its result in tokens. */
+export type ToolCall = { tool: string; args: Record<string, unknown>; approxTokens: number };
+
 /** One cut of an over-budget result. */
-export type Truncation = { what: string; shown: number; total: number; rest: string };
+export type Truncation = {
+  what: string;
+  shown: number;
+  total: number;
+  rest: string | ToolCall[];
+};
 
 /** The note that a result is still over the budget after every cut. */
 export type OverBudget = { what: "over_budget"; chars: number; budget: number; rest: string };
@@ -109,6 +117,9 @@ const REST_BY_TOOL: Record<string, string> = {
   get_offer: "call get_offer without includeInactive; read full services with get_service_details",
   get_service_details: "ask for fewer slugs in one call",
 };
+
+/** Tools whose results have no budget. */
+const UNBUDGETED = new Set(["get_full"]);
 
 const overBudgetNote = (chars: number, rest = REST_FEWER): OverBudget => ({
   what: "over_budget",
@@ -153,6 +164,7 @@ export function flagOverBudget(
 ): CallToolResult {
   const block = result.content[0];
   if (result.isError || block?.type !== "text" || block.text.length <= RESULT_BUDGET) return result;
+  if (UNBUDGETED.has(tool)) return result;
   const data = JSON.parse(block.text) as { truncated?: (Truncation | OverBudget)[] };
   if (data.truncated?.some((t) => t.what === "over_budget")) return result;
   logger.error({ tool, chars: block.text.length, budget: RESULT_BUDGET }, "mcp result over budget");
