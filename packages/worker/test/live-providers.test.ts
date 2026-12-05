@@ -1,18 +1,30 @@
 import { describe, expect, test } from "bun:test";
+import type Anthropic from "@anthropic-ai/sdk";
 import {
+  acceptTraits,
+  buildQualifyPrompt,
+  DossierSchema,
+  dossierRefs,
   FACTS_OUTPUT_SCHEMA,
   FactsOutputSchema,
   factsPrompt,
+  fitOutputSchemaV3,
   JOBS,
   renderDocuments,
+  TRAITS,
+  TRAITS_OUTPUT_SCHEMA,
+  traitsPrompt,
 } from "@willy/shared";
+import { z } from "zod";
 import { createCooldowns } from "../src/cooldowns";
+import { anthropicProvider } from "../src/llm/anthropic";
 import { createGeminiLimiter, geminiProvider } from "../src/llm/gemini";
 import { createOpenAiLimiter, deepseekProvider, openaiProvider } from "../src/llm/openai";
-import { createLimiter, nextLocalMidnight } from "../src/net/limits";
+import { createLimiter, nextLocalMidnight, nextMidnightUtc } from "../src/net/limits";
 import { createDeepSeekSearchLimiter, deepseekSearch } from "../src/search/deepseek";
 import { tavilySearch } from "../src/search/tavily";
 import { wikidataLookup } from "../src/steps/wikidata";
+import qualifyDossier from "./fixtures/qualify/dossier.json";
 
 const live = process.env.WILLY_LIVE_TESTS === "1";
 const deepseekToken = process.env.WILLY_DEEPSEEK_API_TOKEN;
@@ -21,6 +33,7 @@ const geminiToken = process.env.WILLY_GEMINI_API_TOKEN;
 const openaiKey = process.env.WILLY_OPENAI_API_TOKEN;
 const openaiBaseUrl = process.env.WILLY_OPENAI_BASE_URL ?? "https://api.deepseek.com";
 const openaiModelEnv = process.env.WILLY_LIVE_OPENAI_MODEL;
+const anthropicToken = process.env.WILLY_ANTHROPIC_API_TOKEN;
 const geminiModel = process.env.WILLY_LIVE_GEMINI_MODEL ?? "gemini-3.5-flash-lite";
 
 describe("live providers (WILLY_LIVE_TESTS=1)", () => {
@@ -220,5 +233,136 @@ describe("live providers (WILLY_LIVE_TESTS=1)", () => {
       }
     },
     330_000,
+  );
+
+  const anthropic = (onUsage?: (usage: Anthropic.Usage) => void) =>
+    anthropicProvider({
+      apiKey: anthropicToken ?? "",
+      cooldowns: createCooldowns(),
+      limiter: createLimiter({
+        capability: "llm:anthropic",
+        rpm: null,
+        rpd: 2,
+        resetAt: nextMidnightUtc,
+      }),
+      onUsage,
+    });
+
+  /** Runs `call`, asserting a failure's message does not carry the Anthropic key. */
+  const keyless = async (call: () => Promise<void>) => {
+    try {
+      await call();
+    } catch (err) {
+      expect(String((err as Error).message)).not.toContain(anthropicToken ?? "");
+      throw err;
+    }
+  };
+
+  test.skipIf(!live || !anthropicToken)(
+    "Anthropic lists models with structured outputs",
+    () =>
+      keyless(async () => {
+        const models = await anthropic().listModels(AbortSignal.timeout(30_000));
+        expect(models).toContain("claude-haiku-5-5");
+        const dated = models.filter((id) => /-\d{8}$/.test(id));
+        console.log(
+          `anthropic models: ${dated.length} dated, ${models.length - dated.length} aliases`,
+        );
+      }),
+    60_000,
+  );
+
+  test.skipIf(!live || !anthropicToken)(
+    "one facts call on claude-haiku-5-5 matches FactsOutputSchema",
+    () =>
+      keyless(async () => {
+        const prompt = factsPrompt({ name: "Loman Brothers", domain: "loman.example" });
+        const documents = [
+          {
+            ref: "d1",
+            url: "https://directory.example/loman",
+            text: "Loman Brothers was founded in 1949 and has about 85 employees.",
+          },
+        ];
+        const output = await anthropic().generateJson({
+          model: "claude-haiku-5-5",
+          options: { temperature: 0, numCtx: 16384 },
+          system: prompt.system,
+          prompt: `${prompt.user}\n\n${renderDocuments(documents)}`,
+          jsonSchema: FACTS_OUTPUT_SCHEMA,
+          signal: AbortSignal.timeout(90_000),
+        });
+        expect(FactsOutputSchema.safeParse(output).success).toBe(true);
+      }),
+    120_000,
+  );
+
+  test.skipIf(!live || !anthropicToken)(
+    "one traits call on claude-sonnet-5-5 with thinking false is accepted by acceptTraits' input shape",
+    () =>
+      keyless(async () => {
+        const sources = [
+          {
+            n: 1,
+            url: "https://loman.example/about",
+            title: "About Loman Brothers",
+            citedText: "Loman Brothers sells to retailers across New England.",
+          },
+        ];
+        const text = traitsPrompt(
+          "Loman Brothers is a wholesale company selling to New England retailers [w1].",
+          sources,
+        );
+        const output = await anthropic().generateJson({
+          model: "claude-sonnet-5-5",
+          options: { temperature: 0, numCtx: 16384 },
+          system: text.system,
+          prompt: text.user,
+          jsonSchema: TRAITS_OUTPUT_SCHEMA,
+          thinking: false,
+          signal: AbortSignal.timeout(120_000),
+        });
+        expect(Object.keys(output as object).sort()).toEqual([...TRAITS].sort());
+        expect(Array.isArray(acceptTraits(output, sources.length))).toBe(true);
+      }),
+    150_000,
+  );
+
+  test.skipIf(!live || !anthropicToken)(
+    "two fits sharing the system prompt: the second reads the cache",
+    () =>
+      keyless(async () => {
+        const usages: Anthropic.Usage[] = [];
+        const provider = anthropic((usage) => usages.push(usage));
+        const dossier = DossierSchema.parse(qualifyDossier);
+        const options = { temperature: 0, numCtx: 16384 };
+        const fit = (service: { name: string; pitch: string }) => {
+          const targetSignals = ["tech:kubernetes", "hosting:aws"];
+          const { system, user } = buildQualifyPrompt(
+            {
+              companyId: "00000000-0000-4000-8000-000000000001",
+              serviceId: "00000000-0000-4000-8000-000000000002",
+              service: { ...service, targetSignals, disqualifiers: [] },
+              dossier,
+            },
+            { fragments: [], options },
+          );
+          const schema = fitOutputSchemaV3(dossierRefs(dossier), targetSignals.length);
+          return provider.generateJson({
+            model: "claude-haiku-5-5",
+            options,
+            system,
+            prompt: user,
+            jsonSchema: z.toJSONSchema(schema) as Record<string, unknown>,
+            signal: AbortSignal.timeout(120_000),
+          });
+        };
+        const started = performance.now();
+        await fit({ name: "SOC 2 readiness", pitch: "We get small SaaS teams audit-ready." });
+        console.log(`anthropic first fit: ${((performance.now() - started) / 1000).toFixed(1)} s`);
+        await fit({ name: "Cloud cost review", pitch: "We cut AWS bills for growing teams." });
+        expect(usages[1]?.cache_read_input_tokens ?? 0).toBeGreaterThan(0);
+      }),
+    300_000,
   );
 });

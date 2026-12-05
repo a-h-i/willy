@@ -4,7 +4,12 @@ import { z } from "zod";
 import type { Cooldowns } from "../cooldowns";
 import { createLimiter, type Limiter, nextMidnightUtc } from "../net/limits";
 import { CapabilityUnavailable, QuotaExhausted } from "../quota";
-import { LlmOutputError, type LlmProvider, type ResearchAnswer } from "./provider";
+import {
+  JSON_INSTRUCTION,
+  LlmOutputError,
+  type LlmProvider,
+  type ResearchAnswer,
+} from "./provider";
 
 const DEEPSEEK_URL = "https://api.deepseek.com";
 const DEEPSEEK_SEARCH_MODELS: readonly string[] = ["deepseek-flash"];
@@ -13,7 +18,6 @@ const MAX_ERROR_TEXT = 200;
 const RESEARCH_MAX_TOKENS = 16_000;
 const RESEARCH_ATTEMPTS = 4;
 
-const JSON_INSTRUCTION = "Answer with one JSON object that matches this JSON Schema:";
 const FENCE = /^```(?:json)?\s*\n([\s\S]*?)\n?```$/;
 
 export interface OpenAiDeps {

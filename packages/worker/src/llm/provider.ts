@@ -1,6 +1,9 @@
 import type { BriefSource, LlmOptions, ResearchUsage } from "@willy/shared";
 import type { z } from "zod";
 
+/** The line before the JSON Schema an answer must match, in the prompt. */
+export const JSON_INSTRUCTION = "Answer with one JSON object that matches this JSON Schema:";
+
 /** Output from a model that is not JSON or does not match the requested schema. */
 export class LlmOutputError extends Error {}
 
@@ -19,7 +22,7 @@ export interface JsonRequest {
   system: string;
   prompt: string;
   jsonSchema: Record<string, unknown>;
-  /** Sent only by the OpenAI-compatible adapter: `false` switches the model's thinking off; absent leaves the request as it was. */
+  /** `false` asks the provider to turn the model's thinking off or down; absent leaves the model's default. */
   thinking?: boolean;
   signal: AbortSignal;
 }
