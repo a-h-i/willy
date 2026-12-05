@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { createCooldowns } from "../src/cooldowns";
+import { anthropicProvider, createAnthropicLimiter } from "../src/llm/anthropic";
 import { discoverLlm } from "../src/llm/capabilities";
 import { createGeminiLimiter, geminiProvider } from "../src/llm/gemini";
 import { createOpenAiLimiter, deepseekProvider } from "../src/llm/openai";
@@ -45,6 +46,43 @@ describe("discoverLlm", () => {
       "llm:deepseek:deepseek-v4-pro",
     ]);
     expect(capabilities.some((c) => c.startsWith("llm:openai:"))).toBe(false);
+  });
+
+  test("an Anthropic key's structured-output models become llm:anthropic:<id>", async () => {
+    const info = (id: string, structured: boolean) => ({
+      type: "model",
+      id,
+      display_name: id,
+      created_at: "2026-11-01T00:00:00Z",
+      capabilities: {
+        structured_outputs: { supported: structured },
+        effort: { supported: true },
+      },
+    });
+    const server = Bun.serve({
+      port: 0,
+      fetch: () =>
+        Response.json({
+          data: [info("claude-haiku-5-5", true), info("claude-2", false)],
+          has_more: false,
+          first_id: "claude-haiku-5-5",
+          last_id: "claude-2",
+        }),
+    });
+    try {
+      const provider = anthropicProvider({
+        apiKey: "k",
+        baseURL: `http://127.0.0.1:${server.port}`,
+        limiter: createAnthropicLimiter({ rpm: null, rpd: null }),
+        cooldowns: createCooldowns(),
+      });
+      expect(await discoverLlm([provider], new AbortController().signal)).toEqual({
+        capabilities: ["llm:anthropic:claude-haiku-5-5"],
+        problems: [],
+      });
+    } finally {
+      server.stop(true);
+    }
   });
 
   describe("a Gemini key", () => {

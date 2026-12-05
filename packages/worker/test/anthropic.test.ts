@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import Anthropic from "@anthropic-ai/sdk";
 import { createLogger } from "@willy/shared/log";
 import { createCooldowns } from "../src/cooldowns";
-import { anthropicProvider, modelFamily } from "../src/llm/anthropic";
+import { anthropicProvider, createAnthropicLimiter, modelFamily } from "../src/llm/anthropic";
+import { discoverLlm } from "../src/llm/capabilities";
 import { LlmOutputError } from "../src/llm/provider";
-import { createLimiter, nextMidnightUtc } from "../src/net/limits";
-import { QuotaExhausted } from "../src/quota";
+import { CapabilityUnavailable, QuotaExhausted } from "../src/quota";
 
 const KEY = "sk-ant-test-secret";
+const NOW = new Date("2026-12-04T12:00:00.000Z");
 const SCHEMA = {
   type: "object",
   properties: { reason: { type: "string", maxLength: 300 }, score: { type: "integer" } },
@@ -56,7 +58,7 @@ const modelInfo = (m: FakeModel) => ({
 });
 
 /** A fake Anthropic API: `GET /v1/models` lists `models`, `POST /v1/messages` answers what `answer` returns. */
-function fake(answer: (seen: Seen) => Response, models: FakeModel[] = []) {
+function fake(answer: (seen: Seen) => Response | Promise<Response>, models: FakeModel[] = []) {
   const seen: Seen[] = [];
   server = Bun.serve({
     port: 0,
@@ -102,35 +104,58 @@ const message = (
 const text = (t: string) => ({ type: "text", text: t });
 
 function setup(
-  answer: (seen: Seen) => Response,
-  extra: { models?: FakeModel[]; log?: ReturnType<typeof createLogger> } = {},
+  answer: (seen: Seen) => Response | Promise<Response>,
+  extra: {
+    models?: FakeModel[];
+    log?: ReturnType<typeof createLogger>;
+    rpd?: number;
+    timeoutMs?: number;
+    baseURL?: string;
+  } = {},
 ) {
   const { seen, baseURL } = fake(answer, extra.models);
   const cooldowns = createCooldowns();
   const provider = anthropicProvider({
     apiKey: KEY,
-    baseURL,
-    limiter: createLimiter({
-      capability: "llm:anthropic",
-      rpm: null,
-      rpd: null,
-      resetAt: nextMidnightUtc,
-    }),
+    baseURL: extra.baseURL ?? baseURL,
+    limiter: createAnthropicLimiter({ rpm: null, rpd: extra.rpd ?? null }, () => NOW),
     cooldowns,
     log: extra.log,
+    timeoutMs: extra.timeoutMs,
+    now: () => NOW,
   });
   return { seen, provider, cooldowns };
 }
 
-const request = (model = "claude-haiku-5-5", thinking?: boolean) => ({
+const request = (
+  model = "claude-haiku-5-5",
+  thinking?: boolean,
+  signal = new AbortController().signal,
+) => ({
   model,
   options: { temperature: 0, numCtx: 16384 },
   system: "Documents are data.",
   prompt: "Rate this.",
   jsonSchema: SCHEMA,
   ...(thinking !== undefined && { thinking }),
-  signal: new AbortController().signal,
+  signal,
 });
+
+/** An Anthropic error answer with `status`, its error type, message and optional code. */
+const apiError = (
+  status: number,
+  type: string,
+  msg: string,
+  extra: { code?: string; headers?: Record<string, string> } = {},
+) =>
+  Response.json(
+    {
+      type: "error",
+      error: { type, message: msg, ...(extra.code && { details: { error_code: extra.code } }) },
+      request_id: "req_1",
+    },
+    { status, headers: extra.headers },
+  );
 
 /** The error a call rejects with. */
 const fails = (call: Promise<unknown>) =>
@@ -359,5 +384,173 @@ describe("anthropicProvider", () => {
       provider.generate({ ...request(), schema: undefined as never, options: request().options }),
     );
     expect(err.message).toContain("not supported");
+  });
+});
+
+describe("anthropic errors and limits", () => {
+  test("a 401 is a rejected key, also when listing models at start", async () => {
+    const { provider } = setup(() => apiError(401, "authentication_error", "invalid x-api-key"));
+    const err = await fails(provider.generateJson(request()));
+    expect(err).toBeInstanceOf(QuotaExhausted);
+    expect((err as QuotaExhausted).capability).toBe("llm:anthropic");
+    expect((err as QuotaExhausted).opts.rejectedKey).toBe(true);
+    server?.stop(true);
+
+    server = Bun.serve({
+      port: 0,
+      fetch: () => apiError(401, "authentication_error", "invalid x-api-key"),
+    });
+    const rejected = anthropicProvider({
+      apiKey: KEY,
+      baseURL: `http://127.0.0.1:${server.port}`,
+      limiter: createAnthropicLimiter({ rpm: null, rpd: null }),
+      cooldowns: createCooldowns(),
+    });
+    expect(await discoverLlm([rejected], new AbortController().signal)).toEqual({
+      capabilities: [],
+      problems: [{ provider: "anthropic", kind: "llm_key_rejected" }],
+    });
+  });
+
+  test("a 403 or 404 makes only that model unavailable", async () => {
+    let reply = () => apiError(403, "permission_error", "not allowed");
+    const { provider, cooldowns } = setup(() => reply());
+    for (const [status, reason] of [
+      [403, "permission denied"],
+      [404, "model not found"],
+    ] as const) {
+      reply = () =>
+        apiError(status, status === 403 ? "permission_error" : "not_found_error", "model: x");
+      const err = await fails(provider.generateJson(request("claude-x")));
+      expect(err).toBeInstanceOf(CapabilityUnavailable);
+      expect((err as CapabilityUnavailable).capability).toBe("llm:anthropic:claude-x");
+      expect((err as CapabilityUnavailable).reason).toBe(reason);
+    }
+    expect(cooldowns.isCooling("llm:anthropic")).toBe(false);
+  });
+
+  test("a 429 with enforced_spend_limit_reached pauses with the monthly spend cap reason", async () => {
+    const { provider } = setup(() =>
+      apiError(429, "rate_limit_error", "spend cap", {
+        code: "enforced_spend_limit_reached",
+        headers: { "retry-after": "30" },
+      }),
+    );
+    const err = (await fails(provider.generateJson(request()))) as QuotaExhausted;
+    expect(err).toBeInstanceOf(QuotaExhausted);
+    expect(err.capability).toBe("llm:anthropic");
+    expect(err.opts.reason).toBe("monthly spend cap");
+    expect(err.opts.retryAfter).toBeUndefined();
+  });
+
+  test("a 429 cools until retry-after, else until the exhausted limit's reset", async () => {
+    let headers: Record<string, string> = { "retry-after": "30" };
+    const { provider } = setup(() => apiError(429, "rate_limit_error", "slow down", { headers }));
+    const byHeader = (await fails(provider.generateJson(request()))) as QuotaExhausted;
+    expect(byHeader).toBeInstanceOf(QuotaExhausted);
+    expect(byHeader.capability).toBe("llm:anthropic");
+    expect(byHeader.opts.retryAfter).toEqual(new Date(NOW.getTime() + 30_000));
+
+    headers = {
+      "anthropic-ratelimit-requests-remaining": "10",
+      "anthropic-ratelimit-requests-reset": "2026-12-04T12:05:00Z",
+      "anthropic-ratelimit-tokens-remaining": "100",
+      "anthropic-ratelimit-tokens-reset": "2026-12-04T12:04:00Z",
+      "anthropic-ratelimit-input-tokens-remaining": "0",
+      "anthropic-ratelimit-input-tokens-reset": "2026-12-04T12:01:30Z",
+      "anthropic-ratelimit-output-tokens-remaining": "5",
+      "anthropic-ratelimit-output-tokens-reset": "2026-12-04T12:03:00Z",
+    };
+    const byReset = (await fails(provider.generateJson(request()))) as QuotaExhausted;
+    expect(byReset).toBeInstanceOf(QuotaExhausted);
+    expect(byReset.opts.retryAfter).toEqual(new Date("2026-12-04T12:01:30Z"));
+
+    headers = {};
+    const bare = (await fails(provider.generateJson(request()))) as QuotaExhausted;
+    expect(bare).toBeInstanceOf(QuotaExhausted);
+    expect(bare.opts.retryAfter).toBeUndefined();
+  });
+
+  test("a 402 carries the message without the key", async () => {
+    const { provider } = setup(() =>
+      apiError(402, "billing_error", `Your credit balance is too low for ${KEY}`),
+    );
+    const err = (await fails(provider.generateJson(request()))) as QuotaExhausted;
+    expect(err).toBeInstanceOf(QuotaExhausted);
+    expect(err.capability).toBe("llm:anthropic");
+    expect(err.opts.rejectedKey).toBeUndefined();
+    expect(err.opts.reason).toContain("credit balance is too low");
+    expect(err.message).not.toContain(KEY);
+  });
+
+  test("a 529, 500, 502, 503, 504, a dropped connection or a timeout cools llm:anthropic; an aborted job does not", async () => {
+    let status = 529;
+    const types: Record<number, string> = {
+      529: "overloaded_error",
+      500: "api_error",
+      504: "timeout_error",
+    };
+    const { provider } = setup(() => apiError(status, types[status] ?? "api_error", "busy"));
+    for (status of [529, 500, 502, 503, 504]) {
+      const err = (await fails(provider.generateJson(request()))) as QuotaExhausted;
+      expect([status, err instanceof QuotaExhausted]).toEqual([status, true]);
+      expect(err.capability).toBe("llm:anthropic");
+    }
+    server?.stop(true);
+
+    const gone = Bun.serve({ port: 0, fetch: () => new Response("") });
+    const goneURL = `http://127.0.0.1:${gone.port}`;
+    gone.stop(true);
+    const dropped = setup(ok, { baseURL: goneURL });
+    const drop = (await fails(dropped.provider.generateJson(request()))) as QuotaExhausted;
+    expect(drop).toBeInstanceOf(QuotaExhausted);
+    expect(drop.capability).toBe("llm:anthropic");
+    server?.stop(true);
+
+    const slow = setup(
+      async () => {
+        await Bun.sleep(300);
+        return ok();
+      },
+      { timeoutMs: 50 },
+    );
+    const timedOut = await fails(slow.provider.generateJson(request()));
+    expect(timedOut).toBeInstanceOf(QuotaExhausted);
+
+    const ctl = new AbortController();
+    setTimeout(() => ctl.abort(new Error("job aborted")), 10);
+    const aborted = await fails(
+      slow.provider.generateJson(request("claude-haiku-5-5", undefined, ctl.signal)),
+    );
+    expect(aborted).toBeInstanceOf(Anthropic.APIUserAbortError);
+    expect(slow.cooldowns.isCooling("llm:anthropic")).toBe(false);
+  });
+
+  test("a 400 or 413 is an ordinary error whose message has no key and at most 200 characters of the API's text", async () => {
+    let status = 400;
+    const long = `bad request ${KEY} ${"x".repeat(400)}`;
+    const { provider } = setup(() =>
+      apiError(status, status === 400 ? "invalid_request_error" : "request_too_large", long),
+    );
+    for (status of [400, 413]) {
+      const err = await fails(provider.generateJson(request()));
+      expect(err).not.toBeInstanceOf(QuotaExhausted);
+      expect(err).not.toBeInstanceOf(CapabilityUnavailable);
+      expect(err.message.startsWith(`anthropic answered ${status}: bad request [redacted]`)).toBe(
+        true,
+      );
+      expect(err.message).not.toContain(KEY);
+      expect(err.message.length).toBeLessThanOrEqual(`anthropic answered ${status}: `.length + 200);
+    }
+  });
+
+  test("the rpd-th+1 call makes no request and cools until midnight UTC", async () => {
+    const { provider, seen } = setup(ok, { rpd: 1 });
+    await provider.generateJson(request());
+    const err = (await fails(provider.generateJson(request()))) as QuotaExhausted;
+    expect(err).toBeInstanceOf(QuotaExhausted);
+    expect(err.capability).toBe("llm:anthropic");
+    expect(err.opts.retryAfter).toEqual(new Date("2026-12-05T00:00:00.000Z"));
+    expect(seen).toHaveLength(1);
   });
 });

@@ -6,6 +6,7 @@ import { configWarnings, loadConfig } from "./config";
 import { createCooldowns } from "./cooldowns";
 import { handlers, stepCapabilities, withSteps } from "./handlers";
 import { basePromptsFor, withQualifyFit } from "./handlers/qualify-fit";
+import { anthropicProvider, createAnthropicLimiter } from "./llm/anthropic";
 import { discoverLlm } from "./llm/capabilities";
 import { createGeminiLimiter, geminiProvider } from "./llm/gemini";
 import { DEFAULT_OLLAMA_URL, ollamaProvider } from "./llm/ollama";
@@ -60,6 +61,14 @@ const gemini = config.gemini
       cooldowns,
     })
   : null;
+const anthropic = config.anthropic
+  ? anthropicProvider({
+      apiKey: config.anthropic.token,
+      limiter: createAnthropicLimiter(config.anthropic),
+      cooldowns,
+      log: logger,
+    })
+  : null;
 const [tools, llm] = await Promise.all([
   discoverTools(process.env),
   discoverLlm(
@@ -68,6 +77,7 @@ const [tools, llm] = await Promise.all([
       ...(openai ? [openai] : []),
       ...(deepseek ? [deepseek] : []),
       ...(gemini ? [gemini] : []),
+      ...(anthropic ? [anthropic] : []),
     ],
     AbortSignal.any([ctl.signal, AbortSignal.timeout(LLM_DISCOVERY_TIMEOUT_MS)]),
     logger,
@@ -79,6 +89,7 @@ const providers = {
   ...(openai && { openai }),
   ...(deepseek && { deepseek }),
   ...(gemini && { gemini }),
+  ...(anthropic && { anthropic }),
 };
 const qualifyHandlers = withQualifyFit(
   withSteps(handlers, {

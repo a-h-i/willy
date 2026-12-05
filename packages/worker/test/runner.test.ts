@@ -88,6 +88,7 @@ const config = (over: Partial<WorkerConfig> = {}): WorkerConfig => ({
   deepseek: null,
   tavily: null,
   gemini: null,
+  anthropic: null,
   openai: null,
   embed: false,
   cacheDir: "/tmp/willy-test-cache",

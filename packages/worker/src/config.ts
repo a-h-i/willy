@@ -22,6 +22,8 @@ export interface DeepSeekConfig {
 
 export type GeminiConfig = TavilyConfig;
 
+export type AnthropicConfig = TavilyConfig;
+
 export interface OpenAiConfig {
   baseUrl: string;
   apiKey: string;
@@ -39,6 +41,7 @@ export interface WorkerConfig {
   deepseek: DeepSeekConfig | null;
   tavily: TavilyConfig | null;
   gemini: GeminiConfig | null;
+  anthropic: AnthropicConfig | null;
   openai: OpenAiConfig | null;
   embed: boolean;
   cacheDir: string;
@@ -85,6 +88,16 @@ function geminiOf(env: Env): GeminiConfig | null {
     token,
     rpm: limitOf(env, "WILLY_GEMINI_RPM"),
     rpd: limitOf(env, "WILLY_GEMINI_RPD"),
+  };
+}
+
+function anthropicOf(env: Env): AnthropicConfig | null {
+  const token = env.WILLY_ANTHROPIC_API_TOKEN?.trim();
+  if (!token) return null;
+  return {
+    token,
+    rpm: limitOf(env, "WILLY_ANTHROPIC_RPM"),
+    rpd: limitOf(env, "WILLY_ANTHROPIC_RPD"),
   };
 }
 
@@ -139,22 +152,29 @@ export function loadConfig(env: Env = process.env): WorkerConfig {
     deepseek: deepseekOf(env),
     tavily: tavilyOf(env),
     gemini: geminiOf(env),
+    anthropic: anthropicOf(env),
     openai: openaiOf(env),
     embed,
     cacheDir: env.WILLY_WORKER_CACHE_DIR?.trim() || cacheDirOf(env),
   };
 }
 
-/** What the worker warns about at start: an OpenAI-compatible base URL on DeepSeek's own host while no DeepSeek key is set. */
-export function configWarnings(config: WorkerConfig): string[] {
+/** What the worker warns about at start: an OpenAI-compatible base URL on DeepSeek's own host while no DeepSeek key is set, and `ANTHROPIC_CUSTOM_HEADERS` beside an Anthropic key. */
+export function configWarnings(config: WorkerConfig, env: Env = process.env): string[] {
+  const warnings: string[] = [];
   if (
-    config.deepseek !== null ||
-    config.openai === null ||
-    new URL(config.openai.baseUrl).hostname !== "api.deepseek.com"
+    config.deepseek === null &&
+    config.openai !== null &&
+    new URL(config.openai.baseUrl).hostname === "api.deepseek.com"
   ) {
-    return [];
+    warnings.push(
+      "WILLY_OPENAI_BASE_URL is DeepSeek's API: set WILLY_DEEPSEEK_API_TOKEN to the same key to offer DeepSeek models, research and search",
+    );
   }
-  return [
-    "WILLY_OPENAI_BASE_URL is DeepSeek's API: set WILLY_DEEPSEEK_API_TOKEN to the same key to offer DeepSeek models, research and search",
-  ];
+  if (config.anthropic !== null && env.ANTHROPIC_CUSTOM_HEADERS?.trim()) {
+    warnings.push(
+      "ANTHROPIC_CUSTOM_HEADERS is set: the Anthropic SDK adds its headers to every request, after WILLY_ANTHROPIC_API_TOKEN; unset it",
+    );
+  }
+  return warnings;
 }

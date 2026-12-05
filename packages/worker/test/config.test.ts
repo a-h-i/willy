@@ -64,6 +64,36 @@ describe("loadConfig", () => {
     );
   });
 
+  test("WILLY_ANTHROPIC_API_TOKEN turns anthropic on; RPM and RPD are read and must be positive; unset is null", () => {
+    expect(loadConfig({ WILLY_WORKER_TOKEN: "t", WILLY_ANTHROPIC_RPM: "10" }).anthropic).toBeNull();
+    const env = { WILLY_WORKER_TOKEN: "t", WILLY_ANTHROPIC_API_TOKEN: " sk-ant-x " };
+    expect(loadConfig(env).anthropic).toEqual({ token: "sk-ant-x", rpm: null, rpd: null });
+    expect(
+      loadConfig({ ...env, WILLY_ANTHROPIC_RPM: "50", WILLY_ANTHROPIC_RPD: "4000" }).anthropic,
+    ).toEqual({ token: "sk-ant-x", rpm: 50, rpd: 4000 });
+    expect(() => loadConfig({ ...env, WILLY_ANTHROPIC_RPM: "0" })).toThrow(
+      "WILLY_ANTHROPIC_RPM must be a positive integer",
+    );
+    expect(() => loadConfig({ ...env, WILLY_ANTHROPIC_RPD: "-3" })).toThrow(
+      "WILLY_ANTHROPIC_RPD must be a positive integer",
+    );
+  });
+
+  test("ANTHROPIC_CUSTOM_HEADERS beside an Anthropic key gives one warning without its value", () => {
+    const env = { WILLY_WORKER_TOKEN: "t", ANTHROPIC_CUSTOM_HEADERS: "x-api-key: sk-ant-leak" };
+    const warnings = configWarnings(
+      loadConfig({ ...env, WILLY_ANTHROPIC_API_TOKEN: "sk-ant-x" }),
+      env,
+    );
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("ANTHROPIC_CUSTOM_HEADERS");
+    expect(warnings[0]).not.toContain("sk-ant-leak");
+    expect(configWarnings(loadConfig(env), env)).toEqual([]);
+    expect(
+      configWarnings(loadConfig({ WILLY_WORKER_TOKEN: "t", WILLY_ANTHROPIC_API_TOKEN: "k" }), {}),
+    ).toEqual([]);
+  });
+
   test("an OpenAI base URL on api.deepseek.com gives one warning naming WILLY_DEEPSEEK_API_TOKEN; another host gives none", () => {
     const on = (baseUrl: string) =>
       configWarnings(

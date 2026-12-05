@@ -24,6 +24,8 @@ The worker reads these environment variables. Run it from the same version as th
 | `WILLY_TAVILY_RPM`, `WILLY_TAVILY_RPD`                   | no limit                 | Tavily searches this worker starts at most per minute and per day (until local midnight)                                                                                                                                                                           |
 | `WILLY_GEMINI_API_TOKEN`                                 | unset                    | Gemini API key; the worker offers its Gemini models only when it is set                                                                                                                                                                                            |
 | `WILLY_GEMINI_RPM`, `WILLY_GEMINI_RPD`                   | no limit                 | Gemini calls this worker starts at most per minute and per day (until midnight Pacific)                                                                                                                                                                            |
+| `WILLY_ANTHROPIC_API_TOKEN`                              | unset                    | Anthropic API key; the worker offers Anthropic's models only when it is set ([Anthropic](#anthropic))                                                                                                                                                              |
+| `WILLY_ANTHROPIC_RPM`, `WILLY_ANTHROPIC_RPD`             | no limit                 | Anthropic calls this worker starts at most per minute and per day (until midnight UTC)                                                                                                                                                                             |
 | `WILLY_OPENAI_BASE_URL`                                  | unset                    | Base URL of an OpenAI-compatible API such as `https://openrouter.ai/api/v1`; set together with the key                                                                                                                                                             |
 | `WILLY_OPENAI_API_TOKEN`                                 | unset                    | API key of that endpoint; set together with the base URL                                                                                                                                                                                                           |
 | `WILLY_OPENAI_RPM`, `WILLY_OPENAI_RPD`                   | no limit                 | Calls this worker starts at most per minute and per day (until midnight UTC)                                                                                                                                                                                       |
@@ -256,6 +258,18 @@ A worker can offer the models of one OpenAI-compatible API (`WILLY_OPENAI_BASE_U
 - Workers on different endpoints that offer the same model name are treated as one model.
 - Spending is capped in the provider's own billing console, not by willy.
 - A worker whose `WILLY_OPENAI_BASE_URL` is on `api.deepseek.com` logs a warning at start naming `WILLY_DEEPSEEK_API_TOKEN`, which offers DeepSeek's models.
+
+## Anthropic
+
+With `WILLY_ANTHROPIC_API_TOKEN` the worker lists Anthropic's models at start and offers `llm:anthropic:<model>` for each that supports structured outputs. Restart the worker after Anthropic adds a model.
+
+- Answers use structured outputs with the request's JSON Schema; the system prompt is cached.
+- A 429, a 500, 502, 503, 504 or 529, a dropped connection or a timeout, or the `WILLY_ANTHROPIC_RPM`/`RPD` limit, stops offering Anthropic's models until it resets (`llm:anthropic`). A 429 waits for its `retry-after`, else for the reset of the exhausted rate limit.
+- A 429 for the monthly spend cap stops offering the models with the reason "monthly spend cap" until access resumes. A 402 is a billing problem: the models stay unoffered, and the job's last error shows Anthropic's message.
+- A 403 or 404 for one model stops offering only that model for a while. A rejected key files a worker Issue.
+- Other answers, such as a 400 or 413, fail the job with Anthropic's message, without the key and cut to 200 characters.
+- RPM and RPD count per worker process: two workers on one key each get the full limit, and a restart resets the count.
+- The worker passes the key itself and ignores `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL` and `ANTHROPIC_LOG`. The SDK still adds the headers in `ANTHROPIC_CUSTOM_HEADERS` to every request, after the key, so an `Authorization` or `x-api-key` line there replaces or adds to it: leave `ANTHROPIC_CUSTOM_HEADERS` unset in the worker's environment. A worker with the Anthropic key logs a warning at start when it is set.
 
 ## Gemini
 
