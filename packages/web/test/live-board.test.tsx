@@ -38,6 +38,7 @@ const card = (n: number, overrides: Record<string, unknown> = {}) => ({
   pitched: [],
   firstSource: null,
   otherSources: 0,
+  notResearched: false,
   latestEntry: null,
   ...overrides,
 });

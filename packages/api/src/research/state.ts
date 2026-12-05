@@ -1,7 +1,7 @@
 import type { DossierResearch, FitResearch } from "@willy/shared";
 import { and, eq, inArray } from "drizzle-orm";
 import { jobs } from "../db/schema";
-import type { Tx } from "../jobs/queue";
+import type { DbOrTx } from "../jobs/queue";
 import { getLlmSettings } from "../settings/repo";
 import { currentBrief, latestAttempt } from "./store";
 
@@ -9,7 +9,7 @@ const MAX_REASON = 200;
 
 /** The research a fit of the company reads now: its current brief with the sources as `w` refs, or none, with the state a fit records either way; with research on and no brief, `waiting` unless the latest attempt failed or was skipped. */
 export async function fitResearch(
-  tx: Tx,
+  tx: DbOrTx,
   companyId: string,
 ): Promise<{ dossier: DossierResearch | null; state: FitResearch }> {
   const brief = await currentBrief(tx, companyId);

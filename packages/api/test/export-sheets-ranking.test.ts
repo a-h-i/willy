@@ -2,7 +2,14 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { type LeadCard, type LeadDetail, type Rule, ruleMissText, signalKey } from "@willy/shared";
 import { and, eq, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
-import { companies, leads, ruleResults, services } from "../src/db/schema";
+import {
+  companies,
+  companyResearch,
+  leads,
+  ruleResults,
+  services,
+  signals,
+} from "../src/db/schema";
 import { readExport } from "../src/export/read";
 import { rankingSheets } from "../src/export/sheets-ranking";
 import type { Cell, Sheet } from "../src/export/workbook";
@@ -404,5 +411,56 @@ describe("rankingSheets", () => {
       }
     }
     expect(cited.some((r) => r.citation === "page")).toBe(true);
+  });
+
+  test("the export has Research and Traits sheets with escaped cells", async () => {
+    const { ids } = await seedLeads();
+    const first = ids[0] as string;
+    const url = "https://news.example/a";
+    const brief = '=HYPERLINK("x")';
+    await db.insert(companyResearch).values({
+      companyId: first,
+      status: "done",
+      provider: "openai",
+      model: "deepseek-flash",
+      brief,
+      sources: [{ n: 1, url, title: "A", citedText: "Raised." }],
+      createdAt: new Date("2026-12-01T00:00:00Z"),
+      finishedAt: new Date("2026-12-01T00:00:00Z"),
+    });
+    await db.insert(signals).values({
+      companyId: first,
+      step: "research",
+      type: "trait",
+      value: { trait: "usesLlmApis", answer: "yes", sources: [url] },
+      url,
+      strength: "medium",
+      observedAt: new Date("2026-12-01T00:00:00Z"),
+      key: "trait:usesLlmApis",
+      evidence: "uses an API",
+    });
+    await seedFit(db, first, await seedService(db, "webby"), 70, ["web:abc"]);
+
+    const { sheets } = await build();
+
+    expect(rowsOf(sheets, "Research")).toEqual([
+      expect.objectContaining({
+        lead_id: first,
+        model: "deepseek-flash",
+        brief,
+        source_count: 1,
+      }),
+    ]);
+    expect(rowsOf(sheets, "Traits")).toEqual([
+      expect.objectContaining({
+        lead_id: first,
+        trait: "usesLlmApis",
+        value: "yes",
+        reason: "uses an API",
+        sources: url,
+      }),
+    ]);
+    const web = rowsOf(sheets, "Evidence").filter((r) => r.citation === "web");
+    expect(web[0]).toMatchObject({ url: "https://news.example/abc", excerpt: "cited web text" });
   });
 });

@@ -6,3 +6,12 @@ export function ProbablyColdFlag() {
     </span>
   );
 }
+
+/** The not-researched tag: a quiet outline for a lead fitted while research was waiting, failed or skipped. */
+export function NotResearchedTag() {
+  return (
+    <span className="inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-pill border border-line px-3 text-caption font-semibold text-ink-muted">
+      Not researched
+    </span>
+  );
+}

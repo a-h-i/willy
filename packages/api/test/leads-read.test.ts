@@ -6,6 +6,7 @@ import type { Db } from "../src/db/client";
 import {
   type CitationSnapshot,
   companies,
+  companyResearch,
   type fits,
   jobs,
   leadEntries,
@@ -18,11 +19,13 @@ import {
 } from "../src/db/schema";
 import { noIssues } from "../src/issues/record";
 import { setFlag } from "../src/leads/actions";
+import { leadCards } from "../src/leads/lists";
 import { getLead, leadContext } from "../src/leads/read";
 import { refreshLead } from "../src/leads/refresh";
 import { reevaluateRound } from "../src/reevaluation/loop";
 import { requestReevaluation } from "../src/reevaluation/mark";
 import { evaluateCompany, evaluationInputs } from "../src/rules/evaluate";
+import { putLlmSettings } from "../src/settings/repo";
 import {
   ACTIVATED_AT,
   drainReevaluations,
@@ -828,5 +831,217 @@ describe("leadContext", () => {
       evaluationPending: true,
       evaluationRetryAt: null,
     });
+  });
+});
+
+describe("lead research", () => {
+  const MODEL = { provider: "openai", model: "deepseek-flash" } as const;
+  const SOURCES = [
+    { n: 1, url: "https://news.example/a", title: "A", citedText: "Loman raised." },
+    { n: 2, url: "https://news.example/b", title: "B", citedText: "Loman hires." },
+  ];
+  const finished = new Date("2026-11-20T10:00:00Z");
+
+  async function brief(companyId: string) {
+    const [row] = await db
+      .insert(companyResearch)
+      .values({
+        companyId,
+        status: "done",
+        ...MODEL,
+        brief: "Loman raised [w1] and hires [w2].",
+        sources: SOURCES,
+        createdAt: finished,
+        finishedAt: finished,
+        expiresAt: new Date(finished.getTime() + 30 * DAY),
+      })
+      .returning({ id: companyResearch.id });
+    if (!row) throw new Error("brief not stored");
+    return row.id;
+  }
+
+  const attempt = (companyId: string, status: "failed" | "skipped", reason: string) =>
+    db.insert(companyResearch).values({
+      companyId,
+      status,
+      reason,
+      ...MODEL,
+      createdAt: finished,
+      finishedAt: finished,
+    });
+
+  const trait = (answer: string, sources: string[]) =>
+    sig({
+      step: "research",
+      type: "trait",
+      url: sources[0] ?? "https://news.example/a",
+      value: { trait: "usesLlmApis", answer, sources },
+    });
+
+  test("the lead shows its brief, sources and traits", async () => {
+    const c = await company("loman.example", [
+      { signal: MX },
+      { signal: trait("yes", [SOURCES[0]?.url as string]) },
+    ]);
+    await brief(c.id);
+    const research = (await getLead(db, c.id, now))?.research;
+    expect(research).toMatchObject({
+      state: "done",
+      provider: "openai",
+      model: "deepseek-flash",
+      brief: "Loman raised [w1] and hires [w2].",
+      expiresAt: new Date(finished.getTime() + 30 * DAY).toISOString(),
+      traitsMissing: false,
+    });
+    const done = research?.state === "done" ? research : null;
+    expect(done?.sources[0]?.url).toBe("https://news.example/a");
+    expect(done?.traits).toEqual([
+      { trait: "usesLlmApis", answer: "yes", reason: "", sources: [1] },
+    ]);
+  });
+
+  test("the lead says why it was not researched", async () => {
+    const c = await company("loman.example");
+    expect((await getLead(db, c.id, now))?.research).toEqual({ state: "none" });
+    await putLlmSettings(db, { research: MODEL });
+    await attempt(c.id, "skipped", "disqualified");
+    expect((await getLead(db, c.id, now))?.research).toEqual({
+      state: "skipped",
+      reason: "disqualified",
+    });
+    await attempt(c.id, "failed", "empty brief");
+    await db
+      .update(companyResearch)
+      .set({ finishedAt: new Date(finished.getTime() + 1000) })
+      .where(eq(companyResearch.status, "failed"));
+    expect((await getLead(db, c.id, now))?.research).toEqual({
+      state: "failed",
+      reason: "empty brief",
+    });
+    await db.insert(jobs).values({
+      type: "research",
+      payload: {},
+      status: "queued",
+      maxAttempts: 3,
+      companyId: c.id,
+    });
+    expect((await getLead(db, c.id, now))?.research).toEqual({ state: "waiting" });
+  });
+
+  test("a brief whose traits never landed says so", async () => {
+    const c = await company("loman.example");
+    const researchId = await brief(c.id);
+    await db.insert(jobs).values({
+      type: "traits",
+      payload: { researchId },
+      status: "failed",
+      maxAttempts: 3,
+      companyId: c.id,
+    });
+    const research = (await getLead(db, c.id, now))?.research;
+    expect(research).toMatchObject({ state: "done", traitsMissing: true, traits: [] });
+  });
+
+  test("a brief with no traits and no traits job says its traits are missing", async () => {
+    const c = await company("loman.example");
+    await brief(c.id);
+    expect((await getLead(db, c.id, now))?.research).toMatchObject({ traitsMissing: true });
+  });
+
+  test("a failed traits job with a blanked payload still says traits are missing", async () => {
+    const c = await company("loman.example");
+    await brief(c.id);
+    await db.insert(jobs).values({
+      type: "traits",
+      payload: {},
+      status: "failed",
+      maxAttempts: 3,
+      companyId: c.id,
+    });
+    expect((await getLead(db, c.id, now))?.research).toMatchObject({ traitsMissing: true });
+  });
+
+  test("a brief whose traits job is still queued is not missing its traits", async () => {
+    const c = await company("loman.example");
+    await brief(c.id);
+    await db.insert(jobs).values({
+      type: "traits",
+      payload: {},
+      status: "queued",
+      maxAttempts: 3,
+      companyId: c.id,
+    });
+    expect((await getLead(db, c.id, now))?.research).toMatchObject({ traitsMissing: false });
+  });
+
+  test("trait sources map to brief numbers", async () => {
+    const c = await company("loman.example", [
+      { signal: trait("yes", [SOURCES[1]?.url as string, "https://elsewhere.example/x"]) },
+    ]);
+    await brief(c.id);
+    const research = (await getLead(db, c.id, now))?.research;
+    expect(research?.state === "done" ? research.traits[0]?.sources : null).toEqual([2]);
+  });
+
+  test("a fit made while research waits marks the card not researched", async () => {
+    const svc = await createService("web");
+    const mark = (state: "waiting" | "none" | "done") =>
+      state === "done"
+        ? {
+            state,
+            researchId: crypto.randomUUID(),
+            provider: "openai",
+            model: "m",
+            researchedAt: finished.toISOString(),
+          }
+        : { state };
+    const notResearched: Record<string, boolean> = {};
+    for (const state of ["waiting", "none", "done"] as const) {
+      const c = await company(`${state}.example`);
+      await insertFit(c.id, svc, {}, { research: mark(state) });
+      const [card] = await leadCards(db, [c.id], now);
+      notResearched[state] = card?.notResearched ?? false;
+    }
+    expect(notResearched).toEqual({ waiting: true, none: false, done: false });
+  });
+
+  test("an unresearched rule miss reaches the lead view", async () => {
+    const rule: Rule = {
+      id: "llm-apis",
+      label: "Uses LLM APIs",
+      kind: "fact",
+      expr: 'company.usesLlmApis == "yes"',
+      effect: { points: 10 },
+    };
+    await createService("web", [rule]);
+    await putLlmSettings(db, { research: MODEL });
+    const c = await company("loman.example");
+    const lead = await getLead(db, c.id, now);
+    expect(lead?.evaluations[0]?.misses[0]?.reason).toEqual({ kind: "unresearched" });
+  });
+
+  test("a disqualifier citing only web sources shows its citation and hides the lead", async () => {
+    const svc = await createService("web");
+    const c = await company("loman.example");
+    const key = "web:abc123" as const;
+    await insertFit(c.id, svc, {
+      disqualifiers: [{ text: "Already has a team", citationKeys: [key] }],
+      citations: [
+        {
+          source: "web",
+          key,
+          url: SOURCES[0]?.url as string,
+          title: "A",
+          citedText: "Loman has a team.",
+          researchedAt: finished.toISOString(),
+        },
+      ],
+    });
+    const fit = (await getLead(db, c.id, now))?.fits[0];
+    expect(fit?.latest.disqualifiers[0]).toMatchObject({
+      counts: true,
+      citations: [{ source: "web", url: SOURCES[0]?.url, citedText: "Loman has a team." }],
+    });
+    expect(fit?.ranks).toBe(false);
   });
 });

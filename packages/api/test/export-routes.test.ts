@@ -71,6 +71,8 @@ const HEADERS: Record<string, string[]> = {
   Pitched: [...LEAD, "service_name"],
   Breakdown: [...LEAD, "factor", "value", "reason"],
   Industries: [...LEAD, "industry_key", "industry_label", "score"],
+  Research: [...LEAD, "researched_at", "model", "brief", "source_count"],
+  Traits: [...LEAD, "trait", "value", "reason", "sources"],
   Sources: [...LEAD, "source_name", "source_url"],
   Fits: [
     ...LEAD,

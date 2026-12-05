@@ -185,6 +185,49 @@ function industriesSheet(s: ExportSnapshot): Sheet {
   );
 }
 
+function researchSheet(s: ExportSnapshot): Sheet {
+  return leadSheet(
+    s,
+    "Research",
+    "The research brief of each lead that has one.",
+    [
+      col("researched_at", "When the research finished", 22),
+      col("model", "The model that researched the company", 24),
+      col("brief", "The research brief as the model wrote it", 80),
+      col("source_count", "How many web sources the brief cites", 10),
+    ],
+    (lead) => {
+      const r = lead.detail.research;
+      return r ? [[r.researchedAt, r.model, r.brief, r.sources.length]] : [];
+    },
+  );
+}
+
+function traitsSheet(s: ExportSnapshot): Sheet {
+  return leadSheet(
+    s,
+    "Traits",
+    "The traits read from each lead's research brief.",
+    [
+      col("trait", "The trait's name", 20),
+      col("value", "The trait's answer", 16),
+      col("reason", "Why the model answered so", 60),
+      col("sources", "The URLs of the brief's sources the answer rests on, one per line", 50),
+    ],
+    (lead) => {
+      const r = lead.detail.research;
+      if (!r) return [];
+      const urlOf = new Map(r.sources.map((src) => [src.n, src.url]));
+      return r.traits.map((t): Cell[] => [
+        t.trait,
+        t.answer,
+        t.reason,
+        t.sources.flatMap((n) => urlOf.get(n) ?? []).join("\n"),
+      ]);
+    },
+  );
+}
+
 function sourcesSheet(s: ExportSnapshot): Sheet {
   return leadSheet(
     s,
@@ -341,6 +384,9 @@ function citationCells(citation: CitationView): Cell[] {
       citation.signal.evidence ?? "",
     ];
   }
+  if (citation.source === "web") {
+    return ["web", null, citation.url, citation.researchedAt, citation.citedText];
+  }
   return ["page", null, citation.url, citation.fetchedAt, citation.excerpt];
 }
 
@@ -360,17 +406,25 @@ function evidenceSheet(s: ExportSnapshot): Sheet {
   return leadSheet(
     s,
     "Evidence",
-    "Each sentence of a fit's rationale and disqualifiers with the signal or page it cites.",
+    "Each sentence of a fit's rationale and disqualifiers with the signal, page or web source it cites.",
     [
       col("service_slug", "The service's slug", 24),
       col("part", "rationale or disqualifier", 14),
       col("sentence_no", "The sentence's position in its part, from 1", 10),
       col("sentence", "The sentence", 60),
-      col("citation", "signal or page, empty for an uncited sentence", 10),
+      col("citation", "signal, page or web, empty for an uncited sentence", 10),
       col("signal_key", "The cited signal's key", 30),
-      col("url", "The cited signal's or page's URL", 44),
-      col("date", "When the signal was first seen or the page fetched", 22),
-      col("excerpt", "The signal's evidence or the page's excerpt", 60),
+      col("url", "The cited signal's, page's or web source's URL", 44),
+      col(
+        "date",
+        "When the signal was first seen, the page fetched or the web source researched",
+        22,
+      ),
+      col(
+        "excerpt",
+        "The signal's evidence, the page's excerpt or the web source's cited text",
+        60,
+      ),
     ],
     (lead) =>
       lead.detail.fits.flatMap((fit) => [
@@ -389,6 +443,8 @@ export function rankingSheets(s: ExportSnapshot, webOrigin: string): Sheet[] {
     pitchedSheet(s),
     breakdownSheet(s),
     industriesSheet(s),
+    researchSheet(s),
+    traitsSheet(s),
     sourcesSheet(s),
     fitsSheet(s),
     rulesSheet(s),

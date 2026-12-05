@@ -6,6 +6,7 @@ import type {
   FitIndustry,
   LeadCard,
   LeadFit,
+  LeadResearchView,
   LeadSlots,
   ReadyQuery,
   ServiceEvaluationView,
@@ -20,6 +21,7 @@ import { storedIndustries } from "../industry/read";
 import { readyCards } from "../leads/lists";
 import { leadEvaluations } from "../leads/read";
 import { databaseNow } from "../live/as-of";
+import { doneResearch } from "../research/view";
 import { listServices } from "../services/repo";
 import { getRankingWeights } from "../settings/repo";
 
@@ -31,6 +33,7 @@ export interface ExportLead {
     fits: LeadFit[];
     evaluations: ServiceEvaluationView[];
     industries: FitIndustry[];
+    research: Extract<LeadResearchView, { state: "done" }> | null;
   };
   contacts: ContactsView;
   slots: LeadSlots;
@@ -63,14 +66,16 @@ export async function readExport(
         getRankingWeights(tx),
       ]);
       const ids = cards.map((c) => c.companyId);
-      const [details, evaluations, contacts, slots, entries, industries] = await Promise.all([
-        companyDetails(tx, ids),
-        leadEvaluations(tx, ids, now),
-        contactViews(tx, ids, now),
-        slotsOf(tx, ids, now),
-        entriesOf(tx, ids),
-        storedIndustries(tx, ids),
-      ]);
+      const [details, evaluations, contacts, slots, entries, industries, research] =
+        await Promise.all([
+          companyDetails(tx, ids),
+          leadEvaluations(tx, ids, now),
+          contactViews(tx, ids, now),
+          slotsOf(tx, ids, now),
+          entriesOf(tx, ids),
+          storedIndustries(tx, ids),
+          doneResearch(tx, ids),
+        ]);
       const leads = cards.flatMap((card): ExportLead[] => {
         const id = card.companyId;
         const company = details.get(id);
@@ -87,6 +92,7 @@ export async function readExport(
               fits: evaluation.fits,
               evaluations: evaluation.evaluations,
               industries: (industries.get(id) ?? []).map(({ anchorId: _, ...tag }) => tag),
+              research: research.get(id) ?? null,
             },
             contacts: contactView,
             slots: slotView,

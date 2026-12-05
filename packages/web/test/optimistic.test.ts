@@ -33,6 +33,7 @@ const card = (overrides: Partial<LeadCard> = {}): LeadCard => {
     pitched: [],
     firstSource: null,
     otherSources: 0,
+    notResearched: false,
     latestEntry: null,
     ...overrides,
   };

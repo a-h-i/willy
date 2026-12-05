@@ -1,11 +1,13 @@
 import {
   type CitationView,
   type FitHistoryPage,
+  type FitResearch,
   type FitSnapshot,
   FitSnapshotSchema,
   FitSnapshotV1Schema,
   type FitSnapshotView,
   GRANDFATHERED,
+  isWebKey,
   type RuleMatch,
   type RuleMiss,
   type Signal,
@@ -70,6 +72,19 @@ function citationView(
           kind: page.kind,
           excerpt: page.excerpt,
           fetchedAt: page.fetchedAt,
+        }
+      : undefined;
+  }
+  if (isWebKey(key)) {
+    const web = fit.citations.find((c) => c.key === key);
+    return web?.source === "web"
+      ? {
+          source: "web",
+          key: web.key,
+          url: web.url,
+          title: web.title,
+          citedText: web.citedText,
+          researchedAt: web.researchedAt,
         }
       : undefined;
   }
@@ -184,7 +199,13 @@ export function snapshotView(fit: FitRow): FitSnapshotView {
     promptHash: snap.promptHash,
     workerBuild: snap.workerBuild,
     apiBuild: snap.apiBuild,
+    research: researchOf(snap),
   };
+}
+
+/** The research a snapshot recorded; a snapshot without it, or one that no longer parses, reads as none. */
+function researchOf(snap: object): FitResearch {
+  return "research" in snap && snap.research ? (snap.research as FitResearch) : { state: "none" };
 }
 
 /** Fit id to the time of each `contacted` transition for which that fit was its service's current one, oldest first. */

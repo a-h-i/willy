@@ -6,6 +6,7 @@ import {
   type DraftChannels,
   FACT_SIGNAL_TYPES,
   type LeadDetail,
+  type LeadResearchView,
   type LeadStatus,
   type OutdatedReason,
   type Signal,
@@ -31,6 +32,9 @@ const SIGNALS_SHOWN = 40;
 const CONTACTS_SHOWN = 15;
 const PREVIEW_CHARS = 200;
 const OLD_PREVIEW_CHARS = 100;
+
+/** The most characters of a research brief a bundle carries. */
+const BRIEF_CHARS = 6000;
 
 const FULL_REST = "get_lead_context with one leadId and full: true";
 const PAGE_REST = "not available over MCP; tell the user it is on the Lead page";
@@ -98,6 +102,17 @@ export interface BundleSlot {
   preview?: string;
 }
 
+/** A lead's research: the brief, fenced as third-party data, with the traits read from it, or why there is none. */
+export type BundleResearch =
+  | {
+      researchedAt: string;
+      model: string;
+      traits: { trait: string; answer: string; reason: string; sources: number[] }[];
+      traitsMissing?: true;
+      thirdParty: { brief: string; sources: { n: number; url: string; title: string }[] };
+    }
+  | { state: Exclude<LeadResearchView["state"], "done">; reason?: string };
+
 /** Everything an agent needs to work on one lead. */
 export interface LeadBundle {
   company: { id: string; name: string; domain: string; status: LeadStatus };
@@ -107,6 +122,7 @@ export interface LeadBundle {
   contacts: BundleContact[];
   services: RankedService[];
   fits: BundleFit[];
+  research: BundleResearch;
   slots: {
     suggested: BundleSlot[];
     noLongerSuggested: {
@@ -136,7 +152,33 @@ const channelSlots = (leads: number) => (leads === 1 ? 6 : 2);
 const STRENGTH_ORDER: Record<SignalStrength, number> = { strong: 0, medium: 1, weak: 2 };
 
 const citedKeys = (citations: CitationView[]) =>
-  citations.map((c) => (c.source === "signal" ? c.key : `page:${c.url}`));
+  citations.map((c) => (c.source === "signal" ? c.key : `${c.source}:${c.url}`));
+
+function researchOf(research: LeadResearchView, truncated: Truncation[]): BundleResearch {
+  if (research.state !== "done") {
+    return "reason" in research
+      ? { state: research.state, reason: research.reason }
+      : { state: research.state };
+  }
+  if (research.brief.length > BRIEF_CHARS) {
+    truncated.push({
+      what: "research brief",
+      shown: BRIEF_CHARS,
+      total: research.brief.length,
+      rest: "the brief was cut at 6000 characters; the export's Research sheet holds it whole",
+    });
+  }
+  return {
+    researchedAt: research.researchedAt,
+    model: research.model,
+    traits: research.traits,
+    ...(research.traitsMissing ? { traitsMissing: true as const } : {}),
+    thirdParty: {
+      brief: truncate(research.brief, BRIEF_CHARS),
+      sources: research.sources.map(({ n, url, title }) => ({ n, url, title })),
+    },
+  };
+}
 
 function signalsOf(lead: LeadDetail, pageText: Map<string, string>): BundleSignal[] {
   const cited = new Set(
@@ -362,6 +404,7 @@ export async function leadBundles(
         contacts,
         services: servicesOf(lead),
         fits: lead.fits.map(fitOf),
+        research: researchOf(lead.research, truncated),
         slots: {
           suggested,
           noLongerSuggested: slots.noLongerSuggested.flatMap((slot) =>

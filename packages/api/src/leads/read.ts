@@ -29,6 +29,7 @@ import {
 import { groupBy } from "../group-by";
 import { leadIndustries } from "../industry/read";
 import type { DbOrTx } from "../jobs/queue";
+import { leadResearch } from "../research/view";
 import { getLeadSettings, getRankingWeights } from "../settings/repo";
 import { type Assessment, assess, attachLabels, type CompanyData, loadCompanies } from "./assess";
 import { contactedFits, snapshotView } from "./fit-history";
@@ -260,6 +261,7 @@ export async function getLead(
     [cold],
     [pending],
     industries,
+    research,
   ] = await Promise.all([
     evaluate(db, [companyId], now),
     db
@@ -319,6 +321,7 @@ export async function getLead(
       .from(reevaluations)
       .where(eq(reevaluations.companyId, companyId)),
     leadIndustries(db, companyId),
+    leadResearch(db, companyId),
   ]);
   const found = byId.get(companyId);
   if (!found) return null;
@@ -357,6 +360,7 @@ export async function getLead(
         contactedAt: (contacted.get(f.latest.id) ?? []).map((d) => d.toISOString()),
       },
     })),
+    research,
     evaluations: evaluation.evaluations,
     flagCounts: Object.fromEntries(flagRows.map((f) => [f.type, f.n])),
     activeFitJobs: [...new Set(jobSlugs)].sort(),

@@ -1,13 +1,15 @@
 import { z } from "zod";
 import { CompanyFactsSchema, RegionSchema, TeamSizeBandSchema } from "./facts";
-import { FitTriggerSchema } from "./fit-snapshot";
+import { FitResearchSchema, FitTriggerSchema } from "./fit-snapshot";
 import { FitIndustrySchema, RatingLevelSchema } from "./fits";
 import { KeywordOriginSchema } from "./industries";
 import { LeadStatusSchema, LifecycleSegmentSchema, VerdictSchema } from "./lifecycle";
 import { numberBetween } from "./numbers";
 import { pageSchema } from "./pagination";
+import { BriefSourceSchema } from "./research";
 import { ServiceSlugSchema } from "./services";
 import { EnrichStepSchema, PageKindSchema, SignalSchema } from "./signals";
+import { TRAITS } from "./traits";
 import { CompanyDetailSchema } from "./views";
 
 export const StatusReasonSchema = VerdictSchema.nullable();
@@ -64,6 +66,14 @@ export const CitationViewSchema = z.discriminatedUnion("source", [
     kind: PageKindSchema,
     excerpt: z.string(),
     fetchedAt: z.iso.datetime(),
+  }),
+  z.object({
+    source: z.literal("web"),
+    key: z.string(),
+    url: z.string(),
+    title: z.string(),
+    citedText: z.string(),
+    researchedAt: z.iso.datetime(),
   }),
 ]);
 export type CitationView = z.infer<typeof CitationViewSchema>;
@@ -156,6 +166,7 @@ export const FitSnapshotViewSchema = z.object({
   promptHash: z.string(),
   workerBuild: z.string(),
   apiBuild: z.string(),
+  research: FitResearchSchema,
 });
 export type FitSnapshotView = z.infer<typeof FitSnapshotViewSchema>;
 
@@ -165,6 +176,33 @@ export const FitHistoryPageSchema = z.object({
   items: z.array(FitSnapshotViewSchema),
 });
 export type FitHistoryPage = z.infer<typeof FitHistoryPageSchema>;
+
+/** A company's research as the Lead page and MCP show it: its current brief with the traits read from it, or why there is none. */
+export const LeadResearchViewSchema = z.discriminatedUnion("state", [
+  z.object({
+    state: z.literal("done"),
+    provider: z.string(),
+    model: z.string(),
+    researchedAt: z.iso.datetime(),
+    expiresAt: z.iso.datetime(),
+    brief: z.string(),
+    sources: z.array(BriefSourceSchema),
+    traits: z.array(
+      z.object({
+        trait: z.enum(TRAITS),
+        answer: z.string(),
+        reason: z.string(),
+        sources: z.array(z.number().int()),
+      }),
+    ),
+    traitsMissing: z.boolean(),
+  }),
+  z.object({ state: z.literal("none") }),
+  z.object({ state: z.literal("waiting") }),
+  z.object({ state: z.literal("failed"), reason: z.string() }),
+  z.object({ state: z.literal("skipped"), reason: z.enum(["disqualified", "no_worker"]) }),
+]);
+export type LeadResearchView = z.infer<typeof LeadResearchViewSchema>;
 
 /** A service's current fit with its live standing; `total` counts every fit the service has had. */
 export const LeadFitSchema = z.object({
@@ -257,6 +295,7 @@ export const LeadDetailSchema = z.object({
   qualifyCutoff: z.number(),
   industries: z.array(LeadIndustrySchema),
   fits: z.array(LeadFitSchema),
+  research: LeadResearchViewSchema,
   evaluations: z.array(ServiceEvaluationViewSchema),
   flagCounts: z.record(z.string(), z.number().int()),
   activeFitJobs: z.array(z.string()),
@@ -314,6 +353,8 @@ export const LeadCardSchema = z.object({
   topService: TopServiceSchema.nullable(),
   breakdown: z.array(FactorSchema),
   why: WhySchema.nullable(),
+  /** The best current fit was made while research was waiting, failed or skipped. */
+  notResearched: z.boolean(),
   pitched: z.array(z.string()),
   firstSource: z.string().nullable(),
   otherSources: z.number().int().min(0),

@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import type { LeadCard } from "@willy/shared";
 import { motion } from "motion/react";
 import { Button, buttonClass } from "../ui/button";
-import { ProbablyColdFlag } from "../ui/flag";
+import { NotResearchedTag, ProbablyColdFlag } from "../ui/flag";
 import { ServicePill } from "../ui/service-pill";
 import { cardDragListeners, DragHandle, useLeadDrag } from "./board-dnd";
 import { BreakdownPopover } from "./breakdown-popover";
@@ -42,6 +42,7 @@ export function LeadRow({ lead, isNew }: { lead: LeadCard; isNew: boolean }) {
             </span>
           )}
           {lead.probablyCold && <ProbablyColdFlag />}
+          {lead.notResearched && <NotResearchedTag />}
         </div>
         {why && (
           <p className="m-0 mt-1 truncate text-ink-muted">

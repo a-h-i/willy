@@ -13,6 +13,8 @@
 
 Settings, Ranking and LLM also has a Research model, chosen from the models a connected worker offers with web search (on `api.deepseek.com`, `deepseek-flash`); it starts on "None (research off)".
 
+A Ready row shows a Not researched tag when the lead's best fit was made while research was waiting, failed or skipped; with research off no row carries it. A fit's web citations open on the Lead page to the cited text and the source.
+
 On the Leads page, move a lead between states by dragging it or from its menu. A move can be undone from its toast for a few seconds; do not contact asks to confirm and cannot be undone.
 
 ## Offer
@@ -119,7 +121,8 @@ Export on the Ready column downloads the ready leads the column shows, with its 
 - Hidden contacts and removed contact URLs are left out. A draft whose addressee is hidden keeps its row with the addressee blank.
 - The About sheet comes first: the export time, who exported it, the filters and the lead count, then every sheet and column with its meaning.
 - Leads holds one row per lead with its `rank`. Offer and Offer terms describe your services and join to the other sheets by `service_slug`.
-- Fits, Rules, Facts, Fact sources, Signals, Contacts, Drafts, Notes, Evidence and the smaller sheets hold one row per item and join to Leads by `lead_id`. A draft's outdated reasons join to Drafts by `draft_id`; Signal fields join to Signals by `signal_key` with `step`, since two steps can find the same key.
+- Fits, Rules, Facts, Fact sources, Signals, Contacts, Drafts, Notes, Evidence, Research, Traits and the smaller sheets hold one row per item and join to Leads by `lead_id`. A draft's outdated reasons join to Drafts by `draft_id`; Signal fields join to Signals by `signal_key` with `step`, since two steps can find the same key.
+- Research holds each researched lead's brief, with when it was researched, the model and the number of sources it cites; Traits holds one row per trait read from the brief, with the URLs it rests on. A fit's web citations are Evidence rows marked `web`.
 - No cell holds JSON, and list items, such as a job post's keywords, are rows of their own. The one exception is a contact's `role_kinds`, a comma-joined list of role names from a fixed set.
 - The workbook holds links and short excerpts, not full page text. Times are ISO 8601 in UTC. Text past Excel's 32,767-character cell limit ends with `… [truncated]`, and characters XML forbids are removed.
 - There is no cap on leads, and the button reads Exporting… meanwhile. A sheet that would pass Excel's 1,048,576 rows is refused with a 422 naming the sheet; that and any other failure show as a message under the Ready heading.

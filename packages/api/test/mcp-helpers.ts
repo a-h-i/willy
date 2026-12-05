@@ -171,10 +171,23 @@ export async function seedFit(
       { text: "Another reason without a citation.", citationKeys: [] },
     ],
     citations: cited.map((key) =>
-      key.startsWith("page:") ? pageCitation(key) : signalCitation(key),
+      key.startsWith("page:")
+        ? pageCitation(key)
+        : key.startsWith("web:")
+          ? webCitation(key)
+          : signalCitation(key),
     ),
   });
 }
+
+const webCitation = (key: string) => ({
+  source: "web" as const,
+  key: key as `web:${string}`,
+  url: `https://news.example/${key.slice("web:".length)}`,
+  title: "A news piece",
+  citedText: "cited web text",
+  researchedAt: SEED_NOW.toISOString(),
+});
 
 const pageCitation = (key: string) => ({
   source: "page" as const,

@@ -49,6 +49,7 @@ const card = (overrides: Record<string, unknown> = {}) => {
     pitched: [],
     firstSource: null,
     otherSources: 0,
+    notResearched: false,
     latestEntry: null,
     ...overrides,
   };
@@ -215,6 +216,26 @@ describe("leads page", () => {
     expect(within(row).getByText("Runs Kubernetes on AWS.")).toBeTruthy();
     const cite = within(row).getByRole("link", { name: "[s2]" });
     expect(cite.getAttribute("href")).toContain("cite=hosting%3Aaws");
+  });
+
+  test("a ready row of a lead fitted without research says so", async () => {
+    renderLeads(
+      fakeLeads(
+        {
+          ready: [
+            page([
+              card({ name: "Unread Ltd", notResearched: true }),
+              card({ name: "Read Ltd", notResearched: false }),
+            ]),
+          ],
+        },
+        summary({ ready: 2 }),
+      ),
+    );
+    const unread = (await screen.findByText("Unread Ltd")).closest("article") as HTMLElement;
+    expect(within(unread).getByText("Not researched")).toBeTruthy();
+    const read = screen.getByText("Read Ltd").closest("article") as HTMLElement;
+    expect(within(read).queryByText("Not researched")).toBeNull();
   });
 
   test("the score button lists the factors with their reasons", async () => {

@@ -90,6 +90,7 @@ export const fit = (overrides: Record<string, unknown> = {}) => {
       promptHash: "0000000000000000",
       workerBuild: "0.1.0",
       apiBuild: "0.1.0",
+      research: { state: "none" },
       ...rest,
     },
   };
@@ -151,6 +152,7 @@ export const detail = (overrides: Record<string, unknown> = {}) => ({
   breakdown: [{ name: "source", value: 0.5, reason: "YC directory 0.5" }],
   qualifyCutoff: 50,
   fits: [fit()],
+  research: { state: "none" },
   evaluations: [],
   industries: [],
   flagCounts: { hosting: 2 },

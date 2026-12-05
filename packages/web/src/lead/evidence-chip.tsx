@@ -38,6 +38,19 @@ function partsOf(label: string, c: CitationView): Parts {
       flagName: "",
     };
   }
+  if (c.source === "web") {
+    return {
+      key: `${label} web`,
+      value: c.title,
+      raw: c.citedText,
+      url: c.url,
+      date: c.researchedAt,
+      dateWord: "researched",
+      flagKey: null,
+      flagged: false,
+      flagName: "",
+    };
+  }
   const value = renderSignalValue(c.signal);
   return {
     key: `${label} ${SIGNAL_LABELS[c.signal.type]}`.trim(),
@@ -54,7 +67,7 @@ function partsOf(label: string, c: CitationView): Parts {
 
 const sourceText = (url: string) => url.replace(/^https?:\/\//i, "");
 
-/** A cited signal or page: its label and value in mono, opening to the raw evidence, source, date and a wrong? flag. */
+/** A cited signal, page or web source: its label and value in mono, opening to the raw evidence, source, date and a wrong? flag. */
 export function EvidenceChip({
   id,
   label,

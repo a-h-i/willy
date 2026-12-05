@@ -18,6 +18,7 @@ const card = (over: Partial<LeadCard>): LeadCard => ({
   pitched: [],
   firstSource: null,
   otherSources: 0,
+  notResearched: false,
   latestEntry: null,
   ...over,
 });

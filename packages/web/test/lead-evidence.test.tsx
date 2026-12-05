@@ -136,6 +136,30 @@ describe("evidence", () => {
     expect(ev.getByRole("button", { name: /Beta/ }).textContent).toContain("LLM disqualified");
   });
 
+  test("a web citation is labelled w and opens to its cited text and source", async () => {
+    const web = {
+      source: "web",
+      key: "web:0a1b2c",
+      url: "https://news.example/loman-raises",
+      title: "Loman raises a seed round",
+      citedText: "Loman raised a seed round in 2026.",
+      researchedAt: AT,
+    };
+    renderLead(
+      fakeLead([
+        detail({
+          fits: [fit({ rationale: [{ text: "Raised money.", citations: [web], uncited: false }] })],
+        }),
+      ]),
+    );
+    const ev = await evidence();
+
+    expect(ev.getByRole("link", { name: "[w1]" })).toBeTruthy();
+    await userEvent.setup().click(ev.getByRole("button", { name: /^w1 web/ }));
+    expect(await ev.findByText("Loman raised a seed round in 2026.")).toBeTruthy();
+    expect(ev.getByText("news.example/loman-raises")).toBeTruthy();
+  });
+
   test("rationale sentences carry labels that match their chips, and an uncited sentence is marked", async () => {
     const rationale = [
       ...twoSentences,
@@ -187,6 +211,27 @@ describe("evidence", () => {
       "false",
     );
     await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
+  });
+
+  test("a web citation's stored key opens its chip", async () => {
+    const web = {
+      source: "web",
+      key: "web:0a1b2c",
+      url: "https://news.example/loman-raises",
+      title: "Loman raises a seed round",
+      citedText: "Loman raised a seed round in 2026.",
+      researchedAt: AT,
+    };
+    renderLead(
+      fakeLead([
+        detail({
+          fits: [fit({ rationale: [{ text: "Raised money.", citations: [web], uncited: false }] })],
+        }),
+      ]),
+      "?cite=web:0a1b2c",
+    );
+    const ev = await evidence();
+    expect(ev.getByRole("button", { name: /^w1 web/ }).getAttribute("aria-expanded")).toBe("true");
   });
 
   test("cite works when the latest snapshot lost its service slug", async () => {
