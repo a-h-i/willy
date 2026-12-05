@@ -22,7 +22,7 @@ import { type LaneName, laneClaim, planLanes } from "./lanes";
 import { RobotsCache } from "./net/robots";
 import { CapabilityUnavailable, QuotaExhausted } from "./quota";
 import { sendReports } from "./report";
-import { RetryLater } from "./retry";
+import { FinalFailure, RetryLater } from "./retry";
 import { createSessionHost, type Fatal } from "./session";
 
 export interface RunOptions {
@@ -314,7 +314,7 @@ export async function runWorker(
 
 type Outcome =
   | { ok: true; value: unknown }
-  | { ok: false; error: string; retryAt?: Date }
+  | { ok: false; error: string; retryAt?: Date; final?: boolean }
   | { ok: false; released: string };
 
 interface JobContext {
@@ -346,6 +346,7 @@ async function executeJob({ job, abort }: Tracked, ctx: JobContext): Promise<Out
       return { ok: false, released: err.message };
     }
     if (err instanceof RetryLater) return { ok: false, error: err.message, retryAt: err.retryAt };
+    if (err instanceof FinalFailure) return { ok: false, error: err.message, final: true };
     return { ok: false, error: errorMessage(err) };
   } finally {
     abort.abort();
@@ -364,7 +365,10 @@ async function report(client: ApiClient, t: Tracked, outcome: Outcome, log: Logg
     log.debug({ jobId: job.id, status: "released" }, "job released");
   } else {
     const error = outcome.error.slice(0, MAX_ERROR_LENGTH);
-    await client.fail(sessionId, job.id, job.leaseToken, error, outcome.retryAt);
+    await client.fail(sessionId, job.id, job.leaseToken, error, {
+      retryAt: outcome.retryAt,
+      final: outcome.final,
+    });
     log.debug(
       { jobId: job.id, status: "failed", retry: outcome.retryAt !== undefined },
       "job failed",

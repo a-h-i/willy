@@ -36,6 +36,7 @@ import {
   insertFit,
   lockWaits,
   resetDb,
+  sessionFor,
   testDb,
   untilApplying,
 } from "./helpers";
@@ -226,6 +227,7 @@ describe("prospects refresh --fits --version", () => {
       await currentFit(c.id, mail, "qualify-v4");
       await db.insert(flowRuns).values({ companyId: c.id, startedAt: at(-2 * HOUR_MS) });
     }
+    await sessionFor(db, workerId, ["llm:openai:deepseek-flash"], { now: at(-HOUR_MS) });
     await db.transaction((tx) => queueResearch(tx, researching, model, at(-HOUR_MS), 0));
     const [row] = await db
       .insert(companyResearch)

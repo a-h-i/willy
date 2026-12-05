@@ -1,4 +1,11 @@
-import { type Capability, readsTraits, researchRequirement } from "@willy/shared";
+import {
+  type Capability,
+  type LlmSettings,
+  modelRequirement,
+  readsTraits,
+  researchRequirement,
+  traitsModel,
+} from "@willy/shared";
 import { and, eq, type SQL, sql } from "drizzle-orm";
 import {
   companyResearch,
@@ -56,6 +63,12 @@ export function researchReady(companyId: SQL, now: Date): SQL {
       AND ${leads.rulesEvaluatedAt} IS NOT NULL))`;
 }
 
+/** The plain capability of the traits setting's model, or null when traits have none. */
+export function traitsRequirement(settings: LlmSettings): Capability | null {
+  const model = traitsModel(settings);
+  return model && modelRequirement(model.provider, model.model);
+}
+
 /** True when the company's latest attempt makes research due: none, an expired brief, a failure due for retry within the limit, or a no-worker skip whose model is now offered and whose wait has passed. */
 export function researchDueSql(companyId: SQL, now: Date, capability: Capability | null): SQL {
   const at = sql`${now.toISOString()}::timestamptz`;
@@ -72,11 +85,12 @@ export function researchDueSql(companyId: SQL, now: Date, capability: Capability
         AND (l.job_id IS NULL OR l.finished_at <= ${ago(now, RESEARCH_WAIT_MS)}))))`;
 }
 
-/** True when the company's current, unexpired brief has no traits landed for it and none are running: never queued, or the latest ended without traits a day ago within the retry limit. */
-export function traitsDueSql(companyId: SQL, now: Date): SQL {
+/** True when a worker offered the traits model within the day and the company's current, unexpired brief has no traits landed for it and none are running: never queued, or the latest ended without traits a day ago within the retry limit. */
+export function traitsDueSql(companyId: SQL, now: Date, capability: Capability | null): SQL {
+  if (capability === null) return sql`false`;
   const forBrief = sql`t.type = 'traits' AND t.company_id = ${companyId}
     AND t.payload->>'researchId' = b.id::text`;
-  return sql`EXISTS (SELECT 1 FROM (SELECT * FROM ${companyResearch} r
+  return sql`${offeredSql(capability, now)} AND EXISTS (SELECT 1 FROM (SELECT * FROM ${companyResearch} r
       WHERE r.company_id = ${companyId} AND r.status = 'done'
       ORDER BY r.finished_at DESC, r.created_at DESC, r.id DESC LIMIT 1) b
     WHERE b.expires_at > ${now.toISOString()}::timestamptz
@@ -117,7 +131,8 @@ export async function researchDecision(
   now: Date,
   opts: { firstPass: boolean },
 ): Promise<ResearchDecision> {
-  const setting = (await getLlmSettings(tx)).research;
+  const settings = await getLlmSettings(tx);
+  const setting = settings.research;
   if (setting === null) return NONE;
   const capability = researchRequirement(setting);
   const id = sql`${companyId}::uuid`;
@@ -135,7 +150,7 @@ export async function researchDecision(
     ${researchReady(id, now)} AS ready,
     ${researchActive(id)} AS active,
     ${researchDueSql(id, now, capability)} AS due,
-    ${traitsDueSql(id, now)} AS traits,
+    ${traitsDueSql(id, now, traitsRequirement(settings))} AS traits,
     EXISTS (SELECT 1 FROM ${latestOf(id)} l
       WHERE l.status = 'skipped' AND l.reason = 'disqualified') AS "disqualifiedSkip",
     EXISTS (SELECT 1 FROM ${latestOf(id)} l

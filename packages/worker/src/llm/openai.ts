@@ -139,7 +139,7 @@ function compatibleProvider(
       throw new QuotaExhausted(quota, message ? { reason: redacted(message) } : {});
     }
     if (status === 502 || status === 503 || status === 504) {
-      throw new QuotaExhausted(quota);
+      throw new QuotaExhausted(quota, { reason: `answered ${status}` });
     }
     const code = body?.error?.code;
     if (
@@ -187,7 +187,7 @@ function compatibleProvider(
     } catch (err) {
       if (req.signal.aborted || err instanceof QuotaExhausted) throw err;
       if (err instanceof DOMException && ["TimeoutError", "AbortError"].includes(err.name)) {
-        throw new QuotaExhausted(quota);
+        throw new QuotaExhausted(quota, { reason: "timed out" });
       }
       throw err;
     }
@@ -198,7 +198,7 @@ function compatibleProvider(
     return { text, blank: text.trim() === "" && choice?.finish_reason === "stop" };
   };
 
-  /** One research completion; 5xx and timeouts are plain errors, quota answers are `QuotaExhausted`. */
+  /** One research completion; a 503 and quota answers are `QuotaExhausted`, other 5xx and timeouts are plain errors. */
   const researchOnce = async (
     req: Parameters<NonNullable<LlmProvider["research"]>>[0],
   ): Promise<{ text: string; annotations: unknown[]; usage: ResearchUsage }> => {
@@ -223,6 +223,7 @@ function compatibleProvider(
           ],
         }),
       });
+      if (res.status === 503) throw new QuotaExhausted(quota, { reason: "overloaded" });
       if (res.status >= 500) {
         const detail = ((await res.text().catch(() => "")) || "").trim();
         throw new Error(

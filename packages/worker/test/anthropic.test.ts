@@ -503,6 +503,20 @@ describe("anthropic errors and limits", () => {
     expect(err.message).not.toContain(KEY);
   });
 
+  test("a 400 naming the credit balance pauses llm:anthropic like a 402, without Anthropic's message", async () => {
+    let text = `Your credit balance is too low to access the Anthropic API ${KEY}`;
+    const { provider } = setup(() => apiError(400, "invalid_request_error", text));
+    for (text of [text, "YOUR CREDIT BALANCE IS TOO LOW"]) {
+      const err = (await fails(provider.generateJson(request()))) as QuotaExhausted;
+      expect(err).toBeInstanceOf(QuotaExhausted);
+      expect(err.capability).toBe("llm:anthropic");
+      expect(err.opts.rejectedKey).toBeUndefined();
+      expect(err.opts.reason).toBe("credit balance too low");
+      expect(err.message).not.toContain("Anthropic API");
+      expect(err.message).not.toContain(KEY);
+    }
+  });
+
   test("a 529, 500, 502, 503, 504, a dropped connection or a timeout cools llm:anthropic; an aborted job does not", async () => {
     let status = 529;
     const types: Record<number, string> = {
@@ -515,6 +529,7 @@ describe("anthropic errors and limits", () => {
       const err = (await fails(provider.generateJson(request()))) as QuotaExhausted;
       expect([status, err instanceof QuotaExhausted]).toEqual([status, true]);
       expect(err.capability).toBe("llm:anthropic");
+      expect(err.opts.reason).toBe(status === 529 ? "overloaded" : `answered ${status}`);
     }
     server?.stop(true);
 
@@ -525,6 +540,7 @@ describe("anthropic errors and limits", () => {
     const drop = (await fails(dropped.provider.generateJson(request()))) as QuotaExhausted;
     expect(drop).toBeInstanceOf(QuotaExhausted);
     expect(drop.capability).toBe("llm:anthropic");
+    expect(drop.opts.reason).toBe("unreachable");
     server?.stop(true);
 
     const slow = setup(
@@ -534,8 +550,9 @@ describe("anthropic errors and limits", () => {
       },
       { timeoutMs: 50 },
     );
-    const timedOut = await fails(slow.provider.generateJson(request()));
+    const timedOut = (await fails(slow.provider.generateJson(request()))) as QuotaExhausted;
     expect(timedOut).toBeInstanceOf(QuotaExhausted);
+    expect(timedOut.opts.reason).toBe("timed out");
 
     const ctl = new AbortController();
     setTimeout(() => ctl.abort(new Error("job aborted")), 10);

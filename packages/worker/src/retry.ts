@@ -8,3 +8,11 @@ export class RetryLater extends Error {
     this.name = "RetryLater";
   }
 }
+
+/** A job failed for a cause another attempt would not change, so it ends without a retry. */
+export class FinalFailure extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "FinalFailure";
+  }
+}

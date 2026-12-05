@@ -2,6 +2,7 @@ import {
   type ENRICH_NODES,
   FACTS_NODES,
   type FlowIssueKind,
+  type LlmSettings,
   type ResearchModelSetting,
   RUN_DAYS,
   researchRequirement,
@@ -181,7 +182,7 @@ function researchFlow(research: ResearchModelSetting, now: Date): FlowDef {
 function fitTargets(
   companyId: SQL,
   version: string | undefined,
-  research: ResearchModelSetting | null,
+  settings: LlmSettings,
   now: Date,
 ): SQL {
   if (version === undefined) {
@@ -190,31 +191,27 @@ function fitTargets(
       WHERE ${ruleResults.companyId} = ${companyId} AND ${ruleResults.passed}
         AND NOT ${ruleResults.disqualified} AND ${services.active}`;
   }
-  return oldPromptFits(companyId, version, research, now);
+  return oldPromptFits(companyId, version, settings, now);
 }
 
 /** The fit targets with no fit job queued or leased. */
 function unqueuedFitTargets(
   companyId: SQL,
   version: string | undefined,
-  research: ResearchModelSetting | null,
+  settings: LlmSettings,
   now: Date,
 ): SQL {
-  return sql`SELECT t.service_id FROM (${fitTargets(companyId, version, research, now)}) t
+  return sql`SELECT t.service_id FROM (${fitTargets(companyId, version, settings, now)}) t
     WHERE NOT EXISTS (SELECT 1 FROM ${jobs}
       WHERE ${jobs.idempotencyKey} = 'fit:' || ${companyId} || ':' || t.service_id
         AND ${jobs.status} IN ${ACTIVE})`;
 }
 
-function fitsFlow(
-  version: string | undefined,
-  research: ResearchModelSetting | null,
-  now: Date,
-): FlowDef {
+function fitsFlow(version: string | undefined, settings: LlmSettings, now: Date): FlowDef {
   const id = sql`${companies.id}`;
   return {
-    eligible: sql`EXISTS (${fitTargets(id, version, research, now)})`,
-    queued: sql`NOT EXISTS (${unqueuedFitTargets(id, version, research, now)})`,
+    eligible: sql`EXISTS (${fitTargets(id, version, settings, now)})`,
+    queued: sql`NOT EXISTS (${unqueuedFitTargets(id, version, settings, now)})`,
     held: sql`(${evidenceActive(id)} OR ${enrichActive(id, now)})`,
     async defer(tx, companyId, at) {
       await tx
@@ -225,7 +222,7 @@ function fitsFlow(
             eq(fits.companyId, companyId),
             isNull(fits.supersededAt),
             isNull(fits.staleAt),
-            sql`${fits.serviceId} IN (${fitTargets(sql`${companyId}::uuid`, version, research, now)})`,
+            sql`${fits.serviceId} IN (${fitTargets(sql`${companyId}::uuid`, version, settings, now)})`,
           ),
         );
       await markFitsDue(tx, companyId);
@@ -244,7 +241,7 @@ function fitsFlow(
     },
     async queue(tx, company, now) {
       const due = await tx.execute<{ service_id: string }>(
-        sql`${unqueuedFitTargets(sql`${company.id}::uuid`, version, research, now)} ORDER BY 1`,
+        sql`${unqueuedFitTargets(sql`${company.id}::uuid`, version, settings, now)} ORDER BY 1`,
       );
       const priority = (await inFirstPass(tx, company.id)) ? HIGH_PRIORITY : BACKFILL_PRIORITY;
       for (const { service_id: serviceId } of due) {
@@ -264,8 +261,9 @@ function flowDef(
   flow: RefreshFlow,
   opts: RefreshOptions,
   now: Date,
-  research: ResearchModelSetting | null,
+  settings: LlmSettings,
 ): FlowDef | null {
+  const { research } = settings;
   switch (flow) {
     case "signals":
       return signalsFlow;
@@ -278,7 +276,7 @@ function flowDef(
     case "research":
       return research === null ? null : researchFlow(research, now);
     case "fits":
-      return fitsFlow(opts.version, research, now);
+      return fitsFlow(opts.version, settings, now);
   }
 }
 
@@ -395,12 +393,12 @@ export async function refreshProspects(
   logger: Logger = silentLogger,
 ): Promise<Partial<Record<RefreshFlow, FlowCounts>>> {
   const out: Partial<Record<RefreshFlow, FlowCounts>> = {};
-  const { research } = await getLlmSettings(db);
-  if (research !== null && opts.flows.includes("research") && !opts.dryRun)
+  const settings = await getLlmSettings(db);
+  if (settings.research !== null && opts.flows.includes("research") && !opts.dryRun)
     await recordResearchFailures(db, now);
   for (const flow of REFRESH_FLOWS) {
     if (!opts.flows.includes(flow)) continue;
-    const def = flowDef(flow, opts, now, research);
+    const def = flowDef(flow, opts, now, settings);
     if (def === null) continue;
     out[flow] = await refreshFlow(db, flow, def, now, opts, logger);
   }

@@ -14,7 +14,7 @@ import { basePromptsFor } from "../src/handlers/qualify-fit";
 import { LANE_DEFAULTS } from "../src/lanes";
 import { CapabilityUnavailable, QuotaExhausted } from "../src/quota";
 import { cooldownReport } from "../src/report";
-import { RetryLater } from "../src/retry";
+import { FinalFailure, RetryLater } from "../src/retry";
 import { runWorker } from "../src/runner";
 import { type Searcher, webSearch } from "../src/search/web";
 
@@ -275,6 +275,24 @@ describe("worker runtime", () => {
     expect(job).toMatchObject({ status: "queued", attempts: 1 });
     const [row] = await db.select({ runAfter: jobs.runAfter }).from(jobs);
     expect(row?.runAfter.toISOString()).toBe(retryAt.toISOString());
+  });
+
+  test("a handler failing for good ends the job as failed with attempts left", async () => {
+    await enqueue(db, "ping", { message: "p" });
+    const w = start(
+      {},
+      {
+        handlers: {
+          ping: async () => {
+            throw new FinalFailure("empty brief");
+          },
+        },
+      },
+    );
+    const [job] = await until((js) => js.some((j) => j.lastError === "empty brief"));
+    w.stop();
+    await w.done;
+    expect(job).toMatchObject({ status: "failed", attempts: 1 });
   });
 
   test("the worker identifies with protocol 2 and reports no qualify prompt", async () => {

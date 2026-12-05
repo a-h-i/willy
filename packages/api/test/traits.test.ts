@@ -65,6 +65,10 @@ beforeEach(async () => {
   db = await testDb();
   await resetDb(db);
   workerId = (await createWorkerToken(db, "w1")).id;
+  const traitsWorker = (await createWorkerToken(db, "w2")).id;
+  await sessionFor(db, traitsWorker, [TRAITS[0], "llm:anthropic:claude-haiku-5-5"] as never, {
+    now: t,
+  });
   await putLlmSettings(db, { research: MODEL }, t);
 });
 

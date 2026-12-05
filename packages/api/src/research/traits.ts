@@ -24,6 +24,7 @@ import type { Applier } from "../jobs/appliers";
 import { stripNul, type Tx } from "../jobs/queue";
 import { requestReevaluation } from "../reevaluation/mark";
 import { getLlmSettings } from "../settings/repo";
+import { offeredWithinDay } from "../workers/offered";
 import { currentBrief, type ResearchRow } from "./store";
 
 const TraitsDataSchema = z.object({
@@ -38,7 +39,7 @@ const TraitsDataSchema = z.object({
   ),
 });
 
-/** Queues the traits read from the research row's brief on the traits setting's model; false when one is active, traits have no model or it is no capability. */
+/** Queues the traits read from the research row's brief on the traits setting's model; false when one is active, traits have no model, it is no capability or no worker offered it within the day. */
 export async function queueTraits(
   tx: Tx,
   company: { id: string; domain: string },
@@ -50,7 +51,7 @@ export async function queueTraits(
   const model = traitsModel(await getLlmSettings(tx));
   if (model === null) return false;
   const requirement = modelRequirement(model.provider, model.model);
-  if (requirement === null) return false;
+  if (requirement === null || !(await offeredWithinDay(tx, requirement, now))) return false;
   const payload: TraitsPayload = {
     researchId: row.id,
     model: { ...model, options: { ...DEFAULT_LLM_OPTIONS } },

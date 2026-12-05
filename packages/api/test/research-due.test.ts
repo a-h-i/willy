@@ -45,7 +45,8 @@ const at = (offsetMs: number) => new Date(t.getTime() + offsetMs);
 const MODEL = { provider: "deepseek", model: "deepseek-flash" } as const;
 const SEARCH = "llm:deepseek:deepseek-flash:search";
 const RESEARCH_CAPS = [SEARCH, "job:research"];
-const TRAITS_CAPS = ["llm:deepseek:deepseek-flash", "job:traits"];
+const PLAIN = "llm:deepseek:deepseek-flash";
+const TRAITS_CAPS = [PLAIN, "job:traits"];
 
 const MX_GOOGLE: Rule = {
   id: "mx-google",
@@ -146,13 +147,9 @@ async function prospect(domain = "loman.example", opts = { facts: true, evaluate
 const researchOn = (model: { provider: "deepseek"; model: string } = MODEL) =>
   putLlmSettings(db, { research: model }, at(-3 * HOUR_MS));
 
-/** A worker session offering `capability`. */
-const offer = (now: Date, capability = SEARCH) =>
-  sessionFor(db, workerId, [capability] as never, { now });
-
-/** A worker session offering the research search and the traits model's plain capability. */
-const offerWithTraits = (now: Date) =>
-  sessionFor(db, workerId, [SEARCH, TRAITS_CAPS[0]] as never, { now });
+/** A worker session offering `capabilities`, by default the research model's search and plain capabilities. */
+const offer = (now: Date, capabilities: string[] = [SEARCH, PLAIN]) =>
+  sessionFor(db, workerId, capabilities as never, { now });
 
 const sweep = (now: Date) => sweepSettledFits(db, now);
 
@@ -251,6 +248,28 @@ describe("research due in the sweep", () => {
 
     await landTraits(at(2 * HOUR_MS + MINUTE_MS));
     expect(await sweep(at(2 * HOUR_MS + 2 * MINUTE_MS))).toBe(1);
+    const [fit] = await jobsOf("qualify_fit");
+    expect(JOBS.qualify_fit.payload.parse(fit?.payload).research).toMatchObject({
+      state: "done",
+    });
+  });
+
+  test("traits on a model no worker offers are not queued and the fits go ahead", async () => {
+    await service();
+    await prospect();
+    await researchOn();
+    await putLlmSettings(
+      db,
+      { traits: { provider: "anthropic", model: "claude-sonnet-5-5" } },
+      at(-3 * HOUR_MS),
+    );
+    await offer(t);
+    await sweep(t);
+    await landResearch(at(MINUTE_MS));
+
+    expect(await jobsOf("traits")).toHaveLength(0);
+    expect(await sweep(at(2 * MINUTE_MS))).toBe(1);
+    expect(await jobsOf("traits")).toHaveLength(0);
     const [fit] = await jobsOf("qualify_fit");
     expect(JOBS.qualify_fit.payload.parse(fit?.payload).research).toMatchObject({
       state: "done",
@@ -416,11 +435,32 @@ describe("research ended by the hourly pass", () => {
     expect(await jobsOf("traits")).toHaveLength(2);
   });
 
+  test("a brief whose traits model no worker offers does not take a research slot in the pass", async () => {
+    await service();
+    const loman = await prospect();
+    const howard = await prospect("howard.example");
+    await researchOn();
+    await putLlmSettings(
+      db,
+      { traits: { provider: "anthropic", model: "claude-sonnet-5-5" } },
+      at(-3 * HOUR_MS),
+    );
+    await db.insert(companyResearch).values(attempt(loman.id, "done", at(-2 * DAY_MS)));
+    await db.insert(companyResearch).values(attempt(howard.id, "failed", at(-DAY_MS - HOUR_MS)));
+    await offer(t);
+
+    expect((await researchPass(db, t, 1)).queued).toBe(1);
+
+    expect(await jobsOf("traits")).toHaveLength(0);
+    expect(await jobsOf("research")).toMatchObject([{ companyId: howard.id }]);
+  });
+
   test("traits are queued again for a brief whose traits never landed", async () => {
     await service();
     const loman = await prospect();
     await researchOn();
     await db.insert(companyResearch).values(attempt(loman.id, "done", at(-HOUR_MS)));
+    await offer(t);
 
     expect((await researchPass(db, t)).queued).toBe(1);
 
@@ -536,7 +576,7 @@ describe("retargeting research on a settings change", () => {
     await offer(t);
     await sweep(t);
 
-    await offer(at(MINUTE_MS), "llm:deepseek:deepseek-pro:search");
+    await offer(at(MINUTE_MS), ["llm:deepseek:deepseek-pro:search"]);
     await putLlmSettings(
       db,
       { research: { provider: "deepseek", model: "deepseek-pro" } },
@@ -556,7 +596,7 @@ describe("retargeting research on a settings change", () => {
     await service();
     await prospect();
     await researchOn();
-    await offerWithTraits(t);
+    await offer(t);
     await sweep(t);
     await landResearch(at(MINUTE_MS));
 
@@ -583,11 +623,11 @@ describe("retargeting research on a settings change", () => {
     await service();
     await prospect();
     await researchOn();
-    await offerWithTraits(t);
+    await offer(t);
     await sweep(t);
     await landResearch(at(MINUTE_MS));
 
-    await offer(at(2 * MINUTE_MS), "llm:anthropic:claude-haiku-5-5");
+    await offer(at(2 * MINUTE_MS), ["llm:anthropic:claude-haiku-5-5"]);
     await putLlmSettings(
       db,
       { traits: { provider: "anthropic", model: "claude-haiku-5-5" } },
@@ -611,7 +651,7 @@ describe("retargeting research on a settings change", () => {
     await service();
     await prospect();
     await researchOn();
-    await offer(t);
+    await offer(t, [SEARCH, "llm:anthropic:claude-haiku-5-5"]);
     await sweep(t);
     await putLlmSettings(
       db,

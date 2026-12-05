@@ -164,7 +164,9 @@ export function anthropicProvider(deps: AnthropicDeps): LlmProvider {
       return err instanceof Error ? err : new Error(String(err));
     if (err instanceof Anthropic.APIConnectionError) {
       const what = err instanceof Anthropic.APIConnectionTimeoutError ? "timed out" : "unreachable";
-      return kind === "json" ? new QuotaExhausted(QUOTA) : new Error(`anthropic ${kind} ${what}`);
+      return kind === "json"
+        ? new QuotaExhausted(QUOTA, { reason: what })
+        : new Error(`anthropic ${kind} ${what}`);
     }
     const { status } = err;
     const message = err.apiMessage ? redacted(err.apiMessage) : "";
@@ -181,8 +183,14 @@ export function anthropicProvider(deps: AnthropicDeps): LlmProvider {
       });
     }
     if (status === 402) return new QuotaExhausted(QUOTA, message ? { reason: message } : {});
+    if (status === 400 && /credit balance/i.test(err.apiMessage ?? "")) {
+      return new QuotaExhausted(QUOTA, { reason: "credit balance too low" });
+    }
+    if (status === 529) {
+      return new QuotaExhausted(QUOTA, { reason: "overloaded" });
+    }
     if (status !== undefined && TRANSIENT.has(status) && kind === "json") {
-      return new QuotaExhausted(QUOTA);
+      return new QuotaExhausted(QUOTA, { reason: `answered ${status}` });
     }
     return new Error(`anthropic answered ${status ?? "an error"}${message ? `: ${message}` : ""}`);
   };

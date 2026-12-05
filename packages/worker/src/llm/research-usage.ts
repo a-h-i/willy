@@ -1,8 +1,9 @@
 import { parseBrief, type ResearchUsage } from "@willy/shared";
 import type { Logger } from "@willy/shared/log";
+import { FinalFailure } from "../retry";
 import type { ResearchAnswer } from "./provider";
 
-const RESEARCH_ATTEMPTS = 4;
+const RESEARCH_ATTEMPTS = 2;
 
 /** Two research usages added up; cached tokens only when either reports them. */
 export function addUsage(a: ResearchUsage, b: ResearchUsage): ResearchUsage {
@@ -22,7 +23,7 @@ export function addUsage(a: ResearchUsage, b: ResearchUsage): ResearchUsage {
   };
 }
 
-/** The first of up to four answers whose brief cites a source, with the usage of all of them; "empty brief" after four without. */
+/** The first of up to two answers whose brief cites a source, with the usage of all of them; a final "empty brief" after two without. */
 export async function askUntilSourced(
   once: () => Promise<{ text: string; annotations: unknown[]; usage: ResearchUsage }>,
   log: Logger,
@@ -38,5 +39,5 @@ export async function askUntilSourced(
     return { ...brief, usage, seconds: (performance.now() - started) / 1000 };
   }
   log.debug({ model, attempts: RESEARCH_ATTEMPTS, ...usage }, "empty brief");
-  throw new Error("empty brief");
+  throw new FinalFailure("empty brief");
 }

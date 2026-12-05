@@ -17,6 +17,7 @@ import {
   researchReady,
   startResearch,
   traitsDueSql,
+  traitsRequirement,
 } from "./due";
 import { prunableCompanies, pruneResearch, recordSkip } from "./store";
 
@@ -65,7 +66,8 @@ export async function researchPass(
   const { issues = noIssues, logger = silentLogger } = opts;
   const ended = await db.transaction((tx) => endUnclaimed(tx, now));
   let queued = 0;
-  const setting = (await getLlmSettings(db)).research;
+  const settings = await getLlmSettings(db);
+  const setting = settings.research;
   if (setting !== null) {
     const id = sql`${companies.id}`;
     const due = await db
@@ -77,7 +79,7 @@ export async function researchPass(
           isProspect,
           sql`NOT ${researchActive(id)}`,
           researchReady(id, now),
-          sql`(${researchDueSql(id, now, researchRequirement(setting))} OR ${traitsDueSql(id, now)})`,
+          sql`(${researchDueSql(id, now, researchRequirement(setting))} OR ${traitsDueSql(id, now, traitsRequirement(settings))})`,
         ),
       )
       .orderBy(

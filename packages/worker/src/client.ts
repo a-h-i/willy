@@ -101,11 +101,19 @@ export class ApiClient {
     id: string,
     leaseToken: string,
     error: string,
-    retryAt?: Date,
+    opts: { retryAt?: Date; final?: boolean } = {},
   ): Promise<void> {
     await this.send("/jobs/:id/fail", () =>
       this.api.jobs[":id"].fail.$post(
-        { param: { id }, json: { leaseToken, error, retryAt: retryAt?.toISOString() } },
+        {
+          param: { id },
+          json: {
+            leaseToken,
+            error,
+            retryAt: opts.retryAt?.toISOString(),
+            ...(opts.final && { final: true }),
+          },
+        },
         { headers: { [SESSION_HEADER]: sessionId } },
       ),
     );

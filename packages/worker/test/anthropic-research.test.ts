@@ -4,6 +4,7 @@ import { createCooldowns } from "../src/cooldowns";
 import { anthropicProvider, createAnthropicLimiter } from "../src/llm/anthropic";
 import { LlmOutputError, type LlmProvider } from "../src/llm/provider";
 import { QuotaExhausted } from "../src/quota";
+import { FinalFailure } from "../src/retry";
 
 const KEY = "sk-ant-test-secret";
 const NOW = new Date("2026-12-04T12:00:00.000Z");
@@ -310,13 +311,14 @@ describe("anthropic research", () => {
     expect(logged).toMatchObject({ model: MODEL, searchErrors: 1 });
   });
 
-  test("a brief with no sources is asked again, up to four attempts, then fails with empty brief", async () => {
+  test("a brief with no sources is asked again once, then fails for good with empty brief", async () => {
     const { seen, provider } = setup(() =>
       message([searchUse("s1"), searchResult("s1"), text("Nothing found.")]),
     );
     const err = await fails(research(provider));
+    expect(err).toBeInstanceOf(FinalFailure);
     expect(err.message).toBe("empty brief");
-    expect(seen).toHaveLength(4);
+    expect(seen).toHaveLength(2);
 
     const later = setup((_body, n) =>
       n === 1 ? message([text("I'll research this.")]) : answered(),
@@ -374,12 +376,16 @@ describe("anthropic research", () => {
     expect(logged).toMatchObject({ model: MODEL, category: "cyber" });
   });
 
-  test("research 529, 5xx and timeouts are plain errors; a 429 is quota", async () => {
+  test("research 529 pauses llm:anthropic as overloaded; 5xx and timeouts are plain errors; a 429 is quota", async () => {
     let status = 529;
     const { provider, cooldowns } = setup(() =>
       apiError(status, status === 429 ? "rate_limit_error" : "overloaded_error", `busy ${KEY}`),
     );
-    for (status of [529, 500, 502, 503, 504]) {
+    const overloaded = (await fails(research(provider))) as QuotaExhausted;
+    expect(overloaded).toBeInstanceOf(QuotaExhausted);
+    expect(overloaded.capability).toBe("llm:anthropic");
+    expect(overloaded.opts.reason).toBe("overloaded");
+    for (status of [500, 502, 503, 504]) {
       const err = await fails(research(provider));
       expect([status, err instanceof QuotaExhausted]).toEqual([status, false]);
       expect(err.message).toBe(`anthropic answered ${status}: busy [redacted]`);
