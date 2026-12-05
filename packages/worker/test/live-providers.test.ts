@@ -11,6 +11,7 @@ import {
   fitOutputSchemaV3,
   JOBS,
   renderDocuments,
+  researchPrompt,
   TRAITS,
   TRAITS_OUTPUT_SCHEMA,
   traitsPrompt,
@@ -364,5 +365,50 @@ describe("live providers (WILLY_LIVE_TESTS=1)", () => {
         expect(usages[1]?.cache_read_input_tokens ?? 0).toBeGreaterThan(0);
       }),
     300_000,
+  );
+  test.skipIf(!live || !anthropicToken)(
+    "one Anthropic research on claude-sonnet-5-5 with max_uses 2 answers at least one https source and only cited [wN]",
+    () =>
+      keyless(async () => {
+        const provider = anthropicProvider({
+          apiKey: anthropicToken ?? "",
+          cooldowns: createCooldowns(),
+          limiter: createLimiter({
+            capability: "llm:anthropic",
+            rpm: null,
+            rpd: 16,
+            resetAt: nextMidnightUtc,
+          }),
+          maxUses: 2,
+        });
+        const prompt = researchPrompt({
+          name: "PostHog",
+          domain: "posthog.com",
+          facts: {},
+          services: [
+            {
+              slug: "cloud-cost",
+              pitch: "We cut AWS bills for growing teams.",
+              targetSignals: ["Runs on AWS", "No platform team"],
+            },
+          ],
+        });
+        const answer = await provider.research?.({
+          model: "claude-sonnet-5-5",
+          system: prompt.system,
+          prompt: prompt.user,
+          signal: AbortSignal.timeout(600_000),
+        });
+        expect(answer).toBeDefined();
+        const sources = answer?.sources ?? [];
+        expect(sources.length).toBeGreaterThanOrEqual(1);
+        for (const source of sources) expect(source.url.startsWith("https://")).toBe(true);
+        const cited = [...(answer?.text ?? "").matchAll(/\[w(\d+)\]/g)].map((m) => Number(m[1]));
+        for (const n of cited) expect(sources.map((s) => s.n)).toContain(n);
+        console.log(
+          `anthropic research: ${sources.length} sources, ${answer?.seconds.toFixed(1)} s`,
+        );
+      }),
+    630_000,
   );
 });

@@ -85,6 +85,43 @@ describe("discoverLlm", () => {
     }
   });
 
+  test("anthropic offers :search only beside claude-opus-5-5 and claude-sonnet-5-5, dated ids included", async () => {
+    const ids = ["claude-opus-5-5", "claude-sonnet-5-5-20261101", "claude-haiku-5-5"];
+    const server = Bun.serve({
+      port: 0,
+      fetch: () =>
+        Response.json({
+          data: ids.map((id) => ({
+            type: "model",
+            id,
+            display_name: id,
+            created_at: "2026-11-01T00:00:00Z",
+            capabilities: { structured_outputs: { supported: true }, effort: { supported: true } },
+          })),
+          has_more: false,
+          first_id: ids[0],
+          last_id: ids.at(-1),
+        }),
+    });
+    try {
+      const provider = anthropicProvider({
+        apiKey: "k",
+        baseURL: `http://127.0.0.1:${server.port}`,
+        limiter: createAnthropicLimiter({ rpm: null, rpd: null }),
+        cooldowns: createCooldowns(),
+      });
+      expect((await discoverLlm([provider], new AbortController().signal)).capabilities).toEqual([
+        "llm:anthropic:claude-opus-5-5",
+        "llm:anthropic:claude-opus-5-5:search",
+        "llm:anthropic:claude-sonnet-5-5-20261101",
+        "llm:anthropic:claude-sonnet-5-5-20261101:search",
+        "llm:anthropic:claude-haiku-5-5",
+      ]);
+    } finally {
+      server.stop(true);
+    }
+  });
+
   describe("a Gemini key", () => {
     const gemini = (fetch: typeof globalThis.fetch) =>
       geminiProvider({

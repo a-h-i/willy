@@ -261,9 +261,10 @@ A worker can offer the models of one OpenAI-compatible API (`WILLY_OPENAI_BASE_U
 
 ## Anthropic
 
-With `WILLY_ANTHROPIC_API_TOKEN` the worker lists Anthropic's models at start and offers `llm:anthropic:<model>` for each that supports structured outputs. Restart the worker after Anthropic adds a model.
+With `WILLY_ANTHROPIC_API_TOKEN` the worker lists Anthropic's models at start and offers `llm:anthropic:<model>` for each that supports structured outputs, and `llm:anthropic:<model>:search` beside `claude-opus-5-5` and `claude-sonnet-5-5` (their dated ids included). Settings, Ranking and LLM lists the searching ones under Research model. Restart the worker after Anthropic adds a model.
 
 - Answers use structured outputs with the request's JSON Schema; the system prompt is cached.
+- A research call asks the model, with its default thinking and Anthropic's web search tool (at most 8 searches), for a brief. The brief is the text after the model's last search or tool result; each web search citation on it becomes a source, numbered `[wN]` as for DeepSeek. A turn the API pauses is resumed as it stands, up to three times; after that the answer so far is the brief. A brief cut at the output limit keeps its citations. A brief without sources is asked for again, up to four attempts in all with their usage summed (cache reads and writes count as prompt tokens), then fails as an empty brief. A refusal fails the call. A timeout, a dropped connection or a 5xx fails the call without stopping Anthropic's offer; other answers act as for any call.
 - A 429, a 500, 502, 503, 504 or 529, a dropped connection or a timeout, or the `WILLY_ANTHROPIC_RPM`/`RPD` limit, stops offering Anthropic's models until it resets (`llm:anthropic`). A 429 waits for its `retry-after`, else for the reset of the exhausted rate limit.
 - A 429 for the monthly spend cap stops offering the models with the reason "monthly spend cap" until access resumes. A 402 is a billing problem: the models stay unoffered, and the job's last error shows Anthropic's message.
 - A 403 or 404 for one model stops offering only that model for a while. A rejected key files a worker Issue.

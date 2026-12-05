@@ -64,7 +64,7 @@ const gemini = config.gemini
 const anthropic = config.anthropic
   ? anthropicProvider({
       apiKey: config.anthropic.token,
-      limiter: createAnthropicLimiter(config.anthropic),
+      limiter: createAnthropicLimiter({ rpm: config.anthropic.rpm, rpd: config.anthropic.rpd }),
       cooldowns,
       log: logger,
     })

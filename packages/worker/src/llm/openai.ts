@@ -1,22 +1,17 @@
-import { type Capability, parseBrief, type ResearchUsage, truncate } from "@willy/shared";
+import { type Capability, type ResearchUsage, truncate } from "@willy/shared";
 import { type Logger, silentLogger } from "@willy/shared/log";
 import { z } from "zod";
 import type { Cooldowns } from "../cooldowns";
 import { createLimiter, type Limiter, nextMidnightUtc } from "../net/limits";
 import { CapabilityUnavailable, QuotaExhausted } from "../quota";
-import {
-  JSON_INSTRUCTION,
-  LlmOutputError,
-  type LlmProvider,
-  type ResearchAnswer,
-} from "./provider";
+import { JSON_INSTRUCTION, LlmOutputError, type LlmProvider } from "./provider";
+import { askUntilSourced } from "./research-usage";
 
 const DEEPSEEK_URL = "https://api.deepseek.com";
 const DEEPSEEK_SEARCH_MODELS: readonly string[] = ["deepseek-flash"];
 const TIMEOUT_MS = 300_000;
 const MAX_ERROR_TEXT = 200;
 const RESEARCH_MAX_TOKENS = 16_000;
-const RESEARCH_ATTEMPTS = 4;
 
 const FENCE = /^```(?:json)?\s*\n([\s\S]*?)\n?```$/;
 
@@ -61,24 +56,6 @@ function researchUsage(usage: ResearchBody["usage"]): ResearchUsage {
     promptTokens: count(usage?.prompt_tokens),
     completionTokens: count(usage?.completion_tokens),
     ...(typeof cached === "number" && Number.isInteger(cached) && { cachedTokens: cached }),
-    serverToolUse,
-  };
-}
-
-/** Two research usages added up; cached tokens only when either reports them. */
-function addUsage(a: ResearchUsage, b: ResearchUsage): ResearchUsage {
-  const serverToolUse = { ...a.serverToolUse };
-  for (const [name, n] of Object.entries(b.serverToolUse)) {
-    serverToolUse[name] = (serverToolUse[name] ?? 0) + n;
-  }
-  const cached =
-    a.cachedTokens === undefined && b.cachedTokens === undefined
-      ? undefined
-      : (a.cachedTokens ?? 0) + (b.cachedTokens ?? 0);
-  return {
-    promptTokens: a.promptTokens + b.promptTokens,
-    completionTokens: a.completionTokens + b.completionTokens,
-    ...(cached !== undefined && { cachedTokens: cached }),
     serverToolUse,
   };
 }
@@ -273,22 +250,8 @@ function compatibleProvider(
   const searching: Pick<LlmProvider, "research" | "searchModels"> = searchModels
     ? {
         searchModels: (listed) => searchModels.filter((m) => listed.includes(m)),
-        async research(req): Promise<ResearchAnswer> {
-          const started = performance.now();
-          let usage: ResearchUsage | undefined;
-          for (let attempt = 0; attempt < RESEARCH_ATTEMPTS; attempt++) {
-            const answer = await researchOnce(req);
-            usage = usage ? addUsage(usage, answer.usage) : answer.usage;
-            const brief = parseBrief(answer.text, answer.annotations);
-            if (brief.sources.length === 0) continue;
-            return { ...brief, usage, seconds: (performance.now() - started) / 1000 };
-          }
-          (deps.log ?? silentLogger).debug(
-            { model: req.model, attempts: RESEARCH_ATTEMPTS, ...usage },
-            "empty brief",
-          );
-          throw new Error("empty brief");
-        },
+        research: (req) =>
+          askUntilSourced(() => researchOnce(req), deps.log ?? silentLogger, req.model),
       }
     : {};
 

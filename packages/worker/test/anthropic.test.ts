@@ -412,6 +412,26 @@ describe("anthropic errors and limits", () => {
     });
   });
 
+  test("a 500 listing models is an unreachable provider whose error has neither the key nor the API's text", async () => {
+    server = Bun.serve({
+      port: 0,
+      fetch: () => apiError(500, "api_error", `internal trouble near ${KEY}`),
+    });
+    const provider = anthropicProvider({
+      apiKey: KEY,
+      baseURL: `http://127.0.0.1:${server.port}`,
+      limiter: createAnthropicLimiter({ rpm: null, rpd: null }),
+      cooldowns: createCooldowns(),
+    });
+    const err = await fails(provider.listModels(new AbortController().signal));
+    expect(err).not.toBeInstanceOf(QuotaExhausted);
+    expect(err.message).toBe("anthropic answered 500 listing models");
+    expect(await discoverLlm([provider], new AbortController().signal)).toEqual({
+      capabilities: [],
+      problems: [{ provider: "anthropic", kind: "llm_unreachable" }],
+    });
+  });
+
   test("a 403 or 404 makes only that model unavailable", async () => {
     let reply = () => apiError(403, "permission_error", "not allowed");
     const { provider, cooldowns } = setup(() => reply());

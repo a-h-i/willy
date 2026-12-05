@@ -1,10 +1,16 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { truncate } from "@willy/shared";
+import { type Capability, modelCapability, type ResearchUsage, truncate } from "@willy/shared";
 import { type Logger, silentLogger } from "@willy/shared/log";
 import type { Cooldowns } from "../cooldowns";
 import { createLimiter, type Limiter, nextMidnightUtc } from "../net/limits";
 import { CapabilityUnavailable, QuotaExhausted } from "../quota";
-import { JSON_INSTRUCTION, LlmOutputError, type LlmProvider } from "./provider";
+import {
+  JSON_INSTRUCTION,
+  LlmOutputError,
+  type LlmProvider,
+  type ResearchRequest,
+} from "./provider";
+import { addUsage, askUntilSourced } from "./research-usage";
 import { structuredSchema } from "./structured-schema";
 
 const QUOTA = "llm:anthropic";
@@ -12,6 +18,9 @@ const BASE_URL = "https://api.anthropic.com";
 const TIMEOUT_MS = 300_000;
 const MAX_TOKENS = 16_000;
 const MAX_ERROR_TEXT = 200;
+const MAX_USES = 8;
+const MAX_RESUMES = 3;
+const SEARCH_FAMILIES = new Set(["claude-opus-5-5", "claude-sonnet-5-5"]);
 
 export interface AnthropicDeps {
   apiKey: string;
@@ -34,20 +43,6 @@ export function createAnthropicLimiter(
 ): Limiter {
   return createLimiter({ capability: QUOTA, ...limits, resetAt: nextMidnightUtc, now });
 }
-
-/** The status an error type stands for, for an error that carries no status. */
-const TYPE_STATUS: Partial<Record<string, number>> = {
-  invalid_request_error: 400,
-  authentication_error: 401,
-  billing_error: 402,
-  permission_error: 403,
-  not_found_error: 404,
-  request_too_large: 413,
-  rate_limit_error: 429,
-  api_error: 500,
-  timeout_error: 504,
-  overloaded_error: 529,
-};
 
 const TRANSIENT = new Set([500, 502, 503, 504, 529]);
 const RATE_LIMITS = ["requests", "tokens", "input-tokens", "output-tokens"] as const;
@@ -72,6 +67,60 @@ function exhaustedReset(headers: Headers | undefined): Date | undefined {
   return latest === undefined ? undefined : new Date(latest);
 }
 
+type Block = Anthropic.ContentBlock;
+
+const count = (value: unknown) =>
+  typeof value === "number" && Number.isInteger(value) ? value : 0;
+
+/** A response's usage as willy counts it: cache writes and reads are prompt tokens. */
+function researchUsage(usage: Anthropic.Usage): ResearchUsage {
+  const read = count(usage.cache_read_input_tokens);
+  const serverToolUse = Object.fromEntries(
+    Object.entries(usage.server_tool_use ?? {}).flatMap(([name, n]: [string, unknown]) =>
+      typeof n === "number" && Number.isInteger(n) ? [[name, n]] : [],
+    ),
+  );
+  return {
+    promptTokens: count(usage.input_tokens) + count(usage.cache_creation_input_tokens) + read,
+    cachedTokens: read,
+    completionTokens: count(usage.output_tokens),
+    serverToolUse,
+  };
+}
+
+const isServerTool = (block: Block) =>
+  block.type === "server_tool_use" || block.type.endsWith("_tool_result");
+
+/** The text after the last server-tool block, and its web search citations as `url_citation` annotations over their blocks without trailing whitespace, in code points. */
+function citedBrief(content: Block[]): { text: string; annotations: unknown[] } {
+  const annotations: unknown[] = [];
+  let text = "";
+  let at = 0;
+  for (const block of content.slice(content.findLastIndex(isServerTool) + 1)) {
+    if (block.type !== "text") continue;
+    const start = at;
+    const end = start + [...block.text.trimEnd()].length;
+    at += [...block.text].length;
+    text += block.text;
+    for (const c of block.citations ?? []) {
+      if (c.type !== "web_search_result_location") continue;
+      annotations.push({
+        type: "url_citation",
+        url_citation: { url: c.url, title: c.title ?? "", start_index: start, end_index: end },
+      });
+    }
+  }
+  return { text, annotations };
+}
+
+/** The web search results that came back as an error. */
+const searchErrors = (content: Block[]) =>
+  content.filter((b) => b.type === "web_search_tool_result" && !Array.isArray(b.content)).length;
+
+/** The capability discovery offers for a model, or its plain id when it offers none. */
+const modelCap = (model: string): Capability =>
+  modelCapability("anthropic", model) ?? `llm:anthropic:${model}`;
+
 /** A model id without a trailing `-YYYYMMDD` date. */
 export const modelFamily = (id: string) => id.replace(/-\d{8}$/, "");
 
@@ -92,7 +141,7 @@ function thinkingOff(id: string, effortSupported: ReadonlyMap<string, boolean>):
   return effortSupported.get(id) ? { effort: "low" } : {};
 }
 
-/** Anthropic's Messages API through the official SDK: `generateJson` with structured outputs and a cached system prompt. */
+/** Anthropic's Messages API through the official SDK: structured JSON answers and web-search research, with a cached system prompt. */
 export function anthropicProvider(deps: AnthropicDeps): LlmProvider {
   const client = new Anthropic({
     apiKey: deps.apiKey,
@@ -117,15 +166,11 @@ export function anthropicProvider(deps: AnthropicDeps): LlmProvider {
       const what = err instanceof Anthropic.APIConnectionTimeoutError ? "timed out" : "unreachable";
       return kind === "json" ? new QuotaExhausted(QUOTA) : new Error(`anthropic ${kind} ${what}`);
     }
-    const status = err.status ?? (err.type ? TYPE_STATUS[err.type] : undefined);
+    const { status } = err;
     const message = err.apiMessage ? redacted(err.apiMessage) : "";
     if (status === 401) return new QuotaExhausted(QUOTA, { rejectedKey: true });
-    if (status === 403) {
-      return new CapabilityUnavailable(`llm:anthropic:${model}`, "permission denied");
-    }
-    if (status === 404) {
-      return new CapabilityUnavailable(`llm:anthropic:${model}`, "model not found");
-    }
+    if (status === 403) return new CapabilityUnavailable(modelCap(model), "permission denied");
+    if (status === 404) return new CapabilityUnavailable(modelCap(model), "model not found");
     if (status === 429 && err.errorCode === "enforced_spend_limit_reached") {
       return new QuotaExhausted(QUOTA, { reason: "monthly spend cap" });
     }
@@ -142,8 +187,75 @@ export function anthropicProvider(deps: AnthropicDeps): LlmProvider {
     return new Error(`anthropic answered ${status ?? "an error"}${message ? `: ${message}` : ""}`);
   };
 
+  /** One research answer: the first request and up to three resumes of a paused turn, their content and usage together. */
+  const researchOnce = async (
+    req: ResearchRequest,
+  ): Promise<{ text: string; annotations: unknown[]; usage: ResearchUsage }> => {
+    const system: Anthropic.TextBlockParam[] = [
+      { type: "text", text: req.system, cache_control: { type: "ephemeral" } },
+    ];
+    const tools: Anthropic.ToolUnion[] = [
+      { type: "web_search_20260209", name: "web_search", max_uses: deps.maxUses ?? MAX_USES },
+    ];
+    const content: Block[] = [];
+    let usage: ResearchUsage | undefined;
+    for (let resume = 0; ; resume++) {
+      if (deps.cooldowns.isCooling(QUOTA)) throw new QuotaExhausted(QUOTA);
+      await deps.limiter.acquire(req.signal);
+      let res: Anthropic.Message;
+      try {
+        res = await client.messages.create(
+          {
+            model: req.model,
+            max_tokens: MAX_TOKENS,
+            system,
+            tools,
+            messages: [
+              { role: "user", content: req.prompt },
+              ...(content.length > 0
+                ? [
+                    {
+                      role: "assistant" as const,
+                      content: content as Anthropic.ContentBlockParam[],
+                    },
+                  ]
+                : []),
+            ],
+          },
+          { signal: req.signal },
+        );
+      } catch (err) {
+        if (req.signal.aborted) throw err;
+        throw fail(err, req.model, "research");
+      }
+      deps.cooldowns.succeeded(QUOTA);
+      deps.onUsage?.(res.usage);
+      content.push(...res.content);
+      usage = usage ? addUsage(usage, researchUsage(res.usage)) : researchUsage(res.usage);
+      if (res.stop_reason === "refusal") {
+        log.debug(
+          { model: req.model, category: res.stop_details?.category ?? null },
+          "model refused",
+        );
+        throw new LlmOutputError("model refused");
+      }
+      if (res.stop_reason === "pause_turn" && resume < MAX_RESUMES) continue;
+      if (res.stop_reason === "max_tokens") {
+        log.debug({ model: req.model, stop: "max_tokens" }, "research cut");
+      }
+      break;
+    }
+    const errors = searchErrors(content);
+    if (errors > 0) log.debug({ model: req.model, searchErrors: errors }, "search errors");
+    return { ...citedBrief(content), usage };
+  };
+
   return {
     name: "anthropic",
+
+    searchModels: (listed) => listed.filter((id) => SEARCH_FAMILIES.has(modelFamily(id))),
+
+    research: (req) => askUntilSourced(() => researchOnce(req), log, req.model),
 
     async listModels(signal) {
       const ids: string[] = [];
