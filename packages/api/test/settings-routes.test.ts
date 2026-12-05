@@ -20,8 +20,6 @@ const send = (method: string, path: string, body?: unknown) =>
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 
-const DEFAULT_REMOTE = { provider: "gemini", model: "gemini-3.5-flash-lite" } as const;
-
 const NOW = new Date("2026-12-01T10:00:00Z");
 
 async function queueFit(domain: string) {
@@ -155,7 +153,7 @@ describe("settings routes", () => {
 
     const fit = { provider: "ollama" as const, model: "qwen3:14b", fragment: "Hartford only." };
     expect((await send("PUT", "/settings/llm", { fit })).status).toBe(200);
-    expect(await llm()).toEqual({ fit, facts, factsRemote: DEFAULT_REMOTE, research: null });
+    expect(await llm()).toEqual({ fit, facts, research: null });
 
     expect(
       (await send("PUT", "/settings/llm", { facts: { ...facts, model: "qwen3:8b" } })).status,
@@ -163,62 +161,39 @@ describe("settings routes", () => {
     expect(await llm()).toEqual({
       fit,
       facts: { ...facts, model: "qwen3:8b" },
-      factsRemote: DEFAULT_REMOTE,
       research: null,
     });
   });
 
-  test("the remote facts model is Gemini flash-lite by default", async () => {
-    expect((await llm()).factsRemote).toEqual(DEFAULT_REMOTE);
-  });
-
-  test("a stored setting without the remote key takes the default, one set to null stays off", async () => {
-    const fit = { provider: "ollama", model: "qwen3:14b", fragment: "" };
-    await db.insert(settings).values({ key: "llmTasks", value: { fit } });
-    expect((await llm()).factsRemote).toEqual(DEFAULT_REMOTE);
-
-    await db
-      .update(settings)
-      .set({ value: { fit, factsRemote: null } })
-      .where(eq(settings.key, "llmTasks"));
-    expect((await llm()).factsRemote).toBeNull();
-  });
-
-  test("saving the facts model keeps the remote model", async () => {
-    const factsRemote = { provider: "gemini" as const, model: "gemini-2.5-flash" };
-    const saved = await send("PUT", "/settings/llm", { factsRemote });
-    expect(saved.status).toBe(200);
-    expect(((await saved.json()) as ResolvedLlmSettings).factsRemote).toEqual(factsRemote);
+  test("a stored remote facts model is not read back, and the next save drops it", async () => {
+    const fit = { provider: "ollama" as const, model: "qwen3:14b", fragment: "" };
+    const factsRemote = { provider: "gemini", model: "gemini-2.5-flash" };
+    await db.insert(settings).values({ key: "llmTasks", value: { fit, factsRemote } });
+    expect(await llm()).toEqual({
+      fit,
+      facts: { provider: "ollama", model: "qwen3:14b" },
+      research: null,
+    });
 
     const facts = { provider: "ollama" as const, model: "qwen3:8b" };
     expect((await send("PUT", "/settings/llm", { facts })).status).toBe(200);
-    const fit = { provider: "ollama" as const, model: "qwen3:14b", fragment: "" };
-    expect((await send("PUT", "/settings/llm", { fit })).status).toBe(200);
-    expect(await llm()).toEqual({ fit, facts, factsRemote, research: null });
+    const [row] = await db.select().from(settings).where(eq(settings.key, "llmTasks"));
+    expect(row?.value).toEqual({ fit, facts, research: null });
   });
 
-  test("clearing the remote facts model unsets it", async () => {
-    const factsRemote = { provider: "gemini" as const, model: "gemini-2.5-flash" };
-    await send("PUT", "/settings/llm", { factsRemote });
-    expect((await send("PUT", "/settings/llm", { factsRemote: null })).status).toBe(200);
-    expect((await llm()).factsRemote).toBeNull();
-  });
-
-  test("a remote facts model that is not a model name is refused and the setting is unchanged", async () => {
-    const factsRemote = { provider: "gemini" as const, model: "gemini-2.5-flash" };
-    await send("PUT", "/settings/llm", { factsRemote });
-    for (const bad of [
-      { provider: "gemini", model: "Bad Model!" },
-      { provider: "openai", model: "DeepSeek-V3" },
-      { provider: "gemini", model: "" },
-    ]) {
-      expect((await send("PUT", "/settings/llm", { factsRemote: bad })).status).toBe(400);
-    }
+  test("a save naming a remote facts model keeps only the facts model", async () => {
+    const facts = { provider: "deepseek" as const, model: "deepseek-flash" };
     const res = await send("PUT", "/settings/llm", {
-      factsRemote: { provider: "gemini", model: "Bad Model!" },
+      facts,
+      factsRemote: { provider: "gemini", model: "gemini-2.5-flash" },
     });
-    expect(((await res.json()) as { error: string }).error).toBe("invalid_model");
-    expect((await llm()).factsRemote).toEqual(factsRemote);
+    expect(res.status).toBe(200);
+    expect(await res.json()).not.toHaveProperty("factsRemote");
+    expect(await llm()).toEqual({
+      fit: { provider: "ollama", model: "qwen3:32b", fragment: "" },
+      facts,
+      research: null,
+    });
   });
 
   test("the research model is set and cleared through the LLM settings", async () => {
@@ -325,17 +300,6 @@ describe("settings routes", () => {
     expect(refused.status).toBe(400);
     expect(((await refused.json()) as { error: string }).error).toBe("invalid_model");
     expect((await llm()).research).toEqual({ provider: "deepseek", model: "deepseek-flash" });
-  });
-
-  test("an OpenAI-compatible or Ollama remote facts model is saved and read back", async () => {
-    for (const factsRemote of [
-      { provider: "openai" as const, model: "deepseek-flash" },
-      { provider: "ollama" as const, model: "qwen3:8b" },
-    ]) {
-      const res = await send("PUT", "/settings/llm", { factsRemote });
-      expect(res.status).toBe(200);
-      expect((await llm()).factsRemote).toEqual(factsRemote);
-    }
   });
 
   test("an invalid facts model is refused with invalid_model", async () => {

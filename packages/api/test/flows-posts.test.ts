@@ -14,6 +14,7 @@ import {
   services,
   signalFirstSeen,
   signals,
+  workerSessions,
 } from "../src/db/schema";
 import { BACKFILL_PRIORITY } from "../src/flows/backfill";
 import { feedUrls, mergePosts, postsQuery } from "../src/flows/posts";
@@ -33,6 +34,7 @@ import {
   queueCrawl,
   resetDb,
   testDb,
+  webSearchOffered,
 } from "./helpers";
 
 let db: Db;
@@ -148,6 +150,7 @@ beforeEach(async () => {
   await resetDb(db);
   claimed = new Map();
   workerId = (await createWorkerToken(db, "w1")).id;
+  await webSearchOffered(db, t);
 });
 
 describe("posts flow: queueing the feeds step", () => {
@@ -538,6 +541,15 @@ const hit = (n: number, fields: Partial<{ title: string; snippet: string }> = {}
 describe("posts flow: the web search", () => {
   test("with postSearch off no posts search is queued", async () => {
     await createCompany();
+    await completePages("loman.example", t);
+
+    expect(await postsSearchJobs()).toEqual([]);
+  });
+
+  test("with it on but no worker that offered web search within the last day no posts search is queued", async () => {
+    await createCompany();
+    await putLeadSettings(db, { postSearch: true });
+    await db.update(workerSessions).set({ endedAt: at(-1.1), endReason: "closed" });
     await completePages("loman.example", t);
 
     expect(await postsSearchJobs()).toEqual([]);

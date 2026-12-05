@@ -104,7 +104,7 @@ lines.push(
   "",
   `- \`FACTS_TIERS\` order (best run per tier by correct share): ${order.map((t) => `\`${t}\``).join(", ")}${missing.length ? `; no run yet for ${missing.map((t) => `\`${t}\``).join(", ")}` : ""}.`,
   `- Default \`facts\` model (best local model over the \`search-local\` and \`pages\` runs): ${localBest ? `\`${localBest.model}\` (${pct(localBest.worth)} correct share, ${localBest.seconds.toFixed(1)} s per company)` : "no local run yet"}.`,
-  `- Recommended \`factsRemote\` model: ${remote ? `\`${remote.run.model}\` (run ${remote.run.label}, ${pct(worth(remote.score))} correct share)` : "no Gemini run yet"}.`,
+  `- Best Gemini model for the \`facts\` model: ${remote ? `\`${remote.run.model}\` (run ${remote.run.label}, ${pct(worth(remote.score))} correct share)` : "no Gemini run yet"}.`,
   "",
 );
 await Bun.write(join(out, "facts-report.md"), lines.join("\n"));

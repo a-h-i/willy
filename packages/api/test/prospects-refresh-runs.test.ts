@@ -29,6 +29,7 @@ import {
   queueCrawl,
   resetDb,
   testDb,
+  webSearchOffered,
 } from "./helpers";
 
 let db: Db;
@@ -113,6 +114,7 @@ beforeEach(async () => {
   db = await testDb();
   await resetDb(db);
   workerId = (await createWorkerToken(db, "w1")).id;
+  await webSearchOffered(db, t);
 });
 
 describe("prospects refresh --runs: facts runs for companies enriched before them", () => {

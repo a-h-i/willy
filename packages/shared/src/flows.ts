@@ -1,9 +1,9 @@
 import type { FactsProviderName } from "./signals";
 
-/** The facts tiers in precedence order, best first. */
+/** The facts tiers in precedence order, best first; `search-remote` is a stored tier nothing queues and ranks after `search-local`. */
 export const FACTS_TIERS = [
-  "search-remote",
   "search-local",
+  "search-remote",
   "wikidata",
   "site",
   "pages",

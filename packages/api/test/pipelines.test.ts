@@ -17,7 +17,7 @@ import {
 import { putResult } from "../src/flows/results";
 import { listPipelines } from "../src/pipelines/read";
 import { factsDone } from "./facts-done";
-import { ACTIVATED, insertFit, resetDb, testApp, testDb } from "./helpers";
+import { ACTIVATED, insertFit, resetDb, testApp, testDb, webSearchOffered } from "./helpers";
 
 let db: Db;
 const now = new Date("2026-12-01T12:00:00.000Z");
@@ -197,6 +197,7 @@ describe("listPipelines", () => {
       updatedAt: ago(2 * 60 * MIN_MS),
     });
     await enrichJob("other.example", "pages", "done", ago(5 * MIN_MS));
+    await webSearchOffered(db, now);
 
     const page = await listPipelines(db, { state: "active", limit: 50 }, now);
 

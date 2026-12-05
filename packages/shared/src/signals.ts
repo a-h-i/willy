@@ -42,6 +42,7 @@ export type PageKind = z.infer<typeof PageKindSchema>;
 export const FactKindSchema = z.enum(["team_size", "headquarters", "founded", "leader"]);
 export type FactKind = z.infer<typeof FactKindSchema>;
 
+/** Where a fact came from; `search-remote` is a stored provider nothing writes. */
 export const FactsProviderNameSchema = z.enum([
   "search-remote",
   "search-local",

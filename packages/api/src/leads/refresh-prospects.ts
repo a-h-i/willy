@@ -212,7 +212,7 @@ function fitsFlow(version: string | undefined, settings: LlmSettings, now: Date)
   return {
     eligible: sql`EXISTS (${fitTargets(id, version, settings, now)})`,
     queued: sql`NOT EXISTS (${unqueuedFitTargets(id, version, settings, now)})`,
-    held: sql`(${evidenceActive(id)} OR ${enrichActive(id, now)})`,
+    held: sql`(${evidenceActive(id, now)} OR ${enrichActive(id, now)})`,
     async defer(tx, companyId, at) {
       await tx
         .update(fits)

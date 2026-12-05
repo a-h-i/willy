@@ -244,7 +244,7 @@ function baseSignals(
   techCount: number,
   country: "DE" | "US",
 ): SeedSignal[] {
-  const provider = "search-remote" as const;
+  const provider = "search-local" as const;
   const list: SeedSignal[] = [];
   for (let i = 0; i < techCount; i++) {
     list.push({
@@ -901,7 +901,7 @@ async function largeCompany(
     step: "facts",
     type: "team_size",
     url: `https://${spec.domain}/about`,
-    value: { count: 48, provider: "search-remote", sources: sourcesOf(spec.domain) },
+    value: { count: 48, provider: "search-local", sources: sourcesOf(spec.domain) },
   });
   await addSignals(db, id, list, now);
   await db.insert(companyPages).values(

@@ -33,7 +33,7 @@ import type { ApplyContext } from "../jobs/appliers";
 import type { DbOrTx, Tx } from "../jobs/queue";
 import { recordFactsFound } from "../metrics";
 import { getLlmSettings } from "../settings/repo";
-import { offeredWithinDay } from "../workers/offered";
+import { offeredWithinDay, WEB_SEARCH } from "../workers/offered";
 import { enqueueStep } from "./enqueue";
 import { canonical, countMerge, type StoredSignal, stampLanded, updateProvenance } from "./merge";
 import { loadResults } from "./results";
@@ -204,7 +204,7 @@ export async function documentsFor(
   });
 }
 
-/** Queues the steps a new run asks at `priority`; the `pages` step only while a core kind is missing after `site` and the site has a page to read. */
+/** Queues the steps a new run asks at `priority`; the `search` step only when a worker offered web search within the last day, the `pages` step only while a core kind is missing after `site` and the site has a page to read. */
 export async function queueFactsSteps(
   tx: Tx,
   company: { id: string; domain: string; name: string },
@@ -215,6 +215,22 @@ export async function queueFactsSteps(
   await enqueueStep(tx, company, "wikidata", "wikidata_lookup", { domain: company.domain }, now, {
     priority,
   });
+  await queueSearchStep(tx, company, now, ctx, priority);
+  await queuePagesStep(tx, company, now, ctx, priority);
+}
+
+/** Queues the company's web search when a worker offered it within the last day. */
+async function queueSearchStep(
+  tx: Tx,
+  company: { id: string; domain: string; name: string },
+  now: Date,
+  ctx: ApplyContext,
+  priority: number,
+): Promise<void> {
+  if (!(await offeredWithinDay(tx, WEB_SEARCH, now))) {
+    ctx.logger.debug({ companyId: company.id }, "no worker offers web search; search skipped");
+    return;
+  }
   await enqueueStep(
     tx,
     company,
@@ -228,7 +244,6 @@ export async function queueFactsSteps(
     now,
     { priority },
   );
-  await queuePagesStep(tx, company, now, ctx, priority);
 }
 
 /** Queues the `pages` step of a run that started before the crawl landed, unless the run already has one. */
@@ -289,7 +304,7 @@ function extractPayload(
   };
 }
 
-/** Queues the readers of the company's search pages once they are stored: the local model, and the remote one when set and a worker offered its model within the last day; only while a core kind is missing and a company search page has something to read. */
+/** Queues the Facts model's reading of the company's search pages once they are stored; only while a core kind is missing and a company search page has something to read. */
 export async function queueSearchReaders(
   tx: Tx,
   company: { id: string; domain: string; name: string },
@@ -300,34 +315,20 @@ export async function queueSearchReaders(
   if ((await missingKinds(tx, company.id)).length === 0) return;
   const documents = await documentsFor(tx, company.id, "search");
   if (documents.length === 0) return;
-  const { facts, factsRemote } = await getLlmSettings(tx);
-  const local = modelRequirement(facts.provider, facts.model);
-  if (local === null) {
+  const { facts } = await getLlmSettings(tx);
+  const capability = modelRequirement(facts.provider, facts.model);
+  if (capability === null) {
     ctx.logger.debug(
-      { domain: company.domain, model: facts.model },
+      { companyId: company.id, model: facts.model },
       "facts model is not a capability",
     );
-  } else {
-    const payload = extractPayload(company, facts, documents);
-    await enqueueStep(tx, company, "search-local", "llm_extract", payload, now, {
-      requires: [local],
-      priority,
-    });
+    return;
   }
-  if (!factsRemote) return;
-  const remote = modelRequirement(factsRemote.provider, factsRemote.model);
-  if (remote !== null && (await offeredWithinDay(tx, remote, now))) {
-    const payload = extractPayload(company, factsRemote, documents);
-    await enqueueStep(tx, company, "search-remote", "llm_extract", payload, now, {
-      requires: [remote],
-      priority,
-    });
-  } else {
-    ctx.logger.debug(
-      { domain: company.domain },
-      "no worker offers the remote facts model; search-remote skipped",
-    );
-  }
+  const payload = extractPayload(company, facts, documents);
+  await enqueueStep(tx, company, "search-local", "llm_extract", payload, now, {
+    requires: [capability],
+    priority,
+  });
 }
 
 /** True when the URL is on the domain or one of its subdomains. */

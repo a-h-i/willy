@@ -22,6 +22,7 @@ import type { DbOrTx, Tx } from "../jobs/queue";
 import { isProspect } from "../leads/prospect";
 import { touch } from "../live/touch";
 import { researchDecision, startResearch } from "../research/due";
+import { offeredSql, WEB_SEARCH } from "../workers/offered";
 import { enqueueFit, HIGH_PRIORITY, lockFitJobs } from "./enqueue";
 
 /** How long a queued enrich or flow step blocks fits; one queued longer waits for a capability no worker offers. */
@@ -46,19 +47,20 @@ const nodeList = (nodes: Iterable<string>) =>
     sql`, `,
   );
 
-/** True while a facts step of the company is leased, or queued at any age while the run lacks a core kind. */
-export function factsActive(companyId: SQL): SQL {
+/** True while a facts step of the company is leased, or queued at any age while the run lacks a core kind; a queued web search only while a worker offered web search within the day before `now`. */
+export function factsActive(companyId: SQL, now: Date): SQL {
   return sql`EXISTS (
     SELECT 1 FROM ${jobs}
     WHERE ${jobs.companyId} = ${companyId}
       AND ${jobs.flowNode} IN (${nodeList(FACTS_NODES)})
-      AND (${jobs.status} = 'leased' OR (${jobs.status} = 'queued' AND NOT ${coreKindsFound(companyId)}))
+      AND (${jobs.status} = 'leased' OR (${jobs.status} = 'queued' AND NOT ${coreKindsFound(companyId)}
+        AND (${jobs.type} <> 'web_search' OR ${offeredSql(WEB_SEARCH, now)})))
   )`;
 }
 
 /** True while facts are active, a research job that holds fits or a traits job of the company is queued or leased. */
-export function evidenceActive(companyId: SQL): SQL {
-  return sql`(${factsActive(companyId)} OR EXISTS (
+export function evidenceActive(companyId: SQL, now: Date): SQL {
+  return sql`(${factsActive(companyId, now)} OR EXISTS (
     SELECT 1 FROM ${jobs}
     WHERE ${jobs.companyId} = ${companyId} AND ${jobs.status} IN ('queued', 'leased')
       AND (${jobs.type} = 'traits'
@@ -75,10 +77,11 @@ function factsUnstarted(companyId: SQL): SQL {
 export async function factsState(
   db: DbOrTx,
   companyId: string,
+  now: Date,
 ): Promise<{ active: boolean; unstarted: boolean }> {
   const id = sql`${companyId}::uuid`;
   const [row] = await db.execute<{ active: boolean; unstarted: boolean }>(
-    sql`SELECT ${factsActive(id)} AS active, ${factsUnstarted(id)} AS unstarted`,
+    sql`SELECT ${factsActive(id, now)} AS active, ${factsUnstarted(id)} AS unstarted`,
   );
   return { active: row?.active === true, unstarted: row?.unstarted === true };
 }
@@ -162,7 +165,7 @@ async function queueCompanyFits(
       id: companies.id,
       domain: companies.domain,
       name: companies.name,
-      evidenceActive: evidenceActive(sql`${companies.id}`),
+      evidenceActive: evidenceActive(sql`${companies.id}`, now),
       factsUnstarted: factsUnstarted(sql`${companies.id}`),
     })
     .from(companies)
@@ -217,7 +220,7 @@ export async function sweepSettledFits(
       and(
         fitsDueNow,
         sql`NOT ${enrichActive(sql`${companies.id}`, now)}`,
-        sql`NOT ${evidenceActive(sql`${companies.id}`)}`,
+        sql`NOT ${evidenceActive(sql`${companies.id}`, now)}`,
       ),
     )
     .orderBy(sql`${companies.firstPassAt} IS NULL`, asc(companies.domain))

@@ -141,7 +141,7 @@ describe("queueStages", () => {
     await job("web_search", { query: "a" }, "queued", { flowNode: "search" });
     await job("web_search", { query: "b" }, "leased", { flowNode: "search" });
     await job("llm_extract", { documents: [] }, "queued", { flowNode: "pages" });
-    await job("llm_extract", { documents: [] }, "queued", { flowNode: "search-remote" });
+    await job("llm_extract", { documents: [] }, "queued", { flowNode: "search-local" });
     // A posts search is not a facts step.
     await job("web_search", { query: "c" }, "queued", { flowNode: "search_posts" });
 

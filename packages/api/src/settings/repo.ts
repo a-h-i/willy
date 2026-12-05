@@ -66,48 +66,26 @@ function retarget(capability: string, model: { provider: string; model: string }
   };
 }
 
-/** Queued `llm_extract` steps of these nodes whose requirements lack `capability`, or all of them when it is null. */
-const queuedSteps = (nodes: string[], capability: string | null) =>
+/** Queued `llm_extract` steps of these nodes whose requirements lack `capability`. */
+const queuedSteps = (nodes: string[], capability: string) =>
   and(
     eq(jobs.type, "llm_extract"),
     eq(jobs.status, "queued"),
     inArray(jobs.flowNode, nodes),
-    capability === null ? undefined : sql`NOT (${capability} = ANY(${jobs.requires}))`,
+    sql`NOT (${capability} = ANY(${jobs.requires}))`,
   );
 
-/** Points the queued facts model steps at the current facts models: the local steps at the facts model, the remote ones at the remote model, and ends the remote ones as skipped when it is unset or no worker offered it within the last day; steps already on their model are left alone. */
-export async function retargetFactsSteps(tx: DbOrTx, now: Date): Promise<void> {
-  const { facts, factsRemote } = await getLlmSettings(tx);
-  let retargeted = 0;
-  let ended = 0;
-  const local = modelRequirement(facts.provider, facts.model);
-  if (local !== null) {
-    const rows = await tx
-      .update(jobs)
-      .set(retarget(local, facts))
-      .where(queuedSteps(["pages", "search-local"], local))
-      .returning({ id: jobs.id });
-    retargeted += rows.length;
-  }
-  const remote = factsRemote && modelRequirement(factsRemote.provider, factsRemote.model);
-  const offered = remote ? await offeredWithinDay(tx, remote, now) : false;
-  if (factsRemote && remote && offered) {
-    const rows = await tx
-      .update(jobs)
-      .set(retarget(remote, factsRemote))
-      .where(queuedSteps(["search-remote"], remote))
-      .returning({ id: jobs.id });
-    retargeted += rows.length;
-  } else if (factsRemote === null || remote) {
-    const skipped = await tx
-      .update(jobs)
-      .set({ status: "done", result: null, updatedAt: now })
-      .where(queuedSteps(["search-remote"], null))
-      .returning({ id: jobs.id });
-    ended = skipped.length;
-  }
-  if (retargeted + ended > 0) touch(tx, { kind: "queue" });
-  if (ended > 0) touch(tx, { kind: "pipelines" });
+/** Points the queued facts model steps at the Facts model; steps already on it are left alone. */
+export async function retargetFactsSteps(tx: DbOrTx): Promise<void> {
+  const { facts } = await getLlmSettings(tx);
+  const capability = modelRequirement(facts.provider, facts.model);
+  if (capability === null) return;
+  const rows = await tx
+    .update(jobs)
+    .set(retarget(capability, facts))
+    .where(queuedSteps(["pages", "search-local"], capability))
+    .returning({ id: jobs.id });
+  if (rows.length > 0) touch(tx, { kind: "queue" });
 }
 
 /** Queued jobs of the type whose requirements lack `capability`, or all of them when it is null. */
@@ -196,7 +174,7 @@ export async function putLlmSettings(
       ...(research === null || traits == null ? {} : { traits }),
     });
     await write(tx, LLM_TASKS, merged);
-    await retargetFactsSteps(tx, now);
+    await retargetFactsSteps(tx);
     await retargetResearch(tx, now);
     touch(tx, { kind: "settings" });
     return resolveLlm(merged);

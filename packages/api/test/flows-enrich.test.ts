@@ -37,6 +37,7 @@ import {
   lockWaits,
   resetDb,
   testDb,
+  webSearchOffered,
   whileCompanyHeld,
 } from "./helpers";
 
@@ -217,6 +218,7 @@ beforeEach(async () => {
   db = await testDb();
   await resetDb(db);
   workerId = (await createWorkerToken(db, "w1")).id;
+  await webSearchOffered(db, t);
 });
 
 describe("enrich flow: the chain", () => {

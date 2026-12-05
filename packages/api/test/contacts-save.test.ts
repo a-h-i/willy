@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import type { ContactSave, FactsProviderName } from "@willy/shared";
+import type { ContactSave, FACTS_TIERS } from "@willy/shared";
 import { silentLogger } from "@willy/shared/log";
 import { eq } from "drizzle-orm";
 import { lockCompany } from "../src/companies/lock";
@@ -53,7 +53,7 @@ const leader = (name: string, urls: string[]) => ({
 /** Lands one facts tier with these leaders and marks the company for its re-evaluation pass. */
 async function landFacts(
   companyId: string,
-  tier: FactsProviderName,
+  tier: (typeof FACTS_TIERS)[number],
   leaders: ReturnType<typeof leader>[],
   now: Date,
 ) {
@@ -65,7 +65,7 @@ async function landFacts(
 
 async function land(
   companyId: string,
-  tier: FactsProviderName,
+  tier: (typeof FACTS_TIERS)[number],
   leaders: ReturnType<typeof leader>[],
   now: Date,
 ) {

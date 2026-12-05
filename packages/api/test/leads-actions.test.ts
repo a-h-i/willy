@@ -51,6 +51,7 @@ import {
   resetDb,
   seedUser,
   testDb,
+  webSearchOffered,
 } from "./helpers";
 
 let db: Db;
@@ -809,6 +810,7 @@ describe("requalifyService", () => {
     await db.transaction((tx) =>
       enqueueStep(tx, waiting, "search", "web_search", search, later(-180)),
     );
+    await webSearchOffered(db, later(1));
 
     expect(await requalifyService(db, "web", later(1))).toEqual({
       queued: 1,
@@ -840,6 +842,7 @@ describe("requalifyService", () => {
     const web = await createService("web");
     const fresh = await company("fresh.example", [MX], { facts: false });
     await db.update(leads).set({ fitsCheckedAt: now }).where(eq(leads.companyId, fresh.id));
+    await webSearchOffered(db, later(1));
 
     expect(await requalifyService(db, "web", later(1))).toEqual({
       queued: 0,

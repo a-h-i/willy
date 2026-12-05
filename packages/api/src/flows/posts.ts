@@ -13,6 +13,7 @@ import { companies, signals } from "../db/schema";
 import type { ApplyContext } from "../jobs/appliers";
 import type { Tx } from "../jobs/queue";
 import { getLeadSettings } from "../settings/repo";
+import { offeredWithinDay, WEB_SEARCH } from "../workers/offered";
 import { enqueueStep } from "./enqueue";
 import { canonical, countMerge, updateProvenance } from "./merge";
 import { loadResults } from "./results";
@@ -72,7 +73,7 @@ export function postsQuery(name: string): string {
   return webSearchQuery(name, 'founder OR CEO OR "co-founder" blog OR interview OR podcast');
 }
 
-/** Queues the posts steps a new run asks at `priority`: the feeds step over the feed links of the `site` result, the Hacker News search, and the web search when `postSearch` is on. */
+/** Queues the posts steps a new run asks at `priority`: the feeds step over the feed links of the `site` result, the Hacker News search, and the web search when `postSearch` is on and a worker offered web search within the last day. */
 export async function queuePostsSteps(
   tx: Tx,
   company: { id: string; domain: string; name: string },
@@ -92,6 +93,7 @@ export async function queuePostsSteps(
     priority,
   });
   if (!(await getLeadSettings(tx)).postSearch) return;
+  if (!(await offeredWithinDay(tx, WEB_SEARCH, now))) return;
   await enqueueStep(
     tx,
     company,

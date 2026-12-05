@@ -67,7 +67,7 @@ export async function openSession(
       })
       .returning({ id: workerSessions.id, expiresAt: workerSessions.expiresAt });
     if (!row) throw new Error("worker session insert returned no row");
-    await retargetFactsSteps(tx, now);
+    await retargetFactsSteps(tx);
     await retargetResearch(tx, now);
     touch(tx, { kind: "workers" });
     return row;

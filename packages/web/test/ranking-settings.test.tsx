@@ -16,7 +16,6 @@ const RANKING = {
 const LLM = {
   fit: { provider: "ollama", model: "qwen3:32b", fragment: "" },
   facts: { provider: "ollama", model: "qwen3:32b" },
-  factsRemote: null,
 };
 
 const MODELS = [
@@ -370,78 +369,20 @@ describe("ranking settings", () => {
     expect(selectedText(select)).toBe("llama3:latest · Ollama");
   });
 
-  test("an invalid_model refusal of the remote facts model shows on its field", async () => {
-    const fake = fakeClient();
-    fake.settings.llm.$get = mock(async () =>
-      reply(200, { ...LLM, factsRemote: { provider: "gemini", model: "gemini-3.5-flash-lite" } }),
-    );
-    fake.settings.llm.$put = mock(async () => reply(400, { error: "invalid_model" }));
-    renderWithClient(<RankingSection />, fake);
-    const user = userEvent.setup();
-
-    await formReady("Remote facts model setting", "Remote facts model");
-    await user.click(screen.getByRole("button", { name: "Save remote facts model" }));
-
-    expect(await screen.findByText(/not a valid model/i)).toBeTruthy();
-    expect(
-      modelSelect("Remote facts model setting", "Remote facts model").getAttribute("aria-invalid"),
-    ).toBe("true");
-  });
-
-  test("fit and facts have no None; remote facts and research start with None", async () => {
+  test("fit and facts have no None, research starts with None, and there is one facts model", async () => {
     renderWithClient(<RankingSection />, fakeClient());
 
     await formReady("Fit model setting", "Fit model");
     await formReady("Facts model setting", "Facts model");
-    await formReady("Remote facts model setting", "Remote facts model");
     await formReady("Research model setting", "Research model", "deepseek-flash · DeepSeek");
     expect(optionTexts(modelSelect("Fit model setting", "Fit model"))).not.toContain("None");
     expect(optionTexts(modelSelect("Facts model setting", "Facts model"))).not.toContain("None");
-    const remote = modelSelect("Remote facts model setting", "Remote facts model");
-    expect(optionTexts(remote)[0]).toBe("None");
-    expect(selectedText(remote)).toBe("None");
+    expect(
+      screen.queryByRole("heading", { name: "Remote facts model" })?.textContent,
+    ).toBeUndefined();
     const research = modelSelect("Research model setting", "Research model");
     expect(optionTexts(research)[0]).toBe("None");
     expect(selectedText(research)).toBe("None");
-  });
-
-  test("a remote facts model picked from the list saves, and None saves factsRemote null", async () => {
-    const fake = fakeClient();
-    const remote = { provider: "gemini", model: "gemini-3.5-flash-lite" };
-    fake.settings.llm.$get = mock(async () => reply(200, { ...LLM, factsRemote: remote }));
-    renderWithClient(<RankingSection />, fake);
-    const user = userEvent.setup();
-
-    await formReady("Remote facts model setting", "Remote facts model");
-    await waitFor(() =>
-      expect(selectedText(modelSelect("Remote facts model setting", "Remote facts model"))).toBe(
-        "gemini-3.5-flash-lite · Gemini",
-      ),
-    );
-    await user.selectOptions(
-      modelSelect("Remote facts model setting", "Remote facts model"),
-      "None",
-    );
-    await user.click(screen.getByRole("button", { name: "Save remote facts model" }));
-
-    await waitFor(() => expect(fake.settings.llm.$put).toHaveBeenCalledTimes(1));
-    expect(fake.settings.llm.$put).toHaveBeenCalledWith({ json: { factsRemote: null } });
-    expect(await screen.findByText("Saved; queued remote facts steps end")).toBeTruthy();
-
-    await user.selectOptions(
-      modelSelect("Remote facts model setting", "Remote facts model"),
-      "deepseek-flash · DeepSeek",
-    );
-    await user.click(screen.getByRole("button", { name: "Save remote facts model" }));
-    await waitFor(() => expect(fake.settings.llm.$put).toHaveBeenCalledTimes(2));
-    expect(fake.settings.llm.$put).toHaveBeenLastCalledWith({
-      json: { factsRemote: { provider: "deepseek", model: "deepseek-flash" } },
-    });
-    expect(
-      await screen.findByText(
-        "Saved; queued remote facts steps move to it, or end when no worker offered it within the last day",
-      ),
-    ).toBeTruthy();
   });
 
   test("None on research saves research null and says research is off", async () => {
@@ -577,9 +518,10 @@ describe("ranking settings", () => {
       within(screen.getByRole("heading", { name: title }).closest("section") as HTMLElement);
     const any = "Any offered model; there is no None.";
     expect(section("Fit model").getByText(any)).toBeTruthy();
-    expect(section("Facts model").getByText(any)).toBeTruthy();
     expect(
-      section("Remote facts model").getByText(/None leaves the search results to the facts model/),
+      section("Facts model").getByText(
+        "Any offered model; there is no None. It reads the site's pages, and willy's web search results when a worker offers web search.",
+      ),
     ).toBeTruthy();
     expect(
       section("Research model").getByText(
@@ -618,7 +560,6 @@ describe("ranking settings", () => {
     const saved = {
       fit: { provider: "deepseek", model: "deepseek-flash", fragment: "" },
       facts: { provider: "deepseek", model: "deepseek-flash" },
-      factsRemote: null,
     };
     fake.settings.llm.$get = mock(async () => reply(200, saved));
     fake.settings.llm.$put = mock(async () => reply(200, saved));

@@ -40,11 +40,7 @@ export interface StepNode {
 }
 
 /** Facts nodes answered by a model, whose findings `prepareStep` accepts before the completion. */
-export const MODEL_NODES: ReadonlySet<string> = new Set<FlowNode>([
-  "pages",
-  "search-local",
-  "search-remote",
-]);
+export const MODEL_NODES: ReadonlySet<string> = new Set<FlowNode>(["pages", "search-local"]);
 
 /** Nodes whose landing the pass merges into the company's facts, posts or cloud signals; the crawl's lands the `site` tier, dns's the addresses. */
 const MERGED_NODES: ReadonlySet<FlowNode> = new Set<FlowNode>([
@@ -139,7 +135,6 @@ const NODES: Partial<Record<FlowNode, StepNode>> = {
   },
   pages: modelNode("pages"),
   "search-local": modelNode("search-local"),
-  "search-remote": modelNode("search-remote"),
 };
 
 /** Accepts a model step's findings before its completion opens a transaction, from the job row read unlocked: checks each quote against the documents it was sent; undefined for any other job or a result that does not parse. */

@@ -383,7 +383,7 @@ export async function requalifyService(
       const [still] = await affectedLeads(tx, service.id, companyId);
       if (!still) return null;
       const context = await leadContext(tx, companyId, now);
-      const facts = await factsState(tx, companyId);
+      const facts = await factsState(tx, companyId, now);
       if (facts.unstarted) {
         const [company] = await tx
           .select({ id: companies.id, domain: companies.domain, name: companies.name })

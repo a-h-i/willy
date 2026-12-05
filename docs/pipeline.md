@@ -154,21 +154,20 @@ Each company gets a run of steps that collect its facts (team size, headquarters
 
 ### Facts steps
 
-Facts merge by precedence, best first: remote-model search, facts-model search, Wikidata, the site's own structured data, the facts model reading the site's pages. A kind a later run does not find keeps its stored value.
+Facts merge by precedence, best first: the Facts model reading the search pages (earlier remote-model readings of them rank just after it), Wikidata, the site's own structured data, the Facts model reading the site's pages. A kind a later run does not find keeps its stored value.
 
-| Step            | What it does                                                                                                      | Needs                                                                                                                                                                                                                                      |
-| --------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `site`          | Reads the organization data (JSON-LD) the pages step found on the company's own pages                             | No key                                                                                                                                                                                                                                     |
-| `wikidata`      | Looks the company up on Wikidata by its website                                                                   | No key                                                                                                                                                                                                                                     |
-| `search`        | A web search for the company (DeepSeek, else Tavily), stored as pages                                             | `WILLY_DEEPSEEK_API_TOKEN` or `WILLY_TAVILY_API_TOKEN` on a worker                                                                                                                                                                         |
-| `pages`         | The facts model (Settings, Ranking and LLM, Facts model) reads the pages for facts still missing                  | A worker offering that model                                                                                                                                                                                                               |
-| `search-local`  | The facts model reads the search pages for facts still missing                                                    | `search` pages                                                                                                                                                                                                                             |
-| `search-remote` | The remote facts model (Settings, Ranking and LLM; `gemini-3.5-flash-lite` unless changed) reads the search pages | A worker offering that model (`llm:gemini:<model>` with `WILLY_GEMINI_API_TOKEN`, `WILLY_DEEPSEEK_API_TOKEN` for a DeepSeek model, `WILLY_ANTHROPIC_API_TOKEN` for an Anthropic model, or `WILLY_OPENAI_*` for an OpenAI-compatible model) |
+| Step           | What it does                                                                                     | Needs                                                                                                         |
+| -------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| `site`         | Reads the organization data (JSON-LD) the pages step found on the company's own pages            | No key                                                                                                        |
+| `wikidata`     | Looks the company up on Wikidata by its website                                                  | No key                                                                                                        |
+| `search`       | A web search for the company (DeepSeek, else Tavily), stored as pages                            | A worker that offered web search (`WILLY_DEEPSEEK_API_TOKEN` or `WILLY_TAVILY_API_TOKEN`) within the last day |
+| `pages`        | The Facts model (Settings, Ranking and LLM, Facts model) reads the pages for facts still missing | A worker offering that model                                                                                  |
+| `search-local` | The Facts model reads the search pages for facts still missing                                   | `search` pages, and a worker offering the Facts model                                                         |
 
 - A worker with both search keys searches DeepSeek first and runs the same search on Tavily when DeepSeek's balance, rate limit or key fails, or DeepSeek is down (a timeout, network error, 408 or 5xx), until DeepSeek's cooldown ends (a minute for an outage). A worker with only DeepSeek fails the search on an outage and retries it.
-- The facts model can be an Ollama, Gemini, DeepSeek, Anthropic or OpenAI-compatible model, chosen from the offered models like the remote one. Changing it points queued `pages` and `search-local` steps at the new model; they wait for a worker that offers it.
-- The remote facts model is chosen from the offered models. It is on by default and queued once a worker offered the chosen model within the last day. None turns it off.
-- Changing it points queued remote steps at the new model, or ends them when no worker offered that model within the last day; None ends them.
+- A run queues the `search` step only when a worker offered web search within the last day; otherwise the Facts model reads the site's pages alone, and the run never waits on a search no worker offers.
+- The Facts model can be an Ollama, Gemini, DeepSeek, Anthropic or OpenAI-compatible model, chosen from the offered models. Changing it points queued `pages` and `search-local` steps at the new model; they wait for a worker that offers it.
+- A Facts model that can search itself reads only the pages it is given; it does not search for facts.
 - A model step is ended at claim, without a model call, when the other steps already filled every core fact.
 - A model answer is kept only when its quotes appear in the page it cites.
 
@@ -176,6 +175,7 @@ Facts merge by precedence, best first: remote-model search, facts-model search, 
 
 - A company's fits wait for its facts steps, however long a step waits for a worker, and fits wait for research like facts: a queued or running research or traits step holds them ([When research runs](#when-research-runs)).
 - Once every core fact (team size, headquarters, founded) is found, queued facts steps no longer hold the fits.
+- A queued web search holds the fits only while a worker offered web search within the last day.
 - System shows the waiting steps: Queue counts them under Enrich (Wikidata, Web search, Facts model, Research, Traits), and Backlog counts the company as enriching, with an estimate of "waiting for a worker" when no facts step finished in the last 15 minutes.
 - A failed facts step counts as finished, and the fit then reads that the team size is unknown.
 - A company whose site was never crawled still gets a facts run (search and Wikidata need only its name and domain).
@@ -211,11 +211,11 @@ With a Research model set (Settings, Ranking and LLM), each prospect is research
 
 ### Posts steps
 
-| Step           | What it does                                        | Needs                                                                                                                                                                                         |
-| -------------- | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `feeds`        | The RSS and Atom feeds the company's pages link to  | No key                                                                                                                                                                                        |
-| `hn`           | Hacker News stories linking to the company's domain | No key                                                                                                                                                                                        |
-| `search_posts` | A web search for posts by the company's leaders     | `WILLY_DEEPSEEK_API_TOKEN` or `WILLY_TAVILY_API_TOKEN`, and the "Search the web for founders' posts" switch in Settings, Ranking and LLM (off by default; one more search credit per company) |
+| Step           | What it does                                        | Needs                                                                                                                                                                                                                                                |
+| -------------- | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `feeds`        | The RSS and Atom feeds the company's pages link to  | No key                                                                                                                                                                                                                                               |
+| `hn`           | Hacker News stories linking to the company's domain | No key                                                                                                                                                                                                                                               |
+| `search_posts` | A web search for posts by the company's leaders     | A worker that offered web search (`WILLY_DEEPSEEK_API_TOKEN` or `WILLY_TAVILY_API_TOKEN`) within the last day, and the "Search the web for founders' posts" switch in Settings, Ranking and LLM (off by default; one more search credit per company) |
 
 ### Runs
 
@@ -246,7 +246,7 @@ bun run prospects:refresh -- [--signals] [--facts] [--fits [--version <v>]] [--r
 - At least one flow is needed; without one, or with `--version` and no `--fits`, the command prints its usage and exits 2.
 - Everything is queued below new companies' normal work. A manual add still in its first pass keeps Re-qualify's priority.
 - A company that already has the flow's work queued or running is skipped and counted as already queued.
-- `--facts` queues a web search for every company it refreshes (one search credit each, plus the founders' posts search when that switch is on) and remote-model reads; the run's 90 days start again.
+- `--facts` queues a web search for every company it refreshes when a worker offered web search within the last day (one search credit each, plus the founders' posts search when that switch is on and the same holds) and the Facts model's reads; the run's 90 days start again.
 - A company whose enrichment, facts or research steps are still running, including ones this command just queued, gets its fits deferred: its current fits are marked stale and the fits sweep queues them once that work has landed, at the usual fit priority. So `--signals --fits`, `--facts --fits` and `--all` refit after the new evidence is in.
 - It prints one line per flow with how many it queued, found already queued, deferred and skipped (and failed, when any did; a failure is also recorded as an Issue and makes the command exit 1).
 

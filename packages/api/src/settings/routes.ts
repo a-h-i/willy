@@ -179,9 +179,7 @@ export function settingsRoutes(db: Db, now: () => Date = () => new Date()) {
 
     .openapi(putLlmRoute, async (c) => {
       const patch = c.req.valid("json");
-      const models = [patch.fit, patch.facts, patch.factsRemote, patch.traits].filter(
-        (m) => m != null,
-      );
+      const models = [patch.fit, patch.facts, patch.traits].filter((m) => m != null);
       const researchInvalid =
         patch.research != null && researchRequirement(patch.research) === null;
       if (researchInvalid || models.some((m) => modelRequirement(m.provider, m.model) === null)) {

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import type { ContactUrl, FactsProviderName } from "@willy/shared";
+import type { ContactUrl, FACTS_TIERS } from "@willy/shared";
 import { silentLogger } from "@willy/shared/log";
 import { asc, eq, sql } from "drizzle-orm";
 import { type ContactReader, mergeContacts } from "../src/contacts/merge";
@@ -34,7 +34,7 @@ const leader = (name: string, urls: string[], role: "founder" | "ceo" | "cto" = 
 /** Lands one facts tier with these leaders and runs the re-evaluation pass. */
 async function land(
   companyId: string,
-  tier: FactsProviderName,
+  tier: (typeof FACTS_TIERS)[number],
   leaders: ReturnType<typeof leader>[],
   now: Date,
 ) {

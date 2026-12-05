@@ -58,7 +58,7 @@ export function researchActive(companyId: SQL): SQL {
 /** True once the company's facts run has settled and its rules were evaluated on what it found. */
 export function researchReady(companyId: SQL, now: Date): SQL {
   return sql`(EXISTS (SELECT 1 FROM ${flowRuns} WHERE ${flowRuns.companyId} = ${companyId})
-    AND NOT ${factsActive(companyId)} AND NOT ${enrichActive(companyId, now)}
+    AND NOT ${factsActive(companyId, now)} AND NOT ${enrichActive(companyId, now)}
     AND EXISTS (SELECT 1 FROM ${leads} WHERE ${leads.companyId} = ${companyId}
       AND ${leads.rulesEvaluatedAt} IS NOT NULL))`;
 }

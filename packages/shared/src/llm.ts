@@ -48,19 +48,12 @@ export const FitModelSettingSchema = z.object({
 });
 export type FitModelSetting = z.infer<typeof FitModelSettingSchema>;
 
-/** The model the local facts tiers ask. */
+/** The Facts model, which reads the site's pages and the web search pages. */
 export const FactsModelSettingSchema = z.object({
   provider: LlmProviderNameSchema,
   model: z.string().min(1).max(200),
 });
 export type FactsModelSetting = z.infer<typeof FactsModelSettingSchema>;
-
-/** The remote model that also reads a company's search results; null means no remote reader. */
-export const FactsRemoteSettingSchema = z.object({
-  provider: LlmProviderNameSchema,
-  model: z.string().min(1).max(200),
-});
-export type FactsRemoteSetting = z.infer<typeof FactsRemoteSettingSchema>;
 
 /** The searching model that researches a company's web presence; null means research is off. */
 export const ResearchModelSettingSchema = z.object({
@@ -76,25 +69,18 @@ export const TraitsModelSettingSchema = z.object({
 });
 export type TraitsModelSetting = z.infer<typeof TraitsModelSettingSchema>;
 
-const DEFAULT_FACTS_REMOTE: FactsRemoteSetting = {
-  provider: "gemini",
-  model: "gemini-3.5-flash-lite",
-};
-
 export const LlmSettingsSchema = z.object({
   fit: FitModelSettingSchema,
   facts: FactsModelSettingSchema.optional(),
-  factsRemote: FactsRemoteSettingSchema.nullable().default(DEFAULT_FACTS_REMOTE),
   research: ResearchModelSettingSchema.nullable().default(null),
   traits: TraitsModelSettingSchema.optional(),
 });
 export type LlmSettings = z.infer<typeof LlmSettingsSchema>;
 
-/** A change to the LLM settings: the keys present replace the stored ones, `factsRemote: null`, `research: null` or `traits: null` unsets it. */
+/** A change to the LLM settings: the keys present replace the stored ones, `research: null` or `traits: null` unsets it. */
 export const LlmSettingsPatchSchema = z.object({
   fit: FitModelSettingSchema.optional(),
   facts: FactsModelSettingSchema.optional(),
-  factsRemote: FactsRemoteSettingSchema.nullable().optional(),
   research: ResearchModelSettingSchema.nullable().optional(),
   traits: TraitsModelSettingSchema.nullable().optional(),
 });
@@ -108,7 +94,6 @@ export type ResolvedLlmSettings = z.infer<typeof ResolvedLlmSettingsSchema>;
 
 export const DEFAULT_LLM_SETTINGS: LlmSettings = {
   fit: { provider: "ollama", model: "qwen3:32b", fragment: "" },
-  factsRemote: DEFAULT_FACTS_REMOTE,
   research: null,
 };
 

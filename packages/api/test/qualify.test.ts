@@ -64,6 +64,7 @@ import {
   resetDb,
   testDb,
   untilApplying,
+  webSearchOffered,
   whileCompanyHeld,
 } from "./helpers";
 
@@ -401,6 +402,7 @@ describe("sweepSettledFits", () => {
   test("a company with no facts run gets one from the sweep and no fit until it ends", async () => {
     await createService(service("mail", [MX_GOOGLE]));
     const loman = await enrichedCompany("loman.example", [MX], { facts: false });
+    await webSearchOffered(db, t);
 
     expect(await sweep()).toBe(0);
 
@@ -418,7 +420,7 @@ describe("sweepSettledFits", () => {
     await createService(service("mail", [MX_GOOGLE]));
     const loman = await enrichedCompany();
     await db.transaction((tx) =>
-      enqueueStep(tx, loman, "search-remote", "llm_extract", EXTRACT, at(-48 * HOUR_MS), {
+      enqueueStep(tx, loman, "search-local", "llm_extract", EXTRACT, at(-48 * HOUR_MS), {
         requires: [EXTRACT_CAP],
       }),
     );
@@ -426,50 +428,12 @@ describe("sweepSettledFits", () => {
     expect(await sweep()).toBe(0);
     expect(await fitJobs()).toEqual([]);
 
-    await db.update(jobs).set({ status: "failed" }).where(eq(jobs.flowNode, "search-remote"));
+    await db.update(jobs).set({ status: "failed" }).where(eq(jobs.flowNode, "search-local"));
     expect(await sweep()).toBe(1);
 
     const [job] = await fitJobs();
     const payload = job?.payload as QualifyFitPayload;
     expect(payload.dossier.company.facts.teamSize).toBeUndefined();
-  });
-
-  /** Loman with a queued search-remote step and another company with a leased one; checks `change` ends Loman's step, leaves the leased one and lets Loman's fit queue. */
-  async function expectRemoteStepsEnded(change: () => Promise<unknown>) {
-    await createService(service("mail", [MX_GOOGLE]));
-    const loman = await enrichedCompany();
-    const other = await enrichedCompany("other.example");
-    await db.transaction(async (tx) => {
-      for (const company of [loman, other]) {
-        await enqueueStep(tx, company, "search-remote", "llm_extract", EXTRACT, at(-48 * HOUR_MS), {
-          requires: [EXTRACT_CAP],
-        });
-      }
-    });
-    await db.update(jobs).set({ status: "leased" }).where(eq(jobs.companyId, other.id));
-    const [leased] = await db.select().from(jobs).where(eq(jobs.companyId, other.id));
-    expect(await sweep()).toBe(0);
-
-    await change();
-
-    const [ended] = await db.select().from(jobs).where(eq(jobs.companyId, loman.id));
-    expect(ended).toMatchObject({ flowNode: "search-remote", status: "done", result: null });
-    expect((await db.select().from(jobs).where(eq(jobs.companyId, other.id)))[0]).toEqual(
-      leased as NonNullable<typeof leased>,
-    );
-    expect(await sweep()).toBe(1);
-    const [fit] = await fitJobs();
-    expect(fit?.payload).toMatchObject({ companyId: loman.id });
-  }
-
-  test("clearing the remote facts model ends the queued search-remote steps and the fits are queued", async () => {
-    await expectRemoteStepsEnded(() => putLlmSettings(db, { factsRemote: null }));
-  });
-
-  test("saving a remote facts model no worker offered within the day ends the queued search-remote steps and the fits are queued", async () => {
-    await expectRemoteStepsEnded(() =>
-      putLlmSettings(db, { factsRemote: { provider: "openai", model: "deepseek-v4-pro" } }),
-    );
   });
 
   test("a fit run after its facts steps failed tells the model the team size is unknown", async () => {
@@ -514,7 +478,7 @@ describe("sweepSettledFits", () => {
       { kind: "founded", value: { year: 1949 } },
     ];
     await db.transaction(async (tx) => {
-      await putResult(tx, loman.id, "search-remote", { findings }, null, at(-HOUR_MS));
+      await putResult(tx, loman.id, "wikidata", { findings }, null, at(-HOUR_MS));
       await enqueueStep(tx, loman, "search-local", "llm_extract", EXTRACT, at(-2 * HOUR_MS), {
         requires: [EXTRACT_CAP],
       });
@@ -526,7 +490,7 @@ describe("sweepSettledFits", () => {
     await db.delete(jobs).where(eq(jobs.type, "qualify_fit"));
     await db.update(leads).set({ fitsCheckedAt: null }).where(eq(leads.companyId, loman.id));
     await db.transaction((tx) =>
-      putResult(tx, loman.id, "search-remote", withoutFounded, null, at(-HOUR_MS)),
+      putResult(tx, loman.id, "wikidata", withoutFounded, null, at(-HOUR_MS)),
     );
     expect(await sweep()).toBe(0);
     expect(await fitJobs()).toEqual([]);
@@ -563,6 +527,34 @@ describe("sweepSettledFits", () => {
     expect(await sweep()).toBe(1);
   });
 
+  test("a queued search step holds the fit only while a worker offered web search within the last day", async () => {
+    for (const [hoursAgo, held] of [
+      [1, true],
+      [25, false],
+    ] as const) {
+      await resetDb(db);
+      workerId = (await createWorkerToken(db, "w1")).id;
+      await createService(service("mail", [MX_GOOGLE]));
+      const loman = await enrichedCompany();
+      await db.transaction((tx) =>
+        enqueueStep(
+          tx,
+          loman,
+          "search",
+          "web_search",
+          { query: "Loman Brothers", maxResults: 5, excludeDomains: [loman.domain] },
+          at(-48 * HOUR_MS),
+        ),
+      );
+      await webSearchOffered(db, at(-48 * HOUR_MS));
+      await db
+        .update(workerSessions)
+        .set({ endedAt: at(-hoursAgo * HOUR_MS), endReason: "closed" });
+
+      expect(await sweep()).toBe(held ? 0 : 1);
+    }
+  });
+
   test("companies waiting on facts do not take the sweep's batch", async () => {
     await createService(service("mail", [MX_GOOGLE]));
     for (const domain of ["biff.example", "charley.example", "happy.example"]) {
@@ -579,6 +571,7 @@ describe("sweepSettledFits", () => {
       );
     }
     const willy = await enrichedCompany("willy.example");
+    await webSearchOffered(db, t);
 
     expect(await sweepSettledFits(db, t, noIssues, 2)).toBe(1);
 

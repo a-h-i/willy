@@ -447,6 +447,23 @@ describe("lead page", () => {
       );
     });
 
+    test("facts read by the Facts model name it in their provider chip", async () => {
+      const sources = ["https://wikidata.example/Q1"];
+      renderLead(
+        fakeLead([
+          withSignals([
+            fact("team_size", { count: 40, provider: "search-local", sources }),
+            fact("headquarters", { country: "PT", provider: "search-remote", sources }),
+            fact("founded", { year: 1950, provider: "pages", sources }),
+          ]),
+        ]),
+      );
+      const list = within(await screen.findByRole("region", { name: "Signals and links" }));
+
+      expect(list.getAllByText("Web search + Facts model")).toHaveLength(2);
+      expect(list.getByText("Company pages + Facts model")).toBeTruthy();
+    });
+
     test("a range above a thousand uses separators", async () => {
       const value = { count: 5000, min: 1001, max: 5000, ...provenance };
       renderLead(fakeLead([withSignals([fact("team_size", value)])]));

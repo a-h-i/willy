@@ -38,7 +38,14 @@ import { seedSources } from "../src/sources/seed";
 import { sourceRunPayload } from "../src/sources/tenders";
 import { createWorkerToken } from "../src/workers/tokens";
 import { factsDone } from "./facts-done";
-import { ACTIVATED_AT, claimFor, completeJob, drainReevaluations, testApp } from "./helpers";
+import {
+  ACTIVATED_AT,
+  claimFor,
+  completeJob,
+  drainReevaluations,
+  testApp,
+  webSearchOffered,
+} from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
@@ -514,6 +521,7 @@ describe("a first pass's facts run", () => {
     const seeded = at(-2 * HOUR);
     const zeta = await evaluatedCompany("zeta.io", mx("zeta.io"), seeded);
     await db.transaction((tx) => startFirstPass(tx, zeta, seeded));
+    await webSearchOffered(db, t);
 
     expect(await sweep(t)).toBe(0);
 

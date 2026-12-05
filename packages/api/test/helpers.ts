@@ -604,3 +604,13 @@ export async function completeEmbeds(
   }
   return completed;
 }
+
+/** Opens a session at `now` of a worker that offers web search, so runs started within the day queue their `search` step. */
+export async function webSearchOffered(db: Db, now: Date): Promise<void> {
+  const [found] = await db
+    .select({ id: workers.id })
+    .from(workers)
+    .where(eq(workers.name, "searcher"));
+  const workerId = found?.id ?? (await createWorkerToken(db, "searcher")).id;
+  await sessionFor(db, workerId, ["search:web"], { now });
+}

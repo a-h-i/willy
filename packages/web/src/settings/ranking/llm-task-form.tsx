@@ -1,7 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   FactsModelSettingSchema,
-  FactsRemoteSettingSchema,
   FRAGMENT_MAX_CHARS,
   type LlmProviderName,
   LlmSettingsPatchSchema,
@@ -72,6 +71,7 @@ interface ModelChoiceValue {
 
 const NONE = "";
 const ANY_MODEL_RULE = "Any offered model; there is no None.";
+const FACTS_RULE = `${ANY_MODEL_RULE} It reads the site's pages, and willy's web search results when a worker offers web search.`;
 const RESEARCH_RULE =
   "Lists only models that search the web. None turns research off, clears the Traits model and turns traits off.";
 const TRAITS_RULE =
@@ -147,7 +147,7 @@ function ModelsLoadError() {
   );
 }
 
-/** The fit model and its guidance fragment, and the facts, remote facts, research and traits models. */
+/** The fit model and its guidance fragment, and the facts, research and traits models. */
 export function LlmTaskForm({ markUnsaved }: { markUnsaved?: (form: string) => UnsavedReporter }) {
   const llm = useLlmSettings();
   const waiting = useWaitingFits();
@@ -157,7 +157,7 @@ export function LlmTaskForm({ markUnsaved }: { markUnsaved?: (form: string) => U
       <FitSection llm={llm} waiting={waiting} onUnsavedChange={markUnsaved?.("fit")} />
       <Section
         title="Facts model"
-        caption="The model that reads a company's own pages for its team size, headquarters, founding year and leaders."
+        caption="The model that reads a company's pages and web search results for its team size, headquarters, founding year and leaders."
       >
         {llm.isError && (
           <p role="alert" className="m-0 text-caption text-danger-text">
@@ -169,18 +169,6 @@ export function LlmTaskForm({ markUnsaved }: { markUnsaved?: (form: string) => U
             key={`${llm.data.facts.provider}:${llm.data.facts.model}`}
             initial={llm.data}
             onUnsavedChange={markUnsaved?.("facts")}
-          />
-        )}
-      </Section>
-      <Section
-        title="Remote facts model"
-        caption="A second model that also reads a company's search results, when a worker offers it. None leaves the search results to the facts model."
-      >
-        {llm.data && (
-          <FactsRemoteFields
-            key={`${llm.data.factsRemote?.provider ?? ""}:${llm.data.factsRemote?.model ?? ""}`}
-            initial={llm.data}
-            onUnsavedChange={markUnsaved?.("factsRemote")}
           />
         )}
       </Section>
@@ -353,74 +341,12 @@ function FactsModelFields({
         label="Facts model"
         value={choice}
         onChange={(v) => v && setChoice(v)}
-        help={ANY_MODEL_RULE}
+        help={FACTS_RULE}
         error={problems.fields["facts.model"]}
       />
       <FormErrors lines={problems.lines} attempt={problems.attempt} />
       <FormActions status={saved ? "Saved; queued facts steps move to it" : undefined}>
         <Button type="submit">Save facts model</Button>
-      </FormActions>
-    </Form>
-  );
-}
-
-const MOVED_REMOTE =
-  "Saved; queued remote facts steps move to it, or end when no worker offered it within the last day";
-const ENDED_REMOTE = "Saved; queued remote facts steps end";
-
-function FactsRemoteFields({
-  initial,
-  onUnsavedChange,
-}: {
-  initial: ResolvedLlmSettings;
-  onUnsavedChange?: UnsavedReporter;
-}) {
-  const client = useClient();
-  const queryClient = useQueryClient();
-  const [choice, setChoice] = useState<ModelChoiceValue | null>(initial.factsRemote);
-  const problems = useProblems(["factsRemote.model"]);
-  const [saved, setSaved] = useState<string>();
-  const { markSaved } = useUnsaved(choice, onUnsavedChange);
-
-  const save = (e: SubmitEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    return guarded(
-      async () => {
-        setSaved(undefined);
-        const parsed = choice ? FactsRemoteSettingSchema.safeParse(choice) : null;
-        const invalid = () =>
-          problems.fieldError("factsRemote.model", "That is not a valid model name.");
-        if (parsed && !parsed.success) return invalid();
-        const res = await client.settings.llm.$put({
-          json: { factsRemote: parsed ? parsed.data : null },
-        });
-        if (!res.ok) {
-          const body = res.status === 400 ? ((await res.json()) as LlmRejection) : null;
-          if (body?.error === "invalid_model") return invalid();
-          if (body?.issues?.length) return problems.issues(body.issues);
-          return problems.reject("Could not save the remote facts model.");
-        }
-        problems.clear();
-        setSaved(parsed ? MOVED_REMOTE : ENDED_REMOTE);
-        markSaved();
-        await queryClient.invalidateQueries({ queryKey: ["settings", "llm"] });
-      },
-      (msg) => problems.reject(msg),
-    );
-  };
-
-  return (
-    <Form aria-label="Remote facts model setting" onSubmit={save}>
-      <ModelSelect
-        label="Remote facts model"
-        value={choice}
-        onChange={setChoice}
-        optional
-        error={problems.fields["factsRemote.model"]}
-      />
-      <FormErrors lines={problems.lines} attempt={problems.attempt} />
-      <FormActions status={saved}>
-        <Button type="submit">Save remote facts model</Button>
       </FormActions>
     </Form>
   );

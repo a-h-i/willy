@@ -5,6 +5,9 @@ import type { DbOrTx } from "../jobs/queue";
 
 const GRACE_MS = 86_400_000;
 
+/** The capability a worker offers for `web_search`. */
+export const WEB_SEARCH: Capability = "search:web";
+
 /** True when a session of an unrevoked worker offering the capability is live or ended within the day before `now`. */
 export function offeredSql(capability: Capability, now: Date): SQL {
   const since = new Date(now.getTime() - GRACE_MS);

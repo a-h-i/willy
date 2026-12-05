@@ -38,11 +38,11 @@ export const SIGNAL_LABELS: Record<Signal["type"], string> = {
 };
 
 export const PROVIDER_LABELS: Record<FactsProviderName, string> = {
-  "search-remote": "Web search + remote model",
-  "search-local": "Web search + local model",
+  "search-remote": "Web search + Facts model",
+  "search-local": "Web search + Facts model",
   wikidata: "Wikidata",
   site: "Company site data",
-  pages: "Company pages + local model",
+  pages: "Company pages + Facts model",
 };
 
 /** A whole number with thousands separators. */

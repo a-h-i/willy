@@ -348,6 +348,36 @@ describe("leadSheets", () => {
     expect(sources.map((r) => r.url)).toEqual(["https://src.example/a", "https://src.example/b"]);
   });
 
+  test("facts read by the Facts model name it as their provider", async () => {
+    const { companyId } = await seedOrdinaryLead(db);
+    const sources = ["https://src.example/a"];
+    await seedSignals(db, companyId, [
+      sig("facts", {
+        type: "team_size",
+        url: "https://src.example/a",
+        value: { count: 40, provider: "search-local", sources },
+      }),
+      sig("facts", {
+        type: "headquarters",
+        url: "https://src.example/a",
+        value: { country: "PT", provider: "search-remote", sources },
+      }),
+      sig("facts", {
+        type: "founded",
+        url: "https://src.example/a",
+        value: { year: 1950, provider: "pages", sources },
+      }),
+    ]);
+    const providers = Object.fromEntries(
+      (await sheetRows("Facts")).map((r) => [r.fact, r.provider]),
+    );
+    expect(providers).toMatchObject({
+      team_size: "Web search + Facts model",
+      headquarters: "Web search + Facts model",
+      founded: "Company pages + Facts model",
+    });
+  });
+
   test("a flagged largest team size is dropped, as on the Lead page", async () => {
     const { companyId } = await seedOrdinaryLead(db);
     await seedSignals(db, companyId, [
