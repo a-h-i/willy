@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
+import { afterAll, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { JOBS } from "@willy/shared";
 import { enrichStatus, StatusUnavailableError } from "../src/plugins/enrich/status";
 import { ctxOf, html, json, type Reply, router } from "./web-fakes";
@@ -11,8 +11,8 @@ const redirect = (to: string, status = 301) =>
   new Response(null, { status, headers: { location: to } });
 
 const NOW = new Date("2026-12-05T12:00:00Z");
-setSystemTime(NOW);
-afterEach(() => setSystemTime(NOW));
+beforeEach(() => setSystemTime(NOW));
+afterAll(() => setSystemTime());
 
 const payload = { domain: "acme.example", name: "Acme", statusLinks: [] as string[] };
 const STATUS = "https://status.acme.example";
