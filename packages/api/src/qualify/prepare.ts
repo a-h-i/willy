@@ -48,7 +48,10 @@ export function prepareQualifyFit(
   if (sha256 !== job.leasePromptSha256) return changed;
   const parsed = JOBS.qualify_fit.result.safeParse(stripNul(result));
   if (!parsed.success) return { invalid: parsed.error.message };
-  const normalized = normalizeFitOutput(parsed.data.output);
+  const normalized = normalizeFitOutput(
+    parsed.data.output,
+    payload.data.service.targetSignals.length,
+  );
   if (normalized.trimmed > 0) onTrim(normalized.trimmed);
   const output = qualifyOutputSchema(payload.data).safeParse(normalized.output);
   if (!output.success) return { invalid: output.error.message };

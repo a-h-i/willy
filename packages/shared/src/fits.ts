@@ -136,8 +136,11 @@ function cutClaims(value: unknown, max: number, textMax: number, citesMax: numbe
   });
 }
 
-/** A fit output with every count and length cap trimmed to its limit: claims to their maximum, their texts cut at the last space, their citations and each rating's citations to the first; every other violation is left for the schema to refuse. */
-export function normalizeFitOutput(output: unknown): { output: unknown; trimmed: number } {
+/** A fit output with every count and length cap trimmed to its limit: claims to their maximum, their texts cut at the last space, their citations and each rating's citations to the first, and with `targets` the ratings to their first `targets`; every other violation is left for the schema to refuse. */
+export function normalizeFitOutput(
+  output: unknown,
+  targets?: number,
+): { output: unknown; trimmed: number } {
   if (typeof output !== "object" || output === null) return { output, trimmed: 0 };
   const parts: [string, (value: unknown) => Cut][] = [
     ["rationale", (v) => cutClaims(v, RATIONALE_MAX, RATIONALE_TEXT_MAX, RATIONALE_CITATIONS_MAX)],
@@ -148,7 +151,7 @@ export function normalizeFitOutput(output: unknown): { output: unknown; trimmed:
     [
       "ratings",
       (v) =>
-        cutList(v, Number.POSITIVE_INFINITY, (r) =>
+        cutList(v, targets || Number.POSITIVE_INFINITY, (r) =>
           cutField(r, "citations", (c) =>
             cutList(c, RATING_CITATIONS_MAX, (x) => ({ value: x, trimmed: 0 })),
           ),

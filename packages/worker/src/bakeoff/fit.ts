@@ -7,6 +7,7 @@ import {
   fitScore,
   type LlmOptions,
   normaliseRatings,
+  normalizeFitOutput,
   type QualifyFitPayload,
   type RatingLevel,
 } from "@willy/shared";
@@ -86,26 +87,15 @@ export async function runFitCase(
   try {
     const { system, user } = buildQualifyPrompt(payload, { fragments: [], options: llm.options });
     const schema = fitOutputSchemaV3(dossierRefs(c.dossier), c.service.targetSignals.length);
-    const output =
-      provider.name === "ollama"
-        ? await provider.generate({
-            model: llm.model,
-            options: llm.options,
-            system,
-            prompt: user,
-            schema,
-            signal,
-          })
-        : schema.parse(
-            await provider.generateJson({
-              model: llm.model,
-              options: llm.options,
-              system,
-              prompt: user,
-              jsonSchema: z.toJSONSchema(schema) as Record<string, unknown>,
-              signal,
-            }),
-          );
+    const answer = await provider.generateJson({
+      model: llm.model,
+      options: llm.options,
+      system,
+      prompt: user,
+      jsonSchema: z.toJSONSchema(schema) as Record<string, unknown>,
+      signal,
+    });
+    const output = schema.parse(normalizeFitOutput(answer, c.service.targetSignals.length).output);
     const disqualified = output.disqualifiers.some((d) =>
       d.citations.some((ref) => !PAGE_REF.test(ref)),
     );

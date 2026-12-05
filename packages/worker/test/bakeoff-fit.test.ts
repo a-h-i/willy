@@ -63,6 +63,21 @@ describe("runFitCase", () => {
     expect(r.seconds).toBeGreaterThanOrEqual(0);
   });
 
+  test("an answer over the caps is trimmed, not failed", async () => {
+    const provider = providerReturning({
+      rationale: Array.from({ length: 9 }, () => claim),
+      disqualifiers: [],
+      ratings: [
+        { evidence: "strong", citations: [ref] },
+        { evidence: "none", citations: [] },
+        { evidence: "strong", citations: [ref] },
+      ],
+    });
+    const r = await runFitCase(provider, fitCase, llm, signal);
+    expect(r.ok).toBe(true);
+    expect(r.ratings).toEqual(["strong", "none"]);
+  });
+
   test("a schema failure is ok false with the error", async () => {
     const provider = providerReturning({ rationale: [], disqualifiers: [] });
     const r = await runFitCase(provider, fitCase, llm, signal);

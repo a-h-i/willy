@@ -1119,6 +1119,24 @@ describe("applyQualifyFit", () => {
       expect(stored.endsWith("word")).toBe(true);
     });
 
+    test("an output with one rating too many lands with the first ratings", async () => {
+      await createService(
+        service("mail", [MX_GOOGLE], { targetSignals: ["Uses Google mail", "Runs Rails"] }),
+      );
+      const loman = await enrichedCompany();
+      await sweep();
+      const { outcome } = await runFit({
+        ratings: [
+          { evidence: "strong", citations: ["s1"] },
+          { evidence: "none", citations: [] },
+          { evidence: "strong", citations: ["s1"] },
+        ],
+      });
+      expect(outcome).toBe("ok");
+      const [fit] = await fitsOf(loman.id);
+      expect(fit?.ratings?.map((r) => r.evidence)).toEqual(["strong", "none"]);
+    });
+
     test("an unknown enum or a missing field is still rejected", async () => {
       const bad = await runCapped({ rationale: [{ citations: ["s1"] }] });
       expect(bad.outcome).toMatchObject({ invalid: { type: "qualify_fit" } });
