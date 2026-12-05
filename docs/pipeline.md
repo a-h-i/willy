@@ -166,7 +166,7 @@ Facts merge by precedence, best first: remote-model search, facts-model search, 
 | `search-remote` | The remote facts model (Settings, Ranking and LLM; `gemini-3.5-flash-lite` unless changed) reads the search pages | A worker offering that model (`llm:gemini:<model>` with `WILLY_GEMINI_API_TOKEN`, `WILLY_DEEPSEEK_API_TOKEN` for a DeepSeek model, `WILLY_ANTHROPIC_API_TOKEN` for an Anthropic model, or `WILLY_OPENAI_*` for an OpenAI-compatible model) |
 
 - A worker with both search keys searches DeepSeek first and runs the same search on Tavily when DeepSeek's balance, rate limit or key fails, or DeepSeek is down (a timeout, network error, 408 or 5xx), until DeepSeek's cooldown ends (a minute for an outage). A worker with only DeepSeek fails the search on an outage and retries it.
-- The facts model can be an Ollama, Gemini or OpenAI-compatible model, chosen from the offered models like the remote one. Changing it points queued `pages` and `search-local` steps at the new model; they wait for a worker that offers it.
+- The facts model can be an Ollama, Gemini, DeepSeek, Anthropic or OpenAI-compatible model, chosen from the offered models like the remote one. Changing it points queued `pages` and `search-local` steps at the new model; they wait for a worker that offers it.
 - The remote facts model is chosen from the offered models. It is on by default and queued once a worker offered the chosen model within the last day. None turns it off.
 - Changing it points queued remote steps at the new model, or ends them when no worker offered that model within the last day; None ends them.
 - A model step is ended at claim, without a model call, when the other steps already filled every core fact.
@@ -309,7 +309,7 @@ A fit is an LLM judgement of one service against one company's dossier: a rating
 - Citations that the dossier does not contain are dropped. Page and web citations count with signal citations.
 - A web citation keeps the source as the fit saw it: URL, title, the sentence that cites it and when the brief was researched. It is never a signal: it always holds, it has no "wrong?" and it does not count toward freshness. A disqualifier citing only web sources hides the lead like one citing a signal.
 - Flagging a cited signal as wrong ("wrong?") lowers the score at once, and the lead shows how many citations hold.
-- Fits run on the model chosen in Settings, Ranking and LLM: a local Ollama model, Gemini, or an OpenAI-compatible model; see [Ollama](operating.md#ollama) and [OpenAI-compatible endpoints](operating.md#openai-compatible-endpoints).
+- Fits run on the model chosen in Settings, Ranking and LLM: a local Ollama model, Gemini, DeepSeek, Anthropic, or an OpenAI-compatible model; see [Ollama](operating.md#ollama), [DeepSeek](operating.md#deepseek), [Anthropic](operating.md#anthropic) and [OpenAI-compatible endpoints](operating.md#openai-compatible-endpoints).
 - The qualify guidance fragment (Settings, Ranking and LLM, up to 2000 characters) is added to the prompt's instructions, for facts and priorities the fit should weigh, such as your territory or the customers you favour. It counts against the prompt's context, so a long fragment leaves less room for the company's dossier. A fragment that changes how strictly to score shifts this task's scores against the rest of the leads, since fits already scored keep their scores until re-qualified.
 
 ### Ranking

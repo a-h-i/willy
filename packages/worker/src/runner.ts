@@ -361,11 +361,14 @@ async function report(client: ApiClient, t: Tracked, outcome: Outcome, log: Logg
   } else if ("released" in outcome) {
     const reason = outcome.released.slice(0, MAX_RELEASE_REASON_LENGTH);
     await client.release(sessionId, job.id, job.leaseToken, reason);
-    log.debug({ jobId: job.id, reason }, "job released");
+    log.debug({ jobId: job.id, status: "released" }, "job released");
   } else {
     const error = outcome.error.slice(0, MAX_ERROR_LENGTH);
     await client.fail(sessionId, job.id, job.leaseToken, error, outcome.retryAt);
-    log.debug({ jobId: job.id, error: outcome.error }, "job failed");
+    log.debug(
+      { jobId: job.id, status: "failed", retry: outcome.retryAt !== undefined },
+      "job failed",
+    );
   }
 }
 

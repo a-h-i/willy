@@ -31,7 +31,7 @@ sources -> enrich and facts -> fit per service -> Ready board -> drafts with you
 - [mise](https://mise.jdx.dev), which installs the pinned Bun version.
 - Docker, which runs Postgres (18 or later with pgvector; the bundled image has it), the object store and NATS.
 - A GPU for the local models (a 24 GB GPU runs `qwen3:32b`; use a smaller model on a smaller one) and [Ollama](https://ollama.com).
-- Optional: a Gemini API key, an OpenAI-compatible API key (such as DeepSeek's) and a DeepSeek or Tavily API key, for remote fact lookups and web search.
+- Optional: a Gemini, DeepSeek, Anthropic or OpenAI-compatible API key for remote models, and a DeepSeek or Tavily API key for web search.
 
 ## Quick start
 
