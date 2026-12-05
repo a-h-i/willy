@@ -190,8 +190,11 @@ export function jobRoutes(
     })
     .openapi(failRoute, async (c) => {
       const { id } = c.req.valid("param");
-      const { leaseToken, error } = c.req.valid("json");
-      const outcome = await fail(db, id, leaseToken, error, guard(c.var.session.id));
+      const { leaseToken, error, retryAt } = c.req.valid("json");
+      const outcome = await fail(db, id, leaseToken, error, {
+        ...guard(c.var.session.id),
+        retryAt: retryAt === undefined ? undefined : new Date(retryAt),
+      });
       logger.debug({ jobId: id, sessionId: c.var.session.id, lost: outcome === "lost" }, "fail");
       if (outcome === "lost") return c.json({ error: "lease_lost" }, 409);
       await recordAttempt(issues, outcome, c.var.worker.name);

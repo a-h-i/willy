@@ -576,8 +576,8 @@ export function workerApi(
     report: (body: unknown) => onSession("/report", body),
     complete: (jobId: string, leaseToken: string, result: unknown) =>
       onJob(jobId, "complete", { leaseToken, result }),
-    fail: (jobId: string, leaseToken: string, error: string) =>
-      onJob(jobId, "fail", { leaseToken, error }),
+    fail: (jobId: string, leaseToken: string, error: string, retryAt?: string) =>
+      onJob(jobId, "fail", { leaseToken, error, retryAt }),
     release: (jobId: string, leaseToken: string, reason: string) =>
       onJob(jobId, "release", { leaseToken, reason }),
   };

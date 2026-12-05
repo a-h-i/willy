@@ -404,7 +404,12 @@ export type ClaimedJob = z.infer<typeof ClaimedJobSchema>;
 export const ResultRequestSchema = z.object({ leaseToken: z.uuid(), result: z.unknown() });
 export type ResultRequest = z.infer<typeof ResultRequestSchema>;
 
-export const FailRequestSchema = z.object({ leaseToken: z.uuid(), error: z.string().max(2000) });
+/** An attempt's failure; `retryAt` asks for the retry no sooner than then. */
+export const FailRequestSchema = z.object({
+  leaseToken: z.uuid(),
+  error: z.string().max(2000),
+  retryAt: z.iso.datetime().optional(),
+});
 export type FailRequest = z.infer<typeof FailRequestSchema>;
 
 export const ReleaseRequestSchema = z.object({

@@ -1,7 +1,8 @@
 import { JOBS, type Signal, type StatusVendor } from "@willy/shared";
 import type { z } from "zod";
-import { isDnsFailure, robotsAllows, robotsUnavailable, robotsUnreachable } from "../../net/robots";
+import { isDnsFailure, robotsAllows, robotsRetryAt, robotsUnreachable } from "../../net/robots";
 import { type FetchCtx, fetchFollowing, sameSite } from "../../net/web";
+import { RetryLater } from "../../retry";
 import { type RssChannel, rssChannel } from "../feed";
 import { nameGuesses, stamper } from "./common";
 import { neverFetched } from "./sitemap";
@@ -10,7 +11,7 @@ type Job = (typeof JOBS)["enrich_status"];
 export type StatusCtx = FetchCtx;
 
 /** Thrown when no page gave a signal and a probe or robots.txt answered 5xx or 429, so the job retries. */
-export class StatusUnavailableError extends Error {}
+export class StatusUnavailableError extends RetryLater {}
 
 const MAX_CANDIDATES = 4;
 const MAX_GUESSES = 2;
@@ -261,13 +262,16 @@ export async function enrichStatus(
   const stamp = stamper("status", new Date().toISOString());
   const now = new Date();
   let unavailable = false;
+  let retryAt: Date | undefined;
 
   const guard = async (url: string) => {
     if (neverFetched(url)) return false;
     const { pathname, search } = new URL(url);
     if (await robotsAllows(url, pathname + search, ctx)) return true;
-    if ((await robotsUnavailable(url, ctx)) && !(await robotsUnreachable(url, ctx))) {
+    const retry = await robotsRetryAt(url, ctx);
+    if (retry && !(await robotsUnreachable(url, ctx))) {
       unavailable = true;
+      if (!retryAt || retry > retryAt) retryAt = retry;
     }
     return false;
   };
@@ -327,6 +331,6 @@ export async function enrichStatus(
     ctx.log(`status candidate ${ordinal + 1}: no readable feed`);
   }
   if (unavailable)
-    throw new StatusUnavailableError("a status page or its robots.txt was unavailable");
+    throw new StatusUnavailableError("a status page or its robots.txt was unavailable", retryAt);
   return JOBS.enrich_status.result.parse({ signals: [] });
 }

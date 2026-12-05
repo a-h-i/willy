@@ -23,6 +23,7 @@ import { recordWorkerSessionsEnded, WorkerSessionEnd } from "./metrics";
 import { sweepSettledFits } from "./qualify/sweep";
 import { researchPass } from "./research/pass";
 import { recordResearchFailures } from "./research/store";
+import { sweepRobots } from "./robots/store";
 import { sweepRules } from "./rules/sweep";
 import { SOURCE_RUN_PRIORITY } from "./sources/repo";
 import { sourceRunPayload } from "./sources/tenders";
@@ -256,6 +257,7 @@ export interface SweepResult {
   issuesResolved: number;
   issuesDeleted: number;
   sessionsDeleted: number;
+  robotsDeleted: number;
   attachmentsDeleted: number;
   embedsDeleted: number;
   researchFailed: number;
@@ -277,6 +279,7 @@ export async function runSweeps(
   const ranksRefreshed = await sweepLeadRanks(db, now, issues);
   const retention = await sweepIssues(db, now);
   const sessionsDeleted = await sweepSessions(db, now);
+  const robotsDeleted = await sweepRobots(db, now);
   const purged = await sweepAttachments(db, opts.storage ?? null, now, issues);
   const embedsDeleted = await sweepUnheldEmbeds(db, now, logger);
   return {
@@ -288,6 +291,7 @@ export async function runSweeps(
     issuesResolved: retention.resolved,
     issuesDeleted: retention.deleted,
     sessionsDeleted,
+    robotsDeleted,
     attachmentsDeleted: purged.deleted,
     embedsDeleted,
     researchFailed,

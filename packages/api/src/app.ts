@@ -31,6 +31,7 @@ import { offerRoutes } from "./offer/routes";
 import { BadCursorError } from "./pagination";
 import { pipelineRoutes } from "./pipelines/routes";
 import { requestLog } from "./request-log";
+import { robotsRoutes } from "./robots/routes";
 import { serviceRoutes } from "./services/routes";
 import { settingsRoutes } from "./settings/routes";
 import { sourceRoutes } from "./sources/routes";
@@ -170,6 +171,7 @@ export function createApp({
     )
     .route("/", userRoutes(db, now, { passwordCost, passwords, throttle, secure }))
     .route("/", workerRoutes(db, now))
+    .route("/", robotsRoutes(db, now))
     .route("/", sessionRoutes(db, now, { leaseSeconds, heartbeatSeconds, issues }))
     .route("/", serviceRoutes(db, now))
     .route("/", offerRoutes(db, now))

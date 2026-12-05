@@ -14,6 +14,7 @@ import { basePromptsFor } from "../src/handlers/qualify-fit";
 import { LANE_DEFAULTS } from "../src/lanes";
 import { CapabilityUnavailable, QuotaExhausted } from "../src/quota";
 import { cooldownReport } from "../src/report";
+import { RetryLater } from "../src/retry";
 import { runWorker } from "../src/runner";
 import { type Searcher, webSearch } from "../src/search/web";
 
@@ -252,6 +253,27 @@ describe("worker runtime", () => {
     w.stop();
     await w.done;
     expect(job).toMatchObject({ status: "queued", attempts: 1, lastError: "boom" });
+  });
+
+  test("a handler asking to retry later fails the attempt and requeues the job no sooner than asked", async () => {
+    await enqueue(db, "ping", { message: "p" });
+    const retryAt = new Date(Date.now() + 5 * 60_000);
+    const w = start(
+      {},
+      {
+        handlers: {
+          ping: async () => {
+            throw new RetryLater("robots.txt unavailable", retryAt);
+          },
+        },
+      },
+    );
+    const [job] = await until((js) => js.some((j) => j.lastError === "robots.txt unavailable"));
+    w.stop();
+    await w.done;
+    expect(job).toMatchObject({ status: "queued", attempts: 1 });
+    const [row] = await db.select({ runAfter: jobs.runAfter }).from(jobs);
+    expect(row?.runAfter.toISOString()).toBe(retryAt.toISOString());
   });
 
   test("the worker identifies with protocol 2 and reports no qualify prompt", async () => {

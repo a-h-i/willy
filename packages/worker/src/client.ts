@@ -8,6 +8,9 @@ import {
   type IdentifyRequest,
   type IdentifyResponse,
   IdentifyResponseSchema,
+  type RobotsEntry,
+  RobotsLookupResponseSchema,
+  type RobotsStoreRequest,
   SESSION_HEADER,
   type WorkerReport,
 } from "@willy/shared";
@@ -93,10 +96,16 @@ export class ApiClient {
     );
   }
 
-  async fail(sessionId: string, id: string, leaseToken: string, error: string): Promise<void> {
+  async fail(
+    sessionId: string,
+    id: string,
+    leaseToken: string,
+    error: string,
+    retryAt?: Date,
+  ): Promise<void> {
     await this.send("/jobs/:id/fail", () =>
       this.api.jobs[":id"].fail.$post(
-        { param: { id }, json: { leaseToken, error } },
+        { param: { id }, json: { leaseToken, error, retryAt: retryAt?.toISOString() } },
         { headers: { [SESSION_HEADER]: sessionId } },
       ),
     );
@@ -119,6 +128,23 @@ export class ApiClient {
           { param: { id: sessionId }, json: report },
           { init: { signal } },
         ),
+      signal,
+    );
+  }
+
+  async lookupRobots(origin: string, signal?: AbortSignal): Promise<RobotsEntry | null> {
+    const res = await this.send(
+      "/workers/robots",
+      () => this.api.workers.robots.$get({ query: { origin } }, { init: { signal } }),
+      signal,
+    );
+    return RobotsLookupResponseSchema.parse(await res.json()).robots;
+  }
+
+  async storeRobots(req: RobotsStoreRequest, signal?: AbortSignal): Promise<void> {
+    await this.send(
+      "/workers/robots",
+      () => this.api.workers.robots.$post({ json: req }, { init: { signal } }),
       signal,
     );
   }

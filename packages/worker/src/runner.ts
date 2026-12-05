@@ -19,8 +19,10 @@ import type { WorkerConfig } from "./config";
 import { type Cooldowns, createCooldowns } from "./cooldowns";
 import { handlers as defaultHandlers, type Handlers } from "./handlers";
 import { type LaneName, laneClaim, planLanes } from "./lanes";
+import { RobotsCache } from "./net/robots";
 import { CapabilityUnavailable, QuotaExhausted } from "./quota";
 import { sendReports } from "./report";
+import { RetryLater } from "./retry";
 import { createSessionHost, type Fatal } from "./session";
 
 export interface RunOptions {
@@ -81,6 +83,7 @@ export async function runWorker(
   const sleep = opts.sleep ?? defaultSleep;
   const now = opts.now ?? Date.now;
   const client = new ApiClient(config.apiUrl, config.token, opts.fetch);
+  const robots = new RobotsCache(client, now);
   const capabilities = [
     ...new Set([
       ...config.capabilities,
@@ -181,7 +184,7 @@ export async function runWorker(
   const runJob = async (t: Tracked) => {
     const { job } = t;
     try {
-      const ran = await executeJob(t, { handlers, cooldowns, log });
+      const ran = await executeJob(t, { handlers, cooldowns, log, robots });
       const outcome: Outcome = cutOff ? { ok: false, released: STOP_RELEASE_REASON } : ran;
       t.settled = true;
       if (fatal) {
@@ -311,13 +314,14 @@ export async function runWorker(
 
 type Outcome =
   | { ok: true; value: unknown }
-  | { ok: false; error: string }
+  | { ok: false; error: string; retryAt?: Date }
   | { ok: false; released: string };
 
 interface JobContext {
   handlers: Handlers;
   cooldowns: Cooldowns;
   log: Logger;
+  robots: RobotsCache;
 }
 
 async function executeJob({ job, abort }: Tracked, ctx: JobContext): Promise<Outcome> {
@@ -329,6 +333,7 @@ async function executeJob({ job, abort }: Tracked, ctx: JobContext): Promise<Out
       signal: abort.signal,
       log: (msg) => log.debug({ jobId: job.id }, msg),
       llm: job.llm,
+      robots: ctx.robots,
     });
     return { ok: true, value };
   } catch (err) {
@@ -340,6 +345,7 @@ async function executeJob({ job, abort }: Tracked, ctx: JobContext): Promise<Out
       ctx.cooldowns.start(err.capability, { unavailable: err.reason });
       return { ok: false, released: err.message };
     }
+    if (err instanceof RetryLater) return { ok: false, error: err.message, retryAt: err.retryAt };
     return { ok: false, error: errorMessage(err) };
   } finally {
     abort.abort();
@@ -357,7 +363,8 @@ async function report(client: ApiClient, t: Tracked, outcome: Outcome, log: Logg
     await client.release(sessionId, job.id, job.leaseToken, reason);
     log.debug({ jobId: job.id, reason }, "job released");
   } else {
-    await client.fail(sessionId, job.id, job.leaseToken, outcome.error.slice(0, MAX_ERROR_LENGTH));
+    const error = outcome.error.slice(0, MAX_ERROR_LENGTH);
+    await client.fail(sessionId, job.id, job.leaseToken, error, outcome.retryAt);
     log.debug({ jobId: job.id, error: outcome.error }, "job failed");
   }
 }

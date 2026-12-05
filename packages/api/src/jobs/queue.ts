@@ -101,14 +101,19 @@ function leaseHeld(id: string, leaseToken: string, now: Date, sessionId?: string
   );
 }
 
-/** Columns that end the current attempt: requeue with backoff, or fail when attempts are used up. */
-function endAttempt(error: string, now: Date) {
+/** The latest a failed attempt may ask its retry to wait. */
+const MAX_RETRY_AT_SECONDS = 3600;
+
+/** Columns that end the current attempt: requeue with backoff (or at `retryAt` when later, at most an hour on), or fail when attempts are used up. */
+function endAttempt(error: string, now: Date, retryAt?: Date) {
   const nowParam = sql`${now.toISOString()}::timestamptz`;
+  const backoff = sql`${nowParam} + least(power(2, ${jobs.attempts}) * 10, ${MAX_BACKOFF_SECONDS}) * interval '1 second'`;
+  const due = retryAt
+    ? sql`greatest(${backoff}, least(${retryAt.toISOString()}::timestamptz, ${nowParam} + ${MAX_RETRY_AT_SECONDS} * interval '1 second'))`
+    : backoff;
   return {
     status: sql`CASE WHEN ${jobs.attempts} < ${jobs.maxAttempts} THEN 'queued' ELSE 'failed' END`,
-    runAfter: sql`CASE WHEN ${jobs.attempts} < ${jobs.maxAttempts}
-      THEN ${nowParam} + least(power(2, ${jobs.attempts}) * 10, ${MAX_BACKOFF_SECONDS}) * interval '1 second'
-      ELSE ${jobs.runAfter} END`,
+    runAfter: sql`CASE WHEN ${jobs.attempts} < ${jobs.maxAttempts} THEN ${due} ELSE ${jobs.runAfter} END`,
     lastError: error,
     leaseToken: null,
     leaseExpiresAt: null,
@@ -578,12 +583,12 @@ export async function fail(
   id: string,
   leaseToken: string,
   error: string,
-  opts: LeaseGuard = {},
+  opts: LeaseGuard & { retryAt?: Date } = {},
 ): Promise<EndedAttempt | "lost"> {
   const now = opts.now ?? new Date();
   const [ended] = await db
     .update(jobs)
-    .set(endAttempt(error, now))
+    .set(endAttempt(error, now, opts.retryAt))
     .where(leaseHeld(id, leaseToken, now, opts.sessionId))
     .returning(endedWithCompany);
   return ended ? (endedAttempts(db, [ended])[0] as EndedAttempt) : "lost";

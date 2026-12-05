@@ -22,6 +22,7 @@ import type {
   PageSource,
   RatingLevel,
   ResearchUsage,
+  RobotsResult,
   Rule,
   RuleFitReason,
   RuleMatch,
@@ -110,6 +111,21 @@ export const userTokens = pgTable(
       .on(t.userId, t.name)
       .where(sql`${t.revokedAt} IS NULL`),
   ],
+);
+
+/** robots.txt as read per site origin, shared by every worker: used until `revalidate_at`, kept until `expires_at`. */
+export const robotsCache = pgTable(
+  "robots_cache",
+  {
+    origin: text("origin").primaryKey(),
+    result: jsonb("result").$type<RobotsResult>().notNull(),
+    etag: text("etag"),
+    lastModified: text("last_modified"),
+    fetchedAt: timestamptzMs("fetched_at").notNull(),
+    revalidateAt: timestamptzMs("revalidate_at").notNull(),
+    expiresAt: timestamptzMs("expires_at").notNull(),
+  },
+  (t) => [index("robots_cache_expires_at_idx").on(t.expiresAt)],
 );
 
 export const workers = pgTable(

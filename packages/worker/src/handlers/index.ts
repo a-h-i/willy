@@ -2,6 +2,7 @@ import type { Capability, JobType, LlmRequest, WebSearchPayload } from "@willy/s
 import type { DeepSeekConfig, TavilyConfig } from "../config";
 import type { Cooldowns } from "../cooldowns";
 import type { LlmProvider } from "../llm/provider";
+import type { RobotsCache } from "../net/robots";
 import { enrichDns } from "../plugins/enrich/dns";
 import { enrichGithub } from "../plugins/enrich/github";
 import { enrichHttp } from "../plugins/enrich/http";
@@ -26,7 +27,7 @@ import { createTraits } from "./traits";
 // biome-ignore lint/suspicious/noExplicitAny: handlers are stored by job type with differing payloads
 export type Handler<P = any, R = unknown> = (
   payload: P,
-  ctx: { signal: AbortSignal; log: (msg: string) => void; llm?: LlmRequest },
+  ctx: { signal: AbortSignal; log: (msg: string) => void; llm?: LlmRequest; robots?: RobotsCache },
 ) => Promise<R>;
 
 export type Handlers = Partial<Record<JobType, Handler>>;

@@ -1,5 +1,6 @@
 import { afterAll, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { JOBS } from "@willy/shared";
+import { RobotsCache } from "../src/net/robots";
 import { enrichStatus, StatusUnavailableError } from "../src/plugins/enrich/status";
 import { ctxOf, html, json, type Reply, router } from "./web-fakes";
 
@@ -168,6 +169,24 @@ describe("enrich_status", () => {
     expect(out.signals).toEqual([]);
   });
 
+  test("a robots.txt answering 503 asks for the retry when its cached answer expires", async () => {
+    const t0 = Date.parse("2026-06-01T12:00:00Z");
+    const failed = await enrichStatus(
+      { ...payload, statusLinks: ["https://status.acme.example"] },
+      {
+        ...ctxOf(
+          router({ "https://status.acme.example/robots.txt": new Response("", { status: 503 }) })
+            .fetch,
+        ),
+        robots: new RobotsCache(null, () => t0),
+      },
+    ).catch((err: unknown) => err);
+    expect(failed).toBeInstanceOf(StatusUnavailableError);
+    expect((failed as StatusUnavailableError).retryAt?.toISOString()).toBe(
+      new Date(t0 + 5 * 60_000).toISOString(),
+    );
+  });
+
   test("a connection reset or timeout at robots.txt is unavailable, not a missing page", async () => {
     for (const err of [
       Object.assign(new Error("reset"), { code: "ECONNRESET" }),
@@ -311,18 +330,20 @@ describe("enrich_status", () => {
     expect(signal?.value).toMatchObject({ vendor: "incidentio", incidents90: 3 });
   });
 
-  test("incident.io hosted off the lead's site: a robots.txt redirect elsewhere refuses the read", async () => {
+  test("incident.io hosted off the lead's site: a robots.txt redirect elsewhere is followed and obeyed", async () => {
     const { signals, requested } = await first(
       {
         "https://statuspage.incident.example/robots.txt": redirect(
           "https://marketing.example/status",
         ),
+        "https://marketing.example/status": new Response("User-agent: *\nDisallow: /feed.rss\n"),
         "https://statuspage.incident.example/": html("<html></html>"),
         "https://statuspage.incident.example/feed.rss": xml(await fixture("incidentio-feed.rss")),
       },
       { statusLinks: ["https://statuspage.incident.example/"] },
     );
     expect(signals).toEqual([]);
+    expect(requested).toContain("https://marketing.example/status");
     expect(requested).not.toContain("https://statuspage.incident.example/feed.rss");
   });
 

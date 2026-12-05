@@ -1,6 +1,7 @@
 import { siteInfo, siteOf } from "@willy/shared/site";
 import { politeFetch } from "./http";
 import { isParkingUrl } from "./parking";
+import type { RobotsCache } from "./robots";
 
 export interface FetchCtx {
   signal: AbortSignal;
@@ -9,6 +10,8 @@ export interface FetchCtx {
   spacingMs?: number;
   /** The lead's domain: a chain starting there may redirect to other sites. */
   leadSite?: string;
+  /** robots.txt results shared across jobs; without it robots.txt is read once per ctx. */
+  robots?: RobotsCache;
 }
 
 export const MAX_BODY_BYTES = 2 * 1024 * 1024;
@@ -25,6 +28,8 @@ export interface Fetched {
   ok: boolean;
   contentType: string;
   text: string;
+  /** The final response's headers; absent when parked. */
+  headers?: Headers;
   /** The chain reached a parking or domain-sale host, which was not fetched; status 0, no text. */
   parked?: true;
 }
@@ -65,6 +70,8 @@ export async function fetchFollowing(
     crossSite?: boolean;
     /** Deadline per request, passed to `politeFetch`. */
     timeoutMs?: number;
+    /** Request headers sent on every hop. */
+    headers?: Record<string, string>;
   } = {},
 ): Promise<Fetched | null> {
   const fromLead =
@@ -79,6 +86,7 @@ export async function fetchFollowing(
       spacingMs: ctx.spacingMs,
       redirect: "manual",
       timeoutMs: opts.timeoutMs,
+      headers: opts.headers,
     });
     const location = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
     if (!location) {
@@ -86,7 +94,14 @@ export async function fetchFollowing(
       const wanted = !opts.accept || opts.accept.test(contentType);
       if (!wanted) await res.body?.cancel().catch(() => {});
       const text = wanted ? (await readCapped(res, opts.maxBytes ?? MAX_BODY_BYTES)).text : "";
-      return { url: current, status: res.status, ok: res.ok, contentType, text };
+      return {
+        url: current,
+        status: res.status,
+        ok: res.ok,
+        contentType,
+        text,
+        headers: res.headers,
+      };
     }
     await res.body?.cancel().catch(() => {});
     let next: URL;

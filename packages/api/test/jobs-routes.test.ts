@@ -30,6 +30,8 @@ beforeEach(async () => {
   tokenB = (await createWorkerToken(db, "b")).token;
 });
 
+const resetQueue = () => db.delete(jobs);
+
 async function claimPing(api = pinger()) {
   await enqueue(db, "ping", { message: "hi" });
   const res = await api.claim();
@@ -135,6 +137,32 @@ describe("job routes", () => {
     expect(res.status).toBe(204);
     const [row] = await db.select().from(jobs).where(eq(jobs.id, job.id));
     expect(row).toMatchObject({ status: "queued", lastError: "boom" });
+  });
+
+  test("a fail with a retry time requeues the job then, using the attempt", async () => {
+    const api = pinger();
+    const job = await claimPing(api);
+    const retryAt = new Date(Date.now() + 5 * 60_000);
+    expect((await api.fail(job.id, job.leaseToken, "robots", retryAt.toISOString())).status).toBe(
+      204,
+    );
+    const [row] = await db.select().from(jobs).where(eq(jobs.id, job.id));
+    expect(row).toMatchObject({ status: "queued", attempts: 1 });
+    expect(row?.runAfter.toISOString()).toBe(retryAt.toISOString());
+  });
+
+  test("a retry time sooner than the backoff keeps the backoff, and one past an hour is capped", async () => {
+    const api = pinger();
+    const soon = await claimPing(api);
+    const before = Date.now();
+    await api.fail(soon.id, soon.leaseToken, "x", new Date(before + 1000).toISOString());
+    const [early] = await db.select().from(jobs).where(eq(jobs.id, soon.id));
+    expect(early?.runAfter.getTime()).toBeGreaterThanOrEqual(before + 20_000);
+    await resetQueue();
+    const late = await claimPing(api);
+    await api.fail(late.id, late.leaseToken, "x", new Date(before + 86_400_000).toISOString());
+    const [capped] = await db.select().from(jobs).where(eq(jobs.id, late.id));
+    expect(capped?.runAfter.getTime()).toBeLessThanOrEqual(Date.now() + 3_600_000);
   });
 
   test("release answers 204 and records no issue", async () => {

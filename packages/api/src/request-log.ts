@@ -6,7 +6,8 @@ import type { AppEnv } from "./http";
 export type LogEnv = AppEnv;
 
 const REQUEST_ID = /^[\w.-]{1,128}$/;
-const QUIET_ROUTE = /^\/(health|jobs\/:id\/|workers\/session\/:id\/(claim|heartbeat|report)$)/;
+const QUIET_ROUTE =
+  /^\/(health|jobs\/:id\/|workers\/robots$|workers\/session\/:id\/(claim|heartbeat|report)$)/;
 
 /** Sets `x-request-id`, `c.var.reqId` and `c.var.log`, and logs one `request` line per finished request. */
 export function requestLog(logger: Logger) {

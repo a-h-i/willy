@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { JOBS } from "@willy/shared";
+import { RobotsCache } from "../src/net/robots";
+import { RetryLater } from "../src/retry";
 import { feedFetch } from "../src/steps/feed-fetch";
 
 const signal = new AbortController().signal;
@@ -194,6 +196,23 @@ describe("feed_fetch", () => {
     ).rejects.toThrow("every feed failed");
   });
 
+  test("a robots.txt answering 503 asks for the retry when its cached answer expires", async () => {
+    const { fetch } = router({
+      "https://acme.example/robots.txt": new Response("down", { status: 503 }),
+      "https://acme.example/feed": xml(rss("blog", 1)),
+    });
+    const t0 = Date.parse("2026-06-01T12:00:00Z");
+    const robots = new RobotsCache(null, () => t0);
+    const failed = await feedFetch(payload(["https://acme.example/feed"]), {
+      ...ctxOf(fetch),
+      robots,
+    }).catch((err: unknown) => err);
+    expect(failed).toBeInstanceOf(RetryLater);
+    expect((failed as RetryLater).retryAt?.toISOString()).toBe(
+      new Date(t0 + 5 * 60_000).toISOString(),
+    );
+  });
+
   test("a site whose robots.txt answers 503 fails the step rather than landing nothing", async () => {
     const { fetch } = router({
       "https://acme.example/robots.txt": new Response("down", { status: 503 }),
@@ -205,18 +224,25 @@ describe("feed_fetch", () => {
     );
   });
 
-  test("a robots.txt that redirects off-site denies the feeds without failing the step", async () => {
-    const { fetch } = router({
+  test("a robots.txt that redirects off-site is followed and obeyed", async () => {
+    const { fetch, requested } = router({
       "https://acme.example/robots.txt": new Response(null, {
         status: 301,
         headers: { location: "https://elsewhere.example/robots.txt" },
       }),
+      "https://elsewhere.example/robots.txt": new Response("User-agent: *\nDisallow: /feed\n"),
       "https://acme.example/feed": xml(rss("blog", 1)),
+      "https://acme.example/rss.xml": xml(rss("blog", 1)),
     });
 
-    const out = await feedFetch(payload(["https://acme.example/feed"]), ctxOf(fetch));
+    const out = await feedFetch(
+      payload(["https://acme.example/feed", "https://acme.example/rss.xml"]),
+      ctxOf(fetch),
+    );
 
-    expect(out).toEqual({ items: [] });
+    expect(requested).toContain("https://elsewhere.example/robots.txt");
+    expect(feedsRequested(requested)).toEqual(["https://acme.example/rss.xml"]);
+    expect(out.items).toHaveLength(1);
   });
 
   test("a feed that answers with no items, or a 404, is an empty result, not a failure", async () => {

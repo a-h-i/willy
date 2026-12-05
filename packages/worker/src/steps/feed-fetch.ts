@@ -1,8 +1,9 @@
 import type { FeedFetchPayload, FeedFetchResult, PostItem } from "@willy/shared";
-import { robotsAllows, robotsUnavailable } from "../net/robots";
+import { robotsAllows, robotsRetryAt } from "../net/robots";
 import { type FetchCtx, fetchFollowing } from "../net/web";
 import { neverFetched } from "../plugins/enrich/sitemap";
 import { parseFeed } from "../plugins/feed";
+import { RetryLater } from "../retry";
 
 const MAX_FEED_BYTES = 1024 * 1024;
 
@@ -13,7 +14,7 @@ const time = (item: PostItem) =>
 const newestFirst = (a: PostItem, b: PostItem) =>
   time(a) === time(b) ? 0 : time(b) > time(a) ? 1 : -1;
 
-/** Fetches the feed URLs in order through robots and the polite fetch until `maxFeeds` have yielded items, keeping the `maxItems` newest of each; a URL that fails or answers non-2xx is skipped, and the step throws when every URL failed (no answer, 5xx, 429 or unreadable robots.txt) and none answered. */
+/** Fetches the feed URLs in order through robots and the polite fetch until `maxFeeds` have yielded items, keeping the `maxItems` newest of each; a URL that fails or answers non-2xx is skipped, and the step throws when every URL failed (no answer, 5xx, 429 or unreadable robots.txt) and none answered, asking for the retry no sooner than robots.txt is read again. */
 export async function feedFetch(
   payload: FeedFetchPayload,
   run: FetchCtx,
@@ -23,11 +24,16 @@ export async function feedFetch(
   let feeds = 0;
   let answered = false;
   let failed = false;
+  let retryAt: Date | undefined;
   const allowed = async (url: string) => {
     if (neverFetched(url)) return false;
     const { pathname, search } = new URL(url);
     if (await robotsAllows(url, pathname + search, ctx)) return true;
-    if (await robotsUnavailable(url, ctx)) failed = true;
+    const retry = await robotsRetryAt(url, ctx);
+    if (retry) {
+      failed = true;
+      if (!retryAt || retry > retryAt) retryAt = retry;
+    }
     return false;
   };
   for (const url of payload.urls) {
@@ -50,6 +56,8 @@ export async function feedFetch(
       ctx.log(`feed ${url}: ${err instanceof Error ? err.message : err}`);
     }
   }
-  if (failed && !answered) throw new Error("every feed failed: no answer, a 5xx or a 429");
+  if (failed && !answered) {
+    throw new RetryLater("every feed failed: no answer, a 5xx or a 429", retryAt);
+  }
   return { items };
 }
