@@ -40,3 +40,102 @@ describe("parseBrief", () => {
     expect(late.sources).toEqual([]);
   });
 });
+
+describe("parseBrief with web citations", () => {
+  const cite = (url: string, start: number, end: number, title = "T") => ({
+    type: "url_citation",
+    url_citation: { url, title, start_index: start, end_index: end },
+  });
+
+  test("accepts a full-width bracket as a link opener", () => {
+    const { text, sources } = parseBrief(
+      "Serafis is in YC 【Serafis | Y Combinator](https://www.ycombinator.com/companies/serafis).",
+    );
+    expect(text).toBe("Serafis is in YC [w1].");
+    expect(sources).toEqual([
+      {
+        n: 1,
+        url: "https://www.ycombinator.com/companies/serafis",
+        title: "Serafis | Y Combinator",
+        citedText: "Serafis is in YC [w1].",
+      },
+    ]);
+  });
+
+  test("marks each annotation's span end, numbering URLs by first appearance", () => {
+    const content = "Acme sells ovens. It raised funds. It hires.";
+    const { text, sources } = parseBrief(content, [
+      cite("https://tc.com/x", 18, 33, "TC"),
+      cite("https://acme.io/a", 0, 16, "Acme"),
+      cite("https://acme.io/a", 0, 16, "Acme again"),
+      cite("https://acme.io/a", 35, 43, "Acme"),
+    ]);
+    expect(text).toBe("Acme sells ovens[w1]. It raised funds[w2]. It hires[w1].");
+    expect(sources).toEqual([
+      { n: 1, url: "https://acme.io/a", title: "Acme", citedText: "Acme sells ovens[w1]." },
+      { n: 2, url: "https://tc.com/x", title: "TC", citedText: "It raised funds[w2]." },
+    ]);
+  });
+
+  test("shares numbers between inline links and annotations", () => {
+    const content = "Acme sells ovens [Acme](https://acme.io/a). It raised funds.";
+    const { text, sources } = parseBrief(content, [
+      cite("https://tc.com/x", 44, 59, "TC"),
+      cite("https://acme.io/a", 44, 59, "Acme"),
+    ]);
+    expect(text).toBe("Acme sells ovens [w1]. It raised funds[w2][w1].");
+    expect(sources.map((s) => [s.n, s.url])).toEqual([
+      [1, "https://acme.io/a"],
+      [2, "https://tc.com/x"],
+    ]);
+  });
+
+  test("ignores annotations with a bad span or URL and clamps a span past the end", () => {
+    const content = "Acme sells ovens.";
+    const { text, sources } = parseBrief(content, [
+      cite("https://a.io/1", 10, 4),
+      cite("https://a.io/2", -1, 4),
+      cite("https://a.io/3", 0, 4.5),
+      cite("javascript:alert(1)", 0, 4),
+      cite("not a url", 0, 4),
+      {
+        type: "file_citation",
+        url_citation: { url: "https://a.io/4", start_index: 0, end_index: 4 },
+      },
+      { type: "url_citation" },
+      null,
+      cite("https://a.io/ok", 0, 500, "Ok"),
+    ]);
+    expect(text).toBe("Acme sells ovens.[w1]");
+    expect(sources.map((s) => [s.url, s.title])).toEqual([["https://a.io/ok", "Ok"]]);
+  });
+
+  test("moves an annotation ending inside an inline link to just after the link", () => {
+    const { text, sources } = parseBrief(
+      "See [Acme](https://acme.io/a). Next 【TC](https://tc.com/x).",
+      [cite("https://z.io/1", 0, 12, "Z1"), cite("https://z.io/2", 0, 50, "Z2")],
+    );
+    expect(text).toBe("See [w1][w2]. Next [w3][w4].");
+    expect(sources.map((s) => [s.url, s.title])).toEqual([
+      ["https://acme.io/a", "Acme"],
+      ["https://z.io/1", "Z1"],
+      ["https://tc.com/x", "TC"],
+      ["https://z.io/2", "Z2"],
+    ]);
+  });
+
+  test("counts annotation indexes in code points", () => {
+    const content = "Zürich 🚀 firm. Next.";
+    const { text } = parseBrief(content, [cite("https://z.ch/", 0, 13)]);
+    expect(text).toBe("Zürich 🚀 firm[w1]. Next.");
+  });
+
+  test("stops numbering annotation sources at 20", () => {
+    const content = "x".repeat(30);
+    const { sources } = parseBrief(
+      content,
+      Array.from({ length: 25 }, (_, i) => cite(`https://e.com/${i}`, i, i + 1)),
+    );
+    expect(sources).toHaveLength(20);
+  });
+});

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { LlmRequest } from "@willy/shared";
+import { createLogger, type Logger } from "@willy/shared/log";
 import { createCooldowns } from "../src/cooldowns";
 import { withSteps } from "../src/handlers";
 import { withQualifyFit } from "../src/handlers/qualify-fit";
@@ -423,7 +424,7 @@ describe("openaiProvider on a search host", () => {
   /** A provider on api.deepseek.com whose fetch is answered by `reply`, recording each request body. */
   function onDeepseek(
     reply: (n: number) => Response | Promise<Response>,
-    host = "api.deepseek.com",
+    { host = "api.deepseek.com", log }: { host?: string; log?: Logger } = {},
   ) {
     const bodies: Record<string, unknown>[] = [];
     const cooldowns = createCooldowns();
@@ -433,6 +434,7 @@ describe("openaiProvider on a search host", () => {
       limiter: createOpenAiLimiter({ rpm: null, rpd: null }, () => NOW),
       cooldowns,
       now: () => NOW,
+      log,
       fetch: (async (_url: string, init?: RequestInit) => {
         bodies.push(JSON.parse(String(init?.body ?? "{}")));
         return reply(bodies.length);
@@ -470,14 +472,82 @@ describe("openaiProvider on a search host", () => {
     });
   });
 
-  test("research asks once more for a blank brief or one without sources, then fails with empty brief", async () => {
+  test("research asks again for a blank brief or one without sources, then fails with empty brief", async () => {
     const twice = onDeepseek(() => answer("No links here."));
     expect((await fails(research(twice.provider))).message).toBe("empty brief");
-    expect(twice.bodies).toHaveLength(2);
+    expect(twice.bodies).toHaveLength(4);
 
     const blankThenGood = onDeepseek((n) => answer(n === 1 ? "  " : BRIEF));
     expect((await research(blankThenGood.provider)).sources).toHaveLength(2);
     expect(blankThenGood.bodies).toHaveLength(2);
+  });
+
+  const EARLY_STOP = "I'll research this company across the web.";
+  const cited = (content: string, annotations: object[]) =>
+    Response.json({
+      choices: [{ message: { role: "assistant", content, annotations }, finish_reason: "stop" }],
+      usage: {
+        prompt_tokens: 1200,
+        prompt_cache_hit_tokens: 300,
+        completion_tokens: 800,
+        server_tool_use: { web_search_requests: 10 },
+      },
+    });
+
+  test("research retries early stops and cites the answer's annotations, summing usage", async () => {
+    const { provider, bodies } = onDeepseek((n) =>
+      n < 3
+        ? answer(EARLY_STOP, { completion_tokens: 20, server_tool_use: {} })
+        : cited("Acme sells ovens. It raised funds.", [
+            {
+              type: "url_citation",
+              url_citation: {
+                url: "https://acme.io/a",
+                title: "Acme",
+                start_index: 0,
+                end_index: 16,
+              },
+            },
+          ]),
+    );
+    const out = await research(provider);
+    expect(bodies).toHaveLength(3);
+    expect(out.text).toBe("Acme sells ovens[w1]. It raised funds.");
+    expect(out.sources).toEqual([
+      { n: 1, url: "https://acme.io/a", title: "Acme", citedText: "Acme sells ovens[w1]." },
+    ]);
+    expect(out.usage).toEqual({
+      promptTokens: 3600,
+      completionTokens: 840,
+      cachedTokens: 900,
+      serverToolUse: { web_search_requests: 10 },
+    });
+  });
+
+  test("research fails with empty brief after four early stops, logging the summed tokens", async () => {
+    const lines: string[] = [];
+    const log = createLogger({
+      service: "willy-worker",
+      level: "debug",
+      write: (l) => lines.push(l),
+    });
+    const { provider, bodies } = onDeepseek(() => answer(EARLY_STOP, { completion_tokens: 20 }), {
+      log,
+    });
+    expect((await fails(research(provider))).message).toBe("empty brief");
+    expect(bodies).toHaveLength(4);
+    const logged = lines.map((l) => JSON.parse(l)).filter((r) => r.msg === "empty brief");
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toMatchObject({
+      level: 20,
+      model: "deepseek-flash",
+      attempts: 4,
+      promptTokens: 4800,
+      completionTokens: 80,
+      cachedTokens: 1200,
+      serverToolUse: { web_search_requests: 40 },
+    });
+    expect(JSON.stringify(logged[0])).not.toContain(EARLY_STOP);
   });
 
   test("research timeouts and 5xx are plain errors, not quota", async () => {
@@ -524,7 +594,7 @@ describe("openaiProvider on a search host", () => {
     expect(provider.searchModels?.(["deepseek-flash", "deepseek-v4-pro"])).toEqual([
       "deepseek-flash",
     ]);
-    const other = onDeepseek(() => answer(BRIEF), "openrouter.ai");
+    const other = onDeepseek(() => answer(BRIEF), { host: "openrouter.ai" });
     expect(other.provider.searchModels).toBeUndefined();
     expect(other.provider.research).toBeUndefined();
   });

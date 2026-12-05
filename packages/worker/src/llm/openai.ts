@@ -1,4 +1,5 @@
 import { type Capability, parseBrief, type ResearchUsage, truncate } from "@willy/shared";
+import { type Logger, silentLogger } from "@willy/shared/log";
 import { z } from "zod";
 import type { Cooldowns } from "../cooldowns";
 import { createLimiter, type Limiter, nextMidnightUtc } from "../net/limits";
@@ -9,6 +10,7 @@ const QUOTA: Capability = "llm:openai";
 const TIMEOUT_MS = 300_000;
 const MAX_ERROR_TEXT = 200;
 const RESEARCH_MAX_TOKENS = 16_000;
+const RESEARCH_ATTEMPTS = 4;
 
 /** The models of each host that search the web with `deepseek_web_search`. */
 export const SEARCH_MODELS: Record<string, readonly string[]> = {
@@ -25,6 +27,7 @@ export interface OpenAiDeps {
   fetch?: typeof fetch;
   now?: () => Date;
   timeoutMs?: number;
+  log?: Logger;
 }
 
 interface ErrorBody {
@@ -34,7 +37,7 @@ interface ErrorBody {
 const MODEL_MISSING = /\bmodel\b.*\b(not exist|not found|does not exist|doesn't exist)\b/i;
 
 interface ResearchBody {
-  choices?: { message?: { content?: unknown } }[];
+  choices?: { message?: { content?: unknown; annotations?: unknown } }[];
   usage?: {
     prompt_tokens?: unknown;
     completion_tokens?: unknown;
@@ -57,6 +60,24 @@ function researchUsage(usage: ResearchBody["usage"]): ResearchUsage {
     promptTokens: count(usage?.prompt_tokens),
     completionTokens: count(usage?.completion_tokens),
     ...(typeof cached === "number" && Number.isInteger(cached) && { cachedTokens: cached }),
+    serverToolUse,
+  };
+}
+
+/** Two research usages added up; cached tokens only when either reports them. */
+function addUsage(a: ResearchUsage, b: ResearchUsage): ResearchUsage {
+  const serverToolUse = { ...a.serverToolUse };
+  for (const [name, n] of Object.entries(b.serverToolUse)) {
+    serverToolUse[name] = (serverToolUse[name] ?? 0) + n;
+  }
+  const cached =
+    a.cachedTokens === undefined && b.cachedTokens === undefined
+      ? undefined
+      : (a.cachedTokens ?? 0) + (b.cachedTokens ?? 0);
+  return {
+    promptTokens: a.promptTokens + b.promptTokens,
+    completionTokens: a.completionTokens + b.completionTokens,
+    ...(cached !== undefined && { cachedTokens: cached }),
     serverToolUse,
   };
 }
@@ -179,7 +200,7 @@ export function openaiProvider(deps: OpenAiDeps): LlmProvider {
   /** One research completion; 5xx and timeouts are plain errors, quota answers are `QuotaExhausted`. */
   const researchOnce = async (
     req: Parameters<NonNullable<LlmProvider["research"]>>[0],
-  ): Promise<{ text: string; usage: ResearchUsage }> => {
+  ): Promise<{ text: string; annotations: unknown[]; usage: ResearchUsage }> => {
     if (deps.cooldowns.isCooling(QUOTA)) throw new QuotaExhausted(QUOTA);
     await deps.limiter.acquire(req.signal);
     let body: ResearchBody;
@@ -217,8 +238,12 @@ export function openaiProvider(deps: OpenAiDeps): LlmProvider {
       throw err;
     }
     deps.cooldowns.succeeded(QUOTA);
-    const content = body.choices?.[0]?.message?.content;
-    return { text: typeof content === "string" ? content : "", usage: researchUsage(body.usage) };
+    const message = body.choices?.[0]?.message;
+    return {
+      text: typeof message?.content === "string" ? message.content : "",
+      annotations: Array.isArray(message?.annotations) ? message.annotations : [],
+      usage: researchUsage(body.usage),
+    };
   };
 
   const hostModels = SEARCH_MODELS[new URL(deps.baseUrl).hostname];
@@ -227,12 +252,18 @@ export function openaiProvider(deps: OpenAiDeps): LlmProvider {
         searchModels: (listed) => hostModels.filter((m) => listed.includes(m)),
         async research(req): Promise<ResearchAnswer> {
           const started = performance.now();
-          for (let attempt = 0; attempt < 2; attempt++) {
-            const { text, usage } = await researchOnce(req);
-            const brief = parseBrief(text);
+          let usage: ResearchUsage | undefined;
+          for (let attempt = 0; attempt < RESEARCH_ATTEMPTS; attempt++) {
+            const answer = await researchOnce(req);
+            usage = usage ? addUsage(usage, answer.usage) : answer.usage;
+            const brief = parseBrief(answer.text, answer.annotations);
             if (brief.sources.length === 0) continue;
             return { ...brief, usage, seconds: (performance.now() - started) / 1000 };
           }
+          (deps.log ?? silentLogger).debug(
+            { model: req.model, attempts: RESEARCH_ATTEMPTS, ...usage },
+            "empty brief",
+          );
           throw new Error("empty brief");
         },
       }

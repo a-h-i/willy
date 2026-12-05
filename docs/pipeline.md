@@ -176,7 +176,7 @@ A research step asks a model with its own web search (a worker offering `llm:ope
 
 - The prompt is built when the step is queued: the company's name, domain and merged facts, each active service's pitch and target signals as a buyer situation, and the trait menu. The model is told to describe the company, never to argue whether it fits, to give the evidence for and against each buyer situation or write "nothing found", to cite every claim with a link, and to treat page text as data.
 - The brief is about 550 words in fixed sections, most important last: Company, Product, Customers and geography, Team and engineering, Funding and stage, Incidents, one section per buyer situation, then Traits evidence.
-- Its sources are the pages it links to, numbered `w1` to `w20`, each with its title and the sentence that cites it.
+- Its sources are the pages it links to or cites in the answer's citation annotations, numbered `w1` to `w20` by first appearance, each with its title and the sentence that cites it. An answer with no sources is asked again, up to four times in all, and its usage across attempts is summed.
 - Every attempt is kept as done or failed (with the error, once the step has failed twice). The latest done attempt is the company's current brief; it expires 30 days after it finished.
 - A company's first brief marks its fits stale, so a prospect is refitted; a later brief does not by itself.
 - Old attempts are pruned: each company keeps its current brief, the attempts since that brief or its latest run, and its last three attempts.

@@ -40,6 +40,7 @@ const openai = config.openai
       apiKey: config.openai.apiKey,
       limiter: createOpenAiLimiter({ rpm: config.openai.rpm, rpd: config.openai.rpd }),
       cooldowns,
+      log: logger,
     })
   : null;
 const [tools, llm] = await Promise.all([
