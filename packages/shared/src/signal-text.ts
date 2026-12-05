@@ -33,6 +33,7 @@ export const SIGNAL_LABELS: Record<Signal["type"], string> = {
   dnssec: "DNSSEC",
   security_txt: "security.txt",
   eol_software: "End-of-life software",
+  status_history: "Status page history",
   trait: "Trait",
 };
 
@@ -91,6 +92,22 @@ function renderSecurityHeaders(v: SignalOf<"security_headers">): string {
   ]
     .filter(Boolean)
     .join(" · ");
+}
+
+const STATUS_VENDOR_LABELS = {
+  statuspage: "Statuspage",
+  betterstack: "Better Stack",
+  incidentio: "incident.io",
+} as const;
+
+function renderStatusHistory(v: SignalOf<"status_history">): string {
+  const parts = [
+    `${v.incidents90} incidents in 90 days`,
+    `${v.incidents30} in 30`,
+    v.lastIncidentDays !== null && `last ${v.lastIncidentDays} days ago`,
+    v.longestHours90 !== null && `longest ${v.longestHours90} h`,
+  ].filter(Boolean);
+  return `${STATUS_VENDOR_LABELS[v.vendor]} · ${parts.join(", ")}`;
 }
 
 function renderTlsHost(v: SignalOf<"tls_host">): string {
@@ -167,6 +184,7 @@ const RENDERERS: Renderers = {
     `${v.product} ${v.version} on ${v.host} · ${
       v.isEol ? `end of life${v.eolFrom ? ` since ${v.eolFrom}` : ""}` : "supported"
     }`,
+  status_history: renderStatusHistory,
   trait: (v) => {
     const { label, list } = TRAIT_MENU[v.trait];
     return `${label}: ${list || v.trait === "stage" ? answerLabel(v.answer) : v.answer}`;

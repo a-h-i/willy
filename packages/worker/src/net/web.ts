@@ -63,6 +63,8 @@ export async function fetchFollowing(
     accept?: RegExp;
     maxBytes?: number;
     crossSite?: boolean;
+    /** Deadline per request, passed to `politeFetch`. */
+    timeoutMs?: number;
   } = {},
 ): Promise<Fetched | null> {
   const fromLead =
@@ -76,6 +78,7 @@ export async function fetchFollowing(
       fetch: ctx.fetch,
       spacingMs: ctx.spacingMs,
       redirect: "manual",
+      timeoutMs: opts.timeoutMs,
     });
     const location = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
     if (!location) {

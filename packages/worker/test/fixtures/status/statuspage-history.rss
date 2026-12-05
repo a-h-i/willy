@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+  <channel>
+    <title>Acme Status - Incident History</title>
+    <link>https://status.acme.example</link>
+    <description>Statuspage</description>
+    <pubDate>Fri, 04 Dec 2026 02:30:00 +0000</pubDate>
+    <item>
+      <title>Elevated API errors</title>
+      <description>&lt;p&gt;&lt;small&gt;Dec &lt;var data-var='date'&gt; 4&lt;/var&gt;, &lt;var data-var='time'&gt;02:30&lt;/var&gt; UTC&lt;/small&gt;&lt;br&gt;&lt;strong&gt;Resolved&lt;/strong&gt; - This incident has been resolved.&lt;/p&gt;
+&lt;p&gt;&lt;small&gt;Dec &lt;var data-var='date'&gt; 3&lt;/var&gt;, &lt;var data-var='time'&gt;22:10&lt;/var&gt; UTC&lt;/small&gt;&lt;br&gt;&lt;strong&gt;Investigating&lt;/strong&gt; - We are investigating.&lt;/p&gt;</description>
+      <pubDate>Thu, 03 Dec 2026 22:10:00 +0000</pubDate>
+      <link>https://status.acme.example/incidents/a1</link>
+      <guid>https://status.acme.example/incidents/a1</guid>
+    </item>
+    <item>
+      <title>Delayed webhooks</title>
+      <description>&lt;p&gt;&lt;small&gt;Dec &lt;var data-var='date'&gt; 2&lt;/var&gt;, &lt;var data-var='time'&gt;09:00&lt;/var&gt; UTC&lt;/small&gt;&lt;br&gt;&lt;strong&gt;Identified&lt;/strong&gt; - The cause is identified.&lt;/p&gt;
+&lt;p&gt;&lt;small&gt;Dec &lt;var data-var='date'&gt; 2&lt;/var&gt;, &lt;var data-var='time'&gt;08:00&lt;/var&gt; UTC&lt;/small&gt;&lt;br&gt;&lt;strong&gt;Investigating&lt;/strong&gt; - We are investigating.&lt;/p&gt;</description>
+      <pubDate>Wed, 02 Dec 2026 08:00:00 +0000</pubDate>
+      <link>https://status.acme.example/incidents/a2</link>
+      <guid>https://status.acme.example/incidents/a2</guid>
+    </item>
+    <item>
+      <title>Dashboard unavailable</title>
+      <description>&lt;p&gt;&lt;small&gt;Nov &lt;var data-var='date'&gt; 16&lt;/var&gt;, &lt;var data-var='time'&gt;09:00&lt;/var&gt; UTC&lt;/small&gt;&lt;br&gt;&lt;strong&gt;Postmortem&lt;/strong&gt; - The postmortem is published.&lt;/p&gt;
+&lt;p&gt;&lt;small&gt;Nov &lt;var data-var='date'&gt; 15&lt;/var&gt;, &lt;var data-var='time'&gt;12:30&lt;/var&gt; UTC&lt;/small&gt;&lt;br&gt;&lt;strong&gt;Resolved&lt;/strong&gt; - This incident has been resolved.&lt;/p&gt;
+&lt;p&gt;&lt;small&gt;Nov &lt;var data-var='date'&gt; 15&lt;/var&gt;, &lt;var data-var='time'&gt;10:00&lt;/var&gt; UTC&lt;/small&gt;&lt;br&gt;&lt;strong&gt;Investigating&lt;/strong&gt; - We are investigating.&lt;/p&gt;</description>
+      <pubDate>Sun, 15 Nov 2026 10:00:00 +0000</pubDate>
+      <link>https://status.acme.example/incidents/a3</link>
+      <guid>https://status.acme.example/incidents/a3</guid>
+    </item>
+    <item>
+      <title>Scheduled database upgrade</title>
+      <description>&lt;p&gt;&lt;small&gt;Nov &lt;var data-var='date'&gt; 25&lt;/var&gt;, &lt;var data-var='time'&gt;11:00&lt;/var&gt; UTC&lt;/small&gt;&lt;br&gt;&lt;strong&gt;Completed&lt;/strong&gt; - Maintenance has completed.&lt;/p&gt;
+&lt;p&gt;&lt;small&gt;Nov &lt;var data-var='date'&gt; 25&lt;/var&gt;, &lt;var data-var='time'&gt;09:00&lt;/var&gt; UTC&lt;/small&gt;&lt;br&gt;&lt;strong&gt;In progress&lt;/strong&gt; - Maintenance is in progress.&lt;/p&gt;
+&lt;p&gt;&lt;small&gt;Nov &lt;var data-var='date'&gt; 24&lt;/var&gt;, &lt;var data-var='time'&gt;09:00&lt;/var&gt; UTC&lt;/small&gt;&lt;br&gt;&lt;strong&gt;Scheduled&lt;/strong&gt; - Maintenance is scheduled.&lt;/p&gt;</description>
+      <pubDate>Wed, 25 Nov 2026 09:00:00 +0000</pubDate>
+      <link>https://status.acme.example/incidents/a4</link>
+      <guid>https://status.acme.example/incidents/a4</guid>
+    </item>
+    <item>
+      <title>Slow exports</title>
+      <description>&lt;p&gt;&lt;small&gt;Oct &lt;var data-var='date'&gt; 26&lt;/var&gt;, &lt;var data-var='time'&gt;10:00&lt;/var&gt; UTC&lt;/small&gt;&lt;br&gt;&lt;strong&gt;Resolved&lt;/strong&gt; - This incident has been resolved.&lt;/p&gt;
+&lt;p&gt;&lt;small&gt;Oct &lt;var data-var='date'&gt; 26&lt;/var&gt;, &lt;var data-var='time'&gt;08:00&lt;/var&gt; UTC&lt;/small&gt;&lt;br&gt;&lt;strong&gt;Investigating&lt;/strong&gt; - We are investigating.&lt;/p&gt;</description>
+      <pubDate>Mon, 26 Oct 2026 08:00:00 +0000</pubDate>
+      <link>https://status.acme.example/incidents/a5</link>
+      <guid>https://status.acme.example/incidents/a5</guid>
+    </item>
+    <item>
+      <title>Login failures</title>
+      <description>&lt;p&gt;&lt;small&gt;Jun &lt;var data-var='date'&gt; 18&lt;/var&gt;, &lt;var data-var='time'&gt;11:00&lt;/var&gt; UTC&lt;/small&gt;&lt;br&gt;&lt;strong&gt;Resolved&lt;/strong&gt; - This incident has been resolved.&lt;/p&gt;
+&lt;p&gt;&lt;small&gt;Jun &lt;var data-var='date'&gt; 18&lt;/var&gt;, &lt;var data-var='time'&gt;10:00&lt;/var&gt; UTC&lt;/small&gt;&lt;br&gt;&lt;strong&gt;Investigating&lt;/strong&gt; - We are investigating.&lt;/p&gt;</description>
+      <pubDate>Thu, 18 Jun 2026 10:00:00 +0000</pubDate>
+      <link>https://status.acme.example/incidents/a6</link>
+      <guid>https://status.acme.example/incidents/a6</guid>
+    </item>
+    <item>
+      <title>New Year outage</title>
+      <description>&lt;p&gt;&lt;small&gt;Jan &lt;var data-var='date'&gt; 1&lt;/var&gt;, &lt;var data-var='time'&gt;01:00&lt;/var&gt; UTC&lt;/small&gt;&lt;br&gt;&lt;strong&gt;Resolved&lt;/strong&gt; - This incident has been resolved.&lt;/p&gt;
+&lt;p&gt;&lt;small&gt;Dec &lt;var data-var='date'&gt; 31&lt;/var&gt;, &lt;var data-var='time'&gt;23:50&lt;/var&gt; UTC&lt;/small&gt;&lt;br&gt;&lt;strong&gt;Investigating&lt;/strong&gt; - We are investigating.&lt;/p&gt;</description>
+      <pubDate>Thu, 01 Jan 2026 00:20:00 +0000</pubDate>
+      <link>https://status.acme.example/incidents/a7</link>
+      <guid>https://status.acme.example/incidents/a7</guid>
+    </item>
+    <item>
+      <title>Unreadable update</title>
+      <description>&lt;p&gt;Something happened, details to follow.&lt;/p&gt;</description>
+      <link>https://status.acme.example/incidents/a8</link>
+      <guid>https://status.acme.example/incidents/a8</guid>
+    </item>
+  </channel>
+</rss>

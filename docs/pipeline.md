@@ -8,7 +8,7 @@ sources -> enrich -> facts and posts -> fit per service -> Ready board
 
 ## Discover & enrich
 
-Sources find companies; enrichers then fill in their signals (DNS, HTTP, pages, subdomains, GitHub).
+Sources find companies; enrichers then fill in their signals (DNS, HTTP, pages, subdomains, job boards, GitHub, status pages).
 
 - Every built-in source is seeded disabled, except the Manual source, which is always on.
 - To use one: Settings, Sources, set its limits (for example "max new per run"), enable it and press Run now.
@@ -79,6 +79,16 @@ The http and subdomains steps run httpx tech detection on every probed subdomain
 - `eol_software` is `medium` strength, one per product and host, with `isEol` and, for an end-of-life cycle, `eolFrom`. A supported cycle is recorded with `isEol: false`. The version is as observed: a backported fix does not show.
 - Unlike headers, versions are not gated on the response status: a `Server` banner on a 403 is still a fact about the host.
 - endoflife.date data is cached for 24 hours per product. When it is unreachable or answers an error, the last answer is used and the product is not asked again for five minutes; with none ever fetched there is no end-of-life signal.
+
+### Status page history
+
+The status step reads a company's public status page into one `status_history` signal (`strong`), or none. It is queued after every crawl and never without one, so first enrichment, the lead page's Refresh signals and `prospects:refresh --signals` all refresh it.
+
+- **Which page**: at most four are tried, in order, and the first that gives a signal ends the search: links the crawl saw on any site whose path or text says "status" or whose host is on `statuspage.io` or `betteruptime.com` (LinkedIn and X dropped), then `https://status.<domain>/`, then a guessed `https://<name>.statuspage.io/` from the domain label or company name. A guessed page counts only when its feed links the company's own site. A page that redirects elsewhere is read where it ends, including another company's page, and the signal's URL is that page.
+- **Which feed**, probed at the page's origin in this order, the first that parses wins: Atlassian Statuspage `/history.rss` (never its `/api/`, which its `robots.txt` disallows), Better Stack `/index.json`, incident.io `/feed.rss`. A page that answers with something else, such as a soft-404 or an ordinary blog feed, gives no signal.
+- **Counts**: maintenance entries are dropped, and so are entries with no readable start. An ongoing incident counts in the totals and in `lastIncidentDays`, but has no duration. Statuspage's feed holds only the last 25 incidents, so its counts are a floor (the evidence says so); incident.io's feed gives no end times, so `longestHours90` is empty there.
+- **Value**: `vendor` (`statuspage`, `betterstack` or `incidentio`), `incidents30`, `incidents90`, `lastIncidentDays` (whole days from the newest incident's start to the read) and `longestHours90` (the longest resolved incident of the last 90 days, hours rounded up). The last two are empty when the feed holds nothing to compute them from, and a rule on an empty field simply does not match. For example `s.type == "status_history" && s.value.incidents90 >= 3` or `s.type == "status_history" && s.value.lastIncidentDays <= 30`.
+- **Politeness**: `robots.txt` is obeyed on every hop, each request has a 20 second deadline and redirects follow the same rules as other fetches. When no page gives a signal and a feed or `robots.txt` answered 5xx or 429, the step retries and the earlier signal stays until the retries run out; otherwise an earlier signal is cleared.
 
 ## Tender and cloud sources
 

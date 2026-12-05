@@ -52,6 +52,7 @@ export async function queueStages(db: DbOrTx): Promise<QueueStages> {
                when 'enrich_pages' then 'Pages'
                when 'enrich_jobs' then 'Job posts'
                when 'enrich_github' then 'GitHub'
+               when 'enrich_status' then 'Status page'
                when 'embed_texts' then 'Embeddings'
                when 'wikidata_lookup' then 'Wikidata'
                when 'web_search' then 'Web search'

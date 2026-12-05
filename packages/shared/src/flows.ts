@@ -23,6 +23,7 @@ export const ENRICH_NODES = [
   "enrich_subdomains",
   "enrich_jobs",
   "enrich_github",
+  "enrich_status",
 ] as const;
 
 export type EnrichNode = (typeof ENRICH_NODES)[number];

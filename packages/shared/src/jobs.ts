@@ -131,7 +131,11 @@ export const JOBS = {
       pages: z
         .array(z.object({ url: z.string(), kind: PageKindSchema, text: z.string().max(50_000) }))
         .max(20),
-      links: z.object({ careers: z.array(z.string()), github: z.array(z.string()) }),
+      links: z.object({
+        careers: z.array(z.string()),
+        github: z.array(z.string()),
+        status: z.array(z.string()).max(5).default([]),
+      }),
       orgData: z.array(OrgDataSchema).max(10).default([]),
       feeds: z.array(z.string()).max(10).default([]),
       siteMeta: SiteMetaSchema.default({ keywords: [] }),
@@ -155,6 +159,16 @@ export const JOBS = {
     payload: z.object({ domain: z.string(), name: z.string(), githubLinks: z.array(z.string()) }),
     result: z.object({ signals: SignalsSchema }),
     requires: ["net", "cred:github"],
+  }),
+  enrich_status: defineJob({
+    type: "enrich_status",
+    payload: z.object({
+      domain: z.string(),
+      name: z.string(),
+      statusLinks: z.array(z.string()).max(5),
+    }),
+    result: z.object({ signals: SignalsSchema }),
+    requires: ["net"],
   }),
   qualify_fit: defineJob({
     type: "qualify_fit",

@@ -27,6 +27,10 @@ export const FEATURE_SQL: { [T in Signal["type"]]: SQL | null } = {
   leader: lowered("leader", "role"),
   tender: sql`'tender:' || (s.value->>'role')`,
   cloud_host: sql`'cloud:' || lower(s.value->>'provider')`,
+  status_history: sql`'status:' || case
+    when (s.value->>'incidents90')::int = 0 then '0'
+    when (s.value->>'incidents90')::int <= 2 then '1-2'
+    else '3+' end`,
   trait: sql`'trait:' || lower(s.value->>'trait') || ':' || lower(s.value->>'answer')`,
   cname_target: null,
   robots_disallowed: null,

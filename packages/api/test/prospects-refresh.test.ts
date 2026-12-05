@@ -425,6 +425,32 @@ describe("prospects refresh: facts and runs", () => {
   });
 });
 
+describe("prospects refresh: the status step", () => {
+  test("--signals reaches enrich_status through the crawl", async () => {
+    const loman = await leadIn("loman.example");
+    await refreshProspects(db, t, opts(["signals"]));
+    const workerId = (await createWorkerToken(db, "w1")).id;
+    const claim = async (type: "enrich_http" | "enrich_pages") => {
+      const claimed = await claimFor(db, workerId, [...JOBS[type].requires], 20, 60, { now: t });
+      const job = claimed.find((j) => j.type === type);
+      if (!job) throw new Error(`${type} not claimed`);
+      return job;
+    };
+
+    const http = await claim("enrich_http");
+    expect(
+      await completeJob(db, http, { signals: [], finalUrl: "https://loman.example/" }, { now: t }),
+    ).toBe("ok");
+    const pages = await claim("enrich_pages");
+    const links = { careers: [], github: [], status: ["https://status.loman.example/"] };
+    expect(await completeJob(db, pages, { signals: [], pages: [], links }, { now: t })).toBe("ok");
+
+    expect(await jobsOf(["enrich_status"])).toMatchObject([
+      { companyId: loman.id, key: "flow:enrich_status:loman.example" },
+    ]);
+  });
+});
+
 describe("prospects refresh: research", () => {
   test("--research queues research for due prospects only", async () => {
     await mailService();

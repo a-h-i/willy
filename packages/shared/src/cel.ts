@@ -81,6 +81,10 @@ const SIGNAL_VALUE_FIELDS: FieldTable = {
   eolFrom: "string",
   trait: "string",
   answer: "string",
+  incidents30: "int",
+  incidents90: "int",
+  lastIncidentDays: "int",
+  longestHours90: "int",
 };
 
 const SIGNAL_FIELDS: FieldTable = {

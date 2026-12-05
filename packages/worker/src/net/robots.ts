@@ -13,6 +13,8 @@ interface Robots {
   sitemaps: string[];
   /** robots.txt could not be read (an error, 5xx or 429), so every path is denied. */
   unavailable?: boolean;
+  /** The robots.txt host name does not resolve. */
+  unreachable?: boolean;
 }
 
 /** The URLs of the `Sitemap:` lines, which apply whatever the user-agent groups say. */
@@ -99,9 +101,18 @@ async function loadRobots(origin: string, ctx: FetchCtx): Promise<Robots> {
     return { rules: parseRobots(res.text), sitemaps: parseSitemaps(res.text) };
   } catch (err) {
     ctx.signal.throwIfAborted();
-    ctx.log(`robots.txt for ${origin} unavailable: ${err instanceof Error ? err.message : err}`);
-    return { rules: "deny-all", sitemaps: [], unavailable: true };
+    ctx.log(`robots.txt unavailable (${err instanceof Error ? err.name : "error"})`);
+    return { rules: "deny-all", sitemaps: [], unavailable: true, unreachable: isDnsFailure(err) };
   }
+}
+
+/** True when the request failed because the host name does not resolve. */
+export function isDnsFailure(err: unknown): boolean {
+  const code = (e: unknown) => (e as { code?: unknown } | undefined)?.code;
+  return (
+    code(err) === "ENOTFOUND" ||
+    code((err as { cause?: unknown } | undefined)?.cause) === "ENOTFOUND"
+  );
 }
 
 function robotsOf(baseUrl: string, ctx: FetchCtx): Promise<Robots> {
@@ -135,4 +146,9 @@ export async function robotsAllows(baseUrl: string, path: string, ctx: FetchCtx)
 /** True when robots.txt on the site's origin could not be read, as opposed to read and disallowing. */
 export async function robotsUnavailable(baseUrl: string, ctx: FetchCtx): Promise<boolean> {
   return (await robotsOf(baseUrl, ctx)).unavailable === true;
+}
+
+/** True when the robots.txt host name does not resolve, as opposed to a server failing to answer. */
+export async function robotsUnreachable(baseUrl: string, ctx: FetchCtx): Promise<boolean> {
+  return (await robotsOf(baseUrl, ctx)).unreachable === true;
 }

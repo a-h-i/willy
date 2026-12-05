@@ -7,6 +7,7 @@ import { enrichGithub } from "../plugins/enrich/github";
 import { enrichHttp } from "../plugins/enrich/http";
 import { enrichJobs } from "../plugins/enrich/jobs";
 import { enrichPages } from "../plugins/enrich/pages";
+import { enrichStatus } from "../plugins/enrich/status";
 import { enrichSubdomains } from "../plugins/enrich/subdomains";
 import { createDeepSeekSearchLimiter, deepseekSearcher } from "../search/deepseek";
 import { createTavilyLimiter, tavilySearcher } from "../search/tavily";
@@ -39,6 +40,7 @@ export const handlers: Handlers = {
   enrich_pages: enrichPages,
   enrich_jobs: enrichJobs,
   enrich_github: enrichGithub,
+  enrich_status: enrichStatus,
   feed_fetch: feedFetch,
   cloud_ranges: cloudRanges,
 };

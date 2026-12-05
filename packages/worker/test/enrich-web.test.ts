@@ -5,47 +5,10 @@ import { enrichGithub } from "../src/plugins/enrich/github";
 import { enrichJobs } from "../src/plugins/enrich/jobs";
 import { enrichPages, siteMetaOf } from "../src/plugins/enrich/pages";
 import type { ToolRunner } from "../src/tools/ctx";
+import { ctxOf, html, json, type Reply, router } from "./web-fakes";
 
 const dir = `${import.meta.dir}/fixtures/web`;
 const fixture = (name: string) => Bun.file(`${dir}/${name}`).text();
-const signal = new AbortController().signal;
-
-type Reply = Response | (() => Response);
-const html = (body: string) =>
-  new Response(body, { headers: { "content-type": "text/html; charset=utf-8" } });
-const json = (body: string, init?: ResponseInit) =>
-  new Response(body, { ...init, headers: { "content-type": "application/json" } });
-
-/** A fetch answering by exact URL (404 otherwise), recording every URL requested. */
-function router(routes: Record<string, Reply>) {
-  const requested: string[] = [];
-  const impl = async (input: string | URL | Request, init?: RequestInit) => {
-    const url = String(input);
-    requested.push(url);
-    expect(init?.redirect).not.toBe("follow");
-    const reply = routes[url];
-    if (!reply) return new Response("not found", { status: 404 });
-    return typeof reply === "function" ? reply() : reply.clone();
-  };
-  return { fetch: impl as unknown as typeof fetch, requested };
-}
-
-/** A trafilatura stand-in: title from <title>, text from the first <p>. */
-const run: ToolRunner = async (_cmd, _args, opts) => {
-  const title = /<title>(.*?)<\/title>/.exec(opts.stdin ?? "")?.[1] ?? null;
-  const text = /<p>(.*?)<\/p>/.exec(opts.stdin ?? "")?.[1] ?? "";
-  return { stdout: JSON.stringify({ title, text }), stderr: "", code: 0 };
-};
-
-const ctxOf = (fetchImpl: typeof fetch, extra: object = {}) => ({
-  signal,
-  log: () => {},
-  fetch: fetchImpl,
-  spacingMs: 0,
-  run,
-  ...extra,
-});
-
 const ofType = <T extends Signal["type"]>(signals: Signal[], type: T) =>
   signals.filter((s): s is Extract<Signal, { type: T }> => s.type === type);
 
@@ -367,6 +330,21 @@ describe("pages", () => {
       "https://acme.example/feed.xml",
       "https://acme.example/atom.xml",
       ...[2, 3, 4, 5, 6, 7, 8, 9].map((i) => `https://acme.example/feed/${i}.xml`),
+    ]);
+  });
+
+  test("enrich_pages returns status links on any site and hosted statuspage links", async () => {
+    const routes = await siteRoutes();
+    routes["https://acme.example/"] = html(
+      (await fixture("home.html")).replace(
+        "</main>",
+        '<a href="https://acme.statuspage.io/">Incidents</a><a href="https://www.linkedin.com/company/acme/status">Status</a></main>',
+      ),
+    );
+    const out = await enrichPages(payload, ctxOf(router(routes).fetch));
+    expect(out.links.status).toEqual([
+      "https://status.acme.example/",
+      "https://acme.statuspage.io/",
     ]);
   });
 });

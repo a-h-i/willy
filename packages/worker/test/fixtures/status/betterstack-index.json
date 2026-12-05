@@ -1,0 +1,69 @@
+{
+  "data": {
+    "id": "1",
+    "type": "status_page",
+    "attributes": { "company_name": "Acme", "company_url": "https://acme.example/" }
+  },
+  "included": [
+    {
+      "id": "101",
+      "type": "status_report",
+      "attributes": {
+        "title": "Checkout errors",
+        "report_type": "manual",
+        "starts_at": "2026-11-30T12:00:00.000Z",
+        "ends_at": "2026-11-30T18:00:00.000Z",
+        "aggregate_state": "resolved"
+      }
+    },
+    {
+      "id": "102",
+      "type": "status_report",
+      "attributes": {
+        "title": "Elevated latency",
+        "report_type": "automatic",
+        "starts_at": "2026-12-03T12:00:00.000Z",
+        "ends_at": null,
+        "aggregate_state": "downtime"
+      }
+    },
+    {
+      "id": "103",
+      "type": "status_report",
+      "attributes": {
+        "title": "Planned upgrade",
+        "report_type": "maintenance",
+        "starts_at": "2026-12-01T12:00:00.000Z",
+        "ends_at": "2026-12-01T13:00:00.000Z",
+        "aggregate_state": "resolved"
+      }
+    },
+    {
+      "id": "104",
+      "type": "status_report",
+      "attributes": {
+        "title": "Future report",
+        "report_type": "manual",
+        "starts_at": "2026-12-08T12:00:00.000Z",
+        "ends_at": null,
+        "aggregate_state": "investigating"
+      }
+    },
+    {
+      "id": "201",
+      "type": "status_resource",
+      "attributes": { "resource_name": "API", "availability": 0.999 }
+    },
+    {
+      "id": "101",
+      "type": "status_report",
+      "attributes": {
+        "title": "Checkout errors (again)",
+        "report_type": "manual",
+        "starts_at": "2026-11-30T12:00:00.000Z",
+        "ends_at": "2026-11-30T18:00:00.000Z",
+        "aggregate_state": "resolved"
+      }
+    }
+  ]
+}

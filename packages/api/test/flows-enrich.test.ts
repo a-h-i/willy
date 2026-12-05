@@ -15,6 +15,7 @@ import {
   jobs,
   leads,
   reevaluations,
+  ruleResults,
   services,
   signalFirstSeen,
   signals,
@@ -55,6 +56,7 @@ const ENRICH_TYPES = [
   "enrich_subdomains",
   "enrich_jobs",
   "enrich_github",
+  "enrich_status",
 ] as const;
 type EnrichType = (typeof ENRICH_TYPES)[number];
 
@@ -102,6 +104,7 @@ const PAYLOADS: Record<EnrichType, (domain: string) => unknown> = {
   enrich_subdomains: (domain) => ({ domain }),
   enrich_jobs: (domain) => ({ domain, name: NAME, careersLinks: [] }),
   enrich_github: (domain) => ({ domain, name: NAME, githubLinks: [] }),
+  enrich_status: (domain) => ({ domain, name: NAME, statusLinks: [] }),
 };
 
 const STEPS: Record<EnrichType, Signal["step"]> = {
@@ -111,6 +114,7 @@ const STEPS: Record<EnrichType, Signal["step"]> = {
   enrich_subdomains: "subdomains",
   enrich_jobs: "jobs",
   enrich_github: "github",
+  enrich_status: "status",
 };
 
 /** A result of the type carrying these signals and nothing else. */
@@ -296,7 +300,11 @@ describe("enrich flow: the chain", () => {
           { url: `https://${DOMAIN}/`, kind: "home", text: "Welcome" },
           { url: `https://${DOMAIN}/about`, kind: "about", text: "About Loman" },
         ],
-        links: { careers: ["https://jobs.lever.co/loman"], github: ["https://github.com/loman"] },
+        links: {
+          careers: ["https://jobs.lever.co/loman"],
+          github: ["https://github.com/loman"],
+          status: [`https://status.${DOMAIN}/`],
+        },
         orgData: [FULL],
         feeds,
       },
@@ -345,12 +353,120 @@ describe("enrich flow: the chain", () => {
         payload: { domain: DOMAIN, name: NAME, careersLinks: ["https://jobs.lever.co/loman"] },
       },
       {
+        type: "enrich_status",
+        key: `flow:enrich_status:${DOMAIN}`,
+        node: "enrich_status",
+        companyId: loman.id,
+        payload: { domain: DOMAIN, name: NAME, statusLinks: [`https://status.${DOMAIN}/`] },
+      },
+      {
         type: "enrich_subdomains",
         key: `flow:enrich_subdomains:${DOMAIN}`,
         node: "enrich_subdomains",
         companyId: loman.id,
         payload: { domain: DOMAIN },
       },
+    ]);
+  });
+
+  test("a pages result stored without status links queues enrich_status with none", async () => {
+    const loman = await createCompany();
+
+    await land(loman, "enrich_pages", resultOf("enrich_pages", []), t);
+
+    expect((await activeJobs()).find((j) => j.type === "enrich_status")?.payload).toEqual({
+      domain: DOMAIN,
+      name: NAME,
+      statusLinks: [],
+    });
+  });
+
+  test("an enrich_status landing stores its status_history signal under step status and stamps the step", async () => {
+    const loman = await createCompany();
+    const history = {
+      step: "status",
+      type: "status_history",
+      value: {
+        vendor: "statuspage",
+        incidents30: 1,
+        incidents90: 4,
+        lastIncidentDays: null,
+        longestHours90: null,
+      },
+      url: `https://status.${DOMAIN}/`,
+      strength: "strong",
+      observedAt: OBSERVED,
+    } as const satisfies Signal;
+
+    await land(loman, "enrich_status", { signals: [history] }, t);
+
+    const [row] = await db.select().from(signals).where(eq(signals.companyId, loman.id));
+    expect(row).toMatchObject({
+      step: "status",
+      type: "status_history",
+      key: "status_history:",
+      value: history.value,
+    });
+    const [stamped] = await db
+      .select({ completedAt: enrichSteps.completedAt })
+      .from(enrichSteps)
+      .where(and(eq(enrichSteps.companyId, loman.id), eq(enrichSteps.step, "status")));
+    expect(stamped?.completedAt).toEqual(t);
+
+    await land(loman, "enrich_status", { signals: [] }, at(5));
+
+    expect(await signalsOf(loman.id)).toEqual([]);
+  });
+
+  test("a rule on incidents90 scores a company once its status step landed", async () => {
+    await db.insert(services).values({
+      slug: "reliability",
+      name: "reliability",
+      pitch: "reliability pitch",
+      priorityWeight: 1,
+      active: true,
+      activatedAt: ACTIVATED_AT,
+      rules: [
+        {
+          id: "incidents",
+          label: "Frequent incidents",
+          kind: "signal",
+          filter: 's.type == "status_history" && s.value.incidents90 >= 3',
+          test: { op: "exists" },
+          effect: { points: 30 },
+        },
+      ],
+      llmThreshold: 25,
+    });
+    const history = (incidents90: number): Signal => ({
+      step: "status",
+      type: "status_history",
+      value: {
+        vendor: "statuspage",
+        incidents30: 0,
+        incidents90,
+        lastIncidentDays: 3,
+        longestHours90: 2,
+      },
+      url: `https://status.${DOMAIN}/`,
+      strength: "strong",
+      observedAt: OBSERVED,
+    });
+    const loman = await createCompany();
+    const charley = await createCompany("charley.example", "Charley");
+    await land(loman, "enrich_status", { signals: [history(4)] }, t);
+    await land(charley, "enrich_status", { signals: [history(2)] }, t);
+
+    await drainReevaluations(db, at(1));
+
+    const scores = await db
+      .select({ domain: companies.domain, score: ruleResults.score })
+      .from(ruleResults)
+      .innerJoin(companies, eq(companies.id, ruleResults.companyId))
+      .orderBy(asc(companies.domain));
+    expect(scores).toEqual([
+      { domain: "charley.example", score: 0 },
+      { domain: DOMAIN, score: 30 },
     ]);
   });
 

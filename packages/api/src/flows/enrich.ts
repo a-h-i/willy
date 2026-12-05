@@ -51,7 +51,7 @@ async function storeSignals(
 
 /** A node whose landing stores its signals and queues nothing. */
 function signalsNode(
-  type: "enrich_subdomains" | "enrich_jobs" | "enrich_github",
+  type: "enrich_subdomains" | "enrich_jobs" | "enrich_github" | "enrich_status",
   step: EnrichStep,
 ): StepNode {
   return {
@@ -229,6 +229,8 @@ export const ENRICH_STEP_NODES: Record<EnrichNode, StepNode> = {
       await enqueueStep(sp, company, "enrich_jobs", "enrich_jobs", jobs, now, opts);
       const github = { domain, name, githubLinks: links.github };
       await enqueueStep(sp, company, "enrich_github", "enrich_github", github, now, opts);
+      const status = { domain, name, statusLinks: links.status };
+      await enqueueStep(sp, company, "enrich_status", "enrich_status", status, now, opts);
       await followUp(sp, ctx, { domain, step: "pages" }, async (facts, factsCtx) => {
         if (!(await startFacts(facts, company, now))) {
           await queueLatePagesStep(facts, company, now, factsCtx, job.priority);
@@ -244,4 +246,5 @@ export const ENRICH_STEP_NODES: Record<EnrichNode, StepNode> = {
   enrich_subdomains: signalsNode("enrich_subdomains", "subdomains"),
   enrich_jobs: signalsNode("enrich_jobs", "jobs"),
   enrich_github: signalsNode("enrich_github", "github"),
+  enrich_status: signalsNode("enrich_status", "status"),
 };

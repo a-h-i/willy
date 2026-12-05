@@ -98,6 +98,16 @@ const githubOrg = (url: URL): string | undefined => {
   return org && (first === "orgs" || !GITHUB_RESERVED.has(first ?? "")) ? org : undefined;
 };
 
+const STATUS_HOST_SUFFIXES = [".statuspage.io", ".betteruptime.com"];
+const MAX_STATUS_LINKS = 5;
+
+/** A link on any site whose path or text names a status page, or that is hosted by Statuspage or Better Stack. */
+function isStatusLink(link: Link): boolean {
+  if (neverFetched(link.url)) return false;
+  const host = new URL(link.url).hostname.toLowerCase();
+  return STATUS_HOST_SUFFIXES.some((s) => host.endsWith(s)) || kindOf(link) === "status";
+}
+
 const unique = (values: string[]) => [...new Set(values)];
 
 const metaText = (raw: string, max: number) => {
@@ -264,7 +274,11 @@ export async function enrichPages(
   return JOBS.enrich_pages.result.parse({
     signals: signals.slice(0, 500),
     pages,
-    links: { careers: unique(careers), github: unique(github) },
+    links: {
+      careers: unique(careers),
+      github: unique(github),
+      status: unique(allLinks.filter(isStatusLink).map((l) => l.url)).slice(0, MAX_STATUS_LINKS),
+    },
     orgData: orgData.slice(0, MAX_ORG_DATA),
     feeds: unique(feeds)
       .filter((url) => url.length <= MAX_URL && !neverFetched(url))

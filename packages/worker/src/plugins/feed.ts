@@ -157,6 +157,46 @@ function atomEntry(entry: string): RawItem {
   };
 }
 
+export interface RssChannel {
+  title: string;
+  link?: string;
+  generator?: string;
+  items: { link?: string; guid?: string; title: string; description: string; pubDate?: string }[];
+}
+
+const MAX_CHANNEL_DESCRIPTION = 20_000;
+
+/** The text of the first `<link>` element with content in a channel header. */
+function channelLink(head: string): string | undefined {
+  const el = elements(head, "link").find((l) => !l.endsWith("/>"));
+  return el
+    ? textOf(el.slice(el.indexOf(">") + 1, -"</link>".length), MAX_LINK) || undefined
+    : undefined;
+}
+
+/** An RSS channel's title, link, generator and up to `maxItems` items with their descriptions as text up to 20 000 characters; nothing when the root is not `rss`. */
+export function rssChannel(xml: string, maxItems: number): RssChannel | undefined {
+  if (rootName(xml) !== "rss") return undefined;
+  const firstItem = xml.search(/<item[\s>]/);
+  const head = firstItem < 0 ? xml : xml.slice(0, firstItem);
+  const generator = textOf(inner(head, "generator"), MAX_TITLE);
+  const link = channelLink(head);
+  return {
+    title: textOf(inner(head, "title"), MAX_TITLE),
+    ...(link ? { link } : {}),
+    ...(generator ? { generator } : {}),
+    items: elements(xml, "item")
+      .slice(0, maxItems)
+      .map((item) => ({
+        link: textOf(inner(item, "link"), MAX_LINK) || undefined,
+        guid: textOf(inner(item, "guid"), MAX_LINK) || undefined,
+        title: textOf(inner(item, "title"), MAX_TITLE),
+        description: textOf(inner(item, "description"), MAX_CHANNEL_DESCRIPTION),
+        pubDate: textOf(inner(item, "pubDate"), MAX_DATE) || undefined,
+      })),
+  };
+}
+
 /** The items of an RSS or Atom feed in document order, each cut to `PostItemSchema`; nothing for a document that is not a feed or an item without an http(s) link. */
 export function parseFeed(xml: string, base?: string): PostItem[] {
   const root = rootName(xml);

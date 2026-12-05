@@ -137,6 +137,24 @@ describe("readSignals", () => {
     expect(JSON.stringify(s).toLowerCase()).not.toContain("loman");
   });
 
+  test("status history appears as a status feature bucket", async () => {
+    const history = (incidents90: number): SeedSignal => ({
+      type: "status_history",
+      value: {
+        vendor: "statuspage",
+        incidents30: 0,
+        incidents90,
+        lastIncidentDays: null,
+        longestHours90: null,
+      },
+    });
+    for (const incidents90 of [0, 2, 5]) await times(3, () => contacted([history(incidents90)]));
+
+    const s = await section();
+
+    expect(leadsBy(s)).toEqual({ "status:0": 3, "status:1-2": 3, "status:3+": 3 });
+  });
+
   test("values differing only by surrounding spaces give one feature", async () => {
     await times(2, () => contacted([AWS, job("Backend engineer", ["Rust"])]));
     await contacted([

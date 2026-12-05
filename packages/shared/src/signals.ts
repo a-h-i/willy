@@ -17,6 +17,7 @@ export const EnrichStepSchema = z.enum([
   "tenders",
   "cloud",
   "research",
+  "status",
 ]);
 export type EnrichStep = z.infer<typeof EnrichStepSchema>;
 
@@ -65,6 +66,17 @@ export const PostPlatformSchema = z.enum([
   "search",
 ]);
 export type PostPlatform = z.infer<typeof PostPlatformSchema>;
+
+export const StatusVendorSchema = z.enum(["statuspage", "betterstack", "incidentio"]);
+export type StatusVendor = z.infer<typeof StatusVendorSchema>;
+
+export const StatusHistorySchema = z.object({
+  vendor: StatusVendorSchema,
+  incidents30: z.number().int().min(0),
+  incidents90: z.number().int().min(0),
+  lastIncidentDays: z.number().int().min(0).nullable(),
+  longestHours90: z.number().int().min(0).nullable(),
+});
 
 const FactSourcesSchema = z.array(z.string()).min(1).max(5);
 
@@ -254,6 +266,7 @@ export const SignalSchema = z.discriminatedUnion("type", [
       eolFrom: z.string().optional(),
     }),
   ),
+  signal("status_history", StatusHistorySchema),
   signal(
     "trait",
     z
@@ -302,6 +315,7 @@ const IDENTITY: { [T in Signal["type"]]: (v: SignalValue<T>) => (string | undefi
   dnssec: () => [],
   security_txt: () => [],
   eol_software: (v) => [v.product, v.host],
+  status_history: () => [],
   trait: () => [],
 };
 

@@ -40,6 +40,7 @@ export const appliers: Record<JobType, Applier> = {
   enrich_subdomains: applyStep,
   enrich_jobs: applyStep,
   enrich_github: applyStep,
+  enrich_status: applyStep,
   qualify_fit: applyQualifyFit,
   wikidata_lookup: applyStep,
   web_search: applyStep,
