@@ -13,7 +13,7 @@
 
 Settings, Ranking and LLM also has a Research model, chosen from the models a connected worker offers with web search (on `api.deepseek.com`, `deepseek-flash`); it starts on "None (research off)".
 
-A Ready row shows a Not researched tag when the lead's best fit was made while research was waiting, failed or skipped; with research off no row carries it. A fit's web citations open on the Lead page to the cited text and the source.
+A Ready row, a board card and a fit card show a Not researched tag when the fit was made while research was waiting, failed or skipped; with research off none carries it. A fit's web citations open on the Lead page to the cited text and the source.
 
 On the Leads page, move a lead between states by dragging it or from its menu. A move can be undone from its toast for a few seconds; do not contact asks to confirm and cannot be undone.
 
@@ -92,6 +92,8 @@ A lead's fit card keeps every fit of its service.
 - `bun run fits:check` reads every stored snapshot and lists the fits whose snapshot does not parse, with the first failing path. It connects with `DATABASE_URL` like the API, writes nothing and exits 1 when any fail.
 
 ### Contacts
+
+The Lead page's Research panel sits under the fit evaluation. It shows the current brief with the model, the date and when it expires, its numbered sources as links (`w1`, `w2`, and so on, only http and https) and one row per trait with its answer, the reason and the sources it rests on. The brief and the source titles come from the web and are shown as plain text. A lead that is waiting for research, whose research failed or that was skipped shows one line saying so instead; with research off there is no panel.
 
 The Lead page's Contacts card shows the lead's visible contacts one sheet at a time, with Previous and Next and a count. Proposed addressees come first, in slot order (see [Addressees](pipeline.md#addressees)), then the rest by name. A sheet shows the name, title, role chips, the email with whether it was added by hand or by an assistant, the customer profiles the person matches, and their URLs.
 

@@ -35,6 +35,7 @@ const OLD_PREVIEW_CHARS = 100;
 
 /** The most characters of a research brief a bundle carries. */
 const BRIEF_CHARS = 6000;
+const CUT_BRIEF_CHARS = 1200;
 
 const FULL_REST = "get_lead_context with one leadId and full: true";
 const PAGE_REST = "not available over MCP; tell the user it is on the Lead page";
@@ -165,7 +166,7 @@ function researchOf(research: LeadResearchView, truncated: Truncation[]): Bundle
       what: "research brief",
       shown: BRIEF_CHARS,
       total: research.brief.length,
-      rest: "the brief was cut at 6000 characters; the export's Research sheet holds it whole",
+      rest: "the brief was cut at 6000 characters; the lead page's Research panel holds it whole",
     });
   }
   return {
@@ -461,7 +462,7 @@ const dropOwn = (bundles: LeadBundle[], what: string) => {
   for (const b of bundles) b.truncated = b.truncated.filter((t) => t.what !== what);
 };
 
-/** The budget's cuts for a get_lead_context result, in order: suggested slots' previews, full draft channels to previews (largest first), suggested slots past the first six of a lead, signals beyond the fit-cited ones, excerpts to 150 characters, contacts other than proposed addressees, then whole leads from the end. */
+/** The budget's cuts for a get_lead_context result, in order: research briefs to their first section, suggested slots' previews, full draft channels to previews (largest first), suggested slots past the first six of a lead, signals beyond the fit-cited ones, excerpts to 150 characters, contacts other than proposed addressees, then whole leads from the end. */
 export function bundleCuts(result: ContextResult, full: boolean): BudgetCut<ContextResult>[] {
   const rest = full ? PAGE_REST : FULL_REST;
   const initial = bundlesIn(result);
@@ -477,6 +478,24 @@ export function bundleCuts(result: ContextResult, full: boolean): BudgetCut<Cont
   const slotTotal = sum(initial, (b) => b.slots.suggested.length);
   const removed: string[] = [];
 
+  const researched = (b: LeadBundle) => ("thirdParty" in b.research ? [b.research.thirdParty] : []);
+  const briefTotal = sum(initial, (b) =>
+    before(b, "research brief", researched(b)[0]?.brief.length ?? 0),
+  );
+  const briefs: BudgetCut<ContextResult> = (r) => {
+    const bundles = bundlesIn(r);
+    const long = bundles.flatMap(researched).filter((t) => t.brief.length > CUT_BRIEF_CHARS);
+    const last = long.at(-1);
+    if (!last) return null;
+    last.brief = truncate(last.brief, CUT_BRIEF_CHARS);
+    dropOwn(bundles, "research brief");
+    return {
+      what: "research brief",
+      shown: CUT_BRIEF_CHARS,
+      total: briefTotal,
+      rest: `each brief cut to ${CUT_BRIEF_CHARS} characters, its sources kept; the lead page's Research panel holds it whole`,
+    };
+  };
   const previews: BudgetCut<ContextResult> = (r) => {
     const bundles = bundlesIn(r);
     const slot = bundles.flatMap(withPreview).at(-1);
@@ -588,5 +607,5 @@ export function bundleCuts(result: ContextResult, full: boolean): BudgetCut<Cont
       rest: `get_lead_context with leadIds ${JSON.stringify(removed)}`,
     };
   };
-  return [previews, channels, slots, signals, excerpts, contacts, leads];
+  return [briefs, previews, channels, slots, signals, excerpts, contacts, leads];
 }

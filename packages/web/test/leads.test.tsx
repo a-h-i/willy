@@ -238,6 +238,23 @@ describe("leads page", () => {
     expect(within(read).queryByText("Not researched")).toBeNull();
   });
 
+  test("a board card made without a brief carries the Not researched tag", async () => {
+    renderLeads(
+      fakeLeads({
+        contacted: [
+          page([
+            card({ name: "Unread Ltd", status: "contacted", notResearched: true }),
+            card({ name: "Read Ltd", status: "contacted", notResearched: false }),
+          ]),
+        ],
+      }),
+    );
+    const unread = (await screen.findByText("Unread Ltd")).closest("article") as HTMLElement;
+    expect(within(unread).getByText("Not researched")).toBeTruthy();
+    const read = screen.getByText("Read Ltd").closest("article") as HTMLElement;
+    expect(within(read).queryByText("Not researched")).toBeNull();
+  });
+
   test("the score button lists the factors with their reasons", async () => {
     renderLeads(fakeLeads({ ready: [page([card()])] }, summary({ ready: 1 })));
     await userEvent.click(await screen.findByRole("button", { name: /score/i }));

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import type { ContactRole } from "@willy/shared";
+import { type ContactRole, MAX_BRIEF_CHARS, MAX_BRIEF_SOURCES } from "@willy/shared";
 import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import { companyPages, companyResearch, contacts, fits } from "../src/db/schema";
@@ -488,6 +488,22 @@ describe("get_lead_context", () => {
 
   test("the bundle of the largest company stays within 40 000 characters and names each cut", async () => {
     const large = await seedLargeCompany(db);
+    await db.insert(companyResearch).values({
+      companyId: large.companyId,
+      status: "done",
+      provider: "openai",
+      model: "deepseek-flash",
+      brief: textOf("A full-size research brief. ", MAX_BRIEF_CHARS),
+      sources: Array.from({ length: MAX_BRIEF_SOURCES }, (_, i) => ({
+        n: i + 1,
+        url: `https://news.example/${i + 1}`,
+        title: textOf("A long source title. ", 40),
+        citedText: textOf("A cited passage. ", 500),
+      })),
+      createdAt: NOW,
+      finishedAt: NOW,
+      expiresAt: new Date(NOW.getTime() + 30 * 86_400_000),
+    });
 
     const result = await context({ leadIds: [large.domain] });
 
@@ -496,10 +512,17 @@ describe("get_lead_context", () => {
     const [b] = bundles(result.body);
     expect(b?.slots.suggested).toHaveLength(48);
     expect(b?.slots.noLongerSuggested).toHaveLength(3);
-    expect(b?.truncated).toEqual([
-      { what: "signals", shown: 40, total: 120, rest: FULL_REST },
-      { what: "contacts", shown: 15, total: 30, rest: FULL_REST },
-    ]);
+    expect(b?.truncated).toEqual(
+      expect.arrayContaining([
+        { what: "signals", shown: 40, total: 120, rest: FULL_REST },
+        { what: "contacts", shown: 15, total: 30, rest: FULL_REST },
+      ]),
+    );
+    expect(b?.research.thirdParty?.sources).toHaveLength(MAX_BRIEF_SOURCES);
+    expect(b?.research.thirdParty?.brief.length).toBeLessThan(MAX_BRIEF_CHARS);
+    expect(result.body.truncated as Truncation[]).toContainEqual(
+      expect.objectContaining({ what: "research brief", total: MAX_BRIEF_CHARS }),
+    );
     const cuts = result.body.truncated as Truncation[];
     expect(cuts.map((t) => t.what)).not.toContain("over_budget");
     for (const cut of cuts) expect(cut.rest).toEqual(expect.any(String));
@@ -545,7 +568,7 @@ describe("get_lead_context", () => {
     const quoted = bundle?.signals.filter((s) => s.thirdParty).length ?? 0;
     const result = { note: "", leads: bundle ? [bundle] : [] };
 
-    const made = bundleCuts(result, true)[4]?.(result);
+    const made = bundleCuts(result, true)[5]?.(result);
 
     expect(made).toEqual({
       what: "thirdParty",

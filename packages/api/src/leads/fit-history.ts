@@ -204,8 +204,8 @@ export function snapshotView(fit: FitRow): FitSnapshotView {
 }
 
 /** The research a snapshot recorded; a snapshot without it, or one that no longer parses, reads as none. */
-function researchOf(snap: object): FitResearch {
-  return "research" in snap && snap.research ? (snap.research as FitResearch) : { state: "none" };
+function researchOf(snap: ReturnType<typeof readSnapshot>): FitResearch {
+  return ("research" in snap && snap.research) || { state: "none" };
 }
 
 /** Fit id to the time of each `contacted` transition for which that fit was its service's current one, oldest first. */

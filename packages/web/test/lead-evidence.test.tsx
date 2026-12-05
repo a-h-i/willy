@@ -862,3 +862,60 @@ describe("signals and links", () => {
     ).toEqual(["https://directory.example/loman"]);
   });
 });
+
+describe("research on the fit card", () => {
+  test("a web citation shows w1 with its host and no wrong? button", async () => {
+    const web = {
+      source: "web",
+      key: "web:0a1b2c",
+      url: "https://acme.io/a",
+      title: "Acme home",
+      citedText: "Acme builds robots.",
+      researchedAt: AT,
+    };
+    renderLead(
+      fakeLead([
+        detail({
+          fits: [
+            fit({ rationale: [{ text: "Builds robots.", citations: [web], uncited: false }] }),
+          ],
+        }),
+      ]),
+    );
+    const ev = await evidence();
+    const chip = ev.getByRole("button", { name: /^w1 web/ });
+    await userEvent.setup().click(chip);
+    const card = chip.closest("div") as HTMLElement;
+    expect(await ev.findByText("acme.io/a")).toBeTruthy();
+    expect(card.textContent).not.toContain("wrong?");
+    expect(ev.queryByRole("button", { name: /wrong\?/ })).toBeNull();
+  });
+
+  test("a fit made while research waits carries the Not researched tag; one made with research off does not", async () => {
+    renderLead(fakeLead([detail({ fits: [fit({ research: { state: "waiting" } })] })]));
+    const ev = await evidence();
+    expect(ev.getByText("Not researched")).toBeTruthy();
+  });
+
+  test("a fit made with research off has no Not researched tag", async () => {
+    renderLead(fakeLead([detail({ fits: [fit({ research: { state: "none" } })] })]));
+    const ev = await evidence();
+    expect(ev.queryByText("Not researched")).toBeNull();
+  });
+
+  test("an unresearched rule miss says research has not run", async () => {
+    const rules = withMisses(
+      missed({
+        ruleId: "u1",
+        label: "Uses LLM APIs",
+        disqualify: true,
+        reason: { kind: "unresearched" },
+      }),
+    );
+    renderLead(fakeLead([detail({ fits: [fit({ rules })] })]));
+    const ev = await evidence();
+    const li = ev.getByText("Uses LLM APIs").closest("li") as HTMLElement;
+    expect(li.textContent).toContain("not researched yet");
+    expect(li.textContent).not.toContain("disqualifies");
+  });
+});

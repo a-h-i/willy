@@ -13,6 +13,7 @@ import { ChevronDown } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { entryTime, shortDate, twoDecimals } from "../format";
 import { Button } from "../ui/button";
+import { NotResearchedTag } from "../ui/flag";
 import { EvidenceChip } from "./evidence-chip";
 import { IndustryChips } from "./industry-chips";
 import { openKey, RuleMatches, SUBHEAD } from "./rule-matches";
@@ -74,6 +75,8 @@ function chipsByOwner(fit: FitSnapshotView) {
 }
 
 const SHOWN_CITATIONS = 5;
+
+const UNRESEARCHED = { waiting: true, failed: true, skipped: true };
 
 /** A target's citation labels as links: the first few, the rest behind a "+N more" toggle. */
 function RatingCitations({
@@ -221,13 +224,14 @@ interface ItemProps {
   name: string;
   badge: number;
   caption: string;
+  tag?: ReactNode;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   children: ReactNode;
 }
 
 /** An accordion item: the service, its score badge and caption in the trigger, the body below. */
-export function Item({ id, name, badge, caption, open, onOpenChange, children }: ItemProps) {
+export function Item({ id, name, badge, caption, tag, open, onOpenChange, children }: ItemProps) {
   return (
     <Collapsible.Root
       id={id}
@@ -242,6 +246,7 @@ export function Item({ id, name, badge, caption, open, onOpenChange, children }:
             {twoDecimals(badge)}
           </span>
           <span className="text-caption font-medium text-ink-muted">{caption}</span>
+          {tag}
           <ChevronDown
             aria-hidden
             size={20}
@@ -345,6 +350,7 @@ export function FitCard({
           ? fitVerdict(fit, service.rulesPass, service.ranks, lead.qualifyCutoff)
           : pastCaption(fit)
       }
+      tag={fit.research.state in UNRESEARCHED ? <NotResearchedTag /> : undefined}
       open={open}
       onOpenChange={onOpenChange}
     >

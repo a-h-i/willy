@@ -6,6 +6,7 @@ import { useClient } from "../client-context";
 import { Button } from "../ui/button";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 import { type CardState, chipIdOf, FitCard, Item, labelsOf } from "./fit-card";
+import { ResearchPanel } from "./research";
 import { openKey, RuleMatches } from "./rule-matches";
 import { SKIP_REASONS } from "./signal-render";
 
@@ -199,6 +200,7 @@ export function Evidence({
         )}
       </div>
       <Requalify lead={lead} />
+      <ResearchPanel research={lead.research} />
     </section>
   );
 }

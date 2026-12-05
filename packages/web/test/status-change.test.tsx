@@ -206,6 +206,7 @@ const biffDetail = {
   breakdown: [],
   industries: [],
   fits: [],
+  research: { state: "none" },
   evaluations: [],
   flagCounts: {},
   activeFitJobs: [],

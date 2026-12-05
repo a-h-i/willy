@@ -4,7 +4,7 @@ import { Ellipsis } from "lucide-react";
 import { motion } from "motion/react";
 import { useAuth } from "../auth/use-auth";
 import { relativeTime } from "../format";
-import { ProbablyColdFlag } from "../ui/flag";
+import { NotResearchedTag, ProbablyColdFlag } from "../ui/flag";
 import { StatusChip } from "../ui/status-chip";
 import { cardDragListeners, DragHandle, useLeadDrag } from "./board-dnd";
 import { daysIn } from "./days";
@@ -70,6 +70,11 @@ export function BoardCard({ lead }: { lead: LeadCard }) {
         </div>
         <span className="font-mono text-evidence text-ink-muted">{lead.domain}</span>
         <FoundIn lead={lead} />
+        {lead.notResearched && (
+          <div>
+            <NotResearchedTag />
+          </div>
+        )}
         {lead.pitched.length > 0 && <p className="m-0">{lead.pitched.join(", ")}</p>}
         {entry && (
           <p dir="auto" className="m-0 line-clamp-2 break-words">
