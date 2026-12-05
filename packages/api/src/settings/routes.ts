@@ -14,6 +14,7 @@ import {
   RankingWeightsSchema,
   ResolvedLlmSettingsSchema,
   researchRequirement,
+  SEARCHING_PROVIDERS,
 } from "@willy/shared";
 import { and, count, eq, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
@@ -108,14 +109,18 @@ const getLlmModelsRoute = createRoute({
 
 /** The `llm:<provider>:<model>` capabilities of live sessions, with `:search` folded into a flag, de-duplicated and sorted by provider then model. */
 async function offeredModels(db: Db, now: Date): Promise<OfferedModel[]> {
+  const searching = sql.join(
+    [...SEARCHING_PROVIDERS].map((p) => sql`${p}`),
+    sql`, `,
+  );
   const rows = await db.execute<{ provider: string; model: string; search: boolean }>(sql`
     SELECT provider, model, bool_or(is_search) AS search
     FROM (
       SELECT split_part(cap, ':', 2) AS provider,
-             CASE WHEN split_part(cap, ':', 2) = 'openai' AND cap LIKE '%:search'
+             CASE WHEN split_part(cap, ':', 2) IN (${searching}) AND cap LIKE '%:search'
                   THEN regexp_replace(substr(cap, length(split_part(cap, ':', 2)) + 6), ':search$', '')
                   ELSE substr(cap, length(split_part(cap, ':', 2)) + 6) END AS model,
-             split_part(cap, ':', 2) = 'openai' AND cap LIKE '%:search' AS is_search
+             split_part(cap, ':', 2) IN (${searching}) AND cap LIKE '%:search' AS is_search
       FROM ${workerSessions}
       JOIN ${workers} ON ${workers.id} = ${workerSessions.workerId}
       CROSS JOIN LATERAL unnest(${workerSessions.capabilities}) AS cap

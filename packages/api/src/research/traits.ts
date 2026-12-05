@@ -2,7 +2,6 @@ import {
   acceptTraits,
   DEFAULT_LLM_OPTIONS,
   JOBS,
-  LlmProviderNameSchema,
   modelRequirement,
   type Signal,
   signalKey,
@@ -11,6 +10,7 @@ import {
   TRAITS_PROMPT_VERSION,
   type TraitsPayload,
   traitSignals,
+  traitsModel,
   traitsPrompt,
 } from "@willy/shared";
 import { and, eq } from "drizzle-orm";
@@ -23,6 +23,7 @@ import { stampStep, writeSignals } from "../flows/signals";
 import type { Applier } from "../jobs/appliers";
 import { stripNul, type Tx } from "../jobs/queue";
 import { requestReevaluation } from "../reevaluation/mark";
+import { getLlmSettings } from "../settings/repo";
 import { currentBrief, type ResearchRow } from "./store";
 
 const TraitsDataSchema = z.object({
@@ -37,7 +38,7 @@ const TraitsDataSchema = z.object({
   ),
 });
 
-/** Queues the traits read from the research row's brief on the same model without its search; false when one is active or the model is no capability. */
+/** Queues the traits read from the research row's brief on the traits setting's model; false when one is active, traits have no model or it is no capability. */
 export async function queueTraits(
   tx: Tx,
   company: { id: string; domain: string },
@@ -45,13 +46,14 @@ export async function queueTraits(
   now: Date,
   priority: number,
 ): Promise<boolean> {
-  const provider = LlmProviderNameSchema.safeParse(row.provider);
-  if (!provider.success || row.brief === null) return false;
-  const requirement = modelRequirement(provider.data, row.model);
+  if (row.brief === null) return false;
+  const model = traitsModel(await getLlmSettings(tx));
+  if (model === null) return false;
+  const requirement = modelRequirement(model.provider, model.model);
   if (requirement === null) return false;
   const payload: TraitsPayload = {
     researchId: row.id,
-    model: { provider: provider.data, model: row.model, options: { ...DEFAULT_LLM_OPTIONS } },
+    model: { ...model, options: { ...DEFAULT_LLM_OPTIONS } },
     prompt: { version: TRAITS_PROMPT_VERSION, ...traitsPrompt(row.brief, row.sources) },
     schema: TRAITS_OUTPUT_SCHEMA,
   };

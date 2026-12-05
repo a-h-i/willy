@@ -35,7 +35,8 @@ test("stored settings without a facts model parse, and a facts model may be any 
   expect(facts("ollama", "qwen3:14b")).toBe(true);
   expect(facts("gemini", "gemini-2.5-flash")).toBe(true);
   expect(facts("openai", "deepseek-flash")).toBe(true);
-  expect(facts("anthropic", "claude")).toBe(false);
+  expect(facts("anthropic", "claude-haiku-5")).toBe(true);
+  expect(facts("mistral", "mistral-large")).toBe(false);
   expect(facts("ollama", "")).toBe(false);
   expect(facts("ollama", "m".repeat(201))).toBe(false);
 });
@@ -46,11 +47,15 @@ test("research is off by default", () => {
   expect(DEFAULT_LLM_SETTINGS.research).toBeNull();
 });
 
-test("researchRequirement adds the search segment", () => {
-  expect(researchRequirement({ provider: "openai", model: "deepseek-flash" })).toBe(
-    "llm:openai:deepseek-flash:search",
+test("researchRequirement gives :search for deepseek and anthropic, null for openai, gemini and ollama", () => {
+  expect(researchRequirement({ provider: "deepseek", model: "deepseek-flash" })).toBe(
+    "llm:deepseek:deepseek-flash:search",
   );
-  expect(researchRequirement({ provider: "openai", model: "Bad:Model" })).toBeNull();
+  expect(researchRequirement({ provider: "anthropic", model: "claude-sonnet-5-5" })).toBe(
+    "llm:anthropic:claude-sonnet-5-5:search",
+  );
+  expect(researchRequirement({ provider: "deepseek", model: "Bad:Model" })).toBeNull();
+  expect(researchRequirement({ provider: "openai", model: "deepseek-flash" })).toBeNull();
   expect(researchRequirement({ provider: "gemini", model: "gemini-3.5-flash" })).toBeNull();
   expect(researchRequirement({ provider: "ollama", model: "qwen3:32b" })).toBeNull();
 });

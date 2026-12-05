@@ -7,6 +7,7 @@ import {
   type JudgedCase,
   type JudgedFit,
   type JudgeVerdict,
+  judgedProvider,
   researchedDossier,
 } from "../src/bakeoff/judged";
 import type { LlmProvider } from "../src/llm/provider";
@@ -195,5 +196,16 @@ describe("assertComparable", () => {
     expect(() => assertComparable(verdicts, arm("m", [fit("a", 20)]), arm("m", []))).toThrow(
       /case a/,
     );
+  });
+});
+
+describe("judgedProvider", () => {
+  test("judged defaults to the deepseek provider with WILLY_DEEPSEEK_API_TOKEN", () => {
+    const provider = judgedProvider(undefined, { WILLY_DEEPSEEK_API_TOKEN: "sk-x" });
+    expect(provider.name).toBe("deepseek");
+    expect(provider.research).toBeDefined();
+    expect(() => judgedProvider(undefined, {})).toThrow("WILLY_DEEPSEEK_API_TOKEN is required");
+    expect(judgedProvider("ollama", {}).name).toBe("ollama");
+    expect(() => judgedProvider("gemini", {})).toThrow("--provider is deepseek, openai or ollama");
   });
 });

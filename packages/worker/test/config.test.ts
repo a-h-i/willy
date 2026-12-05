@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { loadConfig } from "../src/config";
+import { configWarnings, loadConfig } from "../src/config";
 
 describe("loadConfig", () => {
   test("reads env with defaults", () => {
@@ -39,7 +39,55 @@ describe("loadConfig", () => {
       WILLY_DEEPSEEK_SEARCH_RPM: "30",
       WILLY_DEEPSEEK_SEARCH_RPD: "1000",
     });
-    expect(c.deepseek).toEqual({ token: "sk-x", rpm: 30, rpd: 1000 });
+    expect(c.deepseek).toEqual({
+      token: "sk-x",
+      search: { rpm: 30, rpd: 1000 },
+      models: { rpm: null, rpd: null },
+    });
+  });
+
+  test("WILLY_DEEPSEEK_API_TOKEN configures search and models; WILLY_DEEPSEEK_RPM and RPD are read and must be positive integers", () => {
+    const env = {
+      WILLY_WORKER_TOKEN: "t",
+      WILLY_DEEPSEEK_API_TOKEN: "sk-x",
+      WILLY_DEEPSEEK_SEARCH_RPM: "5",
+      WILLY_DEEPSEEK_SEARCH_RPD: "100",
+    };
+    const c = loadConfig({ ...env, WILLY_DEEPSEEK_RPM: "30", WILLY_DEEPSEEK_RPD: "2000" });
+    expect(c.deepseek?.models).toEqual({ rpm: 30, rpd: 2000 });
+    expect(c.deepseek?.search).toEqual({ rpm: 5, rpd: 100 });
+    expect(() => loadConfig({ ...env, WILLY_DEEPSEEK_RPM: "0" })).toThrow(
+      "WILLY_DEEPSEEK_RPM must be a positive integer",
+    );
+    expect(() => loadConfig({ ...env, WILLY_DEEPSEEK_RPD: "0" })).toThrow(
+      "WILLY_DEEPSEEK_RPD must be a positive integer",
+    );
+  });
+
+  test("an OpenAI base URL on api.deepseek.com gives one warning naming WILLY_DEEPSEEK_API_TOKEN; another host gives none", () => {
+    const on = (baseUrl: string) =>
+      configWarnings(
+        loadConfig({
+          WILLY_WORKER_TOKEN: "t",
+          WILLY_OPENAI_BASE_URL: baseUrl,
+          WILLY_OPENAI_API_TOKEN: "sk-x",
+        }),
+      );
+    const warnings = on("https://api.deepseek.com/v1");
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("WILLY_DEEPSEEK_API_TOKEN");
+    expect(on("https://openrouter.ai/api/v1")).toEqual([]);
+    expect(configWarnings(loadConfig({ WILLY_WORKER_TOKEN: "t" }))).toEqual([]);
+  });
+
+  test("an OpenAI base URL on api.deepseek.com gives no warning once WILLY_DEEPSEEK_API_TOKEN is set", () => {
+    const config = loadConfig({
+      WILLY_WORKER_TOKEN: "t",
+      WILLY_OPENAI_BASE_URL: "https://api.deepseek.com/v1",
+      WILLY_OPENAI_API_TOKEN: "sk-x",
+      WILLY_DEEPSEEK_API_TOKEN: "sk-x",
+    });
+    expect(configWarnings(config)).toEqual([]);
   });
 
   test("a WILLY_DEEPSEEK_SEARCH_RPM of 0 is refused", () => {

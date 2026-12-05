@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { createCooldowns } from "../src/cooldowns";
 import { discoverLlm } from "../src/llm/capabilities";
 import { createGeminiLimiter, geminiProvider } from "../src/llm/gemini";
-import { createOpenAiLimiter, openaiProvider } from "../src/llm/openai";
+import { createOpenAiLimiter, deepseekProvider } from "../src/llm/openai";
 import { discoverTools } from "../src/tools/discover";
 
 const fixtures = join(import.meta.dir, "fixtures");
@@ -28,11 +28,10 @@ describe("discoverTools", () => {
 });
 
 describe("discoverLlm", () => {
-  test("a search model is announced beside its plain capability", async () => {
-    const provider = openaiProvider({
-      baseUrl: "https://api.deepseek.com",
+  test("a DeepSeek key announces llm:deepseek:<model> and the :search beside deepseek-flash", async () => {
+    const provider = deepseekProvider({
       apiKey: "k",
-      limiter: createOpenAiLimiter({ rpm: null, rpd: null }),
+      limiter: createOpenAiLimiter({ rpm: null, rpd: null }, undefined, "llm:deepseek"),
       cooldowns: createCooldowns(),
       fetch: (async () =>
         Response.json({
@@ -41,10 +40,11 @@ describe("discoverLlm", () => {
     });
     const { capabilities } = await discoverLlm([provider], new AbortController().signal);
     expect(capabilities).toEqual([
-      "llm:openai:deepseek-flash",
-      "llm:openai:deepseek-flash:search",
-      "llm:openai:deepseek-v4-pro",
+      "llm:deepseek:deepseek-flash",
+      "llm:deepseek:deepseek-flash:search",
+      "llm:deepseek:deepseek-v4-pro",
     ]);
+    expect(capabilities.some((c) => c.startsWith("llm:openai:"))).toBe(false);
   });
 
   describe("a Gemini key", () => {

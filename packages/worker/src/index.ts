@@ -2,14 +2,14 @@ import { hostname } from "node:os";
 import type { WorkerReport } from "@willy/shared";
 import { createLogger } from "@willy/shared/log";
 import { version } from "../package.json";
-import { loadConfig } from "./config";
+import { configWarnings, loadConfig } from "./config";
 import { createCooldowns } from "./cooldowns";
 import { handlers, stepCapabilities, withSteps } from "./handlers";
 import { basePromptsFor, withQualifyFit } from "./handlers/qualify-fit";
 import { discoverLlm } from "./llm/capabilities";
 import { createGeminiLimiter, geminiProvider } from "./llm/gemini";
 import { DEFAULT_OLLAMA_URL, ollamaProvider } from "./llm/ollama";
-import { createOpenAiLimiter, openaiProvider } from "./llm/openai";
+import { createOpenAiLimiter, deepseekProvider, openaiProvider } from "./llm/openai";
 import { cooldownReport, startupReports } from "./report";
 import { runWorker } from "./runner";
 import { discoverTools } from "./tools/discover";
@@ -22,6 +22,8 @@ const logger = createLogger({
   level: config.logLevel,
   pretty: config.logPretty,
 });
+
+for (const warning of configWarnings(config)) logger.warn(warning);
 
 const ctl = new AbortController();
 process.on("SIGINT", () => ctl.abort());
@@ -43,6 +45,14 @@ const openai = config.openai
       log: logger,
     })
   : null;
+const deepseek = config.deepseek
+  ? deepseekProvider({
+      apiKey: config.deepseek.token,
+      limiter: createOpenAiLimiter(config.deepseek.models, undefined, "llm:deepseek"),
+      cooldowns,
+      log: logger,
+    })
+  : null;
 const gemini = config.gemini
   ? geminiProvider({
       token: config.gemini.token,
@@ -53,7 +63,12 @@ const gemini = config.gemini
 const [tools, llm] = await Promise.all([
   discoverTools(process.env),
   discoverLlm(
-    [ollama, ...(openai ? [openai] : []), ...(gemini ? [gemini] : [])],
+    [
+      ollama,
+      ...(openai ? [openai] : []),
+      ...(deepseek ? [deepseek] : []),
+      ...(gemini ? [gemini] : []),
+    ],
     AbortSignal.any([ctl.signal, AbortSignal.timeout(LLM_DISCOVERY_TIMEOUT_MS)]),
     logger,
   ),
@@ -62,6 +77,7 @@ const [tools, llm] = await Promise.all([
 const providers = {
   ollama,
   ...(openai && { openai }),
+  ...(deepseek && { deepseek }),
   ...(gemini && { gemini }),
 };
 const qualifyHandlers = withQualifyFit(

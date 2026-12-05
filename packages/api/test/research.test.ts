@@ -26,8 +26,8 @@ const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
 const at = (offsetMs: number) => new Date(t.getTime() + offsetMs);
 
-const MODEL = { provider: "openai", model: "deepseek-flash" } as const;
-const CAPABILITIES = ["llm:openai:deepseek-flash:search", "job:research"];
+const MODEL = { provider: "deepseek", model: "deepseek-flash" } as const;
+const CAPABILITIES = ["llm:deepseek:deepseek-flash:search", "job:research"];
 
 const RESULT = {
   text: "## Company\nLoman sells on the road [w1]. It ships from Brooklyn [w2].",
@@ -92,8 +92,8 @@ async function land(company: { id: string; domain: string; name: string }, now: 
 const attempt = (companyId: string, status: "done" | "failed", hours: number) => ({
   companyId,
   status,
-  reason: status === "failed" ? "openai research timed out" : null,
-  provider: "openai",
+  reason: status === "failed" ? "deepseek research timed out" : null,
+  provider: "deepseek",
   model: "deepseek-flash",
   brief: status === "done" ? "## Company\nLoman." : null,
   createdAt: at(hours * HOUR_MS),
@@ -131,7 +131,7 @@ describe("queueResearch", () => {
     expect(job?.type).toBe("research");
     expect(job?.flowNode).toBe("research");
     expect(job?.companyId).toBe(company.id);
-    expect(job?.requires).toContain("llm:openai:deepseek-flash:search");
+    expect(job?.requires).toContain("llm:deepseek:deepseek-flash:search");
     const payload = JOBS.research.payload.parse(job?.payload);
     expect(payload.serviceSlugs).toEqual(["cloud"]);
     expect(payload.model).toEqual(MODEL);
@@ -191,10 +191,10 @@ describe("recordResearchFailures", () => {
     await queue(company);
     const first = await claim(t);
     expect(
-      await fail(db, first.id, first.leaseToken, "openai research timed out", { now: t }),
+      await fail(db, first.id, first.leaseToken, "deepseek research timed out", { now: t }),
     ).not.toBe("lost");
     const second = await claim(at(HOUR_MS));
-    await fail(db, second.id, second.leaseToken, "openai research answered 503", {
+    await fail(db, second.id, second.leaseToken, "deepseek research answered 503", {
       now: at(HOUR_MS),
     });
 
@@ -207,8 +207,8 @@ describe("recordResearchFailures", () => {
       companyId: company.id,
       jobId: first.id,
       status: "failed",
-      reason: "openai research answered 503",
-      provider: "openai",
+      reason: "deepseek research answered 503",
+      provider: "deepseek",
       model: "deepseek-flash",
       promptVersion: "research-v1",
       serviceSlugs: ["cloud"],
@@ -221,9 +221,11 @@ describe("recordResearchFailures after pruning", () => {
     const { company } = await world();
     await queue(company);
     const first = await claim(t);
-    await fail(db, first.id, first.leaseToken, "openai research timed out", { now: t });
+    await fail(db, first.id, first.leaseToken, "deepseek research timed out", { now: t });
     const second = await claim(at(HOUR_MS));
-    await fail(db, second.id, second.leaseToken, "openai research timed out", { now: at(HOUR_MS) });
+    await fail(db, second.id, second.leaseToken, "deepseek research timed out", {
+      now: at(HOUR_MS),
+    });
     expect(await recordResearchFailures(db, at(2 * HOUR_MS))).toBe(1);
     await db
       .insert(companyResearch)

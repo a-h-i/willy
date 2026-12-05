@@ -11,6 +11,7 @@ import {
   services,
   signals,
 } from "../src/db/schema";
+import { claimLeases } from "../src/jobs/queue";
 import { ensureLead } from "../src/leads/lifecycle";
 import { queueResearch } from "../src/research/queue";
 import { putLlmSettings } from "../src/settings/repo";
@@ -22,6 +23,7 @@ import {
   drainReevaluations,
   insertFit,
   resetDb,
+  sessionFor,
   testDb,
 } from "./helpers";
 
@@ -31,9 +33,9 @@ const t = new Date("2026-12-04T10:00:00Z");
 const HOUR_MS = 3_600_000;
 const at = (offsetMs: number) => new Date(t.getTime() + offsetMs);
 
-const MODEL = { provider: "openai", model: "deepseek-flash" } as const;
-const RESEARCH = ["llm:openai:deepseek-flash:search", "job:research"];
-const TRAITS = ["llm:openai:deepseek-flash", "job:traits"];
+const MODEL = { provider: "deepseek", model: "deepseek-flash" } as const;
+const RESEARCH = ["llm:deepseek:deepseek-flash:search", "job:research"];
+const TRAITS = ["llm:deepseek:deepseek-flash", "job:traits"];
 
 const BRIEF = {
   text: "## Company\nLoman calls GPT [w1]. It holds SOC 2 [w2].",
@@ -119,7 +121,7 @@ const mergeSeq = async (companyId: string) =>
   (await db.select().from(companies).where(eq(companies.id, companyId)))[0]?.mergeSeq ?? 0;
 
 describe("traits", () => {
-  test("a research landing queues traits on the same model with thinking off", async () => {
+  test("a research landing queues traits on the research setting's model with thinking off", async () => {
     const { company } = await world();
 
     await landResearch(company, t);
@@ -128,13 +130,31 @@ describe("traits", () => {
     expect(queued).toHaveLength(1);
     const [job] = queued;
     expect(job?.flowNode).toBe("traits");
-    expect(job?.requires).toContain("llm:openai:deepseek-flash");
-    expect(job?.requires).not.toContain("llm:openai:deepseek-flash:search");
+    expect(job?.requires).toContain("llm:deepseek:deepseek-flash");
+    expect(job?.requires).not.toContain("llm:deepseek:deepseek-flash:search");
     const [row] = await db.select().from(companyResearch);
     const payload = JOBS.traits.payload.parse(job?.payload);
     expect(payload.researchId).toBe(row?.id ?? "");
     expect(payload.model.model).toBe("deepseek-flash");
     expect(payload.prompt.version).toBe("traits-v1");
+  });
+
+  test("a brief stored on openai/deepseek-flash queues traits on llm:deepseek:deepseek-flash", async () => {
+    const { company } = await world();
+    const legacy = { provider: "openai", model: "deepseek-flash" } as const;
+    const caps = ["llm:openai:deepseek-flash:search", "job:research"];
+    const session = await sessionFor(db, workerId, caps, { now: t });
+    await db.transaction((tx) => queueResearch(tx, company, legacy, t, 10));
+    const [research] = (await claimLeases(db, session, caps, [], 1, 60, { now: t })).jobs;
+    if (!research) throw new Error("research not claimed");
+    expect(await completeJob(db, research, BRIEF, { now: t })).toBe("ok");
+
+    const [row] = await db.select().from(companyResearch);
+    expect(row?.provider).toBe("openai");
+    const [job] = await db.select().from(jobs).where(eq(jobs.type, "traits"));
+    expect(JOBS.traits.payload.parse(job?.payload).model.provider).toBe("deepseek");
+    expect(job?.requires).toContain("llm:deepseek:deepseek-flash");
+    expect(job?.requires).not.toContain("llm:openai:deepseek-flash");
   });
 
   test("landed traits become research signals that rules read", async () => {

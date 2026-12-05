@@ -42,10 +42,10 @@ const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
 const at = (offsetMs: number) => new Date(t.getTime() + offsetMs);
 
-const MODEL = { provider: "openai", model: "deepseek-flash" } as const;
-const SEARCH = "llm:openai:deepseek-flash:search";
+const MODEL = { provider: "deepseek", model: "deepseek-flash" } as const;
+const SEARCH = "llm:deepseek:deepseek-flash:search";
 const RESEARCH_CAPS = [SEARCH, "job:research"];
-const TRAITS_CAPS = ["llm:openai:deepseek-flash", "job:traits"];
+const TRAITS_CAPS = ["llm:deepseek:deepseek-flash", "job:traits"];
 
 const MX_GOOGLE: Rule = {
   id: "mx-google",
@@ -143,7 +143,7 @@ async function prospect(domain = "loman.example", opts = { facts: true, evaluate
   return company;
 }
 
-const researchOn = (model: { provider: "openai"; model: string } = MODEL) =>
+const researchOn = (model: { provider: "deepseek"; model: string } = MODEL) =>
   putLlmSettings(db, { research: model }, at(-3 * HOUR_MS));
 
 /** A worker session offering the research model's search at `now`. */
@@ -171,8 +171,8 @@ const attempt = (
 ) => ({
   companyId,
   status,
-  reason: status === "failed" ? "openai research timed out" : null,
-  provider: "openai",
+  reason: status === "failed" ? "deepseek research timed out" : null,
+  provider: "deepseek",
   model: "deepseek-flash",
   brief: status === "done" ? "## Company\nLoman." : null,
   createdAt: finishedAt,
@@ -532,14 +532,14 @@ describe("retargeting research on a settings change", () => {
     await offer(t);
     await sweep(t);
 
-    await offer(at(MINUTE_MS), "llm:openai:deepseek-pro:search");
+    await offer(at(MINUTE_MS), "llm:deepseek:deepseek-pro:search");
     await putLlmSettings(
       db,
-      { research: { provider: "openai", model: "deepseek-pro" } },
+      { research: { provider: "deepseek", model: "deepseek-pro" } },
       at(MINUTE_MS),
     );
     const [moved] = await jobsOf("research");
-    expect(moved?.requires).toContain("llm:openai:deepseek-pro:search");
+    expect(moved?.requires).toContain("llm:deepseek:deepseek-pro:search");
     expect(moved?.requires).not.toContain(SEARCH);
     expect(JOBS.research.payload.parse(moved?.payload).model.model).toBe("deepseek-pro");
 
@@ -556,15 +556,15 @@ describe("retargeting research on a settings change", () => {
     await sweep(t);
     await landResearch(at(MINUTE_MS));
 
-    await offer(at(2 * MINUTE_MS), "llm:openai:deepseek-pro:search");
+    await offer(at(2 * MINUTE_MS), "llm:deepseek:deepseek-pro:search");
     await putLlmSettings(
       db,
-      { research: { provider: "openai", model: "deepseek-pro" } },
+      { research: { provider: "deepseek", model: "deepseek-pro" } },
       at(2 * MINUTE_MS),
     );
     const [moved] = await jobsOf("traits");
-    expect(moved?.requires).toContain("llm:openai:deepseek-pro");
-    expect(moved?.requires).not.toContain("llm:openai:deepseek-flash");
+    expect(moved?.requires).toContain("llm:deepseek:deepseek-pro");
+    expect(moved?.requires).not.toContain("llm:deepseek:deepseek-flash");
 
     await putLlmSettings(db, { research: null }, at(3 * MINUTE_MS));
     expect(await jobsOf("traits")).toMatchObject([{ status: "done", result: null }]);
@@ -579,7 +579,7 @@ describe("retargeting research on a settings change", () => {
 
     await putLlmSettings(
       db,
-      { research: { provider: "openai", model: "deepseek-pro" } },
+      { research: { provider: "deepseek", model: "deepseek-pro" } },
       at(MINUTE_MS),
     );
 

@@ -5,7 +5,7 @@ import { createCooldowns } from "../src/cooldowns";
 import { withSteps } from "../src/handlers";
 import { withQualifyFit } from "../src/handlers/qualify-fit";
 import { discoverLlm } from "../src/llm/capabilities";
-import { createOpenAiLimiter, openaiProvider } from "../src/llm/openai";
+import { createOpenAiLimiter, deepseekProvider, openaiProvider } from "../src/llm/openai";
 import { LlmOutputError } from "../src/llm/provider";
 import { CapabilityUnavailable, QuotaExhausted } from "../src/quota";
 import { startupReports } from "../src/report";
@@ -406,7 +406,7 @@ describe("openaiProvider", () => {
   });
 });
 
-describe("openaiProvider on a search host", () => {
+describe("deepseekProvider", () => {
   const BRIEF =
     "Acme sells ovens [Acme](https://acme.io/a). It raised funds [TC](https://tc.com/x).";
   const answer = (content: string, usage: object = {}) =>
@@ -421,29 +421,32 @@ describe("openaiProvider on a search host", () => {
       },
     });
 
-  /** A provider on api.deepseek.com whose fetch is answered by `reply`, recording each request body. */
+  /** A DeepSeek provider whose fetch is answered by `reply`, recording each request. */
   function onDeepseek(
     reply: (n: number) => Response | Promise<Response>,
-    { host = "api.deepseek.com", log }: { host?: string; log?: Logger } = {},
+    {
+      log,
+      cooldowns = createCooldowns(),
+    }: { log?: Logger; cooldowns?: ReturnType<typeof createCooldowns> } = {},
   ) {
     const bodies: Record<string, unknown>[] = [];
-    const cooldowns = createCooldowns();
-    const provider = openaiProvider({
-      baseUrl: `https://${host}`,
+    const requests: { url: string; headers: Headers }[] = [];
+    const provider = deepseekProvider({
       apiKey: KEY,
-      limiter: createOpenAiLimiter({ rpm: null, rpd: null }, () => NOW),
+      limiter: createOpenAiLimiter({ rpm: null, rpd: null }, () => NOW, "llm:deepseek"),
       cooldowns,
       now: () => NOW,
       log,
-      fetch: (async (_url: string, init?: RequestInit) => {
+      fetch: (async (url: string, init?: RequestInit) => {
+        requests.push({ url: String(url), headers: new Headers(init?.headers) });
         bodies.push(JSON.parse(String(init?.body ?? "{}")));
         return reply(bodies.length);
       }) as unknown as typeof fetch,
     });
-    return { provider, bodies };
+    return { provider, bodies, requests, cooldowns };
   }
 
-  const research = (provider: ReturnType<typeof openaiProvider>) =>
+  const research = (provider: ReturnType<typeof deepseekProvider>) =>
     provider.research?.({
       model: "deepseek-flash",
       system: "Research.",
@@ -554,11 +557,11 @@ describe("openaiProvider on a search host", () => {
     const down = onDeepseek(() => new Response("", { status: 503 }));
     const err503 = await fails(research(down.provider));
     expect(err503).not.toBeInstanceOf(QuotaExhausted);
-    expect(err503.message).toBe("openai research answered 503");
+    expect(err503.message).toBe("deepseek research answered 503");
 
     const detailed = onDeepseek(() => new Response("upstream busy", { status: 502 }));
     expect((await fails(research(detailed.provider))).message).toBe(
-      "openai research answered 502: upstream busy",
+      "deepseek research answered 502: upstream busy",
     );
 
     const slow = onDeepseek(() => {
@@ -589,13 +592,46 @@ describe("openaiProvider on a search host", () => {
     expect(bodies[1]).not.toHaveProperty("thinking");
   });
 
-  test("searchModels lists only tabled models the host serves", () => {
+  test("deepseek searchModels lists deepseek-flash only when the host lists it", () => {
     const { provider } = onDeepseek(() => answer(BRIEF));
     expect(provider.searchModels?.(["deepseek-flash", "deepseek-v4-pro"])).toEqual([
       "deepseek-flash",
     ]);
-    const other = onDeepseek(() => answer(BRIEF), { host: "openrouter.ai" });
-    expect(other.provider.searchModels).toBeUndefined();
-    expect(other.provider.research).toBeUndefined();
+    expect(provider.searchModels?.(["deepseek-chat", "deepseek-v4-pro"])).toEqual([]);
+  });
+
+  test("deepseek sends its key to the fixed host's chat completions and cools llm:deepseek on a 429", async () => {
+    const { provider, requests, cooldowns } = onDeepseek((n) =>
+      n === 1
+        ? completion('{"score":1}')
+        : new Response("{}", { status: 429, headers: { "Retry-After": "30" } }),
+    );
+    expect(provider.name).toBe("deepseek");
+    await provider.generateJson(request());
+    expect(requests[0]?.url).toBe("https://api.deepseek.com/chat/completions");
+    expect(requests[0]?.headers.get("authorization")).toBe(`Bearer ${KEY}`);
+
+    const err = await fails(provider.generateJson(request()));
+    expect(err).toBeInstanceOf(QuotaExhausted);
+    expect(err.capability).toBe("llm:deepseek");
+    cooldowns.start(err.capability as "llm:deepseek", err.opts);
+    expect(cooldowns.isCooling("llm:deepseek")).toBe(true);
+    expect(cooldowns.isCooling("llm:openai")).toBe(false);
+    await expect(provider.generateJson(request())).rejects.toBeInstanceOf(QuotaExhausted);
+    expect(requests).toHaveLength(2);
+  });
+});
+
+describe("openaiProvider on api.deepseek.com", () => {
+  test("an openai provider on api.deepseek.com has no research and no searchModels", () => {
+    const provider = openaiProvider({
+      baseUrl: "https://api.deepseek.com",
+      apiKey: KEY,
+      limiter: createOpenAiLimiter({ rpm: null, rpd: null }, () => NOW),
+      cooldowns: createCooldowns(),
+    });
+    expect(provider.name).toBe("openai");
+    expect(provider.research).toBeUndefined();
+    expect(provider.searchModels).toBeUndefined();
   });
 });

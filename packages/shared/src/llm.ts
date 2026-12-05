@@ -20,8 +20,17 @@ export type BasePrompt = z.infer<typeof BasePromptSchema>;
 
 export const FragmentSchema = z.string().max(FRAGMENT_MAX_CHARS);
 
-export const LlmProviderNameSchema = z.enum(["ollama", "gemini", "openai"]);
+export const LlmProviderNameSchema = z.enum([
+  "ollama",
+  "gemini",
+  "openai",
+  "deepseek",
+  "anthropic",
+]);
 export type LlmProviderName = z.infer<typeof LlmProviderNameSchema>;
+
+/** The providers whose models also answer with web search, announced as `llm:<provider>:<model>:search`. */
+export const SEARCHING_PROVIDERS: ReadonlySet<LlmProviderName> = new Set(["deepseek", "anthropic"]);
 
 export const LlmTaskSettingSchema = z.object({
   provider: LlmProviderNameSchema,
@@ -110,11 +119,19 @@ export function modelRequirement(provider: LlmProviderName, model: string): Capa
 
 /** The capability a research job on this model requires: the model's own plus `:search`; null when the name is invalid or the provider offers no search. */
 export function researchRequirement(setting: ResearchModelSetting): Capability | null {
-  if (setting.provider !== "openai") return null;
+  if (!SEARCHING_PROVIDERS.has(setting.provider)) return null;
   const capability = modelRequirement(setting.provider, setting.model);
   if (capability === null) return null;
   const searching = `${capability}:search`;
   return CapabilitySchema.safeParse(searching).success ? searching : null;
+}
+
+/** The model traits run on: the research model, null when research is off. */
+export function traitsModel(
+  settings: Pick<LlmSettings, "research">,
+): { provider: LlmProviderName; model: string } | null {
+  const { research } = settings;
+  return research === null ? null : { provider: research.provider, model: research.model };
 }
 
 /** A model a live worker session offers; `search` when one also offers it with web search. */

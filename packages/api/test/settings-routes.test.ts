@@ -223,7 +223,7 @@ describe("settings routes", () => {
 
   test("the research model is set and cleared through the LLM settings", async () => {
     expect((await llm()).research).toBeNull();
-    const research = { provider: "openai" as const, model: "deepseek-flash" };
+    const research = { provider: "deepseek" as const, model: "deepseek-flash" };
     const saved = await send("PUT", "/settings/llm", { research });
     expect(saved.status).toBe(200);
     expect(((await saved.json()) as ResolvedLlmSettings).research).toEqual(research);
@@ -234,7 +234,7 @@ describe("settings routes", () => {
     expect((await llm()).research).toBeNull();
 
     const bad = await send("PUT", "/settings/llm", {
-      research: { provider: "openai", model: "" },
+      research: { provider: "deepseek", model: "" },
     });
     expect(bad.status).toBe(400);
     const body = (await bad.json()) as { error: unknown; issues: { path: string[] }[] };
@@ -250,6 +250,23 @@ describe("settings routes", () => {
       expect(((await refused.json()) as { error: string }).error).toBe("invalid_model");
     }
     expect((await llm()).research).toBeNull();
+  });
+
+  test("an Anthropic or DeepSeek research model is saved; an OpenAI-compatible one is refused with invalid_model", async () => {
+    for (const research of [
+      { provider: "anthropic" as const, model: "claude-sonnet-5-5" },
+      { provider: "deepseek" as const, model: "deepseek-flash" },
+    ]) {
+      const saved = await send("PUT", "/settings/llm", { research });
+      expect(saved.status).toBe(200);
+      expect((await llm()).research).toEqual(research);
+    }
+    const refused = await send("PUT", "/settings/llm", {
+      research: { provider: "openai", model: "deepseek-flash" },
+    });
+    expect(refused.status).toBe(400);
+    expect(((await refused.json()) as { error: string }).error).toBe("invalid_model");
+    expect((await llm()).research).toEqual({ provider: "deepseek", model: "deepseek-flash" });
   });
 
   test("an OpenAI-compatible or Ollama remote facts model is saved and read back", async () => {
@@ -407,11 +424,29 @@ describe("settings routes", () => {
 
   test("offered models fold the search capability into a flag", async () => {
     const live = (await createWorkerToken(db, "live")).id;
-    await sessionFor(db, live, ["llm:openai:deepseek-flash", "llm:openai:deepseek-flash:search"]);
+    await sessionFor(db, live, [
+      "llm:deepseek:deepseek-flash",
+      "llm:deepseek:deepseek-flash:search",
+    ]);
 
     const res = await send("GET", "/settings/llm/models");
     expect(await res.json()).toEqual([
-      { provider: "openai", model: "deepseek-flash", search: true },
+      { provider: "deepseek", model: "deepseek-flash", search: true },
+    ]);
+  });
+
+  test("deepseek and anthropic search capabilities fold into the flag", async () => {
+    const live = (await createWorkerToken(db, "live")).id;
+    await sessionFor(db, live, [
+      "llm:anthropic:claude-sonnet-5-5",
+      "llm:anthropic:claude-sonnet-5-5:search",
+    ]);
+    await sessionFor(db, live, ["llm:deepseek:deepseek-flash:search"]);
+
+    const res = await send("GET", "/settings/llm/models");
+    expect(await res.json()).toEqual([
+      { provider: "anthropic", model: "claude-sonnet-5-5", search: true },
+      { provider: "deepseek", model: "deepseek-flash", search: true },
     ]);
   });
 

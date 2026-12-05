@@ -8,7 +8,7 @@ import {
 } from "@willy/shared";
 import { createCooldowns } from "../src/cooldowns";
 import { createGeminiLimiter, geminiProvider } from "../src/llm/gemini";
-import { createOpenAiLimiter, openaiProvider } from "../src/llm/openai";
+import { createOpenAiLimiter, deepseekProvider, openaiProvider } from "../src/llm/openai";
 import { createLimiter, nextLocalMidnight } from "../src/net/limits";
 import { createDeepSeekSearchLimiter, deepseekSearch } from "../src/search/deepseek";
 import { tavilySearch } from "../src/search/tavily";
@@ -192,14 +192,13 @@ describe("live providers (WILLY_LIVE_TESTS=1)", () => {
     150_000,
   );
 
-  test.skipIf(!live || !openaiKey)(
+  test.skipIf(!live || !deepseekToken)(
     "one DeepSeek research answers a cited brief",
     async () => {
-      const provider = openaiProvider({
-        baseUrl: openaiBaseUrl,
-        apiKey: openaiKey ?? "",
+      const provider = deepseekProvider({
+        apiKey: deepseekToken ?? "",
         cooldowns: createCooldowns(),
-        limiter: createOpenAiLimiter({ rpm: null, rpd: 2 }),
+        limiter: createOpenAiLimiter({ rpm: null, rpd: 2 }, undefined, "llm:deepseek"),
       });
       try {
         const answer = await provider.research?.({
@@ -216,7 +215,7 @@ describe("live providers (WILLY_LIVE_TESTS=1)", () => {
         const cited = [...(answer?.text ?? "").matchAll(/\[w(\d+)\]/g)].map((m) => Number(m[1]));
         for (const n of cited) expect(sources.map((s) => s.n)).toContain(n);
       } catch (err) {
-        expect(String((err as Error).message)).not.toContain(openaiKey ?? "");
+        expect(String((err as Error).message)).not.toContain(deepseekToken ?? "");
         throw err;
       }
     },

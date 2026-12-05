@@ -1,5 +1,5 @@
 // Fits each judged case on one provider: `--arm baseline` or `--arm researched` write their fits, `--arm report` compares them.
-// Usage: --arm baseline|researched|report --out <dir> [--provider openai|ollama] [--model <m>] [--research-model <m>]
+// Usage: --arm baseline|researched|report --out <dir> [--provider deepseek|openai|ollama] [--model <m>] [--research-model <m>]
 // Research and traits run on the same model as the fits (--model); --research-model defaults to --model.
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -18,11 +18,8 @@ import {
   fitResearchedCase,
   type JudgedCase,
   type JudgeVerdict,
+  judgedProvider,
 } from "../../packages/worker/src/bakeoff/judged";
-import { createCooldowns } from "../../packages/worker/src/cooldowns";
-import { DEFAULT_OLLAMA_URL, ollamaProvider } from "../../packages/worker/src/llm/ollama";
-import { createOpenAiLimiter, openaiProvider } from "../../packages/worker/src/llm/openai";
-import type { LlmProvider } from "../../packages/worker/src/llm/provider";
 import { parse } from "./args";
 
 const { out, values } = parse(["arm", "provider", "model", "research-model"], ["arm"]);
@@ -31,9 +28,7 @@ if (arm !== "baseline" && arm !== "researched" && arm !== "report")
   throw new Error(
     "--arm is baseline, researched or report; research and traits run on the same model as the fits (--model)",
   );
-const providerName = values.provider ?? "openai";
-if (providerName !== "openai" && providerName !== "ollama")
-  throw new Error("--provider is openai or ollama");
+const providerName = values.provider ?? "deepseek";
 const model = values.model ?? "deepseek-flash";
 const researchModel = values["research-model"] ?? model;
 const dir = ".scratch/m6/bakeoff/judge";
@@ -46,27 +41,8 @@ if (arm === "report") {
   await runArm(arm);
 }
 
-function createProvider(): LlmProvider {
-  if (providerName === "ollama") {
-    return ollamaProvider({
-      baseUrl: process.env.WILLY_OLLAMA_URL ?? DEFAULT_OLLAMA_URL,
-      keepAlive: "10m",
-    });
-  }
-  const baseUrl = process.env.WILLY_OPENAI_BASE_URL?.trim();
-  const apiKey = process.env.WILLY_OPENAI_API_TOKEN?.trim();
-  if (!baseUrl) throw new Error("WILLY_OPENAI_BASE_URL is required");
-  if (!apiKey) throw new Error("WILLY_OPENAI_API_TOKEN is required");
-  return openaiProvider({
-    baseUrl,
-    apiKey,
-    limiter: createOpenAiLimiter({ rpm: null, rpd: null }),
-    cooldowns: createCooldowns(),
-  });
-}
-
 async function runArm(which: "baseline" | "researched") {
-  const provider = createProvider();
+  const provider = judgedProvider(providerName, process.env);
   const files = readdirSync(dir)
     .filter((f) => /^case-\d+\.json$/.test(f))
     .sort();

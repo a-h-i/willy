@@ -6,16 +6,13 @@ import { createLimiter, type Limiter, nextMidnightUtc } from "../net/limits";
 import { CapabilityUnavailable, QuotaExhausted } from "../quota";
 import { LlmOutputError, type LlmProvider, type ResearchAnswer } from "./provider";
 
-const QUOTA: Capability = "llm:openai";
+const DEEPSEEK_URL = "https://api.deepseek.com";
+const DEEPSEEK_SEARCH_MODELS: readonly string[] = ["deepseek-flash"];
 const TIMEOUT_MS = 300_000;
 const MAX_ERROR_TEXT = 200;
 const RESEARCH_MAX_TOKENS = 16_000;
 const RESEARCH_ATTEMPTS = 4;
 
-/** The models of each host that search the web with `deepseek_web_search`. */
-export const SEARCH_MODELS: Record<string, readonly string[]> = {
-  "api.deepseek.com": ["deepseek-flash"],
-};
 const JSON_INSTRUCTION = "Answer with one JSON object that matches this JSON Schema:";
 const FENCE = /^```(?:json)?\s*\n([\s\S]*?)\n?```$/;
 
@@ -84,13 +81,14 @@ function addUsage(a: ResearchUsage, b: ResearchUsage): ResearchUsage {
 
 const ModelsSchema = z.object({ data: z.array(z.object({ id: z.string() })) });
 
-/** The worker's OpenAI-compatible limiter, its day ending at midnight UTC. */
+/** The worker's limiter for an OpenAI-compatible provider's quota, its day ending at midnight UTC. */
 export function createOpenAiLimiter(
   limits: { rpm: number | null; rpd: number | null },
   now?: () => Date,
+  capability: Capability = "llm:openai",
 ): Limiter {
   return createLimiter({
-    capability: QUOTA,
+    capability,
     rpm: limits.rpm,
     rpd: limits.rpd,
     resetAt: nextMidnightUtc,
@@ -110,8 +108,30 @@ function retryAfterHeader(header: string | null, now: Date): Date | undefined {
 /** The JSON text of an answer, without one surrounding code fence. */
 const unfenced = (text: string) => FENCE.exec(text.trim())?.[1] ?? text;
 
-/** The OpenAI-compatible provider: `generateJson` in JSON mode, no tools; quota answers become `QuotaExhausted("llm:openai")`. */
+/** The OpenAI-compatible provider on any base URL: `generateJson` in JSON mode, no tools and no research; quota answers become `QuotaExhausted("llm:openai")`. */
 export function openaiProvider(deps: OpenAiDeps): LlmProvider {
+  return compatibleProvider(deps, { name: "openai", quota: "llm:openai" });
+}
+
+/** DeepSeek on its own API: `generateJson` in JSON mode, and research with `deepseek_web_search` on its search models; quota answers become `QuotaExhausted("llm:deepseek")`. */
+export function deepseekProvider(
+  deps: Omit<OpenAiDeps, "baseUrl"> & { baseUrl?: string },
+): LlmProvider {
+  return compatibleProvider(
+    { ...deps, baseUrl: deps.baseUrl ?? DEEPSEEK_URL },
+    { name: "deepseek", quota: "llm:deepseek", searchModels: DEEPSEEK_SEARCH_MODELS },
+  );
+}
+
+/** A provider speaking the OpenAI chat completions API under `name`, cooling `quota`, researching only when it has search models. */
+function compatibleProvider(
+  deps: OpenAiDeps,
+  {
+    name,
+    quota,
+    searchModels,
+  }: { name: string; quota: Capability; searchModels?: readonly string[] },
+): LlmProvider {
   const doFetch = deps.fetch ?? fetch;
   const now = deps.now ?? (() => new Date());
   const headers = { authorization: `Bearer ${deps.apiKey}` };
@@ -120,7 +140,7 @@ export function openaiProvider(deps: OpenAiDeps): LlmProvider {
     truncate(message.replaceAll(deps.apiKey, "[redacted]").toWellFormed(), MAX_ERROR_TEXT);
 
   const unsupported = async (): Promise<never> => {
-    throw new Error("openai: not supported");
+    throw new Error(`${name}: not supported`);
   };
 
   /** Throws for a failed response: quota, a rejected key, a missing model, or an ordinary error. */
@@ -128,33 +148,33 @@ export function openaiProvider(deps: OpenAiDeps): LlmProvider {
     const body = (await res.json().catch(() => null)) as ErrorBody | null;
     const message = typeof body?.error?.message === "string" ? body.error.message : "";
     const { status } = res;
-    if (status === 401 || status === 403) throw new QuotaExhausted(QUOTA, { rejectedKey: true });
+    if (status === 401 || status === 403) throw new QuotaExhausted(quota, { rejectedKey: true });
     if (status === 429) {
-      throw new QuotaExhausted(QUOTA, {
+      throw new QuotaExhausted(quota, {
         retryAfter: retryAfterHeader(res.headers.get("Retry-After"), now()),
       });
     }
     if (status === 402) {
-      throw new QuotaExhausted(QUOTA, message ? { reason: redacted(message) } : {});
+      throw new QuotaExhausted(quota, message ? { reason: redacted(message) } : {});
     }
     if (status === 502 || status === 503 || status === 504) {
-      throw new QuotaExhausted(QUOTA);
+      throw new QuotaExhausted(quota);
     }
     const code = body?.error?.code;
     if (
       status === 404 ||
       (status === 400 && (code === "model_not_found" || MODEL_MISSING.test(message)))
     ) {
-      throw new CapabilityUnavailable(`llm:openai:${model}`, "model not found");
+      throw new CapabilityUnavailable(`llm:${name}:${model}`, "model not found");
     }
-    throw new Error(`openai answered ${status}${message ? `: ${redacted(message)}` : ""}`);
+    throw new Error(`${name} answered ${status}${message ? `: ${redacted(message)}` : ""}`);
   };
 
   /** One chat completion; a blank answer that stopped normally is flagged so the caller may ask again. */
   const complete = async (
     req: Parameters<LlmProvider["generateJson"]>[0],
   ): Promise<{ text: string; blank: boolean }> => {
-    if (deps.cooldowns.isCooling(QUOTA)) throw new QuotaExhausted(QUOTA);
+    if (deps.cooldowns.isCooling(quota)) throw new QuotaExhausted(quota);
     await deps.limiter.acquire(req.signal);
     let res: Response;
     let body: { choices?: { message?: { content?: unknown }; finish_reason?: unknown }[] };
@@ -186,11 +206,11 @@ export function openaiProvider(deps: OpenAiDeps): LlmProvider {
     } catch (err) {
       if (req.signal.aborted || err instanceof QuotaExhausted) throw err;
       if (err instanceof DOMException && ["TimeoutError", "AbortError"].includes(err.name)) {
-        throw new QuotaExhausted(QUOTA);
+        throw new QuotaExhausted(quota);
       }
       throw err;
     }
-    deps.cooldowns.succeeded(QUOTA);
+    deps.cooldowns.succeeded(quota);
     const choice = body.choices?.[0];
     const text = choice?.message?.content;
     if (typeof text !== "string") throw new LlmOutputError("model answered with no text");
@@ -201,7 +221,7 @@ export function openaiProvider(deps: OpenAiDeps): LlmProvider {
   const researchOnce = async (
     req: Parameters<NonNullable<LlmProvider["research"]>>[0],
   ): Promise<{ text: string; annotations: unknown[]; usage: ResearchUsage }> => {
-    if (deps.cooldowns.isCooling(QUOTA)) throw new QuotaExhausted(QUOTA);
+    if (deps.cooldowns.isCooling(quota)) throw new QuotaExhausted(quota);
     await deps.limiter.acquire(req.signal);
     let body: ResearchBody;
     try {
@@ -225,7 +245,7 @@ export function openaiProvider(deps: OpenAiDeps): LlmProvider {
       if (res.status >= 500) {
         const detail = ((await res.text().catch(() => "")) || "").trim();
         throw new Error(
-          `openai research answered ${res.status}${detail ? `: ${redacted(detail)}` : ""}`,
+          `${name} research answered ${res.status}${detail ? `: ${redacted(detail)}` : ""}`,
         );
       }
       if (!res.ok) return await fail(res, req.model);
@@ -233,11 +253,11 @@ export function openaiProvider(deps: OpenAiDeps): LlmProvider {
     } catch (err) {
       if (req.signal.aborted) throw err;
       if (err instanceof DOMException && ["TimeoutError", "AbortError"].includes(err.name)) {
-        throw new Error("openai research timed out");
+        throw new Error(`${name} research timed out`);
       }
       throw err;
     }
-    deps.cooldowns.succeeded(QUOTA);
+    deps.cooldowns.succeeded(quota);
     const message = body.choices?.[0]?.message;
     return {
       text: typeof message?.content === "string" ? message.content : "",
@@ -246,10 +266,9 @@ export function openaiProvider(deps: OpenAiDeps): LlmProvider {
     };
   };
 
-  const hostModels = SEARCH_MODELS[new URL(deps.baseUrl).hostname];
-  const searching: Pick<LlmProvider, "research" | "searchModels"> = hostModels
+  const searching: Pick<LlmProvider, "research" | "searchModels"> = searchModels
     ? {
-        searchModels: (listed) => hostModels.filter((m) => listed.includes(m)),
+        searchModels: (listed) => searchModels.filter((m) => listed.includes(m)),
         async research(req): Promise<ResearchAnswer> {
           const started = performance.now();
           let usage: ResearchUsage | undefined;
@@ -270,15 +289,15 @@ export function openaiProvider(deps: OpenAiDeps): LlmProvider {
     : {};
 
   return {
-    name: "openai",
+    name,
     ...searching,
 
     async listModels(signal) {
       const res = await doFetch(`${deps.baseUrl}/models`, { headers, signal, redirect: "error" });
       if (res.status === 401 || res.status === 403) {
-        throw new QuotaExhausted(QUOTA, { rejectedKey: true });
+        throw new QuotaExhausted(quota, { rejectedKey: true });
       }
-      if (!res.ok) throw new Error(`openai answered ${res.status} listing models`);
+      if (!res.ok) throw new Error(`${name} answered ${res.status} listing models`);
       return ModelsSchema.parse(await res.json()).data.map((m) => m.id);
     },
 

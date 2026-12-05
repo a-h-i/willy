@@ -52,6 +52,8 @@ const PROVIDER_LABELS: Record<LlmProviderName, string> = {
   ollama: "Ollama",
   gemini: "Gemini",
   openai: "OpenAI-compatible",
+  deepseek: "DeepSeek",
+  anthropic: "Anthropic",
 };
 
 function useOfferedModels() {

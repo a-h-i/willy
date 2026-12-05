@@ -76,7 +76,11 @@ describe("the web_search step", () => {
     expect(server.seen).toHaveLength(1);
   });
   describe("with DeepSeek", () => {
-    const deepseek = { token: "sk-test", rpm: null, rpd: null };
+    const deepseek = {
+      token: "sk-test",
+      search: { rpm: null, rpd: null },
+      models: { rpm: null, rpd: null },
+    };
     const tavily = { token: "tvly-test", rpm: null, rpd: null };
     const deepseekHit = {
       results: [{ url: "https://news.example/d", title: "D", summary: "s", rerank_score: 1 }],
@@ -188,7 +192,10 @@ describe("the web_search step", () => {
 
     test("once DeepSeek's rpd is used the job runs on Tavily", async () => {
       const server = bothServer(() => Response.json(deepseekHit));
-      const handler = handlerOf(server, { deepseek: { ...deepseek, rpd: 1 }, tavily });
+      const handler = handlerOf(server, {
+        deepseek: { ...deepseek, search: { rpm: null, rpd: 1 } },
+        tavily,
+      });
 
       const first = await handler?.(payload, ctx);
       const second = await handler?.(payload, ctx);

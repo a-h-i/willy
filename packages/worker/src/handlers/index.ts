@@ -46,7 +46,7 @@ export const handlers: Handlers = {
   cloud_ranges: cloudRanges,
 };
 
-/** Handlers of the flow steps, which report quota through the worker's cooldowns; `web_search` only with a DeepSeek or Tavily token, `llm_extract` and `traits` only with model providers, `research` only with an OpenAI provider that can research, `embed_texts` only with the embed option. */
+/** Handlers of the flow steps, which report quota through the worker's cooldowns; `web_search` only with a DeepSeek or Tavily token, `llm_extract` and `traits` only with model providers, `research` only with a provider that can research, `embed_texts` only with the embed option. */
 export function withSteps(
   handlers: Handlers,
   deps: {
@@ -72,7 +72,7 @@ export function withSteps(
           deepseekSearcher({
             token: deepseek.token,
             fetch: deps.fetch ?? fetch,
-            limiter: createDeepSeekSearchLimiter(deepseek),
+            limiter: createDeepSeekSearchLimiter(deepseek.search),
             cooldowns: deps.cooldowns,
           }),
         ]
@@ -103,7 +103,9 @@ export function withSteps(
     steps.llm_extract = createLlmExtract(deps.providers);
     steps.traits = createTraits(deps.providers);
   }
-  if (deps.providers?.openai?.research) steps.research = createResearch(deps.providers);
+  if (deps.providers && Object.values(deps.providers).some((p) => p.research)) {
+    steps.research = createResearch(deps.providers);
+  }
   return steps;
 }
 

@@ -463,7 +463,7 @@ describe("prospects refresh: research", () => {
     await db.insert(companyResearch).values({
       companyId: howard.id,
       status: "done",
-      provider: "openai",
+      provider: "deepseek",
       model: "deepseek-flash",
       brief: "## Company\nHoward.",
       createdAt: at(-HOUR_MS),
@@ -480,9 +480,9 @@ describe("prospects refresh: research", () => {
     expect((await refreshProspects(db, t, opts(["research"]))).research).toBeUndefined();
     expect(await jobsOf(["research"])).toHaveLength(0);
 
-    await putLlmSettings(db, { research: { provider: "openai", model: "deepseek-flash" } }, t);
+    await putLlmSettings(db, { research: { provider: "deepseek", model: "deepseek-flash" } }, t);
     const workerId = (await createWorkerToken(db, "w1")).id;
-    await sessionFor(db, workerId, ["llm:openai:deepseek-flash:search"], { now: t });
+    await sessionFor(db, workerId, ["llm:deepseek:deepseek-flash:search"], { now: t });
 
     const dry = await refreshProspects(db, t, opts(["research"], { dryRun: true }));
     expect(dry.research).toEqual({ ...NONE, queued: 1 });
@@ -500,7 +500,7 @@ describe("prospects refresh: research", () => {
     const loman = await leadIn("loman.example");
     await db.insert(flowRuns).values({ companyId: loman.id, startedAt: at(-5 * HOUR_MS) });
     await passRules(loman.id);
-    const model = { provider: "openai", model: "deepseek-flash" } as const;
+    const model = { provider: "deepseek", model: "deepseek-flash" } as const;
     await putLlmSettings(db, { research: model }, at(-6 * HOUR_MS));
     await db.transaction((tx) => queueResearch(tx, loman, model, at(-4 * HOUR_MS), 0));
     await db
@@ -508,7 +508,7 @@ describe("prospects refresh: research", () => {
       .set({ status: "failed", lastError: "boom", updatedAt: at(-HOUR_MS) })
       .where(eq(jobs.type, "research"));
     const workerId = (await createWorkerToken(db, "w1")).id;
-    await sessionFor(db, workerId, ["llm:openai:deepseek-flash:search"], { now: t });
+    await sessionFor(db, workerId, ["llm:deepseek:deepseek-flash:search"], { now: t });
 
     const out = await refreshProspects(db, t, opts(["research"]));
 

@@ -12,8 +12,45 @@ import {
   traitSignals,
   traitsPrompt,
 } from "@willy/shared";
+import { createCooldowns } from "../cooldowns";
+import { DEFAULT_OLLAMA_URL, ollamaProvider } from "../llm/ollama";
+import { createOpenAiLimiter, deepseekProvider, openaiProvider } from "../llm/openai";
 import type { LlmProvider, ResearchAnswer } from "../llm/provider";
 import { runFitCase } from "./fit";
+
+/** The provider the judged bake-off runs on: `deepseek` unless named, keyed from the environment. */
+export function judgedProvider(
+  name: string | undefined,
+  env: Record<string, string | undefined>,
+): LlmProvider {
+  const provider = name ?? "deepseek";
+  if (provider === "ollama") {
+    return ollamaProvider({
+      baseUrl: env.WILLY_OLLAMA_URL ?? DEFAULT_OLLAMA_URL,
+      keepAlive: "10m",
+    });
+  }
+  if (provider === "deepseek") {
+    const apiKey = env.WILLY_DEEPSEEK_API_TOKEN?.trim();
+    if (!apiKey) throw new Error("WILLY_DEEPSEEK_API_TOKEN is required");
+    return deepseekProvider({
+      apiKey,
+      limiter: createOpenAiLimiter({ rpm: null, rpd: null }, undefined, "llm:deepseek"),
+      cooldowns: createCooldowns(),
+    });
+  }
+  if (provider !== "openai") throw new Error("--provider is deepseek, openai or ollama");
+  const baseUrl = env.WILLY_OPENAI_BASE_URL?.trim();
+  const apiKey = env.WILLY_OPENAI_API_TOKEN?.trim();
+  if (!baseUrl) throw new Error("WILLY_OPENAI_BASE_URL is required");
+  if (!apiKey) throw new Error("WILLY_OPENAI_API_TOKEN is required");
+  return openaiProvider({
+    baseUrl,
+    apiKey,
+    limiter: createOpenAiLimiter({ rpm: null, rpd: null }),
+    cooldowns: createCooldowns(),
+  });
+}
 
 export interface JudgedCase {
   case: string;

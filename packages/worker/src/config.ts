@@ -8,7 +8,17 @@ export interface TavilyConfig {
   rpd: number | null;
 }
 
-export type DeepSeekConfig = TavilyConfig;
+export interface RateLimits {
+  rpm: number | null;
+  rpd: number | null;
+}
+
+/** One DeepSeek key: its web search limits and its models' limits. */
+export interface DeepSeekConfig {
+  token: string;
+  search: RateLimits;
+  models: RateLimits;
+}
 
 export type GeminiConfig = TavilyConfig;
 
@@ -60,8 +70,11 @@ function deepseekOf(env: Env): DeepSeekConfig | null {
   if (!token) return null;
   return {
     token,
-    rpm: limitOf(env, "WILLY_DEEPSEEK_SEARCH_RPM"),
-    rpd: limitOf(env, "WILLY_DEEPSEEK_SEARCH_RPD"),
+    search: {
+      rpm: limitOf(env, "WILLY_DEEPSEEK_SEARCH_RPM"),
+      rpd: limitOf(env, "WILLY_DEEPSEEK_SEARCH_RPD"),
+    },
+    models: { rpm: limitOf(env, "WILLY_DEEPSEEK_RPM"), rpd: limitOf(env, "WILLY_DEEPSEEK_RPD") },
   };
 }
 
@@ -130,4 +143,18 @@ export function loadConfig(env: Env = process.env): WorkerConfig {
     embed,
     cacheDir: env.WILLY_WORKER_CACHE_DIR?.trim() || cacheDirOf(env),
   };
+}
+
+/** What the worker warns about at start: an OpenAI-compatible base URL on DeepSeek's own host while no DeepSeek key is set. */
+export function configWarnings(config: WorkerConfig): string[] {
+  if (
+    config.deepseek !== null ||
+    config.openai === null ||
+    new URL(config.openai.baseUrl).hostname !== "api.deepseek.com"
+  ) {
+    return [];
+  }
+  return [
+    "WILLY_OPENAI_BASE_URL is DeepSeek's API: set WILLY_DEEPSEEK_API_TOKEN to the same key to offer DeepSeek models, research and search",
+  ];
 }

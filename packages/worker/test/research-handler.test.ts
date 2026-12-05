@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { JOBS, type ResearchPayload } from "@willy/shared";
+import { createCooldowns } from "../src/cooldowns";
+import { withSteps } from "../src/handlers";
 import { createResearch } from "../src/handlers/research";
+import { ollamaProvider } from "../src/llm/ollama";
+import { createOpenAiLimiter, deepseekProvider } from "../src/llm/openai";
 import type { LlmProvider, ResearchAnswer, ResearchRequest } from "../src/llm/provider";
 
 const payload: ResearchPayload = {
@@ -50,5 +54,56 @@ describe("research handler", () => {
     expect(requests).toMatchObject([
       { model: "deepseek-flash", system: "Describe the company.", prompt: "Company: Loman" },
     ]);
+  });
+
+  test("a worker whose only researching provider is deepseek handles research jobs", async () => {
+    const seen: { url: string; body: { model?: string; tools?: unknown } }[] = [];
+    const server = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        seen.push({
+          url: new URL(req.url).pathname,
+          body: (await req.json()) as { model?: string; tools?: unknown },
+        });
+        return Response.json({
+          choices: [{ message: { content: "Loman sells [About](https://loman.example/about)." } }],
+          usage: { prompt_tokens: 10, completion_tokens: 5 },
+        });
+      },
+    });
+    try {
+      const cooldowns = createCooldowns();
+      const deepseek = deepseekProvider({
+        baseUrl: `http://127.0.0.1:${server.port}`,
+        apiKey: "k",
+        limiter: createOpenAiLimiter({ rpm: null, rpd: null }, undefined, "llm:deepseek"),
+        cooldowns,
+      });
+      const steps = withSteps(
+        {},
+        {
+          cooldowns,
+          providers: { ollama: ollamaProvider({ baseUrl: "http://127.0.0.1:1" }), deepseek },
+        },
+      );
+      expect(steps.research).toBeDefined();
+
+      const result = await steps.research?.(
+        { ...payload, model: { provider: "deepseek", model: "deepseek-flash" } },
+        { signal: new AbortController().signal, log: () => {} },
+      );
+
+      expect(JOBS.research.result.parse(result).sources[0]?.url).toBe(
+        "https://loman.example/about",
+      );
+      expect(seen).toMatchObject([
+        {
+          url: "/chat/completions",
+          body: { model: "deepseek-flash", tools: [{ type: "deepseek_web_search" }] },
+        },
+      ]);
+    } finally {
+      server.stop(true);
+    }
   });
 });
