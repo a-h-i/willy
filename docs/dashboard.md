@@ -11,7 +11,7 @@
 | **Offer**    | Your Services and their rules: unactivated services, activated services, and a Show inactive switch for deactivated ones                                                                                    |
 | **Settings** | Sources (including the always-present Manual source), Ranking and LLM, Account and team, and Worker tokens (create a token for a worker here, revoke it, and pass it to the worker as `WILLY_WORKER_TOKEN`) |
 
-Settings, Ranking and LLM also has a Research model, chosen from the models a connected worker offers with web search (on `api.deepseek.com`, `deepseek-flash`); it starts on "None (research off)".
+Settings, Ranking and LLM has one select per task over every model a connected worker offers, labelled model and provider. Remote facts model and Research model have None, which turns them off (research off also stops traits). Research lists only models offered with web search (on `api.deepseek.com`, `deepseek-flash`). A saved model no worker offers stays selected, marked "not offered right now".
 
 A Ready row, a board card and a fit card show a Not researched tag when the fit was made while research was waiting, failed or skipped; with research off none carries it. A fit's web citations open on the Lead page to the cited text and the source.
 
