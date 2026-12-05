@@ -215,7 +215,7 @@ Then:
 - `httpx`, `dnsx` and `subfinder` (ProjectDiscovery);
 - `uv`, for `tools/trafilatura`, a small Python project behind the `willy-trafilatura` launcher in `tools/bin` (on `PATH` through mise).
 
-At start the worker checks which of them run and offers `tool:<name>` for each, `cred:github` when `WILLY_GITHUB_TOKEN` is set, and `net`. A step whose tool is missing on the worker stays queued until a worker that has it claims it.
+At start the worker checks which of them run and offers `tool:<name>` for each, `cred:github` when `WILLY_GITHUB_TOKEN` is set, and `net`. A step whose tool is missing on the worker stays queued until a worker that has it claims it. A GitHub rate limit pauses `cred:github` on that worker until GitHub's reset, and a rejected token pauses it the same way.
 
 ## End-of-life data
 

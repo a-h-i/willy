@@ -3,6 +3,7 @@ import { siteOf } from "@willy/shared/site";
 import { z } from "zod";
 import { politeFetch } from "../../net/http";
 import type { FetchCtx } from "../../net/web";
+import { QuotaExhausted } from "../../quota";
 import type { ToolCtx } from "../../tools/ctx";
 import { nameGuesses, stamper } from "./common";
 
@@ -49,7 +50,18 @@ const infraKind = (entry: { name: string; type?: string | null }): InfraKind | u
   return name.endsWith(".tf") ? "terraform" : FILE_KINDS[name];
 };
 
-class RateLimited extends Error {}
+const QUOTA = "cred:github";
+
+/** When GitHub allows requests again: `retry-after` seconds, else `x-ratelimit-reset` epoch seconds. */
+function retryAfterOf(headers: Headers): Date | undefined {
+  const wait = Number(headers.get("retry-after"));
+  if (headers.has("retry-after") && Number.isFinite(wait))
+    return new Date(Date.now() + wait * 1000);
+  const reset = Number(headers.get("x-ratelimit-reset"));
+  return headers.has("x-ratelimit-reset") && Number.isFinite(reset)
+    ? new Date(reset * 1000)
+    : undefined;
+}
 
 const LOGIN = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
 
@@ -110,7 +122,14 @@ export async function enrichGithub(
     const limited =
       (res.status === 403 || res.status === 429) &&
       (res.headers.get("x-ratelimit-remaining") === "0" || res.headers.has("retry-after"));
-    if (limited) throw new RateLimited(`GitHub rate limit hit on ${path}`);
+    if (limited) {
+      await res.body?.cancel().catch(() => {});
+      throw new QuotaExhausted(QUOTA, { retryAfter: retryAfterOf(res.headers) });
+    }
+    if (res.status === 401) {
+      await res.body?.cancel().catch(() => {});
+      throw new QuotaExhausted(QUOTA, { rejectedKey: true });
+    }
     if (!res.ok) await res.body?.cancel().catch(() => {});
     if (res.status === 404) return undefined;
     if (!res.ok) throw new Error(`GET ${path} failed with HTTP ${res.status}`);
@@ -146,7 +165,7 @@ export async function enrichGithub(
           (await get(`/repos/${org.data.login}/${repo.name}/contents/`)) ?? [],
         );
       } catch (err) {
-        if (err instanceof RateLimited) throw err;
+        if (err instanceof QuotaExhausted) throw err;
         ctx.signal.throwIfAborted();
         ctx.log(`contents of ${repo.name} skipped: ${err instanceof Error ? err.message : err}`);
         continue;

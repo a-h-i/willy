@@ -4,6 +4,7 @@ import { parseRobots, ruleAllows } from "../src/net/robots";
 import { enrichGithub } from "../src/plugins/enrich/github";
 import { enrichJobs } from "../src/plugins/enrich/jobs";
 import { enrichPages, siteMetaOf } from "../src/plugins/enrich/pages";
+import { QuotaExhausted } from "../src/quota";
 import type { ToolRunner } from "../src/tools/ctx";
 import { ctxOf, html, json, type Reply, router } from "./web-fakes";
 
@@ -896,16 +897,58 @@ describe("github", () => {
     expect(out.signals).toEqual([]);
   });
 
-  test("a rate-limit response fails the job without leaking the token", async () => {
-    const { fetch } = router({
-      [`${api}/orgs/acme-example-org`]: new Response("{}", {
-        status: 403,
-        headers: { "x-ratelimit-remaining": "0" },
-      }),
-    });
+  const limited = (status: number, headers: Record<string, string>) =>
+    router({ [`${api}/orgs/acme-example-org`]: new Response("{}", { status, headers }) }).fetch;
+
+  const quotaOf = async (fetch: typeof globalThis.fetch) => {
     const err = await enrichGithub(ghPayload, ctxOf(fetch, { env })).catch((e) => e);
+    expect(err).toBeInstanceOf(QuotaExhausted);
+    expect(err.capability).toBe("cred:github");
+    expect(err.message).not.toContain("test-token");
+    return err as QuotaExhausted;
+  };
+
+  test("a rate limit with retry-after pauses cred:github for those seconds", async () => {
+    const before = Date.now();
+    const err = await quotaOf(
+      limited(403, {
+        "x-ratelimit-remaining": "0",
+        "retry-after": "120",
+        "x-ratelimit-reset": "1",
+      }),
+    );
+    const at = err.opts.retryAfter?.getTime() ?? 0;
+    expect(at).toBeGreaterThanOrEqual(before + 120_000);
+    expect(at).toBeLessThanOrEqual(Date.now() + 120_000);
+  });
+
+  test("a rate limit with x-ratelimit-reset pauses cred:github until that epoch second", async () => {
+    const reset = Math.floor(Date.now() / 1000) + 600;
+    const err = await quotaOf(
+      limited(429, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(reset) }),
+    );
+    expect(err.opts.retryAfter).toEqual(new Date(reset * 1000));
+  });
+
+  test("a secondary limit with only retry-after pauses cred:github", async () => {
+    const err = await quotaOf(limited(403, { "retry-after": "60" }));
+    expect(err.opts.retryAfter).toBeInstanceOf(Date);
+  });
+
+  test("a rate limit with no time leaves the pause to the default backoff", async () => {
+    const err = await quotaOf(limited(403, { "x-ratelimit-remaining": "0" }));
+    expect(err.opts.retryAfter).toBeUndefined();
+  });
+
+  test("a 401 reports the key rejected", async () => {
+    const err = await quotaOf(limited(401, {}));
+    expect(err.opts.rejectedKey).toBe(true);
+  });
+
+  test("a plain 403 stays an ordinary failure", async () => {
+    const err = await enrichGithub(ghPayload, ctxOf(limited(403, {}), { env })).catch((e) => e);
     expect(err).toBeInstanceOf(Error);
-    expect(String(err.message)).not.toContain("test-token");
+    expect(err).not.toBeInstanceOf(QuotaExhausted);
   });
 });
 

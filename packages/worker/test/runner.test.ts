@@ -1187,6 +1187,23 @@ describe("quota cooldowns", () => {
     expect(await db.select().from(issues)).toEqual([]);
   });
 
+  test("a GitHub job whose handler throws QuotaExhausted is released without using an attempt", async () => {
+    await enqueue(db, "enrich_github", github);
+    const w = start(
+      { capabilities: ["net", "cred:github"], lanes: { ...LANE_DEFAULTS, metered_api: 1 } },
+      { handlers: { enrich_github: quota("cred:github") } },
+    );
+    const [job] = await until(released);
+    w.stop();
+    await w.done;
+    expect(job).toMatchObject({
+      status: "queued",
+      attempts: 0,
+      lastError: "released: cred:github quota exhausted",
+    });
+    expect(await db.select().from(issues)).toEqual([]);
+  });
+
   test("the capability is left out of the next claim while cooling", async () => {
     await enqueue(db, "ping", { message: "p" });
     const w = start(
