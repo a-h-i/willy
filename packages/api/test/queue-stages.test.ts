@@ -155,6 +155,17 @@ describe("queueStages", () => {
     ]);
   });
 
+  test("queued research and traits show as stages", async () => {
+    await job("research", { model: {} }, "queued", { flowNode: "research" });
+    await job("traits", { model: {} }, "queued", { flowNode: "traits" });
+
+    const { enrich } = (await queueStages(db)).stages;
+    expect(enrich.groups.map(({ label, waiting, running }) => [label, waiting, running])).toEqual([
+      ["Research", 1, 0],
+      ["Traits", 1, 0],
+    ]);
+  });
+
   test("groups with equal waiting counts are ordered by label", async () => {
     await job("enrich_jobs", { domain: "a.example" });
     await job("enrich_dns", { domain: "a.example" });

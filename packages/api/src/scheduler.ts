@@ -21,6 +21,7 @@ import { type EndedAttempt, enqueue, JobValidationError, reapExpired, type Tx } 
 import { sweepLeadRanks } from "./leads/rank-sweep";
 import { recordWorkerSessionsEnded, WorkerSessionEnd } from "./metrics";
 import { sweepSettledFits } from "./qualify/sweep";
+import { researchPass } from "./research/pass";
 import { recordResearchFailures } from "./research/store";
 import { sweepRules } from "./rules/sweep";
 import { SOURCE_RUN_PRIORITY } from "./sources/repo";
@@ -260,7 +261,7 @@ export interface SweepResult {
   researchFailed: number;
 }
 
-/** Runs the per-company sweeps that follow a tick (post and tender retention first), each company in its own transaction, then the issue retention, expired-session, attachment and unheld-embed sweeps, and records failed research. */
+/** Records failed research, then runs the per-company sweeps that follow a tick (post and tender retention first), each company in its own transaction, then the issue retention, expired-session, attachment and unheld-embed sweeps. */
 export async function runSweeps(
   db: Db,
   now: Date,
@@ -268,6 +269,7 @@ export async function runSweeps(
   opts: { storage?: ObjectStore | null; logger?: Logger } = {},
 ): Promise<SweepResult> {
   const logger = opts.logger ?? silentLogger;
+  const researchFailed = await recordResearchFailures(db, now);
   const postsDeleted = await sweepPosts(db, now, POSTS_SWEEP_COMPANIES, issues, logger);
   const tendersDeleted = await sweepTenders(db, now, TENDER_SWEEP_COMPANIES, issues, logger);
   const rulesEvaluated = await sweepRules(db, now, issues, undefined, logger);
@@ -277,7 +279,6 @@ export async function runSweeps(
   const sessionsDeleted = await sweepSessions(db, now);
   const purged = await sweepAttachments(db, opts.storage ?? null, now, issues);
   const embedsDeleted = await sweepUnheldEmbeds(db, now, logger);
-  const researchFailed = await recordResearchFailures(db, now);
   return {
     postsDeleted,
     tendersDeleted,
@@ -307,7 +308,10 @@ async function recordTick(issues: IssueRecorder, result: TickResult): Promise<vo
   }
 }
 
-/** Runs a tick and its sweeps now and then every interval, skipping a run while the previous one runs. */
+/** How often the scheduler runs the research pass. */
+export const RESEARCH_PASS_MS = 3_600_000;
+
+/** Runs a tick and its sweeps now and then every interval, and the research pass when an hour has passed since its last, skipping a run while the previous one runs. */
 export function startScheduler(
   db: Db,
   opts: {
@@ -326,6 +330,7 @@ export function startScheduler(
     storage = null,
   } = opts;
   let running = false;
+  let researchedAt: Date | null = null;
   const run = async () => {
     if (running) return;
     running = true;
@@ -350,6 +355,10 @@ export function startScheduler(
       }
       if (swept.attachmentsDeleted > 0) {
         logger.debug({ attachmentsDeleted: swept.attachmentsDeleted }, "attachment sweep");
+      }
+      if (researchedAt === null || at.getTime() - researchedAt.getTime() >= RESEARCH_PASS_MS) {
+        researchedAt = at;
+        await researchPass(db, at, undefined, { issues, logger });
       }
     } catch (err) {
       await issues.record({

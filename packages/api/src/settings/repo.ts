@@ -10,12 +10,14 @@ import {
   type RankingWeights,
   RankingWeightsSchema,
   type ResolvedLlmSettings,
+  researchRequirement,
 } from "@willy/shared";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { jobs, settings } from "../db/schema";
-import type { DbOrTx } from "../jobs/queue";
+import type { DbOrTx, Tx } from "../jobs/queue";
 import { touch } from "../live/touch";
+import { recordSkip } from "../research/store";
 import { offeredWithinDay } from "../workers/offered";
 
 const LLM_TASKS = "llmTasks";
@@ -108,6 +110,55 @@ export async function retargetFactsSteps(tx: DbOrTx, now: Date): Promise<void> {
   if (ended > 0) touch(tx, { kind: "pipelines" });
 }
 
+/** Queued jobs of the type whose requirements lack `capability`, or all of them when it is null. */
+const queuedOfType = (type: "research" | "traits", capability: string | null) =>
+  and(
+    eq(jobs.type, type),
+    eq(jobs.status, "queued"),
+    capability === null ? undefined : sql`NOT (${capability} = ANY(${jobs.requires}))`,
+  );
+
+/** Points queued research at the research model's search and queued traits at the model itself when a worker offered it within the last day; otherwise ends queued research as a `no_worker` skip, and with research off with no row, and ends queued traits. */
+export async function retargetResearch(tx: Tx, now: Date): Promise<void> {
+  const { research } = await getLlmSettings(tx);
+  const search = research && researchRequirement(research);
+  const plain = research && modelRequirement(research.provider, research.model);
+  let changed = 0;
+  if (research && search && plain && (await offeredWithinDay(tx, search, now))) {
+    for (const [type, capability] of [
+      ["research", search],
+      ["traits", plain],
+    ] as const) {
+      const rows = await tx
+        .update(jobs)
+        .set(retarget(capability, research))
+        .where(queuedOfType(type, capability))
+        .returning({ id: jobs.id });
+      changed += rows.length;
+    }
+  } else {
+    const end = { status: "done" as const, result: null, updatedAt: now };
+    const ended = await tx
+      .update(jobs)
+      .set(end)
+      .where(queuedOfType("research", null))
+      .returning({ companyId: jobs.companyId });
+    if (research) {
+      for (const { companyId } of ended) {
+        if (companyId !== null) await recordSkip(tx, companyId, "no_worker", research, now);
+      }
+    }
+    const traits = await tx
+      .update(jobs)
+      .set(end)
+      .where(queuedOfType("traits", null))
+      .returning({ id: jobs.id });
+    changed += ended.length + traits.length;
+    if (changed > 0) touch(tx, { kind: "pipelines" });
+  }
+  if (changed > 0) touch(tx, { kind: "queue" });
+}
+
 /** Merges the patch's top-level keys into the stored LLM settings under the row lock, keeping an unset facts model when qualify leaves Ollama; returns the result. */
 export async function putLlmSettings(
   db: DbOrTx,
@@ -131,6 +182,7 @@ export async function putLlmSettings(
     const merged = LlmSettingsSchema.parse({ ...stored, ...facts, ...patch });
     await write(tx, LLM_TASKS, merged);
     await retargetFactsSteps(tx, now);
+    await retargetResearch(tx, now);
     touch(tx, { kind: "settings" });
     return resolveLlm(merged);
   });

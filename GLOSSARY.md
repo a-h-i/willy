@@ -50,7 +50,7 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 - **Research model**: the optional model, offered by a worker with web search, chosen in Settings, Ranking and LLM; none by default.
 - **Post**: something the company or one of its leaders published in the last 12 months, or within the post retention when shorter (a blog item from the site's feeds), stored as a signal with its author's role: a known leader's role (`team` for a leader without one), `company` for an unsigned item on a company feed, else `unknown`.
 - **Post retention**: a post is deleted `postRetentionDays` (default 365) after it was published, or observed when it has no date, with its first-seen row, flag, fit citation, stored items and posts search pages; old step jobs keep their row but lose their payload and result.
-- **Research brief**: a model's cited description of a company, written with its own web search, in fixed sections with up to 20 numbered sources (`w1`…); the latest one is current for 30 days.
+- **Research brief**: a model's cited description of a company, written with its own web search, in fixed sections with up to 20 numbered sources (`w1`…); the latest one is current for 30 days. A prospect is researched once its facts settle, before its fits, unless every active service already disqualifies it on rules that read no trait.
 - **Web citation**: a fit's citation of a research brief's source (`w1`…), kept with its URL, title, cited sentence and when the brief was researched; it always holds and has no "wrong?".
 - **Search page**: a web search result about a company (title, snippet, text, score) stored beside its site pages as evidence; never a page on the company's own site.
 

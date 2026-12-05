@@ -163,9 +163,9 @@ Facts merge by precedence, best first: remote-model search, facts-model search, 
 
 ### Facts and fits
 
-- A company's fits wait for its facts steps, however long a step waits for a worker.
+- A company's fits wait for its facts steps, however long a step waits for a worker, and fits wait for research like facts: a queued or running research or traits step holds them ([When research runs](#when-research-runs)).
 - Once every core fact (team size, headquarters, founded) is found, queued facts steps no longer hold the fits.
-- System shows the waiting steps: Queue counts them under Enrich (Wikidata, Web search, Facts model), and Backlog counts the company as enriching, with an estimate of "waiting for a worker" when no facts step finished in the last 15 minutes.
+- System shows the waiting steps: Queue counts them under Enrich (Wikidata, Web search, Facts model, Research, Traits), and Backlog counts the company as enriching, with an estimate of "waiting for a worker" when no facts step finished in the last 15 minutes.
 - A failed facts step counts as finished, and the fit then reads that the team size is unknown.
 - A company whose site was never crawled still gets a facts run (search and Wikidata need only its name and domain).
 - A change in a company's facts marks its fits stale and a prospect is refitted; a lead you have contacted is left as it is.
@@ -183,6 +183,21 @@ A research step asks a model with its own web search (a worker offering `llm:ope
 - Each landed brief queues a traits step on the same model, without search and with its thinking off. It reads only the brief and its numbered sources, fenced as data (an oversized prompt has its source URLs cut, then its last sources dropped, then the brief's end cut), and answers the trait menu: per trait a value, the source numbers it rests on and a one-sentence reason. An answer of `unknown`, a value off the menu or one with no source from the brief's list is dropped; a reason over 300 characters is cut. A traits answer that is not valid JSON is asked once more, then the brief stands with no traits.
 - Accepted traits are signals of type `trait` on the `research` step, one per answer and one per compliance pressure, each with its reason as evidence and its source URLs. Traits read from an older brief than the current one are ignored, and the traits step is queued again for the current brief; until its traits land, the company keeps the traits it had.
 - A refresh changes signals only when a trait changes: a trait whose answer and sources are the same keeps its signal as it was, so the company's fits stay current; a changed, new or dropped trait rewrites the research signals and marks fits stale.
+
+#### When research runs
+
+With a Research model set (Settings, Ranking and LLM), each prospect is researched once its facts settle, before its fits.
+
+- A company is researched only once its facts run has settled (no facts step left waiting, enrichment quiet) and its rules have been evaluated on what the run found.
+
+- Research is due for a prospect when nothing of its research is queued or running and its latest attempt is: none (at once; a manual add in its first pass at first-pass priority); a brief past its 30 days; a failure at least a day old, at most three retries, after which it waits until the company's facts run again; a skip because no worker offered the model, once one does.
+- A prospect that every active service already disqualifies by a rule that reads no trait is skipped (recorded as skipped, disqualified) and its fits go ahead; it is researched once that stops being true. A disqualifying rule that reads a trait does not skip research, since traits read unknown before it.
+- When no worker offered the research model within the last day, the attempt is recorded as skipped, no worker, and the fits go ahead without research.
+- A company gets at most one skipped attempt a day.
+- The fits sweep queues the research of the companies it reaches and waits for it. An hourly research pass queues the rest (expired briefs, retries, skipped companies and prospects from before research) for up to 200 prospects, oldest latest attempt first, below new work (a manual add in its first pass at first-pass priority), and also queues the traits of a current brief whose traits never landed or failed a day ago (at most three retries).
+- The hourly pass ends research left unclaimed for 24 hours as skipped, no worker, and ends traits left unclaimed for 24 hours (the brief stays, without traits), so the fits go ahead. Research ended that way waits a day before it is queued again, and then no longer holds the fits.
+- Changing the Research model points queued research and traits at the new model when a worker offered it within the last day, and otherwise ends queued research as skipped, no worker, and queued traits; clearing it ends both without recording an attempt.
+- A service edit or activation does not research again; new pitches reach the next refresh.
 
 ### Posts steps
 
@@ -202,26 +217,27 @@ A research step asks a model with its own web search (a worker offering `llm:ope
 To refresh prospects (never a contacted, disqualified or do-not-contact lead):
 
 ```sh
-bun run prospects:refresh -- [--signals] [--facts] [--fits [--version <v>]] [--runs] [--contacts] [--all] [--limit <n>] [--dry-run]
+bun run prospects:refresh -- [--signals] [--facts] [--fits [--version <v>]] [--runs] [--contacts] [--research] [--all] [--limit <n>] [--dry-run]
 ```
 
-| Flag            | What it does for each prospect                                                                                                                                                                                        |
-| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--signals`     | What the lead page's Refresh signals does: enrichment runs again                                                                                                                                                      |
-| `--facts`       | Starts a new facts run now, with its facts and posts steps, for a company whose site was crawled; with `--signals`, the new crawl starts it                                                                           |
-| `--fits`        | Queues a fresh fit for each active service its rules pass (shown as "prospects refresh")                                                                                                                              |
-| `--version <v>` | With `--fits`: only where the current fit used another prompt version; the old fit stays current until the new one replaces it. While no Research model is set, a `qualify-v4` fit counts as current for `qualify-v5` |
-| `--runs`        | Starts a run for a company past its pages step that has none                                                                                                                                                          |
-| `--contacts`    | Merges contacts from leader facts for a company that has leader facts and no contact yet                                                                                                                              |
-| `--all`         | Every flow above                                                                                                                                                                                                      |
-| `--limit <n>`   | At most `n` companies per flow (default 200), best lead score first, then best rule score                                                                                                                             |
-| `--dry-run`     | Prints how many each flow would queue and queues nothing; each flow is counted alone, without the work the flows before it would queue                                                                                |
+| Flag            | What it does for each prospect                                                                                                                                                                                                                                                                                                           |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--signals`     | What the lead page's Refresh signals does: enrichment runs again                                                                                                                                                                                                                                                                         |
+| `--facts`       | Starts a new facts run now, with its facts and posts steps, for a company whose site was crawled; with `--signals`, the new crawl starts it                                                                                                                                                                                              |
+| `--fits`        | Queues a fresh fit for each active service its rules pass (shown as "prospects refresh")                                                                                                                                                                                                                                                 |
+| `--version <v>` | With `--fits`: only where the current fit used another prompt version; the old fit stays current until the new one replaces it. While no Research model is set, a `qualify-v4` fit counts as current for `qualify-v5`; while one is set, a company whose research or traits are queued, running or due is left for its research to refit |
+| `--runs`        | Starts a run for a company past its pages step that has none                                                                                                                                                                                                                                                                             |
+| `--contacts`    | Merges contacts from leader facts for a company that has leader facts and no contact yet                                                                                                                                                                                                                                                 |
+| `--research`    | Queues research for a prospect whose research is due ([When research runs](#when-research-runs)); with no Research model set it says research is off and queues nothing                                                                                                                                                                  |
+| `--all`         | Every flow above                                                                                                                                                                                                                                                                                                                         |
+| `--limit <n>`   | At most `n` companies per flow (default 200), best lead score first, then best rule score                                                                                                                                                                                                                                                |
+| `--dry-run`     | Prints how many each flow would queue and queues nothing; each flow is counted alone, without the work the flows before it would queue                                                                                                                                                                                                   |
 
 - At least one flow is needed; without one, or with `--version` and no `--fits`, the command prints its usage and exits 2.
 - Everything is queued below new companies' normal work. A manual add still in its first pass keeps Re-qualify's priority.
 - A company that already has the flow's work queued or running is skipped and counted as already queued.
 - `--facts` queues a web search for every company it refreshes (one search credit each, plus the founders' posts search when that switch is on) and remote-model reads; the run's 90 days start again.
-- A company whose enrichment or facts steps are still running, including ones this command just queued, gets its fits deferred: its current fits are marked stale and the fits sweep queues them once that work has landed, at the usual fit priority. So `--signals --fits`, `--facts --fits` and `--all` refit after the new evidence is in.
+- A company whose enrichment, facts or research steps are still running, including ones this command just queued, gets its fits deferred: its current fits are marked stale and the fits sweep queues them once that work has landed, at the usual fit priority. So `--signals --fits`, `--facts --fits` and `--all` refit after the new evidence is in.
 - It prints one line per flow with how many it queued, found already queued, deferred and skipped (and failed, when any did; a failure is also recorded as an Issue and makes the command exit 1).
 
 ### Bake-off scripts

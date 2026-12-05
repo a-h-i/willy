@@ -7,6 +7,7 @@ import { fail } from "../src/jobs/queue";
 import { ensureLead } from "../src/leads/lifecycle";
 import { queueResearch } from "../src/research/queue";
 import { pruneResearch, recordResearchFailures } from "../src/research/store";
+import { putLlmSettings } from "../src/settings/repo";
 import { createWorkerToken } from "../src/workers/tokens";
 import {
   ACTIVATED_AT,
@@ -42,6 +43,7 @@ beforeEach(async () => {
   db = await testDb();
   await resetDb(db);
   workerId = (await createWorkerToken(db, "w1")).id;
+  await putLlmSettings(db, { research: MODEL }, t);
 });
 
 /** Loman, a prospect, with an active cloud service and an inactive llm-ops one. */

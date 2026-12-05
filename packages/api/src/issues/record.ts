@@ -64,7 +64,8 @@ export function recordSweepFailure(
     | "sweep:rank"
     | "sweep:posts"
     | "sweep:tenders"
-    | "sweep:reevaluation",
+    | "sweep:reevaluation"
+    | "sweep:research",
   domain: string,
   err: unknown,
 ): Promise<void> {

@@ -12,7 +12,7 @@ import { startRefreshPublisher } from "../live/nats";
 
 const USAGE = [
   "usage: bun run prospects:refresh -- [--signals] [--facts] [--fits [--version <v>]] [--runs] [--contacts]",
-  "                                    [--all] [--limit <n>] [--dry-run]",
+  "                                    [--research] [--all] [--limit <n>] [--dry-run]",
   "  at least one flow flag; --version needs --fits; --limit caps companies per flow (default 200)",
 ].join("\n");
 
@@ -60,17 +60,23 @@ export function refreshArgs(argv: string[]): RefreshOptions | null {
   };
 }
 
-/** One line per flow with its counts. */
+/** One line per flow with its counts, and one for research asked for while it is off. */
 export function summaryLines(
   out: Partial<Record<RefreshFlow, FlowCounts>>,
   dryRun: boolean,
+  flows: RefreshFlow[] = [],
 ): string[] {
-  return Object.entries(out).map(([flow, c]) => {
+  const off =
+    flows.includes("research") && out.research === undefined
+      ? ["research: off, no research model is set"]
+      : [];
+  const lines = Object.entries(out).map(([flow, c]) => {
     const queued = dryRun ? `${c.queued} would be queued` : `${c.queued} queued`;
     const deferred = c.deferred > 0 ? `, ${c.deferred} deferred` : "";
     const failed = c.failed > 0 ? `, ${c.failed} failed` : "";
     return `${flow}: ${queued}, ${c.alreadyQueued} already queued${deferred}, ${c.skipped} skipped${failed}`;
   });
+  return [...off, ...lines];
 }
 
 if (import.meta.main) {
@@ -94,7 +100,7 @@ if (import.meta.main) {
   for (const [flow, counts] of Object.entries(out)) {
     logger.info({ flow, ...counts, limit: args.limit, dryRun: args.dryRun }, "prospects refreshed");
   }
-  for (const line of summaryLines(out, args.dryRun)) console.log(line);
+  for (const line of summaryLines(out, args.dryRun, args.flows)) console.log(line);
   await live?.drain();
   const failed = Object.values(out).some((c) => c.failed > 0);
   process.exit(failed ? 1 : 0);

@@ -21,16 +21,18 @@ import { type AfterCommit, type ApplyContext, runAfterCommit } from "../jobs/aft
 import type { DbOrTx, Tx } from "../jobs/queue";
 import { isProspect } from "../leads/prospect";
 import { touch } from "../live/touch";
+import { researchDecision, startResearch } from "../research/due";
 import { enqueueFit, HIGH_PRIORITY, lockFitJobs } from "./enqueue";
 
 /** How long a queued enrich or flow step blocks fits; one queued longer waits for a capability no worker offers. */
 export const SETTLE_QUIET_MS = 3_600_000;
 
-/** True when a step of the company is leased or was queued or retried within the quiet period, or the company's re-evaluation is outstanding. */
+/** True when a step of the company other than research and traits is leased or was queued or retried within the quiet period, or the company's re-evaluation is outstanding. */
 export function enrichActive(companyId: SQL, now: Date): SQL {
   const quietSince = sql`${new Date(now.getTime() - SETTLE_QUIET_MS).toISOString()}::timestamptz`;
   return sql`(EXISTS (
-    SELECT 1 FROM ${jobs} WHERE ${jobs.companyId} = ${companyId} AND (${jobs.status} = 'leased'
+    SELECT 1 FROM ${jobs} WHERE ${jobs.companyId} = ${companyId}
+      AND ${jobs.type} NOT IN ('research', 'traits') AND (${jobs.status} = 'leased'
       OR (${jobs.status} = 'queued' AND greatest(${jobs.createdAt}, ${jobs.updatedAt}) > ${quietSince}))
   ) OR EXISTS (
     SELECT 1 FROM ${reevaluations}
@@ -52,6 +54,16 @@ export function factsActive(companyId: SQL): SQL {
       AND ${jobs.flowNode} IN (${nodeList(FACTS_NODES)})
       AND (${jobs.status} = 'leased' OR (${jobs.status} = 'queued' AND NOT ${coreKindsFound(companyId)}))
   )`;
+}
+
+/** True while facts are active, a research job that holds fits or a traits job of the company is queued or leased. */
+export function evidenceActive(companyId: SQL): SQL {
+  return sql`(${factsActive(companyId)} OR EXISTS (
+    SELECT 1 FROM ${jobs}
+    WHERE ${jobs.companyId} = ${companyId} AND ${jobs.status} IN ('queued', 'leased')
+      AND (${jobs.type} = 'traits'
+        OR (${jobs.type} = 'research' AND ${jobs.payload}->>'holdsFits' = 'true'))
+  ))`;
 }
 
 /** True when the company has never had a facts run. */
@@ -131,7 +143,7 @@ function passingWithoutFit(tx: Tx, companyId: string) {
     .orderBy(asc(ruleResults.serviceId));
 }
 
-/** Queues fit jobs for one company's passing services whose current fit is missing or stale and not running, locking fit jobs before the company; waits while facts are active and starts a missing facts run; stamps the lead unless a service was skipped, which ends a first pass. */
+/** Queues fit jobs for one company's passing services whose current fit is missing or stale and not running, locking fit jobs before the company; waits while facts, research that holds fits or traits are active, starts a missing facts run and starts due research first; stamps the lead unless a service was skipped, which ends a first pass. */
 async function queueCompanyFits(
   tx: Tx,
   companyId: string,
@@ -150,7 +162,7 @@ async function queueCompanyFits(
       id: companies.id,
       domain: companies.domain,
       name: companies.name,
-      factsActive: factsActive(sql`${companies.id}`),
+      evidenceActive: evidenceActive(sql`${companies.id}`),
       factsUnstarted: factsUnstarted(sql`${companies.id}`),
     })
     .from(companies)
@@ -158,11 +170,15 @@ async function queueCompanyFits(
     .where(and(eq(companies.id, companyId), fitsDueNow));
   if (!company || !(await isSettled(tx, company, now))) return 0;
   const firstPass = await inFirstPass(tx, companyId);
-  if (company.factsActive) return 0;
+  if (company.evidenceActive) return 0;
   if (company.factsUnstarted) {
     await startFactsRun(tx, company, now, ctx, firstPass ? HIGH_PRIORITY : 0);
     return 0;
   }
+  const research = await researchDecision(tx, companyId, now, { firstPass });
+  const started = await startResearch(tx, company, research, now);
+  if (started && (research.kind === "traits" || (research.kind === "queue" && research.holdsFits)))
+    return 0;
   const lockedIds = new Set(candidates.map((c) => c.serviceId));
   const passing = await passingWithoutFit(tx, companyId);
   // A service that started passing after the job locks waits for the next sweep.
@@ -201,7 +217,7 @@ export async function sweepSettledFits(
       and(
         fitsDueNow,
         sql`NOT ${enrichActive(sql`${companies.id}`, now)}`,
-        sql`NOT ${factsActive(sql`${companies.id}`)}`,
+        sql`NOT ${evidenceActive(sql`${companies.id}`)}`,
       ),
     )
     .orderBy(sql`${companies.firstPassAt} IS NULL`, asc(companies.domain))

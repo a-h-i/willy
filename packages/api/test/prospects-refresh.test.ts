@@ -5,8 +5,10 @@ import { refreshArgs, summaryLines } from "../src/cli/prospects-refresh";
 import type { Db } from "../src/db/client";
 import {
   companies,
+  companyResearch,
   enrichSteps,
   fits,
+  flowResults,
   flowRuns,
   jobs,
   leads,
@@ -19,6 +21,7 @@ import { enqueueStep } from "../src/flows/enqueue";
 import { refreshProspects } from "../src/leads/refresh-prospects";
 import { sweepSettledFits } from "../src/qualify/sweep";
 import { evaluateCompany } from "../src/rules/evaluate";
+import { putLlmSettings } from "../src/settings/repo";
 import { createWorkerToken } from "../src/workers/tokens";
 import {
   ACTIVATED_AT,
@@ -28,6 +31,7 @@ import {
   insertFit,
   queueCrawl,
   resetDb,
+  sessionFor,
   testDb,
 } from "./helpers";
 
@@ -420,6 +424,57 @@ describe("prospects refresh: facts and runs", () => {
   });
 });
 
+describe("prospects refresh: research", () => {
+  test("--research queues research for due prospects only", async () => {
+    await mailService();
+    const loman = await leadIn("loman.example");
+    const howard = await leadIn("howard.example");
+    for (const company of [loman, howard]) {
+      await db.insert(flowRuns).values({ companyId: company.id, startedAt: at(-2 * HOUR_MS) });
+      await passRules(company.id);
+    }
+    await db.insert(companyResearch).values({
+      companyId: howard.id,
+      status: "done",
+      provider: "openai",
+      model: "deepseek-flash",
+      brief: "## Company\nHoward.",
+      createdAt: at(-HOUR_MS),
+      finishedAt: at(-HOUR_MS),
+      expiresAt: at(29 * DAY_MS),
+    });
+    await db.insert(flowResults).values({
+      companyId: howard.id,
+      node: "traits",
+      data: { researchId: (await db.select().from(companyResearch))[0]?.id, traits: [] },
+      landedAt: at(-HOUR_MS),
+    });
+
+    expect((await refreshProspects(db, t, opts(["research"]))).research).toBeUndefined();
+    expect(await jobsOf(["research"])).toHaveLength(0);
+
+    await putLlmSettings(db, { research: { provider: "openai", model: "deepseek-flash" } }, t);
+    const workerId = (await createWorkerToken(db, "w1")).id;
+    await sessionFor(db, workerId, ["llm:openai:deepseek-flash:search"], { now: t });
+
+    const dry = await refreshProspects(db, t, opts(["research"], { dryRun: true }));
+    expect(dry.research).toEqual({ ...NONE, queued: 1 });
+    expect(await jobsOf(["research"])).toHaveLength(0);
+
+    const out = await refreshProspects(db, t, opts(["research"]));
+    expect(out.research).toEqual({ ...NONE, queued: 1 });
+    expect(await jobsOf(["research"])).toMatchObject([
+      { companyId: loman.id, priority: BACKFILL_PRIORITY },
+    ]);
+  });
+
+  test("with no research model the summary says research is off", () => {
+    expect(summaryLines({}, false, ["research"])).toEqual([
+      "research: off, no research model is set",
+    ]);
+  });
+});
+
 describe("prospects refresh: the command line", () => {
   test("no flow flag is a usage error", () => {
     expect(refreshArgs([])).toBeNull();
@@ -459,7 +514,7 @@ describe("prospects refresh: the command line", () => {
 
   test("--all expands to every flow", () => {
     expect(refreshArgs(["--all"])).toEqual({
-      flows: ["signals", "facts", "runs", "contacts", "fits"],
+      flows: ["signals", "facts", "runs", "contacts", "research", "fits"],
       limit: 200,
       dryRun: false,
     });

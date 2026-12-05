@@ -740,6 +740,26 @@ describe("backfillM11", () => {
 });
 
 describe("startScheduler", () => {
+  test("the research pass runs at most once an hour", async () => {
+    const logs = captureLogs();
+    const clock = [t, at(30_000), at(3_600_000)];
+    let calls = 0;
+    const passes = () => logs.records().filter((r) => r.msg === "research pass").length;
+    const scheduler = startScheduler(db, {
+      intervalMs: 5,
+      logger: logs.logger,
+      now: () => clock[Math.min(calls++, clock.length - 1)] ?? t,
+    });
+    try {
+      for (let i = 0; i < 400 && (calls < 5 || passes() < 2); i++) await Bun.sleep(5);
+    } finally {
+      scheduler.stop();
+      await Bun.sleep(50);
+    }
+
+    expect(passes()).toBe(2);
+  });
+
   test("a tick's sweeps purge deleted attachments from the store", async () => {
     const store = memoryStore();
     await deletedAttachment(store);

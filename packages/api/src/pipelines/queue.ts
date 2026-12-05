@@ -26,7 +26,7 @@ const factsNodes = sql.join(
   sql`, `,
 );
 
-/** The queued and leased jobs of the ingest, enrich (embeddings and facts steps included) and fit stages, and the leads ready for review. */
+/** The queued and leased jobs of the ingest, enrich (embeddings, facts steps, research and traits included) and fit stages, and the leads ready for review. */
 export async function queueStages(db: DbOrTx): Promise<QueueStages> {
   const rows = await db.execute<StageRow>(sql`
     with live as (
@@ -39,7 +39,8 @@ export async function queueStages(db: DbOrTx): Promise<QueueStages> {
         j.status, greatest(j.run_after, j.created_at) as since
       from jobs j
       where j.status in ('queued', 'leased')
-        and (j.type in ('source_run', 'qualify_fit', 'embed_texts') or starts_with(j.type, 'enrich_')
+        and (j.type in ('source_run', 'qualify_fit', 'embed_texts', 'research', 'traits')
+          or starts_with(j.type, 'enrich_')
           or j.flow_node in (${factsNodes}))
     ), grouped as (
       select l.stage, l.key,
@@ -55,6 +56,8 @@ export async function queueStages(db: DbOrTx): Promise<QueueStages> {
                when 'wikidata_lookup' then 'Wikidata'
                when 'web_search' then 'Web search'
                when 'llm_extract' then 'Facts model'
+               when 'research' then 'Research'
+               when 'traits' then 'Traits'
                else l.key end
              else min(l.label) end as label,
         count(*) filter (where l.status = 'queued')::int as waiting,

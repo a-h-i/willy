@@ -1,6 +1,12 @@
-import { PRE_RESEARCH_PROMPT_VERSION, QUALIFY_PROMPT_VERSION } from "@willy/shared";
+import {
+  PRE_RESEARCH_PROMPT_VERSION,
+  QUALIFY_PROMPT_VERSION,
+  type ResearchModelSetting,
+  researchRequirement,
+} from "@willy/shared";
 import { type SQL, sql } from "drizzle-orm";
 import { fits, ruleResults, services } from "../db/schema";
+import { researchActive, researchDueSql, traitsDueSql } from "../research/due";
 
 /** The prompt versions whose fits count as current against `version`: a pre-research fit stays current for the current prompt while research is off. */
 export function currentPromptVersions(version: string, researchOn: boolean): string[] {
@@ -9,17 +15,31 @@ export function currentPromptVersions(version: string, researchOn: boolean): str
     : [version];
 }
 
-/** The company's services whose current fit used a prompt version that is not current against `version`, on an active service whose rules do not disqualify. */
-export function oldPromptFits(companyId: SQL, version: string, researchOn: boolean): SQL {
+/** True while the company's research or traits run or are due, so their landing re-fits it. */
+function researchPending(companyId: SQL, research: ResearchModelSetting, now: Date): SQL {
+  return sql`(${researchActive(companyId)}
+    OR ${researchDueSql(companyId, now, researchRequirement(research))}
+    OR ${traitsDueSql(companyId, now)})`;
+}
+
+/** The company's services whose current fit used a prompt version that is not current against `version`, on an active service whose rules do not disqualify; with research on, none while its research is pending. */
+export function oldPromptFits(
+  companyId: SQL,
+  version: string,
+  research: ResearchModelSetting | null,
+  now: Date,
+): SQL {
   const current = sql.join(
-    currentPromptVersions(version, researchOn).map((v) => sql`${v}`),
+    currentPromptVersions(version, research !== null).map((v) => sql`${v}`),
     sql`, `,
   );
+  const pending =
+    research === null ? sql`` : sql`AND NOT ${researchPending(companyId, research, now)}`;
   return sql`SELECT ${fits.serviceId} AS service_id FROM ${fits}
     JOIN ${services} ON ${services.id} = ${fits.serviceId}
     LEFT JOIN ${ruleResults} ON ${ruleResults.companyId} = ${fits.companyId}
       AND ${ruleResults.serviceId} = ${fits.serviceId}
     WHERE ${fits.companyId} = ${companyId} AND ${fits.supersededAt} IS NULL
       AND ${fits.promptVersion} NOT IN (${current}) AND ${services.active}
-      AND ${ruleResults.disqualified} IS NOT TRUE`;
+      AND ${ruleResults.disqualified} IS NOT TRUE ${pending}`;
 }

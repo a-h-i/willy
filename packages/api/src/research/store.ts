@@ -8,6 +8,8 @@ export type ResearchRow = typeof companyResearch.$inferSelect;
 /** Attempts kept per company beyond the latest brief and the attempts the retry count reads. */
 const KEEP_LAST = 3;
 const MAX_REASON = 200;
+/** At most one skip row per company in this period. */
+const SKIP_EVERY_MS = 86_400_000;
 
 const newestFirst = [
   desc(companyResearch.finishedAt),
@@ -37,7 +39,7 @@ export async function latestAttempt(db: DbOrTx, companyId: string): Promise<Rese
   return row ?? null;
 }
 
-/** Records a skipped attempt unless the latest attempt is the same skip; `jobId` names the job a timed-out skip ended. */
+/** Records a skipped attempt unless the latest attempt is the same skip or the company had a skip within the last day; a timed-out skip, whose `jobId` names the job it ended, is not deduplicated by reason. */
 export async function recordSkip(
   tx: Tx,
   companyId: string,
@@ -47,7 +49,20 @@ export async function recordSkip(
   jobId?: string,
 ): Promise<void> {
   const latest = await latestAttempt(tx, companyId);
-  if (latest?.status === "skipped" && latest.reason === reason) return;
+  if (jobId === undefined && latest?.status === "skipped" && latest.reason === reason) return;
+  const since = new Date(now.getTime() - SKIP_EVERY_MS).toISOString();
+  const [recent] = await tx
+    .select({ id: companyResearch.id })
+    .from(companyResearch)
+    .where(
+      and(
+        eq(companyResearch.companyId, companyId),
+        eq(companyResearch.status, "skipped"),
+        sql`${companyResearch.finishedAt} > ${since}::timestamptz`,
+      ),
+    )
+    .limit(1);
+  if (recent) return;
   await tx.insert(companyResearch).values({
     companyId,
     jobId: jobId ?? null,
@@ -62,8 +77,29 @@ export async function recordSkip(
   await pruneResearch(tx, [companyId]);
 }
 
+/** Records a failed attempt that never became a job, with its reason. */
+export async function recordFailure(
+  tx: Tx,
+  companyId: string,
+  reason: string,
+  model: { provider: string; model: string },
+  now: Date,
+): Promise<void> {
+  await tx.insert(companyResearch).values({
+    companyId,
+    status: "failed",
+    reason: reason.slice(0, MAX_REASON),
+    provider: model.provider,
+    model: model.model,
+    createdAt: now,
+    finishedAt: now,
+  });
+  touch(tx, { kind: "lead", companyId });
+  await pruneResearch(tx, [companyId]);
+}
+
 /** Where the company's retry window starts: after both its latest brief and its latest run's start; null when it has neither. */
-const windowStart = (companyId: SQL) => sql`greatest(
+export const windowStart = (companyId: SQL) => sql`greatest(
   (SELECT max(w.finished_at) FROM ${companyResearch} w
     WHERE w.company_id = ${companyId} AND w.status = 'done'),
   (SELECT f.started_at FROM ${flowRuns} f WHERE f.company_id = ${companyId}))`;

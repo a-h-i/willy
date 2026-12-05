@@ -12,6 +12,7 @@ import {
   companies,
   companyResearch,
   fits,
+  flowResults,
   jobs,
   leads,
   services,
@@ -21,6 +22,8 @@ import {
 import { BACKFILL_PRIORITY } from "../src/flows/backfill";
 import { refreshProspects } from "../src/leads/refresh-prospects";
 import { enqueueFit } from "../src/qualify/enqueue";
+import { queueResearch } from "../src/research/queue";
+import { queueTraits } from "../src/research/traits";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { putLlmSettings } from "../src/settings/repo";
 import { createWorkerToken } from "../src/workers/tokens";
@@ -176,19 +179,72 @@ describe("prospects refresh --fits --version", () => {
     expect((await fitJobs()).map((j) => j.idempotencyKey)).toEqual([`fit:${happy.id}:${mail}`]);
 
     await putLlmSettings(db, { research: { provider: "openai", model: "deepseek-flash" } });
-    await db.insert(companyResearch).values({
+    const [brief] = await db
+      .insert(companyResearch)
+      .values({
+        companyId: loman.id,
+        status: "done",
+        provider: "openai",
+        model: "deepseek-flash",
+        brief: "## Company\nLoman sells supplies.",
+        createdAt: at(-HOUR_MS),
+        finishedAt: at(-HOUR_MS),
+        expiresAt: at(30 * 24 * HOUR_MS),
+      })
+      .returning();
+    await db.insert(flowResults).values({
       companyId: loman.id,
-      status: "done",
-      provider: "openai",
-      model: "deepseek-flash",
-      brief: "## Company\nLoman sells supplies.",
-      createdAt: at(-HOUR_MS),
-      finishedAt: at(-HOUR_MS),
-      expiresAt: at(30 * 24 * HOUR_MS),
+      node: "traits",
+      data: { researchId: brief?.id, traits: [] },
+      landedAt: at(-HOUR_MS),
     });
 
     expect(await refit(at(1_000))).toBe(1);
     expect((await fitJobs()).map((j) => j.idempotencyKey)).toContain(`fit:${loman.id}:${mail}`);
+  });
+
+  test("the prompt-changed pass skips a company whose research is pending or due", async () => {
+    const mail = await createService("mail", [MX_GOOGLE]);
+    await putLlmSettings(db, { research: { provider: "openai", model: "deepseek-flash" } });
+    const model = { provider: "openai", model: "deepseek-flash" } as const;
+    const brief = (companyId: string, expiresAt: Date) => ({
+      companyId,
+      status: "done" as const,
+      provider: "openai",
+      model: "deepseek-flash",
+      brief: "## Company\nA company.",
+      createdAt: at(-HOUR_MS),
+      finishedAt: at(-HOUR_MS),
+      expiresAt,
+    });
+    const researching = await evaluatedCompany("researching.example");
+    const traiting = await evaluatedCompany("traiting.example");
+    const expired = await evaluatedCompany("expired.example");
+    const fresh = await evaluatedCompany("fresh.example");
+    for (const c of [researching, traiting, expired, fresh]) {
+      await currentFit(c.id, mail, "qualify-v4");
+    }
+    await db.transaction((tx) => queueResearch(tx, researching, model, at(-HOUR_MS), 0));
+    const [row] = await db
+      .insert(companyResearch)
+      .values(brief(traiting.id, at(29 * 24 * HOUR_MS)))
+      .returning();
+    if (!row) throw new Error("research row not created");
+    await db.transaction((tx) => queueTraits(tx, traiting, row, at(-HOUR_MS), 0));
+    await db.insert(companyResearch).values(brief(expired.id, at(-1_000)));
+    const [fresher] = await db
+      .insert(companyResearch)
+      .values(brief(fresh.id, at(29 * 24 * HOUR_MS)))
+      .returning();
+    await db.insert(flowResults).values({
+      companyId: fresh.id,
+      node: "traits",
+      data: { researchId: fresher?.id, traits: [] },
+      landedAt: at(-HOUR_MS),
+    });
+
+    expect(await refit(t)).toBe(1);
+    expect((await fitJobs()).map((j) => j.idempotencyKey)).toEqual([`fit:${fresh.id}:${mail}`]);
   });
 
   test("refit queues one fit job per current fit of another prompt version, skips disqualified rules, inactive services and leads that are not prospects, and a second run creates none", async () => {

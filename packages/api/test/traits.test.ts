@@ -13,6 +13,7 @@ import {
 } from "../src/db/schema";
 import { ensureLead } from "../src/leads/lifecycle";
 import { queueResearch } from "../src/research/queue";
+import { putLlmSettings } from "../src/settings/repo";
 import { createWorkerToken } from "../src/workers/tokens";
 import {
   ACTIVATED_AT,
@@ -62,6 +63,7 @@ beforeEach(async () => {
   db = await testDb();
   await resetDb(db);
   workerId = (await createWorkerToken(db, "w1")).id;
+  await putLlmSettings(db, { research: MODEL }, t);
 });
 
 /** Loman, a prospect, with an active service that scores LLM API use. */
