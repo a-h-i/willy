@@ -444,11 +444,12 @@ describe("LLM task resolved at lease time", () => {
     }
   });
 
-  test("with a Gemini qualify model a session offering llm:gemini leases the fit", async () => {
+  test("with a Gemini qualify model only a session offering that model leases the fit", async () => {
     const qualify = { provider: "gemini", model: "gemini-3.5-flash-lite", fragment: "" };
     expect((await send("PUT", "/settings/llm", { qualify })).status).toBe(200);
     const queued = await lomanFit(await hartford());
-    const claimed = await lease(["llm:gemini", "job:qualify_fit"]);
+    expect(await lease(["llm:gemini:gemini-3.8-flash", "job:qualify_fit"])).toEqual([]);
+    const claimed = await lease(["llm:gemini:gemini-3.5-flash-lite", "job:qualify_fit"]);
     expect(claimed.map((j) => j.id)).toEqual([queued.id]);
     expect(claimed[0]?.llm).toMatchObject({ provider: "gemini", model: "gemini-3.5-flash-lite" });
   });

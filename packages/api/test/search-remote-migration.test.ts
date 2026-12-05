@@ -208,7 +208,7 @@ beforeEach(async () => {
 describe("search_remote_node migration", () => {
   test("the migration renames search-gemini in jobs, their idempotency keys, flow results and fact signals and leaves other nodes alone", async () => {
     const worker = (await createWorkerToken(db, "w1")).id;
-    const session = await sessionFor(db, worker, ["llm:gemini"]);
+    const session = await sessionFor(db, worker, ["llm:gemini:gemini-test-flash"]);
     await rolledBack(async (tx) => {
       await seed(tx, session.id);
 
@@ -264,7 +264,7 @@ describe("search_remote_node migration", () => {
 
   test("fits and fit jobs stored with a search-gemini fact parse again and the fit history shows its evidence", async () => {
     const worker = (await createWorkerToken(db, "w1")).id;
-    const session = await sessionFor(db, worker, ["llm:gemini"]);
+    const session = await sessionFor(db, worker, ["llm:gemini:gemini-test-flash"]);
     await rolledBack(async (tx) => {
       const [company] = await tx.execute<{ id: string }>(sql`
         INSERT INTO companies (domain, name) VALUES ('loman.example', 'Loman Brothers') RETURNING id`);
@@ -298,7 +298,7 @@ describe("search_remote_node migration", () => {
 
   test("running the migration twice changes nothing more", async () => {
     const worker = (await createWorkerToken(db, "w1")).id;
-    const session = await sessionFor(db, worker, ["llm:gemini"]);
+    const session = await sessionFor(db, worker, ["llm:gemini:gemini-test-flash"]);
     await rolledBack(async (tx) => {
       await seed(tx, session.id);
       const [company] = await tx.execute<{ id: string }>(sql`SELECT id FROM companies`);

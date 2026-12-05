@@ -103,11 +103,9 @@ export function modelCapability(provider: string, model: string): Capability | n
   return CapabilitySchema.safeParse(cap).success ? cap : null;
 }
 
-/** The capability a job on this model requires: `llm:gemini` for any Gemini model, else the model's own; null when the name is invalid. */
+/** The capability a job on this model requires: the model's own; null when the name is invalid. */
 export function modelRequirement(provider: LlmProviderName, model: string): Capability | null {
-  const capability = modelCapability(provider, model);
-  if (capability === null) return null;
-  return provider === "gemini" ? "llm:gemini" : capability;
+  return modelCapability(provider, model);
 }
 
 /** The capability a research job on this model requires: the model's own plus `:search`; null when the name is invalid or the provider offers no search. */

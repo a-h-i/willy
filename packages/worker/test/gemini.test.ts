@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { JOBS } from "@willy/shared";
+import { type Capability, JOBS } from "@willy/shared";
 import { createCooldowns } from "../src/cooldowns";
 import { handlers, stepCapabilities, withSteps } from "../src/handlers";
 import { laneOf, spanningLanes } from "../src/lanes";
@@ -70,17 +70,14 @@ const failure = (p: Promise<unknown>) =>
   );
 
 describe("the worker's Gemini offer", () => {
-  test("the worker declares llm:gemini only with a token", () => {
-    expect(stepCapabilities({ deepseek: null, tavily: null, gemini: null })).not.toContain(
-      "llm:gemini",
-    );
-    expect(
-      stepCapabilities({
-        deepseek: null,
-        tavily: null,
-        gemini: { token: KEY, rpm: null, rpd: null },
-      }),
-    ).toEqual(["llm:gemini"]);
+  test("the steps add no bare llm:gemini", () => {
+    expect(stepCapabilities({ deepseek: null, tavily: null })).toEqual([]);
+  });
+
+  test("bare llm:gemini is offered only beside listed Gemini models", () => {
+    const offer = (llm: Capability[]) => stepCapabilities({ deepseek: null, tavily: null, llm });
+    expect(offer(["llm:ollama:m"])).toEqual([]);
+    expect(offer(["llm:ollama:m", "llm:gemini:gemini-3.5-flash-lite"])).toEqual(["llm:gemini"]);
   });
 
   test("llm_extract requiring llm:gemini names only the remote lane", () => {
@@ -111,6 +108,68 @@ describe("the worker's Gemini offer", () => {
     );
     expect(result).toMatchObject({ provider: "gemini", model: "gemini-test-flash" });
     expect(calls).toHaveLength(1);
+  });
+});
+
+describe("geminiProvider listModels", () => {
+  test("listModels names every model that generates content, across pages, without the models/ prefix", async () => {
+    const { fetch, calls } = fakeFetch((n) =>
+      n === 1
+        ? json({
+            models: [
+              {
+                name: "models/gemini-3.5-flash-lite",
+                supportedGenerationMethods: ["generateContent"],
+              },
+              { name: "models/text-embedding-004", supportedGenerationMethods: ["embedContent"] },
+            ],
+            nextPageToken: "p2",
+          })
+        : json({
+            models: [
+              {
+                name: "models/gemini-3.8-flash",
+                supportedGenerationMethods: ["generateContent", "countTokens"],
+              },
+            ],
+          }),
+    );
+    expect(await provider(fetch).listModels(signal)).toEqual([
+      "gemini-3.5-flash-lite",
+      "gemini-3.8-flash",
+    ]);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.url).toContain("pageToken=p2");
+    for (const call of calls) {
+      expect(new Headers(call.init?.headers).get("x-goog-api-key")).toBe(KEY);
+      expect(call.url).not.toContain("key=");
+    }
+  });
+
+  test("listing stops at a repeated page token", async () => {
+    const { fetch, calls } = fakeFetch(() =>
+      json({
+        models: [
+          { name: "models/gemini-3.5-flash-lite", supportedGenerationMethods: ["generateContent"] },
+        ],
+        nextPageToken: "again",
+      }),
+    );
+    await provider(fetch).listModels(signal);
+    expect(calls.length).toBeLessThanOrEqual(2);
+  });
+
+  test("a rejected key while listing is a rejected-key quota answer", async () => {
+    const { fetch } = fakeFetch(() =>
+      json(
+        { error: { status: "INVALID_ARGUMENT", details: [{ reason: "API_KEY_INVALID" }] } },
+        { status: 400 },
+      ),
+    );
+    const err = await failure(provider(fetch).listModels(signal));
+    expect(err).toBeInstanceOf(QuotaExhausted);
+    expect((err as QuotaExhausted).capability).toBe("llm:gemini");
+    expect((err as QuotaExhausted).opts.rejectedKey).toBe(true);
   });
 });
 
@@ -285,9 +344,8 @@ describe("geminiProvider", () => {
     expect(calls).toHaveLength(0);
   });
 
-  test("generate and listModels are not supported", async () => {
+  test("generate is not supported", async () => {
     const p = provider(fakeFetch(() => json(ok)).fetch);
-    await expect(p.listModels(signal)).rejects.toThrow("not supported");
     await expect(p.generate({} as never)).rejects.toThrow("not supported");
   });
 });

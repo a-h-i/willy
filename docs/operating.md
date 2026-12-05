@@ -21,7 +21,7 @@ The worker reads these environment variables. Run it from the same version as th
 | `WILLY_DEEPSEEK_SEARCH_RPM`, `WILLY_DEEPSEEK_SEARCH_RPD` | no limit                 | DeepSeek searches this worker starts at most per minute and per day (until midnight UTC)                                                                                                                               |
 | `WILLY_TAVILY_API_TOKEN`                                 | unset                    | Tavily API key; the worker runs web search steps when it or the DeepSeek key is set                                                                                                                                    |
 | `WILLY_TAVILY_RPM`, `WILLY_TAVILY_RPD`                   | no limit                 | Tavily searches this worker starts at most per minute and per day (until local midnight)                                                                                                                               |
-| `WILLY_GEMINI_API_TOKEN`                                 | unset                    | Gemini API key; the worker offers Gemini models only when it is set                                                                                                                                                    |
+| `WILLY_GEMINI_API_TOKEN`                                 | unset                    | Gemini API key; the worker offers its Gemini models only when it is set                                                                                                                                                |
 | `WILLY_GEMINI_RPM`, `WILLY_GEMINI_RPD`                   | no limit                 | Gemini calls this worker starts at most per minute and per day (until midnight Pacific)                                                                                                                                |
 | `WILLY_OPENAI_BASE_URL`                                  | unset                    | Base URL of an OpenAI-compatible API such as `https://api.deepseek.com`; set together with the key                                                                                                                     |
 | `WILLY_OPENAI_API_TOKEN`                                 | unset                    | API key of that endpoint; set together with the base URL                                                                                                                                                               |
@@ -253,6 +253,13 @@ A worker can offer the models of one OpenAI-compatible API, such as DeepSeek's (
 - RPM and RPD count per worker process: two workers on one key each get the full limit, and a restart resets the count.
 - Workers on different endpoints that offer the same model name are treated as one model.
 - Spending is capped in the provider's own billing console, not by willy.
+
+## Gemini
+
+With `WILLY_GEMINI_API_TOKEN` the worker lists Gemini's models at start and offers `llm:gemini:<model>` for each that generates content, and `llm:gemini` for jobs queued under that name. Restart the worker after Google adds a model.
+
+- A quota answer or the RPM/RPD limit pauses every Gemini model of the worker until it resets.
+- A rejected key files a worker Issue.
 
 ## Upgrading
 

@@ -1,5 +1,5 @@
 import type { Capability, JobType, LlmRequest, WebSearchPayload } from "@willy/shared";
-import type { DeepSeekConfig, GeminiConfig, TavilyConfig } from "../config";
+import type { DeepSeekConfig, TavilyConfig } from "../config";
 import type { Cooldowns } from "../cooldowns";
 import type { LlmProvider } from "../llm/provider";
 import { enrichDns } from "../plugins/enrich/dns";
@@ -106,14 +106,14 @@ export function withSteps(
   return steps;
 }
 
-/** The capabilities the flow steps add to the worker's offer: `search:web` with a DeepSeek or Tavily token, bare `llm:gemini` with a Gemini token. */
+/** The capabilities the flow steps add to the worker's offer: `search:web` with a DeepSeek or Tavily token, bare `llm:gemini` beside any listed Gemini model. */
 export function stepCapabilities(config: {
   deepseek: DeepSeekConfig | null;
   tavily: TavilyConfig | null;
-  gemini: GeminiConfig | null;
+  llm?: Capability[];
 }): Capability[] {
   return [
     ...(config.deepseek || config.tavily ? [WEB_SEARCH] : []),
-    ...(config.gemini ? ["llm:gemini"] : []),
+    ...(config.llm?.some((c) => c.startsWith("llm:gemini:")) ? (["llm:gemini"] as const) : []),
   ];
 }

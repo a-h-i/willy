@@ -28,9 +28,7 @@ describe("the web_search step", () => {
     const steps = withSteps(handlers, { cooldowns: createCooldowns(), tavily: null });
 
     expect(Object.keys(steps)).not.toContain("web_search");
-    expect(stepCapabilities({ deepseek: null, tavily: null, gemini: null })).not.toContain(
-      "search:web",
-    );
+    expect(stepCapabilities({ deepseek: null, tavily: null })).not.toContain("search:web");
   });
 
   test("a worker with a Tavily token declares search:web and answers web_search with provider tavily", async () => {
@@ -46,7 +44,7 @@ describe("the web_search step", () => {
 
     const result = await handler(payload, ctx);
 
-    expect(stepCapabilities({ deepseek: null, tavily, gemini: null })).toEqual(["search:web"]);
+    expect(stepCapabilities({ deepseek: null, tavily })).toEqual(["search:web"]);
     expect(server.seen.map((r) => r.path)).toEqual(["/search"]);
     expect(JOBS.web_search.result.parse(result)).toMatchObject({ credits: 1, provider: "tavily" });
   });
@@ -199,9 +197,9 @@ describe("the web_search step", () => {
     });
 
     test("either key offers search:web and neither offers it", () => {
-      expect(stepCapabilities({ deepseek, tavily: null, gemini: null })).toEqual(["search:web"]);
-      expect(stepCapabilities({ deepseek: null, tavily, gemini: null })).toEqual(["search:web"]);
-      expect(stepCapabilities({ deepseek: null, tavily: null, gemini: null })).toEqual([]);
+      expect(stepCapabilities({ deepseek, tavily: null })).toEqual(["search:web"]);
+      expect(stepCapabilities({ deepseek: null, tavily })).toEqual(["search:web"]);
+      expect(stepCapabilities({ deepseek: null, tavily: null })).toEqual([]);
     });
   });
 });

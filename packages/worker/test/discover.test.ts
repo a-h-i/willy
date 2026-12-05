@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { createCooldowns } from "../src/cooldowns";
 import { discoverLlm } from "../src/llm/capabilities";
+import { createGeminiLimiter, geminiProvider } from "../src/llm/gemini";
 import { createOpenAiLimiter, openaiProvider } from "../src/llm/openai";
 import { discoverTools } from "../src/tools/discover";
 
@@ -44,5 +45,44 @@ describe("discoverLlm", () => {
       "llm:openai:deepseek-flash:search",
       "llm:openai:deepseek-v4-pro",
     ]);
+  });
+
+  describe("a Gemini key", () => {
+    const gemini = (fetch: typeof globalThis.fetch) =>
+      geminiProvider({
+        token: "k",
+        fetch,
+        cooldowns: createCooldowns(),
+        limiter: createGeminiLimiter({ rpm: null, rpd: null }),
+      });
+
+    test("a Gemini key's models become llm:gemini:<model> capabilities", async () => {
+      const provider = gemini((async () =>
+        Response.json({
+          models: [
+            {
+              name: "models/gemini-3.5-flash-lite",
+              supportedGenerationMethods: ["generateContent"],
+            },
+            { name: "models/text-embedding-004", supportedGenerationMethods: ["embedContent"] },
+          ],
+        })) as unknown as typeof fetch);
+      expect(await discoverLlm([provider], new AbortController().signal)).toEqual({
+        capabilities: ["llm:gemini:gemini-3.5-flash-lite"],
+        problems: [],
+      });
+    });
+
+    test("a rejected key files a llm_key_rejected problem", async () => {
+      const provider = gemini((async () =>
+        Response.json(
+          { error: { status: "INVALID_ARGUMENT", details: [{ reason: "API_KEY_INVALID" }] } },
+          { status: 400 },
+        )) as unknown as typeof fetch);
+      expect(await discoverLlm([provider], new AbortController().signal)).toEqual({
+        capabilities: [],
+        problems: [{ provider: "gemini", kind: "llm_key_rejected" }],
+      });
+    });
   });
 });

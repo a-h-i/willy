@@ -1366,9 +1366,9 @@ describe("facts flow: the search readers", () => {
   });
 
   /** A live session of another worker offering the Gemini capability. */
-  async function geminiWorkerOnline() {
+  async function geminiWorkerOnline(model = "gemini-test-flash") {
     const other = (await createWorkerToken(db, "gemini-worker")).id;
-    await sessionFor(db, other, ["llm:gemini"], { now: at(1) });
+    await sessionFor(db, other, [`llm:gemini:${model}`], { now: at(1) });
   }
 
   test("the readers carry the priority of the search step that queued them", async () => {
@@ -1382,7 +1382,7 @@ describe("facts flow: the search readers", () => {
     expect(steps.map((s) => s.priority)).toEqual([-1, -1]);
   });
 
-  test("with a remote facts model set and a worker offering Gemini it also queues the remote reader requiring llm:gemini", async () => {
+  test("with a remote facts model set and a worker offering Gemini it also queues the remote reader requiring llm:gemini:gemini-test-flash", async () => {
     await putLlmSettings(db, { factsRemote: REMOTE });
     await geminiWorkerOnline();
     await startRun();
@@ -1391,7 +1391,8 @@ describe("facts flow: the search readers", () => {
     const steps = await readerJobs();
     expect(steps.map((s) => s.flowNode).sort()).toEqual(["search-local", "search-remote"]);
     const gemini = steps.find((s) => s.flowNode === "search-remote");
-    expect(gemini?.requires).toContain("llm:gemini");
+    expect(gemini?.requires).toContain("llm:gemini:gemini-test-flash");
+    expect(gemini?.requires).not.toContain("llm:gemini");
     expect(gemini?.requires.some((r) => r.startsWith("llm:ollama"))).toBe(false);
     const payload = JOBS.llm_extract.payload.parse(gemini?.payload);
     expect(payload.model).toEqual({
@@ -1403,7 +1404,7 @@ describe("facts flow: the search readers", () => {
   });
 
   test("the default remote model queues the remote reader once a worker offers Gemini", async () => {
-    await geminiWorkerOnline();
+    await geminiWorkerOnline("gemini-3.5-flash-lite");
     await startRun();
     await completeSearch([forty], at(1));
     const gemini = (await readerJobs()).find((s) => s.flowNode === "search-remote");
@@ -1567,7 +1568,7 @@ describe("facts flow: the search readers", () => {
     ] as const) {
       await resetDb(db);
       workerId = (await createWorkerToken(db, "w1")).id;
-      await geminiWorkerOnline();
+      await geminiWorkerOnline("gemini-3.5-flash-lite");
       await db
         .update(workerSessions)
         .set({ endedAt: new Date(at(1).getTime() - hours * 3_600_000), endReason: "closed" });
@@ -1631,7 +1632,7 @@ describe("facts flow: the search readers", () => {
         gemini: () =>
           completeReader(
             "search-remote",
-            ["llm:gemini"],
+            ["llm:gemini:gemini-test-flash"],
             answerOf(45, "d2", "About 45 people work"),
             at(2),
           ),

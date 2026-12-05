@@ -10,6 +10,7 @@ const TIMEOUT_MS = 300_000;
 const BILLING = /billing|payment|free tier|outstanding|balance|denied access|verification/i;
 const ACCOUNT_REASON = /billing|free_tier|verification/i;
 const MAX_ERROR_TEXT = 200;
+const MAX_PAGES = 50;
 
 export interface GeminiDeps {
   token: string;
@@ -70,7 +71,7 @@ function errorText(body: ErrorBody | null, token: string): string {
   return `: ${truncate(message.replaceAll(token, "[redacted]").toWellFormed(), MAX_ERROR_TEXT)}`;
 }
 
-/** The JSON-mode Gemini provider: `generateJson` only, no tools; quota answers become `QuotaExhausted("llm:gemini")`. */
+/** The JSON-mode Gemini provider: `listModels` and `generateJson`, no tools; quota answers become `QuotaExhausted("llm:gemini")`. */
 export function geminiProvider(deps: GeminiDeps): LlmProvider {
   const doFetch = deps.fetch ?? fetch;
   const now = deps.now ?? (() => new Date());
@@ -106,7 +107,44 @@ export function geminiProvider(deps: GeminiDeps): LlmProvider {
 
   return {
     name: "gemini",
-    listModels: unsupported,
+
+    async listModels(signal) {
+      const names: string[] = [];
+      const seen = new Set<string>();
+      let pageToken: string | undefined;
+      do {
+        const url = new URL(ENDPOINT);
+        url.searchParams.set("pageSize", "1000");
+        if (pageToken) url.searchParams.set("pageToken", pageToken);
+        const res = await doFetch(url, {
+          redirect: "error",
+          headers: { "x-goog-api-key": deps.token },
+          signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]),
+        });
+        if (!res.ok) {
+          const body = (await res.json().catch(() => null)) as ErrorBody | null;
+          const rejected =
+            res.status === 401 ||
+            res.status === 403 ||
+            (res.status === 400 && isInvalidKey(body?.error?.details ?? []));
+          if (rejected) throw new QuotaExhausted(QUOTA, { rejectedKey: true });
+          throw new Error(`gemini answered ${res.status} listing models`);
+        }
+        const page = (await res.json()) as {
+          models?: { name?: string; supportedGenerationMethods?: string[] }[];
+          nextPageToken?: string;
+        };
+        for (const m of page.models ?? []) {
+          if (m.name && m.supportedGenerationMethods?.includes("generateContent")) {
+            names.push(m.name.replace(/^models\//, ""));
+          }
+        }
+        pageToken = page.nextPageToken || undefined;
+        if (pageToken && seen.has(pageToken)) break;
+        if (pageToken) seen.add(pageToken);
+      } while (pageToken && seen.size < MAX_PAGES);
+      return names;
+    },
     generate: unsupported,
 
     async generateJson(req) {

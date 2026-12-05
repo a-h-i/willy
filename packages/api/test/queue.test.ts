@@ -487,6 +487,30 @@ describe("job queue", () => {
     expect((await jobRow(id)).requires.sort()).toEqual(["job:llm_extract", "llm:ollama:qwen3:32b"]);
   });
 
+  test("a job queued with bare llm:gemini is claimed by a worker offering Gemini's models and bare llm:gemini", async () => {
+    const payload = {
+      model: {
+        provider: "gemini",
+        model: "gemini-3.5-flash-lite",
+        options: { temperature: 0, numCtx: 16384 },
+      },
+      prompt: { version: "facts-v1", system: "s", user: "u" },
+      documents: [],
+      schema: { type: "object" },
+    };
+    const { id } = await enqueue(db, "llm_extract", payload, { ...at(), requires: ["llm:gemini"] });
+    expect(await claimFor(db, w1, ["llm:ollama:m"], 1, 60, at())).toEqual([]);
+    const claimed = await claimFor(
+      db,
+      w2,
+      ["job:llm_extract", "llm:gemini", "llm:gemini:gemini-3.5-flash-lite"],
+      1,
+      60,
+      at(),
+    );
+    expect(claimed.map((j) => j.id)).toEqual([id]);
+  });
+
   test("payload not matching the schema is refused at enqueue", async () => {
     await expect(enqueue(db, "ping", {})).rejects.toBeInstanceOf(JobValidationError);
     await expect(enqueue(db, "no_such_job", {})).rejects.toBeInstanceOf(JobValidationError);

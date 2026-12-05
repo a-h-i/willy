@@ -389,7 +389,7 @@ describe("settings routes", () => {
   test("the offered models are the llm models of live sessions, by provider and name", async () => {
     const live = (await createWorkerToken(db, "live")).id;
     await sessionFor(db, live, ["net", "llm:openai:deepseek-chat", "llm:ollama:qwen3:32b"]);
-    await sessionFor(db, live, ["llm:gemini", "llm:ollama:qwen3:32b"]);
+    await sessionFor(db, live, ["llm:gemini:gemini-test-flash", "llm:ollama:qwen3:32b"]);
     const ended = await sessionFor(db, live, ["llm:ollama:gemma3:27b"]);
     await closeSession(db, live, ended.id, new Date());
     const revoked = (await createWorkerToken(db, "revoked")).id;
@@ -399,6 +399,7 @@ describe("settings routes", () => {
     const res = await send("GET", "/settings/llm/models");
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual([
+      { provider: "gemini", model: "gemini-test-flash", search: false },
       { provider: "ollama", model: "qwen3:32b", search: false },
       { provider: "openai", model: "deepseek-chat", search: false },
     ]);

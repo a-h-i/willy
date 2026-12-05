@@ -43,26 +43,26 @@ const openai = config.openai
       log: logger,
     })
   : null;
+const gemini = config.gemini
+  ? geminiProvider({
+      token: config.gemini.token,
+      limiter: createGeminiLimiter(config.gemini),
+      cooldowns,
+    })
+  : null;
 const [tools, llm] = await Promise.all([
   discoverTools(process.env),
   discoverLlm(
-    openai ? [ollama, openai] : [ollama],
+    [ollama, ...(openai ? [openai] : []), ...(gemini ? [gemini] : [])],
     AbortSignal.any([ctl.signal, AbortSignal.timeout(LLM_DISCOVERY_TIMEOUT_MS)]),
     logger,
   ),
 ]);
 
-const gemini = config.gemini;
 const providers = {
   ollama,
   ...(openai && { openai }),
-  ...(gemini && {
-    gemini: geminiProvider({
-      token: gemini.token,
-      limiter: createGeminiLimiter(gemini),
-      cooldowns,
-    }),
-  }),
+  ...(gemini && { gemini }),
 };
 const qualifyHandlers = withQualifyFit(
   withSteps(handlers, {
@@ -75,14 +75,18 @@ const qualifyHandlers = withQualifyFit(
       : undefined,
   }),
   providers,
-  [...llm.capabilities, ...stepCapabilities(config)],
+  [...llm.capabilities, ...stepCapabilities({ ...config, llm: llm.capabilities })],
 );
 const outcome = await runWorker(config, {
   logger,
   signal: ctl.signal,
   handlers: qualifyHandlers,
   prompts: basePromptsFor(),
-  extraCapabilities: [...tools.capabilities, ...llm.capabilities, ...stepCapabilities(config)],
+  extraCapabilities: [
+    ...tools.capabilities,
+    ...llm.capabilities,
+    ...stepCapabilities({ ...config, llm: llm.capabilities }),
+  ],
   cooldowns,
   instance: `${hostname()}:${process.pid}`,
   buildVersion: process.env.WILLY_BUILD_VERSION || version,

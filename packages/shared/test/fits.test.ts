@@ -212,8 +212,10 @@ test("a snapshot keeps a stored service as it was, even one the service edit lim
   expect(FitSnapshotSchema.safeParse({ ...SNAPSHOT, service }).success).toBe(true);
 });
 
-test("a Gemini model requires llm:gemini, any other model its own capability, an invalid name nothing", () => {
-  expect(modelRequirement("gemini", "gemini-3.5-flash-lite")).toBe("llm:gemini");
+test("a model requires its own capability, an invalid name nothing", () => {
+  expect(modelRequirement("gemini", "gemini-3.5-flash-lite")).toBe(
+    "llm:gemini:gemini-3.5-flash-lite",
+  );
   expect(modelRequirement("gemini", "Bad Name")).toBeNull();
   expect(modelRequirement("openai", "deepseek-chat")).toBe("llm:openai:deepseek-chat");
   expect(modelRequirement("ollama", "qwen3:32b")).toBe("llm:ollama:qwen3:32b");
