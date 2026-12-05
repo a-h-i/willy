@@ -470,6 +470,13 @@
       "when": 1796447866382,
       "tag": "0066_deepseek_provider",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1796458198801,
+      "tag": "0067_fit_model_setting",
+      "breakpoints": true
     }
   ]
 }

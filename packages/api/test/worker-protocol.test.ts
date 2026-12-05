@@ -335,7 +335,7 @@ describe("POST /workers/session/{id}/claim", () => {
       app.request("/settings/llm", {
         method: "PUT",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ qualify: { provider: "ollama", model } }),
+        body: JSON.stringify({ fit: { provider: "ollama", model } }),
       });
     const body = { want: [MODEL], with: ["job:qualify_fit"] };
 

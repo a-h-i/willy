@@ -1524,11 +1524,11 @@ describe("facts flow: the search readers", () => {
         .insert(settings)
         .values({
           key: "llmTasks",
-          value: { qualify: { provider: "ollama", model: "gemma3:27b", fragment: "" } },
+          value: { fit: { provider: "ollama", model: "gemma3:27b", fragment: "" } },
         })
         .onConflictDoUpdate({
           target: settings.key,
-          set: { value: { qualify: { provider: "ollama", model: "gemma3:27b", fragment: "" } } },
+          set: { value: { fit: { provider: "ollama", model: "gemma3:27b", fragment: "" } } },
         });
       expect((await readerJobs())[0]?.requires).toContain(LOCAL);
       await sessionFor(db, workerId, [GEMMA], { now: at(1) });
@@ -1543,10 +1543,10 @@ describe("facts flow: the search readers", () => {
       expect(await readerJobs()).toEqual([step as NonNullable<typeof step>]);
     });
 
-    test("follows the qualify model while the facts model is unset", async () => {
+    test("follows the fit model while the facts model is unset", async () => {
       await queuedLocal();
       await putLlmSettings(db, {
-        qualify: { provider: "ollama", model: "gemma3:27b", fragment: "" },
+        fit: { provider: "ollama", model: "gemma3:27b", fragment: "" },
       });
       expect((await readerJobs())[0]?.requires).toContain(GEMMA);
     });
@@ -1555,7 +1555,7 @@ describe("facts flow: the search readers", () => {
       await putLlmSettings(db, { facts: { provider: "ollama", model: "qwen3:32b" } });
       await queuedLocal();
       await putLlmSettings(db, {
-        qualify: { provider: "ollama", model: "gemma3:27b", fragment: "" },
+        fit: { provider: "ollama", model: "gemma3:27b", fragment: "" },
       });
       expect((await readerJobs())[0]?.requires).toContain(LOCAL);
     });

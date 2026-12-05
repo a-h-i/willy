@@ -36,9 +36,9 @@ function useWaitingFits() {
     refetchInterval: 30_000,
     queryFn: async () => unwrap<LlmStatus>(await client.settings.llm.status.$get()),
   });
-  const qualify = status.data?.qualify;
-  if (!qualify || qualify.offeredBy > 0 || qualify.queuedFits === 0) return "";
-  return `${qualify.queuedFits} fits waiting — no active worker offers ${qualify.model}`;
+  const fit = status.data?.fit;
+  if (!fit || fit.offeredBy > 0 || fit.queuedFits === 0) return "";
+  return `${fit.queuedFits} fits waiting — no active worker offers ${fit.model}`;
 }
 
 function useLlmSettings() {
@@ -147,14 +147,14 @@ function ModelsLoadError() {
   );
 }
 
-/** The qualify task's model and guidance fragment, and the facts, remote facts, research and traits models. */
+/** The fit model and its guidance fragment, and the facts, remote facts, research and traits models. */
 export function LlmTaskForm({ markUnsaved }: { markUnsaved?: (form: string) => UnsavedReporter }) {
   const llm = useLlmSettings();
   const waiting = useWaitingFits();
   return (
     <>
       <ModelsLoadError />
-      <QualifySection llm={llm} waiting={waiting} onUnsavedChange={markUnsaved?.("qualify")} />
+      <FitSection llm={llm} waiting={waiting} onUnsavedChange={markUnsaved?.("fit")} />
       <Section
         title="Facts model"
         caption="The model that reads a company's own pages for its team size, headquarters, founding year and leaders."
@@ -209,7 +209,7 @@ export function LlmTaskForm({ markUnsaved }: { markUnsaved?: (form: string) => U
   );
 }
 
-function QualifySection({
+function FitSection({
   llm,
   waiting,
   onUnsavedChange,
@@ -220,24 +220,24 @@ function QualifySection({
 }) {
   return (
     <Section
-      title="Qualify LLM task"
+      title="Fit model"
       caption={
-        <span role="status" aria-label="LLM task status" className="text-danger-text">
+        <span role="status" aria-label="Fit model status" className="text-danger-text">
           {waiting}
         </span>
       }
     >
       {llm.isError && (
         <p role="alert" className="m-0 text-caption text-danger-text">
-          Could not load the qualify settings.
+          Could not load the fit model.
         </p>
       )}
-      {llm.data && <LlmTaskFields initial={llm.data} onUnsavedChange={onUnsavedChange} />}
+      {llm.data && <FitModelFields initial={llm.data} onUnsavedChange={onUnsavedChange} />}
     </Section>
   );
 }
 
-function LlmTaskFields({
+function FitModelFields({
   initial,
   onUnsavedChange,
 }: {
@@ -247,11 +247,11 @@ function LlmTaskFields({
   const client = useClient();
   const queryClient = useQueryClient();
   const [choice, setChoice] = useState<ModelChoiceValue>({
-    provider: initial.qualify.provider,
-    model: initial.qualify.model,
+    provider: initial.fit.provider,
+    model: initial.fit.model,
   });
-  const [fragment, setFragment] = useState(initial.qualify.fragment);
-  const problems = useProblems(["qualify.model", "qualify.fragment"]);
+  const [fragment, setFragment] = useState(initial.fit.fragment);
+  const problems = useProblems(["fit.model", "fit.fragment"]);
   const [saved, setSaved] = useState(false);
   const { markSaved } = useUnsaved({ choice, fragment }, onUnsavedChange);
 
@@ -261,16 +261,16 @@ function LlmTaskFields({
       async () => {
         setSaved(false);
         const parsed = LlmSettingsPatchSchema.safeParse({
-          qualify: { provider: choice.provider, model: choice.model.trim(), fragment },
+          fit: { provider: choice.provider, model: choice.model.trim(), fragment },
         });
         if (!parsed.success) return problems.issues(parsed.error.issues);
         const res = await client.settings.llm.$put({ json: parsed.data });
         if (!res.ok) {
           const body = res.status === 400 ? ((await res.json()) as LlmRejection) : null;
           if (body?.error === "invalid_model")
-            return problems.fieldError("qualify.model", "That is not a valid model name.");
+            return problems.fieldError("fit.model", "That is not a valid model name.");
           if (body?.issues?.length) return problems.issues(body.issues);
-          return problems.reject("Could not save the qualify settings.");
+          return problems.reject("Could not save the fit model.");
         }
         problems.clear();
         setSaved(true);
@@ -282,25 +282,21 @@ function LlmTaskFields({
   };
 
   return (
-    <Form aria-label="LLM task" onSubmit={save}>
+    <Form aria-label="Fit model setting" onSubmit={save}>
       <ModelSelect
-        label="Model"
+        label="Fit model"
         value={choice}
         onChange={(v) => v && setChoice(v)}
         help={ANY_MODEL_RULE}
-        error={problems.fields["qualify.model"]}
+        error={problems.fields["fit.model"]}
       />
-      <Field
-        label="Guidance fragment"
-        help={FRAGMENT_HELP}
-        error={problems.fields["qualify.fragment"]}
-      >
+      <Field label="Guidance fragment" help={FRAGMENT_HELP} error={problems.fields["fit.fragment"]}>
         <Textarea rows={5} value={fragment} onChange={(e) => setFragment(e.target.value)} />
         <p className="m-0 text-caption text-ink-muted">{`${fragment.trim().length} / ${FRAGMENT_MAX_CHARS}`}</p>
       </Field>
       <FormErrors lines={problems.lines} attempt={problems.attempt} />
       <FormActions status={saved ? "Saved; applies to the next fit a worker picks up" : undefined}>
-        <Button type="submit">Save qualify settings</Button>
+        <Button type="submit">Save fit model</Button>
       </FormActions>
     </Form>
   );

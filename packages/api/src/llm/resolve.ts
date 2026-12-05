@@ -20,10 +20,13 @@ export interface LlmResolver {
   servableTasks(offered: Capability[]): Capability[];
 }
 
+/** The setting each LLM task runs on. */
+const TASK_SETTING = { qualify: "fit" } as const satisfies Record<LlmTask, keyof LlmSettings>;
+
 /** Resolves every task to its global setting. */
 export function llmResolver(settings: LlmSettings): LlmResolver {
   const leaseFor = (task: LlmTask, offered: Capability[]): LeaseLlm | null => {
-    const chosen = [settings[task]].find(({ provider, model }) => {
+    const chosen = [settings[TASK_SETTING[task]]].find(({ provider, model }) => {
       const capability = modelRequirement(provider, model);
       return capability !== null && satisfies([capability], offered);
     });

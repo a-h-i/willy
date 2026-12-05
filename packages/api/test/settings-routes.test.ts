@@ -120,48 +120,48 @@ describe("settings routes", () => {
 
   test("llm settings reject an unusable model name", async () => {
     const res = await send("PUT", "/settings/llm", {
-      qualify: { provider: "ollama", model: "bad name!" },
+      fit: { provider: "ollama", model: "bad name!" },
     });
     expect(res.status).toBe(400);
     expect(((await res.json()) as { error: string }).error).toBe("invalid_model");
     const kept = (await (await send("GET", "/settings/llm")).json()) as LlmSettings;
-    expect(kept.qualify.model).toBe("qwen3:32b");
+    expect(kept.fit.model).toBe("qwen3:32b");
   });
 
   test("a fragment over the cap is refused with 400 and the setting is unchanged", async () => {
     const res = await send("PUT", "/settings/llm", {
-      qualify: { provider: "ollama", model: "qwen3:32b", fragment: "x".repeat(2001) },
+      fit: { provider: "ollama", model: "qwen3:32b", fragment: "x".repeat(2001) },
     });
     expect(res.status).toBe(400);
     const kept = (await (await send("GET", "/settings/llm")).json()) as LlmSettings;
-    expect(kept.qualify.fragment).toBe("");
+    expect(kept.fit.fragment).toBe("");
   });
 
   const llm = async () =>
     (await (await send("GET", "/settings/llm")).json()) as ResolvedLlmSettings;
 
-  test("the facts model defaults to the stored qualify model", async () => {
+  test("the facts model defaults to the stored fit model", async () => {
     expect((await llm()).facts).toEqual({ provider: "ollama", model: "qwen3:32b" });
-    const qualify = { provider: "ollama", model: "qwen3:14b" };
-    expect((await send("PUT", "/settings/llm", { qualify })).status).toBe(200);
+    const fit = { provider: "ollama", model: "qwen3:14b" };
+    expect((await send("PUT", "/settings/llm", { fit })).status).toBe(200);
     expect((await llm()).facts).toEqual({ provider: "ollama", model: "qwen3:14b" });
   });
 
-  test("saving the qualify model keeps the facts model", async () => {
+  test("saving the fit model keeps the facts model", async () => {
     const facts = { provider: "ollama" as const, model: "gemma3:27b" };
     const saved = await send("PUT", "/settings/llm", { facts });
     expect(saved.status).toBe(200);
     expect(((await saved.json()) as ResolvedLlmSettings).facts).toEqual(facts);
 
-    const qualify = { provider: "ollama" as const, model: "qwen3:14b", fragment: "Hartford only." };
-    expect((await send("PUT", "/settings/llm", { qualify })).status).toBe(200);
-    expect(await llm()).toEqual({ qualify, facts, factsRemote: DEFAULT_REMOTE, research: null });
+    const fit = { provider: "ollama" as const, model: "qwen3:14b", fragment: "Hartford only." };
+    expect((await send("PUT", "/settings/llm", { fit })).status).toBe(200);
+    expect(await llm()).toEqual({ fit, facts, factsRemote: DEFAULT_REMOTE, research: null });
 
     expect(
       (await send("PUT", "/settings/llm", { facts: { ...facts, model: "qwen3:8b" } })).status,
     ).toBe(200);
     expect(await llm()).toEqual({
-      qualify,
+      fit,
       facts: { ...facts, model: "qwen3:8b" },
       factsRemote: DEFAULT_REMOTE,
       research: null,
@@ -173,13 +173,13 @@ describe("settings routes", () => {
   });
 
   test("a stored setting without the remote key takes the default, one set to null stays off", async () => {
-    const qualify = { provider: "ollama", model: "qwen3:14b", fragment: "" };
-    await db.insert(settings).values({ key: "llmTasks", value: { qualify } });
+    const fit = { provider: "ollama", model: "qwen3:14b", fragment: "" };
+    await db.insert(settings).values({ key: "llmTasks", value: { fit } });
     expect((await llm()).factsRemote).toEqual(DEFAULT_REMOTE);
 
     await db
       .update(settings)
-      .set({ value: { qualify, factsRemote: null } })
+      .set({ value: { fit, factsRemote: null } })
       .where(eq(settings.key, "llmTasks"));
     expect((await llm()).factsRemote).toBeNull();
   });
@@ -192,9 +192,9 @@ describe("settings routes", () => {
 
     const facts = { provider: "ollama" as const, model: "qwen3:8b" };
     expect((await send("PUT", "/settings/llm", { facts })).status).toBe(200);
-    const qualify = { provider: "ollama" as const, model: "qwen3:14b", fragment: "" };
-    expect((await send("PUT", "/settings/llm", { qualify })).status).toBe(200);
-    expect(await llm()).toEqual({ qualify, facts, factsRemote, research: null });
+    const fit = { provider: "ollama" as const, model: "qwen3:14b", fragment: "" };
+    expect((await send("PUT", "/settings/llm", { fit })).status).toBe(200);
+    expect(await llm()).toEqual({ fit, facts, factsRemote, research: null });
   });
 
   test("clearing the remote facts model unsets it", async () => {
@@ -353,24 +353,24 @@ describe("settings routes", () => {
     expect((await llm()).facts).toEqual({ provider: "ollama", model: "qwen3:32b" });
   });
 
-  test("an OpenAI-compatible or Gemini qualify model is saved and read back", async () => {
-    for (const qualify of [
+  test("an OpenAI-compatible or Gemini fit model is saved and read back", async () => {
+    for (const fit of [
       { provider: "openai" as const, model: "deepseek-chat", fragment: "" },
       { provider: "gemini" as const, model: "gemini-3.5-flash-lite", fragment: "" },
     ]) {
-      const res = await send("PUT", "/settings/llm", { qualify });
+      const res = await send("PUT", "/settings/llm", { fit });
       expect(res.status).toBe(200);
-      expect((await llm()).qualify).toEqual(qualify);
+      expect((await llm()).fit).toEqual(fit);
     }
   });
 
   test("an OpenAI-compatible model name that is not its own capability is refused with invalid_model", async () => {
     for (const model of ["DeepSeek-V3", "ft:a:b"]) {
-      const res = await send("PUT", "/settings/llm", { qualify: { provider: "openai", model } });
+      const res = await send("PUT", "/settings/llm", { fit: { provider: "openai", model } });
       expect(res.status).toBe(400);
       expect(((await res.json()) as { error: string }).error).toBe("invalid_model");
     }
-    expect((await llm()).qualify).toEqual({ provider: "ollama", model: "qwen3:32b", fragment: "" });
+    expect((await llm()).fit).toEqual({ provider: "ollama", model: "qwen3:32b", fragment: "" });
   });
 
   const QWEN = "llm:ollama:qwen3:32b";
@@ -392,10 +392,10 @@ describe("settings routes", () => {
     return row?.id as string;
   }
 
-  test("a qualify model moved to openai keeps the facts model and the queued pages and search-local steps keep their requirement", async () => {
+  test("a fit model moved to openai keeps the facts model and the queued pages and search-local steps keep their requirement", async () => {
     const ids = [await queueFactsStep("pages"), await queueFactsStep("search-local")];
-    const qualify = { provider: "openai", model: "deepseek-chat", fragment: "" };
-    expect((await send("PUT", "/settings/llm", { qualify })).status).toBe(200);
+    const fit = { provider: "openai", model: "deepseek-chat", fragment: "" };
+    expect((await send("PUT", "/settings/llm", { fit })).status).toBe(200);
 
     expect((await llm()).facts).toEqual({ provider: "ollama", model: "qwen3:32b" });
     const steps = await db.select().from(jobs).where(inArray(jobs.id, ids));
@@ -431,32 +431,32 @@ describe("settings routes", () => {
     });
   });
 
-  test("a qualify model other than the default moved to openai keeps its facts model", async () => {
+  test("a fit model other than the default moved to openai keeps its facts model", async () => {
     const local = { provider: "ollama", model: "qwen3:14b", fragment: "" };
-    expect((await send("PUT", "/settings/llm", { qualify: local })).status).toBe(200);
-    const qualify = { provider: "openai", model: "deepseek-chat", fragment: "" };
-    expect((await send("PUT", "/settings/llm", { qualify })).status).toBe(200);
+    expect((await send("PUT", "/settings/llm", { fit: local })).status).toBe(200);
+    const fit = { provider: "openai", model: "deepseek-chat", fragment: "" };
+    expect((await send("PUT", "/settings/llm", { fit })).status).toBe(200);
     expect((await llm()).facts).toEqual({ provider: "ollama", model: "qwen3:14b" });
   });
 
   test("the Ollama fallback applies only while no facts model is saved", async () => {
     const local = { provider: "ollama", model: "qwen3:14b", fragment: "" };
-    expect((await send("PUT", "/settings/llm", { qualify: local })).status).toBe(200);
+    expect((await send("PUT", "/settings/llm", { fit: local })).status).toBe(200);
     const openai = { provider: "openai", model: "deepseek-chat", fragment: "" };
-    expect((await send("PUT", "/settings/llm", { qualify: openai })).status).toBe(200);
+    expect((await send("PUT", "/settings/llm", { fit: openai })).status).toBe(200);
     expect((await llm()).facts).toEqual({ provider: "ollama", model: "qwen3:14b" });
 
     const facts = { provider: "gemini" as const, model: "gemini-3.5-flash-lite" };
     expect((await send("PUT", "/settings/llm", { facts })).status).toBe(200);
     const gemini = { provider: "gemini", model: "gemini-2.5-flash", fragment: "" };
-    expect((await send("PUT", "/settings/llm", { qualify: gemini })).status).toBe(200);
+    expect((await send("PUT", "/settings/llm", { fit: gemini })).status).toBe(200);
     expect((await llm()).facts).toEqual(facts);
   });
 
-  test("stored settings with a non-Ollama qualify and no facts model resolve the facts model to the default Ollama model", async () => {
+  test("stored settings with a non-Ollama fit and no facts model resolve the facts model to the default Ollama model", async () => {
     await db.insert(settings).values({
       key: "llmTasks",
-      value: { qualify: { provider: "openai", model: "deepseek-chat", fragment: "" } },
+      value: { fit: { provider: "openai", model: "deepseek-chat", fragment: "" } },
     });
     expect((await llm()).facts).toEqual({ provider: "ollama", model: "qwen3:32b" });
   });
@@ -518,6 +518,26 @@ describe("settings routes", () => {
     ]);
   });
 
+  test("the fit model is saved under fit and read back", async () => {
+    const fit = { provider: "anthropic" as const, model: "claude-sonnet-5-5", fragment: "Ohio." };
+    const res = await send("PUT", "/settings/llm", { fit });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as ResolvedLlmSettings).fit).toEqual(fit);
+    expect((await llm()).fit).toEqual(fit);
+  });
+
+  test("a patch carrying qualify is an unknown key: it changes nothing, like any other unknown key", async () => {
+    const before = await llm();
+    const qualify = { provider: "openai", model: "deepseek-chat", fragment: "x" };
+    for (const body of [{ qualify }, { nonsense: qualify }]) {
+      const res = await send("PUT", "/settings/llm", body);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual(before);
+    }
+    expect(await llm()).toEqual(before);
+    expect(Object.keys(await llm())).not.toContain("qualify");
+  });
+
   test("saving llm settings touches no job rows", async () => {
     const queued = await queueFit("a.example");
     const leased = await queueFit("b.example");
@@ -525,10 +545,10 @@ describe("settings routes", () => {
     const before = await db.select().from(jobs).orderBy(jobs.id);
 
     const res = await send("PUT", "/settings/llm", {
-      qualify: { provider: "ollama", model: "Llama3.1" },
+      fit: { provider: "ollama", model: "Llama3.1" },
     });
     expect(res.status).toBe(200);
-    expect(((await res.json()) as LlmSettings).qualify.model).toBe("Llama3.1");
+    expect(((await res.json()) as LlmSettings).fit.model).toBe("Llama3.1");
 
     expect(await db.select().from(jobs).orderBy(jobs.id)).toEqual(before);
     expect(before.map((j) => j.id).sort()).toEqual([queued, leased].sort());

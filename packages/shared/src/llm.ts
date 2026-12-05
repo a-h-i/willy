@@ -32,7 +32,8 @@ export type LlmProviderName = z.infer<typeof LlmProviderNameSchema>;
 /** The providers whose models also answer with web search, announced as `llm:<provider>:<model>:search`. */
 export const SEARCHING_PROVIDERS: ReadonlySet<LlmProviderName> = new Set(["deepseek", "anthropic"]);
 
-export const LlmTaskSettingSchema = z.object({
+/** The model fits run on, with the guidance fragment added to its prompt. */
+export const FitModelSettingSchema = z.object({
   provider: LlmProviderNameSchema,
   model: z.string().min(1).max(200),
   fragment: z
@@ -45,7 +46,7 @@ export const LlmTaskSettingSchema = z.object({
     )
     .default(""),
 });
-export type LlmTaskSetting = z.infer<typeof LlmTaskSettingSchema>;
+export type FitModelSetting = z.infer<typeof FitModelSettingSchema>;
 
 /** The model the local facts tiers ask. */
 export const FactsModelSettingSchema = z.object({
@@ -81,7 +82,7 @@ const DEFAULT_FACTS_REMOTE: FactsRemoteSetting = {
 };
 
 export const LlmSettingsSchema = z.object({
-  qualify: LlmTaskSettingSchema,
+  fit: FitModelSettingSchema,
   facts: FactsModelSettingSchema.optional(),
   factsRemote: FactsRemoteSettingSchema.nullable().default(DEFAULT_FACTS_REMOTE),
   research: ResearchModelSettingSchema.nullable().default(null),
@@ -91,7 +92,7 @@ export type LlmSettings = z.infer<typeof LlmSettingsSchema>;
 
 /** A change to the LLM settings: the keys present replace the stored ones, `factsRemote: null`, `research: null` or `traits: null` unsets it. */
 export const LlmSettingsPatchSchema = z.object({
-  qualify: LlmTaskSettingSchema.optional(),
+  fit: FitModelSettingSchema.optional(),
   facts: FactsModelSettingSchema.optional(),
   factsRemote: FactsRemoteSettingSchema.nullable().optional(),
   research: ResearchModelSettingSchema.nullable().optional(),
@@ -106,7 +107,7 @@ export const ResolvedLlmSettingsSchema = LlmSettingsSchema.extend({
 export type ResolvedLlmSettings = z.infer<typeof ResolvedLlmSettingsSchema>;
 
 export const DEFAULT_LLM_SETTINGS: LlmSettings = {
-  qualify: { provider: "ollama", model: "qwen3:32b", fragment: "" },
+  fit: { provider: "ollama", model: "qwen3:32b", fragment: "" },
   factsRemote: DEFAULT_FACTS_REMOTE,
   research: null,
 };
@@ -200,7 +201,7 @@ export const LlmRequestSchema = z.object({
 export type LlmRequest = z.infer<typeof LlmRequestSchema>;
 
 export const LlmStatusSchema = z.object({
-  qualify: z.object({
+  fit: z.object({
     model: z.string(),
     queuedFits: z.number().int(),
     offeredBy: z.number().int(),

@@ -226,11 +226,11 @@ For the products it detects, the worker calls `https://endoflife.date/api/v1/pro
 
 ## Ollama
 
-Fits run on the model chosen in Settings, Ranking and LLM: an Ollama model on a worker that reaches Ollama, or a Gemini, DeepSeek, Anthropic or OpenAI-compatible model in the remote lane (`WILLY_WORKER_REMOTE_LLM_MAX_PARALLEL`). A fit also waits for the company's local facts steps, which run on the facts model, so willy needs a worker that offers it. The facts model can be any of the same providers. Settings chooses each model from the models connected workers offer. Moving fits off Ollama keeps the facts model it had.
+Fits run on the Fit model chosen in Settings, Ranking and LLM: an Ollama model on a worker that reaches Ollama, or a Gemini, DeepSeek, Anthropic or OpenAI-compatible model in the remote lane (`WILLY_WORKER_REMOTE_LLM_MAX_PARALLEL`). A fit also waits for the company's local facts steps, which run on the facts model, so willy needs a worker that offers it. The facts model can be any of the same providers. Settings chooses each model from the models connected workers offer. Moving fits off Ollama keeps the facts model it had.
 
 - The worker finds it at `WILLY_OLLAMA_URL` (default `http://127.0.0.1:11434`) and offers `llm:ollama:<model>` for every installed model.
 - It discovers models when it starts: restart it after pulling a model (`ollama pull qwen3:32b`). Until then fits for that model wait in the backlog.
-- Choose the model in Settings, Ranking and LLM. While fits are queued and no live worker offers it, that tab shows "N fits waiting — no active worker offers <model>".
+- Choose the Fit model in Settings, Ranking and LLM. While fits are queued and no live worker offers it, that tab shows "N fits waiting — no active worker offers <model>".
 - A worker runs at most `WILLY_WORKER_LOCAL_LLM_MAX_PARALLEL` fits on Ollama at once (default 1); other jobs keep running.
 - A model change applies from the next fit a worker picks up; queued fits are not rewritten.
 - Requests use a 16384-token context and `keep_alive` 30m, so the model stays loaded between fits.

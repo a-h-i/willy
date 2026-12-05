@@ -139,10 +139,10 @@ async function offeredModels(db: Db, now: Date): Promise<OfferedModel[]> {
   return OfferedModelSchema.array().parse([...rows]);
 }
 
-/** Queued fits and how many live sessions can serve the qualify task. */
+/** Queued fits and how many live sessions can serve the fit model. */
 async function llmStatus(db: Db, now: Date): Promise<LlmStatus> {
   const settings = await getLlmSettings(db);
-  const { qualify } = settings;
+  const { fit } = settings;
   const [queued] = await db
     .select({ n: count() })
     .from(jobs)
@@ -159,7 +159,7 @@ async function llmStatus(db: Db, now: Date): Promise<LlmStatus> {
   const offeredBy = fitSessions.filter((s) =>
     resolver.servableTasks(s.capabilities).includes(requirement),
   ).length;
-  return { qualify: { model: qualify.model, queuedFits: queued?.n ?? 0, offeredBy } };
+  return { fit: { model: fit.model, queuedFits: queued?.n ?? 0, offeredBy } };
 }
 
 /** Dashboard routes for ranking weights, lead settings and the LLM task settings. */
@@ -179,7 +179,7 @@ export function settingsRoutes(db: Db, now: () => Date = () => new Date()) {
 
     .openapi(putLlmRoute, async (c) => {
       const patch = c.req.valid("json");
-      const models = [patch.qualify, patch.facts, patch.factsRemote, patch.traits].filter(
+      const models = [patch.fit, patch.facts, patch.factsRemote, patch.traits].filter(
         (m) => m != null,
       );
       const researchInvalid =

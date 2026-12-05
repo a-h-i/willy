@@ -80,13 +80,13 @@ function fakeSources(list: () => unknown[], overrides: Record<string, unknown> =
       llm: {
         $get: mock(async () =>
           reply(200, {
-            qualify: { provider: "ollama", model: "qwen3:32b", fragment: "" },
+            fit: { provider: "ollama", model: "qwen3:32b", fragment: "" },
             facts: { provider: "ollama", model: "qwen3:32b" },
           }),
         ),
         status: {
           $get: mock(async () =>
-            reply(200, { qualify: { model: "qwen3:32b", queuedFits: 0, offeredBy: 1 } }),
+            reply(200, { fit: { model: "qwen3:32b", queuedFits: 0, offeredBy: 1 } }),
           ),
         },
       },

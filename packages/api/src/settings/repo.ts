@@ -48,12 +48,11 @@ function storedLlmSettings(value: unknown): LlmSettings {
 }
 
 function resolveLlm(value: LlmSettings): ResolvedLlmSettings {
-  const model =
-    value.qualify.provider === "ollama" ? value.qualify.model : DEFAULT_LLM_SETTINGS.qualify.model;
+  const model = value.fit.provider === "ollama" ? value.fit.model : DEFAULT_LLM_SETTINGS.fit.model;
   return { ...value, facts: value.facts ?? { provider: "ollama", model } };
 }
 
-/** The LLM settings, or the defaults when none are stored or the stored value is invalid; an unset facts model is an Ollama qualify model, else the default one. */
+/** The LLM settings, or the defaults when none are stored or the stored value is invalid; an unset facts model is an Ollama fit model, else the default one. */
 export async function getLlmSettings(db: DbOrTx): Promise<ResolvedLlmSettings> {
   return resolveLlm(storedLlmSettings(await read(db, LLM_TASKS)));
 }
@@ -186,8 +185,7 @@ export async function putLlmSettings(
       .where(eq(settings.key, LLM_TASKS))
       .for("update");
     const stored = storedLlmSettings(row?.value);
-    const keepFacts =
-      stored.facts === undefined && patch.qualify && patch.qualify.provider !== "ollama";
+    const keepFacts = stored.facts === undefined && patch.fit && patch.fit.provider !== "ollama";
     const facts = keepFacts ? { facts: resolveLlm(stored).facts } : {};
     const { traits: _, ...rest } = { ...stored, ...facts, ...patch };
     const research = rest.research ?? null;

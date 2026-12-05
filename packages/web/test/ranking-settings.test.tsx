@@ -14,7 +14,7 @@ const RANKING = {
 };
 
 const LLM = {
-  qualify: { provider: "ollama", model: "qwen3:32b", fragment: "" },
+  fit: { provider: "ollama", model: "qwen3:32b", fragment: "" },
   facts: { provider: "ollama", model: "qwen3:32b" },
   factsRemote: null,
 };
@@ -27,7 +27,7 @@ const MODELS = [
 
 const LEADS = { probablyColdDays: 14, postSearch: false, postRetentionDays: 365 };
 
-const STATUS_OFFERED = { qualify: { model: "qwen3:32b", queuedFits: 0, offeredBy: 1 } };
+const STATUS_OFFERED = { fit: { model: "qwen3:32b", queuedFits: 0, offeredBy: 1 } };
 
 function fakeClient() {
   return {
@@ -170,11 +170,21 @@ describe("ranking settings", () => {
     await user.selectOptions(modelSelect(name, label), option);
   };
 
+  test("the fit setting is shown as Fit model, with its saved model selected", async () => {
+    renderWithClient(<RankingSection />, fakeClient());
+
+    expect(await screen.findByRole("heading", { name: "Fit model" })).toBeTruthy();
+    await formReady("Fit model setting", "Fit model");
+    expect(selectedText(modelSelect("Fit model setting", "Fit model"))).toBe("qwen3:32b · Ollama");
+    expect(screen.getByRole("button", { name: "Save fit model" })).toBeTruthy();
+    expect(screen.queryByText("Qualify LLM task")?.textContent).toBeUndefined();
+  });
+
   test("each model select lists every offered model as model · Provider, with no provider select", async () => {
     renderWithClient(<RankingSection />, fakeClient());
 
-    await formReady("LLM task", "Model");
-    expect(optionTexts(modelSelect("LLM task", "Model"))).toEqual([
+    await formReady("Fit model setting", "Fit model");
+    expect(optionTexts(modelSelect("Fit model setting", "Fit model"))).toEqual([
       "qwen3:32b · Ollama",
       "gemini-3.5-flash-lite · Gemini",
       "deepseek-flash · DeepSeek",
@@ -194,8 +204,8 @@ describe("ranking settings", () => {
     );
     renderWithClient(<RankingSection />, fake);
 
-    await formReady("LLM task", "Model", "claude-sonnet-5-5 · Anthropic");
-    const options = optionTexts(modelSelect("LLM task", "Model"));
+    await formReady("Fit model setting", "Fit model", "claude-sonnet-5-5 · Anthropic");
+    const options = optionTexts(modelSelect("Fit model setting", "Fit model"));
     expect(options).toContain("claude-sonnet-5-5 · Anthropic");
     expect(options).toContain("deepseek-chat · DeepSeek");
   });
@@ -205,12 +215,12 @@ describe("ranking settings", () => {
     renderWithClient(<RankingSection />, fake);
     const user = userEvent.setup();
 
-    await pick(user, "LLM task", "Model", "gemini-3.5-flash-lite · Gemini");
-    await user.click(screen.getByRole("button", { name: "Save qualify settings" }));
+    await pick(user, "Fit model setting", "Fit model", "gemini-3.5-flash-lite · Gemini");
+    await user.click(screen.getByRole("button", { name: "Save fit model" }));
 
     await waitFor(() => expect(fake.settings.llm.$put).toHaveBeenCalledTimes(1));
     expect(fake.settings.llm.$put).toHaveBeenCalledWith({
-      json: { qualify: { provider: "gemini", model: "gemini-3.5-flash-lite", fragment: "" } },
+      json: { fit: { provider: "gemini", model: "gemini-3.5-flash-lite", fragment: "" } },
     });
   });
 
@@ -219,13 +229,13 @@ describe("ranking settings", () => {
     renderWithClient(<RankingSection />, fake);
     const user = userEvent.setup();
 
-    await pick(user, "LLM task", "Model", "deepseek-flash · DeepSeek");
+    await pick(user, "Fit model setting", "Fit model", "deepseek-flash · DeepSeek");
     await user.type(screen.getByLabelText("Guidance fragment"), "Salesmen in New England only.");
-    await user.click(screen.getByRole("button", { name: "Save qualify settings" }));
+    await user.click(screen.getByRole("button", { name: "Save fit model" }));
     await waitFor(() => expect(fake.settings.llm.$put).toHaveBeenCalledTimes(1));
     expect(fake.settings.llm.$put).toHaveBeenCalledWith({
       json: {
-        qualify: {
+        fit: {
           provider: "deepseek",
           model: "deepseek-flash",
           fragment: "Salesmen in New England only.",
@@ -237,11 +247,11 @@ describe("ranking settings", () => {
     ).toBeTruthy();
 
     fake.settings.llm.$put = mock(async () => reply(400, { error: "invalid_model" }));
-    await user.selectOptions(modelSelect("LLM task", "Model"), "qwen3:32b · Ollama");
-    await user.click(screen.getByRole("button", { name: "Save qualify settings" }));
+    await user.selectOptions(modelSelect("Fit model setting", "Fit model"), "qwen3:32b · Ollama");
+    await user.click(screen.getByRole("button", { name: "Save fit model" }));
 
     expect(await screen.findByText(/not a valid model/i)).toBeTruthy();
-    expect(modelSelect("LLM task", "Model").getAttribute("aria-invalid")).toBe("true");
+    expect(modelSelect("Fit model setting", "Fit model").getAttribute("aria-invalid")).toBe("true");
   });
 
   test("saving only the model keeps the stored fragment", async () => {
@@ -249,22 +259,22 @@ describe("ranking settings", () => {
     fake.settings.llm.$get = mock(async () =>
       reply(200, {
         ...LLM,
-        qualify: { provider: "ollama", model: "qwen3:32b", fragment: "Keep me." },
+        fit: { provider: "ollama", model: "qwen3:32b", fragment: "Keep me." },
       }),
     );
     renderWithClient(<RankingSection />, fake);
     const user = userEvent.setup();
 
-    await pick(user, "LLM task", "Model", "deepseek-flash · DeepSeek");
-    await user.click(screen.getByRole("button", { name: "Save qualify settings" }));
+    await pick(user, "Fit model setting", "Fit model", "deepseek-flash · DeepSeek");
+    await user.click(screen.getByRole("button", { name: "Save fit model" }));
 
     await waitFor(() => expect(fake.settings.llm.$put).toHaveBeenCalledTimes(1));
     expect(fake.settings.llm.$put).toHaveBeenCalledWith({
-      json: { qualify: { provider: "deepseek", model: "deepseek-flash", fragment: "Keep me." } },
+      json: { fit: { provider: "deepseek", model: "deepseek-flash", fragment: "Keep me." } },
     });
   });
 
-  test("the facts model saves without sending the qualify fields", async () => {
+  test("the facts model saves without sending the fit fields", async () => {
     const fake = fakeClient();
     renderWithClient(<RankingSection />, fake);
     const user = userEvent.setup();
@@ -288,7 +298,9 @@ describe("ranking settings", () => {
     expect(modelSelect("Facts model setting", "Facts model").getAttribute("aria-invalid")).toBe(
       "true",
     );
-    expect(modelSelect("LLM task", "Model").getAttribute("aria-invalid")).not.toBe("true");
+    expect(modelSelect("Fit model setting", "Fit model").getAttribute("aria-invalid")).not.toBe(
+      "true",
+    );
   });
 
   test("one name offered by two providers shows twice and saves the provider picked", async () => {
@@ -325,20 +337,20 @@ describe("ranking settings", () => {
   test("a saved model no worker offers stays selected, marked not offered right now", async () => {
     const fake = fakeClient();
     fake.settings.llm.$get = mock(async () =>
-      reply(200, { ...LLM, qualify: { provider: "ollama", model: "old:7b", fragment: "" } }),
+      reply(200, { ...LLM, fit: { provider: "ollama", model: "old:7b", fragment: "" } }),
     );
     renderWithClient(<RankingSection />, fake);
     const user = userEvent.setup();
 
-    await formReady("LLM task", "Model", "old:7b · Ollama — not offered right now");
-    expect(selectedText(modelSelect("LLM task", "Model"))).toBe(
+    await formReady("Fit model setting", "Fit model", "old:7b · Ollama — not offered right now");
+    expect(selectedText(modelSelect("Fit model setting", "Fit model"))).toBe(
       "old:7b · Ollama — not offered right now",
     );
-    await user.click(screen.getByRole("button", { name: "Save qualify settings" }));
+    await user.click(screen.getByRole("button", { name: "Save fit model" }));
 
     await waitFor(() => expect(fake.settings.llm.$put).toHaveBeenCalledTimes(1));
     expect(fake.settings.llm.$put).toHaveBeenCalledWith({
-      json: { qualify: { provider: "ollama", model: "old:7b", fragment: "" } },
+      json: { fit: { provider: "ollama", model: "old:7b", fragment: "" } },
     });
   });
 
@@ -348,12 +360,12 @@ describe("ranking settings", () => {
       reply(200, [{ provider: "ollama", model: "llama3:latest" }]),
     );
     fake.settings.llm.$get = mock(async () =>
-      reply(200, { ...LLM, qualify: { provider: "ollama", model: "Llama3", fragment: "" } }),
+      reply(200, { ...LLM, fit: { provider: "ollama", model: "Llama3", fragment: "" } }),
     );
     renderWithClient(<RankingSection />, fake);
 
-    await formReady("LLM task", "Model", "llama3:latest · Ollama");
-    const select = modelSelect("LLM task", "Model");
+    await formReady("Fit model setting", "Fit model", "llama3:latest · Ollama");
+    const select = modelSelect("Fit model setting", "Fit model");
     expect(optionTexts(select)).toEqual(["llama3:latest · Ollama"]);
     expect(selectedText(select)).toBe("llama3:latest · Ollama");
   });
@@ -376,14 +388,14 @@ describe("ranking settings", () => {
     ).toBe("true");
   });
 
-  test("qualify and facts have no None; remote facts and research start with None", async () => {
+  test("fit and facts have no None; remote facts and research start with None", async () => {
     renderWithClient(<RankingSection />, fakeClient());
 
-    await formReady("LLM task", "Model");
+    await formReady("Fit model setting", "Fit model");
     await formReady("Facts model setting", "Facts model");
     await formReady("Remote facts model setting", "Remote facts model");
     await formReady("Research model setting", "Research model", "deepseek-flash · DeepSeek");
-    expect(optionTexts(modelSelect("LLM task", "Model"))).not.toContain("None");
+    expect(optionTexts(modelSelect("Fit model setting", "Fit model"))).not.toContain("None");
     expect(optionTexts(modelSelect("Facts model setting", "Facts model"))).not.toContain("None");
     const remote = modelSelect("Remote facts model setting", "Remote facts model");
     expect(optionTexts(remote)[0]).toBe("None");
@@ -564,7 +576,7 @@ describe("ranking settings", () => {
     const section = (title: string) =>
       within(screen.getByRole("heading", { name: title }).closest("section") as HTMLElement);
     const any = "Any offered model; there is no None.";
-    expect(section("Qualify LLM task").getByText(any)).toBeTruthy();
+    expect(section("Fit model").getByText(any)).toBeTruthy();
     expect(section("Facts model").getByText(any)).toBeTruthy();
     expect(
       section("Remote facts model").getByText(/None leaves the search results to the facts model/),
@@ -588,30 +600,30 @@ describe("ranking settings", () => {
     const user = userEvent.setup();
 
     expect((await screen.findAllByText("Could not load the models workers offer.")).length).toBe(1);
-    const select = modelSelect("LLM task", "Model");
+    const select = modelSelect("Fit model setting", "Fit model");
     expect(selectedText(select)).toBe("qwen3:32b · Ollama");
-    await user.click(screen.getByRole("button", { name: "Save qualify settings" }));
+    await user.click(screen.getByRole("button", { name: "Save fit model" }));
     await waitFor(() => expect(fake.settings.llm.$put).toHaveBeenCalledTimes(1));
     expect(fake.settings.llm.$put).toHaveBeenCalledWith({
-      json: { qualify: { provider: "ollama", model: "qwen3:32b", fragment: "" } },
+      json: { fit: { provider: "ollama", model: "qwen3:32b", fragment: "" } },
     });
   });
 
-  test("the facts model field follows the saved settings after the qualify model is saved", async () => {
+  test("the facts model field follows the saved settings after the fit model is saved", async () => {
     const fake = fakeClient();
     renderWithClient(<RankingSection />, fake);
     const user = userEvent.setup();
 
     await formReady("Facts model setting", "Facts model");
     const saved = {
-      qualify: { provider: "deepseek", model: "deepseek-flash", fragment: "" },
+      fit: { provider: "deepseek", model: "deepseek-flash", fragment: "" },
       facts: { provider: "deepseek", model: "deepseek-flash" },
       factsRemote: null,
     };
     fake.settings.llm.$get = mock(async () => reply(200, saved));
     fake.settings.llm.$put = mock(async () => reply(200, saved));
-    await pick(user, "LLM task", "Model", "deepseek-flash · DeepSeek");
-    await user.click(screen.getByRole("button", { name: "Save qualify settings" }));
+    await pick(user, "Fit model setting", "Fit model", "deepseek-flash · DeepSeek");
+    await user.click(screen.getByRole("button", { name: "Save fit model" }));
 
     await waitFor(() =>
       expect(selectedText(modelSelect("Facts model setting", "Facts model"))).toBe(
@@ -628,7 +640,7 @@ describe("ranking settings", () => {
     const area = await screen.findByLabelText("Guidance fragment");
     fireEvent.change(area, { target: { value: "x".repeat(2001) } });
     expect(screen.getByText("2001 / 2000")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Save qualify settings" }));
+    await user.click(screen.getByRole("button", { name: "Save fit model" }));
 
     await waitFor(() => expect(area.getAttribute("aria-invalid")).toBe("true"));
     expect(
@@ -645,7 +657,7 @@ describe("ranking settings", () => {
 
     const area = await screen.findByLabelText("Guidance fragment");
     fireEvent.change(area, { target: { value: "ok </guidance> not ok" } });
-    await user.click(screen.getByRole("button", { name: "Save qualify settings" }));
+    await user.click(screen.getByRole("button", { name: "Save fit model" }));
 
     expect(await screen.findByText(/guidance tag/)).toBeTruthy();
     expect(area.getAttribute("aria-invalid")).toBe("true");
@@ -655,13 +667,13 @@ describe("ranking settings", () => {
   test("the API's issues for a rejected fragment are shown", async () => {
     const fake = fakeClient();
     fake.settings.llm.$put = mock(async () =>
-      reply(400, { issues: [{ path: ["qualify", "fragment"], message: "too long" }] }),
+      reply(400, { issues: [{ path: ["fit", "fragment"], message: "too long" }] }),
     );
     renderWithClient(<RankingSection />, fake);
     const user = userEvent.setup();
 
     const area = await screen.findByLabelText("Guidance fragment");
-    await user.click(screen.getByRole("button", { name: "Save qualify settings" }));
+    await user.click(screen.getByRole("button", { name: "Save fit model" }));
 
     expect(await screen.findByText("too long")).toBeTruthy();
     await waitFor(() => expect(area.getAttribute("aria-invalid")).toBe("true"));
@@ -682,7 +694,7 @@ describe("ranking settings", () => {
   test("the form says fits are waiting when no active worker offers the model", async () => {
     const fake = fakeClient();
     fake.settings.llm.status.$get = mock(async () =>
-      reply(200, { qualify: { model: "qwen3:32b", queuedFits: 3, offeredBy: 0 } }),
+      reply(200, { fit: { model: "qwen3:32b", queuedFits: 3, offeredBy: 0 } }),
     );
     renderWithClient(<RankingSection />, fake);
 
@@ -694,13 +706,13 @@ describe("ranking settings", () => {
   test("the waiting line names the stored model, not the unsaved input", async () => {
     const fake = fakeClient();
     fake.settings.llm.status.$get = mock(async () =>
-      reply(200, { qualify: { model: "qwen3:32b", queuedFits: 3, offeredBy: 0 } }),
+      reply(200, { fit: { model: "qwen3:32b", queuedFits: 3, offeredBy: 0 } }),
     );
     renderWithClient(<RankingSection />, fake);
     const user = userEvent.setup();
 
     await screen.findByText("3 fits waiting — no active worker offers qwen3:32b");
-    await pick(user, "LLM task", "Model", "deepseek-flash · DeepSeek");
+    await pick(user, "Fit model setting", "Fit model", "deepseek-flash · DeepSeek");
 
     expect(screen.getByText("3 fits waiting — no active worker offers qwen3:32b")).toBeTruthy();
   });
@@ -718,7 +730,7 @@ describe("ranking settings", () => {
   test("no waiting line when a worker offers the model", async () => {
     const fake = fakeClient();
     fake.settings.llm.status.$get = mock(async () =>
-      reply(200, { qualify: { model: "qwen3:32b", queuedFits: 3, offeredBy: 1 } }),
+      reply(200, { fit: { model: "qwen3:32b", queuedFits: 3, offeredBy: 1 } }),
     );
     renderWithClient(<RankingSection />, fake);
 
@@ -871,13 +883,13 @@ describe("ranking settings", () => {
     expect(await screen.findByText("Could not save the lead settings.")).toBeTruthy();
   });
 
-  test("a failed load of the qualify settings and of the flag counts says so", async () => {
+  test("a failed load of the fit model and of the flag counts says so", async () => {
     const fake = fakeClient();
     fake.settings.llm.$get = mock(async () => reply(500, {}));
     fake.signals["flag-counts"].$get = mock(async () => reply(500, {}));
     renderWithClient(<RankingSection />, fake);
 
-    expect(await screen.findByText("Could not load the qualify settings.")).toBeTruthy();
+    expect(await screen.findByText("Could not load the fit model.")).toBeTruthy();
     expect(await screen.findByText("Could not load the flagged signals.")).toBeTruthy();
   });
 
@@ -895,13 +907,13 @@ describe("ranking settings", () => {
     renderWithClient(<RankingSection />, fake, queryClient);
 
     await screen.findByLabelText("Guidance fragment");
-    const region = screen.getByRole("status", { name: "LLM task status" });
+    const region = screen.getByRole("status", { name: "Fit model status" });
     expect(region.textContent).toBe("");
     fake.settings.llm.status.$get = mock(async () =>
-      reply(200, { qualify: { model: "qwen3:32b", queuedFits: 2, offeredBy: 0 } }),
+      reply(200, { fit: { model: "qwen3:32b", queuedFits: 2, offeredBy: 0 } }),
     );
     await queryClient.invalidateQueries({ queryKey: ["settings", "llm", "status"] });
     await waitFor(() => expect(region.textContent).toContain("2 fits waiting"));
-    expect(screen.getByRole("status", { name: "LLM task status" })).toBe(region);
+    expect(screen.getByRole("status", { name: "Fit model status" })).toBe(region);
   });
 });

@@ -209,9 +209,9 @@ const MODEL_OUTPUT = {
   score: 72,
 };
 
-/** Sets the qualify model and the guidance fragment. */
+/** Sets the fit model and the guidance fragment. */
 function setQualify(model: string, fragment = "") {
-  return putLlmSettings(db, { qualify: { provider: "ollama", model, fragment } });
+  return putLlmSettings(db, { fit: { provider: "ollama", model, fragment } });
 }
 
 function sweep(now = t) {

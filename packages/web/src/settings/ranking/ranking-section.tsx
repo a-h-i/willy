@@ -4,7 +4,7 @@ import { LlmTaskForm } from "./llm-task-form";
 import { ProbablyColdForm } from "./probably-cold-form";
 import { WeightsForm } from "./weights-form";
 
-/** Ranking weights, probably-cold days, the qualify LLM task and flag counts. */
+/** Ranking weights, probably-cold days, the fit model and flag counts. */
 export function RankingSection({ onUnsavedChange }: { onUnsavedChange?: UnsavedReporter } = {}) {
   const markUnsaved = useUnsavedForms(onUnsavedChange);
   return (
