@@ -78,7 +78,7 @@ describe("the Research panel", () => {
     renderLead(fakeLead([detail({ research: { state: "none" } })]));
     await screen.findByRole("region", { name: "Fit evaluation" });
     await waitFor(() =>
-      expect(screen.queryByRole("region", { name: "Research" })?.tagName).toBe(undefined),
+      expect(screen.queryByRole("region", { name: "Research" })?.textContent).toBeUndefined(),
     );
   });
 });

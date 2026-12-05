@@ -378,6 +378,40 @@ describe("research ended by the hourly pass", () => {
     expect(await jobsOf("traits")).toHaveLength(1);
   });
 
+  test("traits ended unclaimed are queued again a day later, once", async () => {
+    await service();
+    await prospect();
+    await researchOn();
+    await offer(t);
+    await sweep(t);
+    await landResearch(at(MINUTE_MS));
+    await researchPass(db, at(DAY_MS + MINUTE_MS));
+    expect(await jobsOf("traits")).toMatchObject([{ status: "done", result: null }]);
+
+    await offer(at(DAY_MS + 2 * MINUTE_MS));
+    expect((await researchPass(db, at(DAY_MS + 2 * MINUTE_MS))).queued).toBe(0);
+    await offer(at(2 * DAY_MS + 2 * MINUTE_MS));
+    expect((await researchPass(db, at(2 * DAY_MS + 2 * MINUTE_MS))).queued).toBe(1);
+    expect((await researchPass(db, at(2 * DAY_MS + 3 * MINUTE_MS))).queued).toBe(0);
+    expect(await jobsOf("traits")).toHaveLength(2);
+  });
+
+  test("traits ended by a settings save are queued again a day later", async () => {
+    await service();
+    await prospect();
+    await researchOn();
+    await offer(t);
+    await sweep(t);
+    await landResearch(at(MINUTE_MS));
+    await putLlmSettings(db, { research: null }, at(2 * MINUTE_MS));
+    await putLlmSettings(db, { research: MODEL }, at(3 * MINUTE_MS));
+    expect(await jobsOf("traits")).toMatchObject([{ status: "done", result: null }]);
+
+    await offer(at(DAY_MS + 4 * MINUTE_MS));
+    expect((await researchPass(db, at(DAY_MS + 4 * MINUTE_MS))).queued).toBe(1);
+    expect(await jobsOf("traits")).toHaveLength(2);
+  });
+
   test("traits are queued again for a brief whose traits never landed", async () => {
     await service();
     const loman = await prospect();
@@ -436,6 +470,23 @@ describe("when research is due again", () => {
 
     await sweep(at(5 * DAY_MS + MINUTE_MS));
     expect(await jobsOf("research")).toHaveLength(0);
+  });
+
+  test("skips beyond the last three are pruned inside the retry window", async () => {
+    await service();
+    const loman = await prospect();
+    await researchOn();
+    await db.insert(companyResearch).values(
+      [1, 2, 3, 4, 5].map((h) => ({
+        ...attempt(loman.id, "failed", at(h * HOUR_MS)),
+        status: "skipped" as const,
+        reason: "no_worker" as const,
+      })),
+    );
+
+    await researchPass(db, at(DAY_MS));
+
+    expect(await rowsOf(loman.id)).toHaveLength(3);
   });
 
   test("an expired brief is researched again", async () => {

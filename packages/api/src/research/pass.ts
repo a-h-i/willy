@@ -18,11 +18,10 @@ import {
   startResearch,
   traitsDueSql,
 } from "./due";
-import { pruneResearch, recordSkip } from "./store";
+import { prunableCompanies, pruneResearch, recordSkip } from "./store";
 
 /** How long a research or traits job may wait unclaimed before the pass ends it. */
 export const UNCLAIMED_MS = 86_400_000;
-const KEEP_LAST = 3;
 
 /** Ends research and traits jobs queued for a day: research as a timed-out `no_worker` skip carrying its job id, traits with no row; returns how many. */
 async function endUnclaimed(tx: Tx, now: Date): Promise<number> {
@@ -100,16 +99,7 @@ export async function researchPass(
       }
     }
   }
-  const crowded = await db
-    .select({ companyId: companyResearch.companyId })
-    .from(companyResearch)
-    .groupBy(companyResearch.companyId)
-    .having(sql`count(*) > ${KEEP_LAST}`)
-    .limit(limit);
-  const pruned = await pruneResearch(
-    db,
-    crowded.map((c) => c.companyId),
-  );
+  const pruned = await pruneResearch(db, await prunableCompanies(db, limit));
   logger.debug({ queued, ended, pruned }, "research pass");
   return { queued, ended, pruned };
 }

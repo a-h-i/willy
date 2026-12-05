@@ -91,9 +91,9 @@ A lead's fit card keeps every fit of its service.
 - While a fit is queued or running the page refreshes by itself, and a "New fit" chip appears when one lands while you are looking at an older fit.
 - `bun run fits:check` reads every stored snapshot and lists the fits whose snapshot does not parse, with the first failing path. It connects with `DATABASE_URL` like the API, writes nothing and exits 1 when any fail.
 
-### Contacts
-
 The Lead page's Research panel sits under the fit evaluation. It shows the current brief with the model, the date and when it expires, its numbered sources as links (`w1`, `w2`, and so on, only http and https) and one row per trait with its answer, the reason and the sources it rests on. The brief and the source titles come from the web and are shown as plain text. A lead that is waiting for research, whose research failed or that was skipped shows one line saying so instead; with research off there is no panel.
+
+### Contacts
 
 The Lead page's Contacts card shows the lead's visible contacts one sheet at a time, with Previous and Next and a count. Proposed addressees come first, in slot order (see [Addressees](pipeline.md#addressees)), then the rest by name. A sheet shows the name, title, role chips, the email with whether it was added by hand or by an assistant, the customer profiles the person matches, and their URLs.
 

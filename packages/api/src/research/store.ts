@@ -130,23 +130,35 @@ export async function recordResearchFailures(db: DbOrTx, now: Date, limit = 200)
   return rows.length;
 }
 
-/** Deletes each of these companies' attempts but its latest brief, the attempts inside its retry window, and its last three; returns the rows deleted. */
-export async function pruneResearch(db: DbOrTx, companyIds: string[]): Promise<number> {
-  if (companyIds.length === 0) return 0;
+/** The ids of the attempts that pruning deletes among the companies `scope` selects: all but each company's latest brief, its failed attempts inside the retry window, and its last three. */
+function prunable(scope: SQL): SQL {
   const order = sql`ORDER BY r.finished_at DESC, r.created_at DESC, r.id DESC`;
-  const deleted = await db.execute(sql`
-    WITH ranked AS (
+  return sql`WITH ranked AS (
       SELECT r.id, r.company_id, r.status, r.finished_at,
         row_number() OVER (PARTITION BY r.company_id ${order}) AS nth,
         row_number() OVER (PARTITION BY r.company_id, r.status = 'done' ${order}) AS nth_of_status
       FROM ${companyResearch} r
-      WHERE r.company_id = ANY(${`{${companyIds.join(",")}}`}::uuid[])
+      WHERE ${scope}
     )
-    DELETE FROM ${companyResearch} d
-    USING ranked k
-    WHERE d.id = k.id
-      AND k.nth > ${KEEP_LAST}
+    SELECT k.id, k.company_id FROM ranked k
+    WHERE k.nth > ${KEEP_LAST}
       AND NOT (k.status = 'done' AND k.nth_of_status = 1)
-      AND k.finished_at <= ${windowStart(sql`k.company_id`)}`);
+      AND (k.status <> 'failed' OR k.finished_at <= ${windowStart(sql`k.company_id`)})`;
+}
+
+/** Up to `limit` companies that have an attempt pruning would delete. */
+export async function prunableCompanies(db: DbOrTx, limit: number): Promise<string[]> {
+  const rows = await db.execute<{
+    companyId: string;
+  }>(sql`SELECT DISTINCT p.company_id AS "companyId"
+    FROM (${prunable(sql`true`)}) p LIMIT ${limit}`);
+  return rows.map((r) => r.companyId);
+}
+
+/** Deletes each of these companies' attempts but its latest brief, its failed attempts inside its retry window, and its last three; returns the rows deleted. */
+export async function pruneResearch(db: DbOrTx, companyIds: string[]): Promise<number> {
+  if (companyIds.length === 0) return 0;
+  const deleted = await db.execute(sql`DELETE FROM ${companyResearch} d
+    WHERE d.id IN (SELECT p.id FROM (${prunable(sql`r.company_id = ANY(${`{${companyIds.join(",")}}`}::uuid[])`)}) p)`);
   return deleted.count;
 }

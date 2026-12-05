@@ -20,6 +20,7 @@ import { BACKFILL_PRIORITY } from "../src/flows/backfill";
 import { enqueueStep } from "../src/flows/enqueue";
 import { refreshProspects } from "../src/leads/refresh-prospects";
 import { sweepSettledFits } from "../src/qualify/sweep";
+import { queueResearch } from "../src/research/queue";
 import { evaluateCompany } from "../src/rules/evaluate";
 import { putLlmSettings } from "../src/settings/repo";
 import { createWorkerToken } from "../src/workers/tokens";
@@ -466,6 +467,28 @@ describe("prospects refresh: research", () => {
     expect(await jobsOf(["research"])).toMatchObject([
       { companyId: loman.id, priority: BACKFILL_PRIORITY },
     ]);
+  });
+
+  test("--research records a failed research first and queues nothing for it", async () => {
+    await mailService();
+    const loman = await leadIn("loman.example");
+    await db.insert(flowRuns).values({ companyId: loman.id, startedAt: at(-5 * HOUR_MS) });
+    await passRules(loman.id);
+    const model = { provider: "openai", model: "deepseek-flash" } as const;
+    await putLlmSettings(db, { research: model }, at(-6 * HOUR_MS));
+    await db.transaction((tx) => queueResearch(tx, loman, model, at(-4 * HOUR_MS), 0));
+    await db
+      .update(jobs)
+      .set({ status: "failed", lastError: "boom", updatedAt: at(-HOUR_MS) })
+      .where(eq(jobs.type, "research"));
+    const workerId = (await createWorkerToken(db, "w1")).id;
+    await sessionFor(db, workerId, ["llm:openai:deepseek-flash:search"], { now: t });
+
+    const out = await refreshProspects(db, t, opts(["research"]));
+
+    expect(out.research).toEqual(NONE);
+    expect(await jobsOf(["research"])).toHaveLength(0);
+    expect(await db.select().from(companyResearch)).toMatchObject([{ status: "failed" }]);
   });
 
   test("with no research model the summary says research is off", () => {

@@ -72,7 +72,7 @@ export function researchDueSql(companyId: SQL, now: Date, capability: Capability
         AND (l.job_id IS NULL OR l.finished_at <= ${ago(now, RESEARCH_WAIT_MS)}))))`;
 }
 
-/** True when the company's current, unexpired brief has no traits landed for it and none are running: never queued, or the latest failed a day ago within the retry limit. */
+/** True when the company's current, unexpired brief has no traits landed for it and none are running: never queued, or the latest ended without traits a day ago within the retry limit. */
 export function traitsDueSql(companyId: SQL, now: Date): SQL {
   const forBrief = sql`t.type = 'traits' AND t.company_id = ${companyId}
     AND t.payload->>'researchId' = b.id::text`;
@@ -86,8 +86,8 @@ export function traitsDueSql(companyId: SQL, now: Date): SQL {
       AND (NOT EXISTS (SELECT 1 FROM ${jobs} t WHERE ${forBrief})
         OR (EXISTS (SELECT 1 FROM (SELECT t.status, t.updated_at FROM ${jobs} t WHERE ${forBrief}
               ORDER BY t.updated_at DESC LIMIT 1) lt
-            WHERE lt.status = 'failed' AND lt.updated_at <= ${ago(now, RESEARCH_RETRY_MS)})
-          AND (SELECT count(*) FROM ${jobs} t WHERE ${forBrief} AND t.status = 'failed')
+            WHERE lt.status IN ('failed', 'done') AND lt.updated_at <= ${ago(now, RESEARCH_RETRY_MS)})
+          AND (SELECT count(*) FROM ${jobs} t WHERE ${forBrief} AND t.status IN ('failed', 'done'))
             <= ${MAX_RESEARCH_RETRIES})))`;
 }
 

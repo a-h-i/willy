@@ -33,6 +33,7 @@ import { enqueueFit, HIGH_PRIORITY, lockFitJobs } from "../qualify/enqueue";
 import { oldPromptFits } from "../qualify/refit";
 import { enrichActive, evidenceActive, markFitsDue } from "../qualify/sweep";
 import { researchDecision, researchDueSql, researchReady, startResearch } from "../research/due";
+import { recordResearchFailures } from "../research/store";
 import { getLlmSettings } from "../settings/repo";
 import { isProspect } from "./prospect";
 
@@ -395,6 +396,8 @@ export async function refreshProspects(
 ): Promise<Partial<Record<RefreshFlow, FlowCounts>>> {
   const out: Partial<Record<RefreshFlow, FlowCounts>> = {};
   const { research } = await getLlmSettings(db);
+  if (research !== null && opts.flows.includes("research") && !opts.dryRun)
+    await recordResearchFailures(db, now);
   for (const flow of REFRESH_FLOWS) {
     if (!opts.flows.includes(flow)) continue;
     const def = flowDef(flow, opts, now, research);

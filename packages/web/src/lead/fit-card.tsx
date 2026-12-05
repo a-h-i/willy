@@ -76,7 +76,7 @@ function chipsByOwner(fit: FitSnapshotView) {
 
 const SHOWN_CITATIONS = 5;
 
-const UNRESEARCHED = { waiting: true, failed: true, skipped: true };
+const UNRESEARCHED = new Set(["waiting", "failed", "skipped"]);
 
 /** A target's citation labels as links: the first few, the rest behind a "+N more" toggle. */
 function RatingCitations({
@@ -350,7 +350,7 @@ export function FitCard({
           ? fitVerdict(fit, service.rulesPass, service.ranks, lead.qualifyCutoff)
           : pastCaption(fit)
       }
-      tag={fit.research.state in UNRESEARCHED ? <NotResearchedTag /> : undefined}
+      tag={UNRESEARCHED.has(fit.research.state) ? <NotResearchedTag /> : undefined}
       open={open}
       onOpenChange={onOpenChange}
     >

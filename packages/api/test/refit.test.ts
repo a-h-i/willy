@@ -13,6 +13,7 @@ import {
   companyResearch,
   fits,
   flowResults,
+  flowRuns,
   jobs,
   leads,
   services,
@@ -223,6 +224,7 @@ describe("prospects refresh --fits --version", () => {
     const fresh = await evaluatedCompany("fresh.example");
     for (const c of [researching, traiting, expired, fresh]) {
       await currentFit(c.id, mail, "qualify-v4");
+      await db.insert(flowRuns).values({ companyId: c.id, startedAt: at(-2 * HOUR_MS) });
     }
     await db.transaction((tx) => queueResearch(tx, researching, model, at(-HOUR_MS), 0));
     const [row] = await db
@@ -245,6 +247,16 @@ describe("prospects refresh --fits --version", () => {
 
     expect(await refit(t)).toBe(1);
     expect((await fitJobs()).map((j) => j.idempotencyKey)).toEqual([`fit:${fresh.id}:${mail}`]);
+  });
+
+  test("with research on a prospect that cannot be researched yet is refitted", async () => {
+    const mail = await createService("mail", [MX_GOOGLE]);
+    await putLlmSettings(db, { research: { provider: "openai", model: "deepseek-flash" } });
+    const loman = await evaluatedCompany("loman.example");
+    await currentFit(loman.id, mail, "qualify-v4");
+
+    expect(await refit(t)).toBe(1);
+    expect((await fitJobs()).map((j) => j.idempotencyKey)).toEqual([`fit:${loman.id}:${mail}`]);
   });
 
   test("refit queues one fit job per current fit of another prompt version, skips disqualified rules, inactive services and leads that are not prospects, and a second run creates none", async () => {
