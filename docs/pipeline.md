@@ -141,7 +141,7 @@ Settings, Industries holds your industry anchors: a label and a short descriptio
 - A company's fit can be judged before its keywords are embedded, so its first fit card may carry no tags or older ones. A later tag change does not judge it again; its next evidence does.
 - A service rule can test `company.industries`. An anchor a rule names cannot be archived until the rule is changed; the refusal names the service and the rule.
 
-Embedding runs on a worker started with `WILLY_WORKER_EMBED=1` (`bun run dev` passes the variable on to its local worker; set it in the shell first):
+Embedding runs on a worker started with `WILLY_WORKER_EMBED=1` (`WILLY_WORKER_EMBED=1 bun run worker`):
 
 - The model is `minishlab/potion-multilingual-128M`, fetched from Hugging Face on first use into `WILLY_WORKER_CACHE_DIR`, checked against pinned hashes and reused after that.
 - The download is about 531 MB; plan for about 1.25 GB of memory on that worker.

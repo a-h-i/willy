@@ -1,10 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import {
-  createWorkerPool,
-  type PoolProc,
-  parseDevArgs,
-  parseWorkersArgs,
-} from "../../../scripts/worker-pool";
+import { createWorkerPool, type PoolProc, parseWorkersArgs } from "../../../scripts/worker-pool";
 
 function fakeProc() {
   let exit: (code: number) => void = () => {};
@@ -165,25 +160,4 @@ describe("parseWorkersArgs", () => {
   ])("rejects %j", (argv) => {
     expect(parseWorkersArgs(argv)).toEqual({ error: expect.any(String) });
   });
-});
-
-describe("parseDevArgs", () => {
-  test("defaults to one worker", () => {
-    expect(parseDevArgs([])).toEqual({ workers: 1 });
-  });
-
-  test("--workers sets the count", () => {
-    expect(parseDevArgs(["--workers", "3"])).toEqual({ workers: 3 });
-  });
-
-  test("--no-worker turns the workers off", () => {
-    expect(parseDevArgs(["--no-worker"])).toEqual({ workers: 0 });
-  });
-
-  test.each([[["--workers"]], [["--workers", "0"]], [["--workers", "17"]], [["--workers", "x"]]])(
-    "rejects %j",
-    (argv) => {
-      expect(parseDevArgs(argv)).toEqual({ error: expect.any(String) });
-    },
-  );
 });

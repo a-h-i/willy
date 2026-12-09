@@ -13,7 +13,6 @@
     "web": "bun run --filter @willy/web dev",
     "web:build": "bun run --filter @willy/web build",
     "dev": "bun scripts/dev.ts",
-    "server": "bun scripts/dev.ts --no-worker",
     "worker": "mise exec -- bun packages/worker/src/index.ts",
     "workers": "mise exec -- bun scripts/workers.ts",
     "background": "bun packages/api/src/background.ts",

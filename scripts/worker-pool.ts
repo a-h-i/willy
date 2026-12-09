@@ -15,22 +15,12 @@ function parseCount(value: string | undefined): number | undefined {
 const countError = `the worker count must be an integer from 1 to ${MAX_WORKERS}`;
 
 export const WORKERS_USAGE = `usage: bun run workers -- -n <count>   (count 1 to ${MAX_WORKERS}, default 2)`;
-export const DEV_USAGE = `usage: bun run dev -- [--workers <count>] [--no-worker]   (count 1 to ${MAX_WORKERS})`;
 
 export function parseWorkersArgs(argv: string[]): Parsed<{ count: number }> {
   if (argv.length === 0) return { count: 2 };
   if (argv.length !== 2 || argv[0] !== "-n") return { error: "unknown arguments" };
   const count = parseCount(argv[1]);
   return count === undefined ? { error: countError } : { count };
-}
-
-export function parseDevArgs(argv: string[]): Parsed<{ workers: number }> {
-  const flag = argv.indexOf("--workers");
-  if (flag >= 0) {
-    const count = parseCount(argv[flag + 1]);
-    return count === undefined ? { error: countError } : { workers: count };
-  }
-  return { workers: argv.includes("--no-worker") ? 0 : 1 };
 }
 
 export async function pipe(stream: ReadableStream<Uint8Array>, label: string): Promise<void> {

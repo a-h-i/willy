@@ -9,7 +9,7 @@ The worker reads these environment variables. Run it from the same version as th
 | Variable                                                 | Default                  | Meaning                                                                                                                                                                                                                                                            |
 | -------------------------------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `WILLY_API_URL`                                          | `http://127.0.0.1:8787`  | Base URL of the API                                                                                                                                                                                                                                                |
-| `WILLY_WORKER_TOKEN`                                     | from `.env.local`        | The token `bun run dev` or `bun run server` writes to `.env.local`                                                                                                                                                                                                 |
+| `WILLY_WORKER_TOKEN`                                     | from `.env.local`        | The token `bun run dev` writes to `.env.local`                                                                                                                                                                                                                     |
 | `WILLY_CAPABILITIES`                                     | empty                    | Comma-separated extra capabilities to offer, beyond the job types it handles                                                                                                                                                                                       |
 | `WILLY_WORKER_DETERMINISTIC_MAX_PARALLEL`                | `10`                     | Jobs run at once that need only local tools or the network; `-1` unlimited (runs as 500), `0` off                                                                                                                                                                  |
 | `WILLY_WORKER_LOCAL_LLM_MAX_PARALLEL`                    | `1`                      | Jobs run at once on a local model (Ollama); `-1` unlimited (runs as 500), `0` off                                                                                                                                                                                  |
@@ -38,14 +38,14 @@ The worker reads these environment variables. Run it from the same version as th
 
 ### Several workers
 
-- `bun run workers -- -n <count>` runs `count` workers (1 to 16, default 2) against `WILLY_API_URL` with `WILLY_WORKER_TOKEN`, restarting one that crashes and all of them when the worker sources change. `bun run dev -- --workers <count>` does the same inside dev.
+- `bun run workers -- -n <count>` runs `count` workers (1 to 16, default 2) against `WILLY_API_URL` with `WILLY_WORKER_TOKEN`, restarting one that crashes and all of them when the worker sources change.
 - The first Ctrl-C (or SIGTERM) stops every worker as described under Worker sessions and exits once all have; a second one kills them.
 - Each worker has all four lanes, so `count` workers run `count` times every `WILLY_WORKER_*_MAX_PARALLEL`. That includes Ollama's local model lane and memory: about 1 GB per worker, more with `WILLY_WORKER_EMBED`.
 - To get more concurrency cheaply, raise `WILLY_WORKER_*_MAX_PARALLEL` on one worker first.
 
 ### API variables
 
-- `WILLY_PORT` (default `8787`): the port the API listens on. A worker started by `bun run dev` reaches the API there unless `WILLY_API_URL` says otherwise; point `WILLY_API_URL` of other workers and `VITE_WILLY_API_URL` of a built dashboard at it too.
+- `WILLY_PORT` (default `8787`): the port the API listens on. Point `WILLY_API_URL` of workers and `VITE_WILLY_API_URL` of a built dashboard at it too.
 - `WILLY_HOST` (default `127.0.0.1`): set `0.0.0.0` to make the API reachable. Expose it only on a trusted network, or through a tunnel or VPN.
 - `WILLY_WEB_ORIGIN` (default `http://127.0.0.1:5173`): the one origin the dashboard is opened at, exactly as in the browser's address bar. `http://localhost:5173` is a different origin from the default. It sets:
   - the API's CORS rule;
@@ -93,7 +93,7 @@ Attachments go to an S3-compatible object store. Without one, entries stay text-
 
 ### Local
 
-`bun run dev` and `bun run server` start the local store (Garage, in Docker) through `bun run storage:up`. Start it only that way, never with a bare `docker compose up`. The command:
+`bun run dev` starts the local store (Garage, in Docker) through `bun run storage:up`. Start it only that way, never with a bare `docker compose up`. The command:
 
 - generates the keys and writes the `WILLY_S3_*` values to `.env.local` (gitignored, mode 0600);
 - creates the bucket and sets its CORS rule for the dashboard origin.
@@ -185,7 +185,7 @@ Then:
 
 ## Background worker
 
-`bun run background` (started by `bun run dev` and `bun run server`) keeps open pages current: it publishes changes to the browsers that show them.
+`bun run background` (started by `bun run dev`) keeps open pages current: it publishes changes to the browsers that show them.
 
 - It reads `DATABASE_URL` and the `WILLY_NATS_*` variables like the API, serves no HTTP and exits with an error when NATS is not configured.
 - When it starts or reconnects to NATS, open pages reload what they show.
