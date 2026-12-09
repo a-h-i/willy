@@ -39,7 +39,7 @@ sources -> enrich and facts -> fit per service -> Ready board -> drafts with you
 mise install && bun install && bun run dev
 ```
 
-This starts Postgres, the object store and NATS, then the API, the background worker, the dashboard and one local worker, with prefixed output. Ctrl-C stops them all except Postgres, the object store and NATS, which keep running. Stop them with:
+This starts Postgres, the object store and NATS, then the API, the background worker and the dashboard, with prefixed output. It runs no job worker: start one in a second terminal with `bun run worker` (or several with `bun run workers -- -n <count>`) from the repository root, so it reads `.env.local`. Ctrl-C stops them all except Postgres, the object store and NATS, which keep running. Stop them with:
 
 - Postgres: `docker compose stop`
 - Object store: `docker compose --profile storage stop`
@@ -52,7 +52,7 @@ This starts Postgres, the object store and NATS, then the API, the background wo
 | Postgres     | localhost:55433 (`WILLY_DB_PORT`) |
 | Object store | 127.0.0.1:55434 (`WILLY_S3_PORT`) |
 
-The local worker's token is saved in `.env.local` (gitignored) and reused on later runs.
+The local worker's token is written by `bun run dev`, saved in `.env.local` (gitignored) and reused on later runs.
 
 ### First run
 
@@ -61,8 +61,6 @@ The local worker's token is saved in `.env.local` (gitignored) and reused on lat
 3. Sign in and add a service under Offer.
 4. Enable a source under Settings, Sources and press Run now.
 5. Pull a model in Ollama and choose it under Settings, Ranking and LLM.
-
-To browse without running jobs (and without loading a local LLM), run `bun run server`, which starts everything except the worker. Start the worker with `bun run worker` from the repository root when you want it, so it reads `.env.local`.
 
 ## Upgrading
 
