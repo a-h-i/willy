@@ -50,6 +50,8 @@ function targetOf(subject: string): Target | null {
       return { kind: "sources", key: ["sources"] };
     case LIVE.settings:
       return { kind: "settings", key: ["settings"] };
+    case LIVE.pipelines:
+      return { kind: "pipelines", key: ["pipelines"] };
     default:
       return null;
   }
@@ -165,6 +167,11 @@ export function applyPayload(queryClient: QueryClient, subject: string, body: Ui
     for (const queryKey of SETTINGS_KEYS) {
       void queryClient.invalidateQueries({ queryKey, refetchType: "none" });
     }
+    return;
+  }
+  if (target.kind === "pipelines") {
+    invalidateThrottled(queryClient, ["pipelines"]);
+    invalidateThrottled(queryClient, ["runs"]);
     return;
   }
   const envelope = parse(target.kind, body);
