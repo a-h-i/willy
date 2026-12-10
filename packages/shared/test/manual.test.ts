@@ -5,6 +5,7 @@ import {
   checkManualEntries,
   csvManualEntries,
   MAX_MANUAL_BATCH,
+  MAX_MANUAL_ENTRY,
   splitManualEntries,
 } from "../src/manual";
 
@@ -95,6 +96,16 @@ describe("checking a batch", () => {
       },
     ]);
     expect(AddManualBatchSchema.safeParse({ entries: entries.slice(1) }).success).toBe(true);
+  });
+
+  test(`an entry longer than ${MAX_MANUAL_ENTRY} characters is refused under entries`, () => {
+    const long = `https://acme.io/${"a".repeat(MAX_MANUAL_ENTRY)}`;
+    const parsed = AddManualBatchSchema.safeParse({ entries: ["acme.io", long] });
+    expect(parsed.error?.issues.map((i) => ({ path: i.path, message: i.message }))).toEqual([
+      { path: ["entries", 1], message: `Each entry is at most ${MAX_MANUAL_ENTRY} characters.` },
+    ]);
+    const fits = "a".repeat(MAX_MANUAL_ENTRY);
+    expect(AddManualBatchSchema.safeParse({ entries: [fits] }).success).toBe(true);
   });
 
   test("an empty batch is refused", () => {

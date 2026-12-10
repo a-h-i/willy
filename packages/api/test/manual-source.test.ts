@@ -446,6 +446,16 @@ describe("adding many companies to the Manual source at once", () => {
     expect(await db.select().from(companies)).toEqual([]);
   });
 
+  test("an entry over 2048 characters is refused with an issue under entries", async () => {
+    const res = await addMany([DOMAIN, `https://acme.io/${"a".repeat(2048)}`]);
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { issues: { path: (string | number)[]; message: string }[] };
+    expect(body.issues.map((i) => ({ path: i.path, message: i.message }))).toEqual([
+      { path: ["entries", 1], message: "Each entry is at most 2048 characters." },
+    ]);
+    expect(await db.select().from(companies)).toEqual([]);
+  });
+
   test("a full batch of 500 is added", async () => {
     const entries = Array.from({ length: 500 }, (_, i) => `co${i}.io`);
     const res = await addMany(entries);

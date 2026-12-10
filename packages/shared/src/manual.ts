@@ -21,11 +21,14 @@ export const AddManualCompanySchema = z.object({ domain: ManualDomainSchema });
 export type AddManualCompany = z.infer<typeof AddManualCompanySchema>;
 
 export const MAX_MANUAL_BATCH = 500;
+export const MAX_MANUAL_ENTRY = 2048;
 
 /** A batch of typed domains or URLs to add at once, as entered. */
 export const AddManualBatchSchema = z.object({
   entries: z
-    .array(z.string())
+    .array(
+      z.string().max(MAX_MANUAL_ENTRY, `Each entry is at most ${MAX_MANUAL_ENTRY} characters.`),
+    )
     .min(1, "Enter at least one domain.")
     .check((ctx) => {
       if (ctx.value.length <= MAX_MANUAL_BATCH) return;
