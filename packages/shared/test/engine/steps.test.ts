@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { modelCapability } from "@willy/shared";
 import {
   ConnectorCapabilitySchema,
+  modelCapability,
   StepJobPayloadSchema,
   ToolDeclarationSchema,
   toolCapability,

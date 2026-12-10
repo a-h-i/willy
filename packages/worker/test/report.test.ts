@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { WorkerReportSchema } from "@willy/shared";
+import { WorkerReportSchema } from "@willy/shared/engine";
 import { createLogger } from "@willy/shared/log";
 import { ApiClient } from "../src/client";
 import { discoverLlm } from "../src/llm/capabilities";

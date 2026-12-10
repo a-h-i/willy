@@ -1,4 +1,5 @@
-import type { HeldLease, IdentifyRequest, IdentifyResponse } from "@willy/shared";
+import type { IdentifyRequest } from "@willy/shared";
+import type { HeldLease, IdentifyResponse } from "@willy/shared/engine";
 import type { Logger } from "@willy/shared/log";
 import {
   type ApiClient,

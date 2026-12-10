@@ -30,24 +30,7 @@ function Lane({ lane }: { lane: Session["lanes"][number] }) {
   );
 }
 
-function BasePrompts({ prompts }: { prompts: Session["prompts"] }) {
-  if (prompts.length === 0) return null;
-  return (
-    <>
-      <h6 className="m-0 text-caption text-ink-muted">{`Base prompts (${prompts.length})`}</h6>
-      {prompts.map((p) => (
-        <div key={p.task} className="flex flex-col gap-2">
-          <p className="m-0 text-caption text-ink-muted">{`${p.task} · ${p.version}`}</p>
-          <pre className="m-0 whitespace-pre-wrap break-words font-mono text-evidence">
-            {p.template}
-          </pre>
-        </div>
-      ))}
-    </>
-  );
-}
-
-/** One live session: its facts, lanes with their capabilities, and base prompts. */
+/** One live session: its facts, and lanes with their capabilities. */
 export function SessionBlock({ session, now }: { session: Session; now: number }) {
   const facts = [
     `build ${session.buildVersion}`,
@@ -80,7 +63,6 @@ export function SessionBlock({ session, now }: { session: Session; now: number }
           </ul>
         </>
       )}
-      <BasePrompts prompts={session.prompts} />
     </li>
   );
 }

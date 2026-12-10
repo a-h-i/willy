@@ -1,4 +1,5 @@
-import { type Capability, modelCapability } from "@willy/shared";
+import type { Capability } from "@willy/shared";
+import { modelCapability } from "@willy/shared/engine";
 import { type Logger, silentLogger } from "@willy/shared/log";
 import { QuotaExhausted } from "../quota";
 import type { LlmProvider } from "./provider";

@@ -1,11 +1,6 @@
 import { join } from "node:path";
-import {
-  type BasePrompt,
-  type Capability,
-  type ClaimedJob,
-  type IdentifyRequest,
-  SESSION_HEADER,
-} from "@willy/shared";
+import type { BasePrompt, Capability, IdentifyRequest } from "@willy/shared";
+import { type ClaimedJob, SESSION_HEADER } from "@willy/shared/engine";
 import { createLogger, type Logger } from "@willy/shared/log";
 import { eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";

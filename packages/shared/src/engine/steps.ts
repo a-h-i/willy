@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { noNul } from "../accounts";
-import { CapabilitySchema } from "../capabilities";
+import { type Capability, CapabilitySchema } from "../capabilities";
 import { FindingSchema, JsonValueSchema } from "./findings";
 import { NodeIdSchema } from "./pipeline";
 
@@ -33,6 +33,16 @@ export const ConnectorCapabilitySchema = CapabilitySchema.refine(
   "must be llm:<provider>:<model>",
 );
 export type ConnectorCapability = z.infer<typeof ConnectorCapabilitySchema>;
+
+/** The capability a worker offers for a model, or null when it is not a valid capability. */
+export function modelCapability(provider: string, model: string): Capability | null {
+  const kind = provider.toLowerCase();
+  if (kind !== "ollama" && (model.includes(":") || model !== model.toLowerCase())) return null;
+  const name = model.toLowerCase();
+  const tagged = kind === "ollama" && !name.includes(":") ? `${name}:latest` : name;
+  const cap = `llm:${kind}:${tagged}`;
+  return CapabilitySchema.safeParse(cap).success ? cap : null;
+}
 
 const JsonPointerSchema = z
   .string()

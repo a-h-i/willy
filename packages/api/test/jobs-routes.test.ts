@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { SESSION_HEADER } from "@willy/shared";
+import { SESSION_HEADER } from "@willy/shared/engine";
 import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import { issues, jobs } from "../src/db/schema";

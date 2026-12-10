@@ -1,16 +1,15 @@
 import { createRoute, z } from "@hono/zod-openapi";
+import { IdentifyRequestSchema, WORKER_PROTOCOL_VERSION } from "@willy/shared";
 import {
   ClaimedJobSchema,
   ClaimRequestSchema,
   HeartbeatResponseSchema,
-  IdentifyRequestSchema,
   IdentifyResponseSchema,
   SESSION_HEADER,
   UndeclaredCapabilitySchema,
   UnsupportedVersionSchema,
-  WORKER_PROTOCOL_VERSION,
   WorkerReportSchema,
-} from "@willy/shared";
+} from "@willy/shared/engine";
 import { bodyLimit } from "hono/body-limit";
 import { createMiddleware } from "hono/factory";
 import type { Db } from "../db/client";

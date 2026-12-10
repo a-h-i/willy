@@ -1,11 +1,10 @@
 import {
   type Capability,
   CapabilitySchema,
-  type ClaimedJob,
-  expandCapabilities,
   type JobDefinition,
   jobDefinition,
 } from "@willy/shared";
+import type { ClaimedJob } from "@willy/shared/engine";
 import { and, asc, desc, eq, gt, inArray, lte, type SQL, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { jobs, workerSessions, workers } from "../db/schema";
@@ -224,8 +223,8 @@ export async function claimLeases(
   opts: Clock = {},
 ): Promise<ClaimedJob[]> {
   const now = opts.now ?? new Date();
-  const offered = expandCapabilities([...want, ...with_]);
-  const wanted = expandCapabilities(want);
+  const offered = [...new Set([...want, ...with_])];
+  const wanted = want;
   // Postgres never inlines a CTE with FOR UPDATE, so the due ids are locked once and LIMIT holds.
   const due = db.$with("due").as(
     db

@@ -1,10 +1,5 @@
-import {
-  type BasePrompt,
-  type Capability,
-  type ClaimedJob,
-  WORKER_PROTOCOL_VERSION,
-  type WorkerReport,
-} from "@willy/shared";
+import { type BasePrompt, type Capability, WORKER_PROTOCOL_VERSION } from "@willy/shared";
+import type { ClaimedJob, WorkerReport } from "@willy/shared/engine";
 import { type Logger, silentLogger } from "@willy/shared/log";
 import {
   ApiClient,
@@ -331,7 +326,6 @@ async function executeJob({ job, abort }: Tracked, ctx: JobContext): Promise<Out
     const value = await handler(job.payload, {
       signal: abort.signal,
       log: (msg) => log.debug({ jobId: job.id }, msg),
-      llm: job.llm,
       robots: ctx.robots,
     });
     return { ok: true, value };

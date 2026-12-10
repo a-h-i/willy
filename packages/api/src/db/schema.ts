@@ -10,12 +10,12 @@ import type {
   IssueSource,
   LeadStatus,
   RobotsResult,
-  SessionLane,
   SourceConfig,
   SourceKind,
   TransitionActor,
   Verdict,
 } from "@willy/shared";
+import type { SessionLane } from "@willy/shared/engine";
 import { desc, sql } from "drizzle-orm";
 import {
   type AnyPgColumn,

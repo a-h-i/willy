@@ -1,5 +1,5 @@
 import { hostname } from "node:os";
-import type { WorkerReport } from "@willy/shared";
+import type { WorkerReport } from "@willy/shared/engine";
 import { createLogger } from "@willy/shared/log";
 import { version } from "../package.json";
 import { configWarnings, loadConfig } from "./config";
