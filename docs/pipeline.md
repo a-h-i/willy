@@ -3,9 +3,8 @@
 How companies come into willy and what it keeps about them. Words are defined in the [glossary](../GLOSSARY.md).
 
 The discovery, enrichment, facts, research, fit and ranking pipeline is being rebuilt. Today a company comes in through the
-[Manual source](#manual-source) and becomes a lead in `new`; the team moves it through the board, keeps its contacts and
-writes its drafts by hand or with their assistant. Other sources keep their settings but do not run, and workers lease only
-`ping` jobs.
+[Manual source](#manual-source) or a [source pipeline](#source-pipelines) and becomes a lead in `new`; the team moves it
+through the board, keeps its contacts and writes its drafts by hand or with their assistant.
 
 ## Manual source
 
@@ -19,10 +18,22 @@ The Manual source is always there and always on: it is never deleted, has no swi
 - Each entry of Add many is normalised and checked like a single add; entries that name the same domain count once. Before sending, it previews how many entries are valid and which are invalid and why. After, it lists each entry's outcome: added, already found (with the source, the date and a link to its lead), on the blocklist, or invalid. One refused entry never stops the rest.
 - Recent adds lists each add, single or from Add many, with who made it and the outcome. An invalid entry is never recorded.
 
-## Other sources
+## Source pipelines
 
-Settings, Sources keeps the seeded sources (YC, Hacker News, the tender sources and the seeded lists) and the list sources
-you add, with their filters and settings. They are being rebuilt with the pipeline and do not run.
+Each scheduled source (YC, Show HN, HN Who is hiring, EuropeanRemote, EU GovTech catalogue, TED, UK Find a Tender and UK Contracts Finder) is a pipeline of the same name: a `cron` node (off), a `click` node and one `source` node, both triggers feeding the source node. A person starts one with a click, or turns its `cron` on; the interval is the one the source had (a week for EuropeanRemote, a day for the others). The `source` node's `input` carries the source's settings and filters as values, and `maxNew` is 200.
+
+A worker runs the step if it offers the tool, and the companies it finds are admitted like any source's (see [Admission](#admission)), each with its findings:
+
+| Tool            | Reads                                                    | Input                                                             |
+| --------------- | -------------------------------------------------------- | ----------------------------------------------------------------- |
+| `source.yc`     | The Y Combinator directory                               | `filters`                                                         |
+| `source.hn`     | Recent Show HN posts, or the latest Who is hiring thread | `mode` (`show_hn` or `who_is_hiring`), `filters`                  |
+| `source.list`   | A Markdown table or CSV at a URL                         | `url`, `format`, `columns`, `extraColumns`, `resolver`, `filters` |
+| `source.ted`    | Buyers and winners of EU tender notices on TED           | `countries`, `roles`, `cpv`, `keywords`, `sinceDays` (30)         |
+| `source.uk_fts` | Buyers and suppliers of UK Find a Tender notices         | `roles`, `cpv`, `keywords`, `sinceDays` (7)                       |
+| `source.uk_cf`  | Buyers and suppliers of UK Contracts Finder notices      | `roles`, `cpv`, `keywords`, `sinceDays` (7)                       |
+
+Settings, Sources still lists the seeded sources and the list sources you add, but scheduled sources no longer run from there: its switches, intervals, filters and settings have no effect until the pipeline editor ships. Only the Manual source's row works as before.
 
 ## Contacts
 
@@ -121,7 +132,7 @@ A finding is stored on the run's company unless it names a `subject`: a company 
 
 ### Default pipelines
 
-willy seeds its default pipelines at start, once per pipeline: a seeded pipeline is never seeded again or rewritten, even after a person edits it, and a default pipeline added in a later version is created on the next start. A default pipeline whose subscriptions a save would refuse (say, it subscribes to a node a person removed) is logged as an error and tried again at the next start; the other default pipelines are still created. A pipeline seeded earlier keeps its own subscriptions, so a source pipeline added later reaches it only once a person adds it to its `subscribe` node. Today the one default pipeline is "Manual".
+willy seeds its default pipelines at start, once per pipeline: a seeded pipeline is never seeded again or rewritten, even after a person edits it, and a default pipeline added in a later version is created on the next start. A default pipeline whose subscriptions a save would refuse (say, it subscribes to a node a person removed) is logged as an error and tried again at the next start; the other default pipelines are still created. A pipeline seeded earlier keeps its own subscriptions, so a source pipeline added later reaches it only once a person adds it to its `subscribe` node. The default pipelines are "Manual" and one per scheduled source (see [Source pipelines](#source-pipelines)); the source pipelines are not in any `subscribe` node of the others until a person adds them.
 
 ### Admission
 
