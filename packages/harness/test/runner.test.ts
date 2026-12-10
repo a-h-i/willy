@@ -7,6 +7,7 @@ import { claimLeases, enqueue } from "../../api/src/jobs/queue";
 import { serveOptions } from "../../api/src/serve";
 import { createWorkerToken } from "../../api/src/workers/tokens";
 import { testApp, testDb } from "../../api/test/helpers";
+import { ollamaConnector } from "../src/connectors/ollama";
 import { CapabilityUnavailable, QuotaExhausted } from "../src/quota";
 import { FinalFailure, RetryLater } from "../src/retry";
 import { type HarnessOptions, runHarness } from "../src/runner";
@@ -357,6 +358,28 @@ describe("harness runtime", () => {
         "llm:ollama:qwen3:latest",
       ]),
     );
+  });
+
+  test("the models a real connector lists are offered as llm capabilities", async () => {
+    await enqueue(db, "ping", { message: "p" });
+    const ollama = Bun.serve({
+      port: 0,
+      fetch: () => Response.json({ models: [{ name: "qwen3:32b" }, { name: "llama3" }] }),
+    });
+    try {
+      const w = start({ connectors: [ollamaConnector({ baseUrl: String(ollama.url) })] });
+      await until((js) => js.some((j) => j.status === "done"));
+      w.stop();
+      await w.done;
+      const [row] = await sessionRows();
+      expect(row?.lanes).toContainEqual({
+        lane: "local_llm",
+        limit: 1,
+        capabilities: ["llm:ollama:qwen3:32b", "llm:ollama:llama3:latest"],
+      });
+    } finally {
+      await ollama.stop(true);
+    }
   });
 
   test("a metered tool whose lane is off is not offered and identify succeeds", async () => {

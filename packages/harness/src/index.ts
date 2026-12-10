@@ -1,3 +1,7 @@
+export { type AnthropicConfig, anthropicConnector } from "./connectors/anthropic";
+export { type GeminiConfig, geminiConnector } from "./connectors/gemini";
+export { type OllamaConfig, ollamaConnector } from "./connectors/ollama";
+export { deepseekConnector, type OpenAiConfig, openaiConnector } from "./connectors/openai";
 export type { Connector, ConnectorFactory, JsonRequest } from "./connectors/provider";
 export { LlmOutputError } from "./connectors/provider";
 export type { Cooldowns } from "./cooldowns";
