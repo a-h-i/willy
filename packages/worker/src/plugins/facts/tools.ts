@@ -13,26 +13,28 @@ const yearOf = (date: string): number | undefined => {
   return year !== undefined && year >= 1800 && year <= 2100 ? year : undefined;
 };
 
-/** The facts a Wikidata item states, each citing the item's page. */
-export function wikidataFacts(item: Item, seenAt: string): Finding[] {
-  const at = { url: `https://www.wikidata.org/wiki/${item.id}` };
+/** What Wikidata states about the company: the item's facts citing its page, and its leaders and industries lists, empty when it states none or has no item. */
+export function wikidataFacts(item: Item | null, domain: string, seenAt: string): Finding[] {
+  const at = {
+    url: item ? `https://www.wikidata.org/wiki/${item.id}` : `https://${domain.toLowerCase()}`,
+  };
   const out: Finding[] = [];
   const add = (kind: string, value: unknown) =>
     out.push(finding(`wikidata.${kind}`, value, at, seenAt));
-  if (item.employees !== undefined && item.employees >= 1) {
+  if (item?.employees !== undefined && item.employees >= 1) {
     add("team_size", {
       count: item.employees,
       ...(item.employeesAsOf ? { asOf: item.employeesAsOf } : {}),
     });
   }
-  if (item.hqCountry) add("headquarters", { country: item.hqCountry });
-  const year = item.inception ? yearOf(item.inception) : undefined;
+  if (item?.hqCountry) add("headquarters", { country: item.hqCountry });
+  const year = item?.inception ? yearOf(item.inception) : undefined;
   if (year !== undefined) add("founded", { year });
-  const leaders = item.leaders
+  const leaders = (item?.leaders ?? [])
     .map((l) => ({ name: l.name.trim(), role: l.role }))
     .filter((l) => l.name);
-  if (leaders.length > 0) add("leaders", { items: leaders });
-  if (item.industries && item.industries.length > 0) add("industries", { items: item.industries });
+  add("leaders", { items: leaders });
+  add("industries", { items: item?.industries ?? [] });
   return out;
 }
 
@@ -51,9 +53,8 @@ const wikidataTool: ToolFactory = (deps) =>
           cooldowns: deps.cooldowns,
           spacingMs: deps.spacingMs,
         });
-        return {
-          findings: item ? wikidataFacts(item, (deps.now?.() ?? new Date()).toISOString()) : [],
-        };
+        const seenAt = (deps.now?.() ?? new Date()).toISOString();
+        return { findings: wikidataFacts(item, input.domain.trim(), seenAt) };
       }),
   });
 

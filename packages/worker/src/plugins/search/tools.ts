@@ -6,7 +6,7 @@ import { createTavilyLimiter, tavilySearcher } from "../../search/tavily";
 import { type Searcher, webSearch } from "../../search/web";
 import { defineTool, quotaOf } from "../define";
 import type { FactoryDeps, ToolFactory } from "../deps";
-import { finding } from "../enrich/findings";
+import { finding, isCitable } from "../enrich/findings";
 
 const MAX_TEXT = 3000;
 
@@ -39,7 +39,9 @@ function searchersOf(deps: FactoryDeps): Searcher[] {
 
 const webSearchTool: ToolFactory = (deps) => {
   const searchers = searchersOf(deps);
-  if (searchers.length === 0) return null;
+  if (searchers.length === 0) {
+    return { name: "web.search", needs: "WILLY_TAVILY_API_TOKEN or WILLY_DEEPSEEK_API_TOKEN" };
+  }
   return defineTool({
     name: "web.search",
     description: "Searches the web and returns the results with their page text.",
@@ -52,16 +54,18 @@ const webSearchTool: ToolFactory = (deps) => {
           cooldowns: deps.cooldowns,
           signal: ctx.signal,
         });
-        const url = out.results[0]?.url;
-        const findings: Finding[] = [];
-        if (url) {
-          const items = out.results.map(({ url, title, snippet, text, publishedAt }) => ({
+        const items = out.results
+          .filter((result) => isCitable(result.url))
+          .map(({ url, title, snippet, text, publishedAt }) => ({
             url,
             title,
             snippet,
             text: text === null ? null : text.slice(0, MAX_TEXT),
             ...(publishedAt ? { publishedAt } : {}),
           }));
+        const url = items[0]?.url;
+        const findings: Finding[] = [];
+        if (url) {
           const seenAt = (deps.now?.() ?? new Date()).toISOString();
           findings.push(
             finding(

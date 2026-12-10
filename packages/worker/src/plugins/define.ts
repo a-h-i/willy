@@ -34,10 +34,10 @@ export function defineTool<S extends z.ZodType>(spec: ToolSpec<S>): Tool {
   };
 }
 
-/** True when every binary is installed. */
-export async function hasBinaries(deps: FactoryDeps, bins: string[]): Promise<boolean> {
+/** The binaries among `bins` that are not installed. */
+async function missingBinaries(deps: FactoryDeps, bins: string[]): Promise<string[]> {
   const present = await Promise.all(bins.map((bin) => deps.probe(bin)));
-  return present.every(Boolean);
+  return bins.filter((_, i) => !present[i]);
 }
 
 const isMissingExecutable = (err: unknown): boolean =>
@@ -65,8 +65,10 @@ export async function quotaOf<T>(tool: string, call: () => Promise<T>): Promise<
   }
 }
 
-/** A factory that makes the tool only when every binary is installed. */
+/** A factory that makes the named tool only when every binary is installed. */
 export const needing =
-  (bins: string[], make: (deps: FactoryDeps) => Tool): ToolFactory =>
-  async (deps) =>
-    (await hasBinaries(deps, bins)) ? make(deps) : null;
+  (name: string, bins: string[], make: (deps: FactoryDeps) => Tool): ToolFactory =>
+  async (deps) => {
+    const missing = await missingBinaries(deps, bins);
+    return missing.length === 0 ? make(deps) : { name, needs: missing.join(", ") };
+  };

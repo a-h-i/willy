@@ -3,7 +3,7 @@ import { feedFetch } from "../../steps/feed-fetch";
 import { hnSearch } from "../../steps/hn-search";
 import { defineTool, quotaOf } from "../define";
 import type { FactoryDeps, ToolFactory } from "../deps";
-import { finding } from "../enrich/findings";
+import { itemsFinding } from "../enrich/findings";
 
 const MAX_FEEDS = 3;
 const MAX_URL = 2000;
@@ -54,8 +54,9 @@ const feedsTool: ToolFactory = (deps) =>
           robots: deps.robots,
         },
       );
-      const url = items[0]?.url ?? `https://${domain}`;
-      return { findings: [finding("posts.feed", { items }, { url }, seenAtOf(deps))] };
+      return {
+        findings: [itemsFinding("posts.feed", items, `https://${domain}`, seenAtOf(deps))],
+      };
     },
   });
 
@@ -73,10 +74,8 @@ const hnTool: ToolFactory = (deps) =>
           fetch: deps.fetch,
           spacingMs: deps.spacingMs,
         });
-        const url = stories[0]?.url ?? `https://${input.domain.trim().toLowerCase()}`;
-        return {
-          findings: [finding("posts.hn", { items: stories }, { url }, seenAtOf(deps))],
-        };
+        const apex = `https://${input.domain.trim().toLowerCase()}`;
+        return { findings: [itemsFinding("posts.hn", stories, apex, seenAtOf(deps))] };
       }),
   });
 

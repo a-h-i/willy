@@ -6,7 +6,7 @@ import hnFixture from "./fixtures/posts/hn-search.json";
 import tavily from "./fixtures/providers/tavily-search.json";
 import empty from "./fixtures/providers/wikidata-empty.json";
 import org from "./fixtures/providers/wikidata-org.json";
-import { baseConfig, call, failure, kinds, logs, valueAt } from "./tool-helpers";
+import { baseConfig, call, failure, kinds, valueAt } from "./tool-helpers";
 import { type Reply, router } from "./web-fakes";
 
 const sparql = (body: unknown) =>
@@ -41,16 +41,20 @@ describe("facts.wikidata", () => {
         },
         "https://www.wikidata.org/wiki/Q4242",
       ],
+      ["wikidata.industries", { items: [] }, "https://www.wikidata.org/wiki/Q4242"],
     ]);
   });
 
-  test("no item gives no findings", async () => {
+  test("no item answers the leaders and industries lists empty, citing the domain", async () => {
     const out = await call(
       "facts.wikidata",
-      { domain: "loman.example" },
+      { domain: "Loman.example" },
       { fetch: fixedFetch(() => sparql(empty)) },
     );
-    expect(out.findings).toEqual([]);
+    expect(out.findings.map((f) => [f.kind, f.value, f.source.url])).toEqual([
+      ["wikidata.leaders", { items: [] }, "https://loman.example"],
+      ["wikidata.industries", { items: [] }, "https://loman.example"],
+    ]);
   });
 
   test("a 429 is the tool's own exhausted quota with the Retry-After time", async () => {
@@ -63,7 +67,7 @@ describe("facts.wikidata", () => {
     expect((err as QuotaExhausted).opts.retryAfter).toBeInstanceOf(Date);
   });
 
-  test("industries are a list; an employee count of zero, a year out of range and no leaders give no finding", () => {
+  test("industries are a list; an employee count of zero and a year out of range give no finding, no leaders an empty list", () => {
     const at = "2026-12-01T00:00:00.000Z";
     const found = wikidataFacts(
       {
@@ -73,9 +77,11 @@ describe("facts.wikidata", () => {
         leaders: [],
         industries: ["software", "security"],
       },
+      "loman.example",
       at,
     );
     expect(found.map((f) => [f.kind, f.value])).toEqual([
+      ["wikidata.leaders", { items: [] }],
       ["wikidata.industries", { items: ["software", "security"] }],
     ]);
   });
@@ -142,18 +148,31 @@ describe("web.search", () => {
     }
   });
 
-  test("a finding the schema refuses is dropped and counted, not the whole result", async () => {
+  test("a result whose URL a finding may not cite is skipped, and the rest are kept", async () => {
+    const [first, second] = tavily.results;
+    const odd = {
+      ...tavily,
+      results: [{ ...first, url: `https://x.example/${"a".repeat(2100)}` }, second],
+    };
+    const out = await call("web.search", query, {
+      config: searchConfig,
+      fetch: fixedFetch(() => Response.json(odd)),
+    });
+    const items = (valueAt(out, "search.results") as { items: { url: string }[] }).items;
+    expect(items.map((i) => i.url)).toEqual(["https://news.example/2025/loman-board"]);
+    expect(out.findings[0]?.source.url).toBe("https://news.example/2025/loman-board");
+  });
+
+  test("results that may all not be cited give no finding", async () => {
     const odd = {
       ...tavily,
       results: [{ ...tavily.results[0], url: `https://x.example/${"a".repeat(2100)}` }],
     };
-    const before = logs.length;
     const out = await call("web.search", query, {
       config: searchConfig,
       fetch: fixedFetch(() => Response.json(odd)),
     });
     expect(out.findings).toEqual([]);
-    expect(logs.slice(before)).toContain("1 refused findings dropped");
   });
 
   test("an exhausted quota is the tool's own", async () => {
@@ -239,6 +258,21 @@ describe("posts.hn", () => {
     expect(items).toHaveLength(10);
     expect(items[0]?.platform).toBe("hn");
     expect(out.findings[0]?.source.url).toBe(items[0]?.url);
+  });
+
+  test("a story whose link a finding may not cite is skipped, and the rest are kept", async () => {
+    const hits = [
+      { title: "Long", url: `https://loman.example/${"a".repeat(2100)}` },
+      { title: "Short", url: "https://loman.example/short" },
+    ];
+    const out = await call(
+      "posts.hn",
+      { domain: "loman.example" },
+      { fetch: fixedFetch(() => Response.json({ hits })) },
+    );
+    const items = (valueAt(out, "posts.hn") as { items: { url: string }[] }).items;
+    expect(items.map((i) => i.url)).toEqual(["https://loman.example/short"]);
+    expect(out.findings[0]?.source.url).toBe("https://loman.example/short");
   });
 
   test("no stories answer an empty list citing the domain", async () => {

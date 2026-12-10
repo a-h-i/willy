@@ -3,9 +3,24 @@ import { type Finding, FindingSchema, type JsonValue } from "@willy/shared/engin
 
 const MAX_QUOTE = 500;
 
-/** The URL when it is one a finding may cite (http(s), at most 2048), else the fallback. */
+/** Whether a finding may cite the URL (http(s), at most 2048). */
+export const isCitable = (url: string | null | undefined): url is string =>
+  !!url && FindingSchema.shape.source.shape.url.safeParse(url).success;
+
+/** The URL when it is one a finding may cite, else the fallback. */
 export function citableUrl(url: string | null | undefined, fallback: string): string {
-  return url && FindingSchema.shape.source.shape.url.safeParse(url).success ? url : fallback;
+  return isCitable(url) ? url : fallback;
+}
+
+/** A list finding of the items a finding may cite, citing the first of them or the fallback. */
+export function itemsFinding<T extends { url: string }>(
+  kind: string,
+  items: T[],
+  fallback: string,
+  seenAt: string,
+): Finding {
+  const citable = items.filter((item) => isCitable(item.url));
+  return finding(kind, { items: citable }, { url: citable[0]?.url ?? fallback }, seenAt);
 }
 
 /** A finding whose value is cut down to plain JSON. */

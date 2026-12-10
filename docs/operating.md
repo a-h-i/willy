@@ -21,6 +21,7 @@ The worker reads these environment variables. Run it from the same version as th
 | `WILLY_DEEPSEEK_RPM`, `WILLY_DEEPSEEK_RPD`               | no limit                 | DeepSeek model calls this worker starts at most per minute and per day (until midnight UTC)             |
 | `WILLY_TAVILY_API_TOKEN`                                 | unset                    | Tavily API key; the worker offers the `web.search` tool                                                 |
 | `WILLY_TAVILY_RPM`, `WILLY_TAVILY_RPD`                   | no limit                 | Tavily searches this worker starts at most per minute and per day (until local midnight)                |
+| `WILLY_GITHUB_TOKEN`                                     | unset                    | GitHub token; the worker offers the `enrich.github` tool only when it is set                            |
 | `WILLY_GEMINI_API_TOKEN`                                 | unset                    | Gemini API key; the worker offers its Gemini models only when it is set                                 |
 | `WILLY_GEMINI_RPM`, `WILLY_GEMINI_RPD`                   | no limit                 | Gemini calls this worker starts at most per minute and per day (until midnight Pacific)                 |
 | `WILLY_ANTHROPIC_API_TOKEN`                              | unset                    | Anthropic API key; the worker offers Anthropic's models only when it is set ([Anthropic](#anthropic))   |
@@ -229,7 +230,7 @@ Then:
 - `httpx`, `dnsx` and `subfinder` (ProjectDiscovery);
 - `uv`, for `tools/trafilatura`, a small Python project behind the `willy-trafilatura` launcher in `tools/bin` (on `PATH` through mise).
 
-The worker offers the source tools (see [Source pipelines](pipeline.md#source-pipelines)), which need none of them, and the enrichment tools (see [Default pipelines](pipeline.md#enrichment-pipelines)). A tool whose need is missing is left out of what the worker offers, and a step that calls it stays queued, its node `waiting` with the capability named, until a worker offers it:
+The worker offers the source tools (see [Source pipelines](pipeline.md#source-pipelines)), which need none of them, and the enrichment tools (see [Default pipelines](pipeline.md#enrichment-pipelines)). A tool whose need is missing is left out of what the worker offers, and a step that calls it stays queued, its node `waiting` with the capability named, until a worker offers it. At start the worker logs one warning naming each tool it left out and what that tool needs:
 
 | Tool                                                                        | Needs                                                  |
 | --------------------------------------------------------------------------- | ------------------------------------------------------ |

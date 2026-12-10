@@ -1,10 +1,12 @@
 import type { ToolContext } from "@willy/harness";
 import type { Finding, StepResult } from "@willy/shared/engine";
+import { isNonCompanySite } from "@willy/shared/site";
 import type { FetchCtx } from "../../net/web";
 import type { ToolCtx } from "../../tools/ctx";
 import { defineTool, needing, quotaOf, withBinaries } from "../define";
 import type { FactoryDeps, ToolFactory } from "../deps";
 import { STEPS } from "../step-schemas";
+import { underDomain } from "./common";
 import { enrichDns, enrichDnsWith } from "./dns";
 import { citableUrl, finding, signalsToFindings } from "./findings";
 import { enrichGithub } from "./github";
@@ -30,6 +32,13 @@ const runCtx = (deps: FactoryDeps, ctx: ToolContext): RunCtx => ({
 
 const apexOf = (domain: string): string => `https://${domain.toLowerCase()}`;
 
+/** Whether the URL is on the domain or on another site that identifies one company. */
+function isCompanySite(url: string, domain: string): boolean {
+  const host = URL.parse(url)?.hostname.toLowerCase();
+  if (!host) return false;
+  return underDomain(host, domain.toLowerCase()) || !isNonCompanySite(host);
+}
+
 interface SignalTool {
   group: string;
   single?: string[];
@@ -54,7 +63,7 @@ function signalFindings(
   });
 }
 
-const dnsTool: ToolFactory = needing(["dnsx"], (deps) => {
+const dnsTool: ToolFactory = needing("enrich.dns", ["dnsx"], (deps) => {
   const enrich = deps.dns ? enrichDnsWith(deps.dns) : enrichDns;
   return defineTool({
     name: "enrich.dns",
@@ -90,7 +99,7 @@ const dnsTool: ToolFactory = needing(["dnsx"], (deps) => {
   });
 });
 
-const httpTool: ToolFactory = needing(["httpx"], (deps) => {
+const httpTool: ToolFactory = needing("enrich.http", ["httpx"], (deps) => {
   const enrich = deps.host ? enrichHttpWith(deps.host) : enrichHttp;
   return defineTool({
     name: "enrich.http",
@@ -119,7 +128,7 @@ const httpTool: ToolFactory = needing(["httpx"], (deps) => {
           input.domain,
           out.signals,
         );
-        if (out.finalUrl !== null) {
+        if (out.finalUrl !== null && isCompanySite(out.finalUrl, input.domain)) {
           const url = citableUrl(out.finalUrl, apexOf(input.domain));
           findings.push(
             finding("site.final_url", out.finalUrl, { url }, nowOf(deps).toISOString()),
@@ -130,7 +139,7 @@ const httpTool: ToolFactory = needing(["httpx"], (deps) => {
   });
 });
 
-const pagesTool: ToolFactory = needing(["willy-trafilatura"], (deps) =>
+const pagesTool: ToolFactory = needing("enrich.pages", ["willy-trafilatura"], (deps) =>
   defineTool({
     name: "enrich.pages",
     description:
@@ -162,32 +171,36 @@ const pagesTool: ToolFactory = needing(["willy-trafilatura"], (deps) =>
   }),
 );
 
-const subdomainsTool: ToolFactory = needing(["subfinder", "dnsx", "httpx"], (deps) => {
-  const enrich = deps.host ? enrichSubdomainsWith(deps.host) : enrichSubdomains;
-  return defineTool({
-    name: "enrich.subdomains",
-    description:
-      "Finds a domain's subdomains and reports their kind, hosting, security headers, TLS and end-of-life software.",
-    schema: STEPS.enrich_subdomains.payload,
-    lane: "deterministic",
-    run: (input, ctx) =>
-      withBinaries("enrich.subdomains", async () => {
-        const out = await enrich({ domain: input.domain }, runCtx(deps, ctx));
-        return {
-          findings: signalFindings(
-            deps,
-            ctx,
-            {
-              group: "subdomains",
-              owned: ["subdomain", "hosting", "security_headers", "tls_host", "eol_software"],
-            },
-            input.domain,
-            out.signals,
-          ),
-        };
-      }),
-  });
-});
+const subdomainsTool: ToolFactory = needing(
+  "enrich.subdomains",
+  ["subfinder", "dnsx", "httpx"],
+  (deps) => {
+    const enrich = deps.host ? enrichSubdomainsWith(deps.host) : enrichSubdomains;
+    return defineTool({
+      name: "enrich.subdomains",
+      description:
+        "Finds a domain's subdomains and reports their kind, hosting, security headers, TLS and end-of-life software.",
+      schema: STEPS.enrich_subdomains.payload,
+      lane: "deterministic",
+      run: (input, ctx) =>
+        withBinaries("enrich.subdomains", async () => {
+          const out = await enrich({ domain: input.domain }, runCtx(deps, ctx));
+          return {
+            findings: signalFindings(
+              deps,
+              ctx,
+              {
+                group: "subdomains",
+                owned: ["subdomain", "hosting", "security_headers", "tls_host", "eol_software"],
+              },
+              input.domain,
+              out.signals,
+            ),
+          };
+        }),
+    });
+  },
+);
 
 const jobsTool: ToolFactory = (deps) =>
   defineTool({
@@ -211,7 +224,7 @@ const jobsTool: ToolFactory = (deps) =>
 
 const githubTool: ToolFactory = (deps) => {
   const token = deps.config.githubToken;
-  if (!token) return null;
+  if (!token) return { name: "enrich.github", needs: "WILLY_GITHUB_TOKEN" };
   return defineTool({
     name: "enrich.github",
     description:

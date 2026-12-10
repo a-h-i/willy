@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { compileJsonSchema } from "@willy/shared/engine";
 import { loadConfig } from "../src/config";
-import { willyTools } from "../src/plugins";
+import { loadTools, willyTools } from "../src/plugins";
 
 const config = (env: Record<string, string> = {}) =>
   loadConfig({ WILLY_API_URL: "http://api.test", WILLY_WORKER_TOKEN: "t", ...env });
@@ -114,6 +114,22 @@ describe("gating", () => {
     const plain = await names(async () => true, config());
     expect(plain).not.toContain("enrich.github");
     expect(plain).toContain("enrich.jobs");
+  });
+
+  test("the tools left out are named with what each needs", async () => {
+    const { leftOut } = await loadTools({
+      config: config(),
+      probe: async (bin) => bin !== "subfinder" && bin !== "httpx",
+    });
+    expect(leftOut).toEqual([
+      { name: "enrich.http", needs: "httpx" },
+      { name: "enrich.subdomains", needs: "subfinder, httpx" },
+      { name: "enrich.github", needs: "WILLY_GITHUB_TOKEN" },
+      { name: "web.search", needs: "WILLY_TAVILY_API_TOKEN or WILLY_DEEPSEEK_API_TOKEN" },
+    ]);
+    expect((await loadTools({ config: fullConfig(), probe: async () => true })).leftOut).toEqual(
+      [],
+    );
   });
 
   test("every binary is probed once", async () => {

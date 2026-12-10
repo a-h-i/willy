@@ -13,7 +13,7 @@ import { version } from "../package.json";
 import { configWarnings, loadConfig } from "./config";
 import { RobotsCache } from "./net/robots";
 import { RobotsClient } from "./net/robots-client";
-import { willyTools } from "./plugins";
+import { loadTools } from "./plugins";
 
 const config = loadConfig();
 const logger = createLogger({
@@ -50,16 +50,24 @@ const connectors: ConnectorFactory[] = [
     : []),
 ];
 
+const { tools, leftOut } = await loadTools({
+  config,
+  robots: new RobotsCache(new RobotsClient(config.apiUrl, config.token)),
+});
+if (leftOut.length > 0) {
+  logger.warn(
+    { leftOut },
+    `tools not offered: ${leftOut.map((t) => `${t.name} (needs ${t.needs})`).join("; ")}`,
+  );
+}
+
 const outcome = await runHarness({
   apiUrl: config.apiUrl,
   token: config.token,
   instance: `${hostname()}:${process.pid}`,
   buildVersion: process.env.WILLY_BUILD_VERSION || version,
   lanes: config.lanes,
-  tools: await willyTools({
-    config,
-    robots: new RobotsCache(new RobotsClient(config.apiUrl, config.token)),
-  }),
+  tools,
   connectors,
   logger,
   signal: ctl.signal,

@@ -25,5 +25,11 @@ export interface FactoryDeps extends PluginDeps {
   cooldowns: Cooldowns;
 }
 
-/** Makes one tool, or null when what it needs (a binary, a credential) is missing. */
-export type ToolFactory = (deps: FactoryDeps) => Tool | null | Promise<Tool | null>;
+/** A tool a factory did not make, and what it is missing (binaries, a credential). */
+export interface LeftOut {
+  name: string;
+  needs: string;
+}
+
+/** Makes one tool, or says what it is missing. */
+export type ToolFactory = (deps: FactoryDeps) => Tool | LeftOut | Promise<Tool | LeftOut>;

@@ -118,7 +118,7 @@ Delivery runs in the transaction of the event that emitted, so two deliveries ne
 
 ### The view's derived kinds
 
-`GET /entities/{type}/{id}/view`, a node's `view` and the CEL `view` hold the latest unflagged finding of each kind, a person's before a step's. The engine also derives kinds from a registered policy `{ kind, firstOf }`: the entry for `kind` is the finding of the first kind in `firstOf` that has one, and is absent when none has. A person's finding of `kind` itself beats the derivation. Willy's fact kinds skip an empty list, so a member with `{ items: [] }` does not win.
+`GET /entities/{type}/{id}/view`, a node's `view` and the CEL `view` hold the latest unflagged finding of each kind, a person's before a step's. The engine also derives kinds from a registered policy `{ kind, firstOf }`: the entry for `kind` is the finding of the first kind in `firstOf` that has one, and is absent when none has. A person's finding of `kind` itself beats the derivation, so a correction is made on the derived kind (`fact.team_size`, not `jsonld.team_size`): a person's finding of a member kind beats only that member's step finding, and a member earlier in `firstOf` still wins over it. Willy's fact kinds skip an empty list, so a member with `{ items: [] }` does not win.
 
 Company facts are derived this way, in this order (a source that is not there is skipped):
 
@@ -148,19 +148,19 @@ Three default pipelines enrich every company a source or the Manual pipeline add
 
 A step whose tool no worker offers leaves its node `waiting` with the missing capability, and the run continues when a worker offers it. Its `output` waits for every step, so GitHub and Posts wait too: a worker without `subfinder` holds "Enrich and facts" and its subscribers until one that has it offers `enrich.subdomains`. Facts such as `fact.team_size` come from the findings these tools store (see [The view's derived kinds](#the-views-derived-kinds)).
 
-| Tool                | Needs                        | Returns                                                                                                                                   |
-| ------------------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `enrich.dns`        | `dnsx`                       | DNS, mail and domain security findings                                                                                                    |
-| `enrich.http`       | `httpx`                      | The site's headers and `site.final_url`, absent when there is no site or a parking page                                                   |
-| `enrich.pages`      | `willy-trafilatura`          | `site.links`, `site.feeds`, `site.meta`, `site.org`, `jsonld.*` facts and security.txt                                                    |
-| `enrich.subdomains` | `subfinder`, `dnsx`, `httpx` | Subdomains with hosting, security headers, TLS and end-of-life software                                                                   |
-| `enrich.jobs`       | none                         | Hiring signals from the careers pages                                                                                                     |
-| `enrich.status`     | none                         | Status page history                                                                                                                       |
-| `facts.wikidata`    | none                         | `wikidata.team_size`, `.headquarters`, `.founded`, `.leaders` and `.industries` when it states them                                       |
-| `enrich.github`     | `WILLY_GITHUB_TOKEN`         | The organization's languages and infrastructure files                                                                                     |
-| `posts.feeds`       | none                         | `posts.feed`: recent items from the feeds                                                                                                 |
-| `posts.hn`          | none                         | `posts.hn`: Hacker News stories that link to the site                                                                                     |
-| `web.search`        | a search API key             | `search.results`: the results of one query; none when there are none. No default pipeline uses it, and each run spends one metered search |
+| Tool                | Needs                        | Returns                                                                                                                                                 |
+| ------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `enrich.dns`        | `dnsx`                       | DNS, mail and domain security findings                                                                                                                  |
+| `enrich.http`       | `httpx`                      | The site's headers and `site.final_url`, absent when there is no site, a parking page or a redirect to a site that identifies no one company            |
+| `enrich.pages`      | `willy-trafilatura`          | `site.links`, `site.feeds`, `site.meta`, `site.org`, `jsonld.*` facts and security.txt                                                                  |
+| `enrich.subdomains` | `subfinder`, `dnsx`, `httpx` | Subdomains with hosting, security headers, TLS and end-of-life software                                                                                 |
+| `enrich.jobs`       | none                         | Hiring signals from the careers pages                                                                                                                   |
+| `enrich.status`     | none                         | Status page history                                                                                                                                     |
+| `facts.wikidata`    | none                         | `wikidata.team_size`, `.headquarters` and `.founded` when it states them; `.leaders` and `.industries` always, empty when it states none or has no item |
+| `enrich.github`     | `WILLY_GITHUB_TOKEN`         | The organization's languages and infrastructure files                                                                                                   |
+| `posts.feeds`       | none                         | `posts.feed`: recent items from the feeds                                                                                                               |
+| `posts.hn`          | none                         | `posts.hn`: Hacker News stories that link to the site                                                                                                   |
+| `web.search`        | a search API key             | `search.results`: the results of one query; none when there are none. No default pipeline uses it, and each run spends one metered search               |
 
 #### Findings the tools return
 
@@ -168,7 +168,7 @@ A kind is `<group>.<type>`, such as `dns.mx_provider` or `site.links`; an expres
 
 - A list kind is `{ items: [...] }`, each item carrying its fields, its `url`, a `strength` and sometimes `evidence`. A single kind is its fields plus `strength`: `view["dns.dnssec"].signed`.
 - A tool answers every list kind it owns, so one with nothing to report is `{ items: [] }`, which replaces the older answer.
-- `site.final_url` is the URL as a string, present only when the site answered. `site.links` is `{ careers, github, status }`, each a list of URLs. `site.feeds` is `{ items }`, a list of feed URLs.
+- `site.final_url` is the URL as a string, present only when the site answered on its own or another company's site. `site.links` is `{ careers, github, status }`, each a list of URLs. `site.feeds` is `{ items }`, a list of feed URLs.
 - A kind a run did not produce is not in the view, and reading it stops the run: guard it with `"kind" in view`.
 
 ### Admission

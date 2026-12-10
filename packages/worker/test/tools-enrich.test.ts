@@ -100,6 +100,27 @@ describe("enrich.http", () => {
     });
   });
 
+  const redirected = (to: string) =>
+    JSON.stringify({ url: "https://acme.example", final_url: to, input: "acme.example" });
+
+  test("a domain that redirects to a site that identifies no one company gives no final url", async () => {
+    const out = await call(
+      "enrich.http",
+      { domain: "acme.example" },
+      { run: runner({ httpx: redirected("https://www.facebook.com/acme") }) },
+    );
+    expect(kinds(out)).not.toContain("site.final_url");
+  });
+
+  test("a domain that redirects to another company's site keeps that final url", async () => {
+    const out = await call(
+      "enrich.http",
+      { domain: "acme.example" },
+      { run: runner({ httpx: redirected("https://acme-group.example/") }) },
+    );
+    expect(valueAt(out, "site.final_url")).toBe("https://acme-group.example/");
+  });
+
   test("a site that does not answer reports every owned kind empty and no final url", async () => {
     const out = await call("enrich.http", { domain: "acme.example" }, { run: runner({}) });
     expect(kinds(out)).not.toContain("site.final_url");
