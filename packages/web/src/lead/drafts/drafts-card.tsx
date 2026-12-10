@@ -282,11 +282,7 @@ export function DraftsCard({
     if (!view) return <p className="m-0 text-ink-muted">Loading drafts…</p>;
     if (!slot) {
       return contacts.data && contacts.data.contacts.length === 0 ? (
-        <EmptyState
-          icon={UsersRound}
-          title="No contacts yet"
-          hint="Drafts arrive once contacts are found, or add one."
-        />
+        <EmptyState icon={UsersRound} title="No contacts yet" />
       ) : (
         <EmptyState
           icon={Mail}
