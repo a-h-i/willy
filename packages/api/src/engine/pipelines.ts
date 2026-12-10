@@ -1,7 +1,16 @@
 import type { NodeCount, PipelineDetail, PipelineDoc, PipelineSummary } from "@willy/shared/engine";
-import { desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, notInArray, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
-import { pipelines, pipelineVersions, runNodes, runs } from "../db/schema";
+import {
+  pipelineCrons,
+  pipelineSubscriptions,
+  pipelines,
+  pipelineVersions,
+  runNodes,
+  runs,
+} from "../db/schema";
+import type { Tx } from "../jobs/queue";
+import { CronConfigSchema, SubscribeConfigSchema } from "./nodes/triggers";
 
 const latest = sql<number>`max(${pipelineVersions.version})`;
 
@@ -61,6 +70,7 @@ export async function createPipeline(
     await tx
       .insert(pipelineVersions)
       .values({ pipelineId: pipeline.id, version: 1, doc: input.doc, createdAt: now });
+    await deriveTriggers(tx, pipeline.id, input.doc, now);
     return pipeline.id;
   });
 }
@@ -90,8 +100,60 @@ export async function savePipeline(
       .update(pipelines)
       .set({ name: input.name, updatedAt: now })
       .where(eq(pipelines.id, id));
+    await deriveTriggers(tx, id, input.doc, now);
     return true;
   });
+}
+
+/** Replaces the pipeline's crons and subscriptions with its saved graph's; a cron keeps its next time while its interval is unchanged. */
+async function deriveTriggers(tx: Tx, pipelineId: string, doc: PipelineDoc, now: Date) {
+  const crons = doc.nodes.flatMap((n) => {
+    if (n.type !== "cron") return [];
+    const config = CronConfigSchema.parse(n.config);
+    return config.enabled ? [{ nodeId: n.id, everyMinutes: config.everyMinutes }] : [];
+  });
+  await tx.delete(pipelineCrons).where(
+    and(
+      eq(pipelineCrons.pipelineId, pipelineId),
+      notInArray(
+        pipelineCrons.nodeId,
+        crons.map((c) => c.nodeId),
+      ),
+    ),
+  );
+  if (crons.length > 0) {
+    await tx
+      .insert(pipelineCrons)
+      .values(
+        crons.map((c) => ({
+          pipelineId,
+          ...c,
+          nextAt: new Date(now.getTime() + c.everyMinutes * 60_000),
+        })),
+      )
+      .onConflictDoUpdate({
+        target: [pipelineCrons.pipelineId, pipelineCrons.nodeId],
+        set: {
+          everyMinutes: sql`excluded.every_minutes`,
+          nextAt: sql`CASE WHEN ${pipelineCrons.everyMinutes} = excluded.every_minutes
+            THEN ${pipelineCrons.nextAt} ELSE excluded.next_at END`,
+        },
+      });
+  }
+  await tx.delete(pipelineSubscriptions).where(eq(pipelineSubscriptions.pipelineId, pipelineId));
+  const subscriptions = doc.nodes.flatMap((n) =>
+    n.type === "subscribe"
+      ? SubscribeConfigSchema.parse(n.config).outputs.map((o) => ({
+          pipelineId,
+          nodeId: n.id,
+          fromPipelineId: o.pipelineId,
+          fromNodeId: o.nodeId,
+        }))
+      : [],
+  );
+  if (subscriptions.length > 0) {
+    await tx.insert(pipelineSubscriptions).values(subscriptions).onConflictDoNothing();
+  }
 }
 
 /** Run counts per version, node and stored node state; undefined when the pipeline does not exist. */

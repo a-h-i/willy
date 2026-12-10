@@ -552,7 +552,46 @@ export const pipelineVersions = pgTable(
   (t) => [uniqueIndex("pipeline_versions_pipeline_version_idx").on(t.pipelineId, t.version)],
 );
 
-/** One pass of a pipeline version over one entity. */
+/** An enabled cron trigger of a pipeline's latest version and when it is next due. */
+export const pipelineCrons = pgTable(
+  "pipeline_crons",
+  {
+    pipelineId: uuid("pipeline_id")
+      .notNull()
+      .references(() => pipelines.id, { onDelete: "cascade" }),
+    nodeId: text("node_id").notNull(),
+    everyMinutes: integer("every_minutes").notNull(),
+    nextAt: timestamptzMs("next_at").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.pipelineId, t.nodeId] }),
+    index("pipeline_crons_next_at_idx").on(t.nextAt),
+  ],
+);
+
+/** A subscribe trigger of a pipeline's latest version and the emitting node it listens to. */
+export const pipelineSubscriptions = pgTable(
+  "pipeline_subscriptions",
+  {
+    pipelineId: uuid("pipeline_id")
+      .notNull()
+      .references(() => pipelines.id, { onDelete: "cascade" }),
+    nodeId: text("node_id").notNull(),
+    fromPipelineId: uuid("from_pipeline_id")
+      .notNull()
+      .references(() => pipelines.id, { onDelete: "cascade" }),
+    fromNodeId: text("from_node_id").notNull(),
+  },
+  (t) => [
+    primaryKey({
+      name: "pipeline_subscriptions_pk",
+      columns: [t.pipelineId, t.nodeId, t.fromPipelineId, t.fromNodeId],
+    }),
+    index("pipeline_subscriptions_from_idx").on(t.fromPipelineId, t.fromNodeId),
+  ],
+);
+
+/** One pass of a pipeline version over one entity, or over none for a pipeline that finds entities. */
 export const runs = pgTable(
   "runs",
   {
@@ -563,8 +602,8 @@ export const runs = pgTable(
     versionId: uuid("version_id")
       .notNull()
       .references(() => pipelineVersions.id),
-    entityType: text("entity_type").$type<EntityType>().notNull(),
-    entityId: uuid("entity_id").notNull(),
+    entityType: text("entity_type").$type<EntityType>(),
+    entityId: uuid("entity_id"),
     state: text("state").$type<RunState>().notNull(),
     reason: text("reason"),
     trigger: jsonb("trigger").$type<RunTrigger>().notNull(),
@@ -575,6 +614,9 @@ export const runs = pgTable(
     uniqueIndex("runs_active_idx")
       .on(t.pipelineId, t.entityType, t.entityId)
       .where(sql`${t.state} = 'running'`),
+    uniqueIndex("runs_active_source_idx")
+      .on(t.pipelineId)
+      .where(sql`${t.state} = 'running' AND ${t.entityId} IS NULL`),
     index("runs_entity_created_idx").on(t.entityType, t.entityId, desc(t.createdAt)),
     index("runs_pipeline_version_idx").on(t.pipelineId, t.versionId),
   ],

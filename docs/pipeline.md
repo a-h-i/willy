@@ -40,15 +40,27 @@ A contact is a person at a company. willy keeps them per lead, and the people on
 
 ## Engine
 
-A pipeline is a graph of nodes joined by edges from an out port to an in port, saved as numbered versions. A run takes one version over one company and keeps that version to its end, so a later save never changes a run in flight. A `branch` node sends the run down its `true` or `false` port by a condition over the company's current findings (`view`, by kind) and the findings of the nodes before it (`results`, by node id). A condition that reads a kind with no finding stops the run at the branch; guard it with `has(view.x)` or `"x" in view`.
+A pipeline is a graph of nodes joined by edges from an out port to an in port, saved as numbered versions. A run takes one version over one company, or over none for a pipeline that finds companies, and keeps that version to its end, so a later save never changes a run in flight. One run of a pipeline is active per company, and one without a company. A `branch` node sends the run down its `true` or `false` port by a condition over the company's current findings (`view`, by kind) and the findings of the nodes before it (`results`, by node id). A condition that reads a kind with no finding stops the run at the branch; guard it with `has(view.x)` or `"x" in view`.
 
-| Route                                    | Does                                                                                                                             |
-| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /pipelines`                         | Every pipeline with its latest version.                                                                                          |
-| `POST /pipelines` `{ name, doc }`        | Creates a pipeline at version 1.                                                                                                 |
-| `GET /pipelines/{id}`                    | The latest graph and the version list; 404 for an unknown pipeline.                                                              |
-| `PUT /pipelines/{id}` `{ name, doc }`    | Saves a new version; 404 for an unknown pipeline.                                                                                |
-| `POST /pipelines/{id}/runs` `{ entity }` | Starts a run on a company: 201 `{ runId }`, 409 `active_run` while one is running on it, 404 for an unknown pipeline or company. |
+| Route                                     | Does                                                                                                                                                                                                                                              |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /pipelines`                          | Every pipeline with its latest version.                                                                                                                                                                                                           |
+| `POST /pipelines` `{ name, doc }`         | Creates a pipeline at version 1.                                                                                                                                                                                                                  |
+| `GET /pipelines/{id}`                     | The latest graph and the version list; 404 for an unknown pipeline.                                                                                                                                                                               |
+| `PUT /pipelines/{id}` `{ name, doc }`     | Saves a new version; 404 for an unknown pipeline.                                                                                                                                                                                                 |
+| `POST /pipelines/{id}/runs` `{ entity? }` | Starts a run by click, on a company or with no `entity` on none: 201 `{ runId }`, 409 `active_run` while one is running on it, 409 `no_click_trigger` when the pipeline has trigger nodes but no `click`, 404 for an unknown pipeline or company. |
+
+### Triggers
+
+A trigger node starts its pipeline's runs. It has no in port and one out port, `out`; a run marks the trigger that started it `done` and every other trigger `skipped`, so only the nodes after the firing trigger run.
+
+| Type        | Config                                                   | Fires                                |
+| ----------- | -------------------------------------------------------- | ------------------------------------ |
+| `click`     | `{}`                                                     | `POST /pipelines/{id}/runs`          |
+| `cron`      | `{ everyMinutes, enabled }`, every 5 to 525600 minutes   | on its interval while enabled        |
+| `subscribe` | `{ outputs: [{ pipelineId, nodeId }] }`, 1 to 50 outputs | an emitting node of another pipeline |
+
+A pipeline without trigger nodes runs every node without an in edge on a click. A save keeps an enabled cron's next time while its node and interval are unchanged, and otherwise sets it one interval from the save.
 
 A save is refused with `{ error: "invalid_request", issues }`, each issue under `doc`, for an unknown node type, a bad node config (a branch condition that is not true or false, or one that uses `matches()`), an edge to a missing node or port, a duplicate edge or node id, or a cycle.
 

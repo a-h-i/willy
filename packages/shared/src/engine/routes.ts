@@ -28,8 +28,8 @@ export const PipelineDetailSchema = PipelineSummarySchema.extend({
 });
 export type PipelineDetail = z.infer<typeof PipelineDetailSchema>;
 
-/** A run started by a click. */
-export const StartRunRequestSchema = z.object({ entity: RunEntitySchema });
+/** A run started by a click, on an entity or, for a pipeline that finds entities, on none. */
+export const StartRunRequestSchema = z.object({ entity: RunEntitySchema.optional() });
 export const StartedRunSchema = z.object({ runId: z.uuid() });
 
 const EntityTypeParamSchema = z.literal("company");

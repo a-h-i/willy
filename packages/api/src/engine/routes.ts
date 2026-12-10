@@ -119,7 +119,10 @@ const startRunRoute = createRoute({
     201: json("Run started", StartedRunSchema),
     400: invalidRequestResponse,
     404: notFound,
-    409: json("A run of this pipeline is already running on the entity", ErrorSchema),
+    409: json(
+      "A run of this pipeline is already running on the entity (active_run), or the pipeline has trigger nodes but no click (no_click_trigger)",
+      ErrorSchema,
+    ),
   },
 });
 
@@ -214,14 +217,16 @@ export function engineRoutes(db: Db, now: () => Date = () => new Date()) {
       const { entity } = c.req.valid("json");
       const userId = c.var.user.id;
       const outcome = await db.transaction(async (tx) => {
-        const [company] = await tx
-          .select({ id: companies.id })
-          .from(companies)
-          .where(eq(companies.id, entity.id));
-        if (!company) return { skipped: "unknown_entity" as const };
+        if (entity) {
+          const [company] = await tx
+            .select({ id: companies.id })
+            .from(companies)
+            .where(eq(companies.id, entity.id));
+          if (!company) return { skipped: "unknown_entity" as const };
+        }
         return startRun(
           tx,
-          { pipelineId, entity, trigger: { kind: "click", userId } },
+          { pipelineId, entity: entity ?? null, trigger: { kind: "click", userId } },
           { now: now(), logger: c.var.log },
         );
       });
@@ -230,6 +235,7 @@ export function engineRoutes(db: Db, now: () => Date = () => new Date()) {
         return c.json({ runId: outcome.runId }, 201);
       }
       if (outcome.skipped === "active_run") return c.json({ error: "active_run" }, 409);
+      if (outcome.skipped === "no_trigger") return c.json({ error: "no_click_trigger" }, 409);
       return c.json({ error: "not_found" }, 404);
     })
 
