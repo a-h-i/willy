@@ -107,13 +107,13 @@ Delivery runs in the transaction of the event that emitted, so two deliveries ne
 
 Company facts are derived this way, in this order (a source that is not there is skipped):
 
-| Derived kind        | First of                                                                                |
-| ------------------- | --------------------------------------------------------------------------------------- |
+| Derived kind        | First of                                                                                  |
+| ------------------- | ----------------------------------------------------------------------------------------- |
 | `fact.team_size`    | `search_read.team_size`, `wikidata.team_size`, `jsonld.team_size`, `pages_read.team_size` |
-| `fact.headquarters` | the same four kinds with `headquarters`                                                 |
-| `fact.founded`      | the same four kinds with `founded`                                                      |
-| `fact.leaders`      | the same four kinds with `leaders`                                                      |
-| `fact.industries`   | `wikidata.industries`                                                                   |
+| `fact.headquarters` | the same four kinds with `headquarters`                                                   |
+| `fact.founded`      | the same four kinds with `founded`                                                        |
+| `fact.leaders`      | the same four kinds with `leaders`                                                        |
+| `fact.industries`   | `wikidata.industries`                                                                     |
 
 ### Subject findings
 
