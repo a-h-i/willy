@@ -24,14 +24,9 @@
             "noRestrictedImports": {
               "level": "error",
               "options": {
-                "paths": {
-                  "@willy/api": "The harness imports only @willy/shared/engine.",
-                  "@willy/shared": "The harness imports only @willy/shared/engine.",
-                  "@willy/shared/log": "The harness imports only @willy/shared/engine."
-                },
                 "patterns": [
                   {
-                    "group": ["@willy/api/**"],
+                    "group": ["@willy/*", "@willy/**", "!@willy/shared/engine"],
                     "message": "The harness imports only @willy/shared/engine."
                   }
                 ]
