@@ -35,6 +35,8 @@ sources -> enrich and facts -> fit per service -> Ready board -> drafts with you
 
 ## Quick start
 
+To run willy from published images instead, see [Running with containers](docs/deploy.md).
+
 ```sh
 mise install && bun install && bun run dev
 ```
@@ -68,6 +70,7 @@ The API applies its database migrations when it starts: stop the old API before 
 
 ## Docs
 
+- [Running with containers](docs/deploy.md): the published images and a compose file to run willy without a checkout.
 - [Operating willy](docs/operating.md): configuration, accounts, object storage, NATS, logs and metrics, Ollama, upgrading.
 - [Pipeline](docs/pipeline.md): sources, enrichment, facts, qualifying and ranking.
 - [Dashboard](docs/dashboard.md): pages, lead lifecycle, fit history, export, entries.

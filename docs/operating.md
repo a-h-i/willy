@@ -110,13 +110,14 @@ After changing `WILLY_S3_PORT`, update `WILLY_S3_ENDPOINT` in `.env.local` to ma
 
 Point the API at any S3-compatible store with these variables:
 
-| Variable                                               | Meaning                                          |
-| ------------------------------------------------------ | ------------------------------------------------ |
-| `WILLY_S3_ENDPOINT`                                    | Endpoint the API and browsers both reach         |
-| `WILLY_S3_REGION`                                      | Region (default `garage`)                        |
-| `WILLY_S3_BUCKET`                                      | Bucket for attachments                           |
-| `WILLY_S3_ACCESS_KEY_ID`, `WILLY_S3_SECRET_ACCESS_KEY` | A key with read, write and delete on that bucket |
-| `WILLY_S3_VIRTUAL_HOSTED`                              | `1` for providers that want bucket-in-host URLs  |
+| Variable                                               | Meaning                                                                                                                 |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| `WILLY_S3_ENDPOINT`                                    | Endpoint the API and browsers both reach                                                                                |
+| `WILLY_S3_REGION`                                      | Region (default `garage`)                                                                                               |
+| `WILLY_S3_BUCKET`                                      | Bucket for attachments                                                                                                  |
+| `WILLY_S3_ACCESS_KEY_ID`, `WILLY_S3_SECRET_ACCESS_KEY` | A key with read, write and delete on that bucket                                                                        |
+| `WILLY_S3_VIRTUAL_HOSTED`                              | `1` for providers that want bucket-in-host URLs                                                                         |
+| `WILLY_S3_INTERNAL_ENDPOINT`                           | Endpoint the API itself calls, when it reaches the store at another address than browsers (default `WILLY_S3_ENDPOINT`) |
 
 Without the endpoint, bucket and both keys the API runs without attachments. Set up the store with:
 
