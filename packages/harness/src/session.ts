@@ -144,6 +144,14 @@ export function createSessionHost(
     void heartbeat(generation, sessionId, opened.res, opened.sentAt);
   };
 
+  const closeQuietly = async (id: string) => {
+    try {
+      await client.close(id, CLOSE_TIMEOUT_MS);
+    } catch (err) {
+      log.debug({ err, sessionId: id }, "closing the session failed");
+    }
+  };
+
   const renew = (gen: number): Promise<void> => {
     if (gen < generation || closed) return renewing ?? Promise.resolve();
     renewing = (async () => {
@@ -155,6 +163,7 @@ export function createSessionHost(
       const opened = await open();
       if (opened === "stopped") return;
       if (typeof opened === "string") return fatal(opened);
+      if (closed) return closeQuietly(opened.res.sessionId);
       begin(opened);
       log.info({ oldSessionId: old, sessionId }, "worker session lost; identified again");
     })().finally(() => {
@@ -177,16 +186,12 @@ export function createSessionHost(
       return "ok";
     },
     async close() {
-      const id = sessionId;
       closed = true;
+      await renewing;
+      const id = sessionId;
       beats.abort();
       sessionId = null;
-      if (id === null) return;
-      try {
-        await client.close(id, CLOSE_TIMEOUT_MS);
-      } catch (err) {
-        log.debug({ err, sessionId: id }, "closing the session failed");
-      }
+      if (id !== null) await closeQuietly(id);
     },
   };
 }

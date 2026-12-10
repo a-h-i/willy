@@ -58,6 +58,7 @@ const STOP_RELEASE_REASON = "worker stopping";
 
 const LLM_DISCOVERY_TIMEOUT_MS = 5000;
 const REDISCOVER_MS = 60_000;
+const MAX_KEPT_LISTINGS = 3;
 const PING_JOB = "job:ping";
 
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -259,7 +260,8 @@ export async function runHarness(opts: HarnessOptions): Promise<"stopped" | Fata
           await Promise.race([...inLane, ended, ...recheck]);
           continue;
         }
-        const signal = AbortSignal.any([ending, claims.signal]);
+        // A drain lets the claim in flight finish so the jobs it leases run here.
+        const signal = AbortSignal.any([stop.signal, claims.signal]);
         try {
           const claimed = await client.claim(
             session.id,
@@ -314,7 +316,7 @@ export async function runHarness(opts: HarnessOptions): Promise<"stopped" | Fata
       while (!ending.aborted) {
         await wait(opts.rediscoverMs ?? REDISCOVER_MS, ending);
         if (ending.aborted) return;
-        const found = keepUnreachable(await discover(), discovery);
+        const found = keepUnreachable(await discover(), discovery, misses);
         if (ending.aborted) return;
         const declared = planOf(found).declared;
         if (sameSet(declared, plan.declared)) continue;
@@ -359,6 +361,7 @@ export async function runHarness(opts: HarnessOptions): Promise<"stopped" | Fata
     return { next };
   };
 
+  const misses = new Map<string, number>();
   let discovery = await discover();
   for (;;) {
     const outcome = await runSession(discovery);
@@ -372,12 +375,20 @@ export async function runHarness(opts: HarnessOptions): Promise<"stopped" | Fata
 
 type Discovery = Awaited<ReturnType<typeof discoverLlm>>;
 
-/** `found` with the current models of each provider it could not reach kept, so a blip changes nothing. */
-function keepUnreachable(found: Discovery, current: Discovery): Discovery {
+/** `found` with the current models of each provider it could not reach, kept for at most `MAX_KEPT_LISTINGS` listings in a row; `misses` counts them. */
+function keepUnreachable(
+  found: Discovery,
+  current: Discovery,
+  misses: Map<string, number>,
+): Discovery {
   const down = new Set(
     found.problems.filter((p) => p.kind === "llm_unreachable").map((p) => p.provider),
   );
-  const kept = [...current.offers].filter(([, offer]) => down.has(offer.connector.name));
+  for (const provider of misses.keys()) if (!down.has(provider)) misses.delete(provider);
+  for (const provider of down) misses.set(provider, (misses.get(provider) ?? 0) + 1);
+  const kept = [...current.offers].filter(
+    ([, offer]) => (misses.get(offer.connector.name) ?? Infinity) <= MAX_KEPT_LISTINGS,
+  );
   return {
     capabilities: [...found.capabilities, ...kept.map(([capability]) => capability)],
     offers: new Map([...found.offers, ...kept]),

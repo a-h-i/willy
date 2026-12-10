@@ -67,7 +67,7 @@ The worker reads these environment variables. Run it from the same version as th
 - A worker token only authenticates. Each worker process opens its own session, and several processes can share one token.
 - A session lives about two minutes past its last heartbeat. A clean stop gives running jobs 30 seconds to finish, releases the rest back to the queue without using an attempt, and closes the session; if a process dies, its jobs return to the queue with an attempt used.
 - System lists only live sessions. Revoking a token ends its sessions at once.
-- A worker lists its providers' models when it starts and again every minute. When the models it offers change, it stops claiming, lets running jobs finish and report, closes the session and opens a new one with the new models. A provider it cannot reach for one listing keeps the models it had.
+- A worker lists its providers' models when it starts and again every minute. When the models it offers change, it stops claiming, lets running jobs finish and report, closes the session and opens a new one with the new models. A provider it cannot reach keeps the models it had for up to three listings in a row; after that its models are no longer offered until it answers again.
 
 ### Scheduler
 

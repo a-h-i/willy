@@ -1687,9 +1687,22 @@ describe("model rediscovery", () => {
 
   const statusOf = async (id: string) => (await listJobs()).find((j) => j.id === id)?.status;
 
+  type On = Parameters<typeof intercept>[0];
+
+  /** A fetch whose claims wait at most one second, so a drain does not wait out a long-poll; `on` answers other calls. */
+  const shortPolls = (on: On = () => undefined) =>
+    intercept((call, input, init) => {
+      if (call !== "claim") return on(call, input, init);
+      const body = { ...JSON.parse(String(init?.body)), waitSeconds: 1 };
+      return fetch(input, { ...init, body: JSON.stringify(body) });
+    });
+
+  const watch = (over: Partial<HarnessOptions> = {}, on?: On) =>
+    start({ fetch: shortPolls(on), ...over });
+
   test("a model pulled after start is offered within one interval and its job completes", async () => {
     const models = { list: [] as string[] };
-    start({ connectors: [listing(models)], rediscoverMs: 100 });
+    watch({ connectors: [listing(models)], rediscoverMs: 100 });
     const job = await enqueueModel("llm:ollama:m:latest");
     await Bun.sleep(300);
     expect(await statusOf(job.id)).toBe("queued");
@@ -1705,7 +1718,7 @@ describe("model rediscovery", () => {
     const started = gate();
     const release = gate();
     gates.push(release.open);
-    const w = start({
+    const w = watch({
       connectors: [listing(models)],
       rediscoverMs: 100,
       tools: [
@@ -1733,7 +1746,7 @@ describe("model rediscovery", () => {
 
   test("a model that disappears is no longer claimed while the others keep working", async () => {
     const models = { list: ["m", "n"] };
-    start({ connectors: [listing(models)], rediscoverMs: 100 });
+    watch({ connectors: [listing(models)], rediscoverMs: 100 });
     await waitFor(async () => (await sessionRows()).length === 1);
     models.list = ["n"];
     await waitFor(async () => (await sessionRows()).length === 2);
@@ -1747,7 +1760,7 @@ describe("model rediscovery", () => {
   test("an unchanged set and a provider unreachable for one discovery open no new session", async () => {
     const models = { list: ["m"], down: false };
     const rec = recording();
-    start({ connectors: [listing(models)], rediscoverMs: 50, fetch: rec.doFetch });
+    watch({ connectors: [listing(models)], rediscoverMs: 50, fetch: rec.doFetch });
     await Bun.sleep(300);
     models.down = true;
     await Bun.sleep(150);
@@ -1762,7 +1775,7 @@ describe("model rediscovery", () => {
   test("a stop while draining still ends as stopped", async () => {
     const models = { list: [] as string[] };
     const started = gate();
-    const w = start({
+    const w = watch({
       connectors: [listing(models)],
       rediscoverMs: 50,
       stopGraceMs: 100,
@@ -1779,9 +1792,82 @@ describe("model rediscovery", () => {
     await enqueueStep("t");
     await started.opened;
     models.list = ["m"];
-    await Bun.sleep(200);
+    await Bun.sleep(1300);
+    const waiting = await enqueueStep("t");
+    await Bun.sleep(300);
+    expect(await statusOf(waiting.id)).toBe("queued");
     w.stop();
     expect(await w.done).toBe("stopped");
     expect((await sessionRows()).map((r) => r.endReason)).toEqual(["closed"]);
+  });
+
+  test("a provider unreachable for three listings in a row keeps its models, then they leave until it answers again", async () => {
+    const models = { list: ["m"], down: false };
+    let downListings = 0;
+    const connector = () => ({
+      name: "ollama",
+      listModels: async () => {
+        if (!models.down) return models.list;
+        downListings++;
+        throw new Error("connection refused");
+      },
+      generateJson: async () => SUMMARY,
+    });
+    watch({ connectors: [connector], rediscoverMs: 100 });
+    await waitFor(async () => (await sessionRows()).length === 1);
+    models.down = true;
+    await waitFor(() => downListings === 3);
+    expect((await sessionRows()).length).toBe(1);
+    await waitFor(async () => (await sessionRows()).length === 2);
+    expect((await sessionRows())[1]?.capabilities).not.toContain("llm:ollama:m:latest");
+    models.down = false;
+    await waitFor(async () => (await sessionRows()).length === 3);
+    expect((await sessionRows())[2]?.capabilities).toContain("llm:ollama:m:latest");
+  });
+
+  test("a session renewed while the drain closes its session is closed as well", async () => {
+    const models = { list: [] as string[] };
+    const started = gate();
+    const release = gate();
+    gates.push(release.open);
+    let goneOnce = true;
+    let identifies = 0;
+    const w = watch(
+      {
+        connectors: [listing(models)],
+        rediscoverMs: 100,
+        tools: [
+          tool("t", async () => {
+            started.open();
+            await release.opened;
+            return NO_FINDINGS;
+          }),
+        ],
+      },
+      (call, input, init) => {
+        if (call === "complete" && goneOnce) {
+          goneOnce = false;
+          return Promise.resolve(Response.json({ error: "unknown_session" }, { status: 410 }));
+        }
+        if (call === "identify" && ++identifies === 2) {
+          return Bun.sleep(300).then(() => fetch(input, init));
+        }
+        return undefined;
+      },
+    );
+    await enqueueStep("t");
+    await started.opened;
+    models.list = ["m"];
+    await Bun.sleep(300);
+    release.open();
+    await waitFor(async () => (await sessionRows()).length === 3);
+    await Bun.sleep(300);
+    const rows = await sessionRows();
+    expect(rows.filter((r) => r.endReason === "closed")).toHaveLength(1);
+    expect(
+      rows.filter((r) => r.endReason === null && !r.capabilities.includes("llm:ollama:m:latest")),
+    ).toHaveLength(1);
+    w.stop();
+    expect(await w.done).toBe("stopped");
   });
 });
