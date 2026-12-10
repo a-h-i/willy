@@ -1,10 +1,10 @@
-import { describe, expect, test } from "bun:test";
-import { CapabilityUnavailable, type Tool } from "@willy/harness";
+import { afterAll, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
+import { CapabilityUnavailable, QuotaExhausted, type Tool } from "@willy/harness";
 import { StepResultSchema, toolCapability } from "@willy/shared/engine";
 import { loadConfig } from "../src/config";
 import { type PluginDeps, willyTools } from "../src/plugins";
 import type { ToolRunner } from "../src/tools/ctx";
-import { html, type Reply, router, run as trafilatura } from "./web-fakes";
+import { html, json, type Reply, router, run as trafilatura } from "./web-fakes";
 
 const fixture = (name: string) => Bun.file(`${import.meta.dir}/fixtures/tools/${name}`).text();
 const signal = new AbortController().signal;
@@ -235,5 +235,169 @@ describe("enrich.pages", () => {
     expect(valueAt(out, "jsonld.leaders")).toEqual({ items: [] });
     expect(kinds(out)).not.toContain("jsonld.team_size");
     expect(valueAt(out, "site.org")).toEqual({ items: [] });
+  });
+});
+
+describe("enrich.subdomains", () => {
+  test("found subdomains become a list finding with their kind and hosting", async () => {
+    const out = await call(
+      "enrich.subdomains",
+      { domain: "acme.example" },
+      {
+        run: runner({
+          subfinder: await fixture("subfinder.jsonl"),
+          httpx: await fixture("httpx-subdomains.jsonl"),
+        }),
+      },
+    );
+    expect(kinds(out)).toContain("subdomains.subdomain");
+    const items = (
+      valueAt(out, "subdomains.subdomain") as { items: { host: string; kind: string }[] }
+    ).items;
+    expect(items.find((i) => i.host === "status.acme.example")).toMatchObject({
+      kind: "status",
+      hosting: "Netlify",
+      strength: expect.any(String),
+    });
+  });
+
+  test("a domain with no subdomains answers every owned kind with an empty list", async () => {
+    const out = await call("enrich.subdomains", { domain: "acme.example" }, { run: runner({}) });
+    expect(out.findings.map((f) => f.kind)).toEqual([
+      "subdomains.subdomain",
+      "subdomains.hosting",
+      "subdomains.security_headers",
+      "subdomains.tls_host",
+      "subdomains.eol_software",
+    ]);
+    expect(out.findings.every((f) => JSON.stringify(f.value) === '{"items":[]}')).toBe(true);
+  });
+});
+
+describe("enrich.jobs", () => {
+  const input = {
+    domain: "acme.example",
+    name: "Acme Example",
+    careersLinks: ["https://boards.greenhouse.io/acmeexample"],
+  };
+
+  test("job postings become one list finding citing the first posting", async () => {
+    const { fetch } = router({
+      "https://boards-api.greenhouse.io/v1/boards/acmeexample/jobs?content=true": json(
+        await webFixture("greenhouse.json"),
+      ),
+    });
+    const out = await call("enrich.jobs", input, { fetch });
+    expect(kinds(out)).toEqual(["jobs.job_post"]);
+    expect(valueAt(out, "jobs.job_post")).toMatchObject({
+      items: [
+        { board: "greenhouse", title: "Senior DevOps Engineer", strength: "strong" },
+        { board: "greenhouse", title: "Account Executive" },
+      ],
+    });
+    expect(out.findings[0]?.source.url).toBe("https://boards.greenhouse.io/acmeexample/jobs/1");
+  });
+
+  test("no board answers with an empty list", async () => {
+    const out = await call("enrich.jobs", input, { fetch: router({}).fetch });
+    expect(out.findings.map((f) => [f.kind, f.value, f.source.url])).toEqual([
+      ["jobs.job_post", { items: [] }, "https://acme.example"],
+    ]);
+  });
+});
+
+describe("enrich.github", () => {
+  const api = "https://api.github.com";
+  const input = {
+    domain: "acme.example",
+    name: "Acme Example",
+    githubLinks: ["https://github.com/acme-example-org"],
+  };
+  const withToken = { config: baseConfig({ WILLY_GITHUB_TOKEN: "ghp_test" }) };
+
+  async function ghRoutes(): Promise<Record<string, Reply>> {
+    return {
+      [`${api}/orgs/acme-example-org`]: json(await webFixture("github-org.json")),
+      [`${api}/orgs/acme-example-org/repos?sort=pushed&per_page=10`]: json(
+        await webFixture("github-repos.json"),
+      ),
+      [`${api}/repos/acme-example-org/api/contents/`]: json(
+        await webFixture("github-contents-api.json"),
+      ),
+      [`${api}/repos/acme-example-org/web/contents/`]: json(
+        await webFixture("github-contents-web.json"),
+      ),
+      [`${api}/repos/acme-example-org/infra/contents/`]: json(
+        await webFixture("github-contents-infra.json"),
+      ),
+    };
+  }
+
+  test("the organization is a single finding and its infrastructure files a list", async () => {
+    const out = await call("enrich.github", input, {
+      ...withToken,
+      fetch: router(await ghRoutes()).fetch,
+    });
+    expect(kinds(out)).toEqual(["github.github_org", "github.infra_file"]);
+    expect(valueAt(out, "github.github_org")).toEqual({
+      login: "acme-example-org",
+      publicRepos: 12,
+      languages: ["Go", "TypeScript"],
+      strength: expect.any(String),
+    });
+    expect(out.findings[0]?.source.url).toBe("https://github.com/acme-example-org");
+    expect(valueAt(out, "github.infra_file")).toMatchObject({
+      items: expect.arrayContaining([
+        expect.objectContaining({ repo: "api", path: "Dockerfile", kind: "dockerfile" }),
+      ]),
+    });
+  });
+
+  test("an organization that is not found leaves the infrastructure files answered empty", async () => {
+    const out = await call("enrich.github", input, { ...withToken, fetch: router({}).fetch });
+    expect(out.findings.map((f) => [f.kind, f.value])).toEqual([
+      ["github.infra_file", { items: [] }],
+    ]);
+  });
+
+  test("a used-up rate limit is the tool's own exhausted quota", async () => {
+    const limited = router({
+      [`${api}/orgs/acme-example-org`]: () =>
+        new Response("", { status: 403, headers: { "x-ratelimit-remaining": "0" } }),
+    });
+    const err = await call("enrich.github", input, { ...withToken, fetch: limited.fetch }).catch(
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(QuotaExhausted);
+    expect((err as QuotaExhausted).capability).toBe(toolCapability("enrich.github"));
+  });
+});
+
+describe("enrich.status", () => {
+  const NOW_STATUS = new Date("2026-12-05T12:00:00Z");
+  beforeEach(() => setSystemTime(NOW_STATUS));
+  afterAll(() => setSystemTime());
+
+  test("a status page's history is one single finding", async () => {
+    const host = "status.acme.example";
+    const { fetch } = router({
+      [`https://${host}/robots.txt`]: new Response("User-agent: *\nDisallow: /api/"),
+      [`https://${host}/`]: html("<html><body>Status</body></html>"),
+      [`https://${host}/history.rss`]: new Response(
+        await Bun.file(`${import.meta.dir}/fixtures/status/statuspage-history.rss`).text(),
+        { headers: { "content-type": "application/rss+xml" } },
+      ),
+    });
+    const out = await call(
+      "enrich.status",
+      { domain: "acme.example", name: "Acme", statusLinks: [`https://${host}`] },
+      { fetch },
+    );
+    expect(kinds(out)).toEqual(["status.status_history"]);
+    expect(valueAt(out, "status.status_history")).toMatchObject({
+      vendor: "statuspage",
+      strength: "strong",
+    });
+    expect(out.findings[0]?.source.url).toStartWith(`https://${host}`);
   });
 });

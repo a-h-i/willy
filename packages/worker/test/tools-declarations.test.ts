@@ -16,6 +16,26 @@ const TABLE: Record<string, { valid: object; lane: string; wrong: object }> = {
     lane: "deterministic",
     wrong: { domain: "acme.example" },
   },
+  "enrich.subdomains": { valid: { domain: "acme.example" }, lane: "deterministic", wrong: {} },
+  "enrich.jobs": {
+    valid: { domain: "acme.example", name: "Acme", careersLinks: ["https://acme.example/careers"] },
+    lane: "deterministic",
+    wrong: { domain: "acme.example", name: "Acme", careersLinks: "https://acme.example/careers" },
+  },
+  "enrich.github": {
+    valid: { domain: "acme.example", name: "Acme", githubLinks: [] },
+    lane: "metered_api",
+    wrong: { domain: "acme.example", githubLinks: [] },
+  },
+  "enrich.status": {
+    valid: { domain: "acme.example", name: "Acme", statusLinks: ["https://status.acme.example"] },
+    lane: "deterministic",
+    wrong: {
+      domain: "acme.example",
+      name: "Acme",
+      statusLinks: Array.from({ length: 6 }, () => "https://status.acme.example"),
+    },
+  },
   "enrich.http": { valid: { domain: "acme.example" }, lane: "deterministic", wrong: { domain: 1 } },
 };
 
@@ -45,13 +65,27 @@ describe("gating", () => {
       .filter((n) => !n.startsWith("source."))
       .sort();
 
+  const NO_BINARY = ["enrich.github", "enrich.jobs", "enrich.status"];
+
   test("a tool is left out when a binary it needs is missing", async () => {
-    expect(await names(async (bin) => bin !== "httpx")).toEqual(["enrich.dns", "enrich.pages"]);
-    expect(await names(async (bin) => bin !== "dnsx")).toEqual(["enrich.http", "enrich.pages"]);
-    expect(await names(async (bin) => bin !== "willy-trafilatura")).toEqual([
-      "enrich.dns",
-      "enrich.http",
-    ]);
+    expect(await names(async (bin) => bin !== "httpx")).toEqual(
+      [...NO_BINARY, "enrich.dns", "enrich.pages"].sort(),
+    );
+    expect(await names(async (bin) => bin !== "dnsx")).toEqual(
+      [...NO_BINARY, "enrich.http", "enrich.pages"].sort(),
+    );
+    expect(await names(async (bin) => bin !== "subfinder")).toEqual(
+      [...NO_BINARY, "enrich.dns", "enrich.http", "enrich.pages"].sort(),
+    );
+    expect(await names(async (bin) => bin !== "willy-trafilatura")).toEqual(
+      [...NO_BINARY, "enrich.dns", "enrich.http", "enrich.subdomains"].sort(),
+    );
+  });
+
+  test("enrich.github is left out without a GitHub token", async () => {
+    const plain = await names(async () => true, config());
+    expect(plain).not.toContain("enrich.github");
+    expect(plain).toContain("enrich.jobs");
   });
 
   test("every binary is probed once", async () => {

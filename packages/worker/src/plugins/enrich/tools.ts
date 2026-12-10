@@ -2,14 +2,18 @@ import type { ToolContext } from "@willy/harness";
 import type { Finding, StepResult } from "@willy/shared/engine";
 import type { FetchCtx } from "../../net/web";
 import type { ToolCtx } from "../../tools/ctx";
-import { defineTool, needing, withBinaries } from "../define";
+import { defineTool, needing, quotaOf, withBinaries } from "../define";
 import type { FactoryDeps, ToolFactory } from "../deps";
 import { STEPS } from "../step-schemas";
 import { enrichDns, enrichDnsWith } from "./dns";
 import { citableUrl, finding, signalsToFindings } from "./findings";
+import { enrichGithub } from "./github";
 import { enrichHttp, enrichHttpWith } from "./http";
+import { enrichJobs } from "./jobs";
 import { enrichPages } from "./pages";
 import { siteFacts } from "./site-facts";
+import { enrichStatus } from "./status";
+import { enrichSubdomains, enrichSubdomainsWith } from "./subdomains";
 
 type RunCtx = ToolCtx & FetchCtx;
 
@@ -158,4 +162,107 @@ const pagesTool: ToolFactory = needing(["willy-trafilatura"], (deps) =>
   }),
 );
 
-export const enrichToolFactories: ToolFactory[] = [dnsTool, httpTool, pagesTool];
+const subdomainsTool: ToolFactory = needing(["subfinder", "dnsx", "httpx"], (deps) => {
+  const enrich = deps.host ? enrichSubdomainsWith(deps.host) : enrichSubdomains;
+  return defineTool({
+    name: "enrich.subdomains",
+    description:
+      "Finds a domain's subdomains and reports their kind, hosting, security headers, TLS and end-of-life software.",
+    schema: STEPS.enrich_subdomains.payload,
+    lane: "deterministic",
+    run: (input, ctx) =>
+      withBinaries("enrich.subdomains", async () => {
+        const out = await enrich({ domain: input.domain }, runCtx(deps, ctx));
+        return {
+          findings: signalFindings(
+            deps,
+            ctx,
+            {
+              group: "subdomains",
+              owned: ["subdomain", "hosting", "security_headers", "tls_host", "eol_software"],
+            },
+            input.domain,
+            out.signals,
+          ),
+        };
+      }),
+  });
+});
+
+const jobsTool: ToolFactory = (deps) =>
+  defineTool({
+    name: "enrich.jobs",
+    description: "Reads a company's public job boards for its open positions and their keywords.",
+    schema: STEPS.enrich_jobs.payload,
+    lane: "deterministic",
+    run: async (input, ctx) => {
+      const out = await enrichJobs(input, runCtx(deps, ctx));
+      return {
+        findings: signalFindings(
+          deps,
+          ctx,
+          { group: "jobs", owned: ["job_post"] },
+          input.domain,
+          out.signals,
+        ),
+      };
+    },
+  });
+
+const githubTool: ToolFactory = (deps) => {
+  const token = deps.config.githubToken;
+  if (!token) return null;
+  return defineTool({
+    name: "enrich.github",
+    description:
+      "Looks up a company's GitHub organization for its languages and infrastructure files.",
+    schema: STEPS.enrich_github.payload,
+    lane: "metered_api",
+    run: (input, ctx) =>
+      quotaOf("enrich.github", async () => {
+        const out = await enrichGithub(input, {
+          ...runCtx(deps, ctx),
+          env: { WILLY_GITHUB_TOKEN: token },
+        });
+        return {
+          findings: signalFindings(
+            deps,
+            ctx,
+            { group: "github", single: ["github_org"], owned: ["infra_file"] },
+            input.domain,
+            out.signals,
+          ),
+        };
+      }),
+  });
+};
+
+const statusTool: ToolFactory = (deps) =>
+  defineTool({
+    name: "enrich.status",
+    description: "Reads a company's public status page for its recent incident history.",
+    schema: STEPS.enrich_status.payload,
+    lane: "deterministic",
+    run: async (input, ctx) => {
+      const out = await enrichStatus(input, runCtx(deps, ctx));
+      return {
+        findings: signalFindings(
+          deps,
+          ctx,
+          { group: "status", single: ["status_history"] },
+          input.domain,
+          out.signals,
+        ),
+      };
+    },
+  });
+
+export const enrichToolFactories: ToolFactory[] = [
+  dnsTool,
+  httpTool,
+  pagesTool,
+  subdomainsTool,
+  jobsTool,
+  githubTool,
+  statusTool,
+];
