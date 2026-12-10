@@ -37,3 +37,17 @@ A contact is a person at a company. willy keeps them per lead, and the people on
 - A service is unactivated until you first activate it. An unactivated service is fully editable and can be deleted.
 - Activating asks for confirmation and freezes its name, pitch, target signals and disqualifiers. An activated service can then only be deactivated; Duplicate on its Details tab opens a new unactivated service prefilled from it.
 - A service import is refused when it would change a frozen field. Rules and thresholds in an older export are ignored.
+
+## Engine
+
+A pipeline is a graph of nodes joined by edges from an out port to an in port, saved as numbered versions. A run takes one version over one company and keeps that version to its end, so a later save never changes a run in flight. A `branch` node sends the run down its `true` or `false` port by a condition over the company's current findings (`view`, by kind) and the findings of the nodes before it (`results`, by node id).
+
+| Route                                    | Does                                                                                                                             |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /pipelines`                         | Every pipeline with its latest version.                                                                                          |
+| `POST /pipelines` `{ name, doc }`        | Creates a pipeline at version 1.                                                                                                 |
+| `GET /pipelines/{id}`                    | The latest graph and the version list; 404 for an unknown pipeline.                                                              |
+| `PUT /pipelines/{id}` `{ name, doc }`    | Saves a new version.                                                                                                             |
+| `POST /pipelines/{id}/runs` `{ entity }` | Starts a run on a company: 201 `{ runId }`, 409 `active_run` while one is running on it, 404 for an unknown pipeline or company. |
+
+A save is refused with `{ error: "invalid_request", issues }`, each issue under `doc`, for an unknown node type, a bad node config (a branch condition that is not true or false), an edge to a missing node or port, a duplicate edge or node id, or a cycle.
