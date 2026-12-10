@@ -355,6 +355,7 @@ async function record(p: Pass, node: DocNode, result: NodeOutput): Promise<Entit
   const created = registered.source
     ? await admit(p.tx, { runId: p.run.id, nodeId: node.id }, result.entities ?? [], {
         maxNew: registered.source.maxNew(registered.def.configSchema.parse(node.config)),
+        knownFindings: !registered.source.skipKnownFindings,
         now: p.now,
         logger: p.logger,
       })

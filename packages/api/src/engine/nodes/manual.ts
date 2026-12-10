@@ -32,5 +32,5 @@ registerNodeType(
     }));
     return { ports: ["out"], entities };
   },
-  { emits: true, source: { maxNew: () => MAX_NEW } },
+  { emits: true, source: { maxNew: () => MAX_NEW, skipKnownFindings: true } },
 );

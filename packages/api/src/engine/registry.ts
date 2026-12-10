@@ -1,10 +1,10 @@
 import type { NodeTypeDefinition } from "@willy/shared/engine";
 import type { InlineExecutor, StepBuilder } from "./types";
 
-/** How a node type takes part in delivery: an emitting node's entities start its subscribers' runs; a source's entities are admitted as companies, at most `maxNew` new ones per result. */
+/** How a node type takes part in delivery: an emitting node's entities start its subscribers' runs; a source's entities are admitted as companies, at most `maxNew` new ones per result, with the findings of known companies stored unless `skipKnownFindings`. */
 export interface NodeTypeOptions<C = unknown> {
   emits?: boolean;
-  source?: { maxNew(config: C): number };
+  source?: { maxNew(config: C): number; skipKnownFindings?: boolean };
 }
 
 /** A registered node type: its definition, how it executes, whether it emits and whether it is a source. */

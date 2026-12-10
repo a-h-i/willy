@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
-import { companies, sourceRuns, sources } from "../src/db/schema";
+import { companies, evidence, sourceRuns, sources, users } from "../src/db/schema";
 import { type PipelineSeed, seedPipelines } from "../src/engine/seed";
 import { PIPELINE_SEEDS } from "../src/pipelines/seeds";
+import { addManualCompany } from "../src/sources/manual";
 import { seedSources } from "../src/sources/seed";
 import { edge, stepNode } from "./engine-fixtures";
 import { captureLogs, testApp } from "./helpers";
@@ -13,6 +14,7 @@ type App = Awaited<ReturnType<typeof testApp>>["app"];
 let app: App;
 let db: Db;
 let manualSourceId: string;
+let userId: string;
 
 const send = (method: string, path: string, body?: unknown) =>
   app.request(path, {
@@ -22,7 +24,9 @@ const send = (method: string, path: string, body?: unknown) =>
   });
 
 beforeEach(async () => {
-  ({ app, db } = await testApp());
+  let user: { id: string };
+  ({ app, db, user } = await testApp());
+  userId = user.id;
   await seedSources(db);
   await seedPipelines(db, PIPELINE_SEEDS);
   const [manual] = await db.select().from(sources).where(eq(sources.kind, "manual"));
@@ -114,6 +118,30 @@ describe("seeds that cannot be created", () => {
 });
 
 describe("Manual adds run the Manual pipeline", () => {
+  test("a re-add by another person is refused as exists and leaves the first manual finding alone", async () => {
+    const first = await send("POST", `/sources/${manualSourceId}/companies`, { domain: "acme.io" });
+    expect(first.status).toBe(201);
+    const { companyId } = (await first.json()) as { companyId: string };
+    const [other] = await db
+      .insert(users)
+      .values({
+        email: "biff@loman.example",
+        name: "Biff",
+        passwordHash: "x",
+        createdAt: new Date(),
+      })
+      .returning({ id: users.id });
+    if (!other) throw new Error("no user");
+
+    const again = await addManualCompany(db, manualSourceId, "acme.io", other.id, new Date());
+    expect(typeof again === "object" && "issue" in again ? again.issue.code : again).toBe("exists");
+    const manual = await db
+      .select({ value: evidence.value })
+      .from(evidence)
+      .where(and(eq(evidence.entityId, companyId), eq(evidence.kind, "source.manual")));
+    expect(manual).toEqual([{ value: { addedBy: userId } }]);
+  });
+
   test("names from a batch are stored as company names", async () => {
     const res = await addMany([{ input: "acme.io", name: "Acme Inc" }, "beta.dev"]);
     expect(res.status).toBe(200);
