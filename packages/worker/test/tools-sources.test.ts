@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, jest, test } from "bun:test";
 import { QuotaExhausted, type Tool } from "@willy/harness";
 import { TENDER_SELECTION_DEFAULT } from "@willy/shared";
 import { compileJsonSchema, StepResultSchema, toolCapability } from "@willy/shared/engine";
@@ -168,6 +168,19 @@ describe("source adapter", () => {
   test("a whitespace-only name becomes no name", async () => {
     const out = await runTool("source.yc", ycStub([yc({ name: "   " })]), {});
     expect(out.entities?.[0]?.name).toBeUndefined();
+  });
+
+  test("the cut keeps the newest entities and drops the undated ones first", async () => {
+    const dated = Array.from({ length: 999 }, (_, i) =>
+      yc({ name: `Dated ${i}`, website: `https://dated${i}.example`, batch: "Summer 2025" }),
+    );
+    const old = yc({ name: "Old", website: "https://old.example", batch: "Winter 2020" });
+    const undated = yc({ name: "Undated", website: "https://undated.example", batch: "" });
+    const out = await runTool("source.yc", ycStub([undated, old, ...dated]), {});
+    const names = out.entities?.map((e) => e.name) ?? [];
+    expect(names).toHaveLength(1000);
+    expect(names).toContain("Old");
+    expect(names).not.toContain("Undated");
   });
 
   test("a finding whose source URL is not http(s) is dropped, the entity stays", async () => {
@@ -437,6 +450,24 @@ describe("source.uk_fts and source.uk_cf", () => {
       .catch((e: unknown) => e)) as QuotaExhausted;
     expect(err).toBeInstanceOf(QuotaExhausted);
     expect(err.opts.retryAfter?.toUTCString()).toBe(date.toUTCString());
+  });
+
+  test("a repeated Contracts Finder 403 surfaces as QuotaExhausted for source.uk_cf", async () => {
+    jest.useFakeTimers();
+    try {
+      const blocked = () => new Response("", { status: 403 });
+      const tool = await toolWith("source.uk_cf", sequence([blocked(), blocked()]));
+      const run = tool.run(selection as never, ctx).catch((e: unknown) => e);
+      for (let t = 0; t < 305; t++) {
+        for (let i = 0; i < 5; i++) await new Promise<void>((done) => setImmediate(done));
+        jest.advanceTimersByTime(1000);
+      }
+      const err = (await run) as QuotaExhausted;
+      expect(err).toBeInstanceOf(QuotaExhausted);
+      expect(err.capability).toBe(toolCapability("source.uk_cf"));
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   test("a 429 then a 503 is a plain failure, not a quota", async () => {
