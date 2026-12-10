@@ -1,0 +1,190 @@
+# willy from published images. Secrets come from .env beside this file:
+#   docker run --rm ghcr.io/a-h-i/willy-api bun packages/api/src/cli/deploy-env.ts > .env && chmod 600 .env
+# See docs/deploy.md.
+name: ${WILLY_COMPOSE_PROJECT:-willy}
+
+x-log: &log
+  WILLY_LOG_LEVEL: ${WILLY_LOG_LEVEL:-info}
+x-nats: &nats
+  WILLY_NATS_URL: nats://nats:4222
+  WILLY_NATS_WS_URL: ${WILLY_NATS_WS_URL:-ws://127.0.0.1:8080/nats}
+  WILLY_NATS_SIGNING_SEED: ${WILLY_NATS_SIGNING_SEED:?run deploy-env first, see docs/deploy.md}
+  WILLY_NATS_ACCOUNT: ${WILLY_NATS_ACCOUNT:?run deploy-env first, see docs/deploy.md}
+x-api-env: &api-env
+  <<: [*log, *nats]
+  DATABASE_URL: postgres://willy:${WILLY_DB_PASSWORD:?run deploy-env first, see docs/deploy.md}@db:5432/willy
+  WILLY_WEB_ORIGIN: ${WILLY_WEB_ORIGIN:-http://127.0.0.1:8080}
+  WILLY_ALLOWED_HOSTS: api,${WILLY_ALLOWED_HOSTS:-}
+  WILLY_METRICS: ${WILLY_METRICS:-0}
+
+services:
+  db:
+    image: pgvector/pgvector:0.8.7-pg19-trixie@sha256:ace863afa68a13560603dc7366fad0adb4f5ddd0a21c8f06418195f32e03fa08
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: willy
+      POSTGRES_PASSWORD: ${WILLY_DB_PASSWORD}
+      POSTGRES_DB: willy
+    volumes:
+      - db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U willy -d willy"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  storage:
+    image: dxflrs/garage:v2.5.0@sha256:677e5b758e4425a325b811c425c026bf35a4bf42f7ddbaa773de3f4fd779a5a5
+    restart: unless-stopped
+    command: ["/garage", "server", "--single-node", "--default-bucket"]
+    environment:
+      GARAGE_RPC_SECRET: ${WILLY_S3_RPC_SECRET:?run deploy-env first, see docs/deploy.md}
+      GARAGE_ADMIN_TOKEN: ${WILLY_S3_ADMIN_TOKEN:?run deploy-env first, see docs/deploy.md}
+      GARAGE_DEFAULT_ACCESS_KEY: ${WILLY_S3_ACCESS_KEY_ID:?run deploy-env first, see docs/deploy.md}
+      GARAGE_DEFAULT_SECRET_KEY: ${WILLY_S3_SECRET_ACCESS_KEY:?run deploy-env first, see docs/deploy.md}
+      GARAGE_DEFAULT_BUCKET: willy
+    configs:
+      - source: garage
+        target: /etc/garage.toml
+    ports:
+      - "${WILLY_PUBLISH_ADDR:-127.0.0.1}:${WILLY_S3_PORT:-3900}:3900"
+    volumes:
+      - storage:/var/lib/garage
+    healthcheck:
+      test: ["CMD", "/garage", "status"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  init:
+    image: &api-image ${WILLY_IMAGE_PREFIX:-ghcr.io/a-h-i/willy}-api:${WILLY_VERSION:-latest}
+    command:
+      - bun
+      - packages/api/src/cli/deploy-init.ts
+      - --nats-conf=/nats/nats.conf
+      - --garage-admin=http://storage:3903
+    environment:
+      WILLY_WEB_ORIGIN: ${WILLY_WEB_ORIGIN:-http://127.0.0.1:8080}
+      WILLY_S3_ADMIN_TOKEN: ${WILLY_S3_ADMIN_TOKEN}
+      WILLY_S3_BUCKET: willy
+      WILLY_NATS_OPERATOR_SEED: ${WILLY_NATS_OPERATOR_SEED:?run deploy-env first, see docs/deploy.md}
+      WILLY_NATS_SYSTEM_SEED: ${WILLY_NATS_SYSTEM_SEED:?run deploy-env first, see docs/deploy.md}
+      WILLY_NATS_ACCOUNT_SEED: ${WILLY_NATS_ACCOUNT_SEED:?run deploy-env first, see docs/deploy.md}
+      WILLY_NATS_SIGNING_SEED: ${WILLY_NATS_SIGNING_SEED}
+    volumes:
+      - nats-conf:/nats
+    depends_on:
+      storage:
+        condition: service_healthy
+
+  nats:
+    image: nats:2.15.3@sha256:6de28a10aa577754e6075e0471b4c9c700d62effc23ad62574f7302646210493
+    restart: unless-stopped
+    command: ["-c", "/nats/nats.conf"]
+    volumes:
+      - nats-conf:/nats:ro
+    depends_on:
+      init:
+        condition: service_completed_successfully
+
+  api:
+    image: *api-image
+    restart: unless-stopped
+    environment:
+      <<: *api-env
+      WILLY_S3_ENDPOINT: ${WILLY_S3_PUBLIC_URL:-http://127.0.0.1:3900}
+      WILLY_S3_INTERNAL_ENDPOINT: http://storage:3900
+      WILLY_S3_BUCKET: willy
+      WILLY_S3_ACCESS_KEY_ID: ${WILLY_S3_ACCESS_KEY_ID}
+      WILLY_S3_SECRET_ACCESS_KEY: ${WILLY_S3_SECRET_ACCESS_KEY}
+    depends_on:
+      db:
+        condition: service_healthy
+      init:
+        condition: service_completed_successfully
+      nats:
+        condition: service_started
+
+  background:
+    image: *api-image
+    restart: unless-stopped
+    command: ["bun", "packages/api/src/background.ts"]
+    healthcheck:
+      disable: true
+    environment:
+      <<: *api-env
+    depends_on:
+      api:
+        condition: service_healthy
+
+  web:
+    image: ${WILLY_IMAGE_PREFIX:-ghcr.io/a-h-i/willy}-web:${WILLY_VERSION:-latest}
+    restart: unless-stopped
+    ports:
+      - "${WILLY_PUBLISH_ADDR:-127.0.0.1}:${WILLY_HTTP_PORT:-8080}:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+
+  worker:
+    image: ${WILLY_IMAGE_PREFIX:-ghcr.io/a-h-i/willy}-worker:${WILLY_VERSION:-latest}
+    profiles: [worker]
+    restart: unless-stopped
+    environment:
+      <<: *log
+      WILLY_API_URL: http://api:8787
+      WILLY_WORKER_TOKEN: ${WILLY_WORKER_TOKEN:-}
+      WILLY_WORKER_EMBED: ${WILLY_WORKER_EMBED:-0}
+      WILLY_OLLAMA_URL: ${WILLY_OLLAMA_URL:-http://host.docker.internal:11434}
+      WILLY_GITHUB_TOKEN: ${WILLY_GITHUB_TOKEN:-}
+      WILLY_DEEPSEEK_API_TOKEN: ${WILLY_DEEPSEEK_API_TOKEN:-}
+      WILLY_TAVILY_API_TOKEN: ${WILLY_TAVILY_API_TOKEN:-}
+      WILLY_GEMINI_API_TOKEN: ${WILLY_GEMINI_API_TOKEN:-}
+      WILLY_ANTHROPIC_API_TOKEN: ${WILLY_ANTHROPIC_API_TOKEN:-}
+      WILLY_OPENAI_BASE_URL: ${WILLY_OPENAI_BASE_URL:-}
+      WILLY_OPENAI_API_TOKEN: ${WILLY_OPENAI_API_TOKEN:-}
+      WILLY_CAPABILITIES: ${WILLY_CAPABILITIES:-}
+      WILLY_WORKER_DETERMINISTIC_MAX_PARALLEL: ${WILLY_WORKER_DETERMINISTIC_MAX_PARALLEL:-}
+      WILLY_WORKER_LOCAL_LLM_MAX_PARALLEL: ${WILLY_WORKER_LOCAL_LLM_MAX_PARALLEL:-}
+      WILLY_WORKER_REMOTE_LLM_MAX_PARALLEL: ${WILLY_WORKER_REMOTE_LLM_MAX_PARALLEL:-}
+      WILLY_WORKER_METERED_API_MAX_PARALLEL: ${WILLY_WORKER_METERED_API_MAX_PARALLEL:-}
+      WILLY_DEEPSEEK_SEARCH_RPM: ${WILLY_DEEPSEEK_SEARCH_RPM:-}
+      WILLY_DEEPSEEK_SEARCH_RPD: ${WILLY_DEEPSEEK_SEARCH_RPD:-}
+      WILLY_DEEPSEEK_RPM: ${WILLY_DEEPSEEK_RPM:-}
+      WILLY_DEEPSEEK_RPD: ${WILLY_DEEPSEEK_RPD:-}
+      WILLY_TAVILY_RPM: ${WILLY_TAVILY_RPM:-}
+      WILLY_TAVILY_RPD: ${WILLY_TAVILY_RPD:-}
+      WILLY_GEMINI_RPM: ${WILLY_GEMINI_RPM:-}
+      WILLY_GEMINI_RPD: ${WILLY_GEMINI_RPD:-}
+      WILLY_ANTHROPIC_RPM: ${WILLY_ANTHROPIC_RPM:-}
+      WILLY_ANTHROPIC_RPD: ${WILLY_ANTHROPIC_RPD:-}
+      WILLY_OPENAI_RPM: ${WILLY_OPENAI_RPM:-}
+      WILLY_OPENAI_RPD: ${WILLY_OPENAI_RPD:-}
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    volumes:
+      - worker-cache:/var/cache/willy
+    depends_on:
+      api:
+        condition: service_healthy
+
+configs:
+  garage:
+    content: |
+      metadata_dir = "/var/lib/garage/meta"
+      data_dir = "/var/lib/garage/data"
+      db_engine = "sqlite"
+      replication_factor = 1
+      rpc_bind_addr = "[::]:3901"
+      rpc_public_addr = "127.0.0.1:3901"
+      [s3_api]
+      s3_region = "garage"
+      api_bind_addr = "[::]:3900"
+      [admin]
+      api_bind_addr = "[::]:3903"
+
+volumes:
+  db:
+  storage:
+  nats-conf:
+  worker-cache:

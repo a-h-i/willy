@@ -1,10 +1,14 @@
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import {
+  allowBrowserUploads,
+  garageAdmin,
+  garageBucketId,
+} from "../packages/api/src/storage/garage";
 
 type Env = Record<string, string | undefined>;
 
 const TEST_BUCKET = "willy-test";
 const DEFAULT_WEB_ORIGIN = "http://127.0.0.1:5173";
-const ADMIN_TIMEOUT_MS = 5_000;
 
 const hex = (bytes: number) =>
   Buffer.from(crypto.getRandomValues(new Uint8Array(bytes))).toString("hex");
@@ -68,64 +72,24 @@ export function ensureStorageEnv(envFile: string, env: Env = process.env): Recor
   return values;
 }
 
-/** Calls Garage's admin API; null when it answers 404. */
-async function admin(
-  base: string,
-  token: string,
-  path: string,
-  body?: unknown,
-): Promise<Record<string, unknown> | null> {
-  const res = await fetch(`${base}${path}`, {
-    method: body === undefined ? "GET" : "POST",
-    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(ADMIN_TIMEOUT_MS),
-  });
-  if (res.status === 404) return null;
-  if (!res.ok)
-    throw new Error(`garage admin ${path.split("?")[0]}: ${res.status} ${await res.text()}`);
-  const text = await res.text();
-  return text ? (JSON.parse(text) as Record<string, unknown>) : {};
-}
-
-/** The id of the bucket with this global alias, or null when there is none. */
-async function bucketId(base: string, token: string, alias: string): Promise<string | null> {
-  const info = await admin(base, token, `/v2/GetBucketInfo?globalAlias=${alias}`);
-  return typeof info?.id === "string" ? info.id : null;
-}
-
 async function bootstrap(values: Record<string, string>, env: Env): Promise<void> {
   const base = `http://127.0.0.1:${env.WILLY_S3_ADMIN_PORT || 55435}`;
   const token = values.WILLY_S3_ADMIN_TOKEN as string;
   const keyId = values.WILLY_S3_ACCESS_KEY_ID as string;
   const bucket = values.WILLY_S3_BUCKET as string;
 
-  let id: string | null = null;
-  // A fresh node creates its default bucket shortly after it reports healthy.
-  for (let i = 0; i < 20 && !id; i++) {
-    id = await bucketId(base, token, bucket);
-    if (!id) await Bun.sleep(500);
-  }
-  if (!id) throw new Error(`bucket ${bucket} was not created`);
   const origin = env.WILLY_WEB_ORIGIN || DEFAULT_WEB_ORIGIN;
-  await admin(base, token, `/v2/UpdateBucket?id=${id}`, {
-    corsRules: [
-      {
-        AllowedOrigin: [origin],
-        AllowedMethod: ["PUT"],
-        AllowedHeader: ["*"],
-        MaxAgeSeconds: 3600,
-      },
-    ],
-  });
+  await allowBrowserUploads(base, token, bucket, origin);
 
-  let testId = await bucketId(base, token, TEST_BUCKET);
+  let testId = await garageBucketId(base, token, TEST_BUCKET);
   if (!testId) {
-    const created = await admin(base, token, "/v2/CreateBucket", { globalAlias: TEST_BUCKET });
+    const created = await garageAdmin(base, token, "/v2/CreateBucket", {
+      globalAlias: TEST_BUCKET,
+    });
     testId = typeof created?.id === "string" ? created.id : null;
     if (!testId) throw new Error(`bucket ${TEST_BUCKET} was not created`);
   }
-  await admin(base, token, "/v2/AllowBucketKey", {
+  await garageAdmin(base, token, "/v2/AllowBucketKey", {
     bucketId: testId,
     accessKeyId: keyId,
     permissions: { read: true, write: true, owner: true },

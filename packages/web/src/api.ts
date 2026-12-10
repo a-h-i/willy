@@ -1,7 +1,12 @@
 import type { AppType } from "@willy/api/app";
 import { hc } from "hono/client";
 
-const baseUrl = import.meta.env.VITE_WILLY_API_URL ?? "http://127.0.0.1:8787";
+/** The API's absolute base URL: `configured` (a URL, or a path on the page's origin) or the local API. */
+export function resolveApiBase(configured: string | undefined, origin: string): string {
+  return new URL(configured || "http://127.0.0.1:8787", origin).href.replace(/\/+$/, "");
+}
+
+const baseUrl = resolveApiBase(import.meta.env.VITE_WILLY_API_URL, window.location.origin);
 
 const listeners = new Set<() => void>();
 

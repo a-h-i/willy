@@ -15,7 +15,10 @@ export interface ObjectStore {
 }
 
 export interface StorageConfig {
+  /** Endpoint presigned URLs name, which browsers reach. */
   endpoint: string;
+  /** Endpoint the API calls itself. */
+  internalEndpoint: string;
   region: string;
   bucket: string;
   accessKeyId: string;

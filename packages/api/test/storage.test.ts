@@ -23,6 +23,7 @@ describe("storage config", () => {
     }
     expect(loadConfig(S3_ENV).storage).toEqual({
       endpoint: "http://127.0.0.1:55434",
+      internalEndpoint: "http://127.0.0.1:55434",
       region: "garage",
       bucket: "willy",
       accessKeyId: "GK0123456789abcdef01234567",
@@ -32,6 +33,15 @@ describe("storage config", () => {
     expect(
       loadConfig({ ...S3_ENV, WILLY_S3_REGION: "fsn1", WILLY_S3_VIRTUAL_HOSTED: "1" }).storage,
     ).toMatchObject({ region: "fsn1", virtualHosted: true });
+  });
+
+  test("the API calls the store at WILLY_S3_INTERNAL_ENDPOINT when it is set", () => {
+    expect(
+      loadConfig({ ...S3_ENV, WILLY_S3_INTERNAL_ENDPOINT: "http://storage:3900" }).storage,
+    ).toMatchObject({
+      endpoint: "http://127.0.0.1:55434",
+      internalEndpoint: "http://storage:3900",
+    });
   });
 });
 
