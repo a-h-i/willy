@@ -57,7 +57,17 @@ export const fakeFactory =
 
 type Generate = Connector["generateJson"];
 
-/** A connector that lists `models` and answers each request with `generate`. */
+/** A connector that lists `models` and answers each request with `generate`; with `search` every model also searches. */
 export const llmFactory =
-  (name: string, models: string[], generate: Generate): ConnectorFactory =>
-  () => ({ name, listModels: async () => models, generateJson: generate });
+  (
+    name: string,
+    models: string[],
+    generate: Generate,
+    search?: NonNullable<Connector["search"]>,
+  ): ConnectorFactory =>
+  () => ({
+    name,
+    listModels: async () => models,
+    generateJson: generate,
+    ...(search && { searchModels: (listed: string[]) => listed, search }),
+  });

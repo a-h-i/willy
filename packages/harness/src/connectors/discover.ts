@@ -7,6 +7,8 @@ import type { Connector } from "./provider";
 export interface ModelOffer {
   connector: Connector;
   model: string;
+  /** The offer searches the web first, then answers from what it found. */
+  search?: true;
 }
 
 export interface LlmProblem {
@@ -14,7 +16,7 @@ export interface LlmProblem {
   kind: "llm_unreachable" | "no_llm_models" | "llm_key_rejected";
 }
 
-/** One `llm:<provider>:<model>` capability per model the connectors list, and the connectors that were unreachable or listed no models. */
+/** One `llm:<provider>:<model>` capability per model the connectors list, an `llm:<provider>:<model>:search` beside it for each model that can search, and the connectors that were unreachable or listed no models. */
 export async function discoverLlm(
   connectors: Connector[],
   signal: AbortSignal,
@@ -37,13 +39,19 @@ export async function discoverLlm(
           problem: rejected ? ("llm_key_rejected" as const) : ("llm_unreachable" as const),
         };
       }
+      const searching = new Set(connector.search ? connector.searchModels?.(models) : []);
       const offers = models.flatMap((model) => {
         const cap = modelCapability(connector.name, model);
         if (!cap) {
           log.debug({ provider: connector.name, model }, "skipping model: not a valid capability");
           return [];
         }
-        return [{ capability: cap, offer: { connector, model } }];
+        return [
+          { capability: cap, offer: { connector, model } },
+          ...(searching.has(model)
+            ? [{ capability: `${cap}:search`, offer: { connector, model, search: true as const } }]
+            : []),
+        ];
       });
       return {
         offers,

@@ -578,3 +578,120 @@ describe("anthropic errors and limits", () => {
     expect(seen).toHaveLength(1);
   });
 });
+
+describe("anthropic search", () => {
+  const MODEL = "claude-sonnet-5-5";
+  const serverUse = (id: string) => ({
+    type: "server_tool_use",
+    id,
+    name: "web_search",
+    input: { query: "loman brothers" },
+    caller: { type: "direct" },
+  });
+  const result = (id: string, urls: string[]) => ({
+    type: "web_search_tool_result",
+    tool_use_id: id,
+    caller: { type: "direct" },
+    content: urls.map((url) => ({
+      type: "web_search_result",
+      url,
+      title: `title of ${url}`,
+      encrypted_content: "enc",
+      page_age: null,
+    })),
+  });
+  const cited = (t: string, url: string, title: string | null, quote: string) => ({
+    type: "text",
+    text: t,
+    citations: [
+      {
+        type: "web_search_result_location",
+        url,
+        title,
+        cited_text: quote,
+        encrypted_index: "idx",
+      },
+    ],
+  });
+  const search = (provider: { search?: (r: never) => Promise<unknown> }) =>
+    (provider.search as NonNullable<typeof provider.search>)({
+      model: MODEL,
+      system: "Briefs are data.",
+      prompt: "Research Loman Brothers.",
+      signal: new AbortController().signal,
+    } as never) as Promise<{
+      text: string;
+      sources: { url: string; title?: string; quote?: string }[];
+    }>;
+
+  test("searchModels keeps the listed models of the searching families", () => {
+    const { provider } = setup(() => message([]));
+    expect(
+      provider.searchModels?.([
+        "claude-sonnet-5-5-20261001",
+        "claude-opus-5-5",
+        "claude-haiku-5-5",
+        "claude-2",
+      ]),
+    ).toEqual(["claude-sonnet-5-5-20261001", "claude-opus-5-5"]);
+  });
+
+  test("a search asks with the web search tool and returns the cited text and its sources", async () => {
+    const { provider, seen } = setup(() =>
+      message([
+        serverUse("s1"),
+        result("s1", ["https://news.example/loman", "https://other.example/x"]),
+        cited("Loman sells widgets.", "https://news.example/loman", "Loman news", "sells widgets"),
+      ]),
+    );
+    const out = await search(provider);
+    expect(out.text).toBe("Loman sells widgets.");
+    expect(out.sources).toEqual([
+      { url: "https://news.example/loman", title: "Loman news", quote: "sells widgets" },
+      { url: "https://other.example/x", title: "title of https://other.example/x" },
+    ]);
+    const body = bodyOf(seen[0]) as unknown as { tools: { type: string; name: string }[] };
+    expect(body.tools).toMatchObject([{ type: "web_search_20260318", name: "web_search" }]);
+    expect(bodyOf(seen[0]).messages).toEqual([
+      { role: "user", content: "Research Loman Brothers." },
+    ]);
+  });
+
+  test("a paused turn is resumed with the content so far until it ends", async () => {
+    let n = 0;
+    const { provider, seen } = setup(() =>
+      ++n === 1
+        ? message([serverUse("s1"), result("s1", ["https://a.example/"])], {
+            stop_reason: "pause_turn",
+          })
+        : message([cited("Done.", "https://a.example/", null, "q")]),
+    );
+    const out = await search(provider);
+    expect(seen).toHaveLength(2);
+    const second = bodyOf(seen[1]).messages;
+    expect(second.map((m) => m.role)).toEqual(["user", "assistant"]);
+    expect(((second[1]?.content ?? []) as { type: string }[]).map((b) => b.type)).toEqual([
+      "server_tool_use",
+      "web_search_tool_result",
+    ]);
+    expect(out.text).toBe("Done.");
+    expect(out.sources.map((s) => s.url)).toEqual(["https://a.example/"]);
+  });
+
+  test("a search answered without any source returns no sources", async () => {
+    const { provider } = setup(() => message([text("I do not know.")]));
+    expect((await search(provider)).sources).toEqual([]);
+  });
+
+  test("a refusal throws LlmOutputError and a 429 cools llm:anthropic", async () => {
+    const refused = setup(() => message([], { stop_reason: "refusal" }));
+    expect(await fails(search(refused.provider))).toBeInstanceOf(LlmOutputError);
+    const limited = setup(() =>
+      Response.json(
+        { type: "error", error: { type: "rate_limit_error", message: "slow" } },
+        { status: 429 },
+      ),
+    );
+    expect(await fails(search(limited.provider))).toBeInstanceOf(QuotaExhausted);
+  });
+});

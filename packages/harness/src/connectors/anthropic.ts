@@ -8,6 +8,7 @@ import {
   type ConnectorFactory,
   JSON_INSTRUCTION,
   LlmOutputError,
+  type SearchSource,
 } from "./provider";
 import { structuredSchema } from "./structured-schema";
 
@@ -16,6 +17,9 @@ const BASE_URL = "https://api.anthropic.com";
 const TIMEOUT_MS = 300_000;
 const MAX_TOKENS = 16_000;
 const MAX_ERROR_TEXT = 200;
+const MAX_SEARCHES = 8;
+const MAX_RESUMES = 3;
+const SEARCH_FAMILIES = new Set(["claude-opus-5-5", "claude-sonnet-5-5"]);
 
 export interface AnthropicConfig {
   apiKey: string;
@@ -56,6 +60,35 @@ const modelCap = (model: string): string =>
 
 /** A model id without a trailing `-YYYYMMDD` date. */
 export const modelFamily = (id: string) => id.replace(/-\d{8}$/, "");
+
+const isServerTool = (block: Anthropic.ContentBlock) =>
+  block.type === "server_tool_use" || block.type.endsWith("_tool_result");
+
+/** The text after the last server-tool block, and the pages it cites (with the cited passage) followed by the pages the searches returned. */
+function searched(content: Anthropic.ContentBlock[]): { text: string; sources: SearchSource[] } {
+  const sources = new Map<string, SearchSource>();
+  const add = (source: SearchSource) => {
+    if (!sources.has(source.url)) sources.set(source.url, source);
+  };
+  let text = "";
+  for (const block of content.slice(content.findLastIndex(isServerTool) + 1)) {
+    if (block.type !== "text") continue;
+    text += block.text;
+    for (const c of block.citations ?? []) {
+      if (c.type !== "web_search_result_location") continue;
+      add({
+        url: c.url,
+        ...(c.title && { title: c.title }),
+        ...(c.cited_text && { quote: c.cited_text }),
+      });
+    }
+  }
+  for (const block of content) {
+    if (block.type !== "web_search_tool_result" || !Array.isArray(block.content)) continue;
+    for (const r of block.content) add({ url: r.url, ...(r.title && { title: r.title }) });
+  }
+  return { text, sources: [...sources.values()] };
+}
 
 type ThinkingOff = Pick<Anthropic.MessageCreateParamsNonStreaming, "thinking"> & {
   effort?: "low";
@@ -138,6 +171,64 @@ export const anthropicConnector =
 
     return {
       name: "anthropic",
+
+      searchModels: (listed) => listed.filter((id) => SEARCH_FAMILIES.has(modelFamily(id))),
+
+      async search(req) {
+        const system = [
+          {
+            type: "text" as const,
+            text: req.system,
+            cache_control: { type: "ephemeral" as const },
+          },
+        ];
+        const tools: Anthropic.ToolUnion[] = [
+          { type: "web_search_20260318", name: "web_search", max_uses: MAX_SEARCHES },
+        ];
+        const content: Anthropic.ContentBlock[] = [];
+        for (let resume = 0; ; resume++) {
+          if (cooldowns.isCooling(QUOTA)) throw new QuotaExhausted(QUOTA);
+          await limiter.acquire(req.signal);
+          let res: Anthropic.Message;
+          try {
+            res = await client.messages.create(
+              {
+                model: req.model,
+                max_tokens: MAX_TOKENS,
+                system,
+                tools,
+                messages: [
+                  { role: "user", content: req.prompt },
+                  ...(content.length > 0
+                    ? [
+                        {
+                          role: "assistant" as const,
+                          content: content as Anthropic.ContentBlockParam[],
+                        },
+                      ]
+                    : []),
+                ],
+              },
+              { signal: req.signal },
+            );
+          } catch (err) {
+            if (req.signal.aborted) throw err;
+            throw fail(err, req.model);
+          }
+          cooldowns.succeeded(QUOTA);
+          deps.onUsage?.(res.usage);
+          if (res.stop_reason === "refusal") {
+            log.debug(
+              { model: req.model, category: res.stop_details?.category ?? null },
+              "model refused",
+            );
+            throw new LlmOutputError("model refused");
+          }
+          content.push(...res.content);
+          if (res.stop_reason === "pause_turn" && resume < MAX_RESUMES) continue;
+          return searched(content);
+        }
+      },
 
       async listModels(signal) {
         const ids: string[] = [];

@@ -8,11 +8,15 @@ import {
   JSON_INSTRUCTION,
   type JsonRequest,
   LlmOutputError,
+  type SearchSource,
 } from "./provider";
 
 const DEEPSEEK_URL = "https://api.deepseek.com";
 const TIMEOUT_MS = 300_000;
 const MAX_ERROR_TEXT = 200;
+
+const DEEPSEEK_SEARCH_MODELS: readonly string[] = ["deepseek-flash"];
+const SEARCH_MAX_TOKENS = 16_000;
 
 const FENCE = /^```(?:json)?\s*\n([\s\S]*?)\n?```$/;
 
@@ -27,6 +31,54 @@ export interface OpenAiConfig {
 
 interface ErrorBody {
   error?: { message?: unknown; code?: unknown };
+}
+
+interface ChatBody {
+  choices?: {
+    message?: {
+      content?: unknown;
+      annotations?: unknown;
+      server_tool_calls?: unknown;
+    };
+    finish_reason?: unknown;
+  }[];
+}
+
+const str = (value: unknown): string | undefined =>
+  typeof value === "string" && value !== "" ? value : undefined;
+
+/** The pages a DeepSeek search answer cites and the pages its searches returned, each url once. */
+function searchSources(
+  message: NonNullable<ChatBody["choices"]>[number]["message"],
+): SearchSource[] {
+  const sources = new Map<string, SearchSource>();
+  const add = (url: unknown, title: unknown, quote?: unknown) => {
+    if (typeof url !== "string" || url === "") return;
+    const known = sources.get(url);
+    const merged = {
+      ...known,
+      url,
+      title: known?.title ?? str(title),
+      quote: known?.quote ?? str(quote),
+    };
+    sources.set(url, {
+      url,
+      ...(merged.title && { title: merged.title }),
+      ...(merged.quote && { quote: merged.quote }),
+    });
+  };
+  const records = (value: unknown): Record<string, unknown>[] =>
+    Array.isArray(value) ? value.filter((v) => v !== null && typeof v === "object") : [];
+  for (const a of records(message?.annotations)) {
+    const cite = (a.url_citation ?? {}) as Record<string, unknown>;
+    add(cite.url, cite.title);
+  }
+  for (const step of records(message?.server_tool_calls)) {
+    for (const call of records(step.calls)) {
+      for (const source of records(call.sources)) add(source.url, source.title, source.snippet);
+    }
+  }
+  return [...sources.values()];
 }
 
 const MODEL_MISSING = /\bmodel\b.*\b(not exist|not found|does not exist|doesn't exist)\b/i;
@@ -49,18 +101,25 @@ const unfenced = (text: string) => FENCE.exec(text.trim())?.[1] ?? text;
 export const openaiConnector = (config: OpenAiConfig): ConnectorFactory =>
   compatibleConnector(config, { name: "openai", quota: "llm:openai" });
 
-/** DeepSeek on its own API: `generateJson` in JSON mode; quota answers become `QuotaExhausted("llm:deepseek")`. */
+/** DeepSeek on its own API: `generateJson` in JSON mode, and `search` with `deepseek_web_search` on its search models; quota answers become `QuotaExhausted("llm:deepseek")`. */
 export const deepseekConnector = (
   config: Omit<OpenAiConfig, "baseUrl"> & { baseUrl?: string },
 ): ConnectorFactory =>
   compatibleConnector(
     { ...config, baseUrl: config.baseUrl ?? DEEPSEEK_URL },
-    { name: "deepseek", quota: "llm:deepseek" },
+    { name: "deepseek", quota: "llm:deepseek", searchModels: DEEPSEEK_SEARCH_MODELS },
   );
 
 /** A connector speaking the OpenAI chat completions API under `name`, cooling `quota`. */
 const compatibleConnector =
-  (deps: OpenAiConfig, { name, quota }: { name: string; quota: string }): ConnectorFactory =>
+  (
+    deps: OpenAiConfig,
+    {
+      name,
+      quota,
+      searchModels,
+    }: { name: string; quota: string; searchModels?: readonly string[] },
+  ): ConnectorFactory =>
   ({ cooldowns }): Connector => {
     const limiter = createLimiter({
       capability: quota,
@@ -103,53 +162,83 @@ const compatibleConnector =
       throw new Error(`${name} answered ${status}${message ? `: ${redacted(message)}` : ""}`);
     };
 
-    /** One chat completion; a blank answer that stopped normally is flagged so the caller may ask again. */
-    const complete = async (req: JsonRequest): Promise<{ text: string; blank: boolean }> => {
+    /** One chat completion request: the parsed body of a 200 answer; a failed one throws as `fail` says. */
+    const chat = async (
+      signal: AbortSignal,
+      model: string,
+      payload: Record<string, unknown>,
+    ): Promise<ChatBody> => {
       if (cooldowns.isCooling(quota)) throw new QuotaExhausted(quota);
-      await limiter.acquire(req.signal);
-      let res: Response;
-      let body: { choices?: { message?: { content?: unknown }; finish_reason?: unknown }[] };
+      await limiter.acquire(signal);
+      let body: ChatBody;
       try {
-        res = await doFetch(`${deps.baseUrl}/chat/completions`, {
+        const res = await doFetch(`${deps.baseUrl}/chat/completions`, {
           method: "POST",
           redirect: "error",
           headers: { ...headers, "content-type": "application/json" },
-          signal: AbortSignal.any([req.signal, AbortSignal.timeout(deps.timeoutMs ?? TIMEOUT_MS)]),
-          body: JSON.stringify({
-            model: req.model,
-            stream: false,
-            temperature: req.temperature ?? 0,
-            ...(req.thinking !== undefined && {
-              thinking: { type: req.thinking ? "enabled" : "disabled" },
-            }),
-            response_format: { type: "json_object" },
-            messages: [
-              {
-                role: "system",
-                content: `${req.system}\n\n${JSON_INSTRUCTION}\n${JSON.stringify(req.jsonSchema)}`,
-              },
-              { role: "user", content: req.prompt },
-            ],
-          }),
+          signal: AbortSignal.any([signal, AbortSignal.timeout(deps.timeoutMs ?? TIMEOUT_MS)]),
+          body: JSON.stringify({ model, stream: false, ...payload }),
         });
-        if (!res.ok) return await fail(res, req.model);
-        body = (await res.json()) as typeof body;
+        if (!res.ok) return await fail(res, model);
+        body = (await res.json()) as ChatBody;
       } catch (err) {
-        if (req.signal.aborted || err instanceof QuotaExhausted) throw err;
+        if (signal.aborted || err instanceof QuotaExhausted) throw err;
         if (err instanceof DOMException && ["TimeoutError", "AbortError"].includes(err.name)) {
           throw new QuotaExhausted(quota, { reason: "timed out" });
         }
         throw err;
       }
       cooldowns.succeeded(quota);
+      return body;
+    };
+
+    /** One chat completion; a blank answer that stopped normally is flagged so the caller may ask again. */
+    const complete = async (req: JsonRequest): Promise<{ text: string; blank: boolean }> => {
+      const body = await chat(req.signal, req.model, {
+        temperature: req.temperature ?? 0,
+        ...(req.thinking !== undefined && {
+          thinking: { type: req.thinking ? "enabled" : "disabled" },
+        }),
+        response_format: { type: "json_object" },
+        messages: [
+          {
+            role: "system",
+            content: `${req.system}\n\n${JSON_INSTRUCTION}\n${JSON.stringify(req.jsonSchema)}`,
+          },
+          { role: "user", content: req.prompt },
+        ],
+      });
       const choice = body.choices?.[0];
       const text = choice?.message?.content;
       if (typeof text !== "string") throw new LlmOutputError("model answered with no text");
       return { text, blank: text.trim() === "" && choice?.finish_reason === "stop" };
     };
 
+    const searching: Pick<Connector, "searchModels" | "search"> = searchModels
+      ? {
+          searchModels: (listed) => searchModels.filter((m) => listed.includes(m)),
+          async search(req) {
+            const body = await chat(req.signal, req.model, {
+              max_tokens: SEARCH_MAX_TOKENS,
+              thinking: { type: "enabled" },
+              tools: [{ type: "deepseek_web_search" }],
+              messages: [
+                { role: "system", content: req.system },
+                { role: "user", content: req.prompt },
+              ],
+            });
+            const message = body.choices?.[0]?.message;
+            return {
+              text: typeof message?.content === "string" ? message.content : "",
+              sources: searchSources(message),
+            };
+          },
+        }
+      : {};
+
     return {
       name,
+      ...searching,
 
       async listModels(signal) {
         const res = await doFetch(`${deps.baseUrl}/models`, { headers, signal, redirect: "error" });

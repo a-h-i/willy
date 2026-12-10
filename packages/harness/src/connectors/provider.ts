@@ -19,11 +19,34 @@ export interface JsonRequest {
   signal: AbortSignal;
 }
 
+export interface SearchRequest {
+  model: string;
+  system: string;
+  prompt: string;
+  signal: AbortSignal;
+}
+
+/** A page a search found; `quote` is a passage of it the provider cited. */
+export interface SearchSource {
+  url: string;
+  title?: string;
+  quote?: string;
+}
+
+export interface SearchResult {
+  text: string;
+  sources: SearchSource[];
+}
+
 export interface Connector {
   name: string;
   listModels(signal: AbortSignal): Promise<string[]>;
   /** The answer to a request constrained by a JSON Schema, parsed as JSON but not validated; non-JSON throws `LlmOutputError`. */
   generateJson(req: JsonRequest): Promise<unknown>;
+  /** The listed models that can search the web; absent when the provider has no search. */
+  searchModels?(listed: string[]): string[];
+  /** An answer researched on the web, with the pages it rests on. */
+  search?(req: SearchRequest): Promise<SearchResult>;
 }
 
 /** Builds a connector that shares the harness's cooldowns and logger. */

@@ -20,8 +20,25 @@ function resolve(root: unknown, pointer: string): Resolved {
   return { found: true, value: node };
 }
 
-/** The findings a map reads out of a model's answer; throws naming the kind and pointer that did not resolve. */
-export function mapFindings(output: unknown, map: FindingMap, seenAt: string): Finding[] {
+/** A url without its fragment or trailing slash, host in lower case; an unparsable one as it is. */
+export function normalizedUrl(url: string): string {
+  try {
+    const parsed = new URL(url);
+    parsed.hash = "";
+    return parsed.toString().replace(/\/$/, "");
+  } catch {
+    return url;
+  }
+}
+
+/** The findings a map reads out of a model's answer; throws naming the kind and pointer that did not resolve, and, given search sources, the url that is none of them. */
+export function mapFindings(
+  output: unknown,
+  map: FindingMap,
+  seenAt: string,
+  sources?: readonly { url: string }[],
+): Finding[] {
+  const known = sources && new Set(sources.map((s) => normalizedUrl(s.url)));
   return map.flatMap((entry) => {
     let items: unknown[] = [output];
     if (entry.each !== undefined) {
@@ -39,12 +56,16 @@ export function mapFindings(output: unknown, map: FindingMap, seenAt: string): F
         if (!at.found) throw new Error(`finding map ${entry.kind}: ${name} ${pointer} not found`);
         return at.value;
       };
+      const url = required("url", entry.url) as string;
+      if (known && !known.has(normalizedUrl(url))) {
+        throw new Error(`finding map ${entry.kind}: url ${url} is not one of the search's sources`);
+      }
       const quote = entry.quote === undefined ? undefined : resolve(item, entry.quote);
       return {
         kind: entry.kind,
         value: required("value", entry.value) as JsonValue,
         source: {
-          url: required("url", entry.url) as string,
+          url,
           ...(quote?.found ? { quote: quote.value as string } : {}),
         },
         seenAt,

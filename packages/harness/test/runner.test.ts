@@ -1532,6 +1532,126 @@ describe("llm steps", () => {
     });
   }
 
+  describe("search connectors", () => {
+    const SEARCHED = {
+      text: "Acme makes anvils.",
+      sources: [
+        { url: "https://acme.test/about", title: "About Acme", quote: "We make anvils" },
+        { url: "https://acme.test/ada" },
+      ],
+    };
+    const searcher = (
+      generate: Connector["generateJson"],
+      search: NonNullable<Connector["search"]> = async () => SEARCHED,
+    ) => llmFactory("ollama", ["m"], generate, search);
+    const searchCall = { connectors: ["llm:ollama:m:latest:search"] };
+
+    test("a job listing only a :search connector searches, answers over the numbered sources and completes with findings", async () => {
+      await enqueueLlm(searchCall);
+      const asked: JsonRequest[] = [];
+      const searches: { system: string; prompt: string }[] = [];
+      const w = start({
+        connectors: [
+          searcher(
+            async (req) => {
+              asked.push(req);
+              return ANSWER;
+            },
+            async (req) => {
+              searches.push(req);
+              return SEARCHED;
+            },
+          ),
+        ],
+      });
+      const [job] = await until(finished);
+      w.stop();
+      await w.done;
+      expect(job).toMatchObject({ status: "done", connector: "llm:ollama:m:latest:search" });
+      expect(searches).toMatchObject([{ system: "sys", prompt: "p" }]);
+      expect(asked).toHaveLength(1);
+      expect(asked[0]).toMatchObject({ system: "sys", jsonSchema: { type: "object" } });
+      expect(asked[0]?.prompt).toContain("Acme makes anvils.");
+      expect(asked[0]?.prompt).toContain("[1] https://acme.test/about");
+      expect(asked[0]?.prompt).toContain("About Acme");
+      expect(asked[0]?.prompt).toContain("We make anvils");
+      expect(asked[0]?.prompt).toContain("[2] https://acme.test/ada");
+      const { findings } = (job?.result ?? {}) as { findings: Finding[] };
+      expect(findings.map((f) => f.source.url)).toEqual(["https://acme.test/about"]);
+    });
+
+    test("a search that returns no source fails the attempt without asking for the answer", async () => {
+      await enqueueLlm(searchCall);
+      let asked = false;
+      const w = start({
+        connectors: [
+          searcher(
+            async () => {
+              asked = true;
+              return ANSWER;
+            },
+            async () => ({ text: "nothing", sources: [] }),
+          ),
+        ],
+      });
+      const [job] = await until(finished);
+      w.stop();
+      await w.done;
+      expect(asked).toBe(false);
+      expect(job).toMatchObject({ status: "queued", attempts: 1 });
+      expect(job?.lastError).toContain("no source");
+    });
+
+    test("a finding whose url is not one of the search's sources fails the attempt", async () => {
+      await enqueueLlm({
+        ...searchCall,
+        findingMap: [{ kind: "company.summary", value: "/summary", url: "/summaryUrl" }],
+      });
+      const w = start({
+        connectors: [searcher(answering({ ...ANSWER, summaryUrl: "https://elsewhere.test/x" }))],
+      });
+      const [job] = await until(finished);
+      w.stop();
+      await w.done;
+      expect(job).toMatchObject({ status: "queued", attempts: 1, result: null });
+      expect(job?.lastError).toContain("https://elsewhere.test/x");
+    });
+
+    test("a source url matches without its fragment, trailing slash or host case", async () => {
+      await enqueueLlm({
+        ...searchCall,
+        findingMap: [{ kind: "company.summary", value: "/summary", url: "/summaryUrl" }],
+      });
+      const w = start({
+        connectors: [
+          searcher(answering({ ...ANSWER, summaryUrl: "https://ACME.test/about/#team" })),
+        ],
+      });
+      const [job] = await until(finished);
+      w.stop();
+      await w.done;
+      expect(job?.status).toBe("done");
+    });
+
+    test("a plain call to the same model does not search", async () => {
+      await enqueueLlm();
+      let searched = false;
+      const w = start({
+        connectors: [
+          searcher(answering(ANSWER), async () => {
+            searched = true;
+            return SEARCHED;
+          }),
+        ],
+      });
+      const [job] = await until(finished);
+      w.stop();
+      await w.done;
+      expect(job?.status).toBe("done");
+      expect(searched).toBe(false);
+    });
+  });
+
   test("a second model job waits while one runs under the default local_llm limit", async () => {
     await enqueueLlm({ prompt: "one" });
     await enqueueLlm({ prompt: "two" });
