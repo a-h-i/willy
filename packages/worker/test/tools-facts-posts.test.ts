@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { QuotaExhausted } from "@willy/harness";
+import { QuotaExhausted, RetryLater } from "@willy/harness";
 import { toolCapability } from "@willy/shared/engine";
 import { wikidataFacts } from "../src/plugins/facts/tools";
+import hnFixture from "./fixtures/posts/hn-search.json";
 import tavily from "./fixtures/providers/tavily-search.json";
 import empty from "./fixtures/providers/wikidata-empty.json";
 import org from "./fixtures/providers/wikidata-org.json";
 import { baseConfig, call, failure, kinds, valueAt } from "./tool-helpers";
+import { type Reply, router } from "./web-fakes";
 
 const sparql = (body: unknown) =>
   new Response(JSON.stringify(body), {
@@ -144,5 +146,106 @@ describe("web.search", () => {
     const err = await failure(call("web.search", query, { config: searchConfig, fetch: limited }));
     expect(err).toBeInstanceOf(QuotaExhausted);
     expect((err as QuotaExhausted).capability).toBe(toolCapability("web.search"));
+  });
+});
+
+const feedXml = (name: string, count: number) =>
+  `<?xml version="1.0"?><rss version="2.0"><channel>${Array.from(
+    { length: count },
+    (_, i) =>
+      `<item><title>${name} ${i}</title><link>https://acme.example/${name}/${i}</link><pubDate>${new Date(
+        Date.parse("2026-11-30T00:00:00Z") - i * 86_400_000,
+      ).toUTCString()}</pubDate><description>Post ${i}</description></item>`,
+  ).join("")}</channel></rss>`;
+
+const rssReply = (body: string) =>
+  new Response(body, { headers: { "content-type": "application/rss+xml" } });
+const ROBOTS: Record<string, Reply> = {
+  "https://acme.example/robots.txt": new Response("User-agent: *\nAllow: /\n"),
+};
+const fetched = (requested: string[]) => requested.filter((u) => !u.endsWith("robots.txt"));
+
+describe("posts.feeds", () => {
+  test("the first three fetchable feed links are read and their items become one finding", async () => {
+    const feeds = [
+      "https://www.linkedin.com/company/acme/feed",
+      "https://acme.example/a.xml",
+      "https://acme.example/b.xml",
+      "https://acme.example/c.xml",
+      "https://acme.example/d.xml",
+    ];
+    const { fetch, requested } = router({
+      ...ROBOTS,
+      "https://acme.example/a.xml": rssReply(feedXml("a", 2)),
+      "https://acme.example/b.xml": rssReply(feedXml("b", 1)),
+      "https://acme.example/c.xml": rssReply(feedXml("c", 1)),
+    });
+    const out = await call("posts.feeds", { domain: "acme.example", feeds }, { fetch });
+    expect(fetched(requested)).toEqual(feeds.slice(1, 4));
+    expect(kinds(out)).toEqual(["posts.feed"]);
+    const items = (valueAt(out, "posts.feed") as { items: { title: string; platform: string }[] })
+      .items;
+    expect(items.map((i) => i.title)).toEqual(["a 0", "a 1", "b 0", "c 0"]);
+    expect(out.findings[0]?.source.url).toBe("https://acme.example/a/0");
+  });
+
+  test("without feed links the four guessed paths are tried, and no items answer an empty list", async () => {
+    const { fetch, requested } = router(ROBOTS);
+    const out = await call("posts.feeds", { domain: "acme.example", feeds: [] }, { fetch });
+    expect(fetched(requested)).toEqual(
+      ["/feed", "/rss.xml", "/atom.xml", "/blog/feed"].map((p) => `https://acme.example${p}`),
+    );
+    expect(out.findings.map((f) => [f.kind, f.value, f.source.url])).toEqual([
+      ["posts.feed", { items: [] }, "https://acme.example"],
+    ]);
+  });
+
+  test("every feed failing is a retry for later", async () => {
+    const down = new Response("", { status: 503 });
+    const { fetch } = router({ ...ROBOTS, "https://acme.example/a.xml": down });
+    const err = await failure(
+      call(
+        "posts.feeds",
+        { domain: "acme.example", feeds: ["https://acme.example/a.xml"] },
+        { fetch },
+      ),
+    );
+    expect(err).toBeInstanceOf(RetryLater);
+  });
+});
+
+describe("posts.hn", () => {
+  test("stories linking to the domain become one finding citing the first story", async () => {
+    const fetch = fixedFetch(() => Response.json(hnFixture));
+    const out = await call("posts.hn", { domain: "loman.example" }, { fetch });
+    expect(kinds(out)).toEqual(["posts.hn"]);
+    const items = (valueAt(out, "posts.hn") as { items: { platform: string; url: string }[] })
+      .items;
+    expect(items).toHaveLength(10);
+    expect(items[0]?.platform).toBe("hn");
+    expect(out.findings[0]?.source.url).toBe(items[0]?.url);
+  });
+
+  test("no stories answer an empty list citing the domain", async () => {
+    const out = await call(
+      "posts.hn",
+      { domain: "loman.example" },
+      { fetch: fixedFetch(() => Response.json({ hits: [] })) },
+    );
+    expect(out.findings.map((f) => [f.value, f.source.url])).toEqual([
+      [{ items: [] }, "https://loman.example"],
+    ]);
+  });
+
+  test("a 429 is the tool's own exhausted quota", async () => {
+    const err = await failure(
+      call(
+        "posts.hn",
+        { domain: "loman.example" },
+        { fetch: fixedFetch(() => new Response("", { status: 429 })) },
+      ),
+    );
+    expect(err).toBeInstanceOf(QuotaExhausted);
+    expect((err as QuotaExhausted).capability).toBe(toolCapability("posts.hn"));
   });
 });

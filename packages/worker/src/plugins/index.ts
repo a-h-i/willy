@@ -3,6 +3,7 @@ import { memoProbe, probeBinary } from "../tools/probe";
 import type { PluginDeps, ToolFactory } from "./deps";
 import { enrichToolFactories } from "./enrich/tools";
 import { factsToolFactories } from "./facts/tools";
+import { postsToolFactories } from "./posts/tools";
 import { searchToolFactories } from "./search/tools";
 import { sourceToolFactories } from "./sources/tools";
 
@@ -13,6 +14,7 @@ const factories: ToolFactory[] = [
   ...enrichToolFactories,
   ...factsToolFactories,
   ...searchToolFactories,
+  ...postsToolFactories,
 ];
 
 /** The tools this worker can run: every factory whose needs are met. */

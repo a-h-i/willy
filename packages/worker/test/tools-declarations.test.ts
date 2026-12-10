@@ -42,6 +42,12 @@ const TABLE: Record<string, { valid: object; lane: string; wrong: object }> = {
     lane: "metered_api",
     wrong: { query: "acme", maxResults: 50 },
   },
+  "posts.feeds": {
+    valid: { domain: "acme.example", feeds: ["https://acme.example/feed"] },
+    lane: "deterministic",
+    wrong: { domain: "acme.example", feeds: "https://acme.example/feed" },
+  },
+  "posts.hn": { valid: { domain: "acme.example" }, lane: "deterministic", wrong: {} },
   "enrich.http": { valid: { domain: "acme.example" }, lane: "deterministic", wrong: { domain: 1 } },
 };
 
@@ -77,6 +83,8 @@ describe("gating", () => {
     "enrich.status",
     "facts.wikidata",
     "web.search",
+    "posts.feeds",
+    "posts.hn",
   ];
 
   test("a tool is left out when a binary it needs is missing", async () => {
