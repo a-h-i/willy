@@ -13,7 +13,8 @@ import { edge, findingResult, insertCompany, insertPipeline, stepNode } from "./
 import { testApp, testDb, workerApi } from "./helpers";
 
 onJobFailed("ping", async (tx, job) => {
-  if ((job.payload as { message?: string }).message === "explode") await tx.execute(sql`SELECT 1/0`);
+  if ((job.payload as { message?: string }).message === "explode")
+    await tx.execute(sql`SELECT 1/0`);
 });
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
@@ -136,18 +137,24 @@ describe("step failures", () => {
     expect(await runOf(runId)).toMatchObject({ state: "stopped", reason: "a: lease expired" });
   });
 
-  test("an invalid result on the last attempt stops the run with no evidence", async () => {
+  test("a result with one invalid finding stores none of its findings", async () => {
     const runId = await startOn({ nodes: [stepNode("a", "alpha")], edges: [] });
-    const noUrl = {
+    const [valid] = findingResult("company.name", "Acme").findings;
+    const partial = {
       findings: [
-        { kind: "company.name", value: "Acme", source: {}, seenAt: "2026-12-01T00:00:00Z" },
+        valid,
+        { kind: "company.size", value: 40, source: {}, seenAt: "2026-12-01T00:00:00Z" },
       ],
     };
     for (let attempt = 1; attempt <= 3; attempt++) {
       const api = worker("tool:alpha");
       const a = await claimNode(api, "a");
-      const res = await api.complete(a.id, a.leaseToken, noUrl);
+      const res = await api.complete(a.id, a.leaseToken, partial);
       expect(res.status).toBe(422);
+      if (attempt === 1) {
+        expect(await runOf(runId)).toMatchObject({ state: "running" });
+        expect(await evidenceCount()).toBe(0);
+      }
       later(60_000);
     }
 
