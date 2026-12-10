@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import type { Tool } from "@willy/harness";
-import { compileJsonSchema, StepResultSchema } from "@willy/shared/engine";
+import { QuotaExhausted, type Tool } from "@willy/harness";
+import { TENDER_SELECTION_DEFAULT } from "@willy/shared";
+import { compileJsonSchema, StepResultSchema, toolCapability } from "@willy/shared/engine";
 import { loadConfig } from "../src/config";
 import { willyTools } from "../src/plugins";
 
@@ -262,6 +263,128 @@ describe("source.list", () => {
   });
 });
 
+type Notice = Record<string, unknown>;
+const notices = async (name: string): Promise<Notice[]> =>
+  ((await Bun.file(`${dir}/${name}`).json()) as { notices: Notice[] }).notices;
+
+/** A TED search stub answering each query with the notices of the queried buyer country. */
+function tedStub(all: Notice[], queries: string[] = []): typeof fetch {
+  return (async (_input: string | URL | Request, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as { query: string; page: number };
+    queries.push(body.query);
+    const country = /buyer-country IN \((\w{3})\)/.exec(body.query)?.[1];
+    const rows = all.filter((n) => (n["buyer-country"] as string[]).includes(country ?? ""));
+    return Response.json({
+      notices: body.page === 1 ? rows : [],
+      totalNoticeCount: rows.length,
+      timedOut: false,
+    });
+  }) as unknown as typeof fetch;
+}
+
+const selection = TENDER_SELECTION_DEFAULT;
+
+describe("source.ted", () => {
+  test("a party becomes an entity with its notices as one tender.notices finding", async () => {
+    const out = await runTool("source.ted", tedStub(await notices("ted-award.json")), {
+      ...selection,
+      countries: ["RO", "GR", "IE"],
+    });
+    expect(out.findings).toEqual([]);
+    const byDomain = new Map(out.entities?.map((e) => [e.domain, e]));
+    expect([...byDomain.keys()].sort()).toEqual([
+      "asseco-see.ro",
+      "cfrcalatori.ro",
+      "housing.gov.ie",
+      "waystone.com",
+    ]);
+    const buyer = byDomain.get("cfrcalatori.ro");
+    expect(buyer?.name).toBe('SNTFC "CFR CALATORI" S.A.');
+    const url = "https://ted.europa.eu/en/notice/-/detail/823943-2026";
+    expect(buyer?.findings.map((f) => f.kind)).toEqual(["source.ted.country", "tender.notices"]);
+    const notices_ = buyer?.findings.find((f) => f.kind === "tender.notices");
+    expect(notices_?.source).toEqual({ url });
+    expect(notices_?.value).toMatchObject({
+      items: [{ source: "ted", noticeId: "823943-2026", role: "buyer", url }],
+    });
+  });
+
+  test("sinceDays sets the publication window of the request", async () => {
+    const queries: string[] = [];
+    await runTool("source.ted", tedStub([], queries), {
+      ...selection,
+      countries: ["RO"],
+      sinceDays: 10,
+    });
+    expect(queries[0]).toContain("publication-date >= 20261121");
+    queries.length = 0;
+    await runTool("source.ted", tedStub([], queries), { ...selection, countries: ["RO"] });
+    expect(queries[0]).toContain("publication-date >= 20261101");
+  });
+});
+
+const TENDER_DEFAULTS = TENDER_SELECTION_DEFAULT;
+
+/** A fetch answering each request in turn. */
+function sequence(steps: Response[], urls: string[] = []): typeof fetch {
+  let i = 0;
+  return (async (input: string | URL | Request) => {
+    urls.push(String(input));
+    const step = steps[i++];
+    if (!step) throw new Error(`unexpected request ${i}`);
+    return step;
+  }) as unknown as typeof fetch;
+}
+const releasePage = async (name: string) =>
+  Response.json({
+    releases: ((await Bun.file(`${dir}/${name}`).json()) as { releases: unknown[] }).releases,
+    links: {},
+  });
+
+describe("source.uk_fts and source.uk_cf", () => {
+  test("source.uk_fts maps parties to entities with one tender.notices finding, 7 days back by default", async () => {
+    const urls: string[] = [];
+    const out = await runTool(
+      "source.uk_fts",
+      sequence([await releasePage("fts-award.json")], urls),
+      selection,
+    );
+    expect(urls[0]).toContain("updatedFrom=2026-11-24T00:00:00");
+    const shu = out.entities?.find((e) => e.domain === "shu.ac.uk");
+    expect(shu?.name).toBe("Sheffield Hallam University");
+    expect(shu?.findings.map((f) => f.kind)).toEqual(["source.uk_fts.country", "tender.notices"]);
+    expect(shu?.findings[1]?.source.url).toStartWith(
+      "https://www.find-tender.service.gov.uk/Notice/",
+    );
+    expect(out.entities).toHaveLength(4);
+  });
+
+  test("source.uk_cf maps parties to entities, sinceDays moving the window", async () => {
+    const urls: string[] = [];
+    const out = await runTool(
+      "source.uk_cf",
+      sequence([await releasePage("cf-tender.json")], urls),
+      { ...selection, cpv: ["77314000", "60000000"], sinceDays: 2 },
+    );
+    expect(urls[0]).toContain("publishedFrom=2026-11-29T00:00:00");
+    expect(out.entities?.map((e) => e.domain)).toEqual(["eastsussex.gov.uk"]);
+    expect(out.entities?.[0]?.findings.at(-1)).toMatchObject({
+      kind: "tender.notices",
+      source: {
+        url: "https://www.contractsfinder.service.gov.uk/Notice/0770345d-be99-427a-b55a-3865bf1c6d8a",
+      },
+    });
+  });
+
+  test("a repeated 429 surfaces as QuotaExhausted for the tool", async () => {
+    const limited = () => new Response("", { status: 429, headers: { "Retry-After": "0" } });
+    const tool = await toolWith("source.uk_fts", sequence([limited(), limited()]));
+    const err = await tool.run(selection as never, ctx).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(QuotaExhausted);
+    expect((err as QuotaExhausted).capability).toBe(toolCapability("source.uk_fts"));
+  });
+});
+
 /** The seeded source configs, as the pipelines will pass them. */
 const SEEDED: Record<string, Record<string, unknown>> = {
   "source.yc": {},
@@ -273,6 +396,9 @@ const SEEDED: Record<string, Record<string, unknown>> = {
     extraColumns: ["Domain", "Work mode", "Hiring now"],
     resolver: "europeanremote",
   },
+  "source.ted": { ...TENDER_DEFAULTS, countries: ["RO", "GR", "IE"] },
+  "source.uk_fts": TENDER_DEFAULTS,
+  "source.uk_cf": TENDER_DEFAULTS,
 };
 
 describe("declarations", () => {
