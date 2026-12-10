@@ -142,6 +142,34 @@ describe("source adapter", () => {
     expect(logs).toContain("yc: cut 5 entities beyond the newest 1000");
   });
 
+  test("an entity with a NUL in its name is dropped, the rest of the result still parses", async () => {
+    logs.length = 0;
+    const out = await runTool(
+      "source.yc",
+      ycStub([
+        yc({ name: "Bad\u0000", website: "https://bad.example" }),
+        yc({ name: "Good", website: "https://good.example" }),
+      ]),
+      {},
+    );
+    expect(out.entities?.map((e) => e.name)).toEqual(["Good"]);
+    expect(logs.at(-1)).toContain("1 refused entities");
+  });
+
+  test("a finding with a NUL in its value is dropped, the entity and its other findings stay", async () => {
+    logs.length = 0;
+    const out = await runTool("source.yc", ycStub([yc({ tags: ["ok", "x\u0000"] })]), {});
+    const kinds = out.entities?.[0]?.findings.map((f) => f.kind);
+    expect(kinds).toContain("source.yc.team_size");
+    expect(kinds).not.toContain("source.yc.tags");
+    expect(logs.at(-1)).toContain("1 refused findings");
+  });
+
+  test("a whitespace-only name becomes no name", async () => {
+    const out = await runTool("source.yc", ycStub([yc({ name: "   " })]), {});
+    expect(out.entities?.[0]?.name).toBeUndefined();
+  });
+
   test("a finding whose source URL is not http(s) is dropped, the entity stays", async () => {
     const out = await runTool("source.yc", ycStub([yc({ url: "ftp://nope.example/x" })]), {});
     expect(out.entities).toEqual([

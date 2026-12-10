@@ -1,5 +1,5 @@
 import type { Candidate, CandidateFacts, Filters } from "@willy/shared";
-import type { NewEntity, StepResult } from "@willy/shared/engine";
+import { type NewEntity, NewEntitySchema, type StepResult } from "@willy/shared/engine";
 import { isSharedHost, registrableDomain } from "@willy/shared/site";
 import { evaluate } from "./filters";
 
@@ -62,6 +62,8 @@ const byNewest = (a: Candidate, b: Candidate): number => {
 
 type EntityFinding = NewEntity["findings"][number];
 
+const FindingEntrySchema = NewEntitySchema.shape.findings.element;
+
 function findingsOf(candidate: Candidate, sourceName: string, seenAt: string): EntityFinding[] {
   const source = { url: candidate.sourceUrl };
   const facts = FACTS.map((fact) => [fact, candidate.facts[fact]] as const)
@@ -114,15 +116,26 @@ export function candidatesToResult(candidates: Candidate[], opts: AdapterOptions
   const cut = Math.max(0, kept.length - MAX_ENTITIES);
   if (cut > 0) kept.sort((a, b) => byNewest(a.candidate, b.candidate));
   const seenAt = now.toISOString();
-  const entities: NewEntity[] = kept.slice(0, MAX_ENTITIES).map(({ domain, candidate }) => ({
-    type: "company",
-    domain,
-    name: candidate.name.slice(0, 200) || undefined,
-    findings: findingsOf(candidate, sourceName, seenAt),
-  }));
+  const entities: NewEntity[] = [];
+  let refusedEntities = 0;
+  let refusedFindings = 0;
+  for (const { domain, candidate } of kept.slice(0, MAX_ENTITIES)) {
+    const whole = findingsOf(candidate, sourceName, seenAt);
+    const findings = whole.filter((f) => FindingEntrySchema.safeParse(f).success);
+    refusedFindings += whole.length - findings.length;
+    const entity = {
+      type: "company",
+      domain,
+      name: candidate.name.trim().slice(0, 200) || undefined,
+      findings,
+    };
+    const checked = NewEntitySchema.safeParse(entity);
+    if (checked.success) entities.push(checked.data);
+    else refusedEntities++;
+  }
   if (cut > 0) log(`${sourceName}: cut ${cut} entities beyond the newest ${MAX_ENTITIES}`);
   log(
-    `${sourceName}: ${entities.length} kept, ${filtered} filtered, ${noDomain} without a domain, ${duplicates} duplicates`,
+    `${sourceName}: ${entities.length} kept, ${filtered} filtered, ${noDomain} without a domain, ${duplicates} duplicates, ${refusedEntities} refused entities, ${refusedFindings} refused findings`,
   );
   return { findings: [], entities };
 }
