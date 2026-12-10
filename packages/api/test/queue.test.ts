@@ -489,6 +489,20 @@ describe("step jobs", () => {
     expect((await jobRow(id)).connector).toBe(B);
   });
 
+  test("a step's connector is cleared when it goes back to the queue and kept when it fails for good", async () => {
+    const failed = await enqueue(db, "step", llmStep([A]), at());
+    const released = await enqueue(db, "step", llmStep([A]), at());
+    const ended = await enqueue(db, "step", llmStep([A]), at());
+    const leases = await claimWith(w1, [A], []);
+    const lease = (id: string) => leases.find((j) => j.id === id)?.leaseToken ?? "";
+    await fail(db, failed.id, lease(failed.id), "boom", at());
+    await release(db, released.id, lease(released.id), "busy", at());
+    await fail(db, ended.id, lease(ended.id), "bad", { ...at(), final: true });
+    expect(await jobRow(failed.id)).toMatchObject({ status: "queued", connector: null });
+    expect(await jobRow(released.id)).toMatchObject({ status: "queued", connector: null });
+    expect(await jobRow(ended.id)).toMatchObject({ status: "failed", connector: A });
+  });
+
   test("steps leased in one claim each take their own connector", async () => {
     const first = await enqueue(db, "step", llmStep([A]), at());
     const second = await enqueue(db, "step", llmStep([B]), at());

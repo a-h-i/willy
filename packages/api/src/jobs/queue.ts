@@ -108,6 +108,7 @@ function endAttempt(error: string, now: Date, retryAt?: Date, final = false) {
     leaseToken: null,
     leaseExpiresAt: null,
     leasedBySession: null,
+    connector: sql`CASE WHEN ${retries} THEN NULL ELSE ${jobs.connector} END`,
     updatedAt: now,
   };
 }
@@ -407,6 +408,7 @@ export async function release(
       leaseToken: null,
       leaseExpiresAt: null,
       leasedBySession: null,
+      connector: null,
       lastError: `released: ${reason}`,
       runAfter: plusSeconds(now, RELEASE_DELAY_SECONDS),
       updatedAt: now,
