@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { NewEntitySchema } from "./engine/findings";
 import { type DomainRejection, registrableDomain } from "./site";
 
 const REJECTION_MESSAGES: Record<DomainRejection, string> = {
@@ -40,6 +41,15 @@ export const AddManualBatchSchema = z.object({
     }),
 });
 export type AddManualBatch = z.infer<typeof AddManualBatchSchema>;
+
+/** What a click on the Manual pipeline carries: the companies to add, by registrable domain, with their names. */
+export const ManualRunInputSchema = z.object({
+  rows: z
+    .array(NewEntitySchema.pick({ domain: true, name: true }))
+    .min(1)
+    .max(MAX_MANUAL_BATCH),
+});
+export type ManualRunInput = z.infer<typeof ManualRunInputSchema>;
 
 export type ManualEntryCheck = { input: string; domain: string } | { input: string; error: string };
 

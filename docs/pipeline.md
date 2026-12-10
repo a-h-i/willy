@@ -66,6 +66,18 @@ A pipeline without trigger nodes runs every node without an in edge on a click. 
 
 An `output` node (config `{}`, in port `in`, no out port) emits the run's company: every pipeline with a `subscribe` trigger on that node starts a run on it, in the same transaction, subscribers in pipeline id order. A subscriber already running on the company is skipped. An `output` in a run without a company stops the run. Subscriptions are read when the output fires, so a run on an older version delivers to the subscribers saved now. A finding a step returns in a run without a company is an invalid result.
 
+### Admission
+
+A source node returns the companies it found as entities, each with its findings; only a source node may return entities, and a source returns no findings outside them (either is an invalid result). Admission takes them in the same transaction:
+
+- Entities naming the same domain count once; a domain on the blocklist is dropped.
+- Unknown domains become companies, at most the node's `maxNew` per result in domain order, named by the entity's name or else the domain, each with its lead in `new`; the rest come back on a later run.
+- Each created or known company gets the entity's findings as evidence, except a finding whose kind's current step finding about it has the same value and URL, so a repeated run does not grow evidence while a changed value is stored.
+- Only the companies created start the runs of the source's subscribers; a known company starts none.
+- The node records what it came to: the companies created, the domains blocklisted and how many were known.
+
+The `manual` node (config `{}`, in port `in`, out port `out`) is a source of at most 500 companies. It reads the click that started its run, `{ rows: [{ domain, name? }] }` with 1 to 500 rows, and returns each row with one `source.manual` finding (`{ addedBy }`, the user who clicked, cited as `https://<domain>`). A run not started by a click, or input of another shape, stops at the node with the reason.
+
 A save refuses, with issues under `doc.nodes[i].config.outputs[j]`, a subscription to a pipeline that does not exist, to a node its latest version does not have, to a node that does not emit, or one that closes a cycle: a pipeline may not subscribe to itself or to any pipeline its own output reaches. One active run per company and pipeline does not stop a loop once a pipeline has a step node, so this refusal is what keeps delivery finite. Two deliveries nested in one another can deadlock; Postgres aborts one, and the step whose result started it is retried.
 
 A save is refused with `{ error: "invalid_request", issues }`, each issue under `doc`, for an unknown node type, a bad node config (a branch condition that is not true or false, or one that uses `matches()`), an edge to a missing node or port, a duplicate edge or node id, or a cycle.

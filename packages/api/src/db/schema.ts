@@ -32,6 +32,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import type { Admitted } from "../companies/admit";
 import type { RunTrigger } from "../engine/types";
 
 const timestamptz = (name: string) => timestamp(name, { withTimezone: true });
@@ -634,6 +635,7 @@ export const runNodes = pgTable(
     ports: text("ports").array().notNull().default(sql`'{}'::text[]`),
     jobId: uuid("job_id"),
     error: text("error"),
+    admitted: jsonb("admitted").$type<Admitted>(),
     startedAt: timestamptzMs("started_at"),
     finishedAt: timestamptzMs("finished_at"),
   },

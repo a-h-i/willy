@@ -56,7 +56,13 @@ export const NewEntitySchema = z.object({
   type: z.literal("company"),
   domain: CompanyDomainSchema,
   name: z.string().min(1).max(200).check(noNul).optional(),
-  findings: z.array(FindingSchema).max(200),
+  findings: z
+    .array(
+      FindingSchema.omit({ subject: true }).extend({
+        subject: z.never("an entity's finding is about that entity and has no subject").optional(),
+      }),
+    )
+    .max(200),
 });
 export type NewEntity = z.infer<typeof NewEntitySchema>;
 

@@ -2,6 +2,7 @@ import type { EntityRef, Finding, PipelineDoc, StepResult } from "@willy/shared/
 import { errorMessage, type Logger, silentLogger } from "@willy/shared/log";
 import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { ZodError } from "zod";
+import { admit } from "../companies/admit";
 import {
   evidence,
   pipelineSubscriptions,
@@ -11,7 +12,7 @@ import {
   runs,
 } from "../db/schema";
 import { cancelQueued, enqueue, InvalidResultError, issuesLine, type Tx } from "../jobs/queue";
-import { registeredNode } from "./registry";
+import { type RegisteredNode, registeredNode } from "./registry";
 import type { InlineResult, NodeContext, NodeResult, RunTrigger, TriggerRequest } from "./types";
 import { currentView } from "./view";
 
@@ -176,7 +177,7 @@ export async function advance(
     const registered = registeredNode(docNode.type);
     if (!registered) throw new Error(`node type ${docNode.type} is not registered`);
     const ports = registered.def.outPorts(registered.def.configSchema.parse(docNode.config));
-    const delivered = await record(sp, nodeId, event.result);
+    const delivered = await record(sp, docNode, event.result);
     await setNode(sp, nodeId, { state: "done", ports, finishedAt: sp.now });
     return delivered;
   });
@@ -285,15 +286,35 @@ export async function requeued(
   (opts.logger ?? silentLogger).debug({ runId, jobId }, "requeued job cancelled");
 }
 
-/** Checks a node's result, then stores its findings; returns the entities to deliver to its subscribers. */
-async function record(p: Pass, nodeId: string, result: NodeOutput): Promise<EntityRef[]> {
+/** Refuses a result its node may not return: entities from a node that is not a source, findings outside the entities from a source, findings with no entity to land on. */
+function checkResult(p: Pass, registered: RegisteredNode, result: NodeOutput): void {
   const findings = result.findings ?? [];
-  const { entity } = p.run;
-  if (findings.length > 0 && !entity) {
+  if ((result.entities ?? []).length > 0 && !registered.source) {
+    throw new InvalidResultError("only a source node returns entities");
+  }
+  if (findings.length > 0 && registered.source) {
+    throw new InvalidResultError("a source node returns findings only inside its entities");
+  }
+  if (findings.length > 0 && !p.run.entity) {
     throw new InvalidResultError("a run without an entity has no entity for findings");
   }
-  if (entity) await insertFindings(p, entity, nodeId, findings);
-  return result.emit ?? [];
+}
+
+/** Checks a node's result, then stores its findings and admits its entities; returns the entities to deliver to its subscribers. */
+async function record(p: Pass, node: DocNode, result: NodeOutput): Promise<EntityRef[]> {
+  const registered = registeredNode(node.type);
+  if (!registered) throw new Error(`node type ${node.type} is not registered`);
+  checkResult(p, registered, result);
+  const { entity } = p.run;
+  if (entity) await insertFindings(p, entity, node.id, result.findings ?? []);
+  const created = registered.source
+    ? await admit(p.tx, { runId: p.run.id, nodeId: node.id }, result.entities ?? [], {
+        maxNew: registered.source.maxNew(registered.def.configSchema.parse(node.config)),
+        now: p.now,
+        logger: p.logger,
+      })
+    : [];
+  return [...created, ...(result.emit ?? [])];
 }
 
 /** Starts a run of each subscriber of this node over each entity, subscribers and entities in id order. */
@@ -438,7 +459,7 @@ async function execute(p: Pass, node: DocNode): Promise<NodeState & { emit: Enti
   const ctx = context(p, node, config);
   if (registered.execution === "inline") {
     const out = await registered.run(ctx);
-    const emit = await record(p, node.id, out).catch((err: unknown) => {
+    const emit = await record(p, node, out).catch((err: unknown) => {
       throw err instanceof InvalidResultError ? new Error(err.message) : err;
     });
     await setNode(p, node.id, { state: "done", ports: out.ports, startedAt: now, finishedAt: now });

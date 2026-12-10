@@ -6,6 +6,7 @@ import {
   csvManualEntries,
   MAX_MANUAL_BATCH,
   MAX_MANUAL_ENTRY,
+  ManualRunInputSchema,
   splitManualEntries,
 } from "../src/manual";
 
@@ -116,5 +117,26 @@ describe("checking a batch", () => {
   test("an empty batch is refused", () => {
     const parsed = AddManualBatchSchema.safeParse({ entries: [] });
     expect(parsed.error?.issues.map((i) => i.message)).toEqual(["Enter at least one domain."]);
+  });
+});
+
+describe("ManualRunInputSchema", () => {
+  const rows = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({ domain: `company-${i}.example` }));
+
+  test("accepts 1 to 500 rows of a registrable domain with an optional name", () => {
+    const input = { rows: [{ domain: "example.com", name: "Example" }, ...rows(499)] };
+    expect(ManualRunInputSchema.parse(input)).toEqual(input);
+  });
+
+  test("refuses no rows, more than 500, a host that is not registrable and an empty name", () => {
+    const paths = (input: unknown) =>
+      ManualRunInputSchema.safeParse(input).error?.issues.map((i) => i.path.join("."));
+    expect(paths({ rows: [] })).toEqual(["rows"]);
+    expect(paths({ rows: rows(501) })).toEqual(["rows"]);
+    expect(paths({ rows: [{ domain: "www.example.com", name: "" }] })).toEqual([
+      "rows.0.domain",
+      "rows.0.name",
+    ]);
   });
 });
