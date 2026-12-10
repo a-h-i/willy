@@ -79,6 +79,12 @@ describe("job queue", () => {
     expect(got).toHaveLength(1);
   });
 
+  test("a requirement matches only the exact capability, not a longer one it prefixes", async () => {
+    await enqueue(db, "ping", { message: "x" }, { ...at(), requires: ["llm:ollama"] });
+    expect(await claimFor(db, w1, ["job:ping", "llm:ollama:qwen3:8b"], 5, 60, at())).toEqual([]);
+    expect(await claimFor(db, w1, ["job:ping", "llm:ollama"], 5, 60, at())).toHaveLength(1);
+  });
+
   test("job is not claimable before its run_after", async () => {
     await enqueue(
       db,

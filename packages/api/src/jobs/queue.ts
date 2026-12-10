@@ -228,7 +228,6 @@ export async function claimLeases(
 ): Promise<ClaimedJob[]> {
   const now = opts.now ?? new Date();
   const offered = [...new Set([...want, ...with_])];
-  const wanted = want;
   const connector = sql<string | null>`(SELECT any_of.capability
     FROM unnest(${jobs.requiresAny}) WITH ORDINALITY AS any_of(capability, position)
     WHERE any_of.capability = ANY(${textArray(offered)})
@@ -244,8 +243,8 @@ export async function claimLeases(
           lte(jobs.runAfter, now),
           sql`${jobs.requires} <@ ${textArray(offered)}`,
           sql`CASE WHEN cardinality(${jobs.requiresAny}) = 0
-            THEN ${jobs.requires} && ${textArray(wanted)}
-            ELSE ${connector} = ANY(${textArray(wanted)}) END`,
+            THEN ${jobs.requires} && ${textArray(want)}
+            ELSE ${connector} = ANY(${textArray(want)}) END`,
           sql`EXISTS (${db
             .select({ one: sql`1` })
             .from(workerSessions)
