@@ -7,8 +7,9 @@ import {
 } from "@willy/shared/engine";
 import { errorMessage, type Logger, silentLogger } from "@willy/shared/log";
 import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { ZodError } from "zod";
 import { evidence, pipelineVersions, type RunNodeState, runNodes, runs } from "../db/schema";
-import { cancelQueued, enqueue, type Tx } from "../jobs/queue";
+import { cancelQueued, enqueue, issuesLine, type Tx } from "../jobs/queue";
 import { registeredNode } from "./registry";
 import type { NodeContext, NodeResult, RunTrigger } from "./types";
 import { currentView } from "./view";
@@ -167,7 +168,7 @@ async function guarded<T>(
   try {
     return await p.tx.transaction((tx) => act({ ...p, tx }));
   } catch (err) {
-    await stopRun(p, nodeId, errorMessage(err));
+    await stopRun(p, nodeId, err instanceof ZodError ? issuesLine(err) : errorMessage(err));
     return undefined;
   }
 }

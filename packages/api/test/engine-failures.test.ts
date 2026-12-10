@@ -160,8 +160,9 @@ describe("step failures", () => {
 
     const run = await runOf(runId);
     expect(run?.state).toBe("stopped");
-    expect(run?.reason).toStartWith("a: ");
-    expect(run?.reason).toContain("url");
+    expect(run?.reason).toBe(
+      "a: findings.1.source.url: Invalid input: expected string, received undefined",
+    );
     expect(await evidenceCount()).toBe(0);
   });
 

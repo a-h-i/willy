@@ -8,6 +8,7 @@ import {
 } from "@willy/shared";
 import { errorMessage, type Logger, silentLogger } from "@willy/shared/log";
 import { and, asc, desc, eq, gt, inArray, lte, type SQL, sql } from "drizzle-orm";
+import type { z } from "zod";
 import type { Db } from "../db/client";
 import { jobs, workerSessions, workers } from "../db/schema";
 import { touch } from "../live/touch";
@@ -83,6 +84,13 @@ export interface LeaseGuard extends Ending {
 /** The session a claim leases for. */
 export interface ClaimingSession {
   id: string;
+}
+
+/** A schema error as one line: `path: message`, issues joined by `; `. */
+export function issuesLine(error: z.ZodError): string {
+  return error.issues
+    .map(({ path, message }) => (path.length > 0 ? `${path.join(".")}: ${message}` : message))
+    .join("; ");
 }
 
 /** Thrown when a job type is unknown or its payload does not match the job's schema. */
@@ -235,7 +243,7 @@ export interface EnqueueOptions extends Clock {
 
 function requiresOf(def: JobDefinition<unknown, unknown>, extra: Capability[]): Capability[] {
   const parsed = CapabilitySchema.array().safeParse(extra);
-  if (!parsed.success) throw new JobValidationError(parsed.error.message);
+  if (!parsed.success) throw new JobValidationError(issuesLine(parsed.error));
   return [...new Set([...def.requires, ...parsed.data])];
 }
 
@@ -243,7 +251,7 @@ function requiresOf(def: JobDefinition<unknown, unknown>, extra: Capability[]): 
 function newJob(type: string, payload: unknown, opts: EnqueueOptions) {
   const def = definitionOf(type);
   const parsed = def.payload.safeParse(payload);
-  if (!parsed.success) throw new JobValidationError(parsed.error.message);
+  if (!parsed.success) throw new JobValidationError(issuesLine(parsed.error));
   const requires = requiresOf(def, opts.requires ?? []);
   const priority = opts.priority ?? 0;
   if (!Number.isInteger(priority) || Math.abs(priority) > MAX_PRIORITY) {
@@ -433,7 +441,7 @@ export async function complete(
     };
     const def = definitionOf(job.type);
     const parsed = def.result.safeParse(stripNul(result));
-    if (!parsed.success) return invalid(parsed.error.message);
+    if (!parsed.success) return invalid(issuesLine(parsed.error));
     const stored = parsed.data;
     try {
       await tx.transaction((sp) => apply(sp, { ...job, result: stored }, now));
