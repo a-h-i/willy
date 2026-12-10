@@ -152,7 +152,9 @@ function newJob(type: string, payload: unknown, opts: EnqueueOptions) {
   const def = definitionOf(type);
   const parsed = def.payload.safeParse(payload);
   if (!parsed.success) throw new JobValidationError(parsed.error.message);
-  const requires = requiresOf(def, opts.requires ?? []);
+  const derived = def.requirements?.(parsed.data) ?? { all: [], any: [] };
+  const requires = requiresOf(def, [...derived.all, ...(opts.requires ?? [])]);
+  const requiresAny = [...new Set(derived.any)];
   const priority = opts.priority ?? 0;
   if (!Number.isInteger(priority) || Math.abs(priority) > MAX_PRIORITY) {
     throw new JobValidationError(`priority must be an integer within ±${MAX_PRIORITY}`);
@@ -162,6 +164,7 @@ function newJob(type: string, payload: unknown, opts: EnqueueOptions) {
     type,
     payload: parsed.data,
     requires,
+    requiresAny,
     status: "queued",
     maxAttempts: def.maxAttempts,
     idempotencyKey: opts.idempotencyKey,
@@ -171,7 +174,7 @@ function newJob(type: string, payload: unknown, opts: EnqueueOptions) {
   } satisfies typeof jobs.$inferInsert;
 }
 
-/** Queues a job; an active job with the same idempotency key is returned instead and, while still queued, takes the new payload, requires and any higher priority. */
+/** Queues a job; an active job with the same idempotency key is returned instead and, while still queued, takes the new payload, requirements and any higher priority. */
 export async function enqueue(
   db: DbOrTx,
   type: string,
@@ -179,7 +182,7 @@ export async function enqueue(
   opts: EnqueueOptions = {},
 ): Promise<{ id: string; created: boolean }> {
   const row = newJob(type, payload, opts);
-  const { payload: data, requires, updatedAt: now } = row;
+  const { payload: data, requires, requiresAny, updatedAt: now } = row;
   const key = opts.idempotencyKey;
   for (let attempt = 0; attempt < ENQUEUE_ATTEMPTS; attempt++) {
     const [inserted] = await db
@@ -191,6 +194,7 @@ export async function enqueue(
         set: {
           payload: data,
           requires,
+          requiresAny,
           priority: sql`GREATEST(${jobs.priority}, excluded.priority)`,
           ...(opts.expedite ? { runAfter: sql`LEAST(${jobs.runAfter}, excluded.run_after)` } : {}),
           updatedAt: now,
@@ -212,7 +216,7 @@ export async function enqueue(
   throw new Error(`job insert for idempotency key ${key} found no row`);
 }
 
-/** Leases up to `max` due jobs whose requirements `want` and `with_` satisfy and at least one of which `want` does, highest priority first, skipping rows other claimers hold, while the session is live. */
+/** Leases up to `max` due jobs whose `requires` `want` and `with_` satisfy, highest priority first, skipping rows other claimers hold, while the session is live; a job with `requires_any` takes its first entry offered as its connector, and only when `want` has it, otherwise `want` has one of its `requires`. */
 export async function claimLeases(
   db: DbOrTx,
   session: ClaimingSession,
@@ -225,17 +229,23 @@ export async function claimLeases(
   const now = opts.now ?? new Date();
   const offered = [...new Set([...want, ...with_])];
   const wanted = want;
+  const connector = sql<string | null>`(SELECT any_of.capability
+    FROM unnest(${jobs.requiresAny}) WITH ORDINALITY AS any_of(capability, position)
+    WHERE any_of.capability = ANY(${textArray(offered)})
+    ORDER BY any_of.position LIMIT 1)`;
   // Postgres never inlines a CTE with FOR UPDATE, so the due ids are locked once and LIMIT holds.
   const due = db.$with("due").as(
     db
-      .select({ id: jobs.id })
+      .select({ id: jobs.id, connector: connector.as("connector") })
       .from(jobs)
       .where(
         and(
           eq(jobs.status, "queued"),
           lte(jobs.runAfter, now),
           sql`${jobs.requires} <@ ${textArray(offered)}`,
-          sql`${jobs.requires} && ${textArray(wanted)}`,
+          sql`CASE WHEN cardinality(${jobs.requiresAny}) = 0
+            THEN ${jobs.requires} && ${textArray(wanted)}
+            ELSE ${connector} = ANY(${textArray(wanted)}) END`,
           sql`EXISTS (${db
             .select({ one: sql`1` })
             .from(workerSessions)
@@ -255,6 +265,7 @@ export async function claimLeases(
       leaseToken: sql`gen_random_uuid()`,
       leaseExpiresAt: plusSeconds(now, leaseSeconds),
       leasedBySession: session.id,
+      connector: sql`(SELECT ${due.connector} FROM ${due} WHERE ${due.id} = ${jobs.id})`,
       attempts: sql`${jobs.attempts} + 1`,
       updatedAt: now,
     })
@@ -274,6 +285,7 @@ export async function claimLeases(
     leaseExpiresAt: (row.leaseExpiresAt as Date).toISOString(),
     leaseSeconds,
     attempt: row.attempts,
+    ...(row.connector === null ? {} : { connector: row.connector }),
   }));
 }
 

@@ -420,3 +420,92 @@ describe("job queue", () => {
     await expect(enqueue(db, "no_such_job", {})).rejects.toBeInstanceOf(JobValidationError);
   });
 });
+
+const A = "llm:ollama:qwen3:8b";
+const B = "llm:openai:gpt-5";
+const RUN = "00000000-0000-4000-8000-000000000001";
+
+const toolStep = (tool: string) => ({
+  runId: RUN,
+  nodeId: "n1",
+  call: { kind: "tool", tool, input: {} },
+});
+
+const llmStep = (connectors: string[]) => ({
+  runId: RUN,
+  nodeId: "n1",
+  call: {
+    kind: "llm",
+    connectors,
+    system: "s",
+    prompt: "p",
+    outputSchema: { type: "object" },
+    findingMap: [{ kind: "fact", value: "/v", url: "/u" }],
+  },
+});
+
+describe("step jobs", () => {
+  async function claimWith(workerId: string, want: string[], with_: string[]) {
+    const session = await sessionFor(db, workerId, [...want, ...with_], at());
+    return claimLeases(db, session, want, with_, 5, 60, at());
+  }
+
+  test("a tool step is leased only by a session that wants its tool", async () => {
+    const { id } = await enqueue(db, "step", toolStep("x"), at());
+    expect(await claimWith(w1, ["net"], ["tool:x"])).toEqual([]);
+    const [job] = await claimWith(w2, ["tool:x"], []);
+    expect(job?.id).toBe(id);
+    expect(job && "connector" in job).toBe(false);
+    expect(await jobRow(id)).toMatchObject({
+      requires: ["tool:x"],
+      requiresAny: [],
+      connector: null,
+    });
+  });
+
+  test("an LLM step waits while its first offered connector is only supported", async () => {
+    const { id } = await enqueue(db, "step", llmStep([A, B]), at());
+    expect(await claimWith(w1, [B], [A])).toEqual([]);
+    expect((await jobRow(id)).status).toBe("queued");
+  });
+
+  test("an LLM step is leased with the first connector the claim offers, when wanted", async () => {
+    const { id } = await enqueue(db, "step", llmStep([A, B]), at());
+    const [job] = await claimWith(w1, [A], [B]);
+    expect(job).toMatchObject({ id, connector: A });
+    expect(await jobRow(id)).toMatchObject({ status: "leased", connector: A });
+  });
+
+  test("an LLM step falls to a later connector when the earlier one is not offered", async () => {
+    const { id } = await enqueue(db, "step", llmStep([A, B]), at());
+    const [job] = await claimWith(w1, [B], []);
+    expect(job).toMatchObject({ id, connector: B });
+    expect((await jobRow(id)).connector).toBe(B);
+  });
+
+  test("steps leased in one claim each take their own connector", async () => {
+    const first = await enqueue(db, "step", llmStep([A]), at());
+    const second = await enqueue(db, "step", llmStep([B]), at());
+    const got = await claimWith(w1, [A, B], []);
+    expect(Object.fromEntries(got.map((j) => [j.id, j.connector]))).toEqual({
+      [first.id]: A,
+      [second.id]: B,
+    });
+  });
+
+  test("re-enqueue of a queued step under one key replaces its connectors", async () => {
+    const opts = { ...at(), idempotencyKey: "k" };
+    const { id } = await enqueue(db, "step", llmStep([A, B]), opts);
+    await enqueue(db, "step", llmStep([B]), opts);
+    expect((await jobRow(id)).requiresAny).toEqual([B]);
+  });
+
+  test("a ping still requires job:ping and is leased without a connector", async () => {
+    const { id } = await enqueue(db, "ping", { message: "hi" }, at());
+    expect(await jobRow(id)).toMatchObject({ requires: ["job:ping"], requiresAny: [] });
+    expect(await claimWith(w1, ["net"], ["job:ping"])).toEqual([]);
+    const [job] = await claimWith(w2, ["job:ping"], []);
+    expect(job?.id).toBe(id);
+    expect(job && "connector" in job).toBe(false);
+  });
+});

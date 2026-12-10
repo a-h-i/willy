@@ -15,6 +15,13 @@
       "when": 1796928588460,
       "tag": "0001_open_malcolm_colcord",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796929120781,
+      "tag": "0002_spotty_daredevil",
+      "breakpoints": true
     }
   ]
 }

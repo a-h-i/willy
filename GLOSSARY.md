@@ -87,7 +87,7 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 - **Worker**: a process that claims jobs, runs them and reports the outcome. Workers are interchangeable and may come and go.
 - **Worker token**: the secret a worker authenticates with. One token may serve several workers.
 - **Session**: one running worker process as the server knows it: its instance name, build, lanes and capabilities. Heartbeats keep it and its leases alive.
-- **Capability**: something a worker can do (`tool:httpx`, `net`, `cred:github`, `llm:ollama:<model>`, `llm:deepseek:<model>`, `llm:anthropic:<model>`, `llm:openai:<model>`). A job is claimed only by a session that declares every capability it requires.
+- **Capability**: something a worker can do (`tool:httpx`, `net`, `cred:github`, `llm:ollama:<model>`, `llm:deepseek:<model>`, `llm:anthropic:<model>`, `llm:openai:<model>`). A job is claimed only by a session that declares every capability it requires; a step that lists connectors as alternatives takes the first one the claim offers, and the lane that wants it leases it.
 - **Lane**: a group of capabilities with its own concurrency limit on a worker: deterministic local, local LLM, remote LLM, metered API.
 - **Lease**: a session's hold on a claimed job; it expires unless heartbeats extend it, and the job then returns to the queue.
 - **Issue**: a problem willy recorded for you to look at, shown under System.

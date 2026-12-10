@@ -9,4 +9,5 @@ export type Applier = (tx: Tx, job: CompletedJob, now: Date, ctx: ApplyContext) 
 /** Side effects of a completed job, run inside the completing transaction. */
 export const appliers: Record<JobType, Applier> = {
   ping: async () => {},
+  step: async () => {},
 };
