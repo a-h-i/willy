@@ -108,6 +108,12 @@ CEL ints and uints reach the tool as JSON numbers; a value JSON cannot hold (byt
 
 A `source` node is a `tool` node that finds companies: the same config plus `maxNew`, 1 to 1000, 200 when left out. It emits, and its result's entities go through [admission](#admission). It usually follows a `click` or `cron` trigger in a run without a company.
 
+### LLM nodes
+
+An `llm` node (in port `in`, out port `out`) queues a job that asks a model a question: `{ connectors, system, prompt, outputSchema, findingMap }`. `connectors` lists 1 to 10 models (`llm:<provider>:<model>`, optionally ending in `:search`), and the job goes to a worker offering any of them; a run whose models no live worker offers reads `waiting`, with the list as its reason. `system` (at most 20000 characters) and `prompt` (1 to 50000) are templates, `outputSchema` is the JSON Schema the answer must fit and `findingMap` says which findings to store from it.
+
+A template is text with `{{ expression }}` parts, each a CEL expression over the same [variables](#tool-and-source-nodes) as a tool input, replaced by its value: a string as it is, a list of strings as paragraphs separated by a blank line, anything else as compact JSON. Text without `{{` is used as written. A save refuses an expression that does not type-check, an unclosed `{{` and an `outputSchema` that does not compile, with the issue under `doc.nodes[i].config.system`, `.prompt` or `.outputSchema`. An expression that fails when the node runs stops the run with a reason naming the field and the expression, `<node>: prompt: {{ expression }}: <error>`.
+
 ### Output and subscriptions
 
 An `output` node (config `{}`, in port `in`, no out port) emits the run's company: every pipeline with a `subscribe` trigger on that node starts a run on it, in the same transaction, subscribers in pipeline id order. A subscriber already running on the company is skipped. An `output` in a run without a company stops the run. Subscriptions are read when the output fires, so a run on an older version delivers to the subscribers saved now.
