@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import type { EntityRef, PipelineDoc } from "@willy/shared/engine";
 import { silentLogger } from "@willy/shared/log";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import { evidence, issues, jobs, runNodes, runs } from "../src/db/schema";
 import { startRun } from "../src/engine";
@@ -252,6 +252,38 @@ describe("step failures", () => {
       .from(issues)
       .where(inArray(issues.kind, ["apply:ping", "apply:step"]));
     expect(recorded).toEqual([{ kind: "apply:ping", lastMessage: "handler blew up" }]);
+  });
+
+  test("a failure the engine cannot apply still stops the run and is recorded as an issue", async () => {
+    const runId = await startOn({ nodes: [stepNode("a", "alpha")], edges: [] });
+    await db.execute(sql`
+      CREATE FUNCTION refuse_explode() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.error = 'explode' THEN RAISE EXCEPTION 'node write refused'; END IF;
+        RETURN NEW;
+      END $$`);
+    await db.execute(sql`
+      CREATE TRIGGER refuse_explode BEFORE UPDATE ON run_nodes
+      FOR EACH ROW EXECUTE FUNCTION refuse_explode()`);
+    try {
+      const api = worker("tool:alpha");
+      const a = await claimNode(api, "a");
+      expect((await api.fail(a.id, a.leaseToken, "explode", undefined, true)).status).toBe(204);
+    } finally {
+      await db.execute(sql`DROP TRIGGER refuse_explode ON run_nodes`);
+      await db.execute(sql`DROP FUNCTION refuse_explode()`);
+    }
+
+    const run = await runOf(runId);
+    expect(run?.state).toBe("stopped");
+    expect(run?.reason).toStartWith("a: ");
+    expect(run?.reason).toContain("node write refused");
+    const recorded = await db
+      .select({ kind: issues.kind, lastMessage: issues.lastMessage })
+      .from(issues)
+      .where(eq(issues.kind, "apply:step"));
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]?.lastMessage).toContain("node write refused");
   });
 
   test("a finding about another subject is refused as an invalid result", async () => {

@@ -201,6 +201,20 @@ async function cancelJobs(tx: Tx, runId: string, jobIds: string[], now: Date): P
     .where(and(eq(runNodes.runId, runId), inArray(runNodes.jobId, cancelled)));
 }
 
+/** Stops the run at the node while it is running, leaving its nodes and jobs as they are. */
+export async function forceStop(
+  tx: Tx,
+  runId: string,
+  nodeId: string,
+  error: string,
+  opts: EngineOptions = {},
+): Promise<void> {
+  await tx
+    .update(runs)
+    .set({ state: "stopped", reason: `${nodeId}: ${error}`, finishedAt: opts.now ?? new Date() })
+    .where(and(eq(runs.id, runId), eq(runs.state, "running")));
+}
+
 /** Cancels a step job requeued after a failed attempt when its run is no longer running. */
 export async function requeued(
   tx: Tx,

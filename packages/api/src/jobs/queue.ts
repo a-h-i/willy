@@ -47,6 +47,14 @@ export interface EndedJob {
 /** Reacts to an attempt that ended without a result inside the transaction that ended it. */
 export type FailureHandler = (tx: Tx, job: EndedJob, now: Date) => Promise<void>;
 
+/** Thrown by a failure handler to record its error on the attempt while keeping the handler's writes. */
+export class KeepWritesError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "KeepWritesError";
+  }
+}
+
 /** Thrown by an applier to refuse a result: the attempt ends as for a result failing the job's schema. */
 export class InvalidResultError extends Error {
   constructor(message: string) {
@@ -159,7 +167,7 @@ const runIdOf = (payload: unknown): string => {
   return typeof runId === "string" ? runId : "";
 };
 
-/** Runs the failure handler of each ended attempt, in run id order, each in its own savepoint; a handler's error rides on its attempt. */
+/** Runs the failure handler of each ended attempt, in run id order, each in its own savepoint; a handler's error rides on its attempt and rolls back its writes unless it is a `KeepWritesError`. */
 async function handleFailures(tx: Tx, rows: EndedRow[], now: Date): Promise<EndedAttempt[]> {
   const handled = rows
     .flatMap((row) => {
@@ -171,7 +179,14 @@ async function handleFailures(tx: Tx, rows: EndedRow[], now: Date): Promise<Ende
   for (const { row, handler } of handled) {
     const { id, type, payload, failed, error } = row;
     try {
-      await tx.transaction((sp) => handler(sp, { id, type, payload, failed, error }, now));
+      await tx.transaction(async (sp) => {
+        try {
+          await handler(sp, { id, type, payload, failed, error }, now);
+        } catch (err) {
+          if (!(err instanceof KeepWritesError)) throw err;
+          errors.set(id, err.message);
+        }
+      });
     } catch (err) {
       errors.set(id, errorMessage(err));
     }
