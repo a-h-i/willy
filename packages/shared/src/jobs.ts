@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { noNul } from "./accounts";
 import type { Capability } from "./capabilities";
+import { type StepResult, StepResultSchema } from "./engine/findings";
+import { type StepJobPayload, StepJobPayloadSchema } from "./engine/steps";
 import { LlmRequestSchema } from "./llm";
 
 export const JobStatusSchema = z.enum(["queued", "leased", "done", "failed"]);
@@ -35,6 +37,14 @@ export const JOBS = {
     result: z.object({ echoed: z.string(), at: z.string() }),
     requires: [],
   }),
+  /** A tool call a pipeline node runs; its enqueue requires the tool's capability. */
+  step: {
+    type: "step",
+    payload: StepJobPayloadSchema,
+    result: StepResultSchema,
+    requires: [],
+    maxAttempts: 3,
+  } satisfies JobDefinition<StepJobPayload, StepResult>,
 };
 
 export type JobType = keyof typeof JOBS;

@@ -3,6 +3,7 @@ import { errorMessage, type Logger } from "@willy/shared/log";
 import { sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { issues } from "../db/schema";
+import { recordHandlerError } from "../jobs/attempts";
 import type { EndedAttempt } from "../jobs/queue";
 import { touch } from "../live/touch";
 import { isJobType, JobOutcome, recordIssueMetric, recordJobFinished } from "../metrics";
@@ -51,6 +52,7 @@ export async function recordExpiredLeases(
       count,
     });
   }
+  for (const attempt of expired) await recordHandlerError(recorder, attempt);
 }
 
 export { errorMessage };
