@@ -1657,3 +1657,131 @@ describe("llm steps", () => {
     });
   });
 });
+
+describe("model rediscovery", () => {
+  const SUMMARY = { summary: "Acme makes anvils", summaryUrl: "https://acme.test/about" };
+
+  const enqueueModel = (capability: string) =>
+    enqueue(db, "step", {
+      runId: crypto.randomUUID(),
+      nodeId: "n1",
+      call: {
+        kind: "llm",
+        connectors: [capability],
+        system: "sys",
+        prompt: "p",
+        outputSchema: { type: "object" },
+        findingMap: [{ kind: "company.summary", value: "/summary", url: "/summaryUrl" }],
+      },
+    });
+
+  /** An ollama connector listing what `models.list` holds at each discovery, or failing while `models.down`. */
+  const listing = (models: { list: string[]; down?: boolean }) => () => ({
+    name: "ollama",
+    listModels: async () => {
+      if (models.down) throw new Error("connection refused");
+      return models.list;
+    },
+    generateJson: async () => SUMMARY,
+  });
+
+  const statusOf = async (id: string) => (await listJobs()).find((j) => j.id === id)?.status;
+
+  test("a model pulled after start is offered within one interval and its job completes", async () => {
+    const models = { list: [] as string[] };
+    start({ connectors: [listing(models)], rediscoverMs: 100 });
+    const job = await enqueueModel("llm:ollama:m:latest");
+    await Bun.sleep(300);
+    expect(await statusOf(job.id)).toBe("queued");
+    models.list = ["m"];
+    await until((js) => js.some((j) => j.id === job.id && j.status === "done"), 2000);
+    const rows = await sessionRows();
+    expect(rows.map((r) => r.endReason)).toEqual(["closed", null]);
+    expect(rows[1]?.capabilities).toContain("llm:ollama:m:latest");
+  });
+
+  test("a job running when the models change completes on its own session before the new session opens", async () => {
+    const models = { list: [] as string[] };
+    const started = gate();
+    const release = gate();
+    gates.push(release.open);
+    const w = start({
+      connectors: [listing(models)],
+      rediscoverMs: 100,
+      tools: [
+        tool("t", async () => {
+          started.open();
+          await release.opened;
+          return NO_FINDINGS;
+        }),
+      ],
+    });
+    const job = await enqueueStep("t");
+    await started.opened;
+    models.list = ["m"];
+    await Bun.sleep(400);
+    expect((await sessionRows()).length).toBe(1);
+    release.open();
+    await until((js) => js.some((j) => j.id === job.id && j.status === "done"));
+    await waitFor(async () => (await sessionRows()).length === 2);
+    const rows = await sessionRows();
+    expect(rows[0]?.endReason).toBe("closed");
+    expect(rows[1]?.capabilities).toContain("llm:ollama:m:latest");
+    w.stop();
+    expect(await w.done).toBe("stopped");
+  });
+
+  test("a model that disappears is no longer claimed while the others keep working", async () => {
+    const models = { list: ["m", "n"] };
+    start({ connectors: [listing(models)], rediscoverMs: 100 });
+    await waitFor(async () => (await sessionRows()).length === 1);
+    models.list = ["n"];
+    await waitFor(async () => (await sessionRows()).length === 2);
+    const gone = await enqueueModel("llm:ollama:m:latest");
+    const kept = await enqueueModel("llm:ollama:n:latest");
+    await until((js) => js.some((j) => j.id === kept.id && j.status === "done"));
+    await Bun.sleep(300);
+    expect(await statusOf(gone.id)).toBe("queued");
+  });
+
+  test("an unchanged set and a provider unreachable for one discovery open no new session", async () => {
+    const models = { list: ["m"], down: false };
+    const rec = recording();
+    start({ connectors: [listing(models)], rediscoverMs: 50, fetch: rec.doFetch });
+    await Bun.sleep(300);
+    models.down = true;
+    await Bun.sleep(150);
+    models.down = false;
+    await Bun.sleep(300);
+    expect(rec.of("identify").length).toBe(1);
+    expect((await sessionRows()).length).toBe(1);
+    const job = await enqueueModel("llm:ollama:m:latest");
+    await until((js) => js.some((j) => j.id === job.id && j.status === "done"));
+  });
+
+  test("a stop while draining still ends as stopped", async () => {
+    const models = { list: [] as string[] };
+    const started = gate();
+    const w = start({
+      connectors: [listing(models)],
+      rediscoverMs: 50,
+      stopGraceMs: 100,
+      tools: [
+        tool(
+          "t",
+          untilAborted(
+            () => {},
+            async () => started.open(),
+          ),
+        ),
+      ],
+    });
+    await enqueueStep("t");
+    await started.opened;
+    models.list = ["m"];
+    await Bun.sleep(200);
+    w.stop();
+    expect(await w.done).toBe("stopped");
+    expect((await sessionRows()).map((r) => r.endReason)).toEqual(["closed"]);
+  });
+});
