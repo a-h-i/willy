@@ -1,7 +1,7 @@
-import type { PipelineDetail, PipelineDoc, PipelineSummary } from "@willy/shared/engine";
+import type { NodeCount, PipelineDetail, PipelineDoc, PipelineSummary } from "@willy/shared/engine";
 import { desc, eq, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
-import { pipelines, pipelineVersions } from "../db/schema";
+import { pipelines, pipelineVersions, runNodes, runs } from "../db/schema";
 
 const latest = sql<number>`max(${pipelineVersions.version})`;
 
@@ -92,4 +92,26 @@ export async function savePipeline(
       .where(eq(pipelines.id, id));
     return true;
   });
+}
+
+/** Run counts per version, node and stored node state; undefined when the pipeline does not exist. */
+export async function pipelineCounts(db: Db, id: string): Promise<NodeCount[] | undefined> {
+  const [pipeline] = await db
+    .select({ id: pipelines.id })
+    .from(pipelines)
+    .where(eq(pipelines.id, id));
+  if (!pipeline) return undefined;
+  return db
+    .select({
+      version: pipelineVersions.version,
+      nodeId: runNodes.nodeId,
+      state: runNodes.state,
+      count: sql<number>`count(*)::int`,
+    })
+    .from(runNodes)
+    .innerJoin(runs, eq(runs.id, runNodes.runId))
+    .innerJoin(pipelineVersions, eq(pipelineVersions.id, runs.versionId))
+    .where(eq(runs.pipelineId, id))
+    .groupBy(pipelineVersions.version, runNodes.nodeId, runNodes.state)
+    .orderBy(pipelineVersions.version, runNodes.nodeId, runNodes.state);
 }

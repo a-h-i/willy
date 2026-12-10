@@ -3,6 +3,7 @@ import {
   EntityParamsSchema,
   type JsonValue,
   JsonValueSchema,
+  NodeCountSchema,
   type PipelineDoc,
   PipelineSummarySchema,
   pipelineDocSchemaFor,
@@ -21,7 +22,13 @@ import type { Db } from "../db/client";
 import { companies } from "../db/schema";
 import { ErrorSchema, invalidRequestResponse, newRouter, type SessionEnv } from "../http";
 import { addUserFinding, setFlag } from "./evidence";
-import { createPipeline, listPipelines, readPipeline, savePipeline } from "./pipelines";
+import {
+  createPipeline,
+  listPipelines,
+  pipelineCounts,
+  readPipeline,
+  savePipeline,
+} from "./pipelines";
 import { nodeTypes } from "./registry";
 import { startRun } from "./run";
 import { entityRuns } from "./timeline";
@@ -110,6 +117,17 @@ const startRunRoute = createRoute({
     400: invalidRequestResponse,
     404: notFound,
     409: json("A run of this pipeline is already running on the entity", ErrorSchema),
+  },
+});
+
+const countsRoute = createRoute({
+  method: "get",
+  path: "/pipelines/{id}/counts",
+  request: { params: IdParamsSchema },
+  responses: {
+    200: json("Run counts per version, node and stored state", z.array(NodeCountSchema)),
+    400: invalidRequestResponse,
+    404: notFound,
   },
 });
 
@@ -210,6 +228,12 @@ export function engineRoutes(db: Db, now: () => Date = () => new Date()) {
       }
       if (outcome.skipped === "active_run") return c.json({ error: "active_run" }, 409);
       return c.json({ error: "not_found" }, 404);
+    })
+
+    .openapi(countsRoute, async (c) => {
+      const counts = await pipelineCounts(db, c.req.valid("param").id);
+      if (!counts) return c.json({ error: "not_found" }, 404);
+      return c.json(counts, 200);
     })
 
     .openapi(timelineRoute, async (c) => {

@@ -88,3 +88,12 @@ export const EntityViewSchema = z.object({
   findings: z.record(z.string(), ViewFindingSchema),
 });
 export type EntityViewResponse = z.infer<typeof EntityViewSchema>;
+
+/** How many runs of a pipeline version have a node in a stored state. */
+export const NodeCountSchema = z.object({
+  version: z.number().int(),
+  nodeId: z.string(),
+  state: z.enum(["pending", "queued", "done", "skipped", "failed"]),
+  count: z.number().int(),
+});
+export type NodeCount = z.infer<typeof NodeCountSchema>;
