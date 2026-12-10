@@ -35,16 +35,17 @@ export interface EndedAttempt {
   handlerError?: string;
 }
 
-/** A job that failed for good, as its failure handler sees it. */
-export interface FailedJob {
+/** A job whose attempt ended without a result, as its failure handler sees it; `failed` when it will not be retried. */
+export interface EndedJob {
   id: string;
   type: string;
   payload: unknown;
+  failed: boolean;
   error: string;
 }
 
-/** Reacts to a job's final failure inside the transaction that ended it. */
-export type FailureHandler = (tx: Tx, job: FailedJob, now: Date) => Promise<void>;
+/** Reacts to an attempt that ended without a result inside the transaction that ended it. */
+export type FailureHandler = (tx: Tx, job: EndedJob, now: Date) => Promise<void>;
 
 /** Thrown by an applier to refuse a result: the attempt ends as for a result failing the job's schema. */
 export class InvalidResultError extends Error {
@@ -147,7 +148,7 @@ type EndedRow = EndedAttempt & { payload: unknown };
 
 const failureHandlers = new Map<string, FailureHandler>();
 
-/** Registers the handler run for each attempt of this job type that fails for good; throws when one is registered. */
+/** Registers the handler run for each attempt of this job type that ends without a result; throws when one is registered. */
 export function onJobFailed(type: string, handler: FailureHandler): void {
   if (failureHandlers.has(type)) throw new Error(`failure handler for ${type} already registered`);
   failureHandlers.set(type, handler);
@@ -158,19 +159,19 @@ const runIdOf = (payload: unknown): string => {
   return typeof runId === "string" ? runId : "";
 };
 
-/** Runs the failure handler of each failed attempt, in run id order, each in its own savepoint; a handler's error rides on its attempt. */
+/** Runs the failure handler of each ended attempt, in run id order, each in its own savepoint; a handler's error rides on its attempt. */
 async function handleFailures(tx: Tx, rows: EndedRow[], now: Date): Promise<EndedAttempt[]> {
   const handled = rows
     .flatMap((row) => {
-      const handler = row.failed ? failureHandlers.get(row.type) : undefined;
+      const handler = failureHandlers.get(row.type);
       return handler ? [{ row, handler, key: runIdOf(row.payload) }] : [];
     })
     .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   const errors = new Map<string, string>();
   for (const { row, handler } of handled) {
-    const { id, type, payload, error } = row;
+    const { id, type, payload, failed, error } = row;
     try {
-      await tx.transaction((sp) => handler(sp, { id, type, payload, error }, now));
+      await tx.transaction((sp) => handler(sp, { id, type, payload, failed, error }, now));
     } catch (err) {
       errors.set(id, errorMessage(err));
     }

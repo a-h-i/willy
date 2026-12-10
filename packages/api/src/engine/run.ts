@@ -187,14 +187,34 @@ async function stopRun(p: Pass, nodeId: string, error: string): Promise<void> {
       and(eq(runNodes.runId, run.id), eq(runNodes.state, "queued"), isNotNull(runNodes.jobId)),
     );
   const jobIds = queued.flatMap(({ jobId }) => (jobId === null ? [] : [jobId]));
-  const cancelled = await cancelQueued(tx, jobIds, RUN_STOPPED, { now });
-  if (cancelled.length > 0) {
-    await tx
-      .update(runNodes)
-      .set({ state: "failed", error: RUN_STOPPED, finishedAt: now })
-      .where(and(eq(runNodes.runId, run.id), inArray(runNodes.jobId, cancelled)));
-  }
+  await cancelJobs(tx, run.id, jobIds, now);
   p.logger.debug({ runId: run.id, nodeId }, "run stopped");
+}
+
+/** Fails these queued jobs of a stopped run and their nodes. */
+async function cancelJobs(tx: Tx, runId: string, jobIds: string[], now: Date): Promise<void> {
+  const cancelled = await cancelQueued(tx, jobIds, RUN_STOPPED, { now });
+  if (cancelled.length === 0) return;
+  await tx
+    .update(runNodes)
+    .set({ state: "failed", error: RUN_STOPPED, finishedAt: now })
+    .where(and(eq(runNodes.runId, runId), inArray(runNodes.jobId, cancelled)));
+}
+
+/** Cancels a step job requeued after a failed attempt when its run is no longer running. */
+export async function requeued(
+  tx: Tx,
+  runId: string,
+  jobId: string,
+  opts: EngineOptions = {},
+): Promise<void> {
+  const [run] = await tx
+    .select({ state: runs.state })
+    .from(runs)
+    .where(eq(runs.id, runId))
+    .for("update");
+  if (!run || run.state === "running") return;
+  await cancelJobs(tx, runId, [jobId], opts.now ?? new Date());
 }
 
 async function insertFindings(p: Pass, nodeId: string, findings: Finding[]): Promise<void> {

@@ -198,6 +198,43 @@ describe("step failures", () => {
     expect(await evidenceCount()).toBe(0);
   });
 
+  test("a leased job of a stopped run that fails with attempts left is not claimable again", async () => {
+    const runId = await startOn(twoRoots);
+    const api = worker("tool:alpha", "tool:beta");
+    const claimed = await claim(api);
+    const a = claimed.find((j) => j.payload.nodeId === "a");
+    const b = claimed.find((j) => j.payload.nodeId === "b");
+    if (!a || !b) throw new Error("expected jobs for a and b");
+    await api.fail(a.id, a.leaseToken, "boom", undefined, true);
+    expect((await api.fail(b.id, b.leaseToken, "flaky")).status).toBe(204);
+    later(600_000);
+
+    expect(await claim(worker("tool:beta"))).toEqual([]);
+    expect(await jobOf(b.id)).toMatchObject({ status: "failed", lastError: "run stopped" });
+    expect(await runOf(runId)).toMatchObject({ state: "stopped", reason: "a: boom" });
+    expect(await nodesOf(runId)).toEqual([
+      { nodeId: "a", state: "failed", error: "boom" },
+      { nodeId: "b", state: "failed", error: "run stopped" },
+    ]);
+  });
+
+  test("a leased job of a stopped run whose lease is reaped is not claimable again", async () => {
+    const runId = await startOn(twoRoots);
+    const api = worker("tool:alpha", "tool:beta");
+    const claimed = await claim(api);
+    const a = claimed.find((j) => j.payload.nodeId === "a");
+    const b = claimed.find((j) => j.payload.nodeId === "b");
+    if (!a || !b) throw new Error("expected jobs for a and b");
+    await api.fail(a.id, a.leaseToken, "boom", undefined, true);
+    later(LEASE_MS);
+    expect((await tick(db, t)).expired).toMatchObject([{ id: b.id, failed: false }]);
+    later(600_000);
+
+    expect(await claim(worker("tool:beta"))).toEqual([]);
+    expect(await jobOf(b.id)).toMatchObject({ status: "failed", lastError: "run stopped" });
+    expect(await runOf(runId)).toMatchObject({ state: "stopped", reason: "a: boom" });
+  });
+
   test("a throwing failure handler is recorded as an issue and stops neither another job's reap nor a claim", async () => {
     const runId = await startOn({ nodes: [stepNode("a", "alpha")], edges: [] });
     const { id: pingId } = await enqueue(db, "ping", { message: "explode" }, { now: t });
