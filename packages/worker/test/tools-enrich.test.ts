@@ -1,19 +1,11 @@
 import { afterAll, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
-import { CapabilityUnavailable, QuotaExhausted, type Tool } from "@willy/harness";
-import { StepResultSchema, toolCapability } from "@willy/shared/engine";
-import { loadConfig } from "../src/config";
-import { type PluginDeps, willyTools } from "../src/plugins";
+import { CapabilityUnavailable, QuotaExhausted } from "@willy/harness";
+import { toolCapability } from "@willy/shared/engine";
 import type { ToolRunner } from "../src/tools/ctx";
+import { baseConfig, call, kinds, valueAt } from "./tool-helpers";
 import { html, json, type Reply, router, run as trafilatura } from "./web-fakes";
 
 const fixture = (name: string) => Bun.file(`${import.meta.dir}/fixtures/tools/${name}`).text();
-const signal = new AbortController().signal;
-const NOW = new Date("2026-12-01T00:00:00.000Z");
-const logs: string[] = [];
-const ctx = { signal, log: (msg: string) => void logs.push(msg) };
-
-export const baseConfig = (env: Record<string, string> = {}) =>
-  loadConfig({ WILLY_API_URL: "http://api.test", WILLY_WORKER_TOKEN: "t", ...env });
 
 /** A runner answering by binary name with canned stdout. */
 const runner =
@@ -23,32 +15,6 @@ const runner =
     stderr: "",
     code: 0,
   });
-
-/** Deps with every binary present and the network lookups answering nothing. */
-const deps = (over: Partial<PluginDeps> = {}): PluginDeps => ({
-  config: baseConfig(),
-  spacingMs: 0,
-  now: () => NOW,
-  probe: async () => true,
-  dns: { dnssec: async () => undefined, dmarc: async () => undefined },
-  host: { tlsProbe: async () => [], eol: async () => undefined },
-  ...over,
-});
-
-async function toolOf(name: string, over: Partial<PluginDeps> = {}): Promise<Tool> {
-  const tool = (await willyTools(deps(over))).find((t) => t.declaration.name === name);
-  if (!tool) throw new Error(`no tool ${name}`);
-  return tool;
-}
-
-async function call(name: string, input: Record<string, unknown>, over: Partial<PluginDeps> = {}) {
-  const tool = await toolOf(name, over);
-  return StepResultSchema.parse(await tool.run(input as never, ctx));
-}
-
-const kinds = (out: { findings: { kind: string }[] }) => out.findings.map((f) => f.kind);
-const valueAt = (out: { findings: { kind: string; value: unknown }[] }, kind: string) =>
-  out.findings.find((f) => f.kind === kind)?.value;
 
 describe("enrich.dns", () => {
   test("dnsx records become one finding per signal type plus the addresses", async () => {

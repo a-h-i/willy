@@ -36,6 +36,12 @@ const TABLE: Record<string, { valid: object; lane: string; wrong: object }> = {
       statusLinks: Array.from({ length: 6 }, () => "https://status.acme.example"),
     },
   },
+  "facts.wikidata": { valid: { domain: "acme.example" }, lane: "deterministic", wrong: {} },
+  "web.search": {
+    valid: { query: "acme", maxResults: 5, excludeDomains: ["acme.example"], timeRange: "year" },
+    lane: "metered_api",
+    wrong: { query: "acme", maxResults: 50 },
+  },
   "enrich.http": { valid: { domain: "acme.example" }, lane: "deterministic", wrong: { domain: 1 } },
 };
 
@@ -65,7 +71,13 @@ describe("gating", () => {
       .filter((n) => !n.startsWith("source."))
       .sort();
 
-  const NO_BINARY = ["enrich.github", "enrich.jobs", "enrich.status"];
+  const NO_BINARY = [
+    "enrich.github",
+    "enrich.jobs",
+    "enrich.status",
+    "facts.wikidata",
+    "web.search",
+  ];
 
   test("a tool is left out when a binary it needs is missing", async () => {
     expect(await names(async (bin) => bin !== "httpx")).toEqual(
@@ -80,6 +92,14 @@ describe("gating", () => {
     expect(await names(async (bin) => bin !== "willy-trafilatura")).toEqual(
       [...NO_BINARY, "enrich.dns", "enrich.http", "enrich.subdomains"].sort(),
     );
+  });
+
+  test("web.search is left out without a Tavily or DeepSeek key, and offered with either", async () => {
+    const without = await names(async () => true, config({ WILLY_GITHUB_TOKEN: "ghp_x" }));
+    expect(without).not.toContain("web.search");
+    for (const key of ["WILLY_TAVILY_API_TOKEN", "WILLY_DEEPSEEK_API_TOKEN"]) {
+      expect(await names(async () => true, config({ [key]: "k" }))).toContain("web.search");
+    }
   });
 
   test("enrich.github is left out without a GitHub token", async () => {
