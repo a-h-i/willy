@@ -105,6 +105,21 @@ describe("a pipeline's runs", () => {
     expect(await ids("?node=a&nodeState=queued")).toEqual([runId]);
   });
 
+  test("page by id among runs started at the same time", async () => {
+    const pipelineId = await twoStep();
+    const ids: string[] = [];
+    for (const domain of ["one.example", "two.example", "three.example"]) {
+      ids.push(await start(pipelineId, await insertCompany(db, domain)));
+      clock = new Date("2026-12-10T10:00:00Z");
+    }
+    const first = await runs(pipelineId, "?limit=2");
+    expect(first.items).toHaveLength(2);
+    const second = await runs(pipelineId, `?limit=2&cursor=${first.nextCursor}`);
+    const rest = ids.filter((id) => !first.items.some((r) => r.id === id));
+    expect(second.items.map((r) => r.id)).toEqual(rest);
+    expect(second.nextCursor).toBeNull();
+  });
+
   test("are 404 for an unknown pipeline or version and 400 for a node state alone", async () => {
     const pipelineId = await twoStep();
     const missing = "00000000-0000-4000-8000-000000000000";

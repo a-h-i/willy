@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { EntityRef, PipelineDoc } from "@willy/shared/engine";
 import type { Db } from "../src/db/client";
-import { runs } from "../src/db/schema";
+import { jobs, runs } from "../src/db/schema";
 import { createWorkerToken } from "../src/workers/tokens";
 import { findingResult, insertCompany, insertPipeline, stepNode } from "./engine-fixtures";
 import { captureRefresh, testApp, workerApi } from "./helpers";
@@ -78,6 +78,20 @@ describe("pipelines topic", () => {
     const job = await claimOne(api);
     clear();
     await api.fail(job.id, job.leaseToken, "boom", undefined, true);
+    expect(published()).toBe(true);
+  });
+
+  test("a non-final failure and a release each publish pipelines", async () => {
+    await start();
+    const api = await worker();
+    const failed = await claimOne(api);
+    clear();
+    expect((await api.fail(failed.id, failed.leaseToken, "flaky")).status).toBe(204);
+    expect(published()).toBe(true);
+    await db.update(jobs).set({ runAfter: new Date(0) });
+    const held = await claimOne(api);
+    clear();
+    expect((await api.release(held.id, held.leaseToken, "shutting down")).status).toBe(204);
     expect(published()).toBe(true);
   });
 

@@ -527,6 +527,7 @@ export async function release(
     .returning({ id: jobs.id, type: jobs.type });
   if (!released) return "lost";
   touchJobs(db);
+  if (released.type === "step") touch(db, { kind: "pipelines" });
   return { id: released.id, type: released.type };
 }
 

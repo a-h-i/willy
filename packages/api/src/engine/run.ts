@@ -298,7 +298,7 @@ export async function stopByPerson(
   return "stopped";
 }
 
-/** Cancels a step job requeued after a failed attempt when its run is no longer running. */
+/** Records a step job requeued after a failed attempt, and cancels it when its run is no longer running. */
 export async function requeued(
   tx: Tx,
   runId: string,
@@ -310,9 +310,9 @@ export async function requeued(
     .from(runs)
     .where(eq(runs.id, runId))
     .for("update");
+  touch(tx, { kind: "pipelines" });
   if (!run || run.state === "running") return;
   await cancelJobs(tx, runId, [jobId], opts.now ?? new Date());
-  touch(tx, { kind: "pipelines" });
   (opts.logger ?? silentLogger).debug({ runId, jobId }, "requeued job cancelled");
 }
 

@@ -27,7 +27,7 @@ import { cursorDatetime, decodeCursor, takePage } from "../pagination";
 const iso = (date: Date | null) => date?.toISOString() ?? null;
 
 /** The node ids of a graph in flow order: each node after its predecessors, ties by id. */
-export function flowOrder(doc: PipelineDoc): string[] {
+function flowOrder(doc: PipelineDoc): string[] {
   const waitingFor = new Map(doc.nodes.map((n) => [n.id, 0]));
   const successors = new Map<string, string[]>();
   for (const { from, to } of doc.edges) {
@@ -101,9 +101,10 @@ async function viewRuns(db: Db, now: Date, { where, limit }: Selection): Promise
         WHERE ${evidence.runId} = ${runNodes.runId} AND ${evidence.nodeId} = ${runNodes.nodeId})`,
       jobQueued: sql<boolean>`coalesce(${runNodes.state} = 'queued' AND ${queuedJob}, false)`,
       waitReason: sql<string | null>`CASE WHEN ${runNodes.state} = 'queued' AND ${queuedJob}
-        THEN ${waitReason(now, sql`${jobs.requires}`, sql`${jobs.requiresAny}`)} END`,
+        AND ${runs.state} = 'running' THEN ${waitReason(now, sql`${jobs.requires}`, sql`${jobs.requiresAny}`)} END`,
     })
     .from(runNodes)
+    .innerJoin(runs, eq(runs.id, runNodes.runId))
     .leftJoin(jobs, eq(jobs.id, runNodes.jobId))
     .where(
       inArray(
@@ -351,7 +352,8 @@ export async function pipelineCounts(
       FROM ${runNodes}
         INNER JOIN ${runs} ON ${runs.id} = ${runNodes.runId}
         INNER JOIN ${jobs} ON ${jobs.id} = ${runNodes.jobId}
-      WHERE ${runs.versionId} = ${row.id} AND ${runs.state} = 'running'
+      WHERE ${runs.pipelineId} = ${pipelineId} AND ${runs.versionId} = ${row.id}
+        AND ${runs.state} = 'running'
         AND ${runNodes.state} = 'queued' AND ${jobs.status} = 'queued'
     ), reasons AS (
       SELECT requires, requires_any,
@@ -372,7 +374,7 @@ export async function pipelineCounts(
       LEFT JOIN ${jobs} ON ${jobs.id} = ${runNodes.jobId} AND ${jobs.status} = 'queued'
         AND ${runNodes.state} = 'queued' AND ${runs.state} = 'running'
       LEFT JOIN reasons ON reasons.requires = ${jobs.requires} AND reasons.requires_any = ${jobs.requiresAny}
-    WHERE ${runs.versionId} = ${row.id}
+    WHERE ${runs.pipelineId} = ${pipelineId} AND ${runs.versionId} = ${row.id}
     GROUP BY ${runNodes.nodeId}`);
   const byNode = new Map(counted.map((c) => [c.node_id, c]));
   const nodeById = new Map(row.doc.nodes.map((n) => [n.id, n]));

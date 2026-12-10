@@ -115,15 +115,15 @@ describe("pipeline counts", () => {
     const b = leased.find((j) => j.payload.nodeId === "b");
     if (!a || !b) throw new Error("expected jobs for a and b");
     expect((await api.fail(a.id, a.leaseToken, "boom", undefined, true)).status).toBe(204);
-    const stopped = [
+    const stopped: [string, Counts][] = [
       ["a", withCounts({ failed: 1 })],
       ["b", withCounts({ failed: 1 })],
       ["c", withCounts({ skipped: 1 })],
     ];
-    expect(await table()).toEqual(stopped as never);
+    expect(await table()).toEqual(stopped);
 
     expect((await api.complete(b.id, b.leaseToken, findingResult("b.k", 1))).status).toBe(204);
-    expect(await table()).toEqual(stopped as never);
+    expect(await table()).toEqual(stopped);
   });
 
   test("read the version asked for, and 404 for one the pipeline lacks", async () => {
