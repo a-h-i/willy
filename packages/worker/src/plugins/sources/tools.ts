@@ -7,6 +7,7 @@ import type { PluginDeps, ToolFactory } from "../deps";
 import { candidatesToResult } from "./adapter";
 import type { SourceCtx } from "./common";
 import { discoverHn } from "./hn";
+import { discoverList } from "./list";
 import { discoverYc } from "./yc";
 
 type SourceRunCtx = SourceCtx & { robots?: RobotsCache };
@@ -65,5 +66,11 @@ export const sourceToolFactories: ToolFactory[] = [
       "Lists the companies behind recent Show HN posts or the latest Who is hiring thread.",
     schema: SourceConfigSchemas.hn.extend(filtersInput),
     discover: (input, ctx) => discoverHn({ mode: input.mode }, ctx),
+  }),
+  sourceTool({
+    name: "source.list",
+    description: "Lists the companies of a Markdown table or CSV document at a URL.",
+    schema: SourceConfigSchemas.list.extend(filtersInput),
+    discover: (input, ctx) => discoverList(input, ctx),
   }),
 ];

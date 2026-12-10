@@ -203,10 +203,76 @@ describe("source.hn", () => {
   });
 });
 
+describe("source.list", () => {
+  const config = {
+    format: "markdown",
+    url: "https://lists.example/list.md",
+    columns: { name: "company", domain: "Domain", country: "Headquarters", tags: "Tech stack" },
+    extraColumns: ["Work mode"],
+  };
+
+  test("rows become entities citing the list URL", async () => {
+    const out = await runTool("source.list", stub({ "list.md": await fixture("list.md") }), config);
+    expect(out.entities?.map((e) => [e.domain, e.name])).toEqual([
+      ["orbit-test.example", "Orbit Test"],
+      ["example-plain.test", "Plain Co"],
+    ]);
+    const source = { url: "https://lists.example/list.md" };
+    expect(out.entities?.[0]?.findings).toEqual([
+      { kind: "source.list.country", value: "Portugal", source, seenAt: SEEN },
+      { kind: "source.list.tags", value: ["Go", "Rust"], source, seenAt: SEEN },
+      { kind: "source.list.extra", value: { "Work mode": "Remote" }, source, seenAt: SEEN },
+    ]);
+  });
+
+  test("the europeanremote resolver turns team links into company sites and drops rows without one", async () => {
+    const md = [
+      "| Company | Domain | Headquarters |",
+      "| --- | --- | --- |",
+      "| [Acme Co](https://europeanremote.com/teams/acme) | SaaS | Spain |",
+      "| [No Link](https://europeanremote.com/teams/nolink) | SaaS | France |",
+    ].join("\n");
+    const page = (body: string) => `<html><body>${body}</body></html>`;
+    const out = await runTool(
+      "source.list",
+      stub({
+        "er.md": md,
+        "/teams/acme/": page('<a href="https://acme.example"> Website </a>'),
+        "/teams/nolink/": page('<a href="https://blog.example">Blog</a>'),
+      }),
+      {
+        format: "markdown",
+        url: "https://lists.example/er.md",
+        columns: { name: "Company", domain: "Company", country: "Headquarters" },
+        resolver: "europeanremote",
+      },
+    );
+    expect(out.entities?.map((e) => [e.domain, e.name])).toEqual([["acme.example", "Acme Co"]]);
+  });
+
+  test("the filters input drops a row by status", async () => {
+    const csv = "Name,Website,Status\nAlive,alive.example,Active\nGone,gone.example,Acquired\n";
+    const out = await runTool("source.list", stub({ "s.csv": csv }), {
+      format: "csv",
+      url: "https://lists.example/s.csv",
+      columns: { name: "Name", domain: "Website", status: "Status" },
+      filters: { ...noFilters, excludeStatuses: ["acquired"] },
+    });
+    expect(out.entities?.map((e) => e.name)).toEqual(["Alive"]);
+  });
+});
+
 /** The seeded source configs, as the pipelines will pass them. */
 const SEEDED: Record<string, Record<string, unknown>> = {
   "source.yc": {},
   "source.hn": { mode: "who_is_hiring" },
+  "source.list": {
+    url: "https://raw.githubusercontent.com/EuropeanRemote/european-remote-software-companies/main/README.md",
+    format: "markdown",
+    columns: { name: "Company", domain: "Company", country: "Headquarters", tags: "Tech stack" },
+    extraColumns: ["Domain", "Work mode", "Hiring now"],
+    resolver: "europeanremote",
+  },
 };
 
 describe("declarations", () => {
