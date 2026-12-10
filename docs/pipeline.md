@@ -153,6 +153,7 @@ A step whose tool no worker offers leaves its node `waiting` with the missing ca
 | `enrich.dns`        | `dnsx`                       | DNS, mail and domain security findings                                                                                                                  |
 | `enrich.http`       | `httpx`                      | The site's headers and `site.final_url`, absent when there is no site, a parking page or a redirect to a site that identifies no one company            |
 | `enrich.pages`      | `willy-trafilatura`          | `site.links`, `site.feeds`, `site.meta`, `site.org`, `jsonld.*` facts and security.txt                                                                  |
+| `site.pages`        | `willy-trafilatura`          | `site.pages`: the text of the home, about, team, careers and sitemap pages, at most 10 pages of 3000 characters each                                    |
 | `enrich.subdomains` | `subfinder`, `dnsx`, `httpx` | Subdomains with hosting, security headers, TLS and end-of-life software                                                                                 |
 | `enrich.jobs`       | none                         | Hiring signals from the careers pages                                                                                                                   |
 | `enrich.status`     | none                         | Status page history                                                                                                                                     |

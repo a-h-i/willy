@@ -171,6 +171,42 @@ const pagesTool: ToolFactory = needing("enrich.pages", ["willy-trafilatura"], (d
   }),
 );
 
+const DOCUMENT_KINDS = ["home", "about", "team", "careers", "sitemap"];
+const MAX_DOCUMENTS = 10;
+const DOCUMENT_CHARS = 3000;
+
+const sitePagesTool: ToolFactory = needing("site.pages", ["willy-trafilatura"], (deps) =>
+  defineTool({
+    name: "site.pages",
+    description:
+      "Reads a company's home, about, team, careers and sitemap pages and returns their text.",
+    schema: STEPS.enrich_pages.payload,
+    lane: "deterministic",
+    run: (input, ctx) =>
+      withBinaries("site.pages", async (): Promise<StepResult> => {
+        const out = await enrichPages(input, runCtx(deps, ctx));
+        const titles = new Map<string, unknown>();
+        for (const s of out.signals) {
+          if (s.type === "page") titles.set(s.url, s.value.title);
+        }
+        const items = out.pages
+          .filter((p) => DOCUMENT_KINDS.includes(p.kind) && p.text.trim() !== "")
+          .map((p) => ({ ...p, rank: DOCUMENT_KINDS.indexOf(p.kind) }))
+          .sort((a, b) => a.rank - b.rank || (a.url < b.url ? -1 : a.url > b.url ? 1 : 0))
+          .slice(0, MAX_DOCUMENTS)
+          .map((p) => ({
+            kind: p.kind,
+            url: p.url,
+            title: titles.get(p.url) ?? null,
+            text: p.text.slice(0, DOCUMENT_CHARS),
+          }));
+        const home = out.pages.find((p) => p.kind === "home")?.url ?? input.baseUrl;
+        const url = citableUrl(home, apexOf(input.domain));
+        return { findings: [finding("site.pages", { items }, { url }, nowOf(deps).toISOString())] };
+      }),
+  }),
+);
+
 const subdomainsTool: ToolFactory = needing(
   "enrich.subdomains",
   ["subfinder", "dnsx", "httpx"],
@@ -269,6 +305,8 @@ const statusTool: ToolFactory = (deps) =>
       };
     },
   });
+
+export const siteToolFactories: ToolFactory[] = [sitePagesTool];
 
 export const enrichToolFactories: ToolFactory[] = [
   dnsTool,
