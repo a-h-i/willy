@@ -258,11 +258,15 @@ describe("manual source panel", () => {
 describe("adding many companies at once", () => {
   const KNOWN_ID = "7c3d1e22-9a4b-4f6e-8d21-1b2c3d4e5f66";
 
-  async function openMany(batch: ReturnType<typeof mock>, onAdded?: () => Promise<unknown>) {
+  async function openMany(
+    batch: ReturnType<typeof mock>,
+    onAdded?: () => Promise<unknown>,
+    onUnsavedChange?: (u: boolean) => void,
+  ) {
     await renderPanel(
       mock(async () => reply(201, {})),
       manual(),
-      { batch, onAdded },
+      { batch, onAdded, onUnsavedChange },
     );
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Add many" }));
@@ -362,6 +366,19 @@ describe("adding many companies at once", () => {
     const links = rows.map((r) => within(r).queryByRole("link")?.getAttribute("href"));
     expect(links).toEqual([`/leads/${COMPANY_ID}`, `/leads/${KNOWN_ID}`, undefined, undefined]);
     expect((form.getByLabelText("Domains") as HTMLTextAreaElement).value).toBe("");
+  });
+
+  test("a typed batch reports itself unsaved until it is added", async () => {
+    const batch = mock(async () => reply(200, { results: [], duplicates: 0 }));
+    const onUnsavedChange = mock((_u: boolean) => {});
+    const { form, user } = await openMany(batch, undefined, onUnsavedChange);
+
+    await user.type(form.getByLabelText("Domains"), "acme.io beta.dev");
+    await waitFor(() => expect(onUnsavedChange).toHaveBeenLastCalledWith(true));
+
+    await user.click(form.getByRole("button", { name: "Add 2 companies" }));
+    await waitFor(() => expect(batch).toHaveBeenCalled());
+    await waitFor(() => expect(onUnsavedChange).toHaveBeenLastCalledWith(false));
   });
 
   test("an uploaded CSV fills the list from its domain column", async () => {

@@ -57,7 +57,7 @@ export function ManualBatchForm({
   const [text, setText] = useState("");
   const [results, setResults] = useState<ManualBatchEntry[] | null>(null);
   const problems = useProblems(["entries"]);
-  const { markSaved } = useUnsaved(text, onUnsavedChange);
+  useUnsaved(text, onUnsavedChange);
 
   const entries = splitManualEntries(text);
   const checked = checkManualEntries(entries);
@@ -91,7 +91,6 @@ export function ManualBatchForm({
         if (!body.success) return problems.reject("Could not add the companies.");
         problems.clear();
         setText("");
-        markSaved();
         setResults(body.data.results);
         await onAdded();
       },
