@@ -95,6 +95,31 @@ describe("the run timeline", () => {
     );
   });
 
+  test("an LLM step waits while no live session offers one of its connectors exactly, and is claimed once one does", async () => {
+    const A = "llm:ollama:m:latest";
+    const B = "llm:gemini:m";
+    await app.request(`/pipelines/${pipelineId}/runs`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ entity: company }),
+    });
+    await db.update(jobs).set({ requires: [], requiresAny: [A, B] });
+    await workerApi(app, token, { capabilities: [`${B}:search`] }).sessionId();
+    const [waiting] = await timeline();
+    expect(waiting?.state).toBe("waiting");
+    expect(waiting?.nodes.find((n) => n.nodeId === "a")?.waitReason).toBe(
+      `no worker offers any of ${A}, ${B}`,
+    );
+
+    const api = workerApi(app, token, { capabilities: [B] });
+    await api.sessionId();
+    const [queued] = await timeline();
+    expect(queued?.state).toBe("queued");
+    expect(queued?.nodes.find((n) => n.nodeId === "a")?.waitReason).toBeNull();
+    const [job] = (await (await api.claim(5)).json()) as { connector?: string }[];
+    expect(job?.connector).toBe(B);
+  });
+
   test("runs of another entity are not listed, and a company the API does not have is 404", async () => {
     const other = await insertCompany(db, "other.example");
     expect(await timeline(other)).toEqual([]);

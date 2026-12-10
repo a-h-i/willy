@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { QuotaExhausted } from "@willy/harness";
 import type { Signal } from "@willy/shared";
 import { parseRobots, ruleAllows } from "../src/net/robots";
 import { enrichGithub } from "../src/plugins/enrich/github";
 import { enrichJobs } from "../src/plugins/enrich/jobs";
 import { enrichPages, siteMetaOf } from "../src/plugins/enrich/pages";
 import { STEPS } from "../src/plugins/step-schemas";
-import { QuotaExhausted } from "../src/quota";
 import type { ToolRunner } from "../src/tools/ctx";
 import { ctxOf, html, json, type Reply, router } from "./web-fakes";
 

@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
-import { type Capability, CapabilitySchema, EMBED_MODEL, embedCapability } from "@willy/shared";
-import { type LaneLimits, parseLaneLimits } from "./lanes";
+import type { LaneLimits } from "@willy/harness";
+import { parseLaneLimits } from "./lanes";
 
 export interface TavilyConfig {
   token: string;
@@ -34,7 +34,6 @@ export interface OpenAiConfig {
 export interface WorkerConfig {
   apiUrl: string;
   token: string;
-  capabilities: Capability[];
   lanes: LaneLimits;
   logLevel: string;
   logPretty: boolean;
@@ -43,7 +42,6 @@ export interface WorkerConfig {
   gemini: GeminiConfig | null;
   anthropic: AnthropicConfig | null;
   openai: OpenAiConfig | null;
-  embed: boolean;
   cacheDir: string;
 }
 
@@ -119,14 +117,6 @@ function openaiOf(env: Env): OpenAiConfig | null {
   };
 }
 
-/** `WILLY_WORKER_EMBED`: unset, empty or `0` is off, `1` is on, anything else is refused. */
-function embedOf(env: Env): boolean {
-  const raw = env.WILLY_WORKER_EMBED?.trim() ?? "";
-  if (raw === "" || raw === "0") return false;
-  if (raw === "1") return true;
-  throw new Error("WILLY_WORKER_EMBED must be 0 or 1");
-}
-
 function cacheDirOf(env: Env): string {
   const base = env.XDG_CACHE_HOME?.trim() || `${env.HOME?.trim() || homedir()}/.cache`;
   return `${base}/willy`;
@@ -135,17 +125,9 @@ function cacheDirOf(env: Env): string {
 export function loadConfig(env: Env = process.env): WorkerConfig {
   const token = env.WILLY_WORKER_TOKEN;
   if (!token) throw new Error("WILLY_WORKER_TOKEN is required");
-  const capabilities = (env.WILLY_CAPABILITIES ?? "")
-    .split(",")
-    .map((c) => c.trim())
-    .filter((c) => c !== "")
-    .map((c) => CapabilitySchema.parse(c));
-  const embed = embedOf(env);
-  if (embed) capabilities.push(embedCapability(EMBED_MODEL));
   return {
     apiUrl: (env.WILLY_API_URL ?? "http://127.0.0.1:8787").replace(/\/+$/, ""),
     token,
-    capabilities,
     lanes: parseLaneLimits(env),
     logLevel: env.WILLY_LOG_LEVEL || "info",
     logPretty: env.WILLY_LOG_FORMAT === "pretty",
@@ -154,7 +136,6 @@ export function loadConfig(env: Env = process.env): WorkerConfig {
     gemini: geminiOf(env),
     anthropic: anthropicOf(env),
     openai: openaiOf(env),
-    embed,
     cacheDir: env.WILLY_WORKER_CACHE_DIR?.trim() || cacheDirOf(env),
   };
 }

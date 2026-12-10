@@ -1,8 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { createCooldowns } from "../src/cooldowns";
-import { createLimiter, nextLocalMidnight } from "../src/net/limits";
+import { createCooldowns, createLimiter, nextLocalMidnight, QuotaExhausted } from "@willy/harness";
 import { STEPS } from "../src/plugins/step-schemas";
-import { QuotaExhausted } from "../src/quota";
 import { tavilySearch } from "../src/search/tavily";
 import fixture from "./fixtures/providers/tavily-search.json";
 

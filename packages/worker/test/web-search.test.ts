@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { type CooldownEvent, createCooldowns } from "../src/cooldowns";
+import { type CooldownEvent, createCooldowns, QuotaExhausted } from "@willy/harness";
 import type { SearchProvider } from "../src/plugins/step-schemas";
-import { QuotaExhausted } from "../src/quota";
 import { type Searcher, SearchFault, type SearchOutcome, webSearch } from "../src/search/web";
 
 const T0 = Date.parse("2026-12-04T10:00:00Z");

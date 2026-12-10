@@ -71,7 +71,7 @@ Set these in `.env` too. Each has a default for a stack opened on the same machi
 | `WILLY_COMPOSE_PROJECT`            | `willy`                    | The compose project name                                                                                                        |
 | `WILLY_LOG_LEVEL`, `WILLY_METRICS` | `info`, `0`                | As in [Logs and metrics](operating.md#logs-and-metrics)                                                                         |
 
-The worker passes on these [Worker variables](operating.md#worker-variables): the provider keys (`WILLY_DEEPSEEK_API_TOKEN`, `WILLY_TAVILY_API_TOKEN`, `WILLY_GEMINI_API_TOKEN`, `WILLY_ANTHROPIC_API_TOKEN`, `WILLY_OPENAI_BASE_URL` and `WILLY_OPENAI_API_TOKEN`, `WILLY_GITHUB_TOKEN`), their `_RPM` and `_RPD` limits, `WILLY_WORKER_*_MAX_PARALLEL`, `WILLY_CAPABILITIES` and `WILLY_WORKER_EMBED`. It reaches Ollama on the host at `http://host.docker.internal:11434`; set `WILLY_OLLAMA_URL` to use another. Its embedding model is kept in the `worker-cache` volume.
+The worker passes on these [Worker variables](operating.md#worker-variables): the provider keys (`WILLY_DEEPSEEK_API_TOKEN`, `WILLY_TAVILY_API_TOKEN`, `WILLY_GEMINI_API_TOKEN`, `WILLY_ANTHROPIC_API_TOKEN`, `WILLY_OPENAI_BASE_URL` and `WILLY_OPENAI_API_TOKEN`, `WILLY_GITHUB_TOKEN`), their `_RPM` and `_RPD` limits, `WILLY_WORKER_*_MAX_PARALLEL`. It reaches Ollama on the host at `http://host.docker.internal:11434`; set `WILLY_OLLAMA_URL` to use another.
 
 After changing `WILLY_WEB_ORIGIN`, run `docker compose up -d` again, so `init` rewrites NATS's allowed origin and the bucket's CORS rule, then `docker compose restart nats` so NATS reads it.
 
@@ -96,7 +96,7 @@ Download the new version's compose file (step 1), set `WILLY_VERSION` to the new
 | `db`           | Postgres                                  |
 | `storage`      | Attachments                               |
 | `nats-conf`    | NATS's configuration, rewritten by `init` |
-| `worker-cache` | The worker's embedding model              |
+| `worker-cache` | The worker's cache                        |
 
 `docker compose down -v` removes them all.
 
@@ -109,7 +109,7 @@ On Docker without compose, or on Kubernetes, run the same containers with the sa
 - The web image listens on `8080` and answers `GET /healthz`. It proxies to `api:8787` and `nats:8080`; set `WILLY_API_UPSTREAM` and `WILLY_NATS_WS_UPSTREAM` (`host:port`) to point it elsewhere.
 - `bun packages/api/src/cli/deploy-init.ts --nats-conf <file> --garage-admin <url>` in the API image writes NATS's configuration (from `WILLY_NATS_*_SEED` and `WILLY_WEB_ORIGIN`) and sets the bucket's CORS rule (with `WILLY_S3_ADMIN_TOKEN` and `WILLY_S3_BUCKET`); each flag is optional.
 - With another S3-compatible store, set `WILLY_S3_*` as in [Object storage](operating.md#in-production) and leave out `--garage-admin`.
-- The worker needs `WILLY_API_URL` and `WILLY_WORKER_TOKEN`; it keeps its embedding model in `/var/cache/willy`.
+- The worker needs `WILLY_API_URL` and `WILLY_WORKER_TOKEN`; it keeps its cache in `/var/cache/willy`.
 
 ## Building the images
 

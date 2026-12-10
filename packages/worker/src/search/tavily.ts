@@ -1,8 +1,7 @@
+import type { Cooldowns } from "@willy/harness";
+import { createLimiter, type Limiter, nextLocalMidnight, QuotaExhausted } from "@willy/harness";
 import type { Capability } from "@willy/shared";
-import type { Cooldowns } from "../cooldowns";
-import { createLimiter, type Limiter, nextLocalMidnight } from "../net/limits";
 import type { WebSearchPayload } from "../plugins/step-schemas";
-import { QuotaExhausted } from "../quota";
 import { httpUrl, redacted, retryAfterOf, scoreOf, text } from "./fields";
 import type { Searcher, SearchOutcome } from "./web";
 

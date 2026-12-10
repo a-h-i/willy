@@ -1,8 +1,8 @@
+import type { Cooldowns } from "@willy/harness";
+import { QuotaExhausted } from "@willy/harness";
 import { type Capability, type LeaderRole, truncate } from "@willy/shared";
-import type { Cooldowns } from "../cooldowns";
 import { politeFetch } from "../net/http";
 import type { WikidataLookupResult } from "../plugins/step-schemas";
-import { QuotaExhausted } from "../quota";
 
 const ENDPOINT = "https://query.wikidata.org/sparql";
 const QUOTA: Capability = "job:wikidata_lookup";

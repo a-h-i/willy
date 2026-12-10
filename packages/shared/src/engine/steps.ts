@@ -86,3 +86,14 @@ export const StepJobPayloadSchema = z.object({
   call: StepCallSchema,
 });
 export type StepJobPayload = z.infer<typeof StepJobPayloadSchema>;
+
+/** A JSON Schema compiled to a validator, or why zod cannot compile it. */
+export function compileJsonSchema(
+  schema: JsonSchema,
+): { ok: true; schema: z.ZodType } | { ok: false; error: string } {
+  try {
+    return { ok: true, schema: z.fromJSONSchema(schema as Parameters<typeof z.fromJSONSchema>[0]) };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}

@@ -1,9 +1,9 @@
+import { QuotaExhausted } from "@willy/harness";
 import type { Signal, SignalStrength } from "@willy/shared";
 import { siteOf } from "@willy/shared/site";
 import { z } from "zod";
 import { politeFetch } from "../../net/http";
 import type { FetchCtx } from "../../net/web";
-import { QuotaExhausted } from "../../quota";
 import type { ToolCtx } from "../../tools/ctx";
 import { STEPS } from "../step-schemas";
 import { nameGuesses, stamper } from "./common";

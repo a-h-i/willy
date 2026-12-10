@@ -1,4 +1,4 @@
-import { abortableWait as wait } from "./limits";
+import { abortableWait as wait } from "@willy/harness";
 
 const MIN_SPACING_MS = 1000;
 

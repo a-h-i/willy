@@ -209,6 +209,25 @@ describe("POST /workers/session/{id}/claim", () => {
     expect((await jobRow(db, careers.id)).status).toBe("queued");
   });
 
+  test("a claimed LLM step carries the connector the lease chose", async () => {
+    const { app, db } = await setup();
+    const { token } = await createWorkerToken(db, "loman");
+    const remote = "llm:openai:gpt-5";
+    const session = await identify(app, token, [_MODEL, remote]);
+    const call = {
+      kind: "llm",
+      connectors: [_MODEL, remote],
+      system: "s",
+      prompt: "p",
+      outputSchema: { type: "object" },
+      findingMap: [{ kind: "fact", value: "/v", url: "/u" }],
+    };
+    const runId = "00000000-0000-4000-8000-000000000001";
+    const { id } = await enqueue(db, "step", { runId, nodeId: "n1", call }, { now: T });
+    const got = await claimed(await claim(app, token, session, { want: [_MODEL], with: [remote] }));
+    expect(got).toMatchObject([{ id, type: "step", connector: _MODEL }]);
+  });
+
   test("a job requiring two capabilities no single claim wants or supports stays queued across both claims", async () => {
     const { app, db } = await setup();
     const { token } = await createWorkerToken(db, "loman");

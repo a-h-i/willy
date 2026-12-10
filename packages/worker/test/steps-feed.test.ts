@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { RetryLater } from "@willy/harness";
 import { RobotsCache } from "../src/net/robots";
 import { STEPS } from "../src/plugins/step-schemas";
-import { RetryLater } from "../src/retry";
 import { feedFetch } from "../src/steps/feed-fetch";
 
 const signal = new AbortController().signal;

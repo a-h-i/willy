@@ -1,10 +1,4 @@
-import {
-  type EntityRef,
-  type Finding,
-  type PipelineDoc,
-  type StepResult,
-  toolCapability,
-} from "@willy/shared/engine";
+import type { EntityRef, Finding, PipelineDoc, StepResult } from "@willy/shared/engine";
 import { errorMessage, type Logger, silentLogger } from "@willy/shared/log";
 import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { ZodError } from "zod";
@@ -352,11 +346,7 @@ async function execute(p: Pass, node: DocNode): Promise<NodeState> {
     p.tx,
     "step",
     { runId: run.id, nodeId: node.id, call },
-    {
-      now,
-      idempotencyKey: `step:${run.id}:${node.id}`,
-      requires: call.kind === "tool" ? [toolCapability(call.tool)] : [],
-    },
+    { now, idempotencyKey: `step:${run.id}:${node.id}` },
   );
   await setNode(p, node.id, { state: "queued", jobId: job.id, startedAt: now });
   p.logger.debug({ runId: run.id, nodeId: node.id, jobId: job.id }, "node queued");

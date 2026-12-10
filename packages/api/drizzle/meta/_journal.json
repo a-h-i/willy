@@ -22,6 +22,13 @@
       "when": 1796933492332,
       "tag": "0002_daffy_madame_web",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796933731480,
+      "tag": "0003_living_calypso",
+      "breakpoints": true
     }
   ]
 }

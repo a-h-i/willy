@@ -149,6 +149,9 @@ export const jobs = pgTable(
     type: text("type").notNull(),
     payload: jsonb("payload").notNull(),
     requires: text("requires").array().notNull().default(sql`'{}'::text[]`),
+    requiresAny: text("requires_any").array().notNull().default(sql`'{}'::text[]`),
+    /** The entry of `requires_any` the lease chose. */
+    connector: text("connector"),
     status: text("status").notNull(),
     attempts: integer("attempts").notNull().default(0),
     maxAttempts: integer("max_attempts").notNull(),

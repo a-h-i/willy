@@ -47,4 +47,7 @@ process.on("SIGINT", onSignal);
 process.on("SIGTERM", onSignal);
 
 pool.start();
-watchSources([`${root}packages/worker/src`, `${root}packages/shared/src`], pool.restart);
+watchSources(
+  [`${root}packages/worker/src`, `${root}packages/harness/src`, `${root}packages/shared/src`],
+  pool.restart,
+);
