@@ -1009,10 +1009,12 @@ describe("lanes", () => {
     await w.done;
   });
 
-  test("with deterministic off the other lanes still run their jobs", async () => {
+  test("with deterministic off its tools are not offered and the other lanes still run their jobs", async () => {
     await enqueueStep("t", { message: "p" });
     await enqueueStep("meter", { message: "m" });
+    const api = recording();
     const w = start({
+      fetch: api.doFetch,
       tools: [tool("t"), tool("meter", undefined, "metered_api")],
       lanes: { ...LANE_LIMITS, deterministic: 0 },
     });
@@ -1021,6 +1023,13 @@ describe("lanes", () => {
     w.stop();
     await w.done;
     expect((await listJobs()).find((j) => messageOf(j) === "p")?.status).toBe("queued");
+    const identified = api.of("identify")[0]?.body as {
+      capabilities: string[];
+      tools: { name: string }[];
+    };
+    expect(identified.capabilities).not.toContain("tool:t");
+    expect(identified.capabilities).not.toContain("job:ping");
+    expect(identified.tools.map((t) => t.name)).toEqual(["meter"]);
   });
 
   test("a step whose connectors list the local model first is taken by the local lane even when the remote lane polls", async () => {

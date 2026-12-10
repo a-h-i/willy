@@ -45,9 +45,9 @@ describe("planLanes", () => {
     expect(plan.declared).not.toContain("tool:search");
   });
 
-  test("with deterministic off its capabilities are still declared", () => {
+  test("with deterministic off its capabilities are not declared", () => {
     const plan = planLanes(caps, { ...limits, deterministic: 0 }, toolLanes);
-    expect(plan.declared).toContain("job:ping");
+    expect(plan.declared).not.toContain("job:ping");
     expect(plan.lanes[0]).toEqual({ lane: "deterministic", limit: 0, capabilities: [] });
   });
 });

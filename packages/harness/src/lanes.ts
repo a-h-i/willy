@@ -21,7 +21,7 @@ export interface LanePlan {
   lanes: { lane: LaneName; limit: number; capabilities: string[] }[];
 }
 
-/** Each lane's capabilities (none when the lane is off) and the capabilities declared: those of the enabled lanes and every deterministic one. */
+/** Each lane's capabilities (none when the lane is off) and the capabilities declared: those of the lanes that run. */
 export function planLanes(
   capabilities: string[],
   limits: LaneLimits,
@@ -33,9 +33,7 @@ export function planLanes(
     limit: limits[name],
     capabilities: limits[name] > 0 ? capabilities.filter((c) => lane(c) === name) : [],
   }));
-  const deterministic = capabilities.filter((c) => lane(c) === "deterministic");
-  const running = lanes.filter((l) => l.lane !== "deterministic").flatMap((l) => l.capabilities);
-  return { declared: [...deterministic, ...running], lanes };
+  return { declared: lanes.flatMap((l) => l.capabilities), lanes };
 }
 
 /** A lane's claim: its own capabilities in `want`, every other declared capability in `with`; cooling ones are left out. */
