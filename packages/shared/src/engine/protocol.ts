@@ -101,8 +101,8 @@ export const UnsupportedVersionSchema = z.object({
 export const SESSION_HEADER = "Willy-Session";
 
 export const ClaimRequestSchema = z.object({
-  want: z.array(CapabilitySchema).min(1).max(500),
-  with: z.array(CapabilitySchema).max(500).default([]),
+  want: z.array(CapabilitySchema).min(1).max(1000),
+  with: z.array(CapabilitySchema).max(1000).default([]),
   max: z.number().int().min(1).max(100),
   waitSeconds: z.number().int().min(0).max(30),
 });

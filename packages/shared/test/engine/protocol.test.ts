@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { ENGINE_PROTOCOL_VERSION, IdentifyRequestSchema } from "@willy/shared/engine";
+import {
+  ClaimRequestSchema,
+  ENGINE_PROTOCOL_VERSION,
+  IdentifyRequestSchema,
+} from "@willy/shared/engine";
 
 const tool = (name: string, lane: "deterministic" | "metered_api" = "deterministic") => ({
   name,
@@ -120,5 +124,14 @@ describe("IdentifyRequestSchema v3", () => {
   test("refuses a NUL in the build version and the instance", () => {
     const bad = { ...identify, buildVersion: "0.2\u0000", instance: "box\u0000" };
     expect(issues(bad).map((i) => i.path)).toEqual([["buildVersion"], ["instance"]]);
+  });
+});
+
+describe("ClaimRequestSchema", () => {
+  test("a claim may want and carry as many capabilities as identify declares", () => {
+    const caps = Array.from({ length: 1000 }, (_, i) => `llm:openai:m${i}`);
+    expect(
+      ClaimRequestSchema.safeParse({ want: caps, with: caps, max: 1, waitSeconds: 0 }).success,
+    ).toBe(true);
   });
 });
