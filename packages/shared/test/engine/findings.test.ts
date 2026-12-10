@@ -117,6 +117,13 @@ describe("NewEntitySchema", () => {
     const bad = { ...entity, findings: [finding, { ...finding, source: {} }] };
     expect(issuePaths(NewEntitySchema, bad)).toEqual([["findings", 1, "source", "url"]]);
   });
+
+  test("refuses a finding with a subject: an entity's findings are about that entity", () => {
+    const about = { ...finding, subject: { type: "company" as const, domain: "example.com" } };
+    expect(issuePaths(NewEntitySchema, { ...entity, findings: [about] })).toEqual([
+      ["findings", 0, "subject"],
+    ]);
+  });
 });
 
 describe("StepResultSchema", () => {

@@ -1,7 +1,23 @@
-import type { EntityRef, Finding, JsonValue, StepCall } from "@willy/shared/engine";
+import type { EntityRef, Finding, JsonValue, NewEntity, StepCall } from "@willy/shared/engine";
 
-/** What started a run. */
-export type RunTrigger = { kind: "click"; userId: string };
+/** Where a subscribed run's entity came from: the emitting pipeline, node and run. */
+export interface TriggerSource {
+  pipelineId: string;
+  nodeId: string;
+  runId: string;
+}
+
+/** What a caller starts a run with; a cron or subscription names its trigger node. */
+export type TriggerRequest =
+  | { kind: "click"; userId: string; input?: JsonValue }
+  | { kind: "cron"; nodeId: string }
+  | { kind: "subscribe"; nodeId: string; from: TriggerSource };
+
+/** What started a run, with the trigger node it fired; a click has none in a pipeline without trigger nodes. */
+export type RunTrigger =
+  | { kind: "click"; nodeId?: string; userId: string; input?: JsonValue }
+  | { kind: "cron"; nodeId: string }
+  | { kind: "subscribe"; nodeId: string; from: TriggerSource };
 
 /** The current finding of one kind about an entity. */
 export interface ViewFinding {
@@ -24,19 +40,27 @@ export interface NodeResult {
   findings: Omit<Finding, "subject">[];
 }
 
-/** What a node executor sees: its run, entity, node and lazy reads of the view and upstream results. */
+/** What a node executor sees: its run, the pass's time, entity (none in a run without one), trigger, node and lazy reads of the view and upstream results. */
 export interface NodeContext<C = unknown> {
   run: { id: string; pipelineId: string; versionId: string };
-  entity: EntityRef;
+  now: Date;
+  entity: EntityRef | null;
+  trigger: RunTrigger;
   node: { id: string; type: string; config: C };
-  view(): Promise<EntityView>;
+  view(): Promise<{ entity: EntityRef | null; findings: EntityView["findings"] }>;
   results(): Promise<Record<string, NodeResult>>;
 }
 
-/** Runs an inline node: the out ports it takes and any findings it makes. */
-export type InlineExecutor<C = unknown> = (
-  ctx: NodeContext<C>,
-) => Promise<{ ports: string[]; findings?: Omit<Finding, "subject">[] }>;
+/** An inline node's outcome: the out ports it takes, its findings, the entities it found and the entities it emits. */
+export interface InlineResult {
+  ports: string[];
+  findings?: Omit<Finding, "subject">[];
+  entities?: NewEntity[];
+  emit?: EntityRef[];
+}
+
+/** Runs an inline node. */
+export type InlineExecutor<C = unknown> = (ctx: NodeContext<C>) => Promise<InlineResult>;
 
 /** Builds the call a step node's job makes. */
 export type StepBuilder<C = unknown> = (ctx: NodeContext<C>) => Promise<StepCall>;

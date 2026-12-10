@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { checkManualEntries, csvManualEntries } from "@willy/shared/manual";
+import { checkManualEntries, csvManualRows } from "@willy/shared/manual";
 import { exportCompanies } from "../src/cli/companies-export";
 import type { Db } from "../src/db/client";
 import { companies } from "../src/db/schema";
@@ -36,13 +36,17 @@ describe("exporting companies", () => {
     );
   });
 
-  test("the Manual bulk add's reader takes back every domain", async () => {
+  test("the Manual bulk add's reader takes back every domain with its name", async () => {
     const { csv } = await exportCompanies(db);
-    expect(checkManualEntries(csvManualEntries(csv))).toEqual({
-      entries: ["acme.io", "beta.de", "delta.dev", "gamma.co.uk", "zeta.io"].map((domain) => ({
-        input: domain,
-        domain,
-      })),
+    const named: [string, string][] = [
+      ["acme.io", "Acme, Inc."],
+      ["beta.de", "beta.de"],
+      ["delta.dev", "Delta"],
+      ["gamma.co.uk", "Gamma\nLtd"],
+      ["zeta.io", 'Zeta "Z" Labs'],
+    ];
+    expect(checkManualEntries(csvManualRows(csv))).toEqual({
+      entries: named.map(([domain, name]) => ({ input: domain, domain, name })),
       duplicates: 0,
     });
   });

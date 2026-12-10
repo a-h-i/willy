@@ -6,8 +6,10 @@ import { newSetupCode } from "./auth/setup-code";
 import { loadConfig } from "./config";
 import { createDb } from "./db/client";
 import { users } from "./db/schema";
+import { seedPipelines } from "./engine/seed";
 import { issueRecorder } from "./issues/record";
 import { startRefreshPublisher } from "./live/nats";
+import { PIPELINE_SEEDS } from "./pipelines/seeds";
 import { startScheduler } from "./scheduler";
 import { serveOptions } from "./serve";
 import { seedServices } from "./services/seed";
@@ -26,6 +28,7 @@ await migrate(db, { migrationsFolder: join(import.meta.dir, "../drizzle") });
 
 await seedServices(db);
 await seedSources(db);
+await seedPipelines(db, PIPELINE_SEEDS, { logger });
 const issues = issueRecorder(db, logger);
 const storage = config.storage ? s3Store(config.storage) : null;
 if (!storage) logger.info("object storage not configured");

@@ -1,12 +1,18 @@
 import type { ManualBatchResult, ManualRefusal } from "@willy/shared";
-import { checkManualEntries } from "@willy/shared/manual";
-import { eq, inArray } from "drizzle-orm";
+import { type Logger, silentLogger } from "@willy/shared/log";
+import {
+  checkManualEntries,
+  type ManualBatchItem,
+  type ManualRunInput,
+} from "@willy/shared/manual";
+import { and, eq, inArray, isNotNull } from "drizzle-orm";
+import type { Admitted } from "../companies/admit";
 import type { Db } from "../db/client";
-import { companies, companySources, sourceRuns, sources } from "../db/schema";
+import { companies, companySources, runNodes, runs, sourceRuns, sources } from "../db/schema";
+import { type StartSkip, startRun } from "../engine/run";
+import { seededPipelines } from "../engine/seed";
 import type { Tx } from "../jobs/queue";
-import { ensureLead } from "../leads/lifecycle";
 import { touch } from "../live/touch";
-import { isBlocklisted, readBlocklist } from "./blocklist";
 
 type ManualIssue = ManualRefusal["issues"][number];
 
@@ -14,7 +20,7 @@ export type ManualAddResult =
   | { added: true; runId: string; companyId: string }
   | { added: false; runId: string; issue: ManualIssue };
 
-type Refused = "missing" | "not_manual";
+type Refused = "missing" | "not_manual" | { manualPipeline: string };
 
 const BLOCKLISTED_MESSAGE = "On your domain blocklist.";
 
@@ -43,76 +49,104 @@ async function knownIssues(tx: Tx, domains: string[]): Promise<Map<string, Manua
   );
 }
 
-/** Inserts the domain as a new company of the run with its source link and lead; null when the company already exists. */
-async function insertCompany(
+const SKIPPED: Record<StartSkip, string> = {
+  active_run: "the Manual pipeline is already running",
+  no_trigger: "the Manual pipeline has no click trigger",
+  unknown_pipeline: "the Manual pipeline no longer exists",
+};
+
+/** Thrown inside an add when the Manual pipeline's run does not finish it; the add rolls back. */
+class ManualPipelineError extends Error {}
+
+/** Runs the Manual pipeline over the rows in this transaction and returns what its admission came to; throws unless the run finished. */
+async function runManualPipeline(
   tx: Tx,
-  run: { id: string; sourceId: string },
-  domain: string,
+  rows: ManualRunInput["rows"],
+  userId: string,
   now: Date,
-): Promise<string | null> {
-  const [company] = await tx
-    .insert(companies)
-    .values({ domain, name: domain, firstSeenAt: now, lastSeenAt: now, sourceRunId: run.id })
-    .onConflictDoNothing({ target: companies.domain })
-    .returning({ id: companies.id });
-  if (!company) return null;
-  await tx.insert(companySources).values({
-    companyId: company.id,
-    sourceId: run.sourceId,
-    facts: {},
-    sourceUrl: `https://${domain}`,
-    firstSeenAt: now,
-    seenAt: now,
-  });
-  await ensureLead(tx, company.id, now);
-  return company.id;
+  logger: Logger,
+): Promise<Admitted> {
+  const pipelineId = (await seededPipelines(tx)).manual;
+  if (!pipelineId) throw new ManualPipelineError("the Manual pipeline is not seeded");
+  const input = { rows };
+  const started = await startRun(
+    tx,
+    { pipelineId, entity: null, trigger: { kind: "click", userId, input } },
+    { now, logger },
+  );
+  if (!("runId" in started)) throw new ManualPipelineError(SKIPPED[started.skipped]);
+  const [run] = await tx
+    .select({ state: runs.state, reason: runs.reason })
+    .from(runs)
+    .where(eq(runs.id, started.runId));
+  if (run?.state === "stopped") {
+    throw new ManualPipelineError(`the Manual pipeline stopped: ${run.reason}`);
+  }
+  if (run?.state !== "done") {
+    throw new ManualPipelineError("the Manual pipeline did not finish in the request");
+  }
+  const admitted = await tx
+    .select({ admitted: runNodes.admitted })
+    .from(runNodes)
+    .where(and(eq(runNodes.runId, started.runId), isNotNull(runNodes.admitted)));
+  if (admitted.length === 0) throw new ManualPipelineError("the Manual pipeline admitted nothing");
+  return {
+    created: admitted.flatMap((a) => a.admitted?.created ?? []),
+    blocklisted: admitted.flatMap((a) => a.admitted?.blocklisted ?? []),
+    known: admitted.reduce((n, a) => n + (a.admitted?.known ?? 0), 0),
+  };
 }
 
-/** Runs `add` in a transaction holding the Manual source's row lock; refuses a missing or non-manual source. */
+/** Runs `add` in a transaction holding the Manual source's row lock; refuses a missing or non-manual source, and an add the Manual pipeline did not finish. */
 async function withManualSource<T>(
   db: Db,
   sourceId: string,
   add: (tx: Tx) => Promise<T>,
 ): Promise<T | Refused> {
-  return db.transaction(async (tx) => {
-    const [source] = await tx
-      .select({ kind: sources.kind })
-      .from(sources)
-      .where(eq(sources.id, sourceId))
-      .for("update");
-    if (!source) return "missing";
-    if (source.kind !== "manual") return "not_manual";
-    return add(tx);
-  });
+  try {
+    return await db.transaction(async (tx) => {
+      const [source] = await tx
+        .select({ kind: sources.kind })
+        .from(sources)
+        .where(eq(sources.id, sourceId))
+        .for("update");
+      if (!source) return "missing";
+      if (source.kind !== "manual") return "not_manual";
+      return add(tx);
+    });
+  } catch (err) {
+    if (err instanceof ManualPipelineError) return { manualPipeline: err.message };
+    throw err;
+  }
 }
 
-/** Adds each distinct domain as its own Manual run, refusing blocklisted and known ones. */
+/** Adds the distinct rows through the Manual pipeline and records each as its own Manual run, with the outcome its admission gave. */
 async function addDomains(
   tx: Tx,
   sourceId: string,
-  domains: string[],
+  rows: ManualRunInput["rows"],
   userId: string,
   now: Date,
+  logger: Logger,
 ): Promise<Map<string, ManualAddResult>> {
   const outcomes = new Map<string, ManualAddResult>();
-  if (domains.length === 0) return outcomes;
-  const blocklist = await readBlocklist(tx);
+  if (rows.length === 0) return outcomes;
+  const admitted = await runManualPipeline(tx, rows, userId, now, logger);
+  const created = new Map(admitted.created.map((c) => [c.domain, c.id]));
   const refusals = new Map<string, ManualIssue>();
-  for (const domain of domains) {
-    if (isBlocklisted(domain, blocklist)) {
-      refusals.set(domain, { path: ["domain"], code: "blocklisted", message: BLOCKLISTED_MESSAGE });
-    }
+  for (const domain of admitted.blocklisted) {
+    refusals.set(domain, { path: ["domain"], code: "blocklisted", message: BLOCKLISTED_MESSAGE });
   }
   const known = await knownIssues(
     tx,
-    domains.filter((d) => !refusals.has(d)),
+    rows.map((r) => r.domain).filter((d) => !created.has(d) && !refusals.has(d)),
   );
   for (const [domain, issue] of known) refusals.set(domain, issue);
 
-  const runs = await tx
+  const runRows = await tx
     .insert(sourceRuns)
     .values(
-      domains.map((domain) => {
+      rows.map(({ domain }) => {
         const issue = refusals.get(domain);
         return {
           sourceId,
@@ -122,38 +156,32 @@ async function addDomains(
           found: 1,
           addedBy: userId,
           domain,
-          ...(issue ? { dropped: 1, dropReasons: { [issue.code]: 1 } } : {}),
+          ...(issue ? { dropped: 1, dropReasons: { [issue.code]: 1 } } : { created: 1 }),
         };
       }),
     )
     .returning({ id: sourceRuns.id, domain: sourceRuns.domain });
-  const runIds = new Map(runs.map((r) => [r.domain, r.id]));
 
-  const created: string[] = [];
-  for (const domain of domains) {
-    const runId = runIds.get(domain);
-    if (!runId) throw new Error("manual run insert returned no row");
+  for (const { id: runId, domain } of runRows) {
+    if (domain === null) throw new Error("manual run insert returned no domain");
+    const companyId = created.get(domain);
     const refused = refusals.get(domain);
-    if (refused) {
+    if (companyId) {
+      await tx.update(companies).set({ sourceRunId: runId }).where(eq(companies.id, companyId));
+      await tx.insert(companySources).values({
+        companyId,
+        sourceId,
+        facts: {},
+        sourceUrl: `https://${domain}`,
+        firstSeenAt: now,
+        seenAt: now,
+      });
+      outcomes.set(domain, { added: true, runId, companyId });
+    } else if (refused) {
       outcomes.set(domain, { added: false, runId, issue: refused });
-      continue;
+    } else {
+      throw new Error("a manual add has no outcome");
     }
-    const companyId = await insertCompany(tx, { id: runId, sourceId }, domain, now);
-    if (!companyId) {
-      const raced = (await knownIssues(tx, [domain])).get(domain);
-      if (!raced) throw new Error("company vanished after a conflicting insert");
-      await tx
-        .update(sourceRuns)
-        .set({ dropped: 1, dropReasons: { exists: 1 } })
-        .where(eq(sourceRuns.id, runId));
-      outcomes.set(domain, { added: false, runId, issue: raced });
-      continue;
-    }
-    created.push(runId);
-    outcomes.set(domain, { added: true, runId, companyId });
-  }
-  if (created.length > 0) {
-    await tx.update(sourceRuns).set({ created: 1 }).where(inArray(sourceRuns.id, created));
   }
   touch(tx, { kind: "sources" });
   return outcomes;
@@ -166,26 +194,32 @@ export async function addManualCompany(
   domain: string,
   userId: string,
   now: Date,
+  logger: Logger = silentLogger,
 ): Promise<ManualAddResult | Refused> {
   return withManualSource(db, sourceId, async (tx) => {
-    const outcome = (await addDomains(tx, sourceId, [domain], userId, now)).get(domain);
+    const outcome = (await addDomains(tx, sourceId, [{ domain }], userId, now, logger)).get(domain);
     if (!outcome) throw new Error("manual add gave no outcome");
     return outcome;
   });
 }
 
-/** Adds a batch of typed domains or URLs to the Manual source, each checked like a single add; reports every distinct entry. */
+/** Adds a batch of typed domains or URLs, some with names, to the Manual source, each checked like a single add; reports every distinct entry. */
 export async function addManualBatch(
   db: Db,
   sourceId: string,
-  entries: string[],
+  entries: ManualBatchItem[],
   userId: string,
   now: Date,
+  logger: Logger = silentLogger,
 ): Promise<ManualBatchResult | Refused> {
   const checked = checkManualEntries(entries);
-  const domains = checked.entries.flatMap((e) => ("domain" in e ? [e.domain] : []));
+  const rows = checked.entries.flatMap((e) =>
+    "domain" in e
+      ? [e.name === undefined ? { domain: e.domain } : { domain: e.domain, name: e.name }]
+      : [],
+  );
   return withManualSource(db, sourceId, async (tx) => {
-    const outcomes = await addDomains(tx, sourceId, domains, userId, now);
+    const outcomes = await addDomains(tx, sourceId, rows, userId, now, logger);
     const results = checked.entries.map((entry) => {
       if (!("domain" in entry)) {
         return {

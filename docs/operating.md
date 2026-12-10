@@ -68,6 +68,10 @@ The worker reads these environment variables. Run it from the same version as th
 - A session lives about two minutes past its last heartbeat. A clean stop gives running jobs 30 seconds to finish, releases the rest back to the queue without using an attempt, and closes the session; if a process dies, its jobs return to the queue with an attempt used.
 - System lists only live sessions. Revoking a token ends its sessions at once.
 
+### Scheduler
+
+Every 30 seconds one API instance (the others skip while it holds the lock) returns expired leases to the queue, ends expired worker sessions and starts the runs of due pipeline schedules (`cron` triggers). A schedule whose run cannot start is recorded on System as a `scheduler` issue, and the other schedules still fire.
+
 ## Accounts
 
 - Everyone with an account has equal rights.
@@ -91,8 +95,9 @@ bun run companies:export -- --out companies.csv
 ```
 
 It writes every company as `name,domain` CSV (a header row, RFC 4180 quoting, domain order) in a read-only
-transaction against `DATABASE_URL`, and prints the row count. The Manual source's Add many reads the file back; it
-takes at most 500 domains at once, so a longer file goes in parts (`split -l 500`).
+transaction against `DATABASE_URL`, and prints the row count. The Manual source's Add many reads the file back with
+each company's name; it takes at most 500 domains at once, so a longer file goes in parts (`split -l 500`, keeping the
+header row on each part for the names).
 
 ## Object storage
 

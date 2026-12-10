@@ -3,6 +3,7 @@ import {
   BlocklistSchema,
   CreateSourceSchema,
   ManualBatchResultSchema,
+  ManualPipelineRefusalSchema,
   ManualRefusalSchema,
   SourceViewSchema,
   UpdateSourceSchema,
@@ -42,6 +43,10 @@ const body = <T extends z.ZodType>(schema: T) => ({
   required: true as const,
 });
 const notFound = json("Source not found", ErrorSchema);
+const manualConflict = json(
+  "Only the Manual source takes companies by hand (not_manual), or the Manual pipeline did not finish the add (manual_pipeline)",
+  z.union([ErrorSchema, ManualPipelineRefusalSchema]),
+);
 const nameTaken = json("Name already taken", ErrorSchema);
 
 const listRoute = createRoute({
@@ -96,7 +101,7 @@ const addCompanyRoute = createRoute({
       z.union([InvalidRequestSchema, ManualRefusalSchema]),
     ),
     404: notFound,
-    409: json("Only the Manual source takes companies by hand", ErrorSchema),
+    409: manualConflict,
   },
 });
 
@@ -108,7 +113,7 @@ const addBatchRoute = createRoute({
     200: json("What came of each distinct entry", ManualBatchResultSchema),
     400: invalidRequestResponse,
     404: notFound,
-    409: json("Only the Manual source takes companies by hand", ErrorSchema),
+    409: manualConflict,
   },
 });
 
@@ -172,9 +177,14 @@ export function sourceRoutes(db: Db, now: () => Date = () => new Date()) {
         c.req.valid("json").domain,
         userId,
         now(),
+        c.var.log,
       );
       if (outcome === "missing") return c.json({ error: "not_found" }, 404);
       if (outcome === "not_manual") return c.json({ error: "not_manual" }, 409);
+      if ("manualPipeline" in outcome) {
+        const reason = outcome.manualPipeline;
+        return c.json({ error: "manual_pipeline" as const, reason }, 409);
+      }
       if (!outcome.added) {
         return c.json({ error: "refused" as const, issues: [outcome.issue] }, 400);
       }
@@ -187,9 +197,13 @@ export function sourceRoutes(db: Db, now: () => Date = () => new Date()) {
       const sourceId = c.req.valid("param").id;
       const userId = c.var.user.id;
       const { entries } = c.req.valid("json");
-      const outcome = await addManualBatch(db, sourceId, entries, userId, now());
+      const outcome = await addManualBatch(db, sourceId, entries, userId, now(), c.var.log);
       if (outcome === "missing") return c.json({ error: "not_found" }, 404);
       if (outcome === "not_manual") return c.json({ error: "not_manual" }, 409);
+      if ("manualPipeline" in outcome) {
+        const reason = outcome.manualPipeline;
+        return c.json({ error: "manual_pipeline" as const, reason }, 409);
+      }
       const added = outcome.results.filter((r) => r.outcome === "added").length;
       c.var.log.debug(
         { sourceId, userId, entries: outcome.results.length, added },

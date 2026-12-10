@@ -3,6 +3,8 @@ import { DEFAULT_FILTERS, type ManualBatchResult, type SourceView } from "@willy
 import { and, eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import { companies, companySources, jobs, leads, sourceRuns, sources } from "../src/db/schema";
+import { seedPipelines } from "../src/engine/seed";
+import { PIPELINE_SEEDS } from "../src/pipelines/seeds";
 import { addManualBatch, addManualCompany } from "../src/sources/manual";
 import { seedSources } from "../src/sources/seed";
 import { captureRefresh, heldTransaction, lockWaits, TEST_USER, testApp } from "./helpers";
@@ -86,6 +88,7 @@ beforeEach(async () => {
   ({ app, db, user } = await testApp({ now: () => NOW }));
   userId = user.id;
   await seedSources(db);
+  await seedPipelines(db, PIPELINE_SEEDS);
   const [manual] = await db.select().from(sources).where(eq(sources.kind, "manual"));
   if (!manual) throw new Error("no Manual source");
   manualId = manual.id;
@@ -179,7 +182,9 @@ describe("adding a company to the Manual source", () => {
     await held.done;
     const result = await adding;
 
-    if (typeof result === "string" || result.added) throw new Error("expected a refusal");
+    if (typeof result === "string" || "manualPipeline" in result || result.added) {
+      throw new Error("expected a refusal");
+    }
     expect(result.issue.code).toBe("exists");
     expect(result.issue.message).toBe(`Already found by ${LIST_NAME} on 2026-11-02.`);
     expect(await manualLinks()).toEqual([]);
@@ -195,7 +200,13 @@ describe("adding a company to the Manual source", () => {
       addManualCompany(db, manualId, DOMAIN, userId, NOW),
     ]);
     const outcomes = results.map((r) =>
-      typeof r === "string" ? r : r.added ? "added" : r.issue.code,
+      typeof r === "string"
+        ? r
+        : "manualPipeline" in r
+          ? r.manualPipeline
+          : r.added
+            ? "added"
+            : r.issue.code,
     );
     expect(outcomes.sort()).toEqual(["added", "exists"]);
     expect(await db.select().from(companies)).toHaveLength(1);
@@ -365,7 +376,7 @@ describe("adding many companies to the Manual source at once", () => {
     await held.done;
     const result = await adding;
 
-    if (typeof result === "string") throw new Error("batch refused");
+    if (typeof result === "string" || "manualPipeline" in result) throw new Error("batch refused");
     expect(result.results.map((r) => [r.domain, r.outcome])).toEqual([
       [DOMAIN, "exists"],
       ["beta-co.dev", "added"],

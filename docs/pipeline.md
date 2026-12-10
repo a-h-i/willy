@@ -11,10 +11,11 @@ writes its drafts by hand or with their assistant. Other sources keep their sett
 
 The Manual source is always there and always on: it is never deleted, has no switch or Run now, and never runs on a schedule. Open its row in Settings, Sources for its weight, Add company, Add many and Recent adds.
 
+- Every add runs the Manual pipeline (seeded as "Manual", a `click` then a `manual` node; see [Engine](#engine)) in the same request, and its outcome comes from that run. When the run does not finish there (the pipeline was saved without a click, with a step before the `manual` node, or it stopped), the add is refused with 409 `{ error: "manual_pipeline", reason }` and nothing is added. A pipeline that subscribes to its `manual` node gets a run for each company added.
 - Add company takes one domain, normalised like any source's (a URL such as `https://www.example.com/about` becomes `example.com`).
 - It skips the source filters but not the domain blocklist.
-- It refuses a domain willy already has, saying which source found it and when, with a link to its lead.
-- Add many takes up to 500 domains or URLs at once: pasted one per line or separated by commas, spaces or semicolons, or read from a `.txt` or `.csv` file. From a CSV it takes the column with the most domains or URLs below the first row (the first such column on a tie), else the first column. More than 500 entries, or an entry longer than 2048 characters, is refused.
+- It refuses a domain willy already has, saying which source found it and when, with a link to its lead. A refused add adds nothing to the company.
+- Add many takes up to 500 domains or URLs at once: pasted one per line or separated by commas, spaces or semicolons, or read from a `.txt` or `.csv` file. From a CSV it takes the column with the most domains or URLs below the first row (the first such column on a tie), else the first column, and the company names from a header column called `name` or `company`; a company added with a name keeps it, otherwise it is named by its domain. Editing the list after the upload drops the names. More than 500 entries, or an entry longer than 2048 characters, is refused.
 - Each entry of Add many is normalised and checked like a single add; entries that name the same domain count once. Before sending, it previews how many entries are valid and which are invalid and why. After, it lists each entry's outcome: added, already found (with the source, the date and a link to its lead), on the blocklist, or invalid. One refused entry never stops the rest.
 - Recent adds lists each add, single or from Add many, with who made it and the outcome. An invalid entry is never recorded.
 
@@ -40,17 +41,57 @@ A contact is a person at a company. willy keeps them per lead, and the people on
 
 ## Engine
 
-A pipeline is a graph of nodes joined by edges from an out port to an in port, saved as numbered versions. A run takes one version over one company and keeps that version to its end, so a later save never changes a run in flight. A `branch` node sends the run down its `true` or `false` port by a condition over the company's current findings (`view`, by kind) and the findings of the nodes before it (`results`, by node id). A condition that reads a kind with no finding stops the run at the branch; guard it with `has(view.x)` or `"x" in view`.
+A pipeline is a graph of nodes joined by edges from an out port to an in port, saved as numbered versions. A run takes one version over one company, or over none for a pipeline that finds companies, and keeps that version to its end, so a later save never changes a run in flight. One run of a pipeline is active per company, and one without a company. A `branch` node sends the run down its `true` or `false` port by a condition over the company's current findings (`view`, by kind) and the findings of the nodes before it (`results`, by node id). A condition that reads a kind with no finding stops the run at the branch; guard it with `has(view.x)` or `"x" in view`.
 
-| Route                                    | Does                                                                                                                             |
-| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /pipelines`                         | Every pipeline with its latest version.                                                                                          |
-| `POST /pipelines` `{ name, doc }`        | Creates a pipeline at version 1.                                                                                                 |
-| `GET /pipelines/{id}`                    | The latest graph and the version list; 404 for an unknown pipeline.                                                              |
-| `PUT /pipelines/{id}` `{ name, doc }`    | Saves a new version; 404 for an unknown pipeline.                                                                                |
-| `POST /pipelines/{id}/runs` `{ entity }` | Starts a run on a company: 201 `{ runId }`, 409 `active_run` while one is running on it, 404 for an unknown pipeline or company. |
+| Route                                     | Does                                                                                                                                                                                                                                              |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /pipelines`                          | Every pipeline with its latest version.                                                                                                                                                                                                           |
+| `POST /pipelines` `{ name, doc }`         | Creates a pipeline at version 1.                                                                                                                                                                                                                  |
+| `GET /pipelines/{id}`                     | The latest graph and the version list; 404 for an unknown pipeline.                                                                                                                                                                               |
+| `PUT /pipelines/{id}` `{ name, doc }`     | Saves a new version; 404 for an unknown pipeline.                                                                                                                                                                                                 |
+| `POST /pipelines/{id}/runs` `{ entity? }` | Starts a run by click, on a company or with no `entity` on none: 201 `{ runId }`, 409 `active_run` while one is running on it, 409 `no_click_trigger` when the pipeline has trigger nodes but no `click`, 404 for an unknown pipeline or company. |
 
-A save is refused with `{ error: "invalid_request", issues }`, each issue under `doc`, for an unknown node type, a bad node config (a branch condition that is not true or false, or one that uses `matches()`), an edge to a missing node or port, a duplicate edge or node id, or a cycle.
+### Triggers
+
+A trigger node starts its pipeline's runs. It has no in port and one out port, `out`; a run marks the trigger that started it `done` and every other trigger `skipped`, so only the nodes after the firing trigger run.
+
+| Type        | Config                                                   | Fires                                |
+| ----------- | -------------------------------------------------------- | ------------------------------------ |
+| `click`     | `{}`                                                     | `POST /pipelines/{id}/runs`          |
+| `cron`      | `{ everyMinutes, enabled }`, every 5 to 525600 minutes   | on its interval while enabled        |
+| `subscribe` | `{ outputs: [{ pipelineId, nodeId }] }`, 1 to 50 outputs | an emitting node of another pipeline |
+
+A pipeline without trigger nodes runs every node without an in edge on a click, and only a click starts it. A save keeps an enabled cron's next time while its node and interval are unchanged, and otherwise sets it one interval from the save. When a cron is due, the API's scheduler starts a run without a company and sets its next time one interval from then, also when the run was skipped because one is still running or could not start.
+
+### Output and subscriptions
+
+An `output` node (config `{}`, in port `in`, no out port) emits the run's company: every pipeline with a `subscribe` trigger on that node starts a run on it, in the same transaction, subscribers in pipeline id order. A subscriber already running on the company is skipped. An `output` in a run without a company stops the run. Subscriptions are read when the output fires, so a run on an older version delivers to the subscribers saved now.
+
+A save refuses, with issues under `doc.nodes[i].config.outputs[j]`, a subscription to a pipeline that does not exist, to a node its latest version does not have, to a node that does not emit, or one that closes a cycle: a pipeline may not subscribe to itself or to any pipeline its own output reaches. One active run per company and pipeline does not stop a loop once a pipeline has a step node, so this refusal is what keeps delivery finite.
+
+Delivery runs in the transaction of the event that emitted, so two deliveries nested in one another can deadlock. Postgres aborts one: when a step's result started it, the result is not recorded and the step is retried; when a Manual add started it, the add fails and nothing of it is kept, so it can be repeated.
+
+### Subject findings
+
+A finding is stored on the run's company unless it names a `subject`: a company by `{ type, id }` or by `{ type: "company", domain }`, which must already exist. A subject never creates a company. A finding with no company to land on (an unknown company, a subject that is not a company, or no subject in a run without a company) makes the whole result invalid, and nothing of it is stored.
+
+### Default pipelines
+
+willy seeds its default pipelines at start, once per pipeline: a seeded pipeline is never seeded again or rewritten, even after a person edits it, and a default pipeline added in a later version is created on the next start. A default pipeline whose subscriptions a save would refuse (say, it subscribes to a node a person removed) is logged as an error and tried again at the next start; the other default pipelines are still created. So is one built from a default pipeline that is not seeded yet. If the record of seeded pipelines cannot be read, nothing is seeded and an error is logged. A pipeline seeded earlier keeps its own subscriptions, so a source pipeline added later reaches it only once a person adds it to its `subscribe` node. Today the one default pipeline is "Manual".
+
+### Admission
+
+A source node returns the companies it found as entities, each with its findings; only a source node may return entities, and a source returns no findings outside them (either is an invalid result). Admission takes them in the same transaction:
+
+- Entities naming the same domain count once; a domain on the blocklist is dropped.
+- Unknown domains become companies, at most the node's `maxNew` per result in domain order, named by the entity's name or else the domain, each with its lead in `new`; the rest come back on a later run.
+- Each created or known company gets the entity's findings as evidence, except a finding whose kind's current step finding about it has the same value and URL, so a repeated run does not grow evidence while a changed value is stored. A domain another run creates at the same moment counts as known. The `manual` node stores findings only on the companies it creates.
+- Only the companies created start the runs of the source's subscribers; a known company starts none.
+- The node records what it came to: the companies created, the domains blocklisted and how many were known.
+
+The `manual` node (config `{}`, in port `in`, out port `out`) is a source of at most 500 companies. It reads the click that started its run, `{ rows: [{ domain, name? }] }` with 1 to 500 rows, and returns each row with one `source.manual` finding (`{ addedBy }`, the user who clicked, cited as `https://<domain>`). A run not started by a click, or input of another shape, stops at the node with the reason.
+
+A save is refused with `{ error: "invalid_request", issues }`, each issue under `doc`, for an unknown node type, a bad node config (a branch condition that is not true or false, or one that uses `matches()`), an edge to a missing node or port, a duplicate edge or node id, a cycle, or, in a pipeline with trigger nodes, a node that is not a trigger and has no in edge.
 
 `GET /entities/company/{id}/runs?limit=` lists the company's newest runs (20 unless `limit`, at most 100), newest first, with each node's state, out ports, timings, error and evidence count. A running run reads `waiting` while a queued step's job needs capabilities that no single live worker session offers in full (the node's `waitReason` names it), `queued` while all its jobs wait for a worker that is there, and `running` otherwise. 404 for an unknown company; any entity type but `company` is 400.
 

@@ -397,4 +397,45 @@ describe("adding many companies at once", () => {
       "2 valid",
     );
   });
+  test("a batch the Manual pipeline did not finish shows the reason", async () => {
+    const reason = "the Manual pipeline did not finish in the request";
+    const batch = mock(async () => reply(409, { error: "manual_pipeline", reason }));
+    const { form, user } = await openMany(batch);
+
+    await user.type(form.getByLabelText("Domains"), "acme.io");
+    await user.click(form.getByRole("button", { name: "Add 1 company" }));
+    await waitFor(() =>
+      expect(form.getByRole("alert").textContent).toBe(`Could not add the companies: ${reason}.`),
+    );
+  });
+
+  test("a CSV with a name column sends its names, until the list is edited", async () => {
+    const batch = mock(async () => reply(200, { results: [], duplicates: 0 }));
+    const { form, user } = await openMany(batch);
+    const csv = new File(["Company,Website\nAcme,https://acme.io\n,beta.dev\n"], "leads.csv", {
+      type: "text/csv",
+    });
+    const domains = form.getByLabelText("Domains") as HTMLTextAreaElement;
+
+    await user.upload(form.getByLabelText("Upload a .txt or .csv file"), csv);
+    await waitFor(() => expect(domains.value).toBe("https://acme.io\nbeta.dev"));
+    await user.click(form.getByRole("button", { name: "Add 2 companies" }));
+    await waitFor(() =>
+      expect(batch).toHaveBeenCalledWith({
+        param: { id: SOURCE_ID },
+        json: { entries: [{ input: "https://acme.io", name: "Acme" }, { input: "beta.dev" }] },
+      }),
+    );
+
+    await user.upload(form.getByLabelText("Upload a .txt or .csv file"), csv);
+    await waitFor(() => expect(domains.value).toBe("https://acme.io\nbeta.dev"));
+    await user.type(domains, "{End}{Enter}gamma.de");
+    await user.click(form.getByRole("button", { name: "Add 3 companies" }));
+    await waitFor(() =>
+      expect(batch).toHaveBeenLastCalledWith({
+        param: { id: SOURCE_ID },
+        json: { entries: ["https://acme.io", "beta.dev", "gamma.de"] },
+      }),
+    );
+  });
 });
