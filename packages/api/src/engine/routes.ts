@@ -191,8 +191,11 @@ export function engineRoutes(db: Db, now: () => Date = () => new Date()) {
 
     .openapi(createPipelineRoute, async (c) => {
       const input = c.req.valid("json");
-      const id = await createPipeline(db, input, now());
-      const created = await readPipeline(db, id);
+      const outcome = await createPipeline(db, input, now());
+      if ("issues" in outcome) {
+        return c.json({ error: "invalid_request" as const, issues: outcome.issues }, 400);
+      }
+      const created = await readPipeline(db, outcome.id);
       if (!created) throw new Error("created pipeline not found");
       return c.json(created, 201);
     })
@@ -206,7 +209,11 @@ export function engineRoutes(db: Db, now: () => Date = () => new Date()) {
     .openapi(savePipelineRoute, async (c) => {
       const { id } = c.req.valid("param");
       const input = c.req.valid("json");
-      if (!(await savePipeline(db, id, input, now()))) return c.json({ error: "not_found" }, 404);
+      const outcome = await savePipeline(db, id, input, now());
+      if (outcome === "not_found") return c.json({ error: "not_found" }, 404);
+      if (outcome !== "saved") {
+        return c.json({ error: "invalid_request" as const, issues: outcome.issues }, 400);
+      }
       const saved = await readPipeline(db, id);
       if (!saved) throw new Error("saved pipeline not found");
       return c.json(saved, 200);

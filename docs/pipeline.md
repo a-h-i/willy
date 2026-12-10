@@ -62,6 +62,12 @@ A trigger node starts its pipeline's runs. It has no in port and one out port, `
 
 A pipeline without trigger nodes runs every node without an in edge on a click. A save keeps an enabled cron's next time while its node and interval are unchanged, and otherwise sets it one interval from the save.
 
+### Output and subscriptions
+
+An `output` node (config `{}`, in port `in`, no out port) emits the run's company: every pipeline with a `subscribe` trigger on that node starts a run on it, in the same transaction, subscribers in pipeline id order. A subscriber already running on the company is skipped. An `output` in a run without a company stops the run. Subscriptions are read when the output fires, so a run on an older version delivers to the subscribers saved now. A finding a step returns in a run without a company is an invalid result.
+
+A save refuses, with issues under `doc.nodes[i].config.outputs[j]`, a subscription to a pipeline that does not exist, to a node its latest version does not have, to a node that does not emit, or one that closes a cycle: a pipeline may not subscribe to itself or to any pipeline its own output reaches. One active run per company and pipeline does not stop a loop once a pipeline has a step node, so this refusal is what keeps delivery finite. Two deliveries nested in one another can deadlock; Postgres aborts one, and the step whose result started it is retried.
+
 A save is refused with `{ error: "invalid_request", issues }`, each issue under `doc`, for an unknown node type, a bad node config (a branch condition that is not true or false, or one that uses `matches()`), an edge to a missing node or port, a duplicate edge or node id, or a cycle.
 
 `GET /entities/company/{id}/runs?limit=` lists the company's newest runs (20 unless `limit`, at most 100), newest first, with each node's state, out ports, timings, error and evidence count. A running run reads `waiting` while a queued step's job needs capabilities that no single live worker session offers in full (the node's `waitReason` names it), `queued` while all its jobs wait for a worker that is there, and `running` otherwise. 404 for an unknown company; any entity type but `company` is 400.

@@ -1,5 +1,5 @@
 import type { NodeCount, PipelineDetail, PipelineDoc, PipelineSummary } from "@willy/shared/engine";
-import { and, desc, eq, notInArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import {
   pipelineCrons,
@@ -11,6 +11,17 @@ import {
 } from "../db/schema";
 import type { Tx } from "../jobs/queue";
 import { CronConfigSchema, SubscribeConfigSchema } from "./nodes/triggers";
+import { registeredNode } from "./registry";
+
+/** The advisory lock a save that subscribes takes, so two saves cannot close a cycle together. */
+export const SUBSCRIPTIONS_LOCK_KEY = 7_340_053;
+
+/** A refusal of a saved graph, under its path in the save request. */
+export interface SaveIssue {
+  code: "custom";
+  path: (string | number)[];
+  message: string;
+}
 
 const latest = sql<number>`max(${pipelineVersions.version})`;
 
@@ -55,13 +66,15 @@ export async function readPipeline(db: Db, id: string): Promise<PipelineDetail |
   };
 }
 
-/** Creates a pipeline with its first version. */
+/** Creates a pipeline with its first version, or returns why its subscriptions are refused. */
 export async function createPipeline(
   db: Db,
   input: { name: string; doc: PipelineDoc },
   now: Date,
-): Promise<string> {
+): Promise<{ id: string } | { issues: SaveIssue[] }> {
   return db.transaction(async (tx) => {
+    const issues = await subscriptionIssues(tx, undefined, input.doc);
+    if (issues.length > 0) return { issues };
     const [pipeline] = await tx
       .insert(pipelines)
       .values({ name: input.name, createdAt: now, updatedAt: now })
@@ -71,24 +84,26 @@ export async function createPipeline(
       .insert(pipelineVersions)
       .values({ pipelineId: pipeline.id, version: 1, doc: input.doc, createdAt: now });
     await deriveTriggers(tx, pipeline.id, input.doc, now);
-    return pipeline.id;
+    return { id: pipeline.id };
   });
 }
 
-/** Saves a new version and renames the pipeline; false when it does not exist. */
+/** Saves a new version and renames the pipeline, unless it does not exist or its subscriptions are refused. */
 export async function savePipeline(
   db: Db,
   id: string,
   input: { name: string; doc: PipelineDoc },
   now: Date,
-): Promise<boolean> {
+): Promise<"saved" | "not_found" | { issues: SaveIssue[] }> {
   return db.transaction(async (tx) => {
     const [locked] = await tx
       .select({ id: pipelines.id })
       .from(pipelines)
       .where(eq(pipelines.id, id))
       .for("update");
-    if (!locked) return false;
+    if (!locked) return "not_found";
+    const issues = await subscriptionIssues(tx, id, input.doc);
+    if (issues.length > 0) return { issues };
     const [row] = await tx
       .select({ next: sql<number>`coalesce(max(${pipelineVersions.version}), 0) + 1` })
       .from(pipelineVersions)
@@ -101,8 +116,66 @@ export async function savePipeline(
       .set({ name: input.name, updatedAt: now })
       .where(eq(pipelines.id, id));
     await deriveTriggers(tx, id, input.doc, now);
-    return true;
+    return "saved";
   });
+}
+
+/** Refuses each subscribed output whose pipeline or node is missing, whose node does not emit, or that closes a cycle back to this pipeline. */
+async function subscriptionIssues(
+  tx: Tx,
+  pipelineId: string | undefined,
+  doc: PipelineDoc,
+): Promise<SaveIssue[]> {
+  const outputs = doc.nodes.flatMap((n, i) =>
+    n.type === "subscribe"
+      ? SubscribeConfigSchema.parse(n.config).outputs.map((o, j) => ({
+          ...o,
+          path: ["doc", "nodes", i, "config", "outputs", j],
+        }))
+      : [],
+  );
+  if (outputs.length === 0) return [];
+  if (pipelineId) await tx.execute(sql`SELECT pg_advisory_xact_lock(${SUBSCRIPTIONS_LOCK_KEY})`);
+  const targets = [...new Set(outputs.map((o) => o.pipelineId))];
+  const found = await tx.execute<{
+    pipelineId: string;
+    nodeId: string | null;
+    type: string | null;
+  }>(
+    sql`SELECT v.pipeline_id AS "pipelineId", n->>'id' AS "nodeId", n->>'type' AS "type"
+      FROM (SELECT DISTINCT ON (pipeline_id) pipeline_id, doc FROM ${pipelineVersions}
+        WHERE ${inArray(pipelineVersions.pipelineId, targets)}
+        ORDER BY pipeline_id, version DESC) v
+      LEFT JOIN LATERAL jsonb_array_elements(v.doc->'nodes') n
+        ON ${inArray(sql`n->>'id'`, [...new Set(outputs.map((o) => o.nodeId))])}`,
+  );
+  const typeOf = (o: { pipelineId: string; nodeId: string }) =>
+    found.find((f) => f.pipelineId === o.pipelineId && f.nodeId === o.nodeId)?.type;
+  const reaching = pipelineId ? await reachingBack(tx, pipelineId, targets) : new Set<string>();
+  return outputs.flatMap((o) => {
+    const issue = (message: string): SaveIssue[] => [{ code: "custom", path: o.path, message }];
+    if (!found.some((f) => f.pipelineId === o.pipelineId)) {
+      return issue(`no pipeline ${o.pipelineId}`);
+    }
+    const type = typeOf(o);
+    if (!type) return issue(`pipeline ${o.pipelineId} has no node ${o.nodeId}`);
+    if (!registeredNode(type)?.emits) return issue(`node ${o.nodeId} (${type}) does not emit`);
+    if (reaching.has(o.pipelineId)) return issue(`subscribing to ${o.pipelineId} closes a cycle`);
+    return [];
+  });
+}
+
+/** The targets that are this pipeline or receive its entities through subscriptions, so subscribing to them closes a cycle. */
+async function reachingBack(tx: Tx, pipelineId: string, targets: string[]): Promise<Set<string>> {
+  const rows = await tx.execute<{ id: string }>(
+    sql`WITH RECURSIVE reach(id) AS (
+        SELECT ${pipelineId}::uuid
+        UNION
+        SELECT s.pipeline_id FROM ${pipelineSubscriptions} s JOIN reach r ON s.from_pipeline_id = r.id
+      )
+      SELECT id FROM reach WHERE ${inArray(sql`id`, targets)}`,
+  );
+  return new Set(rows.map((r) => r.id));
 }
 
 /** Replaces the pipeline's crons and subscriptions with its saved graph's; a cron keeps its next time while its interval is unchanged. */

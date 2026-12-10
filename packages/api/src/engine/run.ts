@@ -2,10 +2,17 @@ import type { EntityRef, Finding, PipelineDoc, StepResult } from "@willy/shared/
 import { errorMessage, type Logger, silentLogger } from "@willy/shared/log";
 import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { ZodError } from "zod";
-import { evidence, pipelineVersions, type RunNodeState, runNodes, runs } from "../db/schema";
-import { cancelQueued, enqueue, issuesLine, type Tx } from "../jobs/queue";
+import {
+  evidence,
+  pipelineSubscriptions,
+  pipelineVersions,
+  type RunNodeState,
+  runNodes,
+  runs,
+} from "../db/schema";
+import { cancelQueued, enqueue, InvalidResultError, issuesLine, type Tx } from "../jobs/queue";
 import { registeredNode } from "./registry";
-import type { NodeContext, NodeResult, RunTrigger, TriggerRequest } from "./types";
+import type { InlineResult, NodeContext, NodeResult, RunTrigger, TriggerRequest } from "./types";
 import { currentView } from "./view";
 
 export interface EngineOptions {
@@ -42,6 +49,9 @@ interface NodeState {
   state: RunNodeState;
   ports: string[];
 }
+
+/** What a node's result records: its findings, the entities it found and the entities it emits. */
+type NodeOutput = Pick<InlineResult, "findings" | "entities" | "emit">;
 
 const pass = (tx: Tx, run: ActiveRun, opts: EngineOptions): Pass => ({
   tx,
@@ -160,23 +170,23 @@ export async function advance(
     await stopRun(p, nodeId, event.failed);
     return;
   }
-  const { findings } = event.result;
   const recorded = await guarded(p, nodeId, async (sp) => {
     const docNode = run.doc.nodes.find((n) => n.id === nodeId);
     if (!docNode) throw new Error(`node ${nodeId} is not in the run's version`);
     const registered = registeredNode(docNode.type);
     if (!registered) throw new Error(`node type ${docNode.type} is not registered`);
     const ports = registered.def.outPorts(registered.def.configSchema.parse(docNode.config));
-    await insertFindings(sp, nodeId, findings);
+    const delivered = await record(sp, nodeId, event.result);
     await setNode(sp, nodeId, { state: "done", ports, finishedAt: sp.now });
-    return true;
+    return delivered;
   });
   if (!recorded) return;
   p.logger.debug({ runId, nodeId }, "step done");
+  await deliver(p, nodeId, recorded);
   await settle(p);
 }
 
-/** Runs `act` in a savepoint; a throw rolls it back and stops the run at the node, returning undefined. */
+/** Runs `act` in a savepoint; a throw rolls it back and stops the run at the node, returning undefined, except an invalid result, which is rethrown. */
 async function guarded<T>(
   p: Pass,
   nodeId: string,
@@ -185,6 +195,7 @@ async function guarded<T>(
   try {
     return await p.tx.transaction((tx) => act({ ...p, tx }));
   } catch (err) {
+    if (err instanceof InvalidResultError) throw err;
     await stopRun(p, nodeId, err instanceof ZodError ? issuesLine(err) : errorMessage(err));
     return undefined;
   }
@@ -274,11 +285,66 @@ export async function requeued(
   (opts.logger ?? silentLogger).debug({ runId, jobId }, "requeued job cancelled");
 }
 
-async function insertFindings(p: Pass, nodeId: string, findings: Finding[]): Promise<void> {
+/** Checks a node's result, then stores its findings; returns the entities to deliver to its subscribers. */
+async function record(p: Pass, nodeId: string, result: NodeOutput): Promise<EntityRef[]> {
+  const findings = result.findings ?? [];
+  const { entity } = p.run;
+  if (findings.length > 0 && !entity) {
+    throw new InvalidResultError("a run without an entity has no entity for findings");
+  }
+  if (entity) await insertFindings(p, entity, nodeId, findings);
+  return result.emit ?? [];
+}
+
+/** Starts a run of each subscriber of this node over each entity, subscribers and entities in id order. */
+async function deliver(p: Pass, nodeId: string, refs: EntityRef[]): Promise<void> {
+  if (refs.length === 0) return;
+  const { run } = p;
+  const subscribers = await p.tx
+    .select({ pipelineId: pipelineSubscriptions.pipelineId, nodeId: pipelineSubscriptions.nodeId })
+    .from(pipelineSubscriptions)
+    .where(
+      and(
+        eq(pipelineSubscriptions.fromPipelineId, run.pipelineId),
+        eq(pipelineSubscriptions.fromNodeId, nodeId),
+      ),
+    )
+    .orderBy(pipelineSubscriptions.pipelineId, pipelineSubscriptions.nodeId);
+  if (subscribers.length === 0) return;
+  const entities = [...new Map(refs.map((r) => [`${r.type}:${r.id}`, r])).values()].sort((x, y) =>
+    x.id < y.id ? -1 : x.id > y.id ? 1 : 0,
+  );
+  const from = { pipelineId: run.pipelineId, nodeId, runId: run.id };
+  for (const subscriber of subscribers) {
+    for (const entity of entities) {
+      const trigger = { kind: "subscribe" as const, nodeId: subscriber.nodeId, from };
+      const started = await startRun(
+        p.tx,
+        { pipelineId: subscriber.pipelineId, entity, trigger },
+        { now: p.now, logger: p.logger },
+      );
+      p.logger.debug(
+        {
+          runId: run.id,
+          nodeId,
+          pipelineId: subscriber.pipelineId,
+          entityId: entity.id,
+          started,
+        },
+        "delivered",
+      );
+    }
+  }
+}
+
+async function insertFindings(
+  p: Pass,
+  entity: EntityRef,
+  nodeId: string,
+  findings: Finding[],
+): Promise<void> {
   if (findings.length === 0) return;
   const { run, now } = p;
-  const { entity } = run;
-  if (!entity) throw new Error("a run without an entity stores no findings");
   await p.tx.insert(evidence).values(
     findings.map((f) => ({
       entityType: entity.type,
@@ -341,9 +407,11 @@ async function settle(p: Pass): Promise<void> {
         p.logger.debug({ runId: run.id, nodeId: node.id }, "node skipped");
         continue;
       }
-      const state = await guarded(p, node.id, (sp) => execute(sp, node));
-      if (!state) return;
+      const executed = await guarded(p, node.id, (sp) => execute(sp, node));
+      if (!executed) return;
+      const { emit, ...state } = executed;
       states.set(node.id, state);
+      await deliver(p, node.id, emit);
     }
   }
   const open = [...states.values()].some((s) => s.state === "pending" || s.state === "queued");
@@ -352,8 +420,8 @@ async function settle(p: Pass): Promise<void> {
   p.logger.debug({ runId: run.id }, "run done");
 }
 
-/** Settles a trigger node, runs an inline node or queues a step node's job. */
-async function execute(p: Pass, node: DocNode): Promise<NodeState> {
+/** Settles a trigger node, runs an inline node or queues a step node's job; returns its state and the entities to deliver. */
+async function execute(p: Pass, node: DocNode): Promise<NodeState & { emit: EntityRef[] }> {
   const { run, now } = p;
   const registered = registeredNode(node.type);
   if (!registered) throw new Error(`node type ${node.type} is not registered`);
@@ -361,19 +429,21 @@ async function execute(p: Pass, node: DocNode): Promise<NodeState> {
   if (registered.execution === "trigger") {
     if (node.id !== run.trigger.nodeId) {
       await setNode(p, node.id, { state: "skipped", finishedAt: now });
-      return { state: "skipped", ports: [] };
+      return { state: "skipped", ports: [], emit: [] };
     }
     const ports = registered.def.outPorts(config);
     await setNode(p, node.id, { state: "done", ports, startedAt: now, finishedAt: now });
-    return { state: "done", ports };
+    return { state: "done", ports, emit: [] };
   }
   const ctx = context(p, node, config);
   if (registered.execution === "inline") {
     const out = await registered.run(ctx);
-    await insertFindings(p, node.id, out.findings ?? []);
+    const emit = await record(p, node.id, out).catch((err: unknown) => {
+      throw err instanceof InvalidResultError ? new Error(err.message) : err;
+    });
     await setNode(p, node.id, { state: "done", ports: out.ports, startedAt: now, finishedAt: now });
     p.logger.debug({ runId: run.id, nodeId: node.id }, "node done");
-    return { state: "done", ports: out.ports };
+    return { state: "done", ports: out.ports, emit };
   }
   const call = await registered.build(ctx);
   const job = await enqueue(
@@ -384,7 +454,7 @@ async function execute(p: Pass, node: DocNode): Promise<NodeState> {
   );
   await setNode(p, node.id, { state: "queued", jobId: job.id, startedAt: now });
   p.logger.debug({ runId: run.id, nodeId: node.id, jobId: job.id }, "node queued");
-  return { state: "queued", ports: [] };
+  return { state: "queued", ports: [], emit: [] };
 }
 
 function context(p: Pass, node: DocNode, config: unknown): NodeContext {
