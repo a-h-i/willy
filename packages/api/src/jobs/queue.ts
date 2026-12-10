@@ -5,7 +5,9 @@ import {
   jobDefinition,
 } from "@willy/shared";
 import type { ClaimedJob } from "@willy/shared/engine";
+import { errorMessage, type Logger, silentLogger } from "@willy/shared/log";
 import { and, asc, desc, eq, gt, inArray, lte, type SQL, sql } from "drizzle-orm";
+import type { z } from "zod";
 import type { Db } from "../db/client";
 import { jobs, workerSessions, workers } from "../db/schema";
 import { touch } from "../live/touch";
@@ -24,12 +26,41 @@ export interface CompletedJob {
   sessionId: string | null;
 }
 
-/** A job attempt that ended without a result; `failed` when the job will not be retried. */
+/** A job attempt that ended without a result; `failed` when the job will not be retried, `handlerError` when its failure handler threw. */
 export interface EndedAttempt {
   id: string;
   type: string;
   failed: boolean;
   error: string;
+  handlerError?: string;
+}
+
+/** A job whose attempt ended without a result, as its failure handler sees it; `failed` when it will not be retried. */
+export interface EndedJob {
+  id: string;
+  type: string;
+  payload: unknown;
+  failed: boolean;
+  error: string;
+}
+
+/** Reacts to an attempt that ended without a result inside the transaction that ended it. */
+export type FailureHandler = (tx: Tx, job: EndedJob, now: Date, logger: Logger) => Promise<void>;
+
+/** Thrown by a failure handler to record its error on the attempt while keeping the handler's writes. */
+export class KeepWritesError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "KeepWritesError";
+  }
+}
+
+/** Thrown by an applier to refuse a result: the attempt ends as for a result failing the job's schema. */
+export class InvalidResultError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "InvalidResultError";
+  }
 }
 
 /** Seconds a claim or heartbeat leases a job for. */
@@ -39,14 +70,26 @@ export interface Clock {
   now?: Date;
 }
 
-/** Clock plus an optional guard: only the session with this id may act on the lease. */
-export interface LeaseGuard extends Clock {
+/** Clock plus the logger failure handlers write to. */
+export interface Ending extends Clock {
+  logger?: Logger;
+}
+
+/** Ending plus an optional guard: only the session with this id may act on the lease. */
+export interface LeaseGuard extends Ending {
   sessionId?: string;
 }
 
 /** The session a claim leases for. */
 export interface ClaimingSession {
   id: string;
+}
+
+/** A schema error as one line: `path: message`, issues joined by `; `. */
+export function issuesLine(error: z.ZodError): string {
+  return error.issues
+    .map(({ path, message }) => (path.length > 0 ? `${path.join(".")}: ${message}` : message))
+    .join("; ");
 }
 
 /** Thrown when a job type is unknown or its payload does not match the job's schema. */
@@ -112,23 +155,79 @@ function endAttempt(error: string, now: Date, retryAt?: Date, final = false) {
   };
 }
 
-/** The ended attempt as an update's returning columns. */
+/** The ended attempt and its payload as an update's returning columns. */
 const endedAttempt = {
   id: jobs.id,
   type: jobs.type,
   failed: sql<boolean>`${jobs.status} = 'failed'`,
   error: sql<string>`${jobs.lastError}`,
+  payload: jobs.payload,
 };
+
+type EndedRow = EndedAttempt & { payload: unknown };
+
+const failureHandlers = new Map<string, FailureHandler>();
+
+/** Registers the handler run for each attempt of this job type that ends without a result; throws when one is registered. */
+export function onJobFailed(type: string, handler: FailureHandler): void {
+  if (failureHandlers.has(type)) throw new Error(`failure handler for ${type} already registered`);
+  failureHandlers.set(type, handler);
+}
+
+const runIdOf = (payload: unknown): string => {
+  const runId = (payload as { runId?: unknown } | null)?.runId;
+  return typeof runId === "string" ? runId : "";
+};
+
+/** Runs the failure handler of each ended attempt, in run id order, each in its own savepoint; a handler's error rides on its attempt and rolls back its writes unless it is a `KeepWritesError`. */
+async function handleFailures(
+  tx: Tx,
+  rows: EndedRow[],
+  now: Date,
+  logger: Logger,
+): Promise<EndedAttempt[]> {
+  const handled = rows
+    .flatMap((row) => {
+      const handler = failureHandlers.get(row.type);
+      return handler ? [{ row, handler, key: runIdOf(row.payload) }] : [];
+    })
+    .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  const errors = new Map<string, string>();
+  for (const { row, handler } of handled) {
+    const { id, type, payload, failed, error } = row;
+    try {
+      await tx.transaction(async (sp) => {
+        try {
+          await handler(sp, { id, type, payload, failed, error }, now, logger);
+        } catch (err) {
+          if (!(err instanceof KeepWritesError)) throw err;
+          errors.set(id, err.message);
+        }
+      });
+    } catch (err) {
+      errors.set(id, errorMessage(err));
+    }
+  }
+  return rows.map(({ payload: _, ...attempt }) => {
+    const handlerError = errors.get(attempt.id);
+    return handlerError === undefined ? attempt : { ...attempt, handlerError };
+  });
+}
 
 /** Records that jobs changed: the workers page shows what each worker holds. */
 function touchJobs(db: DbOrTx): void {
   touch(db, { kind: "workers" });
 }
 
-/** The ended attempts of rows returned with `endedAttempt`, their jobs' topics touched. */
-function endedAttempts(db: DbOrTx, rows: EndedAttempt[]): EndedAttempt[] {
-  if (rows.length > 0) touchJobs(db);
-  return rows;
+/** The ended attempts of rows returned with `endedAttempt`, their failure handlers run and their jobs' topics touched. */
+async function endedAttempts(
+  tx: Tx,
+  rows: EndedRow[],
+  now: Date,
+  logger: Logger = silentLogger,
+): Promise<EndedAttempt[]> {
+  if (rows.length > 0) touchJobs(tx);
+  return handleFailures(tx, rows, now, logger);
 }
 
 export interface EnqueueOptions extends Clock {
@@ -143,7 +242,7 @@ export interface EnqueueOptions extends Clock {
 
 function requiresOf(def: JobDefinition<unknown, unknown>, extra: Capability[]): Capability[] {
   const parsed = CapabilitySchema.array().safeParse(extra);
-  if (!parsed.success) throw new JobValidationError(parsed.error.message);
+  if (!parsed.success) throw new JobValidationError(issuesLine(parsed.error));
   return [...new Set([...def.requires, ...parsed.data])];
 }
 
@@ -151,7 +250,7 @@ function requiresOf(def: JobDefinition<unknown, unknown>, extra: Capability[]): 
 function newJob(type: string, payload: unknown, opts: EnqueueOptions) {
   const def = definitionOf(type);
   const parsed = def.payload.safeParse(payload);
-  if (!parsed.success) throw new JobValidationError(parsed.error.message);
+  if (!parsed.success) throw new JobValidationError(issuesLine(parsed.error));
   const requires = requiresOf(def, opts.requires ?? []);
   const priority = opts.priority ?? 0;
   if (!Number.isInteger(priority) || Math.abs(priority) > MAX_PRIORITY) {
@@ -336,13 +435,18 @@ export async function complete(
         .where(eq(jobs.id, id))
         .returning(endedAttempt);
       if (!ended) throw new Error(`job ${id} vanished while locked`);
-      return { invalid: endedAttempts(tx, [ended])[0] as EndedAttempt };
+      return { invalid: (await endedAttempts(tx, [ended], now, opts.logger))[0] as EndedAttempt };
     };
     const def = definitionOf(job.type);
     const parsed = def.result.safeParse(stripNul(result));
-    if (!parsed.success) return invalid(parsed.error.message);
+    if (!parsed.success) return invalid(issuesLine(parsed.error));
     const stored = parsed.data;
-    await apply(tx, { ...job, result: stored }, now);
+    try {
+      await tx.transaction((sp) => apply(sp, { ...job, result: stored }, now));
+    } catch (err) {
+      if (err instanceof InvalidResultError) return invalid(err.message);
+      throw err;
+    }
     await tx
       .update(jobs)
       .set({
@@ -359,6 +463,7 @@ export async function complete(
   });
 }
 
+/** Ends the held attempt as failed: requeued while attempts remain and it is not final, else failed for good. */
 export async function fail(
   db: DbOrTx,
   id: string,
@@ -367,12 +472,16 @@ export async function fail(
   opts: LeaseGuard & { retryAt?: Date; final?: boolean } = {},
 ): Promise<EndedAttempt | "lost"> {
   const now = opts.now ?? new Date();
-  const [ended] = await db
-    .update(jobs)
-    .set(endAttempt(error, now, opts.retryAt, opts.final))
-    .where(leaseHeld(id, leaseToken, now, opts.sessionId))
-    .returning(endedAttempt);
-  return ended ? (endedAttempts(db, [ended])[0] as EndedAttempt) : "lost";
+  return db.transaction(async (tx) => {
+    const [ended] = await tx
+      .update(jobs)
+      .set(endAttempt(error, now, opts.retryAt, opts.final))
+      .where(leaseHeld(id, leaseToken, now, opts.sessionId))
+      .returning(endedAttempt);
+    return ended
+      ? ((await endedAttempts(tx, [ended], now, opts.logger))[0] as EndedAttempt)
+      : "lost";
+  });
 }
 
 /** Seconds a released job waits before it is claimable again. */
@@ -407,17 +516,39 @@ export async function release(
 }
 
 /** Ends the attempt of every leased job whose lease expired, skipping rows a completion holds. */
-export async function reapExpired(db: DbOrTx, opts: Clock = {}): Promise<EndedAttempt[]> {
+export async function reapExpired(db: DbOrTx, opts: Ending = {}): Promise<EndedAttempt[]> {
   const now = opts.now ?? new Date();
-  const expired = db
-    .select({ id: jobs.id })
-    .from(jobs)
-    .where(and(eq(jobs.status, "leased"), lte(jobs.leaseExpiresAt, now)))
-    .for("update", { skipLocked: true });
-  const rows = await db
+  return db.transaction(async (tx) => {
+    const expired = tx
+      .select({ id: jobs.id })
+      .from(jobs)
+      .where(and(eq(jobs.status, "leased"), lte(jobs.leaseExpiresAt, now)))
+      .for("update", { skipLocked: true });
+    const rows = await tx
+      .update(jobs)
+      .set(endAttempt(LEASE_EXPIRED, now))
+      .where(
+        and(inArray(jobs.id, expired), eq(jobs.status, "leased"), lte(jobs.leaseExpiresAt, now)),
+      )
+      .returning(endedAttempt);
+    return endedAttempts(tx, rows, now, opts.logger);
+  });
+}
+
+/** Fails these jobs for good while they are queued, with no failure handler; returns the ids it failed. */
+export async function cancelQueued(
+  tx: Tx,
+  jobIds: string[],
+  reason: string,
+  opts: Clock = {},
+): Promise<string[]> {
+  if (jobIds.length === 0) return [];
+  const now = opts.now ?? new Date();
+  const rows = await tx
     .update(jobs)
-    .set(endAttempt(LEASE_EXPIRED, now))
-    .where(and(inArray(jobs.id, expired), eq(jobs.status, "leased"), lte(jobs.leaseExpiresAt, now)))
-    .returning(endedAttempt);
-  return endedAttempts(db, rows);
+    .set({ status: "failed", lastError: reason, updatedAt: now })
+    .where(and(inArray(jobs.id, jobIds), eq(jobs.status, "queued")))
+    .returning({ id: jobs.id });
+  if (rows.length > 0) touchJobs(tx);
+  return rows.map((row) => row.id);
 }

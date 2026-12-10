@@ -208,7 +208,7 @@ export function sessionRoutes(
         if (typeof (await findSession(db, worker.id, session.id, now())) === "string") {
           return c.json([], 200);
         }
-        await recordExpiredLeases(issues, await reapExpired(db, { now: now() }));
+        await recordExpiredLeases(issues, await reapExpired(db, { now: now(), logger: c.var.log }));
         const jobs = await claimLeases(db, session, want, with_, max, leaseSeconds, {
           now: now(),
         });
