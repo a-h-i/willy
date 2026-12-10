@@ -118,7 +118,7 @@ export function ServiceFields({
             {state.priorityWeight}
           </ReadField>
           <ReadField label="Active">
-            {state.active ? "Yes, new leads are fitted against it" : "No"}
+            {state.active ? "Yes" : "No"}
           </ReadField>
         </FieldGrid>
       </>
@@ -187,7 +187,7 @@ export function ServiceFields({
         </Field>
         {existing && (
           <ReadField label="Active">
-            {state.active ? "Yes, new leads are fitted against it" : "No"}
+            {state.active ? "Yes" : "No"}
           </ReadField>
         )}
       </FieldGrid>
