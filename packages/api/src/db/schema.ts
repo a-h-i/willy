@@ -1,5 +1,4 @@
 import type {
-  BasePrompt,
   CandidateFacts,
   ContactRole,
   ContactUrl,
@@ -130,7 +129,6 @@ export const workerSessions = pgTable(
     instance: text("instance").notNull(),
     capabilities: text("capabilities").array().notNull(),
     lanes: jsonb("lanes").$type<SessionLane[]>().notNull(),
-    prompts: jsonb("prompts").$type<BasePrompt[]>().notNull(),
     createdAt: timestamptz("created_at").notNull(),
     lastHeartbeatAt: timestamptz("last_heartbeat_at").notNull(),
     expiresAt: timestamptz("expires_at").notNull(),

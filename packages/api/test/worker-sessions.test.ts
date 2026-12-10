@@ -4,7 +4,7 @@ import type { Db } from "../src/db/client";
 import { workerSessions, workers } from "../src/db/schema";
 import { closeSession, endSessionsOf, findSession, openSession } from "../src/workers/sessions";
 import { authenticateWorker, createWorkerToken } from "../src/workers/tokens";
-import { heldTransaction, IDENTIFY, lockWaits, PROMPT, testApp } from "./helpers";
+import { declarationFor, heldTransaction, IDENTIFY, lockWaits, testApp } from "./helpers";
 
 const T = new Date("2026-06-01T12:00:00.000Z");
 const later = (ms: number) => new Date(T.getTime() + ms);
@@ -64,7 +64,7 @@ describe("POST /workers/session", () => {
     const body = (await res.json()) as Record<string, unknown>;
     expect(body).toEqual({
       sessionId: expect.stringMatching(UUID),
-      protocolVersion: 2,
+      protocolVersion: 3,
       heartbeatSeconds: 30,
       leaseSeconds: 120,
       expiresAt: later(120_000).toISOString(),
@@ -73,12 +73,11 @@ describe("POST /workers/session", () => {
     expect(row).toEqual(
       expect.objectContaining({
         id: body.sessionId as string,
-        protocolVersion: 2,
+        protocolVersion: 3,
         instance: IDENTIFY.instance,
         buildVersion: IDENTIFY.buildVersion,
         capabilities: IDENTIFY.capabilities,
         lanes: IDENTIFY.lanes,
-        prompts: IDENTIFY.prompts,
         createdAt: T,
         lastHeartbeatAt: T,
         expiresAt: later(120_000),
@@ -100,12 +99,33 @@ describe("POST /workers/session", () => {
     expect(live.map((s) => s.id).sort()).toEqual([first, second].sort());
   });
 
-  test("identify with protocol 1 is 426 with supported [2], even when the rest of the body is wrong", async () => {
+  test("identify with protocol 2 is 426 with supported [3]", async () => {
+    const { app, db } = await setup();
+    const { id, token } = await createWorkerToken(db, "loman");
+    const res = await identify(app, token, { ...IDENTIFY, protocolVersion: 2, prompts: [] });
+    expect(res.status).toBe(426);
+    expect(await res.json()).toEqual({ error: "unsupported_version", supported: [3] });
+    expect(await sessionsOf(db, id)).toEqual([]);
+  });
+
+  test("a tool capability without a declaration is 400 at its path", async () => {
+    const { app, db } = await setup();
+    const { id, token } = await createWorkerToken(db, "loman");
+    const body = { ...IDENTIFY, capabilities: ["job:ping", "tool:x"], lanes: [], tools: [] };
+    const res = await identify(app, token, body);
+    expect(res.status).toBe(400);
+    expect(JSON.stringify(await res.json())).toContain("no tool declaration");
+    expect(await sessionsOf(db, id)).toEqual([]);
+    const declared = { ...body, tools: [declarationFor("tool:x")] };
+    expect((await identify(app, token, declared)).status).toBe(201);
+  });
+
+  test("identify with protocol 1 is 426 with supported [3], even when the rest of the body is wrong", async () => {
     const { app, db } = await setup();
     const { id, token } = await createWorkerToken(db, "loman");
     const res = await identify(app, token, { protocolVersion: 1, junk: true });
     expect(res.status).toBe(426);
-    expect(await res.json()).toEqual({ error: "unsupported_version", supported: [2] });
+    expect(await res.json()).toEqual({ error: "unsupported_version", supported: [3] });
     expect(await sessionsOf(db, id)).toEqual([]);
   });
 
@@ -126,10 +146,6 @@ describe("POST /workers/session", () => {
       "two lanes of one name": {
         ...IDENTIFY,
         lanes: [deterministic, { ...localLlm, lane: "deterministic" }],
-      },
-      "two prompts of one task": {
-        ...IDENTIFY,
-        prompts: [PROMPT, { ...PROMPT, version: "greet-v2" }],
       },
       "an instance holding a NUL": { ...IDENTIFY, instance: "box\u0000:1" },
       "501 capabilities": {
@@ -304,7 +320,6 @@ describe("findSession", () => {
       workerId: a.id,
       instance: IDENTIFY.instance,
       capabilities: IDENTIFY.capabilities,
-      prompts: IDENTIFY.prompts,
     });
     expect(await findSession(db, a.id, live, later(120_000))).toBe("expired");
     expect(await findSession(db, a.id, closed, T)).toBe("expired");

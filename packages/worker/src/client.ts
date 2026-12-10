@@ -1,6 +1,5 @@
 import type { AppType } from "@willy/api/app";
 import {
-  type IdentifyRequest,
   type RobotsEntry,
   RobotsLookupResponseSchema,
   type RobotsStoreRequest,
@@ -11,6 +10,7 @@ import {
   type ClaimRequestSchema,
   type HeartbeatResponse,
   HeartbeatResponseSchema,
+  type IdentifyRequest,
   type IdentifyResponse,
   IdentifyResponseSchema,
   SESSION_HEADER,

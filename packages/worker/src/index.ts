@@ -101,7 +101,6 @@ const outcome = await runWorker(config, {
   signal: ctl.signal,
   handlers: steps,
   extraCapabilities: [
-    ...tools.capabilities,
     ...llm.capabilities,
     ...stepCapabilities({ ...config, llm: llm.capabilities }),
   ],

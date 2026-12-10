@@ -5,7 +5,11 @@ import { FindingSchema, JsonValueSchema } from "./findings";
 import { NodeIdSchema } from "./pipeline";
 
 /** A JSON Schema document, as an object; its own rules are checked where it is compiled. */
-export const JsonSchemaSchema = JsonValueSchema.pipe(z.record(z.string(), z.json()));
+// The meta keeps OpenAPI generation from walking the recursive JSON type.
+export const JsonSchemaSchema = JsonValueSchema.pipe(z.record(z.string(), z.json())).meta({
+  type: "object",
+  additionalProperties: true,
+});
 export type JsonSchema = z.infer<typeof JsonSchemaSchema>;
 
 const ToolNameSchema = z

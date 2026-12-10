@@ -1,5 +1,5 @@
-import { type BasePrompt, type Capability, WORKER_PROTOCOL_VERSION } from "@willy/shared";
-import type { ClaimedJob, WorkerReport } from "@willy/shared/engine";
+import type { Capability } from "@willy/shared";
+import { type ClaimedJob, ENGINE_PROTOCOL_VERSION, type WorkerReport } from "@willy/shared/engine";
 import { type Logger, silentLogger } from "@willy/shared/log";
 import {
   ApiClient,
@@ -28,8 +28,6 @@ export interface RunOptions {
   now?: () => number;
   logger?: Logger;
   extraCapabilities?: string[];
-  /** Base prompts sent when identifying. */
-  prompts?: BasePrompt[];
   /** Capabilities left out of claims while their quota cools. */
   cooldowns?: Cooldowns;
   /** Reports sent once the first session is open. */
@@ -110,12 +108,12 @@ export async function runWorker(
   const host = createSessionHost(
     client,
     () => ({
-      protocolVersion: WORKER_PROTOCOL_VERSION,
+      protocolVersion: ENGINE_PROTOCOL_VERSION,
       buildVersion: opts.buildVersion ?? "dev",
       instance: opts.instance ?? "worker",
       capabilities: plan.declared,
       lanes: plan.lanes,
-      prompts: opts.prompts ?? [],
+      tools: [],
     }),
     {
       log,

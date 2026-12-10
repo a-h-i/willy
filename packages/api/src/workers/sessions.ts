@@ -1,4 +1,5 @@
-import type { BasePrompt, Capability, IdentifyRequest } from "@willy/shared";
+import type { Capability } from "@willy/shared";
+import type { IdentifyRequest } from "@willy/shared/engine";
 import { and, eq, isNull, sql, TransactionRollbackError } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../db/client";
@@ -23,7 +24,6 @@ export interface LiveSession {
   workerId: string;
   instance: string;
   capabilities: Capability[];
-  prompts: BasePrompt[];
 }
 
 /** When a session heartbeated at `now` expires. */
@@ -59,7 +59,6 @@ export async function openSession(
         instance: identify.instance,
         capabilities: identify.capabilities,
         lanes: identify.lanes,
-        prompts: identify.prompts,
         createdAt: now,
         lastHeartbeatAt: now,
         expiresAt,
@@ -85,7 +84,6 @@ export async function findSession(
       workerId: workerSessions.workerId,
       instance: workerSessions.instance,
       capabilities: workerSessions.capabilities,
-      prompts: workerSessions.prompts,
       live: sql<boolean>`${liveSession(now)}`,
     })
     .from(workerSessions)

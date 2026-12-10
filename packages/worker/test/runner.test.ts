@@ -298,7 +298,7 @@ describe("worker runtime", () => {
     expect(job).toMatchObject({ status: "failed", attempts: 1 });
   });
 
-  test("the worker identifies with protocol 2 and reports no prompts", async () => {
+  test("the worker identifies with protocol 3 and no tool declarations", async () => {
     await enqueue(db, "ping", { message: "p" });
     const api = recording();
     const w = start(
@@ -318,9 +318,9 @@ describe("worker runtime", () => {
     expect(row).toMatchObject({
       instance: "loman-host:4242",
       buildVersion: "0.9.1-salesman",
-      protocolVersion: 2,
-      prompts: [],
+      protocolVersion: 3,
     });
+    expect(api.of("identify")[0]?.body).toMatchObject({ protocolVersion: 3, tools: [] });
     expect(row?.capabilities).toEqual(expect.arrayContaining(capabilities));
     expect(row?.lanes).toEqual([
       { lane: "deterministic", limit: 3, capabilities: row?.capabilities ?? [] },
@@ -882,7 +882,7 @@ function fakeApi(queue: FakeJob[]) {
       return Response.json(
         {
           sessionId,
-          protocolVersion: 2,
+          protocolVersion: 3,
           heartbeatSeconds: 30,
           leaseSeconds: 120,
           expiresAt: new Date(Date.now() + 120_000).toISOString(),
