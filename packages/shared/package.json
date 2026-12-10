@@ -9,7 +9,8 @@
     ".": "./src/index.ts",
     "./site": "./src/site.ts",
     "./manual": "./src/manual.ts",
-    "./log": "./src/log.ts"
+    "./log": "./src/log.ts",
+    "./engine": "./src/engine/index.ts"
   },
   "scripts": {
     "test": "bun test",
