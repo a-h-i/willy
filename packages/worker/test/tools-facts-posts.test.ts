@@ -143,7 +143,10 @@ describe("web.search", () => {
   });
 
   test("a finding the schema refuses is dropped and counted, not the whole result", async () => {
-    const odd = { ...tavily, results: [{ ...tavily.results[0], url: `https://x.example/${"a".repeat(2100)}` }] };
+    const odd = {
+      ...tavily,
+      results: [{ ...tavily.results[0], url: `https://x.example/${"a".repeat(2100)}` }],
+    };
     const before = logs.length;
     const out = await call("web.search", query, {
       config: searchConfig,

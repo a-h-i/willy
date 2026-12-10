@@ -192,6 +192,9 @@ const subscribe = (outputs: { slug: string; nodeId: string }[], idOf: IdOf) => (
 const DOMAIN = "entity.domain";
 const NAME = "entity.name";
 const LINKS = (key: string) => `"site.links" in view ? view["site.links"].${key} : []`;
+const FOUND = (node: string, kind: string) =>
+  `results["${node}"].findings.filter(f, f.kind == "${kind}")`;
+const PAGE_LINKS = (key: string) => `${FOUND("pages", "site.links")}[0].value.${key}`;
 
 /** Runs on every company a source or the Manual pipeline emits: DNS and the site, then the pages and what they point to. */
 const enrich: PipelineSeed = {
@@ -208,13 +211,13 @@ const enrich: PipelineSeed = {
       {
         id: "site",
         type: "branch",
-        config: { condition: '"site.final_url" in view' },
+        config: { condition: `size(${FOUND("http", "site.final_url")}) > 0` },
         position: at(480, 120),
       },
       tool(
         "pages",
         "enrich.pages",
-        { domain: DOMAIN, baseUrl: 'view["site.final_url"]' },
+        { domain: DOMAIN, baseUrl: `${FOUND("http", "site.final_url")}[0].value` },
         720,
         120,
       ),
@@ -222,18 +225,18 @@ const enrich: PipelineSeed = {
       tool(
         "jobs",
         "enrich.jobs",
-        { domain: DOMAIN, name: NAME, careersLinks: LINKS("careers") },
+        { domain: DOMAIN, name: NAME, careersLinks: PAGE_LINKS("careers") },
         960,
         120,
       ),
       tool(
         "status",
         "enrich.status",
-        { domain: DOMAIN, name: NAME, statusLinks: LINKS("status") },
+        { domain: DOMAIN, name: NAME, statusLinks: PAGE_LINKS("status") },
         960,
         240,
       ),
-      tool("wikidata", "facts.wikidata", { domain: DOMAIN }, 960, 360),
+      tool("wikidata", "facts.wikidata", { domain: DOMAIN }, 240, 240),
       { id: "output", type: "output", config: {}, position: at(1200, 180) },
     ];
     const edges: Edges = [
@@ -243,10 +246,9 @@ const enrich: PipelineSeed = {
       link("site", "pages", "true"),
       link("site", "output", "false"),
       link("dns", "output"),
-      ...["subdomains", "jobs", "status", "wikidata"].flatMap((id) => [
-        link("pages", id),
-        link(id, "output"),
-      ]),
+      link("start", "wikidata"),
+      link("wikidata", "output"),
+      ...["subdomains", "jobs", "status"].flatMap((id) => [link("pages", id), link(id, "output")]),
     ];
     return { name: "Enrich and facts", doc: { nodes, edges } };
   },

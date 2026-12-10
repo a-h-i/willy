@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
-import { companies, runs, sources } from "../src/db/schema";
+import { companies, evidence, runs, sources } from "../src/db/schema";
 import { seedPipelines } from "../src/engine/seed";
 import { PIPELINE_SEEDS } from "../src/pipelines/seeds";
 import { seedSources } from "../src/sources/seed";
@@ -169,9 +169,42 @@ describe("default pipelines", () => {
   test("a company without a site skips the pages path and still finishes and delivers", async () => {
     await addCompany();
     const claimed = await drain();
-    expect(toolsOf(claimed)).toEqual(["enrich.dns", "enrich.http", "posts.feeds", "posts.hn"]);
+    expect(toolsOf(claimed)).toEqual([
+      "enrich.dns",
+      "enrich.http",
+      "facts.wikidata",
+      "posts.feeds",
+      "posts.hn",
+    ]);
     expect(await stateOf("Enrich and facts")).toEqual(["done"]);
     expect(await stateOf("Posts")).toEqual(["done"]);
+  });
+
+  test("an earlier run's site does not send pages to a site this run did not find", async () => {
+    const company = await addCompany();
+    if (!company) throw new Error("no company");
+    const earlier = (kind: string, value: unknown) => ({
+      entityType: "company" as const,
+      entityId: company.id,
+      kind,
+      value: value as never,
+      sourceUrl: "https://acme.example/",
+      seenAt: new Date("2026-11-01T00:00:00Z"),
+      sourceKind: "step" as const,
+    });
+    await db
+      .insert(evidence)
+      .values([
+        earlier("site.final_url", "https://dead.example/"),
+        earlier("site.links", { careers: [], github: [], status: [] }),
+      ]);
+    const claimed = await drain();
+    expect(toolsOf(claimed)).not.toContain("enrich.pages");
+    expect(await stateOf("Enrich and facts")).toEqual(["done"]);
+    const view = (await (await send("GET", `/entities/company/${company.id}/view`)).json()) as {
+      findings: Record<string, unknown>;
+    };
+    expect(view.findings["site.links"]).toBeDefined();
   });
 
   test("posts.feeds gets an empty list when the site has no feeds", async () => {
