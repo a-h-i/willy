@@ -29,35 +29,76 @@ const post = (path: string, body: unknown) =>
     body: JSON.stringify(body),
   });
 
-type Row = { version: number; nodeId: string; state: string; count: number };
-const counts = async (): Promise<Row[]> => {
-  const res = await app.request(`/pipelines/${pipelineId}/counts`);
+interface Counts {
+  pending: number;
+  queued: number;
+  waiting: number;
+  done: number;
+  skipped: number;
+  failed: number;
+}
+interface CountsBody {
+  version: number;
+  nodes: { nodeId: string; type: string; counts: Counts; waitReasons: string[] }[];
+}
+
+const zero: Counts = { pending: 0, queued: 0, waiting: 0, done: 0, skipped: 0, failed: 0 };
+const withCounts = (c: Partial<Counts>): Counts => ({ ...zero, ...c });
+
+const countsBody = async (query = ""): Promise<CountsBody> => {
+  const res = await app.request(`/pipelines/${pipelineId}/counts${query}`);
   expect(res.status).toBe(200);
-  return (await res.json()) as Row[];
+  return (await res.json()) as CountsBody;
 };
+const table = async (query = "") =>
+  (await countsBody(query)).nodes.map((n) => [n.nodeId, n.counts] as const);
 
 describe("pipeline counts", () => {
-  test("count the nodes of a version's runs by stored state", async () => {
+  test("list every node of the version in flow order, with zeros, waiting until a worker offers the tool", async () => {
+    pipelineId = await insertPipeline(db, {
+      nodes: [stepNode("z", "alpha"), stepNode("m", "beta"), stepNode("a", "gamma")],
+      edges: [edge("z", "m")],
+    });
+    const body = await countsBody();
+    expect(body).toMatchObject({ version: 1 });
+    expect(body.nodes.map((n) => [n.nodeId, n.type])).toEqual([
+      ["a", "test.step"],
+      ["z", "test.step"],
+      ["m", "test.step"],
+    ]);
+    expect(body.nodes.every((n) => Object.values(n.counts).every((c) => c === 0))).toBe(true);
+
     for (const entity of companies)
       expect((await post(`/pipelines/${pipelineId}/runs`, { entity })).status).toBe(201);
-    expect(await counts()).toEqual([
-      { version: 1, nodeId: "a", state: "queued", count: 2 },
-      { version: 1, nodeId: "b", state: "pending", count: 2 },
+    const waiting = await countsBody();
+    expect(waiting.nodes.map((n) => [n.nodeId, n.counts, n.waitReasons])).toEqual([
+      ["a", withCounts({ waiting: 2 }), ["no worker offers tool:gamma"]],
+      ["z", withCounts({ waiting: 2 }), ["no worker offers tool:alpha"]],
+      ["m", withCounts({ pending: 2 }), []],
     ]);
 
+    await workerApi(app, token, { capabilities: ["tool:alpha", "tool:gamma"] }).sessionId();
+    expect(await table()).toEqual([
+      ["a", withCounts({ queued: 2 })],
+      ["z", withCounts({ queued: 2 })],
+      ["m", withCounts({ pending: 2 })],
+    ]);
+  });
+
+  test("count the nodes of a version's runs by state as a worker completes steps", async () => {
+    for (const entity of companies)
+      expect((await post(`/pipelines/${pipelineId}/runs`, { entity })).status).toBe(201);
     const api = workerApi(app, token, { capabilities: ["tool:alpha", "tool:beta"] });
     const [job] = (await (await api.claim(1)).json()) as { id: string; leaseToken: string }[];
     if (!job) throw new Error("no job");
     await api.complete(job.id, job.leaseToken, findingResult("a.k", 1));
-    expect(await counts()).toEqual([
-      { version: 1, nodeId: "a", state: "done", count: 1 },
-      { version: 1, nodeId: "a", state: "queued", count: 1 },
-      { version: 1, nodeId: "b", state: "pending", count: 1 },
-      { version: 1, nodeId: "b", state: "queued", count: 1 },
+    expect(await table()).toEqual([
+      ["a", withCounts({ done: 1, queued: 1 })],
+      ["b", withCounts({ pending: 1, queued: 1 })],
     ]);
   });
 
-  test("a stopped run counts no node as pending or queued, its leased job included", async () => {
+  test("a stopped run counts no node as pending, queued or waiting, its leased job included", async () => {
     const [entity] = companies;
     pipelineId = await insertPipeline(db, {
       nodes: [stepNode("a", "alpha"), stepNode("b", "beta"), stepNode("c", "gamma")],
@@ -75,18 +116,59 @@ describe("pipeline counts", () => {
     if (!a || !b) throw new Error("expected jobs for a and b");
     expect((await api.fail(a.id, a.leaseToken, "boom", undefined, true)).status).toBe(204);
     const stopped = [
-      { version: 1, nodeId: "a", state: "failed", count: 1 },
-      { version: 1, nodeId: "b", state: "failed", count: 1 },
-      { version: 1, nodeId: "c", state: "skipped", count: 1 },
+      ["a", withCounts({ failed: 1 })],
+      ["b", withCounts({ failed: 1 })],
+      ["c", withCounts({ skipped: 1 })],
     ];
-    expect(await counts()).toEqual(stopped);
+    expect(await table()).toEqual(stopped as never);
 
     expect((await api.complete(b.id, b.leaseToken, findingResult("b.k", 1))).status).toBe(204);
-    expect(await counts()).toEqual(stopped);
+    expect(await table()).toEqual(stopped as never);
+  });
+
+  test("read the version asked for, and 404 for one the pipeline lacks", async () => {
+    expect((await post(`/pipelines/${pipelineId}/runs`, { entity: companies[0] })).status).toBe(
+      201,
+    );
+    const saved = await app.request(`/pipelines/${pipelineId}`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        name: "Test",
+        doc: { nodes: [stepNode("only", "alpha")], edges: [] },
+      }),
+    });
+    expect(saved.status).toBe(200);
+    expect((await countsBody()).nodes.map((n) => n.nodeId)).toEqual(["only"]);
+    const first = await countsBody("?version=1");
+    expect(first.version).toBe(1);
+    expect(first.nodes.map((n) => [n.nodeId, n.counts.waiting])).toEqual([
+      ["a", 1],
+      ["b", 0],
+    ]);
+    expect((await app.request(`/pipelines/${pipelineId}/counts?version=7`)).status).toBe(404);
   });
 
   test("an unknown pipeline is 404", async () => {
     const res = await app.request("/pipelines/00000000-0000-4000-8000-000000000000/counts");
     expect(res.status).toBe(404);
+  });
+});
+
+describe("the pipeline list", () => {
+  test("reads each pipeline's runs in flight and waiting", async () => {
+    const list = async () => {
+      const res = await app.request("/pipelines");
+      return (await res.json()) as { id: string; runs: { active: number; waiting: number } }[];
+    };
+    const idle = await insertPipeline(db, { nodes: [stepNode("a", "alpha")], edges: [] }, "Idle");
+    for (const entity of companies)
+      expect((await post(`/pipelines/${pipelineId}/runs`, { entity })).status).toBe(201);
+    const runsOf = async (id: string) => (await list()).find((p) => p.id === id)?.runs;
+    expect(await runsOf(pipelineId)).toEqual({ active: 2, waiting: 2 });
+    expect(await runsOf(idle)).toEqual({ active: 0, waiting: 0 });
+
+    await workerApi(app, token, { capabilities: ["tool:alpha"] }).sessionId();
+    expect(await runsOf(pipelineId)).toEqual({ active: 2, waiting: 0 });
   });
 });

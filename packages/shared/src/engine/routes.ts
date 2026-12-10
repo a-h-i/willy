@@ -22,6 +22,12 @@ export const PipelineSummarySchema = z.object({
 });
 export type PipelineSummary = z.infer<typeof PipelineSummarySchema>;
 
+/** A pipeline in the list: its latest version and how many of its runs are in flight and waiting for a worker. */
+export const PipelineListItemSchema = PipelineSummarySchema.extend({
+  runs: z.object({ active: z.number().int(), waiting: z.number().int() }),
+});
+export type PipelineListItem = z.infer<typeof PipelineListItemSchema>;
+
 /** A pipeline with its latest version's graph and the versions it has had, newest first. */
 export const PipelineDetailSchema = PipelineSummarySchema.extend({
   doc: PipelineDocSchema,
@@ -168,11 +174,29 @@ export const EntityViewSchema = z.object({
 });
 export type EntityViewResponse = z.infer<typeof EntityViewSchema>;
 
-/** How many runs of a pipeline version have a node in a stored state. */
-export const NodeCountSchema = z.object({
-  version: z.number().int(),
-  nodeId: z.string(),
-  state: z.enum(["pending", "queued", "done", "skipped", "failed"]),
-  count: z.number().int(),
+/** The version a counts request reads; the latest when left out. */
+export const CountsQuerySchema = z.object({ version: z.coerce.number().int().min(1).optional() });
+
+/** How many runs have a node in each state; `queued` is takeable, `waiting` is queued with no live session to take it. */
+export const NodeCountsSchema = z.object({
+  pending: z.number().int(),
+  queued: z.number().int(),
+  waiting: z.number().int(),
+  done: z.number().int(),
+  skipped: z.number().int(),
+  failed: z.number().int(),
 });
-export type NodeCount = z.infer<typeof NodeCountSchema>;
+
+/** One version's nodes in flow order, each with its run counts and why its waiting jobs wait. */
+export const PipelineCountsSchema = z.object({
+  version: z.number().int(),
+  nodes: z.array(
+    z.object({
+      nodeId: z.string(),
+      type: z.string(),
+      counts: NodeCountsSchema,
+      waitReasons: z.array(z.string()),
+    }),
+  ),
+});
+export type PipelineCounts = z.infer<typeof PipelineCountsSchema>;

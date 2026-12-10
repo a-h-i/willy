@@ -1,5 +1,6 @@
 import type {
   EntityRef,
+  PipelineCounts,
   PipelineDoc,
   PipelineRunsPage,
   PipelineRunsQuery,
@@ -164,17 +165,25 @@ export const entityRuns = (db: Db, entity: EntityRef, now: Date, limit: number) 
 const RUNS_CURSOR = "pipeline-runs";
 const RunsCursorShape = z.tuple([cursorDatetime, z.uuid()]);
 
+/** True for a run node that is queued with a queued job no live session could claim; reads `run_nodes`, `jobs` and `runs`. */
+const nodeWaiting = (now: Date): SQL =>
+  sql`${runNodes.state} = 'queued' AND ${jobs.status} = 'queued' AND ${runs.state} = 'running'
+    AND ${waitReason(now, sql`${jobs.requires}`, sql`${jobs.requiresAny}`)} IS NOT NULL`;
+
+/** True when a node of the outer run is waiting. */
+export const hasWaitingNode = (now: Date): SQL =>
+  sql`EXISTS (SELECT 1 FROM ${runNodes} INNER JOIN ${jobs} ON ${jobs.id} = ${runNodes.jobId}
+    WHERE ${runNodes.runId} = ${runs.id} AND ${nodeWaiting(now)})`;
+
 /** True when the run's `node` is in `state`; `waiting` is a queued node whose queued job no live session could claim. */
 function nodeInState(now: Date, node: string, state: string | undefined): SQL {
-  const waiting = sql`${runNodes.state} = 'queued' AND ${jobs.status} = 'queued' AND ${runs.state} = 'running'
-    AND ${waitReason(now, sql`${jobs.requires}`, sql`${jobs.requiresAny}`)} IS NOT NULL`;
   const match =
     state === undefined
       ? sql`true`
       : state === "waiting"
-        ? waiting
+        ? nodeWaiting(now)
         : state === "queued"
-          ? sql`${runNodes.state} = 'queued' AND NOT coalesce(${waiting}, false)`
+          ? sql`${runNodes.state} = 'queued' AND NOT coalesce(${nodeWaiting(now)}, false)`
           : sql`${runNodes.state} = ${state}`;
   return sql`EXISTS (SELECT 1 FROM ${runNodes} LEFT JOIN ${jobs} ON ${jobs.id} = ${runNodes.jobId}
     WHERE ${runNodes.runId} = ${runs.id} AND ${runNodes.nodeId} = ${node} AND ${match})`;
@@ -297,6 +306,92 @@ export async function runDetail(db: Db, runId: string, now: Date): Promise<RunDe
             seenAt: e.seenAt.toISOString(),
           }),
         ),
+      };
+    }),
+  };
+}
+
+type CountRow = {
+  node_id: string;
+  pending: number;
+  queued: number;
+  waiting: number;
+  done: number;
+  skipped: number;
+  failed: number;
+  wait_reasons: string[] | null;
+};
+
+/** Every node of a version in flow order with its run counts; the latest version unless one is asked for, undefined when the pipeline or version does not exist. */
+export async function pipelineCounts(
+  db: Db,
+  pipelineId: string,
+  version: number | undefined,
+  now: Date,
+): Promise<PipelineCounts | undefined> {
+  const [row] = await db
+    .select({
+      id: pipelineVersions.id,
+      version: pipelineVersions.version,
+      doc: pipelineVersions.doc,
+    })
+    .from(pipelineVersions)
+    .where(
+      and(
+        eq(pipelineVersions.pipelineId, pipelineId),
+        version === undefined ? undefined : eq(pipelineVersions.version, version),
+      ),
+    )
+    .orderBy(desc(pipelineVersions.version))
+    .limit(1);
+  if (!row) return undefined;
+  const counted = await db.execute<CountRow>(sql`
+    WITH sets AS (
+      SELECT DISTINCT ${jobs.requires} AS requires, ${jobs.requiresAny} AS requires_any
+      FROM ${runNodes}
+        INNER JOIN ${runs} ON ${runs.id} = ${runNodes.runId}
+        INNER JOIN ${jobs} ON ${jobs.id} = ${runNodes.jobId}
+      WHERE ${runs.versionId} = ${row.id} AND ${runs.state} = 'running'
+        AND ${runNodes.state} = 'queued' AND ${jobs.status} = 'queued'
+    ), reasons AS (
+      SELECT requires, requires_any,
+        ${waitReason(now, sql`sets.requires`, sql`sets.requires_any`)} AS reason
+      FROM sets
+    )
+    SELECT ${runNodes.nodeId} AS node_id,
+      (count(*) FILTER (WHERE ${runNodes.state} = 'pending'))::int AS pending,
+      (count(*) FILTER (WHERE ${runNodes.state} = 'queued' AND reasons.reason IS NULL))::int AS queued,
+      (count(*) FILTER (WHERE reasons.reason IS NOT NULL))::int AS waiting,
+      (count(*) FILTER (WHERE ${runNodes.state} = 'done'))::int AS done,
+      (count(*) FILTER (WHERE ${runNodes.state} = 'skipped'))::int AS skipped,
+      (count(*) FILTER (WHERE ${runNodes.state} = 'failed'))::int AS failed,
+      array_agg(DISTINCT reasons.reason ORDER BY reasons.reason)
+        FILTER (WHERE reasons.reason IS NOT NULL) AS wait_reasons
+    FROM ${runNodes}
+      INNER JOIN ${runs} ON ${runs.id} = ${runNodes.runId}
+      LEFT JOIN ${jobs} ON ${jobs.id} = ${runNodes.jobId} AND ${jobs.status} = 'queued'
+        AND ${runNodes.state} = 'queued' AND ${runs.state} = 'running'
+      LEFT JOIN reasons ON reasons.requires = ${jobs.requires} AND reasons.requires_any = ${jobs.requiresAny}
+    WHERE ${runs.versionId} = ${row.id}
+    GROUP BY ${runNodes.nodeId}`);
+  const byNode = new Map(counted.map((c) => [c.node_id, c]));
+  const nodeById = new Map(row.doc.nodes.map((n) => [n.id, n]));
+  return {
+    version: row.version,
+    nodes: flowOrder(row.doc).map((nodeId) => {
+      const c = byNode.get(nodeId);
+      return {
+        nodeId,
+        type: nodeById.get(nodeId)?.type ?? "",
+        counts: {
+          pending: c?.pending ?? 0,
+          queued: c?.queued ?? 0,
+          waiting: c?.waiting ?? 0,
+          done: c?.done ?? 0,
+          skipped: c?.skipped ?? 0,
+          failed: c?.failed ?? 0,
+        },
+        waitReasons: c?.wait_reasons ?? [],
       };
     }),
   };

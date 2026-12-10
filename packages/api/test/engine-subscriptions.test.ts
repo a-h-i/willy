@@ -133,8 +133,10 @@ describe("output and subscriptions", () => {
     const a = await create(emitter, "A");
     await runThrough(a, {});
     const res = await send("GET", `/pipelines/${a}/counts`);
-    const counts = (await res.json()) as { nodeId: string; state: string }[];
-    expect(counts.find((c) => c.nodeId === "out")?.state).toBe("failed");
+    const { nodes } = (await res.json()) as {
+      nodes: { nodeId: string; counts: { failed: number } }[];
+    };
+    expect(nodes.find((n) => n.nodeId === "out")?.counts.failed).toBe(1);
   });
 });
 
@@ -147,11 +149,10 @@ describe("results in a run without an entity", () => {
 
     const res = await api.complete(job.id, job.leaseToken, findingResult("company.name", "Acme"));
     expect(res.status).toBe(422);
-    const counts = (await (await send("GET", `/pipelines/${a}/counts`)).json()) as {
-      nodeId: string;
-      state: string;
-    }[];
-    expect(counts.find((c) => c.nodeId === "a")?.state).toBe("queued");
+    const { nodes } = (await (await send("GET", `/pipelines/${a}/counts`)).json()) as {
+      nodes: { nodeId: string; counts: { queued: number } }[];
+    };
+    expect(nodes.find((n) => n.nodeId === "a")?.counts.queued).toBe(1);
   });
 });
 

@@ -1,4 +1,4 @@
-import type { NodeCount, PipelineDetail, PipelineDoc, PipelineSummary } from "@willy/shared/engine";
+import type { PipelineDetail, PipelineDoc, PipelineListItem } from "@willy/shared/engine";
 import { and, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import {
@@ -6,12 +6,12 @@ import {
   pipelineSubscriptions,
   pipelines,
   pipelineVersions,
-  runNodes,
   runs,
 } from "../db/schema";
 import type { DbOrTx, Tx } from "../jobs/queue";
 import { CronConfigSchema, SubscribeConfigSchema } from "./nodes/triggers";
 import { registeredNode } from "./registry";
+import { hasWaitingNode } from "./run-views";
 
 /** The advisory lock a save that subscribes takes, so two saves cannot close a cycle together. */
 const SUBSCRIPTIONS_LOCK_KEY = 7_340_053;
@@ -25,8 +25,8 @@ export interface SaveIssue {
 
 const latest = sql<number>`max(${pipelineVersions.version})`;
 
-/** Every pipeline with its latest version, newest save first. */
-export async function listPipelines(db: Db): Promise<PipelineSummary[]> {
+/** Every pipeline with its latest version and its runs in flight and waiting, newest save first. */
+export async function listPipelines(db: Db, now: Date): Promise<PipelineListItem[]> {
   const rows = await db
     .select({
       id: pipelines.id,
@@ -38,7 +38,24 @@ export async function listPipelines(db: Db): Promise<PipelineSummary[]> {
     .innerJoin(pipelineVersions, eq(pipelineVersions.pipelineId, pipelines.id))
     .groupBy(pipelines.id)
     .orderBy(desc(pipelines.updatedAt), pipelines.id);
-  return rows.map((r) => ({ ...r, updatedAt: r.updatedAt.toISOString() }));
+  const running = await db
+    .select({
+      pipelineId: runs.pipelineId,
+      active: sql<number>`count(*)::int`,
+      waiting: sql<number>`(count(*) FILTER (WHERE ${hasWaitingNode(now)}))::int`,
+    })
+    .from(runs)
+    .where(eq(runs.state, "running"))
+    .groupBy(runs.pipelineId);
+  const byPipeline = new Map(running.map((r) => [r.pipelineId, r]));
+  return rows.map((r) => ({
+    ...r,
+    updatedAt: r.updatedAt.toISOString(),
+    runs: {
+      active: byPipeline.get(r.id)?.active ?? 0,
+      waiting: byPipeline.get(r.id)?.waiting ?? 0,
+    },
+  }));
 }
 
 /** A pipeline with its latest graph and its version list, or undefined. */
@@ -228,26 +245,4 @@ async function deriveTriggers(tx: Tx, pipelineId: string, doc: PipelineDoc, now:
   if (subscriptions.length > 0) {
     await tx.insert(pipelineSubscriptions).values(subscriptions).onConflictDoNothing();
   }
-}
-
-/** Run counts per version, node and stored node state; undefined when the pipeline does not exist. */
-export async function pipelineCounts(db: Db, id: string): Promise<NodeCount[] | undefined> {
-  const [pipeline] = await db
-    .select({ id: pipelines.id })
-    .from(pipelines)
-    .where(eq(pipelines.id, id));
-  if (!pipeline) return undefined;
-  return db
-    .select({
-      version: pipelineVersions.version,
-      nodeId: runNodes.nodeId,
-      state: runNodes.state,
-      count: sql<number>`count(*)::int`,
-    })
-    .from(runNodes)
-    .innerJoin(runs, eq(runs.id, runNodes.runId))
-    .innerJoin(pipelineVersions, eq(pipelineVersions.id, runs.versionId))
-    .where(eq(runs.pipelineId, id))
-    .groupBy(pipelineVersions.version, runNodes.nodeId, runNodes.state)
-    .orderBy(pipelineVersions.version, runNodes.nodeId, runNodes.state);
 }

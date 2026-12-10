@@ -53,14 +53,19 @@ async function save(id: string, doc: unknown) {
 
 /** How many runs the cron node fired, across versions. */
 async function fired(id: string): Promise<number> {
-  const counts = (await (await send("GET", `/pipelines/${id}/counts`)).json()) as {
-    nodeId: string;
-    state: string;
-    count: number;
-  }[];
-  return counts
-    .filter((c) => c.nodeId === "daily" && c.state === "done")
-    .reduce((n, c) => n + c.count, 0);
+  const { versions } = (await (await send("GET", `/pipelines/${id}`)).json()) as {
+    versions: { version: number }[];
+  };
+  let total = 0;
+  for (const { version } of versions) {
+    const counts = (await (
+      await send("GET", `/pipelines/${id}/counts?version=${version}`)
+    ).json()) as {
+      nodes: { nodeId: string; counts: { done: number } }[];
+    };
+    total += counts.nodes.find((n) => n.nodeId === "daily")?.counts.done ?? 0;
+  }
+  return total;
 }
 
 /** Runs `act` while every run insert for this pipeline raises. */

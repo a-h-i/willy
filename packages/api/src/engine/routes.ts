@@ -1,13 +1,14 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import {
+  CountsQuerySchema,
   EntityParamsSchema,
   type JsonValue,
   JsonValueSchema,
-  NodeCountSchema,
+  PipelineCountsSchema,
   type PipelineDoc,
+  PipelineListItemSchema,
   PipelineRunsPageSchema,
   PipelineRunsQuerySchema,
-  PipelineSummarySchema,
   pipelineDocSchemaFor,
   RunDetailNodeSchema,
   RunEvidenceSchema,
@@ -28,16 +29,10 @@ import type { Db } from "../db/client";
 import { companies } from "../db/schema";
 import { ErrorSchema, invalidRequestResponse, newRouter, type SessionEnv } from "../http";
 import { addUserFinding, setFlag } from "./evidence";
-import {
-  createPipeline,
-  listPipelines,
-  pipelineCounts,
-  readPipeline,
-  savePipeline,
-} from "./pipelines";
+import { createPipeline, listPipelines, readPipeline, savePipeline } from "./pipelines";
 import { nodeTypes } from "./registry";
 import { startRun } from "./run";
-import { entityRuns, pipelineRuns, runDetail } from "./run-views";
+import { entityRuns, pipelineCounts, pipelineRuns, runDetail } from "./run-views";
 import { currentView } from "./view";
 
 // The graph's JSON config is recursive, which the OpenAPI generator cannot walk; it is documented as an object.
@@ -89,7 +84,7 @@ const notFound = json("Not found", ErrorSchema);
 const listPipelinesRoute = createRoute({
   method: "get",
   path: "/pipelines",
-  responses: { 200: json("Pipelines with their latest version", z.array(PipelineSummarySchema)) },
+  responses: { 200: json("Pipelines with their latest version", z.array(PipelineListItemSchema)) },
 });
 
 const createPipelineRoute = createRoute({
@@ -142,9 +137,9 @@ const startRunRoute = createRoute({
 const countsRoute = createRoute({
   method: "get",
   path: "/pipelines/{id}/counts",
-  request: { params: IdParamsSchema },
+  request: { params: IdParamsSchema, query: CountsQuerySchema },
   responses: {
-    200: json("Run counts per version, node and stored state", z.array(NodeCountSchema)),
+    200: json("The version's nodes in flow order with their run counts", PipelineCountsSchema),
     400: invalidRequestResponse,
     404: notFound,
   },
@@ -222,7 +217,7 @@ const companyExists = async (db: Db, id: string) =>
 export function engineRoutes(db: Db, now: () => Date = () => new Date()) {
   const router = newRouter<SessionEnv>();
   return router
-    .openapi(listPipelinesRoute, async (c) => c.json(await listPipelines(db), 200))
+    .openapi(listPipelinesRoute, async (c) => c.json(await listPipelines(db, now()), 200))
 
     .openapi(createPipelineRoute, async (c) => {
       const input = c.req.valid("json");
@@ -282,7 +277,12 @@ export function engineRoutes(db: Db, now: () => Date = () => new Date()) {
     })
 
     .openapi(countsRoute, async (c) => {
-      const counts = await pipelineCounts(db, c.req.valid("param").id);
+      const counts = await pipelineCounts(
+        db,
+        c.req.valid("param").id,
+        c.req.valid("query").version,
+        now(),
+      );
       if (!counts) return c.json({ error: "not_found" }, 404);
       return c.json(counts, 200);
     })
