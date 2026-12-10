@@ -1,7 +1,0 @@
-{
-  "error": {
-    "code": 403,
-    "message": "Your project has an outstanding balance. Please settle it to continue using the API.",
-    "status": "PERMISSION_DENIED"
-  }
-}

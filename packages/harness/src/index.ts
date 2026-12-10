@@ -4,10 +4,16 @@ export { type OllamaConfig, ollamaConnector } from "./connectors/ollama";
 export { deepseekConnector, type OpenAiConfig, openaiConnector } from "./connectors/openai";
 export type { Connector, ConnectorFactory, JsonRequest } from "./connectors/provider";
 export { LlmOutputError } from "./connectors/provider";
-export type { Cooldowns } from "./cooldowns";
+export { type CooldownEvent, type Cooldowns, createCooldowns } from "./cooldowns";
 export { LANES, type LaneLimits } from "./lanes";
 export type { Limiter } from "./limits";
-export { createLimiter, nextLocalMidnight, nextMidnightPacific, nextMidnightUtc } from "./limits";
+export {
+  abortableWait,
+  createLimiter,
+  nextLocalMidnight,
+  nextMidnightPacific,
+  nextMidnightUtc,
+} from "./limits";
 export type { Logger } from "./log";
 export { CapabilityUnavailable, QuotaExhausted } from "./quota";
 export { FinalFailure, RetryLater } from "./retry";

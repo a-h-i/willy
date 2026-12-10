@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { RobotsEntry, RobotsStoreRequest } from "@willy/shared";
-import { ApiClient } from "../src/client";
 import { RobotsCache, robotsAllows, robotsSitemaps, robotsUnavailable } from "../src/net/robots";
+import { RobotsClient } from "../src/net/robots-client";
 import { signal } from "./web-fakes";
 
 const API = "http://api.test";
@@ -29,7 +29,7 @@ function fakeApi(entries: Record<string, RobotsEntry> = {}) {
     stored.push(JSON.parse(String(init?.body)) as RobotsStoreRequest);
     return new Response(null, { status: 204 });
   };
-  const client = new ApiClient(API, "token", doFetch as typeof fetch);
+  const client = new RobotsClient(API, "token", doFetch as typeof fetch);
   return { client, stored, state };
 }
 

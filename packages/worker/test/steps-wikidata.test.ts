@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { createCooldowns } from "../src/cooldowns";
+import { createCooldowns, QuotaExhausted } from "@willy/harness";
 import { STEPS } from "../src/plugins/step-schemas";
-import { QuotaExhausted } from "../src/quota";
 import { wikidataLookup } from "../src/steps/wikidata";
 import empty from "./fixtures/providers/wikidata-empty.json";
 import errorBody from "./fixtures/providers/wikidata-error.json";

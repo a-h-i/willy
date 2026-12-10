@@ -1,16 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { Capability } from "@willy/shared";
-import {
-  LANE_DEFAULTS,
-  LOCAL_LLM_PROVIDERS,
-  laneClaim,
-  laneOf,
-  parseLaneLimits,
-  planLanes,
-  UNLIMITED,
-} from "../src/lanes";
-
-const limits = { deterministic: 10, local_llm: 1, remote_llm: 2, metered_api: 4 };
+import { LANE_DEFAULTS, parseLaneLimits, UNLIMITED } from "../src/lanes";
 
 describe("parseLaneLimits", () => {
   test("defaults are 10, 1, 2 and 4", () => {
@@ -60,77 +49,4 @@ describe("parseLaneLimits", () => {
       );
     },
   );
-});
-
-describe("laneOf", () => {
-  test("classifies capabilities", () => {
-    for (const c of ["net", "tool:httpx", "job:ping", "gpu", "llm"] as Capability[]) {
-      expect(laneOf(c)).toBe("deterministic");
-    }
-    expect(laneOf("llm:ollama:qwen3:32b")).toBe("local_llm");
-    expect(laneOf("llm:ollama")).toBe("local_llm");
-    expect(laneOf("llm:gemini:gemini-2.5-flash")).toBe("remote_llm");
-    expect(laneOf("llm:ollamax:m")).toBe("remote_llm");
-    expect(laneOf("cred:github")).toBe("metered_api");
-    expect(laneOf("search:tavily")).toBe("metered_api");
-  });
-});
-
-describe("local providers", () => {
-  test("LOCAL_LLM_PROVIDERS decides which llm providers run in local_llm", () => {
-    expect(LOCAL_LLM_PROVIDERS.has("ollama")).toBe(true);
-    for (const provider of LOCAL_LLM_PROVIDERS) {
-      expect(laneOf(`llm:${provider}:m` as Capability)).toBe("local_llm");
-      expect(laneOf(`llm:${provider}` as Capability)).toBe("local_llm");
-    }
-  });
-});
-
-describe("planLanes", () => {
-  const caps: Capability[] = ["net", "llm:ollama:m", "llm:gemini:m", "cred:github"];
-
-  test("an off lane's capabilities are not declared and it is listed with limit 0 and none", () => {
-    const plan = planLanes(caps, { ...limits, remote_llm: 0 });
-    expect(plan.lanes.map((l) => l.lane)).toEqual([
-      "deterministic",
-      "local_llm",
-      "remote_llm",
-      "metered_api",
-    ]);
-    expect(plan.lanes[2]).toEqual({ lane: "remote_llm", limit: 0, capabilities: [] });
-    expect(plan.declared).not.toContain("llm:gemini:m");
-    expect(plan.declared).toContain("llm:ollama:m");
-  });
-
-  test("with deterministic off its capabilities are still declared", () => {
-    const plan = planLanes(caps, { ...limits, deterministic: 0 });
-    expect(plan.declared).toContain("net");
-    expect(plan.lanes[0]).toEqual({ lane: "deterministic", limit: 0, capabilities: [] });
-  });
-});
-
-describe("laneClaim", () => {
-  const plan = planLanes(["net", "tool:httpx", "llm:ollama:m", "cred:github"], limits);
-  const none = () => false;
-
-  test("deterministic wants its capabilities with nothing; another lane wants its own with the deterministic ones", () => {
-    expect(laneClaim(plan, "deterministic", none)).toEqual({
-      want: ["net", "tool:httpx"],
-      with: [],
-    });
-    expect(laneClaim(plan, "local_llm", none)).toEqual({
-      want: ["llm:ollama:m"],
-      with: ["net", "tool:httpx"],
-    });
-  });
-
-  test("a hidden capability is left out of want and of with", () => {
-    const hidden = (c: Capability) => c === "tool:httpx";
-    expect(laneClaim(plan, "deterministic", hidden).want).toEqual(["net"]);
-    expect(laneClaim(plan, "metered_api", hidden).with).toEqual(["net"]);
-  });
-
-  test("a lane whose capabilities are all hidden wants nothing", () => {
-    expect(laneClaim(plan, "metered_api", (c) => c === "cred:github").want).toEqual([]);
-  });
 });

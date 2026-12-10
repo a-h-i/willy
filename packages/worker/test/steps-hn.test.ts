@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { createCooldowns } from "../src/cooldowns";
+import { createCooldowns, QuotaExhausted } from "@willy/harness";
 import { STEPS } from "../src/plugins/step-schemas";
-import { QuotaExhausted } from "../src/quota";
 import { hnSearch } from "../src/steps/hn-search";
 import fixture from "./fixtures/posts/hn-search.json";
 

@@ -4,7 +4,7 @@ import {
   nextLocalMidnight,
   nextMidnightPacific,
   nextMidnightUtc,
-} from "../src/net/limits";
+} from "../src/limits";
 import { QuotaExhausted } from "../src/quota";
 
 const signal = new AbortController().signal;

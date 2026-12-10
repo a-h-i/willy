@@ -3,8 +3,8 @@ import { configWarnings, loadConfig } from "../src/config";
 
 describe("loadConfig", () => {
   test("reads env with defaults", () => {
-    const c = loadConfig({ WILLY_WORKER_TOKEN: "t", WILLY_CAPABILITIES: "llm:ollama, gpu" });
-    expect(c).toMatchObject({ token: "t", capabilities: ["llm:ollama", "gpu"] });
+    const c = loadConfig({ WILLY_WORKER_TOKEN: "t" });
+    expect(c).toMatchObject({ token: "t", apiUrl: "http://127.0.0.1:8787" });
   });
 
   test("requires a token", () => {
@@ -175,24 +175,6 @@ describe("loadConfig", () => {
     expect(() =>
       loadConfig({ WILLY_WORKER_TOKEN: "t", WILLY_TAVILY_API_TOKEN: "tvly-x", [name]: value }),
     ).toThrow(name);
-  });
-
-  test("WILLY_WORKER_EMBED=1 declares the embed capability and unset declares none", () => {
-    const on = loadConfig({ WILLY_WORKER_TOKEN: "t", WILLY_WORKER_EMBED: "1" });
-    expect(on.embed).toBe(true);
-    expect(on.capabilities).toContain("embed:potion-multilingual-128m:73908c3438cf");
-    const off = loadConfig({ WILLY_WORKER_TOKEN: "t" });
-    expect(off.embed).toBe(false);
-    expect(off.capabilities).toEqual([]);
-    expect(loadConfig({ WILLY_WORKER_TOKEN: "t", WILLY_WORKER_EMBED: "0" }).embed).toBe(false);
-  });
-
-  test("a WILLY_WORKER_EMBED other than 0 or 1 is refused", () => {
-    for (const value of ["true", "yes", "2"]) {
-      expect(() => loadConfig({ WILLY_WORKER_TOKEN: "t", WILLY_WORKER_EMBED: value })).toThrow(
-        "WILLY_WORKER_EMBED must be 0 or 1",
-      );
-    }
   });
 
   test("the cache dir defaults under XDG_CACHE_HOME", () => {

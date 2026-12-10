@@ -6,32 +6,30 @@
 
 The worker reads these environment variables. Run it from the same version as the API.
 
-| Variable                                                 | Default                  | Meaning                                                                                                                                                                                                                                                            |
-| -------------------------------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `WILLY_API_URL`                                          | `http://127.0.0.1:8787`  | Base URL of the API                                                                                                                                                                                                                                                |
-| `WILLY_WORKER_TOKEN`                                     | from `.env.local`        | The token `bun run dev` writes to `.env.local`                                                                                                                                                                                                                     |
-| `WILLY_CAPABILITIES`                                     | empty                    | Comma-separated extra capabilities to offer, beyond the job types it handles                                                                                                                                                                                       |
-| `WILLY_WORKER_DETERMINISTIC_MAX_PARALLEL`                | `10`                     | Jobs run at once that need only local tools or the network; `-1` unlimited (runs as 500), `0` off                                                                                                                                                                  |
-| `WILLY_WORKER_LOCAL_LLM_MAX_PARALLEL`                    | `1`                      | Jobs run at once on a local model (Ollama); `-1` unlimited (runs as 500), `0` off                                                                                                                                                                                  |
-| `WILLY_WORKER_REMOTE_LLM_MAX_PARALLEL`                   | `2`                      | Jobs run at once on a remote model provider; `-1` unlimited (runs as 500), `0` off                                                                                                                                                                                 |
-| `WILLY_WORKER_METERED_API_MAX_PARALLEL`                  | `4`                      | Jobs run at once against a keyed API (such as `cred:github`); `-1` unlimited (runs as 500), `0` off                                                                                                                                                                |
-| `WILLY_BUILD_VERSION`                                    | the package version      | Build version the worker sends when it identifies                                                                                                                                                                                                                  |
-| `WILLY_OLLAMA_URL`                                       | `http://127.0.0.1:11434` | Base URL of Ollama, for local models                                                                                                                                                                                                                               |
-| `WILLY_DEEPSEEK_API_TOKEN`                               | unset                    | DeepSeek API key; one key serves both search and models. The worker searches the web with DeepSeek first when set, and on Tavily when DeepSeek's balance, rate limit or key fails or it is down for a minute, and offers DeepSeek's models ([DeepSeek](#deepseek)) |
-| `WILLY_DEEPSEEK_SEARCH_RPM`, `WILLY_DEEPSEEK_SEARCH_RPD` | no limit                 | DeepSeek searches this worker starts at most per minute and per day (until midnight UTC)                                                                                                                                                                           |
-| `WILLY_DEEPSEEK_RPM`, `WILLY_DEEPSEEK_RPD`               | no limit                 | DeepSeek model calls this worker starts at most per minute and per day (until midnight UTC)                                                                                                                                                                        |
-| `WILLY_TAVILY_API_TOKEN`                                 | unset                    | Tavily API key; the worker runs web search steps when it or the DeepSeek key is set                                                                                                                                                                                |
-| `WILLY_TAVILY_RPM`, `WILLY_TAVILY_RPD`                   | no limit                 | Tavily searches this worker starts at most per minute and per day (until local midnight)                                                                                                                                                                           |
-| `WILLY_GEMINI_API_TOKEN`                                 | unset                    | Gemini API key; the worker offers its Gemini models only when it is set                                                                                                                                                                                            |
-| `WILLY_GEMINI_RPM`, `WILLY_GEMINI_RPD`                   | no limit                 | Gemini calls this worker starts at most per minute and per day (until midnight Pacific)                                                                                                                                                                            |
-| `WILLY_ANTHROPIC_API_TOKEN`                              | unset                    | Anthropic API key; the worker offers Anthropic's models only when it is set ([Anthropic](#anthropic))                                                                                                                                                              |
-| `WILLY_ANTHROPIC_RPM`, `WILLY_ANTHROPIC_RPD`             | no limit                 | Anthropic calls this worker starts at most per minute and per day (until midnight UTC)                                                                                                                                                                             |
-| `WILLY_OPENAI_BASE_URL`                                  | unset                    | Base URL of an OpenAI-compatible API such as `https://openrouter.ai/api/v1`; set together with the key                                                                                                                                                             |
-| `WILLY_OPENAI_API_TOKEN`                                 | unset                    | API key of that endpoint; set together with the base URL                                                                                                                                                                                                           |
-| `WILLY_OPENAI_RPM`, `WILLY_OPENAI_RPD`                   | no limit                 | Calls this worker starts at most per minute and per day (until midnight UTC)                                                                                                                                                                                       |
-| `WILLY_WORKER_EMBED`                                     | unset                    | `1` offers the embedding model's capability; no job uses it while the pipeline is being rebuilt; only `0` or `1` allowed                                                                                                                                           |
-| `WILLY_WORKER_CACHE_DIR`                                 | `$XDG_CACHE_HOME/willy`  | Where the embedding model is stored (`~/.cache/willy` when `XDG_CACHE_HOME` is unset)                                                                                                                                                                              |
-| `WILLY_LOG_LEVEL`                                        | `info`                   | `error`, `warn`, `info` or `debug`; `debug` logs every claim, heartbeat and result                                                                                                                                                                                 |
+| Variable                                                 | Default                  | Meaning                                                                                                                 |
+| -------------------------------------------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| `WILLY_API_URL`                                          | `http://127.0.0.1:8787`  | Base URL of the API                                                                                                     |
+| `WILLY_WORKER_TOKEN`                                     | from `.env.local`        | The token `bun run dev` writes to `.env.local`                                                                          |
+| `WILLY_WORKER_DETERMINISTIC_MAX_PARALLEL`                | `10`                     | Jobs run at once that need only local tools or the network; `-1` unlimited (runs as 500), `0` off                       |
+| `WILLY_WORKER_LOCAL_LLM_MAX_PARALLEL`                    | `1`                      | Jobs run at once on a local model (Ollama); `-1` unlimited (runs as 500), `0` off                                       |
+| `WILLY_WORKER_REMOTE_LLM_MAX_PARALLEL`                   | `2`                      | Jobs run at once on a remote model provider; `-1` unlimited (runs as 500), `0` off                                      |
+| `WILLY_WORKER_METERED_API_MAX_PARALLEL`                  | `4`                      | Jobs run at once against a keyed API; `-1` unlimited (runs as 500), `0` off                                             |
+| `WILLY_BUILD_VERSION`                                    | the package version      | Build version the worker sends when it identifies                                                                       |
+| `WILLY_OLLAMA_URL`                                       | `http://127.0.0.1:11434` | Base URL of Ollama, for local models                                                                                    |
+| `WILLY_DEEPSEEK_API_TOKEN`                               | unset                    | DeepSeek API key; the worker offers DeepSeek's models ([DeepSeek](#deepseek)). Web search is not offered by workers yet |
+| `WILLY_DEEPSEEK_SEARCH_RPM`, `WILLY_DEEPSEEK_SEARCH_RPD` | no limit                 | DeepSeek searches this worker starts at most per minute and per day (until midnight UTC)                                |
+| `WILLY_DEEPSEEK_RPM`, `WILLY_DEEPSEEK_RPD`               | no limit                 | DeepSeek model calls this worker starts at most per minute and per day (until midnight UTC)                             |
+| `WILLY_TAVILY_API_TOKEN`                                 | unset                    | Tavily API key; web search is not offered by workers yet                                                                |
+| `WILLY_TAVILY_RPM`, `WILLY_TAVILY_RPD`                   | no limit                 | Tavily searches this worker starts at most per minute and per day (until local midnight)                                |
+| `WILLY_GEMINI_API_TOKEN`                                 | unset                    | Gemini API key; the worker offers its Gemini models only when it is set                                                 |
+| `WILLY_GEMINI_RPM`, `WILLY_GEMINI_RPD`                   | no limit                 | Gemini calls this worker starts at most per minute and per day (until midnight Pacific)                                 |
+| `WILLY_ANTHROPIC_API_TOKEN`                              | unset                    | Anthropic API key; the worker offers Anthropic's models only when it is set ([Anthropic](#anthropic))                   |
+| `WILLY_ANTHROPIC_RPM`, `WILLY_ANTHROPIC_RPD`             | no limit                 | Anthropic calls this worker starts at most per minute and per day (until midnight UTC)                                  |
+| `WILLY_OPENAI_BASE_URL`                                  | unset                    | Base URL of an OpenAI-compatible API such as `https://openrouter.ai/api/v1`; set together with the key                  |
+| `WILLY_OPENAI_API_TOKEN`                                 | unset                    | API key of that endpoint; set together with the base URL                                                                |
+| `WILLY_OPENAI_RPM`, `WILLY_OPENAI_RPD`                   | no limit                 | Calls this worker starts at most per minute and per day (until midnight UTC)                                            |
+| `WILLY_WORKER_CACHE_DIR`                                 | `$XDG_CACHE_HOME/willy`  | The worker cache directory (`~/.cache/willy` when `XDG_CACHE_HOME` is unset)                                            |
+| `WILLY_LOG_LEVEL`                                        | `info`                   | `error`, `warn`, `info` or `debug`; `debug` logs every claim, heartbeat and result                                      |
 
 - `WILLY_WORKER_*_MAX_PARALLEL` set how many jobs each kind of work runs at once on one worker. `-1` is unlimited (runs as 500), `0` turns the kind off.
 - The worker's lanes are the four kinds above: local tools or network, local model (Ollama), remote model, and keyed API.
@@ -40,7 +38,7 @@ The worker reads these environment variables. Run it from the same version as th
 
 - `bun run workers -- -n <count>` runs `count` workers (1 to 16, default 2) against `WILLY_API_URL` with `WILLY_WORKER_TOKEN`, restarting one that crashes and all of them when the worker sources change.
 - The first Ctrl-C (or SIGTERM) stops every worker as described under Worker sessions and exits once all have; a second one kills them.
-- Each worker has all four lanes, so `count` workers run `count` times every `WILLY_WORKER_*_MAX_PARALLEL`. That includes Ollama's local model lane and memory: about 1 GB per worker, more with `WILLY_WORKER_EMBED`.
+- Each worker has all four lanes, so `count` workers run `count` times every `WILLY_WORKER_*_MAX_PARALLEL`. That includes Ollama's local model lane and memory: about 1 GB per worker.
 - To get more concurrency cheaply, raise `WILLY_WORKER_*_MAX_PARALLEL` on one worker first.
 
 ### API variables
@@ -207,7 +205,7 @@ Then:
 
 - The API, the background worker and the worker log JSON, one record per line.
 - `WILLY_LOG_LEVEL` sets the level (default `info`); `WILLY_LOG_FORMAT=pretty` prints readable lines for the terminal.
-- At start the worker reports a warning for each enrichment tool it did not find and each model provider that is unreachable or lists no models. They appear under System, Issues.
+- At start the worker reports a warning for each model provider that is unreachable or lists no models. They appear under System, Issues.
 - Set `WILLY_METRICS=1` on the API to serve Prometheus metrics at `GET /metrics`:
 
 | Metric                                                                                                                                   | Counts                                                         |
@@ -227,7 +225,7 @@ Then:
 - `httpx`, `dnsx` and `subfinder` (ProjectDiscovery);
 - `uv`, for `tools/trafilatura`, a small Python project behind the `willy-trafilatura` launcher in `tools/bin` (on `PATH` through mise).
 
-At start the worker checks which of them run and offers `tool:<name>` for each, `cred:github` when `WILLY_GITHUB_TOKEN` is set, and `net`. A step whose tool is missing on the worker stays queued until a worker that has it claims it. A GitHub rate limit pauses `cred:github` on that worker until GitHub's reset, and a rejected token pauses it the same way.
+The worker does not offer these tools yet: it runs `ping` and model steps, and a step that needs a tool stays queued until a worker offers it.
 
 ## End-of-life data
 
@@ -235,23 +233,23 @@ For the products it detects, the worker calls `https://endoflife.date/api/v1/pro
 
 ## Ollama
 
-The model jobs (fits, facts, research and traits) are being rebuilt with the pipeline, and no job uses a model today. This section and the provider sections below say how a worker offers models.
+The model jobs (fits, facts, research and traits) are being rebuilt with the pipeline. A worker offers models for model steps only; web search and research are not offered yet. This section and the provider sections below say how a worker offers them.
 
 - The worker finds it at `WILLY_OLLAMA_URL` (default `http://127.0.0.1:11434`) and offers `llm:ollama:<model>` for every installed model.
 - It discovers models when it starts: restart it after pulling a model (`ollama pull qwen3:32b`).
 - A worker runs at most `WILLY_WORKER_LOCAL_LLM_MAX_PARALLEL` jobs on Ollama at once (default 1); other jobs keep running.
-- Requests use a 16384-token context and `keep_alive` 30m, so the model stays loaded between calls.
+- Requests use a 32768-token context and `keep_alive` 30m, so the model stays loaded between calls.
 
 ## DeepSeek
 
-With `WILLY_DEEPSEEK_API_TOKEN` the worker lists DeepSeek's models at start and offers `llm:deepseek:<model>` for each, and `llm:deepseek:deepseek-flash:search` beside `deepseek-flash` when DeepSeek lists it. Restart the worker after DeepSeek adds a model.
+With `WILLY_DEEPSEEK_API_TOKEN` the worker lists DeepSeek's models at start and offers `llm:deepseek:<model>` for each. Restart the worker after DeepSeek adds a model.
 
 - Answers use JSON mode. A blank answer that stopped normally is asked for once more before the call fails.
 - A 429, 502-504 or a timeout, or the `WILLY_DEEPSEEK_RPM`/`RPD` limit, stops offering DeepSeek's models until it resets (`llm:deepseek`); web search keeps its own limits. A 402 means the balance ran out: the models stay unoffered until the account is topped up, and the job's last error shows DeepSeek's message. A rejected key files a worker Issue.
 
 ## OpenAI-compatible endpoints
 
-A worker can offer the models of one OpenAI-compatible API (`WILLY_OPENAI_BASE_URL` and `WILLY_OPENAI_API_TOKEN`). These models never research; DeepSeek has its own entry ([DeepSeek](#deepseek)).
+A worker can offer the models of one OpenAI-compatible API (`WILLY_OPENAI_BASE_URL` and `WILLY_OPENAI_API_TOKEN`). DeepSeek has its own entry ([DeepSeek](#deepseek)).
 
 - The worker lists the endpoint's models at start and offers `llm:openai:<model>` for each name that is lower case without `:` or `/` (on most aggregators that is none). Restart the worker after the endpoint adds or drops a model.
 - Answers use JSON mode.
@@ -264,7 +262,7 @@ A worker can offer the models of one OpenAI-compatible API (`WILLY_OPENAI_BASE_U
 
 ## Anthropic
 
-With `WILLY_ANTHROPIC_API_TOKEN` the worker lists Anthropic's models at start and offers `llm:anthropic:<model>` for each that supports structured outputs, and `llm:anthropic:<model>:search` beside `claude-opus-5-5` and `claude-sonnet-5-5` (their dated ids included). Restart the worker after Anthropic adds a model.
+With `WILLY_ANTHROPIC_API_TOKEN` the worker lists Anthropic's models at start and offers `llm:anthropic:<model>` for each that supports structured outputs. Restart the worker after Anthropic adds a model.
 
 - Answers use structured outputs with the request's JSON Schema; the system prompt is cached.
 - A 429, a 500, 502, 503, 504 or 529, a dropped connection or a timeout, or the `WILLY_ANTHROPIC_RPM`/`RPD` limit, stops offering Anthropic's models until it resets (`llm:anthropic`). A 429 waits for its `retry-after`, else for the reset of the exhausted rate limit.
@@ -276,7 +274,7 @@ With `WILLY_ANTHROPIC_API_TOKEN` the worker lists Anthropic's models at start an
 
 ## Gemini
 
-With `WILLY_GEMINI_API_TOKEN` the worker lists Gemini's models at start and offers `llm:gemini:<model>` for each that generates content, and `llm:gemini` for jobs queued under that name. Restart the worker after Google adds a model.
+With `WILLY_GEMINI_API_TOKEN` the worker lists Gemini's models at start and offers `llm:gemini:<model>` for each that generates content. Restart the worker after Google adds a model.
 
 - A quota answer or the RPM/RPD limit pauses every Gemini model of the worker until it resets.
 - A rejected key files a worker Issue.

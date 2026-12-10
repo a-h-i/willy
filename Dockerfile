@@ -12,6 +12,7 @@ FROM ${BUN_IMAGE} AS manifests
 WORKDIR /app
 COPY package.json bun.lock ./
 COPY packages/api/package.json packages/api/
+COPY packages/harness/package.json packages/harness/
 COPY packages/shared/package.json packages/shared/
 COPY packages/web/package.json packages/web/
 COPY packages/worker/package.json packages/worker/
@@ -21,6 +22,7 @@ FROM --platform=$BUILDPLATFORM ${BUN_IMAGE} AS web-build
 WORKDIR /app
 COPY package.json bun.lock ./
 COPY packages/api/package.json packages/api/
+COPY packages/harness/package.json packages/harness/
 COPY packages/shared/package.json packages/shared/
 COPY packages/web/package.json packages/web/
 COPY packages/worker/package.json packages/worker/
@@ -103,6 +105,8 @@ COPY tools/trafilatura/extract.py tools/trafilatura/
 COPY tools/bin tools/bin
 COPY --from=worker-deps /app ./
 COPY packages/shared packages/shared
+COPY packages/harness/tsconfig.json packages/harness/
+COPY packages/harness/src packages/harness/src
 COPY packages/worker/tsconfig.json packages/worker/
 COPY packages/worker/src packages/worker/src
 RUN install -d -o bun -g bun /var/cache/willy

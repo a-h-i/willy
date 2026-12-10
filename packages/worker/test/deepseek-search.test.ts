@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { createCooldowns } from "../src/cooldowns";
+import { createCooldowns, QuotaExhausted } from "@willy/harness";
 import type { WebSearchPayload } from "../src/plugins/step-schemas";
-import { QuotaExhausted } from "../src/quota";
 import { createDeepSeekSearchLimiter, deepseekSearch } from "../src/search/deepseek";
 import { SearchFault } from "../src/search/web";
 import { fakeSearchServer } from "./fake-search";

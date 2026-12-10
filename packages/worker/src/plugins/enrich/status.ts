@@ -1,8 +1,8 @@
+import { RetryLater } from "@willy/harness";
 import type { Signal, StatusVendor } from "@willy/shared";
 import type { z } from "zod";
 import { isDnsFailure, robotsAllows, robotsRetryAt, robotsUnreachable } from "../../net/robots";
 import { type FetchCtx, fetchFollowing, sameSite } from "../../net/web";
-import { RetryLater } from "../../retry";
 import { type RssChannel, rssChannel } from "../feed";
 import { STEPS } from "../step-schemas";
 import { nameGuesses, stamper } from "./common";
