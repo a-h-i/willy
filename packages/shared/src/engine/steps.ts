@@ -4,8 +4,7 @@ import { type Capability, CapabilitySchema } from "../capabilities";
 import { FindingSchema, JsonValueSchema } from "./findings";
 import { NodeIdSchema } from "./pipeline";
 
-/** A JSON Schema document, as an object; its own rules are checked where it is compiled. */
-// The meta keeps OpenAPI generation from walking the recursive JSON type.
+/** A JSON Schema document, as an object with its own OpenAPI shape; its rules are checked where it is compiled. */
 export const JsonSchemaSchema = JsonValueSchema.pipe(z.record(z.string(), z.json())).meta({
   type: "object",
   additionalProperties: true,

@@ -224,7 +224,6 @@ export async function claimLeases(
 ): Promise<ClaimedJob[]> {
   const now = opts.now ?? new Date();
   const offered = [...new Set([...want, ...with_])];
-  const wanted = want;
   // Postgres never inlines a CTE with FOR UPDATE, so the due ids are locked once and LIMIT holds.
   const due = db.$with("due").as(
     db
@@ -235,7 +234,7 @@ export async function claimLeases(
           eq(jobs.status, "queued"),
           lte(jobs.runAfter, now),
           sql`${jobs.requires} <@ ${textArray(offered)}`,
-          sql`${jobs.requires} && ${textArray(wanted)}`,
+          sql`${jobs.requires} && ${textArray(want)}`,
           sql`EXISTS (${db
             .select({ one: sql`1` })
             .from(workerSessions)
