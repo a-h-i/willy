@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, jest, test } from "bun:test";
 import { type SourceConfig, TENDER_SELECTION_DEFAULT } from "@willy/shared";
-import { limitHost } from "../src/net/rate-limit";
 import { discoverUkCf, discoverUkFts } from "../src/plugins/sources/uk-ocds";
 
 const dir = `${import.meta.dir}/fixtures/sources`;
@@ -37,25 +36,9 @@ const fts = (steps: Step[], cfg = config, urls: string[] = []) =>
 const cf = (steps: Step[], cfg = config, urls: string[] = []) =>
   discoverUkCf(cfg, SINCE, ctx(sequence(steps, urls)));
 
-/** Drops the fake-time rate-limit slots: a call far past them prunes every expired host entry. */
-async function dropFakeSlots() {
-  jest.setSystemTime(Date.now() + 365 * 86_400_000);
-  const pruned = limitHost("slots.invalid", signal, 0);
-  jest.advanceTimersByTime(0);
-  await pruned;
-}
+afterEach(() => jest.useRealTimers());
 
-afterEach(async () => {
-  if (fakeDay > 0 && jest.isFakeTimers?.()) await dropFakeSlots();
-  jest.useRealTimers();
-});
-
-let fakeDay = 0;
-/** Fake timers on a later day than any slot the earlier tests left. */
-function fakeTimers() {
-  jest.useFakeTimers();
-  jest.setSystemTime(Date.now() + ++fakeDay * 86_400_000);
-}
+const fakeTimers = () => jest.useFakeTimers();
 
 /** Moves fake time forward in one-second steps, letting pending promises run between them. */
 async function advance(ms: number) {
