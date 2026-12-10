@@ -124,17 +124,24 @@ Delivery runs in the transaction of the event that emitted, so two deliveries ne
 
 ### The view's derived kinds
 
-`GET /entities/{type}/{id}/view`, a node's `view` and the CEL `view` hold the latest unflagged finding of each kind, a person's before a step's. The engine also derives kinds from a registered policy `{ kind, firstOf }`: the entry for `kind` is the finding of the first kind in `firstOf` that has one, and is absent when none has. A person's finding of `kind` itself beats the derivation, so a correction is made on the derived kind (`fact.team_size`, not `jsonld.team_size`): a person's finding of a member kind beats only that member's step finding, and a member earlier in `firstOf` still wins over it. Willy's fact kinds skip an empty list, so a member with `{ items: [] }` does not win.
+`GET /entities/{type}/{id}/view`, a node's `view` and the CEL `view` hold the latest unflagged finding of each kind, a person's before a step's. The engine also derives kinds from a registered policy, of one of three forms:
+
+- `{ kind, firstOf }`: the entry for `kind` is the finding of the first kind in `firstOf` that has one (and counts as present), and is absent when none has.
+- `{ kind, unionOf, key, cap }`: the `items` of each member's current finding, in member order, the first item per `key`, cut at `cap`. Each item gains a `url`, the source URL of the finding it came from, unless it has one. The entry carries the evidence id, source and time of the first member that contributed, and is absent when no member has an item.
+- `{ kind, unionRows }`: the `items` of every unflagged finding of `kind` about the entity, not only the latest, the first item per the values of `unionRows.keyFields`, newest first by `unionRows.newestField` (an ISO string) and then by the finding's time, cut at `unionRows.cap`. The entry carries the newest finding's evidence id, source and time.
+
+A person's finding of `kind` itself beats the derivation, so a correction is made on the derived kind (`fact.team_size`, not `jsonld.team_size`): a person's finding of a member kind beats only that member's step finding, and a member earlier in `firstOf` still wins over it. Willy's fact kinds skip an empty list and a `null`, so a member with `{ items: [] }` does not win.
 
 Company facts are derived this way, in this order (a source that is not there is skipped):
 
-| Derived kind        | First of                                 |
-| ------------------- | ---------------------------------------- |
-| `fact.team_size`    | `wikidata.team_size`, `jsonld.team_size` |
-| `fact.headquarters` | the same two kinds with `headquarters`   |
-| `fact.founded`      | the same two kinds with `founded`        |
-| `fact.leaders`      | the same two kinds with `leaders`        |
-| `fact.industries`   | `wikidata.industries`                    |
+| Derived kind        | Policy                                                                                                         |
+| ------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `fact.team_size`    | first of `search_read.team_size`, `wikidata.team_size`, `jsonld.team_size`, `pages_read.team_size`             |
+| `fact.headquarters` | the same four kinds with `headquarters`                                                                        |
+| `fact.founded`      | the same four kinds with `founded`                                                                             |
+| `fact.industries`   | first of `wikidata.industries`, `search_read.industries`, `pages_read.industries`                              |
+| `fact.leaders`      | union of `search_read.leaders`, `wikidata.leaders`, `jsonld.leaders`, `pages_read.leaders`, by name, at most 5 |
+| `tender.notices`    | union of every finding's items by `source`, `noticeId` and `role`, newest `publishedAt` first, at most 20      |
 
 ### Subject findings
 
