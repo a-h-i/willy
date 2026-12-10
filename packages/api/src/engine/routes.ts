@@ -36,22 +36,24 @@ import { currentView } from "./view";
 
 // The graph's JSON config is recursive, which the OpenAPI generator cannot walk; it is documented as an object.
 const DocShape = z.custom<PipelineDoc>().openapi({ type: "object" });
-const DocSchema = DocShape.superRefine((doc, ctx) => {
+const DocSchema = DocShape.transform((doc, ctx) => {
   const checked = pipelineDocSchemaFor(nodeTypes()).safeParse(doc);
-  if (checked.success) return;
+  if (checked.success) return checked.data;
   for (const { path, message } of checked.error.issues)
     ctx.addIssue({ code: "custom", path, message });
+  return z.NEVER;
 });
 const SavePipelineRequestSchema = SharedSavePipelineRequestSchema.extend({ doc: DocSchema });
 const PipelineDetailSchema = SharedPipelineDetailSchema.extend({ doc: DocShape });
 
 const JsonValueField = z
   .custom<JsonValue>()
-  .superRefine((value, ctx) => {
+  .transform((value, ctx) => {
     const checked = JsonValueSchema.safeParse(value);
-    if (checked.success) return;
+    if (checked.success) return checked.data;
     for (const { path, message } of checked.error.issues)
       ctx.addIssue({ code: "custom", path, message });
+    return z.NEVER;
   })
   .openapi({ type: ["string", "number", "boolean", "object", "array", "null"] });
 const UserFindingRequestSchema = SharedUserFindingRequestSchema.extend({ value: JsonValueField });

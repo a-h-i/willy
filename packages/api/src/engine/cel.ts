@@ -19,19 +19,17 @@ function children(node: ASTNode): ASTNode[] {
   return out;
 }
 
-const isMacro = (node: ASTNode) => node.op === "rcall" && MACROS.has(node.args[0]);
-
 /** The first construct a branch condition may not use: `matches()` or a list macro inside another macro's body. */
 function forbiddenConstruct(node: ASTNode, inMacroBody = false): string | null {
   if ((node.op === "call" || node.op === "rcall") && node.args[0] === "matches")
     return "matches() is not allowed in a branch condition";
-  if (isMacro(node)) {
+  if (node.op === "rcall" && MACROS.has(node.args[0])) {
     if (inMacroBody) return "nested list macros are not allowed in a branch condition";
-    const [, range, [variable, body]] = node.args;
+    const [, range, parts] = node.args;
     return (
-      forbiddenConstruct(range, false) ??
-      forbiddenConstruct(variable, true) ??
-      forbiddenConstruct(body, true)
+      [forbiddenConstruct(range, false), ...parts.map((p) => forbiddenConstruct(p, true))].find(
+        (found) => found !== null,
+      ) ?? null
     );
   }
   for (const child of children(node)) {

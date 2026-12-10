@@ -100,7 +100,7 @@ describe("pipelines", () => {
     expect(await issuePaths(res4)).toEqual(["doc.nodes.0.config.condition"]);
 
     const guarded = {
-      nodes: [{ id: "br", type: "branch", config: { condition: 'has(view.x) && view.x == 1' } }],
+      nodes: [{ id: "br", type: "branch", config: { condition: "has(view.x) && view.x == 1" } }],
       edges: [],
     };
     expect((await send("POST", "/pipelines", { name: "x", doc: guarded })).status).toBe(201);
@@ -108,6 +108,13 @@ describe("pipelines", () => {
     const { id } = await create();
     const res5 = await send("PUT", `/pipelines/${id}`, { name: "x", doc: cycle });
     expect(await issuePaths(res5)).toEqual(["doc.edges.1"]);
+  });
+
+  test("a save stores the doc as the shared schema parses it, unknown keys stripped", async () => {
+    const dirty = { ...oneStep, extra: 1, nodes: [{ ...stepNode("a", "alpha"), junk: true }] };
+    const { id } = await create("Dirty", dirty);
+    const read = (await (await send("GET", `/pipelines/${id}`)).json()) as { doc: unknown };
+    expect(read.doc).toEqual(oneStep);
   });
 
   test("a condition with matches() or nested list macros is refused, one level of macro saves", async () => {
