@@ -97,7 +97,7 @@ describe("sources section", () => {
 
     expect(
       await screen.findByText(
-        "Scheduled sources now run as pipelines. The switches and settings below have no effect until the pipeline editor arrives; the Manual source works as before.",
+        "Scheduled sources now run as pipelines. Their switches, intervals and settings below have no effect until the pipeline editor arrives, and a list source added here does not run. The Manual source and the blocklist work as before.",
       ),
     ).toBeDefined();
   });

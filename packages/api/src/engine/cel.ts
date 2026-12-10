@@ -47,15 +47,38 @@ function callsMatches(node: ASTNode): boolean {
   return children(node).some(callsMatches);
 }
 
+const COMPREHENSIONS = new Set(["map", "filter", "all", "exists", "exists_one"]);
+
+/** Whether a comprehension (map, filter, all, exists, exists_one) sits in the body of another. */
+function nestsComprehension(node: ASTNode, inBody = false): boolean {
+  if (node.op === "rcall" && COMPREHENSIONS.has(node.args[0] as string)) {
+    if (inBody) return true;
+    const [, receiver, body] = node.args as [string, ASTNode, unknown[]];
+    return (
+      nestsComprehension(receiver) || body.some((n) => isNode(n) && nestsComprehension(n, true))
+    );
+  }
+  return children(node).some((child) => nestsComprehension(child, inBody));
+}
+
+const isNode = (value: unknown): value is ASTNode =>
+  value !== null && typeof value === "object" && "op" in value;
+
 export type CheckResult = { ok: true } | { ok: false; message: string };
 
 /** Type-checks an expression of any result type; `matches()` is refused. */
 export function checkExpression(expr: string): CheckResult & { type?: string } {
   const result = env.check(expr);
   if (!result.valid) return { ok: false, message: result.error?.message ?? "invalid expression" };
-  return callsMatches(env.parse(expr).ast)
-    ? { ok: false, message: "matches() is not allowed in an expression" }
-    : { ok: true, type: result.type };
+  const { ast } = env.parse(expr);
+  if (callsMatches(ast)) return { ok: false, message: "matches() is not allowed in an expression" };
+  if (nestsComprehension(ast)) {
+    return {
+      ok: false,
+      message: "a map, filter, all, exists or exists_one may not contain another",
+    };
+  }
+  return { ok: true, type: result.type };
 }
 
 /** Type-checks a branch condition; only an expression that yields true or false is ok. */

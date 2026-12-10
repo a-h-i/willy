@@ -20,7 +20,7 @@ The Manual source is always there and always on: it is never deleted, has no swi
 
 ## Source pipelines
 
-Each scheduled source (YC, Show HN, HN Who is hiring, EuropeanRemote, EU GovTech catalogue, TED, UK Find a Tender and UK Contracts Finder) is a pipeline of the same name: a `cron` node (off), a `click` node and one `source` node, both triggers feeding the source node. A person starts one with a click, or turns its `cron` on; the interval is the one the source had (a week for EuropeanRemote, a day for the others). The `source` node's `input` carries the source's settings and filters as values, and `maxNew` is 200.
+Each scheduled source is a pipeline with the source's seeded name ("YC directory", "Show HN", "HN Who is hiring", "EuropeanRemote", "EU GovTech catalogue", "TED (RO, GR, IE)", "UK Find a Tender", "UK Contracts Finder"): a `cron` node (off), a `click` node and one `source` node, both triggers feeding the source node. A person starts one with a click, or turns its `cron` on; the interval is the one the source had (a week for EuropeanRemote, a day for the others). The `source` node's `input` carries the source's settings and filters as values, and `maxNew` is 200.
 
 A worker runs the step if it offers the tool, and the companies it finds are admitted like any source's (see [Admission](#admission)), each with its findings:
 
@@ -33,7 +33,11 @@ A worker runs the step if it offers the tool, and the companies it finds are adm
 | `source.uk_fts` | Buyers and suppliers of UK Find a Tender notices         | `roles`, `cpv`, `keywords`, `sinceDays` (7)                       |
 | `source.uk_cf`  | Buyers and suppliers of UK Contracts Finder notices      | `roles`, `cpv`, `keywords`, `sinceDays` (7)                       |
 
-Settings, Sources still lists the seeded sources and the list sources you add, but scheduled sources no longer run from there: its switches, intervals, filters and settings have no effect until the pipeline editor ships. Only the Manual source's row works as before.
+A source tool returns one entity per registrable domain (the first candidate of a domain wins), each with up to one finding per fact: `source.<tool>.<fact>`, where the tool is `yc`, `hn`, `list`, `ted`, `uk_fts` or `uk_cf` and the fact is `team_size`, `regions`, `country`, `posted_at`, `batch`, `status`, `is_hiring`, `tags` or `extra`, written only when the source has it. The tender tools also write `tender.notices` with the value `{ items: [...] }`, one item per notice (source, notice id, role, title, buyer, URL, publication date, value, currency, deadline, CPV codes, how it matched, notice type) and the first notice's URL as the finding's source. Every finding cites the page it came from.
+
+`filters` must be whole (`maxTeamSize`, `regionsInclude`, `regionsExclude`, `maxAgeDays` and `excludeStatuses`; a partial object is refused), and leaving it out filters nothing. A fact a source does not give always passes a filter. A tool returns at most the 1000 newest entities, newest posting or notice first, and logs how many it cut. The tender tools read the last `sinceDays` days on every run instead of keeping a cursor; admission absorbs the notices it has seen. A value the API would refuse (such as a NUL in a name) drops that entity or finding and is counted in the worker's log, not the run. `source.uk_fts` and `source.uk_cf` answer a 429 by pausing the tool until the time the source named.
+
+Settings, Sources still lists the seeded sources and the list sources you add, but scheduled sources no longer run from there: its switches, intervals, filters and settings have no effect until the pipeline editor ships, and a list source added there does not run. The Manual source's row and the domain blocklist work as before.
 
 ## Contacts
 
@@ -100,7 +104,7 @@ A fixed value is a CEL literal. For example:
 }
 ```
 
-CEL ints and uints reach the tool as JSON numbers; a value JSON cannot hold (bytes, a timestamp, a duration, an int beyond 2^53) stops the run. Numbers from findings are CEL doubles, so arithmetic with an int literal needs `int(x) + 1` or `x + 1.0`. A save type-checks every expression and refuses a broken one, one naming an unknown variable or one calling `matches()`, with the issue under `doc.nodes[i].config.input.<field>`. An expression that fails when the node runs (a missing key, a null entity) stops the run with a reason naming its field, `<node>: input.<field>: <error>`.
+CEL ints and uints reach the tool as JSON numbers; a value JSON cannot hold (bytes, a timestamp, a duration, an int beyond 2^53) stops the run. Numbers from findings are CEL doubles, so arithmetic with an int literal needs `int(x) + 1` or `x + 1.0`. A save type-checks every expression and refuses a broken one, one naming an unknown variable, one calling `matches()` and one that puts a `map`, `filter`, `all`, `exists` or `exists_one` inside another's body, with the issue under `doc.nodes[i].config.input.<field>`. An expression that fails when the node runs (a missing key, a null entity) stops the run with a reason naming its field, `<node>: input.<field>: <error>`.
 
 A `source` node is a `tool` node that finds companies: the same config plus `maxNew`, 1 to 1000, 200 when left out. It emits, and its result's entities go through [admission](#admission). It usually follows a `click` or `cron` trigger in a run without a company.
 

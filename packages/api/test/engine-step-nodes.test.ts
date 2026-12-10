@@ -157,6 +157,14 @@ describe("the tool node", () => {
         await save({ tool: "mapper", input: { regex: 'entity.domain.matches("^a+$")' } }),
       ),
     ).toEqual(["doc.nodes.0.config.input.regex"]);
+    expect(
+      await issuePaths(
+        await save({
+          tool: "mapper",
+          input: { nested: "[1].map(a, [2].map(b, b))", single: "[1].map(a, a)" },
+        }),
+      ),
+    ).toEqual(["doc.nodes.0.config.input.nested"]);
     expect(await issuePaths(await save({ tool: "Not A Tool", input: {} }))).toEqual([
       "doc.nodes.0.config.tool",
     ]);

@@ -178,6 +178,27 @@ function readRelease(
   return [...ofRole("buyer", buyers), ...ofRole("winner", winners)];
 }
 
+/** A source refused a request with this status, asking to retry at `retryAfter` when it said so. */
+export class SourceRefused extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly retryAfter?: Date,
+  ) {
+    super(message);
+    this.name = "SourceRefused";
+  }
+}
+
+/** The time a Retry-After header (seconds or an HTTP date) names, or undefined. */
+function retryAt(res: Response): Date | undefined {
+  const header = res.headers.get("retry-after");
+  if (header === null || header.trim() === "") return undefined;
+  const seconds = Number(header);
+  const at = Number.isFinite(seconds) ? new Date(Date.now() + seconds * 1000) : new Date(header);
+  return Number.isNaN(at.getTime()) ? undefined : at;
+}
+
 /** How long to wait after a refused request, or null when the request must not be retried. */
 type Backoff = (res: Response) => number | null;
 
@@ -205,14 +226,18 @@ async function getPage(
   let res = await get();
   if (refused.includes(res.status)) {
     const wait = backoff(res);
+    const refusedAt = retryAt(res);
     await res.body?.cancel().catch(() => {});
-    if (wait === null) throw new Error(`GET ${url} failed with HTTP ${res.status}`);
+    if (wait === null) {
+      throw new SourceRefused(`GET ${url} failed with HTTP ${res.status}`, res.status, refusedAt);
+    }
     ctx.log(`uk source answered ${res.status}; waiting ${wait / 1000} s`);
     await abortableWait(wait, ctx.signal);
     res = await get();
     if (refused.includes(res.status)) {
+      const again = retryAt(res);
       await res.body?.cancel().catch(() => {});
-      throw new Error(`GET ${url} failed with HTTP ${res.status} twice`);
+      throw new SourceRefused(`GET ${url} failed with HTTP ${res.status} twice`, res.status, again);
     }
   }
   return PackageSchema.parse(await res.json());

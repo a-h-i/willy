@@ -82,8 +82,9 @@ export function SourcesSection({ onUnsavedChange }: { onUnsavedChange?: UnsavedR
         }
       >
         <p className="m-0 text-caption text-ink-muted">
-          Scheduled sources now run as pipelines. The switches and settings below have no effect
-          until the pipeline editor arrives; the Manual source works as before.
+          Scheduled sources now run as pipelines. Their switches, intervals and settings below have
+          no effect until the pipeline editor arrives, and a list source added here does not run.
+          The Manual source and the blocklist work as before.
         </p>
         {actionError && (
           <p role="alert" className="m-0 text-caption text-danger-text">
