@@ -13,6 +13,7 @@ import {
   runs,
 } from "../db/schema";
 import { cancelQueued, enqueue, InvalidResultError, issuesLine, type Tx } from "../jobs/queue";
+import { touch } from "../live/touch";
 import { type RegisteredNode, registeredNode } from "./registry";
 import type { InlineResult, NodeContext, NodeResult, RunTrigger, TriggerRequest } from "./types";
 import { currentView } from "./view";
@@ -107,6 +108,7 @@ export async function startRun(
     .onConflictDoNothing()
     .returning({ id: runs.id });
   if (!inserted) return { skipped: "active_run" };
+  touch(tx, { kind: "pipelines" });
   const { nodes } = version.doc;
   if (nodes.length > 0) {
     await tx
@@ -167,6 +169,7 @@ export async function advance(
     .from(runNodes)
     .where(and(eq(runNodes.runId, runId), eq(runNodes.nodeId, nodeId)));
   if (node?.state !== "queued") return;
+  touch(tx, { kind: "pipelines" });
   const p = pass(tx, run, opts);
   if ("failed" in event) {
     await stopRun(p, nodeId, event.failed);
@@ -261,6 +264,7 @@ export async function forceStop(
     .returning({ id: runs.id });
   const logger = opts.logger ?? silentLogger;
   if (stopped) {
+    touch(tx, { kind: "pipelines" });
     await tx
       .transaction((sp) => closeOpenNodes(sp, runId, now))
       .catch((err: unknown) =>
@@ -284,6 +288,7 @@ export async function requeued(
     .for("update");
   if (!run || run.state === "running") return;
   await cancelJobs(tx, runId, [jobId], opts.now ?? new Date());
+  touch(tx, { kind: "pipelines" });
   (opts.logger ?? silentLogger).debug({ runId, jobId }, "requeued job cancelled");
 }
 

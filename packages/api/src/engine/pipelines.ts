@@ -9,6 +9,7 @@ import {
   runs,
 } from "../db/schema";
 import type { DbOrTx, Tx } from "../jobs/queue";
+import { touch } from "../live/touch";
 import { CronConfigSchema, SubscribeConfigSchema } from "./nodes/triggers";
 import { registeredNode } from "./registry";
 import { hasWaitingNode } from "./run-views";
@@ -101,6 +102,7 @@ export async function createPipeline(
       .insert(pipelineVersions)
       .values({ pipelineId: pipeline.id, version: 1, doc: input.doc, createdAt: now });
     await deriveTriggers(tx, pipeline.id, input.doc, now);
+    touch(tx, { kind: "pipelines" });
     return { id: pipeline.id };
   });
 }
@@ -134,6 +136,7 @@ export async function savePipeline(
       .set({ name: input.name, updatedAt: now })
       .where(eq(pipelines.id, id));
     await deriveTriggers(tx, id, input.doc, now);
+    touch(tx, { kind: "pipelines" });
     return "saved";
   });
 }
