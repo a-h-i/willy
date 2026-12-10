@@ -130,6 +130,16 @@ describe("loadConfig", () => {
     ).toThrow("WILLY_DEEPSEEK_SEARCH_RPM must be a positive integer");
   });
 
+  test("githubToken is the trimmed WILLY_GITHUB_TOKEN, null when unset or empty", () => {
+    expect(loadConfig({ WILLY_WORKER_TOKEN: "t" }).githubToken).toBeNull();
+    expect(
+      loadConfig({ WILLY_WORKER_TOKEN: "t", WILLY_GITHUB_TOKEN: "  " }).githubToken,
+    ).toBeNull();
+    expect(loadConfig({ WILLY_WORKER_TOKEN: "t", WILLY_GITHUB_TOKEN: " ghp_x " }).githubToken).toBe(
+      "ghp_x",
+    );
+  });
+
   test("without WILLY_TAVILY_API_TOKEN tavily is null", () => {
     expect(loadConfig({ WILLY_WORKER_TOKEN: "t", WILLY_TAVILY_RPM: "10" }).tavily).toBeNull();
   });

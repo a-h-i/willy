@@ -42,6 +42,7 @@ export interface WorkerConfig {
   gemini: GeminiConfig | null;
   anthropic: AnthropicConfig | null;
   openai: OpenAiConfig | null;
+  githubToken: string | null;
   cacheDir: string;
 }
 
@@ -136,6 +137,7 @@ export function loadConfig(env: Env = process.env): WorkerConfig {
     gemini: geminiOf(env),
     anthropic: anthropicOf(env),
     openai: openaiOf(env),
+    githubToken: env.WILLY_GITHUB_TOKEN?.trim() || null,
     cacheDir: env.WILLY_WORKER_CACHE_DIR?.trim() || cacheDirOf(env),
   };
 }
