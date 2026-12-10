@@ -375,7 +375,8 @@ async function upstreamResults(p: Pass, nodeId: string): Promise<Record<string, 
       findings: sql<NodeResult["findings"]>`coalesce(json_agg(json_build_object(
         'kind', ${evidence.kind}, 'value', ${evidence.value},
         'source', json_strip_nulls(json_build_object('url', ${evidence.sourceUrl}, 'quote', ${evidence.sourceQuote})),
-        'seenAt', ${evidence.seenAt}) ORDER BY ${evidence.createdAt}, ${evidence.id})
+        'seenAt', to_char(${evidence.seenAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
+        ORDER BY ${evidence.createdAt}, ${evidence.id})
         FILTER (WHERE ${evidence.id} IS NOT NULL), '[]'::json)`,
     })
     .from(runNodes)

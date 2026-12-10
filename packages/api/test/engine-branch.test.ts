@@ -104,6 +104,24 @@ describe("branch", () => {
     expect(await states(runId)).toMatchObject({ yes: "queued", no: "skipped" });
   });
 
+  test("a condition over results reads seenAt in the view's ISO form", async () => {
+    const runId = await startOn({
+      nodes: [
+        stepNode("a", "t"),
+        branch("br", 'results["a"].findings[0].seenAt == "2026-12-01T00:00:00.000Z"'),
+        stepNode("yes", "t"),
+        stepNode("no", "t"),
+      ],
+      edges: [
+        { from: { node: "a", port: "out" }, to: { node: "br", port: "in" } },
+        link("br", "true", "yes"),
+        link("br", "false", "no"),
+      ],
+    });
+    await completeNext("company.name", "Acme");
+    expect(await states(runId)).toMatchObject({ yes: "queued", no: "skipped" });
+  });
+
   test("a join proceeds when the false branch ends and the other path reaches it", async () => {
     const runId = await startOn({
       nodes: [
