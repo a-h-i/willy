@@ -259,7 +259,7 @@ export function StatusChangeProvider({ children }: { children: ReactNode }) {
       />
       <ConfirmDialog
         title="Re-qualify this lead?"
-        description="It moves to ready and is assessed again from scratch. Its history and old fits are kept."
+        description="It moves to ready. Its history is kept."
         confirmLabel="Re-qualify"
         open={resetting !== null}
         onOpenChange={(open) => !open && setResetting(null)}

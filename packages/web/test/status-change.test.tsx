@@ -557,11 +557,7 @@ describe("moving leads", () => {
     const menu = await openMenu("Charley Ltd");
     await user.click(within(menu).getByRole("menuitem", { name: "ready" }));
     const dialog = await screen.findByRole("dialog", { name: "Re-qualify this lead?" });
-    expect(
-      within(dialog).getByText(
-        "It moves to ready and is assessed again from scratch. Its history and old fits are kept.",
-      ),
-    ).toBeTruthy();
+    expect(within(dialog).getByText("It moves to ready. Its history is kept.")).toBeTruthy();
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")?.textContent).toBeUndefined());
     expect(inColumn("contacted", "Charley Ltd")).toBe(true);

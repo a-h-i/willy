@@ -29,7 +29,7 @@ export const toDetailsDraft = (s: ServiceView): DetailsDraft => ({
   from: s,
 });
 
-/** The Details tab: the service's fields, read-only until Edit, saved on their own with the latest rules and threshold. */
+/** The Details tab: the service's fields, read-only until Edit, saved on their own. */
 export function DetailsTab({
   service,
   draft,

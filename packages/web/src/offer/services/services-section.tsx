@@ -32,7 +32,7 @@ function storeShowInactive(show: boolean) {
   }
 }
 
-/** The services list with its add dialog, import and export, and each row's form and rules editor. */
+/** The services list with its add dialog, import and export, and each row's form. */
 export function ServicesSection({
   onUnsavedChange,
 }: {

@@ -12,7 +12,7 @@ import { parseSection } from "./settings-sections";
 
 const route = getRouteApi("/settings");
 
-/** Settings: five addressable sections, the chosen one kept in the URL. */
+/** Settings: four addressable sections, the chosen one kept in the URL. */
 export function SettingsScreen() {
   useLiveSettings();
   const [unsaved, setUnsaved] = useState(false);

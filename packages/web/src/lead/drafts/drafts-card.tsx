@@ -291,7 +291,7 @@ export function DraftsCard({
         <EmptyState
           icon={Mail}
           title="No drafts yet"
-          hint="Drafts you or your assistant save for this lead appear here."
+          hint="Drafts your assistant saves for this lead appear here."
         />
       );
     }
