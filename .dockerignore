@@ -6,8 +6,8 @@
 .claude
 .scratch
 .superpowers
-.env
-.env.*
+**/.env
+**/.env.*
 nats
 storage
 db
