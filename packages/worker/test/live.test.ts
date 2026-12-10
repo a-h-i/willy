@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { loadConfig } from "../src/config";
 import { enrichDns } from "../src/plugins/enrich/dns";
 import { enrichGithub } from "../src/plugins/enrich/github";
 import { enrichHttp } from "../src/plugins/enrich/http";
