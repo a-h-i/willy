@@ -6,7 +6,10 @@ import { liveSessionSatisfies, unofferedCapabilities } from "../jobs/offers";
 
 const iso = (date: Date | null) => date?.toISOString() ?? null;
 
-const waitReason = (caps: string[]) => `no worker offers ${caps.join(", ")}`;
+const waitReason = (unmet: string[], requires: string[]) =>
+  unmet.length > 0
+    ? `no worker offers ${unmet.join(", ")}`
+    : `no single worker offers ${requires.join(", ")}`;
 
 /** The entity's runs, newest first, with their nodes; `waiting` and `queued` are derived from the queued jobs and the live sessions. */
 export async function entityRuns(db: Db, entity: EntityRef, now: Date): Promise<RunView[]> {
@@ -52,8 +55,9 @@ export async function entityRuns(db: Db, entity: EntityRef, now: Date): Promise<
       ),
     )
     .orderBy(runNodes.runId, runNodes.nodeId);
+  const nodesByRun = Map.groupBy(nodeRows, (n) => n.runId);
   return runRows.map((run) => {
-    const own = nodeRows.filter((n) => n.runId === run.id);
+    const own = nodesByRun.get(run.id) ?? [];
     const nodes: RunNodeView[] = own.map((n) => ({
       nodeId: n.nodeId,
       state: n.state,
@@ -62,8 +66,7 @@ export async function entityRuns(db: Db, entity: EntityRef, now: Date): Promise<
       startedAt: iso(n.startedAt),
       finishedAt: iso(n.finishedAt),
       evidenceCount: n.evidenceCount,
-      waitReason:
-        n.unmet === null ? null : waitReason(n.unmet.length > 0 ? n.unmet : (n.requires ?? [])),
+      waitReason: n.unmet === null ? null : waitReason(n.unmet, n.requires ?? []),
     }));
     const queuedNodes = own.filter((n) => n.state === "queued");
     const state =

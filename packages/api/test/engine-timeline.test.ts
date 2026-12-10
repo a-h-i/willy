@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import type { EntityRef } from "@willy/shared/engine";
 import type { Db } from "../src/db/client";
+import { jobs } from "../src/db/schema";
 import { createWorkerToken } from "../src/workers/tokens";
 import { edge, findingResult, insertCompany, insertPipeline, stepNode } from "./engine-fixtures";
 import { testApp, workerApi } from "./helpers";
@@ -77,6 +78,21 @@ describe("the run timeline", () => {
     if (!second) throw new Error("no second job");
     await api.complete(second.id, second.leaseToken, findingResult("b.k", 2));
     expect((await timeline())[0]).toMatchObject({ state: "done", reason: null });
+  });
+
+  test("a job needing two capabilities that no single session offers reads as waiting on a single worker", async () => {
+    await app.request(`/pipelines/${pipelineId}/runs`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ entity: company }),
+    });
+    await db.update(jobs).set({ requires: ["tool:alpha", "tool:gamma"] });
+    await workerApi(app, token, { capabilities: ["tool:alpha"] }).sessionId();
+    await workerApi(app, token, { capabilities: ["tool:gamma"] }).sessionId();
+    const [run] = await timeline();
+    expect(run?.nodes.find((n) => n.nodeId === "a")?.waitReason).toBe(
+      "no single worker offers tool:alpha, tool:gamma",
+    );
   });
 
   test("runs of another entity are not listed, and a company the API does not have is 404", async () => {
