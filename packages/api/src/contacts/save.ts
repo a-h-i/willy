@@ -20,7 +20,7 @@ import { type Actor, WEB_VIA } from "../offer/actor";
 import { listContacts } from "./read";
 
 /** At most this many URLs a contact shows. */
-const MAX_URLS = 20;
+export const MAX_URLS = 20;
 
 type Issue = { path: (string | number)[]; message: string };
 
