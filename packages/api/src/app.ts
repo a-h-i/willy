@@ -13,6 +13,7 @@ import { allowedHosts, webOrigin as configuredWebOrigin, type NatsConfig } from 
 import { contactRoutes } from "./contacts/routes";
 import type { Db } from "./db/client";
 import { draftRoutes } from "./drafts/routes";
+import "./engine";
 import { entryRoutes } from "./entries/routes";
 import { exportRoutes } from "./export/routes";
 import { hostGuard, isWorkerRoute } from "./host-guard";

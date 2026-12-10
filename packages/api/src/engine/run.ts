@@ -1,0 +1,309 @@
+import {
+  type EntityRef,
+  type Finding,
+  type PipelineDoc,
+  type StepResult,
+  toolCapability,
+} from "@willy/shared/engine";
+import { type Logger, silentLogger } from "@willy/shared/log";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { evidence, pipelineVersions, type RunNodeState, runNodes, runs } from "../db/schema";
+import { enqueue, type Tx } from "../jobs/queue";
+import { registeredNode } from "./registry";
+import type { NodeContext, NodeResult, RunTrigger } from "./types";
+import { currentView } from "./view";
+
+export interface EngineOptions {
+  now?: Date;
+  logger?: Logger;
+}
+
+/** A completed step's result. */
+export type StepEvent = { nodeId: string; result: StepResult };
+
+type DocNode = PipelineDoc["nodes"][number];
+
+/** A locked running run with its pinned graph. */
+interface ActiveRun {
+  id: string;
+  pipelineId: string;
+  versionId: string;
+  entity: EntityRef;
+  doc: PipelineDoc;
+}
+
+/** One engine pass: the transaction, the run, the clock and the logger. */
+interface Pass {
+  tx: Tx;
+  run: ActiveRun;
+  now: Date;
+  logger: Logger;
+}
+
+interface NodeState {
+  state: RunNodeState;
+  ports: string[];
+}
+
+const pass = (tx: Tx, run: ActiveRun, opts: EngineOptions): Pass => ({
+  tx,
+  run,
+  now: opts.now ?? new Date(),
+  logger: opts.logger ?? silentLogger,
+});
+
+/** Starts a run of the pipeline's latest version over the entity, unless one is already running. */
+export async function startRun(
+  tx: Tx,
+  input: { pipelineId: string; entity: EntityRef; trigger: RunTrigger },
+  opts: EngineOptions = {},
+): Promise<{ runId: string } | { skipped: "active_run" | "unknown_pipeline" }> {
+  const { pipelineId, entity, trigger } = input;
+  const now = opts.now ?? new Date();
+  const [version] = await tx
+    .select({ id: pipelineVersions.id, doc: pipelineVersions.doc })
+    .from(pipelineVersions)
+    .where(eq(pipelineVersions.pipelineId, pipelineId))
+    .orderBy(desc(pipelineVersions.version))
+    .limit(1);
+  if (!version) return { skipped: "unknown_pipeline" };
+  const [inserted] = await tx
+    .insert(runs)
+    .values({
+      pipelineId,
+      versionId: version.id,
+      entityType: entity.type,
+      entityId: entity.id,
+      state: "running",
+      trigger,
+      createdAt: now,
+    })
+    .onConflictDoNothing({
+      target: [runs.pipelineId, runs.entityType, runs.entityId],
+      where: sql`${runs.state} = 'running'`,
+    })
+    .returning({ id: runs.id });
+  if (!inserted) return { skipped: "active_run" };
+  const { nodes } = version.doc;
+  if (nodes.length > 0) {
+    await tx
+      .insert(runNodes)
+      .values(
+        nodes.map((node) => ({ runId: inserted.id, nodeId: node.id, state: "pending" as const })),
+      );
+  }
+  const run = { id: inserted.id, pipelineId, versionId: version.id, entity, doc: version.doc };
+  const p = pass(tx, run, opts);
+  p.logger.debug({ runId: run.id, pipelineId, versionId: version.id }, "run started");
+  await settle(p);
+  return { runId: run.id };
+}
+
+/** Locks the run row; returns the run with its pinned graph while it is running. */
+async function lockRunning(tx: Tx, runId: string): Promise<ActiveRun | undefined> {
+  const [row] = await tx
+    .select({
+      id: runs.id,
+      pipelineId: runs.pipelineId,
+      versionId: runs.versionId,
+      entityType: runs.entityType,
+      entityId: runs.entityId,
+      state: runs.state,
+      doc: pipelineVersions.doc,
+    })
+    .from(runs)
+    .innerJoin(pipelineVersions, eq(pipelineVersions.id, runs.versionId))
+    .where(eq(runs.id, runId))
+    .for("update", { of: runs });
+  if (row?.state !== "running") return undefined;
+  const { entityType, entityId, state: _, ...run } = row;
+  return { ...run, entity: { type: entityType, id: entityId } };
+}
+
+/** Applies a step's result or failure to its queued node and settles the run; a no-op unless both are still waiting on it. */
+export async function advance(
+  tx: Tx,
+  runId: string,
+  event: StepEvent,
+  opts: EngineOptions = {},
+): Promise<void> {
+  const run = await lockRunning(tx, runId);
+  if (!run) return;
+  const { nodeId } = event;
+  const [node] = await tx
+    .select({ state: runNodes.state })
+    .from(runNodes)
+    .where(and(eq(runNodes.runId, runId), eq(runNodes.nodeId, nodeId)));
+  if (node?.state !== "queued") return;
+  const p = pass(tx, run, opts);
+  const docNode = run.doc.nodes.find((n) => n.id === nodeId);
+  if (!docNode) throw new Error(`node ${nodeId} is not in run ${runId}'s version`);
+  const registered = registeredNode(docNode.type);
+  if (!registered) throw new Error(`node type ${docNode.type} is not registered`);
+  const ports = registered.def.outPorts(registered.def.configSchema.parse(docNode.config));
+  await insertFindings(p, nodeId, event.result.findings);
+  await setNode(p, nodeId, { state: "done", ports, finishedAt: p.now });
+  p.logger.debug({ runId, nodeId }, "step done");
+  await settle(p);
+}
+
+async function insertFindings(p: Pass, nodeId: string, findings: Finding[]): Promise<void> {
+  if (findings.length === 0) return;
+  const { run, now } = p;
+  await p.tx.insert(evidence).values(
+    findings.map((f) => ({
+      entityType: run.entity.type,
+      entityId: run.entity.id,
+      kind: f.kind,
+      value: f.value,
+      sourceUrl: f.source.url,
+      sourceQuote: f.source.quote,
+      seenAt: new Date(f.seenAt),
+      sourceKind: "step" as const,
+      runId: run.id,
+      nodeId,
+      createdAt: now,
+    })),
+  );
+}
+
+function setNode(
+  p: Pass,
+  nodeId: string,
+  set: Partial<typeof runNodes.$inferInsert> & { state: RunNodeState },
+) {
+  return p.tx
+    .update(runNodes)
+    .set(set)
+    .where(and(eq(runNodes.runId, p.run.id), eq(runNodes.nodeId, nodeId)));
+}
+
+/** Runs every ready node until none is left, then ends the run when nothing is pending or queued. */
+async function settle(p: Pass): Promise<void> {
+  const { run } = p;
+  const rows = await p.tx
+    .select({ nodeId: runNodes.nodeId, state: runNodes.state, ports: runNodes.ports })
+    .from(runNodes)
+    .where(eq(runNodes.runId, run.id));
+  const states = new Map<string, NodeState>(rows.map(({ nodeId, ...s }) => [nodeId, s]));
+  const incoming = new Map<string, PipelineDoc["edges"]>();
+  for (const e of run.doc.edges) incoming.set(e.to.node, [...(incoming.get(e.to.node) ?? []), e]);
+  const settled = (id: string) => {
+    const state = states.get(id)?.state;
+    return state === "done" || state === "skipped";
+  };
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const node of run.doc.nodes) {
+      if (states.get(node.id)?.state !== "pending") continue;
+      const edges = incoming.get(node.id) ?? [];
+      if (!edges.every((e) => settled(e.from.node))) continue;
+      changed = true;
+      const active =
+        edges.length === 0 ||
+        edges.some((e) => {
+          const from = states.get(e.from.node);
+          return from?.state === "done" && from.ports.includes(e.from.port);
+        });
+      if (!active) {
+        await setNode(p, node.id, { state: "skipped", finishedAt: p.now });
+        states.set(node.id, { state: "skipped", ports: [] });
+        p.logger.debug({ runId: run.id, nodeId: node.id }, "node skipped");
+        continue;
+      }
+      states.set(node.id, await execute(p, node));
+    }
+  }
+  const open = [...states.values()].some((s) => s.state === "pending" || s.state === "queued");
+  if (open) return;
+  await p.tx.update(runs).set({ state: "done", finishedAt: p.now }).where(eq(runs.id, run.id));
+  p.logger.debug({ runId: run.id }, "run done");
+}
+
+/** Runs an inline node or queues a step node's job. */
+async function execute(p: Pass, node: DocNode): Promise<NodeState> {
+  const { run, now } = p;
+  const registered = registeredNode(node.type);
+  if (!registered) throw new Error(`node type ${node.type} is not registered`);
+  const config = registered.def.configSchema.parse(node.config);
+  const ctx = context(p, node, config);
+  if (registered.execution === "inline") {
+    const out = await registered.run(ctx);
+    await insertFindings(p, node.id, out.findings ?? []);
+    await setNode(p, node.id, { state: "done", ports: out.ports, startedAt: now, finishedAt: now });
+    p.logger.debug({ runId: run.id, nodeId: node.id }, "node done");
+    return { state: "done", ports: out.ports };
+  }
+  const call = await registered.build(ctx);
+  const job = await enqueue(
+    p.tx,
+    "step",
+    { runId: run.id, nodeId: node.id, call },
+    {
+      now,
+      idempotencyKey: `step:${run.id}:${node.id}`,
+      requires: call.kind === "tool" ? [toolCapability(call.tool)] : [],
+    },
+  );
+  await setNode(p, node.id, { state: "queued", jobId: job.id, startedAt: now });
+  p.logger.debug({ runId: run.id, nodeId: node.id, jobId: job.id }, "node queued");
+  return { state: "queued", ports: [] };
+}
+
+function context(p: Pass, node: DocNode, config: unknown): NodeContext {
+  const { run } = p;
+  return {
+    run: { id: run.id, pipelineId: run.pipelineId, versionId: run.versionId },
+    entity: run.entity,
+    node: { id: node.id, type: node.type, config },
+    view: () => currentView(p.tx, run.entity),
+    results: () => upstreamResults(p, node.id),
+  };
+}
+
+/** Every node the given node is downstream of. */
+function ancestors(doc: PipelineDoc, nodeId: string): string[] {
+  const found = new Set<string>();
+  const stack = [nodeId];
+  for (let id = stack.pop(); id !== undefined; id = stack.pop()) {
+    for (const e of doc.edges) {
+      if (e.to.node !== id || found.has(e.from.node)) continue;
+      found.add(e.from.node);
+      stack.push(e.from.node);
+    }
+  }
+  return [...found];
+}
+
+/** The settled upstream nodes of this run with their ports and the findings they stored. */
+async function upstreamResults(p: Pass, nodeId: string): Promise<Record<string, NodeResult>> {
+  const upstream = ancestors(p.run.doc, nodeId);
+  if (upstream.length === 0) return {};
+  const rows = await p.tx
+    .select({
+      nodeId: runNodes.nodeId,
+      ports: runNodes.ports,
+      findings: sql<NodeResult["findings"]>`coalesce(json_agg(json_build_object(
+        'kind', ${evidence.kind}, 'value', ${evidence.value},
+        'source', json_strip_nulls(json_build_object('url', ${evidence.sourceUrl}, 'quote', ${evidence.sourceQuote})),
+        'seenAt', ${evidence.seenAt}) ORDER BY ${evidence.createdAt}, ${evidence.id})
+        FILTER (WHERE ${evidence.id} IS NOT NULL), '[]'::json)`,
+    })
+    .from(runNodes)
+    .leftJoin(
+      evidence,
+      and(eq(evidence.runId, runNodes.runId), eq(evidence.nodeId, runNodes.nodeId)),
+    )
+    .where(
+      and(
+        eq(runNodes.runId, p.run.id),
+        inArray(runNodes.nodeId, upstream),
+        inArray(runNodes.state, ["done", "skipped"]),
+      ),
+    )
+    .groupBy(runNodes.nodeId, runNodes.ports);
+  return Object.fromEntries(
+    rows.map(({ nodeId: id, ports, findings }) => [id, { ports, findings }]),
+  );
+}
