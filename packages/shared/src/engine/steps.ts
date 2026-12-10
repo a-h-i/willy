@@ -5,7 +5,7 @@ import { FindingSchema, JsonValueSchema } from "./findings";
 import { NodeIdSchema } from "./pipeline";
 
 /** A JSON Schema document, as an object; its own rules are checked where it is compiled. */
-export const JsonSchemaSchema = z.record(z.string(), z.json());
+export const JsonSchemaSchema = JsonValueSchema.pipe(z.record(z.string(), z.json()));
 export type JsonSchema = z.infer<typeof JsonSchemaSchema>;
 
 const ToolNameSchema = z

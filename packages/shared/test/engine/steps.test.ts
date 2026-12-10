@@ -61,6 +61,14 @@ describe("ToolDeclarationSchema", () => {
       ["inputSchema"],
     ]);
   });
+
+  test("refuses a NUL in the input schema's keys and strings", () => {
+    for (const inputSchema of [{ "x\u0000": "ok" }, { type: "object", title: "a\u0000" }]) {
+      expect(issuePaths(ToolDeclarationSchema, { ...declaration, inputSchema })).toEqual([
+        ["inputSchema"],
+      ]);
+    }
+  });
 });
 
 describe("ConnectorCapabilitySchema", () => {
