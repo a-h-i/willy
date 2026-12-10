@@ -132,7 +132,30 @@ A finding is stored on the run's company unless it names a `subject`: a company 
 
 ### Default pipelines
 
-willy seeds its default pipelines at start, once per pipeline: a seeded pipeline is never seeded again or rewritten, even after a person edits it, and a default pipeline added in a later version is created on the next start. A default pipeline whose subscriptions a save would refuse (say, it subscribes to a node a person removed) is logged as an error and tried again at the next start; the other default pipelines are still created. A pipeline seeded earlier keeps its own subscriptions, so a source pipeline added later reaches it only once a person adds it to its `subscribe` node. The default pipelines are "Manual" and one per scheduled source (see [Source pipelines](#source-pipelines)); the source pipelines are not in any `subscribe` node of the others until a person adds them.
+willy seeds its default pipelines at start, once per pipeline: a seeded pipeline is never seeded again or rewritten, even after a person edits it, and a default pipeline added in a later version is created on the next start. A default pipeline whose subscriptions a save would refuse (say, it subscribes to a node a person removed) is logged as an error and tried again at the next start; the other default pipelines are still created. A pipeline seeded earlier keeps its own subscriptions, so a source pipeline added later reaches it only once a person adds it to its `subscribe` node. The default pipelines are "Manual", one per scheduled source (see [Source pipelines](#source-pipelines)) and the three in [Enrichment pipelines](#enrichment-pipelines). A source pipeline added later reaches "Enrich and facts" only once a person adds it to its `subscribe` node.
+
+### Enrichment pipelines
+
+Three default pipelines enrich every company a source or the Manual pipeline adds: each company they emit starts a run of "Enrich and facts".
+
+- **Enrich and facts** subscribes to each source pipeline's `source` node and the Manual pipeline's `manual` node. `enrich.dns` and `enrich.http` run side by side. A branch on whether `site.final_url` exists sends a company with a site to `enrich.pages` (given that URL), and then `enrich.subdomains`, `enrich.jobs`, `enrich.status` and `facts.wikidata` run in parallel. A company with no site skips them. All paths end at one `output`, which runs once every path before it has finished or been skipped, so a company without a site still reaches it.
+- **GitHub** subscribes to that `output`; `enrich.github` runs only when the pages found GitHub links.
+- **Posts** subscribes to that `output` and runs `posts.feeds` (the feeds the pages found, or the usual feed paths when none) and `posts.hn`.
+
+A step whose tool no worker offers leaves its node `waiting` with the missing capability, and the run, with its subscribers, continues when a worker offers it. Facts such as `fact.team_size` come from the findings these tools store (see [The view's derived kinds](#the-views-derived-kinds)).
+
+| Tool                | Needs                        | Returns                                                                                             |
+| ------------------- | ---------------------------- | --------------------------------------------------------------------------------------------------- |
+| `enrich.dns`        | `dnsx`                       | DNS, mail and domain security findings                                                              |
+| `enrich.http`       | `httpx`                      | The site's headers and `site.final_url`, absent when there is no site or a parking page             |
+| `enrich.pages`      | `willy-trafilatura`          | `site.links`, `site.feeds`, `site.meta`, `site.org`, `jsonld.*` facts and security.txt              |
+| `enrich.subdomains` | `subfinder`, `dnsx`, `httpx` | Subdomains with hosting, security headers, TLS and end-of-life software                             |
+| `enrich.jobs`       | none                         | Hiring signals from the careers pages                                                               |
+| `enrich.status`     | none                         | Status page history                                                                                 |
+| `facts.wikidata`    | none                         | `wikidata.team_size`, `.headquarters`, `.founded`, `.leaders` and `.industries` when it states them |
+| `enrich.github`     | `WILLY_GITHUB_TOKEN`         | The organization's languages and infrastructure files                                               |
+| `posts.feeds`       | none                         | `posts.feed`: recent items from the feeds                                                           |
+| `posts.hn`          | none                         | `posts.hn`: Hacker News stories that link to the site                                               |
 
 ### Admission
 

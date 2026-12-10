@@ -88,7 +88,10 @@ beforeEach(async () => {
   ({ app, db, user } = await testApp({ now: () => NOW }));
   userId = user.id;
   await seedSources(db);
-  await seedPipelines(db, PIPELINE_SEEDS);
+  await seedPipelines(
+    db,
+    PIPELINE_SEEDS.filter((seed) => seed.slug === "manual"),
+  );
   const [manual] = await db.select().from(sources).where(eq(sources.kind, "manual"));
   if (!manual) throw new Error("no Manual source");
   manualId = manual.id;

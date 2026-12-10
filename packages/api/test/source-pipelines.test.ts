@@ -76,7 +76,9 @@ async function clickedCall(name: string, tool: string) {
 describe("source pipelines", () => {
   test("each scheduled source has a pipeline of its name with a cron, a click and one source node", async () => {
     const names = (await pipelines()).map((p) => p.name).sort();
-    expect(names).toEqual(["Manual", ...SOURCES.map((s) => s.name)].sort());
+    expect(names).toEqual(
+      ["Manual", "Enrich and facts", "GitHub", "Posts", ...SOURCES.map((s) => s.name)].sort(),
+    );
     for (const { name, tool, everyMinutes } of SOURCES) {
       const { doc } = await detail(name);
       expect(doc.nodes.map((n) => [n.id, n.type])).toEqual([
