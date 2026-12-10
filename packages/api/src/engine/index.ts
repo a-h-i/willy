@@ -1,5 +1,6 @@
 import type { StepJobPayload } from "@willy/shared/engine";
 import { onJobFailed } from "../jobs/queue";
+import "./nodes";
 import { advance } from "./run";
 
 export { nodeTypes, registerNodeType } from "./registry";
