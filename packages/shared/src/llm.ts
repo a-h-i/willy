@@ -3,11 +3,6 @@ import { noNul } from "./accounts";
 import { type Capability, CapabilitySchema } from "./capabilities";
 import { numberBetween } from "./numbers";
 
-export const FRAGMENT_MAX_CHARS = 2000;
-export const MAX_FRAGMENTS = 10;
-export const GUIDANCE_OPEN = "<guidance>";
-export const GUIDANCE_CLOSE = "</guidance>";
-
 export const BasePromptSchema = z.object({
   task: z
     .string()
@@ -18,8 +13,6 @@ export const BasePromptSchema = z.object({
 });
 export type BasePrompt = z.infer<typeof BasePromptSchema>;
 
-export const FragmentSchema = z.string().max(FRAGMENT_MAX_CHARS);
-
 export const LlmProviderNameSchema = z.enum([
   "ollama",
   "gemini",
@@ -28,74 +21,6 @@ export const LlmProviderNameSchema = z.enum([
   "anthropic",
 ]);
 export type LlmProviderName = z.infer<typeof LlmProviderNameSchema>;
-
-/** The providers whose models also answer with web search, announced as `llm:<provider>:<model>:search`. */
-export const SEARCHING_PROVIDERS: ReadonlySet<LlmProviderName> = new Set(["deepseek", "anthropic"]);
-
-/** The model fits run on, with the guidance fragment added to its prompt. */
-export const FitModelSettingSchema = z.object({
-  provider: LlmProviderNameSchema,
-  model: z.string().min(1).max(200),
-  fragment: z
-    .string()
-    .trim()
-    .max(FRAGMENT_MAX_CHARS)
-    .refine(
-      (f) => !/<\s*\/?\s*guidance\b[^>]*>/i.test(f),
-      "fragment must not contain a guidance tag",
-    )
-    .default(""),
-});
-export type FitModelSetting = z.infer<typeof FitModelSettingSchema>;
-
-/** The Facts model, which reads the site's pages and the web search pages. */
-export const FactsModelSettingSchema = z.object({
-  provider: LlmProviderNameSchema,
-  model: z.string().min(1).max(200),
-});
-export type FactsModelSetting = z.infer<typeof FactsModelSettingSchema>;
-
-/** The searching model that researches a company's web presence; null means research is off. */
-export const ResearchModelSettingSchema = z.object({
-  provider: LlmProviderNameSchema,
-  model: z.string().min(1).max(200),
-});
-export type ResearchModelSetting = z.infer<typeof ResearchModelSettingSchema>;
-
-/** The model that reads a research brief into traits; unset means the research model. */
-export const TraitsModelSettingSchema = z.object({
-  provider: LlmProviderNameSchema,
-  model: z.string().min(1).max(200),
-});
-export type TraitsModelSetting = z.infer<typeof TraitsModelSettingSchema>;
-
-export const LlmSettingsSchema = z.object({
-  fit: FitModelSettingSchema,
-  facts: FactsModelSettingSchema.optional(),
-  research: ResearchModelSettingSchema.nullable().default(null),
-  traits: TraitsModelSettingSchema.optional(),
-});
-export type LlmSettings = z.infer<typeof LlmSettingsSchema>;
-
-/** A change to the LLM settings: the keys present replace the stored ones, `research: null` or `traits: null` unsets it. */
-export const LlmSettingsPatchSchema = z.object({
-  fit: FitModelSettingSchema.optional(),
-  facts: FactsModelSettingSchema.optional(),
-  research: ResearchModelSettingSchema.nullable().optional(),
-  traits: TraitsModelSettingSchema.nullable().optional(),
-});
-export type LlmSettingsPatch = z.infer<typeof LlmSettingsPatchSchema>;
-
-/** The LLM settings with the facts model filled in. */
-export const ResolvedLlmSettingsSchema = LlmSettingsSchema.extend({
-  facts: FactsModelSettingSchema,
-});
-export type ResolvedLlmSettings = z.infer<typeof ResolvedLlmSettingsSchema>;
-
-export const DEFAULT_LLM_SETTINGS: LlmSettings = {
-  fit: { provider: "ollama", model: "qwen3:32b", fragment: "" },
-  research: null,
-};
 
 /** The capability a worker offers for a model, or null when it is not a valid capability. */
 export function modelCapability(provider: string, model: string): Capability | null {
@@ -106,39 +31,6 @@ export function modelCapability(provider: string, model: string): Capability | n
   const cap = `llm:${kind}:${tagged}`;
   return CapabilitySchema.safeParse(cap).success ? cap : null;
 }
-
-/** The capability a job on this model requires: the model's own; null when the name is invalid. */
-export function modelRequirement(provider: LlmProviderName, model: string): Capability | null {
-  return modelCapability(provider, model);
-}
-
-/** The capability a research job on this model requires: the model's own plus `:search`; null when the name is invalid or the provider offers no search. */
-export function researchRequirement(setting: ResearchModelSetting): Capability | null {
-  if (!SEARCHING_PROVIDERS.has(setting.provider)) return null;
-  const capability = modelRequirement(setting.provider, setting.model);
-  if (capability === null) return null;
-  const searching = `${capability}:search`;
-  return CapabilitySchema.safeParse(searching).success ? searching : null;
-}
-
-/** The model traits run on: the traits setting, else the research model; null when research is off. */
-export function traitsModel(
-  settings: Pick<LlmSettings, "research" | "traits">,
-): { provider: LlmProviderName; model: string } | null {
-  const { research, traits } = settings;
-  const model = traits ?? research;
-  return research === null || model === null || model === undefined
-    ? null
-    : { provider: model.provider, model: model.model };
-}
-
-/** A model a live worker session offers; `search` when one also offers it with web search. */
-export const OfferedModelSchema = z.object({
-  provider: LlmProviderNameSchema,
-  model: z.string(),
-  search: z.boolean(),
-});
-export type OfferedModel = z.infer<typeof OfferedModelSchema>;
 
 export const LlmTaskSchema = z.enum(["qualify"]);
 export type LlmTask = z.infer<typeof LlmTaskSchema>;
@@ -164,19 +56,9 @@ export const ExtractModelSchema = z.object({
 });
 export type ExtractModel = z.infer<typeof ExtractModelSchema>;
 
-/** What a claim fixes for every fit it leases: the model, its options and what the prompt is built with. */
-export const LeaseLlmSchema = z.object({
-  provider: LlmProviderNameSchema,
-  model: z.string(),
-  options: LlmOptionsSchema,
-  fragments: z.array(FragmentSchema).max(MAX_FRAGMENTS),
-  promptVersion: z.string(),
-});
-export type LeaseLlm = z.infer<typeof LeaseLlmSchema>;
-
 /** The model call a leased job hands the worker to send as it is. */
 export const LlmRequestSchema = z.object({
-  provider: LeaseLlmSchema.shape.provider,
+  provider: LlmProviderNameSchema,
   model: z.string(),
   options: LlmOptionsSchema,
   system: z.string(),
@@ -184,12 +66,3 @@ export const LlmRequestSchema = z.object({
   jsonSchema: z.record(z.string(), z.unknown()),
 });
 export type LlmRequest = z.infer<typeof LlmRequestSchema>;
-
-export const LlmStatusSchema = z.object({
-  fit: z.object({
-    model: z.string(),
-    queuedFits: z.number().int(),
-    offeredBy: z.number().int(),
-  }),
-});
-export type LlmStatus = z.infer<typeof LlmStatusSchema>;

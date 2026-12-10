@@ -42,8 +42,6 @@ Code paths are under `packages/`.
 - The web app uses the theme's tokens and existing components.
 - Logs carry ids, never names, emails, tokens or page text. Logs that scale with data go at debug; metrics carry
   counts. A metric's fixed label values are an enum beside the metric.
-- Rules are CEL (`@marcbachmann/cel-js`): `matches()` takes a regex without `(?i)`; lower-case the field instead
-  (`s.value.title.lowerAscii().matches("devops")`).
 - Sources reach public data through official APIs and public pages; LinkedIn and X stay out of scraping.
 
 ## Tests

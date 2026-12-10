@@ -9,7 +9,6 @@
     ".": "./src/index.ts",
     "./site": "./src/site.ts",
     "./manual": "./src/manual.ts",
-    "./cel": "./src/cel.ts",
     "./log": "./src/log.ts"
   },
   "scripts": {
@@ -17,7 +16,6 @@
     "typecheck": "tsc -p ."
   },
   "dependencies": {
-    "@marcbachmann/cel-js": "8.0.0",
     "pino": "10.4.0",
     "tldts": "7.6.4",
     "zod": "^4.6.7"

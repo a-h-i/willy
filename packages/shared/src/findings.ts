@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { LeaderRoleSchema, PostPlatformSchema } from "./signals";
+import { PostPlatformSchema } from "./signals";
 
 const int = () => z.number().int();
 
@@ -31,58 +31,7 @@ export const SiteMetaSchema = z.object({
 });
 export type SiteMeta = z.infer<typeof SiteMetaSchema>;
 
-const FindingSourcesSchema = z
-  .array(z.object({ url: z.url(), quote: z.string().min(10).max(300).optional() }))
-  .min(1)
-  .max(5);
-
-const finding = <K extends string, V extends z.ZodType>(kind: K, value: V) =>
-  z.object({
-    kind: z.literal(kind),
-    value,
-    sources: FindingSourcesSchema,
-    jobId: z.uuid().nullable(),
-  });
-
-/** One fact a flow node found about a company, with its sources. */
-export const FindingSchema = z.discriminatedUnion("kind", [
-  finding(
-    "team_size",
-    z.object({
-      count: int().min(1),
-      min: int().optional(),
-      max: int().optional(),
-      asOf: z.iso.date().optional(),
-    }),
-  ),
-  finding(
-    "headquarters",
-    z.object({
-      country: z.string().regex(/^[A-Z]{2}$/),
-      city: z.string().max(100).optional(),
-    }),
-  ),
-  finding("founded", z.object({ year: int().min(1800).max(2100) })),
-  finding("leader", z.object({ name: z.string().min(1).max(120), role: LeaderRoleSchema })),
-  finding("industry", z.object({ phrase: z.string().min(1).max(80) })),
-]);
-export type Finding = z.infer<typeof FindingSchema>;
-
-/** What a facts node stores in `flow_results`: its findings and, for the site and Wikidata, the keywords they state. */
-export const FactsNodeDataSchema = z.object({
-  findings: z.array(FindingSchema).max(20),
-  keywords: z.array(z.string().max(80)).max(30).default([]),
-});
-export type FactsNodeData = z.infer<typeof FactsNodeDataSchema>;
-
-/** What the crawl stores as the `site` node: the findings of its organization data, its feed links and the site's name. */
-export const SiteResultSchema = FactsNodeDataSchema.extend({
-  feeds: z.array(z.string()).max(10).default([]),
-  name: z.string().max(200).optional(),
-});
-export type SiteResult = z.infer<typeof SiteResultSchema>;
-
-/** One post a posts node found: an item of a feed or a story, cut to these limits. */
+/** One post a feed or a story search found, cut to these limits. */
 export const PostItemSchema = z.object({
   url: z.url(),
   title: z.string().max(300),
@@ -93,10 +42,6 @@ export const PostItemSchema = z.object({
   companyFeed: z.boolean().default(false),
 });
 export type PostItem = z.infer<typeof PostItemSchema>;
-
-/** What a posts node stores in `flow_results`. */
-export const PostsNodeDataSchema = z.object({ items: z.array(PostItemSchema).max(30) });
-export type PostsNodeData = z.infer<typeof PostsNodeDataSchema>;
 
 /** A page handed to a model, cited by its `ref`. */
 export const ExtractDocumentSchema = z.object({
