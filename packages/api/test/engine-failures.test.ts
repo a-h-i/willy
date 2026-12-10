@@ -12,9 +12,8 @@ import { createWorkerToken } from "../src/workers/tokens";
 import { edge, findingResult, insertCompany, insertPipeline, stepNode } from "./engine-fixtures";
 import { testApp, testDb, workerApi } from "./helpers";
 
-onJobFailed("ping", async (_tx, job) => {
-  if ((job.payload as { message?: string }).message === "explode")
-    throw new Error("handler blew up");
+onJobFailed("ping", async (tx, job) => {
+  if ((job.payload as { message?: string }).message === "explode") await tx.execute(sql`SELECT 1/0`);
 });
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
@@ -251,7 +250,7 @@ describe("step failures", () => {
       .select({ kind: issues.kind, lastMessage: issues.lastMessage })
       .from(issues)
       .where(inArray(issues.kind, ["apply:ping", "apply:step"]));
-    expect(recorded).toEqual([{ kind: "apply:ping", lastMessage: "handler blew up" }]);
+    expect(recorded).toEqual([{ kind: "apply:ping", lastMessage: "division by zero" }]);
   });
 
   test("a failure the engine cannot apply still stops the run and is recorded as an issue", async () => {
