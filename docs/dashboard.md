@@ -2,13 +2,13 @@
 
 ## Pages
 
-| Page         | What it shows                                                                                                                                                                              |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Leads**    | The work list: the leads ready to contact, newest move first, a board of the leads in progress, and closed leads in the Older list below it                                                |
-| **Lead**     | One lead's details, contacts, drafts, its history of moves and the actions that apply, and its log of entries; its Fit evaluation is being rebuilt                                         |
-| **System**   | The queue (being rebuilt), the issues willy and its workers raised (open and resolved) and the workers                                                                                     |
-| **Insights** | For a period, how leads from each source and each pitched service went on: replies, talks, wins and how fast they closed                                                                   |
-| **Offer**    | Your Services: unactivated services, activated services, and a Show inactive switch for deactivated ones                                                                                   |
+| Page         | What it shows                                                                                                                                                                                                                                                    |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Leads**    | The work list: the leads ready to contact, newest move first, a board of the leads in progress, and closed leads in the Older list below it                                                                                                                      |
+| **Lead**     | One lead's details, contacts, drafts, its history of moves and the actions that apply, and its log of entries; its Fit evaluation is being rebuilt                                                                                                               |
+| **System**   | The queue (being rebuilt), the issues willy and its workers raised (open and resolved) and the workers                                                                                                                                                           |
+| **Insights** | For a period, how leads from each source and each pitched service went on: replies, talks, wins and how fast they closed                                                                                                                                         |
+| **Offer**    | Your Services: unactivated services, activated services, and a Show inactive switch for deactivated ones                                                                                                                                                         |
 | **Settings** | Sources (including the always-present Manual source), Leads (days without activity before a lead is flagged probably cold), Account and team, and Worker tokens (create a token for a worker here, revoke it, and pass it to the worker as `WILLY_WORKER_TOKEN`) |
 
 On the Leads page, move a lead between states by dragging it or from its menu. A move can be undone from its toast for a few seconds; do not contact asks to confirm and cannot be undone.
