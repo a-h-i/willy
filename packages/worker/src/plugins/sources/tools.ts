@@ -48,15 +48,15 @@ function candidatesOfTenders(out: SourceRunOutput, ctx: SourceCtx): Candidate[] 
   return out.candidates;
 }
 
-/** A source that refused with a 429 reports its quota as exhausted until the time it named. */
-async function quotaOn429<T>(tool: string, call: () => Promise<T>): Promise<T> {
+/** A source whose final answer was `status` reports its quota as exhausted until the time it named. */
+async function quotaOnStatus<T>(tool: string, status: number, call: () => Promise<T>): Promise<T> {
   try {
     return await call();
   } catch (err) {
-    if (err instanceof SourceRefused && err.status === 429) {
+    if (err instanceof SourceRefused && err.status === status) {
       throw new QuotaExhausted(toolCapability(tool), {
         retryAfter: err.retryAfter,
-        reason: "HTTP 429",
+        reason: `HTTP ${status}`,
       });
     }
     throw err;
@@ -131,7 +131,7 @@ export const sourceToolFactories: ToolFactory[] = [
     description: "Lists the buyers and suppliers of UK Find a Tender notices.",
     schema: TenderSelectionSchema.extend({ sinceDays: sinceDaysInput }),
     discover: async (input, ctx, now) => {
-      const out = await quotaOn429("source.uk_fts", () =>
+      const out = await quotaOnStatus("source.uk_fts", 429, () =>
         discoverUkFts(input, sinceOf(input.sinceDays, 7, now), ctx),
       );
       return candidatesOfTenders(out, ctx);
@@ -142,7 +142,7 @@ export const sourceToolFactories: ToolFactory[] = [
     description: "Lists the buyers and suppliers of UK Contracts Finder notices.",
     schema: TenderSelectionSchema.extend({ sinceDays: sinceDaysInput }),
     discover: async (input, ctx, now) => {
-      const out = await quotaOn429("source.uk_cf", () =>
+      const out = await quotaOnStatus("source.uk_cf", 403, () =>
         discoverUkCf(input, sinceOf(input.sinceDays, 7, now), ctx),
       );
       return candidatesOfTenders(out, ctx);
