@@ -99,9 +99,42 @@ describe("pipelines", () => {
     const res4 = await send("POST", "/pipelines", { name: "x", doc: nonBool });
     expect(await issuePaths(res4)).toEqual(["doc.nodes.0.config.condition"]);
 
+    const guarded = {
+      nodes: [{ id: "br", type: "branch", config: { condition: 'has(view.x) && view.x == 1' } }],
+      edges: [],
+    };
+    expect((await send("POST", "/pipelines", { name: "x", doc: guarded })).status).toBe(201);
+
     const { id } = await create();
     const res5 = await send("PUT", `/pipelines/${id}`, { name: "x", doc: cycle });
     expect(await issuePaths(res5)).toEqual(["doc.edges.1"]);
+  });
+
+  test("a condition with matches() or nested list macros is refused, one level of macro saves", async () => {
+    const withCondition = (condition: string) => ({
+      name: "x",
+      doc: { nodes: [{ id: "br", type: "branch", config: { condition } }], edges: [] },
+    });
+    const regex = await send("POST", "/pipelines", withCondition('view["x"].matches("^a+$")'));
+    expect(regex.status).toBe(400);
+    expect(await issuePaths(regex)).toEqual(["doc.nodes.0.config.condition"]);
+    const globalForm = await send("POST", "/pipelines", withCondition('matches("a", "^a+$")'));
+    expect(await issuePaths(globalForm)).toEqual(["doc.nodes.0.config.condition"]);
+
+    const nested = await send(
+      "POST",
+      "/pipelines",
+      withCondition("view.l.exists(x, view.l.filter(y, y == x).size() > 1)"),
+    );
+    expect(nested.status).toBe(400);
+    expect(await issuePaths(nested)).toEqual(["doc.nodes.0.config.condition"]);
+
+    const single = await send(
+      "POST",
+      "/pipelines",
+      withCondition("view.l.filter(x, x > 1).size() > 0"),
+    );
+    expect(single.status).toBe(201);
   });
 
   test("a run finishes on the version it started on and the next run takes the new one", async () => {
