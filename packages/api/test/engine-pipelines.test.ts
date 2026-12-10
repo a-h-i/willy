@@ -117,7 +117,7 @@ describe("pipelines", () => {
     expect(read.doc).toEqual(oneStep);
   });
 
-  test("a condition with matches() or nested list macros is refused, one level of macro saves", async () => {
+  test("a condition with matches() is refused, nested list macros save", async () => {
     const withCondition = (condition: string) => ({
       name: "x",
       doc: { nodes: [{ id: "br", type: "branch", config: { condition } }], edges: [] },
@@ -131,17 +131,9 @@ describe("pipelines", () => {
     const nested = await send(
       "POST",
       "/pipelines",
-      withCondition("view.l.exists(x, view.l.filter(y, y == x).size() > 1)"),
+      withCondition('view.contacts.exists(c, c.roles.exists(r, r == "cto"))'),
     );
-    expect(nested.status).toBe(400);
-    expect(await issuePaths(nested)).toEqual(["doc.nodes.0.config.condition"]);
-
-    const single = await send(
-      "POST",
-      "/pipelines",
-      withCondition("view.l.filter(x, x > 1).size() > 0"),
-    );
-    expect(single.status).toBe(201);
+    expect(nested.status).toBe(201);
   });
 
   test("a run finishes on the version it started on and the next run takes the new one", async () => {

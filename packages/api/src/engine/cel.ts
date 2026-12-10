@@ -7,8 +7,6 @@ const env = new Environment({
 env.registerVariable("view", "map<string, dyn>");
 env.registerVariable("results", "map<string, dyn>");
 
-const MACROS = new Set(["map", "filter", "all", "exists", "exists_one"]);
-
 function children(node: ASTNode): ASTNode[] {
   const out: ASTNode[] = [];
   const visit = (arg: unknown) => {
@@ -19,24 +17,10 @@ function children(node: ASTNode): ASTNode[] {
   return out;
 }
 
-/** The first construct a branch condition may not use: `matches()` or a list macro inside another macro's body. */
-function forbiddenConstruct(node: ASTNode, inMacroBody = false): string | null {
-  if ((node.op === "call" || node.op === "rcall") && node.args[0] === "matches")
-    return "matches() is not allowed in a branch condition";
-  if (node.op === "rcall" && MACROS.has(node.args[0])) {
-    if (inMacroBody) return "nested list macros are not allowed in a branch condition";
-    const [, range, parts] = node.args;
-    return (
-      [forbiddenConstruct(range, false), ...parts.map((p) => forbiddenConstruct(p, true))].find(
-        (found) => found !== null,
-      ) ?? null
-    );
-  }
-  for (const child of children(node)) {
-    const found = forbiddenConstruct(child, inMacroBody);
-    if (found !== null) return found;
-  }
-  return null;
+/** Whether the condition calls `matches()`, whose regex backtracking is unbounded. */
+function callsMatches(node: ASTNode): boolean {
+  if ((node.op === "call" || node.op === "rcall") && node.args[0] === "matches") return true;
+  return children(node).some(callsMatches);
 }
 
 export type CheckResult = { ok: true } | { ok: false; message: string };
@@ -46,8 +30,9 @@ export function checkCondition(expr: string): CheckResult {
   const result = env.check(expr);
   if (!result.valid) return { ok: false, message: result.error?.message ?? "invalid expression" };
   if (result.type !== "bool") return { ok: false, message: "expression must be true or false" };
-  const forbidden = forbiddenConstruct(env.parse(expr).ast);
-  return forbidden === null ? { ok: true } : { ok: false, message: forbidden };
+  return callsMatches(env.parse(expr).ast)
+    ? { ok: false, message: "matches() is not allowed in a branch condition" }
+    : { ok: true };
 }
 
 /** Evaluates a condition over the view and the upstream results; throws when it errors or is not a bool. */
