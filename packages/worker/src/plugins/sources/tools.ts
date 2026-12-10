@@ -21,7 +21,7 @@ import type { SourceCtx } from "./common";
 import { discoverHn } from "./hn";
 import { discoverList } from "./list";
 import { discoverTed } from "./ted";
-import { discoverUkCf, discoverUkFts } from "./uk-ocds";
+import { discoverUkCf, discoverUkFts, SourceRefused } from "./uk-ocds";
 import { discoverYc } from "./yc";
 
 type SourceRunCtx = SourceCtx & { robots?: RobotsCache };
@@ -48,13 +48,16 @@ function candidatesOfTenders(out: SourceRunOutput, ctx: SourceCtx): Candidate[] 
   return out.candidates;
 }
 
-/** A source that gave up on a repeated 429 reports its quota as exhausted. */
+/** A source that refused with a 429 reports its quota as exhausted until the time it named. */
 async function quotaOn429<T>(tool: string, call: () => Promise<T>): Promise<T> {
   try {
     return await call();
   } catch (err) {
-    if (err instanceof Error && /failed with HTTP 429 twice$/.test(err.message)) {
-      throw new QuotaExhausted(toolCapability(tool), { reason: "HTTP 429" });
+    if (err instanceof SourceRefused && err.status === 429) {
+      throw new QuotaExhausted(toolCapability(tool), {
+        retryAfter: err.retryAfter,
+        reason: "HTTP 429",
+      });
     }
     throw err;
   }
@@ -138,7 +141,11 @@ export const sourceToolFactories: ToolFactory[] = [
     name: "source.uk_cf",
     description: "Lists the buyers and suppliers of UK Contracts Finder notices.",
     schema: TenderSelectionSchema.extend({ sinceDays: sinceDaysInput }),
-    discover: async (input, ctx, now) =>
-      candidatesOfTenders(await discoverUkCf(input, sinceOf(input.sinceDays, 7, now), ctx), ctx),
+    discover: async (input, ctx, now) => {
+      const out = await quotaOn429("source.uk_cf", () =>
+        discoverUkCf(input, sinceOf(input.sinceDays, 7, now), ctx),
+      );
+      return candidatesOfTenders(out, ctx);
+    },
   }),
 ];

@@ -383,6 +383,51 @@ describe("source.uk_fts and source.uk_cf", () => {
     expect(err).toBeInstanceOf(QuotaExhausted);
     expect((err as QuotaExhausted).capability).toBe(toolCapability("source.uk_fts"));
   });
+
+  test("a 429 asking for a long wait surfaces as QuotaExhausted retrying at that time", async () => {
+    const before = Date.now();
+    const limited = new Response("", { status: 429, headers: { "Retry-After": "600" } });
+    const tool = await toolWith("source.uk_fts", sequence([limited]));
+    const err = (await tool
+      .run(selection as never, ctx)
+      .catch((e: unknown) => e)) as QuotaExhausted;
+    expect(err).toBeInstanceOf(QuotaExhausted);
+    const at = err.opts.retryAfter?.getTime() ?? 0;
+    expect(at).toBeGreaterThanOrEqual(before + 600_000);
+    expect(at).toBeLessThanOrEqual(Date.now() + 600_000);
+  });
+
+  test("a 429 with an HTTP-date Retry-After retries at that date", async () => {
+    const date = new Date(Date.now() + 3_600_000);
+    const limited = new Response("", {
+      status: 429,
+      headers: { "Retry-After": date.toUTCString() },
+    });
+    const tool = await toolWith("source.uk_fts", sequence([limited]));
+    const err = (await tool
+      .run(selection as never, ctx)
+      .catch((e: unknown) => e)) as QuotaExhausted;
+    expect(err).toBeInstanceOf(QuotaExhausted);
+    expect(err.opts.retryAfter?.toUTCString()).toBe(date.toUTCString());
+  });
+
+  test("a 429 then a 503 is a plain failure, not a quota", async () => {
+    const first = new Response("", { status: 429, headers: { "Retry-After": "0" } });
+    const second = new Response("", { status: 503, headers: { "Retry-After": "0" } });
+    const tool = await toolWith("source.uk_fts", sequence([first, second]));
+    const err = await tool.run(selection as never, ctx).catch((e: unknown) => e);
+    expect(err).not.toBeInstanceOf(QuotaExhausted);
+    expect(String(err)).toContain("503");
+  });
+
+  test("a 503 then a 429 is a quota", async () => {
+    const first = new Response("", { status: 503, headers: { "Retry-After": "0" } });
+    const second = new Response("", { status: 429, headers: { "Retry-After": "0" } });
+    const tool = await toolWith("source.uk_fts", sequence([first, second]));
+    expect(await tool.run(selection as never, ctx).catch((e: unknown) => e)).toBeInstanceOf(
+      QuotaExhausted,
+    );
+  });
 });
 
 /** The seeded source configs, as the pipelines will pass them. */
