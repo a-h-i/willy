@@ -9,6 +9,8 @@ import { seedSources } from "../src/sources/seed";
 import { edge, stepNode } from "./engine-fixtures";
 import { captureLogs, testApp } from "./helpers";
 
+const MANUAL_SEEDS = PIPELINE_SEEDS.filter((seed) => seed.slug === "manual");
+
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
 let app: App;
@@ -28,7 +30,7 @@ beforeEach(async () => {
   ({ app, db, user } = await testApp());
   userId = user.id;
   await seedSources(db);
-  await seedPipelines(db, PIPELINE_SEEDS);
+  await seedPipelines(db, MANUAL_SEEDS);
   const [manual] = await db.select().from(sources).where(eq(sources.kind, "manual"));
   if (!manual) throw new Error("no Manual source");
   manualSourceId = manual.id;
@@ -53,7 +55,7 @@ const addMany = (entries: unknown[]) =>
 
 describe("seeding pipelines", () => {
   test("seeding twice creates each seeded pipeline once", async () => {
-    await seedPipelines(db, PIPELINE_SEEDS);
+    await seedPipelines(db, MANUAL_SEEDS);
     expect((await pipelines()).map((p) => p.name)).toEqual(["Manual"]);
   });
 
@@ -68,7 +70,7 @@ describe("seeding pipelines", () => {
     };
     expect((await send("PUT", `/pipelines/${id}`, { name: "By hand", doc })).status).toBe(200);
 
-    await seedPipelines(db, PIPELINE_SEEDS);
+    await seedPipelines(db, MANUAL_SEEDS);
     expect(await pipelines()).toMatchObject([{ id, name: "By hand", version: 2 }]);
   });
 });
@@ -128,7 +130,7 @@ describe("seeds that cannot be created", () => {
   test("an unreadable seed map is logged and nothing is seeded or overwritten", async () => {
     await db.update(settings).set({ value: "garbage" }).where(eq(settings.key, "seededPipelines"));
     const logs = captureLogs();
-    await seedPipelines(db, [...PIPELINE_SEEDS, last], { logger: logs.logger });
+    await seedPipelines(db, [...MANUAL_SEEDS, last], { logger: logs.logger });
     expect(await names()).toEqual(["Manual"]);
     expect(logs.records().filter((r) => r.level === 50)).toHaveLength(1);
     const [stored] = await db.select().from(settings).where(eq(settings.key, "seededPipelines"));
@@ -136,9 +138,7 @@ describe("seeds that cannot be created", () => {
   });
 
   test("seeding from several starts at once creates each seeded pipeline once", async () => {
-    await Promise.all(
-      Array.from({ length: 4 }, () => seedPipelines(db, [...PIPELINE_SEEDS, last])),
-    );
+    await Promise.all(Array.from({ length: 4 }, () => seedPipelines(db, [...MANUAL_SEEDS, last])));
     expect(await names()).toEqual(["Manual", "last"]);
   });
 

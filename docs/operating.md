@@ -230,7 +230,7 @@ Then:
 - `httpx`, `dnsx` and `subfinder` (ProjectDiscovery);
 - `uv`, for `tools/trafilatura`, a small Python project behind the `willy-trafilatura` launcher in `tools/bin` (on `PATH` through mise).
 
-The worker does not offer these tools yet: it runs `ping` and model steps, and a step that needs a tool stays queued until a worker offers it.
+The worker offers the source tools (see [Source pipelines](pipeline.md#source-pipelines)), which need none of them. It does not offer the enrichment tools yet, and a step that needs a tool stays queued until a worker offers it.
 
 ## End-of-life data
 

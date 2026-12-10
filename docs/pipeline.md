@@ -3,9 +3,8 @@
 How companies come into willy and what it keeps about them. Words are defined in the [glossary](../GLOSSARY.md).
 
 The discovery, enrichment, facts, research, fit and ranking pipeline is being rebuilt. Today a company comes in through the
-[Manual source](#manual-source) and becomes a lead in `new`; the team moves it through the board, keeps its contacts and
-writes its drafts by hand or with their assistant. Other sources keep their settings but do not run, and workers lease only
-`ping` jobs.
+[Manual source](#manual-source) or a [source pipeline](#source-pipelines) and becomes a lead in `new`; the team moves it
+through the board, keeps its contacts and writes its drafts by hand or with their assistant.
 
 ## Manual source
 
@@ -19,10 +18,26 @@ The Manual source is always there and always on: it is never deleted, has no swi
 - Each entry of Add many is normalised and checked like a single add; entries that name the same domain count once. Before sending, it previews how many entries are valid and which are invalid and why. After, it lists each entry's outcome: added, already found (with the source, the date and a link to its lead), on the blocklist, or invalid. One refused entry never stops the rest.
 - Recent adds lists each add, single or from Add many, with who made it and the outcome. An invalid entry is never recorded.
 
-## Other sources
+## Source pipelines
 
-Settings, Sources keeps the seeded sources (YC, Hacker News, the tender sources and the seeded lists) and the list sources
-you add, with their filters and settings. They are being rebuilt with the pipeline and do not run.
+Each scheduled source is a pipeline with the source's seeded name ("YC directory", "Show HN", "HN Who is hiring", "EuropeanRemote", "EU GovTech catalogue", "TED (RO, GR, IE)", "UK Find a Tender", "UK Contracts Finder"): a `cron` node (off), a `click` node and one `source` node, both triggers feeding the source node. A person starts one with a click, or turns its `cron` on; the interval is the one the source had (a week for EuropeanRemote, a day for the others). The `source` node's `input` carries the source's settings and filters as values, and `maxNew` is 200.
+
+A worker runs the step if it offers the tool, and the companies it finds are admitted like any source's (see [Admission](#admission)), each with its findings:
+
+| Tool            | Reads                                                    | Input                                                             |
+| --------------- | -------------------------------------------------------- | ----------------------------------------------------------------- |
+| `source.yc`     | The Y Combinator directory                               | `filters`                                                         |
+| `source.hn`     | Recent Show HN posts, or the latest Who is hiring thread | `mode` (`show_hn` or `who_is_hiring`), `filters`                  |
+| `source.list`   | A Markdown table or CSV at a URL                         | `url`, `format`, `columns`, `extraColumns`, `resolver`, `filters` |
+| `source.ted`    | Buyers and winners of EU tender notices on TED           | `countries`, `roles`, `cpv`, `keywords`, `sinceDays` (30)         |
+| `source.uk_fts` | Buyers and suppliers of UK Find a Tender notices         | `roles`, `cpv`, `keywords`, `sinceDays` (7)                       |
+| `source.uk_cf`  | Buyers and suppliers of UK Contracts Finder notices      | `roles`, `cpv`, `keywords`, `sinceDays` (7)                       |
+
+A source tool returns one entity per registrable domain (the first candidate of a domain wins), each with up to one finding per fact: `source.<tool>.<fact>`, where the tool is `yc`, `hn`, `list`, `ted`, `uk_fts` or `uk_cf` and the fact is `team_size`, `regions`, `country`, `posted_at`, `batch`, `status`, `is_hiring`, `tags` or `extra`, written only when the source has it. The tender tools also write `tender.notices` with the value `{ items: [...] }`, one item per notice (source, notice id, role, title, buyer, URL, publication date, value, currency, deadline, CPV codes, how it matched, notice type) and the first notice's URL as the finding's source. Every finding cites the page it came from.
+
+`filters` must be whole (`maxTeamSize`, `regionsInclude`, `regionsExclude`, `maxAgeDays` and `excludeStatuses`; a partial object is refused), and leaving it out filters nothing. A fact a source does not give always passes a filter. Each run admits at most the 1000 newest entities (newest posting or notice first, undated last); the rest are cut, logged as a count, and not revisited by later runs of that input. The tender tools read the last `sinceDays` days on every run instead of keeping a cursor; admission absorbs the notices it has seen. A value the API would refuse (such as a NUL in a name) drops that entity or finding and is counted in the worker's log, not the run. `source.uk_fts` pauses the tool on a 429 until the time the source named; `source.uk_cf` pauses it on a repeated 403 (after one five-minute wait).
+
+Settings, Sources still lists the seeded sources and the list sources you add, but scheduled sources no longer run from there: its switches, intervals, filters and settings have no effect until the pipeline editor ships, and a list source added there does not run. The Manual source's row and the domain blocklist work as before.
 
 ## Contacts
 
@@ -41,7 +56,7 @@ A contact is a person at a company. willy keeps them per lead, and the people on
 
 ## Engine
 
-A pipeline is a graph of nodes joined by edges from an out port to an in port, saved as numbered versions. A run takes one version over one company, or over none for a pipeline that finds companies, and keeps that version to its end, so a later save never changes a run in flight. One run of a pipeline is active per company, and one without a company. A `branch` node sends the run down its `true` or `false` port by a condition over the company's current findings (`view`, by kind) and the findings of the nodes before it (`results`, by node id). A condition that reads a kind with no finding stops the run at the branch; guard it with `has(view.x)` or `"x" in view`.
+A pipeline is a graph of nodes joined by edges from an out port to an in port, saved as numbered versions. A run takes one version over one company, or over none for a pipeline that finds companies, and keeps that version to its end, so a later save never changes a run in flight. One run of a pipeline is active per company, and one without a company. A `branch` node sends the run down its `true` or `false` port by a condition, a CEL expression over the [expression variables](#tool-and-source-nodes). A condition that reads a kind with no finding stops the run at the branch; guard it with `has(view.x)` or `"x" in view`.
 
 | Route                                     | Does                                                                                                                                                                                                                                              |
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -63,6 +78,36 @@ A trigger node starts its pipeline's runs. It has no in port and one out port, `
 
 A pipeline without trigger nodes runs every node without an in edge on a click, and only a click starts it. A save keeps an enabled cron's next time while its node and interval are unchanged, and otherwise sets it one interval from the save. When a cron is due, the API's scheduler starts a run without a company and sets its next time one interval from then, also when the run was skipped because one is still running or could not start.
 
+### Tool and source nodes
+
+A `tool` node (in port `in`, out port `out`) queues a job that calls one tool, `{ tool, input }`: `tool` is the tool's lower-case name and `input` maps each field of the call's input (1 to 64 characters, at most 50 fields) to a CEL expression of at most 2000 characters. When the node runs, each expression is evaluated and its value becomes that field. An expression sees:
+
+| Variable  | Holds                                                                                                    |
+| --------- | -------------------------------------------------------------------------------------------------------- |
+| `entity`  | the run's company, `{ type, id, domain, name }`; `null` in a run without one                             |
+| `view`    | the company's current finding values, by kind; empty without a company                                   |
+| `results` | the nodes before this one, by node id: `{ ports, findings }`, the findings they stored about the company |
+| `trigger` | what started the run: `{ kind, ... }`, with a click's `userId` and `input`, a subscription's `from`      |
+
+A fixed value is a CEL literal. For example:
+
+```json
+{
+  "tool": "source.ted",
+  "input": {
+    "countries": "[\"RO\", \"GR\"]",
+    "keywords": "{\"en\": [\"software\"]}",
+    "sinceDays": "30",
+    "domain": "entity.domain",
+    "employees": "view[\"company.employees\"]"
+  }
+}
+```
+
+CEL ints and uints reach the tool as JSON numbers; a value JSON cannot hold (bytes, a timestamp, a duration, an int beyond 2^53) stops the run. Numbers from findings are CEL doubles, so arithmetic with an int literal needs `int(x) + 1` or `x + 1.0`. A save type-checks every expression and refuses a broken one, one naming an unknown variable, one calling `matches()` and one that puts a `map`, `filter`, `all`, `exists` or `exists_one` inside another's body, with the issue under `doc.nodes[i].config.input.<field>`. An expression that fails when the node runs (a missing key, a null entity) stops the run with a reason naming its field, `<node>: input.<field>: <error>`.
+
+A `source` node is a `tool` node that finds companies: the same config plus `maxNew`, 1 to 1000, 200 when left out. It emits, and its result's entities go through [admission](#admission). It usually follows a `click` or `cron` trigger in a run without a company.
+
 ### Output and subscriptions
 
 An `output` node (config `{}`, in port `in`, no out port) emits the run's company: every pipeline with a `subscribe` trigger on that node starts a run on it, in the same transaction, subscribers in pipeline id order. A subscriber already running on the company is skipped. An `output` in a run without a company stops the run. Subscriptions are read when the output fires, so a run on an older version delivers to the subscribers saved now.
@@ -77,7 +122,7 @@ A finding is stored on the run's company unless it names a `subject`: a company 
 
 ### Default pipelines
 
-willy seeds its default pipelines at start, once per pipeline: a seeded pipeline is never seeded again or rewritten, even after a person edits it, and a default pipeline added in a later version is created on the next start. A default pipeline whose subscriptions a save would refuse (say, it subscribes to a node a person removed) is logged as an error and tried again at the next start; the other default pipelines are still created. So is one built from a default pipeline that is not seeded yet. If the record of seeded pipelines cannot be read, nothing is seeded and an error is logged. A pipeline seeded earlier keeps its own subscriptions, so a source pipeline added later reaches it only once a person adds it to its `subscribe` node. Today the one default pipeline is "Manual".
+willy seeds its default pipelines at start, once per pipeline: a seeded pipeline is never seeded again or rewritten, even after a person edits it, and a default pipeline added in a later version is created on the next start. A default pipeline whose subscriptions a save would refuse (say, it subscribes to a node a person removed) is logged as an error and tried again at the next start; the other default pipelines are still created. So is one built from a default pipeline that is not seeded yet. If the record of seeded pipelines cannot be read, nothing is seeded and an error is logged. A pipeline seeded earlier keeps its own subscriptions, so a source pipeline added later reaches it only once a person adds it to its `subscribe` node. The default pipelines are "Manual" and one per scheduled source (see [Source pipelines](#source-pipelines)); the source pipelines are not in any `subscribe` node of the others until a person adds them.
 
 ### Admission
 
@@ -91,7 +136,7 @@ A source node returns the companies it found as entities, each with its findings
 
 The `manual` node (config `{}`, in port `in`, out port `out`) is a source of at most 500 companies. It reads the click that started its run, `{ rows: [{ domain, name? }] }` with 1 to 500 rows, and returns each row with one `source.manual` finding (`{ addedBy }`, the user who clicked, cited as `https://<domain>`). A run not started by a click, or input of another shape, stops at the node with the reason.
 
-A save is refused with `{ error: "invalid_request", issues }`, each issue under `doc`, for an unknown node type, a bad node config (a branch condition that is not true or false, or one that uses `matches()`), an edge to a missing node or port, a duplicate edge or node id, a cycle, or, in a pipeline with trigger nodes, a node that is not a trigger and has no in edge.
+A save is refused with `{ error: "invalid_request", issues }`, each issue under `doc`, for an unknown node type, a bad node config (a branch condition that is not true or false, an expression that does not type-check or uses `matches()`), an edge to a missing node or port, a duplicate edge or node id, a cycle, or, in a pipeline with trigger nodes, a node that is not a trigger and has no in edge.
 
 `GET /entities/company/{id}/runs?limit=` lists the company's newest runs (20 unless `limit`, at most 100), newest first, with each node's state, out ports, timings, error and evidence count. A running run reads `waiting` while a queued step's job needs capabilities that no single live worker session offers in full (the node's `waitReason` names it), `queued` while all its jobs wait for a worker that is there, and `running` otherwise. 404 for an unknown company; any entity type but `company` is 400.
 

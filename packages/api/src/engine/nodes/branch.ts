@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { checkCondition, evaluateCondition } from "../cel";
+import { celContext, checkCondition, evaluateCondition } from "../cel";
 import { registerNodeType } from "../registry";
 
 const ConfigSchema = z.object({
@@ -21,9 +21,7 @@ registerNodeType(
     execution: "inline",
   },
   async (ctx) => {
-    const [{ findings }, results] = await Promise.all([ctx.view(), ctx.results()]);
-    const view = Object.fromEntries(Object.entries(findings).map(([kind, f]) => [kind, f.value]));
-    const taken = evaluateCondition(ctx.node.config.condition, { view, results });
+    const taken = evaluateCondition(ctx.node.config.condition, await celContext(ctx));
     return { ports: [taken ? "true" : "false"] };
   },
 );

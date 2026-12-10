@@ -11,6 +11,9 @@ import {
 import { createLogger } from "@willy/shared/log";
 import { version } from "../package.json";
 import { configWarnings, loadConfig } from "./config";
+import { RobotsCache } from "./net/robots";
+import { RobotsClient } from "./net/robots-client";
+import { willyTools } from "./plugins";
 
 const config = loadConfig();
 const logger = createLogger({
@@ -53,7 +56,10 @@ const outcome = await runHarness({
   instance: `${hostname()}:${process.pid}`,
   buildVersion: process.env.WILLY_BUILD_VERSION || version,
   lanes: config.lanes,
-  tools: [],
+  tools: await willyTools({
+    config,
+    robots: new RobotsCache(new RobotsClient(config.apiUrl, config.token)),
+  }),
   connectors,
   logger,
   signal: ctl.signal,
