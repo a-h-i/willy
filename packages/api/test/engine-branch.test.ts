@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import type { EntityRef, PipelineDoc } from "@willy/shared/engine";
 import { asc, eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
-import { runNodes, runs } from "../src/db/schema";
+import { jobs, runNodes, runs } from "../src/db/schema";
 import { startRun } from "../src/engine";
 import { createWorkerToken } from "../src/workers/tokens";
 import { findingResult, insertCompany, insertPipeline, stepNode } from "./engine-fixtures";
@@ -66,6 +66,34 @@ const states = async (runId: string) =>
         .orderBy(asc(runNodes.nodeId))
     ).map((r) => [r.nodeId, r.state]),
   );
+
+describe("joins", () => {
+  test("two parents of a join completing at once queue the join once", async () => {
+    const runId = await startOn({
+      nodes: [stepNode("a", "t"), stepNode("b", "t"), stepNode("j", "t")],
+      edges: [link("a", "out", "j"), link("b", "out", "j")],
+    });
+    const api = workerApi(app, token, { capabilities: ["tool:t"] });
+    const parents = (await (await api.claim(5)).json()) as { id: string; leaseToken: string }[];
+    expect(parents).toHaveLength(2);
+
+    const statuses = await Promise.all(
+      parents.map(
+        async (j) => (await api.complete(j.id, j.leaseToken, findingResult("k.x", 1))).status,
+      ),
+    );
+    expect(statuses).toEqual([204, 204]);
+    const joinJobs = (await db.select({ payload: jobs.payload }).from(jobs)).filter(
+      (j) => (j.payload as { nodeId: string }).nodeId === "j",
+    );
+    expect(joinJobs).toHaveLength(1);
+    expect(await states(runId)).toEqual({ a: "done", b: "done", j: "queued" });
+
+    expect(await completeNext("k.y", 2)).toBe("j");
+    const [run] = await db.select().from(runs).where(eq(runs.id, runId));
+    expect(run?.state).toBe("done");
+  });
+});
 
 describe("branch", () => {
   test("a condition over the view takes the true port and skips the false path", async () => {
