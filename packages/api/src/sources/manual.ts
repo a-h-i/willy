@@ -1,4 +1,5 @@
 import type { ManualBatchResult, ManualRefusal } from "@willy/shared";
+import { type Logger, silentLogger } from "@willy/shared/log";
 import {
   checkManualEntries,
   type ManualBatchItem,
@@ -63,6 +64,7 @@ async function runManualPipeline(
   rows: ManualRunInput["rows"],
   userId: string,
   now: Date,
+  logger: Logger,
 ): Promise<Admitted> {
   const pipelineId = (await seededPipelines(tx)).manual;
   if (!pipelineId) throw new ManualPipelineError("the Manual pipeline is not seeded");
@@ -70,7 +72,7 @@ async function runManualPipeline(
   const started = await startRun(
     tx,
     { pipelineId, entity: null, trigger: { kind: "click", userId, input } },
-    { now },
+    { now, logger },
   );
   if (!("runId" in started)) throw new ManualPipelineError(SKIPPED[started.skipped]);
   const [run] = await tx
@@ -125,10 +127,11 @@ async function addDomains(
   rows: ManualRunInput["rows"],
   userId: string,
   now: Date,
+  logger: Logger,
 ): Promise<Map<string, ManualAddResult>> {
   const outcomes = new Map<string, ManualAddResult>();
   if (rows.length === 0) return outcomes;
-  const admitted = await runManualPipeline(tx, rows, userId, now);
+  const admitted = await runManualPipeline(tx, rows, userId, now, logger);
   const created = new Map(admitted.created.map((c) => [c.domain, c.id]));
   const refusals = new Map<string, ManualIssue>();
   for (const domain of admitted.blocklisted) {
@@ -191,9 +194,10 @@ export async function addManualCompany(
   domain: string,
   userId: string,
   now: Date,
+  logger: Logger = silentLogger,
 ): Promise<ManualAddResult | Refused> {
   return withManualSource(db, sourceId, async (tx) => {
-    const outcome = (await addDomains(tx, sourceId, [{ domain }], userId, now)).get(domain);
+    const outcome = (await addDomains(tx, sourceId, [{ domain }], userId, now, logger)).get(domain);
     if (!outcome) throw new Error("manual add gave no outcome");
     return outcome;
   });
@@ -206,6 +210,7 @@ export async function addManualBatch(
   entries: ManualBatchItem[],
   userId: string,
   now: Date,
+  logger: Logger = silentLogger,
 ): Promise<ManualBatchResult | Refused> {
   const checked = checkManualEntries(entries);
   const rows = checked.entries.flatMap((e) =>
@@ -214,7 +219,7 @@ export async function addManualBatch(
       : [],
   );
   return withManualSource(db, sourceId, async (tx) => {
-    const outcomes = await addDomains(tx, sourceId, rows, userId, now);
+    const outcomes = await addDomains(tx, sourceId, rows, userId, now, logger);
     const results = checked.entries.map((entry) => {
       if (!("domain" in entry)) {
         return {

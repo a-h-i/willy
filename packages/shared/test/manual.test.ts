@@ -3,7 +3,6 @@ import {
   AddManualBatchSchema,
   AddManualCompanySchema,
   checkManualEntries,
-  csvManualEntries,
   csvManualRows,
   MAX_MANUAL_BATCH,
   MAX_MANUAL_ENTRY,
@@ -51,23 +50,25 @@ describe("splitting a pasted list", () => {
 });
 
 describe("reading a CSV file", () => {
+  const inputs = (csv: string) => csvManualRows(csv).map((r) => r.input);
+
   test("takes the first column that holds domains or URLs and drops its header", () => {
     const csv = 'Name,Website,Other\n"Acme, Inc",https://acme.io/about,x.io\nBeta,beta.dev,y.io\n';
-    expect(csvManualEntries(csv)).toEqual(["https://acme.io/about", "beta.dev"]);
+    expect(inputs(csv)).toEqual(["https://acme.io/about", "beta.dev"]);
   });
 
   test("a semicolon CSV with quoted cells reads the same way", () => {
     const csv = 'Firma;Web\n"Gamma ""GmbH""";gamma.de\nDelta;delta.at';
-    expect(csvManualEntries(csv)).toEqual(["gamma.de", "delta.at"]);
+    expect(inputs(csv)).toEqual(["gamma.de", "delta.at"]);
   });
 
   test("takes the column with the most domains when some names look like domains", () => {
     const csv = "Beta GmbH,beta.de\nacme.io,acme.io\nGamma Ltd,gamma.co.uk\n";
-    expect(csvManualEntries(csv)).toEqual(["beta.de", "acme.io", "gamma.co.uk"]);
+    expect(inputs(csv)).toEqual(["beta.de", "acme.io", "gamma.co.uk"]);
   });
 
   test("without a domain column it takes the first column", () => {
-    expect(csvManualEntries("Acme,1\nBeta,2")).toEqual(["Acme", "Beta"]);
+    expect(inputs("Acme,1\nBeta,2")).toEqual(["Acme", "Beta"]);
   });
 
   test("rows carry the name from a header column called name or company, in any case", () => {

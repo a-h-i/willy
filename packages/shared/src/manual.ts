@@ -136,11 +136,6 @@ export function csvManualRows(text: string): { input: string; name?: string }[] 
   });
 }
 
-/** A CSV file's entries, as `csvManualRows` reads them, without names. */
-export function csvManualEntries(text: string): string[] {
-  return csvManualRows(text).map((r) => r.input);
-}
-
 /** Each entry normalised like a single add, with its name, or why it names no company; duplicates of a domain or of an invalid entry collapse to the first. */
 export function checkManualEntries(entries: ManualBatchItem[]): {
   entries: ManualEntryCheck[];

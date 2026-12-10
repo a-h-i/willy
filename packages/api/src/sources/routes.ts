@@ -177,6 +177,7 @@ export function sourceRoutes(db: Db, now: () => Date = () => new Date()) {
         c.req.valid("json").domain,
         userId,
         now(),
+        c.var.log,
       );
       if (outcome === "missing") return c.json({ error: "not_found" }, 404);
       if (outcome === "not_manual") return c.json({ error: "not_manual" }, 409);
@@ -196,7 +197,7 @@ export function sourceRoutes(db: Db, now: () => Date = () => new Date()) {
       const sourceId = c.req.valid("param").id;
       const userId = c.var.user.id;
       const { entries } = c.req.valid("json");
-      const outcome = await addManualBatch(db, sourceId, entries, userId, now());
+      const outcome = await addManualBatch(db, sourceId, entries, userId, now(), c.var.log);
       if (outcome === "missing") return c.json({ error: "not_found" }, 404);
       if (outcome === "not_manual") return c.json({ error: "not_manual" }, 409);
       if ("manualPipeline" in outcome) {
