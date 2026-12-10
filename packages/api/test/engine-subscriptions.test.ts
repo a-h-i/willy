@@ -182,6 +182,22 @@ describe("subscription rules", () => {
     ]);
   });
 
+  test("two saves at once, each subscribing to the other, answer without error and store no cycle", async () => {
+    for (let round = 0; round < 5; round++) {
+      const a = await create(emitter, "A");
+      const b = await create(emitter, "B");
+      const subscribing = (to: string) => ({
+        nodes: [...emitter.nodes, subscribe([{ pipelineId: to, nodeId: "out" }])],
+        edges: [...emitter.edges, edge("sub", "a")],
+      });
+      const statuses = await Promise.all([
+        send("PUT", `/pipelines/${a}`, { name: "A", doc: subscribing(b) }),
+        send("PUT", `/pipelines/${b}`, { name: "B", doc: subscribing(a) }),
+      ]).then((all) => all.map((r) => r.status).sort());
+      expect(statuses).toEqual([200, 400]);
+    }
+  });
+
   test("a save that closes a cycle through another pipeline is refused", async () => {
     const a = await create(emitter, "A");
     const b = await create(

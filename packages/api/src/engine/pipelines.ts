@@ -14,7 +14,7 @@ import { CronConfigSchema, SubscribeConfigSchema } from "./nodes/triggers";
 import { registeredNode } from "./registry";
 
 /** The advisory lock a save that subscribes takes, so two saves cannot close a cycle together. */
-export const SUBSCRIPTIONS_LOCK_KEY = 7_340_053;
+const SUBSCRIPTIONS_LOCK_KEY = 7_340_053;
 
 /** A refusal of a saved graph, under its path in the save request. */
 export interface SaveIssue {
@@ -100,7 +100,8 @@ export async function savePipeline(
       .select({ id: pipelines.id })
       .from(pipelines)
       .where(eq(pipelines.id, id))
-      .for("update");
+      // Not FOR UPDATE: another save's subscription insert takes KEY SHARE on this row.
+      .for("no key update");
     if (!locked) return "not_found";
     const issues = await subscriptionIssues(tx, id, input.doc);
     if (issues.length > 0) return { issues };
