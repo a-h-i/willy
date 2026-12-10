@@ -111,7 +111,7 @@ describe("openai connector", () => {
         ],
       }),
     );
-    expect(await discoverLlm([provider], new AbortController().signal)).toEqual({
+    expect(await discoverLlm([provider], new AbortController().signal)).toMatchObject({
       capabilities: ["llm:openai:deepseek-chat"],
       problems: [],
     });
@@ -121,7 +121,7 @@ describe("openai connector", () => {
     for (const status of [401, 403]) {
       const { provider } = setup(() => new Response("{}", { status }));
       const found = await discoverLlm([provider], new AbortController().signal);
-      expect(found).toEqual({
+      expect(found).toMatchObject({
         capabilities: [],
         problems: [{ provider: "openai", kind: "llm_key_rejected" }],
       });

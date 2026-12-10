@@ -54,3 +54,10 @@ export const fakeFactory =
   (name: string, models: string[]): ConnectorFactory =>
   () =>
     fakeConnector(name, models);
+
+type Generate = Connector["generateJson"];
+
+/** A connector that lists `models` and answers each request with `generate`. */
+export const llmFactory =
+  (name: string, models: string[], generate: Generate): ConnectorFactory =>
+  () => ({ name, listModels: async () => models, generateJson: generate });

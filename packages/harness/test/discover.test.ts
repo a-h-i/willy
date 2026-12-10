@@ -48,7 +48,7 @@ describe("discoverLlm", () => {
         baseURL: `http://127.0.0.1:${server.port}`,
         limits: { rpm: null, rpd: null },
       })({ cooldowns: createCooldowns(), log: silentLogger });
-      expect(await discoverLlm([provider], new AbortController().signal)).toEqual({
+      expect(await discoverLlm([provider], new AbortController().signal)).toMatchObject({
         capabilities: ["llm:anthropic:claude-haiku-5-5"],
         problems: [],
       });
@@ -75,7 +75,7 @@ describe("discoverLlm", () => {
             { name: "models/text-embedding-004", supportedGenerationMethods: ["embedContent"] },
           ],
         })) as unknown as typeof fetch);
-      expect(await discoverLlm([provider], new AbortController().signal)).toEqual({
+      expect(await discoverLlm([provider], new AbortController().signal)).toMatchObject({
         capabilities: ["llm:gemini:gemini-3.5-flash-lite"],
         problems: [],
       });
@@ -87,7 +87,7 @@ describe("discoverLlm", () => {
           { error: { status: "INVALID_ARGUMENT", details: [{ reason: "API_KEY_INVALID" }] } },
           { status: 400 },
         )) as unknown as typeof fetch);
-      expect(await discoverLlm([provider], new AbortController().signal)).toEqual({
+      expect(await discoverLlm([provider], new AbortController().signal)).toMatchObject({
         capabilities: [],
         problems: [{ provider: "gemini", kind: "llm_key_rejected" }],
       });

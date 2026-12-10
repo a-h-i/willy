@@ -22,7 +22,7 @@ import { CapabilityUnavailable, QuotaExhausted } from "./quota";
 import { cooldownReport, sendReports, startupReports } from "./report";
 import { FinalFailure, RetryLater } from "./retry";
 import { createSessionHost, type Fatal } from "./session";
-import { runStep } from "./steps/step";
+import { runStep, type StepEnv } from "./steps/step";
 import type { Tool } from "./steps/tool";
 
 export interface HarnessOptions {
@@ -111,6 +111,7 @@ export async function runHarness(opts: HarnessOptions): Promise<"stopped" | Fata
       .map((t) => [t.declaration.name, t]),
   );
 
+  const env = { tools, offers: discovery.offers, now };
   const running = new Set<Promise<void>>();
   const tracked = new Map<string, Tracked>();
   let claims = new AbortController();
@@ -195,7 +196,7 @@ export async function runHarness(opts: HarnessOptions): Promise<"stopped" | Fata
   const runJob = async (t: Tracked) => {
     const { job } = t;
     try {
-      const ran = await executeJob(t, { tools, cooldowns, log });
+      const ran = await executeJob(t, { env, cooldowns, log });
       const outcome: Outcome = cutOff ? { ok: false, released: STOP_RELEASE_REASON } : ran;
       t.settled = true;
       if (fatal) {
@@ -329,16 +330,16 @@ type Outcome =
   | { ok: false; released: string };
 
 interface JobContext {
-  tools: ReadonlyMap<string, Tool>;
+  env: StepEnv;
   cooldowns: Cooldowns;
   log: Logger;
 }
 
 const PingPayloadSchema = z.object({ message: z.string() });
 
-async function dispatch({ job, abort }: Tracked, { tools, log }: JobContext): Promise<unknown> {
+async function dispatch({ job, abort }: Tracked, { env, log }: JobContext): Promise<unknown> {
   const ctx = { signal: abort.signal, log: (msg: string) => log.debug({ jobId: job.id }, msg) };
-  if (job.type === "step") return runStep(job.payload, tools, ctx);
+  if (job.type === "step") return runStep(job, env, ctx);
   if (job.type === "ping") {
     const ping = PingPayloadSchema.safeParse(job.payload);
     if (!ping.success) throw new FinalFailure("ping payload does not parse");

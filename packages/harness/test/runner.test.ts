@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import type { Finding, StepResult } from "@willy/shared/engine";
 import { createLogger, silentLogger } from "@willy/shared/log";
 import { asc, desc, eq, sql } from "drizzle-orm";
 import { issues, jobs, workerSessions } from "../../api/src/db/schema";
@@ -8,10 +9,20 @@ import { serveOptions } from "../../api/src/serve";
 import { createWorkerToken } from "../../api/src/workers/tokens";
 import { testApp, testDb } from "../../api/test/helpers";
 import { ollamaConnector } from "../src/connectors/ollama";
+import type { Connector, JsonRequest } from "../src/connectors/provider";
 import { CapabilityUnavailable, QuotaExhausted } from "../src/quota";
 import { FinalFailure, RetryLater } from "../src/retry";
 import { type HarnessOptions, runHarness } from "../src/runner";
-import { declaration, fakeFactory, LANE_LIMITS, NO_FINDINGS, tool, untilAborted } from "./support";
+import type { Tool } from "../src/steps/tool";
+import {
+  declaration,
+  fakeFactory,
+  LANE_LIMITS,
+  llmFactory,
+  NO_FINDINGS,
+  tool,
+  untilAborted,
+} from "./support";
 
 type Db = Awaited<ReturnType<typeof testApp>>["db"];
 type JobRow = {
@@ -1288,5 +1299,321 @@ describe("quota cooldowns", () => {
     expect(await w.done).toBe("stopped");
     expect(after.map((j) => j.status).sort()).toEqual(["done", "leased"]);
     expect(after.find((j) => j.status === "leased")?.lastError).toBeNull();
+  });
+});
+
+describe("tool steps", () => {
+  const strictTool = (run: Tool["run"] = async () => NO_FINDINGS): Tool => ({
+    declaration: {
+      ...declaration("strict"),
+      inputSchema: {
+        type: "object",
+        properties: { domain: { type: "string" } },
+        required: ["domain"],
+      },
+    },
+    run,
+  });
+
+  test("an input the declaration refuses fails the step for good without running the tool", async () => {
+    await enqueueStep("strict", { domain: 3 });
+    let ran = false;
+    const w = start({
+      tools: [
+        strictTool(async () => {
+          ran = true;
+          return NO_FINDINGS;
+        }),
+      ],
+    });
+    const [job] = await until((js) => js.some((j) => j.status === "failed"));
+    w.stop();
+    await w.done;
+    expect(ran).toBe(false);
+    expect(job?.lastError).toContain("domain");
+  });
+
+  test("an input schema zod cannot compile fails the step for good", async () => {
+    await enqueueStep("odd");
+    const odd: Tool = {
+      declaration: { ...declaration("odd"), inputSchema: { if: { type: "string" } } },
+      run: async () => NO_FINDINGS,
+    };
+    const w = start({ tools: [odd] });
+    const [job] = await until((js) => js.some((j) => j.status === "failed"));
+    w.stop();
+    await w.done;
+    expect(job?.lastError).toContain("cannot be compiled");
+  });
+
+  test("a result with a finding that has no URL fails the attempt with its path and completes nothing", async () => {
+    await enqueueStep("t");
+    const bad = {
+      findings: [{ kind: "k", value: 1, source: {}, seenAt: new Date().toISOString() }],
+    };
+    const w = start({ tools: [tool("t", async () => bad as unknown as StepResult)] });
+    const [job] = await until((js) => js.some((j) => j.lastError !== null));
+    w.stop();
+    await w.done;
+    expect(job).toMatchObject({ status: "queued", attempts: 1, result: null });
+    expect(job?.lastError).toContain("findings/0/source/url");
+  });
+});
+
+describe("llm steps", () => {
+  const ANSWER = {
+    summary: "Acme makes anvils",
+    summaryUrl: "https://acme.test/about",
+    leaders: [
+      { name: "Ada", page: "https://acme.test/ada", said: "I founded Acme" },
+      { name: "Bo", page: "https://acme.test/bo" },
+    ],
+  };
+
+  const enqueueLlm = (over: Record<string, unknown> = {}) =>
+    enqueue(db, "step", {
+      runId: crypto.randomUUID(),
+      nodeId: "n1",
+      call: {
+        kind: "llm",
+        connectors: ["llm:ollama:m:latest"],
+        system: "sys",
+        prompt: "p",
+        outputSchema: { type: "object" },
+        findingMap: [{ kind: "company.summary", value: "/summary", url: "/summaryUrl" }],
+        ...over,
+      },
+    });
+
+  const answering = (answer: unknown) => async () => answer;
+  const ollama = (generate: Connector["generateJson"]) => llmFactory("ollama", ["m"], generate);
+  const finished = (js: JobRow[]) => js.some((j) => j.status === "done" || j.lastError !== null);
+
+  test("the connector the lease chose is the one called, with the model, prompts, schema, temperature 0", async () => {
+    const calls: { connector: string; req: JsonRequest }[] = [];
+    const record = (connector: string) => async (req: JsonRequest) => {
+      calls.push({ connector, req });
+      return ANSWER;
+    };
+    await enqueueLlm({ connectors: ["llm:ollama:m:latest", "llm:gemini:g"] });
+    const w = start({
+      connectors: [llmFactory("gemini", ["g"], record("gemini")), ollama(record("ollama"))],
+    });
+    const [job] = await until(finished);
+    w.stop();
+    await w.done;
+    expect(job).toMatchObject({ status: "done", connector: "llm:ollama:m:latest" });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({
+      connector: "ollama",
+      req: {
+        model: "m",
+        system: "sys",
+        prompt: "p",
+        jsonSchema: { type: "object" },
+        temperature: 0,
+      },
+    });
+  });
+
+  test("each and quote map the answer into stored findings", async () => {
+    await enqueueLlm({
+      findingMap: [
+        { kind: "company.leader", each: "/leaders", value: "/name", url: "/page", quote: "/said" },
+      ],
+    });
+    const w = start({ connectors: [ollama(answering(ANSWER))] });
+    const before = Date.now();
+    const [job] = await until(finished);
+    w.stop();
+    await w.done;
+    const { findings } = (job?.result ?? {}) as { findings: Finding[] };
+    expect(findings.map(({ seenAt: _, ...f }) => f)).toEqual([
+      {
+        kind: "company.leader",
+        value: "Ada",
+        source: { url: "https://acme.test/ada", quote: "I founded Acme" },
+      },
+      { kind: "company.leader", value: "Bo", source: { url: "https://acme.test/bo" } },
+    ]);
+    expect(Date.parse(findings[0]?.seenAt ?? "")).toBeGreaterThanOrEqual(before - 1000);
+  });
+
+  test("an answer that does not match the output schema fails the attempt with the reason and completes nothing", async () => {
+    await enqueueLlm({
+      outputSchema: {
+        type: "object",
+        properties: { summary: { type: "string" } },
+        required: ["summary"],
+      },
+    });
+    const w = start({ connectors: [ollama(answering({ summary: 7 }))] });
+    const [job] = await until(finished);
+    w.stop();
+    await w.done;
+    expect(job).toMatchObject({ status: "queued", attempts: 1, result: null });
+    expect(job?.lastError).toStartWith("model output does not match the output schema: summary");
+  });
+
+  test("an output schema zod cannot compile fails the step for good before the model is called", async () => {
+    await enqueueLlm({ outputSchema: { if: { type: "string" } } });
+    let called = false;
+    const w = start({
+      connectors: [
+        ollama(async () => {
+          called = true;
+          return ANSWER;
+        }),
+      ],
+    });
+    const [job] = await until(finished);
+    w.stop();
+    await w.done;
+    expect(called).toBe(false);
+    expect(job?.status).toBe("failed");
+    expect(job?.lastError).toContain("output schema cannot be compiled");
+  });
+
+  test("a connector's QuotaExhausted releases the job without an attempt and cools the capability", async () => {
+    await enqueueLlm();
+    const w = start({
+      connectors: [
+        ollama(async () => {
+          throw new QuotaExhausted("llm:ollama:m:latest");
+        }),
+      ],
+    });
+    const [job] = await until((js) => js.some((j) => j.lastError?.startsWith("released:")));
+    expect(await issuesFiled()).toMatchObject([
+      { kind: "quota_exhausted", detail: { capability: "llm:ollama:m:latest" } },
+    ]);
+    w.stop();
+    await w.done;
+    expect(job).toMatchObject({ status: "queued", attempts: 0 });
+  });
+
+  test("a second model job waits while one runs under the default local_llm limit", async () => {
+    await enqueueLlm({ prompt: "one" });
+    await enqueueLlm({ prompt: "two" });
+    const open = gate();
+    const prompts: string[] = [];
+    const w = start({
+      connectors: [
+        ollama(async (req) => {
+          prompts.push(req.prompt);
+          await open.opened;
+          return ANSWER;
+        }),
+      ],
+    });
+    gates.push(open.open);
+    await waitFor(() => prompts.length === 1);
+    await Bun.sleep(300);
+    expect(prompts).toHaveLength(1);
+    open.open();
+    await until((js) => js.length === 2 && js.every((j) => j.status === "done"));
+    w.stop();
+    await w.done;
+    expect(prompts.toSorted()).toEqual(["one", "two"]);
+  });
+
+  describe("finding map", () => {
+    const answer = {
+      a: { "x/y": "https://t.test/1", "m~n": "https://t.test/2" },
+      items: [
+        { v: 1, u: "https://t.test/i0", q: "quoted" },
+        { v: 2, u: "https://t.test/i1" },
+      ],
+      empty: [],
+      notArray: 5,
+      v: "root",
+      u: "https://t.test/root",
+    };
+    type Row = {
+      name: string;
+      map: Record<string, unknown>;
+      error?: string;
+      findings?: { value: unknown; source: { url: string; quote?: string } }[];
+    };
+    const rows: Row[] = [
+      {
+        name: "root pointers",
+        map: { value: "/v", url: "/u" },
+        findings: [{ value: "root", source: { url: "https://t.test/root" } }],
+      },
+      {
+        name: "escaped pointers",
+        map: { value: "/v", url: "/a/x~1y" },
+        findings: [{ value: "root", source: { url: "https://t.test/1" } }],
+      },
+      {
+        name: "tilde pointers",
+        map: { value: "/v", url: "/a/m~0n" },
+        findings: [{ value: "root", source: { url: "https://t.test/2" } }],
+      },
+      {
+        name: "each with array index in the value",
+        map: { each: "/items", value: "/v", url: "/u", quote: "/q" },
+        findings: [
+          { value: 1, source: { url: "https://t.test/i0", quote: "quoted" } },
+          { value: 2, source: { url: "https://t.test/i1" } },
+        ],
+      },
+      { name: "empty each", map: { each: "/empty", value: "/v", url: "/u" }, findings: [] },
+      {
+        name: "each that does not resolve",
+        map: { each: "/missing", value: "/v", url: "/u" },
+        error: "each /missing",
+      },
+      {
+        name: "each that is not an array",
+        map: { each: "/notArray", value: "/v", url: "/u" },
+        error: "each /notArray",
+      },
+      { name: "unresolved value", map: { value: "/nope", url: "/u" }, error: "value /nope" },
+      { name: "unresolved url", map: { value: "/v", url: "/nope" }, error: "url /nope" },
+      {
+        name: "unresolved quote is left out",
+        map: { value: "/v", url: "/u", quote: "/nope" },
+        findings: [{ value: "root", source: { url: "https://t.test/root" } }],
+      },
+      {
+        name: "url that is not a URL",
+        map: { value: "/v", url: "/v" },
+        error: "findings/0/source/url",
+      },
+    ];
+
+    test("each rule resolves or fails as specified", async () => {
+      for (const [i, row] of rows.entries()) {
+        await enqueueLlm({ prompt: `row${i}`, findingMap: [{ kind: "k", ...row.map }] });
+      }
+      const w = start({
+        connectors: [ollama(answering(answer))],
+        lanes: { ...LANE_LIMITS, local_llm: 4 },
+      });
+      const all = await until(
+        (js) => js.length === rows.length && js.every((j) => j.status === "done" || j.lastError),
+      );
+      w.stop();
+      await w.done;
+      for (const [i, row] of rows.entries()) {
+        const job = all.find(
+          (j) => (j.payload as { call: { prompt: string } }).call.prompt === `row${i}`,
+        );
+        if (row.error) {
+          expect(job?.lastError, row.name).toContain(row.error);
+          expect(job?.status, row.name).not.toBe("done");
+        } else {
+          const { findings } = (job?.result ?? {}) as {
+            findings: { value: unknown; source: unknown }[];
+          };
+          expect(
+            findings.map((f) => ({ value: f.value, source: f.source })),
+            row.name,
+          ).toEqual(row.findings ?? []);
+        }
+      }
+    });
   });
 });

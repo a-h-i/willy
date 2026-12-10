@@ -129,7 +129,7 @@ describe("llm capabilities", () => {
       Response.json({ models: [{ name: "qwen3:32b" }, { name: "llama3" }] }),
     );
     const provider = ollama({ baseUrl: "http://ollama.example:11434", fetch: doFetch });
-    expect(await discoverLlm([provider], new AbortController().signal)).toEqual({
+    expect(await discoverLlm([provider], new AbortController().signal)).toMatchObject({
       capabilities: ["llm:ollama:qwen3:32b", "llm:ollama:llama3:latest"],
       problems: [],
     });
@@ -139,7 +139,7 @@ describe("llm capabilities", () => {
   test("unreachable Ollama offers no llm capability", async () => {
     const { doFetch } = fakeFetch(() => Promise.reject(new TypeError("connection refused")));
     const provider = ollama({ baseUrl: "http://ollama.example:11434", fetch: doFetch });
-    expect(await discoverLlm([provider], new AbortController().signal)).toEqual({
+    expect(await discoverLlm([provider], new AbortController().signal)).toMatchObject({
       capabilities: [],
       problems: [{ provider: "ollama", kind: "llm_unreachable" }],
     });

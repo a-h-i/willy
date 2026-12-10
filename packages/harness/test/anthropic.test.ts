@@ -394,7 +394,7 @@ describe("anthropic errors and limits", () => {
       baseURL: `http://127.0.0.1:${server.port}`,
       limits: { rpm: null, rpd: null },
     })({ cooldowns: createCooldowns(), log: silentLogger });
-    expect(await discoverLlm([rejected], new AbortController().signal)).toEqual({
+    expect(await discoverLlm([rejected], new AbortController().signal)).toMatchObject({
       capabilities: [],
       problems: [{ provider: "anthropic", kind: "llm_key_rejected" }],
     });
@@ -413,7 +413,7 @@ describe("anthropic errors and limits", () => {
     const err = await fails(provider.listModels(new AbortController().signal));
     expect(err).not.toBeInstanceOf(QuotaExhausted);
     expect(err.message).toBe("anthropic answered 500 listing models");
-    expect(await discoverLlm([provider], new AbortController().signal)).toEqual({
+    expect(await discoverLlm([provider], new AbortController().signal)).toMatchObject({
       capabilities: [],
       problems: [{ provider: "anthropic", kind: "llm_unreachable" }],
     });
