@@ -29,6 +29,7 @@ export type StepEvent = { nodeId: string; result: StepResult } | { nodeId: strin
 type DocNode = PipelineDoc["nodes"][number];
 
 const RUN_STOPPED = "run stopped";
+const STOPPED_BY_PERSON = "stopped by a person";
 
 /** A locked running run with its pinned graph. */
 interface ActiveRun {
@@ -214,16 +215,18 @@ async function stopRun(p: Pass, nodeId: string, error: string): Promise<void> {
     .update(runs)
     .set({ state: "stopped", reason: `${nodeId}: ${error}`, finishedAt: now })
     .where(eq(runs.id, run.id));
+  await cancelJobs(tx, run.id, await queuedJobIds(tx, run.id), now);
+  await closeOpenNodes(tx, run.id, now);
+  p.logger.debug({ runId: run.id, nodeId }, "run stopped");
+}
+
+/** The jobs of the run's queued nodes. */
+async function queuedJobIds(tx: Tx, runId: string): Promise<string[]> {
   const queued = await tx
     .select({ jobId: runNodes.jobId })
     .from(runNodes)
-    .where(
-      and(eq(runNodes.runId, run.id), eq(runNodes.state, "queued"), isNotNull(runNodes.jobId)),
-    );
-  const jobIds = queued.flatMap(({ jobId }) => (jobId === null ? [] : [jobId]));
-  await cancelJobs(tx, run.id, jobIds, now);
-  await closeOpenNodes(tx, run.id, now);
-  p.logger.debug({ runId: run.id, nodeId }, "run stopped");
+    .where(and(eq(runNodes.runId, runId), eq(runNodes.state, "queued"), isNotNull(runNodes.jobId)));
+  return queued.flatMap(({ jobId }) => (jobId === null ? [] : [jobId]));
 }
 
 /** Marks a stopped run's queued nodes failed and its pending nodes skipped. */
@@ -272,6 +275,27 @@ export async function forceStop(
       );
   }
   logger.debug({ runId, nodeId }, "run stopped");
+}
+
+/** Stops a running run for a person: cancels its queued jobs and closes its open nodes; a job leased at the time finishes with no effect. */
+export async function stopByPerson(
+  tx: Tx,
+  runId: string,
+  opts: EngineOptions = {},
+): Promise<"stopped" | "not_running" | "not_found"> {
+  if (!(await lockRunning(tx, runId))) {
+    const [row] = await tx.select({ id: runs.id }).from(runs).where(eq(runs.id, runId));
+    return row ? "not_running" : "not_found";
+  }
+  const now = opts.now ?? new Date();
+  await tx
+    .update(runs)
+    .set({ state: "stopped", reason: STOPPED_BY_PERSON, finishedAt: now })
+    .where(eq(runs.id, runId));
+  await cancelJobs(tx, runId, await queuedJobIds(tx, runId), now);
+  await closeOpenNodes(tx, runId, now);
+  touch(tx, { kind: "pipelines" });
+  return "stopped";
 }
 
 /** Cancels a step job requeued after a failed attempt when its run is no longer running. */

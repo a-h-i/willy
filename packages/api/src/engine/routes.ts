@@ -31,7 +31,7 @@ import { ErrorSchema, invalidRequestResponse, newRouter, type SessionEnv } from 
 import { addUserFinding, setFlag } from "./evidence";
 import { createPipeline, listPipelines, readPipeline, savePipeline } from "./pipelines";
 import { nodeTypes } from "./registry";
-import { startRun } from "./run";
+import { startRun, stopByPerson } from "./run";
 import { entityRuns, pipelineCounts, pipelineRuns, runDetail } from "./run-views";
 import { currentView } from "./view";
 
@@ -167,6 +167,18 @@ const runRoute = createRoute({
   },
 });
 
+const stopRunRoute = createRoute({
+  method: "post",
+  path: "/runs/{id}/stop",
+  request: { params: IdParamsSchema },
+  responses: {
+    204: { description: "Stopped: its queued jobs cancelled and its open nodes closed" },
+    400: invalidRequestResponse,
+    404: notFound,
+    409: json("The run is not running (not_running)", ErrorSchema),
+  },
+});
+
 const timelineRoute = createRoute({
   method: "get",
   path: "/entities/{type}/{id}/runs",
@@ -297,6 +309,16 @@ export function engineRoutes(db: Db, now: () => Date = () => new Date()) {
       const run = await runDetail(db, c.req.valid("param").id, now());
       if (!run) return c.json({ error: "not_found" }, 404);
       return c.json(run, 200);
+    })
+
+    .openapi(stopRunRoute, async (c) => {
+      const { id: runId } = c.req.valid("param");
+      const userId = c.var.user.id;
+      const outcome = await db.transaction((tx) => stopByPerson(tx, runId, { now: now() }));
+      if (outcome === "not_found") return c.json({ error: "not_found" }, 404);
+      if (outcome === "not_running") return c.json({ error: "not_running" }, 409);
+      c.var.log.info({ runId, userId }, "run stopped by a person");
+      return c.body(null, 204);
     })
 
     .openapi(timelineRoute, async (c) => {
