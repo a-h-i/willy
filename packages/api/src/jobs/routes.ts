@@ -1,11 +1,11 @@
 import { createRoute, z } from "@hono/zod-openapi";
+import { JOBS } from "@willy/shared";
 import {
   FailRequestSchema,
-  JOBS,
   ReleaseRequestSchema,
   ResultRequestSchema,
   WrongPhaseSchema,
-} from "@willy/shared";
+} from "@willy/shared/engine";
 import { type Logger, silentLogger } from "@willy/shared/log";
 import type { Db } from "../db/client";
 import { ErrorSchema, invalidRequestResponse, newRouter, type WorkerSessionEnv } from "../http";

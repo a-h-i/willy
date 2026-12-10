@@ -2,15 +2,15 @@ import { createRoute, z } from "@hono/zod-openapi";
 import {
   ClaimedJobSchema,
   ClaimRequestSchema,
+  ENGINE_PROTOCOL_VERSION,
   HeartbeatResponseSchema,
   IdentifyRequestSchema,
   IdentifyResponseSchema,
   SESSION_HEADER,
   UndeclaredCapabilitySchema,
   UnsupportedVersionSchema,
-  WORKER_PROTOCOL_VERSION,
   WorkerReportSchema,
-} from "@willy/shared";
+} from "@willy/shared/engine";
 import { bodyLimit } from "hono/body-limit";
 import { createMiddleware } from "hono/factory";
 import type { Db } from "../db/client";
@@ -131,10 +131,10 @@ const protocolVersionGate = createMiddleware<WorkerEnv>(async (c, next) => {
     typeof body === "object" && body !== null
       ? (body as { protocolVersion?: unknown }).protocolVersion
       : undefined;
-  if (Number.isInteger(version) && version !== WORKER_PROTOCOL_VERSION) {
+  if (Number.isInteger(version) && version !== ENGINE_PROTOCOL_VERSION) {
     c.var.log.warn({ workerId: c.var.worker.id, protocolVersion: version }, "unsupported_version");
     recordProtocolRejection(ProtocolRejection.UnsupportedVersion);
-    return c.json({ error: "unsupported_version", supported: [WORKER_PROTOCOL_VERSION] }, 426);
+    return c.json({ error: "unsupported_version", supported: [ENGINE_PROTOCOL_VERSION] }, 426);
   }
   await next();
 });
@@ -284,7 +284,7 @@ export function sessionRoutes(
       return c.json(
         {
           sessionId: opened.id,
-          protocolVersion: WORKER_PROTOCOL_VERSION,
+          protocolVersion: ENGINE_PROTOCOL_VERSION,
           heartbeatSeconds,
           leaseSeconds,
           expiresAt: opened.expiresAt.toISOString(),

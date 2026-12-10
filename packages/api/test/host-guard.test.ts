@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { SESSION_HEADER } from "@willy/shared";
+import { SESSION_HEADER } from "@willy/shared/engine";
 import { allowedHosts } from "../src/config";
 import { createWorkerToken } from "../src/workers/tokens";
 import { IDENTIFY, testApp } from "./helpers";

@@ -14,7 +14,6 @@ import { Workers } from "../src/system/workers";
 import { renderWithClient, reply } from "./helpers";
 import { liveHub } from "./live-helpers";
 
-type Prompt = { task: string; version: string; template: string };
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 let seq = 0;
 type Lane = { lane: string; limit: number; capabilities: string[] };
@@ -33,7 +32,6 @@ const session = (
     lastHeartbeatAt?: string;
     running?: number;
     lanes?: Lane[];
-    prompts?: Prompt[];
   } = {},
 ) => ({
   id: `7a2d3c1f-2e7b-4b8f-8b66-1e1d3a5c9b${String(++seq).padStart(2, "0")}`,
@@ -43,7 +41,6 @@ const session = (
   createdAt: "2026-01-01T00:00:00.000Z",
   lastHeartbeatAt: ago(30_000),
   lanes: [{ lane: "deterministic", limit: 10, capabilities: ["browser"] }] as Lane[],
-  prompts: [] as Prompt[],
   running: 0,
   ...over,
 });
@@ -152,34 +149,22 @@ describe("workers sections", () => {
 });
 
 describe("worker card accordion", () => {
-  test("is collapsed by default and expands to capabilities and prompts", async () => {
-    const withPrompt = worker("fresh-loft", {
-      sessions: [
-        session({
-          prompts: [{ task: "qualify", version: "qualify-v2", template: "Judge {{guidance}}" }],
-        }),
-      ],
-    });
-    render([withPrompt]);
+  test("is collapsed by default and expands to capabilities", async () => {
+    render([worker("fresh-loft")]);
     const user = userEvent.setup();
 
     const header = await screen.findByRole("button", { name: /^fresh-loft/ });
     expect(header.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByText("Judge {{guidance}}")).toBeNull();
     expect(screen.queryByText("browser")).toBeNull();
 
     await user.click(header);
 
     expect(header.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText("browser")).toBeTruthy();
-    expect(screen.getByText("qualify · qualify-v2")).toBeTruthy();
-    const pre = screen.getByText("Judge {{guidance}}");
-    expect(pre.tagName).toBe("PRE");
-    expect(screen.queryAllByRole("textbox")).toEqual([]);
 
     await user.click(header);
     expect(header.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByText("Judge {{guidance}}")).toBeNull();
+    expect(screen.queryByText("browser")).toBeNull();
   });
 
   test("a token with no live session expands to No live sessions", async () => {
@@ -189,16 +174,6 @@ describe("worker card accordion", () => {
     await user.click(await screen.findByRole("button", { name: /^stale-biff/ }));
 
     expect(screen.getByText("No live sessions")).toBeTruthy();
-  });
-
-  test("a session that reports no prompts shows no base prompts line", async () => {
-    render([worker("fresh-loft")]);
-    const user = userEvent.setup();
-
-    await user.click(await screen.findByRole("button", { name: /^fresh-loft/ }));
-
-    expect(screen.getByText("loman-host:4242")).toBeTruthy();
-    expect(screen.queryByText(/base prompts/i)).toBeNull();
   });
 });
 
@@ -302,22 +277,10 @@ describe("worker sessions", () => {
     expect(screen.queryByText("No lanes")).toBeNull();
   });
 
-  test("headings nest: token, session, base prompts", async () => {
-    const qualify = { task: "qualify", version: "qualify-v2", template: "Judge" };
-    await expand(worker("fresh-loft", { sessions: [session({ prompts: [qualify] })] }));
+  test("headings nest: token, session", async () => {
+    await expand(worker("fresh-loft"));
     expect(screen.getByRole("heading", { level: 4, name: /^fresh-loft/ })).toBeTruthy();
     expect(screen.getByRole("heading", { level: 5, name: "loman-host:4242" })).toBeTruthy();
-    expect(screen.getByRole("heading", { level: 6, name: "Base prompts (1)" })).toBeTruthy();
-  });
-
-  test("a session's base prompts are shown read-only with their version", async () => {
-    const qualify = { task: "qualify", version: "qualify-v2", template: "Judge {{guidance}}" };
-    await expand(worker("fresh-loft", { sessions: [session({ prompts: [qualify] })] }));
-
-    expect(screen.getByText("Base prompts (1)")).toBeTruthy();
-    expect(screen.getByText("qualify · qualify-v2")).toBeTruthy();
-    expect(screen.getByText("Judge {{guidance}}").tagName).toBe("PRE");
-    expect(screen.queryAllByRole("textbox")).toEqual([]);
   });
 });
 

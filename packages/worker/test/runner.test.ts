@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import type { LlmRequest, WorkerReport } from "@willy/shared";
+import type { WorkerReport } from "@willy/shared/engine";
 import { createLogger, silentLogger } from "@willy/shared/log";
 import { asc, desc, eq, sql } from "drizzle-orm";
 import { issues, jobs, workerSessions } from "../../api/src/db/schema";
@@ -298,7 +298,7 @@ describe("worker runtime", () => {
     expect(job).toMatchObject({ status: "failed", attempts: 1 });
   });
 
-  test("the worker identifies with protocol 2 and reports no prompts", async () => {
+  test("the worker identifies with protocol 3 and no tool declarations", async () => {
     await enqueue(db, "ping", { message: "p" });
     const api = recording();
     const w = start(
@@ -318,9 +318,9 @@ describe("worker runtime", () => {
     expect(row).toMatchObject({
       instance: "loman-host:4242",
       buildVersion: "0.9.1-salesman",
-      protocolVersion: 2,
-      prompts: [],
+      protocolVersion: 3,
     });
+    expect(api.of("identify")[0]?.body).toMatchObject({ protocolVersion: 3, tools: [] });
     expect(row?.capabilities).toEqual(expect.arrayContaining(capabilities));
     expect(row?.lanes).toEqual([
       { lane: "deterministic", limit: 3, capabilities: row?.capabilities ?? [] },
@@ -859,7 +859,7 @@ describe("session heartbeats", () => {
   }, 15_000);
 });
 
-type FakeJob = { id: string; type: string; llm?: LlmRequest; requires?: string[] };
+type FakeJob = { id: string; type: string; requires?: string[] };
 type Claim = { want: string[]; with: string[]; max: number };
 
 /** Whether a claim takes a job: `want` and `with` cover its requirements and `want` names one of them. */
@@ -882,7 +882,7 @@ function fakeApi(queue: FakeJob[]) {
       return Response.json(
         {
           sessionId,
-          protocolVersion: 2,
+          protocolVersion: 3,
           heartbeatSeconds: 30,
           leaseSeconds: 120,
           expiresAt: new Date(Date.now() + 120_000).toISOString(),
@@ -912,7 +912,6 @@ function fakeApi(queue: FakeJob[]) {
             id: j.id,
             type: j.type,
             payload: {},
-            llm: j.llm,
             leaseToken,
             leaseExpiresAt: new Date(Date.now() + 120_000).toISOString(),
             leaseSeconds: 120,
@@ -943,37 +942,6 @@ function fakeApi(queue: FakeJob[]) {
 const fakeJob = (type: string): FakeJob => ({ id: crypto.randomUUID(), type });
 
 const done = async () => ({ ok: true });
-
-describe("lease context", () => {
-  test("the runner hands the lease's llm request to the handler", async () => {
-    const llm: LlmRequest = {
-      provider: "ollama",
-      model: "qwen3:32b",
-      options: { temperature: 0, numCtx: 16384 },
-      system: "Sells on a smile and a shoeshine.",
-      user: "# Service",
-      jsonSchema: { type: "object" },
-    };
-    const api = fakeApi([{ ...fakeJob("model_job"), llm }]);
-    const seen: unknown[] = [];
-    const w = start(
-      {},
-      {
-        fetch: api.doFetch,
-        handlers: {
-          model_job: async (_payload, ctx) => {
-            seen.push(ctx.llm);
-            return { ok: true };
-          },
-        },
-      },
-    );
-    await waitFor(() => api.results.length === 1);
-    w.stop();
-    await w.done;
-    expect(seen).toEqual([llm]);
-  });
-});
 
 /** Handlers held until `release`, counting the most jobs of each type running at once. */
 function heldHandlers(results: Record<string, unknown>) {

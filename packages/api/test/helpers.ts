@@ -1,11 +1,12 @@
 import { join } from "node:path";
+import type { Capability } from "@willy/shared";
 import {
-  type BasePrompt,
-  type Capability,
   type ClaimedJob,
+  ENGINE_PROTOCOL_VERSION,
   type IdentifyRequest,
   SESSION_HEADER,
-} from "@willy/shared";
+  type ToolDeclaration,
+} from "@willy/shared/engine";
 import { createLogger, type Logger } from "@willy/shared/log";
 import { eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
@@ -32,15 +33,23 @@ export const TEST_URL =
   process.env.TEST_DATABASE_URL ?? "postgres://willy:willy@localhost:55433/willy_test";
 
 /** A base prompt a worker reports serving. */
-export const PROMPT: BasePrompt = {
-  task: "greet",
-  version: "greet-v1",
-  template: "Hello {{name}}.",
-};
+/** A deterministic tool declaration named by its `tool:<name>` capability. */
+export const declarationFor = (capability: Capability): ToolDeclaration => ({
+  name: capability.slice("tool:".length),
+  version: "1.0.0",
+  description: "A test tool.",
+  inputSchema: { type: "object" },
+  sideEffect: false,
+  lane: "deterministic",
+});
 
-/** An identify body for a worker with every lane and one lane off, reporting no prompts. */
+/** The declarations an identify needs for the `tool:*` capabilities it offers. */
+export const toolsFor = (capabilities: Capability[]): ToolDeclaration[] =>
+  capabilities.filter((c) => c.startsWith("tool:")).map(declarationFor);
+
+/** An identify body for a worker with every lane and one lane off, declaring the httpx tool. */
 export const IDENTIFY: IdentifyRequest = {
-  protocolVersion: 2,
+  protocolVersion: ENGINE_PROTOCOL_VERSION,
   buildVersion: "0.1.0",
   instance: "salesman-box:4242",
   capabilities: ["net", "tool:httpx", "job:ping", "llm:ollama:qwen3:14b", "cred:github"],
@@ -50,7 +59,7 @@ export const IDENTIFY: IdentifyRequest = {
     { lane: "remote_llm", limit: 0, capabilities: [] },
     { lane: "metered_api", limit: 4, capabilities: ["cred:github"] },
   ],
-  prompts: [],
+  tools: [declarationFor("tool:httpx")],
 };
 
 /** Collects the refresh requests published until `restore`. */
@@ -317,18 +326,17 @@ export async function whileCompanyHeld(
   }
 }
 
-/** Opens a session of the token that declares these capabilities and prompts. */
+/** Opens a session of the token that declares these capabilities. */
 export async function sessionFor(
   db: Db,
   workerId: string,
   capabilities: Capability[],
-  opts: { now?: Date; prompts?: BasePrompt[] } = {},
-): Promise<{ id: string; prompts: BasePrompt[] }> {
-  const prompts = opts.prompts ?? [];
-  const identify = { ...IDENTIFY, capabilities, lanes: [], prompts };
+  opts: { now?: Date } = {},
+): Promise<{ id: string }> {
+  const identify = { ...IDENTIFY, capabilities, lanes: [], tools: toolsFor(capabilities) };
   const opened = await openSession(db, workerId, identify, opts.now ?? new Date());
   if (opened === "revoked") throw new Error(`worker ${workerId} is revoked`);
-  return { id: opened.id, prompts };
+  return { id: opened.id };
 }
 
 /** Leases jobs for a new session of the token that declares and wants these capabilities. */
@@ -338,7 +346,7 @@ export async function claimFor(
   capabilities: Capability[],
   max = 1,
   leaseSeconds = 60,
-  opts: { now?: Date; prompts?: BasePrompt[] } = {},
+  opts: { now?: Date } = {},
 ): Promise<ClaimedJob[]> {
   const session = await sessionFor(db, workerId, capabilities, opts);
   return claimLeases(db, session, capabilities, [], max, leaseSeconds, opts);
@@ -348,7 +356,7 @@ export async function claimFor(
 export function workerApi(
   app: { request: (path: string, init: RequestInit) => Response | Promise<Response> },
   token: string,
-  offer: { capabilities: Capability[]; prompts?: BasePrompt[] },
+  offer: { capabilities: Capability[] },
 ) {
   const send = (path: string, init: { method?: string; body?: unknown; session?: string }) =>
     Promise.resolve(
@@ -369,7 +377,7 @@ export function workerApi(
         ...IDENTIFY,
         capabilities: offer.capabilities,
         lanes: [],
-        prompts: offer.prompts ?? [],
+        tools: toolsFor(offer.capabilities),
       },
     }).then(async (res) =>
       res.status === 201

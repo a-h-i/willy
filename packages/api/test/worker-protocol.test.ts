@@ -1,12 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { type ClaimedJob, SESSION_HEADER, type WorkerInfo } from "@willy/shared";
+import type { WorkerInfo } from "@willy/shared";
+import { type ClaimedJob, SESSION_HEADER } from "@willy/shared/engine";
 import { eq, inArray } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import { jobs, workerSessions, workers } from "../src/db/schema";
 import { enqueue } from "../src/jobs/queue";
 import { beatSession, closeSession, findSession } from "../src/workers/sessions";
 import { createWorkerToken } from "../src/workers/tokens";
-import { IDENTIFY, PROMPT, testApp } from "./helpers";
+import { IDENTIFY, testApp, toolsFor } from "./helpers";
 
 const T = new Date("2026-06-01T12:00:00.000Z");
 const _MODEL = "llm:ollama:qwen3:32b";
@@ -47,10 +48,10 @@ async function identify(
   app: App,
   token: string,
   capabilities: string[] = IDENTIFY.capabilities,
-  extra: { prompts?: typeof IDENTIFY.prompts; instance?: string } = {},
+  extra: { instance?: string } = {},
 ): Promise<string> {
   const res = await send(app, "/workers/session", token, {
-    body: { ...IDENTIFY, capabilities, lanes: [], prompts: [], ...extra },
+    body: { ...IDENTIFY, capabilities, lanes: [], tools: toolsFor(capabilities), ...extra },
   });
   expect(res.status).toBe(201);
   return ((await res.json()) as { sessionId: string }).sessionId;
@@ -426,10 +427,7 @@ describe("tokens and sessions", () => {
     advance(121);
     const first = await identify(app, loman.token, ["job:ping"], { instance: "box:1" });
     advance(1);
-    const second = await identify(app, loman.token, ["job:ping"], {
-      instance: "box:2",
-      prompts: [PROMPT],
-    });
+    const second = await identify(app, loman.token, ["job:ping"], { instance: "box:2" });
     const closed = await identify(app, loman.token, ["job:ping"], { instance: "box:3" });
     await send(app, `/workers/session/${closed}`, loman.token, { method: "DELETE" });
     await ping(db, T);
@@ -454,17 +452,15 @@ describe("tokens and sessions", () => {
         id: first,
         instance: "box:1",
         buildVersion: IDENTIFY.buildVersion,
-        protocolVersion: 2,
+        protocolVersion: 3,
         createdAt: new Date(T.getTime() + 121_000).toISOString(),
         lastHeartbeatAt: new Date(T.getTime() + 121_000).toISOString(),
         lanes: [],
-        prompts: [],
         running: 2,
       },
       expect.objectContaining({
         id: second,
         instance: "box:2",
-        prompts: [PROMPT],
         running: 0,
       }),
     ]);

@@ -1,4 +1,5 @@
-import { type Capability, WORKER_REPORT_MAX_MESSAGE, type WorkerReport } from "@willy/shared";
+import type { Capability } from "@willy/shared";
+import { WORKER_REPORT_MAX_MESSAGE, type WorkerReport } from "@willy/shared/engine";
 import type { Logger } from "@willy/shared/log";
 import type { CooldownEvent } from "./cooldowns";
 import type { LlmProblem } from "./llm/capabilities";

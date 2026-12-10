@@ -1,5 +1,4 @@
 import type {
-  BasePrompt,
   CandidateFacts,
   ContactRole,
   ContactUrl,
@@ -10,13 +9,12 @@ import type {
   IssueSource,
   LeadStatus,
   RobotsResult,
-  SessionLane,
   SourceConfig,
   SourceKind,
   TransitionActor,
   Verdict,
 } from "@willy/shared";
-import type { EntityType, JsonValue, PipelineDoc } from "@willy/shared/engine";
+import type { EntityType, JsonValue, PipelineDoc, SessionLane } from "@willy/shared/engine";
 import { desc, sql } from "drizzle-orm";
 import {
   type AnyPgColumn,
@@ -132,7 +130,6 @@ export const workerSessions = pgTable(
     instance: text("instance").notNull(),
     capabilities: text("capabilities").array().notNull(),
     lanes: jsonb("lanes").$type<SessionLane[]>().notNull(),
-    prompts: jsonb("prompts").$type<BasePrompt[]>().notNull(),
     createdAt: timestamptz("created_at").notNull(),
     lastHeartbeatAt: timestamptz("last_heartbeat_at").notNull(),
     expiresAt: timestamptz("expires_at").notNull(),

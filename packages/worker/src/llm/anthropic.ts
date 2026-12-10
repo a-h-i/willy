@@ -1,5 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { type Capability, modelCapability, type ResearchUsage, truncate } from "@willy/shared";
+import { type Capability, type ResearchUsage, truncate } from "@willy/shared";
+import { modelCapability } from "@willy/shared/engine";
 import { type Logger, silentLogger } from "@willy/shared/log";
 import type { Cooldowns } from "../cooldowns";
 import { createLimiter, type Limiter, nextMidnightUtc } from "../net/limits";

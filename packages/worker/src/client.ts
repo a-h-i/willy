@@ -1,5 +1,10 @@
 import type { AppType } from "@willy/api/app";
 import {
+  type RobotsEntry,
+  RobotsLookupResponseSchema,
+  type RobotsStoreRequest,
+} from "@willy/shared";
+import {
   type ClaimedJob,
   ClaimedJobSchema,
   type ClaimRequestSchema,
@@ -8,12 +13,9 @@ import {
   type IdentifyRequest,
   type IdentifyResponse,
   IdentifyResponseSchema,
-  type RobotsEntry,
-  RobotsLookupResponseSchema,
-  type RobotsStoreRequest,
   SESSION_HEADER,
   type WorkerReport,
-} from "@willy/shared";
+} from "@willy/shared/engine";
 import { hc } from "hono/client";
 import { z } from "zod";
 

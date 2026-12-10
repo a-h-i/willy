@@ -22,7 +22,6 @@ export * from "./offer";
 export * from "./pagination";
 export * from "./pipelines";
 export * from "./plugins";
-export * from "./protocol";
 export * from "./research";
 export * from "./robots";
 export * from "./search";

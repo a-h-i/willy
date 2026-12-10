@@ -1,4 +1,4 @@
-import type { Capability, LlmRequest } from "@willy/shared";
+import type { Capability } from "@willy/shared";
 import type { DeepSeekConfig, TavilyConfig } from "../config";
 import type { Cooldowns } from "../cooldowns";
 import type { LlmProvider } from "../llm/provider";
@@ -23,7 +23,7 @@ import { ping } from "./ping";
 // biome-ignore lint/suspicious/noExplicitAny: handlers are stored by job type with differing payloads
 export type Handler<P = any, R = unknown> = (
   payload: P,
-  ctx: { signal: AbortSignal; log: (msg: string) => void; llm?: LlmRequest; robots?: RobotsCache },
+  ctx: { signal: AbortSignal; log: (msg: string) => void; robots?: RobotsCache },
 ) => Promise<R>;
 
 export type Handlers = Record<string, Handler>;
