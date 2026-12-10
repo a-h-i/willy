@@ -1035,6 +1035,7 @@ describe("lanes", () => {
   test("a step whose connectors list the local model first is taken by the local lane even when the remote lane polls", async () => {
     const local = "llm:ollama:m:latest";
     const remote = "llm:gemini:m";
+    const answer = async () => ({ v: "x", u: "https://acme.test" });
     await enqueue(db, "step", {
       runId: crypto.randomUUID(),
       nodeId: "n1",
@@ -1050,9 +1051,9 @@ describe("lanes", () => {
     const api = recording();
     const w = start({
       fetch: api.doFetch,
-      connectors: [fakeFactory("gemini", ["m"]), fakeFactory("ollama", ["m"])],
+      connectors: [llmFactory("gemini", ["m"], answer), llmFactory("ollama", ["m"], answer)],
     });
-    const [job] = await until((js) => js.some((j) => j.connector !== null));
+    const [job] = await until((js) => js.some((j) => j.status === "done"));
     await waitFor(() => api.claims().some((c) => c.want.includes(remote)));
     w.stop();
     await w.done;
