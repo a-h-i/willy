@@ -68,12 +68,12 @@ function fakePipelines(
     start?: () => Promise<ReturnType<typeof reply>>;
   } = {},
 ) {
-  let runCall = 0;
   const pages = over.runPages ?? [page([RUN_A])];
   const countsGet = mock(async (_request?: unknown) => reply(200, over.counts ?? counts()));
-  const runsGet = mock(async (_request?: unknown) =>
-    reply(200, pages[Math.min(runCall++, pages.length - 1)]),
-  );
+  const runsGet = mock(async (request?: unknown) => {
+    const cursor = (request as { query?: { cursor?: string } } | undefined)?.query?.cursor;
+    return reply(200, pages[cursor ? 1 : 0]);
+  });
   const start = mock(async (_request?: unknown) =>
     (over.start ?? (async () => reply(201, { runId: RUN_A })))(),
   );
@@ -205,7 +205,11 @@ describe("a pipeline's page", () => {
 
     await user.click(screen.getByRole("link", { name: "1 waiting at fetch" }));
     await waitFor(() =>
-      expect(lastQuery(fake.runsGet)).toMatchObject({ node: "fetch", nodeState: "waiting" }),
+      expect(lastQuery(fake.runsGet)).toEqual({
+        version: "3",
+        node: "fetch",
+        nodeState: "waiting",
+      }),
     );
     expect(screen.getByText("Runs with fetch waiting")).toBeTruthy();
   });
@@ -217,7 +221,7 @@ describe("a pipeline's page", () => {
 
     await userEvent.setup().click(screen.getByRole("link", { name: "Clear filter" }));
 
-    await waitFor(() => expect(lastQuery(fake.runsGet)).toEqual({}));
+    await waitFor(() => expect(lastQuery(fake.runsGet)).toEqual({ version: "3" }));
   });
 
   test("Load more requests the next cursor", async () => {
@@ -227,7 +231,7 @@ describe("a pipeline's page", () => {
 
     await user.click(await screen.findByRole("button", { name: "Load more" }));
 
-    await waitFor(() => expect(lastQuery(fake.runsGet)).toEqual({ cursor: "cur-1" }));
+    await waitFor(() => expect(lastQuery(fake.runsGet)).toEqual({ version: "3", cursor: "cur-1" }));
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: "Load more" })?.textContent).toBeUndefined(),
     );
@@ -240,6 +244,76 @@ describe("a pipeline's page", () => {
     await screen.findByRole("table", { name: "Runs per node" });
     expect(lastQuery(fake.countsGet)).toEqual({ version: "2" });
     expect(lastQuery(fake.runsGet)).toEqual({ version: "2" });
+  });
+
+  test("with no version in the address, the runs are those of the version shown", async () => {
+    const fake = fakePipelines();
+    renderAt(fake, at());
+
+    await screen.findByRole("table", { name: "Runs per node" });
+    await waitFor(() => expect(lastQuery(fake.runsGet)).toEqual({ version: "3" }));
+  });
+
+  test("a bad address parameter never reaches the API", async () => {
+    const fake = fakePipelines();
+    renderAt(fake, at("?version=abc&node=fetch&nodeState=bogus"));
+
+    await screen.findByRole("table", { name: "Runs per node" });
+    expect(lastQuery(fake.countsGet)).toEqual({});
+    await waitFor(() => expect(lastQuery(fake.runsGet)).toEqual({ version: "3" }));
+  });
+
+  test("a state without a node is dropped", async () => {
+    const fake = fakePipelines();
+    renderAt(fake, at("?nodeState=done"));
+
+    await screen.findByRole("table", { name: "Runs per node" });
+    await waitFor(() => expect(lastQuery(fake.runsGet)).toEqual({ version: "3" }));
+  });
+
+  test("a node without a valid state is dropped", async () => {
+    const fake = fakePipelines();
+    renderAt(fake, at("?node=fetch"));
+
+    await screen.findByRole("table", { name: "Runs per node" });
+    await waitFor(() => expect(lastQuery(fake.runsGet)).toEqual({ version: "3" }));
+  });
+
+  test("an all-digit node id in the address is read as the node", async () => {
+    const fake = fakePipelines();
+    renderAt(fake, at("?node=123&nodeState=done"));
+
+    await screen.findByText("Runs with 123 done");
+    expect(lastQuery(fake.runsGet)).toEqual({ version: "3", node: "123", nodeState: "done" });
+  });
+
+  test("rows from Load more survive a willy.pipelines refetch", async () => {
+    const fake = fakePipelines({
+      runPages: [
+        {
+          items: [
+            run({ id: RUN_A, entity: { type: "company", id: COMPANY_ID, name: "First Co" } }),
+          ],
+          nextCursor: "cur-1",
+        },
+        {
+          items: [
+            run({ id: RUN_B, entity: { type: "company", id: COMPANY_ID, name: "Second Co" } }),
+          ],
+          nextCursor: null,
+        },
+      ],
+    });
+    const { hub } = renderAt(fake, at());
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Load more" }));
+    await screen.findByText("Second Co");
+    const before = fake.runsGet.mock.calls.length;
+
+    await hub.deliver(LIVE.pipelines, { asOf: "2026-12-02T10:00:00.000Z", data: null });
+
+    await waitFor(() => expect(fake.runsGet.mock.calls.length).toBeGreaterThan(before));
+    expect(screen.getByText("First Co")).toBeTruthy();
+    expect(screen.getByText("Second Co")).toBeTruthy();
   });
 
   test("a run shows its company linking to its lead, or no company for a source run", async () => {
@@ -298,5 +372,50 @@ describe("Run now", () => {
     await userEvent.setup().click(await screen.findByRole("button", { name: "Run now" }));
 
     expect(await screen.findByText("Already running")).toBeTruthy();
+  });
+
+  test("says the pipeline no longer starts by click when the API says so", async () => {
+    const fake = fakePipelines({
+      doc: clickToSource,
+      start: async () => reply(409, { error: "no_click_trigger" }),
+    });
+    renderAt(fake, at());
+
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Run now" }));
+
+    expect(await screen.findByText("This pipeline no longer starts by click.")).toBeTruthy();
+  });
+
+  test("says it could not start the run on any other failure", async () => {
+    const fake = fakePipelines({ doc: clickToSource, start: async () => reply(500, {}) });
+    renderAt(fake, at());
+
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Run now" }));
+
+    expect((await screen.findByRole("status")).textContent).toBe("Could not start the run.");
+  });
+
+  test("is disabled while the run is being started", async () => {
+    let finish: (value: ReturnType<typeof reply>) => void = () => {};
+    const fake = fakePipelines({
+      doc: clickToSource,
+      start: () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    });
+    renderAt(fake, at());
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Run now" }));
+
+    await waitFor(() =>
+      expect((screen.getByRole("button", { name: "Run now" }) as HTMLButtonElement).disabled).toBe(
+        true,
+      ),
+    );
+    await user.click(screen.getByRole("button", { name: "Run now" }));
+    expect(fake.start).toHaveBeenCalledTimes(1);
+    finish(reply(201, { runId: RUN_A }));
   });
 });

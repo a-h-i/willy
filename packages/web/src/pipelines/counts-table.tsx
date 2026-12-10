@@ -8,12 +8,14 @@ const CELL = "border-t border-line p-3 align-top first:pl-0";
 
 function CountCell({
   pipelineId,
+  version,
   nodeId,
   state,
   count,
   reasons,
 }: {
   pipelineId: string;
+  version: number;
   nodeId: string;
   state: NodeStateFilter;
   count: number;
@@ -28,7 +30,7 @@ function CountCell({
           <Link
             to="/pipelines/$id"
             params={{ id: pipelineId }}
-            search={(prev) => ({ ...prev, node: nodeId, nodeState: state })}
+            search={(prev) => ({ ...prev, version, node: nodeId, nodeState: state })}
             aria-label={`${count} ${state} at ${nodeId}`}
             className="font-mono text-evidence font-medium text-ink underline decoration-1 underline-offset-2 hover:decoration-2"
           >
@@ -80,6 +82,7 @@ export function CountsTable({
                 <CountCell
                   key={state}
                   pipelineId={pipelineId}
+                  version={counts.version}
                   nodeId={node.nodeId}
                   state={state}
                   count={node.counts[state]}

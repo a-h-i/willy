@@ -21,7 +21,10 @@ export function PipelinePage({ id, filters }: { id: string; filters: RunFilters 
         {startsFromClick(pipeline.data.doc) && <RunNow pipelineId={id} />}
       </header>
       <CountsTable pipelineId={id} counts={counts.data} />
-      <RunsList pipelineId={id} filters={filters} />
+      <RunsList
+        pipelineId={id}
+        filters={{ ...filters, version: filters.version ?? counts.data.version }}
+      />
     </div>
   );
 }

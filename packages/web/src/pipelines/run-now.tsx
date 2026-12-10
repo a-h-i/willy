@@ -28,8 +28,14 @@ export function RunNow({ pipelineId }: { pipelineId: string }) {
         param: { id: pipelineId },
         json: {},
       });
-      if (res.status === 409) setNote("Already running");
-      else if (!res.ok) setNote("Could not start the run.");
+      if (res.status === 409) {
+        const body = (await res.json()) as { error?: string };
+        setNote(
+          body.error === "no_click_trigger"
+            ? "This pipeline no longer starts by click."
+            : "Already running",
+        );
+      } else if (!res.ok) setNote("Could not start the run.");
       await queryClient.invalidateQueries({ queryKey: ["runs"] });
       await queryClient.invalidateQueries({ queryKey: ["pipelines"] });
     }, setNote);

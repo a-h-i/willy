@@ -52,6 +52,22 @@ describe("the run row", () => {
     expect(fake.read).not.toHaveBeenCalled();
   });
 
+  test("the wait reason comes from the first node in flow order that has one", () => {
+    renderRow(
+      fakeRuns([]),
+      run({
+        state: "waiting",
+        nodes: [
+          detailNode({ nodeId: "a", state: "done" }),
+          detailNode({ nodeId: "b", state: "queued", waitReason: "no worker offers b" }),
+          detailNode({ nodeId: "c", state: "queued", waitReason: "no worker offers c" }),
+        ],
+      }),
+    );
+    expect(screen.getByText("no worker offers b")).toBeTruthy();
+    expect(screen.queryByText("no worker offers c")?.textContent).toBeUndefined();
+  });
+
   test("a stopped run shows its stop reason", () => {
     renderRow(fakeRuns([]), run({ state: "stopped", reason: "stopped by a person" }));
     expect(screen.getByText("stopped by a person")).toBeTruthy();
@@ -98,7 +114,7 @@ describe("the run row", () => {
     expect(screen.getByText("about forty people")).toBeTruthy();
     const link = screen.getByRole("link", { name: /globex\.example/ });
     expect(link.getAttribute("href")).toBe("https://globex.example/about");
-    expect(screen.queryByRole("link", { name: /javascript/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: /javascript/ })?.textContent).toBeUndefined();
     expect(screen.getByText("javascript:alert(1)")).toBeTruthy();
     expect(screen.getByText("showing 2 of 51")).toBeTruthy();
     expect(screen.getByText(/ollama-local/)).toBeTruthy();
@@ -169,6 +185,34 @@ describe("stopping a run", () => {
     await waitFor(() => expect(fake.stop).toHaveBeenCalledTimes(1));
     expect(fake.stop.mock.calls[0]?.[0]).toEqual({ param: { id: RUN_ID } });
     await waitFor(() => expect(fake.read).toHaveBeenCalledTimes(2));
+  });
+
+  test("Stop on a run that already finished says so", async () => {
+    const fake = fakeRuns([runDetail()]);
+    fake.stop.mockImplementation(async () => reply(409, { error: "not_running" }));
+    renderRow(fake);
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole("button", { name: "Stop Find fits v3" }));
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Stop run" }),
+    );
+
+    expect((await screen.findByRole("status")).textContent).toBe("This run already finished.");
+  });
+
+  test("Stop failing says it could not stop the run", async () => {
+    const fake = fakeRuns([runDetail()]);
+    fake.stop.mockImplementation(async () => reply(500, {}));
+    renderRow(fake);
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole("button", { name: "Stop Find fits v3" }));
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Stop run" }),
+    );
+
+    expect((await screen.findByRole("status")).textContent).toBe("Could not stop the run.");
   });
 
   test("cancelling the confirmation posts nothing", async () => {

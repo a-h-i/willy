@@ -159,7 +159,8 @@ export function RunRow({ run, show }: { run: RunView; show: "pipeline" | "compan
     guarded(async () => {
       setError(null);
       const res = await client.runs[":id"].stop.$post({ param: { id: run.id } });
-      if (!res.ok && res.status !== 409) setError("Could not stop the run.");
+      if (res.status === 409) setError("This run already finished.");
+      else if (!res.ok) setError("Could not stop the run.");
       await queryClient.invalidateQueries({ queryKey: ["runs"] });
       await queryClient.invalidateQueries({ queryKey: ["pipelines"] });
     }, setError);
@@ -169,13 +170,21 @@ export function RunRow({ run, show }: { run: RunView; show: "pipeline" | "compan
       <RowCard
         name={name}
         label={label}
-        chips={<RunStateChip state={run.state} />}
+        chips={
+          <>
+            <RunStateChip state={run.state} />
+            {error && (
+              <span role="status" className="text-caption text-danger-text">
+                {error}
+              </span>
+            )}
+          </>
+        }
         facts={[
           ...(show === "company" ? [`${pipelineLabel}`] : []),
           STARTED_BY[run.trigger],
           ...(why ? [why] : []),
           relativeTime(run.createdAt, Date.now()),
-          ...(error ? [error] : []),
         ]}
         actions={
           STOPPABLE.has(run.state) && (
