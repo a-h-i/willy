@@ -2,14 +2,16 @@ import type { EntityRef, RunNodeView, RunView } from "@willy/shared/engine";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { evidence, jobs, pipelineVersions, runNodes, runs } from "../db/schema";
-import { liveSessionSatisfies, unofferedCapabilities } from "../jobs/offers";
+import { liveSessionSatisfies, noAlternativeOffered, unofferedCapabilities } from "../jobs/offers";
 
 const iso = (date: Date | null) => date?.toISOString() ?? null;
 
-const waitReason = (unmet: string[], requires: string[]) =>
-  unmet.length > 0
-    ? `no worker offers ${unmet.join(", ")}`
-    : `no single worker offers ${requires.join(", ")}`;
+const waitReason = (unmet: string[], anyUnmet: boolean, requires: string[], any: string[]) => {
+  const missing = [...unmet, ...(anyUnmet ? [`any of ${any.join(", ")}`] : [])];
+  if (missing.length > 0) return `no worker offers ${missing.join(", ")}`;
+  const needs = [...requires, ...(any.length > 0 ? [`one of ${any.join(", ")}`] : [])];
+  return `no single worker offers ${needs.join(", ")}`;
+};
 
 /** The entity's newest runs up to `limit`, newest first, with their nodes; `waiting` and `queued` are derived from the queued jobs and the live sessions. */
 export async function entityRuns(
@@ -48,9 +50,11 @@ export async function entityRuns(
         WHERE ${evidence.runId} = ${runNodes.runId} AND ${evidence.nodeId} = ${runNodes.nodeId})`,
       jobQueued: sql<boolean>`coalesce(${runNodes.state} = 'queued' AND ${queuedJob}, false)`,
       unmet: sql<string[]>`CASE WHEN ${runNodes.state} = 'queued' AND ${queuedJob}
-          AND NOT ${liveSessionSatisfies(now, sql`${jobs.requires}`)}
+          AND NOT ${liveSessionSatisfies(now, sql`${jobs.requires}`, sql`${jobs.requiresAny}`)}
         THEN ${unofferedCapabilities(now, sql`${jobs.requires}`)} END`,
+      anyUnmet: sql<boolean>`coalesce(${noAlternativeOffered(now, sql`${jobs.requiresAny}`)}, false)`,
       requires: jobs.requires,
+      requiresAny: jobs.requiresAny,
     })
     .from(runNodes)
     .leftJoin(jobs, eq(jobs.id, runNodes.jobId))
@@ -72,7 +76,10 @@ export async function entityRuns(
       startedAt: iso(n.startedAt),
       finishedAt: iso(n.finishedAt),
       evidenceCount: n.evidenceCount,
-      waitReason: n.unmet === null ? null : waitReason(n.unmet, n.requires ?? []),
+      waitReason:
+        n.unmet === null
+          ? null
+          : waitReason(n.unmet, n.anyUnmet, n.requires ?? [], n.requiresAny ?? []),
     }));
     const queuedNodes = own.filter((n) => n.state === "queued");
     const state =
