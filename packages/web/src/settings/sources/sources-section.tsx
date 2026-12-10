@@ -81,6 +81,10 @@ export function SourcesSection({ onUnsavedChange }: { onUnsavedChange?: UnsavedR
           </Dialog>
         }
       >
+        <p className="m-0 text-caption text-ink-muted">
+          Scheduled sources now run as pipelines. The switches and settings below have no effect
+          until the pipeline editor arrives; the Manual source works as before.
+        </p>
         {actionError && (
           <p role="alert" className="m-0 text-caption text-danger-text">
             {actionError}

@@ -89,6 +89,19 @@ async function openEditForm(user: ReturnType<typeof userEvent.setup>, name: stri
 }
 
 describe("sources section", () => {
+  test("says that scheduled sources run as pipelines", async () => {
+    renderWithClient(
+      <SourcesSection />,
+      fakeSources(() => [source()]),
+    );
+
+    expect(
+      await screen.findByText(
+        "Scheduled sources now run as pipelines. The switches and settings below have no effect until the pipeline editor arrives; the Manual source works as before.",
+      ),
+    ).toBeDefined();
+  });
+
   test("toggling enabled saves the source", async () => {
     const fake = fakeSources(() => [source()]);
     renderWithClient(<SourcesSection />, fake);
