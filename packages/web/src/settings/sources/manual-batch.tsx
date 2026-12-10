@@ -120,7 +120,7 @@ export function ManualBatchForm({
         <p role="status" aria-label="Preview" className="m-0 text-caption text-ink-muted">
           {entries.length > 0 &&
             [
-              `${valid} to add`,
+              `${valid} valid`,
               invalid.length > 0 && `${invalid.length} invalid`,
               checked.duplicates > 0 && plural(checked.duplicates, "duplicate"),
             ]

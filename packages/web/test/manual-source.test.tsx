@@ -284,7 +284,7 @@ describe("adding many companies at once", () => {
     );
 
     const preview = await screen.findByRole("status", { name: "Preview" });
-    await waitFor(() => expect(preview.textContent).toContain("2 to add, 2 invalid, 1 duplicate"));
+    await waitFor(() => expect(preview.textContent).toContain("2 valid, 2 invalid, 1 duplicate"));
     const invalid = within(form.getByRole("list", { name: "Invalid entries" })).getAllByRole(
       "listitem",
     );
@@ -396,7 +396,7 @@ describe("adding many companies at once", () => {
       ),
     );
     expect((await screen.findByRole("status", { name: "Preview" })).textContent).toContain(
-      "2 to add",
+      "2 valid",
     );
   });
 });
