@@ -122,6 +122,13 @@ A save refuses, with issues under `doc.nodes[i].config.outputs[j]`, a subscripti
 
 Delivery runs in the transaction of the event that emitted, so two deliveries nested in one another can deadlock. Postgres aborts one: when a step's result started it, the result is not recorded and the step is retried; when a Manual add started it, the add fails and nothing of it is kept, so it can be repeated.
 
+### Contact and refresh nodes
+
+Both have in port `in` and out port `out`.
+
+- **`leader_contacts`** (config `{}`) merges the company's `fact.leaders` into its [contacts](#contacts), matched by name as a save is. Each leader's URL, or the fact's source URL when the leader has none, is added unverified with a "leader fact" badge; a leader role (`founder`, `ceo`, `cto`) gives the role kind, any other role is the title. A new person without an http(s) URL is skipped. Fields a person set and URLs a person removed are kept as they are, and a hidden contact stays hidden. A company without `fact.leaders` gets nothing; a run without a company stops at the node.
+- **`stale`** (`{ kind, olderThanDays, limit }`: a finding kind, 1 to 3650 days, 1 to 500 companies) emits, oldest first and at most `limit`, the companies whose lead is `new`, `ready`, `contacted`, `replied` or `talking` and whose newest unflagged finding of `kind` is older than `olderThanDays`. A company with no finding of the kind is not emitted. It works in a run without a company, after a `click` or `cron` trigger.
+
 ### The view's derived kinds
 
 `GET /entities/{type}/{id}/view`, a node's `view` and the CEL `view` hold the latest unflagged finding of each kind, a person's before a step's. The engine also derives kinds from a registered policy, of one of three forms:
