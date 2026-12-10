@@ -4,6 +4,7 @@ import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { ZodError } from "zod";
 import { admit } from "../companies/admit";
 import {
+  companies,
   evidence,
   pipelineSubscriptions,
   pipelineVersions,
@@ -286,27 +287,71 @@ export async function requeued(
   (opts.logger ?? silentLogger).debug({ runId, jobId }, "requeued job cancelled");
 }
 
-/** Refuses a result its node may not return: entities from a node that is not a source, findings outside the entities from a source, findings with no entity to land on. */
-function checkResult(p: Pass, registered: RegisteredNode, result: NodeOutput): void {
-  const findings = result.findings ?? [];
+/** Refuses a result its node may not return: entities from a node that is not a source, or findings outside the entities from a source. */
+function checkResult(registered: RegisteredNode, result: NodeOutput): void {
   if ((result.entities ?? []).length > 0 && !registered.source) {
     throw new InvalidResultError("only a source node returns entities");
   }
-  if (findings.length > 0 && registered.source) {
+  if ((result.findings ?? []).length > 0 && registered.source) {
     throw new InvalidResultError("a source node returns findings only inside its entities");
   }
-  if (findings.length > 0 && !p.run.entity) {
-    throw new InvalidResultError("a run without an entity has no entity for findings");
+}
+
+/** A finding with the entity it is stored on. */
+interface Targeted {
+  finding: Finding;
+  on: EntityRef;
+}
+
+/** Each finding with its target: the run's entity when it has no subject, else the existing company its subject names; an invalid result when one has none. */
+async function targets(p: Pass, findings: Finding[]): Promise<Targeted[]> {
+  const ids = new Set<string>();
+  const domains = new Set<string>();
+  for (const { subject } of findings) {
+    if (subject && "domain" in subject) domains.add(subject.domain);
+    else if (subject?.type === "company") ids.add(subject.id);
   }
+  const [byId, byDomain] = await Promise.all([
+    ids.size === 0
+      ? []
+      : p.tx
+          .select({ id: companies.id })
+          .from(companies)
+          .where(inArray(companies.id, [...ids])),
+    domains.size === 0
+      ? []
+      : p.tx
+          .select({ id: companies.id, domain: companies.domain })
+          .from(companies)
+          .where(inArray(companies.domain, [...domains])),
+  ]);
+  const known = new Set(byId.map((c) => c.id));
+  const idOf = new Map(byDomain.map((c) => [c.domain, c.id]));
+  const target = ({ subject }: Finding, i: number): EntityRef => {
+    const refuse = (what: string) => new InvalidResultError(`finding ${i}: ${what}`);
+    if (!subject) {
+      if (!p.run.entity) throw refuse("no subject in a run without an entity");
+      return p.run.entity;
+    }
+    if ("domain" in subject) {
+      const id = idOf.get(subject.domain);
+      if (!id) throw refuse(`no company ${subject.domain}`);
+      return { type: "company", id };
+    }
+    if (subject.type !== "company" || !known.has(subject.id)) {
+      throw refuse(`no company ${subject.type} ${subject.id}`);
+    }
+    return subject;
+  };
+  return findings.map((finding, i) => ({ finding, on: target(finding, i) }));
 }
 
 /** Checks a node's result, then stores its findings and admits its entities; returns the entities to deliver to its subscribers. */
 async function record(p: Pass, node: DocNode, result: NodeOutput): Promise<EntityRef[]> {
   const registered = registeredNode(node.type);
   if (!registered) throw new Error(`node type ${node.type} is not registered`);
-  checkResult(p, registered, result);
-  const { entity } = p.run;
-  if (entity) await insertFindings(p, entity, node.id, result.findings ?? []);
+  checkResult(registered, result);
+  await insertFindings(p, node.id, await targets(p, result.findings ?? []));
   const created = registered.source
     ? await admit(p.tx, { runId: p.run.id, nodeId: node.id }, result.entities ?? [], {
         maxNew: registered.source.maxNew(registered.def.configSchema.parse(node.config)),
@@ -358,18 +403,14 @@ async function deliver(p: Pass, nodeId: string, refs: EntityRef[]): Promise<void
   }
 }
 
-async function insertFindings(
-  p: Pass,
-  entity: EntityRef,
-  nodeId: string,
-  findings: Finding[],
-): Promise<void> {
+/** Stores each finding as step evidence on its target. */
+async function insertFindings(p: Pass, nodeId: string, findings: Targeted[]): Promise<void> {
   if (findings.length === 0) return;
   const { run, now } = p;
   await p.tx.insert(evidence).values(
-    findings.map((f) => ({
-      entityType: entity.type,
-      entityId: entity.id,
+    findings.map(({ finding: f, on }) => ({
+      entityType: on.type,
+      entityId: on.id,
       kind: f.kind,
       value: f.value,
       sourceUrl: f.source.url,

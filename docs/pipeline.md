@@ -64,7 +64,7 @@ A pipeline without trigger nodes runs every node without an in edge on a click. 
 
 ### Output and subscriptions
 
-An `output` node (config `{}`, in port `in`, no out port) emits the run's company: every pipeline with a `subscribe` trigger on that node starts a run on it, in the same transaction, subscribers in pipeline id order. A subscriber already running on the company is skipped. An `output` in a run without a company stops the run. Subscriptions are read when the output fires, so a run on an older version delivers to the subscribers saved now. A finding a step returns in a run without a company is an invalid result.
+An `output` node (config `{}`, in port `in`, no out port) emits the run's company: every pipeline with a `subscribe` trigger on that node starts a run on it, in the same transaction, subscribers in pipeline id order. A subscriber already running on the company is skipped. An `output` in a run without a company stops the run. Subscriptions are read when the output fires, so a run on an older version delivers to the subscribers saved now. A finding is stored on the run's company unless it names a `subject`: a company by `{ type, id }` or by `{ type: "company", domain }`, which must already exist. A subject never creates a company. A finding with no company to land on (an unknown company, a subject that is not a company, or no subject in a run without a company) makes the whole result invalid, and nothing of it is stored.
 
 ### Admission
 

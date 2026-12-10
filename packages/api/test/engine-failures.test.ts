@@ -294,7 +294,7 @@ describe("step failures", () => {
     expect(recorded[0]?.lastMessage).toContain("node write refused");
   });
 
-  test("a finding about another subject is refused as an invalid result", async () => {
+  test("a finding about a company willy does not have is refused as an invalid result", async () => {
     const runId = await startOn({ nodes: [stepNode("a", "alpha")], edges: [] });
     const api = worker("tool:alpha");
     const a = await claimNode(api, "a");
@@ -307,11 +307,11 @@ describe("step failures", () => {
     expect(res.status).toBe(422);
     expect(await res.json()).toEqual({
       error: "invalid_result",
-      detail: "subject not supported yet",
+      detail: "finding 0: no company other.example",
     });
     expect(await jobOf(a.id)).toMatchObject({
       status: "queued",
-      lastError: "subject not supported yet",
+      lastError: "finding 0: no company other.example",
     });
     expect(await nodesOf(runId)).toEqual([{ nodeId: "a", state: "queued", error: null }]);
     expect(await evidenceCount()).toBe(0);
