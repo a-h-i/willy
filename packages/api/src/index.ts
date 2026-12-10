@@ -28,7 +28,7 @@ await migrate(db, { migrationsFolder: join(import.meta.dir, "../drizzle") });
 
 await seedServices(db);
 await seedSources(db);
-await seedPipelines(db, PIPELINE_SEEDS);
+await seedPipelines(db, PIPELINE_SEEDS, { logger });
 const issues = issueRecorder(db, logger);
 const storage = config.storage ? s3Store(config.storage) : null;
 if (!storage) logger.info("object storage not configured");

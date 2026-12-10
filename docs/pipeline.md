@@ -69,7 +69,7 @@ An `output` node (config `{}`, in port `in`, no out port) emits the run's compan
 
 ### Default pipelines
 
-willy seeds its default pipelines at start, once per pipeline: a seeded pipeline is never seeded again or rewritten, even after a person edits it, and a default pipeline added in a later version is created on the next start. A pipeline seeded earlier keeps its own subscriptions, so a source pipeline added later reaches it only once a person adds it to its `subscribe` node. Today the one default pipeline is "Manual".
+willy seeds its default pipelines at start, once per pipeline: a seeded pipeline is never seeded again or rewritten, even after a person edits it, and a default pipeline added in a later version is created on the next start. A default pipeline whose subscriptions a save would refuse (say, it subscribes to a node a person removed) is logged as an error and tried again at the next start; the other default pipelines are still created. A pipeline seeded earlier keeps its own subscriptions, so a source pipeline added later reaches it only once a person adds it to its `subscribe` node. Today the one default pipeline is "Manual".
 
 ### Admission
 

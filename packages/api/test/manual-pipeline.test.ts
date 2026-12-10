@@ -2,11 +2,11 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import { companies, sourceRuns, sources } from "../src/db/schema";
-import { seedPipelines } from "../src/engine/seed";
+import { type PipelineSeed, seedPipelines } from "../src/engine/seed";
 import { PIPELINE_SEEDS } from "../src/pipelines/seeds";
 import { seedSources } from "../src/sources/seed";
 import { edge, stepNode } from "./engine-fixtures";
-import { testApp } from "./helpers";
+import { captureLogs, testApp } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
@@ -66,6 +66,50 @@ describe("seeding pipelines", () => {
 
     await seedPipelines(db, PIPELINE_SEEDS);
     expect(await pipelines()).toMatchObject([{ id, name: "By hand", version: 2 }]);
+  });
+});
+
+describe("seeds that cannot be created", () => {
+  const click = { id: "click", type: "click", config: {} };
+  const seed = (slug: string, doc: (seeded: Record<string, string>) => unknown): PipelineSeed => ({
+    slug,
+    build: (seeded) => ({ name: slug, doc: doc(seeded) as never }),
+  });
+  const first = seed("first", () => ({ nodes: [click], edges: [] }));
+  const listener = seed("listener", (seeded) => ({
+    nodes: [
+      {
+        id: "sub",
+        type: "subscribe",
+        config: { outputs: [{ pipelineId: seeded.first, nodeId: "out" }] },
+      },
+    ],
+    edges: [],
+  }));
+  const last = seed("last", () => ({ nodes: [click], edges: [] }));
+  const names = async () => (await pipelines()).map((p) => p.name).sort();
+
+  test("a seed whose subscription is refused is logged and skipped, the others are seeded, and a later start retries it", async () => {
+    const logs = captureLogs();
+    await seedPipelines(db, [first, listener, last], { logger: logs.logger });
+    expect(await names()).toEqual(["Manual", "first", "last"]);
+    expect(logs.records().filter((r) => r.level === 50)).toMatchObject([{ slug: "listener" }]);
+
+    const firstId = (await pipelines()).find((p) => p.name === "first")?.id;
+    const withOutput = { nodes: [click, { id: "out", type: "output", config: {} }], edges: [] };
+    expect(
+      (await send("PUT", `/pipelines/${firstId}`, { name: "first", doc: withOutput })).status,
+    ).toBe(200);
+    await seedPipelines(db, [first, listener, last]);
+    expect(await names()).toEqual(["Manual", "first", "last", "listener"]);
+  });
+
+  test("a seed whose document does not fit the node types fails the start", async () => {
+    const broken = seed("broken", () => ({
+      nodes: [{ id: "x", type: "nope", config: {} }],
+      edges: [],
+    }));
+    await expect(seedPipelines(db, [broken])).rejects.toThrow("pipeline seed broken");
   });
 });
 
