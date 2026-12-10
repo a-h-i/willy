@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
-import { companies, evidence, sourceRuns, sources, users } from "../src/db/schema";
+import { companies, evidence, settings, sourceRuns, sources, users } from "../src/db/schema";
 import { type PipelineSeed, seedPipelines } from "../src/engine/seed";
 import { PIPELINE_SEEDS } from "../src/pipelines/seeds";
 import { addManualCompany } from "../src/sources/manual";
@@ -75,17 +75,17 @@ describe("seeding pipelines", () => {
 
 describe("seeds that cannot be created", () => {
   const click = { id: "click", type: "click", config: {} };
-  const seed = (slug: string, doc: (seeded: Record<string, string>) => unknown): PipelineSeed => ({
+  const seed = (slug: string, doc: (idOf: (slug: string) => string) => unknown): PipelineSeed => ({
     slug,
-    build: (seeded) => ({ name: slug, doc: doc(seeded) as never }),
+    build: (idOf) => ({ name: slug, doc: doc(idOf) as never }),
   });
   const first = seed("first", () => ({ nodes: [click], edges: [] }));
-  const listener = seed("listener", (seeded) => ({
+  const listener = seed("listener", (idOf) => ({
     nodes: [
       {
         id: "sub",
         type: "subscribe",
-        config: { outputs: [{ pipelineId: seeded.first, nodeId: "out" }] },
+        config: { outputs: [{ pipelineId: idOf("first"), nodeId: "out" }] },
       },
     ],
     edges: [],
@@ -109,6 +109,37 @@ describe("seeds that cannot be created", () => {
     ).toBe(200);
     await seedPipelines(db, [first, listener, last]);
     expect(await names()).toEqual(["Manual", "first", "last", "listener"]);
+  });
+
+  test("a seed built from a slug not seeded yet is logged and skipped, and seeded once that slug is", async () => {
+    const logs = captureLogs();
+    await seedPipelines(db, [listener, last], { logger: logs.logger });
+    expect(await names()).toEqual(["Manual", "last"]);
+    expect(logs.records().filter((r) => r.level === 50)).toMatchObject([{ slug: "listener" }]);
+
+    const withOutput = {
+      nodes: [click, { id: "out", type: "output", config: {} }],
+      edges: [edge("click", "out")],
+    };
+    await seedPipelines(db, [seed("first", () => withOutput), listener]);
+    expect(await names()).toEqual(["Manual", "first", "last", "listener"]);
+  });
+
+  test("an unreadable seed map is logged and nothing is seeded or overwritten", async () => {
+    await db.update(settings).set({ value: "garbage" }).where(eq(settings.key, "seededPipelines"));
+    const logs = captureLogs();
+    await seedPipelines(db, [...PIPELINE_SEEDS, last], { logger: logs.logger });
+    expect(await names()).toEqual(["Manual"]);
+    expect(logs.records().filter((r) => r.level === 50)).toHaveLength(1);
+    const [stored] = await db.select().from(settings).where(eq(settings.key, "seededPipelines"));
+    expect(stored?.value).toBe("garbage");
+  });
+
+  test("seeding from several starts at once creates each seeded pipeline once", async () => {
+    await Promise.all(
+      Array.from({ length: 4 }, () => seedPipelines(db, [...PIPELINE_SEEDS, last])),
+    );
+    expect(await names()).toEqual(["Manual", "last"]);
   });
 
   test("a seed whose document does not fit the node types fails the start", async () => {

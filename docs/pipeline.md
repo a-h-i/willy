@@ -77,7 +77,7 @@ A finding is stored on the run's company unless it names a `subject`: a company 
 
 ### Default pipelines
 
-willy seeds its default pipelines at start, once per pipeline: a seeded pipeline is never seeded again or rewritten, even after a person edits it, and a default pipeline added in a later version is created on the next start. A default pipeline whose subscriptions a save would refuse (say, it subscribes to a node a person removed) is logged as an error and tried again at the next start; the other default pipelines are still created. A pipeline seeded earlier keeps its own subscriptions, so a source pipeline added later reaches it only once a person adds it to its `subscribe` node. Today the one default pipeline is "Manual".
+willy seeds its default pipelines at start, once per pipeline: a seeded pipeline is never seeded again or rewritten, even after a person edits it, and a default pipeline added in a later version is created on the next start. A default pipeline whose subscriptions a save would refuse (say, it subscribes to a node a person removed) is logged as an error and tried again at the next start; the other default pipelines are still created. So is one built from a default pipeline that is not seeded yet. If the record of seeded pipelines cannot be read, nothing is seeded and an error is logged. A pipeline seeded earlier keeps its own subscriptions, so a source pipeline added later reaches it only once a person adds it to its `subscribe` node. Today the one default pipeline is "Manual".
 
 ### Admission
 
