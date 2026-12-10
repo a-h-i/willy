@@ -58,11 +58,22 @@ export const RunNodeViewSchema = z.object({
 });
 export type RunNodeView = z.infer<typeof RunNodeViewSchema>;
 
-/** A run on the entity timeline; `queued` and `waiting` are read from its jobs, not stored. */
+/** The company a run is on, or a piece of evidence is about. */
+export const RunEntityViewSchema = z.object({
+  type: z.literal("company"),
+  id: z.uuid(),
+  name: z.string(),
+});
+export type RunEntityView = z.infer<typeof RunEntityViewSchema>;
+
+/** A run in a list or timeline; `queued` and `waiting` are read from its jobs, not stored. */
 export const RunViewSchema = z.object({
   id: z.uuid(),
   pipelineId: z.uuid(),
+  pipelineName: z.string(),
   version: z.number().int(),
+  trigger: z.enum(["click", "cron", "subscribe"]),
+  entity: RunEntityViewSchema.nullable(),
   state: RunStateViewSchema,
   reason: z.string().nullable(),
   createdAt: z.iso.datetime(),

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import type { EntityRef } from "@willy/shared/engine";
 import type { Db } from "../src/db/client";
-import { jobs } from "../src/db/schema";
+import { companies, jobs } from "../src/db/schema";
 import { createWorkerToken } from "../src/workers/tokens";
 import { edge, findingResult, insertCompany, insertPipeline, stepNode } from "./engine-fixtures";
 import { testApp, workerApi } from "./helpers";
@@ -127,6 +127,83 @@ describe("the run timeline", () => {
     expect(ghost.status).toBe(404);
     const wrongType = await app.request(`/entities/lead/${company.id}/runs`);
     expect(wrongType.status).toBe(400);
+  });
+});
+
+describe("what a run view says about its run", () => {
+  const send = (path: string, body: unknown) =>
+    app.request(path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  test("names its pipeline and company and what started it, a subscription included", async () => {
+    await db.update(companies).set({ name: "Acme Inc" });
+    const created = await send("/pipelines", {
+      name: "Emitter",
+      doc: {
+        nodes: [
+          { id: "click", type: "click", config: {} },
+          stepNode("a", "alpha"),
+          { id: "out", type: "output", config: {} },
+        ],
+        edges: [edge("click", "a"), edge("a", "out")],
+      },
+    });
+    const emitter = ((await created.json()) as { id: string }).id;
+    const subscribed = await send("/pipelines", {
+      name: "Follower",
+      doc: {
+        nodes: [
+          {
+            id: "sub",
+            type: "subscribe",
+            config: { outputs: [{ pipelineId: emitter, nodeId: "out" }] },
+          },
+          stepNode("b", "beta"),
+        ],
+        edges: [edge("sub", "b")],
+      },
+    });
+    const follower = ((await subscribed.json()) as { id: string }).id;
+    await send(`/pipelines/${emitter}/runs`, { entity: company });
+    const api = workerApi(app, token, { capabilities: ["tool:alpha", "tool:beta"] });
+    const [job] = (await (await api.claim(5)).json()) as { id: string; leaseToken: string }[];
+    if (!job) throw new Error("no job");
+    await api.complete(job.id, job.leaseToken, { findings: [] });
+
+    const runs = (await timeline()) as unknown as {
+      pipelineId: string;
+      pipelineName: string;
+      trigger: string;
+      entity: unknown;
+    }[];
+    const entity = { type: "company", id: company.id, name: "Acme Inc" };
+    expect(runs.find((r) => r.pipelineId === emitter)).toMatchObject({
+      pipelineName: "Emitter",
+      trigger: "click",
+      entity,
+    });
+    expect(runs.find((r) => r.pipelineId === follower)).toMatchObject({
+      pipelineName: "Follower",
+      trigger: "subscribe",
+      entity,
+    });
+  });
+
+  test("lists nodes in flow order, not by id", async () => {
+    const flow = await insertPipeline(db, {
+      nodes: [stepNode("a", "alpha"), stepNode("m", "beta"), stepNode("z", "gamma")],
+      edges: [edge("z", "m"), edge("m", "a")],
+    });
+    await app.request(`/pipelines/${flow}/runs`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ entity: company }),
+    });
+    const run = (await timeline()).find((r) => r.nodes.some((n) => n.nodeId === "z"));
+    expect(run?.nodes.map((n) => n.nodeId)).toEqual(["z", "m", "a"]);
   });
 });
 

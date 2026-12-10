@@ -32,7 +32,7 @@ import {
 } from "./pipelines";
 import { nodeTypes } from "./registry";
 import { startRun } from "./run";
-import { entityRuns } from "./timeline";
+import { entityRuns } from "./run-views";
 import { currentView } from "./view";
 
 // The graph's JSON config is recursive, which the OpenAPI generator cannot walk; it is documented as an object.
