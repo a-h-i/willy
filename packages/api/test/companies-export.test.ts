@@ -38,14 +38,15 @@ describe("exporting companies", () => {
 
   test("the Manual bulk add's reader takes back every domain with its name", async () => {
     const { csv } = await exportCompanies(db);
+    const named: [string, string][] = [
+      ["acme.io", "Acme, Inc."],
+      ["beta.de", "beta.de"],
+      ["delta.dev", "Delta"],
+      ["gamma.co.uk", "Gamma\nLtd"],
+      ["zeta.io", 'Zeta "Z" Labs'],
+    ];
     expect(checkManualEntries(csvManualRows(csv))).toEqual({
-      entries: [
-        ["acme.io", "Acme, Inc."],
-        ["beta.de", "beta.de"],
-        ["delta.dev", "Delta"],
-        ["gamma.co.uk", "Gamma\nLtd"],
-        ["zeta.io", 'Zeta "Z" Labs'],
-      ].map(([domain, name]) => ({ input: domain, domain, name })),
+      entries: named.map(([domain, name]) => ({ input: domain, domain, name })),
       duplicates: 0,
     });
   });
