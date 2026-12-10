@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { EntityRefSchema, FindingSchema, JsonValueSchema } from "./findings";
 import { PipelineDocSchema } from "./pipeline";
 
 const NameSchema = z.string().trim().min(1).max(100);
@@ -64,3 +65,26 @@ export const RunViewSchema = z.object({
   nodes: z.array(RunNodeViewSchema),
 });
 export type RunView = z.infer<typeof RunViewSchema>;
+
+/** A finding a person enters about an entity: a finding with no seen time and no subject. */
+export const UserFindingRequestSchema = FindingSchema.omit({ seenAt: true, subject: true });
+export type UserFindingRequest = z.infer<typeof UserFindingRequestSchema>;
+
+export const UserFindingCreatedSchema = z.object({ evidenceId: z.uuid() });
+
+/** The current finding of one kind about an entity. */
+export const ViewFindingSchema = z.object({
+  evidenceId: z.uuid(),
+  value: JsonValueSchema,
+  source: z.object({ url: z.string(), quote: z.string().optional() }),
+  seenAt: z.iso.datetime(),
+  sourceKind: z.enum(["step", "user"]),
+});
+export type ViewFindingView = z.infer<typeof ViewFindingSchema>;
+
+/** An entity's current findings, one per kind. */
+export const EntityViewSchema = z.object({
+  entity: EntityRefSchema,
+  findings: z.record(z.string(), ViewFindingSchema),
+});
+export type EntityViewResponse = z.infer<typeof EntityViewSchema>;

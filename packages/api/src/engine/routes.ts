@@ -1,23 +1,31 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import {
   EntityParamsSchema,
+  type JsonValue,
+  JsonValueSchema,
   type PipelineDoc,
   PipelineSummarySchema,
   pipelineDocSchemaFor,
   RunViewSchema,
+  EntityViewSchema as SharedEntityViewSchema,
   PipelineDetailSchema as SharedPipelineDetailSchema,
   SavePipelineRequestSchema as SharedSavePipelineRequestSchema,
+  UserFindingRequestSchema as SharedUserFindingRequestSchema,
   StartedRunSchema,
   StartRunRequestSchema,
+  UserFindingCreatedSchema,
+  ViewFindingSchema,
 } from "@willy/shared/engine";
 import { eq } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { companies } from "../db/schema";
 import { ErrorSchema, invalidRequestResponse, newRouter, type SessionEnv } from "../http";
+import { addUserFinding, setFlag } from "./evidence";
 import { createPipeline, listPipelines, readPipeline, savePipeline } from "./pipelines";
 import { nodeTypes } from "./registry";
 import { startRun } from "./run";
 import { entityRuns } from "./timeline";
+import { currentView } from "./view";
 
 // The graph's JSON config is recursive, which the OpenAPI generator cannot walk; it is documented as an object.
 const DocShape = z.custom<PipelineDoc>().openapi({ type: "object" });
@@ -29,6 +37,20 @@ const DocSchema = DocShape.superRefine((doc, ctx) => {
 });
 const SavePipelineRequestSchema = SharedSavePipelineRequestSchema.extend({ doc: DocSchema });
 const PipelineDetailSchema = SharedPipelineDetailSchema.extend({ doc: DocShape });
+
+const JsonValueField = z
+  .custom<JsonValue>()
+  .superRefine((value, ctx) => {
+    const checked = JsonValueSchema.safeParse(value);
+    if (checked.success) return;
+    for (const { path, message } of checked.error.issues)
+      ctx.addIssue({ code: "custom", path, message });
+  })
+  .openapi({ type: ["string", "number", "boolean", "object", "array", "null"] });
+const UserFindingRequestSchema = SharedUserFindingRequestSchema.extend({ value: JsonValueField });
+const EntityViewSchema = SharedEntityViewSchema.extend({
+  findings: z.record(z.string(), ViewFindingSchema.extend({ value: z.unknown() })),
+});
 
 const IdParamsSchema = z.object({ id: z.uuid() });
 const json = <T extends z.ZodType>(description: string, schema: T) => ({
@@ -102,6 +124,38 @@ const timelineRoute = createRoute({
   },
 });
 
+const viewRoute = createRoute({
+  method: "get",
+  path: "/entities/{type}/{id}/view",
+  request: { params: EntityParamsSchema },
+  responses: {
+    200: json("The entity's current finding of each kind", EntityViewSchema),
+    400: invalidRequestResponse,
+    404: notFound,
+  },
+});
+
+const addEvidenceRoute = createRoute({
+  method: "post",
+  path: "/entities/{type}/{id}/evidence",
+  request: { params: EntityParamsSchema, body: body(UserFindingRequestSchema) },
+  responses: {
+    201: json("Stored as the person's finding", UserFindingCreatedSchema),
+    400: invalidRequestResponse,
+    404: notFound,
+  },
+});
+
+const flagRoute = (method: "put" | "delete") =>
+  createRoute({
+    method,
+    path: "/evidence/{id}/flag",
+    request: { params: IdParamsSchema },
+    responses: { 204: { description: "Done" }, 400: invalidRequestResponse, 404: notFound },
+  });
+const flagEvidenceRoute = flagRoute("put");
+const unflagEvidenceRoute = flagRoute("delete");
+
 const companyExists = async (db: Db, id: string) =>
   (await db.select({ id: companies.id }).from(companies).where(eq(companies.id, id))).length > 0;
 
@@ -162,5 +216,34 @@ export function engineRoutes(db: Db, now: () => Date = () => new Date()) {
       const { type, id } = c.req.valid("param");
       if (!(await companyExists(db, id))) return c.json({ error: "not_found" }, 404);
       return c.json(await entityRuns(db, { type, id }, now()), 200);
+    })
+
+    .openapi(viewRoute, async (c) => {
+      const { type, id } = c.req.valid("param");
+      if (!(await companyExists(db, id))) return c.json({ error: "not_found" }, 404);
+      return c.json(await currentView(db, { type, id }), 200);
+    })
+
+    .openapi(addEvidenceRoute, async (c) => {
+      const { type, id } = c.req.valid("param");
+      if (!(await companyExists(db, id))) return c.json({ error: "not_found" }, 404);
+      const userId = c.var.user.id;
+      const evidenceId = await addUserFinding(db, { type, id }, c.req.valid("json"), userId, now());
+      c.var.log.debug({ entityId: id, evidenceId, userId }, "user finding stored");
+      return c.json({ evidenceId }, 201);
+    })
+
+    .openapi(flagEvidenceRoute, async (c) => {
+      if (!(await setFlag(db, c.req.valid("param").id, true))) {
+        return c.json({ error: "not_found" }, 404);
+      }
+      return c.body(null, 204);
+    })
+
+    .openapi(unflagEvidenceRoute, async (c) => {
+      if (!(await setFlag(db, c.req.valid("param").id, false))) {
+        return c.json({ error: "not_found" }, 404);
+      }
+      return c.body(null, 204);
     });
 }
