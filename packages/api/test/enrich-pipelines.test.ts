@@ -7,7 +7,7 @@ import { PIPELINE_SEEDS } from "../src/pipelines/seeds";
 import { seedSources } from "../src/sources/seed";
 import { createWorkerToken } from "../src/workers/tokens";
 import { findingResult } from "./engine-fixtures";
-import { testApp, workerApi } from "./helpers";
+import { captureLogs, testApp, workerApi } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
@@ -203,5 +203,35 @@ describe("default pipelines", () => {
       name: "beta.example",
       githubLinks: ["https://github.com/beta"],
     });
+  });
+
+  test("a Manual pipeline without its manual node leaves enrich refused and its subscribers waiting", async () => {
+    ({ app, db } = await testApp());
+    await seedPipelines(
+      db,
+      PIPELINE_SEEDS.filter((seed) => seed.slug === "manual"),
+    );
+    const manualPipeline = await pipelineId("Manual");
+    const doc = { nodes: [{ id: "click", type: "click", config: {} }], edges: [] };
+    expect(
+      (await send("PUT", `/pipelines/${manualPipeline}`, { name: "Manual", doc })).status,
+    ).toBe(200);
+
+    const { logger, records } = captureLogs();
+    await seedPipelines(db, PIPELINE_SEEDS, { logger });
+
+    const names = ((await (await send("GET", "/pipelines")).json()) as { name: string }[]).map(
+      (p) => p.name,
+    );
+    expect(names).toHaveLength(9);
+    expect(names).not.toContain("Enrich and facts");
+    expect(names).not.toContain("GitHub");
+    expect(names).not.toContain("Posts");
+    const refused = records().filter((r) => r.level === 50);
+    expect(refused.map((r) => [r.msg, r.slug])).toEqual([
+      ["pipeline seed refused", "enrich"],
+      ["pipeline seed waits for another", "github"],
+      ["pipeline seed waits for another", "posts"],
+    ]);
   });
 });

@@ -165,16 +165,9 @@ const sourcePipeline = (s: SourcePipeline): PipelineSeed => ({
   },
 });
 
-type Seeded = Readonly<Record<string, string>>;
+type IdOf = (slug: string) => string;
 type Nodes = PipelineDoc["nodes"];
 type Edges = PipelineDoc["edges"];
-
-/** The id of a pipeline seeded earlier; throws when its seed was refused. */
-function seededId(seeded: Seeded, slug: string): string {
-  const id = seeded[slug];
-  if (!id) throw new Error(`pipeline ${slug} is not seeded`);
-  return id;
-}
 
 const at = (x: number, y: number) => ({ x, y });
 const link = (from: string, to: string, port = "out"): Edges[number] => ({
@@ -187,11 +180,11 @@ const tool = (id: string, name: string, input: Record<string, string>, x: number
   config: { tool: name, input },
   position: at(x, y),
 });
-const subscribe = (outputs: { slug: string; nodeId: string }[], seeded: Seeded) => ({
+const subscribe = (outputs: { slug: string; nodeId: string }[], idOf: IdOf) => ({
   id: "start",
   type: "subscribe",
   config: {
-    outputs: outputs.map((o) => ({ pipelineId: seededId(seeded, o.slug), nodeId: o.nodeId })),
+    outputs: outputs.map((o) => ({ pipelineId: idOf(o.slug), nodeId: o.nodeId })),
   },
   position: at(0, 0),
 });
@@ -203,13 +196,13 @@ const LINKS = (key: string) => `"site.links" in view ? view["site.links"].${key}
 /** Runs on every company a source or the Manual pipeline emits: DNS and the site, then the pages and what they point to. */
 const enrich: PipelineSeed = {
   slug: "enrich",
-  build: (seeded) => {
+  build: (idOf) => {
     const sources = [
       ...SOURCE_PIPELINES.map((s) => ({ slug: s.slug, nodeId: "source" })),
       { slug: "manual", nodeId: "manual" },
     ];
     const nodes: Nodes = [
-      subscribe(sources, seeded),
+      subscribe(sources, idOf),
       tool("dns", "enrich.dns", { domain: DOMAIN }, 240, 0),
       tool("http", "enrich.http", { domain: DOMAIN }, 240, 120),
       {
@@ -262,11 +255,11 @@ const enrich: PipelineSeed = {
 /** Looks up the GitHub organization of a company that links to one. */
 const github: PipelineSeed = {
   slug: "github",
-  build: (seeded) => ({
+  build: (idOf) => ({
     name: "GitHub",
     doc: {
       nodes: [
-        subscribe([{ slug: "enrich", nodeId: "output" }], seeded),
+        subscribe([{ slug: "enrich", nodeId: "output" }], idOf),
         {
           id: "linked",
           type: "branch",
@@ -289,11 +282,11 @@ const github: PipelineSeed = {
 /** Reads a company's feeds and finds the Hacker News stories that link to it. */
 const posts: PipelineSeed = {
   slug: "posts",
-  build: (seeded) => ({
+  build: (idOf) => ({
     name: "Posts",
     doc: {
       nodes: [
-        subscribe([{ slug: "enrich", nodeId: "output" }], seeded),
+        subscribe([{ slug: "enrich", nodeId: "output" }], idOf),
         tool(
           "feeds",
           "posts.feeds",
