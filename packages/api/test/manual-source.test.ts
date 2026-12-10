@@ -3,6 +3,7 @@ import {
   type Candidate,
   type CandidateFacts,
   DEFAULT_FILTERS,
+  type ManualBatchResult,
   type SourceView,
 } from "@willy/shared";
 import { silentLogger } from "@willy/shared/log";
@@ -18,7 +19,7 @@ import {
   sources,
 } from "../src/db/schema";
 import { enqueue } from "../src/jobs/queue";
-import { addManualCompany } from "../src/sources/manual";
+import { addManualBatch, addManualCompany } from "../src/sources/manual";
 import { seedSources } from "../src/sources/seed";
 import { sourceRunPayload } from "../src/sources/tenders";
 import { createWorkerToken } from "../src/workers/tokens";
@@ -286,6 +287,187 @@ describe("adding a company to the Manual source", () => {
     const refresh = captureRefresh();
     try {
       expect((await add(DOMAIN)).status).toBe(201);
+      expect(refresh.messages.map((m) => m.subject)).toContain("refresh.sources");
+    } finally {
+      refresh.restore();
+    }
+  });
+});
+
+const addMany = (entries: string[], id = manualId) =>
+  send("POST", `/sources/${id}/companies/batch`, { entries });
+
+describe("adding many companies to the Manual source at once", () => {
+  test("each entry gets its own outcome and one bad entry never fails the rest", async () => {
+    const list = await createListSource();
+    await runList(list, [cand("known-co.io")]);
+    const known = await companyOf("known-co.io");
+    await send("PUT", "/settings/blocklist", { domains: ["blocked-co.io"] });
+
+    const res = await addMany([
+      "https://www.acme-tools.io/about",
+      "known-co.io",
+      "blocked-co.io",
+      "not a domain",
+      "ACME-TOOLS.io",
+      "beta-co.dev",
+    ]);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as ManualBatchResult;
+    const acme = await companyOf(DOMAIN);
+    const beta = await companyOf("beta-co.dev");
+    expect(body).toEqual({
+      results: [
+        {
+          input: "https://www.acme-tools.io/about",
+          domain: DOMAIN,
+          outcome: "added",
+          message: null,
+          companyId: acme?.id ?? "",
+        },
+        {
+          input: "known-co.io",
+          domain: "known-co.io",
+          outcome: "exists",
+          message: `Already found by ${LIST_NAME} on 2026-11-02.`,
+          companyId: known?.id ?? "",
+        },
+        {
+          input: "blocked-co.io",
+          domain: "blocked-co.io",
+          outcome: "blocklisted",
+          message: "On your domain blocklist.",
+          companyId: null,
+        },
+        {
+          input: "not a domain",
+          domain: null,
+          outcome: "invalid",
+          message: "Enter a domain, such as example.com.",
+          companyId: null,
+        },
+        {
+          input: "beta-co.dev",
+          domain: "beta-co.dev",
+          outcome: "added",
+          message: null,
+          companyId: beta?.id ?? "",
+        },
+      ],
+      duplicates: 1,
+    });
+    expect((await manualLinks()).map((l) => l.companyId).sort()).toEqual(
+      [acme?.id ?? "", beta?.id ?? ""].sort(),
+    );
+  });
+
+  test("the batch's adds are recent adds with who made them, and each queues normal-priority enrichment", async () => {
+    await send("PUT", "/settings/blocklist", { domains: ["blocked-co.io"] });
+    expect((await addMany([DOMAIN, "beta-co.dev", "blocked-co.io", "nope"])).status).toBe(200);
+
+    const all = (await (await send("GET", "/sources")).json()) as SourceView[];
+    const manual = all.find((s) => s.kind === "manual");
+    if (manual?.kind !== "manual") throw new Error("no Manual source view");
+    const byDomain = (a: { domain: string | null }, b: { domain: string | null }) =>
+      (a.domain ?? "").localeCompare(b.domain ?? "");
+    expect(
+      manual.recentAdds
+        .map((a) => ({ domain: a.domain, outcome: a.outcome, by: a.by?.name }))
+        .sort(byDomain),
+    ).toEqual([
+      { domain: DOMAIN, outcome: "added", by: TEST_USER.name },
+      { domain: "beta-co.dev", outcome: "added", by: TEST_USER.name },
+      { domain: "blocked-co.io", outcome: "blocklisted", by: TEST_USER.name },
+    ]);
+    const runs = await db.select().from(sourceRuns).where(eq(sourceRuns.sourceId, manualId));
+    expect(
+      runs.map((r) => ({ domain: r.domain, found: r.found, created: r.created })).sort(byDomain),
+    ).toEqual([
+      { domain: DOMAIN, found: 1, created: 1 },
+      { domain: "beta-co.dev", found: 1, created: 1 },
+      { domain: "blocked-co.io", found: 1, created: 0 },
+    ]);
+    const queued = await db
+      .select({ key: jobs.idempotencyKey, priority: jobs.priority })
+      .from(jobs)
+      .where(eq(jobs.status, "queued"));
+    expect(queued.filter((j) => j.key?.startsWith("flow:enrich_dns:"))).toHaveLength(2);
+    expect(queued.every((j) => j.priority === 0)).toBe(true);
+  });
+
+  test("a domain inserted by another writer mid-batch is reported as known", async () => {
+    const list = await createListSource();
+    const held = await heldTransaction(db, async (tx) => {
+      const [run] = await tx
+        .insert(sourceRuns)
+        .values({ sourceId: list.id, jobId: null, startedAt: LIST_RUN_AT })
+        .returning({ id: sourceRuns.id });
+      await tx.insert(companies).values({
+        domain: DOMAIN,
+        name: "Acme Tools",
+        firstSeenAt: LIST_RUN_AT,
+        lastSeenAt: LIST_RUN_AT,
+        sourceRunId: run?.id,
+      });
+    });
+
+    const adding = addManualBatch(db, manualId, [DOMAIN, "beta-co.dev"], userId, NOW, silentLogger);
+    await lockWaits(db, 1, adding);
+    held.release();
+    await held.done;
+    const result = await adding;
+
+    if (typeof result === "string") throw new Error("batch refused");
+    expect(result.results.map((r) => [r.domain, r.outcome])).toEqual([
+      [DOMAIN, "exists"],
+      ["beta-co.dev", "added"],
+    ]);
+    const beta = await companyOf("beta-co.dev");
+    expect((await manualLinks()).map((l) => l.companyId)).toEqual([beta?.id ?? ""]);
+    const [run] = await db
+      .select()
+      .from(sourceRuns)
+      .where(and(eq(sourceRuns.sourceId, manualId), eq(sourceRuns.domain, DOMAIN)));
+    expect(run).toMatchObject({ created: 0, dropped: 1, dropReasons: { exists: 1 } });
+  });
+
+  test("more than the cap is refused with an issue that says it, and nothing is added", async () => {
+    const entries = Array.from({ length: 501 }, (_, i) => `co${i}.io`);
+    const res = await addMany(entries);
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as {
+      error: string;
+      issues: { path: string[]; message: string }[];
+    };
+    expect(body.error).toBe("invalid_request");
+    expect(body.issues.map((i) => ({ path: i.path, message: i.message }))).toEqual([
+      { path: ["entries"], message: "At most 500 domains at once; this list has 501." },
+    ]);
+    expect(await db.select().from(companies)).toEqual([]);
+  });
+
+  test("a full batch of 500 is added", async () => {
+    const entries = Array.from({ length: 500 }, (_, i) => `co${i}.io`);
+    const res = await addMany(entries);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { results: { outcome: string }[] };
+    expect(body.results.filter((r) => r.outcome === "added")).toHaveLength(500);
+    expect(await db.select({ id: companies.id }).from(companies)).toHaveLength(500);
+  });
+
+  test("a source that is not manual refuses a batch", async () => {
+    const list = await createListSource();
+    const refused = await addMany([DOMAIN], list.id);
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({ error: "not_manual" });
+    expect((await addMany([DOMAIN], crypto.randomUUID())).status).toBe(404);
+    expect(await db.select().from(companies)).toEqual([]);
+  });
+
+  test("a batch publishes the sources topic", async () => {
+    const refresh = captureRefresh();
+    try {
+      expect((await addMany([DOMAIN])).status).toBe(200);
       expect(refresh.messages.map((m) => m.subject)).toContain("refresh.sources");
     } finally {
       refresh.restore();

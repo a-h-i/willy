@@ -60,12 +60,19 @@ async function renderPanel(
     onAdded?: () => Promise<unknown>;
     onSaved?: () => Promise<unknown>;
     put?: ReturnType<typeof mock>;
+    batch?: ReturnType<typeof mock>;
     onUnsavedChange?: (u: boolean) => void;
   } = {},
 ) {
   const fake = {
     sources: {
-      ":id": { companies: { $post: post }, $put: extra.put ?? mock(async () => reply(200, {})) },
+      ":id": {
+        companies: {
+          $post: post,
+          batch: { $post: extra.batch ?? mock(async () => reply(200, {})) },
+        },
+        $put: extra.put ?? mock(async () => reply(200, {})),
+      },
     },
   };
   const onAdded = extra.onAdded ?? mock(async () => {});
@@ -245,5 +252,134 @@ describe("manual source panel", () => {
 
     await user.click(form.getByRole("button", { name: "Add company" }));
     await waitFor(() => expect(onUnsavedChange).toHaveBeenLastCalledWith(false));
+  });
+});
+
+describe("adding many companies at once", () => {
+  const KNOWN_ID = "7c3d1e22-9a4b-4f6e-8d21-1b2c3d4e5f66";
+
+  async function openMany(batch: ReturnType<typeof mock>, onAdded?: () => Promise<unknown>) {
+    await renderPanel(
+      mock(async () => reply(201, {})),
+      manual(),
+      { batch, onAdded },
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Add many" }));
+    const form = within(await screen.findByRole("form", { name: "Add many companies" }));
+    return { form, user };
+  }
+
+  test("a pasted list previews what is valid, which entries are invalid and why", async () => {
+    const batch = mock(async () => reply(200, {}));
+    const { form, user } = await openMany(batch);
+
+    await user.type(
+      form.getByLabelText("Domains"),
+      "acme.io, beta.dev;ACME.io{Enter}github.com nope",
+    );
+
+    const preview = await screen.findByRole("status", { name: "Preview" });
+    await waitFor(() => expect(preview.textContent).toContain("2 to add, 2 invalid, 1 duplicate"));
+    const invalid = within(form.getByRole("list", { name: "Invalid entries" })).getAllByRole(
+      "listitem",
+    );
+    expect(invalid.map((li) => li.textContent)).toEqual([
+      "github.com: That site hosts many companies' pages; enter the company's own domain.",
+      "nope: Enter a domain, such as example.com.",
+    ]);
+    expect(batch).not.toHaveBeenCalled();
+  });
+
+  test("more than 500 entries are refused under the field before sending", async () => {
+    const batch = mock(async () => reply(200, {}));
+    const { form, user } = await openMany(batch);
+
+    const many = Array.from({ length: 501 }, (_, i) => `co${i}.io`).join(" ");
+    await user.click(form.getByLabelText("Domains"));
+    await user.paste(many);
+    expect(await screen.findByText("At most 500 domains at once; this list has 501.")).toBeTruthy();
+    await user.click(form.getByRole("button", { name: /^Add \d+ companies$/ }));
+    expect(batch).not.toHaveBeenCalled();
+  });
+
+  test("a submitted batch sends its entries and lists each outcome with lead links", async () => {
+    const batch = mock(async () =>
+      reply(200, {
+        results: [
+          {
+            input: "acme.io",
+            domain: "acme.io",
+            outcome: "added",
+            message: null,
+            companyId: COMPANY_ID,
+          },
+          {
+            input: "known.io",
+            domain: "known.io",
+            outcome: "exists",
+            message: "Already found by YC directory on 2026-11-02.",
+            companyId: KNOWN_ID,
+          },
+          {
+            input: "spam.io",
+            domain: "spam.io",
+            outcome: "blocklisted",
+            message: "On your domain blocklist.",
+            companyId: null,
+          },
+          {
+            input: "nope",
+            domain: null,
+            outcome: "invalid",
+            message: "Enter a domain, such as example.com.",
+            companyId: null,
+          },
+        ],
+        duplicates: 0,
+      }),
+    );
+    const onAdded = mock(async () => {});
+    const { form, user } = await openMany(batch, onAdded);
+
+    await user.type(form.getByLabelText("Domains"), "acme.io known.io spam.io nope");
+    await user.click(form.getByRole("button", { name: "Add 3 companies" }));
+
+    await waitFor(() => expect(onAdded).toHaveBeenCalled());
+    expect(batch).toHaveBeenCalledWith({
+      param: { id: SOURCE_ID },
+      json: { entries: ["acme.io", "known.io", "spam.io", "nope"] },
+    });
+    const rows = within(screen.getByRole("list", { name: "Batch results" })).getAllByRole(
+      "listitem",
+    );
+    expect(rows.map((r) => r.textContent)).toEqual([
+      "acme.ioaddedOpen the lead",
+      "known.ioalready foundAlready found by YC directory on 2026-11-02.Open the lead",
+      "spam.ioon blocklistOn your domain blocklist.",
+      "nopeinvalidEnter a domain, such as example.com.",
+    ]);
+    const links = rows.map((r) => within(r).queryByRole("link")?.getAttribute("href"));
+    expect(links).toEqual([`/leads/${COMPANY_ID}`, `/leads/${KNOWN_ID}`, undefined, undefined]);
+    expect((form.getByLabelText("Domains") as HTMLTextAreaElement).value).toBe("");
+  });
+
+  test("an uploaded CSV fills the list from its domain column", async () => {
+    const batch = mock(async () => reply(200, {}));
+    const { form, user } = await openMany(batch);
+
+    const csv = new File(["Name,Website\nAcme,https://acme.io\nBeta,beta.dev\n"], "leads.csv", {
+      type: "text/csv",
+    });
+    await user.upload(form.getByLabelText("Upload a .txt or .csv file"), csv);
+
+    await waitFor(() =>
+      expect((form.getByLabelText("Domains") as HTMLTextAreaElement).value).toBe(
+        "https://acme.io\nbeta.dev",
+      ),
+    );
+    expect((await screen.findByRole("status", { name: "Preview" })).textContent).toContain(
+      "2 to add",
+    );
   });
 });

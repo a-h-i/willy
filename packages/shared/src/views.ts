@@ -62,6 +62,22 @@ export const ManualAddSchema = z.object({
 });
 export type ManualAdd = z.infer<typeof ManualAddSchema>;
 
+/** What came of one entry of a batch added to the Manual source. */
+export const ManualBatchEntrySchema = z.object({
+  input: z.string(),
+  domain: z.string().nullable(),
+  outcome: z.enum(["added", ...ManualRefusalCodeSchema.options, "invalid"]),
+  message: z.string().nullable(),
+  companyId: z.uuid().nullable(),
+});
+export type ManualBatchEntry = z.infer<typeof ManualBatchEntrySchema>;
+
+export const ManualBatchResultSchema = z.object({
+  results: z.array(ManualBatchEntrySchema),
+  duplicates: z.number().int(),
+});
+export type ManualBatchResult = z.infer<typeof ManualBatchResultSchema>;
+
 export const SourceViewSchema = z.discriminatedUnion("kind", [
   z.object({ ...sourceBase, kind: z.literal("yc"), config: SourceConfigSchemas.yc }),
   z.object({ ...sourceBase, kind: z.literal("hn"), config: SourceConfigSchemas.hn }),

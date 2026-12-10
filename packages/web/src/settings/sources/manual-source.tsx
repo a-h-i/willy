@@ -16,6 +16,7 @@ import { type FormIssue, useProblems } from "../../ui/form-problems";
 import { ListWell } from "../../ui/section";
 import { type UnsavedReporter, useUnsaved, useUnsavedForms } from "../../ui/unsaved";
 import { toNumber } from "../ranking/number";
+import { ManualBatchForm } from "./manual-batch";
 
 const OUTCOME_TEXT: Record<ManualAdd["outcome"], string> = {
   added: "added",
@@ -103,7 +104,7 @@ function ManualWeight({
   );
 }
 
-/** The Manual source's weight and Add company form, with the adds made so far. */
+/** The Manual source's weight, Add company and Add many forms, with the adds made so far. */
 export function ManualSourcePanel({
   source,
   onAdded,
@@ -120,6 +121,7 @@ export function ManualSourcePanel({
   const [domain, setDomain] = useState("");
   const [added, setAdded] = useState<{ domain: string; companyId: string } | null>(null);
   const [leadId, setLeadId] = useState<string | null>(null);
+  const [many, setMany] = useState(false);
   const problems = useProblems(["domain"]);
   useUnsaved(domain, markUnsaved("domain"));
 
@@ -195,8 +197,19 @@ export function ManualSourcePanel({
           <Button type="submit" variant="primary">
             Add company
           </Button>
+          <Button aria-expanded={many} onClick={() => setMany((open) => !open)}>
+            Add many
+          </Button>
         </FormActions>
       </Form>
+      {many && (
+        <ManualBatchForm
+          sourceId={source.id}
+          onAdded={onAdded}
+          leadLink={(companyId) => <LeadLink companyId={companyId}>Open the lead</LeadLink>}
+          onUnsavedChange={markUnsaved("batch")}
+        />
+      )}
       {source.recentAdds.length > 0 && (
         <ListWell label="Recent adds">
           {source.recentAdds.map((add) => (
