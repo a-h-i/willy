@@ -42,33 +42,35 @@ const withEdges = (edges: Edge[]) => ({
   edges: [...diamond.edges, ...edges.map(edge)],
 });
 
+const trigger: NodeTypeDefinition<Record<string, never>> = {
+  type: "fake.trigger",
+  label: "Trigger",
+  configSchema: z.object({}),
+  inPorts: [],
+  outPorts: () => ["out"],
+  execution: "trigger",
+};
+
+const branch: NodeTypeDefinition<{ outcomes: string[] }> = {
+  type: "fake.branch",
+  label: "Branch",
+  configSchema: z.object({ outcomes: z.array(PortSchema).min(1) }),
+  inPorts: ["in"],
+  outPorts: (config) => config.outcomes,
+  execution: "inline",
+};
+
+const step: NodeTypeDefinition<{ tool: string }> = {
+  type: "fake.step",
+  label: "Step",
+  configSchema: z.object({ tool: z.string() }),
+  inPorts: ["in"],
+  outPorts: () => ["done"],
+  execution: "step",
+};
+
 const nodeTypes = new Map<string, NodeTypeDefinition>(
-  [
-    {
-      type: "fake.trigger",
-      label: "Trigger",
-      configSchema: z.object({}),
-      inPorts: [],
-      outPorts: () => ["out"],
-      execution: "trigger" as const,
-    },
-    {
-      type: "fake.branch",
-      label: "Branch",
-      configSchema: z.object({ outcomes: z.array(PortSchema).min(1) }),
-      inPorts: ["in"],
-      outPorts: (config: { outcomes: string[] }) => config.outcomes,
-      execution: "inline" as const,
-    },
-    {
-      type: "fake.step",
-      label: "Step",
-      configSchema: z.object({ tool: z.string() }),
-      inPorts: ["in"],
-      outPorts: () => ["done"],
-      execution: "step" as const,
-    },
-  ].map((def) => [def.type, def as NodeTypeDefinition]),
+  [trigger, branch, step].map((def) => [def.type, def]),
 );
 
 const SaveSchema = pipelineDocSchemaFor(nodeTypes);
@@ -142,6 +144,28 @@ describe("PipelineDocSchema", () => {
     const nodes = Array.from({ length: 201 }, (_, i) => node(`n${i}`, "fake.step"));
     const edges = nodes.slice(1).map((n, i) => edge([`n${i}`, "done", n.id, "in"]));
     expect(issues(PipelineDocSchema, { nodes, edges }).map((i) => i.path)).toEqual([["nodes"]]);
+  });
+
+  test("refuses a doc over the edge cap with the cap issue only", () => {
+    const nodes = Array.from({ length: 50 }, (_, i) => node(`n${i}`, "fake.step"));
+    const edges = Array.from({ length: 1001 }, (_, i) => edge([`n${i % 50}`, `p${i}`, "n0", "in"]));
+    expect(issues(PipelineDocSchema, { nodes, edges }).map((i) => i.path)).toEqual([["edges"]]);
+  });
+
+  test("refuses a cycle in a part of the doc not connected to the rest", () => {
+    const doc = {
+      nodes: ["a", "b", "c", "d"].map((id) => node(id, "fake.step")),
+      edges: (
+        [
+          ["a", "done", "b", "in"],
+          ["c", "done", "d", "in"],
+          ["d", "done", "c", "in"],
+        ] as Edge[]
+      ).map(edge),
+    };
+    expect(issues(PipelineDocSchema, doc)).toEqual([
+      { path: ["edges", 2], message: "edge closes a cycle" },
+    ]);
   });
 
   test("refuses a NUL in a node's config", () => {
