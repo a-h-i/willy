@@ -40,19 +40,19 @@ A contact is a person at a company. willy keeps them per lead, and the people on
 
 ## Engine
 
-A pipeline is a graph of nodes joined by edges from an out port to an in port, saved as numbered versions. A run takes one version over one company and keeps that version to its end, so a later save never changes a run in flight. A `branch` node sends the run down its `true` or `false` port by a condition over the company's current findings (`view`, by kind) and the findings of the nodes before it (`results`, by node id).
+A pipeline is a graph of nodes joined by edges from an out port to an in port, saved as numbered versions. A run takes one version over one company and keeps that version to its end, so a later save never changes a run in flight. A `branch` node sends the run down its `true` or `false` port by a condition over the company's current findings (`view`, by kind) and the findings of the nodes before it (`results`, by node id). A condition that reads a kind with no finding stops the run at the branch; guard it with `has(view.x)` or `"x" in view`.
 
 | Route                                    | Does                                                                                                                             |
 | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /pipelines`                         | Every pipeline with its latest version.                                                                                          |
 | `POST /pipelines` `{ name, doc }`        | Creates a pipeline at version 1.                                                                                                 |
 | `GET /pipelines/{id}`                    | The latest graph and the version list; 404 for an unknown pipeline.                                                              |
-| `PUT /pipelines/{id}` `{ name, doc }`    | Saves a new version.                                                                                                             |
+| `PUT /pipelines/{id}` `{ name, doc }`    | Saves a new version; 404 for an unknown pipeline.                                                                                |
 | `POST /pipelines/{id}/runs` `{ entity }` | Starts a run on a company: 201 `{ runId }`, 409 `active_run` while one is running on it, 404 for an unknown pipeline or company. |
 
-A save is refused with `{ error: "invalid_request", issues }`, each issue under `doc`, for an unknown node type, a bad node config (a branch condition that is not true or false), an edge to a missing node or port, a duplicate edge or node id, or a cycle.
+A save is refused with `{ error: "invalid_request", issues }`, each issue under `doc`, for an unknown node type, a bad node config (a branch condition that is not true or false, or one that uses `matches()` or a list macro (`map`, `filter`, `all`, `exists`, `exists_one`) inside another), an edge to a missing node or port, a duplicate edge or node id, or a cycle.
 
-`GET /entities/company/{id}/runs` lists the company's runs, newest first, with each node's state, out ports, timings, error and evidence count. A running run reads `waiting` while a queued step's job needs a capability no live worker session offers (the node's `waitReason` names it), `queued` while all its jobs wait for a worker that is there, and `running` otherwise. 404 for an unknown company; any entity type but `company` is 400.
+`GET /entities/company/{id}/runs` lists the company's runs, newest first, with each node's state, out ports, timings, error and evidence count. A running run reads `waiting` while a queued step's job needs capabilities that no single live worker session offers in full (the node's `waitReason` names it), `queued` while all its jobs wait for a worker that is there, and `running` otherwise. 404 for an unknown company; any entity type but `company` is 400.
 
 `GET /entities/company/{id}/view` returns the company's current finding of each kind: a person's finding first, then the most recently seen, never a flagged one. `POST /entities/company/{id}/evidence` `{ kind, value, source: { url, quote? } }` stores a person's finding under the signed-in user (201 `{ evidenceId }`); a kind that is not lower-case dotted segments or a source without an http(s) URL is refused with issues under `kind` or `source.url`. `PUT` and `DELETE /evidence/{id}/flag` flag or unflag a finding (204; 404 for unknown evidence); a flagged finding drops out of the view.
 
