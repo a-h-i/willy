@@ -66,7 +66,7 @@ const view = async (): Promise<Record<string, Finding>> => {
 };
 
 describe("first-of view policies", () => {
-  test("the first kind wins when both have findings, and the entry names it", async () => {
+  test("the first kind wins when both have findings", async () => {
     const wikidata = await stepFinding("wikidata.team_size", { count: 50 });
     await stepFinding("jsonld.team_size", { count: 40 });
     expect((await view())["fact.team_size"]).toMatchObject({
@@ -116,6 +116,19 @@ describe("first-of view policies", () => {
     await stepFinding("jsonld.team_size", { count: 10 }, "2026-11-01T00:00:00Z");
     await stepFinding("jsonld.team_size", { count: 20 }, "2026-12-01T00:00:00Z");
     expect((await view())["fact.team_size"]?.value).toEqual({ count: 20 });
+  });
+
+  test("an empty list does not win the precedence", async () => {
+    await stepFinding("jsonld.leaders", { items: [] });
+    await stepFinding("wikidata.leaders", { items: [{ name: "Willy Loman", role: "founder" }] });
+    expect((await view())["fact.leaders"]?.value).toEqual({
+      items: [{ name: "Willy Loman", role: "founder" }],
+    });
+    await stepFinding("wikidata.leaders", { items: [] }, "2026-12-05T00:00:00Z");
+    await stepFinding("jsonld.leaders", { items: [{ name: "Biff Loman", role: "founder" }] });
+    expect((await view())["fact.leaders"]?.value).toEqual({
+      items: [{ name: "Biff Loman", role: "founder" }],
+    });
   });
 
   test("a branch reads the derived kind", async () => {
