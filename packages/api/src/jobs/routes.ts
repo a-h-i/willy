@@ -15,7 +15,7 @@ import { workerAuth } from "../workers/auth";
 import { workerSession } from "../workers/session-routes";
 import { type AfterCommit, type Applier, appliers, runAfterCommit } from "./appliers";
 import { recordAttempt } from "./attempts";
-import { complete, enqueue, fail, release } from "./queue";
+import { complete, enqueue, fail, InvalidResultError, release } from "./queue";
 
 const JobParamsSchema = z.object({ id: z.uuid() });
 const PingBodySchema = z.object({ message: z.string() });
@@ -147,6 +147,7 @@ export function jobRoutes(
                 afterCommit: (fn) => committed.push(fn),
               });
             } catch (err) {
+              if (err instanceof InvalidResultError) throw err;
               throw new ApplyError(job.type, err);
             }
           },

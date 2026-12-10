@@ -5,10 +5,10 @@ import {
   type StepResult,
   toolCapability,
 } from "@willy/shared/engine";
-import { type Logger, silentLogger } from "@willy/shared/log";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { errorMessage, type Logger, silentLogger } from "@willy/shared/log";
+import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { evidence, pipelineVersions, type RunNodeState, runNodes, runs } from "../db/schema";
-import { enqueue, type Tx } from "../jobs/queue";
+import { cancelQueued, enqueue, type Tx } from "../jobs/queue";
 import { registeredNode } from "./registry";
 import type { NodeContext, NodeResult, RunTrigger } from "./types";
 import { currentView } from "./view";
@@ -18,10 +18,12 @@ export interface EngineOptions {
   logger?: Logger;
 }
 
-/** A completed step's result. */
-export type StepEvent = { nodeId: string; result: StepResult };
+/** A completed step's result, or its job's final failure. */
+export type StepEvent = { nodeId: string; result: StepResult } | { nodeId: string; failed: string };
 
 type DocNode = PipelineDoc["nodes"][number];
+
+const RUN_STOPPED = "run stopped";
 
 /** A locked running run with its pinned graph. */
 interface ActiveRun {
@@ -136,15 +138,63 @@ export async function advance(
     .where(and(eq(runNodes.runId, runId), eq(runNodes.nodeId, nodeId)));
   if (node?.state !== "queued") return;
   const p = pass(tx, run, opts);
-  const docNode = run.doc.nodes.find((n) => n.id === nodeId);
-  if (!docNode) throw new Error(`node ${nodeId} is not in run ${runId}'s version`);
-  const registered = registeredNode(docNode.type);
-  if (!registered) throw new Error(`node type ${docNode.type} is not registered`);
-  const ports = registered.def.outPorts(registered.def.configSchema.parse(docNode.config));
-  await insertFindings(p, nodeId, event.result.findings);
-  await setNode(p, nodeId, { state: "done", ports, finishedAt: p.now });
+  if ("failed" in event) {
+    await stopRun(p, nodeId, event.failed);
+    return;
+  }
+  const { findings } = event.result;
+  const recorded = await guarded(p, nodeId, async (sp) => {
+    const docNode = run.doc.nodes.find((n) => n.id === nodeId);
+    if (!docNode) throw new Error(`node ${nodeId} is not in the run's version`);
+    const registered = registeredNode(docNode.type);
+    if (!registered) throw new Error(`node type ${docNode.type} is not registered`);
+    const ports = registered.def.outPorts(registered.def.configSchema.parse(docNode.config));
+    await insertFindings(sp, nodeId, findings);
+    await setNode(sp, nodeId, { state: "done", ports, finishedAt: sp.now });
+    return true;
+  });
+  if (!recorded) return;
   p.logger.debug({ runId, nodeId }, "step done");
   await settle(p);
+}
+
+/** Runs `act` in a savepoint; a throw rolls it back and stops the run at the node, returning undefined. */
+async function guarded<T>(
+  p: Pass,
+  nodeId: string,
+  act: (sp: Pass) => Promise<T>,
+): Promise<T | undefined> {
+  try {
+    return await p.tx.transaction((tx) => act({ ...p, tx }));
+  } catch (err) {
+    await stopRun(p, nodeId, errorMessage(err));
+    return undefined;
+  }
+}
+
+/** Fails the node, stops the run and fails its queued nodes whose jobs are still queued; leased ones stay queued. */
+async function stopRun(p: Pass, nodeId: string, error: string): Promise<void> {
+  const { tx, run, now } = p;
+  await setNode(p, nodeId, { state: "failed", error, finishedAt: now });
+  await tx
+    .update(runs)
+    .set({ state: "stopped", reason: `${nodeId}: ${error}`, finishedAt: now })
+    .where(eq(runs.id, run.id));
+  const queued = await tx
+    .select({ jobId: runNodes.jobId })
+    .from(runNodes)
+    .where(
+      and(eq(runNodes.runId, run.id), eq(runNodes.state, "queued"), isNotNull(runNodes.jobId)),
+    );
+  const jobIds = queued.flatMap(({ jobId }) => (jobId === null ? [] : [jobId]));
+  const cancelled = await cancelQueued(tx, jobIds, RUN_STOPPED, { now });
+  if (cancelled.length > 0) {
+    await tx
+      .update(runNodes)
+      .set({ state: "failed", error: RUN_STOPPED, finishedAt: now })
+      .where(and(eq(runNodes.runId, run.id), inArray(runNodes.jobId, cancelled)));
+  }
+  p.logger.debug({ runId: run.id, nodeId }, "run stopped");
 }
 
 async function insertFindings(p: Pass, nodeId: string, findings: Finding[]): Promise<void> {
@@ -212,7 +262,9 @@ async function settle(p: Pass): Promise<void> {
         p.logger.debug({ runId: run.id, nodeId: node.id }, "node skipped");
         continue;
       }
-      states.set(node.id, await execute(p, node));
+      const state = await guarded(p, node.id, (sp) => execute(sp, node));
+      if (!state) return;
+      states.set(node.id, state);
     }
   }
   const open = [...states.values()].some((s) => s.state === "pending" || s.state === "queued");
