@@ -104,7 +104,7 @@ A fixed value is a CEL literal. For example:
 }
 ```
 
-CEL ints and uints reach the tool as JSON numbers; a value JSON cannot hold (bytes, a timestamp, a duration, an int beyond 2^53) stops the run. Numbers from findings are CEL doubles, so arithmetic with an int literal needs `int(x) + 1` or `x + 1.0`. A save type-checks every expression and refuses a broken one, one naming an unknown variable or one calling `matches()`, with the issue under `doc.nodes[i].config.input.<field>`. An expression that fails when the node runs (a missing key, a null entity) stops the run with a reason naming its field, `<node>: input.<field>: <error>`.
+CEL ints and uints reach the tool as JSON numbers; a value JSON cannot hold (bytes, a timestamp, a duration, an int beyond 2^53) stops the run. Numbers from findings are CEL doubles, so arithmetic with an int literal needs `int(x) + 1` or `x + 1.0`. A save type-checks every expression and refuses a broken one, one naming an unknown variable, one calling `matches()` and one that puts a `map`, `filter`, `all`, `exists` or `exists_one` inside another's body, with the issue under `doc.nodes[i].config.input.<field>`. An expression that fails when the node runs (a missing key, a null entity) stops the run with a reason naming its field, `<node>: input.<field>: <error>`.
 
 A `source` node is a `tool` node that finds companies: the same config plus `maxNew`, 1 to 1000, 200 when left out. It emits, and its result's entities go through [admission](#admission). It usually follows a `click` or `cron` trigger in a run without a company.
 

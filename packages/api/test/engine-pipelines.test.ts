@@ -117,7 +117,7 @@ describe("pipelines", () => {
     expect(read.doc).toEqual(oneStep);
   });
 
-  test("a condition with matches() is refused, nested list macros save", async () => {
+  test("a condition with matches() is refused, a comprehension saves, one inside another is refused", async () => {
     const withCondition = (condition: string) => ({
       name: "x",
       doc: { nodes: [{ id: "br", type: "branch", config: { condition } }], edges: [] },
@@ -128,12 +128,22 @@ describe("pipelines", () => {
     const globalForm = await send("POST", "/pipelines", withCondition('matches("a", "^a+$")'));
     expect(await issuePaths(globalForm)).toEqual(["doc.nodes.0.config.condition"]);
 
+    const single = await send(
+      "POST",
+      "/pipelines",
+      withCondition(
+        'view.contacts.exists(c, c.role == "cto") && view.tags.filter(t, t != "").size() > 0',
+      ),
+    );
+    expect(single.status).toBe(201);
+
     const nested = await send(
       "POST",
       "/pipelines",
       withCondition('view.contacts.exists(c, c.roles.exists(r, r == "cto"))'),
     );
-    expect(nested.status).toBe(201);
+    expect(nested.status).toBe(400);
+    expect(await issuePaths(nested)).toEqual(["doc.nodes.0.config.condition"]);
   });
 
   test("a run finishes on the version it started on and the next run takes the new one", async () => {
