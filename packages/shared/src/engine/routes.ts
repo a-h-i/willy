@@ -112,6 +112,39 @@ export type PipelineRunsQuery = z.infer<typeof PipelineRunsQuerySchema>;
 export const PipelineRunsPageSchema = pageSchema(RunViewSchema);
 export type PipelineRunsPage = z.infer<typeof PipelineRunsPageSchema>;
 
+/** A finding a node stored, with the company it is about. */
+export const RunEvidenceSchema = z.object({
+  id: z.uuid(),
+  entity: RunEntityViewSchema,
+  kind: z.string(),
+  value: JsonValueSchema,
+  source: z.object({ url: z.string(), quote: z.string().optional() }),
+  seenAt: z.iso.datetime(),
+});
+export type RunEvidence = z.infer<typeof RunEvidenceSchema>;
+
+/** A node of one run: its job's attempts, connector and usage, what a source admitted, and its first 50 findings (`evidenceCount` is all of them). */
+export const RunDetailNodeSchema = RunNodeViewSchema.extend({
+  attempts: z.number().int().nullable(),
+  connector: z.string().nullable(),
+  usage: z
+    .object({
+      inputTokens: z.number().optional(),
+      outputTokens: z.number().optional(),
+      seconds: z.number().optional(),
+    })
+    .nullable(),
+  admitted: z
+    .object({ created: z.number().int(), blocklisted: z.number().int(), known: z.number().int() })
+    .nullable(),
+  evidence: z.array(RunEvidenceSchema),
+});
+export type RunDetailNode = z.infer<typeof RunDetailNodeSchema>;
+
+/** One run with its nodes' results. */
+export const RunDetailSchema = RunViewSchema.extend({ nodes: z.array(RunDetailNodeSchema) });
+export type RunDetail = z.infer<typeof RunDetailSchema>;
+
 /** A finding a person enters about an entity: a finding with no seen time and no subject. */
 export const UserFindingRequestSchema = FindingSchema.omit({ seenAt: true, subject: true });
 export type UserFindingRequest = z.infer<typeof UserFindingRequestSchema>;

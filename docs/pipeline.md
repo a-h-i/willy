@@ -189,6 +189,8 @@ A save is refused with `{ error: "invalid_request", issues }`, each issue under 
 
 `GET /pipelines/{id}/runs?version=&node=&nodeState=&cursor=&limit=` lists the pipeline's runs the same way (20 unless `limit`, at most 100), newest first, source runs included with no company. `node` keeps the runs that have that node, and `nodeState` (`pending`, `queued`, `waiting`, `done`, `skipped` or `failed`, 400 without `node`) those whose node is in that state: a count's `waiting` is a run node's `queued` with a `waitReason`, and `queued` is a queued node that is not waiting. 404 for an unknown pipeline or version.
 
+`GET /runs/{id}` returns one run in the same shape with each node's job `attempts`, `connector` (the entry of an any-of set the lease chose) and `usage`, what a source node `admitted` (counts of companies created, domains blocklisted and companies known), and its `evidence`: the first 50 findings by kind, each with the company it is about, while `evidenceCount` is all of them. 404 for an unknown run.
+
 `GET /entities/company/{id}/view` returns the company's current finding of each kind: a person's finding first, then the most recently seen, never a flagged one. `POST /entities/company/{id}/evidence` `{ kind, value, source: { url, quote? } }` stores a person's finding under the signed-in user (201 `{ evidenceId }`); a kind that is not lower-case dotted segments or a source without an http(s) URL is refused with issues under `kind` or `source.url`. `PUT` and `DELETE /evidence/{id}/flag` flag or unflag a finding (204; 404 for unknown evidence); a flagged finding drops out of the view.
 
 `GET /pipelines/{id}/counts` returns, for each version, node and stored node state, how many of its runs are there (404 for an unknown pipeline).

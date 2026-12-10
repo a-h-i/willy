@@ -3,10 +3,12 @@ import type {
   PipelineDoc,
   PipelineRunsPage,
   PipelineRunsQuery,
+  RunDetail,
+  RunEvidence,
   RunNodeView,
   RunView,
 } from "@willy/shared/engine";
-import { and, desc, eq, inArray, type SQL, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, lte, type SQL, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../db/client";
 import {
@@ -211,4 +213,91 @@ export async function pipelineRuns(
   }
   const rows = await viewRuns(db, now, { where: and(...filters), limit: query.limit + 1 });
   return takePage(rows, query.limit, RUNS_CURSOR, (r) => [r.createdAt, r.id]);
+}
+
+/** At most this many findings of a node are returned with a run. */
+const EVIDENCE_PER_NODE = 50;
+
+/** One run with its nodes' attempts, connector, usage, admitted counts and first findings; undefined when it does not exist. */
+export async function runDetail(db: Db, runId: string, now: Date): Promise<RunDetail | undefined> {
+  const [run] = await viewRuns(db, now, { where: eq(runs.id, runId), limit: 1 });
+  if (!run) return undefined;
+  const jobRows = await db
+    .select({
+      nodeId: runNodes.nodeId,
+      attempts: jobs.attempts,
+      connector: jobs.connector,
+      usage: sql<RunDetail["nodes"][number]["usage"]>`${jobs.result}->'usage'`,
+      admitted: sql<
+        RunDetail["nodes"][number]["admitted"]
+      >`CASE WHEN ${runNodes.admitted} IS NULL THEN NULL
+        ELSE jsonb_build_object(
+          'created', jsonb_array_length(${runNodes.admitted}->'created'),
+          'blocklisted', jsonb_array_length(${runNodes.admitted}->'blocklisted'),
+          'known', ${runNodes.admitted}->'known') END`,
+    })
+    .from(runNodes)
+    .leftJoin(jobs, eq(jobs.id, runNodes.jobId))
+    .where(eq(runNodes.runId, runId));
+  const ranked = db
+    .select({
+      id: evidence.id,
+      nodeId: evidence.nodeId,
+      entityId: evidence.entityId,
+      kind: evidence.kind,
+      value: evidence.value,
+      sourceUrl: evidence.sourceUrl,
+      sourceQuote: evidence.sourceQuote,
+      seenAt: evidence.seenAt,
+      rank: sql<number>`row_number() OVER (PARTITION BY ${evidence.nodeId} ORDER BY ${evidence.kind}, ${evidence.id})`.as(
+        "rank",
+      ),
+    })
+    .from(evidence)
+    .where(eq(evidence.runId, runId))
+    .as("ranked");
+  const evidenceRows = await db
+    .select({
+      id: ranked.id,
+      nodeId: ranked.nodeId,
+      entityId: ranked.entityId,
+      entityName: companies.name,
+      kind: ranked.kind,
+      value: ranked.value,
+      sourceUrl: ranked.sourceUrl,
+      sourceQuote: ranked.sourceQuote,
+      seenAt: ranked.seenAt,
+    })
+    .from(ranked)
+    .innerJoin(companies, eq(companies.id, ranked.entityId))
+    .where(lte(ranked.rank, EVIDENCE_PER_NODE))
+    .orderBy(ranked.nodeId, ranked.kind, ranked.id);
+  const evidenceByNode = Map.groupBy(evidenceRows, (e) => e.nodeId);
+  const jobByNode = new Map(jobRows.map((j) => [j.nodeId, j]));
+  return {
+    ...run,
+    nodes: run.nodes.map((n) => {
+      const job = jobByNode.get(n.nodeId);
+      return {
+        ...n,
+        attempts: job?.attempts ?? null,
+        connector: job?.connector ?? null,
+        usage: job?.usage ?? null,
+        admitted: job?.admitted ?? null,
+        evidence: (evidenceByNode.get(n.nodeId) ?? []).map(
+          (e): RunEvidence => ({
+            id: e.id,
+            entity: { type: "company", id: e.entityId, name: e.entityName },
+            kind: e.kind,
+            value: e.value,
+            source: {
+              url: e.sourceUrl,
+              ...(e.sourceQuote === null ? {} : { quote: e.sourceQuote }),
+            },
+            seenAt: e.seenAt.toISOString(),
+          }),
+        ),
+      };
+    }),
+  };
 }

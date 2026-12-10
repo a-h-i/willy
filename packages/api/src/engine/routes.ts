@@ -9,9 +9,12 @@ import {
   PipelineRunsQuerySchema,
   PipelineSummarySchema,
   pipelineDocSchemaFor,
+  RunDetailNodeSchema,
+  RunEvidenceSchema,
   RunViewSchema,
   EntityViewSchema as SharedEntityViewSchema,
   PipelineDetailSchema as SharedPipelineDetailSchema,
+  RunDetailSchema as SharedRunDetailSchema,
   SavePipelineRequestSchema as SharedSavePipelineRequestSchema,
   UserFindingRequestSchema as SharedUserFindingRequestSchema,
   StartedRunSchema,
@@ -34,7 +37,7 @@ import {
 } from "./pipelines";
 import { nodeTypes } from "./registry";
 import { startRun } from "./run";
-import { entityRuns, pipelineRuns } from "./run-views";
+import { entityRuns, pipelineRuns, runDetail } from "./run-views";
 import { currentView } from "./view";
 
 // The graph's JSON config is recursive, which the OpenAPI generator cannot walk; it is documented as an object.
@@ -62,6 +65,14 @@ const JsonValueField = z
 const UserFindingRequestSchema = SharedUserFindingRequestSchema.extend({ value: JsonValueField });
 const EntityViewSchema = SharedEntityViewSchema.extend({
   findings: z.record(z.string(), ViewFindingSchema.extend({ value: z.unknown() })),
+});
+
+const RunDetailSchema = SharedRunDetailSchema.extend({
+  nodes: z.array(
+    RunDetailNodeSchema.extend({
+      evidence: z.array(RunEvidenceSchema.extend({ value: z.unknown() })),
+    }),
+  ),
 });
 
 const IdParamsSchema = z.object({ id: z.uuid() });
@@ -145,6 +156,17 @@ const pipelineRunsRoute = createRoute({
   request: { params: IdParamsSchema, query: PipelineRunsQuerySchema },
   responses: {
     200: json("A page of the pipeline's runs, newest first", PipelineRunsPageSchema),
+    400: invalidRequestResponse,
+    404: notFound,
+  },
+});
+
+const runRoute = createRoute({
+  method: "get",
+  path: "/runs/{id}",
+  request: { params: IdParamsSchema },
+  responses: {
+    200: json("The run with its nodes' results in flow order", RunDetailSchema),
     400: invalidRequestResponse,
     404: notFound,
   },
@@ -269,6 +291,12 @@ export function engineRoutes(db: Db, now: () => Date = () => new Date()) {
       const page = await pipelineRuns(db, c.req.valid("param").id, c.req.valid("query"), now());
       if (!page) return c.json({ error: "not_found" }, 404);
       return c.json(page, 200);
+    })
+
+    .openapi(runRoute, async (c) => {
+      const run = await runDetail(db, c.req.valid("param").id, now());
+      if (!run) return c.json({ error: "not_found" }, 404);
+      return c.json(run, 200);
     })
 
     .openapi(timelineRoute, async (c) => {
