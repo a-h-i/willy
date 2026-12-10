@@ -17,7 +17,7 @@ export const JsonValueSchema = z
   .refine((value) => !hasNul(value), "must not contain NUL in any string or key");
 export type JsonValue = z.infer<typeof JsonValueSchema>;
 
-const EntityTypeSchema = z.enum(["company", "contact", "lead", "draft"]);
+export const EntityTypeSchema = z.enum(["company", "contact", "lead", "draft"]);
 export type EntityType = z.infer<typeof EntityTypeSchema>;
 
 export const EntityRefSchema = z.object({ type: EntityTypeSchema, id: z.uuid() });

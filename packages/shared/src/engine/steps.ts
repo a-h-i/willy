@@ -38,10 +38,7 @@ const JsonPointerSchema = z
   .string()
   .regex(/^(\/([^~/]|~[01])*)*$/, "must be a JSON Pointer, such as /items/0/url");
 
-/**
- * How an LLM step's output becomes findings: per entry one kind, with pointers to its value, source URL and quote;
- * `each` names an array mapped item by item, the other pointers then relative to the item.
- */
+/** Per entry, a finding kind and JSON Pointers into the LLM output; `each` maps an array item by item. */
 export const FindingMapSchema = z
   .array(
     z.object({
