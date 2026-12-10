@@ -250,13 +250,6 @@ bun run prospects:refresh -- [--signals] [--facts] [--fits [--version <v>]] [--r
 - A company whose enrichment, facts or research steps are still running, including ones this command just queued, gets its fits deferred: its current fits are marked stale and the fits sweep queues them once that work has landed, at the usual fit priority. So `--signals --fits`, `--facts --fits` and `--all` refit after the new evidence is in.
 - It prints one line per flow with how many it queued, found already queued, deferred and skipped (and failed, when any did; a failure is also recorded as an Issue and makes the command exit 1).
 
-### Bake-off scripts
-
-`scripts/bakeoff/` holds scripts that run a model or a facts step over your own exported companies and write comparison reports: `export-fits.ts`, `fit.ts`, `fit-report.ts`, `export-companies.ts`, `facts-search.ts`, `facts.ts`, `facts-report.ts`, `judged.ts`. The exports read `DATABASE_URL` in a read-only transaction; the runs call the local Ollama or the keyed providers. `judged.ts --arm baseline [--provider deepseek|openai|ollama] [--model <m>] --out <dir>` fits each judged case in `.scratch/m6/bakeoff/judge/` on that provider (default `deepseek` with `WILLY_DEEPSEEK_API_TOKEN`, `deepseek-flash`; the `openai` entry never researches) and writes `judged-baseline.json`; fits on a remote provider go through its JSON mode.
-
-- `--arm researched [--research-model <m>]` researches each case on `--model` (the brief, then the traits with thinking off), appends the brief and trait signals to the case's dossier and fits it, and writes `judged-researched.json` with each case's brief, sources and usage. A case whose research or traits step fails counts as a failed fit.
-- `--arm report` reads both files and the judges' `case-NN-verdict.json` files and writes `judged-report.md`: per arm, the over-scored fits (more than 20 points above the judge), the wrongly disqualified, the mean signed error and the failed fits over the cases both fitted, a pass or fail verdict, and the research token and tool-call totals. It refuses arms that ran on different models or that lack a fit for a judged case.
-
 ## Contacts
 
 A contact is a person at a company. willy keeps them per lead, and the people on the team and their assistants add and edit them (see [Contacts](dashboard.md#contacts)).

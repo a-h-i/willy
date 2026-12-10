@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { JOBS, type Signal } from "@willy/shared";
+import type { Signal } from "@willy/shared";
 import { parseRobots, ruleAllows } from "../src/net/robots";
 import { enrichGithub } from "../src/plugins/enrich/github";
 import { enrichJobs } from "../src/plugins/enrich/jobs";
 import { enrichPages, siteMetaOf } from "../src/plugins/enrich/pages";
+import { STEPS } from "../src/plugins/step-schemas";
 import { QuotaExhausted } from "../src/quota";
 import type { ToolRunner } from "../src/tools/ctx";
 import { ctxOf, html, json, type Reply, router } from "./web-fakes";
@@ -32,7 +33,7 @@ describe("pages", () => {
   test("classifies security, careers and team pages and returns links", async () => {
     const { fetch, requested } = router(await siteRoutes());
     const out = await enrichPages(payload, ctxOf(fetch));
-    expect(JOBS.enrich_pages.result.safeParse(out).success).toBe(true);
+    expect(STEPS.enrich_pages.result.safeParse(out).success).toBe(true);
     expect(out.pages.map((p) => [p.kind, p.url])).toEqual([
       ["home", "https://acme.example/"],
       ["security", "https://acme.example/security"],
@@ -91,7 +92,7 @@ describe("pages", () => {
     const { fetch } = router(routes);
     const out = await enrichPages(payload, ctxOf(fetch, { run: bigRun }));
     expect(out.pages[0]?.text).toHaveLength(50_000);
-    expect(JOBS.enrich_pages.result.safeParse(out).success).toBe(true);
+    expect(STEPS.enrich_pages.result.safeParse(out).success).toBe(true);
   });
 
   test("redirects are followed on the same site with robots checked per hop", async () => {
@@ -497,7 +498,7 @@ describe("jobs", () => {
       ),
     });
     const out = await enrichJobs(jobsPayload, ctxOf(fetch));
-    expect(JOBS.enrich_jobs.result.safeParse(out).success).toBe(true);
+    expect(STEPS.enrich_jobs.result.safeParse(out).success).toBe(true);
     const posts = ofType(out.signals, "job_post");
     expect(posts.map((s) => s.value)).toEqual([
       {
@@ -835,7 +836,7 @@ describe("github", () => {
       return inner.fetch(input, init);
     }) as typeof fetch;
     const out = await enrichGithub(ghPayload, ctxOf(fetchSpy, { env }));
-    expect(JOBS.enrich_github.result.safeParse(out).success).toBe(true);
+    expect(STEPS.enrich_github.result.safeParse(out).success).toBe(true);
     expect(ofType(out.signals, "github_org").map((s) => s.value)).toEqual([
       { login: "acme-example-org", publicRepos: 12, languages: ["Go", "TypeScript"] },
     ]);

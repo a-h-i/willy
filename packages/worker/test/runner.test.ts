@@ -10,7 +10,6 @@ import { createWorkerToken } from "../../api/src/workers/tokens";
 import { testApp, testDb } from "../../api/test/helpers";
 import type { WorkerConfig } from "../src/config";
 import { type Cooldowns, createCooldowns } from "../src/cooldowns";
-import { basePromptsFor } from "../src/handlers/qualify-fit";
 import { LANE_DEFAULTS } from "../src/lanes";
 import { CapabilityUnavailable, QuotaExhausted } from "../src/quota";
 import { cooldownReport } from "../src/report";
@@ -26,6 +25,7 @@ type JobRow = {
   attempts: number;
   lastError: string | null;
   result: unknown;
+  payload: unknown;
 };
 type Call =
   | "identify"
@@ -136,6 +136,7 @@ const listJobs = (): Promise<JobRow[]> =>
       attempts: jobs.attempts,
       lastError: jobs.lastError,
       result: jobs.result,
+      payload: jobs.payload,
     })
     .from(jobs)
     .orderBy(desc(jobs.updatedAt));
@@ -146,6 +147,8 @@ const sessionRows = () =>
     .from(workerSessions)
     .where(eq(workerSessions.workerId, workerId))
     .orderBy(asc(workerSessions.createdAt));
+
+const messageOf = (job: JobRow) => (job.payload as { message: string }).message;
 
 async function until(check: (jobs: JobRow[]) => boolean, ms = 4000) {
   const deadline = Date.now() + ms;
@@ -228,14 +231,14 @@ describe("worker runtime", () => {
     expect(records.every((r) => r.level >= 30)).toBe(true);
   });
 
-  test("worker without the capability leaves enrich_dns queued", async () => {
-    await enqueue(db, "enrich_dns", { domain: "acme.io" });
+  test("worker without the capability leaves a job needing it queued", async () => {
+    await enqueue(db, "ping", { message: "dns" }, { requires: ["tool:dnsx"] });
     await enqueue(db, "ping", { message: "p" });
     const w = start();
-    const jobs = await until((js) => js.some((j) => j.type === "ping" && j.status === "done"));
+    const jobs = await until((js) => js.some((j) => messageOf(j) === "p" && j.status === "done"));
     w.stop();
     await w.done;
-    expect(jobs.find((j) => j.type === "enrich_dns")?.status).toBe("queued");
+    expect(jobs.find((j) => messageOf(j) === "dns")?.status).toBe("queued");
   });
 
   test("a throwing handler reports fail and the job is retried", async () => {
@@ -295,15 +298,13 @@ describe("worker runtime", () => {
     expect(job).toMatchObject({ status: "failed", attempts: 1 });
   });
 
-  test("the worker identifies with protocol 2 and reports no qualify prompt", async () => {
-    const prompts = basePromptsFor();
+  test("the worker identifies with protocol 2 and reports no prompts", async () => {
     await enqueue(db, "ping", { message: "p" });
     const api = recording();
     const w = start(
       { capabilities: ["net"], lanes: { ...LANE_DEFAULTS, deterministic: 3 } },
       {
         fetch: api.doFetch,
-        prompts,
         instance: "loman-host:4242",
         buildVersion: "0.9.1-salesman",
       },
@@ -563,7 +564,7 @@ describe("session heartbeats", () => {
 
   test("a held job the worker is not running is released", async () => {
     await reserve({ heartbeatSeconds: 1, leaseSeconds: 5 });
-    const { id } = await enqueue(db, "enrich_dns", { domain: "acme.io" });
+    const { id } = await enqueue(db, "ping", { message: "dns" }, { requires: ["tool:dnsx"] });
     const api = recording();
     const w = start({}, { fetch: api.doFetch, handlers: { ping: done } });
     await waitFor(async () => (await sessionRows()).length === 1);
@@ -571,7 +572,7 @@ describe("session heartbeats", () => {
     const { jobs: leased } = await claimLeases(
       db,
       { id: session?.id ?? "" },
-      ["job:enrich_dns", "tool:dnsx"],
+      ["job:ping", "tool:dnsx"],
       [],
       1,
       5,
@@ -997,9 +998,10 @@ function heldHandlers(results: Record<string, unknown>) {
 }
 
 const pinged = { echoed: "", at: "" };
-const github = { domain: "loman.example", name: "Loman", githubLinks: [] };
 const noSignals = { signals: [] };
 const githubRequires = ["net", "cred:github", "job:enrich_github"];
+const enqueueGithubPing = () =>
+  enqueue(db, "ping", { message: "github" }, { requires: ["net", "cred:github"] });
 
 describe("lanes", () => {
   test("the GitHub job counts against metered_api, never deterministic", async () => {
@@ -1056,34 +1058,34 @@ describe("lanes", () => {
   });
 
   test("an off lane's capabilities are not declared and its jobs are never run", async () => {
-    await enqueue(db, "enrich_github", github);
+    await enqueueGithubPing();
     await enqueue(db, "ping", { message: "p" });
     const w = start(
       { capabilities: ["net", "cred:github"], lanes: { ...LANE_DEFAULTS, metered_api: 0 } },
-      { handlers: { ping: async () => pinged, enrich_github: async () => noSignals } },
+      { handlers: { ping: async () => pinged } },
     );
-    await until((js) => js.some((j) => j.type === "ping" && j.status === "done"));
+    await until((js) => js.some((j) => messageOf(j) === "p" && j.status === "done"));
     await Bun.sleep(300);
     w.stop();
     await w.done;
     const [row] = await sessionRows();
     expect(row?.capabilities).not.toContain("cred:github");
     expect(row?.lanes).toContainEqual({ lane: "metered_api", limit: 0, capabilities: [] });
-    expect((await listJobs()).find((j) => j.type === "enrich_github")?.status).toBe("queued");
+    expect((await listJobs()).find((j) => messageOf(j) === "github")?.status).toBe("queued");
   });
 
   test("with deterministic off the other lanes still run their jobs", async () => {
     await enqueue(db, "ping", { message: "p" });
-    await enqueue(db, "enrich_github", github);
+    await enqueueGithubPing();
     const w = start(
       { capabilities: ["net", "cred:github"], lanes: { ...LANE_DEFAULTS, deterministic: 0 } },
-      { handlers: { ping: async () => pinged, enrich_github: async () => noSignals } },
+      { handlers: { ping: async () => pinged } },
     );
-    await until((js) => js.some((j) => j.type === "enrich_github" && j.status === "done"));
+    await until((js) => js.some((j) => messageOf(j) === "github" && j.status === "done"));
     await Bun.sleep(300);
     w.stop();
     await w.done;
-    expect((await listJobs()).find((j) => j.type === "ping")?.status).toBe("queued");
+    expect((await listJobs()).find((j) => messageOf(j) === "p")?.status).toBe("queued");
   });
 
   test("a second fit waits while one runs with the default local_llm limit", async () => {
@@ -1147,10 +1149,10 @@ describe("lanes", () => {
 
   test("a clean stop closes the session after the jobs of every lane finish", async () => {
     await enqueue(db, "ping", { message: "p" });
-    await enqueue(db, "enrich_github", github);
-    const held = heldHandlers({ ping: pinged, enrich_github: noSignals });
+    await enqueueGithubPing();
+    const held = heldHandlers({ ping: pinged });
     const w = start({ capabilities: ["net", "cred:github"] }, { handlers: held.handlers });
-    await waitFor(() => held.active("ping") === 1 && held.active("enrich_github") === 1);
+    await waitFor(() => held.active("ping") === 2);
     w.stop();
     await Bun.sleep(200);
     expect(await sessionRows()).toMatchObject([{ endedAt: null }]);
@@ -1229,10 +1231,10 @@ describe("quota cooldowns", () => {
   });
 
   test("a GitHub job whose handler throws QuotaExhausted is released without using an attempt", async () => {
-    await enqueue(db, "enrich_github", github);
+    await enqueueGithubPing();
     const w = start(
       { capabilities: ["net", "cred:github"], lanes: { ...LANE_DEFAULTS, metered_api: 1 } },
-      { handlers: { enrich_github: quota("cred:github") } },
+      { handlers: { ping: quota("cred:github") } },
     );
     const [job] = await until(released);
     w.stop();

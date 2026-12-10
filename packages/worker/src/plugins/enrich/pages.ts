@@ -1,4 +1,4 @@
-import { JOBS, type PageKind, type Signal, type SiteMeta, truncate } from "@willy/shared";
+import { type PageKind, type Signal, type SiteMeta, truncate } from "@willy/shared";
 import { isNonCompanySite } from "@willy/shared/site";
 import type { z } from "zod";
 import { robotsAllows } from "../../net/robots";
@@ -8,11 +8,12 @@ import { ToolError } from "../../tools/spawn";
 import { trafilatura } from "../../tools/trafilatura";
 import { decodeEntities, extractFeedLinks, extractLinks, type Link } from "../html";
 import { orgDataOf, orgNameOf } from "../jsonld";
+import { STEPS } from "../step-schemas";
 import { stamper } from "./common";
 import { securityTxtOf } from "./security-txt";
 import { neverFetched, normalizeUrl, sitemapCandidates } from "./sitemap";
 
-type Job = (typeof JOBS)["enrich_pages"];
+type Job = (typeof STEPS)["enrich_pages"];
 export type PagesCtx = ToolCtx & FetchCtx;
 
 const MAX_PAGES = 10;
@@ -271,7 +272,7 @@ export async function enrichPages(
     const org = githubOrg(url);
     if (org) github.push(`https://github.com/${org}`);
   }
-  return JOBS.enrich_pages.result.parse({
+  return STEPS.enrich_pages.result.parse({
     signals: signals.slice(0, 500),
     pages,
     links: {

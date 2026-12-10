@@ -1,13 +1,14 @@
-import { JOBS, type Signal } from "@willy/shared";
+import type { Signal } from "@willy/shared";
 import type { z } from "zod";
 import { dsSigned } from "../../net/dnssec";
 import type { ToolCtx } from "../../tools/ctx";
 import { dmarcRecords, dnsx } from "../../tools/dnsx";
+import { STEPS } from "../step-schemas";
 import { clip, cnameEvidence, hostingFromCname, stamper } from "./common";
 import { emailAuthOf } from "./email-auth";
 import { allMatches, firstMatch, MX_RULES, NS_RULES, TXT_RULES } from "./rules";
 
-type Job = (typeof JOBS)["enrich_dns"];
+type Job = (typeof STEPS)["enrich_dns"];
 
 const MAX_ADDRESSES = 64;
 
@@ -96,7 +97,7 @@ export const enrichDnsWith =
     if (signed !== undefined) {
       signals.push({ type: "dnssec", ...stamp(apex, "strong"), value: { signed } });
     }
-    return JOBS.enrich_dns.result.parse({
+    return STEPS.enrich_dns.result.parse({
       signals: signals.slice(0, 500),
       addresses: records.addresses.slice(0, MAX_ADDRESSES),
     });

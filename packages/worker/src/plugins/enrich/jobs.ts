@@ -1,13 +1,14 @@
-import { JOBS, type Signal, type SignalStrength } from "@willy/shared";
+import type { Signal, SignalStrength } from "@willy/shared";
 import { siteOf } from "@willy/shared/site";
 import { z } from "zod";
 import { politeFetch } from "../../net/http";
 import { type FetchCtx, readCapped } from "../../net/web";
 import type { ToolCtx } from "../../tools/ctx";
 import { stripHtml } from "../html";
+import { STEPS } from "../step-schemas";
 import { nameGuesses, stamper } from "./common";
 
-type Job = (typeof JOBS)["enrich_jobs"];
+type Job = (typeof STEPS)["enrich_jobs"];
 export type JobsCtx = ToolCtx & FetchCtx;
 
 type Board = "greenhouse" | "lever" | "ashby" | "workable";
@@ -331,5 +332,5 @@ export async function enrichJobs(
       }
     }
   }
-  return JOBS.enrich_jobs.result.parse({ signals });
+  return STEPS.enrich_jobs.result.parse({ signals });
 }

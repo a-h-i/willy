@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { JOBS } from "@willy/shared";
 import { createCooldowns } from "../src/cooldowns";
 import { createLimiter, nextLocalMidnight } from "../src/net/limits";
+import { STEPS } from "../src/plugins/step-schemas";
 import { QuotaExhausted } from "../src/quota";
 import { tavilySearch } from "../src/search/tavily";
 import fixture from "./fixtures/providers/tavily-search.json";
@@ -85,7 +85,7 @@ describe("tavilySearch", () => {
       ],
       credits: 1,
     });
-    expect(JOBS.web_search.result.parse(result)).toEqual({ ...result, provider: "tavily" });
+    expect(STEPS.web_search.result.parse(result)).toEqual({ ...result, provider: "tavily" });
     const [call] = calls;
     expect(call?.url).toBe("https://api.tavily.com/search");
     expect(call?.init?.method).toBe("POST");
@@ -132,7 +132,7 @@ describe("tavilySearch", () => {
     expect(first?.title).toHaveLength(300);
     expect(first?.snippet).toHaveLength(1500);
     expect(first?.text).toHaveLength(20_000);
-    expect(JOBS.web_search.result.parse(result)).toEqual({ ...result, provider: "tavily" });
+    expect(STEPS.web_search.result.parse(result)).toEqual({ ...result, provider: "tavily" });
   });
 
   test("a title or snippet cut at an emoji keeps the pair whole", async () => {
@@ -183,9 +183,9 @@ describe("tavilySearch", () => {
       results: [{ url, title: "t", snippet: "s", text: null, score: 1 }],
       credits: 1,
     });
-    expect(JOBS.web_search.result.safeParse(result("https://dir.example/a")).success).toBe(true);
+    expect(STEPS.web_search.result.safeParse(result("https://dir.example/a")).success).toBe(true);
     for (const url of ["javascript:alert(1)", "data:text/html,hi", "ftp://files.example/a"]) {
-      expect(JOBS.web_search.result.safeParse(result(url)).success).toBe(false);
+      expect(STEPS.web_search.result.safeParse(result(url)).success).toBe(false);
     }
   });
 

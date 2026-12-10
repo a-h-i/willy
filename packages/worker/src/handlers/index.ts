@@ -1,4 +1,4 @@
-import type { Capability, JobType, LlmRequest, WebSearchPayload } from "@willy/shared";
+import type { Capability, LlmRequest } from "@willy/shared";
 import type { DeepSeekConfig, TavilyConfig } from "../config";
 import type { Cooldowns } from "../cooldowns";
 import type { LlmProvider } from "../llm/provider";
@@ -10,6 +10,7 @@ import { enrichJobs } from "../plugins/enrich/jobs";
 import { enrichPages } from "../plugins/enrich/pages";
 import { enrichStatus } from "../plugins/enrich/status";
 import { enrichSubdomains } from "../plugins/enrich/subdomains";
+import type { WebSearchPayload } from "../plugins/step-schemas";
 import { createDeepSeekSearchLimiter, deepseekSearcher } from "../search/deepseek";
 import { createTavilyLimiter, tavilySearcher } from "../search/tavily";
 import { WEB_SEARCH, webSearch } from "../search/web";
@@ -17,12 +18,7 @@ import { feedFetch } from "../steps/feed-fetch";
 import { hnSearch } from "../steps/hn-search";
 import { createLlmExtract } from "../steps/llm-extract";
 import { wikidataLookup } from "../steps/wikidata";
-import { cloudRanges } from "./cloud-ranges";
-import { createEmbedTexts } from "./embed-texts";
 import { ping } from "./ping";
-import { createResearch } from "./research";
-import { sourceRun } from "./source-run";
-import { createTraits } from "./traits";
 
 // biome-ignore lint/suspicious/noExplicitAny: handlers are stored by job type with differing payloads
 export type Handler<P = any, R = unknown> = (
@@ -30,11 +26,10 @@ export type Handler<P = any, R = unknown> = (
   ctx: { signal: AbortSignal; log: (msg: string) => void; llm?: LlmRequest; robots?: RobotsCache },
 ) => Promise<R>;
 
-export type Handlers = Partial<Record<JobType, Handler>>;
+export type Handlers = Record<string, Handler>;
 
 export const handlers: Handlers = {
   ping,
-  source_run: sourceRun,
   enrich_dns: enrichDns,
   enrich_http: enrichHttp,
   enrich_subdomains: enrichSubdomains,
@@ -43,10 +38,9 @@ export const handlers: Handlers = {
   enrich_github: enrichGithub,
   enrich_status: enrichStatus,
   feed_fetch: feedFetch,
-  cloud_ranges: cloudRanges,
 };
 
-/** Handlers of the flow steps, which report quota through the worker's cooldowns; `web_search` only with a DeepSeek or Tavily token, `llm_extract` and `traits` only with model providers, `research` only with a provider that can research, `embed_texts` only with the embed option. */
+/** Handlers of the flow steps, which report quota through the worker's cooldowns; `web_search` only with a DeepSeek or Tavily token, `llm_extract` only with model providers. */
 export function withSteps(
   handlers: Handlers,
   deps: {
@@ -55,7 +49,6 @@ export function withSteps(
     tavily?: TavilyConfig | null;
     fetch?: typeof fetch;
     providers?: Record<string, LlmProvider>;
-    embed?: { cacheDir: string; signal?: AbortSignal; log?: (msg: string) => void };
   },
 ): Handlers {
   const steps: Handlers = {
@@ -92,20 +85,7 @@ export function withSteps(
     steps.web_search = (payload: WebSearchPayload, ctx) =>
       webSearch(payload, { searchers, cooldowns: deps.cooldowns, signal: ctx.signal });
   }
-  if (deps.embed) {
-    steps.embed_texts = createEmbedTexts({
-      ...deps.embed,
-      fetch: deps.fetch,
-      cooldowns: deps.cooldowns,
-    });
-  }
-  if (deps.providers) {
-    steps.llm_extract = createLlmExtract(deps.providers);
-    steps.traits = createTraits(deps.providers);
-  }
-  if (deps.providers && Object.values(deps.providers).some((p) => p.research)) {
-    steps.research = createResearch(deps.providers);
-  }
+  if (deps.providers) steps.llm_extract = createLlmExtract(deps.providers);
   return steps;
 }
 

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { JOBS } from "@willy/shared";
 import { createCooldowns } from "../src/cooldowns";
+import { STEPS } from "../src/plugins/step-schemas";
 import { QuotaExhausted } from "../src/quota";
 import { hnSearch } from "../src/steps/hn-search";
 import fixture from "./fixtures/posts/hn-search.json";
@@ -42,7 +42,7 @@ describe("hnSearch", () => {
       platform: "hn",
       companyFeed: false,
     });
-    expect(JOBS.hn_search.result.parse(result)).toEqual(result);
+    expect(STEPS.hn_search.result.parse(result)).toEqual(result);
     const [call] = calls;
     const url = new URL(call?.url ?? "");
     expect(url.origin + url.pathname).toBe("https://hn.algolia.com/api/v1/search_by_date");
@@ -117,7 +117,7 @@ describe("hnSearch", () => {
 
     expect(result.stories[0]?.title).toBe("a".repeat(299));
     expect(result.stories[0]?.text).toBe("b".repeat(499));
-    expect(JOBS.hn_search.result.parse(result)).toEqual(result);
+    expect(STEPS.hn_search.result.parse(result)).toEqual(result);
   });
 
   test("429 cools job:hn_search with the Retry-After time", async () => {

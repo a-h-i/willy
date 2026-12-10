@@ -1,13 +1,14 @@
-import { JOBS, type Signal, type StatusVendor } from "@willy/shared";
+import type { Signal, StatusVendor } from "@willy/shared";
 import type { z } from "zod";
 import { isDnsFailure, robotsAllows, robotsRetryAt, robotsUnreachable } from "../../net/robots";
 import { type FetchCtx, fetchFollowing, sameSite } from "../../net/web";
 import { RetryLater } from "../../retry";
 import { type RssChannel, rssChannel } from "../feed";
+import { STEPS } from "../step-schemas";
 import { nameGuesses, stamper } from "./common";
 import { neverFetched } from "./sitemap";
 
-type Job = (typeof JOBS)["enrich_status"];
+type Job = (typeof STEPS)["enrich_status"];
 export type StatusCtx = FetchCtx;
 
 /** Thrown when no page gave a signal and a probe or robots.txt answered 5xx or 429, so the job retries. */
@@ -326,11 +327,11 @@ export async function enrichStatus(
         evidence: `${VENDOR_LABELS[probe.vendor]}, ${plural(entries.length)} read${capped}`,
         value,
       };
-      return JOBS.enrich_status.result.parse({ signals: [signal] });
+      return STEPS.enrich_status.result.parse({ signals: [signal] });
     }
     ctx.log(`status candidate ${ordinal + 1}: no readable feed`);
   }
   if (unavailable)
     throw new StatusUnavailableError("a status page or its robots.txt was unavailable", retryAt);
-  return JOBS.enrich_status.result.parse({ signals: [] });
+  return STEPS.enrich_status.result.parse({ signals: [] });
 }

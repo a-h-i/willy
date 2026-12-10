@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { JOBS } from "@willy/shared";
 import { createCooldowns } from "../src/cooldowns";
 import { handlers, stepCapabilities, withSteps } from "../src/handlers";
+import { STEPS } from "../src/plugins/step-schemas";
 import { QuotaExhausted } from "../src/quota";
 import { fakeSearchServer } from "./fake-search";
 import fixture from "./fixtures/providers/tavily-search.json";
@@ -46,7 +46,7 @@ describe("the web_search step", () => {
 
     expect(stepCapabilities({ deepseek: null, tavily })).toEqual(["search:web"]);
     expect(server.seen.map((r) => r.path)).toEqual(["/search"]);
-    expect(JOBS.web_search.result.parse(result)).toMatchObject({ credits: 1, provider: "tavily" });
+    expect(STEPS.web_search.result.parse(result)).toMatchObject({ credits: 1, provider: "tavily" });
   });
 
   test("a Tavily quota answer refuses the job as search:web quota exhausted", async () => {
@@ -106,7 +106,7 @@ describe("the web_search step", () => {
 
       const result = await handlerOf(server, { deepseek, tavily })?.(payload, ctx);
 
-      expect(JOBS.web_search.result.parse(result)).toMatchObject({ provider: "deepseek" });
+      expect(STEPS.web_search.result.parse(result)).toMatchObject({ provider: "deepseek" });
       expect(server.seen.map((r) => r.path)).toEqual(["/v1/tools/search"]);
     });
 

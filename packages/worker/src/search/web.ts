@@ -1,5 +1,6 @@
-import type { Capability, SearchProvider, WebSearchPayload, WebSearchResult } from "@willy/shared";
+import type { Capability } from "@willy/shared";
 import type { Cooldowns } from "../cooldowns";
+import type { SearchProvider, WebSearchPayload, WebSearchResult } from "../plugins/step-schemas";
 import { QuotaExhausted } from "../quota";
 
 /** The capability a worker offers for `web_search`, whatever searchers it has. */

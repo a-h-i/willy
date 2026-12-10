@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type Capability, JOBS } from "@willy/shared";
+import type { Capability } from "@willy/shared";
 import { createCooldowns } from "../src/cooldowns";
 import { handlers, stepCapabilities, withSteps } from "../src/handlers";
 import { laneOf, spanningLanes } from "../src/lanes";
@@ -81,9 +81,7 @@ describe("the worker's Gemini offer", () => {
   });
 
   test("llm_extract requiring llm:gemini names only the remote lane", () => {
-    expect([...spanningLanes([...JOBS.llm_extract.requires, "llm:gemini"])]).toEqual([
-      "remote_llm",
-    ]);
+    expect([...spanningLanes(["job:llm_extract", "llm:gemini"])]).toEqual(["remote_llm"]);
     expect(laneOf("llm:gemini")).toBe("remote_llm");
   });
 

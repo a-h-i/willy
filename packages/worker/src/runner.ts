@@ -2,7 +2,6 @@ import {
   type BasePrompt,
   type Capability,
   type ClaimedJob,
-  jobDefinition,
   WORKER_PROTOCOL_VERSION,
   type WorkerReport,
 } from "@willy/shared";
@@ -326,7 +325,7 @@ interface JobContext {
 
 async function executeJob({ job, abort }: Tracked, ctx: JobContext): Promise<Outcome> {
   const { handlers, log } = ctx;
-  const handler = jobDefinition(job.type) && handlers[job.type as keyof Handlers];
+  const handler = Object.hasOwn(handlers, job.type) ? handlers[job.type] : undefined;
   if (!handler) return { ok: false, error: `no handler for job type ${job.type}` };
   try {
     const value = await handler(job.payload, {

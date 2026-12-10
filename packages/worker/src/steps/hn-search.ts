@@ -1,8 +1,9 @@
-import type { HnSearchResult, PostItem } from "@willy/shared";
+import type { PostItem } from "@willy/shared";
 import { truncate } from "@willy/shared";
 import type { Cooldowns } from "../cooldowns";
 import { politeFetch } from "../net/http";
 import { stripHtml } from "../plugins/html";
+import type { HnSearchResult } from "../plugins/step-schemas";
 import { QuotaExhausted } from "../quota";
 import { retryAfterOf } from "./wikidata";
 

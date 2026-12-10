@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { type LlmExtractPayload, renderDocuments } from "@willy/shared";
+import { renderDocuments } from "@willy/shared";
 import { createCooldowns } from "../src/cooldowns";
 import { withSteps } from "../src/handlers";
 import { ollamaProvider } from "../src/llm/ollama";
 import { type JsonRequest, LlmOutputError, type LlmProvider } from "../src/llm/provider";
+import type { LlmExtractPayload } from "../src/plugins/step-schemas";
 import { createLlmExtract } from "../src/steps/llm-extract";
 
 const SCHEMA = { type: "object", properties: { founded: { type: "integer" } } };

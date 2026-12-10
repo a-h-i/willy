@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import { CandidateSchema } from "../src/companies";
-import { JOBS } from "../src/jobs";
 import { FiltersSchema, SourceConfigSchemas } from "../src/plugins";
 
 test("candidate facts reject unknown keys", () => {
@@ -47,24 +46,4 @@ test("filters default to team size 50 and excluding inactive and acquired", () =
   const f = FiltersSchema.parse({ regionsInclude: [], regionsExclude: [], maxAgeDays: null });
   expect(f.maxTeamSize).toBe(50);
   expect(f.excludeStatuses).toEqual(["inactive", "acquired"]);
-});
-
-test("source_run payload keeps each kind's config and rejects a mismatched one", () => {
-  const sourceId = crypto.randomUUID();
-  const hn = { sourceId, kind: "hn", config: { mode: "show_hn" } } as const;
-  const list = {
-    sourceId,
-    kind: "list" as const,
-    config: {
-      url: "https://x.test/l.md",
-      format: "markdown" as const,
-      columns: { name: "Name", domain: "Site" },
-      extraColumns: [],
-    },
-  };
-  expect(JOBS.source_run.payload.parse(hn)).toEqual(hn);
-  expect(JOBS.source_run.payload.parse(list)).toEqual(list);
-  expect(JOBS.source_run.payload.safeParse({ sourceId, kind: "hn", config: {} }).success).toBe(
-    false,
-  );
 });

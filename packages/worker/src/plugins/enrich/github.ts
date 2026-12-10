@@ -1,13 +1,14 @@
-import { JOBS, type Signal, type SignalStrength } from "@willy/shared";
+import type { Signal, SignalStrength } from "@willy/shared";
 import { siteOf } from "@willy/shared/site";
 import { z } from "zod";
 import { politeFetch } from "../../net/http";
 import type { FetchCtx } from "../../net/web";
 import { QuotaExhausted } from "../../quota";
 import type { ToolCtx } from "../../tools/ctx";
+import { STEPS } from "../step-schemas";
 import { nameGuesses, stamper } from "./common";
 
-type Job = (typeof JOBS)["enrich_github"];
+type Job = (typeof STEPS)["enrich_github"];
 export interface GithubCtx extends ToolCtx, FetchCtx {
   env?: Record<string, string | undefined>;
 }
@@ -182,7 +183,7 @@ export async function enrichGithub(
         });
       }
     }
-    return JOBS.enrich_github.result.parse({ signals: signals.slice(0, 500) });
+    return STEPS.enrich_github.result.parse({ signals: signals.slice(0, 500) });
   }
-  return JOBS.enrich_github.result.parse({ signals: [] });
+  return STEPS.enrich_github.result.parse({ signals: [] });
 }
