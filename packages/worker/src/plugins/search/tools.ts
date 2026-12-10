@@ -52,8 +52,7 @@ const webSearchTool: ToolFactory = (deps) => {
           cooldowns: deps.cooldowns,
           signal: ctx.signal,
         });
-        const at = input.excludeDomains[0] && `https://${input.excludeDomains[0]}`;
-        const url = out.results[0]?.url ?? at;
+        const url = out.results[0]?.url;
         const findings: Finding[] = [];
         if (url) {
           const items = out.results.map(({ url, title, snippet, text, publishedAt }) => ({

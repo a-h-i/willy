@@ -6,7 +6,7 @@ import hnFixture from "./fixtures/posts/hn-search.json";
 import tavily from "./fixtures/providers/tavily-search.json";
 import empty from "./fixtures/providers/wikidata-empty.json";
 import org from "./fixtures/providers/wikidata-org.json";
-import { baseConfig, call, failure, kinds, valueAt } from "./tool-helpers";
+import { baseConfig, call, failure, kinds, logs, valueAt } from "./tool-helpers";
 import { type Reply, router } from "./web-fakes";
 
 const sparql = (body: unknown) =>
@@ -127,18 +127,30 @@ describe("web.search", () => {
     expect(items[0]?.text).toHaveLength(3000);
   });
 
-  test("no results cite the first excluded domain, or give no finding without one", async () => {
+  test("no results give no finding, even with an excluded domain", async () => {
     const none = fixedFetch(() => Response.json({ ...tavily, results: [] }));
-    const cited = await call(
-      "web.search",
-      { ...query, excludeDomains: ["loman.example"] },
-      { config: searchConfig, fetch: none },
-    );
-    expect(cited.findings.map((f) => [f.value, f.source.url])).toEqual([
-      [{ query: query.query, provider: "tavily", items: [] }, "https://loman.example"],
-    ]);
-    const bare = await call("web.search", query, { config: searchConfig, fetch: none });
-    expect(bare.findings).toEqual([]);
+    for (const excludeDomains of [["loman.example"], ["not a domain"], undefined]) {
+      const out = await call(
+        "web.search",
+        { ...query, excludeDomains },
+        {
+          config: searchConfig,
+          fetch: none,
+        },
+      );
+      expect(out.findings).toEqual([]);
+    }
+  });
+
+  test("a finding the schema refuses is dropped and counted, not the whole result", async () => {
+    const odd = { ...tavily, results: [{ ...tavily.results[0], url: `https://x.example/${"a".repeat(2100)}` }] };
+    const before = logs.length;
+    const out = await call("web.search", query, {
+      config: searchConfig,
+      fetch: fixedFetch(() => Response.json(odd)),
+    });
+    expect(out.findings).toEqual([]);
+    expect(logs.slice(before)).toContain("1 refused findings dropped");
   });
 
   test("an exhausted quota is the tool's own", async () => {

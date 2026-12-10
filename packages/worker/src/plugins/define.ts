@@ -7,6 +7,7 @@ import {
   toolCapability,
 } from "@willy/shared/engine";
 import { z } from "zod";
+import { cleanResult } from "./clean";
 import type { FactoryDeps, ToolFactory } from "./deps";
 
 interface ToolSpec<S extends z.ZodType> {
@@ -28,7 +29,8 @@ export function defineTool<S extends z.ZodType>(spec: ToolSpec<S>): Tool {
       sideEffect: false,
       lane: spec.lane,
     },
-    run: (input: JsonValue, ctx) => spec.run(spec.schema.parse(input), ctx),
+    run: async (input: JsonValue, ctx) =>
+      cleanResult(await spec.run(spec.schema.parse(input), ctx), ctx.log),
   };
 }
 

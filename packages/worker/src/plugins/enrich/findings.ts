@@ -1,18 +1,11 @@
 import type { Signal } from "@willy/shared";
-import type { Finding, JsonValue } from "@willy/shared/engine";
+import { type Finding, FindingSchema, type JsonValue } from "@willy/shared/engine";
 
-const MAX_URL = 2048;
 const MAX_QUOTE = 500;
 
-/** The URL when it is an http(s) URL a finding may cite, else the fallback. */
+/** The URL when it is one a finding may cite (http(s), at most 2048), else the fallback. */
 export function citableUrl(url: string | null | undefined, fallback: string): string {
-  if (!url || url.length > MAX_URL) return fallback;
-  try {
-    const { protocol } = new URL(url);
-    return protocol === "http:" || protocol === "https:" ? url : fallback;
-  } catch {
-    return fallback;
-  }
+  return url && FindingSchema.shape.source.shape.url.safeParse(url).success ? url : fallback;
 }
 
 /** A finding whose value is cut down to plain JSON. */

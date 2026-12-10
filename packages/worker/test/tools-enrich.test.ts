@@ -196,6 +196,18 @@ describe("enrich.pages", () => {
     });
   });
 
+  test("a NUL in page data is stripped and the result is not refused", async () => {
+    const routes = await siteRoutes();
+    routes["https://acme.example/company/team"] = html(
+      (await webFixture("org-jsonld.html")).replace("Willy Loman", "Willy\\u0000 Loman"),
+    );
+    const out = await pages(routes);
+    expect(valueAt(out, "jsonld.leaders")).toMatchObject({
+      items: [{ name: "Willy Loman" }, { name: "Biff Loman" }],
+    });
+    expect(JSON.stringify(out)).not.toContain("\\u0000");
+  });
+
   test("a site with no organization data answers leaders with an empty list", async () => {
     const out = await pages(await siteRoutes());
     expect(valueAt(out, "jsonld.leaders")).toEqual({ items: [] });
