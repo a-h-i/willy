@@ -45,11 +45,13 @@ export const JOBS = {
     result: z.object({ echoed: z.string(), at: z.string() }),
     requires: [],
   }),
+  /** A pipeline node's step: a tool call requires its tool, an LLM call takes the first of its connectors a claim offers. */
   step: defineJob({
     type: "step",
     payload: StepJobPayloadSchema,
     result: StepResultSchema,
     requires: [],
+    maxAttempts: 3,
     requirements: ({ call }) =>
       call.kind === "tool"
         ? { all: [toolCapability(call.tool)], any: [] }
