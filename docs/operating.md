@@ -6,30 +6,30 @@
 
 The worker reads these environment variables. Run it from the same version as the API.
 
-| Variable                                                 | Default                  | Meaning                                                                                                                 |
-| -------------------------------------------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
-| `WILLY_API_URL`                                          | `http://127.0.0.1:8787`  | Base URL of the API                                                                                                     |
-| `WILLY_WORKER_TOKEN`                                     | from `.env.local`        | The token `bun run dev` writes to `.env.local`                                                                          |
-| `WILLY_WORKER_DETERMINISTIC_MAX_PARALLEL`                | `10`                     | Jobs run at once that need only local tools or the network; `-1` unlimited (runs as 500), `0` off                       |
-| `WILLY_WORKER_LOCAL_LLM_MAX_PARALLEL`                    | `1`                      | Jobs run at once on a local model (Ollama); `-1` unlimited (runs as 500), `0` off                                       |
-| `WILLY_WORKER_REMOTE_LLM_MAX_PARALLEL`                   | `2`                      | Jobs run at once on a remote model provider; `-1` unlimited (runs as 500), `0` off                                      |
-| `WILLY_WORKER_METERED_API_MAX_PARALLEL`                  | `4`                      | Jobs run at once against a keyed API; `-1` unlimited (runs as 500), `0` off                                             |
-| `WILLY_BUILD_VERSION`                                    | the package version      | Build version the worker sends when it identifies                                                                       |
-| `WILLY_OLLAMA_URL`                                       | `http://127.0.0.1:11434` | Base URL of Ollama, for local models                                                                                    |
-| `WILLY_DEEPSEEK_API_TOKEN`                               | unset                    | DeepSeek API key; the worker offers DeepSeek's models ([DeepSeek](#deepseek)). Web search is not offered by workers yet |
-| `WILLY_DEEPSEEK_SEARCH_RPM`, `WILLY_DEEPSEEK_SEARCH_RPD` | no limit                 | DeepSeek searches this worker starts at most per minute and per day (until midnight UTC)                                |
-| `WILLY_DEEPSEEK_RPM`, `WILLY_DEEPSEEK_RPD`               | no limit                 | DeepSeek model calls this worker starts at most per minute and per day (until midnight UTC)                             |
-| `WILLY_TAVILY_API_TOKEN`                                 | unset                    | Tavily API key; web search is not offered by workers yet                                                                |
-| `WILLY_TAVILY_RPM`, `WILLY_TAVILY_RPD`                   | no limit                 | Tavily searches this worker starts at most per minute and per day (until local midnight)                                |
-| `WILLY_GEMINI_API_TOKEN`                                 | unset                    | Gemini API key; the worker offers its Gemini models only when it is set                                                 |
-| `WILLY_GEMINI_RPM`, `WILLY_GEMINI_RPD`                   | no limit                 | Gemini calls this worker starts at most per minute and per day (until midnight Pacific)                                 |
-| `WILLY_ANTHROPIC_API_TOKEN`                              | unset                    | Anthropic API key; the worker offers Anthropic's models only when it is set ([Anthropic](#anthropic))                   |
-| `WILLY_ANTHROPIC_RPM`, `WILLY_ANTHROPIC_RPD`             | no limit                 | Anthropic calls this worker starts at most per minute and per day (until midnight UTC)                                  |
-| `WILLY_OPENAI_BASE_URL`                                  | unset                    | Base URL of an OpenAI-compatible API such as `https://openrouter.ai/api/v1`; set together with the key                  |
-| `WILLY_OPENAI_API_TOKEN`                                 | unset                    | API key of that endpoint; set together with the base URL                                                                |
-| `WILLY_OPENAI_RPM`, `WILLY_OPENAI_RPD`                   | no limit                 | Calls this worker starts at most per minute and per day (until midnight UTC)                                            |
-| `WILLY_WORKER_CACHE_DIR`                                 | `$XDG_CACHE_HOME/willy`  | The worker cache directory (`~/.cache/willy` when `XDG_CACHE_HOME` is unset)                                            |
-| `WILLY_LOG_LEVEL`                                        | `info`                   | `error`, `warn`, `info` or `debug`; `debug` logs every claim, heartbeat and result                                      |
+| Variable                                                 | Default                  | Meaning                                                                                                 |
+| -------------------------------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------- |
+| `WILLY_API_URL`                                          | `http://127.0.0.1:8787`  | Base URL of the API                                                                                     |
+| `WILLY_WORKER_TOKEN`                                     | from `.env.local`        | The token `bun run dev` writes to `.env.local`                                                          |
+| `WILLY_WORKER_DETERMINISTIC_MAX_PARALLEL`                | `10`                     | Jobs run at once that need only local tools or the network; `-1` unlimited (runs as 500), `0` off       |
+| `WILLY_WORKER_LOCAL_LLM_MAX_PARALLEL`                    | `1`                      | Jobs run at once on a local model (Ollama); `-1` unlimited (runs as 500), `0` off                       |
+| `WILLY_WORKER_REMOTE_LLM_MAX_PARALLEL`                   | `2`                      | Jobs run at once on a remote model provider; `-1` unlimited (runs as 500), `0` off                      |
+| `WILLY_WORKER_METERED_API_MAX_PARALLEL`                  | `4`                      | Jobs run at once against a keyed API; `-1` unlimited (runs as 500), `0` off                             |
+| `WILLY_BUILD_VERSION`                                    | the package version      | Build version the worker sends when it identifies                                                       |
+| `WILLY_OLLAMA_URL`                                       | `http://127.0.0.1:11434` | Base URL of Ollama, for local models                                                                    |
+| `WILLY_DEEPSEEK_API_TOKEN`                               | unset                    | DeepSeek API key; the worker offers DeepSeek's models ([DeepSeek](#deepseek)) and the `web.search` tool |
+| `WILLY_DEEPSEEK_SEARCH_RPM`, `WILLY_DEEPSEEK_SEARCH_RPD` | no limit                 | DeepSeek searches this worker starts at most per minute and per day (until midnight UTC)                |
+| `WILLY_DEEPSEEK_RPM`, `WILLY_DEEPSEEK_RPD`               | no limit                 | DeepSeek model calls this worker starts at most per minute and per day (until midnight UTC)             |
+| `WILLY_TAVILY_API_TOKEN`                                 | unset                    | Tavily API key; the worker offers the `web.search` tool                                                 |
+| `WILLY_TAVILY_RPM`, `WILLY_TAVILY_RPD`                   | no limit                 | Tavily searches this worker starts at most per minute and per day (until local midnight)                |
+| `WILLY_GITHUB_TOKEN`                                     | unset                    | GitHub token; the worker offers the `enrich.github` tool only when it is set                            |
+| `WILLY_GEMINI_API_TOKEN`                                 | unset                    | Gemini API key; the worker offers its Gemini models only when it is set                                 |
+| `WILLY_GEMINI_RPM`, `WILLY_GEMINI_RPD`                   | no limit                 | Gemini calls this worker starts at most per minute and per day (until midnight Pacific)                 |
+| `WILLY_ANTHROPIC_API_TOKEN`                              | unset                    | Anthropic API key; the worker offers Anthropic's models only when it is set ([Anthropic](#anthropic))   |
+| `WILLY_ANTHROPIC_RPM`, `WILLY_ANTHROPIC_RPD`             | no limit                 | Anthropic calls this worker starts at most per minute and per day (until midnight UTC)                  |
+| `WILLY_OPENAI_BASE_URL`                                  | unset                    | Base URL of an OpenAI-compatible API such as `https://openrouter.ai/api/v1`; set together with the key  |
+| `WILLY_OPENAI_API_TOKEN`                                 | unset                    | API key of that endpoint; set together with the base URL                                                |
+| `WILLY_OPENAI_RPM`, `WILLY_OPENAI_RPD`                   | no limit                 | Calls this worker starts at most per minute and per day (until midnight UTC)                            |
+| `WILLY_LOG_LEVEL`                                        | `info`                   | `error`, `warn`, `info` or `debug`; `debug` logs every claim, heartbeat and result                      |
 
 - `WILLY_WORKER_*_MAX_PARALLEL` set how many jobs each kind of work runs at once on one worker. `-1` is unlimited (runs as 500), `0` turns the kind off.
 - The worker's lanes are the four kinds above: local tools or network, local model (Ollama), remote model, and keyed API.
@@ -230,7 +230,19 @@ Then:
 - `httpx`, `dnsx` and `subfinder` (ProjectDiscovery);
 - `uv`, for `tools/trafilatura`, a small Python project behind the `willy-trafilatura` launcher in `tools/bin` (on `PATH` through mise).
 
-The worker offers the source tools (see [Source pipelines](pipeline.md#source-pipelines)), which need none of them. It does not offer the enrichment tools yet, and a step that needs a tool stays queued until a worker offers it.
+The worker offers the source tools (see [Source pipelines](pipeline.md#source-pipelines)), which need none of them, and the enrichment tools (see [Default pipelines](pipeline.md#enrichment-pipelines)). A tool whose need is missing is left out of what the worker offers, and a step that calls it stays queued, its node `waiting` with the capability named, until a worker offers it. At start the worker logs one warning naming each tool it left out and what that tool needs:
+
+| Tool                                                                        | Needs                                                  |
+| --------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `enrich.dns`                                                                | `dnsx` on `PATH`                                       |
+| `enrich.http`                                                               | `httpx` on `PATH`                                      |
+| `enrich.pages`                                                              | `willy-trafilatura` on `PATH`                          |
+| `enrich.subdomains`                                                         | `subfinder`, `dnsx` and `httpx` on `PATH`              |
+| `enrich.github`                                                             | `WILLY_GITHUB_TOKEN`                                   |
+| `enrich.jobs`, `enrich.status`, `facts.wikidata`, `posts.feeds`, `posts.hn` | nothing                                                |
+| `web.search` (no default pipeline uses it)                                  | `WILLY_TAVILY_API_TOKEN` or `WILLY_DEEPSEEK_API_TOKEN` |
+
+"Enrich and facts" finishes only when every one of its steps has, and GitHub and Posts start when it does. A worker without `subfinder` therefore holds each company's "Enrich and facts" run, and its subscribers, at `enrich.subdomains` until a worker that has it connects.
 
 ## End-of-life data
 

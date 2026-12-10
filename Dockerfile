@@ -93,7 +93,6 @@ HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=3 \
 FROM ${BUN_IMAGE} AS worker
 ARG WILLY_BUILD_VERSION=""
 ENV NODE_ENV=production WILLY_BUILD_VERSION=${WILLY_BUILD_VERSION} \
-  WILLY_WORKER_CACHE_DIR=/var/cache/willy \
   UV_PYTHON_INSTALL_DIR=/opt/uv/python UV_NO_CACHE=1 UV_PYTHON_DOWNLOADS=never \
   PATH=/app/tools/bin:$PATH
 WORKDIR /app
@@ -109,7 +108,5 @@ COPY packages/harness/tsconfig.json packages/harness/
 COPY packages/harness/src packages/harness/src
 COPY packages/worker/tsconfig.json packages/worker/
 COPY packages/worker/src packages/worker/src
-RUN install -d -o bun -g bun /var/cache/willy
 USER bun
-VOLUME /var/cache/willy
 CMD ["bun", "packages/worker/src/index.ts"]

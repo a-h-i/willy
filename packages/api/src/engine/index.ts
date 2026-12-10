@@ -7,7 +7,7 @@ import { advance, forceStop, requeued } from "./run";
 export { nodeTypes, registerNodeType } from "./registry";
 export { advance, type EngineOptions, type StepEvent, startRun } from "./run";
 export type * from "./types";
-export { currentView } from "./view";
+export { currentView, registerViewPolicy } from "./view";
 
 onJobFailed("step", async (tx, job, now, logger) => {
   const { runId, nodeId } = job.payload as StepJobPayload;

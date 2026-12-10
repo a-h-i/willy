@@ -15,11 +15,3 @@ export const LlmOptionsSchema = z.object({
   numCtx: numberBetween(8192, 262144, { whole: true }),
 });
 export type LlmOptions = z.infer<typeof LlmOptionsSchema>;
-
-/** The model an `llm_extract` step runs on, fixed when it is queued. */
-export const ExtractModelSchema = z.object({
-  provider: LlmProviderNameSchema,
-  model: z.string().min(1).max(200),
-  options: LlmOptionsSchema,
-});
-export type ExtractModel = z.infer<typeof ExtractModelSchema>;

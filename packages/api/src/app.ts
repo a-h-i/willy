@@ -8,6 +8,7 @@ import type { PasswordCost, PasswordWork } from "./auth/passwords";
 import { authRoutes } from "./auth/routes";
 import { newSetupCode } from "./auth/setup-code";
 import { type SignInThrottle, signInThrottle } from "./auth/throttle";
+import "./companies/facts";
 import { companyRoutes } from "./companies/routes";
 import { allowedHosts, webOrigin as configuredWebOrigin, type NatsConfig } from "./config";
 import { contactRoutes } from "./contacts/routes";

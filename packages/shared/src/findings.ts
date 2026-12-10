@@ -42,22 +42,3 @@ export const PostItemSchema = z.object({
   companyFeed: z.boolean().default(false),
 });
 export type PostItem = z.infer<typeof PostItemSchema>;
-
-/** A page handed to a model, cited by its `ref`. */
-export const ExtractDocumentSchema = z.object({
-  ref: z.string().regex(/^d\d+$/),
-  url: z.string(),
-  text: z.string().max(4500),
-});
-export type ExtractDocument = z.infer<typeof ExtractDocumentSchema>;
-
-/** The documents as tagged blocks separated by a blank line, `<` escaped so no text or URL closes its block. */
-export function renderDocuments(documents: ExtractDocument[]): string {
-  const escaped = (s: string) => s.replaceAll("<", "&lt;");
-  return documents
-    .map(
-      (d) =>
-        `<document ref="${d.ref}" url="${escaped(d.url).replaceAll('"', "&quot;")}">\n${escaped(d.text)}\n</document>`,
-    )
-    .join("\n\n");
-}

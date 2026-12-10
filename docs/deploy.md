@@ -91,12 +91,11 @@ Download the new version's compose file (step 1), set `WILLY_VERSION` to the new
 
 ### Data
 
-| Volume         | Holds                                     |
-| -------------- | ----------------------------------------- |
-| `db`           | Postgres                                  |
-| `storage`      | Attachments                               |
-| `nats-conf`    | NATS's configuration, rewritten by `init` |
-| `worker-cache` | The worker's cache                        |
+| Volume      | Holds                                     |
+| ----------- | ----------------------------------------- |
+| `db`        | Postgres                                  |
+| `storage`   | Attachments                               |
+| `nats-conf` | NATS's configuration, rewritten by `init` |
 
 `docker compose down -v` removes them all.
 
@@ -109,7 +108,7 @@ On Docker without compose, or on Kubernetes, run the same containers with the sa
 - The web image listens on `8080` and answers `GET /healthz`. It proxies to `api:8787` and `nats:8080`; set `WILLY_API_UPSTREAM` and `WILLY_NATS_WS_UPSTREAM` (`host:port`) to point it elsewhere.
 - `bun packages/api/src/cli/deploy-init.ts --nats-conf <file> --garage-admin <url>` in the API image writes NATS's configuration (from `WILLY_NATS_*_SEED` and `WILLY_WEB_ORIGIN`) and sets the bucket's CORS rule (with `WILLY_S3_ADMIN_TOKEN` and `WILLY_S3_BUCKET`); each flag is optional.
 - With another S3-compatible store, set `WILLY_S3_*` as in [Object storage](operating.md#in-production) and leave out `--garage-admin`.
-- The worker needs `WILLY_API_URL` and `WILLY_WORKER_TOKEN`; it keeps its cache in `/var/cache/willy`.
+- The worker needs `WILLY_API_URL` and `WILLY_WORKER_TOKEN`.
 
 ## Building the images
 

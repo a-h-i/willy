@@ -160,8 +160,6 @@ services:
       WILLY_OPENAI_RPD: ${WILLY_OPENAI_RPD:-}
     extra_hosts:
       - host.docker.internal:host-gateway
-    volumes:
-      - worker-cache:/var/cache/willy
     depends_on:
       api:
         condition: service_healthy
@@ -185,4 +183,3 @@ volumes:
   db:
   storage:
   nats-conf:
-  worker-cache:

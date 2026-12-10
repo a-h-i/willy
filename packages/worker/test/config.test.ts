@@ -130,6 +130,16 @@ describe("loadConfig", () => {
     ).toThrow("WILLY_DEEPSEEK_SEARCH_RPM must be a positive integer");
   });
 
+  test("githubToken is the trimmed WILLY_GITHUB_TOKEN, null when unset or empty", () => {
+    expect(loadConfig({ WILLY_WORKER_TOKEN: "t" }).githubToken).toBeNull();
+    expect(
+      loadConfig({ WILLY_WORKER_TOKEN: "t", WILLY_GITHUB_TOKEN: "  " }).githubToken,
+    ).toBeNull();
+    expect(loadConfig({ WILLY_WORKER_TOKEN: "t", WILLY_GITHUB_TOKEN: " ghp_x " }).githubToken).toBe(
+      "ghp_x",
+    );
+  });
+
   test("without WILLY_TAVILY_API_TOKEN tavily is null", () => {
     expect(loadConfig({ WILLY_WORKER_TOKEN: "t", WILLY_TAVILY_RPM: "10" }).tavily).toBeNull();
   });
@@ -175,13 +185,6 @@ describe("loadConfig", () => {
     expect(() =>
       loadConfig({ WILLY_WORKER_TOKEN: "t", WILLY_TAVILY_API_TOKEN: "tvly-x", [name]: value }),
     ).toThrow(name);
-  });
-
-  test("the cache dir defaults under XDG_CACHE_HOME", () => {
-    const base = { WILLY_WORKER_TOKEN: "t" };
-    expect(loadConfig({ ...base, XDG_CACHE_HOME: "/x/cache" }).cacheDir).toBe("/x/cache/willy");
-    expect(loadConfig({ ...base, HOME: "/home/u" }).cacheDir).toBe("/home/u/.cache/willy");
-    expect(loadConfig({ ...base, WILLY_WORKER_CACHE_DIR: "/y" }).cacheDir).toBe("/y");
   });
 
   test("WILLY_OPENAI_BASE_URL and WILLY_OPENAI_API_TOKEN give an openai config with no limits by default", () => {

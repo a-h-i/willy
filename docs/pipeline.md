@@ -116,13 +116,60 @@ A save refuses, with issues under `doc.nodes[i].config.outputs[j]`, a subscripti
 
 Delivery runs in the transaction of the event that emitted, so two deliveries nested in one another can deadlock. Postgres aborts one: when a step's result started it, the result is not recorded and the step is retried; when a Manual add started it, the add fails and nothing of it is kept, so it can be repeated.
 
+### The view's derived kinds
+
+`GET /entities/{type}/{id}/view`, a node's `view` and the CEL `view` hold the latest unflagged finding of each kind, a person's before a step's. The engine also derives kinds from a registered policy `{ kind, firstOf }`: the entry for `kind` is the finding of the first kind in `firstOf` that has one, and is absent when none has. A person's finding of `kind` itself beats the derivation, so a correction is made on the derived kind (`fact.team_size`, not `jsonld.team_size`): a person's finding of a member kind beats only that member's step finding, and a member earlier in `firstOf` still wins over it. Willy's fact kinds skip an empty list, so a member with `{ items: [] }` does not win.
+
+Company facts are derived this way, in this order (a source that is not there is skipped):
+
+| Derived kind        | First of                                 |
+| ------------------- | ---------------------------------------- |
+| `fact.team_size`    | `wikidata.team_size`, `jsonld.team_size` |
+| `fact.headquarters` | the same two kinds with `headquarters`   |
+| `fact.founded`      | the same two kinds with `founded`        |
+| `fact.leaders`      | the same two kinds with `leaders`        |
+| `fact.industries`   | `wikidata.industries`                    |
+
 ### Subject findings
 
 A finding is stored on the run's company unless it names a `subject`: a company by `{ type, id }` or by `{ type: "company", domain }`, which must already exist. A subject never creates a company. A finding with no company to land on (an unknown company, a subject that is not a company, or no subject in a run without a company) makes the whole result invalid, and nothing of it is stored.
 
 ### Default pipelines
 
-willy seeds its default pipelines at start, once per pipeline: a seeded pipeline is never seeded again or rewritten, even after a person edits it, and a default pipeline added in a later version is created on the next start. A default pipeline whose subscriptions a save would refuse (say, it subscribes to a node a person removed) is logged as an error and tried again at the next start; the other default pipelines are still created. So is one built from a default pipeline that is not seeded yet. If the record of seeded pipelines cannot be read, nothing is seeded and an error is logged. A pipeline seeded earlier keeps its own subscriptions, so a source pipeline added later reaches it only once a person adds it to its `subscribe` node. The default pipelines are "Manual" and one per scheduled source (see [Source pipelines](#source-pipelines)); the source pipelines are not in any `subscribe` node of the others until a person adds them.
+willy seeds its default pipelines at start, once per pipeline: a seeded pipeline is never seeded again or rewritten, even after a person edits it, and a default pipeline added in a later version is created on the next start. A default pipeline whose subscriptions a save would refuse (say, it subscribes to a node a person removed) is logged as an error and tried again at the next start; the other default pipelines are still created. So is one built from a default pipeline that is not seeded yet. If the record of seeded pipelines cannot be read, nothing is seeded and an error is logged. A pipeline seeded earlier keeps its own subscriptions, so a source pipeline added later reaches it only once a person adds it to its `subscribe` node. The default pipelines are "Manual", one per scheduled source (see [Source pipelines](#source-pipelines)) and the three in [Enrichment pipelines](#enrichment-pipelines).
+
+### Enrichment pipelines
+
+Three default pipelines enrich every company a source or the Manual pipeline adds: each company they emit starts a run of "Enrich and facts".
+
+- **Enrich and facts** subscribes to each source pipeline's `source` node and the Manual pipeline's `manual` node. `enrich.dns`, `enrich.http` and `facts.wikidata` start together. A branch on whether this run's `enrich.http` found a `site.final_url` sends a company with a site to `enrich.pages` (given that URL), and then `enrich.subdomains`, `enrich.jobs` and `enrich.status` run in parallel, jobs and status reading the links the pages found in this run. A company with no site skips them, whatever an earlier run found. All paths end at one `output`, which runs once every path before it has finished or been skipped, so a company without a site still reaches it.
+- **GitHub** subscribes to that `output`; `enrich.github` runs only when the pages found GitHub links.
+- **Posts** subscribes to that `output` and runs `posts.feeds` (the feeds the pages found, or the usual feed paths when none) and `posts.hn`.
+
+A step whose tool no worker offers leaves its node `waiting` with the missing capability, and the run continues when a worker offers it. Its `output` waits for every step, so GitHub and Posts wait too: a worker without `subfinder` holds "Enrich and facts" and its subscribers until one that has it offers `enrich.subdomains`. Facts such as `fact.team_size` come from the findings these tools store (see [The view's derived kinds](#the-views-derived-kinds)).
+
+| Tool                | Needs                        | Returns                                                                                                                                                 |
+| ------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `enrich.dns`        | `dnsx`                       | DNS, mail and domain security findings                                                                                                                  |
+| `enrich.http`       | `httpx`                      | The site's headers and `site.final_url`, absent when there is no site, a parking page or a redirect to a site that identifies no one company            |
+| `enrich.pages`      | `willy-trafilatura`          | `site.links`, `site.feeds`, `site.meta`, `site.org`, `jsonld.*` facts and security.txt                                                                  |
+| `enrich.subdomains` | `subfinder`, `dnsx`, `httpx` | Subdomains with hosting, security headers, TLS and end-of-life software                                                                                 |
+| `enrich.jobs`       | none                         | Hiring signals from the careers pages                                                                                                                   |
+| `enrich.status`     | none                         | Status page history                                                                                                                                     |
+| `facts.wikidata`    | none                         | `wikidata.team_size`, `.headquarters` and `.founded` when it states them; `.leaders` and `.industries` always, empty when it states none or has no item |
+| `enrich.github`     | `WILLY_GITHUB_TOKEN`         | The organization's languages and infrastructure files                                                                                                   |
+| `posts.feeds`       | none                         | `posts.feed`: recent items from the feeds                                                                                                               |
+| `posts.hn`          | none                         | `posts.hn`: Hacker News stories that link to the site                                                                                                   |
+| `web.search`        | a search API key             | `search.results`: the results of one query; none when there are none. No default pipeline uses it, and each run spends one metered search               |
+
+#### Findings the tools return
+
+A kind is `<group>.<type>`, such as `dns.mx_provider` or `site.links`; an expression reads it as `view["<kind>"]`, or from `results["<node>"].findings` for what a step of the same run returned.
+
+- A list kind is `{ items: [...] }`, each item carrying its fields, its `url`, a `strength` and sometimes `evidence`. A single kind is its fields plus `strength`: `view["dns.dnssec"].signed`.
+- A tool answers every list kind it owns, so one with nothing to report is `{ items: [] }`, which replaces the older answer.
+- `site.final_url` is the URL as a string, present only when the site answered on its own or another company's site. `site.links` is `{ careers, github, status }`, each a list of URLs. `site.feeds` is `{ items }`, a list of feed URLs.
+- A kind a run did not produce is not in the view, and reading it stops the run: guard it with `"kind" in view`.
 
 ### Admission
 
