@@ -65,10 +65,10 @@ const pass = (tx: Tx, run: ActiveRun, opts: EngineOptions): Pass => ({
 /** Why a run did not start. */
 export type StartSkip = "active_run" | "unknown_pipeline" | "no_trigger";
 
-/** The trigger node a request fires in this graph; the request itself when the graph has no trigger nodes. */
+/** The trigger node a request fires in this graph; a click on a graph without trigger nodes fires none and starts every root. */
 function resolveTrigger(doc: PipelineDoc, request: TriggerRequest): RunTrigger | undefined {
   const triggers = doc.nodes.filter((n) => registeredNode(n.type)?.execution === "trigger");
-  if (triggers.length === 0) return request;
+  if (triggers.length === 0) return request.kind === "click" ? request : undefined;
   const node =
     request.kind === "click"
       ? triggers.find((n) => n.type === "click")

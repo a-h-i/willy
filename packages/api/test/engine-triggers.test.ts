@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import type { EntityRef } from "@willy/shared/engine";
 import type { Db } from "../src/db/client";
+import { startRun } from "../src/engine";
 import { createWorkerToken } from "../src/workers/tokens";
 import { insertCompany, stepNode } from "./engine-fixtures";
 import { testApp, workerApi } from "./helpers";
@@ -88,6 +89,21 @@ describe("trigger nodes", () => {
 
     const claimed = await claimAll(["tool:alpha"]);
     expect(claimed.map((j) => j.payload)).toMatchObject([{ runId, nodeId: "a" }]);
+  });
+
+  test("a cron or subscription start on a graph without trigger nodes is skipped as no_trigger", async () => {
+    const id = await create({ nodes: [stepNode("a", "alpha")], edges: [] });
+    const from = { pipelineId: id, nodeId: "out", runId: crypto.randomUUID() };
+    for (const trigger of [
+      { kind: "cron" as const, nodeId: "daily" },
+      { kind: "subscribe" as const, nodeId: "sub", from },
+    ]) {
+      const started = await db.transaction((tx) =>
+        startRun(tx, { pipelineId: id, entity: company, trigger }),
+      );
+      expect(started).toEqual({ skipped: "no_trigger" });
+    }
+    expect(await claimAll(["tool:alpha"])).toEqual([]);
   });
 
   test("a cron config outside its interval bounds is refused with issues under its node", async () => {
