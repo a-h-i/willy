@@ -9,7 +9,7 @@ import { serveOptions } from "../../api/src/serve";
 import { createWorkerToken } from "../../api/src/workers/tokens";
 import { testApp, testDb } from "../../api/test/helpers";
 import { ollamaConnector } from "../src/connectors/ollama";
-import type { Connector, JsonRequest } from "../src/connectors/provider";
+import { type Connector, type JsonRequest, LlmOutputError } from "../src/connectors/provider";
 import { CapabilityUnavailable, QuotaExhausted } from "../src/quota";
 import { FinalFailure, RetryLater } from "../src/retry";
 import { type HarnessOptions, runHarness } from "../src/runner";
@@ -1500,6 +1500,36 @@ describe("llm steps", () => {
     await w.done;
     expect(job).toMatchObject({ status: "queued", attempts: 0 });
   });
+
+  for (const [what, error] of [
+    ["throws", new Error("provider answered 500")],
+    ["answers non-JSON", new LlmOutputError("model output is not JSON: hello")],
+  ] as const) {
+    test(`a connector that ${what} fails the attempt with its message, and the next job still runs`, async () => {
+      await enqueueLlm();
+      await enqueueLlm();
+      let calls = 0;
+      const w = start({
+        connectors: [
+          ollama(async () => {
+            calls++;
+            if (calls === 1) throw error;
+            return ANSWER;
+          }),
+        ],
+      });
+      const js = await until(
+        (rows) => rows.some((j) => j.status === "done") && rows.some((j) => j.lastError !== null),
+      );
+      w.stop();
+      await w.done;
+      expect(js.find((j) => j.lastError !== null)).toMatchObject({
+        status: "queued",
+        attempts: 1,
+        lastError: error.message,
+      });
+    });
+  }
 
   test("a second model job waits while one runs under the default local_llm limit", async () => {
     await enqueueLlm({ prompt: "one" });
