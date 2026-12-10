@@ -160,6 +160,6 @@ describe("branch", () => {
     const [run] = await db.select().from(runs).where(eq(runs.id, runId));
     expect(run?.state).toBe("stopped");
     expect(run?.reason).toStartWith("br: ");
-    expect(await states(runId)).toMatchObject({ br: "failed", yes: "pending" });
+    expect(await states(runId)).toMatchObject({ br: "failed", yes: "skipped" });
   });
 });

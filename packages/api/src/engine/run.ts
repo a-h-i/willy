@@ -172,7 +172,7 @@ async function guarded<T>(
   }
 }
 
-/** Fails the node, stops the run and fails its queued nodes whose jobs are still queued; leased ones stay queued. */
+/** Fails the node, stops the run, cancels its queued jobs and closes every node still pending or queued. */
 async function stopRun(p: Pass, nodeId: string, error: string): Promise<void> {
   const { tx, run, now } = p;
   await setNode(p, nodeId, { state: "failed", error, finishedAt: now });
@@ -188,7 +188,20 @@ async function stopRun(p: Pass, nodeId: string, error: string): Promise<void> {
     );
   const jobIds = queued.flatMap(({ jobId }) => (jobId === null ? [] : [jobId]));
   await cancelJobs(tx, run.id, jobIds, now);
+  await closeOpenNodes(tx, run.id, now);
   p.logger.debug({ runId: run.id, nodeId }, "run stopped");
+}
+
+/** Marks a stopped run's queued nodes failed and its pending nodes skipped. */
+async function closeOpenNodes(tx: Tx, runId: string, now: Date): Promise<void> {
+  await tx
+    .update(runNodes)
+    .set({
+      state: sql`CASE WHEN ${runNodes.state} = 'queued' THEN 'failed' ELSE 'skipped' END`,
+      error: sql`CASE WHEN ${runNodes.state} = 'queued' THEN ${RUN_STOPPED} END`,
+      finishedAt: now,
+    })
+    .where(and(eq(runNodes.runId, runId), inArray(runNodes.state, ["pending", "queued"])));
 }
 
 /** Fails these queued jobs of a stopped run and their nodes. */
@@ -201,7 +214,7 @@ async function cancelJobs(tx: Tx, runId: string, jobIds: string[], now: Date): P
     .where(and(eq(runNodes.runId, runId), inArray(runNodes.jobId, cancelled)));
 }
 
-/** Stops the run at the node while it is running, leaving its nodes and jobs as they are. */
+/** Stops the run at the node while it is running and closes its open nodes, leaving its jobs as they are. */
 export async function forceStop(
   tx: Tx,
   runId: string,
@@ -209,11 +222,21 @@ export async function forceStop(
   error: string,
   opts: EngineOptions = {},
 ): Promise<void> {
-  await tx
+  const now = opts.now ?? new Date();
+  const [stopped] = await tx
     .update(runs)
-    .set({ state: "stopped", reason: `${nodeId}: ${error}`, finishedAt: opts.now ?? new Date() })
-    .where(and(eq(runs.id, runId), eq(runs.state, "running")));
-  (opts.logger ?? silentLogger).debug({ runId, nodeId }, "run stopped");
+    .set({ state: "stopped", reason: `${nodeId}: ${error}`, finishedAt: now })
+    .where(and(eq(runs.id, runId), eq(runs.state, "running")))
+    .returning({ id: runs.id });
+  const logger = opts.logger ?? silentLogger;
+  if (stopped) {
+    await tx
+      .transaction((sp) => closeOpenNodes(sp, runId, now))
+      .catch((err: unknown) =>
+        logger.error({ runId, err }, "closing a stopped run's nodes failed"),
+      );
+  }
+  logger.debug({ runId, nodeId }, "run stopped");
 }
 
 /** Cancels a step job requeued after a failed attempt when its run is no longer running. */

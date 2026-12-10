@@ -199,7 +199,7 @@ describe("step failures", () => {
     expect(await runOf(runId)).toMatchObject({ state: "stopped", reason: "a: boom" });
     expect(await nodesOf(runId)).toEqual([
       { nodeId: "a", state: "failed", error: "boom" },
-      { nodeId: "b", state: "queued", error: null },
+      { nodeId: "b", state: "failed", error: "run stopped" },
     ]);
     expect(await evidenceCount()).toBe(0);
   });
@@ -284,6 +284,7 @@ describe("step failures", () => {
     expect(run?.state).toBe("stopped");
     expect(run?.reason).toStartWith("a: ");
     expect(run?.reason).toContain("node write refused");
+    expect(await nodesOf(runId)).toEqual([{ nodeId: "a", state: "failed", error: "run stopped" }]);
     const recorded = await db
       .select({ kind: issues.kind, lastMessage: issues.lastMessage })
       .from(issues)
