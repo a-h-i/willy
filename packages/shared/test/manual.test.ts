@@ -59,6 +59,11 @@ describe("reading a CSV file", () => {
     expect(csvManualEntries(csv)).toEqual(["gamma.de", "delta.at"]);
   });
 
+  test("takes the column with the most domains when some names look like domains", () => {
+    const csv = "Beta GmbH,beta.de\nacme.io,acme.io\nGamma Ltd,gamma.co.uk\n";
+    expect(csvManualEntries(csv)).toEqual(["beta.de", "acme.io", "gamma.co.uk"]);
+  });
+
   test("without a domain column it takes the first column", () => {
     expect(csvManualEntries("Acme,1\nBeta,2")).toEqual(["Acme", "Beta"]);
   });

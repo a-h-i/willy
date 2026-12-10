@@ -20,7 +20,8 @@
     "db:up": "docker compose up -d --wait db",
     "storage:up": "bun scripts/storage.ts",
     "nats:up": "bun scripts/nats.ts",
-    "user:password": "bun packages/api/src/cli/user-password.ts"
+    "user:password": "bun packages/api/src/cli/user-password.ts",
+    "companies:export": "bun packages/api/src/cli/companies-export.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",

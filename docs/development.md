@@ -28,6 +28,7 @@ Run them from the repository root.
 | `bun run lint`, `bun run format`        | Check the code with Biome; `format` also fixes what it can                                                                                                                                |
 | `bun run typecheck`                     | Type-checks every package                                                                                                                                                                 |
 | `bun run user:password`                 | Reset an account's password ([Accounts](operating.md#accounts))                                                                                                                           |
+| `bun run companies:export`              | Writes every company's name and domain to a CSV ([Exporting companies](operating.md#exporting-companies))                                                                                 |
 
 ## MCP evaluation
 

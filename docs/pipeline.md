@@ -14,7 +14,7 @@ The Manual source is always there and always on: it is never deleted, has no swi
 - Add company takes one domain, normalised like any source's (a URL such as `https://www.example.com/about` becomes `example.com`).
 - It skips the source filters but not the domain blocklist.
 - It refuses a domain willy already has, saying which source found it and when, with a link to its lead.
-- Add many takes up to 500 domains or URLs at once: pasted one per line or separated by commas, spaces or semicolons, or read from a `.txt` or `.csv` file. From a CSV it takes the first column that holds a domain or URL below the header row, else the first column. More than 500 entries, or an entry longer than 2048 characters, is refused.
+- Add many takes up to 500 domains or URLs at once: pasted one per line or separated by commas, spaces or semicolons, or read from a `.txt` or `.csv` file. From a CSV it takes the column with the most domains or URLs below the first row (the first such column on a tie), else the first column. More than 500 entries, or an entry longer than 2048 characters, is refused.
 - Each entry of Add many is normalised and checked like a single add; entries that name the same domain count once. Before sending, it previews how many entries are valid and which are invalid and why. After, it lists each entry's outcome: added, already found (with the source, the date and a link to its lead), on the blocklist, or invalid. One refused entry never stops the rest.
 - Recent adds lists each add, single or from Add many, with who made it and the outcome. An invalid entry is never recorded.
 
