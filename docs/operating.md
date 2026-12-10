@@ -87,6 +87,16 @@ bun run user:password -- <email>
 
 It prints the new password once, ends that user's sessions and refuses a disabled user.
 
+## Exporting companies
+
+```sh
+bun run companies:export -- --out companies.csv
+```
+
+It writes every company as `name,domain` CSV (a header row, RFC 4180 quoting, domain order) in a read-only
+transaction against `DATABASE_URL`, and prints the row count. The Manual source's Add many reads the file back; it
+takes at most 500 domains at once, so a longer file goes in parts (`split -l 500`).
+
 ## Object storage
 
 Attachments go to an S3-compatible object store. Without one, entries stay text-only.
