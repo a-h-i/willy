@@ -150,6 +150,19 @@ describe("StepJobPayloadSchema", () => {
     ).toBe(true);
   });
 
+  test("keeps a fromPrompt flag on a finding map entry and refuses a non-boolean one", () => {
+    const entry = { kind: "company.raw", value: "/v", url: "/u", fromPrompt: true };
+    const parsed = StepJobPayloadSchema.parse({
+      ...payload,
+      call: { ...llmCall, findingMap: [entry] },
+    });
+    expect(parsed.call.kind === "llm" && parsed.call.findingMap[0]?.fromPrompt).toBe(true);
+    const bad = { ...payload, call: { ...llmCall, findingMap: [{ ...entry, fromPrompt: "yes" }] } };
+    expect(issuePaths(StepJobPayloadSchema, bad)).toEqual([
+      ["call", "findingMap", 0, "fromPrompt"],
+    ]);
+  });
+
   test("refuses an empty finding map", () => {
     const bad = { ...payload, call: { ...llmCall, findingMap: [] } };
     expect(issuePaths(StepJobPayloadSchema, bad)).toEqual([["call", "findingMap"]]);

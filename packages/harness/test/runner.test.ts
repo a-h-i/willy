@@ -1532,6 +1532,107 @@ describe("llm steps", () => {
     });
   }
 
+  describe("fromPrompt", () => {
+    const PROMPT =
+      "Acme page: https://acme.test/ada says: I  founded\nAcme. Also https://acme.test/bo";
+    const leaders = {
+      kind: "company.leader",
+      each: "/leaders",
+      value: "/name",
+      url: "/page",
+      quote: "/said",
+    };
+    const run = async (
+      findingMap: unknown[],
+      answer: unknown,
+      over: Record<string, unknown> = {},
+    ) => {
+      await enqueueLlm({ prompt: PROMPT, findingMap, ...over });
+      const w = start({ connectors: [ollama(answering(answer))] });
+      const [job] = await until(finished);
+      w.stop();
+      await w.done;
+      return job;
+    };
+    const found = (job: JobRow | undefined) =>
+      ((job?.result ?? { findings: [] }) as { findings: Finding[] }).findings;
+    const urls = (job: JobRow | undefined) => found(job).map((f) => f.source.url);
+    const values = (job: JobRow | undefined) => found(job).map((f) => f.value);
+
+    test("an item whose quote is not in the prompt is dropped and the rest land", async () => {
+      const job = await run([{ ...leaders, fromPrompt: true }], {
+        leaders: [
+          { name: "Ada", page: "https://acme.test/ada", said: "i founded ACME." },
+          { name: "Bo", page: "https://acme.test/bo", said: "I invented the anvil" },
+          { name: "Cy", page: "https://acme.test/bo" },
+        ],
+      });
+      expect(job?.status).toBe("done");
+      expect(urls(job)).toEqual(["https://acme.test/ada", "https://acme.test/bo"]);
+      expect(values(job)).toEqual(["Ada", "Cy"]);
+    });
+
+    test("an item whose url is not in the prompt is dropped", async () => {
+      const job = await run([{ ...leaders, fromPrompt: true }], {
+        leaders: [
+          { name: "Ada", page: "https://acme.test/ada", said: "I founded Acme." },
+          { name: "Dee", page: "https://elsewhere.test/dee", said: "I founded Acme." },
+        ],
+      });
+      expect(urls(job)).toEqual(["https://acme.test/ada"]);
+    });
+
+    test("a single-item entry whose url is not in the prompt yields nothing and the other entries land", async () => {
+      const job = await run(
+        [
+          { kind: "company.summary", value: "/summary", url: "/summaryUrl", fromPrompt: true },
+          { kind: "company.other", value: "/summary", url: "/summaryUrl" },
+        ],
+        { summary: "x", summaryUrl: "https://nowhere.test/" },
+      );
+      expect(found(job).map((f) => f.kind)).toEqual(["company.other"]);
+    });
+
+    test("without fromPrompt nothing is dropped", async () => {
+      const job = await run([leaders], {
+        leaders: [{ name: "Dee", page: "https://elsewhere.test/dee", said: "not in the prompt" }],
+      });
+      expect(urls(job)).toEqual(["https://elsewhere.test/dee"]);
+    });
+
+    test("on a :search call the given text is the search's text and its sources, not the prompt", async () => {
+      await enqueueLlm({
+        connectors: ["llm:ollama:m:latest:search"],
+        prompt: "Find leaders. https://prompt-only.test/x",
+        findingMap: [{ ...leaders, fromPrompt: true }],
+      });
+      const w = start({
+        connectors: [
+          llmFactory(
+            "ollama",
+            ["m"],
+            answering({
+              leaders: [
+                { name: "Ada", page: "https://found.test/ada/", said: "Ada founded it" },
+                { name: "Bo", page: "https://prompt-only.test/x", said: "Ada founded it" },
+                { name: "Cy", page: "https://found.test/ada", said: "Cy founded it" },
+              ],
+            }),
+            async () => ({
+              text: "Ada founded it.",
+              sources: [{ url: "https://found.test/ada", title: "Ada" }],
+            }),
+          ),
+        ],
+      });
+      const [job] = await until(finished);
+      w.stop();
+      await w.done;
+      expect(job?.status).toBe("done");
+      expect(values(job)).toEqual(["Ada"]);
+    });
+  });
+
   describe("search connectors", () => {
     const SEARCHED = {
       text: "Acme makes anvils.",

@@ -17,9 +17,14 @@ export interface LlmContext {
   offers: ReadonlyMap<string, ModelOffer>;
   now: () => number;
   signal: AbortSignal;
+  log: (msg: string) => void;
 }
 
 /** The prompt for the answer after a search: the task, what the search found and its numbered sources. */
+/** The text of a search a model's answer may rest on: what it found and each source's url, title and quote. */
+const searchedText = (found: SearchResult) =>
+  [found.text, ...found.sources.flatMap((s) => [s.url, s.title ?? "", s.quote ?? ""])].join("\n");
+
 function answerPrompt(task: string, found: SearchResult): string {
   const sources = found.sources.map((s, i) =>
     [
@@ -71,7 +76,8 @@ export async function runLlmStep(
     answer,
     call.findingMap,
     new Date(ctx.now()).toISOString(),
-    found?.sources,
+    found ? { text: searchedText(found), sources: found.sources } : { text: call.prompt },
+    ctx.log,
   );
   const result = StepResultSchema.safeParse({ findings });
   if (!result.success) throw new Error(`step result refused: ${firstIssue(result.error)}`);

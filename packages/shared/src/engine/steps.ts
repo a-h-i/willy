@@ -61,6 +61,8 @@ export const FindingMapSchema = z
       value: JsonPointerSchema,
       url: JsonPointerSchema,
       quote: JsonPointerSchema.optional(),
+      /** Drops an item whose url, or whose quote, is not in the text the model was given. */
+      fromPrompt: z.boolean().optional(),
     }),
   )
   .min(1)
