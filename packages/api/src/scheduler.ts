@@ -22,14 +22,14 @@ export interface TickResult {
 }
 
 /** Runs one scheduler pass under the advisory lock; returns zeros when another instance holds the lock. */
-export async function tick(db: Db, now: Date): Promise<TickResult> {
+export async function tick(db: Db, now: Date, logger: Logger = silentLogger): Promise<TickResult> {
   return db.transaction(async (tx) => {
     const [lock] = await tx.execute<{ locked: boolean }>(
       sql`SELECT pg_try_advisory_xact_lock(${SCHEDULER_LOCK_KEY}::bigint) AS locked`,
     );
     if (!lock?.locked) return { reaped: 0, expired: [], sessionsExpired: 0, sessionsPruned: 0 };
     const swept = await sweepWorkerSessions(tx, now);
-    const expired = await reapExpired(tx, { now });
+    const expired = await reapExpired(tx, { now, logger });
     return {
       reaped: expired.length,
       expired,
@@ -91,7 +91,7 @@ export function startScheduler(
     running = true;
     try {
       const at = now();
-      const ticked = await tick(db, at);
+      const ticked = await tick(db, at, logger);
       await recordExpiredLeases(issues, ticked.expired);
       const { sessionsExpired, sessionsPruned } = ticked;
       recordWorkerSessionsEnded(WorkerSessionEnd.Expired, sessionsExpired);

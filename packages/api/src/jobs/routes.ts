@@ -112,7 +112,7 @@ export function jobRoutes(
 ) {
   const app = newRouter<WorkerSessionEnv>();
   const clock = () => (now ? { now: now() } : {});
-  const guard = (sessionId: string) => ({ ...clock(), sessionId });
+  const guard = (sessionId: string) => ({ ...clock(), sessionId, logger });
 
   for (const action of ["complete", "fail", "release"]) {
     app.use(

@@ -213,6 +213,7 @@ export async function forceStop(
     .update(runs)
     .set({ state: "stopped", reason: `${nodeId}: ${error}`, finishedAt: opts.now ?? new Date() })
     .where(and(eq(runs.id, runId), eq(runs.state, "running")));
+  (opts.logger ?? silentLogger).debug({ runId, nodeId }, "run stopped");
 }
 
 /** Cancels a step job requeued after a failed attempt when its run is no longer running. */
@@ -229,6 +230,7 @@ export async function requeued(
     .for("update");
   if (!run || run.state === "running") return;
   await cancelJobs(tx, runId, [jobId], opts.now ?? new Date());
+  (opts.logger ?? silentLogger).debug({ runId, jobId }, "requeued job cancelled");
 }
 
 async function insertFindings(p: Pass, nodeId: string, findings: Finding[]): Promise<void> {

@@ -6,7 +6,7 @@ import {
   type JobDefinition,
   jobDefinition,
 } from "@willy/shared";
-import { errorMessage } from "@willy/shared/log";
+import { errorMessage, type Logger, silentLogger } from "@willy/shared/log";
 import { and, asc, desc, eq, gt, inArray, lte, type SQL, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { jobs, workerSessions, workers } from "../db/schema";
@@ -45,7 +45,7 @@ export interface EndedJob {
 }
 
 /** Reacts to an attempt that ended without a result inside the transaction that ended it. */
-export type FailureHandler = (tx: Tx, job: EndedJob, now: Date) => Promise<void>;
+export type FailureHandler = (tx: Tx, job: EndedJob, now: Date, logger: Logger) => Promise<void>;
 
 /** Thrown by a failure handler to record its error on the attempt while keeping the handler's writes. */
 export class KeepWritesError extends Error {
@@ -70,8 +70,13 @@ export interface Clock {
   now?: Date;
 }
 
-/** Clock plus an optional guard: only the session with this id may act on the lease. */
-export interface LeaseGuard extends Clock {
+/** Clock plus the logger failure handlers write to. */
+export interface Ending extends Clock {
+  logger?: Logger;
+}
+
+/** Ending plus an optional guard: only the session with this id may act on the lease. */
+export interface LeaseGuard extends Ending {
   sessionId?: string;
 }
 
@@ -168,7 +173,12 @@ const runIdOf = (payload: unknown): string => {
 };
 
 /** Runs the failure handler of each ended attempt, in run id order, each in its own savepoint; a handler's error rides on its attempt and rolls back its writes unless it is a `KeepWritesError`. */
-async function handleFailures(tx: Tx, rows: EndedRow[], now: Date): Promise<EndedAttempt[]> {
+async function handleFailures(
+  tx: Tx,
+  rows: EndedRow[],
+  now: Date,
+  logger: Logger,
+): Promise<EndedAttempt[]> {
   const handled = rows
     .flatMap((row) => {
       const handler = failureHandlers.get(row.type);
@@ -181,7 +191,7 @@ async function handleFailures(tx: Tx, rows: EndedRow[], now: Date): Promise<Ende
     try {
       await tx.transaction(async (sp) => {
         try {
-          await handler(sp, { id, type, payload, failed, error }, now);
+          await handler(sp, { id, type, payload, failed, error }, now, logger);
         } catch (err) {
           if (!(err instanceof KeepWritesError)) throw err;
           errors.set(id, err.message);
@@ -203,9 +213,14 @@ function touchJobs(db: DbOrTx): void {
 }
 
 /** The ended attempts of rows returned with `endedAttempt`, their failure handlers run and their jobs' topics touched. */
-async function endedAttempts(tx: Tx, rows: EndedRow[], now: Date): Promise<EndedAttempt[]> {
+async function endedAttempts(
+  tx: Tx,
+  rows: EndedRow[],
+  now: Date,
+  logger: Logger = silentLogger,
+): Promise<EndedAttempt[]> {
   if (rows.length > 0) touchJobs(tx);
-  return handleFailures(tx, rows, now);
+  return handleFailures(tx, rows, now, logger);
 }
 
 export interface EnqueueOptions extends Clock {
@@ -414,7 +429,7 @@ export async function complete(
         .where(eq(jobs.id, id))
         .returning(endedAttempt);
       if (!ended) throw new Error(`job ${id} vanished while locked`);
-      return { invalid: (await endedAttempts(tx, [ended], now))[0] as EndedAttempt };
+      return { invalid: (await endedAttempts(tx, [ended], now, opts.logger))[0] as EndedAttempt };
     };
     const def = definitionOf(job.type);
     const parsed = def.result.safeParse(stripNul(result));
@@ -457,7 +472,9 @@ export async function fail(
       .set(endAttempt(error, now, opts.retryAt, opts.final))
       .where(leaseHeld(id, leaseToken, now, opts.sessionId))
       .returning(endedAttempt);
-    return ended ? ((await endedAttempts(tx, [ended], now))[0] as EndedAttempt) : "lost";
+    return ended
+      ? ((await endedAttempts(tx, [ended], now, opts.logger))[0] as EndedAttempt)
+      : "lost";
   });
 }
 
@@ -493,7 +510,7 @@ export async function release(
 }
 
 /** Ends the attempt of every leased job whose lease expired, skipping rows a completion holds. */
-export async function reapExpired(db: DbOrTx, opts: Clock = {}): Promise<EndedAttempt[]> {
+export async function reapExpired(db: DbOrTx, opts: Ending = {}): Promise<EndedAttempt[]> {
   const now = opts.now ?? new Date();
   return db.transaction(async (tx) => {
     const expired = tx
@@ -508,7 +525,7 @@ export async function reapExpired(db: DbOrTx, opts: Clock = {}): Promise<EndedAt
         and(inArray(jobs.id, expired), eq(jobs.status, "leased"), lte(jobs.leaseExpiresAt, now)),
       )
       .returning(endedAttempt);
-    return endedAttempts(tx, rows, now);
+    return endedAttempts(tx, rows, now, opts.logger);
   });
 }
 
