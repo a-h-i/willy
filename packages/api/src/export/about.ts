@@ -2,7 +2,7 @@ import { buildVersion } from "../config";
 import type { ExportSnapshot } from "./read";
 import type { Cell, Sheet } from "./workbook";
 
-export const EXPORT_FORMAT_VERSION = 1;
+export const EXPORT_FORMAT_VERSION = 2;
 
 const EMPTY_MEANS = " An empty sheet means none known.";
 

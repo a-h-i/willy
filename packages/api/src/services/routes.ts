@@ -162,7 +162,7 @@ const importRoute = createRoute({
   },
 });
 
-/** Dashboard routes for the services leads are qualified against. */
+/** Dashboard routes for the services a team sells. */
 export function serviceRoutes(db: Db, now: () => Date = () => new Date()) {
   return newRouter<SessionEnv>()
 

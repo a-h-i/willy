@@ -382,7 +382,7 @@ describe("get_lead_context", () => {
     });
   });
 
-  test("the channel cut takes the largest draft first, before any signal or contact", async () => {
+  test("the channel cut takes the largest draft first, before any contact", async () => {
     const lead = await seedOrdinaryLead(db);
     await draft(lead.companyId, "ord-1", "founder", textOf("Huge. ", 35_000));
 
