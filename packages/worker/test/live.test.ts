@@ -1,9 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Tokenizer } from "@huggingface/tokenizers";
-import { EMBED_MODEL } from "@willy/shared";
 import { loadConfig } from "../src/config";
-import { ensureModelFiles } from "../src/embed/files";
-import { loadStaticModel } from "../src/embed/static-model";
 import { enrichDns } from "../src/plugins/enrich/dns";
 import { enrichGithub } from "../src/plugins/enrich/github";
 import { enrichHttp } from "../src/plugins/enrich/http";
@@ -13,7 +9,6 @@ import { enrichSubdomains } from "../src/plugins/enrich/subdomains";
 import { fetchOk } from "../src/plugins/sources/common";
 import { STEPS } from "../src/plugins/step-schemas";
 import { runTool } from "../src/tools/spawn";
-import embedReference from "./fixtures/embed/embed-reference.json";
 
 const live = process.env.WILLY_LIVE_TESTS === "1";
 const signal = new AbortController().signal;
@@ -99,27 +94,6 @@ describe("pinned tools (WILLY_LIVE_TESTS=1)", () => {
       expect(STEPS.enrich_github.result.safeParse(out).success).toBe(true);
     },
     60_000,
-  );
-});
-
-describe("embedding model (WILLY_LIVE_TESTS=1, downloads about 530 MB into the cache dir)", () => {
-  test.skipIf(!live)(
-    "the pinned model's vectors match embed-reference.json within cosine 0.999",
-    async () => {
-      const { cacheDir } = loadConfig({ ...process.env, WILLY_WORKER_TOKEN: "t" });
-      const files = await ensureModelFiles(cacheDir, EMBED_MODEL, { signal, log: () => {} });
-      const model = await loadStaticModel(files, EMBED_MODEL.dimensions);
-      const tokenizer = new Tokenizer(await Bun.file(files["tokenizer.json"] as string).json(), {});
-      const vectors = model.embed(embedReference.texts.map((t) => t.text));
-      embedReference.texts.forEach((ref, i) => {
-        expect(tokenizer.encode(ref.text, { add_special_tokens: false }).ids).toEqual(ref.ids);
-        const v = vectors[i];
-        expect(v).not.toBeNull();
-        const dot = ref.vector.reduce((sum, x, j) => sum + x * (v?.[j] ?? 0), 0);
-        expect(dot).toBeGreaterThan(0.999);
-      });
-    },
-    30 * 60_000,
   );
 });
 

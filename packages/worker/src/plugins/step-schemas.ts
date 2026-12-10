@@ -1,9 +1,6 @@
 import {
   CandidateSchema,
-  ExtractDocumentSchema,
-  ExtractModelSchema,
   LeaderRoleSchema,
-  LlmProviderNameSchema,
   MAX_SEARCH_QUERY,
   OrgDataSchema,
   PageKindSchema,
@@ -129,23 +126,6 @@ export const STEPS = {
       provider: SearchProviderSchema.default("tavily"),
     }),
   },
-  llm_extract: {
-    payload: z.object({
-      model: ExtractModelSchema,
-      prompt: z.object({
-        version: z.string().max(50),
-        system: z.string().max(20000),
-        user: z.string().max(4000),
-      }),
-      documents: z.array(ExtractDocumentSchema).max(10),
-      schema: z.record(z.string(), z.unknown()),
-    }),
-    result: z.object({
-      output: z.unknown(),
-      provider: LlmProviderNameSchema,
-      model: z.string(),
-    }),
-  },
   feed_fetch: {
     payload: z.object({
       urls: z.array(z.url()).min(1).max(7),
@@ -167,5 +147,3 @@ export type WebSearchResult = z.infer<typeof STEPS.web_search.result>;
 export type FeedFetchPayload = z.infer<typeof STEPS.feed_fetch.payload>;
 export type FeedFetchResult = z.infer<typeof STEPS.feed_fetch.result>;
 export type HnSearchResult = z.infer<typeof STEPS.hn_search.result>;
-export type LlmExtractPayload = z.infer<typeof STEPS.llm_extract.payload>;
-export type LlmExtractResult = z.infer<typeof STEPS.llm_extract.result>;
