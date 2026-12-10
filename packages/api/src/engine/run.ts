@@ -65,10 +65,10 @@ const pass = (tx: Tx, run: ActiveRun, opts: EngineOptions): Pass => ({
 /** Why a run did not start. */
 export type StartSkip = "active_run" | "unknown_pipeline" | "no_trigger";
 
-/** The trigger node a request fires in this graph; the request itself when the graph has no trigger nodes. */
+/** The trigger node a request fires in this graph; a click on a graph without trigger nodes fires none and starts every root. */
 function resolveTrigger(doc: PipelineDoc, request: TriggerRequest): RunTrigger | undefined {
   const triggers = doc.nodes.filter((n) => registeredNode(n.type)?.execution === "trigger");
-  if (triggers.length === 0) return request;
+  if (triggers.length === 0) return request.kind === "click" ? request : undefined;
   const node =
     request.kind === "click"
       ? triggers.find((n) => n.type === "click")
@@ -355,6 +355,7 @@ async function record(p: Pass, node: DocNode, result: NodeOutput): Promise<Entit
   const created = registered.source
     ? await admit(p.tx, { runId: p.run.id, nodeId: node.id }, result.entities ?? [], {
         maxNew: registered.source.maxNew(registered.def.configSchema.parse(node.config)),
+        knownFindings: !registered.source.skipKnownFindings,
         now: p.now,
         logger: p.logger,
       })
@@ -523,6 +524,7 @@ function context(p: Pass, node: DocNode, config: unknown): NodeContext {
   const { run } = p;
   return {
     run: { id: run.id, pipelineId: run.pipelineId, versionId: run.versionId },
+    now: p.now,
     entity: run.entity,
     trigger: run.trigger,
     node: { id: node.id, type: node.type, config },

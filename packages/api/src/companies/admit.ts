@@ -13,12 +13,12 @@ export interface Admitted {
   known: number;
 }
 
-/** Admits a source node's entities: creates up to `maxNew` unknown, unblocked companies with their leads, stores the findings of created and known ones, records the outcome on the node and returns the created companies. */
+/** Admits a source node's entities: creates up to `maxNew` unknown, unblocked companies with their leads, stores the findings of created ones (and of known ones with `knownFindings`), records the outcome on the node and returns the created companies. */
 export async function admit(
   tx: Tx,
   at: { runId: string; nodeId: string },
   entities: NewEntity[],
-  opts: { maxNew: number; now: Date; logger: Logger },
+  opts: { maxNew: number; knownFindings: boolean; now: Date; logger: Logger },
 ): Promise<EntityRef[]> {
   const { maxNew, now } = opts;
   const byDomain = new Map<string, NewEntity>();
@@ -29,13 +29,7 @@ export async function admit(
   const blocklist = await readBlocklist(tx);
   const blocklisted = [...byDomain.keys()].filter((d) => isBlocklisted(d, blocklist)).sort();
   const wanted = [...byDomain.keys()].filter((d) => !blocklisted.includes(d)).sort();
-  const known =
-    wanted.length === 0
-      ? []
-      : await tx
-          .select({ id: companies.id, domain: companies.domain })
-          .from(companies)
-          .where(inArray(companies.domain, wanted));
+  const known = await companiesOf(tx, wanted);
   const knownDomains = new Set(known.map((k) => k.domain));
   const fresh = wanted.filter((d) => !knownDomains.has(d)).slice(0, maxNew);
   const created =
@@ -54,8 +48,15 @@ export async function admit(
           .onConflictDoNothing({ target: companies.domain })
           .returning({ id: companies.id, domain: companies.domain });
   created.sort((x, y) => (x.domain < y.domain ? -1 : 1));
+  const createdDomains = new Set(created.map((c) => c.domain));
+  known.push(
+    ...(await companiesOf(
+      tx,
+      fresh.filter((d) => !createdDomains.has(d)),
+    )),
+  );
   for (const { id } of created) await ensureLead(tx, id, now);
-  await storeFindings(tx, at, [...created, ...known], byDomain, now);
+  await storeFindings(tx, at, opts.knownFindings ? [...created, ...known] : created, byDomain, now);
   const admitted: Admitted = { created, blocklisted, known: known.length };
   await tx
     .update(runNodes)
@@ -66,6 +67,15 @@ export async function admit(
     "entities admitted",
   );
   return created.map(({ id }) => ({ type: "company" as const, id }));
+}
+
+/** The companies with these domains. */
+async function companiesOf(tx: Tx, domains: string[]): Promise<{ id: string; domain: string }[]> {
+  if (domains.length === 0) return [];
+  return tx
+    .select({ id: companies.id, domain: companies.domain })
+    .from(companies)
+    .where(inArray(companies.domain, domains));
 }
 
 /** Stores each company's findings as step evidence, skipping one whose kind's current step finding has the same value and URL. */

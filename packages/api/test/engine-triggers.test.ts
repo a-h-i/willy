@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import type { EntityRef } from "@willy/shared/engine";
 import type { Db } from "../src/db/client";
+import { startRun } from "../src/engine";
 import { createWorkerToken } from "../src/workers/tokens";
 import { insertCompany, stepNode } from "./engine-fixtures";
 import { testApp, workerApi } from "./helpers";
@@ -88,6 +89,41 @@ describe("trigger nodes", () => {
 
     const claimed = await claimAll(["tool:alpha"]);
     expect(claimed.map((j) => j.payload)).toMatchObject([{ runId, nodeId: "a" }]);
+  });
+
+  test("a cron or subscription start on a graph without trigger nodes is skipped as no_trigger", async () => {
+    const id = await create({ nodes: [stepNode("a", "alpha")], edges: [] });
+    const from = { pipelineId: id, nodeId: "out", runId: crypto.randomUUID() };
+    for (const trigger of [
+      { kind: "cron" as const, nodeId: "daily" },
+      { kind: "subscribe" as const, nodeId: "sub", from },
+    ]) {
+      const started = await db.transaction((tx) =>
+        startRun(tx, { pipelineId: id, entity: company, trigger }),
+      );
+      expect(started).toEqual({ skipped: "no_trigger" });
+    }
+    expect(await claimAll(["tool:alpha"])).toEqual([]);
+  });
+
+  test("with trigger nodes, a node no edge reaches is refused at create and save", async () => {
+    const loose = { nodes: [click, stepNode("a", "alpha")], edges: [] };
+    const created = await post("/pipelines", { name: "x", doc: loose });
+    expect(created.status).toBe(400);
+    const paths = async (res: Response) =>
+      ((await res.json()) as { issues: { path: (string | number)[] }[] }).issues.map((i) =>
+        i.path.join("."),
+      );
+    expect(await paths(created)).toEqual(["doc.nodes.1"]);
+
+    const id = await create({ nodes: [click, stepNode("a", "alpha")], edges: [out("click", "a")] });
+    const saved = await app.request(`/pipelines/${id}`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "x", doc: loose }),
+    });
+    expect(saved.status).toBe(400);
+    expect(await paths(saved)).toEqual(["doc.nodes.1"]);
   });
 
   test("a cron config outside its interval bounds is refused with issues under its node", async () => {

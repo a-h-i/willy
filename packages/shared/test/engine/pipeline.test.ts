@@ -220,6 +220,27 @@ describe("pipelineDocSchemaFor", () => {
     ]);
   });
 
+  test("in a doc with trigger nodes, refuses a node with no in edge that is not a trigger", () => {
+    const doc = {
+      ...diamond,
+      nodes: [...diamond.nodes, node("loose", "fake.step", { tool: "x" })],
+    };
+    expect(issues(SaveSchema, doc)).toEqual([
+      {
+        path: ["nodes", 5],
+        message: "loose has no in edge; with trigger nodes, every node runs after one",
+      },
+    ]);
+  });
+
+  test("in a doc without trigger nodes, every node may be a root", () => {
+    const doc = {
+      nodes: [node("a", "fake.step", { tool: "x" }), node("b", "fake.step", { tool: "y" })],
+      edges: [],
+    };
+    expect(SaveSchema.parse(doc)).toEqual(doc);
+  });
+
   test("refuses an edge into a node with no in ports", () => {
     const doc = withEdges([["a", "done", "later", "in"]]);
     doc.nodes = [...doc.nodes, node("later", "fake.trigger")];
