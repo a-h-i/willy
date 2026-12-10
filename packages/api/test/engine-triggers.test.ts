@@ -106,6 +106,26 @@ describe("trigger nodes", () => {
     expect(await claimAll(["tool:alpha"])).toEqual([]);
   });
 
+  test("with trigger nodes, a node no edge reaches is refused at create and save", async () => {
+    const loose = { nodes: [click, stepNode("a", "alpha")], edges: [] };
+    const created = await post("/pipelines", { name: "x", doc: loose });
+    expect(created.status).toBe(400);
+    const paths = async (res: Response) =>
+      ((await res.json()) as { issues: { path: (string | number)[] }[] }).issues.map((i) =>
+        i.path.join("."),
+      );
+    expect(await paths(created)).toEqual(["doc.nodes.1"]);
+
+    const id = await create({ nodes: [click, stepNode("a", "alpha")], edges: [out("click", "a")] });
+    const saved = await app.request(`/pipelines/${id}`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "x", doc: loose }),
+    });
+    expect(saved.status).toBe(400);
+    expect(await paths(saved)).toEqual(["doc.nodes.1"]);
+  });
+
   test("a cron config outside its interval bounds is refused with issues under its node", async () => {
     const bad = { ...cron, config: { everyMinutes: 4, enabled: true } };
     const res = await post("/pipelines", { name: "x", doc: { nodes: [bad], edges: [] } });

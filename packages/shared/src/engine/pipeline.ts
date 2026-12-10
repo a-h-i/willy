@@ -117,7 +117,7 @@ function checkGraph(doc: PipelineShape, ctx: z.RefinementCtx) {
 export const PipelineDocSchema = PipelineShapeSchema.superRefine(checkGraph);
 export type PipelineDoc = z.infer<typeof PipelineDocSchema>;
 
-/** PipelineDocSchema plus each node's type, config and ports checked against these node types; saves use it. */
+/** PipelineDocSchema plus each node's type, config and ports checked against these node types, and, when the doc has trigger nodes, every other node reached by an edge; saves use it. */
 export function pipelineDocSchemaFor(nodeTypes: ReadonlyMap<string, NodeTypeDefinition>) {
   return PipelineDocSchema.superRefine((doc, ctx) => {
     if (overCap(doc)) return;
@@ -147,6 +147,15 @@ export function pipelineDocSchemaFor(nodeTypes: ReadonlyMap<string, NodeTypeDefi
         });
       }
     });
+    const isTrigger = (type: string) => nodeTypes.get(type)?.execution === "trigger";
+    if (doc.nodes.some((n) => isTrigger(n.type))) {
+      const reached = new Set(doc.edges.map((e) => e.to.node));
+      doc.nodes.forEach(({ id, type }, i) => {
+        if (reached.has(id) || isTrigger(type) || !nodeTypes.has(type)) return;
+        const message = `${id} has no in edge; with trigger nodes, every node runs after one`;
+        ctx.addIssue({ code: "custom", path: ["nodes", i], message });
+      });
+    }
     doc.edges.forEach(({ from, to }, i) => {
       if (outPorts.get(from.node)?.includes(from.port) === false) {
         const message = `${from.node} has no out port ${from.port}`;

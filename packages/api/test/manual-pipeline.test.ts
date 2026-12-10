@@ -100,7 +100,10 @@ describe("seeds that cannot be created", () => {
     expect(logs.records().filter((r) => r.level === 50)).toMatchObject([{ slug: "listener" }]);
 
     const firstId = (await pipelines()).find((p) => p.name === "first")?.id;
-    const withOutput = { nodes: [click, { id: "out", type: "output", config: {} }], edges: [] };
+    const withOutput = {
+      nodes: [click, { id: "out", type: "output", config: {} }],
+      edges: [edge("click", "out")],
+    };
     expect(
       (await send("PUT", `/pipelines/${firstId}`, { name: "first", doc: withOutput })).status,
     ).toBe(200);
