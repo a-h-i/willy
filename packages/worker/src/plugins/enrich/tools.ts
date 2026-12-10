@@ -1,0 +1,127 @@
+import type { ToolContext } from "@willy/harness";
+import type { Finding, StepResult } from "@willy/shared/engine";
+import type { FetchCtx } from "../../net/web";
+import type { ToolCtx } from "../../tools/ctx";
+import { defineTool, needing, withBinaries } from "../define";
+import type { FactoryDeps, ToolFactory } from "../deps";
+import { STEPS } from "../step-schemas";
+import { enrichDns, enrichDnsWith } from "./dns";
+import { citableUrl, finding, signalsToFindings } from "./findings";
+import { enrichHttp, enrichHttpWith } from "./http";
+
+type RunCtx = ToolCtx & FetchCtx;
+
+const nowOf = (deps: FactoryDeps): Date => deps.now?.() ?? new Date();
+
+const runCtx = (deps: FactoryDeps, ctx: ToolContext): RunCtx => ({
+  signal: ctx.signal,
+  log: ctx.log,
+  run: deps.run,
+  fetch: deps.fetch,
+  spacingMs: deps.spacingMs,
+  robots: deps.robots,
+});
+
+const apexOf = (domain: string): string => `https://${domain.toLowerCase()}`;
+
+interface SignalTool {
+  group: string;
+  single?: string[];
+  owned?: string[];
+}
+
+/** The findings of a step's signals, with the kinds the tool always answers filled in. */
+function signalFindings(
+  deps: FactoryDeps,
+  ctx: ToolContext,
+  tool: SignalTool,
+  domain: string,
+  signals: Parameters<typeof signalsToFindings>[0],
+): Finding[] {
+  return signalsToFindings(signals, {
+    group: tool.group,
+    single: tool.single ?? [],
+    owned: tool.owned ?? [],
+    fallbackUrl: apexOf(domain),
+    now: nowOf(deps),
+    log: ctx.log,
+  });
+}
+
+const dnsTool: ToolFactory = needing(["dnsx"], (deps) => {
+  const enrich = deps.dns ? enrichDnsWith(deps.dns) : enrichDns;
+  return defineTool({
+    name: "enrich.dns",
+    description:
+      "Reads a domain's DNS records into mail, DNS host, hosting, email authentication and DNSSEC facts.",
+    schema: STEPS.enrich_dns.payload,
+    lane: "deterministic",
+    run: (input, ctx) =>
+      withBinaries("enrich.dns", async () => {
+        const out = await enrich({ domain: input.domain }, runCtx(deps, ctx));
+        return {
+          findings: [
+            ...signalFindings(
+              deps,
+              ctx,
+              {
+                group: "dns",
+                single: ["email_auth", "dnssec"],
+                owned: ["mx_provider", "txt_vendor", "dns_host", "cname_target", "hosting"],
+              },
+              input.domain,
+              out.signals,
+            ),
+            finding(
+              "dns.addresses",
+              { items: out.addresses },
+              { url: apexOf(input.domain) },
+              nowOf(deps).toISOString(),
+            ),
+          ],
+        };
+      }),
+  });
+});
+
+const httpTool: ToolFactory = needing(["httpx"], (deps) => {
+  const enrich = deps.host ? enrichHttpWith(deps.host) : enrichHttp;
+  return defineTool({
+    name: "enrich.http",
+    description:
+      "Probes a domain's home page for its hosting, CDN, TLS, technologies, security headers and final URL.",
+    schema: STEPS.enrich_http.payload,
+    lane: "deterministic",
+    run: (input, ctx) =>
+      withBinaries("enrich.http", async (): Promise<StepResult> => {
+        const out = await enrich({ domain: input.domain }, runCtx(deps, ctx));
+        const findings = signalFindings(
+          deps,
+          ctx,
+          {
+            group: "http",
+            owned: [
+              "cdn",
+              "tls_issuer",
+              "tech",
+              "hosting",
+              "security_headers",
+              "tls_host",
+              "eol_software",
+            ],
+          },
+          input.domain,
+          out.signals,
+        );
+        if (out.finalUrl !== null) {
+          const url = citableUrl(out.finalUrl, apexOf(input.domain));
+          findings.push(
+            finding("site.final_url", out.finalUrl, { url }, nowOf(deps).toISOString()),
+          );
+        }
+        return { findings };
+      }),
+  });
+});
+
+export const enrichToolFactories: ToolFactory[] = [dnsTool, httpTool];

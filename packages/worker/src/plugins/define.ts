@@ -7,7 +7,7 @@ import {
   toolCapability,
 } from "@willy/shared/engine";
 import { z } from "zod";
-import type { FactoryDeps } from "./deps";
+import type { FactoryDeps, ToolFactory } from "./deps";
 
 interface ToolSpec<S extends z.ZodType> {
   name: string;
@@ -62,3 +62,9 @@ export async function quotaOf<T>(tool: string, call: () => Promise<T>): Promise<
     throw err;
   }
 }
+
+/** A factory that makes the tool only when every binary is installed. */
+export const needing =
+  (bins: string[], make: (deps: FactoryDeps) => Tool): ToolFactory =>
+  async (deps) =>
+    (await hasBinaries(deps, bins)) ? make(deps) : null;

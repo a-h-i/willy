@@ -1,11 +1,12 @@
 import { createCooldowns, type Tool } from "@willy/harness";
 import { memoProbe, probeBinary } from "../tools/probe";
 import type { PluginDeps, ToolFactory } from "./deps";
+import { enrichToolFactories } from "./enrich/tools";
 import { sourceToolFactories } from "./sources/tools";
 
 export type { PluginDeps, ToolFactory } from "./deps";
 
-const factories: ToolFactory[] = [...sourceToolFactories];
+const factories: ToolFactory[] = [...sourceToolFactories, ...enrichToolFactories];
 
 /** The tools this worker can run: every factory whose needs are met. */
 export async function willyTools(deps: PluginDeps): Promise<Tool[]> {

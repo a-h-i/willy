@@ -403,9 +403,11 @@ const SEEDED: Record<string, Record<string, unknown>> = {
 
 describe("declarations", () => {
   test("each inputSchema compiles, accepts its seeded config and refuses a wrong input", async () => {
-    const tools = await willyTools({
-      config: loadConfig({ WILLY_API_URL: "http://api.test", WILLY_WORKER_TOKEN: "t" }),
-    });
+    const tools = (
+      await willyTools({
+        config: loadConfig({ WILLY_API_URL: "http://api.test", WILLY_WORKER_TOKEN: "t" }),
+      })
+    ).filter((t) => t.declaration.name.startsWith("source."));
     expect(tools.map((t) => t.declaration.name).sort()).toEqual(Object.keys(SEEDED).sort());
     for (const { declaration } of tools) {
       const compiled = compileJsonSchema(declaration.inputSchema);
