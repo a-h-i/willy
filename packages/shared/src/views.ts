@@ -31,6 +31,12 @@ export const ManualRefusalSchema = z.object({
 });
 export type ManualRefusal = z.infer<typeof ManualRefusalSchema>;
 
+/** A Manual add refused because the Manual pipeline did not finish it in the request, and why. */
+export const ManualPipelineRefusalSchema = z.object({
+  error: z.literal("manual_pipeline"),
+  reason: z.string(),
+});
+
 /** One add on the Manual source: who added which domain, and what came of it. */
 export const ManualAddSchema = z.object({
   id: z.uuid(),

@@ -397,6 +397,18 @@ describe("adding many companies at once", () => {
       "2 valid",
     );
   });
+  test("a batch the Manual pipeline did not finish shows the reason", async () => {
+    const reason = "the Manual pipeline did not finish in the request";
+    const batch = mock(async () => reply(409, { error: "manual_pipeline", reason }));
+    const { form, user } = await openMany(batch);
+
+    await user.type(form.getByLabelText("Domains"), "acme.io");
+    await user.click(form.getByRole("button", { name: "Add 1 company" }));
+    await waitFor(() =>
+      expect(form.getByRole("alert").textContent).toBe(`Could not add the companies: ${reason}.`),
+    );
+  });
+
   test("a CSV with a name column sends its names, until the list is edited", async () => {
     const batch = mock(async () => reply(200, { results: [], duplicates: 0 }));
     const { form, user } = await openMany(batch);

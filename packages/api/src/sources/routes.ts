@@ -3,6 +3,7 @@ import {
   BlocklistSchema,
   CreateSourceSchema,
   ManualBatchResultSchema,
+  ManualPipelineRefusalSchema,
   ManualRefusalSchema,
   SourceViewSchema,
   UpdateSourceSchema,
@@ -42,10 +43,6 @@ const body = <T extends z.ZodType>(schema: T) => ({
   required: true as const,
 });
 const notFound = json("Source not found", ErrorSchema);
-const ManualPipelineRefusalSchema = z.object({
-  error: z.literal("manual_pipeline"),
-  reason: z.string(),
-});
 const manualConflict = json(
   "Only the Manual source takes companies by hand (not_manual), or the Manual pipeline did not finish the add (manual_pipeline)",
   z.union([ErrorSchema, ManualPipelineRefusalSchema]),

@@ -1,4 +1,8 @@
-import { type ManualBatchEntry, ManualBatchResultSchema } from "@willy/shared";
+import {
+  type ManualBatchEntry,
+  ManualBatchResultSchema,
+  ManualPipelineRefusalSchema,
+} from "@willy/shared";
 import {
   AddManualBatchSchema,
   checkManualEntries,
@@ -94,6 +98,12 @@ export function ManualBatchForm({
           param: { id: sourceId },
           json: parsed.data,
         });
+        if (res.status === 409) {
+          const refusal = ManualPipelineRefusalSchema.safeParse(await res.json());
+          if (refusal.success) {
+            return problems.reject(`Could not add the companies: ${refusal.data.reason}.`);
+          }
+        }
         if (!res.ok) return problems.reply(res, "Could not add the companies.");
         const body = ManualBatchResultSchema.safeParse(await res.json());
         if (!body.success) return problems.reject("Could not add the companies.");

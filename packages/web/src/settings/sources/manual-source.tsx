@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import {
   type ManualAdd,
+  ManualPipelineRefusalSchema,
   ManualRefusalSchema,
   type SourceView,
   UpdateSourceSchema,
@@ -149,6 +150,12 @@ export function ManualSourcePanel({
           return issues?.length
             ? problems.issues(issues)
             : problems.reject("Could not add the company.");
+        }
+        if (res.status === 409) {
+          const refusal = ManualPipelineRefusalSchema.safeParse(await res.json());
+          if (refusal.success) {
+            return problems.reject(`Could not add the company: ${refusal.data.reason}.`);
+          }
         }
         if (!res.ok) return problems.reject("Could not add the company.");
         const body = (await res.json()) as { companyId: string };
