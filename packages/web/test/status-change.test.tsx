@@ -33,22 +33,17 @@ const CHARLEY = "6f1c2b0e-1d6a-4a7e-9a55-0d0c2f4b8c03";
 const card = (overrides: Record<string, unknown>) => ({
   domain: "loman.example",
   status: "ready",
-  statusReason: null,
   statusAt: ago(2),
   lastActivityAt: ago(2),
   prospect: true,
   probablyCold: false,
-  score: 70,
-  topService: { slug: "devops", name: "DevOps", fitScore: 86 },
-  breakdown: [],
-  why: null,
   pitched: [],
   latestEntry: null,
   ...overrides,
 });
 
-const biff = card({ companyId: BIFF, name: "Biff Ltd", domain: "biff.example", score: 80 });
-const happy = card({ companyId: HAPPY, name: "Happy Ltd", domain: "happy.example", score: 60 });
+const biff = card({ companyId: BIFF, name: "Biff Ltd", domain: "biff.example" });
+const happy = card({ companyId: HAPPY, name: "Happy Ltd", domain: "happy.example" });
 const charley = card({
   companyId: CHARLEY,
   name: "Charley Ltd",
@@ -164,7 +159,6 @@ const biffLead: MovableLead = {
   name: "Biff Ltd",
   status: "ready",
   prospect: true,
-  topService: null,
   pitched: [],
 };
 
@@ -257,7 +251,7 @@ function setVisibility(state: "visible" | "hidden") {
 async function markBiffContacted() {
   await user.click(within(row("Biff Ltd")).getByRole("button", { name: "Mark contacted" }));
   const dialog = await screen.findByRole("dialog");
-  await within(dialog).findByRole("checkbox", { name: "DevOps" });
+  await user.click(await within(dialog).findByRole("checkbox", { name: "DevOps" }));
   await user.click(within(dialog).getByRole("button", { name: "Mark contacted" }));
 }
 
@@ -269,16 +263,16 @@ async function openMenu(lead: string) {
 }
 
 describe("moving leads", () => {
-  test("Mark contacted opens the dialog with the top service ticked, and it cannot be confirmed with none ticked", async () => {
+  test("Mark contacted opens the dialog with no service ticked, and it cannot be confirmed with none ticked", async () => {
     renderBoard(fakeClient().client);
     await screen.findByText("Biff Ltd");
     await user.click(within(row("Biff Ltd")).getByRole("button", { name: "Mark contacted" }));
     const dialog = await screen.findByRole("dialog", { name: "Mark Biff Ltd contacted" });
     const devops = await within(dialog).findByRole("checkbox", { name: "DevOps" });
-    expect((devops as HTMLInputElement).checked).toBe(true);
-    const other = within(dialog).getByRole("checkbox", { name: "Data sovereignty" });
-    expect((other as HTMLInputElement).checked).toBe(false);
+    expect((devops as HTMLInputElement).checked).toBe(false);
     const confirm = within(dialog).getByRole("button", { name: "Mark contacted" });
+    expect((confirm as HTMLButtonElement).disabled).toBe(true);
+    await user.click(devops);
     expect((confirm as HTMLButtonElement).disabled).toBe(false);
     await user.click(devops);
     expect((confirm as HTMLButtonElement).disabled).toBe(true);
@@ -678,7 +672,6 @@ describe("moving leads", () => {
       name: "Linda Ltd",
       status: "won",
       prospect: false,
-      topService: null,
       pitched: [],
     };
     const linda = card({ ...lindaLead });

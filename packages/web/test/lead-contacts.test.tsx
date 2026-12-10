@@ -26,7 +26,6 @@ const contact = (overrides: Record<string, unknown> = {}) => ({
   emailSource: null,
   knownPersonally: false,
   urls: [contactUrl()],
-  matchedProfiles: [],
   proposedFor: [],
   updatedAt: AT,
   ...overrides,
@@ -87,7 +86,6 @@ describe("the contacts card", () => {
       email: "willy@loman.example",
       emailSource: "user",
       roleKinds: ["technical", "founder"],
-      matchedProfiles: [{ id: crypto.randomUUID(), name: "Seed SaaS" }],
       urls: [
         contactUrl({
           sources: [
@@ -107,7 +105,6 @@ describe("the contacts card", () => {
     expect(c.getByText("Technical")).toBeTruthy();
     expect(c.getByText("Founder")).toBeTruthy();
     expect(c.getByText(/willy@loman\.example/)).toBeTruthy();
-    expect(c.getByText("Seed SaaS")).toBeTruthy();
     expect(c.getByRole("link", { name: SITE })).toBeTruthy();
     expect(c.getByText("Leader signal · 20 Nov")).toBeTruthy();
     expect(c.getByText("Linda Loman · 25 Nov")).toBeTruthy();

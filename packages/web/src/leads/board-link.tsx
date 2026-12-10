@@ -7,7 +7,6 @@ let remembered: LeadsSearch = {};
 /** Keeps the Leads page's filters for the links back to it. */
 export function rememberBoardSearch(search: LeadsSearch) {
   remembered = {
-    ...(search.services?.length ? { services: search.services } : {}),
     ...(search.sources?.length ? { sources: search.sources } : {}),
   };
 }

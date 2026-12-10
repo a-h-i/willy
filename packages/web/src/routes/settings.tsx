@@ -2,7 +2,6 @@ import { getRouteApi, useBlocker } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import { useLiveSettings } from "../live/apply";
 import { AccountSection } from "../settings/account";
-import { IndustriesSection } from "../settings/industries/industries-section";
 import { RankingSection } from "../settings/ranking/ranking-section";
 import { SourcesSection } from "../settings/sources/sources-section";
 import { TeamSection } from "../settings/team";
@@ -45,13 +44,8 @@ export function SettingsScreen() {
             content: <SourcesSection onUnsavedChange={setUnsaved} />,
           },
           {
-            value: "industries",
-            label: "Industries",
-            content: <IndustriesSection onUnsavedChange={setUnsaved} />,
-          },
-          {
-            value: "ranking",
-            label: "Ranking and LLM",
+            value: "leads",
+            label: "Leads",
             content: <RankingSection onUnsavedChange={setUnsaved} />,
           },
           {

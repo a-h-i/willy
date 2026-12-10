@@ -1,9 +1,7 @@
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { DEFAULT_INSIGHTS_PERIOD, type InsightsPeriod, InsightsPeriodSchema } from "@willy/shared";
-import { useEffect } from "react";
 import { parseInsightsSearch } from "../insights/search";
 import { ServicesCard } from "../insights/services";
-import { SignalsCard } from "../insights/signals";
 import { SourcesCard } from "../insights/sources";
 import { useInsights } from "../insights/use-insights";
 import { InlineSelect } from "../ui/field";
@@ -21,17 +19,6 @@ export function InsightsScreen() {
   const navigate = useNavigate();
   const period = search.period ?? DEFAULT_INSIGHTS_PERIOD;
   const insights = useInsights(period);
-  const options = insights.data?.services.rows.map((r) => ({ slug: r.slug, name: r.name }));
-  const service = options?.some((o) => o.slug === search.service) ? search.service : undefined;
-  const stale = options !== undefined && search.service !== undefined && service === undefined;
-  useEffect(() => {
-    if (stale)
-      void navigate({
-        to: "/insights",
-        replace: true,
-        search: (prev) => ({ ...prev, service: undefined }),
-      });
-  }, [stale, navigate]);
   return (
     <div className="flex flex-col gap-8">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
@@ -64,14 +51,6 @@ export function InsightsScreen() {
         <>
           <SourcesCard rows={insights.data.sources} />
           <ServicesCard section={insights.data.services} />
-          <SignalsCard
-            period={period}
-            service={service}
-            options={options ?? []}
-            onService={(slug) =>
-              void navigate({ to: "/insights", search: (prev) => ({ ...prev, service: slug }) })
-            }
-          />
         </>
       )}
     </div>

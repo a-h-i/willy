@@ -27,7 +27,6 @@ const SETTINGS_KEYS: QueryKey[] = [
   ["sources"],
   ["whoWeAre"],
   ["profiles"],
-  ["industries"],
 ];
 
 interface Target {
@@ -45,10 +44,6 @@ function targetOf(subject: string): Target | null {
   const issues = /^willy\.issues\.(open|resolved)$/.exec(subject);
   if (issues) return { kind: "issues", key: ["issues", issues[1]] };
   switch (subject) {
-    case LIVE.queue:
-      return { kind: "queue", key: ["pipelines", "queue"] };
-    case LIVE.pipelines:
-      return { kind: "pipelines", key: ["pipelines"] };
     case LIVE.workers:
       return { kind: "workers", key: ["workers"] };
     case LIVE.sources:

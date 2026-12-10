@@ -1,37 +1,17 @@
-import { formatCount, type LeadDetail, type Region } from "@willy/shared";
+import type { LeadDetail } from "@willy/shared";
 import { shortDate } from "../format";
 import { ClampedText } from "../ui/clamped-text";
 import { ExternalLink } from "../ui/external-link";
 import { FolderCard } from "../ui/folder-card";
-import { IndustrySection } from "./industry-chips";
-
-const REGION_WORDS: Record<Region, string> = {
-  europe: "Europe",
-  us_canada: "US and Canada",
-  remote: "Remote",
-  other: "Other",
-};
-
-const countryNames = new Intl.DisplayNames(["en"], { type: "region" });
-const countryWord = (code: string) => countryNames.of(code) ?? code;
 
 type Row = { label: string; value: string; mono?: boolean; href?: string };
 
 function rowsOf(lead: LeadDetail): Row[] {
   const { company } = lead;
-  const { facts } = lead;
   const names = [...new Set(company.sources.map((s) => s.name))];
   const rows: (Row | false)[] = [
     { label: "Company", value: company.name },
     { label: "Website", value: company.domain, mono: true, href: `https://${company.domain}` },
-    facts.region !== undefined && { label: "Region", value: REGION_WORDS[facts.region] },
-    facts.teamSize !== undefined && {
-      label: "Size",
-      value: `${formatCount(facts.teamSize)} people`,
-    },
-    facts.hqCountry !== undefined && { label: "Headquarters", value: countryWord(facts.hqCountry) },
-    facts.foundedYear !== undefined && { label: "Founded", value: String(facts.foundedYear) },
-    facts.isHiring !== undefined && { label: "Hiring", value: facts.isHiring ? "Yes" : "No" },
     names.length > 0 && {
       label: "Found in",
       value: `${names.join(", ")} · ${shortDate(company.firstSeenAt)}`,
@@ -40,7 +20,7 @@ function rowsOf(lead: LeadDetail): Row[] {
   return rows.filter((r) => r !== false);
 }
 
-/** What the sources know about the company, toned by the lead's status; unknown facts have no row. */
+/** What the sources know about the company, toned by the lead's status. */
 export function DetailsCard({ lead }: { lead: LeadDetail }) {
   return (
     <FolderCard tab="Details" tone={lead.status}>
@@ -64,7 +44,6 @@ export function DetailsCard({ lead }: { lead: LeadDetail }) {
           </div>
         ))}
       </dl>
-      <IndustrySection industries={lead.industries} />
     </FolderCard>
   );
 }

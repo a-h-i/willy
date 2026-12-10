@@ -231,7 +231,7 @@ export function ServicesSection({
       {activatingService && (
         <ConfirmDialog
           title="Activate this service?"
-          description="Its name, pitch, target signals and disqualifiers can no longer be changed, and it can no longer be deleted. Leads that pass its rules get a fit."
+          description="Its name, pitch, target signals and disqualifiers can no longer be changed, and it can no longer be deleted."
           confirmLabel="Activate"
           open
           onOpenChange={(open) => {
@@ -243,7 +243,7 @@ export function ServicesSection({
       {deleting && (
         <ConfirmDialog
           title={`Delete ${deleting.name}?`}
-          description="Its rules and fits go with it."
+          description="This cannot be undone."
           confirmLabel="Delete service"
           danger
           open

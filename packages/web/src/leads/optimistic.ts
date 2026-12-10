@@ -40,11 +40,8 @@ const withoutCard = (data: InfiniteData<LeadCardPage>, companyId: string) => ({
   pages: data.pages.map((p) => ({ ...p, items: p.items.filter((c) => c.companyId !== companyId) })),
 });
 
-function insert(list: ListName, items: LeadCard[], moved: LeadCard): LeadCard[] {
-  if (list !== "ready") return [moved, ...items];
-  const score = moved.score ?? -1;
-  const at = items.findIndex((c) => (c.score ?? -1) < score);
-  return at === -1 ? [...items, moved] : [...items.slice(0, at), moved, ...items.slice(at)];
+function insert(items: LeadCard[], moved: LeadCard): LeadCard[] {
+  return [moved, ...items];
 }
 
 /** The card with `companyId` in any of the lists, if cached. */
@@ -81,7 +78,7 @@ export function moveCard(
     const [first, ...rest] = stripped.pages;
     next[name] =
       name === target && first
-        ? { ...stripped, pages: [{ ...first, items: insert(name, first.items, moved) }, ...rest] }
+        ? { ...stripped, pages: [{ ...first, items: insert(first.items, moved) }, ...rest] }
         : stripped;
   }
   return next;

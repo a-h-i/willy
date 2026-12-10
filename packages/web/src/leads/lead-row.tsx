@@ -2,16 +2,13 @@ import { Link } from "@tanstack/react-router";
 import type { LeadCard } from "@willy/shared";
 import { motion } from "motion/react";
 import { Button, buttonClass } from "../ui/button";
-import { NotResearchedTag, ProbablyColdFlag } from "../ui/flag";
-import { ServicePill } from "../ui/service-pill";
+import { ProbablyColdFlag } from "../ui/flag";
 import { cardDragListeners, DragHandle, useLeadDrag } from "./board-dnd";
-import { BreakdownPopover } from "./breakdown-popover";
 import { FoundIn } from "./found-in";
 import { useStatusChange } from "./status-change";
 
-/** A ready lead: name, service with its fit score, the cited why, the score breakdown and its moves. */
+/** A ready lead: name, domain, where it was found and its moves. */
 export function LeadRow({ lead, isNew }: { lead: LeadCard; isNew: boolean }) {
-  const { why, topService } = lead;
   const { requestMove } = useStatusChange();
   const drag = useLeadDrag(lead);
   return (
@@ -34,7 +31,6 @@ export function LeadRow({ lead, isNew }: { lead: LeadCard; isNew: boolean }) {
           </Link>
           <span className="font-mono text-evidence text-ink-muted">{lead.domain}</span>
           <FoundIn lead={lead} />
-          {topService && <ServicePill name={topService.name} score={topService.fitScore} />}
           {isNew && (
             <span className="inline-flex items-center gap-1 text-caption font-semibold text-accent">
               <span aria-hidden className="size-2 rounded-pill bg-accent" />
@@ -42,27 +38,8 @@ export function LeadRow({ lead, isNew }: { lead: LeadCard; isNew: boolean }) {
             </span>
           )}
           {lead.probablyCold && <ProbablyColdFlag />}
-          {lead.notResearched && <NotResearchedTag />}
         </div>
-        {why && (
-          <p className="m-0 mt-1 truncate text-ink-muted">
-            <q className="text-ink">{why.text}</q>
-            {why.label && why.key ? (
-              <Link
-                to="/leads/$id"
-                params={{ id: lead.companyId }}
-                search={{ cite: why.key }}
-                className="ml-1 font-mono text-caption font-medium text-status-replied no-underline hover:underline"
-              >
-                {`[${why.label}]`}
-              </Link>
-            ) : (
-              why.uncited && <span className="ml-2 text-caption">uncited</span>
-            )}
-          </p>
-        )}
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <BreakdownPopover score={lead.score} factors={lead.breakdown} />
           <Button
             variant="pill"
             size="sm"

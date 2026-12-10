@@ -2,7 +2,7 @@ import { describe, expect, mock, test } from "bun:test";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { days, percent, points } from "../src/insights/format";
+import { days, percent } from "../src/insights/format";
 import { routeTree } from "../src/router";
 import { renderWithClient, reply, signedIn } from "./helpers";
 import { insights, median, sourceRow } from "./insights-fixtures";
@@ -117,14 +117,6 @@ describe("format edges", () => {
     expect(days(2.1)).toBe("2.1 d");
     expect(days(34)).toBe("34 d");
     expect(days(null)).toBe("—");
-  });
-
-  test("points take sign and tone from the rounded value", () => {
-    expect(points(-0.4)).toEqual({ text: "0 pts", tone: "flat" });
-    expect(points(-1)).toEqual({ text: "−1 pt", tone: "down" });
-    expect(points(1)).toEqual({ text: "+1 pt", tone: "up" });
-    expect(points(9.2)).toEqual({ text: "+9 pts", tone: "up" });
-    expect(points(null)).toEqual({ text: "—", tone: "flat" });
   });
 
   test("a percent rounds, and a zero base is a dash", () => {

@@ -23,10 +23,7 @@ export const UNDO_MS = 6000;
 /** How long a confirmed move stays shown over reads cached before it. */
 const CONFIRMED_SHOWN_MS = 5 * 60_000;
 
-export type MovableLead = Pick<
-  LeadCard,
-  "companyId" | "name" | "status" | "prospect" | "topService" | "pitched"
->;
+export type MovableLead = Pick<LeadCard, "companyId" | "name" | "status" | "prospect" | "pitched">;
 
 interface StatusChange {
   requestMove(lead: MovableLead, to: UserStatus): void;

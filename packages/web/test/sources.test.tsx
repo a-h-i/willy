@@ -32,7 +32,6 @@ const source = (overrides: Record<string, unknown> = {}) => ({
   enabled: false,
   weight: 0.7,
   lastRun: null,
-  pendingRun: null,
   ...overrides,
 });
 
@@ -54,12 +53,6 @@ function renderInRouter(ui: ReactElement, fake: object) {
   return renderWithClient(<RouterProvider router={router} />, fake);
 }
 
-const RANKING = {
-  regions: { europe: 1, us_canada: 1, remote: 1, other: 1, unknown: 1 },
-  teamSize: { "1-10": 1, "11-50": 1, "51-200": 1, "201+": 1, unknown: 1 },
-  qualifyCutoff: 50,
-};
-
 function fakeSources(list: () => unknown[], overrides: Record<string, unknown> = {}) {
   return {
     sources: {
@@ -68,7 +61,6 @@ function fakeSources(list: () => unknown[], overrides: Record<string, unknown> =
       ":id": {
         $put: mock(async () => reply(200, {})),
         $delete: mock(async () => reply(204)),
-        run: { $post: mock(async () => reply(202, { jobId: ID })) },
       },
     },
     settings: {
@@ -76,22 +68,7 @@ function fakeSources(list: () => unknown[], overrides: Record<string, unknown> =
         $get: mock(async () => reply(200, { domains: ["spam.io"] })),
         $put: mock(async () => reply(200, { domains: [] })),
       },
-      ranking: { $get: mock(async () => reply(200, RANKING)) },
-      llm: {
-        $get: mock(async () =>
-          reply(200, {
-            fit: { provider: "ollama", model: "qwen3:32b", fragment: "" },
-            facts: { provider: "ollama", model: "qwen3:32b" },
-          }),
-        ),
-        status: {
-          $get: mock(async () =>
-            reply(200, { fit: { model: "qwen3:32b", queuedFits: 0, offeredBy: 1 } }),
-          ),
-        },
-      },
     },
-    signals: { "flag-counts": { $get: mock(async () => reply(200, {})) } },
     ...overrides,
   };
 }
@@ -175,68 +152,6 @@ describe("sources section", () => {
         resolver: "europeanremote",
       },
     });
-  });
-
-  test("run now shows Queued from the refreshed list", async () => {
-    let pendingRun: unknown = null;
-    const fake = fakeSources(() => [source({ pendingRun })]);
-    fake.sources[":id"].run.$post = mock(async () => {
-      pendingRun = { state: "queued", since: new Date().toISOString() };
-      return reply(202, { jobId: ID });
-    });
-    renderWithClient(<SourcesSection />, fake);
-    const user = userEvent.setup();
-
-    await user.click(
-      (await rowOf("YC directory")).getByRole("button", { name: "Run YC directory now" }),
-    );
-
-    expect(await screen.findByText("Queued")).toBeTruthy();
-    expect(fake.sources[":id"].run.$post).toHaveBeenCalledWith({ param: { id: ID } });
-  });
-
-  test("a queued source shows Queued on a fresh render", async () => {
-    const since = new Date().toISOString();
-    renderWithClient(
-      <SourcesSection />,
-      fakeSources(() => [source({ pendingRun: { state: "queued", since } })]),
-    );
-
-    expect(await screen.findByText("Queued")).toBeTruthy();
-  });
-
-  test("a running source shows Running", async () => {
-    const since = new Date(Date.now() - 3 * 60_000).toISOString();
-    renderWithClient(
-      <SourcesSection />,
-      fakeSources(() => [source({ pendingRun: { state: "running", since } })]),
-    );
-
-    expect(await screen.findByText("Running")).toBeTruthy();
-  });
-
-  test("last run shows top drop reasons", async () => {
-    const startedAt = new Date(Date.now() - 2 * 3_600_000).toISOString();
-    const fake = fakeSources(() => [
-      source({
-        lastRun: {
-          startedAt,
-          finishedAt: startedAt,
-          found: 40,
-          dropped: 20,
-          created: 15,
-          merged: 5,
-          dropReasons: { too_big: 9, inactive: 6, region: 3, tiny: 1 },
-        },
-      }),
-    ]);
-    renderWithClient(<SourcesSection />, fake);
-
-    const text = (await screen.findByText(/found 40/)).textContent ?? "";
-    expect(text).toContain("2h ago");
-    expect(text).toContain("dropped 20 (too_big ×9, inactive ×6, region ×3)");
-    expect(text).not.toContain("tiny");
-    expect(text).toContain("new 15 / merged 5");
   });
 
   test("edit panel saves hours as minutes and an empty team size as no limit", async () => {
@@ -546,14 +461,14 @@ describe("sources section", () => {
 
   test("a request that throws shows the unreachable message", async () => {
     const fake = fakeSources(() => [source()]);
-    fake.sources[":id"].run.$post = mock(async () => {
+    fake.sources[":id"].$put = mock(async () => {
       throw new Error("network");
     });
     renderWithClient(<SourcesSection />, fake);
     const user = userEvent.setup();
 
     await user.click(
-      (await rowOf("YC directory")).getByRole("button", { name: "Run YC directory now" }),
+      (await rowOf("YC directory")).getByRole("switch", { name: "Enabled YC directory" }),
     );
 
     expect(await screen.findByText("Could not reach the API.")).toBeTruthy();
@@ -754,10 +669,11 @@ describe("sources section", () => {
     const row = await rowOf("YC directory");
     expect(row.getByText("yc")).toBeTruthy();
     expect(row.getByText("every 24 h")).toBeTruthy();
-    expect(row.getByText("never")).toBeTruthy();
+    expect(row.getByText("weight 0.7")).toBeTruthy();
+    expect(row.queryByRole("button", { name: /^Run / })).toBeNull();
   });
 
-  test("the Manual source row has no switch, Run now or Delete", async () => {
+  test("the Manual source row has no switch or Delete", async () => {
     const fake = fakeSources(() => [MANUAL]);
     renderWithClient(<SourcesSection />, fake);
 
@@ -765,7 +681,6 @@ describe("sources section", () => {
     expect(row.getByText("manual")).toBeTruthy();
     expect(row.queryByText(/^every /)).toBeNull();
     expect(screen.queryByLabelText("Enabled Manual")).toBeNull();
-    expect(screen.queryByLabelText("Run Manual now")).toBeNull();
     expect(screen.queryByLabelText("Delete Manual")).toBeNull();
   });
 

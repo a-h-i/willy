@@ -45,7 +45,7 @@ export function listOfCard(card: LeadCard, include: OlderInclude[]): BoardList |
     case "do_not_contact":
       return include.includes("disqualified") ? "older" : null;
     case "new":
-      return include.includes(card.statusReason ? "rejections" : "fitting") ? "older" : null;
+      return include.includes("fitting") ? "older" : null;
     default:
       return null;
   }
@@ -55,7 +55,6 @@ interface Scope {
   list: BoardList;
   q: string;
   include: OlderInclude[];
-  services: string[];
   sources: string[];
 }
 
@@ -64,12 +63,11 @@ function scopeOf(key: QueryKey): Scope | null {
   const base = {
     q,
     include: [] as OlderInclude[],
-    services: [] as string[],
     sources: [] as string[],
   };
   if (list === "ready") {
     const filter = extra as ReadyFilter;
-    return { ...base, list, services: filter.services, sources: filter.sources };
+    return { ...base, list, sources: filter.sources };
   }
   if (list === "older") return { ...base, list, include: extra as OlderInclude[] };
   if (list === "contacted" || list === "inTalks") return { ...base, list };
@@ -97,18 +95,12 @@ function replaceCards(data: Pages, changed: Map<string, LeadCard>): Pages {
 /** Whether the card's place in `scope`'s list is unchanged, so the loaded copy can simply be replaced. */
 function staysPut(scope: Scope, have: LeadCard, card: LeadCard): boolean {
   if (listOfCard(card, scope.include) !== scope.list) return false;
-  if (compareBoardKeys(boardKeyOf(scope.list, have), boardKeyOf(scope.list, card)) !== 0) {
-    return false;
-  }
-  return scope.services.length === 0 || have.topService?.slug === card.topService?.slug;
+  return compareBoardKeys(boardKeyOf(scope.list, have), boardKeyOf(scope.list, card)) === 0;
 }
 
 /** Whether an absent card could belong to a page the list has not loaded, or to its loaded ones. */
 function worthRefetching(scope: Scope, data: Pages, card: LeadCard): boolean {
   if (listOfCard(card, scope.include) !== scope.list) return false;
-  if (scope.services.length > 0 && !scope.services.includes(card.topService?.slug ?? "")) {
-    return false;
-  }
   const narrowed = scope.q !== "" || scope.sources.length > 0;
   const last = items(data).at(-1);
   if (last) {

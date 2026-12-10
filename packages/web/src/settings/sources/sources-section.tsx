@@ -1,9 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { LIVE, type SourceView } from "@willy/shared";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { guarded, unwrap } from "../../api";
 import { useClient } from "../../client-context";
-import { relativeTime } from "../../format";
 import { useLiveApply } from "../../live/apply";
 import { rememberAsOf } from "../../live/as-of";
 import { Button } from "../../ui/button";
@@ -19,27 +18,6 @@ import { Blocklist } from "./blocklist";
 import { ManualSourcePanel } from "./manual-source";
 import { hours, SourceForm } from "./source-form";
 
-const TICK_MS = 5000;
-
-function LastRun({ run, now }: { run: SourceView["lastRun"]; now: number }) {
-  if (!run) return <>never</>;
-  const reasons = Object.entries(run.dropReasons)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 3)
-    .map(([reason, count]) => `${reason} ×${count}`);
-  return (
-    <>
-      {relativeTime(run.startedAt, now)}: found {run.found} / dropped {run.dropped}
-      {reasons.length > 0 && ` (${reasons.join(", ")})`} / new {run.created} / merged {run.merged}
-    </>
-  );
-}
-
-function pendingText(run: SourceView["pendingRun"]) {
-  if (!run) return "";
-  return run.state === "queued" ? "Queued" : "Running";
-}
-
 /** The sources list with its add dialog, then the domain blocklist. */
 export function SourcesSection({ onUnsavedChange }: { onUnsavedChange?: UnsavedReporter } = {}) {
   const client = useClient();
@@ -49,11 +27,6 @@ export function SourcesSection({ onUnsavedChange }: { onUnsavedChange?: UnsavedR
   const [confirming, setConfirming] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), TICK_MS);
-    return () => clearInterval(timer);
-  }, []);
 
   const sources = useQuery({
     queryKey: ["sources"],
@@ -73,14 +46,6 @@ export function SourcesSection({ onUnsavedChange }: { onUnsavedChange?: UnsavedR
       setActionError(null);
       const res = await client.sources[":id"].$put({ param: { id: s.id }, json: { enabled } });
       if (!res.ok) return setActionError(`Could not update ${s.name}.`);
-      await refresh();
-    }, setActionError);
-
-  const runNow = (s: SourceView) =>
-    guarded(async () => {
-      setActionError(null);
-      const res = await client.sources[":id"].run.$post({ param: { id: s.id } });
-      if (!res.ok) return setActionError(`Could not queue ${s.name}.`);
       await refresh();
     }, setActionError);
 
@@ -135,13 +100,7 @@ export function SourcesSection({ onUnsavedChange }: { onUnsavedChange?: UnsavedR
                 s.kind,
                 ...(s.kind === "manual" ? [] : [`every ${hours(s.intervalMinutes)} h`]),
                 `weight ${s.weight}`,
-                <LastRun key="last" run={s.lastRun} now={now} />,
               ]}
-              chips={
-                <span role="status" className="text-caption text-ink-muted">
-                  {pendingText(s.pendingRun)}
-                </span>
-              }
               toggleLabel={s.kind === "manual" ? "Open" : undefined}
               open={editingId === s.id}
               onOpenChange={(open) => setEditingId(open ? s.id : null)}
@@ -154,9 +113,6 @@ export function SourcesSection({ onUnsavedChange }: { onUnsavedChange?: UnsavedR
                       checked={s.enabled}
                       onCheckedChange={(enabled) => toggle(s, enabled)}
                     />
-                    <Button size="sm" aria-label={`Run ${s.name} now`} onClick={() => runNow(s)}>
-                      Run now
-                    </Button>
                     {s.kind === "list" && (
                       <Button
                         size="sm"

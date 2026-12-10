@@ -1,5 +1,5 @@
 import type { SlotView } from "@willy/shared";
-import { ROLE_LABELS, twoDecimals } from "../../format";
+import { ROLE_LABELS } from "../../format";
 
 export const slotKey = (s: SlotView) => `${s.service.slug}:${s.roleKind}`;
 
@@ -8,15 +8,11 @@ const STATE_LABELS = { missing: "Missing", current: "Current", outdated: "Outdat
 const stateLabel = (s: SlotView, suggested: boolean) =>
   suggested ? STATE_LABELS[s.state] : "No longer suggested";
 
-/** Services in passing order, best fit first, each with its slots in the order given. */
+/** Services in the order their first slot comes, each with its slots in the order given. */
 function groupByService(slots: SlotView[]) {
   const groups = new Map<string, SlotView[]>();
   for (const s of slots) groups.set(s.service.slug, [...(groups.get(s.service.slug) ?? []), s]);
-  return [...groups.values()].sort(
-    (a, b) =>
-      Number(b[0]?.service.passing) - Number(a[0]?.service.passing) ||
-      (b[0]?.service.fitScore ?? -1) - (a[0]?.service.fitScore ?? -1),
-  );
+  return [...groups.values()];
 }
 
 function Group({
@@ -38,17 +34,7 @@ function Group({
         const { service } = group[0] as SlotView;
         return (
           <li key={service.slug} className="flex flex-col gap-1">
-            <h4 className="m-0 text-label text-ink">
-              {service.name}
-              {service.fitScore !== null && (
-                <span className="ml-2 font-mono text-caption text-ink-muted">
-                  fit {twoDecimals(service.fitScore)}
-                </span>
-              )}
-              {!service.passing && (
-                <span className="ml-2 text-caption text-ink-muted">not passing</span>
-              )}
-            </h4>
+            <h4 className="m-0 text-label text-ink">{service.name}</h4>
             <ul className="m-0 flex list-none flex-col gap-1 p-0">
               {group.map((s) => {
                 const label = stateLabel(s, suggested);

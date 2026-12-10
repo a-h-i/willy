@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useBlocker, useParams, useSearch } from "@tanstack/react-router";
+import { useBlocker, useParams } from "@tanstack/react-router";
 import { type LeadDetail, LIVE } from "@willy/shared";
 import { useMemo, useRef, useState } from "react";
 import { useClient } from "../client-context";
@@ -8,31 +8,29 @@ import { ContactsCard } from "../lead/contacts/contacts-card";
 import { DetailsCard } from "../lead/details-card";
 import { DraftsCard } from "../lead/drafts/drafts-card";
 import { EntryLog } from "../lead/entry-log";
-import { Evidence } from "../lead/evidence";
 import { LeadHeader } from "../lead/header";
 import { LifecycleBar } from "../lead/lifecycle-bar";
 import { nextStates } from "../lead/next-states";
 import { QuickEntry } from "../lead/quick-entry";
-import { SignalsAndLinks } from "../lead/signals";
 import { BoardLink } from "../leads/board-link";
 import { overlayLead } from "../leads/optimistic";
 import { useStatusChange } from "../leads/status-change";
 import { useLiveApply } from "../live/apply";
 import { rememberAsOf } from "../live/as-of";
 import { useLive } from "../live/provider";
+import { BeingRebuilt } from "../ui/being-rebuilt";
 import { buttonClass } from "../ui/button";
 import { Card } from "../ui/card";
 import { ConfirmDialog } from "../ui/confirm-dialog";
+import { Section } from "../ui/section";
 
 function LeadView({ id }: { id: string }) {
   const client = useClient();
   const queryClient = useQueryClient();
   const live = useLive().state === "live";
   const { pending, sending, moves } = useStatusChange();
-  const { cite } = useSearch({ strict: false });
   const [unsavedContacts, setUnsavedContacts] = useState(false);
   const [unsavedDraft, setUnsavedDraft] = useState(false);
-  const [showFit, setShowFit] = useState<{ slug: string; n: number } | undefined>();
   const unsaved = unsavedContacts || unsavedDraft;
   const leaving = useRef(false);
   const blocker = useBlocker({
@@ -87,14 +85,14 @@ function LeadView({ id }: { id: string }) {
       </div>
       <div className="flex flex-wrap items-start gap-6">
         <div className="flex min-w-0 flex-[999_1_600px] flex-col gap-6">
-          <Evidence lead={data} cite={cite} showFit={showFit} />
-          <SignalsAndLinks company={data.company} />
+          <Section title="Fit evaluation">
+            <BeingRebuilt hint="Fit evaluation returns with the new engine." />
+          </Section>
         </div>
         <div className="flex min-w-0 flex-[1_1_360px] flex-col gap-6">
           <DraftsCard
             companyId={id}
             domain={data.company.domain}
-            onShowFit={(slug) => setShowFit({ slug, n: (showFit?.n ?? 0) + 1 })}
             onUnsavedChange={setUnsavedDraft}
           />
         </div>

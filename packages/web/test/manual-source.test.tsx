@@ -39,7 +39,6 @@ const manual = (recentAdds: ManualAdd[] = []): ManualView => ({
   enabled: true,
   weight: 1,
   lastRun: null,
-  pendingRun: null,
   recentAdds,
 });
 

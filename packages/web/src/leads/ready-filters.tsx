@@ -1,22 +1,13 @@
 import * as RadixMenu from "@radix-ui/react-dropdown-menu";
 import { useQuery } from "@tanstack/react-query";
-import type { Service, SourceView } from "@willy/shared";
-import { Check, Database, Funnel, type LucideIcon } from "lucide-react";
+import type { SourceView } from "@willy/shared";
+import { Check, Database, type LucideIcon } from "lucide-react";
 import { unwrap } from "../api";
 import { useClient } from "../client-context";
 import { Button } from "../ui/button";
 
 const ITEM =
   "flex h-8 cursor-pointer items-center gap-2 rounded-sm px-3 text-label outline-none data-[highlighted]:bg-raised";
-
-function useActiveServices() {
-  const client = useClient();
-  return useQuery({
-    queryKey: ["services"],
-    queryFn: async () => unwrap<Service[]>(await client.services.$get()),
-    select: (all) => all.filter((s) => s.active).map((s) => ({ value: s.slug, name: s.name })),
-  });
-}
 
 function useSources() {
   const client = useClient();
@@ -30,12 +21,6 @@ function useSources() {
 interface Option {
   value: string;
   name: string;
-}
-
-/** An icon button opening a menu of the active services; `selected` holds their slugs, empty for all. */
-export function ServiceFilter(props: FilterProps) {
-  const { data = [] } = useActiveServices();
-  return <FilterMenu {...props} options={data} icon={Funnel} noun="service" all="All services" />;
 }
 
 /** An icon button opening a menu of the sources; `selected` holds their ids, empty for all. */

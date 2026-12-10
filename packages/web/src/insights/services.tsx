@@ -4,7 +4,6 @@ import { EmptyState } from "../ui/empty-state";
 import { Section } from "../ui/section";
 import { Tooltip } from "../ui/tooltip";
 import { CountCell, MedianCell, RateCell } from "./cells";
-import { FitBands } from "./fit-bands";
 import { tooFew } from "./format";
 import { Cell, InsightsRow, InsightsTable, NameCell, useLow } from "./table";
 
@@ -18,7 +17,6 @@ const HEAD = [
   "lost",
   "win rate",
   "to close",
-  "by fit",
 ];
 
 function ReadyCell({ value }: { value: number }) {
@@ -66,12 +64,11 @@ function UnlistedRow({ won }: { won: number }) {
       <DashCell />
       <DashCell />
       <DashCell />
-      <DashCell />
     </InsightsRow>
   );
 }
 
-/** Every service's funnel from contact to close, its win rate, time to close and wins by fit score. */
+/** Every service's funnel from contact to close, its win rate and time to close. */
 export function ServicesCard({ section }: { section: ServicesSection }) {
   const noContact =
     section.unlistedWon === 0 && section.rows.every((r) => r.contacted === 0 && r.won === 0);
@@ -104,17 +101,14 @@ export function ServicesCard({ section }: { section: ServicesSection }) {
                   <CountCell value={r.lost} />
                   <RateCell n={r.wonPitched} of={r.contacted} />
                   <MedianCell median={r.toClose} note={`· ${r.toClose.of} closed`} />
-                  <Cell>
-                    <FitBands bands={r.fitBands} />
-                  </Cell>
                 </InsightsRow>
               );
             })}
             {section.unlistedWon > 0 && <UnlistedRow won={section.unlistedWon} />}
           </InsightsTable>
           <p className="m-0 text-caption text-ink-muted">
-            Score bands: under 60 · 60–79 · 80+. Replies and losses: services pitched at the latest
-            contact; wins: services picked at won. Ready: became ready in the period.
+            Replies and losses: services pitched at the latest contact; wins: services picked at
+            won. Ready: became ready in the period.
           </p>
         </>
       )}

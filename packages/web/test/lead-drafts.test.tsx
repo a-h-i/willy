@@ -18,8 +18,6 @@ const contact = (id: string, name: string, roleKinds: string[]) => ({
   emailSource: null,
   knownPersonally: false,
   urls: [],
-  matchedProfiles: [],
-  proposedFor: [],
   updatedAt: AT,
 });
 
@@ -43,7 +41,6 @@ const draft = (overrides: Record<string, unknown> = {}) => ({
   author: AUTHOR,
   via: "Claude Code",
   model: null,
-  fit: { id: crypto.randomUUID(), score: 72, at: "2026-11-18T10:00:00.000Z" },
   createdAt: AT,
   supersededAt: null,
   basedOnId: null,
@@ -51,7 +48,7 @@ const draft = (overrides: Record<string, unknown> = {}) => ({
 });
 
 const slot = (overrides: Record<string, unknown> = {}) => ({
-  service: { slug: "devops", name: "DevOps", fitScore: 80, passing: true },
+  service: { slug: "devops", name: "DevOps", fitScore: null },
   roleKind: "technical",
   addressee: { id: WILLY, name: "Willy Loman" },
   state: "missing",
@@ -102,11 +99,11 @@ function withDrafts(
 const card = async () => within(await screen.findByRole("region", { name: "Drafts" }));
 
 describe("the drafts card", () => {
-  test("the picker lists passing services first and each role with its addressee", async () => {
+  test("the picker groups the slots by service and lists each role with its addressee", async () => {
     const { fake } = withDrafts(
       slotsOf([
         slot({
-          service: { slug: "web", name: "Web performance", fitScore: 60, passing: true },
+          service: { slug: "web", name: "Web performance", fitScore: null },
           roleKind: "sales",
           addressee: { id: BIFF, name: "Biff Loman" },
         }),
@@ -125,43 +122,14 @@ describe("the drafts card", () => {
     const picker = await c.findByRole("navigation", { name: "Draft slots" });
     const buttons = within(picker).getAllByRole("button");
     expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual([
+      "Web performance: Sales, Biff Loman, Missing",
       "DevOps: Technical, Willy Loman, Missing",
       "DevOps: Founder, Biff Loman, Current",
-      "Web performance: Sales, Biff Loman, Missing",
     ]);
     const names = within(picker)
       .getAllByRole("heading")
       .map((h) => h.textContent);
-    expect(names[0]).toContain("DevOps");
-    expect(names[0]).toContain("80");
-    expect(names[1]).toContain("Web performance");
-  });
-
-  test("slots no longer suggested show the service's real state and fit score", async () => {
-    const { fake } = withDrafts(
-      slotsOf(
-        [slot()],
-        [
-          slot({
-            service: { slug: "web", name: "Web performance", fitScore: 31.5, passing: false },
-            addressee: null,
-            state: "current",
-            current: draft({ service: { slug: "web", name: "Web performance" } }),
-            versions: 1,
-          }),
-        ],
-      ),
-    );
-    renderLead(fake);
-    const c = await card();
-    const picker = await c.findByRole("navigation", { name: "Draft slots" });
-    expect(
-      within(picker).getByRole("button", {
-        name: /Web performance: Technical, no addressee, No longer suggested/,
-      }),
-    ).toBeTruthy();
-    expect(within(picker).getByText(/Web performance/).textContent).toContain("not passing");
-    expect(within(picker).getByText(/Web performance/).textContent).toContain("31.5");
+    expect(names).toEqual(["Web performance", "DevOps"]);
   });
 
   test("the email tab shows subject and body with a character count", async () => {
@@ -279,7 +247,7 @@ describe("the drafts card", () => {
       slotsOf([
         slot({
           state: "outdated",
-          outdated: ["newer_fit", "contact_hidden"],
+          outdated: ["who_we_are_changed", "contact_hidden"],
           current: draft(),
           versions: 1,
         }),
@@ -287,29 +255,9 @@ describe("the drafts card", () => {
     );
     renderLead(fake);
     const c = await card();
-    expect(await c.findByText("A newer fit exists.")).toBeTruthy();
+    expect(await c.findByText("Who we are has changed.")).toBeTruthy();
     expect(c.getByText("The contact is hidden.")).toBeTruthy();
     expect(c.getByText("Outdated")).toBeTruthy();
-  });
-
-  test("written against scrolls to the service's fit card", async () => {
-    const scrollIntoView = mock();
-    const original = Element.prototype.scrollIntoView;
-    Element.prototype.scrollIntoView = scrollIntoView;
-    try {
-      const { fake } = withDrafts(
-        slotsOf([slot({ state: "current", current: draft(), versions: 1 })]),
-      );
-      const user = userEvent.setup();
-      renderLead(fake);
-      const c = await card();
-      await user.click(await c.findByRole("button", { name: /written against fit 72 · 18 Nov/ }));
-      await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
-      const target = scrollIntoView.mock.contexts[0] as HTMLElement;
-      expect(target.id).toBe("fit-devops");
-    } finally {
-      Element.prototype.scrollIntoView = original;
-    }
   });
 
   test("the stepper reaches older versions", async () => {
@@ -404,11 +352,11 @@ describe("the drafts card", () => {
     expect(await c.findByText("No contacts yet")).toBeTruthy();
   });
 
-  test("with contacts but no slots it says no service has a fit", async () => {
+  test("with contacts but no slots it says there are no drafts yet", async () => {
     const { fake } = withDrafts(slotsOf([]));
     renderLead(fake);
     const c = await card();
-    expect(await c.findByText("No service has a fit yet")).toBeTruthy();
+    expect(await c.findByText("No drafts yet")).toBeTruthy();
   });
 
   test("Edit on an older version opens the current version", async () => {

@@ -3,7 +3,6 @@ import type { DraftView, OutdatedReason, SlotView } from "@willy/shared";
 import { ChevronLeft, ChevronRight, Mail, UsersRound } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useClient } from "../../client-context";
-import { shortDate } from "../../format";
 import { Button } from "../../ui/button";
 import { EmptyState } from "../../ui/empty-state";
 import { FolderCard } from "../../ui/folder-card";
@@ -14,8 +13,6 @@ import { SlotPicker, slotKey } from "./slot-picker";
 import { slotsQuery, useDraftVersions } from "./use-draft-versions";
 
 const REASONS: Record<OutdatedReason, string> = {
-  newer_fit: "A newer fit exists.",
-  fit_arrived: "A fit has arrived since.",
   who_we_are_changed: "Who we are has changed.",
   profile_changed: "A matching profile has changed.",
   profile_removed: "A matching profile was removed.",
@@ -142,7 +139,6 @@ function SlotPanel({
   domain,
   slot,
   people,
-  onShowFit,
   onUnsavedChange,
   onEditing,
 }: {
@@ -150,7 +146,6 @@ function SlotPanel({
   domain: string;
   slot: SlotView;
   people: { id: string; name: string }[];
-  onShowFit: (slug: string) => void;
   onUnsavedChange: (unsaved: boolean) => void;
   onEditing: (editing: boolean) => void;
 }) {
@@ -243,19 +238,6 @@ function SlotPanel({
         </span>
         <span> · to {shown.contact.name}</span>
       </p>
-      <p className="m-0 text-caption text-ink-muted">
-        {shown.fit ? (
-          <button
-            type="button"
-            onClick={() => onShowFit(slot.service.slug)}
-            className="cursor-pointer border-0 bg-transparent p-0 font-sans text-caption text-ink-muted underline hover:text-ink"
-          >
-            written against fit {shown.fit.score} · {shortDate(shown.fit.at)}
-          </button>
-        ) : (
-          "written without a fit"
-        )}
-      </p>
       {newest && slot.outdated.length > 0 && (
         <ul className="m-0 flex list-none flex-col gap-1 p-0 text-caption text-danger-text">
           {slot.outdated.map((r) => (
@@ -277,12 +259,10 @@ function SlotPanel({
 export function DraftsCard({
   companyId,
   domain,
-  onShowFit,
   onUnsavedChange,
 }: {
   companyId: string;
   domain: string;
-  onShowFit: (slug: string) => void;
   onUnsavedChange?: (unsaved: boolean) => void;
 }) {
   const client = useClient();
@@ -310,8 +290,8 @@ export function DraftsCard({
       ) : (
         <EmptyState
           icon={Mail}
-          title="No service has a fit yet"
-          hint="Drafts arrive once a service fits this lead."
+          title="No drafts yet"
+          hint="Drafts you or your assistant save for this lead appear here."
         />
       );
     }
@@ -330,7 +310,6 @@ export function DraftsCard({
           domain={domain}
           slot={slot}
           people={people}
-          onShowFit={onShowFit}
           onUnsavedChange={(u) => onUnsavedChange?.(u)}
           onEditing={setEditing}
         />

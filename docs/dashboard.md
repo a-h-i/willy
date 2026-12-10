@@ -5,11 +5,11 @@
 | Page         | What it shows                                                                                                                                                                              |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **Leads**    | The work list: the leads ready to contact, newest move first, a board of the leads in progress, and closed leads in the Older list below it                                                |
-| **Lead**     | One lead's contacts, drafts and links, its history of moves and the actions that apply, and its log of entries                                                                             |
-| **System**   | The backlog of work by pipeline with an estimate of the time left, the issues willy and its workers raised (open and resolved) and the workers                                             |
+| **Lead**     | One lead's details, contacts, drafts, its history of moves and the actions that apply, and its log of entries; its Fit evaluation is being rebuilt                                         |
+| **System**   | The queue (being rebuilt), the issues willy and its workers raised (open and resolved) and the workers                                                                                     |
 | **Insights** | For a period, how leads from each source and each pitched service went on: replies, talks, wins and how fast they closed                                                                   |
 | **Offer**    | Your Services: unactivated services, activated services, and a Show inactive switch for deactivated ones                                                                                   |
-| **Settings** | Sources (including the always-present Manual source), Account and team, and Worker tokens (create a token for a worker here, revoke it, and pass it to the worker as `WILLY_WORKER_TOKEN`) |
+| **Settings** | Sources (including the always-present Manual source), Leads (days without activity before a lead is flagged probably cold), Account and team, and Worker tokens (create a token for a worker here, revoke it, and pass it to the worker as `WILLY_WORKER_TOKEN`) |
 
 On the Leads page, move a lead between states by dragging it or from its menu. A move can be undone from its toast for a few seconds; do not contact asks to confirm and cannot be undone.
 
@@ -23,9 +23,9 @@ A text of up to 4,000 characters describing your team, with a live count and a l
 
 ### Services
 
-Add service opens a form; Duplicate, on the Details tab of an activated service, opens it prefilled from that service. Each service row has a Details tab.
+Add service opens a form; Duplicate, on an expanded activated service, opens it prefilled from that service. A service row expands into its details.
 
-- **Details** holds the name, slug, pitch, price notes, target signals, disqualifiers and priority weight. Edit, then Save.
+- **Details** hold the name, slug, pitch, price notes, target signals, disqualifiers and priority weight. Edit, then Save.
 - **Activate** asks for confirmation, then freezes the name, slug, pitch, target signals and disqualifiers. Deactivate moves it to the inactive services. Delete removes a service that was never activated. Show inactive lists the deactivated services.
 
 Import and Export move all services as one JSON file (`willy-services.json`). Import adds services that are new and updates the ones with a known slug. A file that is not valid JSON or has an invalid service is refused with the problems listed, and a file that would change a frozen field of an activated service is refused naming it. The same bundle is `GET /services/export` and `POST /services/import` for a signed-in user.
@@ -51,7 +51,7 @@ Read it to see where to spend effort: a source with many admitted and few ready 
 
 The page has its sections, top to bottom. It updates by itself while a background worker runs ([Background worker](operating.md#background-worker)).
 
-- **Queue** and **Backlog** are being rebuilt with the pipeline.
+- **Queue** is being rebuilt with the pipeline.
 - **Issues** lists the warnings and errors willy and its workers raised, grouped by cause. Each shows its level, title, source and kind, how many events it covers and when it was first and last seen. Details opens an issue to show its last message and its details (such as the job and worker). Open issues come first; Resolve moves one to Resolved, open or closed. An issue that happens again reopens, an open issue quiet for 14 days resolves itself, and a resolved one is deleted after 30 days. Fix the cause named in the title, then resolve it; if it comes back, it was not fixed.
 - **Workers** lists the workers that pull jobs, active ones first, with the number of live sessions or when each was last seen. Open one to see each session's build, protocol version, start, last heartbeat, running jobs, lanes with their limits and capabilities, and the base prompts it uses. A worker with no live session is inactive: start it again (`bun run worker`), or check its token under Settings, Worker tokens. Revoke ends a worker's sessions at once and cannot be undone; create a new token for it instead ([Worker sessions](operating.md#worker-sessions)).
 

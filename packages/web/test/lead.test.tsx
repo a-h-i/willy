@@ -1,38 +1,23 @@
 import { describe, expect, mock, test } from "bun:test";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { LIVE } from "@willy/shared";
-import { entryTime } from "../src/format";
 import { reply } from "./helpers";
-import {
-  AT,
-  ago,
-  contactedLead,
-  detail,
-  fakeLead,
-  fit,
-  ID,
-  renderLead,
-  status,
-} from "./lead-fixtures";
-import { liveHub } from "./live-helpers";
+import { ago, contactedLead, detail, fakeLead, renderLead, status } from "./lead-fixtures";
 
 const header = async () => within(await screen.findByRole("region", { name: "Lead header" }));
 const lifecycle = () => within(screen.getByRole("region", { name: "Lifecycle" }));
 
 describe("lead page", () => {
-  test("Fit evaluation is its own section and Signals and links reads right after it", async () => {
+  test("Fit evaluation says it is being rebuilt, and no Signals and links section follows", async () => {
     renderLead(fakeLead([detail()]));
-    await screen.findByRole("region", { name: "Fit evaluation" });
-
+    const heading = await screen.findByRole("heading", { level: 2, name: "Fit evaluation" });
+    const section = heading.closest("section") as HTMLElement;
+    expect(within(section).getByText("Being rebuilt")).toBeTruthy();
     const names = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
-    expect(names).not.toContain("Evidence");
-    const at = names.indexOf("Fit evaluation");
-    expect(at).toBeGreaterThanOrEqual(0);
-    expect(names[at + 1]).toBe("Signals and links");
+    expect(names).not.toContain("Signals and links");
   });
 
-  test("the header shows name, domain link, service pill and status chip", async () => {
+  test("the header shows name, domain link and status chip", async () => {
     renderLead(fakeLead([detail()]));
     const h = await header();
 
@@ -40,33 +25,8 @@ describe("lead page", () => {
     expect(h.getByRole("link", { name: "loman.example" }).getAttribute("href")).toBe(
       "https://loman.example",
     );
-    expect(h.getByText("DevOps").textContent).toContain("80");
     expect(h.getByText("ready")).toBeTruthy();
     expect(h.getByRole("link", { name: "Leads" })).toBeTruthy();
-  });
-
-  test("the score button opens the breakdown behind the score", async () => {
-    renderLead(fakeLead([detail()]));
-    const user = userEvent.setup();
-    await user.click((await header()).getByRole("button", { name: "score 80" }));
-    expect(await screen.findByText("YC directory 0.5", { exact: false })).toBeTruthy();
-  });
-
-  test("the breakdown lists each rank rule, also two with the same label", async () => {
-    renderLead(
-      fakeLead([
-        detail({
-          breakdown: [
-            { name: "fit", value: 80, reason: "80, no citations" },
-            { name: "rule", value: 0.8, reason: "Big team" },
-            { name: "rule", value: 0.9, reason: "Big team" },
-          ],
-        }),
-      ]),
-    );
-    const user = userEvent.setup();
-    await user.click((await header()).getByRole("button", { name: /^score/ }));
-    expect(await screen.findAllByText("Big team", { exact: false })).toHaveLength(2);
   });
 
   test("a contacted lead offers Mark replied as primary, Talking as a pill, and the rest in the menu", async () => {
@@ -294,7 +254,7 @@ describe("lead page", () => {
     expect(entries[1]?.textContent).not.toContain("re-qualified");
   });
 
-  test("details list the source facts and where the lead was found, leaving out unknown facts", async () => {
+  test("details list the company and where the lead was found", async () => {
     const sources = [
       {
         name: "European remote companies",
@@ -302,199 +262,12 @@ describe("lead page", () => {
         facts: { teamSize: 120, country: "Italy", isHiring: true },
       },
     ];
-    const facts = { teamSize: 120, region: "europe", isHiring: true };
-    renderLead(fakeLead([detail({ company: { ...detail().company, sources }, facts })]));
+    renderLead(fakeLead([detail({ company: { ...detail().company, sources } })]));
     const details = within(await screen.findByRole("region", { name: "Details" }));
 
     const terms = details.getAllByRole("term").map((t) => t.textContent);
-    expect(terms).toEqual(["Company", "Website", "Region", "Size", "Hiring", "Found in"]);
-    expect(details.getByText("Europe")).toBeTruthy();
-    expect(details.getByText("120 people")).toBeTruthy();
-    expect(details.getByText("Yes")).toBeTruthy();
+    expect(terms).toEqual(["Company", "Website", "Found in"]);
     expect(details.getByText(/European remote companies · 18 Nov/)).toBeTruthy();
-  });
-
-  test("the details card shows size, headquarters and founding year from the lead's facts", async () => {
-    const facts = { teamSize: 2000, hqCountry: "PT", foundedYear: 2019, region: "europe" };
-    renderLead(fakeLead([detail({ facts })]));
-    const details = within(await screen.findByRole("region", { name: "Details" }));
-
-    expect(details.getAllByRole("term").map((t) => t.textContent)).toEqual([
-      "Company",
-      "Website",
-      "Region",
-      "Size",
-      "Headquarters",
-      "Founded",
-    ]);
-    expect(details.getByText("2,000 people")).toBeTruthy();
-    expect(details.getByText("Portugal")).toBeTruthy();
-    expect(details.getByText("2019")).toBeTruthy();
-  });
-
-  describe("industry tags", () => {
-    const tag = (key: string, label: string, keyword: string, origin: string, score = 0.7) => ({
-      key,
-      label,
-      score,
-      keyword,
-      origin,
-    });
-
-    test("the lead page shows up to three chips with the matched-from tooltip", async () => {
-      const industries = [
-        tag("logistics", "Logistics", "freight", "facts_model", 0.9),
-        tag("energy", "Energy", "solar", "site_meta"),
-        tag("banking", "Banking", "loans", "wikidata", 0.5),
-      ];
-      renderLead(fakeLead([detail({ industries })]));
-      const details = within(await screen.findByRole("region", { name: "Details" }));
-
-      const chips = details.getByRole("list", { name: "Industry" });
-      expect(
-        within(chips)
-          .getAllByRole("listitem")
-          .map((c) => c.textContent),
-      ).toEqual(["Logistics", "Energy", "Banking"]);
-      const user = userEvent.setup();
-      await user.hover(within(chips).getByText("Energy"));
-      expect((await screen.findByRole("tooltip")).textContent).toBe("matched from: solar, site");
-    });
-
-    test("only the first three of more tags show as chips", async () => {
-      const industries = ["a", "b", "c", "d"].map((k) =>
-        tag(k, k.toUpperCase(), "word", "site_meta"),
-      );
-      renderLead(fakeLead([detail({ industries })]));
-      const details = within(await screen.findByRole("region", { name: "Details" }));
-      const chips = details.getByRole("list", { name: "Industry" });
-      expect(
-        within(chips)
-          .getAllByRole("listitem")
-          .map((c) => c.textContent),
-      ).toEqual(["A", "B", "C"]);
-    });
-
-    test("a tag without a matched keyword shows its label and no tooltip", async () => {
-      const industries = [
-        { key: "energy", label: "Energy", score: 0.7, keyword: null, origin: null },
-      ];
-      renderLead(fakeLead([detail({ industries })]));
-      const details = within(await screen.findByRole("region", { name: "Details" }));
-      const user = userEvent.setup();
-      await user.hover(details.getByText("Energy"));
-      expect(screen.queryByRole("tooltip")).toBeNull();
-      expect(details.getByText("Energy").getAttribute("tabindex")).toBeNull();
-    });
-
-    test("a lead without tags shows No industry yet", async () => {
-      renderLead(fakeLead([detail({ industries: [] })]));
-      const details = within(await screen.findByRole("region", { name: "Details" }));
-      expect(details.getByText("No industry yet")).toBeTruthy();
-      expect(details.queryByRole("list", { name: "Industry" })).toBeNull();
-    });
-
-    test("a live lead payload replaces the tags", async () => {
-      const hub = liveHub();
-      renderLead(fakeLead([detail({ industries: [] })]), "", { live: hub.value });
-      const details = within(await screen.findByRole("region", { name: "Details" }));
-      expect(details.getByText("No industry yet")).toBeTruthy();
-      await hub.deliver(LIVE.lead(ID), {
-        asOf: new Date().toISOString(),
-        data: detail({ industries: [tag("energy", "Energy", "solar", "site_meta")] }),
-      });
-      expect(await details.findByText("Energy")).toBeTruthy();
-      expect(details.queryByText("No industry yet")).toBeNull();
-    });
-
-    test("the fit card shows the snapshot's tags, not the live ones", async () => {
-      const live = [tag("energy", "Energy", "solar", "site_meta")];
-      const seen = [{ key: "logistics", label: "Logistics", score: 0.9 }];
-      renderLead(fakeLead([detail({ industries: live, fits: [fit({ industries: seen })] })]));
-      const evidence = within(await screen.findByRole("region", { name: "Fit evaluation" }));
-
-      expect(evidence.getByText("Logistics")).toBeTruthy();
-      expect(evidence.queryByText("Energy")).toBeNull();
-      const details = within(screen.getByRole("region", { name: "Details" }));
-      expect(details.getByText("Energy")).toBeTruthy();
-      expect(details.queryByText("Logistics")).toBeNull();
-    });
-  });
-
-  describe("fact signals", () => {
-    const provenance = { provider: "wikidata", sources: ["https://wikidata.example/Q1"] };
-    const fact = (type: string, value: Record<string, unknown>) => ({
-      type,
-      step: "facts",
-      url: "https://wikidata.example/Q1",
-      observedAt: AT,
-      strength: "medium",
-      value,
-    });
-    const withSignals = (signals: ReturnType<typeof fact>[]) =>
-      detail({
-        company: { ...detail().company, signals: [{ step: "facts", signals }] },
-      });
-
-    test("a team size shows its value, its provider chip and its source link", async () => {
-      renderLead(fakeLead([withSignals([fact("team_size", { count: 2000, ...provenance })])]));
-      const list = within(await screen.findByRole("region", { name: "Signals and links" }));
-
-      expect(list.getByText("2,000 people")).toBeTruthy();
-      expect(list.getByText("Wikidata")).toBeTruthy();
-      expect(list.getByRole("link", { name: /Source of Team size/ }).getAttribute("href")).toBe(
-        "https://wikidata.example/Q1",
-      );
-    });
-
-    test("facts read by the Facts model name it in their provider chip", async () => {
-      const sources = ["https://wikidata.example/Q1"];
-      renderLead(
-        fakeLead([
-          withSignals([
-            fact("team_size", { count: 40, provider: "search-local", sources }),
-            fact("headquarters", { country: "PT", provider: "search-remote", sources }),
-            fact("founded", { year: 1950, provider: "pages", sources }),
-          ]),
-        ]),
-      );
-      const list = within(await screen.findByRole("region", { name: "Signals and links" }));
-
-      expect(list.getAllByText("Web search + Facts model")).toHaveLength(2);
-      expect(list.getByText("Company pages + Facts model")).toBeTruthy();
-    });
-
-    test("a range above a thousand uses separators", async () => {
-      const value = { count: 5000, min: 1001, max: 5000, ...provenance };
-      renderLead(fakeLead([withSignals([fact("team_size", value)])]));
-      const list = within(await screen.findByRole("region", { name: "Signals and links" }));
-
-      expect(list.getByText("1,001–5,000 people")).toBeTruthy();
-    });
-
-    test("a range shows 11–50 people", async () => {
-      const value = { count: 50, min: 11, max: 50, ...provenance };
-      renderLead(fakeLead([withSignals([fact("team_size", value)])]));
-      const list = within(await screen.findByRole("region", { name: "Signals and links" }));
-
-      expect(list.getByText("11–50 people")).toBeTruthy();
-    });
-
-    test("a leader and a post render their line", async () => {
-      renderLead(
-        fakeLead([
-          withSignals([
-            fact("leader", { name: "Ada Lovelace", role: "founder", ...provenance }),
-            fact("post", { platform: "hn", title: "Launch", author: "ada", role: "founder" }),
-          ]),
-        ]),
-      );
-      const list = within(await screen.findByRole("region", { name: "Signals and links" }));
-
-      expect(list.getByText("Ada Lovelace — founder")).toBeTruthy();
-      expect(list.getByRole("link", { name: /Source of Leader Ada Lovelace/i })).toBeTruthy();
-      expect(list.getByText("Launch — ada (founder), hn")).toBeTruthy();
-    });
   });
 
   test("the website in details is a link that opens in a new tab", async () => {
@@ -507,7 +280,7 @@ describe("lead page", () => {
     expect(link.getAttribute("rel")).toBe("noopener noreferrer");
   });
 
-  test("details leave out facts no source knows", async () => {
+  test("details leave out where it was found when no source has it", async () => {
     renderLead(fakeLead([detail()]));
     const details = within(await screen.findByRole("region", { name: "Details" }));
     expect(details.getAllByRole("term").map((t) => t.textContent)).toEqual(["Company", "Website"]);
@@ -539,42 +312,26 @@ describe("lead page", () => {
     }
   });
 
-  test("the pill names the top service the API reports, not the highest raw fit", async () => {
-    renderLead(
-      fakeLead([
-        detail({
-          topService: { slug: "web", name: "Web performance", fitScore: 60 },
-          fits: [fit(), fit({ serviceSlug: "web", serviceName: "Web performance", score: 60 })],
-        }),
-      ]),
-    );
-    expect((await header()).getByText("Web performance").textContent).toContain("60");
-  });
-
-  test("Mark contacted on a ready lead asks for services with the top service ticked", async () => {
-    const fake = fakeLead([
-      detail({ topService: { slug: "web", name: "Web performance", fitScore: 60 } }),
-    ]);
+  test("Mark contacted on a ready lead asks for services with none ticked", async () => {
+    const fake = fakeLead([detail()]);
     renderLead(fake);
     const user = userEvent.setup();
     const h = await header();
 
     await user.click(h.getByRole("button", { name: "Mark contacted" }));
     const dialog = await screen.findByRole("dialog");
-    const web = await within(dialog).findByRole<HTMLInputElement>("checkbox", {
-      name: "Web performance",
+    const devops = await within(dialog).findByRole<HTMLInputElement>("checkbox", {
+      name: "DevOps",
     });
-    expect(web.checked).toBe(true);
-    expect(within(dialog).getByRole<HTMLInputElement>("checkbox", { name: "DevOps" }).checked).toBe(
-      false,
-    );
+    expect(devops.checked).toBe(false);
+    await user.click(devops);
     await user.click(within(dialog).getByRole("button", { name: "Mark contacted" }));
 
     expect(h.getByText("contacted")).toBeTruthy();
     expect(fake.leads[":companyId"].transitions.$post).not.toHaveBeenCalled();
   });
 
-  test("contacted again from the header menu asks for services with the top service ticked", async () => {
+  test("contacted again from the header menu asks for services with none ticked", async () => {
     renderLead(fakeLead([contactedLead()]));
     const user = userEvent.setup();
     await user.click((await header()).getByRole("button", { name: "More statuses" }));
@@ -583,7 +340,7 @@ describe("lead page", () => {
     const devops = await within(dialog).findByRole<HTMLInputElement>("checkbox", {
       name: "DevOps",
     });
-    expect(devops.checked).toBe(true);
+    expect(devops.checked).toBe(false);
   });
 
   test("a lead fetch already under way does not overwrite a move made meanwhile", async () => {
@@ -673,42 +430,5 @@ describe("lead page", () => {
     renderLead(fake);
     expect(await screen.findByText("Lead not found")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Leads" })).toBeTruthy();
-  });
-  test("a re-evaluation that is pending shows so until a payload says it is done", async () => {
-    const hub = liveHub();
-    const fake = fakeLead([detail({ activeFitJobs: [], evaluationPending: true })]);
-    renderLead(fake, "", { live: hub.value });
-    await screen.findByRole("region", { name: "Lead header" });
-    expect(screen.getByText("Re-evaluating with the latest data")).toBeTruthy();
-    await hub.deliver(LIVE.lead(ID), {
-      asOf: new Date().toISOString(),
-      data: detail({ evaluationPending: false }),
-    });
-    await waitFor(() => {
-      if (screen.queryByText("Re-evaluating with the latest data")) throw new Error("shown");
-    });
-    expect(fake.leads[":companyId"].$get).toHaveBeenCalledTimes(1);
-  });
-
-  test("a re-evaluation waiting out a failure says when it is retried until a payload says it is done", async () => {
-    const hub = liveHub();
-    const retryAt = new Date(Date.now() + 60_000).toISOString();
-    const fake = fakeLead([
-      detail({ activeFitJobs: [], evaluationPending: true, evaluationRetryAt: retryAt }),
-    ]);
-    renderLead(fake, "", { live: hub.value });
-    await screen.findByRole("region", { name: "Lead header" });
-    expect(
-      screen.getByText(`Re-evaluation failed; retrying at ${entryTime(retryAt)}`),
-    ).toBeTruthy();
-    expect(screen.queryByText("Re-evaluating with the latest data")).toBeNull();
-    await hub.deliver(LIVE.lead(ID), {
-      asOf: new Date().toISOString(),
-      data: detail({ evaluationPending: false }),
-    });
-    await waitFor(() => {
-      if (screen.queryByText(/Re-evaluation failed/)) throw new Error("shown");
-    });
-    expect(fake.leads[":companyId"].$get).toHaveBeenCalledTimes(1);
   });
 });
