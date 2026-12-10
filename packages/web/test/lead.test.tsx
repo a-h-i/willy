@@ -267,7 +267,24 @@ describe("lead page", () => {
 
     const terms = details.getAllByRole("term").map((t) => t.textContent);
     expect(terms).toEqual(["Company", "Website", "Found in"]);
-    expect(details.getByText(/European remote companies · 18 Nov/)).toBeTruthy();
+    expect(details.getByText("Found in").nextElementSibling?.textContent).toBe(
+      "European remote companies · 18 Nov",
+    );
+  });
+
+  test("a source with a link shows its name as an external link, one without shows the plain name", async () => {
+    const sources = [
+      { name: "European remote companies", sourceUrl: "https://src.example/1", facts: {} },
+      { name: "Manual", sourceUrl: "", facts: {} },
+    ];
+    renderLead(fakeLead([detail({ company: { ...detail().company, sources } })]));
+    const details = within(await screen.findByRole("region", { name: "Details" }));
+
+    const link = details.getByRole("link", { name: "European remote companies" });
+    expect(link.getAttribute("href")).toBe("https://src.example/1");
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(details.queryByRole("link", { name: "Manual" })).toBeNull();
+    expect(details.getByText("Found in").nextElementSibling?.textContent).toContain("Manual");
   });
 
   test("the website in details is a link that opens in a new tab", async () => {
@@ -287,8 +304,7 @@ describe("lead page", () => {
   });
 
   test("a long fact shows two lines and a button that opens it in a dialog", async () => {
-    const long = `${"A very long source name ".repeat(8)}end`;
-    const sources = [{ name: long, sourceUrl: "https://src.example/1", facts: {} }];
+    const long = `${"A very long company name ".repeat(8)}end`;
     const proto = HTMLElement.prototype;
     Object.defineProperty(proto, "scrollHeight", {
       configurable: true,
@@ -298,13 +314,13 @@ describe("lead page", () => {
     });
     Object.defineProperty(proto, "clientHeight", { configurable: true, get: () => 40 });
     try {
-      renderLead(fakeLead([detail({ company: { ...detail().company, sources } })]));
+      renderLead(fakeLead([detail({ company: { ...detail().company, name: long } })]));
       const user = userEvent.setup();
       const details = within(await screen.findByRole("region", { name: "Details" }));
 
-      expect(details.queryByRole("button", { name: "Loman Logistics" })).toBeNull();
+      expect(details.queryByRole("button", { name: "loman.example" })).toBeNull();
       await user.click(await details.findByRole("button", { name: new RegExp(long.slice(0, 20)) }));
-      const dialog = await screen.findByRole("dialog", { name: "Found in" });
+      const dialog = await screen.findByRole("dialog", { name: "Company" });
       expect(within(dialog).getByText(new RegExp(`${long}`))).toBeTruthy();
     } finally {
       delete (proto as unknown as Record<string, unknown>).scrollHeight;
@@ -371,8 +387,7 @@ describe("lead page", () => {
   });
 
   test("a close button and a keyboard-scrollable body come with the opened text", async () => {
-    const long = `${"A very long source name ".repeat(8)}end`;
-    const sources = [{ name: long, sourceUrl: "https://src.example/1", facts: {} }];
+    const long = `${"A very long company name ".repeat(8)}end`;
     const proto = HTMLElement.prototype;
     Object.defineProperty(proto, "scrollHeight", {
       configurable: true,
@@ -382,15 +397,15 @@ describe("lead page", () => {
     });
     Object.defineProperty(proto, "clientHeight", { configurable: true, get: () => 40 });
     try {
-      renderLead(fakeLead([detail({ company: { ...detail().company, sources } })]));
+      renderLead(fakeLead([detail({ company: { ...detail().company, name: long } })]));
       const user = userEvent.setup();
       const details = within(await screen.findByRole("region", { name: "Details" }));
       await user.click(await details.findByRole("button", { name: new RegExp(long.slice(0, 20)) }));
-      const dialog = await screen.findByRole("dialog", { name: "Found in" });
+      const dialog = await screen.findByRole("dialog", { name: "Company" });
 
-      expect(
-        within(dialog).getByRole("region", { name: "Found in" }).getAttribute("tabindex"),
-      ).toBe("0");
+      expect(within(dialog).getByRole("region", { name: "Company" }).getAttribute("tabindex")).toBe(
+        "0",
+      );
       await user.click(within(dialog).getByRole("button", { name: "Close" }));
       expect(screen.queryByRole("dialog")).toBeNull();
     } finally {

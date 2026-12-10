@@ -4,17 +4,22 @@ import { ClampedText } from "../ui/clamped-text";
 import { ExternalLink } from "../ui/external-link";
 import { FolderCard } from "../ui/folder-card";
 
-type Row = { label: string; value: string; mono?: boolean; href?: string };
+type Source = { name: string; url: string };
+type Row = { label: string; value: string; mono?: boolean; href?: string; sources?: Source[] };
 
 function rowsOf(lead: LeadDetail): Row[] {
   const { company } = lead;
-  const names = [...new Set(company.sources.map((s) => s.name))];
+  const byName = new Map<string, Source>();
+  for (const s of company.sources)
+    if (!byName.has(s.name)) byName.set(s.name, { name: s.name, url: s.sourceUrl });
+  const sources = [...byName.values()];
   const rows: (Row | false)[] = [
     { label: "Company", value: company.name },
     { label: "Website", value: company.domain, mono: true, href: `https://${company.domain}` },
-    names.length > 0 && {
+    sources.length > 0 && {
       label: "Found in",
-      value: `${names.join(", ")} · ${shortDate(company.firstSeenAt)}`,
+      value: shortDate(company.firstSeenAt),
+      sources,
     },
   ];
   return rows.filter((r) => r !== false);
@@ -29,7 +34,17 @@ export function DetailsCard({ lead }: { lead: LeadDetail }) {
           <div key={row.label}>
             <dt className="text-caption opacity-75">{row.label}</dt>
             <dd className="m-0 font-medium">
-              {row.href ? (
+              {row.sources ? (
+                <span>
+                  {row.sources.map((s, i) => (
+                    <span key={s.name}>
+                      {i > 0 && ", "}
+                      <ExternalLink href={s.url}>{s.name}</ExternalLink>
+                    </span>
+                  ))}
+                  {` · ${row.value}`}
+                </span>
+              ) : row.href ? (
                 <span className={row.mono ? "font-mono text-evidence" : ""}>
                   <ExternalLink href={row.href}>{row.value}</ExternalLink>
                 </span>
