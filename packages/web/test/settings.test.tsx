@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, mock, test } from "bun:test";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { routeTree } from "../src/router";
 import { renderWithClient, reply, signedIn } from "./helpers";
@@ -150,5 +150,35 @@ describe("settings", () => {
     });
     expect(await screen.findByText("Leads saved")).toBeTruthy();
     await waitFor(() => expect(days.getAttribute("aria-invalid")).toBeNull());
+  });
+
+  test("switching tabs with an unsaved probably-cold edit asks first, and Stay keeps the value", async () => {
+    renderAt("/settings?section=leads");
+    const user = userEvent.setup();
+
+    const days = (await screen.findByLabelText(
+      "Flag as probably cold after (days)",
+    )) as HTMLInputElement;
+    await waitFor(() => expect(days.value).toBe("21"));
+    await user.type(days, "5");
+    await user.click(screen.getByRole("tab", { name: "Worker tokens" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    await user.click(within(dialog).getByRole("button", { name: "Stay" }));
+    expect(
+      (screen.getByLabelText("Flag as probably cold after (days)") as HTMLInputElement).value,
+    ).toBe("215");
+  });
+
+  test("a failed probably-cold save shows a form error", async () => {
+    const fake = fakeClient();
+    fake.settings.leads.$put = mock(async () => reply(500, {}));
+    renderAt("/settings?section=leads", fake);
+    const user = userEvent.setup();
+
+    await screen.findByLabelText("Flag as probably cold after (days)");
+    await user.click(screen.getByRole("button", { name: "Save leads" }));
+
+    expect(await screen.findByText("Could not save the lead settings.")).toBeTruthy();
   });
 });

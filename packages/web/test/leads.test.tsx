@@ -731,6 +731,25 @@ describe("ready filter URL", () => {
     expect(screen.queryByText("Could not load the leads.")).toBeNull();
   });
 
+  test("valid values stay and the selection is sent in a stable order", async () => {
+    const fake = fakeLeads({});
+    renderLeads(fake, { url: `/?sources=["${HN}","nope","${ER}"]` });
+    const [first, second] = [ER, HN].sort();
+    await waitFor(() => expect(lastReady(fake)?.sources).toBe(`${first},${second}`));
+  });
+
+  test("a selection past 50 is cut to 50", async () => {
+    const fake = fakeLeads({});
+    const ids = JSON.stringify(
+      Array.from(
+        { length: 60 },
+        (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+      ),
+    );
+    renderLeads(fake, { url: `/?sources=${ids}` });
+    await waitFor(() => expect(lastReady(fake)?.sources?.split(",")).toHaveLength(50));
+  });
+
   test("the filter button carries a tooltip title", async () => {
     renderLeads(fakeLeads({}));
     expect((await screen.findByRole("button", { name: "Filter by source" })).title).toBe(
