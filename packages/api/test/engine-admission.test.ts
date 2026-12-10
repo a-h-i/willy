@@ -3,11 +3,11 @@ import type { JsonValue } from "@willy/shared/engine";
 import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../src/db/client";
-import { companies, evidence, runs, users } from "../src/db/schema";
+import { companies, evidence, runs } from "../src/db/schema";
 import { registerNodeType, startRun } from "../src/engine";
 import { createWorkerToken } from "../src/workers/tokens";
 import { edge, findingResult, insertCompany, stepNode } from "./engine-fixtures";
-import { testApp, workerApi } from "./helpers";
+import { heldTransaction, lockWaits, testApp, workerApi } from "./helpers";
 
 registerNodeType(
   {
@@ -87,7 +87,7 @@ async function idOf(domain: string): Promise<string> {
 
 const viewOf = async (id: string) =>
   (await (await send("GET", `/entities/company/${id}/view`)).json()) as {
-    findings: Record<string, { value: unknown; source: { url: string } }>;
+    findings: Record<string, { value: unknown; source: { url: string }; seenAt: string }>;
   };
 
 const runsOf = async (id: string, pipelineId: string) => {
@@ -139,31 +139,32 @@ describe("the manual node and admission", () => {
     }
   });
 
-  test("a known company gets no second company, no repeated finding and no subscriber run, but a changed value is stored", async () => {
+  test("a known company gets no second company, no manual finding and no subscriber run", async () => {
     const known = await insertCompany(db, "known.example");
-    await addedRun({ rows: [{ domain: "known.example" }] });
     await addedRun({ rows: [{ domain: "known.example" }] });
 
     expect(
       await db.select().from(companies).where(eq(companies.domain, "known.example")),
     ).toHaveLength(1);
-    expect(await manualFindings(known.id)).toEqual([{ value: { addedBy: userId } }]);
+    expect(await manualFindings(known.id)).toEqual([]);
     expect(await runsOf(known.id, subscriber)).toEqual([]);
+  });
 
-    const [other] = await db
-      .insert(users)
-      .values({
-        email: "biff@loman.example",
-        name: "Biff",
-        passwordHash: "x",
-        createdAt: new Date(),
-      })
-      .returning({ id: users.id });
-    if (!other) throw new Error("no user");
-    await addedRun({ rows: [{ domain: "known.example" }] }, other.id);
-    expect((await viewOf(known.id)).findings["source.manual"]?.value).toEqual({
-      addedBy: other.id,
-    });
+  test("the manual finding is seen at the run's time", async () => {
+    const at = new Date("2026-12-10T10:00:00.000Z");
+    await db.transaction((tx) =>
+      startRun(
+        tx,
+        {
+          pipelineId: manual,
+          entity: null,
+          trigger: { kind: "click", userId, input: { rows: [{ domain: "timed.example" }] } },
+        },
+        { now: at },
+      ),
+    );
+    const finding = (await viewOf(await idOf("timed.example"))).findings["source.manual"];
+    expect(finding).toMatchObject({ seenAt: at.toISOString() });
   });
 
   test("a blocklisted domain is not created", async () => {
@@ -184,13 +185,18 @@ describe("the manual node and admission", () => {
 });
 
 describe("entities from steps", () => {
-  async function completeWith(doc: unknown, result: unknown) {
+  async function claimed(doc: unknown) {
     const pipelineId = await create(doc, "Finder");
     const started = await add(null, userId, pipelineId);
     if (!("runId" in started)) throw new Error("not started");
     const res = await api.claim(5);
     const [job] = (await res.json()) as { id: string; leaseToken: string }[];
     if (!job) throw new Error("no job");
+    return job;
+  }
+
+  async function completeWith(doc: unknown, result: unknown) {
+    const job = await claimed(doc);
     return api.complete(job.id, job.leaseToken, result);
   }
 
@@ -211,6 +217,66 @@ describe("entities from steps", () => {
       .from(companies)
       .where(inArray(companies.domain, ["alpha.example", "zeta.example"]));
     expect(found).toEqual([{ domain: "alpha.example" }]);
+  });
+
+  test("a new domain another transaction inserts meanwhile is treated as known and gets the findings", async () => {
+    const job = await claimed(sourceDoc);
+    const held = await heldTransaction(db, (tx) =>
+      tx.insert(companies).values({ domain: "alpha.example", name: "Alpha" }),
+    );
+    const completing = api.complete(job.id, job.leaseToken, {
+      findings: [],
+      entities: [
+        {
+          type: "company",
+          domain: "alpha.example",
+          findings: [
+            {
+              kind: "source.test",
+              value: "seen",
+              source: { url: "https://alpha.example/" },
+              seenAt: "2026-12-01T00:00:00Z",
+            },
+          ],
+        },
+      ],
+    });
+    await lockWaits(db, 1, completing);
+    held.release();
+    await held.done;
+
+    expect((await completing).status).toBe(204);
+    const id = await idOf("alpha.example");
+    expect((await viewOf(id)).findings["source.test"]?.value).toBe("seen");
+  });
+
+  test("a known company gets a source's findings once per value: a repeat is skipped, a changed value stored", async () => {
+    const known = await insertCompany(db, "known.example");
+    const seen = (value: string) => ({
+      findings: [],
+      entities: [
+        {
+          type: "company",
+          domain: "known.example",
+          findings: [
+            {
+              kind: "source.test",
+              value,
+              source: { url: "https://known.example/" },
+              seenAt: "2026-12-01T00:00:00Z",
+            },
+          ],
+        },
+      ],
+    });
+    for (const value of ["first", "first", "second"]) {
+      expect((await completeWith(sourceDoc, seen(value))).status).toBe(204);
+    }
+    const stored = await db
+      .select({ value: evidence.value })
+      .from(evidence)
+      .where(and(eq(evidence.entityId, known.id), eq(evidence.kind, "source.test")));
+    expect(stored.map((r) => r.value).sort()).toEqual(["first", "second"]);
   });
 
   test("a source's top-level findings are an invalid result", async () => {

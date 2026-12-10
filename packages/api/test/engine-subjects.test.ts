@@ -64,10 +64,11 @@ describe("subject findings", () => {
     expect(await kinds(third)).toEqual(["about.third"]);
   });
 
-  test("an unknown company id or a subject that is not a company is invalid and stores nothing", async () => {
+  test("an unknown company id or domain, or a subject that is not a company, is invalid and stores nothing", async () => {
     for (const subject of [
       { type: "company", id: "00000000-0000-4000-8000-000000000000" },
       { type: "contact", id: other.id },
+      { type: "company", domain: "unknown.example" },
     ]) {
       const res = await completeWith([finding("about.own"), finding("about.other", subject)]);
       expect(res.status).toBe(422);

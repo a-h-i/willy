@@ -13,7 +13,7 @@ The Manual source is always there and always on: it is never deleted, has no swi
 - Every add runs the Manual pipeline (seeded as "Manual", a `click` then a `manual` node; see [Engine](#engine)) in the same request, and its outcome comes from that run. When the run does not finish there (the pipeline was saved without a click, with a step before the `manual` node, or it stopped), the add is refused with 409 `{ error: "manual_pipeline", reason }` and nothing is added. A pipeline that subscribes to its `manual` node gets a run for each company added.
 - Add company takes one domain, normalised like any source's (a URL such as `https://www.example.com/about` becomes `example.com`).
 - It skips the source filters but not the domain blocklist.
-- It refuses a domain willy already has, saying which source found it and when, with a link to its lead.
+- It refuses a domain willy already has, saying which source found it and when, with a link to its lead. A refused add adds nothing to the company.
 - Add many takes up to 500 domains or URLs at once: pasted one per line or separated by commas, spaces or semicolons, or read from a `.txt` or `.csv` file. From a CSV it takes the column with the most domains or URLs below the first row (the first such column on a tie), else the first column, and the company names from a header column called `name` or `company`; a company added with a name keeps it, otherwise it is named by its domain. Editing the list after the upload drops the names. More than 500 entries, or an entry longer than 2048 characters, is refused.
 - Each entry of Add many is normalised and checked like a single add; entries that name the same domain count once. Before sending, it previews how many entries are valid and which are invalid and why. After, it lists each entry's outcome: added, already found (with the source, the date and a link to its lead), on the blocklist, or invalid. One refused entry never stops the rest.
 - Recent adds lists each add, single or from Add many, with who made it and the outcome. An invalid entry is never recorded.
@@ -72,7 +72,7 @@ A trigger node starts its pipeline's runs. It has no in port and one out port, `
 | `cron`      | `{ everyMinutes, enabled }`, every 5 to 525600 minutes   | on its interval while enabled        |
 | `subscribe` | `{ outputs: [{ pipelineId, nodeId }] }`, 1 to 50 outputs | an emitting node of another pipeline |
 
-A pipeline without trigger nodes runs every node without an in edge on a click. A save keeps an enabled cron's next time while its node and interval are unchanged, and otherwise sets it one interval from the save. When a cron is due, the API's scheduler starts a run without a company and sets its next time one interval from then, also when the run was skipped because one is still running or could not start.
+A pipeline without trigger nodes runs every node without an in edge on a click, and only a click starts it. A save keeps an enabled cron's next time while its node and interval are unchanged, and otherwise sets it one interval from the save. When a cron is due, the API's scheduler starts a run without a company and sets its next time one interval from then, also when the run was skipped because one is still running or could not start.
 
 ### Tool and source nodes
 
@@ -163,13 +163,13 @@ A source node returns the companies it found as entities, each with its findings
 
 - Entities naming the same domain count once; a domain on the blocklist is dropped.
 - Unknown domains become companies, at most the node's `maxNew` per result in domain order, named by the entity's name or else the domain, each with its lead in `new`; the rest come back on a later run.
-- Each created or known company gets the entity's findings as evidence, except a finding whose kind's current step finding about it has the same value and URL, so a repeated run does not grow evidence while a changed value is stored.
+- Each created or known company gets the entity's findings as evidence, except a finding whose kind's current step finding about it has the same value and URL, so a repeated run does not grow evidence while a changed value is stored. A domain another run creates at the same moment counts as known. The `manual` node stores findings only on the companies it creates.
 - Only the companies created start the runs of the source's subscribers; a known company starts none.
 - The node records what it came to: the companies created, the domains blocklisted and how many were known.
 
 The `manual` node (config `{}`, in port `in`, out port `out`) is a source of at most 500 companies. It reads the click that started its run, `{ rows: [{ domain, name? }] }` with 1 to 500 rows, and returns each row with one `source.manual` finding (`{ addedBy }`, the user who clicked, cited as `https://<domain>`). A run not started by a click, or input of another shape, stops at the node with the reason.
 
-A save is refused with `{ error: "invalid_request", issues }`, each issue under `doc`, for an unknown node type, a bad node config (a branch condition that is not true or false, an expression that does not type-check or uses `matches()`), an edge to a missing node or port, a duplicate edge or node id, or a cycle.
+A save is refused with `{ error: "invalid_request", issues }`, each issue under `doc`, for an unknown node type, a bad node config (a branch condition that is not true or false, an expression that does not type-check or uses `matches()`), an edge to a missing node or port, a duplicate edge or node id, a cycle, or, in a pipeline with trigger nodes, a node that is not a trigger and has no in edge.
 
 `GET /entities/company/{id}/runs?limit=` lists the company's newest runs (20 unless `limit`, at most 100), newest first, with each node's state, out ports, timings, error and evidence count. A running run reads `waiting` while a queued step's job needs capabilities that no single live worker session offers in full (the node's `waitReason` names it), `queued` while all its jobs wait for a worker that is there, and `running` otherwise. 404 for an unknown company; any entity type but `company` is 400.
 

@@ -220,4 +220,40 @@ describe("subscription rules", () => {
     ]);
     expect(await runsOf(b)).toEqual([]);
   });
+
+  test("a save that closes a cycle through two other pipelines is refused", async () => {
+    const relay = (from: string, name: string) =>
+      create(
+        {
+          nodes: [
+            subscribe([{ pipelineId: from, nodeId: "done" }]),
+            stepNode("b", "beta"),
+            output("done"),
+          ],
+          edges: [edge("sub", "b"), edge("b", "done")],
+        },
+        name,
+      );
+    const a = await create(
+      {
+        nodes: [click, stepNode("a", "alpha"), output("done")],
+        edges: [edge("click", "a"), edge("a", "done")],
+      },
+      "A",
+    );
+    const b = await relay(a, "B");
+    const c = await relay(b, "C");
+    const doc = {
+      nodes: [
+        click,
+        stepNode("a", "alpha"),
+        output("done"),
+        subscribe([{ pipelineId: c, nodeId: "done" }], "from_c"),
+      ],
+      edges: [edge("click", "a"), edge("a", "done"), edge("from_c", "a")],
+    };
+    expect(await issues(await send("PUT", `/pipelines/${a}`, { name: "A", doc }))).toEqual([
+      "doc.nodes.3.config.outputs.0",
+    ]);
+  });
 });
