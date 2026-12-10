@@ -23,10 +23,7 @@ export const UNDO_MS = 6000;
 /** How long a confirmed move stays shown over reads cached before it. */
 const CONFIRMED_SHOWN_MS = 5 * 60_000;
 
-export type MovableLead = Pick<
-  LeadCard,
-  "companyId" | "name" | "status" | "prospect" | "topService" | "pitched"
->;
+export type MovableLead = Pick<LeadCard, "companyId" | "name" | "status" | "prospect" | "pitched">;
 
 interface StatusChange {
   requestMove(lead: MovableLead, to: UserStatus): void;
@@ -262,7 +259,7 @@ export function StatusChangeProvider({ children }: { children: ReactNode }) {
       />
       <ConfirmDialog
         title="Re-qualify this lead?"
-        description="It moves to ready and is assessed again from scratch. Its history and old fits are kept."
+        description="It moves to ready. Its history is kept."
         confirmLabel="Re-qualify"
         open={resetting !== null}
         onOpenChange={(open) => !open && setResetting(null)}

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { JOBS } from "@willy/shared";
 import { RobotsCache } from "../src/net/robots";
+import { STEPS } from "../src/plugins/step-schemas";
 import { RetryLater } from "../src/retry";
 import { feedFetch } from "../src/steps/feed-fetch";
 
@@ -58,7 +58,7 @@ describe("feed_fetch", () => {
       [11, 10, 9, 8, 7, 6, 5, 4, 3, 2].map((n) => `f1 ${n}`),
     );
     expect(new Set(out.items.map((i) => i.url.split("/")[3]))).toEqual(new Set(["f1", "f2", "f3"]));
-    expect(JOBS.feed_fetch.result.parse(out)).toEqual(out);
+    expect(STEPS.feed_fetch.result.parse(out)).toEqual(out);
   });
 
   test("a feed URL on the lead's site redirecting to another site is followed; one off the lead's site is not", async () => {

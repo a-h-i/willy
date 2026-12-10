@@ -1,8 +1,9 @@
-import type { FeedFetchPayload, FeedFetchResult, PostItem } from "@willy/shared";
+import type { PostItem } from "@willy/shared";
 import { robotsAllows, robotsRetryAt } from "../net/robots";
 import { type FetchCtx, fetchFollowing } from "../net/web";
 import { neverFetched } from "../plugins/enrich/sitemap";
 import { parseFeed } from "../plugins/feed";
+import type { FeedFetchPayload, FeedFetchResult } from "../plugins/step-schemas";
 import { RetryLater } from "../retry";
 
 const MAX_FEED_BYTES = 1024 * 1024;

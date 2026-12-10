@@ -13,14 +13,12 @@ import {
 import { and, desc, eq, isNull, lt, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { lockCompany } from "../companies/lock";
-import { suggest } from "../contacts/addressee";
 import type { Db } from "../db/client";
 import {
   companies,
   contacts,
   customerProfileServices,
   drafts,
-  fits,
   services,
   users,
 } from "../db/schema";
@@ -72,19 +70,6 @@ const sameChannels = (a: DraftChannels, b: DraftChannels) =>
   a.linkedinNote === b.linkedinNote &&
   a.linkedinFollowup === b.linkedinFollowup;
 
-/** The slot's proposed addressee, when the service passes for the lead and the role has a visible contact. */
-async function proposedAddressee(
-  tx: Tx,
-  companyId: string,
-  roleKind: ContactRole,
-  serviceId: string,
-  now: Date,
-): Promise<string | undefined> {
-  const suggestion = (await suggest(tx, [companyId], now)).get(companyId);
-  return suggestion?.addressees.find((a) => a.roleKind === roleKind && a.serviceId === serviceId)
-    ?.contactId;
-}
-
 /** Writes one version of the slot under the company lock, or answers the current one as unchanged. */
 async function write(
   tx: Tx,
@@ -93,7 +78,7 @@ async function write(
   actor: Actor,
   now: Date,
 ): Promise<Written | Refusal> {
-  // Lock order: the company row, then the service (key share, the order a service delete cascades in), then its contacts, fits and drafts.
+  // Lock order: the company row, then the service (key share, the order a service delete cascades in), then its contacts and drafts.
   if (!(await lockCompany(tx, companyId))) return { error: "not_found", what: "lead" };
   const [service] = await tx
     .select({ id: services.id })
@@ -126,10 +111,7 @@ async function write(
       .where(eq(contacts.id, stored.contactId));
     if (addressee?.hiddenAt) return { error: "contact_hidden", contactId: stored.contactId };
   }
-  const contactId =
-    save.contactId ??
-    stored?.contactId ??
-    (await proposedAddressee(tx, companyId, save.roleKind, service.id, now));
+  const contactId = save.contactId ?? stored?.contactId;
   if (contactId === undefined) return { error: "no_contact" };
   const channels = mergeChannels(stored?.channels ?? EMPTY, save.channels);
   const bytes = draftChannelsBytes(channels);
@@ -145,22 +127,10 @@ async function write(
   if (stored) {
     await tx.update(drafts).set({ supersededAt: now }).where(eq(drafts.id, stored.id));
   }
-  const [[fit], linked] = await Promise.all([
-    tx
-      .select({ id: fits.id, seq: fits.seq })
-      .from(fits)
-      .where(
-        and(
-          eq(fits.companyId, companyId),
-          eq(fits.serviceId, service.id),
-          isNull(fits.supersededAt),
-        ),
-      ),
-    tx
-      .select({ id: customerProfileServices.profileId })
-      .from(customerProfileServices)
-      .where(eq(customerProfileServices.serviceId, service.id)),
-  ]);
+  const linked = await tx
+    .select({ id: customerProfileServices.profileId })
+    .from(customerProfileServices)
+    .where(eq(customerProfileServices.serviceId, service.id));
   const [created] = await tx
     .insert(drafts)
     .values({
@@ -169,8 +139,6 @@ async function write(
       serviceId: service.id,
       contactId,
       channels,
-      fitId: fit?.id ?? null,
-      fitSeq: fit?.seq ?? null,
       profileIds: linked.map((p) => p.id),
       basedOnId: stored?.id ?? null,
       authorId: actor.userId,
@@ -184,7 +152,7 @@ async function write(
   return { id: created.id, supersededId: stored?.id ?? null, unchanged: false };
 }
 
-/** Saves a version of the lead's draft slot (role × service) in one transaction: the addressee is the given contact, else the current version's, else the slot's proposed one; channels left out are kept; the same addressee, channels and author answer the current version unchanged. */
+/** Saves a version of the lead's draft slot (role × service) in one transaction: the addressee is the given contact, else the current version's; channels left out are kept; the same addressee, channels and author answer the current version unchanged. */
 export async function saveDraft(
   db: Db,
   companyId: string,
@@ -230,18 +198,16 @@ export async function leadDraftViews(
       service: { slug: services.slug, name: services.name },
       contact: { id: contacts.id, name: contacts.name, roleKinds: contacts.roleKinds },
       author: { id: users.id, name: users.name },
-      fit: { id: fits.id, score: fits.score, at: fits.createdAt },
     })
     .from(drafts)
     .innerJoin(services, eq(services.id, drafts.serviceId))
     .innerJoin(contacts, eq(contacts.id, drafts.contactId))
     .innerJoin(users, eq(users.id, drafts.authorId))
-    .leftJoin(fits, eq(fits.id, drafts.fitId))
     .where(where)
     .orderBy(desc(drafts.seq))
     .$dynamic();
   const rows = await (limit === undefined ? query : query.limit(limit));
-  return rows.map(({ draft, service, contact, author, fit }) => ({
+  return rows.map(({ draft, service, contact, author }) => ({
     companyId: draft.companyId,
     view: {
       id: draft.id,
@@ -254,7 +220,6 @@ export async function leadDraftViews(
       author,
       via: draft.via,
       model: draft.model,
-      fit: fit ? { id: fit.id, score: fit.score, at: fit.at.toISOString() } : null,
       createdAt: draft.createdAt.toISOString(),
       supersededAt: draft.supersededAt?.toISOString() ?? null,
       basedOnId: draft.basedOnId,

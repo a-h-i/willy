@@ -1,12 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import {
-  type LeadCard,
-  type OlderInclude,
-  READY_FILTER_MAX,
-  ServiceSlugSchema,
-  SourceIdSchema,
-} from "@willy/shared";
+import { useNavigate, useSearch } from "@tanstack/react-router";
+import { type LeadCard, type OlderInclude, READY_FILTER_MAX, SourceIdSchema } from "@willy/shared";
 import { Archive, Download, List, MessageSquare, Send } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { AUTH_KEY, useAuth, useSessionLocked } from "../auth/use-auth";
@@ -19,16 +13,15 @@ import { clearLegacyLookedAt, isNewSince, legacyLookedAt } from "../leads/looked
 import { OlderList } from "../leads/older-list";
 import type { ListName } from "../leads/optimistic";
 import { useReadyExport } from "../leads/ready-export";
-import { ServiceFilter, SourceFilter } from "../leads/ready-filters";
+import { SourceFilter } from "../leads/ready-filters";
 import { SearchField } from "../leads/search";
 import { useLeadLists } from "../leads/use-lead-lists";
-import { Button, buttonClass } from "../ui/button";
+import { Button } from "../ui/button";
 import { Card } from "../ui/card";
 import { EmptyState } from "../ui/empty-state";
 import { StatusChip } from "../ui/status-chip";
 
 export interface LeadsSearch {
-  services?: string[] | undefined;
   sources?: string[] | undefined;
 }
 
@@ -40,15 +33,14 @@ const valid = (value: unknown, ok: (v: string) => boolean) => {
   return sortedList.length > 0 ? sortedList : undefined;
 };
 
-/** The Leads page's URL search: the service slugs and source ids the Ready column is filtered by, invalid ones dropped. */
+/** The Leads page's URL search: the source ids the Ready column is filtered by, invalid ones dropped. */
 export function parseLeadsSearch(search: Record<string, unknown>): LeadsSearch {
   return {
-    services: valid(search.services, (v) => ServiceSlugSchema.safeParse(v).success),
     sources: valid(search.sources, (v) => SourceIdSchema.safeParse(v).success),
   };
 }
 
-const INCLUDE_ORDER: OlderInclude[] = ["rejections", "disqualified", "fitting"];
+const INCLUDE_ORDER: OlderInclude[] = ["disqualified", "fitting"];
 
 const sorted = (include: OlderInclude[]) => INCLUDE_ORDER.filter((v) => include.includes(v));
 
@@ -201,7 +193,7 @@ export function LeadsScreen() {
   const [q, setQ] = useState("");
   const [include, setInclude] = useState<OlderInclude[]>([]);
   const [dragging, setDragging] = useState(false);
-  const { services = [], sources = [] } = useSearch({ strict: false, select: parseLeadsSearch });
+  const { sources = [] } = useSearch({ strict: false, select: parseLeadsSearch });
   const navigate = useNavigate();
   const setFilter = (key: keyof LeadsSearch) => (next: string[]) =>
     void navigate({
@@ -212,18 +204,17 @@ export function LeadsScreen() {
       }),
       replace: true,
     });
-  const setServices = setFilter("services");
   const setSources = setFilter("sources");
-  useEffect(() => rememberBoardSearch({ services, sources }), [services, sources]);
-  const filtered = services.length > 0 || sources.length > 0;
+  useEffect(() => rememberBoardSearch({ sources }), [sources]);
+  const filtered = sources.length > 0;
   const { ready, contacted, inTalks, older, summary, since } = useLeadLists(
     q,
     include,
-    { services, sources },
+    { sources },
     dragging,
   );
   const data = summary.data;
-  const exporting = useReadyExport({ q, services, sources });
+  const exporting = useReadyExport({ q, sources });
 
   useSaveLookedAt(data?.asOf ?? null);
 
@@ -306,7 +297,6 @@ export function LeadsScreen() {
                     Ready
                   </h2>
                   <span className="flex items-center gap-2">
-                    <ServiceFilter selected={services} onChange={setServices} />
                     <SourceFilter selected={sources} onChange={setSources} />
                     {(data?.ready ?? 0) > 0 && (
                       <Button
@@ -342,10 +332,8 @@ export function LeadsScreen() {
                     q={q}
                     filtered={filtered}
                     onClearFilter={() => {
-                      setServices([]);
                       setSources([]);
                     }}
-                    fitting={data?.fitting ?? 0}
                   />
                 )}
                 {ready.hasNextPage &&
@@ -418,13 +406,6 @@ export function LeadsScreen() {
               {showHidden}
               <div className="flex flex-wrap gap-2">
                 <Toggle
-                  pressed={include.includes("rejections")}
-                  title="Adds willy's rejections to this list"
-                  onClick={() => toggle("rejections")}
-                >
-                  Show willy's rejections
-                </Toggle>
-                <Toggle
                   pressed={include.includes("disqualified")}
                   title="Adds disqualified and do not contact leads to this list"
                   onClick={() => toggle("disqualified")}
@@ -462,12 +443,10 @@ function ReadyEmpty({
   q,
   filtered,
   onClearFilter,
-  fitting,
 }: {
   q: string;
   filtered: boolean;
   onClearFilter: () => void;
-  fitting: number;
 }) {
   if (filtered)
     return (
@@ -489,16 +468,7 @@ function ReadyEmpty({
       <EmptyState
         icon={List}
         title="No leads today. Even Willy took Sundays off."
-        hint={
-          fitting === 0
-            ? 'Nothing left to fit. "A salesman is got to dream, boy."'
-            : `willy is still fitting ${fitting} ${fitting === 1 ? "company" : "companies"}.`
-        }
-        action={
-          <Link to="/system" className={buttonClass("default", "sm")}>
-            Open System
-          </Link>
-        }
+        hint={'"A salesman is got to dream, boy."'}
       />
     </Card>
   );

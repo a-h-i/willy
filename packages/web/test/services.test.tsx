@@ -1,5 +1,5 @@
 import { describe, expect, mock, spyOn, test } from "bun:test";
-import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ServicesSection } from "../src/offer/services/services-section";
 import { renderWithClient, reply } from "./helpers";
@@ -14,8 +14,6 @@ const service = (overrides: Record<string, unknown> = {}) => ({
   priorityWeight: 0.5,
   active: false,
   activatedAt: null,
-  rules: [],
-  llmThreshold: 25,
   updatedAt: "2026-12-01T09:30:00.000Z",
   updatedBy: null,
   updatedVia: null,
@@ -28,7 +26,6 @@ const activated = (overrides: Record<string, unknown> = {}) =>
 
 function fakeServices(overrides: Record<string, unknown> = {}) {
   return {
-    companies: { $get: mock(async () => reply(200, { items: [], nextCursor: null })) },
     services: {
       $get: mock(async () => reply(200, [])),
       $post: mock(async () => reply(201, {})),
@@ -38,8 +35,6 @@ function fakeServices(overrides: Record<string, unknown> = {}) {
         $patch: mock(async () => reply(200, {})),
         $delete: mock(async () => reply(204)),
         state: { $post: mock(async () => reply(200, {})) },
-        rules: { preview: { $post: mock(async () => reply(200, {})) } },
-        requalify: { $post: mock(async () => reply(200, { queued: 0, skipped: [] })) },
       },
       ...overrides,
     },
@@ -55,20 +50,17 @@ async function rowOf(name: string) {
 type User = ReturnType<typeof userEvent.setup>;
 
 async function expand(user: User, name: string) {
-  await user.click(await screen.findByRole("button", { name }));
-  return within(await screen.findByRole("tabpanel"));
+  const toggle = await screen.findByRole("button", { name });
+  await user.click(toggle);
+  const row = toggle.closest("li") as HTMLElement;
+  await within(row).findByRole("button", { name: `Edit ${name}` });
+  return within(row);
 }
 
 async function startEdit(user: User, name: string) {
   const panel = await expand(user, name);
   await user.click(panel.getByRole("button", { name: `Edit ${name}` }));
   return panel;
-}
-
-async function openRules(user: User, name: string, rules = 0) {
-  await expand(user, name);
-  await user.click(screen.getByRole("tab", { name: `Rules · ${rules}` }));
-  return within(await screen.findByRole("tabpanel"));
 }
 
 async function openAddDialog(user: ReturnType<typeof userEvent.setup>) {
@@ -115,8 +107,6 @@ describe("services section", () => {
         targetSignals: ["old site", "no cta"],
         disqualifiers: [],
         priorityWeight: 0.5,
-        rules: [],
-        llmThreshold: 25,
       },
     });
     await waitFor(() => expect(screen.queryByRole("dialog")?.textContent).toBeUndefined());
@@ -491,7 +481,7 @@ describe("services section", () => {
     const panel = await startEdit(user, "Web design");
     await user.click(panel.getByRole("button", { name: "Delete service Web design" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Delete Web design?" }));
-    expect(dialog.getByText("Its rules and fits go with it.")).toBeTruthy();
+    expect(dialog.getByText("This cannot be undone.")).toBeTruthy();
     expect(fake.services[":slug"].$delete).not.toHaveBeenCalled();
     await user.click(dialog.getByRole("button", { name: "Delete service" }));
 
@@ -537,7 +527,7 @@ describe("services section", () => {
   test("after a delete, focus moves to the next row's toggle, else the previous, else the list", async () => {
     let rows = [
       service({ slug: "alpha", name: "Alpha" }),
-      service({ slug: "beta", name: "Beta" }),
+      service({ slug: "beta", name: "Beta", targetSignals: ["old site"] }),
       service({ slug: "gamma", name: "Gamma" }),
     ];
     const fake = fakeServices({
@@ -620,30 +610,6 @@ describe("services section", () => {
     expect(document.activeElement).toBe(panel.getByLabelText("Name"));
   });
 
-  test("the tabs are a tablist with the selected tab marked, switched by arrow keys", async () => {
-    renderWithClient(
-      <ServicesSection />,
-      fakeServices({ $get: mock(async () => reply(200, [service()])) }),
-    );
-    const user = userEvent.setup();
-    await expand(user, "Web design");
-
-    const list = screen.getByRole("tablist", { name: "Web design" });
-    const details = within(list).getByRole("tab", { name: "Details" });
-    const rules = within(list).getByRole("tab", { name: "Rules · 0" });
-    expect(details.getAttribute("aria-selected")).toBe("true");
-    expect(rules.getAttribute("aria-selected")).toBe("false");
-    expect(details.getAttribute("aria-controls")).toBe(
-      screen.getByRole("tabpanel", { name: "Details" }).id,
-    );
-
-    await act(async () => details.focus());
-    await user.keyboard("{ArrowRight}");
-
-    expect(rules.getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByRole("tabpanel", { name: "Rules · 0" })).toBeTruthy();
-  });
-
   test("only one service is expanded at a time", async () => {
     renderWithClient(
       <ServicesSection />,
@@ -661,7 +627,7 @@ describe("services section", () => {
     expect(screen.getByRole("button", { name: "Web design" }).getAttribute("aria-expanded")).toBe(
       "false",
     );
-    expect(screen.getAllByRole("tabpanel").length).toBe(1);
+    expect(screen.getAllByRole("button", { name: /^Edit / }).length).toBe(1);
   });
 
   test("Cancel returns the details to read-only without saving", async () => {
@@ -678,19 +644,8 @@ describe("services section", () => {
     expect(fake.services[":slug"].$patch).not.toHaveBeenCalled();
   });
 
-  test("editing a service sends its detail fields and not its rules or threshold", async () => {
-    const svc = service({
-      llmThreshold: 40,
-      rules: [
-        {
-          id: "small-team",
-          kind: "fact",
-          label: "Small team",
-          expr: "company.teamSize <= 50",
-          effect: { points: 10 },
-        },
-      ],
-    });
+  test("editing a service sends its detail fields", async () => {
+    const svc = service();
     const fake = fakeServices({ $get: mock(async () => reply(200, [svc])) });
     renderWithClient(<ServicesSection />, fake);
     const user = userEvent.setup();
@@ -733,91 +688,7 @@ describe("services section", () => {
     expect(fake.services[":slug"].$patch).not.toHaveBeenCalled();
   });
 
-  test("the Rules tab shows the rules read-only", async () => {
-    const fake = fakeServices({ $get: mock(async () => reply(200, [service()])) });
-    renderWithClient(<ServicesSection />, fake);
-    const user = userEvent.setup();
-
-    const panel = await openRules(user, "Web design");
-
-    expect(panel.getByRole("form", { name: "Rules for Web design" })).toBeTruthy();
-    expect(panel.queryByLabelText("LLM threshold")).toBeNull();
-    expect(panel.getByText("25")).toBeTruthy();
-  });
-
-  test("a rule's error from the API shows under its field", async () => {
-    const svc = service({
-      rules: [
-        {
-          id: "small-team",
-          kind: "fact",
-          label: "Small team",
-          expr: "company.teamSize <= 50",
-          effect: { points: 10 },
-        },
-      ],
-    });
-    const fake = fakeServices({
-      $get: mock(async () => reply(200, [svc])),
-      ":slug": {
-        $patch: mock(async () =>
-          reply(400, {
-            error: "invalid_rule",
-            issues: [{ path: ["rules", 0, "expr"], message: "Server rejects this expression" }],
-          }),
-        ),
-        $delete: mock(async () => reply(204)),
-      },
-    });
-    renderWithClient(<ServicesSection />, fake);
-    const user = userEvent.setup();
-
-    const panel = await openRules(user, "Web design", 1);
-    await user.click(panel.getByRole("button", { name: "Edit rules of Web design" }));
-    await user.click(panel.getByRole("button", { name: "Save" }));
-
-    expect(await panel.findByText("Server rejects this expression")).toBeTruthy();
-    expect(panel.getByLabelText("Expression").getAttribute("aria-invalid")).toBe("true");
-  });
-
-  test("saving the details after saving rules leaves the saved rules alone", async () => {
-    let current = service();
-    const fake = fakeServices({
-      $get: mock(async () => reply(200, [current])),
-      ":slug": {
-        $patch: mock(async ({ json }: { json: Partial<typeof current> }) => {
-          current = { ...current, ...json };
-          return reply(200, current);
-        }),
-        $delete: mock(async () => reply(204)),
-      },
-    });
-    renderWithClient(<ServicesSection />, fake);
-    const user = userEvent.setup();
-
-    const rules = await openRules(user, "Web design");
-    await user.click(rules.getByRole("button", { name: "Edit rules of Web design" }));
-    await user.click(rules.getByRole("button", { name: "Insert example fact rule" }));
-    await user.click(rules.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(fake.services[":slug"].$patch).toHaveBeenCalledTimes(1));
-    await rules.findByText("Saved");
-
-    await user.click(screen.getByRole("tab", { name: "Details" }));
-    const details = within(await screen.findByRole("tabpanel"));
-    await user.click(details.getByRole("button", { name: "Edit Web design" }));
-    await user.type(details.getByLabelText("Name"), " studio");
-    await user.click(details.getByRole("button", { name: "Save" }));
-
-    await waitFor(() => expect(fake.services[":slug"].$patch).toHaveBeenCalledTimes(2));
-    const second = fake.services[":slug"].$patch.mock.calls[1] as unknown as [
-      { json: { rules?: unknown[]; name: string } },
-    ];
-    expect(second[0].json.rules).toBeUndefined();
-    expect(second[0].json.name).toBe("Web design studio");
-    expect(current.rules.length).toBe(1);
-  });
-
-  test("unsaved edits survive switching tabs and collapsing the row, and the row says so", async () => {
+  test("unsaved edits survive collapsing the row, and the row says so", async () => {
     renderWithClient(
       <ServicesSection />,
       fakeServices({
@@ -831,10 +702,6 @@ describe("services section", () => {
     const panel = await startEdit(user, "Web design");
     await user.type(panel.getByLabelText("Name"), " studio");
     expect(screen.getByText("Unsaved changes")).toBeTruthy();
-    await user.click(screen.getByRole("tab", { name: "Rules · 0" }));
-    await user.click(screen.getByRole("tab", { name: "Details" }));
-    expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Web design studio");
-
     await user.click(await screen.findByRole("button", { name: "SEO audit" }));
     expect(screen.getByText("Unsaved changes")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Web design" }));
@@ -868,41 +735,6 @@ describe("services section", () => {
     expect(input.hidden).toBe(true);
   });
 
-  test("delete focus ignores the lists inside the deleted row's own panel", async () => {
-    let rows = [
-      service({ slug: "alpha", name: "Alpha" }),
-      service({ slug: "beta", name: "Beta" }),
-      service({ slug: "gamma", name: "Gamma" }),
-    ];
-    const fake = fakeServices({
-      $get: mock(async () => reply(200, rows)),
-      ":slug": {
-        $patch: mock(async () => reply(200, {})),
-        $delete: mock(async () => {
-          rows = rows.filter((r) => r.slug !== "beta");
-          return reply(204);
-        }),
-      },
-    });
-    renderWithClient(<ServicesSection />, fake);
-    const user = userEvent.setup();
-
-    const panel = await openRules(user, "Beta");
-    await user.click(panel.getByRole("button", { name: "How rules work" }));
-    expect(panel.getAllByRole("list").length).toBeGreaterThan(0);
-    await user.click(panel.getByRole("button", { name: "Edit rules of Beta" }));
-    await user.click(panel.getByRole("button", { name: "Delete service Beta" }));
-    await user.click(
-      within(await screen.findByRole("dialog", { name: "Delete Beta?" })).getByRole("button", {
-        name: "Delete service",
-      }),
-    );
-
-    await waitFor(() =>
-      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Gamma" })),
-    );
-  });
-
   test("toggling Active while editing neither flags unsaved changes nor shows a stale value", async () => {
     let current = activated();
     const fake = fakeServices({
@@ -929,7 +761,7 @@ describe("services section", () => {
     expect(screen.queryByText("Unsaved changes")).toBeNull();
   });
 
-  test("a service with stored tags that break the tag rules can still be toggled and have its rules saved", async () => {
+  test("a service with stored tags that break the tag rules can still be toggled", async () => {
     const svc = activated({ targetSignals: ["x".repeat(300), "dup", "dup"] });
     const fake = fakeServices({ $get: mock(async () => reply(200, [svc])) });
     renderWithClient(<ServicesSection />, fake);
@@ -944,17 +776,6 @@ describe("services section", () => {
         json: { to: "inactive" },
       }),
     );
-    const panel = await openRules(user, "Web design");
-    await user.click(panel.getByRole("button", { name: "Edit rules of Web design" }));
-    await user.click(panel.getByRole("button", { name: "Insert example fact rule" }));
-    await user.click(panel.getByRole("button", { name: "Save" }));
-
-    await waitFor(() => expect(fake.services[":slug"].$patch).toHaveBeenCalledTimes(1));
-    const [second] = fake.services[":slug"].$patch.mock.calls as unknown as [
-      [{ json: { rules: unknown[]; llmThreshold: number } }],
-    ];
-    expect(second[0].json.rules.length).toBe(1);
-    expect(second[0].json.llmThreshold).toBe(25);
   });
 
   test("stored duplicate tags render without key warnings and one remove button removes one copy", async () => {
@@ -1060,7 +881,7 @@ describe("services section", () => {
       const dialog = within(await screen.findByRole("dialog", { name: "Activate this service?" }));
       expect(
         dialog.getByText(
-          "Its name, pitch, target signals and disqualifiers can no longer be changed, and it can no longer be deleted. Leads that pass its rules get a fit.",
+          "Its name, pitch, target signals and disqualifiers can no longer be changed, and it can no longer be deleted.",
         ),
       ).toBeTruthy();
       await user.click(dialog.getByRole("button", { name: "Cancel" }));
@@ -1145,17 +966,8 @@ describe("services section", () => {
       expect(form.getByText("old site")).toBeTruthy();
     });
 
-    test("a duplicate is created unactivated with the typed slug and the copied rules and threshold", async () => {
-      const rule = {
-        id: "small-team",
-        kind: "fact",
-        label: "Small team",
-        expr: "company.teamSize <= 50",
-        effect: { points: 10 },
-      };
-      const fake = withServices([
-        activated({ pitch: "We build sites", rules: [rule], llmThreshold: 40 }),
-      ]);
+    test("a duplicate is created unactivated with the typed slug", async () => {
+      const fake = withServices([activated({ pitch: "We build sites" })]);
       renderWithClient(<ServicesSection />, fake);
       const user = userEvent.setup();
 
@@ -1175,8 +987,6 @@ describe("services section", () => {
           targetSignals: [],
           disqualifiers: [],
           priorityWeight: 0.5,
-          rules: [rule],
-          llmThreshold: 40,
         },
       });
     });
@@ -1259,7 +1069,7 @@ describe("services section", () => {
       }
     });
 
-    test("an activated service offers Deactivate in both tabs and no Delete", async () => {
+    test("an activated service offers Deactivate and no Delete", async () => {
       const fake = withServices([activated()]);
       renderWithClient(<ServicesSection />, fake);
       const user = userEvent.setup();
@@ -1273,26 +1083,15 @@ describe("services section", () => {
           json: { to: "inactive" },
         }),
       );
-
-      await user.click(screen.getByRole("tab", { name: "Rules · 0" }));
-      const rules = within(await screen.findByRole("tabpanel"));
-      await user.click(rules.getByRole("button", { name: "Edit rules of Web design" }));
-      expect(rules.getByRole("button", { name: "Deactivate Web design" })).toBeTruthy();
-      expect(rules.queryByRole("button", { name: /Delete service/ })).toBeNull();
     });
 
-    test("an unactivated service offers Delete in both tabs", async () => {
+    test("an unactivated service offers Delete", async () => {
       renderWithClient(<ServicesSection />, withServices([service()]));
       const user = userEvent.setup();
 
       const details = await startEdit(user, "Web design");
       expect(details.getByRole("button", { name: "Delete service Web design" })).toBeTruthy();
       expect(details.queryByRole("button", { name: /Deactivate|Activate/ })).toBeNull();
-
-      await user.click(screen.getByRole("tab", { name: "Rules · 0" }));
-      const rules = within(await screen.findByRole("tabpanel"));
-      await user.click(rules.getByRole("button", { name: "Edit rules of Web design" }));
-      expect(rules.getByRole("button", { name: "Delete service Web design" })).toBeTruthy();
     });
   });
 });

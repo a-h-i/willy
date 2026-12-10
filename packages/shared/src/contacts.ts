@@ -96,7 +96,7 @@ export function nameKey(name: string): string {
   return name.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, " ").trim();
 }
 
-/** Title words that make a contact a role kind, matched as whole words, case-insensitive; profile title keywords match at a word start (`startsWordIn`). */
+/** Title words that make a contact a role kind, matched as whole words, case-insensitive; */
 export const TITLE_ROLE_KEYWORDS: Record<Exclude<ContactRole, "other">, string[]> = {
   founder: ["founder", "co-founder"],
   executive: ["ceo", "chief executive", "president", "managing director", "coo"],
@@ -116,12 +116,6 @@ export const TITLE_ROLE_KEYWORDS: Record<Exclude<ContactRole, "other">, string[]
 };
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-/** True when the keyword appears in the text at the start of a word, case-insensitive. */
-export function startsWordIn(text: string, keyword: string): boolean {
-  const k = keyword.trim();
-  return k !== "" && new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(k)}`, "iu").test(text);
-}
 
 const LEADER_ROLE_KIND: Record<LeaderRole, ContactRole> = {
   founder: "founder",
@@ -173,8 +167,6 @@ export const ContactViewSchema = z.object({
   emailSource: EmailSourceSchema.nullable(),
   knownPersonally: z.boolean(),
   urls: z.array(ContactUrlViewSchema),
-  matchedProfiles: z.array(z.object({ id: z.uuid(), name: z.string() })),
-  proposedFor: z.array(z.object({ roleKind: ContactRoleSchema, serviceSlug: z.string() })),
   updatedAt: z.string(),
 });
 export type ContactView = z.infer<typeof ContactViewSchema>;

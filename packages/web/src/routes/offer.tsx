@@ -6,7 +6,7 @@ import { ServicesSection } from "../offer/services/services-section";
 import { WhoWeAre } from "../offer/who-we-are";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 
-/** What you sell and to whom: who we are, the services and their rules, and the customer profiles. */
+/** What you sell and to whom: who we are, the services, and the customer profiles. */
 export function OfferScreen() {
   useLiveSettings();
   const [unsavedWho, setUnsavedWho] = useState(false);

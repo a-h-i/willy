@@ -7,7 +7,6 @@ const biff: MovableLead = {
   name: "Biff Ltd",
   status: "contacted",
   prospect: false,
-  topService: null,
   pitched: [],
 };
 

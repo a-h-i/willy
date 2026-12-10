@@ -1,8 +1,6 @@
 import { z } from "zod";
-import { CloudAreaSchema } from "./cloud";
 import { SECURITY_HEADER_KEYS } from "./security-headers";
 import { TenderRecordSchema } from "./tenders";
-import { isTraitAnswer, TRAITS } from "./traits";
 
 export const EnrichStepSchema = z.enum([
   "dns",
@@ -38,9 +36,6 @@ export const PageKindSchema = z.enum([
   "sitemap",
 ]);
 export type PageKind = z.infer<typeof PageKindSchema>;
-
-export const FactKindSchema = z.enum(["team_size", "headquarters", "founded", "leader"]);
-export type FactKind = z.infer<typeof FactKindSchema>;
 
 /** Where a fact came from; `search-remote` is a stored provider nothing writes. */
 export const FactsProviderNameSchema = z.enum([
@@ -198,15 +193,6 @@ export const SignalSchema = z.discriminatedUnion("type", [
   ),
   signal("tender", TenderRecordSchema.omit({ url: true, publishedAt: true })),
   signal(
-    "cloud_host",
-    z.object({
-      provider: z.enum(["AWS", "Azure", "Google Cloud"]),
-      region: z.string(),
-      area: CloudAreaSchema,
-      host: z.string(),
-    }),
-  ),
-  signal(
     "security_headers",
     z.object({
       host: z.string(),
@@ -268,68 +254,5 @@ export const SignalSchema = z.discriminatedUnion("type", [
     }),
   ),
   signal("status_history", StatusHistorySchema),
-  signal(
-    "trait",
-    z
-      .object({
-        trait: z.enum(TRAITS),
-        answer: z.string(),
-        sources: z.array(z.string()).max(20),
-      })
-      .refine((v) => isTraitAnswer(v.trait, v.answer), { path: ["answer"] })
-      .refine((v) => v.trait !== "compliance" || v.sources.length > 0, { path: ["sources"] }),
-  ),
 ]);
 export type Signal = z.infer<typeof SignalSchema>;
-
-export const SignalTypeSchema = z.enum(
-  SignalSchema.options.map((o) => o.shape.type.value) as [Signal["type"], ...Signal["type"][]],
-);
-
-type SignalValue<T extends Signal["type"]> = Extract<Signal, { type: T }>["value"];
-
-const IDENTITY: { [T in Signal["type"]]: (v: SignalValue<T>) => (string | undefined)[] } = {
-  mx_provider: (v) => [v.provider],
-  txt_vendor: (v) => [v.vendor],
-  dns_host: (v) => [v.provider],
-  cname_target: (v) => [v.host],
-  hosting: (v) => [v.provider, v.host],
-  cdn: (v) => [v.provider],
-  tls_issuer: (v) => [v.issuer],
-  tech: (v) => [v.name],
-  subdomain: (v) => [v.host],
-  page: (v) => [v.kind],
-  robots_disallowed: (v) => [v.path],
-  job_post: (v) => [v.board, v.title, v.location ?? ""],
-  github_org: (v) => [v.login],
-  infra_file: (v) => [v.repo, v.path],
-  team_size: (v) => [String(v.count)],
-  headquarters: (v) => [v.country],
-  founded: (v) => [String(v.year)],
-  leader: (v) => [v.name],
-  post: () => [],
-  tender: (v) => [v.source, v.noticeId, v.role],
-  cloud_host: (v) => [v.provider, v.region, v.host],
-  security_headers: (v) => [v.host],
-  tls_host: (v) => [v.host],
-  email_auth: () => [],
-  dnssec: () => [],
-  security_txt: () => [],
-  eol_software: (v) => [v.product, v.host],
-  status_history: () => [],
-  trait: () => [],
-};
-
-export const FACT_SIGNAL_TYPES = ["team_size", "headquarters", "founded"] as const;
-export const PERSON_SIGNAL_TYPES = ["leader"] as const;
-
-/** Stable identity of a signal: its type plus the trimmed, lower-cased identity fields; a post is keyed by its trimmed URL. */
-export function signalKey(s: Pick<Signal, "type" | "value" | "url">): string {
-  if (s.type === "post") return `post:${s.url.trim()}`;
-  if (s.type === "trait") {
-    const { trait, answer } = s.value as SignalValue<"trait">;
-    return `trait:${trait}:${answer}`;
-  }
-  const parts = (IDENTITY[s.type] as (v: unknown) => (string | undefined)[])(s.value);
-  return `${s.type}:${parts.map((p) => (p ?? "").trim().toLowerCase()).join("|")}`;
-}

@@ -46,7 +46,6 @@ export function useLeadLists(
   const [since] = useState(() => user.leadsLookedAt ?? legacyLookedAt());
   const search = q === "" ? {} : { q };
   const narrowed = {
-    ...(filter.services.length > 0 && { services: filter.services.join(",") }),
     ...(filter.sources.length > 0 && { sources: filter.sources.join(",") }),
   };
   const query = (pageParam: string | undefined) => ({

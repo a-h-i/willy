@@ -1,19 +1,13 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import type { ContactSave, FACTS_TIERS } from "@willy/shared";
-import { silentLogger } from "@willy/shared/log";
+import { type ContactSave, nameKey } from "@willy/shared";
 import { eq } from "drizzle-orm";
 import { lockCompany } from "../src/companies/lock";
 import { listContacts } from "../src/contacts/read";
 import { hideContact, markUrlVerified, saveContact, unhideContact } from "../src/contacts/save";
 import type { Db } from "../src/db/client";
-import { companies, contacts } from "../src/db/schema";
-import { putResult } from "../src/flows/results";
-import { noIssues } from "../src/issues/record";
+import { companies, contactNameKeys, contacts } from "../src/db/schema";
 import type { Actor } from "../src/offer/actor";
-import { reevaluateRound } from "../src/reevaluation/loop";
-import { requestReevaluation } from "../src/reevaluation/mark";
-import { reevaluateCompany } from "../src/reevaluation/pass";
-import { captureRefresh, drainReevaluations, heldTransaction, lockWaits, testApp } from "./helpers";
+import { captureRefresh, heldTransaction, lockWaits, testApp } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
@@ -43,34 +37,27 @@ async function company(domain = "loman.example") {
   return row.id;
 }
 
-const leader = (name: string, urls: string[]) => ({
-  kind: "leader" as const,
-  value: { name, role: "ceo" as const },
-  sources: urls.map((url) => ({ url })),
-  jobId: null,
-});
-
-/** Lands one facts tier with these leaders and marks the company for its re-evaluation pass. */
-async function landFacts(
-  companyId: string,
-  tier: (typeof FACTS_TIERS)[number],
-  leaders: ReturnType<typeof leader>[],
-  now: Date,
-) {
-  await db.transaction(async (tx) => {
-    await putResult(tx, companyId, tier, { findings: leaders }, null, now);
-    await requestReevaluation(tx, companyId, now, { merge: true });
-  });
-}
-
-async function land(
-  companyId: string,
-  tier: (typeof FACTS_TIERS)[number],
-  leaders: ReturnType<typeof leader>[],
-  now: Date,
-) {
-  await landFacts(companyId, tier, leaders, now);
-  await drainReevaluations(db, now);
+/** A stored contact whose URLs came from a leader fact, unverified. */
+async function found(companyId: string, name: string, urls: string[], now = NOW) {
+  const [row] = await db
+    .insert(contacts)
+    .values({
+      companyId,
+      name,
+      nameKey: nameKey(name),
+      roleKinds: ["executive"],
+      urls: urls.map((url) => ({
+        url,
+        verified: false,
+        sources: [{ source: "leader_signal" as const, ref: "leader:x", seenAt: now.toISOString() }],
+      })),
+      createdAt: now,
+      updatedAt: now,
+    })
+    .returning({ id: contacts.id });
+  if (!row) throw new Error("contact not created");
+  await db.insert(contactNameKeys).values({ companyId, nameKey: nameKey(name), contactId: row.id });
+  return row.id;
 }
 
 async function save(companyId: string, input: ContactSave, actor = person, now = NOW) {
@@ -131,7 +118,7 @@ describe("saving contacts", () => {
 
   test("a save without contactId whose name matches a visible contact merges into it", async () => {
     const loman = await company();
-    await land(loman, "wikidata", [leader("Willy Loman", [ABOUT])], NOW);
+    await found(loman, "Willy Loman", [ABOUT], NOW);
     const [stored] = await db.select().from(contacts);
 
     const out = await save(loman, { name: "willy  LOMAN", addUrls: [TEAM] }, person, at(1));
@@ -205,63 +192,6 @@ describe("saving contacts", () => {
 
     expect(["ok" in (await first), "ok" in (await second)]).toEqual([true, true]);
     expect((await visibleUrls(willy.contact.id)).toSorted()).toEqual([BLOG, ABOUT, TEAM]);
-  });
-
-  test("a removal and a facts merge at once: the URL stays removed", async () => {
-    const loman = await company();
-    await land(loman, "wikidata", [leader("Willy Loman", [ABOUT, TEAM])], NOW);
-    const [willy] = await db.select().from(contacts);
-    if (!willy) throw new Error("no contact");
-    await landFacts(loman, "wikidata", [leader("Willy Loman", [TEAM, BLOG])], at(1));
-    let release = () => {};
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    let merged = () => {};
-    const merging = new Promise<void>((resolve) => {
-      merged = resolve;
-    });
-    const round = reevaluateRound(
-      db,
-      at(1),
-      { logger: silentLogger, issues: noIssues },
-      async (tx, id, now, ctx) => {
-        await reevaluateCompany(tx, id, now, ctx);
-        merged();
-        await gate;
-      },
-    );
-    await merging;
-
-    const removal = saveContact(
-      db,
-      loman,
-      { contactId: willy.id, removeUrls: [TEAM] },
-      person,
-      at(2),
-    );
-    await lockWaits(db, 1, removal);
-    release();
-    await round;
-
-    expect("ok" in (await removal)).toBe(true);
-    expect(await visibleUrls(willy.id)).toEqual([ABOUT, BLOG]);
-    expect((await row(willy.id)).urls.find((u) => u.url === TEAM)).toMatchObject({
-      removedAt: at(2).toISOString(),
-      removedBy: person.userId,
-    });
-  });
-
-  test("a removed URL is not re-added by the next facts merge", async () => {
-    const loman = await company();
-    await land(loman, "wikidata", [leader("Willy Loman", [ABOUT, TEAM])], NOW);
-    const [willy] = await db.select().from(contacts);
-    if (!willy) throw new Error("no contact");
-    await save(loman, { contactId: willy.id, removeUrls: [`${TEAM}/`] }, person, at(1));
-
-    await land(loman, "wikidata", [leader("Willy Loman", [TEAM, BLOG])], at(2));
-
-    expect(await visibleUrls(willy.id)).toEqual([ABOUT, BLOG]);
   });
 
   test("adding a removed URL again restores it", async () => {
@@ -376,7 +306,7 @@ describe("saving contacts", () => {
 
     const hidden = await hideContact(db, willy.contact.id, person, at(1));
     const again = await hideContact(db, willy.contact.id, person, at(2));
-    const whileHidden = await listContacts(db, loman, at(2));
+    const whileHidden = await listContacts(db, loman);
     const shown = await unhideContact(db, willy.contact.id, person, at(3));
     const shownAgain = await unhideContact(db, willy.contact.id, person, at(4));
 
@@ -392,9 +322,7 @@ describe("saving contacts", () => {
       { ok: true, unchanged: false },
       { ok: true, unchanged: true },
     ]);
-    expect((await listContacts(db, loman, at(4)))?.contacts.map((c) => c.id)).toEqual([
-      willy.contact.id,
-    ]);
+    expect((await listContacts(db, loman))?.contacts.map((c) => c.id)).toEqual([willy.contact.id]);
     expect(await hideContact(db, UNKNOWN_ID, person, at(5))).toEqual({ error: "not_found" });
   });
 
@@ -433,7 +361,7 @@ describe("saving contacts", () => {
 
   test("a URL a person marks verified is verified once", async () => {
     const loman = await company();
-    await land(loman, "wikidata", [leader("Willy Loman", [ABOUT])], NOW);
+    await found(loman, "Willy Loman", [ABOUT], NOW);
     const [willy] = await db.select().from(contacts);
     if (!willy) throw new Error("no contact");
 
@@ -457,7 +385,7 @@ describe("saving contacts", () => {
 
   test("an agent adding a URL the leader merge found verifies it with the agent's badge", async () => {
     const loman = await company();
-    await land(loman, "wikidata", [leader("Willy Loman", [ABOUT])], NOW);
+    await found(loman, "Willy Loman", [ABOUT], NOW);
 
     const out = await save(loman, { name: "Willy Loman", addUrls: [ABOUT] }, agent, at(1));
 
@@ -469,18 +397,17 @@ describe("saving contacts", () => {
 
   test("a renamed contact is still matched by its earlier name", async () => {
     const loman = await company();
-    await land(loman, "wikidata", [leader("Willy Loman", [ABOUT])], NOW);
+    await found(loman, "Willy Loman", [ABOUT], NOW);
     const [willy] = await db.select().from(contacts);
     if (!willy) throw new Error("no contact");
     await save(loman, { contactId: willy.id, name: "William Loman" }, person, at(1));
 
-    await land(loman, "wikidata", [leader("Willy Loman", [ABOUT, TEAM])], at(2));
     const byOldName = await save(loman, { name: "willy loman", addUrls: [BLOG] }, agent, at(3));
 
     const rows = await db.select().from(contacts);
     expect(rows.map((c) => [c.id, c.name])).toEqual([[willy.id, "William Loman"]]);
     expect(byOldName.contact.id).toBe(willy.id);
-    expect(await visibleUrls(willy.id)).toEqual([ABOUT, TEAM, BLOG]);
+    expect(await visibleUrls(willy.id)).toEqual([ABOUT, BLOG]);
   });
 
   test("a rename onto another contact's earlier name is contact_name_taken", async () => {
@@ -588,7 +515,7 @@ describe("contact routes", () => {
 
   test("a contact is edited, verified, hidden and unhidden over REST", async () => {
     const loman = await company();
-    await land(loman, "wikidata", [leader("Willy Loman", [ABOUT])], NOW);
+    await found(loman, "Willy Loman", [ABOUT], NOW);
     const [willy] = await db.select().from(contacts);
     if (!willy) throw new Error("no contact");
 

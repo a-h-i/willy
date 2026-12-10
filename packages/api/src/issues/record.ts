@@ -55,30 +55,6 @@ export async function recordExpiredLeases(
 
 export { errorMessage };
 
-/** Records a sweep's failure for one company, after that company's transaction rolled back. */
-export function recordSweepFailure(
-  recorder: IssueRecorder,
-  kind:
-    | "sweep:rules"
-    | "sweep:fits"
-    | "sweep:rank"
-    | "sweep:posts"
-    | "sweep:tenders"
-    | "sweep:reevaluation"
-    | "sweep:research",
-  domain: string,
-  err: unknown,
-): Promise<void> {
-  return recorder.record({
-    level: "error",
-    source: "api",
-    kind,
-    message: errorMessage(err),
-    detail: { domain },
-    err,
-  });
-}
-
 /** Removes NUL characters, which Postgres text and jsonb reject, and the user info of URLs. */
 const clean = (text: string) => text.replaceAll("\u0000", "").replace(/(\/\/)[^\s/@]+@/g, "$1");
 

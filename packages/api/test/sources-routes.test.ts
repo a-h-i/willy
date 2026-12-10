@@ -1,14 +1,8 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { DEFAULT_FILTERS, type SourceView, TENDER_SELECTION_DEFAULT } from "@willy/shared";
-import { eq } from "drizzle-orm";
-import { lockCompany } from "../src/companies/lock";
 import type { Db } from "../src/db/client";
-import { companies, jobs, sourceRuns, sources } from "../src/db/schema";
-import { enqueue } from "../src/jobs/queue";
-import { deleteSource } from "../src/sources/repo";
 import { seedSources } from "../src/sources/seed";
-import { createWorkerToken } from "../src/workers/tokens";
-import { claimFor, lockWaits, resetDb, seedUser, testApp } from "./helpers";
+import { resetDb, seedUser, testApp } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
@@ -51,7 +45,7 @@ describe("source routes", () => {
       "YC directory",
     ]);
     expect(all.filter((s) => s.enabled).map((s) => s.kind)).toEqual(["manual"]);
-    expect(all.every((s) => s.filterVersion === 1 && s.lastRun === null)).toBe(true);
+    expect(all.every((s) => s.filterVersion === 1)).toBe(true);
     await seedSources(db);
     expect(await list()).toHaveLength(9);
   });
@@ -77,14 +71,6 @@ describe("source routes", () => {
     const refused = await send("DELETE", `/sources/${manual?.id}`);
     expect(refused.status).toBe(409);
     expect(await refused.json()).toEqual({ error: "seeded_source" });
-  });
-
-  test("Run now on the Manual source is refused", async () => {
-    const manual = (await list()).find((s) => s.kind === "manual");
-    const refused = await send("POST", `/sources/${manual?.id}/run`);
-    expect(refused.status).toBe(409);
-    expect(await refused.json()).toEqual({ error: "manual_source" });
-    expect(await db.select().from(jobs).where(eq(jobs.type, "source_run"))).toHaveLength(0);
   });
 
   test("the Manual source refuses schedule and filters but saves name and weight", async () => {
@@ -224,152 +210,6 @@ describe("source routes", () => {
     const eu = (await list()).find((s) => s.kind === "list");
     expect((await send("DELETE", `/sources/${eu?.id}`)).status).toBe(204);
     expect((await send("DELETE", `/sources/${eu?.id}`)).status).toBe(404);
-  });
-
-  test("run now queues a source_run once and stamps lastRunAt", async () => {
-    const hn = (await list()).find((s) => s.kind === "hn");
-    const res = await send("POST", `/sources/${hn?.id}/run`);
-    expect(res.status).toBe(202);
-    const { jobId } = (await res.json()) as { jobId: string };
-    const [job] = await db.select().from(jobs).where(eq(jobs.id, jobId));
-    expect(job).toMatchObject({ type: "source_run", status: "queued" });
-    const [row] = await db
-      .select()
-      .from(sources)
-      .where(eq(sources.id, hn?.id ?? ""));
-    expect(row?.lastRunAt?.toISOString()).toBe(NOW.toISOString());
-    const again = await send("POST", `/sources/${hn?.id}/run`);
-    expect(again.status).toBe(202);
-    expect(await again.json()).toEqual({ jobId });
-    expect(await db.select().from(jobs)).toHaveLength(1);
-    expect((await send("POST", "/sources/0197a0b2-0000-7000-8000-000000000000/run")).status).toBe(
-      404,
-    );
-  });
-
-  test("a source run started by hand is claimed before older enrich jobs", async () => {
-    await enqueue(
-      db,
-      "enrich_dns",
-      { domain: "older.example" },
-      { now: new Date(NOW.getTime() - 86_400_000) },
-    );
-    const hn = (await list()).find((s) => s.kind === "hn");
-    await send("POST", `/sources/${hn?.id}/run`);
-
-    const worker = (await createWorkerToken(db, "w1")).id;
-    const [first] = await claimFor(
-      db,
-      worker,
-      ["net", "tool:dnsx", "job:source_run", "job:enrich_dns"],
-      1,
-      60,
-      {
-        now: new Date(NOW.getTime() + 1000),
-      },
-    );
-
-    expect(first?.type).toBe("source_run");
-  });
-
-  describe("pendingRun", () => {
-    const LATER = new Date("2026-12-01T10:05:00.000Z");
-    const runNow = async (name: string) => {
-      const source = (await list()).find((s) => s.name === name);
-      await send("POST", `/sources/${source?.id}/run`);
-    };
-    const pendingOf = async (name: string) =>
-      (await list()).find((s) => s.name === name)?.pendingRun;
-
-    test("a queued run shows queued since it was queued", async () => {
-      await runNow("Show HN");
-      expect(await pendingOf("Show HN")).toEqual({ state: "queued", since: NOW.toISOString() });
-    });
-
-    test("a leased run shows running since the lease started", async () => {
-      await runNow("Show HN");
-      await db.update(jobs).set({ status: "leased", updatedAt: LATER });
-      expect(await pendingOf("Show HN")).toEqual({ state: "running", since: LATER.toISOString() });
-    });
-
-    test("a finished or failed run shows null", async () => {
-      await runNow("Show HN");
-      await db.update(jobs).set({ status: "done" });
-      expect(await pendingOf("Show HN")).toBeNull();
-      await db.update(jobs).set({ status: "failed" });
-      expect(await pendingOf("Show HN")).toBeNull();
-    });
-
-    test("other sources are unaffected", async () => {
-      await runNow("Show HN");
-      expect(await pendingOf("YC directory")).toBeNull();
-    });
-  });
-
-  test("the list shows the latest run", async () => {
-    const yc = (await list()).find((s) => s.kind === "yc");
-    await db.insert(sourceRuns).values([
-      { sourceId: yc?.id ?? "", startedAt: new Date("2026-11-01T00:00:00Z"), found: 1 },
-      {
-        sourceId: yc?.id ?? "",
-        startedAt: new Date("2026-11-02T00:00:00Z"),
-        finishedAt: new Date("2026-11-02T00:01:00Z"),
-        found: 5,
-        dropped: 2,
-        created: 3,
-        dropReasons: { blocklisted: 2 },
-      },
-    ]);
-    expect((await list()).find((s) => s.kind === "yc")?.lastRun).toEqual({
-      startedAt: "2026-11-02T00:00:00.000Z",
-      finishedAt: "2026-11-02T00:01:00.000Z",
-      found: 5,
-      dropped: 2,
-      created: 3,
-      merged: 0,
-      dropReasons: { blocklisted: 2 },
-    });
-  });
-
-  test("deleting a source while another source's run merges the same companies does not deadlock", async () => {
-    const eu = (await list()).find((s) => s.kind === "list") as SourceView;
-    const [run] = await db
-      .insert(sourceRuns)
-      .values({ sourceId: eu.id })
-      .returning({ id: sourceRuns.id });
-    // Byte order puts a-z.com first; en_US collation puts ab.com first.
-    const rows = await db
-      .insert(companies)
-      .values(
-        ["ab.com", "a-z.com"].map((domain) => ({ domain, name: domain, sourceRunId: run?.id })),
-      )
-      .returning({ id: companies.id, domain: companies.domain });
-    const idOf = (domain: string) => rows.find((r) => r.domain === domain)?.id as string;
-
-    let second = () => {};
-    const proceed = new Promise<void>((resolve) => {
-      second = resolve;
-    });
-    let firstHeld = () => {};
-    const held = new Promise<void>((resolve) => {
-      firstHeld = resolve;
-    });
-    // Another source's run locks the shared companies in byte order.
-    const merging = db.transaction(async (tx) => {
-      await lockCompany(tx, idOf("a-z.com"));
-      firstHeld();
-      await proceed;
-      await lockCompany(tx, idOf("ab.com"));
-    });
-    await held;
-    const deleting = deleteSource(db, eu.id);
-    await lockWaits(db, 1, deleting);
-    second();
-
-    expect(await Promise.allSettled([merging, deleting])).toEqual([
-      { status: "fulfilled", value: undefined },
-      { status: "fulfilled", value: "deleted" },
-    ]);
   });
 
   test("the blocklist is replaced, normalised and deduplicated", async () => {

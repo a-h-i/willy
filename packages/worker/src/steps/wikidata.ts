@@ -1,11 +1,7 @@
-import {
-  type Capability,
-  type LeaderRole,
-  truncate,
-  type WikidataLookupResult,
-} from "@willy/shared";
+import { type Capability, type LeaderRole, truncate } from "@willy/shared";
 import type { Cooldowns } from "../cooldowns";
 import { politeFetch } from "../net/http";
+import type { WikidataLookupResult } from "../plugins/step-schemas";
 import { QuotaExhausted } from "../quota";
 
 const ENDPOINT = "https://query.wikidata.org/sparql";

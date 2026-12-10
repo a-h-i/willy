@@ -54,11 +54,9 @@ async function service(slug: string, state: "unactivated" | "active") {
     slug,
     name: `Service ${slug}`,
     pitch: `We do ${slug}.`,
-    llmThreshold: 25,
     active: state === "active",
     activatedAt: state === "active" ? ACTIVATED_AT : null,
     updatedAt: T0,
-    rulesUpdatedAt: T0,
   });
 }
 
@@ -105,8 +103,6 @@ const NEW_SERVICE = {
   targetSignals: ["security page"],
   disqualifiers: ["already SOC 2 certified"],
   priorityWeight: 1,
-  rules: [],
-  llmThreshold: 25,
 };
 
 type Row = {
@@ -194,7 +190,11 @@ const ROWS: Row[] = [
     tool: "save_services",
     async prepare() {
       await service("pentest", "active");
-      const item = { slug: "pentest", update: { llmThreshold: 40 }, basedOn: T0.toISOString() };
+      const item = {
+        slug: "pentest",
+        update: { priceNotes: "from 6k" },
+        basedOn: T0.toISOString(),
+      };
       return { args: { items: [item] } };
     },
   },
@@ -253,10 +253,10 @@ const ROWS: Row[] = [
   },
 ];
 
-/** Row counts and stamps of every table an offer, contact or draft write touches, with the queued jobs and the settings that hold the rank epoch. */
+/** Row counts and stamps of every table an offer, contact or draft write touches, with the queued jobs and the settings. */
 async function snapshot() {
   const [row] = await db.execute(sql`SELECT
-    (SELECT jsonb_agg(jsonb_build_array(slug, active, updated_at, activated_at, rules_updated_at) ORDER BY slug) FROM services) AS services,
+    (SELECT jsonb_agg(jsonb_build_array(slug, active, updated_at, activated_at) ORDER BY slug) FROM services) AS services,
     (SELECT jsonb_agg(jsonb_build_array(name, updated_at) ORDER BY name) FROM customer_profiles) AS profiles,
     (SELECT count(*)::int FROM customer_profile_services) AS profile_links,
     (SELECT jsonb_agg(jsonb_build_array(key, value) ORDER BY key) FROM settings) AS settings,

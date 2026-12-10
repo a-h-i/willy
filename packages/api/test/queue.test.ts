@@ -1,14 +1,11 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { join } from "node:path";
-import { createLogger, silentLogger } from "@willy/shared/log";
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
-import { companies, flowRuns, jobs } from "../src/db/schema";
+import { jobs } from "../src/db/schema";
 import {
   claimLeases,
   complete,
   enqueue,
-  enqueueOnce,
   extendLeases,
   fail,
   JobValidationError,
@@ -17,7 +14,7 @@ import {
 } from "../src/jobs/queue";
 import { closeSession } from "../src/workers/sessions";
 import { createWorkerToken, revokeWorker } from "../src/workers/tokens";
-import { claimFor, heldTransaction, resetDb, sessionFor, testDb } from "./helpers";
+import { claimFor, resetDb, sessionFor, testDb } from "./helpers";
 
 let db: Db;
 let w1: string;
@@ -76,9 +73,9 @@ describe("job queue", () => {
   });
 
   test("jobs needing capabilities go only to workers offering them", async () => {
-    await enqueue(db, "enrich_dns", { domain: "acme.io" }, at());
-    expect(await claimFor(db, w1, ["job:enrich_dns"], 5, 60, at())).toEqual([]);
-    const got = await claimFor(db, w1, ["job:enrich_dns", "tool:dnsx:1.0"], 5, 60, at());
+    await enqueue(db, "ping", { message: "x" }, { ...at(), requires: ["tool:dnsx:1.0"] });
+    expect(await claimFor(db, w1, ["job:ping"], 5, 60, at())).toEqual([]);
+    const got = await claimFor(db, w1, ["job:ping", "tool:dnsx:1.0"], 5, 60, at());
     expect(got).toHaveLength(1);
   });
 
@@ -141,7 +138,7 @@ describe("job queue", () => {
   test("extending a session's leases keeps each lease while it is held", async () => {
     await enqueue(db, "ping", { message: "x" }, at());
     const session = await sessionFor(db, w1, ["job:ping"], at());
-    const [job] = (await claimLeases(db, session, ["job:ping"], [], 1, 60, at())).jobs;
+    const [job] = await claimLeases(db, session, ["job:ping"], [], 1, 60, at());
     if (!job) throw new Error("expected a claimable job");
     advance(50);
     expect(await extendLeases(db, session.id, 60, t)).toEqual([
@@ -163,32 +160,9 @@ describe("job queue", () => {
     const revoked = await sessionFor(db, w2, ["job:ping"], at());
     await revokeWorker(db, w2, t);
     for (const session of [closed, expired, revoked]) {
-      expect((await claimLeases(db, session, ["job:ping"], [], 5, 60, at())).jobs).toEqual([]);
+      expect(await claimLeases(db, session, ["job:ping"], [], 5, 60, at())).toEqual([]);
     }
     expect((await jobRow(id)).status).toBe("queued");
-  });
-
-  test("the cutover requeues a leased job with its attempt given back", async () => {
-    const leased = await enqueue(db, "ping", { message: "leased" }, at());
-    await claimOne(w1);
-    const done = await enqueue(db, "ping", { message: "done" }, at());
-    const job = await claimOne(w1);
-    expect(
-      await complete(db, done.id, job.leaseToken, { echoed: "done", at: "now" }, noop, at()),
-    ).toBe("ok");
-    const before = await jobRow(done.id);
-    const text = await Bun.file(
-      join(import.meta.dir, "../drizzle/0028_worker_protocol.sql"),
-    ).text();
-    const [requeue] = text.split("--> statement-breakpoint");
-    await db.execute(sql.raw(requeue ?? ""));
-    expect(await jobRow(leased.id)).toMatchObject({
-      status: "queued",
-      attempts: 0,
-      leaseToken: null,
-      leaseExpiresAt: null,
-    });
-    expect(await jobRow(done.id)).toEqual(before);
   });
 
   test("result after the lease expired is lost even before reaping", async () => {
@@ -313,7 +287,7 @@ describe("job queue", () => {
   test("release by another session is lost", async () => {
     const { id } = await enqueue(db, "ping", { message: "x" }, at());
     const holder = await sessionFor(db, w1, ["job:ping"], at());
-    const [job] = (await claimLeases(db, holder, ["job:ping"], [], 1, 60, at())).jobs;
+    const [job] = await claimLeases(db, holder, ["job:ping"], [], 1, 60, at());
     if (!job) throw new Error("expected a claimable job");
     const other = await sessionFor(db, w1, ["job:ping"], at());
     const guard = { ...at(), sessionId: other.id };
@@ -343,21 +317,6 @@ describe("job queue", () => {
     expect(await claimFor(db, w1, ["job:ping"], 5, 60, at())).toEqual([]);
   });
 
-  test("only a worker offering cred:github claims enrich_github", async () => {
-    const payload = { domain: "acme.example", name: "Acme", githubLinks: [] };
-    const { id } = await enqueue(db, "enrich_github", payload, at());
-    expect(await claimFor(db, w1, ["net", "job:enrich_github"], 5, 60, at())).toEqual([]);
-    const claimed = await claimFor(
-      db,
-      w2,
-      ["net", "cred:github", "job:enrich_github"],
-      5,
-      60,
-      at(),
-    );
-    expect(claimed.map((j) => j.id)).toEqual([id]);
-  });
-
   test("invalid result fails the attempt", async () => {
     const { id } = await enqueue(db, "ping", { message: "x" }, at());
     const job = await claimOne(w1);
@@ -369,19 +328,11 @@ describe("job queue", () => {
   });
 
   test("a result is validated after NUL characters are stripped", async () => {
-    const sourceId = "00000000-0000-4000-8000-000000000001";
-    const { id } = await enqueue(db, "source_run", { sourceId, kind: "yc", config: {} }, at());
-    const [job] = await claimFor(db, w1, ["net", "job:source_run"], 1, 60, at());
-    if (!job) throw new Error("expected a claimable job");
-    const name = `${"a".repeat(100)}\u0000${"a".repeat(100)}`;
-    const candidate = { name, url: null, domain: null, sourceUrl: "https://s.example", facts: {} };
-    expect(await complete(db, id, job.leaseToken, { candidates: [candidate] }, noop, at())).toBe(
-      "ok",
-    );
-    const row = await jobRow(id);
-    expect(row.result).toEqual({
-      candidates: [{ ...candidate, name: "a".repeat(200), tenders: [] }],
-    });
+    const { id } = await enqueue(db, "ping", { message: "x" }, at());
+    const job = await claimOne(w1);
+    const echoed = `${"a".repeat(100)}\u0000${"a".repeat(100)}`;
+    expect(await complete(db, id, job.leaseToken, { echoed, at: "now" }, noop, at())).toBe("ok");
+    expect((await jobRow(id)).result).toEqual({ echoed: "a".repeat(200), at: "now" });
   });
 
   test("a claim for one job leases exactly one, the highest priority", async () => {
@@ -464,263 +415,8 @@ describe("job queue", () => {
     ).rejects.toBeInstanceOf(JobValidationError);
   });
 
-  test("enqueue refuses an llm_extract with no llm capability, and with two", async () => {
-    const payload = {
-      model: { provider: "ollama", model: "qwen3:32b", options: { temperature: 0, numCtx: 16384 } },
-      prompt: { version: "facts-v1", system: "s", user: "u" },
-      documents: [],
-      schema: { type: "object" },
-    };
-    const refused = "llm_extract needs exactly one llm capability";
-    for (const requires of [[], ["net"], ["llm:ollama:qwen3:32b", "llm:gemini"]]) {
-      await expect(enqueue(db, "llm_extract", payload, { ...at(), requires })).rejects.toThrow(
-        refused,
-      );
-      await expect(
-        enqueueOnce(db, "llm_extract", payload, { ...at(), requires, idempotencyKey: "x" }),
-      ).rejects.toBeInstanceOf(JobValidationError);
-    }
-    const { id } = await enqueue(db, "llm_extract", payload, {
-      ...at(),
-      requires: ["llm:ollama:qwen3:32b"],
-    });
-    expect((await jobRow(id)).requires.sort()).toEqual(["job:llm_extract", "llm:ollama:qwen3:32b"]);
-  });
-
-  test("a job queued with bare llm:gemini is claimed by a worker offering Gemini's models and bare llm:gemini", async () => {
-    const payload = {
-      model: {
-        provider: "gemini",
-        model: "gemini-3.5-flash-lite",
-        options: { temperature: 0, numCtx: 16384 },
-      },
-      prompt: { version: "facts-v1", system: "s", user: "u" },
-      documents: [],
-      schema: { type: "object" },
-    };
-    const { id } = await enqueue(db, "llm_extract", payload, { ...at(), requires: ["llm:gemini"] });
-    expect(await claimFor(db, w1, ["llm:ollama:m"], 1, 60, at())).toEqual([]);
-    const claimed = await claimFor(
-      db,
-      w2,
-      ["job:llm_extract", "llm:gemini", "llm:gemini:gemini-3.5-flash-lite"],
-      1,
-      60,
-      at(),
-    );
-    expect(claimed.map((j) => j.id)).toEqual([id]);
-  });
-
   test("payload not matching the schema is refused at enqueue", async () => {
     await expect(enqueue(db, "ping", {})).rejects.toBeInstanceOf(JobValidationError);
     await expect(enqueue(db, "no_such_job", {})).rejects.toBeInstanceOf(JobValidationError);
-  });
-});
-
-describe("enqueueOnce", () => {
-  const COMPANY = "00000000-0000-4000-8000-000000000001";
-
-  test("creates a tagged job once while one with its key is active", async () => {
-    const opts = {
-      ...at(),
-      idempotencyKey: "flow:wikidata:loman.example",
-      flow: { node: "wikidata", companyId: COMPANY },
-    };
-    expect(await enqueueOnce(db, "wikidata_lookup", { domain: "loman.example" }, opts)).toBe(true);
-    expect(await enqueueOnce(db, "wikidata_lookup", { domain: "other.example" }, opts)).toBe(false);
-
-    const rows = await db.select().from(jobs);
-    expect(rows).toEqual([
-      expect.objectContaining({
-        payload: { domain: "loman.example" },
-        flowNode: "wikidata",
-        companyId: COMPANY,
-        createdAt: t,
-        status: "queued",
-      }),
-    ]);
-  });
-
-  test("enqueueOnce does not wait on a row another transaction holds FOR UPDATE", async () => {
-    const key = "flow:wikidata:loman.example";
-    await enqueueOnce(
-      db,
-      "wikidata_lookup",
-      { domain: "loman.example" },
-      { ...at(), idempotencyKey: key },
-    );
-    const job = await claimOne(w1, ["net", "job:wikidata_lookup"]);
-    const held = await heldTransaction(db, (tx) =>
-      tx.execute(sql`SELECT id FROM jobs WHERE id = ${job.id} FOR UPDATE`),
-    );
-    try {
-      const created = await db.transaction(async (tx) => {
-        await tx.execute(sql`SET LOCAL statement_timeout = '1s'`);
-        return enqueueOnce(
-          tx,
-          "wikidata_lookup",
-          { domain: "loman.example" },
-          {
-            ...at(),
-            idempotencyKey: key,
-          },
-        );
-      });
-      expect(created).toBe(false);
-    } finally {
-      held.release();
-      await held.done;
-    }
-  });
-});
-
-describe("the check at claim", () => {
-  /** Queues a step job the way a flow does, stamped with the clock; returns its id. */
-  const queueStep = async (flow: { node: string; companyId: string }) => {
-    expect(await enqueueOnce(db, "ping", { message: "x" }, { ...at(), flow })).toBe(true);
-    const [row] = await db
-      .select({ id: jobs.id })
-      .from(jobs)
-      .where(eq(jobs.companyId, flow.companyId));
-    if (!row) throw new Error("step not queued");
-    return row.id;
-  };
-
-  const claimChecked = async (
-    needed: () => Promise<boolean>,
-    logger = silentLogger,
-    checks?: () => boolean,
-  ) => {
-    const session = await sessionFor(db, w1, ["job:ping"], at());
-    return claimLeases(db, session, ["job:ping"], [], 5, 60, { ...at(), needed, checks, logger });
-  };
-
-  test("a job the check does not cover is handed out without asking it", async () => {
-    const { id } = await enqueue(db, "ping", { message: "x" }, at());
-    let asked = 0;
-    const claimed = await claimChecked(
-      async () => {
-        asked += 1;
-        return false;
-      },
-      silentLogger,
-      () => false,
-    );
-    expect(claimed.jobs.map((j) => j.id)).toEqual([id]);
-    expect(claimed.skipped).toEqual([]);
-    expect(asked).toBe(0);
-  });
-
-  test("a job nobody needs is done at claim without being handed out", async () => {
-    const { id } = await enqueue(db, "ping", { message: "x" }, at());
-    const claimed = await claimChecked(async () => false);
-    expect(claimed.jobs).toEqual([]);
-    expect(claimed.skipped).toEqual([{ id, type: "ping" }]);
-    expect(await jobRow(id)).toMatchObject({
-      status: "done",
-      result: null,
-      attempts: 1,
-      leaseToken: null,
-      leaseExpiresAt: null,
-      leasedBySession: null,
-    });
-  });
-
-  test("an error in the check is logged and the job is handed out", async () => {
-    const { id } = await enqueue(db, "ping", { message: "x" }, at());
-    const lines: string[] = [];
-    const logger = createLogger({ service: "willy-api", write: (l) => lines.push(l) });
-    const claimed = await claimChecked(async () => {
-      throw new Error("check broke");
-    }, logger);
-    expect(claimed.jobs.map((j) => j.id)).toEqual([id]);
-    expect(claimed.skipped).toEqual([]);
-    expect((await jobRow(id)).status).toBe("leased");
-    expect(lines.map((l) => JSON.parse(l))).toEqual([
-      expect.objectContaining({ level: 50, jobId: id, msg: "step check failed" }),
-    ]);
-  });
-
-  test("the skip does not touch a job whose lease was lost in between", async () => {
-    const { id } = await enqueue(db, "ping", { message: "x" }, at());
-    const claimed = await claimChecked(async () => {
-      await db
-        .update(jobs)
-        .set({ status: "queued", leaseToken: null, leaseExpiresAt: null, leasedBySession: null })
-        .where(eq(jobs.id, id));
-      return false;
-    });
-    expect(claimed).toMatchObject({ jobs: [], skipped: [] });
-    expect(await jobRow(id)).toMatchObject({ status: "queued", attempts: 1, result: null });
-  });
-
-  test("a step whose company committed a new run the check did not see is handed out, even when that run began before the claim", async () => {
-    const [company] = await db
-      .insert(companies)
-      .values({ domain: "loman.example", name: "Loman Brothers" })
-      .returning({ id: companies.id });
-    if (!company) throw new Error("company not created");
-    await db.insert(flowRuns).values({ companyId: company.id, startedAt: t });
-    const flow = { node: "pages", companyId: company.id } as const;
-    const id = await queueStep(flow);
-    advance(1);
-    const claimed = await claimChecked(async () => {
-      await db
-        .update(flowRuns)
-        .set({ startedAt: new Date(t.getTime() - 500) })
-        .where(eq(flowRuns.companyId, company.id));
-      return false;
-    });
-    expect(claimed.jobs.map((j) => j.id)).toEqual([id]);
-    expect(claimed.skipped).toEqual([]);
-    expect(await jobRow(id)).toMatchObject({ status: "leased", attempts: 1 });
-  });
-
-  test("a step whose company starts its first run while the check runs is handed out", async () => {
-    const [company] = await db
-      .insert(companies)
-      .values({ domain: "loman.example", name: "Loman Brothers" })
-      .returning({ id: companies.id });
-    if (!company) throw new Error("company not created");
-    const id = await queueStep({ node: "pages", companyId: company.id });
-    advance(1);
-    const claimed = await claimChecked(async () => {
-      await db.insert(flowRuns).values({ companyId: company.id, startedAt: t });
-      return false;
-    });
-    expect(claimed.jobs.map((j) => j.id)).toEqual([id]);
-    expect(claimed.skipped).toEqual([]);
-    expect(await jobRow(id)).toMatchObject({ status: "leased", attempts: 1 });
-  });
-
-  test("a step left over from a run that began before the claim is skipped", async () => {
-    const [company] = await db
-      .insert(companies)
-      .values({ domain: "loman.example", name: "Loman Brothers" })
-      .returning({ id: companies.id });
-    if (!company) throw new Error("company not created");
-    await db.insert(flowRuns).values({ companyId: company.id, startedAt: t });
-    const id = await queueStep({ node: "pages", companyId: company.id });
-    await db
-      .update(flowRuns)
-      .set({ startedAt: new Date(t.getTime() + 500) })
-      .where(eq(flowRuns.companyId, company.id));
-    advance(1);
-    const claimed = await claimChecked(async () => false);
-    expect(claimed).toMatchObject({ jobs: [], skipped: [{ id, type: "ping" }] });
-  });
-
-  test("a step of the company's current run is skipped", async () => {
-    const [company] = await db
-      .insert(companies)
-      .values({ domain: "loman.example", name: "Loman Brothers" })
-      .returning({ id: companies.id });
-    if (!company) throw new Error("company not created");
-    await db.insert(flowRuns).values({ companyId: company.id, startedAt: t });
-    const flow = { node: "pages", companyId: company.id } as const;
-    const id = await queueStep(flow);
-    advance(1);
-    const claimed = await claimChecked(async () => false);
-    expect(claimed).toMatchObject({ jobs: [], skipped: [{ id, type: "ping" }] });
   });
 });

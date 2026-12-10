@@ -5,7 +5,6 @@ import {
   ServiceSlugSchema,
   ServiceStateSchema,
   type ServiceView,
-  StrictRuleListSchema,
   WhoWeAreTextSchema,
 } from "@willy/shared";
 import { z } from "zod";
@@ -100,13 +99,7 @@ const ServiceCreateInput = z.strictObject({
   priceNotes: svc.priceNotes.describe('notes on price; "" for none'),
   targetSignals: svc.targetSignals.describe("evidence that a company may need the service"),
   disqualifiers: svc.disqualifiers.describe("evidence that a company does not need it"),
-  priorityWeight: svc.priorityWeight.describe("0 to 1; higher ranks the service's fits first"),
-  rules: StrictRuleListSchema.default([]).describe(
-    "scoring rules as get_service_details returns them; [] for none",
-  ),
-  llmThreshold: svc.llmThreshold.describe(
-    "the rule points a company needs before a model judges it",
-  ),
+  priorityWeight: svc.priorityWeight.describe("0 to 1; the service's priority among ours"),
 });
 
 const ServiceUpdateInput = z.strictObject({
@@ -120,10 +113,6 @@ const ServiceUpdateInput = z.strictObject({
     "the full new list; null clears it; frozen once activated",
   ),
   priorityWeight: patch.priorityWeight.describe("0 to 1"),
-  rules: clearable(StrictRuleListSchema, []).describe(
-    "the full new rule list; null clears it; makes willy re-score",
-  ),
-  llmThreshold: patch.llmThreshold.describe("a new threshold; makes willy re-score"),
 });
 
 const ServiceItem = z.strictObject({
@@ -147,13 +136,12 @@ const SERVICE_USAGE = "send { create } or { slug, update, basedOn }";
 const serviceDetailsCall = (slug: string) => `get_service_details ${asJson({ slugs: [slug] })}`;
 
 /** A saved service as an item reports it. */
-const serviceSaved = (out: { service: ServiceView; unchanged: boolean; rescoring: boolean }) => ({
+const serviceSaved = (out: { service: ServiceView; unchanged: boolean }) => ({
   ok: true as const,
   name: out.service.name,
   state: stateOf(out.service),
   updatedAt: out.service.updatedAt,
   unchanged: out.unchanged,
-  rescoring: out.rescoring,
 });
 
 /** A refused service write with its hint. */
@@ -165,8 +153,6 @@ function serviceRefusal(
   switch (out.error) {
     case "not_found":
       return itemError("not_found", `no service with slug ${slug}`, SERVICE_NOT_FOUND_HINT);
-    case "invalid":
-      return invalid(out.issues, `signal keys: ${serviceDetailsCall(slug)}`, prefix);
     case "slug_taken":
       return itemError("slug_taken", `another service has the slug ${slug}`, SLUG_TAKEN_HINT);
     case "name_taken":
@@ -218,8 +204,6 @@ const SERVICES_EXAMPLE = {
         targetSignals: ["security page", "compliance job posts"],
         disqualifiers: ["already SOC 2 certified"],
         priorityWeight: 1,
-        rules: [],
-        llmThreshold: 25,
       },
     },
   ],
@@ -229,7 +213,7 @@ export const saveServices = defineTool({
   name: "save_services",
   title: "Create or edit services",
   description:
-    'Create services or edit their fields, up to 10 items. create takes the same field names get_service_details returns: to base a service on another, copy its fields and change slug, name, pitch and what differs. create makes an unactivated service and never re-scores (rescoring: false); don\'t activate it unless the user asks (set_service_states). update sends only the fields to change, with basedOn = the service\'s updatedAt; a field left out is kept, null clears it. After a service\'s first activation its slug, name, pitch, targetSignals and disqualifiers are frozen — to change them, create a new service with a new slug. Rules, threshold, priority and price notes stay editable; a rules or threshold change makes willy re-score in the background (rescoring: true; new fits appear within minutes). Profile links are set on profiles (save_customer_profiles). Retrying is safe. Example: { "items": [{ "create": { "slug": "soc2-prep", "name": "SOC 2 prep", "pitch": "Get audit-ready for SOC 2 in eight weeks.", "priceNotes": "", "targetSignals": ["security page", "compliance job posts"], "disqualifiers": ["already SOC 2 certified"], "priorityWeight": 1, "rules": [], "llmThreshold": 25 } }] }.',
+    'Create services or edit their fields, up to 10 items. create takes the same field names get_service_details returns: to base a service on another, copy its fields and change slug, name, pitch and what differs. create makes an unactivated service; don\'t activate it unless the user asks (set_service_states). update sends only the fields to change, with basedOn = the service\'s updatedAt; a field left out is kept, null clears it. After a service\'s first activation its slug, name, pitch, targetSignals and disqualifiers are frozen — to change them, create a new service with a new slug. Priority and price notes stay editable. Profile links are set on profiles (save_customer_profiles). Retrying is safe. Example: { "items": [{ "create": { "slug": "soc2-prep", "name": "SOC 2 prep", "pitch": "Get audit-ready for SOC 2 in eight weeks.", "priceNotes": "", "targetSignals": ["security page", "compliance job posts"], "disqualifiers": ["already SOC 2 certified"], "priorityWeight": 1 } }] }.',
   annotations: OFFER_WRITE,
   input: z.strictObject({
     items: z.array(ServiceItem).min(1).max(10).describe("services to create, or to edit by slug"),
@@ -259,25 +243,18 @@ const StateItem = z.strictObject({
 function stateOutcome(slug: string, out: ServiceWrite | ServiceDeleted) {
   if ("error" in out) return serviceRefusal(slug, out, []);
   if (out.service === null) {
-    const { ok, unchanged, name, state, rescoring } = out;
-    return {
-      ok,
-      ...(name === null ? {} : { name }),
-      unchanged,
-      existed: !unchanged,
-      state,
-      rescoring,
-    };
+    const { ok, unchanged, name, state } = out;
+    return { ok, ...(name === null ? {} : { name }), unchanged, existed: !unchanged, state };
   }
-  const { ok, name, state, unchanged, rescoring } = serviceSaved(out);
-  return { ok, name, state, rescoring, unchanged };
+  const { ok, name, state, unchanged } = serviceSaved(out);
+  return { ok, name, state, unchanged };
 }
 
 export const setServiceStates = defineTool({
   name: "set_service_states",
   title: "Activate, deactivate or delete services",
   description:
-    'Set services active, inactive or deleted, up to 10. Activating makes willy re-score leads in the background (rescoring: true) and freezes the service\'s text fields. Only a never-activated service can be deleted; deleting an activated service is refused (service_activated): set it inactive instead. Already in that state, or already deleted, answers unchanged (existed: false when there was nothing to delete: never existed or already deleted). Example: { "items": [{ "slug": "soc2-prep", "to": "active" }] }.',
+    'Set services active, inactive or deleted, up to 10. Activating freezes the service\'s text fields. Only a never-activated service can be deleted; deleting an activated service is refused (service_activated): set it inactive instead. Already in that state, or already deleted, answers unchanged (existed: false when there was nothing to delete: never existed or already deleted). Example: { "items": [{ "slug": "soc2-prep", "to": "active" }] }.',
   annotations: OFFER_WRITE,
   input: z.strictObject({
     items: z.array(StateItem).min(1).max(10).describe("the services and the state to set each to"),

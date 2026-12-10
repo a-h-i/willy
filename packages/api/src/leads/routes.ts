@@ -1,32 +1,18 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import {
-  FitHistoryPageSchema,
-  FlagCountsSchema,
   LeadCardPageSchema,
   LeadDetailSchema,
   LeadStatusSchema,
   LeadSummarySchema,
   OlderIncludeSchema,
   ReadyQuerySchema,
-  RequalifyResultSchema,
-  ServiceSlugSchema,
   TransitionRequestSchema,
   TransitionSchema,
 } from "@willy/shared";
-import { sql } from "drizzle-orm";
 import type { Db } from "../db/client";
-import { signalFlags } from "../db/schema";
 import { ErrorSchema, invalidRequestResponse, newRouter, type SessionEnv } from "../http";
-import { type IssueRecorder, noIssues } from "../issues/record";
 import { asOfHeader } from "../live/as-of";
 import { cursorDatetime, PageQuerySchema } from "../pagination";
-import {
-  RulesDisqualifiedError,
-  requalifyLead,
-  ServiceNotFoundError,
-  setFlag,
-  UnknownSignalError,
-} from "./actions";
 import {
   DoNotContactPermanentError,
   LeadNotFoundError,
@@ -35,7 +21,6 @@ import {
   UnactivatedServiceError,
   UnknownServiceError,
 } from "./errors";
-import { fitHistory } from "./fit-history";
 import { transitionLead } from "./lifecycle";
 import { leadSummary, listContacted, listInTalks, listOlder, listReady } from "./lists";
 import { getLead } from "./read";
@@ -75,7 +60,7 @@ const boardRoute = <P extends string, Q extends typeof BoardQuerySchema>(
   });
 const readyRoute = boardRoute(
   "/leads/ready",
-  "Ready leads, best score first",
+  "Ready leads, newest change first",
   ReadyPageQuerySchema,
 );
 const contactedRoute = boardRoute(
@@ -112,23 +97,6 @@ const detailRoute = createRoute({
   },
 });
 
-const FitHistoryParamsSchema = ParamsSchema.extend({ serviceSlug: ServiceSlugSchema });
-const FitHistoryQuerySchema = z.object({
-  offset: z.coerce.number().int().min(0).default(0),
-  limit: z.coerce.number().int().min(1).max(20).default(20),
-});
-
-const fitHistoryRoute = createRoute({
-  method: "get",
-  path: "/leads/{companyId}/fits/{serviceSlug}",
-  request: { params: FitHistoryParamsSchema, query: FitHistoryQuerySchema },
-  responses: {
-    200: json("A service's fits, newest first", FitHistoryPageSchema),
-    400: invalidRequestResponse,
-    404: notFound,
-  },
-});
-
 const transitionRoute = createRoute({
   method: "post",
   path: "/leads/{companyId}/transitions",
@@ -153,52 +121,8 @@ const transitionRoute = createRoute({
   },
 });
 
-const flagRoute = createRoute({
-  method: "post",
-  path: "/leads/{companyId}/flags",
-  request: {
-    params: ParamsSchema,
-    body: body(z.object({ signalKey: z.string().min(1), flagged: z.boolean() })),
-  },
-  responses: {
-    204: { description: "Flag set or cleared" },
-    400: json("Invalid request or a signal the company does not have", ErrorSchema),
-    404: notFound,
-  },
-});
-
-const requalifyRoute = createRoute({
-  method: "post",
-  path: "/leads/{companyId}/requalify",
-  request: {
-    params: ParamsSchema,
-    body: {
-      content: { "application/json": { schema: z.object({ service: z.string().optional() }) } },
-    },
-  },
-  responses: {
-    200: json(
-      "Fresh fits queued, after resetting a lead that is not a prospect",
-      RequalifyResultSchema,
-    ),
-    400: invalidRequestResponse,
-    404: notFound,
-    409: json("The service's rules disqualify the lead", ErrorSchema),
-  },
-});
-
-const flagCountsRoute = createRoute({
-  method: "get",
-  path: "/signals/flag-counts",
-  responses: { 200: json("Flags per signal type, across all companies", FlagCountsSchema) },
-});
-
-/** Dashboard routes for the lead queue, a lead's detail, its moves and its actions. */
-export function leadRoutes(
-  db: Db,
-  now: () => Date = () => new Date(),
-  { issues = noIssues }: { issues?: IssueRecorder } = {},
-) {
+/** Dashboard routes for the lead queue, a lead's detail and its moves. */
+export function leadRoutes(db: Db, now: () => Date = () => new Date()) {
   const asOf = asOfHeader(db);
   const router = newRouter<SessionEnv>();
   for (const path of [
@@ -227,13 +151,9 @@ export function leadRoutes(
     })
 
     .openapi(summaryRoute, async (c) => {
-      const { q, since, services, sources } = c.req.valid("query");
+      const { q, since, sources } = c.req.valid("query");
       return c.json(
-        await leadSummary(
-          db,
-          { q, services, sources, since: since ? new Date(since) : undefined },
-          now(),
-        ),
+        await leadSummary(db, { q, sources, since: since ? new Date(since) : undefined }, now()),
         200,
       );
     })
@@ -241,13 +161,6 @@ export function leadRoutes(
     .openapi(detailRoute, async (c) => {
       const lead = await getLead(db, c.req.valid("param").companyId, now());
       return lead ? c.json(lead, 200) : c.json({ error: "not_found" }, 404);
-    })
-
-    .openapi(fitHistoryRoute, async (c) => {
-      const { companyId, serviceSlug } = c.req.valid("param");
-      const { offset, limit } = c.req.valid("query");
-      const page = await fitHistory(db, companyId, serviceSlug, offset, limit);
-      return page ? c.json(page, 200) : c.json({ error: "not_found" }, 404);
     })
 
     .openapi(transitionRoute, async (c) => {
@@ -270,49 +183,5 @@ export function leadRoutes(
         }
         throw err;
       }
-    })
-
-    .openapi(flagRoute, async (c) => {
-      const { signalKey, flagged } = c.req.valid("json");
-      try {
-        await setFlag(
-          db,
-          c.req.valid("param").companyId,
-          signalKey,
-          flagged,
-          now(),
-          issues,
-          c.var.log,
-        );
-        return c.body(null, 204);
-      } catch (err) {
-        if (err instanceof LeadNotFoundError) return c.json({ error: "not_found" }, 404);
-        if (err instanceof UnknownSignalError) return c.json({ error: "unknown_signal" }, 400);
-        throw err;
-      }
-    })
-
-    .openapi(requalifyRoute, async (c) => {
-      const service = c.req.valid("json")?.service;
-      try {
-        const companyId = c.req.valid("param").companyId;
-        return c.json(await requalifyLead(db, companyId, service, now(), c.var.user.id), 200);
-      } catch (err) {
-        if (err instanceof LeadNotFoundError || err instanceof ServiceNotFoundError) {
-          return c.json({ error: "not_found" }, 404);
-        }
-        if (err instanceof RulesDisqualifiedError) {
-          return c.json({ error: "rules_disqualified" }, 409);
-        }
-        throw err;
-      }
-    })
-
-    .openapi(flagCountsRoute, async (c) => {
-      const rows = await db
-        .select({ type: signalFlags.signalType, n: sql<number>`count(*)::int` })
-        .from(signalFlags)
-        .groupBy(signalFlags.signalType);
-      return c.json(Object.fromEntries(rows.map((r) => [r.type, r.n])), 200);
     });
 }

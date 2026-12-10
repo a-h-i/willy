@@ -3,24 +3,6 @@ import { CandidateFactsSchema } from "./companies";
 import { numberBetween } from "./numbers";
 import { pageSchema } from "./pagination";
 import { FiltersSchema, SourceConfigSchemas } from "./plugins";
-import { EnrichStepSchema, PageKindSchema, SignalSchema } from "./signals";
-
-export const SourceRunSummarySchema = z.object({
-  startedAt: z.iso.datetime(),
-  finishedAt: z.iso.datetime().nullable(),
-  found: z.number().int(),
-  dropped: z.number().int(),
-  created: z.number().int(),
-  merged: z.number().int(),
-  dropReasons: z.record(z.string(), z.number().int()),
-});
-export type SourceRunSummary = z.infer<typeof SourceRunSummarySchema>;
-
-export const PendingRunSchema = z.object({
-  state: z.enum(["queued", "running"]),
-  since: z.iso.datetime(),
-});
-export type PendingRun = z.infer<typeof PendingRunSchema>;
 
 const sourceBase = {
   id: z.uuid(),
@@ -31,8 +13,6 @@ const sourceBase = {
   maxNewPerRun: z.number().int(),
   enabled: z.boolean(),
   weight: numberBetween(0, 1),
-  lastRun: SourceRunSummarySchema.nullable(),
-  pendingRun: PendingRunSchema.nullable(),
 };
 
 export const ManualRefusalCodeSchema = z.enum(["exists", "blocklisted"]);
@@ -139,8 +119,6 @@ export const CompanyRowSchema = z.object({
   domain: z.string(),
   name: z.string(),
   sources: z.array(z.string()),
-  signalCount: z.number().int(),
-  lastEnrichedAt: z.iso.datetime().nullable(),
 });
 export type CompanyRow = z.infer<typeof CompanyRowSchema>;
 
@@ -153,18 +131,8 @@ export const CompanyDetailSchema = z.object({
   name: z.string(),
   firstSeenAt: z.iso.datetime(),
   lastSeenAt: z.iso.datetime(),
-  lastEnrichedAt: z.iso.datetime().nullable(),
   sources: z.array(
     z.object({ name: z.string(), sourceUrl: z.string(), facts: CandidateFactsSchema }),
-  ),
-  signals: z.array(z.object({ step: EnrichStepSchema, signals: z.array(SignalSchema) })),
-  pages: z.array(
-    z.object({
-      url: z.string(),
-      kind: PageKindSchema,
-      fetchedAt: z.iso.datetime(),
-      chars: z.number().int(),
-    }),
   ),
 });
 export type CompanyDetail = z.infer<typeof CompanyDetailSchema>;

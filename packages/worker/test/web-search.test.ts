@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { SearchProvider } from "@willy/shared";
 import { type CooldownEvent, createCooldowns } from "../src/cooldowns";
+import type { SearchProvider } from "../src/plugins/step-schemas";
 import { QuotaExhausted } from "../src/quota";
 import { type Searcher, SearchFault, type SearchOutcome, webSearch } from "../src/search/web";
 

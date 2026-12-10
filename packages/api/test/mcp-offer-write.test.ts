@@ -1,12 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
-import {
-  customerProfileServices,
-  customerProfiles,
-  industryAnchors,
-  services,
-} from "../src/db/schema";
+import { customerProfileServices, customerProfiles, services } from "../src/db/schema";
 import type { Actor } from "../src/offer/actor";
 import { editService } from "../src/services/commands";
 import { createMcpToken } from "../src/users/mcp-tokens";
@@ -27,15 +22,6 @@ let token: string;
 let web: Actor;
 let clock: Date;
 
-const RULE = {
-  id: "uses-aws",
-  label: "Runs on AWS",
-  kind: "signal" as const,
-  filter: 's.type == "hosting" && s.value.provider == "AWS"',
-  test: { op: "exists" as const },
-  effect: { points: 20 },
-};
-
 type ServiceRow = typeof services.$inferInsert;
 
 async function addService(
@@ -53,8 +39,6 @@ async function addService(
       targetSignals: ["security page"],
       disqualifiers: ["has a red team"],
       priorityWeight: 0.8,
-      rules: [RULE],
-      llmThreshold: 30,
       active: state === "active",
       activatedAt: state === "unactivated" ? null : ACTIVATED_AT,
       updatedAt: T0,
@@ -85,7 +69,7 @@ type Item = Record<string, unknown>;
 const itemsOf = (body: Record<string, unknown>) => body.items as Item[];
 
 describe("save_services", () => {
-  test("create from get_service_details' fields with a new slug makes an unactivated service and nothing re-scores", async () => {
+  test("create from get_service_details' fields with a new slug makes an unactivated service", async () => {
     await addService("pentest", "active");
     const details = await call("get_service_details", { slugs: ["pentest"] });
     const [base] = details.body.services as Item[];
@@ -97,8 +81,6 @@ describe("save_services", () => {
       targetSignals: base?.targetSignals,
       disqualifiers: base?.disqualifiers,
       priorityWeight: base?.priorityWeight,
-      rules: base?.rules,
-      llmThreshold: base?.llmThreshold,
     };
 
     const result = await call("save_services", { items: [{ create: fields }] });
@@ -114,76 +96,34 @@ describe("save_services", () => {
         state: "unactivated",
         updatedAt: T1.toISOString(),
         unchanged: false,
-        rescoring: false,
       },
     ]);
     const row = await storedService("pentest-lite");
     expect(row).toMatchObject({
       active: false,
       activatedAt: null,
-      rules: [RULE],
-      llmThreshold: 30,
       updatedVia: TOKEN_NAME,
     });
-    expect(row?.rulesUpdatedAt.toISOString()).toBe(T1.toISOString());
   });
 
-  test("an unknown key inside a rule refuses the call naming it", async () => {
-    await addService("pentest", "unactivated");
-    const create = {
-      slug: "pentest-two",
-      name: "Pentest two",
-      pitch: "",
-      priceNotes: "",
-      targetSignals: [],
-      disqualifiers: [],
-      priorityWeight: 1,
-      rules: [{ ...RULE, when: "always" }],
-    };
-
-    const created = await call("save_services", { items: [{ create }] });
-    const updated = await call("save_services", {
-      items: [
-        {
-          slug: "pentest",
-          update: { rules: [{ ...RULE, test: { op: "exists", n: 3 } }] },
-          basedOn: T0.toISOString(),
-        },
-      ],
-    });
-
-    expect(created.isError).toBe(true);
-    expect(created.body).toMatchObject({
-      error: "invalid",
-      fields: [{ field: "items[0].create.rules[0].when", message: "unknown field" }],
-    });
-    expect(updated.isError).toBe(true);
-    expect(updated.body).toMatchObject({
-      error: "invalid",
-      fields: [{ field: "items[0].update.rules[0].test.n", message: "unknown field" }],
-    });
-    expect(await storedService("pentest-two")).toBeUndefined();
-  });
-
-  test("null clears a service's price notes, lists and rules", async () => {
+  test("null clears a service's price notes and lists", async () => {
     await addService("pentest", "unactivated");
 
     const result = await call("save_services", {
       items: [
         {
           slug: "pentest",
-          update: { priceNotes: null, targetSignals: null, disqualifiers: null, rules: null },
+          update: { priceNotes: null, targetSignals: null, disqualifiers: null },
           basedOn: T0.toISOString(),
         },
       ],
     });
 
-    expect(itemsOf(result.body)[0]).toMatchObject({ ok: true, unchanged: false, rescoring: true });
+    expect(itemsOf(result.body)[0]).toMatchObject({ ok: true, unchanged: false });
     expect(await storedService("pentest")).toMatchObject({
       priceNotes: "",
       targetSignals: [],
       disqualifiers: [],
-      rules: [],
     });
   });
 
@@ -209,38 +149,14 @@ describe("save_services", () => {
     expect((await storedService("pentest"))?.pitch).toBe("We do pentest.");
   });
 
-  test("a rules edit reports rescoring", async () => {
-    await addService("pentest", "active");
-
-    const result = await call("save_services", {
-      items: [
-        { slug: "pentest", update: { llmThreshold: 40, rules: [] }, basedOn: T0.toISOString() },
-      ],
-    });
-
-    expect(itemsOf(result.body)).toEqual([
-      {
-        ref: 0,
-        slug: "pentest",
-        ok: true,
-        name: "Service pentest",
-        state: "active",
-        updatedAt: T1.toISOString(),
-        unchanged: false,
-        rescoring: true,
-      },
-    ]);
-    expect(await storedService("pentest")).toMatchObject({ llmThreshold: 40, rules: [] });
-  });
-
-  test("a price notes edit saves without rescoring", async () => {
+  test("a price notes edit saves", async () => {
     await addService("pentest", "active");
 
     const result = await call("save_services", {
       items: [{ slug: "pentest", update: { priceNotes: "from 6k" }, basedOn: T0.toISOString() }],
     });
 
-    expect(itemsOf(result.body)[0]).toMatchObject({ ok: true, unchanged: false, rescoring: false });
+    expect(itemsOf(result.body)[0]).toMatchObject({ ok: true, unchanged: false });
   });
 
   test("an update based on an old stamp is changed_since naming who and via, with an example", async () => {
@@ -266,58 +182,6 @@ describe("save_services", () => {
       `changed by ${setup.user.name} at ${T1.toISOString()} via web; re-read with get_service_details {"slugs":["pentest"]} (or get_offer) and reapply with the new updatedAt as basedOn`,
     );
     expect((await storedService("pentest"))?.priceNotes).toBe("from 7k");
-  });
-
-  test("a rule the CEL compiler rejects is invalid with its message and the signal keys hint", async () => {
-    await addService("pentest", "unactivated");
-
-    const result = await call("save_services", {
-      items: [
-        {
-          slug: "pentest",
-          update: { rules: [{ ...RULE, filter: "s.type ==" }] },
-          basedOn: T0.toISOString(),
-        },
-      ],
-    });
-
-    const [item] = itemsOf(result.body);
-    expect(item).toMatchObject({ ref: 0, slug: "pentest", ok: false, error: "invalid" });
-    expect(((item?.fields ?? []) as Item[])[0]?.field).toBe("update.rules.0.filter");
-    expect(item?.hint).toBe('signal keys: get_service_details {"slugs":["pentest"]}');
-  });
-
-  test("an MCP service save naming an unknown key is refused", async () => {
-    await addService("pentest", "unactivated");
-    await db.insert(industryAnchors).values({
-      key: "mining",
-      label: "Mining",
-      description: "Mines and quarries",
-      createdAt: T0,
-      updatedAt: T0,
-      archivedAt: T0,
-    });
-    const rule = {
-      id: "mining",
-      label: "Mines",
-      kind: "fact" as const,
-      expr: '"mining" in company.industries',
-      effect: { points: 10 },
-    };
-
-    const result = await call("save_services", {
-      items: [{ slug: "pentest", update: { rules: [rule] }, basedOn: T0.toISOString() }],
-    });
-
-    const [item] = itemsOf(result.body);
-    expect(item).toMatchObject({ ref: 0, slug: "pentest", ok: false, error: "invalid" });
-    expect((item?.fields ?? []) as Item[]).toEqual([
-      expect.objectContaining({
-        field: "update.rules.0.expr",
-        message: 'unknown industry "mining"',
-      }),
-    ]);
-    expect((await storedService("pentest"))?.rules).toEqual([RULE]);
   });
 
   test("creating or renaming to a name another service has is name_taken under name with a hint to choose another", async () => {
@@ -425,7 +289,7 @@ describe("save_services", () => {
 });
 
 describe("set_service_states", () => {
-  test("activating a service through set_service_states reports rescoring and records the token as via", async () => {
+  test("activating a service through set_service_states records the token as via", async () => {
     await addService("pentest", "unactivated");
 
     const result = await call("set_service_states", {
@@ -440,7 +304,6 @@ describe("set_service_states", () => {
         ok: true,
         name: "Service pentest",
         state: "active",
-        rescoring: true,
         unchanged: false,
       },
     ]);
@@ -490,7 +353,6 @@ describe("set_service_states", () => {
         unchanged: true,
         existed: false,
         state: "deleted",
-        rescoring: false,
       },
       {
         ref: 1,
@@ -500,7 +362,6 @@ describe("set_service_states", () => {
         unchanged: false,
         existed: true,
         state: "deleted",
-        rescoring: false,
       },
     ]);
     expect(await storedService("draft-service")).toBeUndefined();

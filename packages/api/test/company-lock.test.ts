@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { lockCompany } from "../src/companies/lock";
 import type { Db } from "../src/db/client";
-import { companies, enrichSteps, signals } from "../src/db/schema";
+import { companies, contacts } from "../src/db/schema";
 import { heldTransaction, lockWaits, resetDb, testDb, whileCompanyHeld } from "./helpers";
 
 let db: Db;
@@ -40,22 +40,16 @@ describe("lockCompany", () => {
     const id = await company();
     await whileCompanyHeld(db, id, () =>
       db.transaction(async (tx) => {
-        await tx.insert(enrichSteps).values({ companyId: id, step: "dns", completedAt: now });
-        await tx.insert(signals).values({
+        await tx.insert(contacts).values({
           companyId: id,
-          step: "dns",
-          type: "mx_provider",
-          value: { provider: "Google" },
-          url: "https://loman.example",
-          strength: "medium",
-          key: "mx_provider:google",
+          name: "Willy Loman",
+          nameKey: "willy loman",
+          createdAt: now,
+          updatedAt: now,
         });
       }),
     );
-    expect(await db.select().from(enrichSteps).where(eq(enrichSteps.companyId, id))).toHaveLength(
-      1,
-    );
-    expect(await db.select().from(signals).where(eq(signals.companyId, id))).toHaveLength(1);
+    expect(await db.select().from(contacts).where(eq(contacts.companyId, id))).toHaveLength(1);
   });
 
   test("lockCompany waits for another lockCompany", async () => {

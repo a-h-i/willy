@@ -28,22 +28,17 @@ const CHARLEY = "6f1c2b0e-1d6a-4a7e-9a55-0d0c2f4b8c03";
 const card = (overrides: Record<string, unknown>) => ({
   domain: "loman.example",
   status: "ready",
-  statusReason: null,
   statusAt: ago(2),
   lastActivityAt: ago(2),
   prospect: true,
   probablyCold: false,
-  score: 70,
-  topService: { slug: "devops", name: "DevOps", fitScore: 86 },
-  breakdown: [],
-  why: null,
   pitched: [],
   latestEntry: null,
   ...overrides,
 });
 
-const biff = card({ companyId: BIFF, name: "Biff Ltd", domain: "biff.example", score: 80 });
-const happy = card({ companyId: HAPPY, name: "Happy Ltd", domain: "happy.example", score: 60 });
+const biff = card({ companyId: BIFF, name: "Biff Ltd", domain: "biff.example" });
+const happy = card({ companyId: HAPPY, name: "Happy Ltd", domain: "happy.example" });
 const charley = card({
   companyId: CHARLEY,
   name: "Charley Ltd",

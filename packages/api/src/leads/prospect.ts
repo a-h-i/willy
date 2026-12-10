@@ -19,6 +19,3 @@ const contactedSinceReset = sql`EXISTS (
 
 /** True for a prospect: a lead in `new`, `ready` or `cold` not `contacted` since it was last reset. */
 export const isProspect = sql`(${leads.status} IN ('new', 'ready', 'cold') AND NOT ${contactedSinceReset})`;
-
-/** True for a prospect willy moves between `new` and `ready` as its fits change, whoever moved it last. */
-export const willyMoves = sql`(${leads.status} IN ('new', 'ready') AND NOT ${contactedSinceReset})`;

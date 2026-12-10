@@ -19,7 +19,6 @@ const lead: MovableLead = {
   name: "Biff Ltd",
   status: "ready",
   prospect: true,
-  topService: null,
   pitched: [],
 };
 

@@ -1,31 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import type Anthropic from "@anthropic-ai/sdk";
-import {
-  acceptTraits,
-  buildQualifyPrompt,
-  DossierSchema,
-  dossierRefs,
-  FACTS_OUTPUT_SCHEMA,
-  FactsOutputSchema,
-  factsPrompt,
-  fitOutputSchemaV3,
-  JOBS,
-  renderDocuments,
-  researchPrompt,
-  TRAITS,
-  TRAITS_OUTPUT_SCHEMA,
-  traitsPrompt,
-} from "@willy/shared";
+import { renderDocuments } from "@willy/shared";
 import { z } from "zod";
 import { createCooldowns } from "../src/cooldowns";
 import { anthropicProvider } from "../src/llm/anthropic";
 import { createGeminiLimiter, geminiProvider } from "../src/llm/gemini";
 import { createOpenAiLimiter, deepseekProvider, openaiProvider } from "../src/llm/openai";
 import { createLimiter, nextLocalMidnight, nextMidnightUtc } from "../src/net/limits";
+import { STEPS } from "../src/plugins/step-schemas";
 import { createDeepSeekSearchLimiter, deepseekSearch } from "../src/search/deepseek";
 import { tavilySearch } from "../src/search/tavily";
 import { wikidataLookup } from "../src/steps/wikidata";
-import qualifyDossier from "./fixtures/qualify/dossier.json";
 
 const live = process.env.WILLY_LIVE_TESTS === "1";
 const deepseekToken = process.env.WILLY_DEEPSEEK_API_TOKEN;
@@ -37,6 +22,24 @@ const openaiModelEnv = process.env.WILLY_LIVE_OPENAI_MODEL;
 const anthropicToken = process.env.WILLY_ANTHROPIC_API_TOKEN;
 const geminiModel = process.env.WILLY_LIVE_GEMINI_MODEL ?? "gemini-3.5-flash-lite";
 
+/** The structured answer every model call in this file asks for. */
+const FactsOutput = z.object({
+  founded: z.number().int().nullable(),
+  employees: z.number().int().nullable(),
+});
+const FACTS_JSON = z.toJSONSchema(FactsOutput) as Record<string, unknown>;
+const FACTS_SYSTEM =
+  "You read documents about a company and answer in JSON, null where they do not say.";
+const FACTS_PROMPT = `When was Loman Brothers (loman.example) founded, and how many employees does it have?\n\n${renderDocuments(
+  [
+    {
+      ref: "d1",
+      url: "https://directory.example/loman",
+      text: "Loman Brothers was founded in 1949 and has about 85 employees.",
+    },
+  ],
+)}`;
+
 describe("live providers (WILLY_LIVE_TESTS=1)", () => {
   test.skipIf(!live)(
     "one Wikidata query answers with the documented shape",
@@ -45,7 +48,7 @@ describe("live providers (WILLY_LIVE_TESTS=1)", () => {
         signal: AbortSignal.timeout(45_000),
         cooldowns: createCooldowns(),
       });
-      expect(JOBS.wikidata_lookup.result.parse(result)).toEqual(result);
+      expect(STEPS.wikidata_lookup.result.parse(result)).toEqual(result);
       expect(result.item?.id).toMatch(/^Q\d+$/);
     },
     60_000,
@@ -74,7 +77,7 @@ describe("live providers (WILLY_LIVE_TESTS=1)", () => {
           cooldowns: createCooldowns(),
         },
       );
-      expect(JOBS.web_search.result.parse(result)).toEqual({ ...result, provider: "tavily" });
+      expect(STEPS.web_search.result.parse(result)).toEqual({ ...result, provider: "tavily" });
       expect(result.credits).toBeGreaterThanOrEqual(0);
     },
     60_000,
@@ -100,7 +103,7 @@ describe("live providers (WILLY_LIVE_TESTS=1)", () => {
         },
         deepseekDeps(),
       );
-      expect(JOBS.web_search.result.parse({ ...result, provider: "deepseek" })).toEqual({
+      expect(STEPS.web_search.result.parse({ ...result, provider: "deepseek" })).toEqual({
         ...result,
         provider: "deepseek",
       });
@@ -142,14 +145,6 @@ describe("live providers (WILLY_LIVE_TESTS=1)", () => {
   test.skipIf(!live || !geminiToken)(
     "one ungrounded Gemini call answers with the documented shape",
     async () => {
-      const prompt = factsPrompt({ name: "Loman Brothers", domain: "loman.example" });
-      const documents = [
-        {
-          ref: "d1",
-          url: "https://directory.example/loman",
-          text: "Loman Brothers was founded in 1949 and has about 85 employees.",
-        },
-      ];
       const provider = geminiProvider({
         token: geminiToken ?? "",
         cooldowns: createCooldowns(),
@@ -158,12 +153,12 @@ describe("live providers (WILLY_LIVE_TESTS=1)", () => {
       const output = await provider.generateJson({
         model: geminiModel,
         options: { temperature: 0, numCtx: 16384 },
-        system: prompt.system,
-        prompt: `${prompt.user}\n\n${renderDocuments(documents)}`,
-        jsonSchema: FACTS_OUTPUT_SCHEMA,
+        system: FACTS_SYSTEM,
+        prompt: FACTS_PROMPT,
+        jsonSchema: FACTS_JSON,
         signal: AbortSignal.timeout(90_000),
       });
-      expect(FactsOutputSchema.safeParse(output).success).toBe(true);
+      expect(FactsOutput.safeParse(output).success).toBe(true);
     },
     120_000,
   );
@@ -171,14 +166,6 @@ describe("live providers (WILLY_LIVE_TESTS=1)", () => {
   test.skipIf(!live || !openaiKey)(
     "one OpenAI-compatible call answers with the documented shape",
     async () => {
-      const prompt = factsPrompt({ name: "Loman Brothers", domain: "loman.example" });
-      const documents = [
-        {
-          ref: "d1",
-          url: "https://directory.example/loman",
-          text: "Loman Brothers was founded in 1949 and has about 85 employees.",
-        },
-      ];
       const provider = openaiProvider({
         baseUrl: openaiBaseUrl,
         apiKey: openaiKey ?? "",
@@ -192,12 +179,12 @@ describe("live providers (WILLY_LIVE_TESTS=1)", () => {
         const output = await provider.generateJson({
           model: openaiModel,
           options: { temperature: 0, numCtx: 16384 },
-          system: prompt.system,
-          prompt: `${prompt.user}\n\n${renderDocuments(documents)}`,
-          jsonSchema: FACTS_OUTPUT_SCHEMA,
+          system: FACTS_SYSTEM,
+          prompt: FACTS_PROMPT,
+          jsonSchema: FACTS_JSON,
           signal: AbortSignal.timeout(90_000),
         });
-        expect(FactsOutputSchema.safeParse(output).success).toBe(true);
+        expect(FactsOutput.safeParse(output).success).toBe(true);
       } catch (err) {
         expect(String((err as Error).message)).not.toContain(openaiKey ?? "");
         throw err;
@@ -274,98 +261,22 @@ describe("live providers (WILLY_LIVE_TESTS=1)", () => {
   );
 
   test.skipIf(!live || !anthropicToken)(
-    "one facts call on claude-haiku-5-5 matches FactsOutputSchema",
+    "one structured call on claude-haiku-5-5 matches its schema",
     () =>
       keyless(async () => {
-        const prompt = factsPrompt({ name: "Loman Brothers", domain: "loman.example" });
-        const documents = [
-          {
-            ref: "d1",
-            url: "https://directory.example/loman",
-            text: "Loman Brothers was founded in 1949 and has about 85 employees.",
-          },
-        ];
         const output = await anthropic().generateJson({
           model: "claude-haiku-5-5",
           options: { temperature: 0, numCtx: 16384 },
-          system: prompt.system,
-          prompt: `${prompt.user}\n\n${renderDocuments(documents)}`,
-          jsonSchema: FACTS_OUTPUT_SCHEMA,
+          system: FACTS_SYSTEM,
+          prompt: FACTS_PROMPT,
+          jsonSchema: FACTS_JSON,
           signal: AbortSignal.timeout(90_000),
         });
-        expect(FactsOutputSchema.safeParse(output).success).toBe(true);
+        expect(FactsOutput.safeParse(output).success).toBe(true);
       }),
     120_000,
   );
 
-  test.skipIf(!live || !anthropicToken)(
-    "one traits call on claude-sonnet-5-5 with thinking false is accepted by acceptTraits' input shape",
-    () =>
-      keyless(async () => {
-        const sources = [
-          {
-            n: 1,
-            url: "https://loman.example/about",
-            title: "About Loman Brothers",
-            citedText: "Loman Brothers sells to retailers across New England.",
-          },
-        ];
-        const text = traitsPrompt(
-          "Loman Brothers is a wholesale company selling to New England retailers [w1].",
-          sources,
-        );
-        const output = await anthropic().generateJson({
-          model: "claude-sonnet-5-5",
-          options: { temperature: 0, numCtx: 16384 },
-          system: text.system,
-          prompt: text.user,
-          jsonSchema: TRAITS_OUTPUT_SCHEMA,
-          thinking: false,
-          signal: AbortSignal.timeout(120_000),
-        });
-        expect(Object.keys(output as object).sort()).toEqual([...TRAITS].sort());
-        expect(Array.isArray(acceptTraits(output, sources.length))).toBe(true);
-      }),
-    150_000,
-  );
-
-  test.skipIf(!live || !anthropicToken)(
-    "two fits sharing the system prompt: the second reads the cache",
-    () =>
-      keyless(async () => {
-        const usages: Anthropic.Usage[] = [];
-        const provider = anthropic((usage) => usages.push(usage));
-        const dossier = DossierSchema.parse(qualifyDossier);
-        const options = { temperature: 0, numCtx: 16384 };
-        const fit = (service: { name: string; pitch: string }) => {
-          const targetSignals = ["tech:kubernetes", "hosting:aws"];
-          const { system, user } = buildQualifyPrompt(
-            {
-              companyId: "00000000-0000-4000-8000-000000000001",
-              serviceId: "00000000-0000-4000-8000-000000000002",
-              service: { ...service, targetSignals, disqualifiers: [] },
-              dossier,
-            },
-            { fragments: [], options },
-          );
-          const schema = fitOutputSchemaV3(dossierRefs(dossier), targetSignals.length);
-          return provider.generateJson({
-            model: "claude-haiku-5-5",
-            options,
-            system,
-            prompt: user,
-            jsonSchema: z.toJSONSchema(schema) as Record<string, unknown>,
-            signal: AbortSignal.timeout(120_000),
-          });
-        };
-        const started = performance.now();
-        await fit({ name: "SOC 2 readiness", pitch: "We get small SaaS teams audit-ready." });
-        console.log(`anthropic first fit: ${((performance.now() - started) / 1000).toFixed(1)} s`);
-        await fit({ name: "Cloud cost review", pitch: "We cut AWS bills for growing teams." });
-        expect(usages[1]?.cache_read_input_tokens ?? 0).toBeGreaterThan(0);
-      }),
-    300_000,
-  );
   test.skipIf(!live || !anthropicToken)(
     "one Anthropic research on claude-sonnet-5-5 with max_uses 2 answers at least one https source and only cited [wN]",
     () =>
@@ -381,22 +292,10 @@ describe("live providers (WILLY_LIVE_TESTS=1)", () => {
           }),
           maxUses: 2,
         });
-        const prompt = researchPrompt({
-          name: "PostHog",
-          domain: "posthog.com",
-          facts: {},
-          services: [
-            {
-              slug: "cloud-cost",
-              pitch: "We cut AWS bills for growing teams.",
-              targetSignals: ["Runs on AWS", "No platform team"],
-            },
-          ],
-        });
         const answer = await provider.research?.({
           model: "claude-sonnet-5-5",
-          system: prompt.system,
-          prompt: prompt.user,
+          system: "You research companies on the web and cite every claim with a markdown link.",
+          prompt: "Research posthog.com.\nSay what the company sells.\nSay whether it runs on AWS.",
           signal: AbortSignal.timeout(600_000),
         });
         expect(answer).toBeDefined();

@@ -19,7 +19,7 @@ The worker reads these environment variables. Run it from the same version as th
 | `WILLY_OLLAMA_URL`                                       | `http://127.0.0.1:11434` | Base URL of Ollama, for local models                                                                                                                                                                                                                               |
 | `WILLY_DEEPSEEK_API_TOKEN`                               | unset                    | DeepSeek API key; one key serves both search and models. The worker searches the web with DeepSeek first when set, and on Tavily when DeepSeek's balance, rate limit or key fails or it is down for a minute, and offers DeepSeek's models ([DeepSeek](#deepseek)) |
 | `WILLY_DEEPSEEK_SEARCH_RPM`, `WILLY_DEEPSEEK_SEARCH_RPD` | no limit                 | DeepSeek searches this worker starts at most per minute and per day (until midnight UTC)                                                                                                                                                                           |
-| `WILLY_DEEPSEEK_RPM`, `WILLY_DEEPSEEK_RPD`               | no limit                 | DeepSeek model calls (fits, facts, research, traits) this worker starts at most per minute and per day (until midnight UTC)                                                                                                                                        |
+| `WILLY_DEEPSEEK_RPM`, `WILLY_DEEPSEEK_RPD`               | no limit                 | DeepSeek model calls this worker starts at most per minute and per day (until midnight UTC)                                                                                                                                                                        |
 | `WILLY_TAVILY_API_TOKEN`                                 | unset                    | Tavily API key; the worker runs web search steps when it or the DeepSeek key is set                                                                                                                                                                                |
 | `WILLY_TAVILY_RPM`, `WILLY_TAVILY_RPD`                   | no limit                 | Tavily searches this worker starts at most per minute and per day (until local midnight)                                                                                                                                                                           |
 | `WILLY_GEMINI_API_TOKEN`                                 | unset                    | Gemini API key; the worker offers its Gemini models only when it is set                                                                                                                                                                                            |
@@ -29,7 +29,7 @@ The worker reads these environment variables. Run it from the same version as th
 | `WILLY_OPENAI_BASE_URL`                                  | unset                    | Base URL of an OpenAI-compatible API such as `https://openrouter.ai/api/v1`; set together with the key                                                                                                                                                             |
 | `WILLY_OPENAI_API_TOKEN`                                 | unset                    | API key of that endpoint; set together with the base URL                                                                                                                                                                                                           |
 | `WILLY_OPENAI_RPM`, `WILLY_OPENAI_RPD`                   | no limit                 | Calls this worker starts at most per minute and per day (until midnight UTC)                                                                                                                                                                                       |
-| `WILLY_WORKER_EMBED`                                     | unset                    | `1` loads the embedding model and offers `embed_texts` (see [Industries](pipeline.md#industries)); only `0` or `1` allowed                                                                                                                                         |
+| `WILLY_WORKER_EMBED`                                     | unset                    | `1` offers the embedding model's capability; no job uses it while the pipeline is being rebuilt; only `0` or `1` allowed                                                                                                                                           |
 | `WILLY_WORKER_CACHE_DIR`                                 | `$XDG_CACHE_HOME/willy`  | Where the embedding model is stored (`~/.cache/willy` when `XDG_CACHE_HOME` is unset)                                                                                                                                                                              |
 | `WILLY_LOG_LEVEL`                                        | `info`                   | `error`, `warn`, `info` or `debug`; `debug` logs every claim, heartbeat and result                                                                                                                                                                                 |
 
@@ -69,7 +69,6 @@ The worker reads these environment variables. Run it from the same version as th
 - A worker token only authenticates. Each worker process opens its own session, and several processes can share one token.
 - A session lives about two minutes past its last heartbeat. A clean stop gives running jobs 30 seconds to finish, releases the rest back to the queue without using an attempt, and closes the session; if a process dies, its jobs return to the queue with an attempt used.
 - System lists only live sessions. Revoking a token ends its sessions at once.
-- A fit's prompt is built by the API when a worker claims it, so a worker needs no prompt of its own. A fit whose prompt no longer matches when its result arrives is released.
 
 ## Accounts
 
@@ -211,16 +210,15 @@ Then:
 - At start the worker reports a warning for each enrichment tool it did not find and each model provider that is unreachable or lists no models. They appear under System, Issues.
 - Set `WILLY_METRICS=1` on the API to serve Prometheus metrics at `GET /metrics`:
 
-| Metric                                                                                                                                                               | Counts                                                                    |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| `willy_http_requests_total`, `willy_http_request_duration_seconds`                                                                                                   | HTTP requests and their duration                                          |
-| `willy_jobs_finished_total`, `willy_jobs`                                                                                                                            | Jobs finished and in the queue                                            |
-| `willy_lead_transitions_total`, `willy_issues_recorded_total`                                                                                                        | Lead moves and issues raised                                              |
-| `willy_sign_ins_total` (by outcome), `willy_sessions`                                                                                                                | Sign-ins, and sessions not yet expired                                    |
-| `willy_entries_total` (created or deleted), `willy_attachments` (by state), `willy_attachment_objects_deleted_total` (deleted or failed)                             | Entries and attachments                                                   |
-| `willy_worker_sessions`, `willy_worker_sessions_ended_total` (by reason), `willy_worker_protocol_rejections_total` (by reason)                                       | Live worker sessions, how they ended, rejected worker requests            |
-| `willy_live_refresh_requests_total` (by result)                                                                                                                      | Refresh requests sent to NATS or dropped                                  |
-| `willy_facts_found_total` (by kind and provider), `willy_tender_notices_total` (by source and outcome), `willy_cloud_ranges_refresh_total` (by provider and outcome) | Facts added, tender records of source runs, cloud range refreshes applied |
+| Metric                                                                                                                                   | Counts                                                         |
+| ---------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `willy_http_requests_total`, `willy_http_request_duration_seconds`                                                                       | HTTP requests and their duration                               |
+| `willy_jobs_finished_total`, `willy_jobs`                                                                                                | Jobs finished and in the queue                                 |
+| `willy_lead_transitions_total`, `willy_issues_recorded_total`                                                                            | Lead moves and issues raised                                   |
+| `willy_sign_ins_total` (by outcome), `willy_sessions`                                                                                    | Sign-ins, and sessions not yet expired                         |
+| `willy_entries_total` (created or deleted), `willy_attachments` (by state), `willy_attachment_objects_deleted_total` (deleted or failed) | Entries and attachments                                        |
+| `willy_worker_sessions`, `willy_worker_sessions_ended_total` (by reason), `willy_worker_protocol_rejections_total` (by reason)           | Live worker sessions, how they ended, rejected worker requests |
+| `willy_live_refresh_requests_total` (by result)                                                                                          | Refresh requests sent to NATS or dropped                       |
 
 ## Worker tools
 
@@ -237,24 +235,18 @@ For the products it detects, the worker calls `https://endoflife.date/api/v1/pro
 
 ## Ollama
 
-Fits run on the Fit model chosen in Settings, Ranking and LLM: an Ollama model on a worker that reaches Ollama, or a Gemini, DeepSeek, Anthropic or OpenAI-compatible model in the remote lane (`WILLY_WORKER_REMOTE_LLM_MAX_PARALLEL`). A fit also waits for the company's local facts steps, which run on the facts model, so willy needs a worker that offers it. The facts model can be any of the same providers. Settings chooses each model from the models connected workers offer. Moving fits off Ollama keeps the facts model it had.
+The model jobs (fits, facts, research and traits) are being rebuilt with the pipeline, and no job uses a model today. This section and the provider sections below say how a worker offers models.
 
 - The worker finds it at `WILLY_OLLAMA_URL` (default `http://127.0.0.1:11434`) and offers `llm:ollama:<model>` for every installed model.
-- It discovers models when it starts: restart it after pulling a model (`ollama pull qwen3:32b`). Until then fits for that model wait in the backlog.
-- Choose the Fit model in Settings, Ranking and LLM. While fits are queued and no live worker offers it, that tab shows "N fits waiting — no active worker offers <model>".
-- A worker runs at most `WILLY_WORKER_LOCAL_LLM_MAX_PARALLEL` fits on Ollama at once (default 1); other jobs keep running.
-- A model change applies from the next fit a worker picks up; queued fits are not rewritten.
-- Requests use a 16384-token context and `keep_alive` 30m, so the model stays loaded between fits.
-- `qwen3:32b` at that context runs 100% on a 24 GB GPU and a fit takes about a minute. At 20480 it spills partly to CPU, so the context is not raised. On a smaller GPU use a smaller model.
-
-For the guidance fragment added to the fit prompt, see [Qualify & rank](pipeline.md#qualify--rank).
+- It discovers models when it starts: restart it after pulling a model (`ollama pull qwen3:32b`).
+- A worker runs at most `WILLY_WORKER_LOCAL_LLM_MAX_PARALLEL` jobs on Ollama at once (default 1); other jobs keep running.
+- Requests use a 16384-token context and `keep_alive` 30m, so the model stays loaded between calls.
 
 ## DeepSeek
 
-With `WILLY_DEEPSEEK_API_TOKEN` the worker lists DeepSeek's models at start and offers `llm:deepseek:<model>` for each, and `llm:deepseek:deepseek-flash:search` beside `deepseek-flash` when DeepSeek lists it. Settings, Ranking and LLM lists the models as `model · DeepSeek`, and the searching ones under Research model. Restart the worker after DeepSeek adds a model.
+With `WILLY_DEEPSEEK_API_TOKEN` the worker lists DeepSeek's models at start and offers `llm:deepseek:<model>` for each, and `llm:deepseek:deepseek-flash:search` beside `deepseek-flash` when DeepSeek lists it. Restart the worker after DeepSeek adds a model.
 
 - Answers use JSON mode. A blank answer that stopped normally is asked for once more before the call fails.
-- A research call asks the model, with thinking on and DeepSeek's web search tool, for a brief with cited sources: inline links (opened by `[` or `【`) and the answer's `url_citation` annotations, each marked at the end of the text it supports. The worker numbers each distinct `http` or `https` URL as `[wN]` by first appearance (up to 20 sources) and keeps the sentence of its first citation. Research waits up to 5 minutes. A blank brief or one without sources is asked for once more, with the usage of both answers summed, then fails as an empty brief, which ends the job without a second try; that failure logs the model and summed token counts at debug. A 503 means DeepSeek is overloaded and stops offering its models as for any call. A timeout or another 5xx fails the call without stopping DeepSeek's offer; quota answers act as for any call.
 - A 429, 502-504 or a timeout, or the `WILLY_DEEPSEEK_RPM`/`RPD` limit, stops offering DeepSeek's models until it resets (`llm:deepseek`); web search keeps its own limits. A 402 means the balance ran out: the models stay unoffered until the account is topped up, and the job's last error shows DeepSeek's message. A rejected key files a worker Issue.
 
 ## OpenAI-compatible endpoints
@@ -272,10 +264,9 @@ A worker can offer the models of one OpenAI-compatible API (`WILLY_OPENAI_BASE_U
 
 ## Anthropic
 
-With `WILLY_ANTHROPIC_API_TOKEN` the worker lists Anthropic's models at start and offers `llm:anthropic:<model>` for each that supports structured outputs, and `llm:anthropic:<model>:search` beside `claude-opus-5-5` and `claude-sonnet-5-5` (their dated ids included). Settings, Ranking and LLM lists the searching ones under Research model. Restart the worker after Anthropic adds a model.
+With `WILLY_ANTHROPIC_API_TOKEN` the worker lists Anthropic's models at start and offers `llm:anthropic:<model>` for each that supports structured outputs, and `llm:anthropic:<model>:search` beside `claude-opus-5-5` and `claude-sonnet-5-5` (their dated ids included). Restart the worker after Anthropic adds a model.
 
 - Answers use structured outputs with the request's JSON Schema; the system prompt is cached.
-- A research call asks the model, with its default thinking and Anthropic's web search tool (at most 8 searches), for a brief. The brief is the text after the model's last search or tool result; each web search citation on it becomes a source, numbered `[wN]` as for DeepSeek. A turn the API pauses is resumed as it stands, up to three times; after that the answer so far is the brief. A brief cut at the output limit keeps its citations. A brief without sources is asked for once more, with the usage of both answers summed (cache reads and writes count as prompt tokens), then fails as an empty brief, which ends the job without a second try. A company whose research never finds a source therefore costs at most two research answers a day, each of up to four requests and 8 searches, on at most four days: the first attempt and three daily retries. A refusal fails the call. A 529 means Anthropic is overloaded and stops offering its models as for any call. A timeout, a dropped connection or another 5xx fails the call without stopping Anthropic's offer; other answers act as for any call.
 - A 429, a 500, 502, 503, 504 or 529, a dropped connection or a timeout, or the `WILLY_ANTHROPIC_RPM`/`RPD` limit, stops offering Anthropic's models until it resets (`llm:anthropic`). A 429 waits for its `retry-after`, else for the reset of the exhausted rate limit.
 - A 429 for the monthly spend cap stops offering the models with the reason "monthly spend cap" until access resumes. A 402 is a billing problem: the models stay unoffered, and the job's last error shows Anthropic's message. A 400 whose message mentions the credit balance is treated as no credit too: the models stay unoffered with the reason "credit balance too low".
 - A 403 or 404 for one model stops offering only that model for a while. A rejected key files a worker Issue.
@@ -293,17 +284,13 @@ With `WILLY_GEMINI_API_TOKEN` the worker lists Gemini's models at start and offe
 ## Upgrading
 
 - The API applies its database migrations when it starts. Stop the old API before you start the new one: an old API still serving during a migration can write what the new schema no longer expects, and two APIs starting together run the same migration twice.
-- Workers can keep running while the API is replaced, but restart them, the background worker included, with the API: a worker on the old version claims no web search.
-- Industry tags need a worker started with `WILLY_WORKER_EMBED=1`, which downloads a model on first use (see [Industries](pipeline.md#industries)).
-- A set-up that reached DeepSeek through `WILLY_OPENAI_BASE_URL` and `WILLY_OPENAI_API_TOKEN` sets `WILLY_DEEPSEEK_API_TOKEN` to the same key before it restarts its workers. On upgrade, stored settings naming a `deepseek-*` model on the OpenAI-compatible entry, and the queued and running jobs on one, move to DeepSeek; a worker without the DeepSeek key offers none of them, so queued research and traits steps waiting for DeepSeek are ended as no worker. Such a worker warns at start until it has the DeepSeek key. Stop the workers before starting the new API, and start them once it is up: a worker that opens a session on the new API before its restart, or whose DeepSeek model list is slow at start, offers no DeepSeek research, and queued research and traits are ended (research is queued again at the next hourly pass, traits a day later).
-- On upgrade, a saved remote facts model is dropped; the Facts model reads the web search pages instead, and queued or running remote search reads are ended so they hold no fits. What they found earlier still counts, ranked with the Facts model's own reading of the search pages, and is shown as "Web search + Facts model".
-- Companies that existed before an upgrade are re-crawled and looked up by a daily step, 200 a day, until none are left. Nothing needs to be run.
+- Workers can keep running while the API is replaced, but restart them, the background worker included, with the API.
+- A database created before the current migration baseline does not upgrade: the API refuses to start with `relation "attachments" already exists`. To move to it, stop willy, pull the new version, save your companies with `bun run companies:export -- --out companies.csv`, reset the database (drop and recreate it, or remove the Postgres volume), and start willy. Add the companies back from the CSV with the Manual source's bulk add, at most 500 rows a batch.
 
-Two migrations create Postgres extensions:
+The migrations create one Postgres extension:
 
-| Extension                    | Used for                       | Command, outside the bundled image               |
-| ---------------------------- | ------------------------------ | ------------------------------------------------ |
-| `vector` (pgvector)          | Industry tags                  | `CREATE EXTENSION vector;` in the willy database |
-| `pg_trgm` (Postgres contrib) | Lead-name suggestions over MCP | `CREATE EXTENSION pg_trgm;`                      |
+| Extension                    | Used for                       | Command, outside the bundled image |
+| ---------------------------- | ------------------------------ | ---------------------------------- |
+| `pg_trgm` (Postgres contrib) | Lead-name suggestions over MCP | `CREATE EXTENSION pg_trgm;`        |
 
-The bundled Postgres image has pgvector and its role is a superuser. On any other Postgres, install pgvector and either run the API as a role allowed to create the extensions or create them once as a superuser before the upgrade.
+The bundled Postgres image has it and its role is a superuser. On any other Postgres, either run the API as a role allowed to create the extension or create it once as a superuser before the first start.

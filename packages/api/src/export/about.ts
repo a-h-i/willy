@@ -2,7 +2,7 @@ import { buildVersion } from "../config";
 import type { ExportSnapshot } from "./read";
 import type { Cell, Sheet } from "./workbook";
 
-export const EXPORT_FORMAT_VERSION = 1;
+export const EXPORT_FORMAT_VERSION = 2;
 
 const EMPTY_MEANS = " An empty sheet means none known.";
 
@@ -15,10 +15,8 @@ export function aboutSheet(s: ExportSnapshot, by: { name: string }, sheets: Shee
     meta("willy_version", buildVersion()),
     meta("format_version", EXPORT_FORMAT_VERSION),
     meta("filter_search", s.query.q ?? null),
-    ...(s.query.services ?? []).map((slug) => meta("filter_service", slug)),
     ...(s.query.sources ?? []).map((id) => meta("filter_source", id)),
     meta("lead_count", s.leads.length),
-    meta("ranking_cutoff", s.cutoff),
     ...sheets.flatMap((sheet): Cell[][] => [
       ["sheet", sheet.name, null, sheet.about + EMPTY_MEANS],
       ...sheet.columns.map((c): Cell[] => ["column", sheet.name, c.name, c.meaning]),

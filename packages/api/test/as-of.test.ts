@@ -39,8 +39,6 @@ describe("X-Willy-As-Of", () => {
       "/leads/contacted",
       "/leads/in-talks",
       "/leads/older",
-      "/pipelines",
-      "/pipelines/queue",
       "/workers",
       "/issues",
       "/sources",

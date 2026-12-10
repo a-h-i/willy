@@ -1,11 +1,7 @@
-import {
-  matchNotice,
-  type SourceConfig,
-  type SourceRunOutput,
-  type TenderRecord,
-} from "@willy/shared";
+import { matchNotice, type SourceConfig, type TenderRecord } from "@willy/shared";
 import { z } from "zod";
 import { abortableWait } from "../../net/limits";
+import type { SourceRunOutput } from "../step-schemas";
 import { fetchOk, type SourceCtx } from "./common";
 import { groupParties, type TenderParty } from "./tenders";
 

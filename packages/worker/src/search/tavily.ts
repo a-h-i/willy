@@ -1,6 +1,7 @@
-import type { Capability, WebSearchPayload } from "@willy/shared";
+import type { Capability } from "@willy/shared";
 import type { Cooldowns } from "../cooldowns";
 import { createLimiter, type Limiter, nextLocalMidnight } from "../net/limits";
+import type { WebSearchPayload } from "../plugins/step-schemas";
 import { QuotaExhausted } from "../quota";
 import { httpUrl, redacted, retryAfterOf, scoreOf, text } from "./fields";
 import type { Searcher, SearchOutcome } from "./web";

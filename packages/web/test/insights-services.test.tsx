@@ -17,12 +17,6 @@ function render(services: Parameters<typeof insights>[0] = {}) {
 
 const servicesTable = () => screen.findByRole("table", { name: "Services" });
 
-const bands = (c: [number, number, number], w: [number, number, number]) => [
-  { band: "under_60" as const, contacted: c[0], won: w[0] },
-  { band: "60_79" as const, contacted: c[1], won: w[1] },
-  { band: "80_plus" as const, contacted: c[2], won: w[2] },
-];
-
 describe("insights services card", () => {
   test("a service row shows ready apart, contacted, the reply rate, won, lost, the win rate and time to close", async () => {
     render({
@@ -55,37 +49,6 @@ describe("insights services card", () => {
     expect(within(row).getByText(/4 closed/)).toBeTruthy();
   });
 
-  test("score bands read as won of contacted per band", async () => {
-    render({
-      services: {
-        rows: [serviceRow({ fitBands: bands([2, 9, 8], [0, 1, 1]) })],
-        unlistedWon: 0,
-      },
-    });
-    expect(
-      await screen.findByRole("img", {
-        name: "Won rate by fit score: under 60, 0 of 2; 60 to 79, 1 of 9; 80 and up, 1 of 8",
-      }),
-    ).toBeTruthy();
-  });
-
-  test("a band with nobody contacted is a 2 px bar and reads 0 of 0", async () => {
-    render({
-      services: {
-        rows: [serviceRow({ fitBands: bands([0, 12, 12], [0, 6, 12]) })],
-        unlistedWon: 0,
-      },
-    });
-    const chart = await screen.findByRole("img", {
-      name: "Won rate by fit score: under 60, 0 of 0; 60 to 79, 6 of 12; 80 and up, 12 of 12",
-    });
-    const heights = [...chart.querySelectorAll<HTMLElement>("[data-bar]")].map(
-      (b) => b.style.height,
-    );
-    expect(heights).toEqual(["2px", "12px", "24px"]);
-    expect(within(chart).getByText("0/0")).toBeTruthy();
-  });
-
   test("the unlisted row shows only its wins and says it is not a willy service", async () => {
     render({ services: { rows: [serviceRow()], unlistedWon: 3 } });
     const row = within(await servicesTable()).getByRole("row", { name: /Unlisted service/ });
@@ -93,7 +56,7 @@ describe("insights services card", () => {
       within(row).getByText("Wins where the client bought something willy doesn't list."),
     ).toBeTruthy();
     const cells = within(row).getAllByRole("cell");
-    expect(cells.map((c) => c.textContent)).toEqual(["—", "—", "—", "—", "3", "—", "—", "—", "—"]);
+    expect(cells.map((c) => c.textContent)).toEqual(["—", "—", "—", "—", "3", "—", "—", "—"]);
     const trigger = within(row).getByLabelText("Not a willy service");
     const user = userEvent.setup();
     while (document.activeElement !== trigger) await user.tab();

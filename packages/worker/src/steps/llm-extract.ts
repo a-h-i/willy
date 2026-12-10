@@ -1,6 +1,7 @@
-import { type LlmExtractPayload, type LlmExtractResult, renderDocuments } from "@willy/shared";
+import { renderDocuments } from "@willy/shared";
 import type { Handler } from "../handlers";
 import type { LlmProvider } from "../llm/provider";
+import type { LlmExtractPayload, LlmExtractResult } from "../plugins/step-schemas";
 
 /** The `llm_extract` handler: one JSON call to the payload's provider and model over the rendered documents. */
 export function createLlmExtract(

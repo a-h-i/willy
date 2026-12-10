@@ -1,9 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import type { LlmRequest } from "@willy/shared";
 import { createLogger, type Logger } from "@willy/shared/log";
 import { createCooldowns } from "../src/cooldowns";
 import { withSteps } from "../src/handlers";
-import { withQualifyFit } from "../src/handlers/qualify-fit";
 import { discoverLlm } from "../src/llm/capabilities";
 import { createOpenAiLimiter, deepseekProvider, openaiProvider } from "../src/llm/openai";
 import { LlmOutputError } from "../src/llm/provider";
@@ -386,26 +384,6 @@ describe("openaiProvider", () => {
     );
     expect(result).toMatchObject({ provider: "openai", model: "deepseek-chat" });
     expect(seen).toHaveLength(1);
-  });
-
-  test("a qualify_fit lease naming openai runs through the OpenAI-compatible provider", async () => {
-    const { provider, seen } = setup(() => completion('{"score":3}'));
-    const handlers = withQualifyFit({}, { openai: provider }, ["llm:openai:deepseek-chat"]);
-    expect(handlers.qualify_fit).toBeDefined();
-    const llm: LlmRequest = {
-      provider: "openai",
-      model: "deepseek-chat",
-      options: { temperature: 0, numCtx: 16384 },
-      system: "You judge.",
-      user: "# Service",
-      jsonSchema: SCHEMA,
-    };
-    const result = await handlers.qualify_fit?.(
-      {},
-      { signal: new AbortController().signal, log: () => {}, llm },
-    );
-    expect(result).toEqual({ output: { score: 3 } });
-    expect(seen[0]?.path).toBe("/v1/chat/completions");
   });
 });
 

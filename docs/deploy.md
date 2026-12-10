@@ -12,7 +12,7 @@ Tags: `latest` (main), the version (`1.2.3` and `1.2` from tag `v1.2.3`) and `sh
 
 ## Docker Compose
 
-[`deploy/compose.yaml`](../deploy/compose.yaml) runs the whole stack: Postgres with pgvector, Garage for attachments, NATS, the API, the background worker, the dashboard and, under the `worker` profile, a job worker. It needs only that file and a `.env` beside it.
+[`deploy/compose.yaml`](../deploy/compose.yaml) runs the whole stack: Postgres, Garage for attachments, NATS, the API, the background worker, the dashboard and, under the `worker` profile, a job worker. It needs only that file and a `.env` beside it.
 
 Choose the version first: a release tag such as `v1.2.3` once one exists, or `main`, which the `latest` images track. Take the compose file and the images from the same version.
 

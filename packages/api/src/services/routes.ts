@@ -1,37 +1,17 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import {
   FROZEN_SERVICE_FIELDS,
-  RulePreviewRequestSchema,
   ServiceCreateSchema,
-  ServiceEvaluationViewSchema,
   ServicePatchSchema,
-  ServiceRequalifyResultSchema,
   ServiceSchema,
   ServicesBundleSchema,
   ServiceViewSchema,
 } from "@willy/shared";
-import { industryKeysOfRules } from "@willy/shared/cel";
 import type { Db } from "../db/client";
-import {
-  ErrorSchema,
-  invalidRequestResponse,
-  invalidRuleResponse,
-  newRouter,
-  type SessionEnv,
-} from "../http";
-import { liveKeys } from "../industry/anchors";
-import { requalifyService, ServiceNotFoundError } from "../leads/actions";
+import { ErrorSchema, invalidRequestResponse, newRouter, type SessionEnv } from "../http";
 import { type Actor, WEB_VIA } from "../offer/actor";
-import { bumpRankEpoch } from "../settings/repo";
-import { createServiceCommand, editService, ruleIssues, setServiceState } from "./commands";
-import { previewRules } from "./preview";
+import { createServiceCommand, editService, setServiceState } from "./commands";
 import { importServices, listServices } from "./repo";
-
-/** The checker's complaints about a service's rules, as an `invalid_rule` body, or null when they pass. */
-function invalidRule(...args: Parameters<typeof ruleIssues>) {
-  const issues = ruleIssues(...args);
-  return issues.length > 0 ? { error: "invalid_rule" as const, issues } : null;
-}
 
 const webActor = (user: { id: string }): Actor => ({ userId: user.id, via: WEB_VIA });
 
@@ -83,7 +63,7 @@ const createServiceRoute = createRoute({
       description: "The slug exists with the same fields; nothing changed",
       content: { "application/json": { schema: ServiceViewSchema } },
     },
-    400: invalidRuleResponse,
+    400: invalidRequestResponse,
     409: {
       description: "Slug already taken",
       content: { "application/json": { schema: ErrorSchema } },
@@ -100,7 +80,7 @@ const patchRoute = createRoute({
   },
   responses: {
     200: { description: "Updated", content: { "application/json": { schema: ServiceViewSchema } } },
-    400: invalidRuleResponse,
+    400: invalidRequestResponse,
     404: notFound,
     409: editRefused,
   },
@@ -167,7 +147,7 @@ const importRoute = createRoute({
         "application/json": { schema: z.object({ created: z.number(), updated: z.number() }) },
       },
     },
-    400: invalidRuleResponse,
+    400: invalidRequestResponse,
     409: {
       description: "The bundle would change frozen fields of activated services",
       content: {
@@ -182,38 +162,7 @@ const importRoute = createRoute({
   },
 });
 
-const previewRoute = createRoute({
-  method: "post",
-  path: "/services/{slug}/rules/preview",
-  request: {
-    params: SlugParamsSchema,
-    body: { content: { "application/json": { schema: RulePreviewRequestSchema } }, required: true },
-  },
-  responses: {
-    200: {
-      description: "The company's evaluation against the unsaved rules",
-      content: { "application/json": { schema: ServiceEvaluationViewSchema } },
-    },
-    400: invalidRuleResponse,
-    404: notFound,
-  },
-});
-
-const requalifyRoute = createRoute({
-  method: "post",
-  path: "/services/{slug}/requalify",
-  request: { params: SlugParamsSchema },
-  responses: {
-    200: {
-      description: "Fresh fits queued for the service's affected leads",
-      content: { "application/json": { schema: ServiceRequalifyResultSchema } },
-    },
-    400: invalidRequestResponse,
-    404: notFound,
-  },
-});
-
-/** Dashboard routes for the services leads are qualified against. */
+/** Dashboard routes for the services a team sells. */
 export function serviceRoutes(db: Db, now: () => Date = () => new Date()) {
   return newRouter<SessionEnv>()
 
@@ -222,8 +171,6 @@ export function serviceRoutes(db: Db, now: () => Date = () => new Date()) {
     .openapi(createServiceRoute, async (c) => {
       const out = await createServiceCommand(db, c.req.valid("json"), webActor(c.var.user), now());
       if ("ok" in out) return c.json(out.service, out.unchanged ? 200 : 201);
-      if (out.error === "invalid")
-        return c.json({ error: "invalid_rule" as const, issues: out.issues }, 400);
       if (out.error === "name_taken") {
         return c.json({ error: "invalid_request" as const, issues: out.issues }, 400);
       }
@@ -251,28 +198,13 @@ export function serviceRoutes(db: Db, now: () => Date = () => new Date()) {
 
     .openapi(importRoute, async (c) => {
       const bundle = c.req.valid("json");
-      for (const [i, service] of bundle.services.entries()) {
-        const invalid = invalidRule(service.rules, ["services", i]);
-        if (invalid) return c.json(invalid, 400);
-      }
-      const at = now();
-      const imported = await importServices(
-        db,
-        bundle.services,
-        bundle.version,
-        webActor(c.var.user),
-        at,
-      );
+      const imported = await importServices(db, bundle.services, webActor(c.var.user), now());
       if ("frozen" in imported) {
         return c.json({ error: "service_frozen" as const, services: imported.frozen }, 409);
-      }
-      if ("issues" in imported) {
-        return c.json({ error: "invalid_rule" as const, issues: imported.issues }, 400);
       }
       if ("nameIssues" in imported) {
         return c.json({ error: "invalid_request" as const, issues: imported.nameIssues }, 400);
       }
-      await bumpRankEpoch(db, at);
       return c.json(imported, 200);
     })
 
@@ -282,8 +214,6 @@ export function serviceRoutes(db: Db, now: () => Date = () => new Date()) {
       const out = await editService(db, slug, patch, basedOn, webActor(c.var.user), now());
       if ("ok" in out) return c.json(out.service, 200);
       switch (out.error) {
-        case "invalid":
-          return c.json({ error: "invalid_rule" as const, issues: out.issues }, 400);
         case "name_taken":
           return c.json({ error: "invalid_request" as const, issues: out.issues }, 400);
         case "changed_since":
@@ -300,29 +230,6 @@ export function serviceRoutes(db: Db, now: () => Date = () => new Date()) {
       const out = await setServiceState(db, slug, to, webActor(c.var.user), now());
       if ("ok" in out && out.service) return c.json(out.service, 200);
       return c.json({ error: "not_found" }, 404);
-    })
-
-    .openapi(previewRoute, async (c) => {
-      const { slug } = c.req.valid("param");
-      const body = c.req.valid("json");
-      const known = await liveKeys(db, industryKeysOfRules(body.rules));
-      const invalid = invalidRule(body.rules, [], known);
-      if (invalid) return c.json(invalid, 400);
-      const view = await previewRules(db, slug, body, now());
-      return view ? c.json(view, 200) : c.json({ error: "not_found" }, 404);
-    })
-
-    .openapi(requalifyRoute, async (c) => {
-      try {
-        const result = await requalifyService(db, c.req.valid("param").slug, now());
-        const counts = new Map<(typeof result.skipped)[number]["reason"], number>();
-        for (const s of result.skipped) counts.set(s.reason, (counts.get(s.reason) ?? 0) + 1);
-        const skipped = [...counts].map(([reason, count]) => ({ reason, count }));
-        return c.json({ queued: result.queued, skipped }, 200);
-      } catch (err) {
-        if (err instanceof ServiceNotFoundError) return c.json({ error: "not_found" }, 404);
-        throw err;
-      }
     })
 
     .openapi(deleteRoute, async (c) => {

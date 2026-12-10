@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { JOBS, judgeSecurityHeaders, type Signal } from "@willy/shared";
+import { judgeSecurityHeaders, type Signal } from "@willy/shared";
 import type { TlsWeakness } from "../src/net/tls-probe";
 import type { HostDeps } from "../src/plugins/enrich/common";
 import { type DnsDeps, enrichDnsWith } from "../src/plugins/enrich/dns";
@@ -13,6 +13,7 @@ import {
   enrichSubdomainsWith,
   pickHosts,
 } from "../src/plugins/enrich/subdomains";
+import { STEPS } from "../src/plugins/step-schemas";
 import type { ToolRunner } from "../src/tools/ctx";
 import { dmarcRecords, dnsx, resolveHosts } from "../src/tools/dnsx";
 import { runTool } from "../src/tools/spawn";
@@ -69,7 +70,7 @@ describe("dns", () => {
     const calls: { cmd: string; args: string[]; stdin?: string }[] = [];
     const ctx = fake({ dnsx: await fixture("dnsx.jsonl") }, calls);
     const out = await dnsWith()({ domain: "acme.example" }, ctx);
-    expect(JOBS.enrich_dns.result.safeParse(out).success).toBe(true);
+    expect(STEPS.enrich_dns.result.safeParse(out).success).toBe(true);
     expect(calls[0]?.stdin).toBe("acme.example\nwww.acme.example\n");
 
     const values = (type: Signal["type"]) =>
@@ -222,7 +223,7 @@ describe("dns", () => {
       strength: "strong",
       value: { dmarc: "quarantine", dmarcPct: 50, spf: "softfail" },
     });
-    expect(JOBS.enrich_dns.result.safeParse(out).success).toBe(true);
+    expect(STEPS.enrich_dns.result.safeParse(out).success).toBe(true);
   });
 
   test("pct 100 is left out and -all is hardfail", async () => {
@@ -389,7 +390,7 @@ describe("http", () => {
     const calls: { cmd: string; args: string[]; stdin?: string }[] = [];
     const ctx = fake({ httpx: await fixture("httpx.jsonl") }, calls);
     const out = await enrichHttpWith(hostDeps())({ domain: "acme.example" }, ctx);
-    expect(JOBS.enrich_http.result.safeParse(out).success).toBe(true);
+    expect(STEPS.enrich_http.result.safeParse(out).success).toBe(true);
     expect(out.finalUrl).toBe("https://app.acme.example/home");
     expect(calls[0]?.args).toContain("-tech-detect");
     expect(calls[0]?.args.join(" ")).toContain("-rl 2");
@@ -504,7 +505,7 @@ describe("http", () => {
       { domain: "acme.example" },
       fake({ httpx: homeLine({ tls }) }),
     );
-    expect(JOBS.enrich_http.result.safeParse(out).success).toBe(true);
+    expect(STEPS.enrich_http.result.safeParse(out).success).toBe(true);
     const headers = ofType(out.signals, "security_headers");
     expect(headers.map((s) => s.value)).toEqual([
       judgeSecurityHeaders({
@@ -596,7 +597,7 @@ describe("http", () => {
           }),
         }),
       );
-      expect(JOBS.enrich_http.result.safeParse(out).success).toBe(true);
+      expect(STEPS.enrich_http.result.safeParse(out).success).toBe(true);
       expect(ofType(out.signals, "tls_host").map((s) => s.value)).toEqual([
         { host: "acme.example", protocol: "tls1.3", weaknesses: ["tls:3des"] },
       ]);
@@ -720,7 +721,7 @@ describe("subdomains", () => {
       calls,
     );
     const out = await enrichSubdomainsWith(hostDeps())({ domain: "acme.example" }, ctx);
-    expect(JOBS.enrich_subdomains.result.safeParse(out).success).toBe(true);
+    expect(STEPS.enrich_subdomains.result.safeParse(out).success).toBe(true);
     const sub = Object.fromEntries(
       ofType(out.signals, "subdomain").map((s) => [s.value.host, s.value]),
     );
@@ -970,7 +971,7 @@ describe("subdomains", () => {
         httpx: probed.map((l) => JSON.stringify(l)).join("\n"),
       }),
     );
-    expect(JOBS.enrich_subdomains.result.safeParse(out).success).toBe(true);
+    expect(STEPS.enrich_subdomains.result.safeParse(out).success).toBe(true);
     const headers = ofType(out.signals, "security_headers");
     expect(headers.map((s) => s.value.host)).toEqual(["app.acme.example"]);
     expect(headers[0]).toMatchObject({

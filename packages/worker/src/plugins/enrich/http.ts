@@ -1,10 +1,11 @@
-import { JOBS, type Signal } from "@willy/shared";
+import type { Signal } from "@willy/shared";
 import { isNonCompanySite } from "@willy/shared/site";
 import type { z } from "zod";
 import { isParkingUrl } from "../../net/parking";
 import { probeWeakTls } from "../../net/tls-probe";
 import type { ToolCtx } from "../../tools/ctx";
 import { httpx } from "../../tools/httpx";
+import { STEPS } from "../step-schemas";
 import {
   answeringHost,
   clip,
@@ -18,7 +19,7 @@ import {
 } from "./common";
 import { eolLookup, eolSignals } from "./eol";
 
-type Job = (typeof JOBS)["enrich_http"];
+type Job = (typeof STEPS)["enrich_http"];
 
 const RATE_LIMIT = 2;
 
@@ -32,12 +33,12 @@ export const enrichHttpWith =
     const [home] = await httpx([domain], ctx, { techDetect: true, rateLimit: RATE_LIMIT });
     const finalUrl = home && (home.final_url ?? home.url);
     if (!home || !finalUrl || isParkingUrl(finalUrl)) {
-      return JOBS.enrich_http.result.parse({ signals: [], finalUrl: null });
+      return STEPS.enrich_http.result.parse({ signals: [], finalUrl: null });
     }
     const host = answeringHost(home);
     const ownDomain = host !== null && underDomain(host, domain);
     if (!ownDomain && (!host || isNonCompanySite(host))) {
-      return JOBS.enrich_http.result.parse({ signals: [], finalUrl });
+      return STEPS.enrich_http.result.parse({ signals: [], finalUrl });
     }
 
     const signals: Signal[] = hostingSignals(home, stamp, domain);
@@ -74,7 +75,7 @@ export const enrichHttpWith =
       ]);
       signals.push(...security, ...eol);
     }
-    return JOBS.enrich_http.result.parse({
+    return STEPS.enrich_http.result.parse({
       signals: signals.slice(0, 500),
       finalUrl,
     });

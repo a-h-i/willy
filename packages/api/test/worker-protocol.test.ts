@@ -2,15 +2,14 @@ import { describe, expect, test } from "bun:test";
 import { type ClaimedJob, SESSION_HEADER, type WorkerInfo } from "@willy/shared";
 import { eq, inArray } from "drizzle-orm";
 import type { Db } from "../src/db/client";
-import { companies, jobs, services, workerSessions, workers } from "../src/db/schema";
+import { jobs, workerSessions, workers } from "../src/db/schema";
 import { enqueue } from "../src/jobs/queue";
-import { enqueueFit } from "../src/qualify/enqueue";
 import { beatSession, closeSession, findSession } from "../src/workers/sessions";
 import { createWorkerToken } from "../src/workers/tokens";
-import { IDENTIFY, QUALIFY_PROMPT, testApp } from "./helpers";
+import { IDENTIFY, PROMPT, testApp } from "./helpers";
 
 const T = new Date("2026-06-01T12:00:00.000Z");
-const MODEL = "llm:ollama:qwen3:32b";
+const _MODEL = "llm:ollama:qwen3:32b";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
@@ -108,21 +107,6 @@ async function sessionRow(db: Db, id: string) {
 const ping = (db: Db, now: Date, opts: { requires?: string[] } = {}) =>
   enqueue(db, "ping", { message: "hi" }, { now, ...opts });
 
-async function fit(db: Db, now: Date) {
-  const [service] = await db
-    .insert(services)
-    .values({ slug: "hartford", name: "Hartford territory", pitch: "We open new territory." })
-    .returning({ id: services.id });
-  const [company] = await db
-    .insert(companies)
-    .values({ domain: "loman.example", name: "Loman Brothers" })
-    .returning({ id: companies.id });
-  if (!service || !company) throw new Error("fixture not created");
-  return db.transaction((tx) =>
-    enqueueFit(tx, company.id, service.id, now, { priority: 0, expedite: false, trigger: "first" }),
-  );
-}
-
 const byJobId = <T extends { jobId: string }>(held: T[]) =>
   [...held].sort((a, b) => a.jobId.localeCompare(b.jobId));
 
@@ -210,28 +194,13 @@ describe("POST /workers/session/{id}/claim", () => {
   test("a claim leases a job only when one of its requirements is wanted", async () => {
     const { app, db } = await setup();
     const { token } = await createWorkerToken(db, "loman");
-    const session = await identify(app, token, [
-      "net",
-      "cred:github",
-      "job:enrich_github",
-      "job:enrich_jobs",
-    ]);
-    const github = await enqueue(
-      db,
-      "enrich_github",
-      { domain: "loman.example", name: "Loman", githubLinks: [] },
-      { now: T },
-    );
-    const careers = await enqueue(
-      db,
-      "enrich_jobs",
-      { domain: "loman.example", name: "Loman", careersLinks: [] },
-      { now: T },
-    );
+    const session = await identify(app, token, ["net", "cred:github", "job:ping"]);
+    const github = await ping(db, T, { requires: ["cred:github"] });
+    const careers = await ping(db, T, { requires: ["net"] });
     const got = await claimed(
       await claim(app, token, session, {
         want: ["cred:github"],
-        with: ["net", "job:enrich_github", "job:enrich_jobs"],
+        with: ["net", "job:ping"],
         max: 10,
       }),
     );
@@ -284,65 +253,6 @@ describe("POST /workers/session/{id}/claim", () => {
       expect(res.status).toBe(400);
       expect(await res.json()).toMatchObject({ error: "invalid_request" });
     }
-  });
-
-  test("a fit completion whose prompt changed in the lease is 409 lease_lost and the fit is queued again without using an attempt", async () => {
-    const { app, db } = await setup();
-    const { token } = await createWorkerToken(db, "loman");
-    const { id } = await fit(db, T);
-    const session = await identify(app, token, [MODEL, "job:qualify_fit"]);
-    const [job] = await claimed(
-      await claim(app, token, session, { want: [MODEL, "job:qualify_fit"] }),
-    );
-    if (!job) throw new Error("fit not leased");
-    await db.update(jobs).set({ leasePromptSha256: null }).where(eq(jobs.id, id));
-
-    const output = { rationale: [{ text: "Sells.", citations: [] }], disqualifiers: [], score: 50 };
-    const res = await send(app, `/jobs/${id}/complete`, token, {
-      body: { leaseToken: job.leaseToken, result: { output } },
-      session,
-    });
-
-    expect(res.status).toBe(409);
-    expect(await res.json()).toEqual({ error: "lease_lost" });
-    expect(await jobRow(db, id)).toMatchObject({ status: "queued", attempts: 0 });
-  });
-
-  test("qualify_fit is leased only by a claim whose want holds the resolved model, whatever prompts the session reported", async () => {
-    const { app, db } = await setup();
-    const { token } = await createWorkerToken(db, "loman");
-    const { id } = await fit(db, T);
-    const caps = ["net", MODEL, "job:qualify_fit"];
-    const withOnly = await identify(app, token, caps);
-    const noPrompt = await identify(app, token, caps);
-
-    const modelInWith = { want: ["net"], with: [MODEL, "job:qualify_fit"] };
-    const modelInWant = { want: [MODEL], with: ["job:qualify_fit"] };
-    expect(await claimed(await claim(app, token, withOnly, modelInWith))).toEqual([]);
-    const got = await claimed(await claim(app, token, noPrompt, modelInWant));
-    expect(got.map((j) => j.id)).toEqual([id]);
-    expect(got[0]?.llm).toMatchObject({ provider: "ollama", model: "qwen3:32b" });
-  });
-
-  test("after the model setting changes the same claim stops getting fits, and gets them again when it changes back", async () => {
-    const { app, db } = await setup();
-    const { token } = await createWorkerToken(db, "loman");
-    const { id } = await fit(db, T);
-    const session = await identify(app, token, [MODEL, "job:qualify_fit"], {
-      prompts: [QUALIFY_PROMPT],
-    });
-    const setModel = (model: string) =>
-      app.request("/settings/llm", {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ fit: { provider: "ollama", model } }),
-      });
-    const body = { want: [MODEL], with: ["job:qualify_fit"] };
-
-    expect((await setModel("qwen3:14b")).status).toBe(200);
-    expect(await claimed(await claim(app, token, session, body))).toEqual([]);
-    expect((await setModel("qwen3:32b")).status).toBe(200);
-    expect((await claimed(await claim(app, token, session, body))).map((j) => j.id)).toEqual([id]);
   });
 
   test("a claim leaves the session row as it was", async () => {
@@ -518,7 +428,7 @@ describe("tokens and sessions", () => {
     advance(1);
     const second = await identify(app, loman.token, ["job:ping"], {
       instance: "box:2",
-      prompts: [QUALIFY_PROMPT],
+      prompts: [PROMPT],
     });
     const closed = await identify(app, loman.token, ["job:ping"], { instance: "box:3" });
     await send(app, `/workers/session/${closed}`, loman.token, { method: "DELETE" });
@@ -554,7 +464,7 @@ describe("tokens and sessions", () => {
       expect.objectContaining({
         id: second,
         instance: "box:2",
-        prompts: [QUALIFY_PROMPT],
+        prompts: [PROMPT],
         running: 0,
       }),
     ]);

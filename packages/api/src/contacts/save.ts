@@ -270,7 +270,7 @@ export async function saveContact(
   });
   if ("error" in written) return written;
   const { id, ...flags } = written;
-  const view = (await listContacts(db, companyId, now))?.contacts.find((c) => c.id === id);
+  const view = (await listContacts(db, companyId))?.contacts.find((c) => c.id === id);
   if (!view) return { error: "contact_hidden", contactId: id };
   return { ok: true, contact: view, ...flags };
 }

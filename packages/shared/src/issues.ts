@@ -7,10 +7,6 @@ export type IssueLevel = z.infer<typeof IssueLevelSchema>;
 export const IssueSourceSchema = z.enum(["job", "worker", "api"]);
 export type IssueSource = z.infer<typeof IssueSourceSchema>;
 
-/** Kinds of the Issues a flow records. */
-export const FlowIssueKindSchema = z.enum(["follow_up_failed", "backfill_failed", "merge_failed"]);
-export type FlowIssueKind = z.infer<typeof FlowIssueKindSchema>;
-
 /** A problem grouped by fingerprint, with how often and when it was seen. */
 export const IssueSchema = z.object({
   id: z.uuid(),

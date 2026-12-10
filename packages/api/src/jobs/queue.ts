@@ -5,17 +5,11 @@ import {
   expandCapabilities,
   type JobDefinition,
   jobDefinition,
-  type LeaseLlm,
-  LlmTaskSchema,
-  llmTaskRequirement,
 } from "@willy/shared";
-import { type Logger, silentLogger } from "@willy/shared/log";
-import { and, asc, type Column, desc, eq, gt, inArray, lte, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, lte, type SQL, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
-import { companies, flowRuns, jobs, workerSessions, workers } from "../db/schema";
+import { jobs, workerSessions, workers } from "../db/schema";
 import { touch } from "../live/touch";
-import { type LlmResolver, loadLlmResolver } from "../llm/resolve";
-import { fitRequest } from "../qualify/lease-prompt";
 import { liveSession } from "../workers/live";
 
 export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -26,9 +20,7 @@ export interface CompletedJob {
   type: string;
   payload: unknown;
   result: unknown;
-  flowNode: string | null;
   priority: number;
-  companyId: string | null;
   /** The worker session completing the job. */
   sessionId: string | null;
 }
@@ -70,8 +62,6 @@ const MAX_BACKOFF_SECONDS = 600;
 const LEASE_EXPIRED = "lease expired";
 const ENQUEUE_ATTEMPTS = 3;
 const MAX_PRIORITY = 1_000_000;
-const LLM_TASK_REQUIREMENTS = new Set<Capability>(LlmTaskSchema.options.map(llmTaskRequirement));
-const QUALIFY_FIT = "qualify_fit";
 
 function definitionOf(type: string): JobDefinition<unknown, unknown> {
   const def = jobDefinition(type);
@@ -131,32 +121,15 @@ const endedAttempt = {
   error: sql<string>`${jobs.lastError}`,
 };
 
-/** The ended attempt's columns plus the company its job belongs to. */
-const endedWithCompany = { ...endedAttempt, companyId: jobs.companyId };
-
-const SOURCE_RUN = "source_run";
-
-/** A job whose change the topics follow: its type and company. */
-interface TouchedJob {
-  type: string;
-  companyId: string | null;
-}
-
-/** Records that jobs changed: the queue, the pipelines, the workers, each company's lead and, for a source run, the sources. */
-function touchJobs(db: DbOrTx, changed: TouchedJob[]): void {
-  touch(db, { kind: "queue" });
-  touch(db, { kind: "pipelines" });
+/** Records that jobs changed: the workers page shows what each worker holds. */
+function touchJobs(db: DbOrTx): void {
   touch(db, { kind: "workers" });
-  if (changed.some((job) => job.type === SOURCE_RUN)) touch(db, { kind: "sources" });
-  for (const companyId of new Set(changed.map((job) => job.companyId))) {
-    if (companyId !== null) touch(db, { kind: "lead", companyId });
-  }
 }
 
-/** The ended attempts of rows returned with `endedWithCompany`, their jobs' topics touched. */
-function endedAttempts(db: DbOrTx, rows: (EndedAttempt & { companyId: string | null })[]) {
-  if (rows.length > 0) touchJobs(db, rows);
-  return rows.map(({ companyId: _, ...attempt }) => attempt);
+/** The ended attempts of rows returned with `endedAttempt`, their jobs' topics touched. */
+function endedAttempts(db: DbOrTx, rows: EndedAttempt[]): EndedAttempt[] {
+  if (rows.length > 0) touchJobs(db);
+  return rows;
 }
 
 export interface EnqueueOptions extends Clock {
@@ -167,8 +140,6 @@ export interface EnqueueOptions extends Clock {
   requires?: Capability[];
   /** On conflict with a queued job, moves its `runAfter` earlier to this one's. */
   expedite?: boolean;
-  /** Tags the job as the step of this flow node for this company. */
-  flow?: { node: string; companyId: string };
 }
 
 function requiresOf(def: JobDefinition<unknown, unknown>, extra: Capability[]): Capability[] {
@@ -183,9 +154,6 @@ function newJob(type: string, payload: unknown, opts: EnqueueOptions) {
   const parsed = def.payload.safeParse(payload);
   if (!parsed.success) throw new JobValidationError(parsed.error.message);
   const requires = requiresOf(def, opts.requires ?? []);
-  if (def.needsOneLlm && requires.filter((c) => c.startsWith("llm:")).length !== 1) {
-    throw new JobValidationError(`${type} needs exactly one llm capability`);
-  }
   const priority = opts.priority ?? 0;
   if (!Number.isInteger(priority) || Math.abs(priority) > MAX_PRIORITY) {
     throw new JobValidationError(`priority must be an integer within ±${MAX_PRIORITY}`);
@@ -201,8 +169,6 @@ function newJob(type: string, payload: unknown, opts: EnqueueOptions) {
     runAfter: opts.runAfter ?? now,
     priority,
     updatedAt: now,
-    flowNode: opts.flow?.node ?? null,
-    companyId: opts.flow?.companyId ?? null,
   } satisfies typeof jobs.$inferInsert;
 }
 
@@ -234,7 +200,7 @@ export async function enqueue(
       })
       .returning({ id: jobs.id, created: sql<boolean>`xmax = 0` });
     if (inserted) {
-      touchJobs(db, [row]);
+      touchJobs(db);
       return inserted;
     }
     if (key === undefined) break;
@@ -247,147 +213,7 @@ export async function enqueue(
   throw new Error(`job insert for idempotency key ${key} found no row`);
 }
 
-/** Queues a job unless an active job has the same idempotency key, without reading or locking that job; returns whether a row was created. */
-export async function enqueueOnce(
-  db: DbOrTx,
-  type: string,
-  payload: unknown,
-  opts: EnqueueOptions = {},
-): Promise<boolean> {
-  const row = newJob(type, payload, opts);
-  const inserted = await db
-    .insert(jobs)
-    .values({ ...row, createdAt: row.updatedAt })
-    .onConflictDoNothing({
-      target: jobs.idempotencyKey,
-      where: sql`${jobs.status} IN ('queued', 'leased')`,
-    })
-    .returning({ id: jobs.id });
-  if (inserted.length === 0) return false;
-  touchJobs(db, [row]);
-  return true;
-}
-
-/** The requirements a claim offering these capabilities satisfies; an LLM task only through its resolved model. */
-function offer(resolver: LlmResolver, capabilities: Capability[]) {
-  return [
-    ...expandCapabilities(capabilities).filter((cap) => !LLM_TASK_REQUIREMENTS.has(cap)),
-    ...resolver.servableTasks(capabilities),
-  ];
-}
-
-/** The fit's model call and prompt hash, or null when its prompt cannot be built. */
-function fitRequestOf(
-  row: { id: string; payload: unknown },
-  lease: LeaseLlm | null,
-  opts: ClaimOptions,
-) {
-  try {
-    if (lease === null) throw new Error("the claim resolved no model");
-    return fitRequest(row.payload, lease);
-  } catch (err) {
-    (opts.logger ?? silentLogger).error({ err, jobId: row.id }, "prompt build failed");
-    return null;
-  }
-}
-
-/** Stores each leased fit's prompt hash in one statement, only while its lease token is unchanged, locking the rows in id order as `extendLeases` does. */
-async function storePromptHashes(
-  db: DbOrTx,
-  hashes: { id: string; leaseToken: string; sha256: string }[],
-): Promise<void> {
-  if (hashes.length === 0) return;
-  const values = sql.join(
-    hashes.map((h) => sql`(${h.id}::uuid, ${h.leaseToken}::uuid, ${h.sha256})`),
-    sql`, `,
-  );
-  await db.execute(sql`
-    WITH v(id, token, sha) AS (VALUES ${values}),
-    locked AS (
-      SELECT jobs.id FROM jobs JOIN v ON jobs.id = v.id AND jobs.lease_token = v.token
-      ORDER BY jobs.id FOR UPDATE OF jobs)
-    UPDATE jobs SET lease_prompt_sha256 = v.sha
-    FROM locked JOIN v ON v.id = locked.id
-    WHERE jobs.id = locked.id`);
-}
-
-/** The flow fields a claim-time check reads. */
-export interface StepJob {
-  type: string;
-  flowNode: string | null;
-  companyId: string | null;
-}
-
-export interface ClaimOptions extends Clock {
-  /** Answers whether a leased job is still needed; one it answers false for ends done at claim. */
-  needed?: (job: StepJob) => Promise<boolean>;
-  /** True for a job `needed` can end; any other is handed out without the check. Every job when unset. */
-  checks?: (job: StepJob) => boolean;
-  logger?: Logger;
-}
-
-/** True unless `needed` answers false; an error in it is logged and counts as needed. */
-async function stillNeeded(job: StepJob & { id: string }, opts: ClaimOptions): Promise<boolean> {
-  if (!opts.needed) return true;
-  try {
-    return await opts.needed(job);
-  } catch (err) {
-    (opts.logger ?? silentLogger).error(
-      { err, jobId: job.id, type: job.type },
-      "step check failed",
-    );
-    return true;
-  }
-}
-
-/** True unless the job's company is on a run other than `seen`, the run the check read. */
-const ofSeenRun = (seen: string | null) => sql`NOT EXISTS (SELECT 1 FROM ${companies}
-  LEFT JOIN ${flowRuns} ON ${flowRuns.companyId} = ${companies.id}
-  WHERE ${companies.id} = ${jobs.companyId}
-    AND ${flowRuns.startedAt} IS DISTINCT FROM ${seen}::timestamptz)`;
-
-/** The value for a skipped job; the column unchanged otherwise. */
-const ifSeenRun = (seen: string | null, value: SQL, column: Column) =>
-  sql`CASE WHEN ${ofSeenRun(seen)} THEN ${value} ELSE ${column} END`;
-
-/** The company's run start as the database holds it, read before a check so the skip can tell a run the check missed. */
-async function runSeen(db: DbOrTx, companyId: string | null): Promise<string | null> {
-  if (companyId === null) return null;
-  const [row] = await db
-    .select({ at: sql<string | null>`${flowRuns.startedAt}::text` })
-    .from(flowRuns)
-    .where(eq(flowRuns.companyId, companyId));
-  return row?.at ?? null;
-}
-
-/** Ends a held job as done with no result; "kept" when its company is on a run other than `seen`, "lost" when the lease was. */
-async function skip(
-  db: DbOrTx,
-  id: string,
-  leaseToken: string,
-  now: Date,
-  sessionId: string,
-  seen: string | null,
-): Promise<{ id: string; type: string } | "kept" | "lost"> {
-  const [row] = await db
-    .update(jobs)
-    .set({
-      status: ifSeenRun(seen, sql`'done'`, jobs.status),
-      result: ifSeenRun(seen, sql`NULL`, jobs.result),
-      leaseToken: ifSeenRun(seen, sql`NULL`, jobs.leaseToken),
-      leaseExpiresAt: ifSeenRun(seen, sql`NULL`, jobs.leaseExpiresAt),
-      leasedBySession: ifSeenRun(seen, sql`NULL`, jobs.leasedBySession),
-      updatedAt: now,
-    })
-    .where(leaseHeld(id, leaseToken, now, sessionId))
-    .returning({ id: jobs.id, type: jobs.type, status: jobs.status, companyId: jobs.companyId });
-  if (!row) return "lost";
-  if (row.status !== "done") return "kept";
-  touchJobs(db, [row]);
-  return { id: row.id, type: row.type };
-}
-
-/** Leases up to `max` due jobs whose requirements `want` and `with_` satisfy and at least one of which `want` does, highest priority first, skipping rows other claimers hold, while the session is live; ends at once a job `opts.needed` answers false for; hands each fit the prompt built for it; also returns the jobs it ended so and the attempts it ended because a fit's prompt could not be built. */
+/** Leases up to `max` due jobs whose requirements `want` and `with_` satisfy and at least one of which `want` does, highest priority first, skipping rows other claimers hold, while the session is live. */
 export async function claimLeases(
   db: DbOrTx,
   session: ClaimingSession,
@@ -395,17 +221,11 @@ export async function claimLeases(
   with_: Capability[],
   max: number,
   leaseSeconds = LEASE_SECONDS,
-  opts: ClaimOptions = {},
-): Promise<{
-  jobs: ClaimedJob[];
-  ended: EndedAttempt[];
-  skipped: { id: string; type: string }[];
-}> {
+  opts: Clock = {},
+): Promise<ClaimedJob[]> {
   const now = opts.now ?? new Date();
-  const resolver = await loadLlmResolver(db);
-  const offered = offer(resolver, [...want, ...with_]);
-  const wanted = offer(resolver, want);
-  const lease = resolver.leaseFor("qualify", [...want, ...with_]);
+  const offered = expandCapabilities([...want, ...with_]);
+  const wanted = expandCapabilities(want);
   // Postgres never inlines a CTE with FOR UPDATE, so the due ids are locked once and LIMIT holds.
   const due = db.$with("due").as(
     db
@@ -438,11 +258,6 @@ export async function claimLeases(
       leasedBySession: session.id,
       attempts: sql`${jobs.attempts} + 1`,
       updatedAt: now,
-      leaseLlm:
-        lease === null
-          ? null
-          : sql`CASE WHEN ${jobs.type} = ${QUALIFY_FIT} THEN ${JSON.stringify(lease)}::jsonb ELSE NULL END`,
-      leasePromptSha256: null,
     })
     .where(and(inArray(jobs.id, db.select({ id: due.id }).from(due)), eq(jobs.status, "queued")))
     .returning();
@@ -452,46 +267,15 @@ export async function claimLeases(
       a.runAfter.getTime() - b.runAfter.getTime() ||
       a.createdAt.getTime() - b.createdAt.getTime(),
   );
-  const claimed: ClaimedJob[] = [];
-  const ended: EndedAttempt[] = [];
-  const skipped: { id: string; type: string }[] = [];
-  const hashes: { id: string; leaseToken: string; sha256: string }[] = [];
-  for (const row of rows) {
-    const leaseToken = row.leaseToken as string;
-    const checked = opts.needed !== undefined && (opts.checks?.(row) ?? true);
-    const seen = checked ? await runSeen(db, row.companyId) : null;
-    if (checked && !(await stillNeeded(row, opts))) {
-      const done = await skip(db, row.id, leaseToken, now, session.id, seen);
-      if (done === "lost") continue;
-      if (done !== "kept") {
-        skipped.push(done);
-        continue;
-      }
-    }
-    const job: ClaimedJob = {
-      id: row.id,
-      type: row.type,
-      payload: row.payload,
-      leaseToken,
-      leaseExpiresAt: (row.leaseExpiresAt as Date).toISOString(),
-      leaseSeconds,
-      attempt: row.attempts,
-    };
-    if (row.type !== QUALIFY_FIT) {
-      claimed.push(job);
-      continue;
-    }
-    const request = fitRequestOf(row, lease, opts);
-    if (request === null) {
-      const outcome = await fail(db, row.id, leaseToken, "prompt_build_failed", { now });
-      if (outcome !== "lost") ended.push(outcome);
-      continue;
-    }
-    hashes.push({ id: row.id, leaseToken, sha256: request.sha256 });
-    claimed.push({ ...job, llm: request.llm });
-  }
-  await storePromptHashes(db, hashes);
-  return { jobs: claimed, ended, skipped };
+  return rows.map((row) => ({
+    id: row.id,
+    type: row.type,
+    payload: row.payload,
+    leaseToken: row.leaseToken as string,
+    leaseExpiresAt: (row.leaseExpiresAt as Date).toISOString(),
+    leaseSeconds,
+    attempt: row.attempts,
+  }));
 }
 
 /** Extends every unexpired lease the session holds to `now + leaseSeconds`, locking the rows by id; returns each job with its lease token. */
@@ -540,9 +324,7 @@ export async function complete(
         id: jobs.id,
         type: jobs.type,
         payload: jobs.payload,
-        flowNode: jobs.flowNode,
         priority: jobs.priority,
-        companyId: jobs.companyId,
         sessionId: jobs.leasedBySession,
       })
       .from(jobs)
@@ -554,7 +336,7 @@ export async function complete(
         .update(jobs)
         .set(endAttempt(error, now))
         .where(eq(jobs.id, id))
-        .returning(endedWithCompany);
+        .returning(endedAttempt);
       if (!ended) throw new Error(`job ${id} vanished while locked`);
       return { invalid: endedAttempts(tx, [ended])[0] as EndedAttempt };
     };
@@ -567,14 +349,14 @@ export async function complete(
       .update(jobs)
       .set({
         status: "done",
-        result: def.discardResult ? null : stored,
+        result: stored,
         leaseToken: null,
         leaseExpiresAt: null,
         leasedBySession: null,
         updatedAt: now,
       })
       .where(eq(jobs.id, id));
-    touchJobs(tx, [job]);
+    touchJobs(tx);
     return "ok";
   });
 }
@@ -591,7 +373,7 @@ export async function fail(
     .update(jobs)
     .set(endAttempt(error, now, opts.retryAt, opts.final))
     .where(leaseHeld(id, leaseToken, now, opts.sessionId))
-    .returning(endedWithCompany);
+    .returning(endedAttempt);
   return ended ? (endedAttempts(db, [ended])[0] as EndedAttempt) : "lost";
 }
 
@@ -620,9 +402,9 @@ export async function release(
       updatedAt: now,
     })
     .where(leaseHeld(id, leaseToken, now, opts.sessionId))
-    .returning({ id: jobs.id, type: jobs.type, companyId: jobs.companyId });
+    .returning({ id: jobs.id, type: jobs.type });
   if (!released) return "lost";
-  touchJobs(db, [released]);
+  touchJobs(db);
   return { id: released.id, type: released.type };
 }
 
@@ -638,6 +420,6 @@ export async function reapExpired(db: DbOrTx, opts: Clock = {}): Promise<EndedAt
     .update(jobs)
     .set(endAttempt(LEASE_EXPIRED, now))
     .where(and(inArray(jobs.id, expired), eq(jobs.status, "leased"), lte(jobs.leaseExpiresAt, now)))
-    .returning(endedWithCompany);
+    .returning(endedAttempt);
   return endedAttempts(db, rows);
 }

@@ -34,22 +34,13 @@ const card = (overrides: Record<string, unknown> = {}) => {
     name: `Loman Logistics ${n}`,
     domain: `loman${n}.example`,
     status: "ready",
-    statusReason: null,
     statusAt: ago(2),
     lastActivityAt: ago(2),
     prospect: true,
     probablyCold: false,
-    score: 74,
-    topService: { slug: "devops", name: "DevOps", fitScore: 86 },
-    breakdown: [
-      { name: "fit", value: 0.9, reason: "devops fit 90" },
-      { name: "source", value: 0.5, reason: "YC directory 0.5" },
-    ],
-    why: { text: "Runs Kubernetes on AWS.", uncited: false, label: "s2", key: "hosting:aws" },
     pitched: [],
     firstSource: null,
     otherSources: 0,
-    notResearched: false,
     latestEntry: null,
     ...overrides,
   };
@@ -63,7 +54,6 @@ const summary = (overrides: Record<string, unknown> = {}) => ({
   inTalks: 0,
   older: 0,
   fitting: 0,
-  rejections: { below_cutoff: 0, llm_disqualified: 0, no_service_passes: 0 },
   disqualified: 0,
   hidden: 0,
   ...overrides,
@@ -79,12 +69,6 @@ const SOURCES = [
   { id: "7d5c1a90-2b6e-4f3a-8c10-1a2b3c4d5e02", name: "HackerNews" },
 ];
 const [ER, HN] = SOURCES.map((s) => s.id) as [string, string];
-
-const SERVICES = [
-  { slug: "devops", name: "DevOps", active: true },
-  { slug: "web", name: "Web", active: true },
-  { slug: "legacy", name: "Legacy", active: false },
-];
 
 const WORKBOOK = "willy-ready-leads-2026-12-03T100000000Z.xlsx";
 
@@ -130,7 +114,6 @@ function fakeLeads(pages: Pages, sum: Record<string, unknown> | (() => unknown) 
     });
   return {
     auth: { "looked-at": { $put: lookedAt } },
-    services: { $get: mock(async () => reply(200, SERVICES)) },
     sources: { $get: mock(async () => reply(200, SOURCES)) },
     leads: {
       ready: {
@@ -164,9 +147,6 @@ function renderLeads(
     getParentRoute: () => root,
     path: "/leads/$id",
     component: () => <BoardLink aria-label="Back to the board">back</BoardLink>,
-    validateSearch: (s: Record<string, unknown>) => ({
-      cite: typeof s.cite === "string" ? s.cite : undefined,
-    }),
   });
   const router = createRouter({
     routeTree: root.addChildren([board, detail]),
@@ -205,61 +185,14 @@ const queriesOf = (fn: unknown) =>
 beforeEach(() => localStorage.clear());
 
 describe("leads page", () => {
-  test("ready rows show name, domain, the service with its fit score and the cited why with its label", async () => {
+  test("ready rows show name, domain and the ways on", async () => {
     const lead = card({ name: "Taxfix", domain: "taxfix.example" });
     renderLeads(fakeLeads({ ready: [page([lead])] }, summary({ ready: 1 })));
     const row = (await screen.findByText("Taxfix")).closest("article") as HTMLElement;
-    expect(within(row).queryByText("1")).toBeNull();
     expect(within(row).getByText("taxfix.example")).toBeTruthy();
-    expect(within(row).getByText("DevOps")).toBeTruthy();
-    expect(within(row).getByText("86")).toBeTruthy();
-    expect(within(row).getByText("Runs Kubernetes on AWS.")).toBeTruthy();
-    const cite = within(row).getByRole("link", { name: "[s2]" });
-    expect(cite.getAttribute("href")).toContain("cite=hosting%3Aaws");
-  });
-
-  test("a ready row of a lead fitted without research says so", async () => {
-    renderLeads(
-      fakeLeads(
-        {
-          ready: [
-            page([
-              card({ name: "Unread Ltd", notResearched: true }),
-              card({ name: "Read Ltd", notResearched: false }),
-            ]),
-          ],
-        },
-        summary({ ready: 2 }),
-      ),
-    );
-    const unread = (await screen.findByText("Unread Ltd")).closest("article") as HTMLElement;
-    expect(within(unread).getByText("Not researched")).toBeTruthy();
-    const read = screen.getByText("Read Ltd").closest("article") as HTMLElement;
-    expect(within(read).queryByText("Not researched")).toBeNull();
-  });
-
-  test("a board card made without a brief carries the Not researched tag", async () => {
-    renderLeads(
-      fakeLeads({
-        contacted: [
-          page([
-            card({ name: "Unread Ltd", status: "contacted", notResearched: true }),
-            card({ name: "Read Ltd", status: "contacted", notResearched: false }),
-          ]),
-        ],
-      }),
-    );
-    const unread = (await screen.findByText("Unread Ltd")).closest("article") as HTMLElement;
-    expect(within(unread).getByText("Not researched")).toBeTruthy();
-    const read = screen.getByText("Read Ltd").closest("article") as HTMLElement;
-    expect(within(read).queryByText("Not researched")).toBeNull();
-  });
-
-  test("the score button lists the factors with their reasons", async () => {
-    renderLeads(fakeLeads({ ready: [page([card()])] }, summary({ ready: 1 })));
-    await userEvent.click(await screen.findByRole("button", { name: /score/i }));
-    expect(await screen.findByText("devops fit 90", { exact: false })).toBeTruthy();
-    expect(screen.getByText("YC directory 0.5", { exact: false })).toBeTruthy();
+    expect(within(row).getByRole("button", { name: "Mark contacted" })).toBeTruthy();
+    expect(within(row).getByRole("button", { name: "Disqualify" })).toBeTruthy();
+    expect(within(row).getByRole("link", { name: "Open" })).toBeTruthy();
   });
 
   test('rows that became ready after the user\'s looked-at time are marked new and the header says "5 ready · 2 new since you looked"', async () => {
@@ -571,26 +504,22 @@ describe("leads page", () => {
   test("older lists closed leads with when they closed; turning on a toggle refetches with include", async () => {
     const lost = card({ name: "Typeform", status: "lost", statusAt: ago(21) });
     const cold = card({ name: "Lokalise", status: "cold", statusAt: ago(60) });
-    const rejected = card({ name: "Rejected Ltd", status: "new", statusAt: ago(1) });
+    const dq = card({ name: "Disqualified Ltd", status: "disqualified", statusAt: ago(1) });
     const fake = fakeLeads({
       older: (query) =>
-        page(query.include?.includes("rejections") ? [lost, cold, rejected] : [lost, cold]),
+        page(query.include?.includes("disqualified") ? [lost, cold, dq] : [lost, cold]),
     });
     renderLeads(fake);
     const row = (await screen.findByText("Typeform")).closest("a") as HTMLElement;
     expect(within(row).getByText("lost 3 weeks ago")).toBeTruthy();
     const coldRow = screen.getByText("Lokalise").closest("a") as HTMLElement;
     expect(within(coldRow).getByText("cold for 2 months")).toBeTruthy();
-    const toggle = screen.getByRole("button", { name: "Show willy's rejections" });
+    const toggle = screen.getByRole("button", { name: "Show disqualified" });
     expect(toggle.getAttribute("aria-pressed")).toBe("false");
     await userEvent.click(toggle);
-    expect(await screen.findByText("Rejected Ltd")).toBeTruthy();
+    expect(await screen.findByText("Disqualified Ltd")).toBeTruthy();
     expect(toggle.getAttribute("aria-pressed")).toBe("true");
-    expect(queriesOf(fake.leads.older.$get).at(-1)?.include).toBe("rejections");
-    await userEvent.click(screen.getByRole("button", { name: "Show disqualified" }));
-    await waitFor(() =>
-      expect(queriesOf(fake.leads.older.$get).at(-1)?.include).toBe("rejections,disqualified"),
-    );
+    expect(queriesOf(fake.leads.older.$get).at(-1)?.include).toBe("disqualified");
   });
 
   test("typing in search queries every list and the summary with q", async () => {
@@ -638,9 +567,7 @@ describe("leads page", () => {
     const show = await screen.findByRole("button", { name: "1 more in hidden leads — show" });
     await userEvent.click(show);
     expect(await screen.findByText("Hidden Ltd")).toBeTruthy();
-    expect(queriesOf(fake.leads.older.$get).at(-1)?.include).toBe(
-      "rejections,disqualified,fitting",
-    );
+    expect(queriesOf(fake.leads.older.$get).at(-1)?.include).toBe("disqualified,fitting");
     expect(screen.queryByRole("button", { name: /more in hidden leads/ })).toBeNull();
   });
 
@@ -654,13 +581,11 @@ describe("leads page", () => {
     await userEvent.type(box, "hidden");
     await userEvent.click(await screen.findByRole("button", { name: /more in hidden leads/ }));
     await waitFor(() =>
-      expect(queriesOf(fake.leads.older.$get).at(-1)?.include).toBe(
-        "rejections,disqualified,fitting",
-      ),
+      expect(queriesOf(fake.leads.older.$get).at(-1)?.include).toBe("disqualified,fitting"),
     );
     await userEvent.type(box, "x");
     await waitFor(() => expect(queriesOf(fake.leads.older.$get).at(-1)?.q).toBe("hiddenx"));
-    expect(queriesOf(fake.leads.older.$get).at(-1)?.include).toBe("rejections,disqualified");
+    expect(queriesOf(fake.leads.older.$get).at(-1)?.include).toBe("disqualified");
     expect(
       screen.getByRole("button", { name: "Show disqualified" }).getAttribute("aria-pressed"),
     ).toBe("true");
@@ -678,9 +603,7 @@ describe("leads page", () => {
     await statusText('No leads match "acme".');
     await userEvent.click(await screen.findByRole("button", { name: /more in hidden leads/ }));
     await userEvent.click(await screen.findByRole("button", { name: "Show disqualified" }));
-    await waitFor(() =>
-      expect(queriesOf(fake.leads.older.$get).at(-1)?.include).toBe("rejections"),
-    );
+    await waitFor(() => expect(queriesOf(fake.leads.older.$get).at(-1)?.include).toBeUndefined());
   });
 
   test("the no-results state does not show for a new search while it loads", async () => {
@@ -723,19 +646,11 @@ describe("leads page", () => {
     expect(queriesOf(fake.leads.summary.$get)[0]?.since).toBe(since);
   });
 
-  test("an empty Ready shows the nod and how many companies willy is still fitting", async () => {
-    renderLeads(fakeLeads({}, summary({ fitting: 42 })));
+  test("an empty Ready shows the nod", async () => {
+    renderLeads(fakeLeads({}));
     expect(await screen.findByText("No leads today. Even Willy took Sundays off.")).toBeTruthy();
-    expect(screen.getByText("willy is still fitting 42 companies.")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Open System" })).toBeTruthy();
-  });
-
-  test("an empty Ready with nothing left to fit says so with a nod instead of a zero count", async () => {
-    renderLeads(fakeLeads({}, summary({ fitting: 0 })));
-    expect(
-      await screen.findByText('Nothing left to fit. "A salesman is got to dream, boy."'),
-    ).toBeTruthy();
-    expect(screen.queryByText(/still fitting/)?.textContent).toBeUndefined();
+    expect(screen.getByText('"A salesman is got to dream, boy."')).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Open System" })).toBeNull();
   });
 
   test("empty Contacted, In talks and Older columns show their copy", async () => {
@@ -746,76 +661,6 @@ describe("leads page", () => {
     expect(
       screen.getByText("Nothing closed yet. Every order starts with a knock on the door."),
     ).toBeTruthy();
-  });
-});
-
-describe("ready service filter", () => {
-  const filterButton = () => screen.findByRole("button", { name: /^Filter by service/ });
-  const openMenu = async () => userEvent.click(await filterButton());
-  const lastReady = (fake: ReturnType<typeof fakeLeads>) => queriesOf(fake.leads.ready.$get).at(-1);
-
-  test("the filter menu lists the active services and All services, nothing selected", async () => {
-    renderLeads(fakeLeads({}));
-    await openMenu();
-    const items = await screen.findAllByRole("menuitemcheckbox");
-    expect(items.map((i) => i.textContent)).toEqual(["All services", "DevOps", "Web"]);
-    expect(items.map((i) => i.getAttribute("aria-checked"))).toEqual(["true", "false", "false"]);
-  });
-
-  test("choosing services filters Ready and its count, keeps the menu open and names them on the button", async () => {
-    const fake = fakeLeads({}, summary({ ready: 3 }));
-    const { router } = renderLeads(fake);
-    await statusText("3 ready");
-    await openMenu();
-    await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "DevOps" }));
-    await userEvent.click(screen.getByRole("menuitemcheckbox", { name: "Web" }));
-    expect(
-      screen.getByRole("menuitemcheckbox", { name: "DevOps" }).getAttribute("aria-checked"),
-    ).toBe("true");
-    await waitFor(() => expect(lastReady(fake)?.services).toBe("devops,web"));
-    expect(queriesOf(fake.leads.summary.$get).at(-1)?.services).toBe("devops,web");
-    for (const other of [fake.leads.contacted, fake.leads["in-talks"], fake.leads.older]) {
-      expect(queriesOf(other.$get).every((q) => q.services === undefined)).toBe(true);
-    }
-    expect(router.state.location.search).toEqual({ services: ["devops", "web"] });
-    expect(
-      await screen.findByRole("button", { name: "Filter by service: DevOps, Web", hidden: true }),
-    ).toBeTruthy();
-  });
-
-  test("All services clears the filter", async () => {
-    const fake = fakeLeads({});
-    const { router } = renderLeads(fake, { url: '/?services=["devops"]' });
-    await openMenu();
-    await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "All services" }));
-    await waitFor(() => expect(lastReady(fake)?.services).toBeUndefined());
-    expect(router.state.location.search).toEqual({});
-    expect(
-      await screen.findByRole("button", { name: "Filter by service", hidden: true }),
-    ).toBeTruthy();
-  });
-
-  test("a filter in the URL is applied and shown selected on first load", async () => {
-    const fake = fakeLeads({});
-    renderLeads(fake, { url: '/?services=["web"]' });
-    await openMenu();
-    expect(
-      (await screen.findByRole("menuitemcheckbox", { name: "Web" })).getAttribute("aria-checked"),
-    ).toBe("true");
-    expect(queriesOf(fake.leads.ready.$get)[0]?.services).toBe("web");
-    expect(
-      await screen.findByRole("button", { name: "Filter by service: Web", hidden: true }),
-    ).toBeTruthy();
-  });
-
-  test("a filter with no ready lead says so and offers to clear it", async () => {
-    const fake = fakeLeads({}, summary({ fitting: 5 }));
-    renderLeads(fake, { url: '/?services=["web"]' });
-    expect(await screen.findByText("No ready leads match the filter.")).toBeTruthy();
-    expect(screen.queryByText("No leads today. Even Willy took Sundays off.")).toBeNull();
-    await userEvent.click(screen.getByRole("button", { name: "Clear filter" }));
-    await waitFor(() => expect(lastReady(fake)?.services).toBeUndefined());
-    expect(await screen.findByText("No leads today. Even Willy took Sundays off.")).toBeTruthy();
   });
 });
 
@@ -836,20 +681,19 @@ describe("ready source filter", () => {
     expect(items.map((i) => i.getAttribute("aria-checked"))).toEqual(["true", "false", "false"]);
   });
 
-  test("choosing sources filters Ready and its count with the service filter, and names them on the button", async () => {
+  test("choosing sources filters Ready and its count, and names them on the button", async () => {
     const fake = fakeLeads({}, summary({ ready: 3 }));
-    const { router } = renderLeads(fake, { url: '/?services=["web"]' });
+    const { router } = renderLeads(fake);
     await statusText("3 ready");
     await openMenu();
     await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "EuropeanRemote" }));
     await userEvent.click(screen.getByRole("menuitemcheckbox", { name: "HackerNews" }));
     await waitFor(() => expect(lastReady(fake)?.sources).toBe(`${ER},${HN}`));
-    expect(lastReady(fake)?.services).toBe("web");
     expect(queriesOf(fake.leads.summary.$get).at(-1)?.sources).toBe(`${ER},${HN}`);
     for (const other of [fake.leads.contacted, fake.leads["in-talks"], fake.leads.older]) {
       expect(queriesOf(other.$get).every((q) => q.sources === undefined)).toBe(true);
     }
-    expect(router.state.location.search).toEqual({ services: ["web"], sources: [ER, HN] });
+    expect(router.state.location.search).toEqual({ sources: [ER, HN] });
     expect(
       await screen.findByRole("button", {
         name: "Filter by source: EuropeanRemote, HackerNews",
@@ -860,21 +704,19 @@ describe("ready source filter", () => {
 
   test("All sources clears only the source filter", async () => {
     const fake = fakeLeads({});
-    const { router } = renderLeads(fake, { url: `/?services=["web"]&sources=["${ER}"]` });
+    const { router } = renderLeads(fake, { url: `/?sources=["${ER}"]` });
     await openMenu();
     await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "All sources" }));
     await waitFor(() => expect(lastReady(fake)?.sources).toBeUndefined());
-    expect(lastReady(fake)?.services).toBe("web");
-    expect(router.state.location.search).toEqual({ services: ["web"] });
+    expect(router.state.location.search).toEqual({});
   });
 
-  test("an empty Ready under a source filter says so and Clear filter clears both filters", async () => {
+  test("an empty Ready under a source filter says so and Clear filter clears it", async () => {
     const fake = fakeLeads({});
-    renderLeads(fake, { url: `/?services=["web"]&sources=["${HN}"]` });
+    renderLeads(fake, { url: `/?sources=["${HN}"]` });
     expect(await screen.findByText("No ready leads match the filter.")).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Clear filter" }));
     await waitFor(() => expect(lastReady(fake)?.sources).toBeUndefined());
-    expect(lastReady(fake)?.services).toBeUndefined();
   });
 });
 
@@ -883,34 +725,36 @@ describe("ready filter URL", () => {
 
   test("values the API would refuse are dropped and the board loads unfiltered", async () => {
     const fake = fakeLeads({}, summary({ ready: 2 }));
-    renderLeads(fake, { url: `/?services=["Not A Slug"]&sources=["nope"]` });
+    renderLeads(fake, { url: `/?sources=["nope"]` });
     await statusText("2 ready");
-    expect(lastReady(fake)?.services).toBeUndefined();
     expect(lastReady(fake)?.sources).toBeUndefined();
     expect(screen.queryByText("Could not load the leads.")).toBeNull();
   });
 
   test("valid values stay and the selection is sent in a stable order", async () => {
     const fake = fakeLeads({});
-    renderLeads(fake, { url: `/?services=["web","bad slug","devops"]` });
-    await waitFor(() => expect(lastReady(fake)?.services).toBe("devops,web"));
+    renderLeads(fake, { url: `/?sources=["${HN}","nope","${ER}"]` });
+    const [first, second] = [ER, HN].sort();
+    await waitFor(() => expect(lastReady(fake)?.sources).toBe(`${first},${second}`));
   });
 
   test("a selection past 50 is cut to 50", async () => {
     const fake = fakeLeads({});
-    const slugs = JSON.stringify(
-      Array.from({ length: 60 }, (_, i) => `svc-${String(i).padStart(2, "0")}`),
+    const ids = JSON.stringify(
+      Array.from(
+        { length: 60 },
+        (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+      ),
     );
-    renderLeads(fake, { url: `/?services=${slugs}` });
-    await waitFor(() => expect(lastReady(fake)?.services?.split(",")).toHaveLength(50));
+    renderLeads(fake, { url: `/?sources=${ids}` });
+    await waitFor(() => expect(lastReady(fake)?.sources?.split(",")).toHaveLength(50));
   });
 
-  test("both filter buttons carry a tooltip title", async () => {
+  test("the filter button carries a tooltip title", async () => {
     renderLeads(fakeLeads({}));
-    expect((await screen.findByRole("button", { name: "Filter by service" })).title).toBe(
-      "Filter by service",
+    expect((await screen.findByRole("button", { name: "Filter by source" })).title).toBe(
+      "Filter by source",
     );
-    expect(screen.getByRole("button", { name: "Filter by source" }).title).toBe("Filter by source");
   });
 
   test("the link back from an unfiltered board carries no empty filters", async () => {
@@ -925,12 +769,12 @@ describe("ready filter URL", () => {
 
   test("the link back to the board from a lead keeps the board's filters", async () => {
     const fake = fakeLeads({});
-    const { router } = renderLeads(fake, { url: `/?services=["web"]&sources=["${HN}"]` });
-    await waitFor(() => expect(lastReady(fake)?.services).toBe("web"));
+    const { router } = renderLeads(fake, { url: `/?sources=["${HN}"]` });
+    await waitFor(() => expect(lastReady(fake)?.sources).toBe(HN));
     await act(() => router.navigate({ to: "/leads/$id", params: { id: "x" } }));
     await userEvent.click(await screen.findByRole("link", { name: "Back to the board" }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/"));
-    expect(router.state.location.search).toEqual({ services: ["web"], sources: [HN] });
+    expect(router.state.location.search).toEqual({ sources: [HN] });
   });
 });
 
@@ -938,7 +782,7 @@ describe("Export", () => {
   test("Export saves the workbook for the board's search and filters under the server's file name", async () => {
     const saved = catchDownloads();
     const fake = fakeLeads({ ready: [page([card()])] }, summary({ ready: 1 }));
-    renderLeads(fake, { url: `/?services=["web"]&sources=["${HN}"]` });
+    renderLeads(fake, { url: `/?sources=["${HN}"]` });
     await statusText("1 ready");
     await userEvent.type(screen.getByRole("searchbox", { name: "Search leads" }), "acme");
     await waitFor(() => expect(queriesOf(fake.leads.ready.$get).at(-1)?.q).toBe("acme"));
@@ -946,9 +790,7 @@ describe("Export", () => {
     await userEvent.click(screen.getByRole("button", { name: /Export/ }));
 
     await waitFor(() => expect(saved).toEqual([WORKBOOK]));
-    expect(queriesOf(fake.leads.ready.export.$get)).toEqual([
-      { q: "acme", services: "web", sources: HN },
-    ]);
+    expect(queriesOf(fake.leads.ready.export.$get)).toEqual([{ q: "acme", sources: HN }]);
     expect(screen.queryByRole("alert")).toBeNull();
   });
 

@@ -21,19 +21,13 @@ const card = (overrides: Partial<LeadCard> = {}): LeadCard => {
     name: `Oliver Supplies ${n}`,
     domain: `oliver${n}.example`,
     status: "ready",
-    statusReason: null,
     statusAt: EARLIER,
     lastActivityAt: EARLIER,
     prospect: true,
     probablyCold: false,
-    score: 50,
-    topService: null,
-    breakdown: [],
-    why: null,
     pitched: [],
     firstSource: null,
     otherSources: 0,
-    notResearched: false,
     latestEntry: null,
     ...overrides,
   };
@@ -122,14 +116,14 @@ describe("moveCard", () => {
     expect(names(next, "older")).toEqual([[]]);
   });
 
-  test("a move back to ready places the card by score in the first page", () => {
-    const moving = card({ name: "Biff", status: "contacted", score: 60 });
+  test("a move back to ready puts the card first in the first page", () => {
+    const moving = card({ name: "Biff", status: "contacted" });
     const lists: LeadListsCache = {
-      ready: pages([card({ name: "High", score: 80 }), card({ name: "Low", score: 40 })]),
+      ready: pages([card({ name: "High" }), card({ name: "Low" })]),
       contacted: pages([moving]),
     };
     const next = moveCard(lists, moving, "ready", AT);
-    expect(names(next, "ready")).toEqual([["High", "Biff", "Low"]]);
+    expect(names(next, "ready")).toEqual([["Biff", "High", "Low"]]);
   });
 
   test("places a card found in another cache into the target list", () => {

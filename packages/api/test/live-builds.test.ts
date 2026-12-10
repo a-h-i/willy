@@ -96,8 +96,6 @@ describe("live payload builds", () => {
     expect(cards.subject).toBe("willy.leads");
     expect(cards.data).toEqual({ cards: board.items, removed: [] });
 
-    expect((await built("queue")).data).toEqual(await route("/pipelines/queue"));
-    expect((await built("pipelines")).data).toEqual(await route("/pipelines?state=active"));
     expect((await built("workers")).data).toEqual(await route("/workers"));
     expect((await built("issues.open")).data).toEqual(await route("/issues?state=open"));
     expect((await built("issues.resolved")).data).toEqual(await route("/issues?state=resolved"));
@@ -152,19 +150,15 @@ describe("live payload builds", () => {
 
   test("a throwing build publishes data null", async () => {
     const logs = captureLogs();
-    let calls = 0;
     const failing = new Proxy(db, {
       get(target, prop, receiver) {
-        if (prop !== "execute") return Reflect.get(target, prop, receiver);
-        return (...args: Parameters<Db["execute"]>) => {
-          if (++calls > 1) throw new Error("boom");
-          return target.execute(...args);
-        };
+        if (prop === "select") throw new Error("boom");
+        return Reflect.get(target, prop, receiver);
       },
     });
     const [result] = await buildPayload(
       failing,
-      { subject: "queue", itemIds: [] },
+      { subject: "workers", itemIds: [] },
       { now: () => NOW, logger: logs.logger },
     );
     const envelope = JSON.parse(result?.body as string);

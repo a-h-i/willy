@@ -47,8 +47,6 @@ const service = (over: Record<string, unknown> = {}) => ({
   priorityWeight: 0.5,
   active: false,
   activatedAt: null,
-  rules: [],
-  llmThreshold: 25,
   updatedAt: STAMP,
   updatedBy: null,
   updatedVia: null,

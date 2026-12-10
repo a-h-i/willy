@@ -8,7 +8,6 @@ import {
   UpdateSourceSchema,
 } from "@willy/shared";
 import { AddManualBatchSchema, AddManualCompanySchema } from "@willy/shared/manual";
-import { readBlocklist } from "../companies/merge";
 import type { Db } from "../db/client";
 import { settings } from "../db/schema";
 import {
@@ -20,13 +19,12 @@ import {
 } from "../http";
 import { asOfHeader } from "../live/as-of";
 import { touch } from "../live/touch";
-import { bumpRankEpoch } from "../settings/repo";
+import { readBlocklist } from "./blocklist";
 import { addManualBatch, addManualCompany } from "./manual";
 import {
   createListSource,
   deleteSource,
   listSources,
-  runSourceNow,
   SourceConfigError,
   SourceNameTakenError,
   updateSource,
@@ -84,18 +82,6 @@ const deleteRoute = createRoute({
     400: invalidRequestResponse,
     404: notFound,
     409: json("Seeded sources cannot be deleted", ErrorSchema),
-  },
-});
-
-const runRoute = createRoute({
-  method: "post",
-  path: "/sources/{id}/run",
-  request: { params: ParamsSchema },
-  responses: {
-    202: json("Run queued, or the active run", z.object({ jobId: z.uuid() })),
-    400: invalidRequestResponse,
-    404: notFound,
-    409: json("The Manual source is never run", ErrorSchema),
   },
 });
 
@@ -160,7 +146,6 @@ export function sourceRoutes(db: Db, now: () => Date = () => new Date()) {
       try {
         const updated = await updateSource(db, c.req.valid("param").id, c.req.valid("json"), now());
         if (!updated) return c.json({ error: "not_found" }, 404);
-        await bumpRankEpoch(db, now());
         return c.json(updated, 200);
       } catch (err) {
         if (err instanceof SourceNameTakenError) return c.json({ error: "name_taken" }, 409);
@@ -175,15 +160,7 @@ export function sourceRoutes(db: Db, now: () => Date = () => new Date()) {
       const outcome = await deleteSource(db, c.req.valid("param").id);
       if (outcome === "missing") return c.json({ error: "not_found" }, 404);
       if (outcome === "seeded") return c.json({ error: "seeded_source" }, 409);
-      await bumpRankEpoch(db, now());
       return c.body(null, 204);
-    })
-
-    .openapi(runRoute, async (c) => {
-      const outcome = await runSourceNow(db, c.req.valid("param").id, now());
-      if (outcome === null) return c.json({ error: "not_found" }, 404);
-      if (outcome === "manual") return c.json({ error: "manual_source" }, 409);
-      return c.json(outcome, 202);
     })
 
     .openapi(addCompanyRoute, async (c) => {
@@ -195,7 +172,6 @@ export function sourceRoutes(db: Db, now: () => Date = () => new Date()) {
         c.req.valid("json").domain,
         userId,
         now(),
-        c.var.log,
       );
       if (outcome === "missing") return c.json({ error: "not_found" }, 404);
       if (outcome === "not_manual") return c.json({ error: "not_manual" }, 409);
@@ -211,7 +187,7 @@ export function sourceRoutes(db: Db, now: () => Date = () => new Date()) {
       const sourceId = c.req.valid("param").id;
       const userId = c.var.user.id;
       const { entries } = c.req.valid("json");
-      const outcome = await addManualBatch(db, sourceId, entries, userId, now(), c.var.log);
+      const outcome = await addManualBatch(db, sourceId, entries, userId, now());
       if (outcome === "missing") return c.json({ error: "not_found" }, 404);
       if (outcome === "not_manual") return c.json({ error: "not_manual" }, 409);
       const added = outcome.results.filter((r) => r.outcome === "added").length;

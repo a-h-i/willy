@@ -6,8 +6,6 @@ import { listIssues } from "../../issues/routes";
 import { LeadNotFoundError } from "../../leads/errors";
 import { leadCards } from "../../leads/lists";
 import { getLead } from "../../leads/read";
-import { queueStages } from "../../pipelines/queue";
-import { listPipelines } from "../../pipelines/read";
 import { listSources } from "../../sources/repo";
 import { listWorkers } from "../../workers/tokens";
 import { databaseNow } from "../as-of";
@@ -38,18 +36,6 @@ const SYSTEM: Record<string, Target> = {
       const have = new Set(cards.map((card) => card.companyId));
       return { data: { cards, removed: ids.filter((id) => !have.has(id)) } };
     },
-  },
-  queue: {
-    kind: "queue",
-    subject: LIVE.queue,
-    read: async (db) => ({ data: await queueStages(db) }),
-  },
-  pipelines: {
-    kind: "pipelines",
-    subject: LIVE.pipelines,
-    read: async (db, now) => ({
-      data: await listPipelines(db, { state: "active", limit: PAGE_LIMIT }, now),
-    }),
   },
   workers: {
     kind: "workers",

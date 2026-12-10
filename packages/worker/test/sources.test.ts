@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { sourceRun } from "../src/handlers/source-run";
 import type { SourceCtx } from "../src/plugins/sources/common";
 import { discoverHn } from "../src/plugins/sources/hn";
 import { discoverList, parseCsv, parseMarkdownTable } from "../src/plugins/sources/list";
@@ -470,49 +469,27 @@ describe("hardening", () => {
   });
 });
 
-describe("source_run handler", () => {
-  const run = sourceRun;
-  const sourceId = crypto.randomUUID();
-
-  test("returns candidates that satisfy the job result", async () => {
+describe("source plugin failures", () => {
+  test("a list source returns its candidates", async () => {
     const f = stub({ "list.md": await fixture("list.md") });
-    const res = await run(
-      { sourceId, kind: "list", config: listConfig },
-      {
-        signal,
-        log,
-        fetch: f,
-      },
-    );
-    expect(res.candidates).toHaveLength(2);
+    expect(await discoverList(listConfig, { signal, log, fetch: f })).toHaveLength(2);
   });
 
-  test("malformed source response fails the job", async () => {
+  test("a malformed source response fails the run", async () => {
     const bad = stub({ "all.json": JSON.stringify([{ website: "https://x.example" }]) });
-    await expect(
-      run({ sourceId, kind: "yc", config: {} }, { signal, log, fetch: bad, spacingMs: 0 }),
-    ).rejects.toThrow();
+    await expect(discoverYc({}, { signal, log, fetch: bad, spacingMs: 0 })).rejects.toThrow();
     const notArray = stub({ "all.json": "{}" });
-    await expect(
-      run({ sourceId, kind: "yc", config: {} }, { signal, log, fetch: notArray, spacingMs: 0 }),
-    ).rejects.toThrow();
+    await expect(discoverYc({}, { signal, log, fetch: notArray, spacingMs: 0 })).rejects.toThrow();
     const noTable = stub({ "list.md": "# Title\n\njust text\n" });
-    await expect(
-      run(
-        { sourceId, kind: "list", config: listConfig },
-        {
-          signal,
-          log,
-          fetch: noTable,
-        },
-      ),
-    ).rejects.toThrow("no markdown table");
+    await expect(discoverList(listConfig, { signal, log, fetch: noTable })).rejects.toThrow(
+      "no markdown table",
+    );
   });
 
-  test("a non-2xx response fails the job", async () => {
-    await expect(
-      run({ sourceId, kind: "yc", config: {} }, { signal, log, fetch: stub({}), spacingMs: 0 }),
-    ).rejects.toThrow("HTTP 404");
+  test("a non-2xx response fails the run", async () => {
+    await expect(discoverYc({}, { signal, log, fetch: stub({}), spacingMs: 0 })).rejects.toThrow(
+      "HTTP 404",
+    );
   });
 });
 

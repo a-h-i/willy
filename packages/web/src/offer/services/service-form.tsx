@@ -117,9 +117,7 @@ export function ServiceFields({
           <ReadField label="Priority weight" mono>
             {state.priorityWeight}
           </ReadField>
-          <ReadField label="Active">
-            {state.active ? "Yes, new leads are fitted against it" : "No"}
-          </ReadField>
+          <ReadField label="Active">{state.active ? "Yes" : "No"}</ReadField>
         </FieldGrid>
       </>
     );
@@ -185,11 +183,7 @@ export function ServiceFields({
             {...text("priorityWeight")}
           />
         </Field>
-        {existing && (
-          <ReadField label="Active">
-            {state.active ? "Yes, new leads are fitted against it" : "No"}
-          </ReadField>
-        )}
+        {existing && <ReadField label="Active">{state.active ? "Yes" : "No"}</ReadField>}
       </FieldGrid>
     </>
   );
@@ -224,9 +218,7 @@ export function ServiceForm({
         const parsed = ServiceCreateSchema.safeParse(toCandidate(state));
         if (!parsed.success) return problems.issues(parsed.error.issues);
         const res = await client.services.$post({
-          json: copyOf
-            ? { ...parsed.data, rules: copyOf.rules, llmThreshold: copyOf.llmThreshold }
-            : parsed.data,
+          json: parsed.data,
         });
         if (res.status === 409) return problems.fieldError("slug", "Slug is already taken.");
         if (!res.ok) return problems.reply(res, "Could not save the service.");

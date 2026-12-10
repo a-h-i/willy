@@ -1,5 +1,5 @@
 import type { Median } from "@willy/shared";
-import { days, percent, points, tooFew } from "./format";
+import { days, percent, tooFew } from "./format";
 import { Cell, useLow } from "./table";
 
 const NUM = "font-mono text-evidence font-medium";
@@ -80,23 +80,6 @@ export function MedianCell({ median, note }: { median: Median; note: string }) {
         <span className={sub(grey)}>{note}</span>
         {grey && !low && <TooFewNote />}
       </div>
-    </Cell>
-  );
-}
-
-const TONE = {
-  up: "text-delta-up",
-  down: "text-delta-down",
-  flat: "text-ink-muted",
-} as const;
-
-/** A difference in points, coloured by direction. */
-export function DeltaCell({ pts, low }: { pts: number | null; low?: boolean }) {
-  const grey = useLow() || low;
-  const { text, tone } = points(pts);
-  return (
-    <Cell>
-      <span className={`${NUM} ${grey ? FAINT : TONE[tone]}`}>{text}</span>
     </Cell>
   );
 }

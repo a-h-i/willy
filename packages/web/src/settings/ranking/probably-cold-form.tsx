@@ -7,11 +7,10 @@ import { Button } from "../../ui/button";
 import { Field, Form, FormActions, FormErrors, NumberInput } from "../../ui/field";
 import { useProblems } from "../../ui/form-problems";
 import { Section } from "../../ui/section";
-import { Switch } from "../../ui/switch";
 import { type UnsavedReporter, useUnsaved } from "../../ui/unsaved";
 import { toNumber } from "./number";
 
-/** The lead settings: probably-cold days, the posts web search and how long posts are kept. */
+/** The lead settings: how many days without activity make a lead probably cold. */
 export function ProbablyColdForm({ onUnsavedChange }: { onUnsavedChange?: UnsavedReporter }) {
   const client = useClient();
   const leads = useQuery({
@@ -40,11 +39,9 @@ function ProbablyColdFields({
   const client = useClient();
   const queryClient = useQueryClient();
   const [days, setDays] = useState(String(initial.probablyColdDays));
-  const [retention, setRetention] = useState(String(initial.postRetentionDays));
-  const problems = useProblems(["probablyColdDays", "postRetentionDays"]);
-  const [postSearch, setPostSearch] = useState(initial.postSearch);
+  const problems = useProblems(["probablyColdDays"]);
   const [saved, setSaved] = useState(false);
-  const { markSaved } = useUnsaved({ days, retention, postSearch }, onUnsavedChange);
+  const { markSaved } = useUnsaved({ days }, onUnsavedChange);
 
   const save = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -53,8 +50,6 @@ function ProbablyColdFields({
         setSaved(false);
         const parsed = LeadSettingsSchema.safeParse({
           probablyColdDays: toNumber(days),
-          postSearch,
-          postRetentionDays: toNumber(retention),
         });
         if (!parsed.success) return problems.issues(parsed.error.issues);
         const res = await client.settings.leads.$put({ json: parsed.data });
@@ -81,27 +76,6 @@ function ProbablyColdFields({
           max="365"
           value={days}
           onChange={(e) => setDays(e.target.value)}
-        />
-      </Field>
-      <div className="flex max-w-[72ch] flex-col gap-2">
-        <Switch
-          label="Search the web for founders' posts"
-          checked={postSearch}
-          onCheckedChange={setPostSearch}
-        />
-        <p className="m-0 text-caption text-ink-muted">Uses one more search credit per company.</p>
-      </div>
-      <Field
-        label="Keep posts for (days)"
-        help="Posts by founders, CEOs and the company are deleted this long after they were published."
-        error={problems.fields.postRetentionDays}
-      >
-        <NumberInput
-          step="1"
-          min="30"
-          max="3650"
-          value={retention}
-          onChange={(e) => setRetention(e.target.value)}
         />
       </Field>
       <FormErrors lines={problems.lines} attempt={problems.attempt} />

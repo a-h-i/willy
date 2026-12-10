@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import type { LeadDetail, LeadFit } from "@willy/shared";
+import type { LeadDetail } from "@willy/shared";
 import { eq, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import { companies, contacts, leadEntries, leads, services } from "../src/db/schema";
@@ -16,9 +16,6 @@ beforeEach(async () => {
   setup = await testApp({ now: () => appNow });
   db = setup.db;
 });
-
-const withoutContactedAt = (fits: LeadFit[]) =>
-  fits.map((f) => ({ ...f, latest: { ...f.latest, contactedAt: [] } }));
 
 describe("readExport", () => {
   test("a write after the snapshot is in no part of the export", async () => {
@@ -42,10 +39,9 @@ describe("readExport", () => {
           companyId: third?.id as string,
           status: "ready",
           statusAt: sql`now()`,
-          score: 99,
         })
         .returning({ statusAt: leads.statusAt });
-      await db.update(leads).set({ score: 1 }).where(eq(leads.companyId, one));
+      await db.update(companies).set({ name: "Renamed Co" }).where(eq(companies.id, one));
       const [contact] = await db
         .select({ id: contacts.id })
         .from(contacts)
@@ -71,7 +67,7 @@ describe("readExport", () => {
 
     expect(snapshot.leads.map((l) => l.card.companyId).sort()).toEqual([one, two].sort());
     const byId = new Map(snapshot.leads.map((l) => [l.card.companyId, l]));
-    expect(byId.get(one)?.card.score).toBe(70);
+    expect(byId.get(one)?.card.name).not.toBe("Renamed Co");
     const second = byId.get(two);
     expect(second?.entries.map((e) => e.text)).toEqual(["Met Bernard."]);
     expect(second?.contacts.contacts).toHaveLength(4);
@@ -82,22 +78,19 @@ describe("readExport", () => {
   test("the snapshot holds every lead the board shows, in its order", async () => {
     const ids: string[] = [];
     for (let i = 0; i < 4; i++) ids.push((await seedOrdinaryLead(db)).companyId);
-    const topOf = async (slug: string) =>
-      (await db.select({ id: services.id }).from(services).where(eq(services.slug, slug)))[0]?.id;
     for (const [i, id] of ids.entries()) {
       await db
         .update(leads)
-        .set({ topServiceId: await topOf(i === 3 ? "ord-2" : "ord-1"), score: 60 + (i % 2) })
+        .set({ statusAt: new Date(Date.UTC(2026, 11, 1, i)) })
         .where(eq(leads.companyId, id));
     }
-    const query = { services: ["ord-1"] };
+    const query = { q: "ordinary" };
 
     const snapshot = await readExport(db, query);
 
     const board = await readyCards(db, query, new Date(snapshot.asOf));
     expect(snapshot.leads.map((l) => l.card.companyId)).toEqual(board.map((c) => c.companyId));
-    expect(snapshot.leads).toHaveLength(3);
-    expect(snapshot.leads.map((l) => l.card.companyId)).not.toContain(ids[3]);
+    expect(snapshot.leads.map((l) => l.card.companyId)).toEqual([...ids].reverse());
     expect(snapshot.query).toEqual(query);
   });
 
@@ -112,8 +105,6 @@ describe("readExport", () => {
       const res = await setup.app.request(`/leads/${lead.card.companyId}`);
       expect(res.status).toBe(200);
       const page = (await res.json()) as LeadDetail;
-      expect(withoutContactedAt(lead.detail.fits)).toEqual(withoutContactedAt(page.fits));
-      expect(lead.detail.evaluations).toEqual(page.evaluations);
       expect(lead.detail.company).toEqual(page.company);
     }
   });
@@ -129,7 +120,6 @@ describe("readExport", () => {
 
     expect(snapshot.services.map((s) => s.slug).sort()).toEqual(["never", "off", "on"]);
     expect(snapshot.leads).toEqual([]);
-    expect(snapshot.cutoff).toEqual(expect.any(Number));
   });
 
   test("the export runs a fixed number of statements", async () => {

@@ -7,7 +7,7 @@ import { saveContacts } from "../src/mcp/tools/contacts";
 import { saveDrafts } from "../src/mcp/tools/drafts-write";
 import { createMcpToken } from "../src/users/mcp-tokens";
 import { ACTIVATED, captureLogs, captureRefresh, testApp } from "./helpers";
-import { callTool, expectWithinBudget, seedFit, seedService } from "./mcp-helpers";
+import { callTool, expectWithinBudget } from "./mcp-helpers";
 
 type Setup = Awaited<ReturnType<typeof testApp>>;
 
@@ -51,7 +51,6 @@ async function service(slug = "pentest") {
     slug,
     name: `Service ${slug}`,
     pitch: "p",
-    llmThreshold: 25,
     ...ACTIVATED,
   });
 }
@@ -347,7 +346,7 @@ describe("save_drafts", () => {
 
     const [item] = itemsOf(result.body);
     expect(item).toMatchObject({ ok: false, error: "no_contact" });
-    expect(String(item?.message)).toContain("no proposed addressee");
+    expect(String(item?.message)).toContain("no contactId was given");
     expect(String(item?.hint)).toContain('save_contacts {"items":[{"leadId":"one.example"');
     expect(String(item?.hint)).toContain("contactId");
   });
@@ -595,14 +594,17 @@ describe("save_contacts", () => {
 });
 
 describe("save_drafts after the assistant's own contact changes", () => {
-  test("an assistant-added CTO becomes the technical slot's addressee and a draft saved without contactId reaches them", async () => {
+  test("a draft saved for an assistant-added contact makes them the slot's addressee, and a re-save without contactId reaches them", async () => {
+    await service();
     const acme = await lead("acme.example");
-    await seedFit(db, acme, await seedService(db, "pentest"), 80, []);
 
     const added = await call("save_contacts", {
       items: [{ leadId: "acme.example", name: "Ada Cto", title: "CTO", addUrls: [LINKEDIN] }],
     });
-    const adaId = itemsOf(added.body)[0]?.contactId;
+    const adaId = itemsOf(added.body)[0]?.contactId as string;
+    await call("save_drafts", {
+      items: [draftItem("acme.example", adaId, email("Hi", "Body"))],
+    });
     const context = await call("get_lead_context", { leadIds: ["acme.example"] });
     const slots = (context.body.leads as { slots: { suggested: Item[] } }[])[0]?.slots.suggested;
     expect(slots?.[0]).toMatchObject({
@@ -611,15 +613,15 @@ describe("save_drafts after the assistant's own contact changes", () => {
     });
 
     const saved = await call("save_drafts", {
-      items: [draftItem("acme.example", undefined, email("Hi", "Body"))],
+      items: [draftItem("acme.example", undefined, email("Hi", "Other body"))],
     });
 
     expect(itemsOf(saved.body)[0]).toMatchObject({
       ok: true,
       addressee: { id: adaId, name: "Ada Cto" },
     });
-    const [row] = await draftRows(acme);
-    expect(row?.contactId).toBe(adaId as string);
+    const rows = await draftRows(acme);
+    expect(rows.at(-1)?.contactId).toBe(adaId);
   });
 
   test("a re-save without contactId after the addressee was hidden is contact_hidden and saves nothing", async () => {

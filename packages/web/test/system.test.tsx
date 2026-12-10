@@ -1,69 +1,10 @@
 import { describe, expect, mock, test } from "bun:test";
+import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { Backlog } from "../src/system/backlog";
+import { routeTree } from "../src/router";
 import { Issues } from "../src/system/issues";
-import { renderWithClient, reply } from "./helpers";
-
-const pipeline = (over: object = {}) => ({
-  runId: "6f1c2b0e-1d6a-4a7e-9a55-0d0c2f4b8a01",
-  source: "European remote companies",
-  startedAt: "2026-12-01T09:12:00.000Z",
-  stages: { admitted: 412, enriching: 37, settled: 375, fitted: 251, ready: 18 },
-  etaSeconds: 2400,
-  ...over,
-});
-
-const pipelines = (items: object[], totals = { fitting: 394, activeRuns: items.length }) =>
-  mock(async () => reply(200, { items, nextCursor: null, totals }));
-
-describe("backlog", () => {
-  test("a pipeline card shows four stages, each bar against the admitted total", async () => {
-    const stages = { admitted: 500, enriching: 181, settled: 319, fitted: 319, ready: 18 };
-    renderWithClient(<Backlog />, { pipelines: { $get: pipelines([pipeline({ stages })]) } });
-
-    expect(await screen.findByText("European remote companies")).toBeTruthy();
-    expect(screen.getByText("394 companies in new across 1 source run")).toBeTruthy();
-    expect(screen.getByText("about 40 min left")).toBeTruthy();
-    expect(screen.getAllByText("319 / 500")).toHaveLength(2);
-    expect(screen.getByText("181 in progress")).toBeTruthy();
-    expect(screen.getByText("319 judged so far")).toBeTruthy();
-    expect(screen.getByText("of 319 fitted")).toBeTruthy();
-    expect(screen.getByText("from the source list")).toBeTruthy();
-    expect(screen.queryByText("settled")).toBeNull();
-    for (const name of ["enriched", "fitted"]) {
-      const bar = screen.getByRole("progressbar", { name: `European remote companies ${name}` });
-      expect(bar.getAttribute("value")).toBe("319");
-      expect(bar.getAttribute("max")).toBe("500");
-    }
-  });
-
-  test("a pipeline with work left and no estimate waits for a worker", async () => {
-    renderWithClient(<Backlog />, {
-      pipelines: { $get: pipelines([pipeline({ etaSeconds: null })]) },
-    });
-
-    expect(await screen.findByText("waiting for a worker")).toBeTruthy();
-    expect(screen.queryByText("no estimate yet")).toBeNull();
-  });
-
-  test("a pipeline with no estimate and no queued jobs waits for the next sweep", async () => {
-    renderWithClient(<Backlog />, {
-      pipelines: { $get: pipelines([pipeline({ etaSeconds: 0 })]) },
-    });
-
-    expect(await screen.findByText("waiting for the next sweep")).toBeTruthy();
-  });
-
-  test("no active pipelines says nothing is in flight and how many companies are still new", async () => {
-    renderWithClient(<Backlog />, {
-      pipelines: { $get: pipelines([], { fitting: 12, activeRuns: 0 }) },
-    });
-
-    expect(await screen.findByText("Nothing in flight.")).toBeTruthy();
-    expect(screen.getByText(/12 companies still in new/)).toBeTruthy();
-  });
-});
+import { renderWithClient, reply, signedIn } from "./helpers";
 
 const issue = (n: number, over: object = {}) => ({
   id: `6f1c2b0e-1d6a-4a7e-9a55-0d0c2f4b8a${String(n).padStart(2, "0")}`,
@@ -78,6 +19,29 @@ const issue = (n: number, over: object = {}) => ({
   lastSeenAt: new Date(Date.now() - 12 * 60_000).toISOString(),
   resolvedAt: null,
   ...over,
+});
+
+describe("system page", () => {
+  test("the Queue slot says it is being rebuilt", async () => {
+    const router = createRouter({
+      routeTree,
+      history: createMemoryHistory({ initialEntries: ["/system"] }),
+    });
+    renderWithClient(
+      <RouterProvider router={router} />,
+      signedIn({
+        issues: {
+          $get: mock(async () => reply(200, { items: [], nextCursor: null, openCount: 0 })),
+        },
+        workers: { $get: mock(async () => reply(200, [])) },
+      }),
+    );
+
+    const heading = await screen.findByRole("heading", { level: 2, name: "Queue" });
+    expect(
+      within(heading.closest("section") as HTMLElement).getByText("Being rebuilt"),
+    ).toBeTruthy();
+  });
 });
 
 describe("issues", () => {

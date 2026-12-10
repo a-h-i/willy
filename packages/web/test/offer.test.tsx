@@ -15,8 +15,6 @@ const SERVICE = {
   priorityWeight: 0.5,
   active: false,
   activatedAt: null,
-  rules: [],
-  llmThreshold: 25,
   updatedAt: "2026-12-01T09:30:00.000Z",
   updatedBy: null,
   updatedVia: null,

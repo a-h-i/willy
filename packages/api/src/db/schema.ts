@@ -1,42 +1,20 @@
 import type {
   BasePrompt,
-  BriefSource,
   CandidateFacts,
-  CloudArea,
-  CloudProvider,
   ContactRole,
   ContactUrl,
   DraftChannels,
   EmailSource,
-  EnrichStep,
-  Factor,
   Filters,
-  FitSnapshot,
-  FlowNode,
   IssueLevel,
   IssueSource,
-  KeywordOrigin,
   LeadStatus,
-  LeaseLlm,
-  PageKind,
-  PageSource,
-  RatingLevel,
-  ResearchUsage,
   RobotsResult,
-  Rule,
-  RuleFitReason,
-  RuleMatch,
-  RuleMiss,
-  SearchPurpose,
   SessionLane,
-  Signal,
-  SignalStrength,
   SourceConfig,
   SourceKind,
   TransitionActor,
-  UserStatus,
   Verdict,
-  Why,
 } from "@willy/shared";
 import { desc, sql } from "drizzle-orm";
 import {
@@ -44,10 +22,7 @@ import {
   bigint,
   boolean,
   check,
-  cidr,
-  doublePrecision,
   index,
-  inet,
   integer,
   jsonb,
   pgTable,
@@ -57,7 +32,6 @@ import {
   timestamp,
   uniqueIndex,
   uuid,
-  vector,
 } from "drizzle-orm/pg-core";
 
 const timestamptz = (name: string) => timestamp(name, { withTimezone: true });
@@ -191,14 +165,6 @@ export const jobs = pgTable(
     lastError: text("last_error"),
     createdAt: timestamptz("created_at").notNull().defaultNow(),
     updatedAt: timestamptz("updated_at").notNull().defaultNow(),
-    /** The flow node a step job runs for. */
-    flowNode: text("flow_node"),
-    /** The company a step job runs for; no foreign key, a deleted company's step lands without effect. */
-    companyId: uuid("company_id"),
-    /** What the latest lease's prompt was built with; set by each claim, null when it leased no fit. */
-    leaseLlm: jsonb("lease_llm").$type<LeaseLlm>(),
-    /** Hex SHA-256 of the prompt the latest lease handed out. */
-    leasePromptSha256: text("lease_prompt_sha256"),
   },
   (t) => [
     index("jobs_status_priority_run_after_idx").on(t.status, desc(t.priority), t.runAfter),
@@ -208,21 +174,6 @@ export const jobs = pgTable(
     index("jobs_leased_by_session_idx")
       .on(t.leasedBySession)
       .where(sql`${t.leasedBySession} IS NOT NULL`),
-    index("jobs_company_active_idx")
-      .on(t.companyId)
-      .where(sql`${t.status} IN ('queued', 'leased')`),
-    index("jobs_cloud_ranges_created_idx").on(t.createdAt).where(sql`${t.type} = 'cloud_ranges'`),
-    index("jobs_embed_failed_idx")
-      .on(t.updatedAt)
-      .where(sql`${t.type} = 'embed_texts' AND ${t.status} = 'failed'`),
-    index("jobs_research_failed_idx")
-      .on(t.updatedAt)
-      .where(sql`${t.type} = 'research' AND ${t.status} = 'failed'`),
-    index("jobs_step_retention_idx")
-      .on(t.updatedAt)
-      .where(
-        sql`${t.status} IN ('done', 'failed') AND ${t.type} IN ('feed_fetch', 'hn_search', 'web_search', 'llm_extract', 'research', 'traits') AND ${t.payload} <> '{}'::jsonb`,
-      ),
   ],
 );
 
@@ -237,9 +188,6 @@ export const services = pgTable("services", {
   priorityWeight: real("priority_weight").notNull().default(1),
   active: boolean("active").notNull().default(false),
   activatedAt: timestamptzMs("activated_at"),
-  rules: jsonb("rules").$type<Rule[]>().notNull().default([]),
-  llmThreshold: integer("llm_threshold").notNull().default(25),
-  rulesUpdatedAt: timestamptz("rules_updated_at").notNull().defaultNow(),
   createdAt: timestamptz("created_at").notNull().defaultNow(),
   updatedAt: timestamptzMs("updated_at").notNull().defaultNow(),
   updatedBy: uuid("updated_by").references(() => users.id),
@@ -343,12 +291,7 @@ export const companies = pgTable(
     name: text("name").notNull(),
     firstSeenAt: timestamptz("first_seen_at").notNull().defaultNow(),
     lastSeenAt: timestamptz("last_seen_at").notNull().defaultNow(),
-    lastEnrichedAt: timestamptz("last_enriched_at"),
-    enrichRequestedAt: timestamptz("enrich_requested_at"),
     sourceRunId: uuid("source_run_id").references(() => sourceRuns.id, { onDelete: "set null" }),
-    mergeSeq: integer("merge_seq").notNull().default(0),
-    /** Set while a manual add's first pass runs. */
-    firstPassAt: timestamptz("first_pass_at"),
   },
   (t) => [
     index("companies_source_run_id_idx").on(t.sourceRunId),
@@ -420,8 +363,6 @@ export const drafts = pgTable(
       .notNull()
       .references(() => contacts.id),
     channels: jsonb("channels").$type<DraftChannels>().notNull(),
-    fitId: uuid("fit_id").references(() => fits.id),
-    fitSeq: bigint("fit_seq", { mode: "number" }),
     profileIds: uuid("profile_ids").array().notNull().default(sql`'{}'::uuid[]`),
     basedOnId: uuid("based_on_id").references((): AnyPgColumn => drafts.id),
     authorId: uuid("author_id")
@@ -457,134 +398,6 @@ export const companySources = pgTable(
   (t) => [primaryKey({ columns: [t.companyId, t.sourceId] })],
 );
 
-export const droppedCandidates = pgTable(
-  "dropped_candidates",
-  {
-    domain: text("domain").notNull(),
-    sourceId: uuid("source_id")
-      .notNull()
-      .references(() => sources.id, { onDelete: "cascade" }),
-    reason: text("reason").notNull(),
-    facts: jsonb("facts").$type<CandidateFacts>().notNull(),
-    filterVersion: integer("filter_version").notNull(),
-    droppedAt: timestamptz("dropped_at").notNull().defaultNow(),
-  },
-  (t) => [primaryKey({ columns: [t.domain, t.sourceId] })],
-);
-
-export const signals = pgTable(
-  "signals",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    companyId: uuid("company_id")
-      .notNull()
-      .references(() => companies.id, { onDelete: "cascade" }),
-    step: text("step").$type<EnrichStep>().notNull(),
-    type: text("type").$type<Signal["type"]>().notNull(),
-    value: jsonb("value").$type<Signal["value"]>().notNull(),
-    url: text("url").notNull(),
-    strength: text("strength").$type<SignalStrength>().notNull(),
-    observedAt: timestamptz("observed_at").notNull().defaultNow(),
-    key: text("key"),
-    evidence: text("evidence"),
-    jobId: uuid("job_id"),
-  },
-  (t) => [
-    index("signals_company_step_idx").on(t.companyId, t.step),
-    uniqueIndex("signals_company_step_key_idx")
-      .on(t.companyId, t.step, t.key)
-      .where(sql`${t.key} IS NOT NULL`),
-  ],
-);
-
-export const enrichSteps = pgTable(
-  "enrich_steps",
-  {
-    companyId: uuid("company_id")
-      .notNull()
-      .references(() => companies.id, { onDelete: "cascade" }),
-    step: text("step").$type<EnrichStep>().notNull(),
-    completedAt: timestamptz("completed_at").notNull(),
-  },
-  (t) => [primaryKey({ columns: [t.companyId, t.step] })],
-);
-
-export const flowResults = pgTable(
-  "flow_results",
-  {
-    companyId: uuid("company_id")
-      .notNull()
-      .references(() => companies.id, { onDelete: "cascade" }),
-    node: text("node").$type<FlowNode>().notNull(),
-    data: jsonb("data").notNull(),
-    jobId: uuid("job_id"),
-    landedAt: timestamptzMs("landed_at").notNull(),
-  },
-  (t) => [primaryKey({ columns: [t.companyId, t.node] })],
-);
-
-export const flowRuns = pgTable("flow_runs", {
-  companyId: uuid("company_id")
-    .primaryKey()
-    .references(() => companies.id, { onDelete: "cascade" }),
-  startedAt: timestamptzMs("started_at").notNull(),
-});
-
-export const reevaluations = pgTable(
-  "reevaluations",
-  {
-    companyId: uuid("company_id")
-      .primaryKey()
-      .references(() => companies.id, { onDelete: "cascade" }),
-    requested: bigint("requested", { mode: "number" }).notNull().default(0),
-    done: bigint("done", { mode: "number" }).notNull().default(0),
-    requestedAt: timestamptzMs("requested_at").notNull(),
-    evidenceAt: timestamptzMs("evidence_at"),
-    /** The `requested` count of the latest mark that asked for a merge. */
-    mergeAt: bigint("merge_at", { mode: "number" }),
-    /** The `requested` count of the latest mark that did not hold fits. */
-    fitsAt: bigint("fits_at", { mode: "number" }),
-    attempts: integer("attempts").notNull().default(0),
-    retryAt: timestamptzMs("retry_at"),
-    lastError: text("last_error"),
-  },
-  (t) => [
-    index("reevaluations_outstanding_idx").on(t.requestedAt).where(sql`${t.done} < ${t.requested}`),
-  ],
-);
-
-export const signalFirstSeen = pgTable(
-  "signal_first_seen",
-  {
-    companyId: uuid("company_id")
-      .notNull()
-      .references(() => companies.id, { onDelete: "cascade" }),
-    key: text("key").notNull(),
-    firstSeenAt: timestamptz("first_seen_at").notNull(),
-  },
-  (t) => [primaryKey({ columns: [t.companyId, t.key] })],
-);
-
-export const companyPages = pgTable(
-  "company_pages",
-  {
-    companyId: uuid("company_id")
-      .notNull()
-      .references(() => companies.id, { onDelete: "cascade" }),
-    url: text("url").notNull(),
-    kind: text("kind").$type<PageKind>().notNull(),
-    text: text("text").notNull(),
-    fetchedAt: timestamptz("fetched_at").notNull().defaultNow(),
-    source: text("source").$type<PageSource>().notNull().default("site"),
-    title: text("title"),
-    snippet: text("snippet"),
-    score: real("score"),
-    publishedAt: timestamptzMs("published_at"),
-    purpose: text("purpose").$type<SearchPurpose>(),
-  },
-  (t) => [primaryKey({ columns: [t.companyId, t.url] })],
-);
-
 export const leads = pgTable(
   "leads",
   {
@@ -592,16 +405,8 @@ export const leads = pgTable(
       .primaryKey()
       .references(() => companies.id, { onDelete: "cascade" }),
     status: text("status").$type<LeadStatus>().notNull().default("new"),
-    statusReason: text("status_reason").$type<Verdict>(),
     statusAt: timestamptzMs("status_at").notNull(),
     userActedAt: timestamptzMs("user_acted_at"),
-    rulesEvaluatedAt: timestamptz("rules_evaluated_at"),
-    fitsCheckedAt: timestamptz("fits_checked_at"),
-    score: doublePrecision("score"),
-    topServiceId: uuid("top_service_id"),
-    breakdown: jsonb("breakdown").$type<Factor[]>().notNull().default([]),
-    why: jsonb("why").$type<Why>(),
-    rankedAt: timestamptz("ranked_at"),
     createdAt: timestamptz("created_at").notNull().defaultNow(),
     lastEntryAt: timestamptzMs("last_entry_at"),
   },
@@ -614,9 +419,6 @@ export const leads = pgTable(
         desc(t.companyId),
       )
       .where(sql`${t.status} in ('replied', 'talking')`),
-    index("leads_ready_score_idx")
-      .on(sql`(coalesce(${t.score}, -1)) DESC`, desc(t.companyId))
-      .where(sql`${t.status} = 'ready'`),
   ],
 );
 
@@ -702,141 +504,6 @@ export const attachments = pgTable(
   ],
 );
 
-export const ruleResults = pgTable(
-  "rule_results",
-  {
-    companyId: uuid("company_id")
-      .notNull()
-      .references(() => companies.id, { onDelete: "cascade" }),
-    serviceId: uuid("service_id")
-      .notNull()
-      .references(() => services.id, { onDelete: "cascade" }),
-    score: integer("score").notNull(),
-    passed: boolean("passed").notNull(),
-    disqualified: boolean("disqualified").notNull(),
-    matches: jsonb("matches").$type<RuleMatch[]>().notNull(),
-    misses: jsonb("misses").$type<RuleMiss[]>().notNull().default([]),
-    rulesUpdatedAt: timestamptz("rules_updated_at").notNull(),
-    evaluatedAt: timestamptz("evaluated_at").notNull(),
-    /** Why a rules evaluation made the service pass with no current fit; null otherwise. */
-    fitReason: text("fit_reason").$type<RuleFitReason>(),
-  },
-  (t) => [primaryKey({ columns: [t.companyId, t.serviceId] })],
-);
-
-/** A fit sentence with the stable keys of the evidence it cites. */
-export interface FitSentence {
-  text: string;
-  citationKeys: string[];
-}
-
-/** What a cited signal, page or web source looked like when the fit was made. */
-export type CitationSnapshot =
-  | {
-      source: "signal";
-      key: string;
-      type: Signal["type"];
-      step: EnrichStep;
-      strength: SignalStrength;
-      value: Signal["value"];
-      url: string;
-      evidence?: string;
-      observedAt: string;
-      firstSeenAt: string;
-    }
-  | {
-      source: "page";
-      key: `page:${string}`;
-      url: string;
-      kind: PageKind;
-      excerpt: string;
-      fetchedAt: string;
-    }
-  | {
-      source: "web";
-      key: `web:${string}`;
-      url: string;
-      title: string;
-      citedText: string;
-      researchedAt: string;
-    };
-
-/** A fit's rating of one target signal of its service, with the keys of the evidence it cites. */
-export interface FitRatingRow {
-  target: string;
-  evidence: RatingLevel;
-  citationKeys: string[];
-}
-
-export const fits = pgTable(
-  "fits",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    companyId: uuid("company_id")
-      .notNull()
-      .references(() => companies.id, { onDelete: "cascade" }),
-    serviceId: uuid("service_id")
-      .notNull()
-      .references(() => services.id, { onDelete: "cascade" }),
-    score: integer("score").notNull(),
-    rationale: jsonb("rationale").$type<FitSentence[]>().notNull(),
-    disqualifiers: jsonb("disqualifiers").$type<FitSentence[]>().notNull(),
-    citations: jsonb("citations").$type<CitationSnapshot[]>().notNull(),
-    ruleScore: integer("rule_score").notNull(),
-    provider: text("provider").notNull().default("ollama"),
-    model: text("model").notNull(),
-    fragments: jsonb("fragments").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
-    promptVersion: text("prompt_version").notNull(),
-    createdAt: timestamptz("created_at").notNull().defaultNow(),
-    supersededAt: timestamptz("superseded_at"),
-    staleAt: timestamptzMs("stale_at"),
-    ratings: jsonb("ratings").$type<FitRatingRow[]>(),
-    /** Orders a service's fits by when they landed. */
-    seq: bigint("seq", { mode: "number" }).generatedAlwaysAsIdentity().notNull(),
-    snapshot: jsonb("snapshot").$type<FitSnapshot>().notNull(),
-    /** The company's merge count the fit's dossier was built on; null when unknown. */
-    mergeSeq: integer("merge_seq"),
-  },
-  (t) => [
-    uniqueIndex("fits_current_idx")
-      .on(t.companyId, t.serviceId)
-      .where(sql`${t.supersededAt} IS NULL`),
-    index("fits_history_idx").on(t.companyId, t.serviceId, desc(t.seq)),
-  ],
-);
-
-export const signalFlags = pgTable(
-  "signal_flags",
-  {
-    companyId: uuid("company_id")
-      .notNull()
-      .references(() => companies.id, { onDelete: "cascade" }),
-    signalKey: text("signal_key").notNull(),
-    signalType: text("signal_type").$type<Signal["type"]>().notNull(),
-    createdAt: timestamptz("created_at").notNull().defaultNow(),
-  },
-  (t) => [primaryKey({ columns: [t.companyId, t.signalKey] })],
-);
-
-export type FeedbackKind = "flag" | "unflag" | "requalify" | "clear_status" | UserStatus;
-
-export const feedbackEvents = pgTable(
-  "feedback_events",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    companyId: uuid("company_id")
-      .notNull()
-      .references(() => companies.id, { onDelete: "cascade" }),
-    kind: text("kind").$type<FeedbackKind>().notNull(),
-    signalKey: text("signal_key"),
-    serviceId: uuid("service_id"),
-    reason: text("reason"),
-    context: jsonb("context").notNull(),
-    createdAt: timestamptz("created_at").notNull().defaultNow(),
-  },
-  (t) => [index("feedback_events_company_id_idx").on(t.companyId)],
-);
-
 export const issues = pgTable(
   "issues",
   {
@@ -854,128 +521,4 @@ export const issues = pgTable(
     resolvedAt: timestamptzMs("resolved_at"),
   },
   (t) => [index("issues_resolved_last_seen_idx").on(t.resolvedAt, desc(t.lastSeenAt), desc(t.id))],
-);
-
-export const cloudRanges = pgTable(
-  "cloud_ranges",
-  {
-    provider: text("provider").$type<CloudProvider>().notNull(),
-    region: text("region").notNull(),
-    area: text("area").$type<CloudArea>().notNull(),
-    service: text("service").notNull(),
-    prefix: cidr("prefix").notNull(),
-  },
-  (t) => [index("cloud_ranges_prefix_idx").using("gist", t.prefix.op("inet_ops"))],
-);
-
-/** The apex and www addresses of a company as its latest DNS step resolved them. */
-export const companyAddresses = pgTable(
-  "company_addresses",
-  {
-    companyId: uuid("company_id")
-      .notNull()
-      .references(() => companies.id, { onDelete: "cascade" }),
-    host: text("host").notNull(),
-    ip: inet("ip").notNull(),
-    observedAt: timestamptzMs("observed_at").notNull(),
-  },
-  (t) => [primaryKey({ columns: [t.companyId, t.host, t.ip] })],
-);
-
-/** The version of each provider's ranges willy holds, when it was last checked and last changed. */
-export const cloudRangeState = pgTable("cloud_range_state", {
-  provider: text("provider").$type<CloudProvider>().primaryKey(),
-  version: text("version").notNull(),
-  checkedAt: timestamptzMs("checked_at").notNull(),
-  changedAt: timestamptzMs("changed_at").notNull(),
-});
-
-/** A text's vector under an embedding model; a null vector with `failed_at` is a text that model could not embed. */
-export const textEmbeddings = pgTable(
-  "text_embeddings",
-  {
-    model: text("model").notNull(),
-    text: text("text").notNull(),
-    embedding: vector("embedding", { dimensions: 256 }),
-    failedAt: timestamptzMs("failed_at"),
-    /** Recorded for a failed job rather than by the model, so it expires. */
-    failedByJob: boolean("failed_by_job").notNull().default(false),
-  },
-  (t) => [
-    primaryKey({ columns: [t.model, t.text] }),
-    index("text_embeddings_failed_by_job_idx").on(t.failedAt).where(sql`${t.failedByJob}`),
-  ],
-);
-
-/** The keywords the pass collected for a company, at most 30. */
-export const companyKeywords = pgTable(
-  "company_keywords",
-  {
-    companyId: uuid("company_id")
-      .notNull()
-      .references(() => companies.id, { onDelete: "cascade" }),
-    text: text("text").notNull(),
-    origin: text("origin").$type<KeywordOrigin>().notNull(),
-    weight: real("weight").notNull(),
-  },
-  (t) => [
-    primaryKey({ columns: [t.companyId, t.origin, t.text] }),
-    index("company_keywords_text_idx").on(t.text),
-  ],
-);
-
-/** The team's industry vocabulary; an archived anchor tags no company. */
-export const industryAnchors = pgTable("industry_anchors", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  key: text("key").notNull().unique(),
-  label: text("label").notNull(),
-  description: text("description").notNull(),
-  createdAt: timestamptzMs("created_at").notNull(),
-  updatedAt: timestamptzMs("updated_at").notNull(),
-  archivedAt: timestamptzMs("archived_at"),
-});
-
-/** A company's live industry tags, at most three, written only by the pass. */
-export const companyIndustries = pgTable(
-  "company_industries",
-  {
-    companyId: uuid("company_id")
-      .notNull()
-      .references(() => companies.id, { onDelete: "cascade" }),
-    anchorId: uuid("anchor_id")
-      .notNull()
-      .references(() => industryAnchors.id),
-    score: real("score").notNull(),
-  },
-  (t) => [
-    primaryKey({ columns: [t.companyId, t.anchorId] }),
-    index("company_industries_anchor_idx").on(t.anchorId),
-  ],
-);
-
-/** One research attempt on a company; the latest `done` row holds its current brief. */
-export const companyResearch = pgTable(
-  "company_research",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    companyId: uuid("company_id")
-      .notNull()
-      .references(() => companies.id, { onDelete: "cascade" }),
-    jobId: uuid("job_id").unique(),
-    status: text("status").$type<"done" | "failed" | "skipped">().notNull(),
-    reason: text("reason"),
-    provider: text("provider").notNull(),
-    model: text("model").notNull(),
-    promptVersion: text("prompt_version"),
-    promptHash: text("prompt_hash"),
-    serviceSlugs: jsonb("service_slugs").$type<string[]>().notNull().default([]),
-    brief: text("brief"),
-    sources: jsonb("sources").$type<BriefSource[]>().notNull().default([]),
-    usage: jsonb("usage").$type<ResearchUsage>(),
-    createdAt: timestamptzMs("created_at").notNull().defaultNow(),
-    startedAt: timestamptzMs("started_at"),
-    finishedAt: timestamptzMs("finished_at").notNull(),
-    expiresAt: timestamptzMs("expires_at"),
-  },
-  (t) => [index("company_research_company_finished_idx").on(t.companyId, desc(t.finishedAt))],
 );

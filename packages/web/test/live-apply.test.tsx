@@ -7,7 +7,6 @@ import { useLiveSettings } from "../src/live/apply";
 import { LiveContext } from "../src/live/subscriptions";
 import { SourcesSection } from "../src/settings/sources/sources-section";
 import { Issues } from "../src/system/issues";
-import { Queue } from "../src/system/queue";
 import { useWorkers, WORKERS_KEY } from "../src/system/use-workers";
 import { renderWithClient, reply } from "./helpers";
 import { detail, fakeLead, ID, note, renderLead, withFakeTimers } from "./lead-fixtures";
@@ -179,16 +178,6 @@ describe("the lead page follows its payloads", () => {
     expect(await headerName("Loman Renamed")).toBeTruthy();
   });
 
-  test("the lead page no longer polls while a fit job is active", async () => {
-    await withFakeTimers(async (advance) => {
-      const fake = fakeLead([detail({ activeFitJobs: ["devops"], evaluationPending: true })]);
-      renderLead(fake, "", { live: liveHub().value });
-      await screen.findByRole("region", { name: "Lead header" });
-      await advance(20_000);
-      expect(calls(fake.leads[":companyId"].$get)).toBe(1);
-    });
-  });
-
   test("a lead payload during a held move is applied on release", async () => {
     await withFakeTimers(async (advance) => {
       const hub = liveHub();
@@ -205,6 +194,7 @@ describe("the lead page follows its payloads", () => {
       const header = within(await screen.findByRole("region", { name: "Lead header" }));
       await user.click(header.getByRole("button", { name: "Mark contacted" }));
       const dialog = await screen.findByRole("dialog");
+      await user.click(await within(dialog).findByRole("checkbox", { name: "DevOps" }));
       await user.click(within(dialog).getByRole("button", { name: "Mark contacted" }));
       await advance(6500);
       await waitFor(() => expect(fake.leads[":companyId"].transitions.$post).toHaveBeenCalled());
@@ -339,6 +329,7 @@ describe("the log follows its payloads", () => {
       const header = within(await screen.findByRole("region", { name: "Lead header" }));
       await user.click(header.getByRole("button", { name: "Mark contacted" }));
       const dialog = await screen.findByRole("dialog");
+      await user.click(await within(dialog).findByRole("checkbox", { name: "DevOps" }));
       await user.click(within(dialog).getByRole("button", { name: "Mark contacted" }));
       await advance(6500);
       await waitFor(() => expect(fake.leads[":companyId"].transitions.$post).toHaveBeenCalled());
@@ -376,34 +367,6 @@ describe("the log follows its payloads", () => {
 });
 
 describe("System and Settings follow their payloads", () => {
-  const stage = { waiting: 0, running: 0, oldestWaitingSince: null, groups: [] };
-  const queueBody = (ready: number) => ({
-    stages: { ingest: stage, enrich: stage, fit: stage },
-    ready,
-    reevaluation: { waiting: 0, oldestWaitingSince: null },
-  });
-  const pipelinesBody = { items: [], nextCursor: null, totals: { fitting: 7, activeRuns: 0 } };
-
-  test("the Queue view takes queue and pipelines payloads", async () => {
-    const hub = liveHub();
-    const queryClient = newClient();
-    const $get = mock(async () => withAsOf(queueBody(3)));
-    renderWithClient(
-      <LiveContext.Provider value={hub.value}>
-        <Queue />
-      </LiveContext.Provider>,
-      { pipelines: { queue: { $get } } },
-      queryClient,
-    );
-    await screen.findByText("3 leads ready to review");
-    await hub.deliver(LIVE.queue, { asOf: at(5), data: queueBody(9) });
-    expect(await screen.findByText("9 leads ready to review")).toBeTruthy();
-    await hub.deliver(LIVE.pipelines, { asOf: at(5), data: pipelinesBody });
-    expect(queryClient.getQueryData(["pipelines"])).toEqual(pipelinesBody);
-    await settle();
-    expect(calls($get)).toBe(1);
-  });
-
   const issue = (n: number, title: string) => ({
     id: `6f1c2b0e-1d6a-4a7e-9a55-0d0c2f4b8a${String(n).padStart(2, "0")}`,
     level: "error",
@@ -500,8 +463,6 @@ describe("System and Settings follow their payloads", () => {
       intervalMinutes: 1440,
       maxNewPerRun: 200,
       enabled: false,
-      lastRun: null,
-      pendingRun: null,
     });
     const $get = mock(async () => withAsOf([source("YC directory")]));
     renderWithClient(
@@ -524,14 +485,7 @@ describe("System and Settings follow their payloads", () => {
   test("a settings message marks Settings stale without refetching", async () => {
     const hub = liveHub();
     const queryClient = newClient();
-    const keys = [
-      ["settings", "ranking"],
-      ["services"],
-      ["blocklist"],
-      ["sources"],
-      ["profiles"],
-      ["industries"],
-    ];
+    const keys = [["settings", "leads"], ["services"], ["blocklist"], ["sources"], ["profiles"]];
     for (const key of keys) queryClient.setQueryData(key, { value: 1 });
     const refetches = mock(() => {});
     const unsubscribe = queryClient.getQueryCache().subscribe((event) => {

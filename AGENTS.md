@@ -1,26 +1,25 @@
 # AGENTS.md
 
-willy is a local AI SDR: sources find companies, the worker enriches them, a local model fits them per service, and
-people work the Ready board and draft outreach with their own assistant over MCP. A Bun monorepo: `shared` (schemas
-and pure logic), `api` (Hono, Drizzle, Postgres with pgvector, the job queue, the MCP server), `worker` (pull-based
+willy is a local AI SDR: companies come in through sources (today the Manual source; the enrichment and fit pipeline is
+being rebuilt), and people work the Ready board and draft outreach with their own assistant over MCP. A Bun monorepo: `shared` (schemas
+and pure logic), `api` (Hono, Drizzle, Postgres, the job queue, the MCP server), `worker` (pull-based
 jobs), `web` (React). Words willy uses are defined in [GLOSSARY.md](GLOSSARY.md).
 
 ## Where to look
 
-| To work on or understand                                     | Read                                                         | Code                                                                                           |
-| ------------------------------------------------------------ | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
-| Install, run, first run                                      | [README](README.md)                                          | `scripts/dev.ts`                                                                               |
-| Container images, the self-hosting compose file              | [docs/deploy.md](docs/deploy.md)                             | `Dockerfile`, `deploy/` (repo root), `api/src/deploy/`                                         |
-| Env vars, accounts, storage, NATS, workers, Ollama, upgrades | [docs/operating.md](docs/operating.md)                       | `api/src/config.ts`, `worker/src/config.ts`                                                    |
-| A source, enrichment, signals                                | [docs/pipeline.md](docs/pipeline.md#discover--enrich)        | `worker/src/plugins/`, `shared/src/signals.ts`                                                 |
-| Company facts and posts                                      | [docs/pipeline.md](docs/pipeline.md#company-facts-and-posts) | `api/src/flows/facts.ts`, `worker/src/steps/`, `shared/src/facts.ts`                           |
-| Contacts and addressees                                      | [docs/pipeline.md](docs/pipeline.md#contacts)                | `api/src/contacts/`, `web/src/lead/contacts/`                                                  |
-| Services, rules, fits, ranking                               | [docs/pipeline.md](docs/pipeline.md#qualify--rank)           | `api/src/qualify/`, `shared/src/rules.ts`, `shared/src/cel.ts`, `shared/src/qualify-prompt.ts` |
-| The job queue and flows                                      | [docs/pipeline.md](docs/pipeline.md#runs)                    | `api/src/jobs/`, `api/src/flows/`                                                              |
-| Board, lead page, offer, insights, system, lifecycle, export | [docs/dashboard.md](docs/dashboard.md)                       | `web/src/`, `api/src/leads/`, `api/src/export/`                                                |
-| The MCP server and drafts                                    | [docs/assistant.md](docs/assistant.md)                       | `api/src/mcp/`, `api/src/drafts/`                                                              |
-| Scripts, checks, tests, live tests, MCP evals                | [docs/development.md](docs/development.md)                   | `scripts/mcp-eval/`                                                                            |
-| A word willy uses                                            | [GLOSSARY.md](GLOSSARY.md)                                   |                                                                                                |
+| To work on or understand                                     | Read                                                   | Code                                                   |
+| ------------------------------------------------------------ | ------------------------------------------------------ | ------------------------------------------------------ |
+| Install, run, first run                                      | [README](README.md)                                    | `scripts/dev.ts`                                       |
+| Container images, the self-hosting compose file              | [docs/deploy.md](docs/deploy.md)                       | `Dockerfile`, `deploy/` (repo root), `api/src/deploy/` |
+| Env vars, accounts, storage, NATS, workers, Ollama, upgrades | [docs/operating.md](docs/operating.md)                 | `api/src/config.ts`, `worker/src/config.ts`            |
+| Sources, the Manual source                                   | [docs/pipeline.md](docs/pipeline.md)                   | `api/src/sources/`, `worker/src/plugins/`              |
+| Contacts                                                     | [docs/pipeline.md](docs/pipeline.md#contacts)          | `api/src/contacts/`, `web/src/lead/contacts/`          |
+| Services                                                     | [docs/pipeline.md](docs/pipeline.md#services)          | `api/src/services/`                                    |
+| The job queue                                                | [docs/operating.md](docs/operating.md#worker-sessions) | `api/src/jobs/`                                        |
+| Board, lead page, offer, insights, system, lifecycle, export | [docs/dashboard.md](docs/dashboard.md)                 | `web/src/`, `api/src/leads/`, `api/src/export/`        |
+| The MCP server and drafts                                    | [docs/assistant.md](docs/assistant.md)                 | `api/src/mcp/`, `api/src/drafts/`                      |
+| Scripts, checks, tests, live tests                           | [docs/development.md](docs/development.md)             |                                                        |
+| A word willy uses                                            | [GLOSSARY.md](GLOSSARY.md)                             |                                                        |
 
 Code paths are under `packages/`.
 
@@ -43,8 +42,6 @@ Code paths are under `packages/`.
 - The web app uses the theme's tokens and existing components.
 - Logs carry ids, never names, emails, tokens or page text. Logs that scale with data go at debug; metrics carry
   counts. A metric's fixed label values are an enum beside the metric.
-- Rules are CEL (`@marcbachmann/cel-js`): `matches()` takes a regex without `(?i)`; lower-case the field instead
-  (`s.value.title.lowerAscii().matches("devops")`).
 - Sources reach public data through official APIs and public pages; LinkedIn and X stay out of scraping.
 
 ## Tests

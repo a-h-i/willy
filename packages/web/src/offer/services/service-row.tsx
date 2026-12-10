@@ -1,19 +1,13 @@
 import type { ServiceView } from "@willy/shared";
-import { lazy, Suspense, useEffect, useId, useState } from "react";
-import { BookmarkTabs } from "../../ui/bookmark-tabs";
+import { useEffect, useId, useState } from "react";
 import { Switch } from "../../ui/switch";
 import { lastChangeLine } from "./changed-since";
 import { type DetailsDraft, DetailsTab } from "./details-tab";
-import { type RulesDraft, rulesDirty } from "./rule-fields";
 import { toFormState } from "./service-form";
-
-const RulesEditor = lazy(() => import("./rules-editor").then((m) => ({ default: m.RulesEditor })));
 
 const CHIP = "inline-flex h-6 items-center rounded-pill bg-sunken px-3 text-caption text-ink-muted";
 
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
-
-/** One service: a header row with its Active switch that expands into the Details and Rules tabs; unsaved edits survive tab switches and collapsing. */
+/** One service: a header row with its Active switch that expands into its details; unsaved edits survive collapsing. */
 export function ServiceRow({
   service,
   open,
@@ -35,14 +29,11 @@ export function ServiceRow({
 }) {
   const nameId = useId();
   const metaId = useId();
-  const [tab, setTab] = useState("details");
   const [details, setDetails] = useState<DetailsDraft | null>(null);
-  const [rules, setRules] = useState<RulesDraft | null>(null);
   const unsaved =
-    (details !== null &&
-      JSON.stringify({ ...details.fields, active: service.active }) !==
-        JSON.stringify(toFormState(service))) ||
-    rulesDirty(service, rules);
+    details !== null &&
+    JSON.stringify({ ...details.fields, active: service.active }) !==
+      JSON.stringify(toFormState(service));
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reports only when `unsaved` changes
   useEffect(() => {
@@ -72,8 +63,6 @@ export function ServiceRow({
             <code className="font-mono">{service.slug}</code>
             {!service.activatedAt && <span className={CHIP}>Unactivated service</span>}
             <span>priority {service.priorityWeight}</span>
-            <span className={CHIP}>{plural(service.rules.length, "rule")}</span>
-            <span className={CHIP}>LLM at {service.llmThreshold}</span>
             <span>{lastChangeLine(service)}</span>
             {service.profiles.length > 0 && (
               <span>For {service.profiles.map((p) => p.name).join(", ")}</span>
@@ -100,47 +89,25 @@ export function ServiceRow({
 
   return (
     <li className="list-none">
-      <BookmarkTabs
-        label={service.name}
-        header={header}
-        open={open}
-        value={tab}
-        onValueChange={setTab}
-        items={[
-          {
-            value: "details",
-            label: "Details",
-            content: (
-              <DetailsTab
-                service={service}
-                draft={details}
-                setDraft={setDetails}
-                onSaved={onSaved}
-                onDelete={onDelete}
-                onToggleActive={onToggleActive}
-                onDuplicate={onDuplicate}
-              />
-            ),
-          },
-          {
-            value: "rules",
-            label: `Rules · ${service.rules.length}`,
-            content: (
-              <Suspense
-                fallback={<p className="m-0 p-6 text-caption text-ink-muted">Loading the rules…</p>}
-              >
-                <RulesEditor
-                  service={service}
-                  draft={rules}
-                  setDraft={setRules}
-                  onDelete={onDelete}
-                  onToggleActive={onToggleActive}
-                />
-              </Suspense>
-            ),
-          },
-        ]}
-      />
+      <div
+        data-open={open}
+        className="rounded-[calc(var(--radius-lg)-var(--space-3))] bg-raised shadow-raised [--field-radius:max(4px,calc(var(--radius-lg)-var(--space-3)-var(--space-4)))]"
+      >
+        {header}
+        {open && (
+          <div className="border-t border-line">
+            <DetailsTab
+              service={service}
+              draft={details}
+              setDraft={setDetails}
+              onSaved={onSaved}
+              onDelete={onDelete}
+              onToggleActive={onToggleActive}
+              onDuplicate={onDuplicate}
+            />
+          </div>
+        )}
+      </div>
     </li>
   );
 }

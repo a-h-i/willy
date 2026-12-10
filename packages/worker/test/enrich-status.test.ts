@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
-import { JOBS } from "@willy/shared";
 import { RobotsCache } from "../src/net/robots";
 import { enrichStatus, StatusUnavailableError } from "../src/plugins/enrich/status";
+import { STEPS } from "../src/plugins/step-schemas";
 import { ctxOf, html, json, type Reply, router } from "./web-fakes";
 
 const dir = `${import.meta.dir}/fixtures/status`;
@@ -45,7 +45,7 @@ const statuspageItem = (
 const first = async (routes: Record<string, Reply>, over: Partial<typeof payload> = {}) => {
   const { fetch, requested } = router(routes);
   const out = await enrichStatus({ ...payload, ...over }, ctxOf(fetch));
-  expect(JOBS.enrich_status.result.safeParse(out).success).toBe(true);
+  expect(STEPS.enrich_status.result.safeParse(out).success).toBe(true);
   return { signals: out.signals, signal: out.signals[0], requested };
 };
 

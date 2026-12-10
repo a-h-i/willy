@@ -1,10 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import {
-  JOBS,
-  type SourceConfig,
-  TENDER_SELECTION_DEFAULT,
-  type TenderRecord,
-} from "@willy/shared";
+import { type SourceConfig, TENDER_SELECTION_DEFAULT, type TenderRecord } from "@willy/shared";
 import {
   discoverTed,
   partiesOf,
@@ -12,6 +7,7 @@ import {
   type Notice as TedNotice,
 } from "../src/plugins/sources/ted";
 import { groupParties, type TenderParty } from "../src/plugins/sources/tenders";
+import { SourceRunOutputSchema } from "../src/plugins/step-schemas";
 
 const dir = `${import.meta.dir}/fixtures/sources`;
 type Notice = Record<string, unknown>;
@@ -427,7 +423,7 @@ describe("TED live (WILLY_LIVE_TESTS=1)", () => {
       const since = new Date(Date.now() - 86_400_000).toISOString();
       const out = await discoverTed(config({ countries: ["IE"] }), since, { signal, log });
 
-      expect(JOBS.source_run.result.parse(out).skipped).toBeDefined();
+      expect(SourceRunOutputSchema.parse(out).skipped).toBeDefined();
     },
     30_000,
   );

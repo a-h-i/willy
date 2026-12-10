@@ -1,12 +1,4 @@
-import {
-  EnrichStepSchema,
-  FROZEN_SERVICE_FIELDS,
-  type Rule,
-  type ServiceCreate,
-  ServiceSlugSchema,
-  SignalTypeSchema,
-} from "@willy/shared";
-import { RULE_FIELDS } from "@willy/shared/cel";
+import { FROZEN_SERVICE_FIELDS, type ServiceCreate, ServiceSlugSchema } from "@willy/shared";
 import { asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { services, sources } from "../../db/schema";
@@ -33,8 +25,6 @@ const PATCHABLE = [
   "targetSignals",
   "disqualifiers",
   "priorityWeight",
-  "rules",
-  "llmThreshold",
 ] as const;
 
 const FROZEN_ONCE_ACTIVATED: readonly string[] = FROZEN_SERVICE_FIELDS;
@@ -109,7 +99,7 @@ export const getOffer = defineTool({
   name: "get_offer",
   title: "Our offer",
   description:
-    "Our offer in one read: Who we are (text, when and by whom it last changed), our services (slug, name, pitch, state, priority, linked customer profiles), customer profiles in full, and lead sources (id, name) for get_ready_leads' sources filter. Active services only unless includeInactive: true. Call once per session before drafting. To suggest changes to the offer, ground them in Ready leads and their fits: get_ready_leads shows which services win, get_lead_context shows fits and disqualifiers. An active service's slug, name, pitch, targetSignals and disqualifiers are frozen: rework one as a new service (get_service_details, then save_services create, the web's Duplicate) and set the old one inactive. Each item has updatedAt: send it as basedOn when you edit. Example: { \"includeInactive\": true }.",
+    "Our offer in one read: Who we are (text, when and by whom it last changed), our services (slug, name, pitch, state, priority, linked customer profiles), customer profiles in full, and lead sources (id, name) for get_ready_leads' sources filter. Active services only unless includeInactive: true. Call once per session before drafting. An active service's slug, name, pitch, targetSignals and disqualifiers are frozen: rework one as a new service (get_service_details, then save_services create, the web's Duplicate) and set the old one inactive. Each item has updatedAt: send it as basedOn when you edit. Example: { \"includeInactive\": true }.",
   annotations: READ_ONLY,
   input: z.strictObject({
     includeInactive: z
@@ -150,21 +140,13 @@ type ServiceDetails = ServiceCreate & {
   updatedAt: string;
 };
 
-/** What rules may reference: signal types, the fields of a signal and of a company, and the enrich steps a `missing` test names. */
-const SIGNAL_VOCABULARY = {
-  signalTypes: SignalTypeSchema.options,
-  signalFields: RULE_FIELDS.signal,
-  companyFields: RULE_FIELDS.company,
-  enrichSteps: EnrichStepSchema.options,
-};
-
 const SERVICE_NOT_FOUND_HINT = `inactive services: get_offer ${asJson({ includeInactive: true })}`;
 
 export const getServiceDetails = defineTool({
   name: "get_service_details",
   title: "Service details",
   description:
-    'The full service for up to 10 slugs: every field under the names save_services\' create takes, rules, threshold, state, which fields are frozen and which are editable in that state, linked profiles and updatedAt; plus, once per call, the signal types and keys rules may use. Use it before save_services, and to base a new service on an existing one. Example: { "slugs": ["pentest"] }.',
+    'The full service for up to 10 slugs: every field under the names save_services\' create takes, state, which fields are frozen and which are editable in that state, linked profiles and updatedAt. Use it before save_services, and to base a new service on an existing one. Example: { "slugs": ["pentest"] }.',
   annotations: READ_ONLY,
   input: z.strictObject({
     slugs: z
@@ -184,8 +166,6 @@ export const getServiceDetails = defineTool({
         targetSignals: services.targetSignals,
         disqualifiers: services.disqualifiers,
         priorityWeight: services.priorityWeight,
-        rules: services.rules,
-        llmThreshold: services.llmThreshold,
         active: services.active,
         activatedAt: services.activatedAt,
         profiles: linkedProfiles,
@@ -201,16 +181,15 @@ export const getServiceDetails = defineTool({
           slug,
         });
       }
-      const { active, activatedAt, updatedAt, profiles, rules, ...fields } = row;
+      const { active, activatedAt, updatedAt, profiles, ...fields } = row;
       return {
         ...fields,
-        rules: rules as Rule[],
         state: stateOf({ active, activatedAt }),
         ...fieldRules(activatedAt),
         profiles,
         updatedAt: updatedAt.toISOString(),
       };
     });
-    return toolResult({ services: details, signalVocabulary: SIGNAL_VOCABULARY });
+    return toolResult({ services: details });
   },
 });

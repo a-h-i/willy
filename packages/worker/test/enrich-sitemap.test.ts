@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { JOBS, type Signal } from "@willy/shared";
+import type { Signal } from "@willy/shared";
 import { enrichPages } from "../src/plugins/enrich/pages";
+import { STEPS } from "../src/plugins/step-schemas";
 import type { ToolRunner } from "../src/tools/ctx";
 
 const signal = new AbortController().signal;
@@ -80,7 +81,7 @@ describe("sitemap discovery", () => {
     expect(
       ofType(out.signals, "page").find((s) => s.url === `${ORIGIN}/blog/hello`)?.value,
     ).toEqual({ kind: "sitemap", title: "Hello post" });
-    expect(JOBS.enrich_pages.result.safeParse(out).success).toBe(true);
+    expect(STEPS.enrich_pages.result.safeParse(out).success).toBe(true);
   });
 
   test("robots.txt Sitemap lines win over /sitemap.xml", async () => {
@@ -151,7 +152,7 @@ describe("sitemap discovery", () => {
     expect(sitemapPages(out)).toHaveLength(10);
     expect(requested.filter((u) => u === `${ORIGIN}/security`)).toHaveLength(1);
     expect(requested.filter((u) => u === `${ORIGIN}/`)).toHaveLength(1);
-    expect(JOBS.enrich_pages.result.safeParse(out).success).toBe(true);
+    expect(STEPS.enrich_pages.result.safeParse(out).success).toBe(true);
   });
 
   test("higher priority first", async () => {

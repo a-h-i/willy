@@ -1,10 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import {
-  FACTS_OUTPUT_SCHEMA,
-  fitOutputSchemaV3,
-  TRAITS,
-  TRAITS_OUTPUT_SCHEMA,
-} from "@willy/shared";
 import { z } from "zod";
 import { structuredSchema } from "../src/llm/structured-schema";
 
@@ -26,19 +20,31 @@ const ALLOWED = new Set([
 
 const REFS = ["s1", "s2", "s3"];
 
-const fitSchemas: [string, Record<string, unknown>][] = [
-  [0, 3].flatMap((targets) =>
-    [REFS, []].map((refs): [string, Record<string, unknown>] => [
-      `fit ${refs.length} refs ${targets} targets`,
-      z.toJSONSchema(fitOutputSchemaV3(refs, targets)) as Record<string, unknown>,
-    ]),
-  ),
-].flat() as [string, Record<string, unknown>][];
+/** A model answer schema with enums, nullable objects, optional fields and arrays. */
+const SAMPLE = z.toJSONSchema(
+  z.object({
+    verdict: z.enum(["yes", "no", "unknown"]),
+    citations: z.array(z.enum(REFS)).max(5),
+    team_size: z
+      .object({
+        count: z.number().int().min(1),
+        min: z.number().optional(),
+        max: z.number().optional(),
+      })
+      .nullable(),
+    headquarters: z
+      .object({ country: z.string().length(2), city: z.string().optional() })
+      .nullable(),
+    notes: z.array(z.object({ text: z.string().max(200) })).max(3),
+  }),
+) as Record<string, unknown>;
 
-const SHARED: [string, Record<string, unknown>][] = [
-  ...fitSchemas,
-  ["traits", TRAITS_OUTPUT_SCHEMA],
-  ["facts", FACTS_OUTPUT_SCHEMA],
+const SCHEMAS: [string, Record<string, unknown>][] = [
+  ["sample", SAMPLE],
+  [
+    "sample without refs",
+    z.toJSONSchema(z.object({ verdict: z.enum(["yes", "no"]) })) as Record<string, unknown>,
+  ],
 ];
 
 function walk(
@@ -68,8 +74,8 @@ function objects(node: unknown): Record<string, unknown>[] {
 }
 
 describe("structuredSchema", () => {
-  test("every key in every shared schema is on the supported allowlist", () => {
-    for (const [name, schema] of SHARED) {
+  test("every key in every answer schema is on the supported allowlist", () => {
+    for (const [name, schema] of SCHEMAS) {
       walk(structuredSchema(schema), (key, value) => {
         expect(ALLOWED.has(key) ? key : `${name}: ${key}`).toBe(key);
         if (key === "additionalProperties") expect(value).toBe(false);
@@ -109,7 +115,7 @@ describe("structuredSchema", () => {
   });
 
   test("every object has additionalProperties false", () => {
-    for (const [name, schema] of SHARED) {
+    for (const [name, schema] of SCHEMAS) {
       const found = objects(structuredSchema(schema));
       expect(found.length, name).toBeGreaterThan(0);
       for (const o of found) expect(o.additionalProperties, name).toBe(false);
@@ -117,22 +123,15 @@ describe("structuredSchema", () => {
   });
 
   test("enums, anyOf with null and required lists are kept", () => {
-    const fit = JSON.stringify(structuredSchema(z.toJSONSchema(fitOutputSchemaV3(REFS, 0))));
-    for (const ref of REFS) expect(fit).toContain(`"${ref}"`);
-
-    const traits = structuredSchema(TRAITS_OUTPUT_SCHEMA) as {
-      properties: Record<string, { properties: { value: unknown } }>;
+    const cleaned = structuredSchema(SAMPLE) as {
+      properties: {
+        verdict: { enum: string[] };
+        team_size: { anyOf: Record<string, unknown>[] };
+      };
     };
-    const original = TRAITS_OUTPUT_SCHEMA as typeof traits;
-    for (const name of TRAITS) {
-      expect(traits.properties[name]?.properties.value).toEqual(
-        original.properties[name]?.properties.value,
-      );
-    }
-
-    const cleaned = structuredSchema(FACTS_OUTPUT_SCHEMA) as {
-      properties: { team_size: { anyOf: Record<string, unknown>[] } };
-    };
+    const text = JSON.stringify(cleaned);
+    for (const ref of REFS) expect(text).toContain(`"${ref}"`);
+    expect(cleaned.properties.verdict.enum).toEqual(["yes", "no", "unknown"]);
     expect(cleaned.properties.team_size.anyOf).toContainEqual({ type: "null" });
 
     const required = new Map<string, string[]>();
@@ -156,7 +155,7 @@ describe("structuredSchema", () => {
   });
 
   test("the input schema is not mutated", () => {
-    for (const [, schema] of SHARED) {
+    for (const [, schema] of SCHEMAS) {
       const copy = structuredClone(schema);
       structuredSchema(schema);
       expect(schema).toEqual(copy);

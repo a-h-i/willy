@@ -1,20 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { Tokenizer } from "@huggingface/tokenizers";
-import {
-  buildQualifyPrompt,
-  DEFAULT_LLM_OPTIONS,
-  DossierSchema,
-  EMBED_MODEL,
-  JOBS,
-  type QualifyFitPayload,
-  qualifyOutputSchema,
-} from "@willy/shared";
-import { z } from "zod";
+import { EMBED_MODEL } from "@willy/shared";
 import { loadConfig } from "../src/config";
 import { ensureModelFiles } from "../src/embed/files";
 import { loadStaticModel } from "../src/embed/static-model";
-import { createQualifyFit } from "../src/handlers/qualify-fit";
-import { DEFAULT_OLLAMA_URL, ollamaProvider } from "../src/llm/ollama";
 import { enrichDns } from "../src/plugins/enrich/dns";
 import { enrichGithub } from "../src/plugins/enrich/github";
 import { enrichHttp } from "../src/plugins/enrich/http";
@@ -22,9 +11,9 @@ import { enrichJobs } from "../src/plugins/enrich/jobs";
 import { enrichPages } from "../src/plugins/enrich/pages";
 import { enrichSubdomains } from "../src/plugins/enrich/subdomains";
 import { fetchOk } from "../src/plugins/sources/common";
+import { STEPS } from "../src/plugins/step-schemas";
 import { runTool } from "../src/tools/spawn";
 import embedReference from "./fixtures/embed/embed-reference.json";
-import dossierFixture from "./fixtures/qualify/dossier.json";
 
 const live = process.env.WILLY_LIVE_TESTS === "1";
 const signal = new AbortController().signal;
@@ -61,7 +50,7 @@ describe("pinned tools (WILLY_LIVE_TESTS=1)", () => {
     "dns enricher passes the job schema on example.com",
     async () => {
       const out = await enrichDns({ domain: "example.com" }, ctx);
-      expect(JOBS.enrich_dns.result.safeParse(out).success).toBe(true);
+      expect(STEPS.enrich_dns.result.safeParse(out).success).toBe(true);
     },
     90_000,
   );
@@ -69,7 +58,7 @@ describe("pinned tools (WILLY_LIVE_TESTS=1)", () => {
     "http enricher passes the job schema on example.com",
     async () => {
       const out = await enrichHttp({ domain: "example.com" }, ctx);
-      expect(JOBS.enrich_http.result.safeParse(out).success).toBe(true);
+      expect(STEPS.enrich_http.result.safeParse(out).success).toBe(true);
     },
     120_000,
   );
@@ -77,7 +66,7 @@ describe("pinned tools (WILLY_LIVE_TESTS=1)", () => {
     "subdomain enricher passes the job schema on example.com",
     async () => {
       const out = await enrichSubdomains({ domain: "example.com" }, ctx);
-      expect(JOBS.enrich_subdomains.result.safeParse(out).success).toBe(true);
+      expect(STEPS.enrich_subdomains.result.safeParse(out).success).toBe(true);
     },
     400_000,
   );
@@ -85,7 +74,7 @@ describe("pinned tools (WILLY_LIVE_TESTS=1)", () => {
     "pages enricher passes the job schema on example.com",
     async () => {
       const out = await enrichPages({ domain: "example.com", baseUrl: "https://example.com" }, ctx);
-      expect(JOBS.enrich_pages.result.safeParse(out).success).toBe(true);
+      expect(STEPS.enrich_pages.result.safeParse(out).success).toBe(true);
     },
     60_000,
   );
@@ -96,7 +85,7 @@ describe("pinned tools (WILLY_LIVE_TESTS=1)", () => {
         { domain: "ashbyhq.com", name: "Ashby", careersLinks: ["https://jobs.ashbyhq.com/ashby"] },
         ctx,
       );
-      expect(JOBS.enrich_jobs.result.safeParse(out).success).toBe(true);
+      expect(STEPS.enrich_jobs.result.safeParse(out).success).toBe(true);
     },
     60_000,
   );
@@ -107,46 +96,9 @@ describe("pinned tools (WILLY_LIVE_TESTS=1)", () => {
         { domain: "github.com", name: "GitHub", githubLinks: ["https://github.com/github"] },
         ctx,
       );
-      expect(JOBS.enrich_github.result.safeParse(out).success).toBe(true);
+      expect(STEPS.enrich_github.result.safeParse(out).success).toBe(true);
     },
     60_000,
-  );
-});
-
-describe("qualify fit (WILLY_LIVE_TESTS=1)", () => {
-  test.skipIf(!live)(
-    "qwen3:32b fit on the fixture dossier returns output the payload's fit schema accepts",
-    async () => {
-      const payload: QualifyFitPayload = {
-        companyId: "00000000-0000-4000-8000-000000000001",
-        serviceId: "00000000-0000-4000-8000-000000000002",
-        service: {
-          name: "SOC 2 readiness",
-          pitch: "We get small SaaS teams audit-ready.",
-          targetSignals: ["tech:kubernetes", "hosting:aws"],
-          disqualifiers: ["already has a dedicated security team"],
-        },
-        dossier: DossierSchema.parse(dossierFixture),
-      };
-      const ollama = ollamaProvider({
-        baseUrl: process.env.WILLY_OLLAMA_URL ?? DEFAULT_OLLAMA_URL,
-      });
-      const options = DEFAULT_LLM_OPTIONS;
-      const schema = qualifyOutputSchema(payload);
-      const out = await createQualifyFit({ ollama })(payload, {
-        signal: AbortSignal.timeout(600_000),
-        log: () => {},
-        llm: {
-          provider: "ollama",
-          model: "qwen3:32b",
-          options,
-          ...buildQualifyPrompt(payload, { fragments: [], options }),
-          jsonSchema: z.toJSONSchema(schema),
-        },
-      });
-      expect(schema.safeParse(out.output).success).toBe(true);
-    },
-    620_000,
   );
 });
 

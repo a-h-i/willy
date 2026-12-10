@@ -123,7 +123,6 @@ async function seedLead(db: Awaited<ReturnType<typeof testApp>>["db"]): Promise<
     pitch: "pitch",
     priorityWeight: 1,
     ...ACTIVATED,
-    rules: [],
   });
   return company.id;
 }

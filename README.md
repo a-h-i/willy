@@ -29,7 +29,7 @@ sources -> enrich and facts -> fit per service -> Ready board -> drafts with you
 ## What it needs
 
 - [mise](https://mise.jdx.dev), which installs the pinned Bun version.
-- Docker, which runs Postgres (18 or later with pgvector; the bundled image has it), the object store and NATS.
+- Docker, which runs Postgres (18 or later), the object store and NATS.
 - A GPU for the local models (a 24 GB GPU runs `qwen3:32b`; use a smaller model on a smaller one) and [Ollama](https://ollama.com).
 - Optional: a Gemini, DeepSeek, Anthropic or OpenAI-compatible API key for remote models, and a DeepSeek or Tavily API key for web search.
 
@@ -61,8 +61,7 @@ The local worker's token is written by `bun run dev`, saved in `.env.local` (git
 1. A fresh database has no accounts. The API logs a setup link (`no users yet: finish setup`, with a URL ending in `/?setup=<code>`); open it.
 2. Create the first account with a name, an email and a password of 12 to 128 characters. The code is one-time and held in memory, so restarting the API before setup makes a new code and the old link stops working.
 3. Sign in and add a service under Offer.
-4. Enable a source under Settings, Sources and press Run now.
-5. Pull a model in Ollama and choose it under Settings, Ranking and LLM.
+4. Add companies through the Manual source.
 
 ## Upgrading
 
@@ -72,8 +71,8 @@ The API applies its database migrations when it starts: stop the old API before 
 
 - [Running with containers](docs/deploy.md): the published images and a compose file to run willy without a checkout.
 - [Operating willy](docs/operating.md): configuration, accounts, object storage, NATS, logs and metrics, Ollama, upgrading.
-- [Pipeline](docs/pipeline.md): sources, enrichment, facts, qualifying and ranking.
-- [Dashboard](docs/dashboard.md): pages, lead lifecycle, fit history, export, entries.
+- [Pipeline](docs/pipeline.md): sources, contacts and services; enrichment, qualifying and ranking are being rebuilt.
+- [Dashboard](docs/dashboard.md): pages, lead lifecycle, export, entries.
 - [Drafting with your assistant](docs/assistant.md): connecting an assistant over MCP.
 - [Development](docs/development.md): checks and tests.
 - [Glossary](GLOSSARY.md): the words willy uses.

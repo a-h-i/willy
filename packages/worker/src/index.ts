@@ -5,7 +5,6 @@ import { version } from "../package.json";
 import { configWarnings, loadConfig } from "./config";
 import { createCooldowns } from "./cooldowns";
 import { handlers, stepCapabilities, withSteps } from "./handlers";
-import { basePromptsFor, withQualifyFit } from "./handlers/qualify-fit";
 import { anthropicProvider, createAnthropicLimiter } from "./llm/anthropic";
 import { discoverLlm } from "./llm/capabilities";
 import { createGeminiLimiter, geminiProvider } from "./llm/gemini";
@@ -91,24 +90,16 @@ const providers = {
   ...(gemini && { gemini }),
   ...(anthropic && { anthropic }),
 };
-const qualifyHandlers = withQualifyFit(
-  withSteps(handlers, {
-    cooldowns,
-    deepseek: config.deepseek,
-    tavily: config.tavily,
-    providers,
-    embed: config.embed
-      ? { cacheDir: config.cacheDir, signal: ctl.signal, log: (msg) => logger.info(msg) }
-      : undefined,
-  }),
+const steps = withSteps(handlers, {
+  cooldowns,
+  deepseek: config.deepseek,
+  tavily: config.tavily,
   providers,
-  [...llm.capabilities, ...stepCapabilities({ ...config, llm: llm.capabilities })],
-);
+});
 const outcome = await runWorker(config, {
   logger,
   signal: ctl.signal,
-  handlers: qualifyHandlers,
-  prompts: basePromptsFor(),
+  handlers: steps,
   extraCapabilities: [
     ...tools.capabilities,
     ...llm.capabilities,

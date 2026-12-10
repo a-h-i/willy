@@ -36,14 +36,14 @@ const ChannelsInput = z
 const DraftItem = z.strictObject({
   leadId: LeadIdInput,
   serviceSlug: DraftSaveSchema.shape.serviceSlug.describe(
-    "the service slug of a suggested slot in get_lead_context",
+    "a service slug from get_offer, or of a slot in get_lead_context",
   ),
-  roleKind: ContactRoleSchema.describe("the contact role of a suggested slot in get_lead_context"),
+  roleKind: ContactRoleSchema.describe("the contact role the draft is for"),
   contactId: z
     .uuid()
     .optional()
     .describe(
-      "a contact id from get_lead_context's contacts; left out: the current draft's addressee, else the slot's proposed addressee",
+      "a contact id from get_lead_context's contacts; required on a slot's first save, left out later: the current draft's addressee",
     ),
   channels: ChannelsInput,
   model: DraftSaveSchema.shape.model.describe("your own model name, if you like"),
@@ -85,7 +85,7 @@ async function refusal(
     case "no_contact":
       return itemError(
         "no_contact",
-        "no addressee: no contactId was given, the slot has no draft yet, and the slot has no proposed addressee (no visible contact of this role, or the service does not pass for this lead)",
+        "no addressee: no contactId was given and the slot has no draft yet",
         `pass contactId of a contact in get_lead_context ${asJson({ leadIds: [lead] })}, or add the person first: save_contacts ${asJson({ items: [{ leadId: lead, name: "…", addUrls: ["…"] }] })}`,
       );
     case "contact_hidden":
@@ -111,7 +111,7 @@ export const saveDrafts = defineTool({
   name: "save_drafts",
   title: "Save drafts",
   description:
-    'Save outreach drafts for leads, up to 10 in one call; each save is a new version of its slot (lead × roleKind × service), kept with you as author and this token as via. Take roleKind and serviceSlug from a suggested slot in get_lead_context (any role and service are accepted); unless the user asks for more, draft each lead\'s first suggested slot. channels: email { subject, body }, linkedinNote, linkedinFollowup, plain text; a channel you leave out is kept from the current version, "" clears it. contactId defaults to the current draft\'s addressee, else the slot\'s proposed addressee; any contact of the lead may be chosen. A lead with no contact answers no_contact: add the person with save_contacts first. Set model to your own model name if you like. willy stores what you write as given; the user reviews it before sending. Retrying the same call is safe: it answers unchanged. Advice: subject about 120 characters, LinkedIn connection note within 300; use willy\'s evidence and say where you found the person; plain voice. Example: { "items": [{ "leadId": "acme.example", "serviceSlug": "pentest", "roleKind": "technical", "channels": { "email": { "subject": "…", "body": "…" } } }] }.',
+    'Save outreach drafts for leads, up to 10 in one call; each save is a new version of its slot (lead × roleKind × service), kept with you as author and this token as via. Take serviceSlug from get_offer and roleKind from the contact you write to, or both from a slot in get_lead_context to add a version. channels: email { subject, body }, linkedinNote, linkedinFollowup, plain text; a channel you leave out is kept from the current version, "" clears it. A slot\'s first save names its contactId, else it answers no_contact; later saves default to the current draft\'s addressee; any contact of the lead may be chosen. A lead with no contact: add the person with save_contacts first. Set model to your own model name if you like. willy stores what you write as given; the user reviews it before sending. Retrying the same call is safe: it answers unchanged. Advice: subject about 120 characters, LinkedIn connection note within 300; say where you found the person; plain voice. Example: { "items": [{ "leadId": "acme.example", "serviceSlug": "pentest", "roleKind": "technical", "channels": { "email": { "subject": "…", "body": "…" } } }] }.',
   annotations: {
     readOnlyHint: false,
     destructiveHint: false,

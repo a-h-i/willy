@@ -10,8 +10,7 @@ export const LEAD_KEYS = {
     ["leads", "summary", q, since, filter] as const,
 };
 
-/** The service slugs and source ids that narrow Ready; empty means all. */
+/** The source ids that narrow Ready; empty means all. */
 export interface ReadyFilter {
-  services: string[];
   sources: string[];
 }

@@ -1,37 +1,11 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import {
-  type Candidate,
-  type CandidateFacts,
-  DEFAULT_FILTERS,
-  type ManualBatchResult,
-  type SourceView,
-} from "@willy/shared";
-import { silentLogger } from "@willy/shared/log";
+import { DEFAULT_FILTERS, type ManualBatchResult, type SourceView } from "@willy/shared";
 import { and, eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
-import {
-  companies,
-  companySources,
-  jobs,
-  leads,
-  reevaluations,
-  sourceRuns,
-  sources,
-} from "../src/db/schema";
-import { enqueue } from "../src/jobs/queue";
+import { companies, companySources, jobs, leads, sourceRuns, sources } from "../src/db/schema";
 import { addManualBatch, addManualCompany } from "../src/sources/manual";
 import { seedSources } from "../src/sources/seed";
-import { sourceRunPayload } from "../src/sources/tenders";
-import { createWorkerToken } from "../src/workers/tokens";
-import {
-  captureRefresh,
-  claimFor,
-  completeJob,
-  heldTransaction,
-  lockWaits,
-  TEST_USER,
-  testApp,
-} from "./helpers";
+import { captureRefresh, heldTransaction, lockWaits, TEST_USER, testApp } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
@@ -53,17 +27,6 @@ const send = (method: string, path: string, body?: unknown) =>
   });
 const add = (domain: string, id = manualId) => send("POST", `/sources/${id}/companies`, { domain });
 
-function cand(domain: string, facts: CandidateFacts = {}): Candidate {
-  return {
-    name: "Acme Tools",
-    url: null,
-    domain,
-    sourceUrl: `https://list.example/${domain}`,
-    facts,
-    tenders: [],
-  };
-}
-
 async function createListSource(filters = DEFAULT_FILTERS) {
   const [row] = await db
     .insert(sources)
@@ -83,15 +46,30 @@ async function createListSource(filters = DEFAULT_FILTERS) {
   return row;
 }
 
-/** Runs the source with these candidates through the source_run applier at `LIST_RUN_AT`. */
-async function runList(source: typeof sources.$inferSelect, candidates: Candidate[]) {
-  const workerId = (await createWorkerToken(db, "w1")).id;
-  await enqueue(db, "source_run", sourceRunPayload(source, LIST_RUN_AT), { now: LIST_RUN_AT });
-  const [job] = await claimFor(db, workerId, ["net", "job:source_run"], 1, 60, {
-    now: LIST_RUN_AT,
-  });
-  if (!job) throw new Error("source run not claimed");
-  expect(await completeJob(db, job, { candidates }, { now: LIST_RUN_AT })).toBe("ok");
+/** Records that a run of the source at `LIST_RUN_AT` found these domains. */
+async function runList(source: typeof sources.$inferSelect, domains: string[]) {
+  const [run] = await db
+    .insert(sourceRuns)
+    .values({ sourceId: source.id, jobId: null, startedAt: LIST_RUN_AT, found: domains.length })
+    .returning({ id: sourceRuns.id });
+  for (const domain of domains) {
+    const [company] = await db
+      .insert(companies)
+      .values({
+        domain,
+        name: domain,
+        firstSeenAt: LIST_RUN_AT,
+        lastSeenAt: LIST_RUN_AT,
+        sourceRunId: run?.id,
+      })
+      .returning({ id: companies.id });
+    await db.insert(companySources).values({
+      companyId: company?.id as string,
+      sourceId: source.id,
+      facts: {},
+      sourceUrl: `https://list.example/${domain}`,
+    });
+  }
 }
 
 async function companyOf(domain: string) {
@@ -114,7 +92,7 @@ beforeEach(async () => {
 });
 
 describe("adding a company to the Manual source", () => {
-  test("an add creates the company with its lead, link and enrichment", async () => {
+  test("an add creates the company with its lead and link, and queues no job", async () => {
     const res = await add("https://www.acme-tools.io/x");
     expect(res.status).toBe(201);
     const { companyId, runId } = (await res.json()) as { companyId: string; runId: string };
@@ -124,14 +102,7 @@ describe("adding a company to the Manual source", () => {
     expect((await manualLinks()).map((l) => l.companyId)).toEqual([companyId]);
     const [lead] = await db.select().from(leads).where(eq(leads.companyId, companyId));
     expect(lead?.status).toBe("new");
-    const queued = await db
-      .select({ key: jobs.idempotencyKey })
-      .from(jobs)
-      .where(eq(jobs.status, "queued"));
-    expect(queued.map((j) => j.key).sort()).toEqual([
-      `flow:enrich_dns:${DOMAIN}`,
-      `flow:enrich_http:${DOMAIN}`,
-    ]);
+    expect(await db.select().from(jobs)).toEqual([]);
   });
 
   test("an add skips every intake filter", async () => {
@@ -143,7 +114,7 @@ describe("adding a company to the Manual source", () => {
   });
 
   test("a known domain is refused with where and when it was found", async () => {
-    await runList(await createListSource(), [cand(DOMAIN)]);
+    await runList(await createListSource(), [DOMAIN]);
     const known = await companyOf(DOMAIN);
 
     const res = await add(`https://${DOMAIN}/about`);
@@ -165,7 +136,7 @@ describe("adding a company to the Manual source", () => {
 
   test("a known domain whose first source is deleted says only when", async () => {
     const list = await createListSource();
-    await runList(list, [cand(DOMAIN)]);
+    await runList(list, [DOMAIN]);
     expect((await send("DELETE", `/sources/${list.id}`)).status).toBe(204);
 
     const res = await add(DOMAIN);
@@ -186,18 +157,6 @@ describe("adding a company to the Manual source", () => {
     expect(await db.select().from(companies)).toEqual([]);
   });
 
-  test("a domain another source dropped by its filters can be added", async () => {
-    await runList(await createListSource({ ...DEFAULT_FILTERS, maxTeamSize: 10 }), [
-      cand(DOMAIN, { teamSize: 500 }),
-    ]);
-    const [run] = await db.select().from(sourceRuns);
-    expect(run?.dropReasons).toEqual({ team_too_large: 1 });
-
-    expect((await add(DOMAIN)).status).toBe(201);
-    const company = await companyOf(DOMAIN);
-    expect((await manualLinks()).map((l) => l.companyId)).toEqual([company?.id ?? ""]);
-  });
-
   test("a list run inserting the same domain mid-add refuses the add and leaves no Manual link", async () => {
     const list = await createListSource();
     const held = await heldTransaction(db, async (tx) => {
@@ -214,7 +173,7 @@ describe("adding a company to the Manual source", () => {
       });
     });
 
-    const adding = addManualCompany(db, manualId, DOMAIN, userId, NOW, silentLogger);
+    const adding = addManualCompany(db, manualId, DOMAIN, userId, NOW);
     await lockWaits(db, 1, adding);
     held.release();
     await held.done;
@@ -225,11 +184,6 @@ describe("adding a company to the Manual source", () => {
     expect(result.issue.message).toBe(`Already found by ${LIST_NAME} on 2026-11-02.`);
     expect(await manualLinks()).toEqual([]);
     const company = await companyOf(DOMAIN);
-    const marks = await db
-      .select({ requested: reevaluations.requested })
-      .from(reevaluations)
-      .where(eq(reevaluations.companyId, company?.id ?? ""));
-    expect(marks).toEqual([]);
     expect(company?.lastSeenAt).toEqual(LIST_RUN_AT);
     const [manualRun] = await db.select().from(sourceRuns).where(eq(sourceRuns.id, result.runId));
     expect(manualRun).toMatchObject({ created: 0, dropped: 1, dropReasons: { exists: 1 } });
@@ -237,8 +191,8 @@ describe("adding a company to the Manual source", () => {
 
   test("two adds of one domain create one company and refuse the other", async () => {
     const results = await Promise.all([
-      addManualCompany(db, manualId, DOMAIN, userId, NOW, silentLogger),
-      addManualCompany(db, manualId, DOMAIN, userId, NOW, silentLogger),
+      addManualCompany(db, manualId, DOMAIN, userId, NOW),
+      addManualCompany(db, manualId, DOMAIN, userId, NOW),
     ]);
     const outcomes = results.map((r) =>
       typeof r === "string" ? r : r.added ? "added" : r.issue.code,
@@ -259,14 +213,14 @@ describe("adding a company to the Manual source", () => {
   });
 
   test("the Manual source lists its adds, newest first, with who and the outcome", async () => {
-    await runList(await createListSource(), [cand("known-co.io")]);
+    await runList(await createListSource(), ["known-co.io"]);
     await send("PUT", "/settings/blocklist", { domains: ["blocked-co.io"] });
     for (const [domain, at] of [
       [DOMAIN, "2026-12-01T10:00:00.000Z"],
       ["known-co.io", "2026-12-01T10:01:00.000Z"],
       ["blocked-co.io", "2026-12-01T10:02:00.000Z"],
     ] as const) {
-      await addManualCompany(db, manualId, domain, userId, new Date(at), silentLogger);
+      await addManualCompany(db, manualId, domain, userId, new Date(at));
     }
 
     const all = (await (await send("GET", "/sources")).json()) as SourceView[];
@@ -300,7 +254,7 @@ const addMany = (entries: string[], id = manualId) =>
 describe("adding many companies to the Manual source at once", () => {
   test("each entry gets its own outcome and one bad entry never fails the rest", async () => {
     const list = await createListSource();
-    await runList(list, [cand("known-co.io")]);
+    await runList(list, ["known-co.io"]);
     const known = await companyOf("known-co.io");
     await send("PUT", "/settings/blocklist", { domains: ["blocked-co.io"] });
 
@@ -361,7 +315,7 @@ describe("adding many companies to the Manual source at once", () => {
     );
   });
 
-  test("the batch's adds are recent adds with who made them, and each queues normal-priority enrichment", async () => {
+  test("the batch's adds are recent adds with who made them", async () => {
     await send("PUT", "/settings/blocklist", { domains: ["blocked-co.io"] });
     expect((await addMany([DOMAIN, "beta-co.dev", "blocked-co.io", "nope"])).status).toBe(200);
 
@@ -387,12 +341,6 @@ describe("adding many companies to the Manual source at once", () => {
       { domain: "beta-co.dev", found: 1, created: 1 },
       { domain: "blocked-co.io", found: 1, created: 0 },
     ]);
-    const queued = await db
-      .select({ key: jobs.idempotencyKey, priority: jobs.priority })
-      .from(jobs)
-      .where(eq(jobs.status, "queued"));
-    expect(queued.filter((j) => j.key?.startsWith("flow:enrich_dns:"))).toHaveLength(2);
-    expect(queued.every((j) => j.priority === 0)).toBe(true);
   });
 
   test("a domain inserted by another writer mid-batch is reported as known", async () => {
@@ -411,7 +359,7 @@ describe("adding many companies to the Manual source at once", () => {
       });
     });
 
-    const adding = addManualBatch(db, manualId, [DOMAIN, "beta-co.dev"], userId, NOW, silentLogger);
+    const adding = addManualBatch(db, manualId, [DOMAIN, "beta-co.dev"], userId, NOW);
     await lockWaits(db, 1, adding);
     held.release();
     await held.done;

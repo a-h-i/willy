@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { ContactRoleSchema, type LeadCardPage } from "@willy/shared";
-import { eq, inArray } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { hideContact } from "../src/contacts/save";
 import type { Db } from "../src/db/client";
 import {
@@ -10,7 +10,6 @@ import {
   drafts,
   leadEntries,
   leads,
-  ruleResults,
   services,
   sessions,
   userTokens,
@@ -18,50 +17,23 @@ import {
 import { createEntry } from "../src/entries/write";
 import { captureLogs, TEST_USER, testApp } from "./helpers";
 import { seedSource } from "./insights-fixtures";
-import { seedOrdinaryLead, seedSignals } from "./mcp-helpers";
+import { seedOrdinaryLead } from "./mcp-helpers";
 import { readWorkbook } from "./xlsx-read";
 
 const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-const KEYWORDS = ["kubernetesish", "terraformish"];
-const LANGUAGES = ["Elixirish", "OCamlish"];
 
 /** The plan's column tables, every sheet after About in workbook order. */
 const LEAD = ["lead_id", "lead_name"];
 const HEADERS: Record<string, string[]> = {
   About: ["section", "sheet", "name", "value"],
-  Offer: [
-    "service_slug",
-    "service_name",
-    "state",
-    "pitch",
-    "price_notes",
-    "priority_weight",
-    "rule_threshold",
-    "rule_id",
-    "rule_label",
-    "rule_kind",
-    "rule_expression",
-    "rule_test_op",
-    "rule_test_count",
-    "rule_points",
-    "rule_disqualifies",
-    "rule_rank",
-  ],
+  Offer: ["service_slug", "service_name", "state", "pitch", "price_notes", "priority_weight"],
   "Offer terms": ["service_slug", "term", "text"],
   Leads: [
     ...LEAD,
-    "rank",
     "domain",
-    "country",
-    "team_size",
     "status",
     "ready_since",
     "last_activity_at",
-    "score",
-    "top_service_slug",
-    "top_service_name",
-    "top_fit_score",
-    "why",
     "first_source",
     "other_sources",
     "probably_cold",
@@ -69,74 +41,7 @@ const HEADERS: Record<string, string[]> = {
     "lead_link",
   ],
   Pitched: [...LEAD, "service_name"],
-  Breakdown: [...LEAD, "factor", "value", "reason"],
-  Industries: [...LEAD, "industry_key", "industry_label", "score"],
-  Research: [...LEAD, "researched_at", "model", "brief", "source_count"],
-  Traits: [...LEAD, "trait", "value", "reason", "sources"],
   Sources: [...LEAD, "source_name", "source_url"],
-  Fits: [
-    ...LEAD,
-    "service_slug",
-    "service_name",
-    "rule_score",
-    "rule_threshold",
-    "rules_passed",
-    "rule_disqualified",
-    "fit_id",
-    "fit_score",
-    "adjusted_score",
-    "ranks",
-    "verdict",
-    "reason",
-    "citations_held",
-    "citations_total",
-    "model",
-    "prompt_version",
-    "fitted_at",
-  ],
-  Rules: [
-    ...LEAD,
-    "service_slug",
-    "rule_id",
-    "rule_label",
-    "matched",
-    "points",
-    "disqualifies",
-    "rank",
-    "detail",
-  ],
-  Evidence: [
-    ...LEAD,
-    "service_slug",
-    "part",
-    "sentence_no",
-    "sentence",
-    "citation",
-    "signal_key",
-    "url",
-    "date",
-    "excerpt",
-  ],
-  Facts: [...LEAD, "fact", "label", "value", "provider", "signal_key", "observed_at", "evidence"],
-  "Fact sources": [...LEAD, "fact", "signal_key", "url"],
-  Signals: [
-    ...LEAD,
-    "signal_key",
-    "type",
-    "label",
-    "value",
-    "strength",
-    "step",
-    "url",
-    "observed_at",
-    "evidence",
-    "flagged",
-    "cited",
-    "amount",
-    "currency",
-    "deadline",
-  ],
-  "Signal fields": [...LEAD, "signal_key", "step", "type", "field", "item_no", "value"],
   Contacts: [
     ...LEAD,
     "contact_id",
@@ -145,13 +50,11 @@ const HEADERS: Record<string, string[]> = {
     "role_kinds",
     "email",
     "known_personally",
-    "proposed_addressee",
     "url",
     "url_kind",
     "url_verified",
   ],
   "Contact URL sources": [...LEAD, "contact_id", "url", "source", "label", "seen_at"],
-  "Proposed addressees": [...LEAD, "contact_id", "contact_name", "role_kind", "service_slug"],
   Drafts: [
     ...LEAD,
     "draft_id",
@@ -163,8 +66,6 @@ const HEADERS: Record<string, string[]> = {
     "channel",
     "subject",
     "body",
-    "fit_id",
-    "fit_score",
     "model",
     "saved_at",
     "saved_by",
@@ -233,16 +134,7 @@ describe("GET /leads/ready/export", () => {
         sourceUrl: `https://${lead.domain}/`,
       });
     }
-
-    const [ord1] = await db
-      .select({ id: services.id })
-      .from(services)
-      .where(eq(services.slug, "ord-1"));
-    await db
-      .update(leads)
-      .set({ topServiceId: ord1?.id })
-      .where(inArray(leads.companyId, [three.companyId, four.companyId]));
-    const query = `?q=${encodeURIComponent(three.domain)}&services=ord-1&sources=${second}`;
+    const query = `?q=${encodeURIComponent(three.domain)}&sources=${second}`;
     const { res, book } = await exportOf(query);
 
     expect(res.headers.get("content-type")).toBe(XLSX);
@@ -260,7 +152,6 @@ describe("GET /leads/ready/export", () => {
     expect(meta(book, "exported_at")).toEqual([asOf]);
     expect(meta(book, "lead_count")).toEqual([String(exported.length)]);
     expect(meta(book, "filter_search")).toEqual([three.domain]);
-    expect(meta(book, "filter_service")).toEqual(["ord-1"]);
     expect(meta(book, "filter_source")).toEqual([second]);
   });
 
@@ -283,24 +174,6 @@ describe("GET /leads/ready/export", () => {
 
   test("no cell holds JSON or a list", async () => {
     const { companyId } = await seedOrdinaryLead(db);
-    await seedSignals(db, companyId, [
-      {
-        step: "jobs",
-        signal: {
-          type: "job_post",
-          url: "https://jobs.example/1",
-          value: { board: "lever", title: "SRE", location: "Berlin", keywords: KEYWORDS },
-        },
-      },
-      {
-        step: "github",
-        signal: {
-          type: "github_org",
-          url: "https://github.com/acme",
-          value: { login: "acme", publicRepos: 12, languages: LANGUAGES },
-        },
-      },
-    ]);
     await db
       .update(contacts)
       .set({ roleKinds: ["founder", "technical"] })
@@ -309,7 +182,7 @@ describe("GET /leads/ready/export", () => {
 
     expect(Object.fromEntries([...book].map(([name, rows]) => [name, rows[0]]))).toEqual(HEADERS);
     const roles = new Set<string>(ContactRoleSchema.options);
-    for (const [name, [header = [], ...rows]] of book) {
+    for (const [_name, [header = [], ...rows]] of book) {
       for (const row of rows) {
         for (const [i, cell] of row.entries()) {
           let parsed: unknown = null;
@@ -319,16 +192,11 @@ describe("GET /leads/ready/export", () => {
           expect(typeof parsed === "object" && parsed !== null).toBe(false);
           expect(cell).not.toMatch(/\[[^\]]*,[^\]]*\]/);
           expect(cell).not.toMatch(/ · .* · /);
-          const fieldValue = name === "Signal fields" && header[i] === "value";
-          if (!fieldValue)
-            for (const word of [...KEYWORDS, ...LANGUAGES]) expect(cell).not.toContain(word);
           if (header[i] === "role_kinds" && cell !== "")
             for (const role of cell.split(", ")) expect(roles.has(role)).toBe(true);
         }
       }
     }
-    const fields = rowsOf(book, "Signal fields").map((r) => r.value);
-    for (const word of [...KEYWORDS, ...LANGUAGES]) expect(fields).toContain(word);
     expect(rowsOf(book, "Contacts").some((r) => r.role_kinds === "founder, technical")).toBe(true);
   });
 
@@ -438,51 +306,11 @@ describe("GET /leads/ready/export", () => {
         ],
       })
       .where(eq(contacts.id, visible?.id as string));
-    await seedSignals(db, companyId, [
-      {
-        step: "dns",
-        signal: {
-          type: "hosting",
-          url: "https://a.example",
-          value: { provider: "aws", host: "acme.example" },
-        },
-      },
-      {
-        step: "http",
-        signal: {
-          type: "hosting",
-          url: "https://b.example",
-          value: { provider: "aws", host: "acme.example" },
-        },
-      },
-      {
-        step: "facts",
-        signal: {
-          type: "team_size",
-          url: "https://site.example/team",
-          value: { count: 40, provider: "site", sources: ["https://site.example/team"] },
-        },
-      },
-    ]);
     await hideContact(db, hidden, { userId: setup.user.id, via: "web" }, new Date());
     await db
       .update(services)
       .set({ targetSignals: ["Runs Kubernetes"] })
       .where(eq(services.slug, "ord-1"));
-    await db
-      .update(ruleResults)
-      .set({
-        misses: [
-          {
-            ruleId: "r1",
-            label: "Uses Rails",
-            points: 20,
-            disqualify: false,
-            reason: { kind: "none" },
-          },
-        ],
-      })
-      .where(eq(ruleResults.companyId, companyId));
     const { book } = await exportOf();
 
     const values = (sheet: string, column: string) =>
@@ -510,29 +338,11 @@ describe("GET /leads/ready/export", () => {
           lead_name: row.lead_name,
         });
     }
-    for (const child of ["Contact URL sources", "Proposed addressees"])
-      joins(child, "contact_id", "Contacts");
+    joins("Contact URL sources", "contact_id", "Contacts");
     joins("Drafts", "addressee_id", "Contacts", "contact_id");
     joins("Attachments", "note_id", "Notes");
-    for (const child of ["Signal fields", "Fact sources", "Facts", "Evidence"])
-      joins(child, "signal_key", "Signals");
-    for (const child of [
-      "Offer terms",
-      "Fits",
-      "Rules",
-      "Evidence",
-      "Drafts",
-      "Proposed addressees",
-    ])
-      joins(child, "service_slug", "Offer");
+    for (const child of ["Offer terms", "Drafts"]) joins(child, "service_slug", "Offer");
     joins("Draft outdated reasons", "draft_id", "Drafts");
-    const signalOf = (r: Record<string, string>) => `${r.signal_key} ${r.step}`;
-    const signals = new Set(rowsOf(book, "Signals").map(signalOf));
-    const fields = rowsOf(book, "Signal fields");
-    for (const row of fields) expect(signals.has(signalOf(row))).toBe(true);
-    expect(
-      fields.filter((r) => r.signal_key === "hosting:aws|acme.example").map((r) => r.step),
-    ).toEqual(expect.arrayContaining(["dns", "http"]));
 
     const hiddenDrafts = rowsOf(book, "Drafts").filter((r) => r.draft_id === drafted?.id);
     expect(hiddenDrafts.length).toBeGreaterThan(0);
@@ -556,8 +366,8 @@ describe("GET /leads/ready/export", () => {
   });
 
   test("a bad filter is refused", async () => {
-    const slugs = Array.from({ length: 51 }, (_, i) => `svc-${i}`).join(",");
-    const res = await setup.app.request(`/leads/ready/export?services=${slugs}`);
+    const ids = Array.from({ length: 51 }, () => crypto.randomUUID()).join(",");
+    const res = await setup.app.request(`/leads/ready/export?sources=${ids}`);
     expect(res.status).toBe(400);
     expect(((await res.json()) as { error: string }).error).toBe("invalid_request");
   });

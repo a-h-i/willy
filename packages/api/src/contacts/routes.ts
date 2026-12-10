@@ -118,7 +118,7 @@ const stateRoute = <P extends string>(path: P) =>
 export function contactRoutes(db: Db, now: () => Date = () => new Date()) {
   return newRouter<SessionEnv>()
     .openapi(listRoute, async (c) => {
-      const view = await listContacts(db, c.req.valid("param").companyId, now());
+      const view = await listContacts(db, c.req.valid("param").companyId);
       return view ? c.json(view, 200) : c.json({ error: "not_found" }, 404);
     })
 

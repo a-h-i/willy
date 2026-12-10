@@ -1,1 +1,0 @@
-ALTER TABLE "leads" ALTER COLUMN "status_at" DROP DEFAULT;

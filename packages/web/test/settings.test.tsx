@@ -1,15 +1,9 @@
 import { afterEach, describe, expect, mock, test } from "bun:test";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { routeTree } from "../src/router";
 import { renderWithClient, reply, signedIn } from "./helpers";
-
-const RANKING = {
-  regions: { europe: 1, us_canada: 1, remote: 1, other: 1, unknown: 1 },
-  teamSize: { "1-10": 1, "11-50": 1, "51-200": 1, "201+": 1, unknown: 1 },
-  qualifyCutoff: 50,
-};
 
 function fakeClient() {
   return {
@@ -20,30 +14,11 @@ function fakeClient() {
     services: { $get: mock(async () => reply(200, [])) },
     settings: {
       blocklist: { $get: mock(async () => reply(200, { domains: [] })) },
-      ranking: { $get: mock(async () => reply(200, RANKING)) },
-      llm: {
-        $get: mock(async () =>
-          reply(200, {
-            fit: { provider: "ollama", model: "qwen3:32b", fragment: "" },
-            facts: { provider: "ollama", model: "qwen3:32b" },
-          }),
-        ),
-        status: {
-          $get: mock(async () =>
-            reply(200, { fit: { model: "qwen3:32b", queuedFits: 0, offeredBy: 1 } }),
-          ),
-        },
-      },
       leads: {
-        $get: mock(async () =>
-          reply(200, { probablyColdDays: 21, postSearch: false, postRetentionDays: 365 }),
-        ),
-        $put: mock(async () =>
-          reply(200, { probablyColdDays: 30, postSearch: false, postRetentionDays: 365 }),
-        ),
+        $get: mock(async () => reply(200, { probablyColdDays: 21 })),
+        $put: mock(async () => reply(200, { probablyColdDays: 30 })),
       },
     },
-    signals: { "flag-counts": { $get: mock(async () => reply(200, {})) } },
   };
 }
 
@@ -109,9 +84,9 @@ describe("settings", () => {
     const { router } = renderAt("/settings?section=sources");
     const user = userEvent.setup();
 
-    await user.click(await screen.findByRole("tab", { name: "Ranking and LLM" }));
-    await waitFor(() => expect(router.state.location.search).toEqual({ section: "ranking" }));
-    expect(await screen.findByRole("heading", { name: "Ranking weights" })).toBeTruthy();
+    await user.click(await screen.findByRole("tab", { name: "Leads" }));
+    await waitFor(() => expect(router.state.location.search).toEqual({ section: "leads" }));
+    expect(await screen.findByRole("heading", { name: "Leads" })).toBeTruthy();
 
     await user.click(screen.getByRole("tab", { name: "Worker tokens" }));
     await waitFor(() => expect(router.state.location.search).toEqual({ section: "workers" }));
@@ -148,19 +123,10 @@ describe("settings", () => {
     });
     await section.load();
     expect(section.state.matches.at(-1)?.search).toEqual({ section: undefined });
-
-    const cite = createRouter({
-      routeTree,
-      history: createMemoryHistory({
-        initialEntries: ["/leads/6f1c2b0e-1d6a-4a7e-9a55-0d0c2f4b8a11?cite=1"],
-      }),
-    });
-    await cite.load();
-    expect(cite.state.matches.at(-1)?.search).toEqual({ cite: undefined });
   });
 
   test("the probably-cold field shows the saved days, saves a new value, and refuses 0 without calling the API", async () => {
-    const { fake } = renderAt("/settings?section=ranking");
+    const { fake } = renderAt("/settings?section=leads");
     const user = userEvent.setup();
 
     const days = (await screen.findByLabelText(
@@ -180,9 +146,39 @@ describe("settings", () => {
     await user.click(save);
     await waitFor(() => expect(fake.settings.leads.$put).toHaveBeenCalledTimes(1));
     expect(fake.settings.leads.$put).toHaveBeenCalledWith({
-      json: { probablyColdDays: 30, postSearch: false, postRetentionDays: 365 },
+      json: { probablyColdDays: 30 },
     });
     expect(await screen.findByText("Leads saved")).toBeTruthy();
     await waitFor(() => expect(days.getAttribute("aria-invalid")).toBeNull());
+  });
+
+  test("switching tabs with an unsaved probably-cold edit asks first, and Stay keeps the value", async () => {
+    renderAt("/settings?section=leads");
+    const user = userEvent.setup();
+
+    const days = (await screen.findByLabelText(
+      "Flag as probably cold after (days)",
+    )) as HTMLInputElement;
+    await waitFor(() => expect(days.value).toBe("21"));
+    await user.type(days, "5");
+    await user.click(screen.getByRole("tab", { name: "Worker tokens" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    await user.click(within(dialog).getByRole("button", { name: "Stay" }));
+    expect(
+      (screen.getByLabelText("Flag as probably cold after (days)") as HTMLInputElement).value,
+    ).toBe("215");
+  });
+
+  test("a failed probably-cold save shows a form error", async () => {
+    const fake = fakeClient();
+    fake.settings.leads.$put = mock(async () => reply(500, {}));
+    renderAt("/settings?section=leads", fake);
+    const user = userEvent.setup();
+
+    await screen.findByLabelText("Flag as probably cold after (days)");
+    await user.click(screen.getByRole("button", { name: "Save leads" }));
+
+    expect(await screen.findByText("Could not save the lead settings.")).toBeTruthy();
   });
 });

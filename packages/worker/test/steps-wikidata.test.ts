@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { JOBS } from "@willy/shared";
 import { createCooldowns } from "../src/cooldowns";
+import { STEPS } from "../src/plugins/step-schemas";
 import { QuotaExhausted } from "../src/quota";
 import { wikidataLookup } from "../src/steps/wikidata";
 import empty from "./fixtures/providers/wikidata-empty.json";
@@ -57,7 +57,7 @@ describe("wikidataLookup", () => {
         ],
       },
     });
-    expect(JOBS.wikidata_lookup.result.parse(result)).toEqual(result);
+    expect(STEPS.wikidata_lookup.result.parse(result)).toEqual(result);
     const [call] = calls;
     const url = new URL(call?.url ?? "");
     expect(url.origin + url.pathname).toBe("https://query.wikidata.org/sparql");
@@ -184,7 +184,7 @@ describe("wikidataLookup", () => {
       "industrie 6",
       "industrie 7",
     ]);
-    expect(JOBS.wikidata_lookup.result.parse(result)).toEqual(result);
+    expect(STEPS.wikidata_lookup.result.parse(result)).toEqual(result);
     const query = new URL(calls[0]?.url ?? "").searchParams.get("query") ?? "";
     expect(query).toContain("wdt:P452");
     for (const lang of ["en", "ro", "el", "ar"]) expect(query).toContain(`"${lang}"`);

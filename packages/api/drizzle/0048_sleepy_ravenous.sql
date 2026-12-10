@@ -1,1 +1,0 @@
-ALTER TABLE "sources" ADD COLUMN "cursor_at" timestamp (3) with time zone;

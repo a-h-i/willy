@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import type { CompanyList } from "@willy/shared";
 import { DEFAULT_FILTERS } from "@willy/shared";
-import { eq, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import { companyDetail } from "../src/companies/detail";
 import type { Db } from "../src/db/client";
-import { companies, companyPages, companySources, jobs, signals, sources } from "../src/db/schema";
+import { companies, companySources, sources } from "../src/db/schema";
 import { encodeCursor } from "../src/pagination";
 import { testApp } from "./helpers";
 
@@ -34,52 +34,29 @@ async function addSource(name: string) {
   return row;
 }
 
-const signal = (
-  companyId: string,
-  step: "dns" | "http" | "github",
-  type: "mx_provider" | "cdn",
-) => ({
-  companyId,
-  step,
-  type,
-  value: type === "cdn" ? { provider: "Cloudflare" } : { provider: "Google" },
-  url: "https://example.com",
-  strength: "weak" as const,
-  observedAt: NOW,
-});
-
 beforeEach(async () => {
   ({ app, db } = await testApp({ now: () => NOW }));
 });
 
 describe("company routes", () => {
-  test("companies list filters by signal type and paginates", async () => {
+  test("companies list filters by source and q, and paginates", async () => {
     const day = (n: number) => new Date(NOW.getTime() - n * 86_400_000);
     const a = await addCompany("a.com", "Alpha", day(1));
     const b = await addCompany("b.com", "Beta_100%", day(2));
-    const c = await addCompany("c.com", "Gamma", day(3));
+    await addCompany("c.com", "Gamma", day(3));
     const src = await addSource("YC");
     await db
       .insert(companySources)
       .values({ companyId: a.id, sourceId: src.id, facts: {}, sourceUrl: "u" });
-    await db
-      .insert(signals)
-      .values([
-        signal(a.id, "dns", "mx_provider"),
-        signal(a.id, "http", "cdn"),
-        signal(c.id, "http", "cdn"),
-      ]);
 
     const first = await get<CompanyList>("/companies?limit=2");
     expect(first.items.map((i) => i.domain)).toEqual(["a.com", "b.com"]);
-    expect(first.items[0]).toMatchObject({ sources: ["YC"], signalCount: 2, lastEnrichedAt: null });
+    expect(first.items[0]).toMatchObject({ sources: ["YC"] });
     expect(first.nextCursor).not.toBeNull();
     const second = await get<CompanyList>(`/companies?limit=2&cursor=${first.nextCursor}`);
     expect(second.items.map((i) => i.domain)).toEqual(["c.com"]);
     expect(second.nextCursor).toBeNull();
 
-    const byType = await get<CompanyList>("/companies?signalType=cdn");
-    expect(byType.items.map((i) => i.domain)).toEqual(["a.com", "c.com"]);
     const bySource = await get<CompanyList>(`/companies?source=${src.id}`);
     expect(bySource.items.map((i) => i.id)).toEqual([a.id]);
     expect((await get<CompanyList>("/companies?q=BETA")).items.map((i) => i.id)).toEqual([b.id]);
@@ -178,7 +155,7 @@ describe("company routes", () => {
     expect(detail?.sources.map((s) => s.name)).toEqual(["Zeta", "Alpha"]);
   });
 
-  test("companyDetail groups signals by step", async () => {
+  test("companyDetail lists its sources and is undefined for an unknown id", async () => {
     const co = await addCompany("a.com", "Alpha", NOW);
     const src = await addSource("YC");
     await db.insert(companySources).values({
@@ -187,93 +164,11 @@ describe("company routes", () => {
       facts: { batch: "W26" },
       sourceUrl: "https://yc/a",
     });
-    await db
-      .insert(signals)
-      .values([
-        signal(co.id, "github", "cdn"),
-        signal(co.id, "http", "cdn"),
-        signal(co.id, "dns", "mx_provider"),
-      ]);
-    await db.insert(companyPages).values({
-      companyId: co.id,
-      url: "https://a.com/",
-      kind: "home",
-      text: "hello",
-      fetchedAt: NOW,
-    });
     const detail = await companyDetail(db, co.id);
     if (!detail) throw new Error("expected the company");
-    expect(detail.signals.map((g) => g.step)).toEqual(["dns", "http", "github"]);
-    expect(detail.signals[0]?.signals[0]).toMatchObject({
-      type: "mx_provider",
-      step: "dns",
-      strength: "weak",
-    });
     expect(detail.sources).toEqual([
       { name: "YC", sourceUrl: "https://yc/a", facts: { batch: "W26" } },
     ]);
-    expect(detail.pages).toEqual([
-      { url: "https://a.com/", kind: "home", fetchedAt: NOW.toISOString(), chars: 5 },
-    ]);
     expect(await companyDetail(db, "0197a0b2-0000-7000-8000-000000000000")).toBeUndefined();
-  });
-
-  test("the company view marks search pages", async () => {
-    const co = await addCompany("a.com", "Alpha", NOW);
-    await db.insert(companyPages).values([
-      {
-        companyId: co.id,
-        url: "https://directory.example/alpha",
-        kind: "search",
-        source: "search",
-        purpose: "company",
-        title: "Alpha on the directory",
-        snippet: "Alpha has 12 staff.",
-        text: "Alpha, 12 staff",
-        score: 0.4,
-        fetchedAt: NOW,
-      },
-      { companyId: co.id, url: "https://a.com/", kind: "home", text: "hello", fetchedAt: NOW },
-    ]);
-
-    const detail = await companyDetail(db, co.id);
-
-    expect(detail?.pages).toEqual([
-      { url: "https://a.com/", kind: "home", fetchedAt: NOW.toISOString(), chars: 5 },
-      {
-        url: "https://directory.example/alpha",
-        kind: "search",
-        fetchedAt: NOW.toISOString(),
-        chars: 15,
-      },
-    ]);
-  });
-
-  test("re-enrich queues dns and http as the company's enrich steps", async () => {
-    const co = await addCompany("a.com", "Alpha", NOW);
-    const res = await app.request(`/companies/${co.id}/enrich`, { method: "POST" });
-    expect(res.status).toBe(202);
-    const queued = await db
-      .select({
-        type: jobs.type,
-        node: jobs.flowNode,
-        companyId: jobs.companyId,
-        key: jobs.idempotencyKey,
-      })
-      .from(jobs)
-      .orderBy(jobs.type);
-    expect(queued).toEqual([
-      { type: "enrich_dns", node: "enrich_dns", companyId: co.id, key: "flow:enrich_dns:a.com" },
-      { type: "enrich_http", node: "enrich_http", companyId: co.id, key: "flow:enrich_http:a.com" },
-    ]);
-    const [row] = await db.select().from(companies).where(eq(companies.id, co.id));
-    expect(row?.enrichRequestedAt?.toISOString()).toBe(NOW.toISOString());
-    expect(
-      (
-        await app.request("/companies/0197a0b2-0000-7000-8000-000000000000/enrich", {
-          method: "POST",
-        })
-      ).status,
-    ).toBe(404);
   });
 });

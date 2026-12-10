@@ -103,9 +103,7 @@ function MoveForm({
   const services = useServices(asksServices);
   const preselected =
     to === "contacted"
-      ? lead.topService
-        ? [lead.topService.slug]
-        : []
+      ? []
       : (services.data ?? []).filter((s) => lead.pitched.includes(s.name)).map((s) => s.slug);
   const selected = picked ?? preselected;
   const issue = asksServices ? transitionIssue(lead.status, to, selected) : null;

@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type Capability, defineJob, JOBS } from "@willy/shared";
-import { z } from "zod";
+import type { Capability } from "@willy/shared";
 import {
   LANE_DEFAULTS,
   LOCAL_LLM_PROVIDERS,
@@ -8,7 +7,6 @@ import {
   laneOf,
   parseLaneLimits,
   planLanes,
-  spanningLanes,
   UNLIMITED,
 } from "../src/lanes";
 
@@ -85,54 +83,6 @@ describe("local providers", () => {
       expect(laneOf(`llm:${provider}:m` as Capability)).toBe("local_llm");
       expect(laneOf(`llm:${provider}` as Capability)).toBe("local_llm");
     }
-  });
-});
-
-describe("spanningLanes", () => {
-  test("every job definition requires capabilities of at most one non-deterministic lane", () => {
-    for (const job of Object.values(JOBS)) {
-      expect(spanningLanes(job.requires).size).toBeLessThanOrEqual(1);
-    }
-  });
-
-  test("wikidata_lookup names no non-deterministic lane", () => {
-    expect(spanningLanes(JOBS.wikidata_lookup.requires).size).toBe(0);
-  });
-
-  test("feed_fetch names no non-deterministic lane", () => {
-    expect(spanningLanes(JOBS.feed_fetch.requires).size).toBe(0);
-  });
-
-  test("hn_search names no non-deterministic lane", () => {
-    expect(spanningLanes(JOBS.hn_search.requires).size).toBe(0);
-  });
-
-  test("web_search names only the metered lane", () => {
-    expect([...spanningLanes(JOBS.web_search.requires)]).toEqual(["metered_api"]);
-  });
-
-  test("llm_extract requiring an ollama model names only the local lane", () => {
-    const requires: Capability[] = [...JOBS.llm_extract.requires, "llm:ollama:qwen3:32b"];
-    expect([...spanningLanes(requires)]).toEqual(["local_llm"]);
-    expect([...spanningLanes([...JOBS.llm_extract.requires, "llm:gemini"])]).toEqual([
-      "remote_llm",
-    ]);
-  });
-
-  test("a definition needing a model and a keyed API is flagged", () => {
-    const job = defineJob({
-      type: "x",
-      payload: z.object({}),
-      result: z.object({}),
-      requires: ["cred:github"],
-      llmTask: "qualify",
-    });
-    expect(spanningLanes(job.requires).size).toBe(2);
-    expect(spanningLanes(["llm:ollama:m", "llm:gemini:m"]).size).toBe(2);
-  });
-
-  test("an llm:<task> requirement counts as one llm class beside a lane", () => {
-    expect(spanningLanes(["llm:qualify", "llm:gemini:m"] as Capability[]).size).toBe(2);
   });
 });
 

@@ -1,10 +1,11 @@
-import { JOBS, type Signal } from "@willy/shared";
+import type { Signal } from "@willy/shared";
 import type { z } from "zod";
 import { probeWeakTls } from "../../net/tls-probe";
 import type { ToolCtx } from "../../tools/ctx";
 import { resolveHosts } from "../../tools/dnsx";
 import { type HttpxResult, httpx } from "../../tools/httpx";
 import { subfinder } from "../../tools/subfinder";
+import { STEPS } from "../step-schemas";
 import {
   APP_HOST_LABELS,
   answeringHost,
@@ -20,7 +21,7 @@ import {
 } from "./common";
 import { eolLookup, eolSignals } from "./eol";
 
-type Job = (typeof JOBS)["enrich_subdomains"];
+type Job = (typeof STEPS)["enrich_subdomains"];
 type Kind = Extract<Signal, { type: "subdomain" }>["value"]["kind"];
 
 const HOST_PATTERN = /^[a-z0-9_-]+(\.[a-z0-9_-]+)*$/;
@@ -154,7 +155,7 @@ export const enrichSubdomainsWith =
         ctx.signal,
       ),
     ]);
-    return JOBS.enrich_subdomains.result.parse({
+    return STEPS.enrich_subdomains.result.parse({
       signals: [...subdomains, ...hostings.values(), ...security.flat(), ...eol],
     });
   };

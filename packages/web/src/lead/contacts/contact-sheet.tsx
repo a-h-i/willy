@@ -40,16 +40,6 @@ export function ContactSheet({
           )}
         </p>
       )}
-      {contact.matchedProfiles.length > 0 && (
-        <ul className="m-0 flex list-none flex-wrap items-center gap-2 p-0">
-          <li className="text-caption opacity-75">Matches</li>
-          {contact.matchedProfiles.map((p) => (
-            <li key={p.id} className={CHIP}>
-              {p.name}
-            </li>
-          ))}
-        </ul>
-      )}
       <UrlList contact={contact} onChanged={onChanged} />
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant="pill" aria-label={`Edit ${contact.name}`} onClick={onEdit}>

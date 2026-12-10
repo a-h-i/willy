@@ -45,14 +45,13 @@ export const DraftViewSchema = z.object({
   author: z.object({ id: z.uuid(), name: z.string() }),
   via: z.string(),
   model: z.string().nullable(),
-  fit: z.object({ id: z.uuid(), score: z.number().int(), at: z.string() }).nullable(),
   createdAt: z.string(),
   supersededAt: z.string().nullable(),
   basedOnId: z.uuid().nullable(),
 });
 export type DraftView = z.infer<typeof DraftViewSchema>;
 
-/** One draft save for a slot (lead × role × service); without `contactId` the addressee is the current version's, else the proposed one. */
+/** One draft save for a slot (lead × role × service); without `contactId` the addressee is the current version's. */
 export const DraftSaveSchema = z.object({
   serviceSlug: z.string().min(1),
   roleKind: ContactRoleSchema,
@@ -76,8 +75,6 @@ export const DraftVersionsSchema = pageSchema(DraftViewSchema);
 export type DraftVersions = z.infer<typeof DraftVersionsSchema>;
 
 export const OutdatedReasonSchema = z.enum([
-  "newer_fit",
-  "fit_arrived",
   "who_we_are_changed",
   "profile_changed",
   "profile_removed",
@@ -96,7 +93,6 @@ export const SlotViewSchema = z.object({
     slug: z.string(),
     name: z.string(),
     fitScore: z.number().int().nullable(),
-    passing: z.boolean(),
   }),
   roleKind: ContactRoleSchema,
   addressee: z.object({ id: z.uuid(), name: z.string() }).nullable(),

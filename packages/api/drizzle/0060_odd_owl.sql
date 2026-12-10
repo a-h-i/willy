@@ -1,1 +1,0 @@
-ALTER TABLE "companies" ADD COLUMN "first_pass_at" timestamp with time zone;

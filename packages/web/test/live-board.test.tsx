@@ -26,19 +26,13 @@ const card = (n: number, overrides: Record<string, unknown> = {}) => ({
   name: `Loman ${n}`,
   domain: `loman${n}.example`,
   status: "ready",
-  statusReason: null,
   statusAt: at(-3600),
   lastActivityAt: at(-3600),
   prospect: true,
   probablyCold: false,
-  score: 80 - n,
-  topService: { slug: "devops", name: "DevOps", fitScore: 86 },
-  breakdown: [],
-  why: null,
   pitched: [],
   firstSource: null,
   otherSources: 0,
-  notResearched: false,
   latestEntry: null,
   ...overrides,
 });
@@ -56,7 +50,6 @@ const summary = {
   inTalks: 0,
   older: 0,
   fitting: 0,
-  rejections: { below_cutoff: 0, llm_disqualified: 0, no_service_passes: 0 },
   disqualified: 0,
   hidden: 0,
 };
@@ -97,8 +90,6 @@ function fakeBoard(lists: Lists) {
             disqualifiers: [],
             priorityWeight: 1,
             active: true,
-            rules: [],
-            llmThreshold: 25,
           },
         ]),
       ),
@@ -174,11 +165,11 @@ describe("live board", () => {
     expect(calls(fake.leads.ready.$get)).toBe(1);
   });
 
-  test("a card whose score moved it refetches Ready", async () => {
+  test("a card whose place in Ready moved refetches Ready", async () => {
     const fake = fakeBoard({ ready: [card(1), card(2)] });
     const { deliver } = renderBoard(fake);
     await screen.findByText("Loman 1");
-    await deliver({ cards: [card(1, { score: 10 })] });
+    await deliver({ cards: [card(1, { statusAt: at(5) })] });
     await waitFor(() => expect(calls(fake.leads.ready.$get)).toBe(2));
   });
 
@@ -200,10 +191,10 @@ describe("live board", () => {
     const fake = fakeBoard({ ready: [card(1), card(20)], nextCursor: "1" });
     const { deliver } = renderBoard(fake);
     await screen.findByText("Loman 1");
-    await deliver({ cards: [card(30, { score: 1 })] });
+    await deliver({ cards: [card(30, { statusAt: at(-7200) })] });
     await settle();
     expect(calls(fake.leads.ready.$get)).toBe(1);
-    await deliver({ cards: [card(31, { score: 70 })] });
+    await deliver({ cards: [card(31, { statusAt: at(-60) })] });
     await waitFor(() => expect(calls(fake.leads.ready.$get)).toBe(2));
   });
 
@@ -211,7 +202,7 @@ describe("live board", () => {
     const fake = fakeBoard({ ready: [card(1), card(20)] });
     const { deliver } = renderBoard(fake);
     await screen.findByText("Loman 1");
-    await deliver({ cards: [card(30, { score: 1 })] });
+    await deliver({ cards: [card(30, { statusAt: at(-7200) })] });
     await waitFor(() => expect(calls(fake.leads.ready.$get)).toBe(2));
   });
 
@@ -222,10 +213,10 @@ describe("live board", () => {
     await userEvent.type(screen.getByRole("searchbox", { name: "Search leads" }), "loman");
     await waitFor(() => expect(calls(fake.leads.ready.$get)).toBe(2));
     await screen.findByText("Loman 1");
-    await deliver({ cards: [card(30, { score: 1 })] });
+    await deliver({ cards: [card(30, { statusAt: at(-7200) })] });
     await settle();
     expect(calls(fake.leads.ready.$get)).toBe(2);
-    await deliver({ cards: [card(31, { score: 79 })] });
+    await deliver({ cards: [card(31, { statusAt: at(-60) })] });
     await waitFor(() => expect(calls(fake.leads.ready.$get)).toBe(3));
   });
 
@@ -311,7 +302,7 @@ describe("live board during a held move", () => {
     const row = screen.getByText("Loman 1").closest("article") as HTMLElement;
     await userEvent.click(within(row).getByRole("button", { name: "Mark contacted" }));
     const dialog = await screen.findByRole("dialog");
-    await within(dialog).findByRole("checkbox", { name: "DevOps" });
+    await userEvent.click(await within(dialog).findByRole("checkbox", { name: "DevOps" }));
     await userEvent.click(within(dialog).getByRole("button", { name: "Mark contacted" }));
     await deliver({ cards: [card(2, { name: "Loman First" })] }, at(10));
     await deliver({ cards: [card(2, { name: "Loman Second" })] }, at(11));

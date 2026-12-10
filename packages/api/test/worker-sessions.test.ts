@@ -4,7 +4,7 @@ import type { Db } from "../src/db/client";
 import { workerSessions, workers } from "../src/db/schema";
 import { closeSession, endSessionsOf, findSession, openSession } from "../src/workers/sessions";
 import { authenticateWorker, createWorkerToken } from "../src/workers/tokens";
-import { heldTransaction, IDENTIFY, lockWaits, QUALIFY_PROMPT, testApp } from "./helpers";
+import { heldTransaction, IDENTIFY, lockWaits, PROMPT, testApp } from "./helpers";
 
 const T = new Date("2026-06-01T12:00:00.000Z");
 const later = (ms: number) => new Date(T.getTime() + ms);
@@ -129,7 +129,7 @@ describe("POST /workers/session", () => {
       },
       "two prompts of one task": {
         ...IDENTIFY,
-        prompts: [QUALIFY_PROMPT, { ...QUALIFY_PROMPT, version: "qualify-v2" }],
+        prompts: [PROMPT, { ...PROMPT, version: "greet-v2" }],
       },
       "an instance holding a NUL": { ...IDENTIFY, instance: "box\u0000:1" },
       "501 capabilities": {
