@@ -241,6 +241,8 @@ The worker offers the source tools (see [Source pipelines](pipeline.md#source-pi
 | `enrich.jobs`, `enrich.status`, `facts.wikidata`, `posts.feeds`, `posts.hn` | nothing                                                |
 | `web.search` (no default pipeline uses it)                                  | `WILLY_TAVILY_API_TOKEN` or `WILLY_DEEPSEEK_API_TOKEN` |
 
+"Enrich and facts" finishes only when every one of its steps has, and GitHub and Posts start when it does. A worker without `subfinder` therefore holds each company's "Enrich and facts" run, and its subscribers, at `enrich.subdomains` until a worker that has it connects.
+
 ## End-of-life data
 
 For the products it detects, the worker calls `https://endoflife.date/api/v1/products/{product}` and caches each answer for 24 hours; a 429 pauses all such requests until its `Retry-After`. The data is MIT-licensed and credited to endoflife.date.
