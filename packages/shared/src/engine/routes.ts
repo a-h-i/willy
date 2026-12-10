@@ -30,3 +30,37 @@ export type PipelineDetail = z.infer<typeof PipelineDetailSchema>;
 /** A run started by a click. */
 export const StartRunRequestSchema = z.object({ entity: RunEntitySchema });
 export const StartedRunSchema = z.object({ runId: z.uuid() });
+
+const EntityTypeParamSchema = z.literal("company");
+
+/** The entity a timeline, view or evidence route is about. */
+export const EntityParamsSchema = z.object({ type: EntityTypeParamSchema, id: z.uuid() });
+
+export const RunStateViewSchema = z.enum(["queued", "waiting", "running", "done", "stopped"]);
+export type RunStateView = z.infer<typeof RunStateViewSchema>;
+
+/** One node of a run: its stored state, out ports, timings, error, evidence count and, while its job waits for a worker, why. */
+export const RunNodeViewSchema = z.object({
+  nodeId: z.string(),
+  state: z.enum(["pending", "queued", "done", "skipped", "failed"]),
+  ports: z.array(z.string()),
+  error: z.string().nullable(),
+  startedAt: z.iso.datetime().nullable(),
+  finishedAt: z.iso.datetime().nullable(),
+  evidenceCount: z.number().int(),
+  waitReason: z.string().nullable(),
+});
+export type RunNodeView = z.infer<typeof RunNodeViewSchema>;
+
+/** A run on the entity timeline; `queued` and `waiting` are read from its jobs, not stored. */
+export const RunViewSchema = z.object({
+  id: z.uuid(),
+  pipelineId: z.uuid(),
+  version: z.number().int(),
+  state: RunStateViewSchema,
+  reason: z.string().nullable(),
+  createdAt: z.iso.datetime(),
+  finishedAt: z.iso.datetime().nullable(),
+  nodes: z.array(RunNodeViewSchema),
+});
+export type RunView = z.infer<typeof RunViewSchema>;

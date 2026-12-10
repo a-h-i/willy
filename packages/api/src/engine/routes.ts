@@ -1,8 +1,10 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import {
+  EntityParamsSchema,
   type PipelineDoc,
   PipelineSummarySchema,
   pipelineDocSchemaFor,
+  RunViewSchema,
   PipelineDetailSchema as SharedPipelineDetailSchema,
   SavePipelineRequestSchema as SharedSavePipelineRequestSchema,
   StartedRunSchema,
@@ -15,6 +17,7 @@ import { ErrorSchema, invalidRequestResponse, newRouter, type SessionEnv } from 
 import { createPipeline, listPipelines, readPipeline, savePipeline } from "./pipelines";
 import { nodeTypes } from "./registry";
 import { startRun } from "./run";
+import { entityRuns } from "./timeline";
 
 // The graph's JSON config is recursive, which the OpenAPI generator cannot walk; it is documented as an object.
 const DocShape = z.custom<PipelineDoc>().openapi({ type: "object" });
@@ -88,6 +91,20 @@ const startRunRoute = createRoute({
   },
 });
 
+const timelineRoute = createRoute({
+  method: "get",
+  path: "/entities/{type}/{id}/runs",
+  request: { params: EntityParamsSchema },
+  responses: {
+    200: json("The entity's runs, newest first", z.array(RunViewSchema)),
+    400: invalidRequestResponse,
+    404: notFound,
+  },
+});
+
+const companyExists = async (db: Db, id: string) =>
+  (await db.select({ id: companies.id }).from(companies).where(eq(companies.id, id))).length > 0;
+
 /** Dashboard routes for pipelines, their versions and runs. */
 export function engineRoutes(db: Db, now: () => Date = () => new Date()) {
   const router = newRouter<SessionEnv>();
@@ -139,5 +156,11 @@ export function engineRoutes(db: Db, now: () => Date = () => new Date()) {
       }
       if (outcome.skipped === "active_run") return c.json({ error: "active_run" }, 409);
       return c.json({ error: "not_found" }, 404);
+    })
+
+    .openapi(timelineRoute, async (c) => {
+      const { type, id } = c.req.valid("param");
+      if (!(await companyExists(db, id))) return c.json({ error: "not_found" }, 404);
+      return c.json(await entityRuns(db, { type, id }, now()), 200);
     });
 }

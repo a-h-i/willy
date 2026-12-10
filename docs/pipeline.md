@@ -51,3 +51,5 @@ A pipeline is a graph of nodes joined by edges from an out port to an in port, s
 | `POST /pipelines/{id}/runs` `{ entity }` | Starts a run on a company: 201 `{ runId }`, 409 `active_run` while one is running on it, 404 for an unknown pipeline or company. |
 
 A save is refused with `{ error: "invalid_request", issues }`, each issue under `doc`, for an unknown node type, a bad node config (a branch condition that is not true or false), an edge to a missing node or port, a duplicate edge or node id, or a cycle.
+
+`GET /entities/company/{id}/runs` lists the company's runs, newest first, with each node's state, out ports, timings, error and evidence count. A running run reads `waiting` while a queued step's job needs a capability no live worker session offers (the node's `waitReason` names it), `queued` while all its jobs wait for a worker that is there, and `running` otherwise. 404 for an unknown company; any entity type but `company` is 400.

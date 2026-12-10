@@ -1,0 +1,90 @@
+import { beforeEach, describe, expect, test } from "bun:test";
+import type { EntityRef } from "@willy/shared/engine";
+import type { Db } from "../src/db/client";
+import { createWorkerToken } from "../src/workers/tokens";
+import { edge, findingResult, insertCompany, insertPipeline, stepNode } from "./engine-fixtures";
+import { testApp, workerApi } from "./helpers";
+
+type App = Awaited<ReturnType<typeof testApp>>["app"];
+
+let app: App;
+let db: Db;
+let company: EntityRef;
+let pipelineId: string;
+let token: string;
+
+beforeEach(async () => {
+  ({ app, db } = await testApp());
+  company = await insertCompany(db);
+  pipelineId = await insertPipeline(db, {
+    nodes: [stepNode("a", "alpha"), stepNode("b", "beta")],
+    edges: [edge("a", "b")],
+  });
+  token = (await createWorkerToken(db, "w")).token;
+});
+
+interface Timeline {
+  state: string;
+  reason: string | null;
+  version: number;
+  nodes: { nodeId: string; state: string; waitReason: string | null; evidenceCount: number }[];
+}
+
+const timeline = async (entity = company): Promise<Timeline[]> => {
+  const res = await app.request(`/entities/${entity.type}/${entity.id}/runs`);
+  expect(res.status).toBe(200);
+  return (await res.json()) as Timeline[];
+};
+
+describe("the run timeline", () => {
+  test("a run waits for a tool no live session offers, queues once one does, and completes", async () => {
+    const started = await app.request(`/pipelines/${pipelineId}/runs`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ entity: company }),
+    });
+    expect(started.status).toBe(201);
+
+    const [waiting] = await timeline();
+    expect(waiting).toMatchObject({ state: "waiting", version: 1 });
+    expect(waiting?.nodes.find((n) => n.nodeId === "a")?.waitReason).toBe(
+      "no worker offers tool:alpha",
+    );
+    expect(waiting?.nodes.find((n) => n.nodeId === "b")).toMatchObject({
+      state: "pending",
+      waitReason: null,
+    });
+
+    const api = workerApi(app, token, { capabilities: ["tool:alpha", "tool:beta"] });
+    await api.sessionId();
+    const [queued] = await timeline();
+    expect(queued?.state).toBe("queued");
+    expect(queued?.nodes.find((n) => n.nodeId === "a")?.waitReason).toBeNull();
+
+    const [job] = (await (await api.claim(5)).json()) as { id: string; leaseToken: string }[];
+    if (!job) throw new Error("no job");
+    expect((await timeline())[0]?.state).toBe("running");
+
+    expect((await api.complete(job.id, job.leaseToken, findingResult("a.k", 1))).status).toBe(204);
+    const [afterA] = await timeline();
+    expect(afterA?.nodes.find((n) => n.nodeId === "a")).toMatchObject({
+      state: "done",
+      evidenceCount: 1,
+    });
+    expect(afterA?.state).toBe("queued");
+
+    const [second] = (await (await api.claim(5)).json()) as { id: string; leaseToken: string }[];
+    if (!second) throw new Error("no second job");
+    await api.complete(second.id, second.leaseToken, findingResult("b.k", 2));
+    expect((await timeline())[0]).toMatchObject({ state: "done", reason: null });
+  });
+
+  test("runs of another entity are not listed, and a company the API does not have is 404", async () => {
+    const other = await insertCompany(db, "other.example");
+    expect(await timeline(other)).toEqual([]);
+    const ghost = await app.request("/entities/company/00000000-0000-4000-8000-000000000000/runs");
+    expect(ghost.status).toBe(404);
+    const wrongType = await app.request(`/entities/lead/${company.id}/runs`);
+    expect(wrongType.status).toBe(400);
+  });
+});
