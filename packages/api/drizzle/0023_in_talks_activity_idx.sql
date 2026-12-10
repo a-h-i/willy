@@ -1,1 +1,0 @@
-CREATE INDEX "leads_in_talks_idx" ON "leads" USING btree ((("status" = 'talking')::int) DESC,(greatest("status_at", "last_entry_at")) DESC,"company_id" desc) WHERE "leads"."status" in ('replied', 'talking');

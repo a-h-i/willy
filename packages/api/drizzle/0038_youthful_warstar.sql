@@ -1,1 +1,0 @@
-ALTER TABLE "fits" ADD COLUMN "ratings" jsonb;

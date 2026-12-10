@@ -679,7 +679,7 @@ describe("offer edits", () => {
       at: T1.toISOString(),
       via: "web",
     });
-    expect((await stored())?.llmThreshold).toBe(25);
+    expect((await stored())?.priorityWeight).toBe(ALPHA.priorityWeight);
   });
 
   test("re-sending the stored values with an old basedOn is unchanged", async () => {

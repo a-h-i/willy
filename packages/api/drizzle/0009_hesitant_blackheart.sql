@@ -1,1 +1,0 @@
-ALTER TABLE "workers" ADD COLUMN "prompts" jsonb DEFAULT '[]'::jsonb NOT NULL;

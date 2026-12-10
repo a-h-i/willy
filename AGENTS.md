@@ -2,7 +2,7 @@
 
 willy is a local AI SDR: sources find companies, the worker enriches them, a local model fits them per service, and
 people work the Ready board and draft outreach with their own assistant over MCP. A Bun monorepo: `shared` (schemas
-and pure logic), `api` (Hono, Drizzle, Postgres with pgvector, the job queue, the MCP server), `worker` (pull-based
+and pure logic), `api` (Hono, Drizzle, Postgres, the job queue, the MCP server), `worker` (pull-based
 jobs), `web` (React). Words willy uses are defined in [GLOSSARY.md](GLOSSARY.md).
 
 ## Where to look

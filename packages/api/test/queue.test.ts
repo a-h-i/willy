@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { join } from "node:path";
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import { jobs } from "../src/db/schema";
 import {
@@ -164,29 +163,6 @@ describe("job queue", () => {
       expect(await claimLeases(db, session, ["job:ping"], [], 5, 60, at())).toEqual([]);
     }
     expect((await jobRow(id)).status).toBe("queued");
-  });
-
-  test("the cutover requeues a leased job with its attempt given back", async () => {
-    const leased = await enqueue(db, "ping", { message: "leased" }, at());
-    await claimOne(w1);
-    const done = await enqueue(db, "ping", { message: "done" }, at());
-    const job = await claimOne(w1);
-    expect(
-      await complete(db, done.id, job.leaseToken, { echoed: "done", at: "now" }, noop, at()),
-    ).toBe("ok");
-    const before = await jobRow(done.id);
-    const text = await Bun.file(
-      join(import.meta.dir, "../drizzle/0028_worker_protocol.sql"),
-    ).text();
-    const [requeue] = text.split("--> statement-breakpoint");
-    await db.execute(sql.raw(requeue ?? ""));
-    expect(await jobRow(leased.id)).toMatchObject({
-      status: "queued",
-      attempts: 0,
-      leaseToken: null,
-      leaseExpiresAt: null,
-    });
-    expect(await jobRow(done.id)).toEqual(before);
   });
 
   test("result after the lease expired is lost even before reaping", async () => {

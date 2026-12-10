@@ -279,16 +279,13 @@ With `WILLY_GEMINI_API_TOKEN` the worker lists Gemini's models at start and offe
 ## Upgrading
 
 - The API applies its database migrations when it starts. Stop the old API before you start the new one: an old API still serving during a migration can write what the new schema no longer expects, and two APIs starting together run the same migration twice.
-- Workers can keep running while the API is replaced, but restart them, the background worker included, with the API: a worker on the old version claims no web search.
-- A set-up that reached DeepSeek through `WILLY_OPENAI_BASE_URL` and `WILLY_OPENAI_API_TOKEN` sets `WILLY_DEEPSEEK_API_TOKEN` to the same key before it restarts its workers. On upgrade, stored settings naming a `deepseek-*` model on the OpenAI-compatible entry, and the queued and running jobs on one, move to DeepSeek; a worker without the DeepSeek key offers none of them, so queued research and traits steps waiting for DeepSeek are ended as no worker. Such a worker warns at start until it has the DeepSeek key. Stop the workers before starting the new API, and start them once it is up: a worker that opens a session on the new API before its restart, or whose DeepSeek model list is slow at start, offers no DeepSeek research, and queued research and traits are ended (research is queued again at the next hourly pass, traits a day later).
-- On upgrade, a saved remote facts model is dropped; the Facts model reads the web search pages instead, and queued or running remote search reads are ended so they hold no fits. What they found earlier still counts, ranked with the Facts model's own reading of the search pages, and is shown as "Web search + Facts model".
-- Companies that existed before an upgrade are re-crawled and looked up by a daily step, 200 a day, until none are left. Nothing needs to be run.
+- Workers can keep running while the API is replaced, but restart them, the background worker included, with the API.
+- A database created before the current migration baseline does not upgrade: the API refuses to start with `relation "attachments" already exists`. To move to it, stop willy, pull the new version, save your companies with `bun run companies:export -- --out companies.csv`, reset the database (drop and recreate it, or remove the Postgres volume), and start willy. Add the companies back from the CSV with the Manual source's bulk add, at most 500 rows a batch.
 
-Two migrations create Postgres extensions:
+The migrations create one Postgres extension:
 
-| Extension                    | Used for                       | Command, outside the bundled image               |
-| ---------------------------- | ------------------------------ | ------------------------------------------------ |
-| `vector` (pgvector)          | Industry tags                  | `CREATE EXTENSION vector;` in the willy database |
-| `pg_trgm` (Postgres contrib) | Lead-name suggestions over MCP | `CREATE EXTENSION pg_trgm;`                      |
+| Extension                    | Used for                       | Command, outside the bundled image |
+| ---------------------------- | ------------------------------ | ---------------------------------- |
+| `pg_trgm` (Postgres contrib) | Lead-name suggestions over MCP | `CREATE EXTENSION pg_trgm;`        |
 
-The bundled Postgres image has pgvector and its role is a superuser. On any other Postgres, install pgvector and either run the API as a role allowed to create the extensions or create them once as a superuser before the upgrade.
+The bundled Postgres image has it and its role is a superuser. On any other Postgres, either run the API as a role allowed to create the extension or create it once as a superuser before the first start.
