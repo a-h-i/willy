@@ -122,24 +122,28 @@ describe("branch", () => {
     expect(await states(runId)).toMatchObject({ yes: "queued", no: "skipped" });
   });
 
-  test("a join proceeds when the false branch ends and the other path reaches it", async () => {
+  test("a join waits for the path still in flight, and proceeds once it settles", async () => {
     const runId = await startOn({
       nodes: [
         stepNode("a", "t"),
-        branch("br", 'view["company.size"] > 100'),
+        branch("br", "false"),
         stepNode("b", "t"),
+        stepNode("c", "t"),
         stepNode("j", "t"),
       ],
       edges: [
         { from: { node: "a", port: "out" }, to: { node: "br", port: "in" } },
         link("br", "true", "b"),
+        link("br", "false", "c"),
         { from: { node: "b", port: "out" }, to: { node: "j", port: "in" } },
-        { from: { node: "a", port: "out" }, to: { node: "j", port: "in" } },
+        { from: { node: "c", port: "out" }, to: { node: "j", port: "in" } },
       ],
     });
     await completeNext("company.size", 40);
-    expect(await states(runId)).toEqual({ a: "done", b: "skipped", br: "done", j: "queued" });
-    expect(await completeNext("company.name", "Acme")).toBe("j");
+    expect(await states(runId)).toMatchObject({ b: "skipped", c: "queued", j: "pending" });
+    expect(await completeNext("company.name", "Acme")).toBe("c");
+    expect(await states(runId)).toMatchObject({ c: "done", j: "queued" });
+    expect(await completeNext("company.url", "x")).toBe("j");
     const [run] = await db.select().from(runs).where(eq(runs.id, runId));
     expect(run?.state).toBe("done");
   });
