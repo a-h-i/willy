@@ -954,14 +954,14 @@ describe("lease context", () => {
       user: "# Service",
       jsonSchema: { type: "object" },
     };
-    const api = fakeApi([{ ...fakeJob("qualify_fit"), llm }]);
+    const api = fakeApi([{ ...fakeJob("model_job"), llm }]);
     const seen: unknown[] = [];
     const w = start(
       {},
       {
         fetch: api.doFetch,
         handlers: {
-          qualify_fit: async (_payload, ctx) => {
+          model_job: async (_payload, ctx) => {
             seen.push(ctx.llm);
             return { ok: true };
           },
@@ -1088,12 +1088,12 @@ describe("lanes", () => {
     expect((await listJobs()).find((j) => messageOf(j) === "p")?.status).toBe("queued");
   });
 
-  test("a second fit waits while one runs with the default local_llm limit", async () => {
-    const fit = (): FakeJob => ({
-      ...fakeJob("qualify_fit"),
-      requires: ["llm:ollama:m", "job:qualify_fit"],
+  test("a second model job waits while one runs with the default local_llm limit", async () => {
+    const modelJob = (): FakeJob => ({
+      ...fakeJob("model_job"),
+      requires: ["llm:ollama:m", "job:model_job"],
     });
-    const api = fakeApi([fit(), fit()]);
+    const api = fakeApi([modelJob(), modelJob()]);
     let active = 0;
     let most = 0;
     const w = start(
@@ -1101,7 +1101,7 @@ describe("lanes", () => {
       {
         fetch: api.doFetch,
         handlers: {
-          qualify_fit: async () => {
+          model_job: async () => {
             most = Math.max(most, ++active);
             await Bun.sleep(200);
             active--;

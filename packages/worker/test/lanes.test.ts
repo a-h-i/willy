@@ -7,7 +7,6 @@ import {
   laneOf,
   parseLaneLimits,
   planLanes,
-  spanningLanes,
   UNLIMITED,
 } from "../src/lanes";
 
@@ -84,30 +83,6 @@ describe("local providers", () => {
       expect(laneOf(`llm:${provider}:m` as Capability)).toBe("local_llm");
       expect(laneOf(`llm:${provider}` as Capability)).toBe("local_llm");
     }
-  });
-});
-
-describe("spanningLanes", () => {
-  test("net and a job capability name no non-deterministic lane", () => {
-    expect(spanningLanes(["net", "job:feed_fetch"]).size).toBe(0);
-  });
-
-  test("a web search names only the metered lane", () => {
-    expect([...spanningLanes(["net", "search:web", "job:web_search"])]).toEqual(["metered_api"]);
-  });
-
-  test("an ollama model names only the local lane and bare gemini only the remote lane", () => {
-    expect([...spanningLanes(["job:llm_extract", "llm:ollama:qwen3:32b"])]).toEqual(["local_llm"]);
-    expect([...spanningLanes(["job:llm_extract", "llm:gemini"])]).toEqual(["remote_llm"]);
-  });
-
-  test("requirements needing a model and a keyed API are flagged", () => {
-    expect(spanningLanes(["cred:github", "llm:qualify"] as Capability[]).size).toBe(2);
-    expect(spanningLanes(["llm:ollama:m", "llm:gemini:m"]).size).toBe(2);
-  });
-
-  test("an llm:<task> requirement counts as one llm class beside a lane", () => {
-    expect(spanningLanes(["llm:qualify", "llm:gemini:m"] as Capability[]).size).toBe(2);
   });
 });
 

@@ -40,7 +40,7 @@ export const handlers: Handlers = {
   feed_fetch: feedFetch,
 };
 
-/** Handlers of the flow steps, which report quota through the worker's cooldowns; `web_search` only with a DeepSeek or Tavily token, `llm_extract` only with model providers. */
+/** Handlers of the plugin steps, which report quota through the worker's cooldowns; `web_search` only with a DeepSeek or Tavily token, `llm_extract` only with model providers. */
 export function withSteps(
   handlers: Handlers,
   deps: {
@@ -89,7 +89,7 @@ export function withSteps(
   return steps;
 }
 
-/** The capabilities the flow steps add to the worker's offer: `search:web` with a DeepSeek or Tavily token, bare `llm:gemini` beside any listed Gemini model. */
+/** The capabilities the plugin steps add to the worker's offer: `search:web` with a DeepSeek or Tavily token, bare `llm:gemini` beside any listed Gemini model. */
 export function stepCapabilities(config: {
   deepseek: DeepSeekConfig | null;
   tavily: TavilyConfig | null;

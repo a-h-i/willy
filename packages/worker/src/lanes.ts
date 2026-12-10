@@ -1,4 +1,4 @@
-import { type Capability, LlmTaskSchema, llmTaskRequirement } from "@willy/shared";
+import type { Capability } from "@willy/shared";
 
 export const LANES = ["deterministic", "local_llm", "remote_llm", "metered_api"] as const;
 export type LaneName = (typeof LANES)[number];
@@ -22,8 +22,6 @@ export const LANE_DEFAULTS: Readonly<LaneLimits> = Object.freeze({
 export const LOCAL_LLM_PROVIDERS: ReadonlySet<string> = new Set(["ollama"]);
 
 export const UNLIMITED = 500;
-
-const LLM_TASK_REQUIREMENTS = new Set<string>(LlmTaskSchema.options.map(llmTaskRequirement));
 
 /** Resolves each lane's limit: empty is the default, -1 is UNLIMITED, 0 is off. */
 export function parseLaneLimits(env: Record<string, string | undefined>): LaneLimits {
@@ -74,14 +72,4 @@ export function laneClaim(
   const support =
     lane === "deterministic" ? [] : plan.declared.filter((c) => laneOf(c) === "deterministic");
   return { want: own.filter((c) => !isHidden(c)), with: support.filter((c) => !isHidden(c)) };
-}
-
-/** The non-deterministic classes a job's requirements name: a lane, or `llm` for an `llm:<task>` requirement. */
-export function spanningLanes(requires: Capability[]): Set<string> {
-  const classes = new Set<string>();
-  for (const c of requires) {
-    if (LLM_TASK_REQUIREMENTS.has(c)) classes.add("llm");
-    else if (laneOf(c) !== "deterministic") classes.add(laneOf(c));
-  }
-  return classes;
 }

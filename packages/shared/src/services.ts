@@ -23,7 +23,7 @@ export const ServiceSchema = z.object({
 });
 export type Service = z.infer<typeof ServiceSchema>;
 
-/** The fields a fit reads from a service; they never change once it has been active. */
+/** The fields of a service that never change once it has been active. */
 export const FROZEN_SERVICE_FIELDS = ["name", "pitch", "targetSignals", "disqualifiers"] as const;
 export type FrozenServiceField = (typeof FROZEN_SERVICE_FIELDS)[number];
 

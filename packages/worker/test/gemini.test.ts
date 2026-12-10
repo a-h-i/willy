@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { Capability } from "@willy/shared";
 import { createCooldowns } from "../src/cooldowns";
 import { handlers, stepCapabilities, withSteps } from "../src/handlers";
-import { laneOf, spanningLanes } from "../src/lanes";
+import { laneOf } from "../src/lanes";
 import { createGeminiLimiter, geminiProvider } from "../src/llm/gemini";
 import { LlmOutputError } from "../src/llm/provider";
 import { QuotaExhausted } from "../src/quota";
@@ -80,8 +80,7 @@ describe("the worker's Gemini offer", () => {
     expect(offer(["llm:ollama:m", "llm:gemini:gemini-3.5-flash-lite"])).toEqual(["llm:gemini"]);
   });
 
-  test("llm_extract requiring llm:gemini names only the remote lane", () => {
-    expect([...spanningLanes(["job:llm_extract", "llm:gemini"])]).toEqual(["remote_llm"]);
+  test("llm:gemini runs in the remote lane", () => {
     expect(laneOf("llm:gemini")).toBe("remote_llm");
   });
 

@@ -32,21 +32,11 @@ export function modelCapability(provider: string, model: string): Capability | n
   return CapabilitySchema.safeParse(cap).success ? cap : null;
 }
 
-export const LlmTaskSchema = z.enum(["qualify"]);
-export type LlmTask = z.infer<typeof LlmTaskSchema>;
-
-/** The capability a queued job of this LLM task requires. */
-export function llmTaskRequirement(task: LlmTask): Capability {
-  return `llm:${task}`;
-}
-
 export const LlmOptionsSchema = z.object({
   temperature: numberBetween(0, 2),
   numCtx: numberBetween(8192, 262144, { whole: true }),
 });
 export type LlmOptions = z.infer<typeof LlmOptionsSchema>;
-
-export const DEFAULT_LLM_OPTIONS: LlmOptions = { temperature: 0, numCtx: 16384 };
 
 /** The model an `llm_extract` step runs on, fixed when it is queued. */
 export const ExtractModelSchema = z.object({
