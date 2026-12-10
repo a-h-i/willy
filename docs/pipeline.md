@@ -41,7 +41,7 @@ A contact is a person at a company. willy keeps them per lead, and the people on
 
 ## Engine
 
-A pipeline is a graph of nodes joined by edges from an out port to an in port, saved as numbered versions. A run takes one version over one company, or over none for a pipeline that finds companies, and keeps that version to its end, so a later save never changes a run in flight. One run of a pipeline is active per company, and one without a company. A `branch` node sends the run down its `true` or `false` port by a condition over the company's current findings (`view`, by kind) and the findings of the nodes before it (`results`, by node id). A condition that reads a kind with no finding stops the run at the branch; guard it with `has(view.x)` or `"x" in view`.
+A pipeline is a graph of nodes joined by edges from an out port to an in port, saved as numbered versions. A run takes one version over one company, or over none for a pipeline that finds companies, and keeps that version to its end, so a later save never changes a run in flight. One run of a pipeline is active per company, and one without a company. A `branch` node sends the run down its `true` or `false` port by a condition, a CEL expression over the [expression variables](#tool-and-source-nodes). A condition that reads a kind with no finding stops the run at the branch; guard it with `has(view.x)` or `"x" in view`.
 
 | Route                                     | Does                                                                                                                                                                                                                                              |
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -62,6 +62,36 @@ A trigger node starts its pipeline's runs. It has no in port and one out port, `
 | `subscribe` | `{ outputs: [{ pipelineId, nodeId }] }`, 1 to 50 outputs | an emitting node of another pipeline |
 
 A pipeline without trigger nodes runs every node without an in edge on a click. A save keeps an enabled cron's next time while its node and interval are unchanged, and otherwise sets it one interval from the save. When a cron is due, the API's scheduler starts a run without a company and sets its next time one interval from then, also when the run was skipped because one is still running or could not start.
+
+### Tool and source nodes
+
+A `tool` node (in port `in`, out port `out`) queues a job that calls one tool, `{ tool, input }`: `tool` is the tool's lower-case name and `input` maps each field of the call's input (1 to 64 characters, at most 50 fields) to a CEL expression of at most 2000 characters. When the node runs, each expression is evaluated and its value becomes that field. An expression sees:
+
+| Variable  | Holds                                                                                                    |
+| --------- | -------------------------------------------------------------------------------------------------------- |
+| `entity`  | the run's company, `{ type, id, domain, name }`; `null` in a run without one                             |
+| `view`    | the company's current finding values, by kind; empty without a company                                   |
+| `results` | the nodes before this one, by node id: `{ ports, findings }`, the findings they stored about the company |
+| `trigger` | what started the run: `{ kind, ... }`, with a click's `userId` and `input`, a subscription's `from`      |
+
+A fixed value is a CEL literal. For example:
+
+```json
+{
+  "tool": "source.ted",
+  "input": {
+    "countries": "[\"RO\", \"GR\"]",
+    "keywords": "{\"en\": [\"software\"]}",
+    "sinceDays": "30",
+    "domain": "entity.domain",
+    "employees": "view[\"company.employees\"]"
+  }
+}
+```
+
+CEL ints and uints reach the tool as JSON numbers; a value JSON cannot hold (bytes, a timestamp, a duration, an int beyond 2^53) stops the run. Numbers from findings are CEL doubles, so arithmetic with an int literal needs `int(x) + 1` or `x + 1.0`. A save type-checks every expression and refuses a broken one, one naming an unknown variable or one calling `matches()`, with the issue under `doc.nodes[i].config.input.<field>`. An expression that fails when the node runs (a missing key, a null entity) stops the run with a reason naming its field, `<node>: input.<field>: <error>`.
+
+A `source` node is a `tool` node that finds companies: the same config plus `maxNew`, 1 to 1000, 200 when left out. It emits, and its result's entities go through [admission](#admission). It usually follows a `click` or `cron` trigger in a run without a company.
 
 ### Output and subscriptions
 
@@ -91,7 +121,7 @@ A source node returns the companies it found as entities, each with its findings
 
 The `manual` node (config `{}`, in port `in`, out port `out`) is a source of at most 500 companies. It reads the click that started its run, `{ rows: [{ domain, name? }] }` with 1 to 500 rows, and returns each row with one `source.manual` finding (`{ addedBy }`, the user who clicked, cited as `https://<domain>`). A run not started by a click, or input of another shape, stops at the node with the reason.
 
-A save is refused with `{ error: "invalid_request", issues }`, each issue under `doc`, for an unknown node type, a bad node config (a branch condition that is not true or false, or one that uses `matches()`), an edge to a missing node or port, a duplicate edge or node id, or a cycle.
+A save is refused with `{ error: "invalid_request", issues }`, each issue under `doc`, for an unknown node type, a bad node config (a branch condition that is not true or false, an expression that does not type-check or uses `matches()`), an edge to a missing node or port, a duplicate edge or node id, or a cycle.
 
 `GET /entities/company/{id}/runs?limit=` lists the company's newest runs (20 unless `limit`, at most 100), newest first, with each node's state, out ports, timings, error and evidence count. A running run reads `waiting` while a queued step's job needs capabilities that no single live worker session offers in full (the node's `waitReason` names it), `queued` while all its jobs wait for a worker that is there, and `running` otherwise. 404 for an unknown company; any entity type but `company` is 400.
 

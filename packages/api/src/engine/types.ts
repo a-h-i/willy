@@ -40,12 +40,13 @@ export interface NodeResult {
   findings: Omit<Finding, "subject">[];
 }
 
-/** What a node executor sees: its run, entity (none in a run without one), trigger, node and lazy reads of the view and upstream results. */
+/** What a node executor sees: its run, entity (none in a run without one), trigger, node and lazy reads of the entity's identity, the view and upstream results. */
 export interface NodeContext<C = unknown> {
   run: { id: string; pipelineId: string; versionId: string };
   entity: EntityRef | null;
   trigger: RunTrigger;
   node: { id: string; type: string; config: C };
+  identity(): Promise<{ domain: string; name: string } | null>;
   view(): Promise<{ entity: EntityRef | null; findings: EntityView["findings"] }>;
   results(): Promise<Record<string, NodeResult>>;
 }

@@ -526,9 +526,23 @@ function context(p: Pass, node: DocNode, config: unknown): NodeContext {
     entity: run.entity,
     trigger: run.trigger,
     node: { id: node.id, type: node.type, config },
+    identity: async () => (run.entity ? identityOf(p.tx, run.entity) : null),
     view: async () => (run.entity ? currentView(p.tx, run.entity) : { entity: null, findings: {} }),
     results: () => upstreamResults(p, node.id),
   };
+}
+
+/** The domain and name of a company entity; null for any other entity or a missing company. */
+async function identityOf(
+  tx: Tx,
+  entity: EntityRef,
+): Promise<{ domain: string; name: string } | null> {
+  if (entity.type !== "company") return null;
+  const [row] = await tx
+    .select({ domain: companies.domain, name: companies.name })
+    .from(companies)
+    .where(eq(companies.id, entity.id));
+  return row ?? null;
 }
 
 /** Every node the given node is downstream of. */

@@ -11,7 +11,8 @@ export const JsonSchemaSchema = JsonValueSchema.pipe(z.record(z.string(), z.json
 });
 export type JsonSchema = z.infer<typeof JsonSchemaSchema>;
 
-const ToolNameSchema = z
+/** A tool's name: lower case, starting with a letter. */
+export const ToolNameSchema = z
   .string()
   .max(64)
   .regex(/^[a-z][a-z0-9_.-]*$/, "must be a lower-case tool name");
