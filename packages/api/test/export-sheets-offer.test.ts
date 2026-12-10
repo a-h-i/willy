@@ -3,7 +3,7 @@ import type { LeadCard } from "@willy/shared";
 import type { Db } from "../src/db/client";
 import { services } from "../src/db/schema";
 import { readExport } from "../src/export/read";
-import { rankingSheets } from "../src/export/sheets-ranking";
+import { offerSheets } from "../src/export/sheets-offer";
 import type { Cell, Sheet } from "../src/export/workbook";
 import { ACTIVATED, testApp } from "./helpers";
 import { seedOrdinaryLead } from "./mcp-helpers";
@@ -32,10 +32,10 @@ function rowsOf(sheets: Sheet[], name: string): Row[] {
 async function build(query = {}) {
   const snapshot = await readExport(db, query);
   appNow = new Date(snapshot.asOf);
-  return { snapshot, sheets: rankingSheets(snapshot, ORIGIN) };
+  return { snapshot, sheets: offerSheets(snapshot, ORIGIN) };
 }
 
-describe("rankingSheets", () => {
+describe("offerSheets", () => {
   test("Leads carries the board's leads in its order", async () => {
     for (let i = 0; i < 3; i++) await seedOrdinaryLead(db);
     const { sheets } = await build();

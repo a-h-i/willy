@@ -8,7 +8,7 @@ import { AS_OF_HEADER } from "../live/as-of";
 import { aboutSheet } from "./about";
 import { readExport } from "./read";
 import { leadSheets } from "./sheets-lead";
-import { rankingSheets } from "./sheets-ranking";
+import { offerSheets } from "./sheets-offer";
 import { ROW_MAX, SheetTooLongError, writeWorkbook } from "./workbook";
 
 const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -41,7 +41,7 @@ export function exportRoutes(db: Db, { webOrigin, logger }: { webOrigin: string;
     const user = c.get("user");
     const started = performance.now();
     const snapshot = await readExport(db, c.req.valid("query"));
-    const sheets = [...rankingSheets(snapshot, webOrigin), ...leadSheets(snapshot)];
+    const sheets = [...offerSheets(snapshot, webOrigin), ...leadSheets(snapshot)];
     let buffer: Buffer;
     try {
       buffer = await writeWorkbook([aboutSheet(snapshot, user, sheets), ...sheets]);

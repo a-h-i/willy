@@ -130,7 +130,7 @@ describe("the /mcp endpoint", () => {
     };
     expect(result.protocolVersion).toBe(LEGACY_REVISION);
     expect(result.instructions).toContain("get_offer once per session");
-    expect(result.instructions).toContain("Re-qualify");
+    expect(result.instructions).toContain("being rebuilt");
 
     const listed = await mcpRpc(setup.anon, token, "tools/list");
     expect(listed.headers.get("mcp-session-id")).toBeNull();

@@ -95,6 +95,19 @@ describe("get_full", () => {
     ]);
   });
 
+  test("a field being rebuilt refuses the whole call with being_rebuilt", async () => {
+    const lead = await seedOrdinaryLead(db);
+
+    for (const field of ["signals", "research", "fits", "excerpts"]) {
+      const result = await full({ leadId: lead.domain, fields: ["contacts", field] });
+
+      expect(result.isError).toBe(true);
+      expect(result.body.error).toBe("being_rebuilt");
+      expect(result.body.fields).toEqual([field]);
+      expect(result.body.contacts).toBeUndefined();
+    }
+  });
+
   test("an unknown lead is the same not_found error as the other tools", async () => {
     const result = await full({ leadId: "nobody.invalid", fields: ["contacts"] });
 

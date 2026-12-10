@@ -60,7 +60,7 @@ const wrapCursor = (inner: string, filters: Filters) =>
 export const getReadyLeads = defineTool({
   name: "get_ready_leads",
   title: "Ready leads",
-  description: `List the Ready leads — the companies willy rates best for our services — best first, as the board's Ready column shows them. Use it to pick leads to draft for. Each lead: leadId (its company id; the domain works too, in every tool), name, domain, score with its breakdown in one line, top service and its fit, the one-line reason, and its drafts (missing, outdated, current, no longer suggested, last saved). Filters work as on the board: q is a plain substring match on name and domain (for a name that may be misspelled, pass it to get_lead_brief as a leadId: its not_found lists the closest leads); services takes service slugs (the lead's top service is one of them); sources takes source ids from get_offer. Pages: limit (default 20, at most 25) and nextCursor; a cursor works only with the filters it came with. Not for a lead you already know (get_lead_brief) or for working on one (get_lead_context). Example: { "services": ["pentest"], "limit": 10 }.`,
+  description: `List the Ready leads — the companies a team member moved to Ready — latest moved first, as the board's Ready column shows them. Use it to pick leads to draft for. Each lead: leadId (its company id; the domain works too, in every tool), name, domain, status and its drafts (outdated, current, last saved). Filters work as on the board: q is a plain substring match on name and domain (for a name that may be misspelled, pass it to get_lead_brief as a leadId: its not_found lists the closest leads); sources takes source ids from get_offer. Pages: limit (default 20, at most 25) and nextCursor; a cursor works only with the filters it came with. Not for a lead you already know (get_lead_brief) or for working on one (get_lead_context). Example: { "limit": 10 }.`,
   annotations: READ_ONLY,
   input: z.strictObject({
     q: z
@@ -118,7 +118,7 @@ export const getReadyLeads = defineTool({
 export const getLeadBrief = defineTool({
   name: "get_lead_brief",
   title: "Lead briefs",
-  description: `Quick look at leads you already know, by id or domain, in any status (also contacted ones): the same card get_ready_leads returns. Up to 25 leadIds. To work on a lead (draft, check a fit, find contacts) use get_lead_context. Example: { "leadIds": ["acme.example"] }.`,
+  description: `Quick look at leads you already know, by id or domain, in any status (also contacted ones): the same card get_ready_leads returns. Up to 25 leadIds. To work on a lead (draft, find contacts) use get_lead_context. Example: { "leadIds": ["acme.example"] }.`,
   annotations: READ_ONLY,
   input: z.strictObject({
     leadIds: z

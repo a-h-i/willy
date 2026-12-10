@@ -107,7 +107,7 @@ function sourcesSheet(s: ExportSnapshot): Sheet {
 }
 
 /** The services on offer and the Ready leads with their pitches and sources. */
-export function rankingSheets(s: ExportSnapshot, webOrigin: string): Sheet[] {
+export function offerSheets(s: ExportSnapshot, webOrigin: string): Sheet[] {
   return [
     offerSheet(s),
     offerTermsSheet(s),

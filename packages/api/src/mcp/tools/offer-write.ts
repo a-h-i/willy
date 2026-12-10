@@ -99,7 +99,7 @@ const ServiceCreateInput = z.strictObject({
   priceNotes: svc.priceNotes.describe('notes on price; "" for none'),
   targetSignals: svc.targetSignals.describe("evidence that a company may need the service"),
   disqualifiers: svc.disqualifiers.describe("evidence that a company does not need it"),
-  priorityWeight: svc.priorityWeight.describe("0 to 1; higher ranks the service's fits first"),
+  priorityWeight: svc.priorityWeight.describe("0 to 1; the service's priority among ours"),
 });
 
 const ServiceUpdateInput = z.strictObject({
@@ -213,7 +213,7 @@ export const saveServices = defineTool({
   name: "save_services",
   title: "Create or edit services",
   description:
-    'Create services or edit their fields, up to 10 items. create takes the same field names get_service_details returns: to base a service on another, copy its fields and change slug, name, pitch and what differs. create makes an unactivated service and never re-scores (rescoring: false); don\'t activate it unless the user asks (set_service_states). update sends only the fields to change, with basedOn = the service\'s updatedAt; a field left out is kept, null clears it. After a service\'s first activation its slug, name, pitch, targetSignals and disqualifiers are frozen — to change them, create a new service with a new slug. Rules, threshold, priority and price notes stay editable; a rules or threshold change makes willy re-score in the background (rescoring: true; new fits appear within minutes). Profile links are set on profiles (save_customer_profiles). Retrying is safe. Example: { "items": [{ "create": { "slug": "soc2-prep", "name": "SOC 2 prep", "pitch": "Get audit-ready for SOC 2 in eight weeks.", "priceNotes": "", "targetSignals": ["security page", "compliance job posts"], "disqualifiers": ["already SOC 2 certified"], "priorityWeight": 1 } }] }.',
+    'Create services or edit their fields, up to 10 items. create takes the same field names get_service_details returns: to base a service on another, copy its fields and change slug, name, pitch and what differs. create makes an unactivated service; don\'t activate it unless the user asks (set_service_states). update sends only the fields to change, with basedOn = the service\'s updatedAt; a field left out is kept, null clears it. After a service\'s first activation its slug, name, pitch, targetSignals and disqualifiers are frozen — to change them, create a new service with a new slug. Priority and price notes stay editable. Profile links are set on profiles (save_customer_profiles). Retrying is safe. Example: { "items": [{ "create": { "slug": "soc2-prep", "name": "SOC 2 prep", "pitch": "Get audit-ready for SOC 2 in eight weeks.", "priceNotes": "", "targetSignals": ["security page", "compliance job posts"], "disqualifiers": ["already SOC 2 certified"], "priorityWeight": 1 } }] }.',
   annotations: OFFER_WRITE,
   input: z.strictObject({
     items: z.array(ServiceItem).min(1).max(10).describe("services to create, or to edit by slug"),
@@ -254,7 +254,7 @@ export const setServiceStates = defineTool({
   name: "set_service_states",
   title: "Activate, deactivate or delete services",
   description:
-    'Set services active, inactive or deleted, up to 10. Activating makes willy re-score leads in the background (rescoring: true) and freezes the service\'s text fields. Only a never-activated service can be deleted; deleting an activated service is refused (service_activated): set it inactive instead. Already in that state, or already deleted, answers unchanged (existed: false when there was nothing to delete: never existed or already deleted). Example: { "items": [{ "slug": "soc2-prep", "to": "active" }] }.',
+    'Set services active, inactive or deleted, up to 10. Activating freezes the service\'s text fields. Only a never-activated service can be deleted; deleting an activated service is refused (service_activated): set it inactive instead. Already in that state, or already deleted, answers unchanged (existed: false when there was nothing to delete: never existed or already deleted). Example: { "items": [{ "slug": "soc2-prep", "to": "active" }] }.',
   annotations: OFFER_WRITE,
   input: z.strictObject({
     items: z.array(StateItem).min(1).max(10).describe("the services and the state to set each to"),

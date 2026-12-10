@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { aboutSheet } from "../src/export/about";
 import { readExport } from "../src/export/read";
 import { leadSheets } from "../src/export/sheets-lead";
-import { rankingSheets } from "../src/export/sheets-ranking";
+import { offerSheets } from "../src/export/sheets-offer";
 import { writeWorkbook } from "../src/export/workbook";
 import { seedExportVolume } from "./export-volume";
 import { testApp } from "./helpers";
@@ -19,7 +19,7 @@ test.skipIf(!process.env.WILLY_VOLUME_TEST)(
 
     const started = performance.now();
     const snapshot = await readExport(db, {});
-    const sheets = [...rankingSheets(snapshot, "https://willy.test"), ...leadSheets(snapshot)];
+    const sheets = [...offerSheets(snapshot, "https://willy.test"), ...leadSheets(snapshot)];
     const buffer = await writeWorkbook([
       aboutSheet(snapshot, { name: "Linda" }, sheets),
       ...sheets,

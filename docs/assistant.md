@@ -10,7 +10,7 @@ willy does not write outreach itself. Your own assistant (Claude Code, for examp
 
 1. In Settings, Account, MCP tokens, create a token and copy it; it is shown once.
    - It acts as you, and its name is recorded as the "via" on everything it saves. Revoke it there when you stop using it.
-   - Besides drafts and contacts, a token can edit Who we are, customer profiles and services, and activate services, which makes willy re-score leads on the GPU. Keep a permission prompt on `save_services` and `set_service_states` in your assistant.
+   - Besides drafts and contacts, a token can edit Who we are, customer profiles and services, and activate or delete services. Keep a permission prompt on `save_services` and `set_service_states` in your assistant.
 2. Add willy to Claude Code at user scope, where the token stays in your own config:
 
    ```sh
@@ -26,21 +26,21 @@ The URL's host must be one the API answers to (see [Configuration](operating.md#
 
 The server offers 13 tools. The server describes each one's arguments, limits and errors to the assistant itself.
 
-| Tool                     | What it does                                                                                                                                                       |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `get_ready_leads`        | Lists the Ready leads, newest move first, as the board's Ready column shows them, with the state of their drafts. Filters by search text and source.               |
-| `get_lead_brief`         | Gives the same card for leads you already know, by id or domain, in any state.                                                                                     |
-| `get_lead_context`       | Reads what is needed to work on a lead: the company, its contacts and its drafted slots. Long fields are cut, each cut naming the `get_full` call that returns it. |
-| `get_full`               | Reads the named fields of one lead in full, with no cap: contacts, slots or drafts (every version).                                                                |
-| `get_drafts`             | Reads the current draft of every slot of a lead, or specific versions, optionally with older versions.                                                             |
-| `get_offer`              | Reads Who we are, the services, the customer profiles and the lead sources.                                                                                        |
-| `get_service_details`    | Reads a service in full, with which fields are frozen.                                                                                                             |
-| `save_drafts`            | Saves drafts for several leads in one call. Each save is a new version of its slot.                                                                                |
-| `save_contacts`          | Adds or edits people at a lead and their URLs.                                                                                                                     |
-| `set_who_we_are`         | Replaces the Who we are text.                                                                                                                                      |
-| `save_services`          | Creates services or edits their fields.                                                                                                                            |
-| `set_service_states`     | Activates, deactivates or deletes services.                                                                                                                        |
-| `save_customer_profiles` | Creates, edits or deletes customer profiles and links them to services.                                                                                            |
+| Tool                     | What it does                                                                                                                                                                                                  |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `get_ready_leads`        | Lists the Ready leads, newest move first, as the board's Ready column shows them, with the state of their drafts. Filters by search text and source.                                                          |
+| `get_lead_brief`         | Gives the same card for leads you already know, by id or domain, in any state.                                                                                                                                |
+| `get_lead_context`       | Reads what is needed to work on a lead: the company, its contacts and its drafted slots. Long fields are cut, each cut naming the `get_full` call that returns it.                                            |
+| `get_full`               | Reads the named fields of one lead in full, with no cap: contacts, slots or drafts (every version). Signals, research, fits and excerpts are being rebuilt: naming one refuses the call with `being_rebuilt`. |
+| `get_drafts`             | Reads the current draft of every slot of a lead, or specific versions, optionally with older versions.                                                                                                        |
+| `get_offer`              | Reads Who we are, the services, the customer profiles and the lead sources.                                                                                                                                   |
+| `get_service_details`    | Reads a service in full, with which fields are frozen.                                                                                                                                                        |
+| `save_drafts`            | Saves drafts for several leads in one call. Each save is a new version of its slot.                                                                                                                           |
+| `save_contacts`          | Adds or edits people at a lead and their URLs.                                                                                                                                                                |
+| `set_who_we_are`         | Replaces the Who we are text.                                                                                                                                                                                 |
+| `save_services`          | Creates services or edits their fields.                                                                                                                                                                       |
+| `set_service_states`     | Activates, deactivates or deletes services.                                                                                                                                                                   |
+| `save_customer_profiles` | Creates, edits or deletes customer profiles and links them to services.                                                                                                                                       |
 
 ## Long results
 

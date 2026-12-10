@@ -346,7 +346,7 @@ describe("save_drafts", () => {
 
     const [item] = itemsOf(result.body);
     expect(item).toMatchObject({ ok: false, error: "no_contact" });
-    expect(String(item?.message)).toContain("no proposed addressee");
+    expect(String(item?.message)).toContain("no contactId was given");
     expect(String(item?.hint)).toContain('save_contacts {"items":[{"leadId":"one.example"');
     expect(String(item?.hint)).toContain("contactId");
   });

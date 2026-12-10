@@ -68,7 +68,7 @@ const versionOut = ({ view, lead }: Entry, reasons: Map<string, OutdatedReason[]
   outdated: reasons.get(view.id) ?? [],
 });
 
-/** The current versions of each lead's slots, suggested ones best first, then those no longer suggested. */
+/** The current versions of each lead's slots, latest saved first. */
 async function currentOfLeads(
   db: Parameters<typeof leadSlots>[0],
   leads: ResolvedLead[],
@@ -228,7 +228,7 @@ function cutToBudget(
 export const getDrafts = defineTool({
   name: "get_drafts",
   title: "Drafts and versions",
-  description: `Read drafts: the current version of every slot of up to 5 leads (leadIds), or up to 20 versions by draftIds — one of the two; history: true adds older versions newest first. Each version carries emailWords, the word count of its email body. At most 20 versions a call; the rest are listed under truncated. get_lead_context already carries the first slots' drafts — use this for the others, older versions, slots no longer suggested, or several leads; get_full with fields ["drafts"] returns one lead's drafts with every version whole, uncapped. Example: { "draftIds": ["…"], "history": true }.`,
+  description: `Read drafts: the current version of every slot of up to 5 leads (leadIds), or up to 20 versions by draftIds — one of the two; history: true adds older versions newest first. Each version carries emailWords, the word count of its email body. At most 20 versions a call; the rest are listed under truncated. get_lead_context already carries the first slots' drafts — use this for the others, older versions, or several leads; get_full with fields ["drafts"] returns one lead's drafts with every version whole, uncapped. Example: { "draftIds": ["…"], "history": true }.`,
   annotations: READ_ONLY,
   input: z.strictObject({
     leadIds: z
