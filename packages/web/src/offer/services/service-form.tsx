@@ -117,9 +117,7 @@ export function ServiceFields({
           <ReadField label="Priority weight" mono>
             {state.priorityWeight}
           </ReadField>
-          <ReadField label="Active">
-            {state.active ? "Yes" : "No"}
-          </ReadField>
+          <ReadField label="Active">{state.active ? "Yes" : "No"}</ReadField>
         </FieldGrid>
       </>
     );
@@ -185,11 +183,7 @@ export function ServiceFields({
             {...text("priorityWeight")}
           />
         </Field>
-        {existing && (
-          <ReadField label="Active">
-            {state.active ? "Yes" : "No"}
-          </ReadField>
-        )}
+        {existing && <ReadField label="Active">{state.active ? "Yes" : "No"}</ReadField>}
       </FieldGrid>
     </>
   );
