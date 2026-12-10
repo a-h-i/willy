@@ -9,14 +9,17 @@ import {
 /** An `ObjectStore` over an S3-compatible bucket; `stat` and `delete` give up after `timeoutMs`. */
 export function s3Store(config: StorageConfig, opts: { timeoutMs?: number } = {}): ObjectStore {
   const timeoutMs = opts.timeoutMs ?? STORE_TIMEOUT_MS;
-  const client = new Bun.S3Client({
-    endpoint: config.endpoint,
-    region: config.region,
-    bucket: config.bucket,
-    accessKeyId: config.accessKeyId,
-    secretAccessKey: config.secretAccessKey,
-    virtualHostedStyle: config.virtualHosted,
-  });
+  const clientAt = (endpoint: string) =>
+    new Bun.S3Client({
+      endpoint,
+      region: config.region,
+      bucket: config.bucket,
+      accessKeyId: config.accessKeyId,
+      secretAccessKey: config.secretAccessKey,
+      virtualHostedStyle: config.virtualHosted,
+    });
+  const client = clientAt(config.endpoint);
+  const internal = clientAt(config.internalEndpoint);
 
   /** Settles with `work`, or rejects with `StoreUnavailableError` when it fails and `StoreTimeoutError` when it outlasts the timeout. */
   async function bounded<T>(call: string, work: Promise<T>): Promise<T> {
@@ -48,7 +51,7 @@ export function s3Store(config: StorageConfig, opts: { timeoutMs?: number } = {}
         contentDisposition: disposition,
       }),
     async stat(key) {
-      const found = client.stat(key).then(
+      const found = internal.stat(key).then(
         (s) => ({ size: s.size }),
         (err: unknown) => {
           if ((err as { code?: unknown } | null)?.code === "NoSuchKey") return null;
@@ -57,6 +60,6 @@ export function s3Store(config: StorageConfig, opts: { timeoutMs?: number } = {}
       );
       return bounded("stat", found);
     },
-    delete: (key) => bounded("delete", client.delete(key)),
+    delete: (key) => bounded("delete", internal.delete(key)),
   };
 }

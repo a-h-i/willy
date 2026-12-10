@@ -53,6 +53,7 @@ function storageConfig(env: Env): StorageConfig | null {
   if (!endpoint || !bucket || !accessKeyId || !secretAccessKey) return null;
   return {
     endpoint,
+    internalEndpoint: env.WILLY_S3_INTERNAL_ENDPOINT || endpoint,
     region: env.WILLY_S3_REGION || "garage",
     bucket,
     accessKeyId,

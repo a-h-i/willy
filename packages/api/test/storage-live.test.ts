@@ -18,6 +18,7 @@ function liveConfig(): StorageConfig {
   if (!env) throw new Error("no storage values in .env.local");
   return {
     endpoint: env.WILLY_S3_ENDPOINT as string,
+    internalEndpoint: env.WILLY_S3_ENDPOINT as string,
     region: env.WILLY_S3_REGION as string,
     bucket: "willy-test",
     accessKeyId: env.WILLY_S3_ACCESS_KEY_ID as string,
@@ -33,7 +34,7 @@ describe("object store (WILLY_LIVE_TESTS=1)", () => {
     "a store whose endpoint drops packets fails with StoreTimeoutError within the timeout",
     async () => {
       const store = s3Store(
-        { ...liveConfig(), endpoint: "http://10.255.255.1:9" },
+        { ...liveConfig(), internalEndpoint: "http://10.255.255.1:9" },
         { timeoutMs: 200 },
       );
       for (const call of [() => store.stat("gone"), () => store.delete("gone")]) {
