@@ -86,13 +86,16 @@ const looksLikeDomain = (cell: string) => {
   return "domain" in result || result.reason === "no_company_domain";
 };
 
-/** A CSV file's entries: the first column that holds a domain or URL below its header, else the first column. */
+/** A CSV file's entries: the column with the most domains or URLs below its first row (the first on a tie), else the first column. */
 export function csvManualEntries(text: string): string[] {
   const rows = csvRows(text);
   const width = Math.max(0, ...rows.map((r) => r.length));
-  const column = Array.from({ length: width }, (_, i) => i).find((i) =>
-    rows.slice(1).some((r) => looksLikeDomain(r[i] ?? "")),
+  const counts = Array.from(
+    { length: width },
+    (_, i) => rows.slice(1).filter((r) => looksLikeDomain(r[i] ?? "")).length,
   );
+  const most = Math.max(0, ...counts);
+  const column = most > 0 ? counts.indexOf(most) : undefined;
   const cells = rows.map((r) => (r[column ?? 0] ?? "").trim());
   const body = column !== undefined && !looksLikeDomain(cells[0] ?? "") ? cells.slice(1) : cells;
   return body.filter((cell) => cell !== "");

@@ -28,6 +28,7 @@ Run them from the repository root.
 | `bun run lint`, `bun run format`                | Check the code with Biome; `format` also fixes what it can                                                                                                                                |
 | `bun run typecheck`                             | Type-checks every package                                                                                                                                                                 |
 | `bun run user:password`, `bun run fits:check`   | Reset an account's password ([Accounts](operating.md#accounts)); check stored fits ([Fit history](dashboard.md#fit-history))                                                              |
+| `bun run companies:export`                      | Writes every company's name and domain to a CSV ([Exporting companies](operating.md#exporting-companies))                                                                                 |
 | `bun run prospects:refresh`                     | Refreshes prospects' signals, facts, fits, runs or contacts ([Refreshing prospects](pipeline.md#refreshing-prospects))                                                                    |
 | `bun run mcp-eval:seed`, `bun run mcp-eval:run` | The MCP evaluation, below                                                                                                                                                                 |
 

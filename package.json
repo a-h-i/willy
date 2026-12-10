@@ -21,6 +21,7 @@
     "storage:up": "bun scripts/storage.ts",
     "nats:up": "bun scripts/nats.ts",
     "user:password": "bun packages/api/src/cli/user-password.ts",
+    "companies:export": "bun packages/api/src/cli/companies-export.ts",
     "fits:check": "bun packages/api/src/cli/fits-check.ts",
     "prospects:refresh": "bun packages/api/src/cli/prospects-refresh.ts",
     "mcp-eval:seed": "bun packages/api/src/cli/mcp-eval-seed.ts",
