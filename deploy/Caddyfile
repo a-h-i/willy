@@ -11,6 +11,10 @@
 		respond "ok" 200
 	}
 
+	handle /api/metrics {
+		respond 404
+	}
+
 	handle_path /api/* {
 		reverse_proxy {$WILLY_API_UPSTREAM:api:8787}
 	}

@@ -112,7 +112,7 @@ Point the API at any S3-compatible store with these variables:
 
 | Variable                                               | Meaning                                                                                                                 |
 | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
-| `WILLY_S3_ENDPOINT`                                    | Endpoint the API and browsers both reach                                                                                |
+| `WILLY_S3_ENDPOINT`                                    | Endpoint browsers reach (presigned URLs), and the API unless `WILLY_S3_INTERNAL_ENDPOINT` is set                        |
 | `WILLY_S3_REGION`                                      | Region (default `garage`)                                                                                               |
 | `WILLY_S3_BUCKET`                                      | Bucket for attachments                                                                                                  |
 | `WILLY_S3_ACCESS_KEY_ID`, `WILLY_S3_SECRET_ACCESS_KEY` | A key with read, write and delete on that bucket                                                                        |
