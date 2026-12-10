@@ -8,6 +8,8 @@ import { seedSources } from "../src/sources/seed";
 import { edge, stepNode } from "./engine-fixtures";
 import { captureLogs, testApp } from "./helpers";
 
+const MANUAL_SEEDS = PIPELINE_SEEDS.filter((seed) => seed.slug === "manual");
+
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
 let app: App;
@@ -24,7 +26,7 @@ const send = (method: string, path: string, body?: unknown) =>
 beforeEach(async () => {
   ({ app, db } = await testApp());
   await seedSources(db);
-  await seedPipelines(db, PIPELINE_SEEDS);
+  await seedPipelines(db, MANUAL_SEEDS);
   const [manual] = await db.select().from(sources).where(eq(sources.kind, "manual"));
   if (!manual) throw new Error("no Manual source");
   manualSourceId = manual.id;
@@ -49,7 +51,7 @@ const addMany = (entries: unknown[]) =>
 
 describe("seeding pipelines", () => {
   test("seeding twice creates each seeded pipeline once", async () => {
-    await seedPipelines(db, PIPELINE_SEEDS);
+    await seedPipelines(db, MANUAL_SEEDS);
     expect((await pipelines()).map((p) => p.name)).toEqual(["Manual"]);
   });
 
@@ -64,7 +66,7 @@ describe("seeding pipelines", () => {
     };
     expect((await send("PUT", `/pipelines/${id}`, { name: "By hand", doc })).status).toBe(200);
 
-    await seedPipelines(db, PIPELINE_SEEDS);
+    await seedPipelines(db, MANUAL_SEEDS);
     expect(await pipelines()).toMatchObject([{ id, name: "By hand", version: 2 }]);
   });
 });
