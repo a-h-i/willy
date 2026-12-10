@@ -2,6 +2,7 @@ import { type Logger, silentLogger } from "@willy/shared/log";
 import { sql } from "drizzle-orm";
 import { sweepSessions } from "./auth/sessions";
 import type { Db } from "./db/client";
+import { type CronFailure, fireDueCrons } from "./engine/crons";
 import { sweepAttachments } from "./entries/sweep";
 import { errorMessage, type IssueRecorder, noIssues, recordExpiredLeases } from "./issues/record";
 import { sweepIssues } from "./issues/sweep";
@@ -19,6 +20,7 @@ export interface TickResult {
   expired: EndedAttempt[];
   sessionsExpired: number;
   sessionsPruned: number;
+  cronFailures: CronFailure[];
 }
 
 /** Runs one scheduler pass under the advisory lock; returns zeros when another instance holds the lock. */
@@ -27,10 +29,14 @@ export async function tick(db: Db, now: Date, logger: Logger = silentLogger): Pr
     const [lock] = await tx.execute<{ locked: boolean }>(
       sql`SELECT pg_try_advisory_xact_lock(${SCHEDULER_LOCK_KEY}::bigint) AS locked`,
     );
-    if (!lock?.locked) return { reaped: 0, expired: [], sessionsExpired: 0, sessionsPruned: 0 };
+    if (!lock?.locked) {
+      return { reaped: 0, expired: [], sessionsExpired: 0, sessionsPruned: 0, cronFailures: [] };
+    }
     const swept = await sweepWorkerSessions(tx, now);
     const expired = await reapExpired(tx, { now, logger });
+    const cronFailures = await fireDueCrons(tx, now, logger);
     return {
+      cronFailures,
       reaped: expired.length,
       expired,
       sessionsExpired: swept.expired,
@@ -93,6 +99,14 @@ export function startScheduler(
       const at = now();
       const ticked = await tick(db, at, logger);
       await recordExpiredLeases(issues, ticked.expired);
+      for (const { pipelineId, nodeId, message } of ticked.cronFailures) {
+        await issues.record({
+          level: "error",
+          source: "api",
+          kind: "scheduler",
+          message: `cron ${nodeId} of pipeline ${pipelineId}: ${message}`,
+        });
+      }
       const { sessionsExpired, sessionsPruned } = ticked;
       recordWorkerSessionsEnded(WorkerSessionEnd.Expired, sessionsExpired);
       if (sessionsExpired > 0 || sessionsPruned > 0) {

@@ -68,6 +68,10 @@ The worker reads these environment variables. Run it from the same version as th
 - A session lives about two minutes past its last heartbeat. A clean stop gives running jobs 30 seconds to finish, releases the rest back to the queue without using an attempt, and closes the session; if a process dies, its jobs return to the queue with an attempt used.
 - System lists only live sessions. Revoking a token ends its sessions at once.
 
+### Scheduler
+
+Every 30 seconds one API instance (the others skip while it holds the lock) returns expired leases to the queue, ends expired worker sessions and starts the runs of due pipeline schedules (`cron` triggers). A schedule whose run cannot start is recorded on System as a `scheduler` issue, and the other schedules still fire.
+
 ## Accounts
 
 - Everyone with an account has equal rights.

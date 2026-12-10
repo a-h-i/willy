@@ -60,7 +60,7 @@ A trigger node starts its pipeline's runs. It has no in port and one out port, `
 | `cron`      | `{ everyMinutes, enabled }`, every 5 to 525600 minutes   | on its interval while enabled        |
 | `subscribe` | `{ outputs: [{ pipelineId, nodeId }] }`, 1 to 50 outputs | an emitting node of another pipeline |
 
-A pipeline without trigger nodes runs every node without an in edge on a click. A save keeps an enabled cron's next time while its node and interval are unchanged, and otherwise sets it one interval from the save.
+A pipeline without trigger nodes runs every node without an in edge on a click. A save keeps an enabled cron's next time while its node and interval are unchanged, and otherwise sets it one interval from the save. When a cron is due, the API's scheduler starts a run without a company and sets its next time one interval from then, also when the run was skipped because one is still running or could not start.
 
 ### Output and subscriptions
 
