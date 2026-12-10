@@ -9,7 +9,7 @@ import {
   SourceViewSchema,
   type UpdateSource,
 } from "@willy/shared";
-import { desc, eq, inArray } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { companies, companySources, sourceRuns, sources, users } from "../db/schema";
 import type { DbOrTx } from "../jobs/queue";
@@ -33,16 +33,6 @@ const MANUAL_LOCKED_FIELDS = [
   "enabled",
 ] as const;
 const MANUAL_LOCKED_MESSAGE = "The Manual source has no schedule or filters.";
-
-async function lastRuns(db: Db, ids: string[]) {
-  if (ids.length === 0) return new Map<string, typeof sourceRuns.$inferSelect>();
-  const rows = await db
-    .selectDistinctOn([sourceRuns.sourceId])
-    .from(sourceRuns)
-    .where(inArray(sourceRuns.sourceId, ids))
-    .orderBy(sourceRuns.sourceId, desc(sourceRuns.startedAt));
-  return new Map(rows.map((r) => [r.sourceId, r]));
-}
 
 const RECENT_ADDS = 50;
 
@@ -78,15 +68,10 @@ async function recentAdds(db: Db, sourceId: string): Promise<ManualAdd[]> {
 }
 
 async function toViews(db: Db, rows: SourceRow[]): Promise<SourceView[]> {
-  const ids = rows.map((r) => r.id);
   const manual = rows.find((r) => r.kind === "manual");
-  const [runs, adds] = await Promise.all([
-    lastRuns(db, ids),
-    manual ? recentAdds(db, manual.id) : [],
-  ]);
-  return rows.map((row) => {
-    const run = runs.get(row.id);
-    return SourceViewSchema.parse({
+  const adds = manual ? await recentAdds(db, manual.id) : [];
+  return rows.map((row) =>
+    SourceViewSchema.parse({
       id: row.id,
       kind: row.kind,
       name: row.name,
@@ -98,20 +83,9 @@ async function toViews(db: Db, rows: SourceRow[]): Promise<SourceView[]> {
       // The Manual source has no switch: it is always on.
       enabled: row.enabled || row.kind === "manual",
       weight: row.weight,
-      lastRun: run
-        ? {
-            startedAt: run.startedAt.toISOString(),
-            finishedAt: run.finishedAt?.toISOString() ?? null,
-            found: run.found,
-            dropped: run.dropped,
-            created: run.created,
-            merged: run.merged,
-            dropReasons: run.dropReasons,
-          }
-        : null,
       ...(row.kind === "manual" ? { recentAdds: adds } : {}),
-    });
-  });
+    }),
+  );
 }
 
 /** Records that the sources changed. */

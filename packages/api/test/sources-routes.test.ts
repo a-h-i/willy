@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { DEFAULT_FILTERS, type SourceView, TENDER_SELECTION_DEFAULT } from "@willy/shared";
 import type { Db } from "../src/db/client";
-import { sourceRuns } from "../src/db/schema";
 import { seedSources } from "../src/sources/seed";
 import { resetDb, seedUser, testApp } from "./helpers";
 
@@ -46,7 +45,7 @@ describe("source routes", () => {
       "YC directory",
     ]);
     expect(all.filter((s) => s.enabled).map((s) => s.kind)).toEqual(["manual"]);
-    expect(all.every((s) => s.filterVersion === 1 && s.lastRun === null)).toBe(true);
+    expect(all.every((s) => s.filterVersion === 1)).toBe(true);
     await seedSources(db);
     expect(await list()).toHaveLength(9);
   });
@@ -211,31 +210,6 @@ describe("source routes", () => {
     const eu = (await list()).find((s) => s.kind === "list");
     expect((await send("DELETE", `/sources/${eu?.id}`)).status).toBe(204);
     expect((await send("DELETE", `/sources/${eu?.id}`)).status).toBe(404);
-  });
-
-  test("the list shows the latest run", async () => {
-    const yc = (await list()).find((s) => s.kind === "yc");
-    await db.insert(sourceRuns).values([
-      { sourceId: yc?.id ?? "", startedAt: new Date("2026-11-01T00:00:00Z"), found: 1 },
-      {
-        sourceId: yc?.id ?? "",
-        startedAt: new Date("2026-11-02T00:00:00Z"),
-        finishedAt: new Date("2026-11-02T00:01:00Z"),
-        found: 5,
-        dropped: 2,
-        created: 3,
-        dropReasons: { blocklisted: 2 },
-      },
-    ]);
-    expect((await list()).find((s) => s.kind === "yc")?.lastRun).toEqual({
-      startedAt: "2026-11-02T00:00:00.000Z",
-      finishedAt: "2026-11-02T00:01:00.000Z",
-      found: 5,
-      dropped: 2,
-      created: 3,
-      merged: 0,
-      dropReasons: { blocklisted: 2 },
-    });
   });
 
   test("the blocklist is replaced, normalised and deduplicated", async () => {

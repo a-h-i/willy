@@ -31,7 +31,6 @@ const source = (overrides: Record<string, unknown> = {}) => ({
   maxNewPerRun: 200,
   enabled: false,
   weight: 0.7,
-  lastRun: null,
   ...overrides,
 });
 

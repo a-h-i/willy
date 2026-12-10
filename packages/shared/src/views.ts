@@ -4,17 +4,6 @@ import { numberBetween } from "./numbers";
 import { pageSchema } from "./pagination";
 import { FiltersSchema, SourceConfigSchemas } from "./plugins";
 
-export const SourceRunSummarySchema = z.object({
-  startedAt: z.iso.datetime(),
-  finishedAt: z.iso.datetime().nullable(),
-  found: z.number().int(),
-  dropped: z.number().int(),
-  created: z.number().int(),
-  merged: z.number().int(),
-  dropReasons: z.record(z.string(), z.number().int()),
-});
-export type SourceRunSummary = z.infer<typeof SourceRunSummarySchema>;
-
 const sourceBase = {
   id: z.uuid(),
   name: z.string(),
@@ -24,7 +13,6 @@ const sourceBase = {
   maxNewPerRun: z.number().int(),
   enabled: z.boolean(),
   weight: numberBetween(0, 1),
-  lastRun: SourceRunSummarySchema.nullable(),
 };
 
 export const ManualRefusalCodeSchema = z.enum(["exists", "blocklisted"]);

@@ -463,7 +463,6 @@ describe("System and Settings follow their payloads", () => {
       intervalMinutes: 1440,
       maxNewPerRun: 200,
       enabled: false,
-      lastRun: null,
     });
     const $get = mock(async () => withAsOf([source("YC directory")]));
     renderWithClient(
