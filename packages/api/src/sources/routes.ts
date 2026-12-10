@@ -2,11 +2,12 @@ import { createRoute, z } from "@hono/zod-openapi";
 import {
   BlocklistSchema,
   CreateSourceSchema,
+  ManualBatchResultSchema,
   ManualRefusalSchema,
   SourceViewSchema,
   UpdateSourceSchema,
 } from "@willy/shared";
-import { AddManualCompanySchema } from "@willy/shared/manual";
+import { AddManualBatchSchema, AddManualCompanySchema } from "@willy/shared/manual";
 import { readBlocklist } from "../companies/merge";
 import type { Db } from "../db/client";
 import { settings } from "../db/schema";
@@ -20,7 +21,7 @@ import {
 import { asOfHeader } from "../live/as-of";
 import { touch } from "../live/touch";
 import { bumpRankEpoch } from "../settings/repo";
-import { addManualCompany } from "./manual";
+import { addManualBatch, addManualCompany } from "./manual";
 import {
   createListSource,
   deleteSource,
@@ -113,6 +114,18 @@ const addCompanyRoute = createRoute({
   },
 });
 
+const addBatchRoute = createRoute({
+  method: "post",
+  path: "/sources/{id}/companies/batch",
+  request: { params: ParamsSchema, body: body(AddManualBatchSchema) },
+  responses: {
+    200: json("What came of each distinct entry", ManualBatchResultSchema),
+    400: invalidRequestResponse,
+    404: notFound,
+    409: json("Only the Manual source takes companies by hand", ErrorSchema),
+  },
+});
+
 const getBlocklistRoute = createRoute({
   method: "get",
   path: "/settings/blocklist",
@@ -192,6 +205,21 @@ export function sourceRoutes(db: Db, now: () => Date = () => new Date()) {
       const { runId, companyId } = outcome;
       c.var.log.debug({ sourceId, runId, companyId, userId }, "manual add");
       return c.json({ companyId, runId }, 201);
+    })
+
+    .openapi(addBatchRoute, async (c) => {
+      const sourceId = c.req.valid("param").id;
+      const userId = c.var.user.id;
+      const { entries } = c.req.valid("json");
+      const outcome = await addManualBatch(db, sourceId, entries, userId, now(), c.var.log);
+      if (outcome === "missing") return c.json({ error: "not_found" }, 404);
+      if (outcome === "not_manual") return c.json({ error: "not_manual" }, 409);
+      const added = outcome.results.filter((r) => r.outcome === "added").length;
+      c.var.log.debug(
+        { sourceId, userId, entries: outcome.results.length, added },
+        "manual batch add",
+      );
+      return c.json(outcome, 200);
     })
 
     .openapi(getBlocklistRoute, async (c) => c.json({ domains: await readBlocklist(db) }, 200))

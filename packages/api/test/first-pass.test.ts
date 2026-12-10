@@ -33,7 +33,7 @@ import { markFitsDue, sweepSettledFits } from "../src/qualify/sweep";
 import { reevaluateRound } from "../src/reevaluation/loop";
 import type { reevaluateCompany } from "../src/reevaluation/pass";
 import { evaluateCompany } from "../src/rules/evaluate";
-import { addManualCompany } from "../src/sources/manual";
+import { addManualBatch, addManualCompany } from "../src/sources/manual";
 import { seedSources } from "../src/sources/seed";
 import { sourceRunPayload } from "../src/sources/tenders";
 import { createWorkerToken } from "../src/workers/tokens";
@@ -350,6 +350,23 @@ describe("a manual add's first pass", () => {
     expect(await firstPassAt(id)).toBeNull();
 
     await endFacts("acme-tools.io");
+    expect(await sweep(at(2 * HOUR))).toBe(1);
+    expect(await fitPriority(id)).toBe(RULE_SCORE);
+  });
+
+  test("a bulk add's jobs keep the normal priority of a newly found company", async () => {
+    const domain = "acme-tools.io";
+    const batch = await addManualBatch(db, manualId, [domain], userId, t, silentLogger);
+    if (typeof batch === "string") throw new Error("batch refused");
+    const id = batch.results[0]?.companyId ?? "";
+    expect(await stepPriority("enrich_dns", domain)).toBe(0);
+    expect(await stepPriority("enrich_http", domain)).toBe(0);
+    await enrich(domain, t);
+    for (const type of ENRICH_FOLLOW_UPS) expect(await stepPriority(type, domain)).toBe(0);
+    expect(await embedPriorities(t)).toEqual([0]);
+    expect(await firstPassAt(id)).toBeNull();
+
+    await endFacts(domain);
     expect(await sweep(at(2 * HOUR))).toBe(1);
     expect(await fitPriority(id)).toBe(RULE_SCORE);
   });

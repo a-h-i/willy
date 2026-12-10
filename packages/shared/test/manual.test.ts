@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { AddManualCompanySchema } from "../src/manual";
+import {
+  AddManualBatchSchema,
+  AddManualCompanySchema,
+  checkManualEntries,
+  csvManualEntries,
+  MAX_MANUAL_BATCH,
+  MAX_MANUAL_ENTRY,
+  splitManualEntries,
+} from "../src/manual";
 
 const NO_DOMAIN = "Enter a domain, such as example.com.";
 const NO_COMPANY_DOMAIN = "That site hosts many companies' pages; enter the company's own domain.";
@@ -23,5 +31,85 @@ describe("ManualDomainSchema normalises the way intake does", () => {
     expect(parsed.error?.issues.map((i) => ({ path: i.path, message: i.message }))).toEqual([
       { path: ["domain"], message },
     ]);
+  });
+});
+
+describe("splitting a pasted list", () => {
+  test("lines, commas, spaces, tabs and semicolons all separate entries", () => {
+    expect(splitManualEntries("a.io\nb.io, c.io;d.io  e.io\tf.io\r\n\n https://g.io/x ,")).toEqual([
+      "a.io",
+      "b.io",
+      "c.io",
+      "d.io",
+      "e.io",
+      "f.io",
+      "https://g.io/x",
+    ]);
+  });
+});
+
+describe("reading a CSV file", () => {
+  test("takes the first column that holds domains or URLs and drops its header", () => {
+    const csv = 'Name,Website,Other\n"Acme, Inc",https://acme.io/about,x.io\nBeta,beta.dev,y.io\n';
+    expect(csvManualEntries(csv)).toEqual(["https://acme.io/about", "beta.dev"]);
+  });
+
+  test("a semicolon CSV with quoted cells reads the same way", () => {
+    const csv = 'Firma;Web\n"Gamma ""GmbH""";gamma.de\nDelta;delta.at';
+    expect(csvManualEntries(csv)).toEqual(["gamma.de", "delta.at"]);
+  });
+
+  test("without a domain column it takes the first column", () => {
+    expect(csvManualEntries("Acme,1\nBeta,2")).toEqual(["Acme", "Beta"]);
+  });
+});
+
+describe("checking a batch", () => {
+  test("each entry is normalised, invalid ones say why, duplicates collapse to one", () => {
+    expect(
+      checkManualEntries([
+        "https://www.acme.io/a",
+        "ACME.io",
+        "github.com",
+        "nope",
+        "beta.dev",
+        "nope",
+      ]),
+    ).toEqual({
+      entries: [
+        { input: "https://www.acme.io/a", domain: "acme.io" },
+        { input: "github.com", error: NO_COMPANY_DOMAIN },
+        { input: "nope", error: NO_DOMAIN },
+        { input: "beta.dev", domain: "beta.dev" },
+      ],
+      duplicates: 2,
+    });
+  });
+
+  test(`more than ${MAX_MANUAL_BATCH} entries are refused with the cap`, () => {
+    const entries = Array.from({ length: MAX_MANUAL_BATCH + 1 }, (_, i) => `co${i}.io`);
+    const parsed = AddManualBatchSchema.safeParse({ entries });
+    expect(parsed.error?.issues.map((i) => ({ path: i.path, message: i.message }))).toEqual([
+      {
+        path: ["entries"],
+        message: `At most ${MAX_MANUAL_BATCH} domains at once; this list has 501.`,
+      },
+    ]);
+    expect(AddManualBatchSchema.safeParse({ entries: entries.slice(1) }).success).toBe(true);
+  });
+
+  test(`an entry longer than ${MAX_MANUAL_ENTRY} characters is refused under entries`, () => {
+    const long = `https://acme.io/${"a".repeat(MAX_MANUAL_ENTRY)}`;
+    const parsed = AddManualBatchSchema.safeParse({ entries: ["acme.io", long] });
+    expect(parsed.error?.issues.map((i) => ({ path: i.path, message: i.message }))).toEqual([
+      { path: ["entries", 1], message: `Each entry is at most ${MAX_MANUAL_ENTRY} characters.` },
+    ]);
+    const fits = "a".repeat(MAX_MANUAL_ENTRY);
+    expect(AddManualBatchSchema.safeParse({ entries: [fits] }).success).toBe(true);
+  });
+
+  test("an empty batch is refused", () => {
+    const parsed = AddManualBatchSchema.safeParse({ entries: [] });
+    expect(parsed.error?.issues.map((i) => i.message)).toEqual(["Enter at least one domain."]);
   });
 });
