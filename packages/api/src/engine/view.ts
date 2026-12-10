@@ -2,7 +2,15 @@ import type { EntityRef } from "@willy/shared/engine";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { evidence } from "../db/schema";
 import type { DbOrTx } from "../jobs/queue";
-import type { EntityView } from "./types";
+import type { EntityView, ViewFinding } from "./types";
+
+const policies = new Map<string, string[]>();
+
+/** Derives the view kind `kind` from the first of `firstOf` with a current finding, unless a person's finding of `kind` exists; throws when `kind` already has a policy. */
+export function registerViewPolicy({ kind, firstOf }: { kind: string; firstOf: string[] }): void {
+  if (policies.has(kind)) throw new Error(`view policy ${kind} already registered`);
+  policies.set(kind, firstOf);
+}
 
 /** The entity's latest unflagged finding per kind, a person's finding before a step's. */
 export async function currentView(db: DbOrTx, entity: EntityRef): Promise<EntityView> {
@@ -30,7 +38,7 @@ export async function currentView(db: DbOrTx, entity: EntityRef): Promise<Entity
       desc(evidence.seenAt),
       desc(evidence.createdAt),
     );
-  const findings = Object.fromEntries(
+  const findings: Record<string, ViewFinding> = Object.fromEntries(
     rows.map(({ kind, evidenceId, value, url, quote, seenAt, sourceKind }) => [
       kind,
       {
@@ -42,5 +50,12 @@ export async function currentView(db: DbOrTx, entity: EntityRef): Promise<Entity
       },
     ]),
   );
+  for (const [kind, firstOf] of policies) {
+    if (findings[kind]?.sourceKind === "user") continue;
+    const from = firstOf.find((member) => findings[member]);
+    const source = from ? findings[from] : undefined;
+    if (from && source) findings[kind] = { ...source, from };
+    else delete findings[kind];
+  }
   return { entity, findings };
 }

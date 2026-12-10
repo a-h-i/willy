@@ -101,6 +101,20 @@ A save refuses, with issues under `doc.nodes[i].config.outputs[j]`, a subscripti
 
 Delivery runs in the transaction of the event that emitted, so two deliveries nested in one another can deadlock. Postgres aborts one: when a step's result started it, the result is not recorded and the step is retried; when a Manual add started it, the add fails and nothing of it is kept, so it can be repeated.
 
+### The view's derived kinds
+
+`GET /entities/{type}/{id}/view`, a node's `view` and the CEL `view` hold the latest unflagged finding of each kind, a person's before a step's. The engine also derives kinds from a registered policy `{ kind, firstOf }`: the entry for `kind` is the finding of the first kind in `firstOf` that has one, with `from` naming that kind, and is absent when none has. A person's finding of `kind` itself beats the derivation.
+
+Company facts are derived this way, in this order (a source that is not there is skipped):
+
+| Derived kind        | First of                                                                                |
+| ------------------- | --------------------------------------------------------------------------------------- |
+| `fact.team_size`    | `search_read.team_size`, `wikidata.team_size`, `jsonld.team_size`, `pages_read.team_size` |
+| `fact.headquarters` | the same four kinds with `headquarters`                                                 |
+| `fact.founded`      | the same four kinds with `founded`                                                      |
+| `fact.leaders`      | the same four kinds with `leaders`                                                      |
+| `fact.industries`   | `wikidata.industries`                                                                   |
+
 ### Subject findings
 
 A finding is stored on the run's company unless it names a `subject`: a company by `{ type, id }` or by `{ type: "company", domain }`, which must already exist. A subject never creates a company. A finding with no company to land on (an unknown company, a subject that is not a company, or no subject in a run without a company) makes the whole result invalid, and nothing of it is stored.

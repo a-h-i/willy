@@ -26,6 +26,8 @@ export interface ViewFinding {
   source: { url: string; quote?: string };
   seenAt: string;
   sourceKind: "step" | "user";
+  /** The kind a derived entry took its finding from. */
+  from?: string;
 }
 
 /** An entity's current findings, one per kind. */
