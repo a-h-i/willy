@@ -1,0 +1,75 @@
+import { z } from "zod";
+import { noNul } from "../accounts";
+import { CapabilitySchema } from "../capabilities";
+import { FindingSchema, JsonValueSchema } from "./findings";
+import { NodeIdSchema } from "./pipeline";
+
+/** A JSON Schema document, as an object; its own rules are checked where it is compiled. */
+export const JsonSchemaSchema = JsonValueSchema.pipe(z.record(z.string(), z.json()));
+export type JsonSchema = z.infer<typeof JsonSchemaSchema>;
+
+const ToolNameSchema = z
+  .string()
+  .max(64)
+  .regex(/^[a-z][a-z0-9_.-]*$/, "must be a lower-case tool name");
+
+/** The capability a worker offers for a tool it declares. */
+export const toolCapability = (name: string) => `tool:${name}`;
+
+/** A tool a worker offers: its input schema, whether it acts on the world, and its lane. */
+export const ToolDeclarationSchema = z.object({
+  name: ToolNameSchema,
+  version: z.string().min(1).max(50).check(noNul),
+  description: z.string().min(1).max(2000).check(noNul),
+  inputSchema: JsonSchemaSchema,
+  sideEffect: z.boolean(),
+  lane: z.enum(["deterministic", "metered_api"]),
+});
+export type ToolDeclaration = z.infer<typeof ToolDeclarationSchema>;
+
+/** `llm:<provider>:<model>`, optionally ending in `:search`. */
+export const ConnectorCapabilitySchema = CapabilitySchema.refine(
+  (capability) => capability.startsWith("llm:") && capability.split(":").length >= 3,
+  "must be llm:<provider>:<model>",
+);
+export type ConnectorCapability = z.infer<typeof ConnectorCapabilitySchema>;
+
+const JsonPointerSchema = z
+  .string()
+  .regex(/^(\/([^~/]|~[01])*)*$/, "must be a JSON Pointer, such as /items/0/url");
+
+/** Per entry, a finding kind and JSON Pointers into the LLM output; `each` maps an array item by item. */
+export const FindingMapSchema = z
+  .array(
+    z.object({
+      kind: FindingSchema.shape.kind,
+      each: JsonPointerSchema.optional(),
+      value: JsonPointerSchema,
+      url: JsonPointerSchema,
+      quote: JsonPointerSchema.optional(),
+    }),
+  )
+  .min(1)
+  .max(50);
+export type FindingMap = z.infer<typeof FindingMapSchema>;
+
+export const StepCallSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("tool"), tool: ToolNameSchema, input: JsonValueSchema }),
+  z.object({
+    kind: z.literal("llm"),
+    connectors: z.array(ConnectorCapabilitySchema).min(1),
+    system: z.string(),
+    prompt: z.string(),
+    outputSchema: JsonSchemaSchema,
+    findingMap: FindingMapSchema,
+  }),
+]);
+export type StepCall = z.infer<typeof StepCallSchema>;
+
+/** The payload of a `step` job: the run, the node, and the tool or model call to make. */
+export const StepJobPayloadSchema = z.object({
+  runId: z.uuid(),
+  nodeId: NodeIdSchema,
+  call: StepCallSchema,
+});
+export type StepJobPayload = z.infer<typeof StepJobPayloadSchema>;
