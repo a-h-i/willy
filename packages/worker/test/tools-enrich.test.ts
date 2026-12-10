@@ -4,6 +4,7 @@ import { StepResultSchema, toolCapability } from "@willy/shared/engine";
 import { loadConfig } from "../src/config";
 import { type PluginDeps, willyTools } from "../src/plugins";
 import type { ToolRunner } from "../src/tools/ctx";
+import { html, type Reply, router, run as trafilatura } from "./web-fakes";
 
 const fixture = (name: string) => Bun.file(`${import.meta.dir}/fixtures/tools/${name}`).text();
 const signal = new AbortController().signal;
@@ -139,5 +140,100 @@ describe("enrich.http", () => {
     expect(out.findings.every((f) => f.kind.startsWith("http."))).toBe(true);
     expect(out.findings.every((f) => JSON.stringify(f.value) === '{"items":[]}')).toBe(true);
     expect(out.findings.length).toBeGreaterThan(0);
+  });
+});
+
+const webFixture = (name: string) => Bun.file(`${import.meta.dir}/fixtures/web/${name}`).text();
+
+async function siteRoutes(robots = "robots-allow-all.txt"): Promise<Record<string, Reply>> {
+  return {
+    "https://acme.example/robots.txt": new Response(await webFixture(robots)),
+    "https://acme.example/": html(await webFixture("home.html")),
+    "https://acme.example/security": html(await webFixture("security.html")),
+    "https://acme.example/company/team": html(await webFixture("team.html")),
+    "https://acme.example/careers": html(await webFixture("careers.html")),
+    "https://acme.example/legal/privacy-policy": html(await webFixture("security.html")),
+    "https://status.acme.example/robots.txt": new Response("", { status: 404 }),
+    "https://status.acme.example/": html(await webFixture("team.html")),
+  };
+}
+
+const pagesInput = { domain: "acme.example", baseUrl: "https://acme.example/" };
+
+async function pages(routes: Record<string, Reply>, input: Record<string, unknown> = pagesInput) {
+  const { fetch } = router(routes);
+  return call("enrich.pages", input, { fetch, run: trafilatura });
+}
+
+describe("enrich.pages", () => {
+  test("a site's pages become page, link, feed, meta and organization findings without page text", async () => {
+    const out = await pages(await siteRoutes());
+    expect(kinds(out)).toEqual([
+      "pages.page",
+      "pages.security_txt",
+      "pages.robots_disallowed",
+      "site.links",
+      "site.feeds",
+      "site.meta",
+      "site.org",
+      "jsonld.leaders",
+    ]);
+    expect(valueAt(out, "site.links")).toEqual({
+      careers: [
+        "https://acme.example/careers",
+        "https://boards.greenhouse.io/acmeexample",
+        "https://jobs.lever.co/acme-example",
+      ],
+      github: ["https://github.com/acme-example-org", "https://github.com/acme-other"],
+      status: ["https://status.acme.example/"],
+    });
+    expect(valueAt(out, "pages.page")).toMatchObject({
+      items: expect.arrayContaining([
+        expect.objectContaining({ kind: "security", title: "Security at Acme" }),
+      ]),
+    });
+    expect(out.findings.find((f) => f.kind === "site.links")?.source.url).toBe(
+      "https://acme.example/",
+    );
+    expect(JSON.stringify(out)).not.toContain("Acme example security practices.");
+  });
+
+  test("pages that robots.txt forbids are reported, and a clean run reports none", async () => {
+    const clean = await pages(await siteRoutes());
+    expect(valueAt(clean, "pages.robots_disallowed")).toEqual({ items: [] });
+    const out = await pages(await siteRoutes("robots-disallow-security.txt"));
+    expect(valueAt(out, "pages.robots_disallowed")).toMatchObject({
+      items: [{ path: "/security", strength: "strong" }],
+    });
+  });
+
+  test("a JSON-LD organization becomes team size, headquarters, founded and leaders findings citing its page", async () => {
+    const routes = await siteRoutes();
+    routes["https://acme.example/company/team"] = html(await webFixture("org-jsonld.html"));
+    const out = await pages(routes);
+    const team = "https://acme.example/company/team";
+    const got = Object.fromEntries(
+      out.findings.filter((f) => f.kind.startsWith("jsonld.")).map((f) => [f.kind, f]),
+    );
+    expect(got["jsonld.team_size"]?.value).toEqual({ count: 50, min: 11, max: 50 });
+    expect(got["jsonld.headquarters"]?.value).toEqual({ country: "PT", city: "Lisbon" });
+    expect(got["jsonld.founded"]?.value).toEqual({ year: 2019 });
+    expect(got["jsonld.leaders"]?.value).toEqual({
+      items: [
+        { name: "Willy Loman", role: "founder" },
+        { name: "Biff Loman", role: "founder" },
+      ],
+    });
+    for (const f of Object.values(got)) expect(f.source.url).toBe(team);
+    expect(valueAt(out, "site.org")).toMatchObject({
+      items: [{ url: team, foundingDate: "2019-03-01" }],
+    });
+  });
+
+  test("a site with no organization data answers leaders with an empty list", async () => {
+    const out = await pages(await siteRoutes());
+    expect(valueAt(out, "jsonld.leaders")).toEqual({ items: [] });
+    expect(kinds(out)).not.toContain("jsonld.team_size");
+    expect(valueAt(out, "site.org")).toEqual({ items: [] });
   });
 });

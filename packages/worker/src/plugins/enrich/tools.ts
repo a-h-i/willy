@@ -8,6 +8,8 @@ import { STEPS } from "../step-schemas";
 import { enrichDns, enrichDnsWith } from "./dns";
 import { citableUrl, finding, signalsToFindings } from "./findings";
 import { enrichHttp, enrichHttpWith } from "./http";
+import { enrichPages } from "./pages";
+import { siteFacts } from "./site-facts";
 
 type RunCtx = ToolCtx & FetchCtx;
 
@@ -124,4 +126,36 @@ const httpTool: ToolFactory = needing(["httpx"], (deps) => {
   });
 });
 
-export const enrichToolFactories: ToolFactory[] = [dnsTool, httpTool];
+const pagesTool: ToolFactory = needing(["willy-trafilatura"], (deps) =>
+  defineTool({
+    name: "enrich.pages",
+    description:
+      "Reads a company's key pages for their links, feeds, metadata, organization data and security.txt.",
+    schema: STEPS.enrich_pages.payload,
+    lane: "deterministic",
+    run: (input, ctx) =>
+      withBinaries("enrich.pages", async (): Promise<StepResult> => {
+        const out = await enrichPages(input, runCtx(deps, ctx));
+        const apex = apexOf(input.domain);
+        const seenAt = nowOf(deps).toISOString();
+        const at = citableUrl(out.pages[0]?.url ?? input.baseUrl, apex);
+        const findings = signalFindings(
+          deps,
+          ctx,
+          { group: "pages", single: ["security_txt"], owned: ["page", "robots_disallowed"] },
+          input.domain,
+          out.signals,
+        );
+        findings.push(
+          finding("site.links", out.links, { url: at }, seenAt),
+          finding("site.feeds", { items: out.feeds }, { url: at }, seenAt),
+          finding("site.meta", out.siteMeta, { url: at }, seenAt),
+          finding("site.org", { items: out.orgData }, { url: at }, seenAt),
+          ...siteFacts(out.orgData, at, seenAt),
+        );
+        return { findings };
+      }),
+  }),
+);
+
+export const enrichToolFactories: ToolFactory[] = [dnsTool, httpTool, pagesTool];

@@ -11,6 +11,11 @@ const fullConfig = () => config({ WILLY_GITHUB_TOKEN: "ghp_x", WILLY_TAVILY_API_
 /** Per tool: an input it accepts, its lane, and one it refuses. */
 const TABLE: Record<string, { valid: object; lane: string; wrong: object }> = {
   "enrich.dns": { valid: { domain: "acme.example" }, lane: "deterministic", wrong: {} },
+  "enrich.pages": {
+    valid: { domain: "acme.example", baseUrl: "https://acme.example/" },
+    lane: "deterministic",
+    wrong: { domain: "acme.example" },
+  },
   "enrich.http": { valid: { domain: "acme.example" }, lane: "deterministic", wrong: { domain: 1 } },
 };
 
@@ -41,8 +46,12 @@ describe("gating", () => {
       .sort();
 
   test("a tool is left out when a binary it needs is missing", async () => {
-    expect(await names(async (bin) => bin !== "httpx")).toEqual(["enrich.dns"]);
-    expect(await names(async (bin) => bin !== "dnsx")).toEqual(["enrich.http"]);
+    expect(await names(async (bin) => bin !== "httpx")).toEqual(["enrich.dns", "enrich.pages"]);
+    expect(await names(async (bin) => bin !== "dnsx")).toEqual(["enrich.http", "enrich.pages"]);
+    expect(await names(async (bin) => bin !== "willy-trafilatura")).toEqual([
+      "enrich.dns",
+      "enrich.http",
+    ]);
   });
 
   test("every binary is probed once", async () => {
