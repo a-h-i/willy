@@ -87,7 +87,7 @@ async function idOf(domain: string): Promise<string> {
 
 const viewOf = async (id: string) =>
   (await (await send("GET", `/entities/company/${id}/view`)).json()) as {
-    findings: Record<string, { value: unknown; source: { url: string } }>;
+    findings: Record<string, { value: unknown; source: { url: string }; seenAt: string }>;
   };
 
 const runsOf = async (id: string, pipelineId: string) => {
@@ -148,6 +148,23 @@ describe("the manual node and admission", () => {
     ).toHaveLength(1);
     expect(await manualFindings(known.id)).toEqual([]);
     expect(await runsOf(known.id, subscriber)).toEqual([]);
+  });
+
+  test("the manual finding is seen at the run's time", async () => {
+    const at = new Date("2026-12-10T10:00:00.000Z");
+    await db.transaction((tx) =>
+      startRun(
+        tx,
+        {
+          pipelineId: manual,
+          entity: null,
+          trigger: { kind: "click", userId, input: { rows: [{ domain: "timed.example" }] } },
+        },
+        { now: at },
+      ),
+    );
+    const finding = (await viewOf(await idOf("timed.example"))).findings["source.manual"];
+    expect(finding).toMatchObject({ seenAt: at.toISOString() });
   });
 
   test("a blocklisted domain is not created", async () => {

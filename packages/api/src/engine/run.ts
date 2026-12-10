@@ -524,6 +524,7 @@ function context(p: Pass, node: DocNode, config: unknown): NodeContext {
   const { run } = p;
   return {
     run: { id: run.id, pipelineId: run.pipelineId, versionId: run.versionId },
+    now: p.now,
     entity: run.entity,
     trigger: run.trigger,
     node: { id: node.id, type: node.type, config },

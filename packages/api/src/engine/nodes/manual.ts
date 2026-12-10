@@ -13,10 +13,10 @@ registerNodeType(
     outPorts: () => ["out"],
     execution: "inline",
   },
-  async ({ trigger }) => {
+  async ({ trigger, now }) => {
     if (trigger.kind !== "click") throw new Error("a manual node runs only on a click");
     const { rows } = ManualRunInputSchema.parse(trigger.input);
-    const seenAt = new Date().toISOString();
+    const seenAt = now.toISOString();
     const entities = rows.map(({ domain, name }) => ({
       type: "company" as const,
       domain,
