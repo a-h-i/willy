@@ -52,9 +52,8 @@ export async function currentView(db: DbOrTx, entity: EntityRef): Promise<Entity
   );
   for (const [kind, firstOf] of policies) {
     if (findings[kind]?.sourceKind === "user") continue;
-    const from = firstOf.find((member) => findings[member]);
-    const source = from ? findings[from] : undefined;
-    if (from && source) findings[kind] = { ...source, from };
+    const source = firstOf.map((member) => findings[member]).find(Boolean);
+    if (source) findings[kind] = source;
     else delete findings[kind];
   }
   return { entity, findings };

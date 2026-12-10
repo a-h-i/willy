@@ -58,7 +58,6 @@ interface Finding {
   evidenceId: string;
   value: unknown;
   sourceKind: string;
-  from?: string;
 }
 const view = async (): Promise<Record<string, Finding>> => {
   const res = await send("GET", `/entities/company/${company.id}/view`);
@@ -73,16 +72,12 @@ describe("first-of view policies", () => {
     expect((await view())["fact.team_size"]).toMatchObject({
       evidenceId: wikidata,
       value: { count: 50 },
-      from: "wikidata.team_size",
     });
   });
 
   test("the second kind is used when the first is absent", async () => {
     await stepFinding("jsonld.team_size", { count: 40 });
-    expect((await view())["fact.team_size"]).toMatchObject({
-      value: { count: 40 },
-      from: "jsonld.team_size",
-    });
+    expect((await view())["fact.team_size"]).toMatchObject({ value: { count: 40 } });
   });
 
   test("the second kind is used when the first is flagged", async () => {
@@ -106,7 +101,7 @@ describe("first-of view policies", () => {
     await userFinding("jsonld.team_size", { count: 12 });
     expect((await view())["fact.team_size"]).toMatchObject({
       value: { count: 12 },
-      from: "jsonld.team_size",
+      sourceKind: "user",
     });
   });
 

@@ -114,17 +114,17 @@ Delivery runs in the transaction of the event that emitted, so two deliveries ne
 
 ### The view's derived kinds
 
-`GET /entities/{type}/{id}/view`, a node's `view` and the CEL `view` hold the latest unflagged finding of each kind, a person's before a step's. The engine also derives kinds from a registered policy `{ kind, firstOf }`: the entry for `kind` is the finding of the first kind in `firstOf` that has one, with `from` naming that kind, and is absent when none has. A person's finding of `kind` itself beats the derivation.
+`GET /entities/{type}/{id}/view`, a node's `view` and the CEL `view` hold the latest unflagged finding of each kind, a person's before a step's. The engine also derives kinds from a registered policy `{ kind, firstOf }`: the entry for `kind` is the finding of the first kind in `firstOf` that has one, and is absent when none has. A person's finding of `kind` itself beats the derivation.
 
 Company facts are derived this way, in this order (a source that is not there is skipped):
 
-| Derived kind        | First of                                                                                  |
-| ------------------- | ----------------------------------------------------------------------------------------- |
-| `fact.team_size`    | `search_read.team_size`, `wikidata.team_size`, `jsonld.team_size`, `pages_read.team_size` |
-| `fact.headquarters` | the same four kinds with `headquarters`                                                   |
-| `fact.founded`      | the same four kinds with `founded`                                                        |
-| `fact.leaders`      | the same four kinds with `leaders`                                                        |
-| `fact.industries`   | `wikidata.industries`                                                                     |
+| Derived kind        | First of                                 |
+| ------------------- | ---------------------------------------- |
+| `fact.team_size`    | `wikidata.team_size`, `jsonld.team_size` |
+| `fact.headquarters` | the same two kinds with `headquarters`   |
+| `fact.founded`      | the same two kinds with `founded`        |
+| `fact.leaders`      | the same two kinds with `leaders`        |
+| `fact.industries`   | `wikidata.industries`                    |
 
 ### Subject findings
 
