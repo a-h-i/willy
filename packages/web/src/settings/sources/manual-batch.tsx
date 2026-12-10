@@ -2,7 +2,8 @@ import { type ManualBatchEntry, ManualBatchResultSchema } from "@willy/shared";
 import {
   AddManualBatchSchema,
   checkManualEntries,
-  csvManualEntries,
+  csvManualRows,
+  type ManualBatchItem,
   splitManualEntries,
 } from "@willy/shared/manual";
 import { type ChangeEvent, type ReactNode, type SubmitEvent, useRef, useState } from "react";
@@ -55,6 +56,7 @@ export function ManualBatchForm({
   const client = useClient();
   const picker = useRef<HTMLInputElement>(null);
   const [text, setText] = useState("");
+  const [named, setNamed] = useState<{ text: string; entries: ManualBatchItem[] } | null>(null);
   const [results, setResults] = useState<ManualBatchEntry[] | null>(null);
   const problems = useProblems(["entries"]);
   useUnsaved(text, onUnsavedChange);
@@ -72,7 +74,12 @@ export function ManualBatchForm({
     if (!file) return;
     const content = await file.text();
     const csv = file.name.toLowerCase().endsWith(".csv") || file.type === "text/csv";
-    setText((csv ? csvManualEntries(content) : splitManualEntries(content)).join("\n"));
+    const rows: { input: string; name?: string }[] = csv
+      ? csvManualRows(content)
+      : splitManualEntries(content).map((input) => ({ input }));
+    const filled = rows.map((r) => r.input).join("\n");
+    setText(filled);
+    setNamed(rows.some((r) => r.name !== undefined) ? { text: filled, entries: rows } : null);
   }
 
   const submit = (e: SubmitEvent<HTMLFormElement>) => {
@@ -80,7 +87,8 @@ export function ManualBatchForm({
     return guarded(
       async () => {
         setResults(null);
-        const parsed = AddManualBatchSchema.safeParse({ entries });
+        const sent = named?.text === text ? named.entries : entries;
+        const parsed = AddManualBatchSchema.safeParse({ entries: sent });
         if (!parsed.success) return problems.issues(parsed.error.issues);
         const res = await client.sources[":id"].companies.batch.$post({
           param: { id: sourceId },
@@ -91,6 +99,7 @@ export function ManualBatchForm({
         if (!body.success) return problems.reject("Could not add the companies.");
         problems.clear();
         setText("");
+        setNamed(null);
         setResults(body.data.results);
         await onAdded();
       },

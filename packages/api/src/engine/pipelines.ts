@@ -9,7 +9,7 @@ import {
   runNodes,
   runs,
 } from "../db/schema";
-import type { Tx } from "../jobs/queue";
+import type { DbOrTx, Tx } from "../jobs/queue";
 import { CronConfigSchema, SubscribeConfigSchema } from "./nodes/triggers";
 import { registeredNode } from "./registry";
 
@@ -68,7 +68,7 @@ export async function readPipeline(db: Db, id: string): Promise<PipelineDetail |
 
 /** Creates a pipeline with its first version, or returns why its subscriptions are refused. */
 export async function createPipeline(
-  db: Db,
+  db: DbOrTx,
   input: { name: string; doc: PipelineDoc },
   now: Date,
 ): Promise<{ id: string } | { issues: SaveIssue[] }> {

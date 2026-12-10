@@ -95,8 +95,9 @@ bun run companies:export -- --out companies.csv
 ```
 
 It writes every company as `name,domain` CSV (a header row, RFC 4180 quoting, domain order) in a read-only
-transaction against `DATABASE_URL`, and prints the row count. The Manual source's Add many reads the file back; it
-takes at most 500 domains at once, so a longer file goes in parts (`split -l 500`).
+transaction against `DATABASE_URL`, and prints the row count. The Manual source's Add many reads the file back with
+each company's name; it takes at most 500 domains at once, so a longer file goes in parts (`split -l 500`, keeping the
+header row on each part for the names).
 
 ## Object storage
 

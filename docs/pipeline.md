@@ -11,10 +11,11 @@ writes its drafts by hand or with their assistant. Other sources keep their sett
 
 The Manual source is always there and always on: it is never deleted, has no switch or Run now, and never runs on a schedule. Open its row in Settings, Sources for its weight, Add company, Add many and Recent adds.
 
+- Every add runs the Manual pipeline (seeded as "Manual", a `click` then a `manual` node; see [Engine](#engine)) in the same request, and its outcome comes from that run. When the run does not finish there (the pipeline was saved without a click, with a step before the `manual` node, or it stopped), the add is refused with 409 `{ error: "manual_pipeline", reason }` and nothing is added. A pipeline that subscribes to its `manual` node gets a run for each company added.
 - Add company takes one domain, normalised like any source's (a URL such as `https://www.example.com/about` becomes `example.com`).
 - It skips the source filters but not the domain blocklist.
 - It refuses a domain willy already has, saying which source found it and when, with a link to its lead.
-- Add many takes up to 500 domains or URLs at once: pasted one per line or separated by commas, spaces or semicolons, or read from a `.txt` or `.csv` file. From a CSV it takes the column with the most domains or URLs below the first row (the first such column on a tie), else the first column. More than 500 entries, or an entry longer than 2048 characters, is refused.
+- Add many takes up to 500 domains or URLs at once: pasted one per line or separated by commas, spaces or semicolons, or read from a `.txt` or `.csv` file. From a CSV it takes the column with the most domains or URLs below the first row (the first such column on a tie), else the first column, and the company names from a header column called `name` or `company`; a company added with a name keeps it, otherwise it is named by its domain. Editing the list after the upload drops the names. More than 500 entries, or an entry longer than 2048 characters, is refused.
 - Each entry of Add many is normalised and checked like a single add; entries that name the same domain count once. Before sending, it previews how many entries are valid and which are invalid and why. After, it lists each entry's outcome: added, already found (with the source, the date and a link to its lead), on the blocklist, or invalid. One refused entry never stops the rest.
 - Recent adds lists each add, single or from Add many, with who made it and the outcome. An invalid entry is never recorded.
 
@@ -65,6 +66,10 @@ A pipeline without trigger nodes runs every node without an in edge on a click. 
 ### Output and subscriptions
 
 An `output` node (config `{}`, in port `in`, no out port) emits the run's company: every pipeline with a `subscribe` trigger on that node starts a run on it, in the same transaction, subscribers in pipeline id order. A subscriber already running on the company is skipped. An `output` in a run without a company stops the run. Subscriptions are read when the output fires, so a run on an older version delivers to the subscribers saved now. A finding is stored on the run's company unless it names a `subject`: a company by `{ type, id }` or by `{ type: "company", domain }`, which must already exist. A subject never creates a company. A finding with no company to land on (an unknown company, a subject that is not a company, or no subject in a run without a company) makes the whole result invalid, and nothing of it is stored.
+
+### Default pipelines
+
+willy seeds its default pipelines at start, once per pipeline: a seeded pipeline is never seeded again or rewritten, even after a person edits it, and a default pipeline added in a later version is created on the next start. A pipeline seeded earlier keeps its own subscriptions, so a source pipeline added later reaches it only once a person adds it to its `subscribe` node. Today the one default pipeline is "Manual".
 
 ### Admission
 

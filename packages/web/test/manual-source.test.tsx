@@ -397,4 +397,33 @@ describe("adding many companies at once", () => {
       "2 valid",
     );
   });
+  test("a CSV with a name column sends its names, until the list is edited", async () => {
+    const batch = mock(async () => reply(200, { results: [], duplicates: 0 }));
+    const { form, user } = await openMany(batch);
+    const csv = new File(["Company,Website\nAcme,https://acme.io\n,beta.dev\n"], "leads.csv", {
+      type: "text/csv",
+    });
+    const domains = form.getByLabelText("Domains") as HTMLTextAreaElement;
+
+    await user.upload(form.getByLabelText("Upload a .txt or .csv file"), csv);
+    await waitFor(() => expect(domains.value).toBe("https://acme.io\nbeta.dev"));
+    await user.click(form.getByRole("button", { name: "Add 2 companies" }));
+    await waitFor(() =>
+      expect(batch).toHaveBeenCalledWith({
+        param: { id: SOURCE_ID },
+        json: { entries: [{ input: "https://acme.io", name: "Acme" }, { input: "beta.dev" }] },
+      }),
+    );
+
+    await user.upload(form.getByLabelText("Upload a .txt or .csv file"), csv);
+    await waitFor(() => expect(domains.value).toBe("https://acme.io\nbeta.dev"));
+    await user.type(domains, "{End}{Enter}gamma.de");
+    await user.click(form.getByRole("button", { name: "Add 3 companies" }));
+    await waitFor(() =>
+      expect(batch).toHaveBeenLastCalledWith({
+        param: { id: SOURCE_ID },
+        json: { entries: ["https://acme.io", "beta.dev", "gamma.de"] },
+      }),
+    );
+  });
 });

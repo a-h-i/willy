@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { noNul } from "./accounts";
 import { NewEntitySchema } from "./engine/findings";
 import { type DomainRejection, registrableDomain } from "./site";
 
@@ -24,12 +25,24 @@ export type AddManualCompany = z.infer<typeof AddManualCompanySchema>;
 export const MAX_MANUAL_BATCH = 500;
 export const MAX_MANUAL_ENTRY = 2048;
 
-/** A batch of typed domains or URLs to add at once, as entered. */
+const EntryInputSchema = z
+  .string()
+  .max(MAX_MANUAL_ENTRY, `Each entry is at most ${MAX_MANUAL_ENTRY} characters.`);
+
+/** One entry of a batch: a typed domain or URL, or one with the company's name. */
+export const ManualBatchItemSchema = z.union([
+  EntryInputSchema,
+  z.object({
+    input: EntryInputSchema,
+    name: z.string().trim().min(1).max(200).check(noNul).optional(),
+  }),
+]);
+export type ManualBatchItem = z.infer<typeof ManualBatchItemSchema>;
+
+/** A batch of typed domains or URLs to add at once, as entered, some with names. */
 export const AddManualBatchSchema = z.object({
   entries: z
-    .array(
-      z.string().max(MAX_MANUAL_ENTRY, `Each entry is at most ${MAX_MANUAL_ENTRY} characters.`),
-    )
+    .array(ManualBatchItemSchema)
     .min(1, "Enter at least one domain.")
     .check((ctx) => {
       if (ctx.value.length <= MAX_MANUAL_BATCH) return;
@@ -51,7 +64,9 @@ export const ManualRunInputSchema = z.object({
 });
 export type ManualRunInput = z.infer<typeof ManualRunInputSchema>;
 
-export type ManualEntryCheck = { input: string; domain: string } | { input: string; error: string };
+export type ManualEntryCheck =
+  | { input: string; domain: string; name?: string }
+  | { input: string; error: string };
 
 /** The pasted text's entries, split on line breaks, commas, semicolons and whitespace. */
 export function splitManualEntries(text: string): string[] {
@@ -96,8 +111,10 @@ const looksLikeDomain = (cell: string) => {
   return "domain" in result || result.reason === "no_company_domain";
 };
 
-/** A CSV file's entries: the column with the most domains or URLs below its first row (the first on a tie), else the first column. */
-export function csvManualEntries(text: string): string[] {
+const NAME_HEADERS = new Set(["name", "company"]);
+
+/** A CSV file's entries: the column with the most domains or URLs below its first row (the first on a tie), else the first column; each with the name from a header column called name or company. */
+export function csvManualRows(text: string): { input: string; name?: string }[] {
   const rows = csvRows(text);
   const width = Math.max(0, ...rows.map((r) => r.length));
   const counts = Array.from(
@@ -106,27 +123,41 @@ export function csvManualEntries(text: string): string[] {
   );
   const most = Math.max(0, ...counts);
   const column = most > 0 ? counts.indexOf(most) : undefined;
-  const cells = rows.map((r) => (r[column ?? 0] ?? "").trim());
-  const body = column !== undefined && !looksLikeDomain(cells[0] ?? "") ? cells.slice(1) : cells;
-  return body.filter((cell) => cell !== "");
+  const hasHeader = column !== undefined && !looksLikeDomain(rows[0]?.[column] ?? "");
+  const header = hasHeader ? (rows[0] ?? []) : [];
+  const nameColumn = header.findIndex(
+    (cell, i) => i !== column && NAME_HEADERS.has(cell.trim().toLowerCase()),
+  );
+  return (hasHeader ? rows.slice(1) : rows).flatMap((r) => {
+    const input = (r[column ?? 0] ?? "").trim();
+    if (input === "") return [];
+    const name = nameColumn >= 0 ? (r[nameColumn] ?? "").trim() : "";
+    return [name === "" ? { input } : { input, name }];
+  });
 }
 
-/** Each entry normalised like a single add, or why it names no company; duplicates of a domain or of an invalid entry collapse to the first. */
-export function checkManualEntries(entries: string[]): {
+/** A CSV file's entries, as `csvManualRows` reads them, without names. */
+export function csvManualEntries(text: string): string[] {
+  return csvManualRows(text).map((r) => r.input);
+}
+
+/** Each entry normalised like a single add, with its name, or why it names no company; duplicates of a domain or of an invalid entry collapse to the first. */
+export function checkManualEntries(entries: ManualBatchItem[]): {
   entries: ManualEntryCheck[];
   duplicates: number;
 } {
   const seen = new Set<string>();
   const checked: ManualEntryCheck[] = [];
-  for (const raw of entries) {
-    const input = raw.trim();
+  for (const entry of entries) {
+    const input = (typeof entry === "string" ? entry : entry.input).trim();
+    const name = typeof entry === "string" ? undefined : entry.name;
     const parsed = ManualDomainSchema.safeParse(input);
     const key = parsed.success ? parsed.data : `invalid:${input}`;
     if (seen.has(key)) continue;
     seen.add(key);
     checked.push(
       parsed.success
-        ? { input, domain: parsed.data }
+        ? { input, domain: parsed.data, ...(name === undefined ? {} : { name }) }
         : { input, error: parsed.error.issues[0]?.message ?? REJECTION_MESSAGES.no_domain },
     );
   }

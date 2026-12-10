@@ -1,0 +1,154 @@
+import { beforeEach, describe, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
+import type { Db } from "../src/db/client";
+import { companies, sourceRuns, sources } from "../src/db/schema";
+import { seedPipelines } from "../src/engine/seed";
+import { PIPELINE_SEEDS } from "../src/pipelines/seeds";
+import { seedSources } from "../src/sources/seed";
+import { edge, stepNode } from "./engine-fixtures";
+import { testApp } from "./helpers";
+
+type App = Awaited<ReturnType<typeof testApp>>["app"];
+
+let app: App;
+let db: Db;
+let manualSourceId: string;
+
+const send = (method: string, path: string, body?: unknown) =>
+  app.request(path, {
+    method,
+    headers: { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+
+beforeEach(async () => {
+  ({ app, db } = await testApp());
+  await seedSources(db);
+  await seedPipelines(db, PIPELINE_SEEDS);
+  const [manual] = await db.select().from(sources).where(eq(sources.kind, "manual"));
+  if (!manual) throw new Error("no Manual source");
+  manualSourceId = manual.id;
+});
+
+interface Summary {
+  id: string;
+  name: string;
+  version: number;
+}
+
+const pipelines = async () => (await (await send("GET", "/pipelines")).json()) as Summary[];
+
+async function manualPipeline(): Promise<Summary> {
+  const [manual] = (await pipelines()).filter((p) => p.name === "Manual");
+  if (!manual) throw new Error("no Manual pipeline");
+  return manual;
+}
+
+const addMany = (entries: unknown[]) =>
+  send("POST", `/sources/${manualSourceId}/companies/batch`, { entries });
+
+describe("seeding pipelines", () => {
+  test("seeding twice creates each seeded pipeline once", async () => {
+    await seedPipelines(db, PIPELINE_SEEDS);
+    expect((await pipelines()).map((p) => p.name)).toEqual(["Manual"]);
+  });
+
+  test("a seeded pipeline a person saved is neither reseeded nor changed", async () => {
+    const { id } = await manualPipeline();
+    const doc = {
+      nodes: [
+        { id: "click", type: "click", config: {} },
+        { id: "manual", type: "manual", config: {} },
+      ],
+      edges: [edge("click", "manual")],
+    };
+    expect((await send("PUT", `/pipelines/${id}`, { name: "By hand", doc })).status).toBe(200);
+
+    await seedPipelines(db, PIPELINE_SEEDS);
+    expect(await pipelines()).toMatchObject([{ id, name: "By hand", version: 2 }]);
+  });
+});
+
+describe("Manual adds run the Manual pipeline", () => {
+  test("names from a batch are stored as company names", async () => {
+    const res = await addMany([{ input: "acme.io", name: "Acme Inc" }, "beta.dev"]);
+    expect(res.status).toBe(200);
+    const rows = await db
+      .select({ domain: companies.domain, name: companies.name })
+      .from(companies)
+      .orderBy(companies.domain);
+    expect(rows).toEqual([
+      { domain: "acme.io", name: "Acme Inc" },
+      { domain: "beta.dev", name: "beta.dev" },
+    ]);
+  });
+
+  test("a pipeline subscribed to the Manual pipeline gets a run per added company", async () => {
+    const { id } = await manualPipeline();
+    const doc = {
+      nodes: [
+        {
+          id: "sub",
+          type: "subscribe",
+          config: { outputs: [{ pipelineId: id, nodeId: "manual" }] },
+        },
+        stepNode("b", "beta"),
+      ],
+      edges: [edge("sub", "b")],
+    };
+    const created = await send("POST", "/pipelines", { name: "Enrich", doc });
+    const subscriber = ((await created.json()) as { id: string }).id;
+
+    const res = await addMany(["acme.io", "beta.dev"]);
+    const body = (await res.json()) as { results: { companyId: string }[] };
+    for (const { companyId } of body.results) {
+      const timeline = (await (
+        await send("GET", `/entities/company/${companyId}/runs`)
+      ).json()) as {
+        pipelineId: string;
+      }[];
+      expect(timeline.filter((r) => r.pipelineId === subscriber)).toHaveLength(1);
+    }
+  });
+
+  test.each([
+    [
+      "without a click trigger",
+      {
+        nodes: [
+          { id: "daily", type: "cron", config: { everyMinutes: 60, enabled: false } },
+          { id: "manual", type: "manual", config: {} },
+        ],
+        edges: [edge("daily", "manual")],
+      },
+      "the Manual pipeline has no click trigger",
+    ],
+    [
+      "with a step before the manual node",
+      {
+        nodes: [
+          { id: "click", type: "click", config: {} },
+          stepNode("first", "alpha"),
+          { id: "manual", type: "manual", config: {} },
+        ],
+        edges: [edge("click", "first"), edge("first", "manual")],
+      },
+      "the Manual pipeline did not finish in the request",
+    ],
+  ])(
+    "a Manual pipeline saved %s refuses adds with 409 manual_pipeline and adds nothing",
+    async (_, doc, reason) => {
+      const { id } = await manualPipeline();
+      expect((await send("PUT", `/pipelines/${id}`, { name: "Manual", doc })).status).toBe(200);
+
+      const one = await send("POST", `/sources/${manualSourceId}/companies`, { domain: "acme.io" });
+      expect(one.status).toBe(409);
+      expect(await one.json()).toEqual({ error: "manual_pipeline", reason });
+      const many = await addMany(["beta.dev"]);
+      expect(many.status).toBe(409);
+
+      expect(await db.select().from(companies)).toEqual([]);
+      expect(await db.select().from(sourceRuns)).toEqual([]);
+    },
+  );
+});
