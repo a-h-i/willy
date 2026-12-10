@@ -187,13 +187,6 @@ describe("loadConfig", () => {
     ).toThrow(name);
   });
 
-  test("the cache dir defaults under XDG_CACHE_HOME", () => {
-    const base = { WILLY_WORKER_TOKEN: "t" };
-    expect(loadConfig({ ...base, XDG_CACHE_HOME: "/x/cache" }).cacheDir).toBe("/x/cache/willy");
-    expect(loadConfig({ ...base, HOME: "/home/u" }).cacheDir).toBe("/home/u/.cache/willy");
-    expect(loadConfig({ ...base, WILLY_WORKER_CACHE_DIR: "/y" }).cacheDir).toBe("/y");
-  });
-
   test("WILLY_OPENAI_BASE_URL and WILLY_OPENAI_API_TOKEN give an openai config with no limits by default", () => {
     const c = loadConfig({
       WILLY_WORKER_TOKEN: "t",

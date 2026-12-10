@@ -1,4 +1,3 @@
-import { homedir } from "node:os";
 import type { LaneLimits } from "@willy/harness";
 import { parseLaneLimits } from "./lanes";
 
@@ -43,7 +42,6 @@ export interface WorkerConfig {
   anthropic: AnthropicConfig | null;
   openai: OpenAiConfig | null;
   githubToken: string | null;
-  cacheDir: string;
 }
 
 type Env = Record<string, string | undefined>;
@@ -118,11 +116,6 @@ function openaiOf(env: Env): OpenAiConfig | null {
   };
 }
 
-function cacheDirOf(env: Env): string {
-  const base = env.XDG_CACHE_HOME?.trim() || `${env.HOME?.trim() || homedir()}/.cache`;
-  return `${base}/willy`;
-}
-
 export function loadConfig(env: Env = process.env): WorkerConfig {
   const token = env.WILLY_WORKER_TOKEN;
   if (!token) throw new Error("WILLY_WORKER_TOKEN is required");
@@ -138,7 +131,6 @@ export function loadConfig(env: Env = process.env): WorkerConfig {
     anthropic: anthropicOf(env),
     openai: openaiOf(env),
     githubToken: env.WILLY_GITHUB_TOKEN?.trim() || null,
-    cacheDir: env.WILLY_WORKER_CACHE_DIR?.trim() || cacheDirOf(env),
   };
 }
 

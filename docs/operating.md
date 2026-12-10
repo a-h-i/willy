@@ -28,7 +28,6 @@ The worker reads these environment variables. Run it from the same version as th
 | `WILLY_OPENAI_BASE_URL`                                  | unset                    | Base URL of an OpenAI-compatible API such as `https://openrouter.ai/api/v1`; set together with the key  |
 | `WILLY_OPENAI_API_TOKEN`                                 | unset                    | API key of that endpoint; set together with the base URL                                                |
 | `WILLY_OPENAI_RPM`, `WILLY_OPENAI_RPD`                   | no limit                 | Calls this worker starts at most per minute and per day (until midnight UTC)                            |
-| `WILLY_WORKER_CACHE_DIR`                                 | `$XDG_CACHE_HOME/willy`  | The worker cache directory (`~/.cache/willy` when `XDG_CACHE_HOME` is unset)                            |
 | `WILLY_LOG_LEVEL`                                        | `info`                   | `error`, `warn`, `info` or `debug`; `debug` logs every claim, heartbeat and result                      |
 
 - `WILLY_WORKER_*_MAX_PARALLEL` set how many jobs each kind of work runs at once on one worker. `-1` is unlimited (runs as 500), `0` turns the kind off.
