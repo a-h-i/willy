@@ -1,6 +1,7 @@
 import { z } from "zod";
+import { pageSchema } from "../pagination";
 import { EntityRefSchema, FindingSchema, JsonValueSchema } from "./findings";
-import { PipelineDocSchema } from "./pipeline";
+import { NodeIdSchema, PipelineDocSchema } from "./pipeline";
 
 const NameSchema = z.string().trim().min(1).max(100);
 
@@ -81,6 +82,35 @@ export const RunViewSchema = z.object({
   nodes: z.array(RunNodeViewSchema),
 });
 export type RunView = z.infer<typeof RunViewSchema>;
+
+/** A node's state in a run list or count: the stored states, with `queued` split into takeable and `waiting`. */
+export const NodeStateFilterSchema = z.enum([
+  "pending",
+  "queued",
+  "waiting",
+  "done",
+  "skipped",
+  "failed",
+]);
+export type NodeStateFilter = z.infer<typeof NodeStateFilterSchema>;
+
+/** A page of a pipeline's runs, optionally of one version or of those whose node is in a state. */
+export const PipelineRunsQuerySchema = z
+  .object({
+    version: z.coerce.number().int().min(1).optional(),
+    node: NodeIdSchema.optional(),
+    nodeState: NodeStateFilterSchema.optional(),
+    cursor: z.string().min(1).max(600).optional(),
+    limit: z.coerce.number().int().min(1).max(100).default(20),
+  })
+  .refine((q) => q.nodeState === undefined || q.node !== undefined, {
+    path: ["nodeState"],
+    message: "needs a node",
+  });
+export type PipelineRunsQuery = z.infer<typeof PipelineRunsQuerySchema>;
+
+export const PipelineRunsPageSchema = pageSchema(RunViewSchema);
+export type PipelineRunsPage = z.infer<typeof PipelineRunsPageSchema>;
 
 /** A finding a person enters about an entity: a finding with no seen time and no subject. */
 export const UserFindingRequestSchema = FindingSchema.omit({ seenAt: true, subject: true });

@@ -1,5 +1,13 @@
-import type { EntityRef, PipelineDoc, RunNodeView, RunView } from "@willy/shared/engine";
+import type {
+  EntityRef,
+  PipelineDoc,
+  PipelineRunsPage,
+  PipelineRunsQuery,
+  RunNodeView,
+  RunView,
+} from "@willy/shared/engine";
 import { and, desc, eq, inArray, type SQL, sql } from "drizzle-orm";
+import { z } from "zod";
 import type { Db } from "../db/client";
 import {
   companies,
@@ -11,6 +19,7 @@ import {
   runs,
 } from "../db/schema";
 import { waitReason } from "../jobs/offers";
+import { cursorDatetime, decodeCursor, takePage } from "../pagination";
 
 const iso = (date: Date | null) => date?.toISOString() ?? null;
 
@@ -149,3 +158,57 @@ export const entityRuns = (db: Db, entity: EntityRef, now: Date, limit: number) 
     where: and(eq(runs.entityType, entity.type), eq(runs.entityId, entity.id)),
     limit,
   });
+
+const RUNS_CURSOR = "pipeline-runs";
+const RunsCursorShape = z.tuple([cursorDatetime, z.uuid()]);
+
+/** True when the run's `node` is in `state`; `waiting` is a queued node whose queued job no live session could claim. */
+function nodeInState(now: Date, node: string, state: string | undefined): SQL {
+  const waiting = sql`${runNodes.state} = 'queued' AND ${jobs.status} = 'queued' AND ${runs.state} = 'running'
+    AND ${waitReason(now, sql`${jobs.requires}`, sql`${jobs.requiresAny}`)} IS NOT NULL`;
+  const match =
+    state === undefined
+      ? sql`true`
+      : state === "waiting"
+        ? waiting
+        : state === "queued"
+          ? sql`${runNodes.state} = 'queued' AND NOT coalesce(${waiting}, false)`
+          : sql`${runNodes.state} = ${state}`;
+  return sql`EXISTS (SELECT 1 FROM ${runNodes} LEFT JOIN ${jobs} ON ${jobs.id} = ${runNodes.jobId}
+    WHERE ${runNodes.runId} = ${runs.id} AND ${runNodes.nodeId} = ${node} AND ${match})`;
+}
+
+/** A page of the pipeline's runs, newest first; undefined when the pipeline or the asked version does not exist. */
+export async function pipelineRuns(
+  db: Db,
+  pipelineId: string,
+  query: PipelineRunsQuery,
+  now: Date,
+): Promise<PipelineRunsPage | undefined> {
+  const [pipeline] = await db
+    .select({ id: pipelines.id })
+    .from(pipelines)
+    .where(eq(pipelines.id, pipelineId));
+  if (!pipeline) return undefined;
+  const filters: (SQL | undefined)[] = [eq(runs.pipelineId, pipelineId)];
+  if (query.version !== undefined) {
+    const [version] = await db
+      .select({ id: pipelineVersions.id })
+      .from(pipelineVersions)
+      .where(
+        and(
+          eq(pipelineVersions.pipelineId, pipelineId),
+          eq(pipelineVersions.version, query.version),
+        ),
+      );
+    if (!version) return undefined;
+    filters.push(eq(runs.versionId, version.id));
+  }
+  if (query.node !== undefined) filters.push(nodeInState(now, query.node, query.nodeState));
+  if (query.cursor) {
+    const [at, id] = decodeCursor(RUNS_CURSOR, query.cursor, RunsCursorShape);
+    filters.push(sql`(${runs.createdAt}, ${runs.id}) < (${at}::timestamptz, ${id}::uuid)`);
+  }
+  const rows = await viewRuns(db, now, { where: and(...filters), limit: query.limit + 1 });
+  return takePage(rows, query.limit, RUNS_CURSOR, (r) => [r.createdAt, r.id]);
+}

@@ -5,6 +5,8 @@ import {
   JsonValueSchema,
   NodeCountSchema,
   type PipelineDoc,
+  PipelineRunsPageSchema,
+  PipelineRunsQuerySchema,
   PipelineSummarySchema,
   pipelineDocSchemaFor,
   RunViewSchema,
@@ -32,7 +34,7 @@ import {
 } from "./pipelines";
 import { nodeTypes } from "./registry";
 import { startRun } from "./run";
-import { entityRuns } from "./run-views";
+import { entityRuns, pipelineRuns } from "./run-views";
 import { currentView } from "./view";
 
 // The graph's JSON config is recursive, which the OpenAPI generator cannot walk; it is documented as an object.
@@ -132,6 +134,17 @@ const countsRoute = createRoute({
   request: { params: IdParamsSchema },
   responses: {
     200: json("Run counts per version, node and stored state", z.array(NodeCountSchema)),
+    400: invalidRequestResponse,
+    404: notFound,
+  },
+});
+
+const pipelineRunsRoute = createRoute({
+  method: "get",
+  path: "/pipelines/{id}/runs",
+  request: { params: IdParamsSchema, query: PipelineRunsQuerySchema },
+  responses: {
+    200: json("A page of the pipeline's runs, newest first", PipelineRunsPageSchema),
     400: invalidRequestResponse,
     404: notFound,
   },
@@ -250,6 +263,12 @@ export function engineRoutes(db: Db, now: () => Date = () => new Date()) {
       const counts = await pipelineCounts(db, c.req.valid("param").id);
       if (!counts) return c.json({ error: "not_found" }, 404);
       return c.json(counts, 200);
+    })
+
+    .openapi(pipelineRunsRoute, async (c) => {
+      const page = await pipelineRuns(db, c.req.valid("param").id, c.req.valid("query"), now());
+      if (!page) return c.json({ error: "not_found" }, 404);
+      return c.json(page, 200);
     })
 
     .openapi(timelineRoute, async (c) => {
