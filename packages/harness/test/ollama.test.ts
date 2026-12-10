@@ -124,9 +124,16 @@ describe("ollama connector", () => {
 });
 
 describe("llm capabilities", () => {
-  test("listed models become capabilities", async () => {
-    const { calls, doFetch } = fakeFetch(() =>
-      Response.json({ models: [{ name: "qwen3:32b" }, { name: "llama3" }] }),
+  const tagsAndShow = (names: string[], show: (model: string) => Response | Promise<Response>) =>
+    fakeFetch(({ url, init }) =>
+      url.endsWith("/api/tags")
+        ? Response.json({ models: names.map((name) => ({ name })) })
+        : show(JSON.parse(String(init.body)).model),
+    );
+
+  test("listed models that complete become capabilities", async () => {
+    const { calls, doFetch } = tagsAndShow(["qwen3:32b", "llama3"], () =>
+      Response.json({ capabilities: ["completion", "tools"] }),
     );
     const provider = ollama({ baseUrl: "http://ollama.example:11434", fetch: doFetch });
     expect(await discoverLlm([provider], new AbortController().signal)).toMatchObject({
@@ -134,6 +141,39 @@ describe("llm capabilities", () => {
       problems: [],
     });
     expect(calls[0]?.url).toBe("http://ollama.example:11434/api/tags");
+    expect(calls[1]?.url).toBe("http://ollama.example:11434/api/show");
+    expect(calls[1]?.init.method).toBe("POST");
+  });
+
+  test("an embedding model is not offered and a chat model is", async () => {
+    const { doFetch } = tagsAndShow(["nomic-embed-text", "qwen3:32b"], (model) =>
+      Response.json({
+        capabilities: model === "nomic-embed-text" ? ["embedding"] : ["completion", "tools"],
+      }),
+    );
+    const provider = ollama({ baseUrl: "http://ollama.example:11434", fetch: doFetch });
+    expect(await provider.listModels(new AbortController().signal)).toEqual(["qwen3:32b"]);
+  });
+
+  test("a model whose show answer has no capabilities is offered", async () => {
+    const { doFetch } = tagsAndShow(["old-model"], () => Response.json({ details: {} }));
+    const provider = ollama({ baseUrl: "http://ollama.example:11434", fetch: doFetch });
+    expect(await provider.listModels(new AbortController().signal)).toEqual(["old-model"]);
+  });
+
+  test("a failing show call keeps that model and drops no other", async () => {
+    const { doFetch } = tagsAndShow(["broken", "nomic-embed-text", "qwen3:32b"], (model) =>
+      model === "broken"
+        ? Response.json({ error: "boom" }, { status: 500 })
+        : Response.json({
+            capabilities: model === "nomic-embed-text" ? ["embedding"] : ["completion"],
+          }),
+    );
+    const provider = ollama({ baseUrl: "http://ollama.example:11434", fetch: doFetch });
+    expect(await provider.listModels(new AbortController().signal)).toEqual([
+      "broken",
+      "qwen3:32b",
+    ]);
   });
 
   test("unreachable Ollama offers no llm capability", async () => {

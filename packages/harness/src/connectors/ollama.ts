@@ -18,6 +18,7 @@ export interface OllamaConfig {
 }
 
 const TagsSchema = z.object({ models: z.array(z.object({ name: z.string() })) });
+const ShowSchema = z.object({ capabilities: z.array(z.string()).optional() });
 const ChatSchema = z.object({ message: z.object({ content: z.string() }) });
 
 /** The Ollama connector: `listModels` and `generateJson` through `/api/chat`, thinking off, a context of 32768 tokens. */
@@ -31,6 +32,24 @@ export const ollamaConnector =
       const res = await doFetch(`${baseUrl}${path}`, { ...init, redirect: "error" });
       if (res.ok) return res.json();
       throw new Error(`ollama ${path} returned ${res.status}: ${await res.text()}`);
+    };
+
+    /** Whether a model can answer: its `capabilities` include "completion"; no capabilities, or a failed lookup, counts as yes. */
+    const completes = async (model: string, signal: AbortSignal): Promise<boolean> => {
+      try {
+        const body = ShowSchema.parse(
+          await call("/api/show", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ model }),
+            signal,
+          }),
+        );
+        return body.capabilities?.includes("completion") ?? true;
+      } catch {
+        if (signal.aborted) throw signal.reason;
+        return true;
+      }
     };
 
     /** One chat call constrained by `format`; the answer parsed as JSON. */
@@ -68,7 +87,8 @@ export const ollamaConnector =
 
       async listModels(signal) {
         const body = TagsSchema.parse(await call("/api/tags", { signal }));
-        return body.models.map((m) => m.name);
+        const offered = await Promise.all(body.models.map((m) => completes(m.name, signal)));
+        return body.models.map((m) => m.name).filter((_, i) => offered[i]);
       },
 
       generateJson(req) {

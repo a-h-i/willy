@@ -252,7 +252,7 @@ For the products it detects, the worker calls `https://endoflife.date/api/v1/pro
 
 The model jobs (fits, facts, research and traits) are being rebuilt with the pipeline. A worker offers models for model steps only; web search and research are not offered yet. This section and the provider sections below say how a worker offers them.
 
-- The worker finds it at `WILLY_OLLAMA_URL` (default `http://127.0.0.1:11434`) and offers `llm:ollama:<model>` for every installed model.
+- The worker finds it at `WILLY_OLLAMA_URL` (default `http://127.0.0.1:11434`) and offers `llm:ollama:<model>` for every installed model that can generate text; embedding-only models are left out.
 - It discovers models when it starts: restart it after pulling a model (`ollama pull qwen3:32b`).
 - A worker runs at most `WILLY_WORKER_LOCAL_LLM_MAX_PARALLEL` jobs on Ollama at once (default 1); other jobs keep running.
 - Requests use a 32768-token context and `keep_alive` 30m, so the model stays loaded between calls.
