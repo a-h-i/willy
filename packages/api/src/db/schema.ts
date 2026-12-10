@@ -16,6 +16,7 @@ import type {
   TransitionActor,
   Verdict,
 } from "@willy/shared";
+import type { EntityType, JsonValue, PipelineDoc } from "@willy/shared/engine";
 import { desc, sql } from "drizzle-orm";
 import {
   type AnyPgColumn,
@@ -33,6 +34,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import type { RunTrigger } from "../engine/types";
 
 const timestamptz = (name: string) => timestamp(name, { withTimezone: true });
 const timestamptzMs = (name: string) => timestamp(name, { withTimezone: true, precision: 3 });
@@ -521,4 +523,102 @@ export const issues = pgTable(
     resolvedAt: timestamptzMs("resolved_at"),
   },
   (t) => [index("issues_resolved_last_seen_idx").on(t.resolvedAt, desc(t.lastSeenAt), desc(t.id))],
+);
+
+export type RunState = "running" | "done" | "stopped";
+export type RunNodeState = "pending" | "queued" | "done" | "skipped" | "failed";
+export type EvidenceSourceKind = "step" | "user";
+
+/** A named pipeline; its graph lives in its versions. */
+export const pipelines = pgTable("pipelines", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
+  createdAt: timestamptzMs("created_at").notNull().defaultNow(),
+  updatedAt: timestamptzMs("updated_at").notNull().defaultNow(),
+});
+
+/** One saved graph of a pipeline; runs pin the version they started on. */
+export const pipelineVersions = pgTable(
+  "pipeline_versions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    pipelineId: uuid("pipeline_id")
+      .notNull()
+      .references(() => pipelines.id, { onDelete: "cascade" }),
+    version: integer("version").notNull(),
+    doc: jsonb("doc").$type<PipelineDoc>().notNull(),
+    createdAt: timestamptzMs("created_at").notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("pipeline_versions_pipeline_version_idx").on(t.pipelineId, t.version)],
+);
+
+/** One pass of a pipeline version over one entity. */
+export const runs = pgTable(
+  "runs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    pipelineId: uuid("pipeline_id")
+      .notNull()
+      .references(() => pipelines.id, { onDelete: "cascade" }),
+    versionId: uuid("version_id")
+      .notNull()
+      .references(() => pipelineVersions.id),
+    entityType: text("entity_type").$type<EntityType>().notNull(),
+    entityId: uuid("entity_id").notNull(),
+    state: text("state").$type<RunState>().notNull(),
+    reason: text("reason"),
+    trigger: jsonb("trigger").$type<RunTrigger>().notNull(),
+    createdAt: timestamptzMs("created_at").notNull().defaultNow(),
+    finishedAt: timestamptzMs("finished_at"),
+  },
+  (t) => [
+    uniqueIndex("runs_active_idx")
+      .on(t.pipelineId, t.entityType, t.entityId)
+      .where(sql`${t.state} = 'running'`),
+    index("runs_entity_created_idx").on(t.entityType, t.entityId, desc(t.createdAt)),
+    index("runs_pipeline_version_idx").on(t.pipelineId, t.versionId),
+  ],
+);
+
+/** A node's state within a run: the out ports it took and the step job it queued. */
+export const runNodes = pgTable(
+  "run_nodes",
+  {
+    runId: uuid("run_id")
+      .notNull()
+      .references(() => runs.id, { onDelete: "cascade" }),
+    nodeId: text("node_id").notNull(),
+    state: text("state").$type<RunNodeState>().notNull(),
+    ports: text("ports").array().notNull().default(sql`'{}'::text[]`),
+    jobId: uuid("job_id"),
+    error: text("error"),
+    startedAt: timestamptzMs("started_at"),
+    finishedAt: timestamptzMs("finished_at"),
+  },
+  (t) => [primaryKey({ columns: [t.runId, t.nodeId] })],
+);
+
+/** A cited finding about an entity, from a run's step or from a person. */
+export const evidence = pgTable(
+  "evidence",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    entityType: text("entity_type").$type<EntityType>().notNull(),
+    entityId: uuid("entity_id").notNull(),
+    kind: text("kind").notNull(),
+    value: jsonb("value").$type<JsonValue>().notNull(),
+    sourceUrl: text("source_url").notNull(),
+    sourceQuote: text("source_quote"),
+    seenAt: timestamptzMs("seen_at").notNull(),
+    sourceKind: text("source_kind").$type<EvidenceSourceKind>().notNull(),
+    runId: uuid("run_id").references(() => runs.id, { onDelete: "set null" }),
+    nodeId: text("node_id"),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+    flagged: boolean("flagged").notNull().default(false),
+    createdAt: timestamptzMs("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("evidence_entity_kind_seen_idx").on(t.entityType, t.entityId, t.kind, desc(t.seenAt)),
+    index("evidence_run_node_idx").on(t.runId, t.nodeId),
+  ],
 );
