@@ -11,8 +11,13 @@ const waitReason = (unmet: string[], requires: string[]) =>
     ? `no worker offers ${unmet.join(", ")}`
     : `no single worker offers ${requires.join(", ")}`;
 
-/** The entity's runs, newest first, with their nodes; `waiting` and `queued` are derived from the queued jobs and the live sessions. */
-export async function entityRuns(db: Db, entity: EntityRef, now: Date): Promise<RunView[]> {
+/** The entity's newest runs up to `limit`, newest first, with their nodes; `waiting` and `queued` are derived from the queued jobs and the live sessions. */
+export async function entityRuns(
+  db: Db,
+  entity: EntityRef,
+  now: Date,
+  limit: number,
+): Promise<RunView[]> {
   const runRows = await db
     .select({
       id: runs.id,
@@ -26,7 +31,8 @@ export async function entityRuns(db: Db, entity: EntityRef, now: Date): Promise<
     .from(runs)
     .innerJoin(pipelineVersions, eq(pipelineVersions.id, runs.versionId))
     .where(and(eq(runs.entityType, entity.type), eq(runs.entityId, entity.id)))
-    .orderBy(desc(runs.createdAt), desc(runs.id));
+    .orderBy(desc(runs.createdAt), desc(runs.id))
+    .limit(limit);
   if (runRows.length === 0) return [];
   const queuedJob = sql<boolean>`${jobs.status} = 'queued'`;
   const nodeRows = await db

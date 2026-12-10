@@ -14,6 +14,7 @@ import {
   UserFindingRequestSchema as SharedUserFindingRequestSchema,
   StartedRunSchema,
   StartRunRequestSchema,
+  TimelineQuerySchema,
   UserFindingCreatedSchema,
   ViewFindingSchema,
 } from "@willy/shared/engine";
@@ -136,9 +137,9 @@ const countsRoute = createRoute({
 const timelineRoute = createRoute({
   method: "get",
   path: "/entities/{type}/{id}/runs",
-  request: { params: EntityParamsSchema },
+  request: { params: EntityParamsSchema, query: TimelineQuerySchema },
   responses: {
-    200: json("The entity's runs, newest first", z.array(RunViewSchema)),
+    200: json("The entity's newest runs up to the limit, newest first", z.array(RunViewSchema)),
     400: invalidRequestResponse,
     404: notFound,
   },
@@ -240,8 +241,9 @@ export function engineRoutes(db: Db, now: () => Date = () => new Date()) {
 
     .openapi(timelineRoute, async (c) => {
       const { type, id } = c.req.valid("param");
+      const { limit } = c.req.valid("query");
       if (!(await companyExists(db, id))) return c.json({ error: "not_found" }, 404);
-      return c.json(await entityRuns(db, { type, id }, now()), 200);
+      return c.json(await entityRuns(db, { type, id }, now(), limit), 200);
     })
 
     .openapi(viewRoute, async (c) => {

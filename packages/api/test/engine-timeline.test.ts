@@ -104,3 +104,38 @@ describe("the run timeline", () => {
     expect(wrongType.status).toBe(400);
   });
 });
+
+describe("the run timeline limit", () => {
+  test("returns the newest runs up to the limit, newest first", async () => {
+    let t = new Date("2026-12-10T10:00:00Z");
+    ({ app, db } = await testApp({ now: () => t }));
+    company = await insertCompany(db);
+    const inline = await insertPipeline(db, {
+      nodes: [{ id: "br", type: "branch", config: { condition: "true" } }],
+      edges: [],
+    });
+    for (let i = 0; i < 3; i++) {
+      const res = await app.request(`/pipelines/${inline}/runs`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ entity: company }),
+      });
+      expect(res.status).toBe(201);
+      t = new Date(t.getTime() + 60_000);
+    }
+    const created = async (query: string) => {
+      const res = await app.request(`/entities/company/${company.id}/runs${query}`);
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { createdAt: string }[]).map((r) => r.createdAt);
+    };
+
+    expect(await created("?limit=2")).toEqual([
+      "2026-12-10T10:02:00.000Z",
+      "2026-12-10T10:01:00.000Z",
+    ]);
+    expect(await created("")).toHaveLength(3);
+    const refused = await app.request(`/entities/company/${company.id}/runs?limit=0`);
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toMatchObject({ issues: [{ path: ["limit"] }] });
+  });
+});

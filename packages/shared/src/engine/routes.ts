@@ -37,6 +37,11 @@ const EntityTypeParamSchema = z.literal("company");
 /** The entity a timeline, view or evidence route is about. */
 export const EntityParamsSchema = z.object({ type: EntityTypeParamSchema, id: z.uuid() });
 
+/** How many of an entity's newest runs the timeline returns. */
+export const TimelineQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+});
+
 export const RunStateViewSchema = z.enum(["queued", "waiting", "running", "done", "stopped"]);
 export type RunStateView = z.infer<typeof RunStateViewSchema>;
 
