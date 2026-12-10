@@ -173,8 +173,6 @@ export const ContactViewSchema = z.object({
   emailSource: EmailSourceSchema.nullable(),
   knownPersonally: z.boolean(),
   urls: z.array(ContactUrlViewSchema),
-  matchedProfiles: z.array(z.object({ id: z.uuid(), name: z.string() })),
-  proposedFor: z.array(z.object({ roleKind: ContactRoleSchema, serviceSlug: z.string() })),
   updatedAt: z.string(),
 });
 export type ContactView = z.infer<typeof ContactViewSchema>;

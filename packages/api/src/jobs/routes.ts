@@ -15,8 +15,7 @@ import { workerAuth } from "../workers/auth";
 import { workerSession } from "../workers/session-routes";
 import { type AfterCommit, type Applier, appliers, runAfterCommit } from "./appliers";
 import { recordAttempt } from "./attempts";
-import { completeLeased } from "./complete-leased";
-import { enqueue, fail, release } from "./queue";
+import { complete, enqueue, fail, release } from "./queue";
 
 const JobParamsSchema = z.object({ id: z.uuid() });
 const PingBodySchema = z.object({ message: z.string() });
@@ -128,11 +127,11 @@ export function jobRoutes(
       const { id } = c.req.valid("param");
       const { leaseToken, result } = c.req.valid("json");
       const { worker, session } = c.var;
-      let outcome: Awaited<ReturnType<typeof completeLeased>>;
+      let outcome: Awaited<ReturnType<typeof complete>>;
       let type = "";
       const committed: AfterCommit[] = [];
       try {
-        outcome = await completeLeased(
+        outcome = await complete(
           db,
           id,
           leaseToken,
@@ -152,7 +151,6 @@ export function jobRoutes(
             }
           },
           guard(session.id),
-          logger,
         );
       } catch (err) {
         if (!(err instanceof ApplyError)) throw err;
@@ -169,11 +167,6 @@ export function jobRoutes(
       logger.debug({ jobId: id, sessionId: session.id, lost: outcome === "lost" }, "complete");
       if (outcome === "ok") await runAfterCommit(committed, logger, db);
       if (outcome === "lost") return c.json({ error: "lease_lost" }, 409);
-      if (outcome !== "ok" && "released" in outcome) {
-        logger.info({ jobId: id, reason: outcome.released }, "fit released at completion");
-        recordJobFinished("qualify_fit", JobOutcome.Released);
-        return c.json({ error: "lease_lost" }, 409);
-      }
       if (outcome !== "ok") {
         const { invalid } = outcome;
         await recordAttempt(

@@ -48,8 +48,6 @@ const svc = (slug: string, name: string): Service => ({
   disqualifiers: [],
   priorityWeight: 0.5,
   active: false,
-  rules: [],
-  llmThreshold: 25,
 });
 
 const PROFILE: CustomerProfileFields = {

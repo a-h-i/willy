@@ -1,19 +1,10 @@
-import type { LeadStatus, Transition, TransitionRequest, Verdict } from "@willy/shared";
+import type { Transition, TransitionRequest } from "@willy/shared";
 import { asc, desc, eq, inArray, sql } from "drizzle-orm";
-import { endFirstPassUnlessProspect } from "../companies/first-pass";
 import { lockCompany } from "../companies/lock";
 import type { Db } from "../db/client";
-import {
-  feedbackEvents,
-  leads,
-  leadTransitionServices,
-  leadTransitions,
-  services,
-  users,
-} from "../db/schema";
+import { leads, leadTransitionServices, leadTransitions, services, users } from "../db/schema";
 import type { DbOrTx, Tx } from "../jobs/queue";
 import { touch } from "../live/touch";
-import { lockActiveFitJobs, queuePassingFits, touchLead } from "./actions";
 import {
   DoNotContactPermanentError,
   LeadNotFoundError,
@@ -22,12 +13,13 @@ import {
   UnactivatedServiceError,
   UnknownServiceError,
 } from "./errors";
-import { isProspect, willyMoves } from "./prospect";
-import { leadContext } from "./read";
+import { isProspect } from "./prospect";
 
-export interface WillyVerdict {
-  status: "new" | "ready";
-  reason: Verdict | null;
+/** Records that the lead, its card and, for a history row, that log item changed. */
+export function touchLead(tx: Tx, companyId: string, transitionId?: string): void {
+  touch(tx, { kind: "lead", companyId });
+  touch(tx, { kind: "card", companyId });
+  if (transitionId) touch(tx, { kind: "leadLog", companyId, itemId: transitionId });
 }
 
 /** Gives the company its lead in `new` and the lead its first history row, each only when missing; the caller holds the company row lock. */
@@ -45,53 +37,6 @@ export async function ensureLead(tx: Tx, companyId: string, now: Date): Promise<
     )
     RETURNING "id"`);
   if (created.length > 0 || first) touchLead(tx, companyId, first?.id);
-}
-
-/** Moves a prospect in `new` or `ready` to willy's verdict, whoever moved it last, with a history row when the status changes; the caller holds the company row lock. */
-export async function applyWillyStatus(
-  tx: Tx,
-  companyId: string,
-  verdict: WillyVerdict & { topServiceId: string | null },
-  now: Date,
-): Promise<void> {
-  const [lead] = await tx
-    .select({
-      status: leads.status,
-      statusReason: leads.statusReason,
-      willyMoves: sql<boolean>`${willyMoves}`,
-    })
-    .from(leads)
-    .where(eq(leads.companyId, companyId));
-  if (!lead?.willyMoves) return;
-  if (lead.status === verdict.status && lead.statusReason === verdict.reason) return;
-  await tx
-    .update(leads)
-    .set({ status: verdict.status, statusReason: verdict.reason, statusAt: now })
-    .where(eq(leads.companyId, companyId));
-  touch(tx, { kind: "lead", companyId });
-  touch(tx, { kind: "card", companyId });
-  if (lead.status === verdict.status) return;
-  const [transition] = await tx
-    .insert(leadTransitions)
-    .values({
-      companyId,
-      fromStatus: lead.status,
-      toStatus: verdict.status,
-      actor: "willy",
-      verdict: verdict.status === "new" ? verdict.reason : null,
-      at: now,
-    })
-    .returning({ id: leadTransitions.id });
-  if (transition) touch(tx, { kind: "leadLog", companyId, itemId: transition.id });
-  if (!transition || verdict.status !== "ready" || !verdict.topServiceId) return;
-  const [service] = await tx
-    .select({ id: services.id, name: services.name })
-    .from(services)
-    .where(eq(services.id, verdict.topServiceId));
-  if (!service) return;
-  await tx
-    .insert(leadTransitionServices)
-    .values({ transitionId: transition.id, serviceId: service.id, serviceName: service.name });
 }
 
 /** The lead's latest history row with its services, or null when it has none. */
@@ -125,15 +70,6 @@ export async function latestTransition(db: DbOrTx, companyId: string): Promise<T
   };
 }
 
-/** Whether a move sent expecting `expected` still applies; on a lead willy moves, ready and new match each other. */
-function expectationHolds(
-  expected: LeadStatus,
-  lead: { status: LeadStatus; willyMoves: boolean },
-): boolean {
-  if (expected === lead.status) return true;
-  return lead.willyMoves && (expected === "new" || expected === "ready");
-}
-
 /** The services named by slug, active or not; throws when one does not exist or was never activated. */
 async function pitchedServices(tx: Tx, slugs: string[]) {
   if (slugs.length === 0) return [];
@@ -155,7 +91,7 @@ async function pitchedServices(tx: Tx, slugs: string[]) {
   return rows.map(({ activatedAt: _, ...service }) => service);
 }
 
-/** A user's move of a lead, with its history row by that user and a feedback event; a move to `ready` of a lead that is not a prospect is a reset and queues its fits; a repeated do not contact returns the existing latest row. */
+/** A user's move of a lead, with its history row by that user; a move to `ready` of a lead that is not a prospect is a reset; a repeated do not contact returns the existing latest row. */
 export async function transitionLead(
   db: Db,
   companyId: string,
@@ -165,13 +101,11 @@ export async function transitionLead(
 ): Promise<Transition> {
   return db.transaction(async (tx) => {
     const { to } = request;
-    const fitLocks = to === "ready" ? await lockActiveFitJobs(tx, companyId) : null;
     if (!(await lockCompany(tx, companyId))) throw new LeadNotFoundError(companyId);
     const [lead] = await tx
       .select({
         status: leads.status,
         userActedAt: leads.userActedAt,
-        willyMoves: sql<boolean>`${willyMoves}`,
         prospect: sql<boolean>`${isProspect}`,
       })
       .from(leads)
@@ -183,12 +117,12 @@ export async function transitionLead(
       if (!latest) throw new LeadNotFoundError(companyId);
       return latest;
     }
-    if (request.expectedFrom && !expectationHolds(request.expectedFrom, lead)) {
+    if (request.expectedFrom && request.expectedFrom !== lead.status) {
       throw new StatusConflictError(lead.status);
     }
     const repitch = to === "contacted" && request.services.length > 0;
     if (lead.status === to && !repitch) throw new NoChangeError(companyId);
-    const reset = fitLocks !== null && !lead.prospect;
+    const reset = to === "ready" && !lead.prospect;
     const pitched = await pitchedServices(tx, [...new Set(request.services)]);
     const [by] = await tx
       .select({ id: users.id, name: users.name })
@@ -196,12 +130,10 @@ export async function transitionLead(
       .where(eq(users.id, userId));
     if (!by) throw new Error("mover not found");
 
-    const context = await leadContext(tx, companyId, now);
     await tx
       .update(leads)
-      .set({ status: to, statusReason: null, statusAt: now, userActedAt: lead.userActedAt ?? now })
+      .set({ status: to, statusAt: now, userActedAt: lead.userActedAt ?? now })
       .where(eq(leads.companyId, companyId));
-    await endFirstPassUnlessProspect(tx, companyId);
     const [row] = await tx
       .insert(leadTransitions)
       .values({
@@ -223,14 +155,6 @@ export async function transitionLead(
           pitched.map((s) => ({ transitionId: row.id, serviceId: s.id, serviceName: s.name })),
         );
     }
-    await tx.insert(feedbackEvents).values({
-      companyId,
-      kind: to,
-      reason: request.reason ?? null,
-      context: { ...context, from: lead.status },
-      createdAt: now,
-    });
-    if (reset) await queuePassingFits(tx, companyId, fitLocks, context, now);
     touchLead(tx, companyId, row.id);
     return {
       id: row.id,

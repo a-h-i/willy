@@ -69,7 +69,6 @@ The worker reads these environment variables. Run it from the same version as th
 - A worker token only authenticates. Each worker process opens its own session, and several processes can share one token.
 - A session lives about two minutes past its last heartbeat. A clean stop gives running jobs 30 seconds to finish, releases the rest back to the queue without using an attempt, and closes the session; if a process dies, its jobs return to the queue with an attempt used.
 - System lists only live sessions. Revoking a token ends its sessions at once.
-- A fit's prompt is built by the API when a worker claims it, so a worker needs no prompt of its own. A fit whose prompt no longer matches when its result arrives is released.
 
 ## Accounts
 
@@ -227,17 +226,14 @@ For the products it detects, the worker calls `https://endoflife.date/api/v1/pro
 
 ## Ollama
 
-Fits run on the Fit model chosen in Settings, Ranking and LLM: an Ollama model on a worker that reaches Ollama, or a Gemini, DeepSeek, Anthropic or OpenAI-compatible model in the remote lane (`WILLY_WORKER_REMOTE_LLM_MAX_PARALLEL`). A fit also waits for the company's local facts steps, which run on the facts model, so willy needs a worker that offers it. The facts model can be any of the same providers. Settings chooses each model from the models connected workers offer. Moving fits off Ollama keeps the facts model it had.
+The model jobs (fits, facts, research and traits) are being rebuilt with the pipeline, and no job uses a model today. This section and the provider sections below say how a worker offers models.
 
 - The worker finds it at `WILLY_OLLAMA_URL` (default `http://127.0.0.1:11434`) and offers `llm:ollama:<model>` for every installed model.
 - It discovers models when it starts: restart it after pulling a model (`ollama pull qwen3:32b`). Until then fits for that model wait in the backlog.
-- Choose the Fit model in Settings, Ranking and LLM. While fits are queued and no live worker offers it, that tab shows "N fits waiting — no active worker offers <model>".
 - A worker runs at most `WILLY_WORKER_LOCAL_LLM_MAX_PARALLEL` fits on Ollama at once (default 1); other jobs keep running.
 - A model change applies from the next fit a worker picks up; queued fits are not rewritten.
 - Requests use a 16384-token context and `keep_alive` 30m, so the model stays loaded between fits.
 - `qwen3:32b` at that context runs 100% on a 24 GB GPU and a fit takes about a minute. At 20480 it spills partly to CPU, so the context is not raised. On a smaller GPU use a smaller model.
-
-For the guidance fragment added to the fit prompt, see [Qualify & rank](pipeline.md#qualify--rank).
 
 ## DeepSeek
 
@@ -284,7 +280,6 @@ With `WILLY_GEMINI_API_TOKEN` the worker lists Gemini's models at start and offe
 
 - The API applies its database migrations when it starts. Stop the old API before you start the new one: an old API still serving during a migration can write what the new schema no longer expects, and two APIs starting together run the same migration twice.
 - Workers can keep running while the API is replaced, but restart them, the background worker included, with the API: a worker on the old version claims no web search.
-- Industry tags need a worker started with `WILLY_WORKER_EMBED=1`, which downloads a model on first use (see [Industries](pipeline.md#industries)).
 - A set-up that reached DeepSeek through `WILLY_OPENAI_BASE_URL` and `WILLY_OPENAI_API_TOKEN` sets `WILLY_DEEPSEEK_API_TOKEN` to the same key before it restarts its workers. On upgrade, stored settings naming a `deepseek-*` model on the OpenAI-compatible entry, and the queued and running jobs on one, move to DeepSeek; a worker without the DeepSeek key offers none of them, so queued research and traits steps waiting for DeepSeek are ended as no worker. Such a worker warns at start until it has the DeepSeek key. Stop the workers before starting the new API, and start them once it is up: a worker that opens a session on the new API before its restart, or whose DeepSeek model list is slow at start, offers no DeepSeek research, and queued research and traits are ended (research is queued again at the next hourly pass, traits a day later).
 - On upgrade, a saved remote facts model is dropped; the Facts model reads the web search pages instead, and queued or running remote search reads are ended so they hold no fits. What they found earlier still counts, ranked with the Facts model's own reading of the search pages, and is shown as "Web search + Facts model".
 - Companies that existed before an upgrade are re-crawled and looked up by a daily step, 200 a day, until none are left. Nothing needs to be run.

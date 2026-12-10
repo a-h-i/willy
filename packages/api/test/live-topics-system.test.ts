@@ -1,9 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { DEFAULT_FILTERS } from "@willy/shared";
 import { silentLogger } from "@willy/shared/log";
-import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
-import { companies, companySources, jobs, services, sources } from "../src/db/schema";
+import { companies, companySources, services } from "../src/db/schema";
 import { issueRecorder } from "../src/issues/record";
 import { resolveIssue } from "../src/issues/routes";
 import { sweepIssues } from "../src/issues/sweep";
@@ -11,7 +10,6 @@ import {
   claimLeases,
   complete,
   enqueue,
-  enqueueOnce,
   extendLeases,
   fail,
   reapExpired,
@@ -26,22 +24,14 @@ import {
   patchService,
   setServiceActive,
 } from "../src/services/repo";
-import { seedStarterRules } from "../src/services/seed";
-import {
-  bumpRankEpoch,
-  putLeadSettings,
-  putLlmSettings,
-  putRankingWeights,
-  retargetFactsSteps,
-} from "../src/settings/repo";
-import { createListSource, deleteSource, runSourceNow, updateSource } from "../src/sources/repo";
+import { putLeadSettings } from "../src/settings/repo";
+import { createListSource, deleteSource, updateSource } from "../src/sources/repo";
 import { seedSources } from "../src/sources/seed";
 import { beatSession, closeSession, sweepWorkerSessions } from "../src/workers/sessions";
 import { createWorkerToken, revokeWorker } from "../src/workers/tokens";
 import {
   captureRefresh,
   claimFor,
-  completeJob,
   resetDb,
   sessionFor,
   testApp,
@@ -75,12 +65,8 @@ async function company() {
   return row?.id as string;
 }
 
-const queuedFor = (companyId: string) =>
-  enqueue(db, "ping", { message: "hi" }, { ...at(), flow: { node: "wikidata", companyId } });
-
-async function leased(companyId?: string) {
-  if (companyId) await queuedFor(companyId);
-  else await enqueue(db, "ping", { message: "hi" }, at());
+async function leased() {
+  await enqueue(db, "ping", { message: "hi" }, at());
   const [job] = await claimFor(db, workerId, ["job:ping"], 1, 60, at());
   if (!job) throw new Error("expected a claimable job");
   refresh.messages.length = 0;
@@ -93,27 +79,16 @@ const LIST_CONFIG = {
   columns: { name: "Company", domain: "Domain" },
   extraColumns: [],
 };
-const JOB_TOPICS = ["refresh.pipelines", "refresh.queue", "refresh.workers"];
+const JOB_TOPICS = ["refresh.workers"];
 
 describe("jobs", () => {
-  test("enqueueing publishes queue, pipelines, workers and the job's lead", async () => {
-    const id = await company();
-    await queuedFor(id);
-    expect(subjects()).toEqual([...JOB_TOPICS, `refresh.lead.${id}`].sort());
-  });
-
-  test("an enqueueOnce that created the job publishes, one that found it queued does not", async () => {
-    const opts = { ...at(), idempotencyKey: "k" };
-    expect(await enqueueOnce(db, "ping", { message: "a" }, opts)).toBe(true);
+  test("enqueueing publishes workers", async () => {
+    await enqueue(db, "ping", { message: "hi" }, at());
     expect(subjects()).toEqual(JOB_TOPICS);
-    refresh.messages.length = 0;
-    expect(await enqueueOnce(db, "ping", { message: "a" }, opts)).toBe(false);
-    expect(subjects()).toEqual([]);
   });
 
-  test("completing a job publishes queue, pipelines, workers and its lead", async () => {
-    const id = await company();
-    const job = await leased(id);
+  test("completing a job publishes workers", async () => {
+    const job = await leased();
     expect(
       await complete(
         db,
@@ -124,29 +99,26 @@ describe("jobs", () => {
         at(),
       ),
     ).toBe("ok");
-    expect(subjects()).toEqual([...JOB_TOPICS, `refresh.lead.${id}`].sort());
+    expect(subjects()).toEqual(JOB_TOPICS);
   });
 
-  test("failing a job publishes its topics and lead", async () => {
-    const id = await company();
-    const job = await leased(id);
+  test("failing a job publishes workers", async () => {
+    const job = await leased();
     await fail(db, job.id, job.leaseToken, "boom", at());
-    expect(subjects()).toEqual([...JOB_TOPICS, `refresh.lead.${id}`].sort());
+    expect(subjects()).toEqual(JOB_TOPICS);
   });
 
-  test("releasing a job publishes its topics and lead", async () => {
-    const id = await company();
-    const job = await leased(id);
+  test("releasing a job publishes workers", async () => {
+    const job = await leased();
     await release(db, job.id, job.leaseToken, "prompt_changed_in_lease", at());
-    expect(subjects()).toEqual([...JOB_TOPICS, `refresh.lead.${id}`].sort());
+    expect(subjects()).toEqual(JOB_TOPICS);
   });
 
-  test("reaping an expired lease publishes its topics and lead", async () => {
-    const id = await company();
-    await leased(id);
+  test("reaping an expired lease publishes workers", async () => {
+    await leased();
     t = new Date(t.getTime() + 3600_000);
     await reapExpired(db, at());
-    expect(subjects()).toEqual([...JOB_TOPICS, `refresh.lead.${id}`].sort());
+    expect(subjects()).toEqual(JOB_TOPICS);
   });
 
   test("losing a lease publishes nothing", async () => {
@@ -165,21 +137,6 @@ describe("jobs", () => {
     await claimLeases(db, session, ["job:ping"], [], 1, 60, at());
     await extendLeases(db, session.id, 60, t);
     expect(subjects()).toEqual([]);
-  });
-
-  test("retargeting facts steps publishes queue", async () => {
-    await db.insert(jobs).values({
-      type: "llm_extract",
-      payload: { model: { provider: "ollama", model: "old" } },
-      requires: ["job:llm_extract", "llm:ollama:old"],
-      status: "queued",
-      maxAttempts: 3,
-      flowNode: "pages",
-      runAfter: t,
-      updatedAt: t,
-    });
-    await retargetFactsSteps(db);
-    expect(subjects()).toEqual(["refresh.queue"]);
   });
 });
 
@@ -247,19 +204,16 @@ describe("sources", () => {
     return view;
   }
 
-  test("creating, updating and running a source publish sources and queue", async () => {
+  test("creating and updating a source publish sources", async () => {
     const view = await createListSource(db, {
       name: "List",
       config: LIST_CONFIG,
       filters: DEFAULT_FILTERS,
     } as never);
-    expect(subjects()).toEqual(["refresh.queue", "refresh.sources"]);
+    expect(subjects()).toEqual(["refresh.sources"]);
     refresh.messages.length = 0;
     await updateSource(db, view.id, { enabled: false }, t);
-    expect(subjects()).toEqual(["refresh.queue", "refresh.sources"]);
-    refresh.messages.length = 0;
-    await runSourceNow(db, view.id, t);
-    expect(subjects()).toEqual([...JOB_TOPICS, "refresh.sources"].sort());
+    expect(subjects()).toEqual(["refresh.sources"]);
   });
 
   test("deleting a source publishes the cards and leads of the companies it linked", async () => {
@@ -273,41 +227,14 @@ describe("sources", () => {
     });
     await deleteSource(db, view.id);
     expect(subjects()).toEqual(
-      ["refresh.queue", "refresh.sources", `refresh.card.${id}`, `refresh.lead.${id}`].sort(),
+      ["refresh.sources", `refresh.card.${id}`, `refresh.lead.${id}`].sort(),
     );
-  });
-
-  test("a source run's completion publishes sources", async () => {
-    const [source] = await db
-      .insert(sources)
-      .values({ kind: "yc", name: "yc", config: {}, filters: DEFAULT_FILTERS })
-      .returning({ id: sources.id });
-    await enqueue(db, "source_run", { sourceId: source?.id, kind: "yc", config: {} }, at());
-    const [job] = await claimFor(db, workerId, ["net", "job:source_run"], 1, 60, at());
-    refresh.messages.length = 0;
-    await completeJob(db, job as NonNullable<typeof job>, { candidates: [] }, { now: t });
-    expect(subjects()).toContain("refresh.sources");
-    expect(
-      await db
-        .select()
-        .from(sources)
-        .where(eq(sources.id, source?.id as string)),
-    ).toHaveLength(1);
   });
 });
 
 describe("settings", () => {
-  test("saving LLM, ranking, lead settings and the rank epoch publish settings", async () => {
-    await putLlmSettings(db, { facts: { provider: "ollama", model: "gemma3:27b" } });
-    expect(subjects()).toEqual(["refresh.settings"]);
-    refresh.messages.length = 0;
-    await putRankingWeights(db, {} as never);
-    expect(subjects()).toEqual(["refresh.settings"]);
-    refresh.messages.length = 0;
-    await putLeadSettings(db, { postSearch: true });
-    expect(subjects()).toEqual(["refresh.settings"]);
-    refresh.messages.length = 0;
-    await bumpRankEpoch(db, t);
+  test("saving lead settings publishes settings", async () => {
+    await putLeadSettings(db, { probablyColdDays: 10 });
     expect(subjects()).toEqual(["refresh.settings"]);
   });
 
@@ -324,8 +251,6 @@ describe("settings", () => {
         targetSignals: ["a"],
         disqualifiers: [],
         priorityWeight: 0.5,
-        rules: [],
-        llmThreshold: 25,
       } as never,
       actor,
       t,
@@ -337,61 +262,7 @@ describe("settings", () => {
   });
 });
 
-describe("jobs ended or queued outside a lease", () => {
-  test("a claim that skips a no-longer-needed job publishes its topics and lead", async () => {
-    const id = await company();
-    await queuedFor(id);
-    const session = await sessionFor(db, workerId, ["job:ping"], at());
-    refresh.messages.length = 0;
-    const claimed = await claimLeases(db, session, ["job:ping"], [], 1, 60, {
-      ...at(),
-      needed: async () => false,
-    });
-    expect(claimed.skipped).toHaveLength(1);
-    expect(subjects()).toEqual([...JOB_TOPICS, `refresh.lead.${id}`].sort());
-  });
-
-  const SOURCE_TOPICS = [...JOB_TOPICS, "refresh.sources"].sort();
-
-  async function sourceRun(opts: { idempotencyKey?: string } = {}) {
-    const [source] = await db
-      .insert(sources)
-      .values({ kind: "yc", name: "yc", config: {}, filters: DEFAULT_FILTERS })
-      .returning({ id: sources.id });
-    await enqueue(
-      db,
-      "source_run",
-      { sourceId: source?.id, kind: "yc", config: {} },
-      { ...at(), ...opts },
-    );
-  }
-
-  test("a scheduled source run publishes sources", async () => {
-    await sourceRun({ idempotencyKey: "source:1" });
-    expect(subjects()).toEqual(SOURCE_TOPICS);
-  });
-
-  test("a failed, released or reaped source run publishes sources", async () => {
-    await sourceRun();
-    const [job] = await claimFor(db, workerId, ["net", "job:source_run"], 1, 60, at());
-    refresh.messages.length = 0;
-    await release(db, job?.id as string, job?.leaseToken as string, "why", at());
-    expect(subjects()).toEqual(SOURCE_TOPICS);
-    t = new Date(t.getTime() + 3600_000);
-    const [again] = await claimFor(db, workerId, ["net", "job:source_run"], 1, 60, at());
-    refresh.messages.length = 0;
-    await fail(db, again?.id as string, again?.leaseToken as string, "boom", at());
-    expect(subjects()).toEqual(SOURCE_TOPICS);
-    t = new Date(t.getTime() + 3600_000);
-    await claimFor(db, workerId, ["net", "job:source_run"], 1, 60, at());
-    refresh.messages.length = 0;
-    t = new Date(t.getTime() + 3600_000);
-    await reapExpired(db, at());
-    expect(subjects()).toEqual(SOURCE_TOPICS);
-  });
-});
-
-describe("services, profiles, the blocklist and starter rules", () => {
+describe("services, profiles and the blocklist", () => {
   const SERVICE = {
     slug: "web",
     name: "Web",
@@ -400,8 +271,6 @@ describe("services, profiles, the blocklist and starter rules", () => {
     targetSignals: ["a"],
     disqualifiers: [],
     priorityWeight: 0.5,
-    rules: [],
-    llmThreshold: 25,
   };
 
   test("patching, activating, deleting and importing services publish settings", async () => {
@@ -422,7 +291,6 @@ describe("services, profiles, the blocklist and starter rules", () => {
     await importServices(
       db,
       [{ ...SERVICE, slug: "ops", name: "Ops", active: false }] as never,
-      2,
       actor,
       t,
     );
@@ -490,10 +358,5 @@ describe("services, profiles, the blocklist and starter rules", () => {
     refresh.messages.length = 0;
     await seedSources(db);
     expect(subjects()).toEqual([]);
-  });
-
-  test("seeding the starter rules publishes settings", async () => {
-    await seedStarterRules(db);
-    expect(subjects()).toEqual(["refresh.settings"]);
   });
 });

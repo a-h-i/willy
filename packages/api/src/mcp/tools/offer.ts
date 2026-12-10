@@ -1,12 +1,4 @@
-import {
-  EnrichStepSchema,
-  FROZEN_SERVICE_FIELDS,
-  type Rule,
-  type ServiceCreate,
-  ServiceSlugSchema,
-  SignalTypeSchema,
-} from "@willy/shared";
-import { RULE_FIELDS } from "@willy/shared/cel";
+import { FROZEN_SERVICE_FIELDS, type ServiceCreate, ServiceSlugSchema } from "@willy/shared";
 import { asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { services, sources } from "../../db/schema";
@@ -33,8 +25,6 @@ const PATCHABLE = [
   "targetSignals",
   "disqualifiers",
   "priorityWeight",
-  "rules",
-  "llmThreshold",
 ] as const;
 
 const FROZEN_ONCE_ACTIVATED: readonly string[] = FROZEN_SERVICE_FIELDS;
@@ -150,14 +140,6 @@ type ServiceDetails = ServiceCreate & {
   updatedAt: string;
 };
 
-/** What rules may reference: signal types, the fields of a signal and of a company, and the enrich steps a `missing` test names. */
-const SIGNAL_VOCABULARY = {
-  signalTypes: SignalTypeSchema.options,
-  signalFields: RULE_FIELDS.signal,
-  companyFields: RULE_FIELDS.company,
-  enrichSteps: EnrichStepSchema.options,
-};
-
 const SERVICE_NOT_FOUND_HINT = `inactive services: get_offer ${asJson({ includeInactive: true })}`;
 
 export const getServiceDetails = defineTool({
@@ -184,8 +166,6 @@ export const getServiceDetails = defineTool({
         targetSignals: services.targetSignals,
         disqualifiers: services.disqualifiers,
         priorityWeight: services.priorityWeight,
-        rules: services.rules,
-        llmThreshold: services.llmThreshold,
         active: services.active,
         activatedAt: services.activatedAt,
         profiles: linkedProfiles,
@@ -201,16 +181,15 @@ export const getServiceDetails = defineTool({
           slug,
         });
       }
-      const { active, activatedAt, updatedAt, profiles, rules, ...fields } = row;
+      const { active, activatedAt, updatedAt, profiles, ...fields } = row;
       return {
         ...fields,
-        rules: rules as Rule[],
         state: stateOf({ active, activatedAt }),
         ...fieldRules(activatedAt),
         profiles,
         updatedAt: updatedAt.toISOString(),
       };
     });
-    return toolResult({ services: details, signalVocabulary: SIGNAL_VOCABULARY });
+    return toolResult({ services: details });
   },
 });

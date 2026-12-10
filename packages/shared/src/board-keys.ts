@@ -5,10 +5,9 @@ export type BoardList = "ready" | "contacted" | "inTalks" | "older";
 /** A card's position key in a board list; the list shows keys in descending order. */
 export function boardKeyOf(list: BoardList, card: LeadCard): (string | number)[] {
   switch (list) {
-    case "ready":
-      return [card.score ?? -1, card.companyId];
     case "inTalks":
       return [card.status === "talking" ? 1 : 0, card.lastActivityAt, card.companyId];
+    case "ready":
     case "contacted":
     case "older":
       return [card.statusAt, card.companyId];

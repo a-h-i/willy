@@ -569,7 +569,7 @@ describe("session heartbeats", () => {
     const w = start({}, { fetch: api.doFetch, handlers: { ping: done } });
     await waitFor(async () => (await sessionRows()).length === 1);
     const [session] = await sessionRows();
-    const { jobs: leased } = await claimLeases(
+    const leased = await claimLeases(
       db,
       { id: session?.id ?? "" },
       ["job:ping", "tool:dnsx"],

@@ -38,7 +38,6 @@ interface VersionOut {
   author: string;
   via: string;
   model: string | null;
-  fit: { score: number; at: string } | null;
   createdAt: string;
   current: boolean;
   outdated: OutdatedReason[];
@@ -64,7 +63,6 @@ const versionOut = ({ view, lead }: Entry, reasons: Map<string, OutdatedReason[]
   author: view.author.name,
   via: view.via,
   model: view.model,
-  fit: view.fit ? { score: view.fit.score, at: view.fit.at } : null,
   createdAt: view.createdAt,
   current: view.supersededAt === null,
   outdated: reasons.get(view.id) ?? [],
@@ -74,9 +72,8 @@ const versionOut = ({ view, lead }: Entry, reasons: Map<string, OutdatedReason[]
 async function currentOfLeads(
   db: Parameters<typeof leadSlots>[0],
   leads: ResolvedLead[],
-  now: Date,
 ): Promise<Entry[]> {
-  const slots = await Promise.all(leads.map((l) => leadSlots(db, l.companyId, now)));
+  const slots = await Promise.all(leads.map((l) => leadSlots(db, l.companyId)));
   return leads.flatMap((l, i) => {
     const found = slots[i];
     if (!found) return [];
@@ -276,7 +273,7 @@ export const getDrafts = defineTool({
         if (!lead) notFound.push(await leadNotFound(db, leadId, "get_drafts"));
         else if (!found.some((f) => f.companyId === lead.companyId)) found.push(lead);
       }
-      selected = await currentOfLeads(db, found, now);
+      selected = await currentOfLeads(db, found);
     } else {
       const ids = [...new Set(draftIds)];
       selected = await givenVersions(db, ids);

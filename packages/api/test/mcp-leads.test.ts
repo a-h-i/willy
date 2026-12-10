@@ -1,25 +1,15 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import type { ContactRole, Factor, LeadStatus } from "@willy/shared";
-import { and, eq } from "drizzle-orm";
+import type { ContactRole, LeadStatus } from "@willy/shared";
+import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
-import {
-  companies,
-  companySources,
-  contacts,
-  fits,
-  leads,
-  ruleResults,
-  services,
-  sources,
-} from "../src/db/schema";
+import { companies, companySources, contacts, leads, services, sources } from "../src/db/schema";
 import { saveDraft } from "../src/drafts/save";
 import { slotSummaries } from "../src/drafts/summary";
 import { listReady } from "../src/leads/lists";
 import type { Actor } from "../src/offer/actor";
 import { createMcpToken } from "../src/users/mcp-tokens";
-import { ACTIVATED, countingDb, insertFit, testApp } from "./helpers";
-import { tagCompany } from "./industry-fixtures";
+import { ACTIVATED, countingDb, testApp } from "./helpers";
 import { callTool, expectWithinBudget } from "./mcp-helpers";
 
 const NOW = new Date("2026-12-03T09:00:00.000Z");
@@ -43,20 +33,10 @@ beforeEach(async () => {
 const call = (name: string, args: Record<string, unknown>) =>
   callTool(setup.anon, token, name, args);
 
-const BREAKDOWN: Factor[] = [
-  { name: "fit", value: 82, reason: "fits" },
-  { name: "priority", value: 1.2, reason: "weight" },
-  { name: "region", value: 1, reason: "region" },
-  { name: "source", value: 1.1, reason: "source" },
-  { name: "freshness", value: 0.9, reason: "fresh" },
-];
-
 type LeadSpec = {
   name?: string;
   status?: LeadStatus;
-  score?: number;
-  topServiceId?: string;
-  why?: string;
+  statusAt?: Date;
 };
 
 async function lead(domain: string, spec: LeadSpec = {}) {
@@ -66,11 +46,7 @@ async function lead(domain: string, spec: LeadSpec = {}) {
   await db.insert(leads).values({
     companyId: id,
     status: spec.status ?? "ready",
-    statusAt: NOW,
-    score: spec.score ?? 50,
-    topServiceId: spec.topServiceId ?? null,
-    breakdown: BREAKDOWN,
-    why: spec.why ? { text: spec.why, uncited: false, label: null, key: null } : null,
+    statusAt: spec.statusAt ?? NOW,
   });
   return id;
 }
@@ -78,26 +54,9 @@ async function lead(domain: string, spec: LeadSpec = {}) {
 async function service(slug: string) {
   const [row] = await db
     .insert(services)
-    .values({ slug, name: `Service ${slug}`, pitch: "p", llmThreshold: 25, ...ACTIVATED })
+    .values({ slug, name: `Service ${slug}`, pitch: "p", ...ACTIVATED })
     .returning({ id: services.id });
   return row?.id as string;
-}
-
-async function fit(companyId: string, serviceId: string, score = 82) {
-  await db
-    .insert(ruleResults)
-    .values({
-      companyId,
-      serviceId,
-      score: 30,
-      passed: true,
-      disqualified: false,
-      matches: [],
-      rulesUpdatedAt: NOW,
-      evaluatedAt: NOW,
-    })
-    .onConflictDoNothing();
-  await insertFit(db, { companyId, serviceId, score });
 }
 
 async function contact(companyId: string, name: string, roleKinds: ContactRole[]) {
@@ -143,46 +102,33 @@ const leadIds = (body: Record<string, unknown>) =>
 
 describe("get_ready_leads", () => {
   test("get_ready_leads returns the Ready column's cards in the board's order", async () => {
-    const pentest = await service("pentest");
-    const best = await lead("best.example", {
-      score: 90,
-      topServiceId: pentest,
-      why: "Runs on AWS.",
-    });
-    const mid = await lead("mid.example", { score: 70 });
-    const low = await lead("low.example", { score: 50 });
-    await lead("sent.example", { status: "contacted", score: 99 });
-    await fit(best, pentest, 82);
+    const newest = await lead("newest.example", { statusAt: at(3) });
+    const mid = await lead("mid.example", { statusAt: at(2) });
+    const oldest = await lead("oldest.example", { statusAt: at(1) });
+    await lead("sent.example", { status: "contacted", statusAt: at(9) });
 
     const result = await call("get_ready_leads", {});
 
     expect(result.isError).toBe(false);
-    expect(leadIds(result.body)).toEqual([best, mid, low]);
+    expect(leadIds(result.body)).toEqual([newest, mid, oldest]);
     expect(result.body.leads).toEqual([
       {
-        leadId: best,
-        name: "Co best.example",
-        domain: "best.example",
+        leadId: newest,
+        name: "Co newest.example",
+        domain: "newest.example",
         status: "ready",
-        score: 90,
-        scoreLine: "fit 82 · priority ×1.2 · region ×1.0 · source ×1.1 · freshness ×0.9",
-        topService: { slug: "pentest", name: "Service pentest", fitScore: 82 },
-        why: "Runs on AWS.",
-        industries: [],
         drafts: { missing: 0, outdated: 0, current: 0, noLongerSuggested: 0, lastSaved: null },
       },
-      expect.objectContaining({ leadId: mid, topService: null, why: null }),
-      expect.objectContaining({ leadId: low }),
+      expect.objectContaining({ leadId: mid }),
+      expect.objectContaining({ leadId: oldest }),
     ]);
     expect(result.body.nextCursor).toBeNull();
   });
 
-  test("services and sources filters narrow like the board", async () => {
-    const web = await service("web");
-    const api = await service("api");
-    const a = await lead("a.example", { score: 90, topServiceId: web });
-    const b = await lead("b.example", { score: 80, topServiceId: api });
-    const c = await lead("c.example", { score: 70, topServiceId: web });
+  test("the sources filter narrows like the board", async () => {
+    const a = await lead("a.example", { statusAt: at(3) });
+    const b = await lead("b.example", { statusAt: at(2) });
+    await lead("c.example", { statusAt: at(1) });
     const [src] = await db
       .insert(sources)
       .values({ kind: "yc", name: "YC", config: {}, filters: {} } as typeof sources.$inferInsert)
@@ -197,20 +143,17 @@ describe("get_ready_leads", () => {
       });
     }
 
-    const byService = await call("get_ready_leads", { services: ["web"] });
     const bySource = await call("get_ready_leads", { sources: [sourceId] });
-    const both = await call("get_ready_leads", { services: ["web"], sources: [sourceId] });
 
-    const board = async (f: { services?: string[]; sources?: string[] }) =>
-      (await listReady(db, { limit: 25, ...f }, NOW)).items.map((i) => i.companyId);
-    expect(leadIds(byService.body)).toEqual(await board({ services: ["web"] }));
-    expect(leadIds(byService.body)).toEqual([a, c]);
-    expect(leadIds(bySource.body)).toEqual(await board({ sources: [sourceId] }));
-    expect(leadIds(both.body)).toEqual([a]);
+    const board = (await listReady(db, { limit: 25, sources: [sourceId] }, NOW)).items.map(
+      (i) => i.companyId,
+    );
+    expect(leadIds(bySource.body)).toEqual(board);
+    expect(leadIds(bySource.body)).toEqual([a, b]);
   });
 
   test("the next page from nextCursor continues without repeats", async () => {
-    for (let i = 0; i < 5; i++) await lead(`l${i}.example`, { score: 90 - i });
+    for (let i = 0; i < 5; i++) await lead(`l${i}.example`, { statusAt: at(-i) });
 
     const first = await call("get_ready_leads", { limit: 2 });
     const second = await call("get_ready_leads", {
@@ -236,19 +179,18 @@ describe("get_ready_leads", () => {
     expect(result.isError).toBe(true);
     expect(result.body).toMatchObject({
       error: "bad_cursor",
-      hint: 'start again without cursor, with the same filters: get_ready_leads {"services":["pentest"]}',
+      hint: 'start again without cursor, with the same filters: get_ready_leads {"limit":10}',
     });
   });
 
   test("a cursor sent with other filters is bad_cursor", async () => {
-    const web = await service("web");
-    await lead("a.example", { score: 90, topServiceId: web });
-    await lead("b.example", { score: 80, topServiceId: web });
-    const first = await call("get_ready_leads", { services: ["web"], limit: 1 });
+    await lead("a.example", { statusAt: at(2) });
+    await lead("b.example", { statusAt: at(1) });
+    const first = await call("get_ready_leads", { q: "example", limit: 1 });
     const cursor = first.body.nextCursor as string;
 
     const other = await call("get_ready_leads", { cursor, limit: 1 });
-    const same = await call("get_ready_leads", { cursor, services: ["web"], limit: 1 });
+    const same = await call("get_ready_leads", { cursor, q: "example", limit: 1 });
 
     expect(other.body.error).toBe("bad_cursor");
     expect(same.isError).toBe(false);
@@ -263,9 +205,9 @@ describe("get_ready_leads", () => {
   });
 
   test("the q filter narrows like the board and is part of the cursor's filters", async () => {
-    await lead("acme-one.example", { score: 90 });
-    await lead("acme-two.example", { score: 80 });
-    await lead("other.example", { score: 70 });
+    await lead("acme-one.example", { statusAt: at(3) });
+    await lead("acme-two.example", { statusAt: at(2) });
+    await lead("other.example", { statusAt: at(1) });
 
     const found = await call("get_ready_leads", { q: "acme", limit: 1 });
     const board = await listReady(db, { q: "acme", limit: 25 }, NOW);
@@ -285,7 +227,7 @@ describe("get_ready_leads", () => {
   test("a wrapped cursor with a bad inner cursor is bad_cursor", async () => {
     await lead("a.example");
     const f = createHash("sha256")
-      .update(JSON.stringify({ q: null, services: [], sources: [] }))
+      .update(JSON.stringify({ q: null, sources: [] }))
       .digest("hex")
       .slice(0, 16);
     const cursor = Buffer.from(JSON.stringify({ f, c: "junk" })).toString("base64url");
@@ -296,7 +238,7 @@ describe("get_ready_leads", () => {
   });
 
   test("without a limit a page has 20 leads", async () => {
-    for (let i = 0; i < 21; i++) await lead(`l${i}.example`, { score: 90 - i });
+    for (let i = 0; i < 21; i++) await lead(`l${i}.example`, { statusAt: at(-i) });
 
     const result = await call("get_ready_leads", {});
 
@@ -310,20 +252,9 @@ describe("get_ready_leads", () => {
     expect(result.body.error).toBe("invalid");
   });
 
-  test("a page of 25 with three tags each stays within 18 000 characters", async () => {
-    const pentest = await service("pentest");
+  test("a page of 25 stays within 18 000 characters", async () => {
     for (let i = 0; i < 25; i++) {
-      const id = await lead(`company-number-${i}.example`, {
-        score: 90 - i,
-        topServiceId: pentest,
-        why: "Runs a public-facing web app on AWS and has just hired its first security engineer, so an external test is timely. ".repeat(
-          2,
-        ),
-      });
-      await fit(id, pentest);
-      for (const label of ["Logistics", "Financial services", "Energy and utilities"]) {
-        await tagCompany(db, id, { label: `${label} ${i}` }, 0.6);
-      }
+      await lead(`company-number-${i}.example`, { statusAt: at(-i) });
     }
 
     const result = await call("get_ready_leads", { limit: 25 });
@@ -335,13 +266,11 @@ describe("get_ready_leads", () => {
 });
 
 describe("slot summaries", () => {
-  test("a lead's draft summary counts missing, outdated, current and no-longer-suggested slots and names the last save", async () => {
-    const pentest = await service("pentest");
-    const audit = await service("audit");
+  test("a lead's draft summary counts outdated and current drafts and names the last save", async () => {
+    await service("pentest");
+    await service("audit");
     await service("retired");
-    const id = await lead("loman.example", { topServiceId: pentest });
-    await fit(id, pentest);
-    await fit(id, audit);
+    const id = await lead("loman.example");
     const biff = await contact(id, "Biff Loman", ["founder"]);
     const happy = await contact(id, "Happy Loman", ["technical"]);
     await draft(id, "pentest", "founder", biff, at(1));
@@ -349,38 +278,36 @@ describe("slot summaries", () => {
     await draft(id, "audit", "founder", biff, at(3));
     await draft(id, "retired", "founder", biff, at(4));
     await db
-      .update(fits)
-      .set({ supersededAt: NOW })
-      .where(and(eq(fits.companyId, id), eq(fits.serviceId, pentest)));
-    await insertFit(db, { companyId: id, serviceId: pentest, score: 60 });
+      .update(contacts)
+      .set({ updatedAt: at(10) })
+      .where(eq(contacts.id, biff));
 
-    const summary = (await slotSummaries(db, [id], at(60))).get(id);
+    const summary = (await slotSummaries(db, [id])).get(id);
 
     expect(summary).toEqual({
-      missing: 1,
-      outdated: 2,
+      missing: 0,
+      outdated: 3,
       current: 1,
-      noLongerSuggested: 1,
+      noLongerSuggested: 0,
       lastSaved: { by: setup.user.name, via: "web", at: at(4).toISOString() },
     });
   });
 
   test("the summaries of a page of 25 take the same number of queries as of one", async () => {
-    const pentest = await service("pentest");
+    await service("pentest");
     const ids: string[] = [];
     for (let i = 0; i < 25; i++) {
-      const id = await lead(`l${i}.example`, { topServiceId: pentest });
-      await fit(id, pentest);
+      const id = await lead(`l${i}.example`);
       const person = await contact(id, `Person ${i}`, ["founder"]);
       if (i % 2 === 0) await draft(id, "pentest", "founder", person);
       ids.push(id);
     }
     const counted = await countingDb();
     try {
-      await slotSummaries(counted.db, ids.slice(0, 1), NOW);
+      await slotSummaries(counted.db, ids.slice(0, 1));
       const one = counted.count();
       counted.reset();
-      const out = await slotSummaries(counted.db, ids, NOW);
+      const out = await slotSummaries(counted.db, ids);
 
       expect(counted.count()).toBe(one);
       expect(out.size).toBe(25);
@@ -391,35 +318,14 @@ describe("slot summaries", () => {
 });
 
 describe("get_lead_brief", () => {
-  test("a brief lists the lead's live tag labels, best first", async () => {
-    const id = await lead("acme.example");
-    const other = await lead("other.example");
-    await tagCompany(db, id, { label: "Banking" }, 0.5);
-    await tagCompany(db, id, { label: "Logistics" }, 0.9);
-    await tagCompany(db, other, { label: "Energy" }, 0.7);
-
-    const result = await call("get_lead_brief", { leadIds: ["acme.example", "other.example"] });
-
-    expect(result.body.leads).toEqual([
-      expect.objectContaining({ leadId: id, industries: ["Logistics", "Banking"] }),
-      expect.objectContaining({ leadId: other, industries: ["Energy"] }),
-    ]);
-  });
-
-  test("the brief of a lead without tags lists none", async () => {
-    await lead("acme.example");
-    const result = await call("get_lead_brief", { leadIds: ["acme.example"] });
-    expect(result.body.leads).toEqual([expect.objectContaining({ industries: [] })]);
-  });
-
   test("get_lead_brief returns a contacted lead's card by domain", async () => {
-    const id = await lead("acme.example", { status: "contacted", score: 61 });
+    const id = await lead("acme.example", { status: "contacted" });
 
     const result = await call("get_lead_brief", { leadIds: ["acme.example"] });
 
     expect(result.isError).toBe(false);
     expect(result.body.leads).toEqual([
-      expect.objectContaining({ leadId: id, status: "contacted", score: 61 }),
+      expect.objectContaining({ leadId: id, status: "contacted" }),
     ]);
   });
 

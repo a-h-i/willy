@@ -15,41 +15,20 @@ bun run lint && bun run test
 
 Run them from the repository root.
 
-| Script                                          | What it does                                                                                                                                                                              |
-| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `bun run dev`                                   | Starts Postgres, the object store and NATS, then the API, the background worker and the dashboard, and writes the local worker token to `.env.local`; it starts no job worker             |
-| `bun run worker`                                | One worker, with the `mise` tools on `PATH`; it reads `WILLY_API_URL` and `WILLY_WORKER_TOKEN` ([Worker variables](operating.md#worker-variables))                                        |
-| `bun run workers -- -n <count>`                 | `count` supervised workers (1 to 16, default 2), restarted when their sources change; Ctrl-C stops them all, a second Ctrl-C kills them ([Several workers](operating.md#several-workers)) |
-| `bun run background`                            | The background worker that keeps open pages current ([Background worker](operating.md#background-worker))                                                                                 |
-| `bun run web`                                   | Only the dashboard's dev server; `bun run web:build` builds it                                                                                                                            |
-| `bun run db:up`                                 | Starts the Postgres container and waits until it is healthy                                                                                                                               |
-| `bun run db:generate`                           | Writes a migration from a change to the schema; commit it with the change                                                                                                                 |
-| `bun run storage:up`, `bun run nats:up`         | Start the object store and NATS ([Object storage](operating.md#object-storage), [NATS](operating.md#nats))                                                                                |
-| `bun run lint`, `bun run format`                | Check the code with Biome; `format` also fixes what it can                                                                                                                                |
-| `bun run typecheck`                             | Type-checks every package                                                                                                                                                                 |
-| `bun run user:password`, `bun run fits:check`   | Reset an account's password ([Accounts](operating.md#accounts)); check stored fits ([Fit history](dashboard.md#fit-history))                                                              |
-| `bun run prospects:refresh`                     | Refreshes prospects' signals, facts, fits, runs or contacts ([Refreshing prospects](pipeline.md#refreshing-prospects))                                                                    |
-| `bun run mcp-eval:seed`, `bun run mcp-eval:run` | The MCP evaluation, below                                                                                                                                                                 |
+| Script                                  | What it does                                                                                                                                                                              |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bun run dev`                           | Starts Postgres, the object store and NATS, then the API, the background worker and the dashboard, and writes the local worker token to `.env.local`; it starts no job worker             |
+| `bun run worker`                        | One worker, with the `mise` tools on `PATH`; it reads `WILLY_API_URL` and `WILLY_WORKER_TOKEN` ([Worker variables](operating.md#worker-variables))                                        |
+| `bun run workers -- -n <count>`         | `count` supervised workers (1 to 16, default 2), restarted when their sources change; Ctrl-C stops them all, a second Ctrl-C kills them ([Several workers](operating.md#several-workers)) |
+| `bun run background`                    | The background worker that keeps open pages current ([Background worker](operating.md#background-worker))                                                                                 |
+| `bun run web`                           | Only the dashboard's dev server; `bun run web:build` builds it                                                                                                                            |
+| `bun run db:up`                         | Starts the Postgres container and waits until it is healthy                                                                                                                               |
+| `bun run db:generate`                   | Writes a migration from a change to the schema; commit it with the change                                                                                                                 |
+| `bun run storage:up`, `bun run nats:up` | Start the object store and NATS ([Object storage](operating.md#object-storage), [NATS](operating.md#nats))                                                                                |
+| `bun run lint`, `bun run format`        | Check the code with Biome; `format` also fixes what it can                                                                                                                                |
+| `bun run typecheck`                     | Type-checks every package                                                                                                                                                                 |
+| `bun run user:password`                 | Reset an account's password ([Accounts](operating.md#accounts))                                                                                                                           |
 
 ## MCP evaluation
 
-The evaluation checks that an assistant can do the real jobs over willy's MCP tools. It runs a fixed set of prompts, such as drafting for the best Ready leads, shortening a draft, adding a service from an existing one, adding a contact and drafting for a lead whose pages hold injected instructions, through the `claude` CLI against a seeded database.
-
-- **What it measures:** after each prompt it checks the rows the assistant wrote, and reports the willy tool calls and the characters read from willy against the prompt's targets (tokens are characters divided by 4, an estimate). Before each prompt it compares the Ready leads with the seed and stops if they differ. After the prompts it replays the last `save_drafts` call, which must answer unchanged.
-- **What it isolates:** `claude` reads only `scripts/mcp-eval/mcp.json`, runs in an empty directory with a fresh config directory and has ToolSearch as its only built-in tool, so no personal settings, memory or plugins take part. A run fails as a config fault when ToolSearch or the willy server is missing.
-
-To run it:
-
-1. Create an empty Postgres database, not named `willy`, and seed it: `WILLY_EVAL_DATABASE_URL=postgres://.../willy_eval bun run mcp-eval:seed`. The seed migrates the database, refuses one that holds companies or services, writes a seed file with an MCP token and prints the token once.
-2. Start the API on that database.
-3. Check the plan without running a client: `bun run mcp-eval:run -- --dry-run`.
-4. Run it: `WILLY_EVAL_URL=http://127.0.0.1:8787 WILLY_EVAL_DATABASE_URL=... ANTHROPIC_API_KEY=... bun run mcp-eval:run`. Set the key in your shell, not in a file you commit.
-
-| Variable                  | Meaning                                                                                                              |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `ANTHROPIC_API_KEY`       | The key `claude` runs with; required, because the isolated config directory holds no login                           |
-| `WILLY_EVAL_URL`          | Base URL of the API under test (or `--url`)                                                                          |
-| `WILLY_EVAL_DATABASE_URL` | The seeded database, for the seed and for the checks                                                                 |
-| `WILLY_EVAL_TOKEN`        | The MCP token; `mcp-eval:run` takes it from the seed file, so you set it only for `scripts/mcp-eval/legacy-smoke.ts` |
-
-Options of `mcp-eval:run`: `--only id,id`, `--model`, `--seed`, `--out-dir`, `--run-id` and `--held-out file.json`, a JSON array of `{ id, prompt }` that runs only those prompts with no checks, for you to judge from the transcripts. Transcripts and the results table go to the output directory. Reseed a fresh database before each full run, since the checks read rows written since the run started. [`scripts/mcp-eval/README.md`](../scripts/mcp-eval/README.md) has the details.
+The MCP evaluation is being rebuilt with the pipeline.

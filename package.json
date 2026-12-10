@@ -20,11 +20,7 @@
     "db:up": "docker compose up -d --wait db",
     "storage:up": "bun scripts/storage.ts",
     "nats:up": "bun scripts/nats.ts",
-    "user:password": "bun packages/api/src/cli/user-password.ts",
-    "fits:check": "bun packages/api/src/cli/fits-check.ts",
-    "prospects:refresh": "bun packages/api/src/cli/prospects-refresh.ts",
-    "mcp-eval:seed": "bun packages/api/src/cli/mcp-eval-seed.ts",
-    "mcp-eval:run": "bun scripts/mcp-eval/run.ts"
+    "user:password": "bun packages/api/src/cli/user-password.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",

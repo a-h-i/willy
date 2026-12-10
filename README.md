@@ -72,7 +72,7 @@ The API applies its database migrations when it starts: stop the old API before 
 
 - [Running with containers](docs/deploy.md): the published images and a compose file to run willy without a checkout.
 - [Operating willy](docs/operating.md): configuration, accounts, object storage, NATS, logs and metrics, Ollama, upgrading.
-- [Pipeline](docs/pipeline.md): sources, enrichment, facts, qualifying and ranking.
+- [Pipeline](docs/pipeline.md): sources, contacts and services; enrichment, qualifying and ranking are being rebuilt.
 - [Dashboard](docs/dashboard.md): pages, lead lifecycle, fit history, export, entries.
 - [Drafting with your assistant](docs/assistant.md): connecting an assistant over MCP.
 - [Development](docs/development.md): checks and tests.

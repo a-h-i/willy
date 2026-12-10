@@ -17,7 +17,6 @@ import { entryRoutes } from "./entries/routes";
 import { exportRoutes } from "./export/routes";
 import { hostGuard, isWorkerRoute } from "./host-guard";
 import { type AppEnv, newRouter, type SessionEnv } from "./http";
-import { industryRoutes } from "./industry/routes";
 import { insightRoutes } from "./insights/routes";
 import { errorMessage, type IssueRecorder, noIssues } from "./issues/record";
 import { issueRoutes } from "./issues/routes";
@@ -29,7 +28,6 @@ import { mcpRoutes } from "./mcp/server";
 import { metricsContentType, metricsMiddleware, metricsText } from "./metrics";
 import { offerRoutes } from "./offer/routes";
 import { BadCursorError } from "./pagination";
-import { pipelineRoutes } from "./pipelines/routes";
 import { requestLog } from "./request-log";
 import { robotsRoutes } from "./robots/routes";
 import { serviceRoutes } from "./services/routes";
@@ -175,17 +173,15 @@ export function createApp({
     .route("/", sessionRoutes(db, now, { leaseSeconds, heartbeatSeconds, issues }))
     .route("/", serviceRoutes(db, now))
     .route("/", offerRoutes(db, now))
-    .route("/", leadRoutes(db, now, { issues }))
+    .route("/", leadRoutes(db, now))
     .route("/", exportRoutes(db, { webOrigin: origin, logger }))
     .route("/", contactRoutes(db, now))
     .route("/", draftRoutes(db, now))
     .route("/", entryRoutes(db, now, { storage, issues }))
-    .route("/", settingsRoutes(db, now))
-    .route("/", industryRoutes(db, now))
+    .route("/", settingsRoutes(db))
     .route("/", sourceRoutes(db, now))
-    .route("/", companyRoutes(db, now))
+    .route("/", companyRoutes(db))
     .route("/", issueRoutes(db, now))
-    .route("/", pipelineRoutes(db, now))
     .route("/", insightRoutes(db, now))
     .route("/", jobRoutes(db, now, { logger, issues }))
     .route("/", mcpRoutes(db, now ?? (() => new Date()), { logger }))

@@ -14,7 +14,6 @@ import {
 import { bodyLimit } from "hono/body-limit";
 import { createMiddleware } from "hono/factory";
 import type { Db } from "../db/client";
-import { stepChecked, stepNeeded } from "../flows/steps";
 import {
   ErrorSchema,
   InvalidRequestSchema,
@@ -23,13 +22,9 @@ import {
   type WorkerSessionEnv,
 } from "../http";
 import { type IssueRecorder, noIssues, recordExpiredLeases } from "../issues/record";
-import { recordAttempt } from "../jobs/attempts";
 import { claimLeases, LEASE_SECONDS, reapExpired } from "../jobs/queue";
 import {
-  isJobType,
-  JobOutcome,
   ProtocolRejection,
-  recordJobFinished,
   recordProtocolRejection,
   recordWorkerSessionsEnded,
   WorkerSessionEnd,
@@ -46,8 +41,6 @@ import {
 const MAX_IDENTIFY_BODY_BYTES = 256 * 1024;
 const MAX_REPORT_BODY_BYTES = 4096;
 const POLL_INTERVAL_MS = 1000;
-/** Passes a claim runs at once, past its deadline too, after a pass that only skipped steps. */
-const MAX_SKIP_PASSES = 5;
 
 const json = <T extends z.ZodType>(description: string, schema: T) => ({
   description,
@@ -210,36 +203,15 @@ export function sessionRoutes(
         return c.json({ error: "undeclared_capability" as const, capabilities: undeclared }, 400);
       }
       const deadline = Date.now() + waitSeconds * 1000;
-      let skipPasses = 0;
       for (;;) {
         if (c.req.raw.signal.aborted) return c.json([], 200);
         if (typeof (await findSession(db, worker.id, session.id, now())) === "string") {
           return c.json([], 200);
         }
         await recordExpiredLeases(issues, await reapExpired(db, { now: now() }));
-        const { jobs, ended, skipped } = await claimLeases(
-          db,
-          session,
-          want,
-          with_,
-          max,
-          leaseSeconds,
-          {
-            now: now(),
-            needed: (job) => stepNeeded(db, job),
-            checks: stepChecked,
-            logger: c.var.log,
-          },
-        );
-        for (const attempt of ended) await recordAttempt(issues, attempt, worker.name);
-        for (const { id, type } of skipped) {
-          c.var.log.debug({ jobId: id, type }, "step skipped");
-          if (isJobType(type)) recordJobFinished(type, JobOutcome.Skipped);
-        }
-        if (jobs.length === 0 && skipped.length > 0 && skipPasses < MAX_SKIP_PASSES) {
-          skipPasses++;
-          continue;
-        }
+        const jobs = await claimLeases(db, session, want, with_, max, leaseSeconds, {
+          now: now(),
+        });
         const remaining = deadline - Date.now();
         if (jobs.length > 0 || remaining <= 0) {
           c.var.log.debug({ sessionId: session.id, leased: jobs.length }, "claim");

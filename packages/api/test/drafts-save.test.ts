@@ -10,21 +10,13 @@ import {
   customerProfiles,
   drafts,
   leads,
-  ruleResults,
   services,
 } from "../src/db/schema";
 import { draftVersions, saveDraft } from "../src/drafts/save";
 import type { Actor } from "../src/offer/actor";
 import { BadCursorError } from "../src/pagination";
 import { deleteService } from "../src/services/repo";
-import {
-  ACTIVATED,
-  captureRefresh,
-  heldTransaction,
-  insertFit,
-  lockWaits,
-  testApp,
-} from "./helpers";
+import { ACTIVATED, captureRefresh, heldTransaction, lockWaits, testApp } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
@@ -62,27 +54,11 @@ async function service(slug = "pentest", activated = true) {
       slug,
       name: `Service ${slug}`,
       pitch: "p",
-      llmThreshold: 25,
       ...(activated ? ACTIVATED : {}),
     })
     .returning({ id: services.id });
   if (!row) throw new Error("service not created");
   return row.id;
-}
-
-/** Gives the lead a current fit for the service that passes the ranking cutoff. */
-async function fit(companyId: string, serviceId: string, score = 80) {
-  await db.insert(ruleResults).values({
-    companyId,
-    serviceId,
-    score: 30,
-    passed: true,
-    disqualified: false,
-    matches: [],
-    rulesUpdatedAt: NOW,
-    evaluatedAt: NOW,
-  });
-  return insertFit(db, { companyId, serviceId, score });
 }
 
 async function contact(
@@ -137,10 +113,9 @@ const current = async (companyId: string) =>
   (await rows(companyId)).filter((d) => d.supersededAt === null);
 
 describe("saving a draft", () => {
-  test("the first save of a slot is version 1 with author, via web and the service's current fit", async () => {
+  test("the first save of a slot is version 1 with author and via web", async () => {
     const loman = await lead();
-    const pentest = await service();
-    const theFit = await fit(loman, pentest);
+    await service();
     const biff = await contact(loman, "Biff Loman");
 
     const out = await save(loman, input(biff, email("Hello", "Body")));
@@ -162,19 +137,15 @@ describe("saving a draft", () => {
       author: { id: person.userId, name: userName },
       via: "web",
       model: null,
-      fit: { id: theFit.id, score: 80, at: theFit.createdAt.toISOString() },
       createdAt: NOW.toISOString(),
       supersededAt: null,
       basedOnId: null,
     });
-    const [stored] = await rows(loman);
-    expect(stored?.fitSeq).toBe(theFit.seq);
   });
 
   test("the draft view counts the email body's whitespace-separated words, greeting and sign-off included", async () => {
     const loman = await lead();
-    const pentest = await service();
-    await fit(loman, pentest);
+    await service();
     const biff = await contact(loman, "Biff Loman");
 
     const written = await save(
@@ -300,17 +271,6 @@ describe("saving a draft", () => {
     }
   });
 
-  test("a draft for a service with no fit is stored with fit null", async () => {
-    const loman = await lead();
-    await service("audit", false);
-    const biff = await contact(loman, "Biff Loman");
-
-    const out = await save(loman, { ...input(biff, email("Hi", "")), serviceSlug: "audit" });
-
-    expect(out.draft.fit).toBeNull();
-    expect((await rows(loman)).map((d) => [d.fitId, d.fitSeq])).toEqual([[null, null]]);
-  });
-
   test("the model is stored as the agent states it", async () => {
     const loman = await lead();
     await service();
@@ -323,27 +283,24 @@ describe("saving a draft", () => {
 });
 
 describe("the addressee", () => {
-  test("a first save without contactId takes the proposed addressee", async () => {
+  test("a first save without contactId is no_contact even when the lead has contacts", async () => {
     const loman = await lead();
-    const pentest = await service();
-    await fit(loman, pentest);
+    await service();
     await contact(loman, "Biff Loman");
-    const happy = await contact(loman, "Happy Loman", ["technical"], "happy@loman.example");
-    await contact(loman, "Willy Loman", ["founder"], "willy@loman.example");
+    await contact(loman, "Happy Loman", ["technical"], "happy@loman.example");
 
-    const out = await save(loman, input(undefined, email("Hello", "Body")), agent);
+    const out = await saveDraft(db, loman, input(undefined, email("Hello", "Body")), agent, NOW);
 
-    expect(out.draft.contact.id).toBe(happy);
+    expect(out).toEqual({ error: "no_contact" });
+    expect(await rows(loman)).toEqual([]);
   });
 
-  test("a re-save without contactId keeps the current addressee after the proposal changed", async () => {
+  test("a re-save without contactId keeps the current addressee", async () => {
     const loman = await lead();
-    const pentest = await service();
-    await fit(loman, pentest);
+    await service();
     const biff = await contact(loman, "Biff Loman");
-    const happy = await contact(loman, "Happy Loman");
-    const first = await save(loman, input(undefined, email("Hello", "Body")), agent);
-    await db.update(contacts).set({ email: "happy@loman.example" }).where(eq(contacts.id, happy));
+    await contact(loman, "Happy Loman");
+    const first = await save(loman, input(biff, email("Hello", "Body")), agent);
 
     const second = await save(loman, input(undefined, email("Hello", "New body")), agent, at(1));
 
@@ -367,8 +324,7 @@ describe("the addressee", () => {
 
   test("a lead with no contacts and no contactId is no_contact", async () => {
     const loman = await lead();
-    const pentest = await service();
-    await fit(loman, pentest);
+    await service();
 
     const out = await saveDraft(db, loman, input(undefined, email("Hi", "")), agent, NOW);
 

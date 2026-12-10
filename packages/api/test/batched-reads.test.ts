@@ -1,33 +1,16 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import {
-  type ContactsView,
-  type LeadDetail,
-  type LeadFit,
-  type LeadSlots,
-  type LogPage,
-  signalKey,
-} from "@willy/shared";
-import { and, eq, isNull } from "drizzle-orm";
+import type { ContactsView, LeadDetail, LeadSlots, LogPage } from "@willy/shared";
+import { and, eq } from "drizzle-orm";
 import { companyDetails } from "../src/companies/detail";
 import { contactViews } from "../src/contacts/read";
 import { hideContact, saveContact } from "../src/contacts/save";
 import type { Db } from "../src/db/client";
-import {
-  attachments,
-  contacts,
-  fits,
-  leadEntries,
-  ruleResults,
-  services,
-  signalFlags,
-  signals,
-} from "../src/db/schema";
+import { attachments, contacts, leadEntries } from "../src/db/schema";
 import { saveDraft } from "../src/drafts/save";
 import { slotsOf } from "../src/drafts/slots";
 import { objectKey } from "../src/entries/attachments";
 import { entriesOf } from "../src/entries/batch";
-import { leadEvaluations } from "../src/leads/read";
-import { countingDb, insertFit, TEST_USER, testApp } from "./helpers";
+import { countingDb, TEST_USER, testApp } from "./helpers";
 import { seedOrdinaryLead } from "./mcp-helpers";
 
 const NOW = new Date("2026-12-03T12:00:00.000Z");
@@ -45,66 +28,6 @@ async function get<T>(path: string): Promise<T> {
   const res = await setup.app.request(path);
   expect(res.status).toBe(200);
   return (await res.json()) as T;
-}
-
-const SHARED = {
-  type: "tech" as const,
-  url: "https://shared.example/",
-  value: { name: "Uncle Ben" },
-};
-
-/** Gives the lead the shared signal, cited by the first service's rule match. */
-async function shareSignal(companyId: string, minutesAgo: number, evidence: string) {
-  const key = signalKey(SHARED);
-  await db.insert(signals).values({
-    companyId,
-    step: "http",
-    type: SHARED.type,
-    value: SHARED.value,
-    url: SHARED.url,
-    strength: "strong",
-    observedAt: at(minutesAgo),
-    key,
-    evidence,
-  });
-  const [service] = await db
-    .select({ id: services.id })
-    .from(services)
-    .where(eq(services.slug, "ord-1"));
-  await db
-    .update(ruleResults)
-    .set({
-      matches: [
-        {
-          ruleId: "r-shared",
-          label: "Runs Uncle Ben",
-          points: 10,
-          disqualify: false,
-          signalKeys: [key],
-          checked: [],
-        },
-      ],
-    })
-    .where(
-      and(eq(ruleResults.companyId, companyId), eq(ruleResults.serviceId, service?.id as string)),
-    );
-  return key;
-}
-
-/** Supersedes the lead's current fit for the service with one of the given score. */
-async function refit(companyId: string, slug: string, score: number) {
-  const [service] = await db
-    .select({ id: services.id })
-    .from(services)
-    .where(eq(services.slug, slug));
-  const serviceId = service?.id as string;
-  await db
-    .update(fits)
-    .set({ supersededAt: at(1) })
-    .where(
-      and(eq(fits.companyId, companyId), eq(fits.serviceId, serviceId), isNull(fits.supersededAt)),
-    );
-  await insertFit(db, { companyId, serviceId, score }, { trigger: "evidence_changed" });
 }
 
 async function addEntry(companyId: string, minutesAgo: number, text: string) {
@@ -131,9 +54,6 @@ async function attach(companyId: string, entryId: string, filename: string, dele
   });
 }
 
-const withoutContacted = (fits: LeadFit[]) =>
-  fits.map((f) => ({ ...f, latest: { ...f.latest, contactedAt: [] } }));
-
 describe("batched Lead page reads", () => {
   test("batched reads equal the single-lead routes", async () => {
     const leads = [
@@ -143,9 +63,6 @@ describe("batched Lead page reads", () => {
     ].map((l) => l.companyId);
     const [first, second, third] = leads as [string, string, string];
     const person = { userId: setup.user.id, via: "web" } as const;
-    const key = await shareSignal(first, 5, "seen on the first lead");
-    await shareSignal(second, 50, "seen on the second lead");
-    await db.insert(signalFlags).values({ companyId: second, signalKey: key, signalType: "tech" });
     const [contact] = await db
       .select({ id: contacts.id })
       .from(contacts)
@@ -158,7 +75,6 @@ describe("batched Lead page reads", () => {
     await addEntry(first, 10, "Sent the pitch.");
     await attach(first, older, "pitch.pdf");
     await attach(first, older, "gone.pdf", true);
-    await refit(second, "ord-1", 61);
     await addEntry(second, 20, "Howard said no.");
     const added = await saveContact(
       db,
@@ -190,21 +106,16 @@ describe("batched Lead page reads", () => {
     );
     expect("ok" in second_version).toBe(true);
 
-    const [details, evaluations, contactsBy, slotsBy, entriesBy] = await Promise.all([
+    const [details, contactsBy, slotsBy, entriesBy] = await Promise.all([
       companyDetails(db, leads),
-      leadEvaluations(db, leads, NOW),
-      contactViews(db, leads, NOW),
-      slotsOf(db, leads, NOW),
+      contactViews(db, leads),
+      slotsOf(db, leads),
       entriesOf(db, leads),
     ]);
 
     for (const id of leads) {
       const lead = await get<LeadDetail>(`/leads/${id}`);
       expect(details.get(id)).toEqual(lead.company);
-      const evaluation = evaluations.get(id);
-      expect(evaluation && withoutContacted(evaluation.fits)).toEqual(withoutContacted(lead.fits));
-      expect(evaluation?.evaluations).toEqual(lead.evaluations);
-      expect(evaluation?.facts).toEqual(lead.facts);
       expect(contactsBy.get(id)).toEqual(await get<ContactsView>(`/leads/${id}/contacts`));
       expect(slotsBy.get(id)).toEqual(await get<LeadSlots>(`/leads/${id}/drafts`));
       const log = await get<LogPage>(`/leads/${id}/log?limit=100`);
@@ -213,12 +124,6 @@ describe("batched Lead page reads", () => {
       );
     }
 
-    const ord1 = (id: string) => evaluations.get(id)?.fits.find((f) => f.serviceSlug === "ord-1");
-    expect([first, second, third].map((id) => [ord1(id)?.total, ord1(id)?.latest.score])).toEqual([
-      [1, 85],
-      [2, 61],
-      [1, 85],
-    ]);
     const slot = (id: string) =>
       slotsBy
         .get(id)
@@ -228,11 +133,7 @@ describe("batched Lead page reads", () => {
       [...(slotsBy.get(id)?.suggested ?? []), ...(slotsBy.get(id)?.noLongerSuggested ?? [])]
         .filter((v) => v.service.slug === "ord-1")
         .flatMap((v) => v.outdated);
-    expect([first, second, third].map(outdated)).toEqual([
-      ["contact_hidden"],
-      ["newer_fit", "newer_fit"],
-      [],
-    ]);
+    expect([first, second, third].map(outdated)).toEqual([["contact_hidden"], [], []]);
     const badged = (id: string) =>
       contactsBy
         .get(id)
@@ -242,29 +143,6 @@ describe("batched Lead page reads", () => {
     expect([first, second, third].map(badged)).toEqual([[], [], [TEST_USER.name]]);
     expect([first, second, third].map((id) => entriesBy.get(id)?.length ?? 0)).toEqual([2, 1, 0]);
 
-    const views = (id: string) =>
-      evaluations
-        .get(id)
-        ?.evaluations.flatMap((e) => e.matches)
-        .flatMap((m) => m.signals)
-        .filter((s) => s.key === key);
-    expect(views(first)).toEqual([
-      expect.objectContaining({
-        flagged: false,
-        signal: expect.objectContaining({ evidence: "seen on the first lead" }),
-      }),
-    ]);
-    expect(views(second)).toEqual([
-      expect.objectContaining({
-        flagged: true,
-        signal: expect.objectContaining({
-          evidence: "seen on the second lead",
-          observedAt: at(50).toISOString(),
-        }),
-      }),
-    ]);
-    expect(evaluations.get(second)?.flagged.has(key)).toBe(true);
-    expect(evaluations.get(first)?.flagged.has(key)).toBe(false);
     expect(contactsBy.get(first)?.hidden).toHaveLength(1);
     expect(entriesBy.get(first)?.map((e) => e.text)).toEqual([
       "Sent the pitch.",
@@ -277,12 +155,11 @@ describe("batched Lead page reads", () => {
     const ids = Array.from({ length: 70_000 }, () => crypto.randomUUID());
     const sizes = await Promise.all([
       companyDetails(db, ids),
-      leadEvaluations(db, ids, NOW),
-      contactViews(db, ids, NOW),
-      slotsOf(db, ids, NOW),
+      contactViews(db, ids),
+      slotsOf(db, ids),
       entriesOf(db, ids),
     ]);
-    expect(sizes.map((m) => m.size)).toEqual([0, 0, 0, 0, 0]);
+    expect(sizes.map((m) => m.size)).toEqual([0, 0, 0, 0]);
   });
 
   test("batched reads run a fixed number of statements", async () => {
@@ -294,9 +171,8 @@ describe("batched Lead page reads", () => {
       const out: number[] = [];
       const cores = [
         () => companyDetails(counting.db, ids),
-        () => leadEvaluations(counting.db, ids, NOW),
-        () => contactViews(counting.db, ids, NOW),
-        () => slotsOf(counting.db, ids, NOW),
+        () => contactViews(counting.db, ids),
+        () => slotsOf(counting.db, ids),
         () => entriesOf(counting.db, ids),
       ];
       for (const core of cores) {

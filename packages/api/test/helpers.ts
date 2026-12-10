@@ -1,19 +1,13 @@
-import { expect } from "bun:test";
 import { join } from "node:path";
 import {
   type BasePrompt,
   type Capability,
   type ClaimedJob,
-  FitSnapshotSchema,
-  type FitSnapshotV2,
   type IdentifyRequest,
-  JOBS,
-  type JobType,
-  QUALIFY_PROMPT_VERSION,
   SESSION_HEADER,
 } from "@willy/shared";
-import { createLogger, type Logger, silentLogger } from "@willy/shared/log";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { createLogger, type Logger } from "@willy/shared/log";
+import { eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import postgres from "postgres";
@@ -25,28 +19,23 @@ import { lockCompany } from "../src/companies/lock";
 import { type NatsConfig, webOrigin } from "../src/config";
 import { createDb, type Db } from "../src/db/client";
 import * as schema from "../src/db/schema";
-import { companies, fits, services, sessions, users, workers } from "../src/db/schema";
-import { enqueueStep } from "../src/flows/enqueue";
-import { type IssueRecorder, noIssues } from "../src/issues/record";
-import { type AfterCommit, type AppliedJob, appliers, runAfterCommit } from "../src/jobs/appliers";
-import { completeLeased } from "../src/jobs/complete-leased";
-import { claimLeases, type DbOrTx, type Tx } from "../src/jobs/queue";
+import { services, sessions, users } from "../src/db/schema";
+import type { IssueRecorder } from "../src/issues/record";
+import { claimLeases, type Tx } from "../src/jobs/queue";
 import { memoryBus } from "../src/live/publisher";
 import { noRefreshPublisher, setRefreshPublisher } from "../src/live/touch";
 import type { Actor } from "../src/offer/actor";
-import { reevaluateRound } from "../src/reevaluation/loop";
 import type { ObjectStore } from "../src/storage/store";
 import { openSession } from "../src/workers/sessions";
-import { createWorkerToken } from "../src/workers/tokens";
 
 export const TEST_URL =
   process.env.TEST_DATABASE_URL ?? "postgres://willy:willy@localhost:55433/willy_test";
 
-/** A qualify base prompt as a worker reports it. */
-export const QUALIFY_PROMPT: BasePrompt = {
-  task: "qualify",
-  version: QUALIFY_PROMPT_VERSION,
-  template: "Score {{company}} for {{service}}.",
+/** A base prompt a worker reports serving. */
+export const PROMPT: BasePrompt = {
+  task: "greet",
+  version: "greet-v1",
+  template: "Hello {{name}}.",
 };
 
 /** An identify body for a worker with every lane and one lane off, reporting no prompts. */
@@ -54,20 +43,9 @@ export const IDENTIFY: IdentifyRequest = {
   protocolVersion: 2,
   buildVersion: "0.1.0",
   instance: "salesman-box:4242",
-  capabilities: [
-    "net",
-    "tool:httpx",
-    "job:ping",
-    "job:qualify_fit",
-    "llm:ollama:qwen3:14b",
-    "cred:github",
-  ],
+  capabilities: ["net", "tool:httpx", "job:ping", "llm:ollama:qwen3:14b", "cred:github"],
   lanes: [
-    {
-      lane: "deterministic",
-      limit: 10,
-      capabilities: ["net", "tool:httpx", "job:ping", "job:qualify_fit"],
-    },
+    { lane: "deterministic", limit: 10, capabilities: ["net", "tool:httpx", "job:ping"] },
     { lane: "local_llm", limit: 1, capabilities: ["llm:ollama:qwen3:14b"] },
     { lane: "remote_llm", limit: 0, capabilities: [] },
     { lane: "metered_api", limit: 4, capabilities: ["cred:github"] },
@@ -88,133 +66,6 @@ export function captureLogs(level = "debug") {
   const logger = createLogger({ service: "willy-api", level, write: (l) => lines.push(l) });
   const records = () => lines.map((l) => JSON.parse(l) as Record<string, unknown>);
   return { logger, lines, records };
-}
-
-/** The applier of a job type as a `complete()` callback that logs to `logger`, records Issues to `issues` and collects its after-commit work into `committed`. */
-export function applierOf(
-  type: JobType,
-  logger: Logger = silentLogger,
-  issues: IssueRecorder = noIssues,
-  committed: AfterCommit[] = [],
-) {
-  return (tx: Tx, job: AppliedJob, now: Date) =>
-    appliers[type](tx, job, now, { logger, issues, afterCommit: (fn) => committed.push(fn) });
-}
-
-/** Completes a leased job as the route does, through `completeLeased` with its type's applier between `beforeApply` and `afterApply` inside the transaction, and runs the applier's after-commit work once it committed. */
-export async function completeJob(
-  db: Db,
-  job: { id: string; type: string; leaseToken: string },
-  result: unknown,
-  opts: {
-    now: Date;
-    logger?: Logger;
-    issues?: IssueRecorder;
-    beforeApply?: (tx: Tx) => Promise<void>;
-    afterApply?: (tx: Tx) => Promise<void>;
-  },
-) {
-  const logger = opts.logger ?? silentLogger;
-  const committed: AfterCommit[] = [];
-  const applier = applierOf(job.type as JobType, logger, opts.issues, committed);
-  const apply = async (tx: Tx, done: AppliedJob, now: Date) => {
-    await opts.beforeApply?.(tx);
-    await applier(tx, done, now);
-    await opts.afterApply?.(tx);
-  };
-  const outcome = await completeLeased(
-    db,
-    job.id,
-    job.leaseToken,
-    result,
-    apply,
-    { now: opts.now },
-    logger,
-  );
-  if (outcome === "ok") await runAfterCommit(committed, logger, db);
-  return outcome;
-}
-
-type FitInsert = typeof fits.$inferInsert;
-
-/** Inserts a fit with fixture defaults and a valid version 2 snapshot of its service as stored now; `snapshot` overrides snapshot fields, and `version: 1` writes a 6a snapshot without the options and prompt. */
-export async function insertFit(
-  db: DbOrTx,
-  values: Partial<Omit<FitInsert, "snapshot">> & Pick<FitInsert, "companyId" | "serviceId">,
-  snapshot: Partial<Omit<FitSnapshotV2, "version">> & { version?: 1 | 2 } = {},
-) {
-  const [service] = await db.select().from(services).where(eq(services.id, values.serviceId));
-  if (!service) throw new Error(`service ${values.serviceId} not found`);
-  const fit = {
-    score: 72,
-    rationale: [],
-    disqualifiers: [],
-    citations: [],
-    ruleScore: 30,
-    provider: "ollama",
-    model: "qwen3:32b",
-    fragments: [],
-    promptVersion: "qualify-v2",
-    ...values,
-  };
-  const { slug, name, pitch, priceNotes, targetSignals, disqualifiers } = service;
-  const { priorityWeight, active, rules, llmThreshold } = service;
-  const full = FitSnapshotSchema.parse({
-    version: 2,
-    trigger: "first",
-    jobId: null,
-    service: {
-      ...{ slug, name, pitch, priceNotes, targetSignals, disqualifiers },
-      ...{ priorityWeight, active, rules, llmThreshold },
-    },
-    dossier: null,
-    ruleResult: null,
-    llm: {
-      provider: fit.provider,
-      model: fit.model,
-      fragments: fit.fragments,
-      options: { temperature: 0, numCtx: 16384 },
-    },
-    lane: "local_llm",
-    promptVersion: fit.promptVersion,
-    promptHash: "0000000000000000",
-    prompt: { system: "You judge.", user: "# Service", sha256: "0".repeat(64) },
-    workerBuild: "0.1.0",
-    apiBuild: "0.1.0",
-    flagged: [],
-    ...snapshot,
-  });
-  const [row] = await db
-    .insert(fits)
-    .values({ ...fit, snapshot: full })
-    .returning();
-  if (!row) throw new Error("fit not created");
-  return row;
-}
-
-/** Asserts the service's fits hold one current fit, the one with the highest seq, and none superseded before it was made; returns them newest first. */
-export async function expectOneCurrentFit(db: Db, companyId: string, serviceId: string) {
-  const rows = await db
-    .select()
-    .from(fits)
-    .where(and(eq(fits.companyId, companyId), eq(fits.serviceId, serviceId)))
-    .orderBy(desc(fits.seq));
-  expect(rows.filter((r) => r.supersededAt === null).map((r) => r.id)).toEqual(
-    rows.slice(0, 1).map((r) => r.id),
-  );
-  for (const r of rows.slice(1)) {
-    expect(r.supersededAt?.getTime()).toBeGreaterThanOrEqual(r.createdAt.getTime());
-  }
-  return rows;
-}
-
-/** The statements of the test database's sessions that wait on a lock. */
-export async function lockWaiters(db: Db): Promise<string[]> {
-  const rows = await db.execute<{ query: string }>(
-    sql`SELECT query FROM pg_stat_activity
-      WHERE datname = current_database() AND wait_event_type = 'Lock'`,
-  );
-  return rows.map((r) => r.query);
 }
 
 /** When fixture services were first activated. */
@@ -439,16 +290,6 @@ export async function heldTransaction(
   return { release, done };
 }
 
-/** Waits for `applying`; fails at once with the outcome when `completing` settles first. */
-export async function untilApplying(applying: Promise<void>, completing: Promise<unknown>) {
-  await Promise.race([
-    applying,
-    completing.then((outcome) => {
-      throw new Error(`completion ended before the applier: ${JSON.stringify(outcome)}`);
-    }),
-  ]);
-}
-
 /** Runs `act` while another transaction holds `lockCompany` on the company; fails unless `act` settles within 2 000 ms. */
 export async function whileCompanyHeld(
   db: Db,
@@ -476,33 +317,6 @@ export async function whileCompanyHeld(
   }
 }
 
-/** Queues the crawl (`enrich_pages`) of the company with this domain as its flow step. */
-export async function queueCrawl(db: Db, domain: string, now: Date): Promise<void> {
-  const [company] = await db
-    .select({ id: companies.id, domain: companies.domain })
-    .from(companies)
-    .where(eq(companies.domain, domain));
-  if (!company) throw new Error(`no company ${domain}`);
-  const payload = { domain, baseUrl: `https://${domain}/` };
-  await db.transaction((tx) =>
-    enqueueStep(tx, company, "enrich_pages", "enrich_pages", payload, now),
-  );
-}
-
-/** Runs re-evaluation rounds at `now` until one passes no company, recording Issues to `issues`; returns the passes run. */
-export async function drainReevaluations(
-  db: Db,
-  now: Date,
-  issues: IssueRecorder = noIssues,
-): Promise<number> {
-  let passes = 0;
-  for (;;) {
-    const { passed } = await reevaluateRound(db, now, { logger: silentLogger, issues });
-    if (passed === 0) return passes;
-    passes += passed;
-  }
-}
-
 /** Opens a session of the token that declares these capabilities and prompts. */
 export async function sessionFor(
   db: Db,
@@ -527,7 +341,7 @@ export async function claimFor(
   opts: { now?: Date; prompts?: BasePrompt[] } = {},
 ): Promise<ClaimedJob[]> {
   const session = await sessionFor(db, workerId, capabilities, opts);
-  return (await claimLeases(db, session, capabilities, [], max, leaseSeconds, opts)).jobs;
+  return claimLeases(db, session, capabilities, [], max, leaseSeconds, opts);
 }
 
 /** A worker's HTTP calls with its token, under a session it identifies on first use. */
@@ -581,36 +395,4 @@ export function workerApi(
     release: (jobId: string, leaseToken: string, reason: string) =>
       onJob(jobId, "release", { leaseToken, reason }),
   };
-}
-
-/** Claims every queued `embed_texts` job as an embedding worker and completes it with `vectorOf` of each text; returns the jobs completed. */
-export async function completeEmbeds(
-  db: Db,
-  vectorOf: (text: string) => number[] | null,
-  opts: { now?: Date } = {},
-): Promise<number> {
-  const now = opts.now ?? new Date();
-  const [found] = await db
-    .select({ id: workers.id })
-    .from(workers)
-    .where(eq(workers.name, "embedder"));
-  const workerId = found?.id ?? (await createWorkerToken(db, "embedder")).id;
-  const claimed = await claimFor(db, workerId, [...JOBS.embed_texts.requires], 100, 60, { now });
-  let completed = 0;
-  for (const job of claimed) {
-    const { texts } = JOBS.embed_texts.payload.parse(job.payload);
-    const outcome = await completeJob(db, job, { vectors: texts.map(vectorOf) }, { now });
-    if (outcome === "ok") completed++;
-  }
-  return completed;
-}
-
-/** Opens a session at `now` of a worker that offers web search, so runs started within the day queue their `search` step. */
-export async function webSearchOffered(db: Db, now: Date): Promise<void> {
-  const [found] = await db
-    .select({ id: workers.id })
-    .from(workers)
-    .where(eq(workers.name, "searcher"));
-  const workerId = found?.id ?? (await createWorkerToken(db, "searcher")).id;
-  await sessionFor(db, workerId, ["search:web"], { now });
 }

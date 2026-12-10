@@ -6,7 +6,7 @@ import { toolError, toolResult } from "../results";
 import { defineTool, READ_ONLY } from "../tool";
 import { DATA_NOTE } from "./context";
 
-const EXAMPLE = { leadId: "acme.example", fields: ["research" as const] };
+const EXAMPLE = { leadId: "acme.example", fields: ["drafts" as const] };
 
 export const getFull = defineTool({
   name: "get_full",

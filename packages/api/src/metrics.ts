@@ -1,14 +1,10 @@
 import {
-  type CloudProvider,
-  type FactKind,
-  type FactsProviderName,
   type IssueLevel,
   type IssueSource,
   JOBS,
   type JobStatus,
   type JobType,
   LeadStatusSchema,
-  type TenderSource as TenderSourceKind,
   TransitionActorSchema,
 } from "@willy/shared";
 import type { Logger } from "@willy/shared/log";
@@ -28,7 +24,6 @@ export const JobOutcome = {
   LeaseExpired: "lease_expired",
   Invalid: "invalid",
   Released: "released",
-  Skipped: "skipped",
 } as const;
 export type JobOutcome = (typeof JobOutcome)[keyof typeof JobOutcome];
 
@@ -69,26 +64,8 @@ export const ProtocolRejection = {
 } as const;
 export type ProtocolRejection = (typeof ProtocolRejection)[keyof typeof ProtocolRejection];
 
-export const CloudRefreshOutcome = { Changed: "changed", Unchanged: "unchanged" } as const;
-export type CloudRefreshOutcome = (typeof CloudRefreshOutcome)[keyof typeof CloudRefreshOutcome];
-
 export const RefreshPublish = { Sent: "sent", Dropped: "dropped" } as const;
 export type RefreshPublish = (typeof RefreshPublish)[keyof typeof RefreshPublish];
-
-export const TenderSource = {
-  Ted: "ted",
-  UkFts: "uk_fts",
-  UkCf: "uk_cf",
-} as const satisfies Record<string, TenderSourceKind>;
-export type TenderSource = (typeof TenderSource)[keyof typeof TenderSource];
-
-export const NoticeOutcome = {
-  Kept: "kept",
-  Filtered: "filtered",
-  NoDomain: "no_domain",
-  SharedHost: "shared_host",
-} as const;
-export type NoticeOutcome = (typeof NoticeOutcome)[keyof typeof NoticeOutcome];
 
 const GAUGED_STATUSES = ["queued", "leased"] as const satisfies readonly JobStatus[];
 
@@ -196,45 +173,6 @@ const protocolRejections = new Counter({
   labelNames: ["reason"],
   registers: [registry],
 });
-
-const factsFound = new Counter({
-  name: "willy_facts_found_total",
-  help: "Fact signals a facts merge added, by kind and the tier that found them",
-  labelNames: ["kind", "provider"],
-  registers: [registry],
-});
-
-const cloudRefreshes = new Counter({
-  name: "willy_cloud_ranges_refresh_total",
-  help: "Cloud range refreshes applied, by provider and whether the ranges changed",
-  labelNames: ["provider", "outcome"],
-  registers: [registry],
-});
-
-export function recordCloudRefresh(provider: CloudProvider, outcome: CloudRefreshOutcome): void {
-  cloudRefreshes.inc({ provider, outcome });
-}
-
-const tenderNotices = new Counter({
-  name: "willy_tender_notices_total",
-  help: "Tender records of source runs, by source and what became of them",
-  labelNames: ["source", "outcome"],
-  registers: [registry],
-});
-
-/** Counts tender records of a source run by outcome. */
-export function recordTenderNotices(
-  source: TenderSource,
-  outcome: NoticeOutcome,
-  count: number,
-): void {
-  tenderNotices.inc({ source, outcome }, count);
-}
-
-/** Counts a fact signal a merge added. */
-export function recordFactsFound(kind: FactKind, provider: FactsProviderName): void {
-  factsFound.inc({ kind, provider });
-}
 
 export const isJobType = (type: string): type is JobType => Object.hasOwn(JOBS, type);
 

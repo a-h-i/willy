@@ -1,12 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import {
-  type CustomerProfileFields,
-  DEFAULT_FILTERS,
-  EnrichStepSchema,
-  ServiceCreateSchema,
-  SignalTypeSchema,
-} from "@willy/shared";
-import { RULE_FIELDS } from "@willy/shared/cel";
+import { type CustomerProfileFields, DEFAULT_FILTERS, ServiceCreateSchema } from "@willy/shared";
 import type { Db } from "../src/db/client";
 import { services, sources } from "../src/db/schema";
 import type { Actor } from "../src/offer/actor";
@@ -26,15 +19,6 @@ let db: Db;
 let token: string;
 let web: Actor;
 
-const RULE = {
-  id: "uses-aws",
-  label: "Runs on AWS",
-  kind: "signal" as const,
-  filter: 's.type == "hosting" && s.value.provider == "AWS"',
-  test: { op: "exists" as const },
-  effect: { points: 20 },
-};
-
 type ServiceRow = typeof services.$inferInsert;
 
 async function addService(
@@ -52,8 +36,6 @@ async function addService(
       targetSignals: ["security page"],
       disqualifiers: ["has a red team"],
       priorityWeight: 0.8,
-      rules: [RULE],
-      llmThreshold: 30,
       active: state === "active",
       activatedAt: state === "unactivated" ? null : ACTIVATED_AT,
       updatedAt: T0,
@@ -238,11 +220,9 @@ describe("get_service_details", () => {
       targetSignals: ["security page"],
       disqualifiers: ["has a red team"],
       priorityWeight: 0.8,
-      rules: [RULE],
-      llmThreshold: 30,
       state: "active",
       frozenFields: ["slug", "name", "pitch", "targetSignals", "disqualifiers"],
-      editableFields: ["priceNotes", "priorityWeight", "rules", "llmThreshold"],
+      editableFields: ["priceNotes", "priorityWeight"],
       profiles: [{ id: expect.any(String), name: "Scaling SaaS" }],
       updatedAt: T0.toISOString(),
     });
@@ -257,14 +237,12 @@ describe("get_service_details", () => {
         "targetSignals",
         "disqualifiers",
         "priorityWeight",
-        "rules",
-        "llmThreshold",
       ],
       profiles: [],
     });
   });
 
-  test("get_service_details of ten services returns the signal vocabulary once", async () => {
+  test("get_service_details of ten services stays within the budget", async () => {
     const slugs = Array.from({ length: 10 }, (_, i) => `service-${i}`);
     for (const slug of slugs) await addService(slug, "active");
 
@@ -273,13 +251,6 @@ describe("get_service_details", () => {
     expect(result.isError).toBe(false);
     expectWithinBudget(result);
     expect((result.body.services as { slug: string }[]).map((s) => s.slug)).toEqual(slugs);
-    expect(result.body.signalVocabulary).toEqual({
-      signalTypes: SignalTypeSchema.options,
-      signalFields: RULE_FIELDS.signal,
-      companyFields: RULE_FIELDS.company,
-      enrichSteps: EnrichStepSchema.options,
-    });
-    expect(result.text.match(/"signalVocabulary"/g)).toHaveLength(1);
   });
 
   test("get_service_details' fields are accepted unchanged by ServiceCreateSchema after a new slug", async () => {

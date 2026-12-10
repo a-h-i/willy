@@ -4,17 +4,13 @@ import { migrate } from "drizzle-orm/postgres-js/migrator";
 import { createApp } from "./app";
 import { newSetupCode } from "./auth/setup-code";
 import { loadConfig } from "./config";
-import { backfillSignalKeys } from "./db/backfill";
 import { createDb } from "./db/client";
 import { users } from "./db/schema";
-import { queueAllMissingEmbeds } from "./industry/embeds";
-import { seedAnchors } from "./industry/seed";
 import { issueRecorder } from "./issues/record";
 import { startRefreshPublisher } from "./live/nats";
-import { startReevaluationLoop } from "./reevaluation/loop";
 import { startScheduler } from "./scheduler";
 import { serveOptions } from "./serve";
-import { seedServices, seedStarterRules } from "./services/seed";
+import { seedServices } from "./services/seed";
 import { seedSources } from "./sources/seed";
 import { s3Store } from "./storage/s3";
 
@@ -27,20 +23,13 @@ const logger = createLogger({
 const db = createDb(config.databaseUrl);
 startRefreshPublisher(config.nats, logger, "willy-api");
 await migrate(db, { migrationsFolder: join(import.meta.dir, "../drizzle") });
-const keyed = await backfillSignalKeys(db);
-if (keyed > 0) logger.info({ keyed }, "keyed signals");
 
 await seedServices(db);
-await seedStarterRules(db);
 await seedSources(db);
-await seedAnchors(db);
-const embedsQueued = await queueAllMissingEmbeds(db, new Date());
-if (embedsQueued > 0) logger.info({ embedsQueued }, "queued missing embeds");
 const issues = issueRecorder(db, logger);
 const storage = config.storage ? s3Store(config.storage) : null;
 if (!storage) logger.info("object storage not configured");
 startScheduler(db, { logger, issues, storage });
-startReevaluationLoop(db, { logger, issues });
 const setupCode = newSetupCode();
 const [anyUser] = await db.select({ id: users.id }).from(users).limit(1);
 if (!anyUser) {

@@ -1,14 +1,7 @@
 import { createHash } from "node:crypto";
-import {
-  type Factor,
-  type LeadCard,
-  READY_FILTER_MAX,
-  ServiceSlugSchema,
-  SourceIdSchema,
-} from "@willy/shared";
+import { type LeadCard, READY_FILTER_MAX, SourceIdSchema } from "@willy/shared";
 import { z } from "zod";
 import { type SlotSummary, slotSummaries } from "../../drafts/summary";
-import { storedIndustries } from "../../industry/read";
 import { leadCards, listReady } from "../../leads/lists";
 import { BadCursorError } from "../../pagination";
 import { asJson, leadNotFound } from "../items";
@@ -21,48 +14,29 @@ export interface LeadBrief {
   name: string;
   domain: string;
   status: LeadCard["status"];
-  score: number | null;
-  scoreLine: string;
-  topService: LeadCard["topService"];
-  why: string | null;
-  industries: string[];
   drafts: SlotSummary;
 }
 
-const factorLine = ({ name, value }: Factor) =>
-  name === "fit" ? `fit ${Math.round(value)}` : `${name.replaceAll("_", " ")} ×${value.toFixed(1)}`;
-
-/** A lead's card for an agent: ids, score with its breakdown in one line, top service, the why, its industry labels and the draft slot summary. */
-export function leadBrief(card: LeadCard, summary: SlotSummary, industries: string[]): LeadBrief {
+/** A lead's card for an agent: ids, status and the draft slot summary. */
+export function leadBrief(card: LeadCard, summary: SlotSummary): LeadBrief {
   return {
     leadId: card.companyId,
     name: card.name,
     domain: card.domain,
     status: card.status,
-    score: card.score,
-    scoreLine: card.breakdown.map(factorLine).join(" · "),
-    topService: card.topService,
-    why: card.why?.text ?? null,
-    industries,
     drafts: summary,
   };
 }
 
-const BAD_CURSOR = `start again without cursor, with the same filters: get_ready_leads ${asJson({ services: ["pentest"] })}`;
+const BAD_CURSOR = `start again without cursor, with the same filters: get_ready_leads ${asJson({ limit: 10 })}`;
 const badCursor = () =>
   toolError("bad_cursor", "that cursor does not belong to this call", BAD_CURSOR);
 
-type Filters = { q: string | undefined; services: string[]; sources: string[] };
+type Filters = { q: string | undefined; sources: string[] };
 
-const filterHash = ({ q, services, sources }: Filters) =>
+const filterHash = ({ q, sources }: Filters) =>
   createHash("sha256")
-    .update(
-      JSON.stringify({
-        q: q ?? null,
-        services: [...services].sort(),
-        sources: [...sources].sort(),
-      }),
-    )
+    .update(JSON.stringify({ q: q ?? null, sources: [...sources].sort() }))
     .digest("hex")
     .slice(0, 16);
 
@@ -97,11 +71,6 @@ export const getReadyLeads = defineTool({
       .describe(
         "a plain substring match on a company's name or domain; for a possibly misspelled name use get_lead_brief, whose not_found lists the closest leads",
       ),
-    services: z
-      .array(ServiceSlugSchema)
-      .max(READY_FILTER_MAX)
-      .optional()
-      .describe("service slugs from get_offer; keeps leads whose top service is one of them"),
     sources: z
       .array(SourceIdSchema)
       .max(READY_FILTER_MAX)
@@ -114,13 +83,9 @@ export const getReadyLeads = defineTool({
       .describe("nextCursor of the previous page, with the same filters"),
     limit: z.number().int().min(1).max(25).default(20).describe("leads per page, at most 25"),
   }),
-  example: { services: ["pentest"], limit: 10 },
-  async handler({ q, services, sources, cursor, limit }, { db, now }) {
-    const filters: Filters = {
-      q: q || undefined,
-      services: services ?? [],
-      sources: sources ?? [],
-    };
+  example: { limit: 10 },
+  async handler({ q, sources, cursor, limit }, { db, now }) {
+    const filters: Filters = { q: q || undefined, sources: sources ?? [] };
     const inner = cursor === undefined ? undefined : unwrapCursor(cursor, filters);
     if (inner === null) return badCursor();
     let page: Awaited<ReturnType<typeof listReady>>;
@@ -129,7 +94,6 @@ export const getReadyLeads = defineTool({
         db,
         {
           ...(filters.q ? { q: filters.q } : {}),
-          services: filters.services.length > 0 ? filters.services : undefined,
           sources: filters.sources.length > 0 ? filters.sources : undefined,
           ...(inner === undefined ? {} : { cursor: inner }),
           limit,
@@ -141,16 +105,11 @@ export const getReadyLeads = defineTool({
       throw error;
     }
     const pageIds = page.items.map((card) => card.companyId);
-    const [summaries, industries] = await Promise.all([
-      slotSummaries(db, pageIds, now),
-      storedIndustries(db, pageIds),
-    ]);
+    const summaries = await slotSummaries(db, pageIds);
     return toolResult({
-      leads: page.items.map((card) => {
-        const summary = summaries.get(card.companyId);
-        const labels = (industries.get(card.companyId) ?? []).map((tag) => tag.label);
-        return leadBrief(card, summary as SlotSummary, labels);
-      }),
+      leads: page.items.map((card) =>
+        leadBrief(card, summaries.get(card.companyId) as SlotSummary),
+      ),
       nextCursor: page.nextCursor === null ? null : wrapCursor(page.nextCursor, filters),
     });
   },
@@ -174,10 +133,9 @@ export const getLeadBrief = defineTool({
     const companyIds = [
       ...new Set([...resolved.values()].flatMap((r) => (r ? [r.companyId] : []))),
     ];
-    const [cards, summaries, industries] = await Promise.all([
+    const [cards, summaries] = await Promise.all([
       leadCards(db, companyIds, now),
-      slotSummaries(db, companyIds, now),
-      storedIndustries(db, companyIds),
+      slotSummaries(db, companyIds),
     ]);
     const byId = new Map(cards.map((card) => [card.companyId, card]));
     const leads = [];
@@ -187,8 +145,7 @@ export const getLeadBrief = defineTool({
         leads.push(await leadNotFound(db, leadId, "get_lead_brief"));
         continue;
       }
-      const labels = (industries.get(card.companyId) ?? []).map((tag) => tag.label);
-      leads.push(leadBrief(card, summaries.get(card.companyId) as SlotSummary, labels));
+      leads.push(leadBrief(card, summaries.get(card.companyId) as SlotSummary));
     }
     return toolResult({ leads });
   },

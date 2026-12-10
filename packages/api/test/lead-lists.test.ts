@@ -1,14 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import {
-  type LeadCard,
-  type LeadCardPage,
-  type LeadStatus,
-  type LeadSummary,
-  type Rule,
-  type Signal,
-  signalKey,
-  type Verdict,
-} from "@willy/shared";
+import type { LeadCard, LeadCardPage, LeadStatus, LeadSummary } from "@willy/shared";
 import { eq, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import {
@@ -18,16 +9,10 @@ import {
   leads,
   leadTransitionServices,
   leadTransitions,
-  services,
-  signalFirstSeen,
-  signals,
   sources,
 } from "../src/db/schema";
 import { leadCards, readyCards } from "../src/leads/lists";
-import { refreshLead } from "../src/leads/refresh";
-import { evaluateCompany } from "../src/rules/evaluate";
-import { ACTIVATED, insertFit, testApp } from "./helpers";
-import { seedFit, seedService } from "./mcp-helpers";
+import { testApp } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
@@ -64,11 +49,8 @@ async function pages(path: string, limit: number): Promise<string[][]> {
 
 interface LeadSpec {
   status?: LeadStatus;
-  reason?: Verdict | null;
   at?: Date;
-  score?: number | null;
   name?: string;
-  topServiceId?: string | null;
 }
 
 /** A company with a lead row, ids ascending in creation order. */
@@ -79,24 +61,13 @@ async function lead(domain: string, spec: LeadSpec = {}) {
   await db.insert(leads).values({
     companyId: id,
     status: spec.status ?? "new",
-    statusReason: spec.reason ?? null,
     statusAt: spec.at ?? NOW,
-    score: spec.score ?? null,
-    topServiceId: spec.topServiceId ?? null,
   });
   return id;
 }
 
 const ago = (days: number) => new Date(NOW.getTime() - days * DAY);
 const mins = (m: number) => new Date(NOW.getTime() - m * 60_000);
-
-async function service(slug: string, rules: Rule[] = []) {
-  const [row] = await db
-    .insert(services)
-    .values({ slug, name: `Service ${slug}`, pitch: "p", ...ACTIVATED, rules, llmThreshold: 25 })
-    .returning({ id: services.id });
-  return row?.id as string;
-}
 
 async function pitch(companyId: string, to: LeadStatus, at: Date, names: string[] = []) {
   const [row] = await db
@@ -110,78 +81,6 @@ async function pitch(companyId: string, to: LeadStatus, at: Date, names: string[
       serviceName: name,
     });
   }
-}
-
-const MX_GOOGLE: Rule = {
-  id: "mx-google",
-  label: "Uses Google mail",
-  kind: "signal",
-  filter: 's.type == "mx_provider" && s.value.provider == "Google"',
-  test: { op: "exists" },
-  effect: { points: 30 },
-};
-const MX: Signal = {
-  step: "dns",
-  type: "mx_provider",
-  value: { provider: "Google" },
-  url: "https://loman.example",
-  strength: "medium",
-  evidence: "MX 1 aspmx.l.google.example",
-  observedAt: NOW.toISOString(),
-};
-const MX_KEY = signalKey(MX);
-const ZOHO: Signal = { ...MX, value: { provider: "Zoho" }, evidence: "MX 1 mx.zoho.example" };
-const ZOHO_KEY = signalKey(ZOHO);
-
-async function addSignal(companyId: string, signal: Signal, key: string) {
-  await db.insert(signals).values({
-    companyId,
-    step: signal.step,
-    type: signal.type,
-    value: signal.value,
-    url: signal.url,
-    strength: signal.strength,
-    evidence: signal.evidence ?? null,
-    observedAt: NOW,
-    key,
-  });
-  await db.insert(signalFirstSeen).values({ companyId, key, firstSeenAt: NOW });
-}
-
-const snapshot = (signal: Signal, key: string) => ({
-  source: "signal" as const,
-  key,
-  type: signal.type,
-  step: signal.step,
-  strength: signal.strength,
-  value: signal.value,
-  url: signal.url,
-  evidence: signal.evidence,
-  observedAt: signal.observedAt,
-  firstSeenAt: signal.observedAt,
-});
-
-/** A ranked company with a stored fit citing its Google and Zoho mail signals, through the real refresh. */
-async function fitted(domain: string, serviceId: string, score: number) {
-  const [row] = await db.insert(companies).values({ domain, name: domain }).returning();
-  const id = row?.id as string;
-  await addSignal(id, MX, MX_KEY);
-  await addSignal(id, ZOHO, ZOHO_KEY);
-  await db.transaction((tx) => evaluateCompany(tx, id, NOW));
-  await insertFit(db, {
-    companyId: id,
-    serviceId,
-    score,
-    rationale: [{ text: "Runs on Google mail", citationKeys: [MX_KEY, ZOHO_KEY] }],
-    disqualifiers: [],
-    citations: [snapshot(MX, MX_KEY), snapshot(ZOHO, ZOHO_KEY)],
-    ruleScore: 30,
-    model: "qwen3:32b",
-    promptVersion: "qualify-v1",
-    createdAt: NOW,
-  });
-  await db.transaction((tx) => refreshLead(tx, id, NOW));
-  return id;
 }
 
 beforeEach(async () => {
@@ -203,12 +102,12 @@ async function entry(companyId: string, text: string, at: Date) {
 }
 
 describe("ready list", () => {
-  test("ready lists ready leads by score, ties by company id descending, and pages without repeats or gaps", async () => {
-    await lead("a.example", { status: "ready", score: 90 });
-    await lead("b.example", { status: "ready", score: 70 });
-    await lead("c.example", { status: "ready", score: 70 });
-    await lead("d.example", { status: "ready", score: 60 });
-    await lead("e.example", { status: "ready", score: 10 });
+  test("ready lists ready leads by the newest status change, ties by company id descending, and pages without repeats or gaps", async () => {
+    await lead("a.example", { status: "ready", at: mins(1) });
+    await lead("b.example", { status: "ready", at: mins(3) });
+    await lead("c.example", { status: "ready", at: mins(3) });
+    await lead("d.example", { status: "ready", at: mins(4) });
+    await lead("e.example", { status: "ready", at: mins(9) });
     expect(await pages("/leads/ready", 2)).toEqual([
       ["a.example", "c.example"],
       ["b.example", "d.example"],
@@ -216,99 +115,11 @@ describe("ready list", () => {
     ]);
   });
 
-  test("a ready lead without a score sorts last", async () => {
-    await lead("scored.example", { status: "ready", score: 0 });
-    await lead("bare.example", { status: "ready", score: null });
-    expect(await pages("/leads/ready", 1)).toEqual([["scored.example"], ["bare.example"]]);
-  });
-
-  test("the service's fit score is the raw score even when a cited signal is flagged", async () => {
-    const svc = await service("web", [MX_GOOGLE]);
-    const id = await fitted("loman.example", svc, 100);
-    const before = (await get<LeadCardPage>("/leads/ready")).items[0] as LeadCard;
-    expect(before.topService).toEqual({ slug: "web", name: "Service web", fitScore: 100 });
-    await send("POST", `/leads/${id}/flags`, { signalKey: ZOHO_KEY, flagged: true });
-    const after = (await get<LeadCardPage>("/leads/ready")).items[0];
-    expect(after?.topService?.fitScore).toBe(100);
-    expect(after?.score).toBeLessThan(before.score as number);
-  });
-
-  test("a lead whose top service was deleted lists with no top service", async () => {
-    await lead("orphan.example", {
-      status: "ready",
-      score: 50,
-      topServiceId: crypto.randomUUID(),
-    });
-    const [card] = (await get<LeadCardPage>("/leads/ready")).items;
-    expect(card).toMatchObject({ domain: "orphan.example", topService: null });
-  });
-});
-
-describe("ready list service filter", () => {
-  async function filtered() {
-    const web = await service("web");
-    const ops = await service("ops");
-    const data = await service("data");
-    await lead("w1.example", { status: "ready", score: 90, topServiceId: web });
-    await lead("o1.example", { status: "ready", score: 80, topServiceId: ops });
-    await lead("w2.example", { status: "ready", score: 70, topServiceId: web });
-    await lead("d1.example", { status: "ready", score: 60, topServiceId: data });
-    await lead("n1.example", { status: "ready", score: 50 });
-    await lead("c1.example", { status: "contacted", topServiceId: web });
-  }
-
-  test("services keeps ready leads whose top service is one of them, paging without gaps", async () => {
-    await filtered();
-    expect(domains(await get<LeadCardPage>("/leads/ready?services=web,ops"))).toEqual([
-      "w1.example",
-      "o1.example",
-      "w2.example",
-    ]);
-    expect(await pages("/leads/ready?services=web,ops", 2)).toEqual([
-      ["w1.example", "o1.example"],
-      ["w2.example"],
-    ]);
-  });
-
-  test("without services every ready lead lists, and a service nobody tops lists none", async () => {
-    await filtered();
-    expect((await get<LeadCardPage>("/leads/ready")).items).toHaveLength(5);
-    expect((await get<LeadCardPage>("/leads/ready?services=nobody")).items).toEqual([]);
-  });
-
-  test("services combines with q", async () => {
-    await filtered();
-    expect(domains(await get<LeadCardPage>("/leads/ready?services=web&q=w2"))).toEqual([
-      "w2.example",
-    ]);
-  });
-
-  test("an empty services or sources value is no filter", async () => {
-    await filtered();
-    expect((await get<LeadCardPage>("/leads/ready?services=&sources=")).items).toHaveLength(5);
-    expect((await get<LeadSummary>("/leads/summary?services=")).ready).toBe(5);
-  });
-
-  test("more than 50 services or sources is 400", async () => {
-    const slugs = Array.from({ length: 51 }, (_, i) => `svc-${i}`).join(",");
+  test("an empty sources value is no filter, and more than 50 sources is 400", async () => {
+    await lead("a.example", { status: "ready" });
+    expect((await get<LeadCardPage>("/leads/ready?sources=")).items).toHaveLength(1);
     const ids = Array.from({ length: 51 }, () => crypto.randomUUID()).join(",");
-    expect((await send("GET", `/leads/ready?services=${slugs}`)).status).toBe(400);
     expect((await send("GET", `/leads/ready?sources=${ids}`)).status).toBe(400);
-    const fifty = Array.from({ length: 50 }, (_, i) => `svc-${i}`).join(",");
-    expect((await send("GET", `/leads/ready?services=${fifty}`)).status).toBe(200);
-  });
-
-  test("a malformed services value is 400", async () => {
-    expect((await send("GET", "/leads/ready?services=Not%20A%20Slug")).status).toBe(400);
-  });
-
-  test("summary with services counts only the ready leads topped by them", async () => {
-    await filtered();
-    const since = encodeURIComponent(ago(1).toISOString());
-    expect(await get<LeadSummary>(`/leads/summary?services=web,data&since=${since}`)).toMatchObject(
-      { ready: 3, newlyReady: 3, contacted: 1 },
-    );
-    expect((await get<LeadSummary>("/leads/summary")).ready).toBe(5);
   });
 });
 
@@ -339,34 +150,25 @@ describe("ready cards", () => {
   const shown = (cards: LeadCard[]) =>
     cards.map((c) => ({
       companyId: c.companyId,
-      score: c.score,
-      topService: c.topService,
-      breakdown: c.breakdown,
+      statusAt: c.statusAt,
       firstSource: c.firstSource,
       otherSources: c.otherSources,
     }));
 
   test("readyCards equals the paged board", async () => {
-    const s1 = await seedService(db, "s1");
-    const s2 = await seedService(db, "s2");
     const hn = await source("HackerNews");
     const yc = await source("YC");
-    const specs: [string, number | null, string, string[]][] = [
-      ["Co Alpha One", 90, s1, [hn]],
-      ["Beta", 80, s2, [yc]],
-      ["Co Alpha Two", 80, s1, [hn, yc]],
-      ["Gamma", 60, s2, [hn]],
-      ["Delta", null, s1, []],
-      ["Co Alpha Three", 55, s2, [yc]],
-      ["Epsilon", 30, s1, [yc, hn]],
+    const specs: [string, number, string[]][] = [
+      ["Co Alpha One", 1, [hn]],
+      ["Beta", 2, [yc]],
+      ["Co Alpha Two", 2, [hn, yc]],
+      ["Gamma", 4, [hn]],
+      ["Delta", 5, []],
+      ["Co Alpha Three", 6, [yc]],
+      ["Epsilon", 7, [yc, hn]],
     ];
-    for (const [i, [name, score, top, seen]] of specs.entries()) {
-      const id = await lead(`r${i}.example`, { status: "ready", name, score, topServiceId: top });
-      await db
-        .update(leads)
-        .set({ breakdown: [{ name: "fit", value: (score ?? 0) / 2, reason: `fit ${i}` }] })
-        .where(eq(leads.companyId, id));
-      await seedFit(db, id, top, (score ?? 10) - 5, []);
+    for (const [i, [name, minutes, seen]] of specs.entries()) {
+      const id = await lead(`r${i}.example`, { status: "ready", name, at: mins(minutes) });
       for (const [j, sourceId] of seen.entries()) {
         await db.insert(companySources).values({
           companyId: id,
@@ -378,12 +180,11 @@ describe("ready cards", () => {
         });
       }
     }
-    await lead("contacted.example", { status: "contacted", score: 99, topServiceId: s1 });
-    await lead("new.example", { status: "new", score: 99, topServiceId: s1 });
+    await lead("contacted.example", { status: "contacted" });
+    await lead("new.example", { status: "new" });
 
-    const queries: [string, { q?: string; services?: string[]; sources?: string[] }][] = [
+    const queries: [string, { q?: string; sources?: string[] }][] = [
       ["", {}],
-      ["?services=s1", { services: ["s1"] }],
       [`?sources=${hn}`, { sources: [hn] }],
       ["?q=co%20alpha", { q: "co alpha" }],
     ];
@@ -415,12 +216,11 @@ describe("ready list source filter", () => {
     const er = await source("EuropeanRemote");
     const hn = await source("HackerNews");
     const yc = await source("YC");
-    const web = await service("web");
-    const a = await lead("a.example", { status: "ready", score: 90, topServiceId: web });
-    const b = await lead("b.example", { status: "ready", score: 80 });
-    const c = await lead("c.example", { status: "ready", score: 70, topServiceId: web });
-    const d = await lead("d.example", { status: "ready", score: 60 });
-    await lead("e.example", { status: "ready", score: 50 });
+    const a = await lead("a.example", { status: "ready", at: mins(1) });
+    const b = await lead("b.example", { status: "ready", at: mins(2) });
+    const c = await lead("c.example", { status: "ready", at: mins(3) });
+    const d = await lead("d.example", { status: "ready", at: mins(4) });
+    await lead("e.example", { status: "ready", at: mins(5) });
     await seenIn(a, er);
     await seenIn(b, hn);
     await seenIn(b, er);
@@ -436,11 +236,8 @@ describe("ready list source filter", () => {
     expect(await pages(path, 2)).toEqual([["a.example", "b.example"], ["c.example"]]);
   });
 
-  test("sources combines with services and q", async () => {
-    const { er, hn } = await sourced();
-    expect(domains(await get<LeadCardPage>(`/leads/ready?sources=${hn}&services=web`))).toEqual([
-      "c.example",
-    ]);
+  test("sources combines with q", async () => {
+    const { er } = await sourced();
     expect(domains(await get<LeadCardPage>(`/leads/ready?sources=${er}&q=b.example`))).toEqual([
       "b.example",
     ]);
@@ -565,22 +362,16 @@ describe("contacted and in talks", () => {
 });
 
 describe("older", () => {
-  test("older holds won, lost and cold by closing time; rejections and disqualified leads appear only when included, do not contact with disqualified", async () => {
+  test("older holds won, lost and cold by closing time; disqualified leads appear only when included, do not contact with disqualified", async () => {
     await lead("won.example", { status: "won", at: ago(1) });
     await lead("lost.example", { status: "lost", at: ago(2) });
     await lead("cold.example", { status: "cold", at: ago(3) });
-    await lead("below.example", { status: "new", reason: "below_cutoff", at: ago(4) });
     await lead("dq.example", { status: "disqualified", at: ago(5) });
     await lead("dnc.example", { status: "do_not_contact", at: ago(6) });
     await lead("open.example", { status: "ready", at: ago(0) });
     const list = async (q = "") => domains(await get<LeadCardPage>(`/leads/older${q}`));
     expect(await list()).toEqual(["won.example", "lost.example", "cold.example"]);
-    expect(await list("?include=rejections")).toEqual([
-      "won.example",
-      "lost.example",
-      "cold.example",
-      "below.example",
-    ]);
+    expect((await send("GET", "/leads/older?include=rejections")).status).toBe(400);
     expect(await list("?include=disqualified")).toEqual([
       "won.example",
       "lost.example",
@@ -590,12 +381,13 @@ describe("older", () => {
     ]);
   });
 
-  test("the fitting include adds new leads without a verdict to older", async () => {
+  test("the fitting include adds new leads to older", async () => {
     await lead("fit.example", { status: "new", at: ago(1) });
-    await lead("below.example", { status: "new", reason: "below_cutoff", at: ago(2) });
+    await lead("other.example", { status: "new", at: ago(2) });
     expect(domains(await get<LeadCardPage>("/leads/older"))).toEqual([]);
     expect(domains(await get<LeadCardPage>("/leads/older?include=fitting"))).toEqual([
       "fit.example",
+      "other.example",
     ]);
   });
 
@@ -617,8 +409,8 @@ describe("older", () => {
 });
 
 describe("paging corners", () => {
-  test("ready pages through several leads without a score", async () => {
-    await lead("s.example", { status: "ready", score: 5 });
+  test("ready pages through several leads moved at the same time", async () => {
+    await lead("s.example", { status: "ready", at: mins(-1) });
     for (const d of ["n1", "n2", "n3"]) await lead(`${d}.example`, { status: "ready" });
     expect(await pages("/leads/ready", 2)).toEqual([
       ["s.example", "n3.example"],
@@ -629,13 +421,11 @@ describe("paging corners", () => {
   test("older pages through mixed statuses with every toggle on", async () => {
     await lead("won.example", { status: "won", at: ago(1) });
     await lead("dq.example", { status: "disqualified", at: ago(2) });
-    await lead("below.example", { status: "new", reason: "below_cutoff", at: ago(2) });
     await lead("fit.example", { status: "new", at: ago(2) });
     await lead("lost.example", { status: "lost", at: ago(3) });
-    expect(await pages("/leads/older?include=rejections,disqualified,fitting", 2)).toEqual([
+    expect(await pages("/leads/older?include=disqualified,fitting", 2)).toEqual([
       ["won.example", "fit.example"],
-      ["below.example", "dq.example"],
-      ["lost.example"],
+      ["dq.example", "lost.example"],
     ]);
   });
 });
@@ -647,13 +437,13 @@ describe("search on every list", () => {
     await lead("acme-t.example", { status: "talking" });
     await lead("other-t.example", { status: "replied" });
     await lead("acme-w.example", { status: "won" });
-    await lead("acme-below.example", { status: "new", reason: "below_cutoff" });
+    await lead("acme-new.example", { status: "new" });
     await lead("other-w.example", { status: "won" });
     const search = async (path: string) => domains(await get<LeadCardPage>(path));
     expect(await search("/leads/contacted?q=ACME")).toEqual(["acme-c.example"]);
     expect(await search("/leads/in-talks?q=acme")).toEqual(["acme-t.example"]);
-    expect(await search("/leads/older?q=acme&include=rejections")).toEqual([
-      "acme-below.example",
+    expect(await search("/leads/older?q=acme&include=fitting")).toEqual([
+      "acme-new.example",
       "acme-w.example",
     ]);
   });
@@ -661,9 +451,9 @@ describe("search on every list", () => {
 
 describe("search", () => {
   test("q matches name or domain whatever the case and treats % and _ literally", async () => {
-    await lead("100%_real.example", { status: "ready", score: 1, name: "Literal" });
-    await lead("100xyreal.example", { status: "ready", score: 2, name: "Wildcard" });
-    await lead("other.example", { status: "ready", score: 3, name: "Loman Brothers" });
+    await lead("100%_real.example", { status: "ready", name: "Literal" });
+    await lead("100xyreal.example", { status: "ready", name: "Wildcard" });
+    await lead("other.example", { status: "ready", name: "Loman Brothers" });
     const search = async (q: string) =>
       domains(await get<LeadCardPage>(`/leads/ready?q=${encodeURIComponent(q)}`));
     expect(await search("100%_REAL")).toEqual(["100%_real.example"]);
@@ -704,15 +494,12 @@ describe("summary", () => {
     await lead("w1.example", { status: "won" });
     await lead("l1.example", { status: "lost" });
     await lead("n1.example", { status: "new" });
-    await lead("b1.example", { status: "new", reason: "below_cutoff" });
-    await lead("b2.example", { status: "new", reason: "below_cutoff" });
-    await lead("m1.example", { status: "new", reason: "llm_disqualified" });
-    await lead("s1.example", { status: "new", reason: "no_service_passes" });
+    await lead("n2.example", { status: "new" });
     await lead("d1.example", { status: "disqualified" });
     await lead("d2.example", { status: "do_not_contact" });
   }
 
-  test("summary counts each column, rejections by verdict, fitting leads, and newlyReady since a time", async () => {
+  test("summary counts each column, new leads as fitting, and newlyReady since a time", async () => {
     await board();
     const since = encodeURIComponent(ago(1).toISOString());
     expect(await get<LeadSummary>(`/leads/summary?since=${since}`)).toEqual({
@@ -722,8 +509,7 @@ describe("summary", () => {
       contacted: 1,
       inTalks: 2,
       older: 2,
-      fitting: 1,
-      rejections: { below_cutoff: 2, llm_disqualified: 1, no_service_passes: 1 },
+      fitting: 2,
       disqualified: 2,
       hidden: 0,
     });
@@ -744,7 +530,7 @@ describe("summary", () => {
     await lead("acme-dnc.example", { status: "do_not_contact" });
     await lead("acme-dq.example", { status: "disqualified" });
     await lead("acme-new.example", { status: "new" });
-    await lead("acme-below.example", { status: "new", reason: "below_cutoff" });
+    await lead("acme-new2.example", { status: "new" });
     await lead("acme-ready.example", { status: "ready" });
     await lead("zeta.example", { status: "disqualified" });
     expect((await get<LeadSummary>("/leads/summary?q=acme")).hidden).toBe(4);
@@ -763,11 +549,7 @@ describe("lead settings", () => {
   test("PUT /settings/leads rejects 0 and 366", async () => {
     expect((await send("PUT", "/settings/leads", { probablyColdDays: 0 })).status).toBe(400);
     expect((await send("PUT", "/settings/leads", { probablyColdDays: 366 })).status).toBe(400);
-    expect(await get("/settings/leads")).toEqual({
-      probablyColdDays: 21,
-      postSearch: false,
-      postRetentionDays: 365,
-    });
+    expect(await get("/settings/leads")).toEqual({ probablyColdDays: 21 });
   });
 });
 
@@ -877,7 +659,7 @@ describe("entries on the board", () => {
 describe("cards by id", () => {
   test("leadCards returns cards of any status by id in the given order", async () => {
     const won = await lead("won.example", { status: "won" });
-    const ready = await lead("ready.example", { status: "ready", score: 50 });
+    const ready = await lead("ready.example", { status: "ready" });
     const dq = await lead("dq.example", { status: "disqualified" });
     const cards = await db.transaction((tx) => leadCards(tx, [dq, won, UNKNOWN_ID, ready], NOW));
     expect(cards.map((c) => c.domain)).toEqual(["dq.example", "won.example", "ready.example"]);
@@ -885,14 +667,13 @@ describe("cards by id", () => {
   });
 
   test("leadCards returns a contacted lead's card by id", async () => {
-    const id = await lead("sent.example", { status: "contacted", score: 61 });
+    const id = await lead("sent.example", { status: "contacted" });
     await pitch(id, "contacted", mins(5), ["Service web"]);
     const [card] = await leadCards(db, [id], NOW);
     expect(card).toMatchObject({
       companyId: id,
       domain: "sent.example",
       status: "contacted",
-      score: 61,
       pitched: ["Service web"],
     });
   });

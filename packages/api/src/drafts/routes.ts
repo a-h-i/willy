@@ -130,7 +130,7 @@ export function draftRoutes(db: Db, now: () => Date = () => new Date()) {
     })
 
     .openapi(slotsRoute, async (c) => {
-      const slots = await leadSlots(db, c.req.valid("param").companyId, now());
+      const slots = await leadSlots(db, c.req.valid("param").companyId);
       return slots ? c.json(slots, 200) : c.json({ error: "not_found" }, 404);
     })
 

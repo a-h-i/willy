@@ -13,16 +13,6 @@ export async function outdatedReasons(
   if (draftIds.length === 0) return out;
   const rows = await db.execute<Flags>(sql`
     SELECT d.id,
-      (d.fit_seq IS NOT NULL AND EXISTS (
-        SELECT 1 FROM fits f
-        WHERE f.company_id = d.company_id AND f.service_id = d.service_id AND f.seq > d.fit_seq
-          AND coalesce(f.snapshot->>'trigger', '') NOT IN ('signal_flagged', 'signal_unflagged')
-      )) AS "newer_fit",
-      (d.fit_seq IS NULL AND EXISTS (
-        SELECT 1 FROM fits f
-        WHERE f.company_id = d.company_id AND f.service_id = d.service_id
-          AND coalesce(f.snapshot->>'trigger', '') NOT IN ('signal_flagged', 'signal_unflagged')
-      )) AS "fit_arrived",
       coalesce((SELECT (s.value->>'updatedAt')::timestamptz > d.created_at
         FROM settings s WHERE s.key = 'whoWeAre'), false) AS "who_we_are_changed",
       EXISTS (

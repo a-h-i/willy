@@ -1,19 +1,10 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { type IssuePage, JOBS, type Rule, type Service, signalKey } from "@willy/shared";
+import { type IssuePage, JOBS } from "@willy/shared";
 import { silentLogger } from "@willy/shared/log";
-import { asc, eq, sql } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { createApp } from "../src/app";
 import type { Db } from "../src/db/client";
-import {
-  companies,
-  issues,
-  jobs,
-  ruleResults,
-  services,
-  signalFirstSeen,
-  signals,
-} from "../src/db/schema";
-import { enqueueStep } from "../src/flows/enqueue";
+import { issues } from "../src/db/schema";
 import { newRouter } from "../src/http";
 import { fingerprint, normaliseMessage } from "../src/issues/fingerprint";
 import { type IssueRecorder, issueRecorder } from "../src/issues/record";
@@ -21,18 +12,8 @@ import { resolveIssue } from "../src/issues/routes";
 import { sweepIssues } from "../src/issues/sweep";
 import { enqueue } from "../src/jobs/queue";
 import { jobRoutes } from "../src/jobs/routes";
-import { reevaluateRound } from "../src/reevaluation/loop";
-import { sweepRules } from "../src/rules/sweep";
 import { createWorkerToken } from "../src/workers/tokens";
-import {
-  ACTIVATED_AT,
-  captureLogs,
-  claimFor,
-  closedDb,
-  testApp,
-  testDb,
-  workerApi,
-} from "./helpers";
+import { captureLogs, claimFor, closedDb, testApp, testDb, workerApi } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
@@ -63,10 +44,10 @@ function allIssues() {
 }
 
 /** Claims one job over HTTP under a new session; `api` acts on it under that session. */
-async function claimOne(type: "ping" | "enrich_dns" = "ping", via: Requester = app) {
-  const api = workerApi(via, worker.token, { capabilities: [...JOBS[type].requires] });
+async function claimOne(via: Requester = app) {
+  const api = workerApi(via, worker.token, { capabilities: [...JOBS.ping.requires] });
   const [job] = (await (await api.claim()).json()) as { id: string; leaseToken: string }[];
-  if (!job) throw new Error(`${type} not claimed`);
+  if (!job) throw new Error("ping not claimed");
   return { ...job, api };
 }
 
@@ -236,45 +217,14 @@ describe("recording job failures", () => {
 
   test("expired leases record one issue per job type with the number of jobs", async () => {
     for (let i = 0; i < 3; i++) await enqueue(db, "ping", { message: String(i) }, { now: t });
-    for (const domain of ["loman.example", "oliver.example"]) {
-      await enqueue(db, "enrich_dns", { domain }, { now: t });
-    }
     await claimFor(db, worker.id, ["job:ping"], 3, 60, { now: t });
-    await claimFor(db, worker.id, [...JOBS.enrich_dns.requires], 2, 60, { now: t });
     advance(120_000);
 
     const res = await pingWorker().claim();
 
     expect(res.status).toBe(200);
     expect((await allIssues()).map((r) => [r.kind, r.count, r.level, r.lastMessage])).toEqual([
-      ["enrich_dns", 2, "warning", "lease expired"],
       ["ping", 3, "warning", "lease expired"],
-    ]);
-  });
-
-  test("a claimed fit whose prompt cannot be built is recorded", async () => {
-    await db.insert(jobs).values({
-      type: "qualify_fit",
-      payload: { companyId: crypto.randomUUID() },
-      requires: ["job:qualify_fit", "llm:qualify"],
-      status: "queued",
-      maxAttempts: 3,
-      runAfter: t,
-    });
-
-    const res = await workerApi(app, worker.token, {
-      capabilities: ["llm:ollama:qwen3:32b", "job:qualify_fit"],
-    }).claim();
-
-    expect(await res.json()).toEqual([]);
-    expect(await allIssues()).toMatchObject([
-      {
-        source: "job",
-        kind: "qualify_fit",
-        level: "warning",
-        lastMessage: "prompt_build_failed",
-        detail: { worker: "biff" },
-      },
     ]);
   });
 
@@ -313,7 +263,7 @@ describe("recording job failures", () => {
       request: (path, init) =>
         path.startsWith("/jobs/") ? failing.request(path, init) : app.request(path, init),
     };
-    const job = await claimOne("ping", viaFailing);
+    const job = await claimOne(viaFailing);
 
     const res = await job.api.complete(job.id, job.leaseToken, {
       echoed: "hi",
@@ -333,128 +283,7 @@ describe("recording job failures", () => {
   });
 });
 
-const MX_GOOGLE: Rule = {
-  id: "mx-google",
-  label: "Uses Google mail",
-  kind: "signal",
-  filter: 's.type == "mx_provider" && s.value.provider == "Google"',
-  test: { op: "exists" },
-  effect: { points: 30 },
-};
-
-const MAIL: Service = {
-  slug: "mail",
-  name: "Mail",
-  pitch: "",
-  priceNotes: "",
-  targetSignals: [],
-  disqualifiers: [],
-  priorityWeight: 1,
-  active: true,
-  rules: [MX_GOOGLE],
-  llmThreshold: 25,
-};
-
-const GOOGLE_MX = {
-  step: "dns" as const,
-  type: "mx_provider" as const,
-  value: { provider: "Google" },
-  url: "https://loman.example",
-  strength: "medium" as const,
-};
-
-/** A wall-clock time offset from now, since service edits stamp `rulesUpdatedAt` with the real clock. */
-const fromNow = (ms: number) => new Date(Date.now() + ms);
-
-async function companyWithMail(domain: string) {
-  const [company] = await db.insert(companies).values({ domain, name: domain }).returning();
-  if (!company) throw new Error("company not created");
-  const signal = { ...GOOGLE_MX, observedAt: t };
-  const key = signalKey(signal);
-  await db.insert(signals).values({ companyId: company.id, ...signal, key });
-  await db.insert(signalFirstSeen).values({ companyId: company.id, key, firstSeenAt: t });
-  return company.id;
-}
-
-/** Runs `body` while every insert of a lead for `domain` fails. */
-async function withBrokenLead(domain: string, body: () => Promise<void>) {
-  await db.execute(sql`
-    CREATE FUNCTION fail_for_broken() RETURNS trigger LANGUAGE plpgsql AS $$
-    BEGIN
-      IF NEW.company_id = (SELECT id FROM companies WHERE domain = ${sql.raw(`'${domain}'`)}) THEN
-        RAISE EXCEPTION 'broken company';
-      END IF;
-      RETURN NEW;
-    END $$
-  `);
-  await db.execute(sql`
-    CREATE TRIGGER fail_for_broken BEFORE INSERT ON leads
-    FOR EACH ROW EXECUTE FUNCTION fail_for_broken()
-  `);
-  try {
-    await body();
-  } finally {
-    await db.execute(sql`DROP TRIGGER fail_for_broken ON leads`);
-    await db.execute(sql`DROP FUNCTION fail_for_broken()`);
-  }
-}
-
 describe("recording api failures", () => {
-  test("a company failing in the rules sweep is recorded and the sweep goes on", async () => {
-    await db.insert(services).values({ ...MAIL, activatedAt: ACTIVATED_AT });
-    await companyWithMail("aa-broken.example");
-    const loman = await companyWithMail("loman.example");
-
-    const logs = captureLogs();
-    await withBrokenLead("aa-broken.example", async () => {
-      const logged = issueRecorder(db, logs.logger, () => t);
-      expect(await sweepRules(db, fromNow(1_000), logged)).toBe(1);
-    });
-
-    expect(logs.records()).toMatchObject([
-      { level: 50, kind: "sweep:rules", domain: "aa-broken.example", err: expect.anything() },
-    ]);
-    expect(await allIssues()).toMatchObject([
-      {
-        source: "api",
-        kind: "sweep:rules",
-        level: "error",
-        lastMessage: expect.stringContaining("broken company"),
-        detail: { domain: "aa-broken.example" },
-      },
-    ]);
-    expect(
-      await db.select().from(ruleResults).where(eq(ruleResults.companyId, loman)),
-    ).toHaveLength(1);
-  });
-
-  test("an enrich landing records nothing; its failing re-evaluation pass records one Issue for the company", async () => {
-    await db.insert(services).values({ ...MAIL, activatedAt: ACTIVATED_AT });
-    const [loman] = await db
-      .insert(companies)
-      .values({ domain: "loman.example", name: "Loman" })
-      .returning({ id: companies.id, domain: companies.domain });
-    if (!loman) throw new Error("company not created");
-    await db.transaction((tx) =>
-      enqueueStep(tx, loman, "enrich_dns", "enrich_dns", { domain: loman.domain }, t),
-    );
-    const job = await claimOne("enrich_dns");
-
-    await withBrokenLead("loman.example", async () => {
-      const res = await job.api.complete(job.id, job.leaseToken, {
-        signals: [{ ...GOOGLE_MX, observedAt: t.toISOString() }],
-      });
-      expect(res.status).toBe(204);
-      expect(await allIssues()).toEqual([]);
-
-      await reevaluateRound(db, fromNow(1_000), { logger: silentLogger, issues: recorder });
-    });
-
-    expect(await allIssues()).toMatchObject([
-      { kind: "sweep:reevaluation", detail: { domain: "loman.example" } },
-    ]);
-  });
-
   test("an unhandled route error is recorded as http, one issue per route", async () => {
     for (const route of ["/boom/ready", "/boom/contacted"]) {
       app.get(route, () => {

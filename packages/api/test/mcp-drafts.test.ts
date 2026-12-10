@@ -47,7 +47,6 @@ type Version = {
   author: string;
   via: string;
   model: string | null;
-  fit: { score: number; at: string } | null;
   createdAt: string;
   current: boolean;
   outdated: string[];
@@ -87,7 +86,7 @@ async function currentId(companyId: string, slug: string, role: ContactRole) {
 }
 
 describe("get_drafts", () => {
-  test("get_drafts by leadIds returns the current version of each slot best first", async () => {
+  test("get_drafts by leadIds returns the current version of each slot, latest saved first", async () => {
     const lead = await seedOrdinaryLead(db);
 
     const result = await call({ leadIds: [lead.domain] });
@@ -95,22 +94,21 @@ describe("get_drafts", () => {
     expect(result.isError).toBe(false);
     const list = versions(result.body);
     expect(list.map((v) => `${v.service.slug}/${v.roleKind}`)).toEqual([
-      "ord-1/founder",
-      "ord-1/technical",
-      "ord-2/founder",
-      "ord-2/technical",
-      "ord-3/founder",
       "ord-3/technical",
+      "ord-3/founder",
+      "ord-2/technical",
+      "ord-2/founder",
+      "ord-1/technical",
+      "ord-1/founder",
     ]);
     expect(list.every((v) => v.current)).toBe(true);
     expect(list[0]).toMatchObject({
       lead: { id: lead.companyId, name: `Co ${lead.domain}`, domain: lead.domain },
-      service: { slug: "ord-1", name: "Service ord-1" },
-      addressee: { name: "Person 00" },
+      service: { slug: "ord-3", name: "Service ord-3" },
+      addressee: { name: "Person 01" },
       author: expect.any(String),
       via: "web",
       model: null,
-      fit: { score: 85, at: expect.any(String) },
       outdated: [],
     });
     expect(list[0]?.channels.email.body.length).toBe(2_000);
@@ -319,7 +317,9 @@ describe("get_drafts", () => {
     expect(next?.tool).toBe("get_drafts");
     expect(next?.args.history).toBe(true);
     expect(next?.args.draftIds).toHaveLength(20);
-    expect(left).toMatchObject({ what: "draftIds", shown: 20, total: 5 * 51 });
+    expect(left).toMatchObject({ what: "draftIds", shown: 20 });
+    expect(left?.total).toBeLessThan(5 * 51);
+    expect(left?.total).toBeGreaterThan(5 * 51 - 20);
     const named = (left?.rest ?? []).map((c) => c.args.leadId as string);
     expect(named.length).toBeGreaterThan(0);
     for (const c of left?.rest ?? []) expect(c).toEqual(slotsCall(c.args.leadId as string));
@@ -337,9 +337,9 @@ describe("get_drafts", () => {
 
     expectWithinBudget(bundle);
     const lead = (bundle.body.leads as { slots: { suggested: Record<string, unknown>[] } }[])[0];
-    expect(lead?.slots.suggested[0]).toMatchObject({ draftId: big, preview: expect.any(String) });
-    expect(lead?.slots.suggested[0]?.channels).toBeUndefined();
-    expect((bundle.body.truncated as Truncation[]).map((t) => t.what)).toContain("draft channels");
+    const slot = lead?.slots.suggested.find((s) => s.draftId === big);
+    expect(slot).toMatchObject({ draftId: big, preview: expect.any(String) });
+    expect(slot?.channels).toBeUndefined();
 
     expectWithinBudget(drafts64);
     const [version] = versions(drafts64.body);

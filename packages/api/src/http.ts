@@ -43,18 +43,6 @@ export const invalidRequestResponse = {
   content: { "application/json": { schema: InvalidRequestSchema } },
 };
 
-export const InvalidRuleSchema = z.object({
-  error: z.literal("invalid_rule"),
-  issues: z.array(
-    z.object({ path: z.array(z.union([z.string(), z.number()])), message: z.string() }),
-  ),
-});
-
-export const invalidRuleResponse = {
-  description: "Request failed validation or a rule failed the expression checker",
-  content: { "application/json": { schema: z.union([InvalidRequestSchema, InvalidRuleSchema]) } },
-};
-
 /** An OpenAPIHono router that answers validation failures with 400 `invalid_request`. */
 export function newRouter<E extends Env = Env>() {
   return new OpenAPIHono<E>({

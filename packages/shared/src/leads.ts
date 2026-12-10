@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CompanyFactsSchema, RegionSchema, TeamSizeBandSchema } from "./facts";
+import { RegionSchema, TeamSizeBandSchema } from "./facts";
 import { FitResearchSchema, FitTriggerSchema } from "./fit-snapshot";
 import { FitIndustrySchema, RatingLevelSchema } from "./fits";
 import { KeywordOriginSchema } from "./industries";
@@ -7,16 +7,12 @@ import { LeadStatusSchema, LifecycleSegmentSchema, VerdictSchema } from "./lifec
 import { numberBetween } from "./numbers";
 import { pageSchema } from "./pagination";
 import { BriefSourceSchema } from "./research";
-import { ServiceSlugSchema } from "./services";
 import { EnrichStepSchema, PageKindSchema, SignalSchema } from "./signals";
 import { TRAITS } from "./traits";
 import { CompanyDetailSchema } from "./views";
 
 export const StatusReasonSchema = VerdictSchema.nullable();
 export type StatusReason = z.infer<typeof StatusReasonSchema>;
-
-/** The service a lead ranks by, with its fit score. */
-const TopServiceSchema = z.object({ slug: z.string(), name: z.string(), fitScore: z.number() });
 
 export const FactorSchema = z.object({
   name: z.enum(["fit", "priority", "source", "freshness", "region", "team_size", "rule"]),
@@ -279,9 +275,7 @@ export type LeadIndustry = z.infer<typeof LeadIndustrySchema>;
 
 export const LeadDetailSchema = z.object({
   company: CompanyDetailSchema,
-  facts: CompanyFactsSchema,
   status: LeadStatusSchema,
-  statusReason: StatusReasonSchema,
   statusAt: z.iso.datetime(),
   prospect: z.boolean(),
   userActed: z.boolean(),
@@ -289,19 +283,6 @@ export const LeadDetailSchema = z.object({
   probablyColdDays: z.number().int(),
   lifecycle: z.array(LifecycleSegmentSchema),
   pitched: z.array(z.object({ slug: z.string().nullable(), name: z.string() })),
-  score: z.number().nullable(),
-  topService: TopServiceSchema.nullable(),
-  breakdown: z.array(FactorSchema),
-  qualifyCutoff: z.number(),
-  industries: z.array(LeadIndustrySchema),
-  fits: z.array(LeadFitSchema),
-  research: LeadResearchViewSchema,
-  evaluations: z.array(ServiceEvaluationViewSchema),
-  flagCounts: z.record(z.string(), z.number().int()),
-  activeFitJobs: z.array(z.string()),
-  evaluationPending: z.boolean(),
-  /** When a failed re-evaluation is next tried; null unless one is waiting out its backoff. */
-  evaluationRetryAt: z.iso.datetime().nullable(),
 });
 export type LeadDetail = z.infer<typeof LeadDetailSchema>;
 
@@ -326,16 +307,12 @@ export type FlagCounts = z.infer<typeof FlagCountsSchema>;
 
 export const LeadSettingsSchema = z.object({
   probablyColdDays: numberBetween(1, 365, { whole: true }).default(21),
-  postSearch: z.boolean().default(false),
-  postRetentionDays: numberBetween(30, 3650, { whole: true }).default(365),
 });
 export type LeadSettings = z.infer<typeof LeadSettingsSchema>;
 
 /** A change to the lead settings: the keys present replace the stored ones. */
 export const LeadSettingsPatchSchema = z.object({
   probablyColdDays: numberBetween(1, 365, { whole: true }).optional(),
-  postSearch: z.boolean().optional(),
-  postRetentionDays: numberBetween(30, 3650, { whole: true }).optional(),
 });
 export type LeadSettingsPatch = z.infer<typeof LeadSettingsPatchSchema>;
 
@@ -344,17 +321,10 @@ export const LeadCardSchema = z.object({
   name: z.string(),
   domain: z.string(),
   status: LeadStatusSchema,
-  statusReason: StatusReasonSchema,
   statusAt: z.iso.datetime(),
   lastActivityAt: z.iso.datetime(),
   prospect: z.boolean(),
   probablyCold: z.boolean(),
-  score: z.number().nullable(),
-  topService: TopServiceSchema.nullable(),
-  breakdown: z.array(FactorSchema),
-  why: WhySchema.nullable(),
-  /** The best current fit was made while research was waiting, failed or skipped. */
-  notResearched: z.boolean(),
   pitched: z.array(z.string()),
   firstSource: z.string().nullable(),
   otherSources: z.number().int().min(0),
@@ -371,7 +341,7 @@ export type LeadCard = z.infer<typeof LeadCardSchema>;
 export const LeadCardPageSchema = pageSchema(LeadCardSchema);
 export type LeadCardPage = z.infer<typeof LeadCardPageSchema>;
 
-/** The most services or sources the Ready filter takes. */
+/** The most sources the Ready filter takes. */
 export const READY_FILTER_MAX = 50;
 
 /** A source id in the Ready filter. */
@@ -386,10 +356,6 @@ export const ReadyQuerySchema = z.object({
     (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
     z.string().trim().optional(),
   ),
-  services: commaList
-    .pipe(z.array(ServiceSlugSchema).max(READY_FILTER_MAX))
-    .transform(orNone)
-    .optional(),
   sources: commaList
     .pipe(z.array(SourceIdSchema).max(READY_FILTER_MAX))
     .transform(orNone)
@@ -401,12 +367,11 @@ export type ReadyQuery = z.infer<typeof ReadyQuerySchema>;
 export function readyQueryParams(query: ReadyQuery): Record<string, string> {
   return {
     ...(query.q && { q: query.q }),
-    ...(query.services?.length && { services: query.services.join(",") }),
     ...(query.sources?.length && { sources: query.sources.join(",") }),
   };
 }
 
-export const OlderIncludeSchema = z.enum(["rejections", "disqualified", "fitting"]);
+export const OlderIncludeSchema = z.enum(["disqualified", "fitting"]);
 export type OlderInclude = z.infer<typeof OlderIncludeSchema>;
 
 const count = z.number().int();
@@ -419,7 +384,6 @@ export const LeadSummarySchema = z.object({
   inTalks: count,
   older: count,
   fitting: count,
-  rejections: z.object({ below_cutoff: count, llm_disqualified: count, no_service_passes: count }),
   disqualified: count,
   hidden: count,
 });

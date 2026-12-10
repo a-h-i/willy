@@ -6,19 +6,16 @@ import {
   type LeadStatus,
   type LeadSummary,
   type OlderInclude,
-  type Verdict,
 } from "@willy/shared";
-import { and, asc, desc, eq, inArray, isNull, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, or, type SQL, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   companies,
   companySources,
-  fits,
   leadEntries,
   leads,
   leadTransitionServices,
   leadTransitions,
-  services,
   sources,
   users,
 } from "../db/schema";
@@ -26,7 +23,8 @@ import type { DbOrTx } from "../jobs/queue";
 import { cursorDatetime, decodeCursor, takePage } from "../pagination";
 import { getLeadSettings } from "../settings/repo";
 import { isProspect } from "./prospect";
-import { DAY_MS } from "./rank";
+
+const DAY_MS = 86_400_000;
 
 export interface ListQuery {
   q?: string;
@@ -34,9 +32,8 @@ export interface ListQuery {
   limit: number;
 }
 
-/** What narrows the ready leads: slugs one of which is the top service, ids one of which is a source of the company. */
+/** What narrows the ready leads: ids one of which is a source of the company. */
 export interface ReadyFilter {
-  services?: string[] | undefined;
   sources?: string[] | undefined;
 }
 
@@ -60,7 +57,6 @@ const CONTACTED = "leads.contacted";
 const IN_TALKS = "leads.in_talks";
 const OLDER = "leads.older";
 
-const ReadyShape = z.tuple([z.number(), z.uuid()]);
 const TimedShape = z.tuple([cursorDatetime, z.uuid()]);
 const InTalksShape = z.tuple([z.number().int().min(0).max(1), cursorDatetime, z.uuid()]);
 
@@ -73,7 +69,6 @@ function matches(q: string | undefined): SQL | undefined {
     OR EXISTS (SELECT 1 FROM ${leadEntries} e WHERE e.company_id = ${leads.companyId} AND e.text ILIKE ${pattern} ESCAPE '\\'))`;
 }
 
-const readyScore = sql`coalesce(${leads.score}, -1)`;
 const talking = sql`(${leads.status} = 'talking')::int`;
 
 /** The newest entry with text: its first 280 characters, author and time. */
@@ -119,18 +114,10 @@ async function selectCards(
       name: companies.name,
       domain: companies.domain,
       status: leads.status,
-      statusReason: leads.statusReason,
       statusAt: leads.statusAt,
       lastActivity: lastActivitySql,
       prospect: sql<boolean>`${isProspect}`,
       probablyCold: probablyColdSql(probablyColdDays, now),
-      score: leads.score,
-      topSlug: services.slug,
-      topName: services.name,
-      fitScore: fits.score,
-      breakdown: leads.breakdown,
-      why: leads.why,
-      notResearched: sql<boolean>`coalesce(${fits.snapshot}->'research'->>'state' in ('waiting', 'failed', 'skipped'), false)`,
       pitched: pitchedNames,
       latestEntry,
       firstSource,
@@ -138,15 +125,6 @@ async function selectCards(
     })
     .from(leads)
     .innerJoin(companies, eq(companies.id, leads.companyId))
-    .leftJoin(services, eq(services.id, leads.topServiceId))
-    .leftJoin(
-      fits,
-      and(
-        eq(fits.companyId, leads.companyId),
-        eq(fits.serviceId, leads.topServiceId),
-        isNull(fits.supersededAt),
-      ),
-    )
     .where(q.where)
     .orderBy(...q.order);
   const rows = await (q.limit === undefined ? query : query.limit(q.limit));
@@ -155,19 +133,10 @@ async function selectCards(
     name: r.name,
     domain: r.domain,
     status: r.status,
-    statusReason: r.statusReason,
     statusAt: r.statusAt.toISOString(),
     lastActivityAt: r.lastActivity.toISOString(),
     prospect: r.prospect,
     probablyCold: r.probablyCold,
-    score: r.score,
-    topService:
-      r.topSlug !== null && r.topName !== null && r.fitScore !== null
-        ? { slug: r.topSlug, name: r.topName, fitScore: r.fitScore }
-        : null,
-    breakdown: r.breakdown,
-    why: r.why,
-    notResearched: r.notResearched,
     pitched: r.pitched,
     latestEntry: r.latestEntry,
     firstSource: r.firstSource,
@@ -217,18 +186,14 @@ const afterStatusAt = (kind: string) => (cursor: string) => {
 };
 
 const readyMatches = (f: ReadyFilter): SQL | undefined =>
-  and(
-    f.services ? inArray(services.slug, f.services) : undefined,
-    f.sources
-      ? sql`exists (select 1 from ${companySources} cs where cs.company_id = ${leads.companyId} and ${inArray(sql`cs.source_id`, f.sources)})`
-      : undefined,
-  );
+  f.sources
+    ? sql`exists (select 1 from ${companySources} cs where cs.company_id = ${leads.companyId} and ${inArray(sql`cs.source_id`, f.sources)})`
+    : undefined;
 
 const readyWhere = (f: ReadyFilter): SQL | undefined =>
   and(eq(leads.status, "ready"), readyMatches(f));
-const readyOrder = [desc(readyScore), desc(leads.companyId)];
 
-/** Ready leads, highest score first; a lead without a score sorts last; `services` and `sources` keep the matching ones. */
+/** Ready leads, the newest status change first; `sources` keeps the matching ones. */
 export function listReady(
   db: DbOrTx,
   q: ListQuery & ReadyFilter,
@@ -238,11 +203,8 @@ export function listReady(
     kind: READY,
     board: "ready",
     filter: readyWhere(q),
-    after: (cursor) => {
-      const [score, id] = decodeCursor(READY, cursor, ReadyShape);
-      return sql`(${readyScore}, ${leads.companyId}) < (${score}::float8, ${id}::uuid)`;
-    },
-    order: readyOrder,
+    after: afterStatusAt(READY),
+    order: byStatusAt,
   });
 }
 
@@ -252,7 +214,7 @@ export function readyCards(
   q: { q?: string } & ReadyFilter,
   now: Date,
 ): Promise<LeadCard[]> {
-  return selectCards(db, now, { where: and(readyWhere(q), matches(q.q)), order: readyOrder });
+  return selectCards(db, now, { where: and(readyWhere(q), matches(q.q)), order: byStatusAt });
 }
 
 /** Contacted leads, the newest status change first. */
@@ -280,19 +242,15 @@ export function listInTalks(db: DbOrTx, q: ListQuery, now: Date): Promise<LeadCa
   });
 }
 
-const newWithoutVerdict = and(eq(leads.status, "new"), isNull(leads.statusReason));
-const newWithVerdict = and(eq(leads.status, "new"), sql`${leads.statusReason} is not null`);
-
-/** Closed leads, plus the rejections, disqualified or fitting leads asked for, the newest first. */
+/** Closed leads, plus the disqualified or new leads asked for, the newest first. */
 export function listOlder(
   db: DbOrTx,
   q: ListQuery & { include: OlderInclude[] },
   now: Date,
 ): Promise<LeadCardPage> {
   const parts = [inArray(leads.status, CLOSED_BY_DEFAULT)];
-  if (q.include.includes("rejections")) parts.push(newWithVerdict as SQL);
   if (q.include.includes("disqualified")) parts.push(inArray(leads.status, DISQUALIFIED_STATUSES));
-  if (q.include.includes("fitting")) parts.push(newWithoutVerdict as SQL);
+  if (q.include.includes("fitting")) parts.push(eq(leads.status, "new"));
   return page(db, q, now, {
     kind: OLDER,
     board: "older",
@@ -302,13 +260,10 @@ export function listOlder(
   });
 }
 
-const verdictCount = (verdict: Verdict) =>
-  sql<number>`count(*) filter (where ${leads.status} = 'new' and ${leads.statusReason} = ${verdict})::int`;
-
 const statusCount = (...statuses: LeadStatus[]) =>
   sql<number>`count(*) filter (where ${inArray(leads.status, statuses)})::int`;
 
-/** The board's counts in one statement; `hidden` counts the matches of `q` that no list shows by default; `services` and `sources` narrow the ready counts. */
+/** The board's counts in one statement; `hidden` counts the matches of `q` that no list shows by default; `sources` narrows the ready counts. */
 export async function leadSummary(
   db: DbOrTx,
   q: { q?: string; since?: Date } & ReadyFilter,
@@ -328,16 +283,12 @@ export async function leadSummary(
       contacted: statusCount("contacted"),
       inTalks: statusCount("replied", "talking"),
       older: statusCount(...CLOSED_BY_DEFAULT),
-      fitting: sql<number>`count(*) filter (where ${newWithoutVerdict})::int`,
-      belowCutoff: verdictCount("below_cutoff"),
-      llmDisqualified: verdictCount("llm_disqualified"),
-      noServicePasses: verdictCount("no_service_passes"),
+      fitting: statusCount("new"),
       disqualified: statusCount(...DISQUALIFIED_STATUSES),
       hidden,
     })
     .from(leads)
     .innerJoin(companies, eq(companies.id, leads.companyId))
-    .leftJoin(services, eq(services.id, leads.topServiceId))
     .where(matches(q.q));
   const counts = row as NonNullable<typeof row>;
   return {
@@ -348,11 +299,6 @@ export async function leadSummary(
     inTalks: counts.inTalks,
     older: counts.older,
     fitting: counts.fitting,
-    rejections: {
-      below_cutoff: counts.belowCutoff,
-      llm_disqualified: counts.llmDisqualified,
-      no_service_passes: counts.noServicePasses,
-    },
     disqualified: counts.disqualified,
     hidden: counts.hidden,
   };

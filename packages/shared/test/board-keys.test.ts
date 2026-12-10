@@ -6,19 +6,13 @@ const card = (over: Partial<LeadCard>): LeadCard => ({
   name: "Loman",
   domain: "loman.example",
   status: "talking",
-  statusReason: null,
   statusAt: "2026-12-01T10:00:00.000Z",
   lastActivityAt: "2026-12-01T10:00:00.000Z",
   prospect: false,
   probablyCold: false,
-  score: null,
-  topService: null,
-  breakdown: [],
-  why: null,
   pitched: [],
   firstSource: null,
   otherSources: 0,
-  notResearched: false,
   latestEntry: null,
   ...over,
 });
@@ -44,14 +38,18 @@ describe("boardKeyOf", () => {
     ]);
   });
 
-  test("orders Ready by score, a lead without one last, ties by company id", () => {
+  test("orders Ready by the newest status change, ties by company id", () => {
+    const at = "2026-12-01T00:00:00.000Z";
     const cards = [
-      card({ name: "none", score: null }),
-      card({ name: "low", score: 10, companyId: "00000000-0000-4000-8000-000000000002" }),
-      card({ name: "high", score: 90 }),
-      card({ name: "low-first", score: 10, companyId: "00000000-0000-4000-8000-000000000003" }),
+      card({ name: "old", statusAt: at }),
+      card({ name: "new", statusAt: "2026-12-02T00:00:00.000Z" }),
+      card({
+        name: "old-later-id",
+        statusAt: at,
+        companyId: "00000000-0000-4000-8000-000000000002",
+      }),
     ];
-    expect(sorted("ready", cards)).toEqual(["high", "low-first", "low", "none"]);
+    expect(sorted("ready", cards)).toEqual(["new", "old-later-id", "old"]);
   });
 
   test("orders Contacted and Older by the newest status change", () => {

@@ -5,7 +5,6 @@ import type { Db } from "../db/client";
 import { workerSessions, workers } from "../db/schema";
 import { type DbOrTx, extendLeases, LEASE_SECONDS, type Tx } from "../jobs/queue";
 import { touch } from "../live/touch";
-import { retargetFactsSteps, retargetResearch } from "../settings/repo";
 import { liveSession, sessionOpen } from "./live";
 
 /** A session heartbeats this many times within its lifetime, which is a lease's. */
@@ -67,8 +66,6 @@ export async function openSession(
       })
       .returning({ id: workerSessions.id, expiresAt: workerSessions.expiresAt });
     if (!row) throw new Error("worker session insert returned no row");
-    await retargetFactsSteps(tx);
-    await retargetResearch(tx, now);
     touch(tx, { kind: "workers" });
     return row;
   });

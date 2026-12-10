@@ -1,15 +1,12 @@
-import type { Candidate, ManualBatchResult, ManualRefusal } from "@willy/shared";
-import type { Logger } from "@willy/shared/log";
+import type { ManualBatchResult, ManualRefusal } from "@willy/shared";
 import { checkManualEntries } from "@willy/shared/manual";
-import { eq, inArray, TransactionRollbackError } from "drizzle-orm";
-import { isBlocklisted } from "../companies/filters";
-import { startFirstPass } from "../companies/first-pass";
-import { mergeCompany, readBlocklist } from "../companies/merge";
+import { eq, inArray } from "drizzle-orm";
 import type { Db } from "../db/client";
-import { companies, sourceRuns, sources } from "../db/schema";
+import { companies, companySources, sourceRuns, sources } from "../db/schema";
 import type { Tx } from "../jobs/queue";
+import { ensureLead } from "../leads/lifecycle";
 import { touch } from "../live/touch";
-import { HIGH_PRIORITY } from "../qualify/enqueue";
+import { isBlocklisted, readBlocklist } from "./blocklist";
 
 type ManualIssue = ManualRefusal["issues"][number];
 
@@ -20,15 +17,6 @@ export type ManualAddResult =
 type Refused = "missing" | "not_manual";
 
 const BLOCKLISTED_MESSAGE = "On your domain blocklist.";
-
-const manualCandidate = (domain: string): Candidate => ({
-  name: domain,
-  url: null,
-  domain,
-  sourceUrl: `https://${domain}`,
-  facts: {},
-  tenders: [],
-});
 
 /** The refusal for each of these domains that is already a company, naming the source that first found it and when. */
 async function knownIssues(tx: Tx, domains: string[]): Promise<Map<string, ManualIssue>> {
@@ -55,33 +43,29 @@ async function knownIssues(tx: Tx, domains: string[]): Promise<Map<string, Manua
   );
 }
 
-/** Merges the domain as a new company in a savepoint; null, with the savepoint rolled back, when another writer inserted it first. */
+/** Inserts the domain as a new company of the run with its source link and lead; null when the company already exists. */
 async function insertCompany(
   tx: Tx,
   run: { id: string; sourceId: string },
   domain: string,
   now: Date,
-  logger: Logger,
-  enrichPriority: number,
 ): Promise<string | null> {
-  try {
-    return await tx.transaction(async (sp) => {
-      const company = await mergeCompany(
-        sp,
-        run,
-        { candidate: manualCandidate(domain), domain },
-        false,
-        now,
-        logger,
-        { enrichPriority },
-      );
-      if (!company.inserted) sp.rollback();
-      return company.id;
-    });
-  } catch (err) {
-    if (err instanceof TransactionRollbackError) return null;
-    throw err;
-  }
+  const [company] = await tx
+    .insert(companies)
+    .values({ domain, name: domain, firstSeenAt: now, lastSeenAt: now, sourceRunId: run.id })
+    .onConflictDoNothing({ target: companies.domain })
+    .returning({ id: companies.id });
+  if (!company) return null;
+  await tx.insert(companySources).values({
+    companyId: company.id,
+    sourceId: run.sourceId,
+    facts: {},
+    sourceUrl: `https://${domain}`,
+    firstSeenAt: now,
+    seenAt: now,
+  });
+  await ensureLead(tx, company.id, now);
+  return company.id;
 }
 
 /** Runs `add` in a transaction holding the Manual source's row lock; refuses a missing or non-manual source. */
@@ -102,22 +86,20 @@ async function withManualSource<T>(
   });
 }
 
-/** Adds each distinct domain as its own Manual run, refusing blocklisted and known ones; a first pass raises the company's jobs to Re-qualify's priority. */
+/** Adds each distinct domain as its own Manual run, refusing blocklisted and known ones. */
 async function addDomains(
   tx: Tx,
   sourceId: string,
   domains: string[],
   userId: string,
   now: Date,
-  logger: Logger,
-  firstPass: boolean,
 ): Promise<Map<string, ManualAddResult>> {
   const outcomes = new Map<string, ManualAddResult>();
   if (domains.length === 0) return outcomes;
   const blocklist = await readBlocklist(tx);
   const refusals = new Map<string, ManualIssue>();
   for (const domain of domains) {
-    if (isBlocklisted(manualCandidate(domain), blocklist)) {
+    if (isBlocklisted(domain, blocklist)) {
       refusals.set(domain, { path: ["domain"], code: "blocklisted", message: BLOCKLISTED_MESSAGE });
     }
   }
@@ -156,15 +138,7 @@ async function addDomains(
       outcomes.set(domain, { added: false, runId, issue: refused });
       continue;
     }
-    const priority = firstPass ? HIGH_PRIORITY : 0;
-    const companyId = await insertCompany(
-      tx,
-      { id: runId, sourceId },
-      domain,
-      now,
-      logger,
-      priority,
-    );
+    const companyId = await insertCompany(tx, { id: runId, sourceId }, domain, now);
     if (!companyId) {
       const raced = (await knownIssues(tx, [domain])).get(domain);
       if (!raced) throw new Error("company vanished after a conflicting insert");
@@ -175,7 +149,6 @@ async function addDomains(
       outcomes.set(domain, { added: false, runId, issue: raced });
       continue;
     }
-    if (firstPass) await startFirstPass(tx, companyId, now);
     created.push(runId);
     outcomes.set(domain, { added: true, runId, companyId });
   }
@@ -186,37 +159,33 @@ async function addDomains(
   return outcomes;
 }
 
-/** Adds one company by its registrable domain to the Manual source, recording the add as a run; refuses a blocklisted or known domain. Its first pass runs at Re-qualify's priority. */
+/** Adds one company by its registrable domain to the Manual source, recording the add as a run; refuses a blocklisted or known domain. */
 export async function addManualCompany(
   db: Db,
   sourceId: string,
   domain: string,
   userId: string,
   now: Date,
-  logger: Logger,
 ): Promise<ManualAddResult | Refused> {
   return withManualSource(db, sourceId, async (tx) => {
-    const outcome = (await addDomains(tx, sourceId, [domain], userId, now, logger, true)).get(
-      domain,
-    );
+    const outcome = (await addDomains(tx, sourceId, [domain], userId, now)).get(domain);
     if (!outcome) throw new Error("manual add gave no outcome");
     return outcome;
   });
 }
 
-/** Adds a batch of typed domains or URLs to the Manual source, each checked like a single add, at a newly found company's priority; reports every distinct entry. */
+/** Adds a batch of typed domains or URLs to the Manual source, each checked like a single add; reports every distinct entry. */
 export async function addManualBatch(
   db: Db,
   sourceId: string,
   entries: string[],
   userId: string,
   now: Date,
-  logger: Logger,
 ): Promise<ManualBatchResult | Refused> {
   const checked = checkManualEntries(entries);
   const domains = checked.entries.flatMap((e) => ("domain" in e ? [e.domain] : []));
   return withManualSource(db, sourceId, async (tx) => {
-    const outcomes = await addDomains(tx, sourceId, domains, userId, now, logger, false);
+    const outcomes = await addDomains(tx, sourceId, domains, userId, now);
     const results = checked.entries.map((entry) => {
       if (!("domain" in entry)) {
         return {

@@ -1,10 +1,4 @@
-import {
-  DEFAULT_FILTERS,
-  type LeadStatus,
-  type Signal,
-  signalKey,
-  type TransitionActor,
-} from "@willy/shared";
+import { DEFAULT_FILTERS, type LeadStatus, type TransitionActor } from "@willy/shared";
 import { and, eq, sql } from "drizzle-orm";
 import {
   companies,
@@ -13,8 +7,6 @@ import {
   leadTransitionServices,
   leadTransitions,
   services,
-  signalFirstSeen,
-  signals,
   sources,
 } from "../src/db/schema";
 import type { DbOrTx } from "../src/jobs/queue";
@@ -112,40 +104,4 @@ export async function move(
     where l.company_id = ${companyId}
   `);
   return row.id;
-}
-
-/** A signal's type and value, checked against its type. */
-export type SeedSignal = Signal extends infer S
-  ? S extends Signal
-    ? Pick<S, "type" | "value">
-    : never
-  : never;
-
-let signalSeq = 0;
-
-/** Inserts a live signal of the company keyed by `signalKey`, and its key's first sighting at `firstSeenAt`; returns the key. */
-export async function seedSignal(
-  db: DbOrTx,
-  companyId: string,
-  signal: SeedSignal,
-  firstSeenAt: Date,
-): Promise<string> {
-  const url = `https://signal-${++signalSeq}.example/`;
-  const key = signalKey({ ...signal, url } as Pick<Signal, "type" | "value" | "url">);
-  await db.insert(signals).values({
-    companyId,
-    step: "dns",
-    type: signal.type,
-    value: signal.value,
-    url,
-    strength: "medium",
-    key,
-  });
-  await seedFirstSeen(db, companyId, key, firstSeenAt);
-  return key;
-}
-
-/** Records the company's first sighting of `key` at `at`, with no live signal. */
-export async function seedFirstSeen(db: DbOrTx, companyId: string, key: string, at: Date) {
-  await db.insert(signalFirstSeen).values({ companyId, key, firstSeenAt: at });
 }

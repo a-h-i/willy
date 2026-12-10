@@ -1,39 +1,18 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import {
-  type Rule,
-  type Service,
-  type Signal,
-  signalKey,
-  type Transition,
-  TransitionRequestSchema,
-} from "@willy/shared";
-import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
+import { type Transition, TransitionRequestSchema } from "@willy/shared";
+import { asc, desc, eq, sql } from "drizzle-orm";
 import type { z } from "zod";
 import type { Db } from "../src/db/client";
-import {
-  companies,
-  feedbackEvents,
-  fits,
-  jobs,
-  leads,
-  leadTransitions,
-  services,
-  signalFirstSeen,
-  signals,
-} from "../src/db/schema";
-import { requalifyLead } from "../src/leads/actions";
+import { companies, leads, leadTransitions, services } from "../src/db/schema";
 import {
   DoNotContactPermanentError,
   NoChangeError,
   StatusConflictError,
   UnknownServiceError,
 } from "../src/leads/errors";
-import { transitionLead } from "../src/leads/lifecycle";
-import { refreshLead } from "../src/leads/refresh";
-import { sweepSettledFits } from "../src/qualify/sweep";
-import { evaluateCompany } from "../src/rules/evaluate";
-import { factsDone } from "./facts-done";
-import { ACTIVATED_AT, heldTransaction, insertFit, lockWaits, testApp } from "./helpers";
+import { ensureLead, transitionLead } from "../src/leads/lifecycle";
+import { getLead } from "../src/leads/read";
+import { ACTIVATED_AT, heldTransaction, lockWaits, testApp } from "./helpers";
 
 type Setup = Awaited<ReturnType<typeof testApp>>;
 type App = Setup["app"];
@@ -46,89 +25,21 @@ const t = new Date("2026-12-01T10:00:00.250Z");
 const MINUTE = 60_000;
 const at = (minutes: number) => new Date(t.getTime() + minutes * MINUTE);
 
-const MX_GOOGLE: Rule = {
-  id: "mx-google",
-  label: "Uses Google mail",
-  kind: "signal",
-  filter: 's.type == "mx_provider" && s.value.provider == "Google"',
-  test: { op: "exists" },
-  effect: { points: 30 },
-};
-
-const MX: Signal = {
-  step: "dns",
-  type: "mx_provider",
-  value: { provider: "Google" },
-  url: "https://loman.example",
-  strength: "medium",
-  evidence: "MX 1 aspmx.l.google.example",
-  observedAt: new Date(t.getTime() - 24 * 60 * MINUTE).toISOString(),
-};
-const MX_KEY = signalKey(MX);
-
 async function createService(slug: string, name: string) {
-  const input: Service = {
-    slug,
-    name,
-    pitch: "",
-    priceNotes: "",
-    targetSignals: [],
-    disqualifiers: [],
-    priorityWeight: 1,
-    active: true,
-    rules: [MX_GOOGLE],
-    llmThreshold: 25,
-  };
   const [row] = await db
     .insert(services)
-    .values({ ...input, activatedAt: ACTIVATED_AT })
+    .values({ slug, name, pitch: "", active: true, activatedAt: ACTIVATED_AT })
     .returning({ id: services.id });
   if (!row) throw new Error("service not created");
   return row.id;
 }
 
-/** A company with a Google mail signal whose rules were evaluated at `t`, so it has a lead in new. */
+/** A company with its lead in new since `t`. */
 async function company(domain: string) {
   const [row] = await db.insert(companies).values({ domain, name: domain }).returning();
   if (!row) throw new Error("company not created");
-  await factsDone(db, row.id, t);
-  await db.insert(signals).values({
-    companyId: row.id,
-    step: MX.step,
-    type: MX.type,
-    value: MX.value,
-    url: MX.url,
-    strength: MX.strength,
-    evidence: MX.evidence ?? null,
-    observedAt: new Date(MX.observedAt),
-    key: MX_KEY,
-  });
-  await db
-    .insert(signalFirstSeen)
-    .values({ companyId: row.id, key: MX_KEY, firstSeenAt: new Date(MX.observedAt) });
-  await db.transaction((tx) => evaluateCompany(tx, row.id, t));
+  await db.transaction((tx) => ensureLead(tx, row.id, t));
   return row.id;
-}
-
-/** Replaces the company's current fit with one of the given score and refreshes the lead at `now`. */
-async function fitted(companyId: string, serviceId: string, score: number, now: Date) {
-  await db
-    .update(fits)
-    .set({ supersededAt: now })
-    .where(and(eq(fits.companyId, companyId), isNull(fits.supersededAt)));
-  await insertFit(db, {
-    companyId,
-    serviceId,
-    score,
-    rationale: [{ text: "Mail runs on Google.", citationKeys: [MX_KEY] }],
-    disqualifiers: [],
-    citations: [],
-    ruleScore: 30,
-    model: "qwen3:32b",
-    promptVersion: "qualify-v2",
-    createdAt: now,
-  });
-  await db.transaction((tx) => refreshLead(tx, companyId, now));
 }
 
 const move = (
@@ -152,29 +63,21 @@ const moves = async (companyId: string) =>
       .orderBy(asc(leadTransitions.at), sql`${leadTransitions.fromStatus} IS NOT NULL`)
   ).map((h) => [h.fromStatus, h.toStatus, h.actor]);
 
-const eventsOf = (companyId: string) =>
-  db
-    .select()
-    .from(feedbackEvents)
-    .where(eq(feedbackEvents.companyId, companyId))
-    .orderBy(asc(feedbackEvents.createdAt));
-
 beforeEach(async () => {
   ({ app, db, user: linda, signIn } = await testApp({ now: () => at(1) }));
 });
 
 describe("user moves", () => {
-  test("a user move sets the status, stamps user_acted_at once, and writes a history row by user and a feedback event naming the state it left", async () => {
-    const mail = await createService("mail", "Mail review");
+  test("a user move sets the status, stamps user_acted_at once, and writes a history row by user", async () => {
+    await createService("mail", "Mail review");
     const loman = await company("loman.example");
-    await fitted(loman, mail, 80, t);
 
     const row = await move(loman, { to: "contacted", services: ["mail"], reason: "first call" });
     await move(loman, { to: "replied" }, at(2));
 
     expect(row).toEqual({
       id: expect.any(String),
-      from: "ready",
+      from: "new",
       to: "contacted",
       actor: "user",
       reason: "first call",
@@ -187,24 +90,15 @@ describe("user moves", () => {
     expect(await leadOf(loman)).toEqual(
       expect.objectContaining({
         status: "replied",
-        statusReason: null,
         statusAt: at(2),
         userActedAt: at(1),
       }),
     );
     expect(await moves(loman)).toEqual([
       [null, "new", "willy"],
-      ["new", "ready", "willy"],
-      ["ready", "contacted", "user"],
+      ["new", "contacted", "user"],
       ["contacted", "replied", "user"],
     ]);
-    const events = await eventsOf(loman);
-    expect(events.map((e) => [e.kind, e.reason])).toEqual([
-      ["contacted", "first call"],
-      ["replied", null],
-    ]);
-    expect(events[0]?.context).toMatchObject({ from: "ready", status: "ready", score: 80 });
-    expect(events[1]?.context).toMatchObject({ from: "contacted", status: "contacted" });
   });
 
   test("contacted with two services records both names; an unknown slug is refused and nothing is written", async () => {
@@ -224,7 +118,6 @@ describe("user moves", () => {
     );
     expect(await leadOf(wagner)).toMatchObject({ status: "new", userActedAt: null });
     expect(await moves(wagner)).toEqual([[null, "new", "willy"]]);
-    expect(await eventsOf(wagner)).toEqual([]);
   });
 
   test("any move is allowed: talking → contacted, won → talking, disqualified → ready", async () => {
@@ -263,7 +156,6 @@ describe("user moves", () => {
       expect.objectContaining({ status: "do_not_contact", statusAt: at(1) }),
     );
     expect(await moves(loman)).toHaveLength(2);
-    expect((await eventsOf(loman)).map((e) => e.kind)).toEqual(["do_not_contact"]);
   });
 
   test("moving to the current state is refused; contacted again with services writes one re-pitch row and moves status_at", async () => {
@@ -312,32 +204,19 @@ describe("user moves", () => {
     );
   });
 
-  test("a move expecting ready lands on a prospect in new, whoever moved it last, and on a lead reset by a move back to ready; expecting new on a lead once contacted is a conflict", async () => {
-    const mail = await createService("mail", "Mail review");
+  test("a move expecting new on a lead in ready, or ready on a lead in new, is a status conflict", async () => {
     const loman = await company("loman.example");
-    await fitted(loman, mail, 80, t);
-    await fitted(loman, mail, 40, at(1));
     const wagner = await company("wagner.example");
     await move(wagner, { to: "ready" }, at(1));
-    const biff = await company("biff.example");
-    await move(biff, { to: "contacted", services: ["mail"] }, at(1));
-    const happy = await company("happy.example");
-    await move(happy, { to: "contacted", services: ["mail"] }, at(1));
-    await move(happy, { to: "ready" }, at(2));
 
-    await move(loman, { to: "disqualified", expectedFrom: "ready" }, at(2));
-    await move(wagner, { to: "disqualified", expectedFrom: "new" }, at(2));
     await expect(
-      move(biff, { to: "disqualified", expectedFrom: "new" }, at(2)),
-    ).rejects.toMatchObject({ current: "contacted" });
-    await move(happy, { to: "disqualified", expectedFrom: "new" }, at(3));
-
-    expect(await leadOf(loman)).toEqual(
-      expect.objectContaining({ status: "disqualified", statusAt: at(2) }),
-    );
-    expect(await leadOf(wagner)).toEqual(
-      expect.objectContaining({ status: "disqualified", statusAt: at(2) }),
-    );
+      move(loman, { to: "disqualified", expectedFrom: "ready" }, at(2)),
+    ).rejects.toMatchObject({ current: "new" });
+    await expect(
+      move(wagner, { to: "disqualified", expectedFrom: "new" }, at(2)),
+    ).rejects.toMatchObject({ current: "ready" });
+    expect(await leadOf(loman)).toMatchObject({ status: "new" });
+    expect(await leadOf(wagner)).toMatchObject({ status: "ready", statusAt: at(1) });
   });
 
   test("two moves of one lead at once: one lands, the other is a status conflict", async () => {
@@ -365,81 +244,42 @@ describe("user moves", () => {
     expect(refused[0]).toMatchObject({ current: (landed[0] as Transition).to });
     expect(await moves(loman)).toHaveLength(3);
   });
+});
 
-  test("after a user move a new fit leaves the status alone and writes no history row", async () => {
-    const mail = await createService("mail", "Mail review");
+describe("a user move back to ready", () => {
+  test("from contacted is a reset: a prospect in ready with a user transition marked reset", async () => {
+    await createService("mail", "Mail review");
     const loman = await company("loman.example");
     await move(loman, { to: "contacted", services: ["mail"] }, at(1));
 
-    await fitted(loman, mail, 80, at(2));
+    const row = await move(loman, { to: "ready" }, at(2));
 
-    expect(await leadOf(loman)).toEqual(
-      expect.objectContaining({ status: "contacted", statusAt: at(1), score: 80 }),
-    );
-    expect(await moves(loman)).toHaveLength(2);
+    expect(row).toMatchObject({ from: "contacted", to: "ready", reset: true });
+    expect(await leadOf(loman)).toMatchObject({ status: "ready", statusAt: at(2) });
+    expect((await getLead(db, loman, at(2)))?.prospect).toBe(true);
   });
 
-  test("a refresh waiting on a user's move sees that the user acted", async () => {
-    const mail = await createService("mail", "Mail review");
-    const loman = await company("loman.example");
-    await fitted(loman, mail, 80, t);
-    const holder = await heldTransaction(db, (tx) =>
-      tx.select().from(companies).where(eq(companies.id, loman)).for("update"),
-    );
-
-    const moving = move(loman, { to: "disqualified" }, at(1));
-    await lockWaits(db, 1);
-    const refreshing = db.transaction(async (tx) => {
-      await tx.select().from(companies).where(eq(companies.id, loman)).for("update");
-      await refreshLead(tx, loman, at(2));
-    });
-    await lockWaits(db, 2);
-    holder.release();
-    await Promise.all([holder.done, moving, refreshing]);
-
-    expect(await leadOf(loman)).toEqual(
-      expect.objectContaining({ status: "disqualified", rankedAt: at(2) }),
-    );
-    expect(await moves(loman)).toEqual([
-      [null, "new", "willy"],
-      ["new", "ready", "willy"],
-      ["ready", "disqualified", "user"],
-    ]);
-  });
-
-  test("after a user move the fit sweep queues nothing for the lead; re-qualify still queues a fit", async () => {
-    await createService("mail", "Mail review");
+  test("from disqualified, and from do not contact, is a reset", async () => {
     const loman = await company("loman.example");
     const wagner = await company("wagner.example");
     await move(loman, { to: "disqualified" }, at(1));
+    await move(wagner, { to: "do_not_contact" }, at(1));
 
-    expect(await sweepSettledFits(db, at(2))).toBe(1);
-    const queued = await db.select({ key: jobs.idempotencyKey }).from(jobs);
-    expect(queued.map((j) => j.key?.split(":")[1])).toEqual([wagner]);
-
-    expect(await requalifyLead(db, loman, undefined, at(3), linda.id)).toEqual({
-      queued: 1,
-      skipped: [],
+    expect(await move(loman, { to: "ready" }, at(2))).toMatchObject({ reset: true });
+    expect(await move(wagner, { to: "ready" }, at(2))).toMatchObject({
+      from: "do_not_contact",
+      reset: true,
     });
   });
 
-  test("a contacted lead a user dragged back to ready is reset, so willy moves it to new when its fit drops below the cutoff", async () => {
-    const mail = await createService("mail", "Mail review");
+  test("from cold never contacted is a plain move", async () => {
     const loman = await company("loman.example");
-    await fitted(loman, mail, 80, t);
-    await move(loman, { to: "contacted", services: ["mail"] }, at(1));
-    await move(loman, { to: "ready" }, at(2));
+    await move(loman, { to: "cold" }, at(1));
 
-    await fitted(loman, mail, 40, at(3));
+    const row = await move(loman, { to: "ready" }, at(2));
 
-    expect(await leadOf(loman)).toEqual(
-      expect.objectContaining({
-        status: "new",
-        statusReason: "below_cutoff",
-        statusAt: at(3),
-      }),
-    );
-    expect((await moves(loman)).at(-1)).toEqual(["ready", "new", "willy"]);
+    expect(row).toMatchObject({ from: "cold", to: "ready", reset: false });
+    expect((await getLead(db, loman, at(2)))?.prospect).toBe(true);
   });
 });
 
@@ -519,9 +359,8 @@ describe("transition route", () => {
   };
 
   test("a user's move records who made it and the history names them", async () => {
-    const mail = await createService("mail", "Mail review");
+    await createService("mail", "Mail review");
     const loman = await company("loman.example");
-    await fitted(loman, mail, 80, at(0.5));
 
     const created = await post(loman, { to: "contacted", services: ["mail"] });
     const repitch = await post(loman, { to: "contacted", services: ["mail"] });
@@ -531,7 +370,6 @@ describe("transition route", () => {
     expect(await history(loman)).toEqual([
       ["contacted", "user", "Linda Loman"],
       ["contacted", "user", "Linda Loman"],
-      ["ready", "willy", null],
       ["new", "willy", null],
     ]);
     const [latest] = await db
@@ -541,24 +379,6 @@ describe("transition route", () => {
       .orderBy(desc(leadTransitions.at))
       .limit(1);
     expect(latest?.userId).toBe(linda.id);
-  });
-
-  test("willy's moves have no by", async () => {
-    const mail = await createService("mail", "Mail review");
-    const loman = await company("loman.example");
-    await fitted(loman, mail, 80, at(0.5));
-    await fitted(loman, mail, 10, at(1));
-
-    expect(await history(loman)).toEqual([
-      ["new", "willy", null],
-      ["ready", "willy", null],
-      ["new", "willy", null],
-    ]);
-    const rows = await db
-      .select({ userId: leadTransitions.userId })
-      .from(leadTransitions)
-      .where(eq(leadTransitions.companyId, loman));
-    expect(rows.map((r) => r.userId)).toEqual([null, null, null]);
   });
 
   test("a second user's move names the second user", async () => {

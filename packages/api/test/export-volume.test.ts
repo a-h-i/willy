@@ -28,14 +28,10 @@ test.skipIf(!process.env.WILLY_VOLUME_TEST)(
     console.log(`export build of ${snapshot.leads.length} leads: ${ms} ms, ${buffer.length} bytes`);
 
     expect(snapshot.leads).toHaveLength(LEADS);
-    const signalRows = sheets.find((s) => s.name === "Signals")?.rows.length ?? 0;
-    expect(signalRows).toBeGreaterThanOrEqual(200_000);
     const first = snapshot.leads[0];
-    expect(first?.detail.fits).toHaveLength(3);
     expect(first?.contacts.contacts).toHaveLength(4);
     expect(first?.slots.suggested.filter((s) => s.current)).toHaveLength(6);
     expect(first?.entries).toHaveLength(2);
-    expect(first?.detail.industries).toHaveLength(1);
     expect(ms).toBeLessThan(BUILD_BUDGET_MS);
   },
   300_000,
