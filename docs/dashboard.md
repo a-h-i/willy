@@ -93,10 +93,10 @@ You take it from there:
 
 ### Facts
 
-The lead page's Facts section lists what willy holds about the company, one row per kind a fit reads: the current value, where it came from (the source link, a quote, or "entered by" and the person's name), when it was seen and, for a derived fact, the kind it was taken from. A string shows as it is and any other value as JSON.
+The lead page's Facts section lists what willy holds about the company, one row per kind a fit reads: the current value, where it came from (the source link, a quote, or "entered by" and the person's name), when it was seen and, for a derived fact, the kind it was taken from. A fact none of whose sources has a value still shows as one row, with no current value, so a correction is always made on the fact itself. A string shows as it is and any other value as JSON.
 
-- **Correct** opens a form with the value as JSON, an optional source URL and an optional quote, checked as you type; Save stores it as your finding, which then stands in place of what the pipelines found. A value of `null` is refused.
-- **Flag** marks the finding shown as wrong: it drops out, the next finding of that fact takes its place if there is one, and the flagged finding stays listed under the fact with **Unflag**. A correction is withdrawn the same way.
+- **Correct** opens a form with the value as JSON, an optional source URL and an optional quote, each checked once you change it or press Save; if the fact changes while the form is open, the form starts again from the new value. Save stores it as your finding, which then stands in place of what the pipelines found. A value of `null` is refused.
+- **Flag** marks the finding shown as wrong: it drops out, the next finding of that fact takes its place if there is one, and the flagged finding stays listed under the fact with **Unflag**. A correction is withdrawn the same way. A fact that combines several findings (leaders, tender notices) says so: Flag there removes only the finding named on the row, and what the other findings contribute stays.
 
 The section follows the lead's live updates, and so does the fit card's "cites a flagged finding". The routes behind it are in [docs/pipeline.md](pipeline.md).
 

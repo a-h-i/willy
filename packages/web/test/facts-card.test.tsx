@@ -21,6 +21,7 @@ const finding = (n: number, over: Record<string, unknown> = {}) => ({
 
 const teamSize = (over: Record<string, unknown> = {}) => ({
   kind: "fact.team_size",
+  combined: false,
   current: finding(1),
   flagged: [],
   ...over,
@@ -50,6 +51,7 @@ describe("the lead's facts", () => {
         teamSize(),
         {
           kind: "fact.founded",
+          combined: false,
           current: finding(2, {
             kind: "fact.founded",
             value: 1999,
@@ -110,7 +112,7 @@ describe("the lead's facts", () => {
 
     await userEvent
       .setup()
-      .click(await facts.findByRole("button", { name: "Unflag wikidata.team_size" }));
+      .click(await facts.findByRole("button", { name: "Unflag wikidata.team_size seen 1 Dec" }));
 
     await waitFor(() => expect(facts.queryByText("No current value")?.textContent).toBeUndefined());
     expect(fake.evidence[":id"].flag.$delete.mock.calls[0]?.[0]).toEqual({
@@ -196,6 +198,69 @@ describe("the lead's facts", () => {
 
     await user.click(facts.getByRole("button", { name: "Save" }));
     expect(fake.entities[":type"][":id"].evidence.$post).not.toHaveBeenCalled();
+  });
+
+  test("a fact with no current value opens an empty form with no error until Save, which is announced and sends nothing", async () => {
+    const fake = leadWithFacts([teamSize({ current: null, flagged: [finding(1)] })]);
+    renderLead(fake);
+    const facts = await section();
+    const user = userEvent.setup();
+
+    await user.click(await facts.findByRole("button", { name: "Correct fact.team_size" }));
+    expect((facts.getByLabelText("Value (JSON)") as HTMLTextAreaElement).value).toBe("");
+    expect(facts.queryByText("must be valid JSON")?.textContent).toBeUndefined();
+
+    await user.click(facts.getByRole("button", { name: "Save" }));
+
+    expect(await facts.findByText("must be valid JSON")).toBeTruthy();
+    expect((await facts.findByRole("alert")).textContent).toContain("Fix the marked fields first.");
+    expect(fake.entities[":type"][":id"].evidence.$post).not.toHaveBeenCalled();
+  });
+
+  test("an open Correct form follows the finding shown when the fact changes live", async () => {
+    const hub = liveHub();
+    const fake = leadWithFacts([teamSize()], [teamSize({ current: finding(3, { value: 55 }) })]);
+    renderLead(fake, "", { live: hub.value });
+    const facts = await section();
+    await userEvent
+      .setup()
+      .click(await facts.findByRole("button", { name: "Correct fact.team_size" }));
+    expect(JSON.parse((facts.getByLabelText("Value (JSON)") as HTMLTextAreaElement).value)).toEqual(
+      { count: 40 },
+    );
+
+    await hub.deliver(LIVE.lead(ID), { asOf: new Date().toISOString(), data: detail() });
+
+    await waitFor(() =>
+      expect((facts.getByLabelText("Value (JSON)") as HTMLTextAreaElement).value).toBe("55"),
+    );
+  });
+
+  test("a fact that combines several findings says what Flag removes and names the finding", async () => {
+    const fake = leadWithFacts([
+      {
+        kind: "fact.leaders",
+        combined: true,
+        current: finding(4, {
+          kind: "wikidata.leaders",
+          value: { items: [{ name: "Willy Loman" }] },
+        }),
+        flagged: [],
+      },
+    ]);
+    renderLead(fake);
+    const facts = await section();
+
+    await userEvent
+      .setup()
+      .click(await facts.findByRole("button", { name: "Flag wikidata.leaders in fact.leaders" }));
+
+    expect(
+      facts.getByText("Combines several findings; Flag removes only the one named here."),
+    ).toBeTruthy();
+    expect(fake.evidence[":id"].flag.$put.mock.calls[0]?.[0]).toEqual({
+      param: { id: finding(4).evidenceId },
+    });
   });
 
   test("a correction the API refuses is announced and the form stays open", async () => {

@@ -79,7 +79,7 @@ function draftOf(
   return { errors };
 }
 
-/** Enters a person's finding of `kind` in place of `current`: a JSON value, and optionally where it comes from. */
+/** Enters a person's finding of `kind` in place of `current`: a JSON value, and optionally where it comes from; a field shows its error once it is changed or Save is tried. */
 function CorrectForm({
   companyId,
   kind,
@@ -98,14 +98,20 @@ function CorrectForm({
   const [sending, setSending] = useState(false);
   const [lines, setLines] = useState<string[]>([]);
   const [attempt, setAttempt] = useState(0);
+  const [touched, setTouched] = useState<FieldKey[]>([]);
+  const [tried, setTried] = useState(false);
   const { request, errors } = draftOf(kind, text, url, quote);
+  const shown = (key: FieldKey) => (tried || touched.includes(key) ? errors[key] : undefined);
+  const touch = (key: FieldKey) =>
+    setTouched((keys) => (keys.includes(key) ? keys : [...keys, key]));
 
   const fail = (found: string[]) => {
     setLines(found);
     setAttempt((n) => n + 1);
   };
   const save = async () => {
-    if (!request) return;
+    setTried(true);
+    if (!request) return fail(["Fix the marked fields first."]);
     setSending(true);
     setLines([]);
     await guarded(
@@ -129,14 +135,33 @@ function CorrectForm({
         return save();
       }}
     >
-      <Field label="Value (JSON)" error={errors.value}>
-        <Textarea mono value={text} onChange={(e) => setText(e.target.value)} />
+      <Field label="Value (JSON)" error={shown("value")}>
+        <Textarea
+          mono
+          value={text}
+          onChange={(e) => {
+            setText(e.target.value);
+            touch("value");
+          }}
+        />
       </Field>
-      <Field label="Source URL" help="Optional" error={errors["source.url"]}>
-        <TextInput value={url} onChange={(e) => setUrl(e.target.value)} />
+      <Field label="Source URL" help="Optional" error={shown("source.url")}>
+        <TextInput
+          value={url}
+          onChange={(e) => {
+            setUrl(e.target.value);
+            touch("source.url");
+          }}
+        />
       </Field>
-      <Field label="Quote" help="Optional" error={errors["source.quote"]}>
-        <TextInput value={quote} onChange={(e) => setQuote(e.target.value)} />
+      <Field label="Quote" help="Optional" error={shown("source.quote")}>
+        <TextInput
+          value={quote}
+          onChange={(e) => {
+            setQuote(e.target.value);
+            touch("source.quote");
+          }}
+        />
       </Field>
       <FormErrors lines={lines} attempt={attempt} />
       <FormActions>
@@ -160,7 +185,7 @@ function FactRows({
   onChanged: () => Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
-  const { kind, current, flagged } = fact;
+  const { kind, combined, current, flagged } = fact;
   const kindName = <span className="font-mono text-evidence">{kind}</span>;
   return (
     <>
@@ -177,12 +202,19 @@ function FactRows({
                   className="text-body text-ink"
                 />,
                 ...provenance(current, kind),
+                ...(combined
+                  ? ["Combines several findings; Flag removes only the one named here."]
+                  : []),
               ]
             : ["No current value"]
         }
         actions={
           current && (
-            <Button size="sm" aria-label={`Flag ${kind}`} onClick={() => onFlag(current, true)}>
+            <Button
+              size="sm"
+              aria-label={combined ? `Flag ${current.kind} in ${kind}` : `Flag ${kind}`}
+              onClick={() => onFlag(current, true)}
+            >
               Flag
             </Button>
           )
@@ -192,6 +224,7 @@ function FactRows({
         toggleLabel="Correct"
       >
         <CorrectForm
+          key={current?.evidenceId ?? "none"}
           companyId={companyId}
           kind={kind}
           current={current}
@@ -217,7 +250,7 @@ function FactRows({
           actions={
             <Button
               size="sm"
-              aria-label={`Unflag ${finding.kind}`}
+              aria-label={`Unflag ${finding.kind} seen ${shortDate(finding.seenAt)}`}
               onClick={() => onFlag(finding, false)}
             >
               Unflag
