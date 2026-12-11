@@ -8,6 +8,7 @@ import { ContactsCard } from "../lead/contacts/contacts-card";
 import { DetailsCard } from "../lead/details-card";
 import { DraftsCard } from "../lead/drafts/drafts-card";
 import { EntryLog } from "../lead/entry-log";
+import { FitCard } from "../lead/fit-card";
 import { LeadHeader } from "../lead/header";
 import { LifecycleBar } from "../lead/lifecycle-bar";
 import { nextStates } from "../lead/next-states";
@@ -18,11 +19,9 @@ import { useStatusChange } from "../leads/status-change";
 import { useLiveApply } from "../live/apply";
 import { rememberAsOf } from "../live/as-of";
 import { useLive } from "../live/provider";
-import { BeingRebuilt } from "../ui/being-rebuilt";
 import { buttonClass } from "../ui/button";
 import { Card } from "../ui/card";
 import { ConfirmDialog } from "../ui/confirm-dialog";
-import { Section } from "../ui/section";
 
 function LeadView({ id }: { id: string }) {
   const client = useClient();
@@ -85,9 +84,7 @@ function LeadView({ id }: { id: string }) {
       </div>
       <div className="flex flex-wrap items-start gap-6">
         <div className="flex min-w-0 flex-[999_1_600px] flex-col gap-6">
-          <Section title="Fit evaluation">
-            <BeingRebuilt hint="Fit evaluation returns with the new engine." />
-          </Section>
+          <FitCard companyId={id} />
         </div>
         <div className="flex min-w-0 flex-[1_1_360px] flex-col gap-6">
           <DraftsCard

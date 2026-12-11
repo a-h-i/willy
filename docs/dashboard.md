@@ -5,7 +5,7 @@
 | Page         | What it shows                                                                                                                                                                                                                                                    |
 | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Leads**    | The work list: the leads ready to contact, best score first, a board of the leads in progress, and closed leads in the Older list below it                                                                                                                       |
-| **Lead**     | One lead's details, contacts, drafts, its history of moves and the actions that apply, and its log of entries; its Fit evaluation is being rebuilt                                                                                                               |
+| **Lead**     | One lead's details, contacts, drafts, its history of moves and the actions that apply, and its log of entries, and its Fit evaluation                                                                                                                            |
 | **System**   | The queue (being rebuilt), the issues willy and its workers raised (open and resolved) and the workers                                                                                                                                                           |
 | **Insights** | For a period, how leads from each source and each pitched service went on: replies, talks, wins and how fast they closed                                                                                                                                         |
 | **Offer**    | Your Services: unactivated services, activated services, and a Show inactive switch for deactivated ones                                                                                                                                                         |
@@ -78,6 +78,17 @@ You take it from there:
 - `contacted` (name the services you pitched), `replied`, `talking`, then `won`, `lost` or `cold`.
 - `disqualified` and `do_not_contact` close a lead for your own reasons.
 - Every move is recorded in the lead's history with who made it.
+
+### Fit evaluation
+
+The lead page's Fit evaluation card has a tab per active service the lead has a score for, the best first. A tab shows:
+
+- The score, and "Disqualified" with the rule that disqualified it or, failing that, the reason the fit gave.
+- A rating for each of the service's target signals (none, weak, partial or strong), the rationale, and the rules that matched with their effect.
+- When it was evaluated and by which pipeline, name and version.
+- Each citation as a chip with the cited finding's kind, linking to its source; the quote, or the title when there is no quote, shows on hover and focus.
+
+A card that cites a flagged finding says "cites a flagged finding", and the chip of that finding is outlined. A lead with no score yet says "No fit yet". The card follows the lead's live updates.
 
 ### Contacts
 

@@ -114,6 +114,44 @@ export const file = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
+const EVIDENCE_ID = "8a1c2b0e-1d6a-4a7e-9a55-0d0c2f4b0001";
+
+export const evidenceOf = (n: number, overrides: Record<string, unknown> = {}) => ({
+  id: `${EVIDENCE_ID.slice(0, -4)}${String(n).padStart(4, "0")}`,
+  ref: `ref${n}`,
+  kind: "page",
+  url: `https://loman.example/page-${n}`,
+  title: `Page ${n}`,
+  quote: null,
+  flagged: false,
+  ...overrides,
+});
+
+/** One service's row of a lead's readiness, the shape `GET /leads/{id}/readiness` returns. */
+export const serviceFit = (overrides: Record<string, unknown> = {}) => ({
+  service: { slug: "devops", name: "DevOps" },
+  score: 72,
+  disqualified: false,
+  createdAt: "2026-12-01T09:30:00.000Z",
+  detail: {
+    pipeline: { id: crypto.randomUUID(), name: "Fit and readiness", version: 3 },
+    weights: { fit: 0.7, rules: 0.3 },
+    fitScore: 67,
+    rulePoints: 20,
+    hits: [],
+    fit: {
+      service: "devops",
+      url: "https://loman.example",
+      rationale: [],
+      disqualifiers: [],
+      ratings: {},
+    },
+    citations: [],
+  },
+  evidence: [],
+  ...overrides,
+});
+
 type LogPageFixture = { items: unknown[]; nextCursor: string | null; entryCount?: number };
 type FilesPageFixture = { items: unknown[]; nextCursor: string | null; total?: number };
 
@@ -121,7 +159,9 @@ export function fakeLead(
   responses: unknown[],
   log: LogPageFixture[] = [{ items: [], nextCursor: null }],
   files: FilesPageFixture[] = [{ items: [], nextCursor: null }],
+  readiness: unknown[] = [{ services: [] }],
 ) {
+  let readinessCall = 0;
   let call = 0;
   let logCall = 0;
   let filesCall = 0;
@@ -129,6 +169,11 @@ export function fakeLead(
     leads: {
       ":companyId": {
         $get: mock(async () => reply(200, responses[Math.min(call++, responses.length - 1)])),
+        readiness: {
+          $get: mock(async () =>
+            reply(200, readiness[Math.min(readinessCall++, readiness.length - 1)]),
+          ),
+        },
         contacts: {
           $get: mock(async () => reply(200, { contacts: [], hidden: [], peopleSearchUrl: null })),
           $post: mock(async (_request?: unknown) => reply(201, {})),

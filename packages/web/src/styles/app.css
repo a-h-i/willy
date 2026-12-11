@@ -85,6 +85,7 @@
   --color-status-do-not-contact: var(--status-do-not-contact);
   --color-status-do-not-contact-ink: var(--status-do-not-contact-ink);
   --color-flag-probably-cold: var(--flag-probably-cold);
+  --color-flag-flagged: var(--flag-flagged);
   --color-live-on: var(--live-on);
   --color-live-waiting: var(--live-waiting);
   --color-danger: var(--danger);
