@@ -1825,6 +1825,40 @@ describe("model rediscovery", () => {
     expect((await sessionRows())[2]?.capabilities).toContain("llm:ollama:m:latest");
   });
 
+  test("a rediscovery that throws leaves the session working on its models", async () => {
+    let listings = 0;
+    const connector = () => ({
+      name: "ollama",
+      listModels: async () => (++listings === 1 ? ["m"] : (null as unknown as string[])),
+      generateJson: async () => SUMMARY,
+    });
+    const warnings: unknown[] = [];
+    const w = watch({
+      connectors: [connector],
+      rediscoverMs: 50,
+      logger: { ...silentLogger, warn: (fields: unknown) => void warnings.push(fields) },
+    });
+    await waitFor(() => listings >= 3);
+    const job = await enqueueModel("llm:ollama:m:latest");
+    await until((js) => js.some((j) => j.id === job.id && j.status === "done"));
+    expect(await Promise.race([w.done, Bun.sleep(100).then(() => "running")])).toBe("running");
+    expect((await sessionRows()).map((r) => r.endReason)).toEqual([null]);
+    expect(warnings[0]).toMatchObject({ providers: ["ollama"] });
+  });
+
+  test("a throw out of a running session closes that session", async () => {
+    const logger = {
+      ...silentLogger,
+      info: (_fields: unknown, msg?: string) => {
+        if (msg === "worker started") throw new Error("log sink broke");
+      },
+    };
+    const w = watch({ logger });
+    running = running.filter((r) => r !== w);
+    await expect(w.done).rejects.toThrow("log sink broke");
+    expect((await sessionRows()).map((r) => r.endReason)).toEqual(["closed"]);
+  });
+
   test("a session renewed while the drain closes its session is closed as well", async () => {
     const models = { list: [] as string[] };
     const started = gate();
