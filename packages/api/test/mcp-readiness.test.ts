@@ -215,6 +215,67 @@ describe("get_full fits and research", () => {
     expect(body.research).toMatchObject(brief);
   });
 
+  test("an activated service's targets cannot be reordered, so a fit's ratings keep their labels", async () => {
+    const send = (method: string, path: string, body: unknown) =>
+      setup.app.request(path, {
+        method,
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    await db
+      .update(services)
+      .set({ active: false, targetSignals: ["Runs Kubernetes", "Hiring SREs"] })
+      .where(eq(services.slug, "audit"));
+    expect((await send("POST", "/services/audit/state", { to: "active" })).status).toBe(200);
+    const id = await lead("acme.example");
+    const team = await finding(id, "wikidata.team_size", { count: 40 });
+    await db.insert(readiness).values({
+      companyId: id,
+      serviceId: serviceIds.audit as string,
+      score: 50,
+      disqualified: false,
+      nodeId: "ready",
+      createdAt: NOW,
+      detail: {
+        pipeline: { id: "00000000-0000-4000-8000-0000000000aa", name: "Fit", version: 1 },
+        weights: { fit: 0.8, rules: 0.2 },
+        fitScore: 50,
+        rulePoints: 0,
+        hits: [],
+        fit: {
+          service: "audit",
+          url: "https://acme.example",
+          rationale: [],
+          disqualifiers: [],
+          ratings: {
+            t1: { evidence: "strong", citations: [ref(team)] },
+            t2: { evidence: "none", citations: [] },
+          },
+        },
+        citations: [{ ref: ref(team), evidenceId: team }],
+      },
+    });
+    const labels = async () => {
+      const result = await call("get_full", { leadId: id, fields: ["fits"] });
+      const body = result.body as { fits: { ratings: { target: string; evidence: string }[] }[] };
+      return body.fits[0]?.ratings.map((r) => [r.target, r.evidence]);
+    };
+    const before = await labels();
+
+    const [row] = await db.select().from(services).where(eq(services.slug, "audit"));
+    const reorder = await send("PATCH", "/services/audit", {
+      targetSignals: ["Hiring SREs", "Runs Kubernetes"],
+      basedOn: row?.updatedAt.toISOString(),
+    });
+
+    expect(reorder.status).toBe(409);
+    expect(before).toEqual([
+      ["Runs Kubernetes", "strong"],
+      ["Hiring SREs", "none"],
+    ]);
+    expect(await labels()).toEqual(before);
+  });
+
   test("a company with no readiness and no brief has empty fits and null research", async () => {
     const id = await lead("bare.example");
 
