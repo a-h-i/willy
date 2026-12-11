@@ -10,7 +10,12 @@ export const RunEntitySchema = z.object({ type: z.literal("company"), id: z.uuid
 export type RunEntity = z.infer<typeof RunEntitySchema>;
 
 /** A pipeline save: its name and its graph; the node types are checked by the API. */
-export const SavePipelineRequestSchema = z.object({ name: NameSchema, doc: PipelineDocSchema });
+export const SavePipelineRequestSchema = z.object({
+  name: NameSchema,
+  doc: PipelineDocSchema,
+  /** The version the draft started from. */
+  basedOn: z.number().int().min(1).optional(),
+});
 export type SavePipelineRequest = z.infer<typeof SavePipelineRequestSchema>;
 
 /** A pipeline in the list: its latest version. */

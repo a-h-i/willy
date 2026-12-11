@@ -33,6 +33,15 @@ export interface WorkerSessionEnv {
 
 export const ErrorSchema = z.object({ error: z.string() });
 
+/** An edit refused because the record changed since it was loaded: when, by whom, through what, and its version when it has one. */
+export const ChangedSinceSchema = z.object({
+  error: z.literal("changed_since"),
+  by: z.object({ id: z.string(), name: z.string() }).nullable(),
+  at: z.string(),
+  via: z.string().nullable(),
+  version: z.number().int().optional(),
+});
+
 export const InvalidRequestSchema = z.object({
   error: z.literal("invalid_request"),
   issues: z.array(z.unknown()),

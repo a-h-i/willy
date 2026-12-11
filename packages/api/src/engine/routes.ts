@@ -34,7 +34,13 @@ import {
 import { eq } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { companies } from "../db/schema";
-import { ErrorSchema, invalidRequestResponse, newRouter, type SessionEnv } from "../http";
+import {
+  ChangedSinceSchema,
+  ErrorSchema,
+  invalidRequestResponse,
+  newRouter,
+  type SessionEnv,
+} from "../http";
 import { addUserFinding, setFlag } from "./evidence";
 import { decideApproval, listApprovals } from "./nodes/approval";
 import {
@@ -143,6 +149,7 @@ const savePipelineRoute = createRoute({
     200: json("Saved as a new version", PipelineDetailSchema),
     400: invalidRequestResponse,
     404: notFound,
+    409: json("A newer version than basedOn exists (changed_since)", ChangedSinceSchema),
   },
 });
 
@@ -315,6 +322,7 @@ export function engineRoutes(db: Db, now: () => Date = () => new Date()) {
       const input = c.req.valid("json");
       const outcome = await savePipeline(db, id, input, now());
       if (outcome === "not_found") return c.json({ error: "not_found" }, 404);
+      if (outcome !== "saved" && "error" in outcome) return c.json(outcome, 409);
       if (outcome !== "saved") {
         return c.json({ error: "invalid_request" as const, issues: outcome.issues }, 400);
       }

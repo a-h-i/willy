@@ -129,13 +129,22 @@ export async function createPipeline(
   });
 }
 
-/** Saves a new version and renames the pipeline, unless it does not exist or its subscriptions are refused. */
+/** A save refused because a newer version than its `basedOn` exists. */
+export interface PipelineChanged {
+  error: "changed_since";
+  at: string;
+  by: null;
+  via: null;
+  version: number;
+}
+
+/** Saves a new version and renames the pipeline, unless it does not exist, moved past `basedOn` or its subscriptions are refused. */
 export async function savePipeline(
   db: Db,
   id: string,
-  input: { name: string; doc: PipelineDoc },
+  input: { name: string; doc: PipelineDoc; basedOn?: number },
   now: Date,
-): Promise<"saved" | "not_found" | { issues: SaveIssue[] }> {
+): Promise<"saved" | "not_found" | PipelineChanged | { issues: SaveIssue[] }> {
   return db.transaction(async (tx) => {
     const [locked] = await tx
       .select({ id: pipelines.id })
@@ -144,15 +153,22 @@ export async function savePipeline(
       // Not FOR UPDATE: another save's subscription insert takes KEY SHARE on this row.
       .for("no key update");
     if (!locked) return "not_found";
+    const [head] = await tx
+      .select({ version: pipelineVersions.version, createdAt: pipelineVersions.createdAt })
+      .from(pipelineVersions)
+      .where(eq(pipelineVersions.pipelineId, id))
+      .orderBy(desc(pipelineVersions.version))
+      .limit(1);
+    const version = head?.version ?? 0;
+    if (head && input.basedOn !== undefined && input.basedOn < version) {
+      const at = head.createdAt.toISOString();
+      return { error: "changed_since", at, by: null, via: null, version };
+    }
     const issues = await subscriptionIssues(tx, id, input.doc);
     if (issues.length > 0) return { issues };
-    const [row] = await tx
-      .select({ next: sql<number>`coalesce(max(${pipelineVersions.version}), 0) + 1` })
-      .from(pipelineVersions)
-      .where(eq(pipelineVersions.pipelineId, id));
     await tx
       .insert(pipelineVersions)
-      .values({ pipelineId: id, version: row?.next ?? 1, doc: input.doc, createdAt: now });
+      .values({ pipelineId: id, version: version + 1, doc: input.doc, createdAt: now });
     await tx
       .update(pipelines)
       .set({ name: input.name, updatedAt: now })

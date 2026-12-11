@@ -8,7 +8,13 @@ import {
   ServiceViewSchema,
 } from "@willy/shared";
 import type { Db } from "../db/client";
-import { ErrorSchema, invalidRequestResponse, newRouter, type SessionEnv } from "../http";
+import {
+  ChangedSinceSchema,
+  ErrorSchema,
+  invalidRequestResponse,
+  newRouter,
+  type SessionEnv,
+} from "../http";
 import { type Actor, WEB_VIA } from "../offer/actor";
 import { createServiceCommand, editService, setServiceState } from "./commands";
 import { importServices, listServices } from "./repo";
@@ -24,12 +30,6 @@ const notFound = {
 };
 
 const FrozenFieldsSchema = z.array(z.enum(FROZEN_SERVICE_FIELDS));
-const ChangedSinceSchema = z.object({
-  error: z.literal("changed_since"),
-  by: z.object({ id: z.string(), name: z.string() }).nullable(),
-  at: z.string(),
-  via: z.string().nullable(),
-});
 const FrozenSchema = z.object({ error: z.literal("service_frozen"), fields: FrozenFieldsSchema });
 const editRefused = {
   description:

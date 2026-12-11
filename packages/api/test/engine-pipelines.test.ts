@@ -84,6 +84,49 @@ describe("pipelines", () => {
     expect((await send("GET", `/pipelines/${missing}/versions/1`)).status).toBe(404);
   });
 
+  test("a save based on an older version is 409 changed_since and saves nothing", async () => {
+    const { id } = await create();
+    const twoSteps = {
+      nodes: [stepNode("a", "alpha"), stepNode("b", "beta")],
+      edges: [edge("a", "b")],
+    };
+    const second = await send("PUT", `/pipelines/${id}`, {
+      name: "Enrich",
+      doc: twoSteps,
+      basedOn: 1,
+    });
+    expect(second.status).toBe(200);
+    const { versions } = (await second.json()) as {
+      versions: { version: number; createdAt: string }[];
+    };
+
+    const stale = await send("PUT", `/pipelines/${id}`, {
+      name: "Stale",
+      doc: oneStep,
+      basedOn: 1,
+    });
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toEqual({
+      error: "changed_since",
+      at: versions[0]?.createdAt,
+      by: null,
+      via: null,
+      version: 2,
+    });
+    expect(await (await send("GET", `/pipelines/${id}`)).json()).toMatchObject({
+      name: "Enrich",
+      version: 2,
+    });
+
+    const current = await send("PUT", `/pipelines/${id}`, {
+      name: "Enrich",
+      doc: oneStep,
+      basedOn: 2,
+    });
+    expect(current.status).toBe(200);
+    expect(await current.json()).toMatchObject({ version: 3 });
+  });
+
   test("an unknown pipeline is 404 on read, save and run", async () => {
     expect((await send("GET", `/pipelines/${missing}`)).status).toBe(404);
     const body = { name: "x", doc: oneStep };
