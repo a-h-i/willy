@@ -133,6 +133,8 @@ A template is text with `{{input.<field>}}` and `{{secret.<NAME>}}` placeholders
 
 An input value that is not a string renders as compact JSON, and a missing one as empty text. The response body is read as JSON, or as `{ text }` when it is not JSON; a response that is not 2xx fails the step naming the status (a redirect is not followed, so a 3xx fails it too), and one over 1 MiB fails it too. A 4xx other than 408 and 429 fails the step for good; a 429 is retried no sooner than its `Retry-After`; other failures are retried like any step. A request gives up after 30 seconds. A save that breaks a rule answers 400 with the issue under its field; a name another HTTP tool has answers 409 with the issue under `name`.
 
+With `each`, the entry's `value`, `url` and `quote` point into each item of that array, not into the whole output, so `/request/url` cannot be reached from an item: a list-returning tool needs a URL in each item.
+
 For example, with `findingMap: [{ "kind": "company.employees", "value": "/response/body/employees", "url": "/request/url" }]`:
 
 ```json
