@@ -45,13 +45,11 @@ export const FactsProviderNameSchema = z.enum([
   "site",
   "pages",
 ]);
-export type FactsProviderName = z.infer<typeof FactsProviderNameSchema>;
 
 export const LeaderRoleSchema = z.enum(["founder", "ceo", "cto", "other"]);
 export type LeaderRole = z.infer<typeof LeaderRoleSchema>;
 
 export const PostRoleSchema = z.enum(["founder", "ceo", "cto", "team", "company", "unknown"]);
-export type PostRole = z.infer<typeof PostRoleSchema>;
 
 export const PostPlatformSchema = z.enum([
   "blog",
@@ -61,7 +59,6 @@ export const PostPlatformSchema = z.enum([
   "substack",
   "search",
 ]);
-export type PostPlatform = z.infer<typeof PostPlatformSchema>;
 
 export const StatusVendorSchema = z.enum(["statuspage", "betterstack", "incidentio"]);
 export type StatusVendor = z.infer<typeof StatusVendorSchema>;
