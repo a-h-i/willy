@@ -23,6 +23,9 @@ export const SavePipelineRequestSchema = z.object({
 });
 export type SavePipelineRequest = z.infer<typeof SavePipelineRequestSchema>;
 
+/** A version number in a path or query: a positive Postgres integer. */
+const VersionNumberSchema = z.coerce.number().int().min(1).max(2_147_483_647);
+
 /** A pipeline in the list: its latest version. */
 export const PipelineSummarySchema = z.object({
   id: z.uuid(),
@@ -56,7 +59,7 @@ export type PipelineVersion = z.infer<typeof PipelineVersionSchema>;
 /** The pipeline and version number a version read names. */
 export const PipelineVersionParamsSchema = z.object({
   id: z.uuid(),
-  version: z.coerce.number().int().min(1),
+  version: VersionNumberSchema,
 });
 
 /** A run started by a click, on an entity or, for a pipeline that finds entities, on none. */
@@ -129,7 +132,7 @@ export type NodeStateFilter = z.infer<typeof NodeStateFilterSchema>;
 /** A page of a pipeline's runs, optionally of one version or of those whose node is in a state. */
 export const PipelineRunsQuerySchema = z
   .object({
-    version: z.coerce.number().int().min(1).optional(),
+    version: VersionNumberSchema.optional(),
     node: NodeIdSchema.optional(),
     nodeState: NodeStateFilterSchema.optional(),
     cursor: z.string().min(1).max(600).optional(),
@@ -241,7 +244,7 @@ export const EntityViewSchema = z.object({
 export type EntityViewResponse = z.infer<typeof EntityViewSchema>;
 
 /** The version a counts request reads; the latest when left out. */
-export const CountsQuerySchema = z.object({ version: z.coerce.number().int().min(1).optional() });
+export const CountsQuerySchema = z.object({ version: VersionNumberSchema.optional() });
 
 /** How many runs have a node in each state; `queued` is takeable, `waiting` is queued with no live session to take it or held for a person, `running` is held by a worker. */
 export const NodeCountsSchema = z.object({
