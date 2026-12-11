@@ -21,6 +21,8 @@ source pipeline -> enrich and facts -> research -> fit per service -> Ready boar
 
 ## Screenshots
 
+The pipeline pages are a work in progress.
+
 ![The Pipelines page, listing each source and processing pipeline](docs/images/pipelines-list.png)
 
 The Pipelines page lists every pipeline with its version and its runs in flight and waiting.
