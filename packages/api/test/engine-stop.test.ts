@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { EntityRef } from "@willy/shared/engine";
 import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
-import { evidence, runs } from "../src/db/schema";
+import { evidence, jobs, runs } from "../src/db/schema";
 import { createWorkerToken } from "../src/workers/tokens";
 import { findingResult, insertCompany, insertPipeline, stepNode } from "./engine-fixtures";
 import { captureRefresh, testApp, workerApi } from "./helpers";
@@ -75,6 +75,17 @@ describe("stop a run", () => {
     expect(done.status).toBe(204);
     expect(await db.select().from(evidence).where(eq(evidence.runId, runId))).toEqual([]);
     expect(await read(runId)).toMatchObject({ state: "stopped", reason: "stopped by a person" });
+  });
+
+  test("a leased job released after the stop is cancelled, not queued again", async () => {
+    const runId = await startRun();
+    const api = workerApi(app, token, { capabilities: ["tool:alpha"] });
+    const [job] = (await (await api.claim(1)).json()) as { id: string; leaseToken: string }[];
+    if (!job) throw new Error("no job leased");
+    expect((await stop(runId)).status).toBe(204);
+    expect((await api.release(job.id, job.leaseToken, "worker stopping")).status).toBe(204);
+    const [row] = await db.select().from(jobs).where(eq(jobs.id, job.id));
+    expect(row).toMatchObject({ status: "failed", lastError: "run stopped" });
   });
 
   test("a finished run is 409 not_running", async () => {

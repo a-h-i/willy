@@ -136,18 +136,31 @@ function leaseHeld(id: string, leaseToken: string, now: Date, sessionId?: string
 /** The latest a failed attempt may ask its retry to wait. */
 const MAX_RETRY_AT_SECONDS = 3600;
 
-/** Columns that end the current attempt: requeue with backoff (or at `retryAt` when later, at most an hour on), or fail when attempts are used up or the failure is final. */
-function endAttempt(error: string, now: Date, retryAt?: Date, final = false) {
+/** Prefixes the error of a side-effect job whose action may or may not have happened. */
+const OUTCOME_UNKNOWN = "outcome unknown: ";
+
+/** Columns that end the current attempt: requeued with backoff unless final, out of attempts or a side effect; `outcomeUnknown` prefixes a side effect's error. */
+function endAttempt(
+  error: string,
+  now: Date,
+  opts: { retryAt?: Date; final?: boolean; outcomeUnknown?: boolean } = {},
+) {
+  const { retryAt, final = false, outcomeUnknown = false } = opts;
   const nowParam = sql`${now.toISOString()}::timestamptz`;
   const backoff = sql`${nowParam} + least(power(2, ${jobs.attempts}) * 10, ${MAX_BACKOFF_SECONDS}) * interval '1 second'`;
   const due = retryAt
     ? sql`greatest(${backoff}, least(${retryAt.toISOString()}::timestamptz, ${nowParam} + ${MAX_RETRY_AT_SECONDS} * interval '1 second'))`
     : backoff;
-  const retries = final ? sql`false` : sql`${jobs.attempts} < ${jobs.maxAttempts}`;
+  const retries = final
+    ? sql`false`
+    : sql`NOT ${jobs.sideEffect} AND ${jobs.attempts} < ${jobs.maxAttempts}`;
+  const lastError = outcomeUnknown
+    ? sql`CASE WHEN ${jobs.sideEffect} THEN ${OUTCOME_UNKNOWN + error} ELSE ${error} END`
+    : error;
   return {
     status: sql`CASE WHEN ${retries} THEN 'queued' ELSE 'failed' END`,
     runAfter: sql`CASE WHEN ${retries} THEN ${due} ELSE ${jobs.runAfter} END`,
-    lastError: error,
+    lastError,
     leaseToken: null,
     leaseExpiresAt: null,
     leasedBySession: null,
@@ -318,7 +331,7 @@ export async function enqueue(
   throw new Error(`job insert for idempotency key ${key} found no row`);
 }
 
-/** Leases up to `max` due jobs whose `requires` `want` and `with_` satisfy, highest priority first, skipping rows other claimers hold, while the session is live; a job with `requires_any` takes its first entry offered as its connector, and only when `want` has it, otherwise `want` has one of its `requires`. */
+/** Leases up to `max` due jobs whose `requires` `want` and `with_` satisfy, highest priority first, skipping rows other claimers hold, while the session is live; a job with `requires_any` takes its first entry offered as its connector, and only when `want` has it, otherwise `want` has one of its `requires`; a job is a side effect when the session declares one of its `requires` side-effecting. */
 export async function claimLeases(
   db: DbOrTx,
   session: ClaimingSession,
@@ -368,6 +381,7 @@ export async function claimLeases(
       leasedBySession: session.id,
       connector: sql`(SELECT ${due.connector} FROM ${due} WHERE ${due.id} = ${jobs.id})`,
       attempts: sql`${jobs.attempts} + 1`,
+      sideEffect: sql`${jobs.requires} && (SELECT side_effect_tools FROM worker_sessions WHERE worker_sessions.id = ${session.id})`,
       updatedAt: now,
     })
     .where(and(inArray(jobs.id, db.select({ id: due.id }).from(due)), eq(jobs.status, "queued")))
@@ -480,7 +494,7 @@ export async function complete(
   });
 }
 
-/** Ends the held attempt as failed: requeued while attempts remain and it is not final, else failed for good. */
+/** Ends the held attempt as failed: requeued while attempts remain and it is neither final nor a side effect, else failed for good. */
 export async function fail(
   db: DbOrTx,
   id: string,
@@ -492,7 +506,7 @@ export async function fail(
   return db.transaction(async (tx) => {
     const [ended] = await tx
       .update(jobs)
-      .set(endAttempt(error, now, opts.retryAt, opts.final))
+      .set(endAttempt(error, now, { retryAt: opts.retryAt, final: opts.final }))
       .where(leaseHeld(id, leaseToken, now, opts.sessionId))
       .returning(endedAttempt);
     return ended
@@ -504,34 +518,57 @@ export async function fail(
 /** Seconds a released job waits before it is claimable again. */
 export const RELEASE_DELAY_SECONDS = 30;
 
-/** Requeues a held job without using an attempt, claimable again after `RELEASE_DELAY_SECONDS`. */
+/** Requeues a held job without using an attempt, claimable again after `RELEASE_DELAY_SECONDS`, and runs its failure handler; a side-effect job instead ends its attempt failed with its outcome unknown. */
 export async function release(
   db: DbOrTx,
   id: string,
   leaseToken: string,
   reason: string,
   opts: LeaseGuard = {},
-): Promise<{ id: string; type: string } | "lost"> {
+): Promise<{ id: string; type: string } | { ended: EndedAttempt } | "lost"> {
   const now = opts.now ?? new Date();
-  const [released] = await db
-    .update(jobs)
-    .set({
-      status: "queued",
-      attempts: sql`greatest(${jobs.attempts} - 1, 0)`,
-      leaseToken: null,
-      leaseExpiresAt: null,
-      leasedBySession: null,
-      connector: null,
-      lastError: `released: ${reason}`,
-      runAfter: plusSeconds(now, RELEASE_DELAY_SECONDS),
-      updatedAt: now,
-    })
-    .where(leaseHeld(id, leaseToken, now, opts.sessionId))
-    .returning({ id: jobs.id, type: jobs.type });
-  if (!released) return "lost";
-  touchJobs(db);
-  if (released.type === "step") touch(db, { kind: "pipelines" });
-  return { id: released.id, type: released.type };
+  return db.transaction(async (tx) => {
+    const held = leaseHeld(id, leaseToken, now, opts.sessionId);
+    const [ended] = await tx
+      .update(jobs)
+      .set(endAttempt(`released (${reason})`, now, { outcomeUnknown: true }))
+      .where(and(held, eq(jobs.sideEffect, true)))
+      .returning(endedAttempt);
+    if (ended) {
+      return { ended: (await endedAttempts(tx, [ended], now, opts.logger))[0] as EndedAttempt };
+    }
+    const [released] = await tx
+      .update(jobs)
+      .set({
+        status: "queued",
+        attempts: sql`greatest(${jobs.attempts} - 1, 0)`,
+        leaseToken: null,
+        leaseExpiresAt: null,
+        leasedBySession: null,
+        connector: null,
+        lastError: `released: ${reason}`,
+        runAfter: plusSeconds(now, RELEASE_DELAY_SECONDS),
+        updatedAt: now,
+      })
+      .where(held)
+      .returning({ id: jobs.id, type: jobs.type, payload: jobs.payload, error: jobs.lastError });
+    if (!released) return "lost";
+    touchJobs(tx);
+    if (released.type === "step") touch(tx, { kind: "pipelines" });
+    const [handled] = await handleFailures(
+      tx,
+      [{ ...released, error: released.error ?? "", failed: false }],
+      now,
+      opts.logger ?? silentLogger,
+    );
+    if (handled?.handlerError !== undefined) {
+      (opts.logger ?? silentLogger).error(
+        { jobId: released.id, err: handled.handlerError },
+        "released job's failure handler failed",
+      );
+    }
+    return { id: released.id, type: released.type };
+  });
 }
 
 /** Ends the attempt of every leased job whose lease expired, skipping rows a completion holds. */
@@ -545,7 +582,7 @@ export async function reapExpired(db: DbOrTx, opts: Ending = {}): Promise<EndedA
       .for("update", { skipLocked: true });
     const rows = await tx
       .update(jobs)
-      .set(endAttempt(LEASE_EXPIRED, now))
+      .set(endAttempt(LEASE_EXPIRED, now, { outcomeUnknown: true }))
       .where(
         and(inArray(jobs.id, expired), eq(jobs.status, "leased"), lte(jobs.leaseExpiresAt, now)),
       )

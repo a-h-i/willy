@@ -71,7 +71,10 @@ const releaseRoute = createRoute({
   path: "/jobs/{id}/release",
   request: { params: JobParamsSchema, body: body(ReleaseRequestSchema) },
   responses: {
-    204: { description: "Lease returned, job queued again without using an attempt" },
+    204: {
+      description:
+        "Lease returned, job queued again without using an attempt; a side-effect job fails instead",
+    },
     400: invalidRequestResponse,
     ...sessionErrors,
     409: leaseLost,
@@ -199,9 +202,12 @@ export function jobRoutes(
       const { id } = c.req.valid("param");
       const { leaseToken, reason } = c.req.valid("json");
       const outcome = await release(db, id, leaseToken, reason, guard(c.var.session.id));
-      logger.debug({ jobId: id, sessionId: c.var.session.id, lost: outcome === "lost" }, "release");
+      const lost = outcome === "lost";
+      const ended = !lost && "ended" in outcome;
+      logger.debug({ jobId: id, sessionId: c.var.session.id, lost, ended }, "release");
       if (outcome === "lost") return c.json({ error: "lease_lost" }, 409);
-      if (isJobType(outcome.type)) recordJobFinished(outcome.type, JobOutcome.Released);
+      if ("ended" in outcome) await recordAttempt(issues, outcome.ended, c.var.worker.name);
+      else if (isJobType(outcome.type)) recordJobFinished(outcome.type, JobOutcome.Released);
       return c.body(null, 204);
     });
 
