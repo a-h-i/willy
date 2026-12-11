@@ -131,7 +131,7 @@ A template is text with `{{input.<field>}}` and `{{secret.<NAME>}}` placeholders
 - in a header, the value as text; a value with a line break fails the step.
 - in the body, the value escaped for a JSON string, without the quotes: write `{"q": "{{input.q}}"}`. A save refuses a body that is not JSON once every placeholder is replaced by empty text.
 
-An input value that is not a string renders as compact JSON, and a missing one as empty text. The response body is read as JSON, or as `{ text }` when it is not JSON; a response that is not 2xx fails the step naming the status, and one over 1 MiB fails it too. A request gives up after 30 seconds. A save that breaks a rule answers 400 with the issue under its field; a name another HTTP tool has answers 409 with the issue under `name`.
+An input value that is not a string renders as compact JSON, and a missing one as empty text. The response body is read as JSON, or as `{ text }` when it is not JSON; a response that is not 2xx fails the step naming the status (a redirect is not followed, so a 3xx fails it too), and one over 1 MiB fails it too. A request gives up after 30 seconds. A save that breaks a rule answers 400 with the issue under its field; a name another HTTP tool has answers 409 with the issue under `name`.
 
 For example, with `findingMap: [{ "kind": "company.employees", "value": "/response/body/employees", "url": "/request/url" }]`:
 

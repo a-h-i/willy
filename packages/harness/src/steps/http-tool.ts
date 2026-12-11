@@ -89,6 +89,7 @@ export function httpTool(
         headers: request.headers,
         body: request.body,
         signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(TIMEOUT_MS)]),
+        redirect: "manual",
       });
       if (!res.ok) {
         await res.body?.cancel();

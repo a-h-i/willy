@@ -156,6 +156,27 @@ describe("HTTP tools in the harness", () => {
     expect(row.lastError).toContain("503");
   });
 
+  test("a redirect is not followed and fails the step naming the status", async () => {
+    let reached = 0;
+    const other = Bun.serve({
+      port: 0,
+      fetch: () => {
+        reached++;
+        return Response.json({ size: 1 });
+      },
+    });
+    try {
+      answer = () => Response.redirect(`http://localhost:${other.port}/elsewhere`, 302);
+      await createHttpTool(db, lookup(), new Date());
+      start();
+      const row = await jobRow((await enqueueLookup("acme.com")).id);
+      expect(row.lastError).toContain("302");
+      expect(reached).toBe(0);
+    } finally {
+      await other.stop(true);
+    }
+  });
+
   test("a response over 1 MiB fails the step", async () => {
     answer = () => new Response("x".repeat(1024 * 1024 + 1));
     await createHttpTool(db, lookup(), new Date());

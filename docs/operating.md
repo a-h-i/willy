@@ -273,7 +273,7 @@ A worker started with `WILLY_WORKER_HTTP_TOOLS=1` offers the HTTP tools defined 
 
 - A tool whose secret is unset is left out, with one warning naming the tool and the variable it needs; the warning comes again only when the set of left-out tools changes.
 - The worker lists the definitions every minute. When one changes, the worker finishes its running jobs and opens a new session offering the new set; when the list cannot be fetched, it keeps the tools it has.
-- Requests go wherever a definition's URL points, internal hosts included: whoever runs the worker decides which hosts it can reach and which definitions to trust. The worker's logs carry the tool's name, never the URL, a header or a secret.
+- Requests go wherever a definition's URL points, internal hosts included, and nowhere else: the worker follows no redirect. Whoever runs the worker decides which hosts it can reach and which definitions to trust. The worker's logs carry the tool's name, never the URL, a header or a secret.
 
 ## End-of-life data
 
