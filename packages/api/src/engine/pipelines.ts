@@ -186,13 +186,13 @@ export async function savePipeline(
   });
 }
 
-/** Refuses each node the doc drops that another pipeline subscribes to, naming that pipeline. */
+/** Refuses each node another pipeline subscribes to that the doc drops or keeps on a type that does not emit, naming that pipeline. */
 async function subscribedNodeIssues(
   tx: Tx,
   pipelineId: string,
   doc: PipelineDoc,
 ): Promise<SaveIssue[]> {
-  const kept = doc.nodes.map((n) => n.id);
+  const kept = doc.nodes.filter((n) => registeredNode(n.type)?.emits).map((n) => n.id);
   const dropped = await tx
     .selectDistinct({ name: pipelines.name, nodeId: pipelineSubscriptions.fromNodeId })
     .from(pipelineSubscriptions)

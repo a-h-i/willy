@@ -183,6 +183,23 @@ describe("subscription rules", () => {
     ]);
   });
 
+  test("a save that keeps a subscribed node's id on a type that does not emit is refused", async () => {
+    const a = await create(emitter, "A");
+    await create(subscriber([{ pipelineId: a, nodeId: "out" }]), "Bookings");
+    const res = await send("PUT", `/pipelines/${a}`, {
+      name: "A",
+      doc: {
+        nodes: [
+          click,
+          stepNode("a", "alpha"),
+          { id: "out", type: "broadcast", config: { subject: "done" } },
+        ],
+        edges: emitter.edges,
+      },
+    });
+    expect(await issues(res)).toEqual(["doc"]);
+  });
+
   test("a save that removes a node another pipeline subscribes to is refused, naming that pipeline", async () => {
     const a = await create(
       {
