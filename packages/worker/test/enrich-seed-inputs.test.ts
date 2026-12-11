@@ -11,6 +11,7 @@ describe("the seeded enrich, github and posts pipelines' inputs", () => {
         WILLY_API_URL: "http://api.test",
         WILLY_WORKER_TOKEN: "t",
         WILLY_GITHUB_TOKEN: "g",
+        WILLY_TAVILY_API_TOKEN: "s",
       }),
       probe: async () => true,
     });
@@ -27,6 +28,8 @@ describe("the seeded enrich, github and posts pipelines' inputs", () => {
         "enrich.github",
         "posts.feeds",
         "posts.hn",
+        "web.search",
+        "site.pages",
       ]),
     );
     for (const { pipeline, node, tool: toolName, input } of calls) {

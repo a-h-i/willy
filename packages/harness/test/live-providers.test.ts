@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { z } from "zod";
 import { anthropicConnector } from "../src/connectors/anthropic";
 import { geminiConnector } from "../src/connectors/gemini";
-import { openaiConnector } from "../src/connectors/openai";
+import { deepseekConnector, openaiConnector } from "../src/connectors/openai";
+import type { Connector } from "../src/connectors/provider";
 import { createCooldowns } from "../src/cooldowns";
 import { silentLogger } from "../src/log";
 
@@ -11,6 +12,7 @@ const geminiToken = process.env.WILLY_GEMINI_API_TOKEN;
 const openaiKey = process.env.WILLY_OPENAI_API_TOKEN;
 const openaiBaseUrl = process.env.WILLY_OPENAI_BASE_URL ?? "https://api.deepseek.com";
 const openaiModelEnv = process.env.WILLY_LIVE_OPENAI_MODEL;
+const deepseekToken = process.env.WILLY_DEEPSEEK_API_TOKEN;
 const anthropicToken = process.env.WILLY_ANTHROPIC_API_TOKEN;
 const geminiModel = process.env.WILLY_LIVE_GEMINI_MODEL ?? "gemini-3.5-flash-lite";
 
@@ -116,5 +118,35 @@ describe("live providers (WILLY_LIVE_TESTS=1)", () => {
         expect(FactsOutput.safeParse(output).success).toBe(true);
       }),
     120_000,
+  );
+
+  const SEARCH_PROMPT =
+    "What is the website of the Python Software Foundation, and what does it do?";
+  const searchLive = async (connector: Connector, model: string) => {
+    const found = await connector.search?.({
+      model,
+      system: "You research companies and organisations on the web.",
+      prompt: SEARCH_PROMPT,
+      signal: AbortSignal.timeout(240_000),
+    });
+    expect(found?.text.length).toBeGreaterThan(0);
+    expect(found?.sources.length).toBeGreaterThan(0);
+    for (const source of found?.sources ?? []) expect(() => new URL(source.url)).not.toThrow();
+  };
+
+  test.skipIf(!live || !anthropicToken)(
+    "one Anthropic web search on claude-sonnet-5-5 returns text and sources",
+    () => keyless(() => searchLive(anthropic(), "claude-sonnet-5-5")),
+    300_000,
+  );
+
+  test.skipIf(!live || !deepseekToken)(
+    "one DeepSeek web search on deepseek-flash returns text and sources",
+    () =>
+      searchLive(
+        deepseekConnector({ apiKey: deepseekToken ?? "", limits: { rpm: null, rpd: 2 } })(ctx()),
+        "deepseek-flash",
+      ),
+    300_000,
   );
 });

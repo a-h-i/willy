@@ -25,5 +25,6 @@ export async function runStep(
     offers: env.offers,
     now: env.now,
     signal: ctx.signal,
+    log: ctx.log,
   });
 }

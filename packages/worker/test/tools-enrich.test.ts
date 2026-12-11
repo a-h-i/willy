@@ -237,6 +237,96 @@ describe("enrich.pages", () => {
   });
 });
 
+describe("site.pages", () => {
+  const read = async (routes: Record<string, Reply>) => {
+    const { fetch } = router(routes);
+    return call("site.pages", pagesInput, { fetch, run: trafilatura });
+  };
+
+  test("the home, team and careers pages come as one finding with their text, in document order", async () => {
+    const out = await read(await siteRoutes());
+    expect(out.findings).toHaveLength(1);
+    expect(out.findings[0]?.kind).toBe("site.pages");
+    expect(out.findings[0]?.source.url).toBe("https://acme.example/");
+    expect(valueAt(out, "site.pages")).toEqual({
+      items: [
+        {
+          kind: "home",
+          url: "https://acme.example/",
+          title: "Acme Example",
+          text: "Acme builds example things.",
+        },
+        {
+          kind: "team",
+          url: "https://acme.example/company/team",
+          title: "Team",
+          text: "Meet Jane Example and John Example.",
+        },
+        {
+          kind: "careers",
+          url: "https://acme.example/careers",
+          title: "Careers",
+          text: "Join Acme.",
+        },
+      ],
+    });
+  });
+
+  test("each text is cut to 3000 characters", async () => {
+    const routes = await siteRoutes();
+    routes["https://acme.example/careers"] = html(
+      `<html><head><title>Careers</title></head><body><p>${"x".repeat(5000)}</p></body></html>`,
+    );
+    const items = (valueAt(await read(routes), "site.pages") as { items: { text: string }[] })
+      .items;
+    expect(items[2]?.text).toHaveLength(3000);
+  });
+
+  test("a text cut inside an emoji ends before it, so the result stays valid JSON", async () => {
+    const routes = await siteRoutes();
+    routes["https://acme.example/careers"] = html(
+      `<html><head><title>Careers</title></head><body><p>${"x".repeat(2999)}\u{1F600}tail</p></body></html>`,
+    );
+    const items = (valueAt(await read(routes), "site.pages") as { items: { text: string }[] })
+      .items;
+    expect(items[2]?.text).toBe("x".repeat(2999));
+    expect(items[2]?.text.isWellFormed()).toBe(true);
+  });
+
+  test("at most 10 pages come back, in kind order and then by url", async () => {
+    const routes = await siteRoutes();
+    const posts = Array.from({ length: 12 }, (_, i) => `https://acme.example/blog/p${i + 10}`);
+    routes["https://acme.example/sitemap.xml"] = new Response(
+      `<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${[...posts]
+        .reverse()
+        .map((u) => `<url><loc>${u}</loc></url>`)
+        .join("")}</urlset>`,
+      { headers: { "content-type": "application/xml" } },
+    );
+    for (const u of posts) routes[u] = html(`<title>${u}</title><p>post ${u}</p>`);
+    const items = (
+      valueAt(await read(routes), "site.pages") as { items: { kind: string; url: string }[] }
+    ).items;
+    expect(items.map((i) => i.kind)).toEqual([
+      "home",
+      "team",
+      "careers",
+      ...Array(7).fill("sitemap"),
+    ]);
+    const sitemap = items.filter((i) => i.kind === "sitemap").map((i) => i.url);
+    expect(sitemap).toEqual([...sitemap].sort());
+  });
+
+  test("a site with no readable page answers with an empty list", async () => {
+    const out = await read({
+      "https://acme.example/robots.txt": new Response("", { status: 404 }),
+    });
+    expect(out.findings.map((f) => [f.kind, f.value, f.source.url])).toEqual([
+      ["site.pages", { items: [] }, "https://acme.example/"],
+    ]);
+  });
+});
+
 describe("enrich.subdomains", () => {
   test("found subdomains become a list finding with their kind and hosting", async () => {
     const out = await call(

@@ -1,7 +1,7 @@
 import { createCooldowns, type Tool } from "@willy/harness";
 import { memoProbe, probeBinary } from "../tools/probe";
 import type { LeftOut, PluginDeps, ToolFactory } from "./deps";
-import { enrichToolFactories } from "./enrich/tools";
+import { enrichToolFactories, siteToolFactories } from "./enrich/tools";
 import { factsToolFactories } from "./facts/tools";
 import { postsToolFactories } from "./posts/tools";
 import { searchToolFactories } from "./search/tools";
@@ -12,6 +12,7 @@ export type { LeftOut, PluginDeps, ToolFactory } from "./deps";
 const factories: ToolFactory[] = [
   ...sourceToolFactories,
   ...enrichToolFactories,
+  ...siteToolFactories,
   ...factsToolFactories,
   ...searchToolFactories,
   ...postsToolFactories,

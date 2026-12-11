@@ -1580,6 +1580,317 @@ describe("llm steps", () => {
     });
   }
 
+  describe("fromPrompt", () => {
+    const PROMPT =
+      "Acme page: https://acme.test/ada says: I  founded\nAcme. Also https://acme.test/bo";
+    const leaders = {
+      kind: "company.leader",
+      each: "/leaders",
+      value: "/name",
+      url: "/page",
+      quote: "/said",
+    };
+    const run = async (
+      findingMap: unknown[],
+      answer: unknown,
+      over: Record<string, unknown> = {},
+    ) => {
+      await enqueueLlm({ prompt: PROMPT, findingMap, ...over });
+      const w = start({ connectors: [ollama(answering(answer))] });
+      const [job] = await until(finished);
+      w.stop();
+      await w.done;
+      return job;
+    };
+    const found = (job: JobRow | undefined) =>
+      ((job?.result ?? { findings: [] }) as { findings: Finding[] }).findings;
+    const urls = (job: JobRow | undefined) => found(job).map((f) => f.source.url);
+    const values = (job: JobRow | undefined) => found(job).map((f) => f.value);
+
+    test("an item whose quote is not in the prompt is dropped and the rest land", async () => {
+      const job = await run([{ ...leaders, fromPrompt: true }], {
+        leaders: [
+          { name: "Ada", page: "https://acme.test/ada", said: "i founded ACME." },
+          { name: "Bo", page: "https://acme.test/bo", said: "I invented the anvil" },
+          { name: "Cy", page: "https://acme.test/bo" },
+        ],
+      });
+      expect(job?.status).toBe("done");
+      expect(urls(job)).toEqual(["https://acme.test/ada", "https://acme.test/bo"]);
+      expect(values(job)).toEqual(["Ada", "Cy"]);
+    });
+
+    test("an item whose url is not in the prompt is dropped", async () => {
+      const job = await run([{ ...leaders, fromPrompt: true }], {
+        leaders: [
+          { name: "Ada", page: "https://acme.test/ada", said: "I founded Acme." },
+          { name: "Dee", page: "https://elsewhere.test/dee", said: "I founded Acme." },
+        ],
+      });
+      expect(urls(job)).toEqual(["https://acme.test/ada"]);
+    });
+
+    test("a url that is only the start of one in the prompt is dropped", async () => {
+      const job = await run([{ ...leaders, fromPrompt: true }], {
+        leaders: [
+          { name: "Ada", page: "https://acme.test/ada", said: "I founded Acme." },
+          { name: "Home", page: "https://acme.test", said: "I founded Acme." },
+          { name: "Short", page: "https://acme.test/a", said: "I founded Acme." },
+        ],
+      });
+      expect(urls(job)).toEqual(["https://acme.test/ada"]);
+    });
+
+    test("a url followed by punctuation in the prompt still holds", async () => {
+      const job = await run(
+        [{ ...leaders, fromPrompt: true }],
+        { leaders: [{ name: "Ada", page: "https://acme.test/ada", said: "I founded Acme." }] },
+        { prompt: "See (https://acme.test/ada), where I founded Acme." },
+      );
+      expect(urls(job)).toEqual(["https://acme.test/ada"]);
+    });
+
+    describe("urls in the prompt", () => {
+      const cited = async (promptText: string, page: string) => {
+        const job = await run(
+          [{ ...leaders, fromPrompt: true }],
+          { leaders: [{ name: "Ada", page, said: "I founded Acme." }] },
+          { prompt: `${promptText} I founded Acme.` },
+        );
+        return urls(job);
+      };
+      const WIKI = "https://en.wikipedia.org/wiki/Acme_(company)";
+
+      const URL = "https://acme.test/ada";
+      const holding: [string, string, string][] = [
+        ["parentheses given whole", `See ${WIKI} .`, WIKI],
+        ["parentheses before a full stop", `See ${WIKI}.`, WIKI],
+        [
+          "an apostrophe in its path",
+          "Read https://acme.test/books/o'reilly now",
+          "https://acme.test/books/o'reilly",
+        ],
+        ["bold", `**${URL}**`, URL],
+        ["a table cell", `| ${URL} |`, URL],
+        ["parentheses around it", `(${URL})`, URL],
+        ["parentheses around a url with parentheses", `(see ${WIKI})`, WIKI],
+        ["a markdown link", `[Ada](${URL})`, URL],
+        ["a markdown link to a url with parentheses", `[Acme](${WIKI})`, WIKI],
+      ];
+      for (const [name, text, url] of holding) {
+        test(`a url in ${name} holds`, async () => {
+          expect(await cited(text, url)).toEqual([url]);
+        });
+      }
+
+      test("a url that is only a prefix of a longer one in the prompt is dropped", async () => {
+        expect(await cited("See https://acme.test/ada/team", "https://acme.test/ada")).toEqual([]);
+      });
+    });
+
+    test("a quote matches across typographic apostrophes, quotes and dashes", async () => {
+      const job = await run(
+        [{ ...leaders, fromPrompt: true }],
+        {
+          leaders: [
+            { name: "Ada", page: "https://acme.test/ada", said: `We're "hiring" - join us` },
+          ],
+        },
+        { prompt: "https://acme.test/ada says: We\u2019re \u201Chiring\u201D \u2014 join us" },
+      );
+      expect(urls(job)).toEqual(["https://acme.test/ada"]);
+    });
+
+    test("a single-item entry whose url is not in the prompt yields nothing and the other entries land", async () => {
+      const job = await run(
+        [
+          { kind: "company.summary", value: "/summary", url: "/summaryUrl", fromPrompt: true },
+          { kind: "company.other", value: "/summary", url: "/summaryUrl" },
+        ],
+        { summary: "x", summaryUrl: "https://nowhere.test/" },
+      );
+      expect(found(job).map((f) => f.kind)).toEqual(["company.other"]);
+    });
+
+    test("without fromPrompt nothing is dropped", async () => {
+      const job = await run([leaders], {
+        leaders: [{ name: "Dee", page: "https://elsewhere.test/dee", said: "not in the prompt" }],
+      });
+      expect(urls(job)).toEqual(["https://elsewhere.test/dee"]);
+    });
+
+    test("on a :search call the given text is the search's text and its sources, not the prompt", async () => {
+      await enqueueLlm({
+        connectors: ["llm:ollama:m:latest:search"],
+        prompt: "Find leaders. https://prompt-only.test/x",
+        findingMap: [{ ...leaders, fromPrompt: true }],
+      });
+      const w = start({
+        connectors: [
+          llmFactory(
+            "ollama",
+            ["m"],
+            answering({
+              leaders: [
+                { name: "Ada", page: "https://found.test/ada/", said: "Ada founded it" },
+                { name: "Bo", page: "https://prompt-only.test/x", said: "Ada founded it" },
+                { name: "Cy", page: "https://found.test/ada", said: "Cy founded it" },
+              ],
+            }),
+            async () => ({
+              text: "Ada founded it.",
+              sources: [{ url: "https://found.test/ada", title: "Ada" }],
+            }),
+          ),
+        ],
+      });
+      const [job] = await until(finished);
+      w.stop();
+      await w.done;
+      expect(job?.status).toBe("done");
+      expect(values(job)).toEqual(["Ada"]);
+    });
+  });
+
+  describe("search connectors", () => {
+    const SEARCHED = {
+      text: "Acme makes anvils.",
+      sources: [
+        { url: "https://acme.test/about", title: "About Acme", quote: "We make anvils" },
+        { url: "https://acme.test/ada" },
+      ],
+    };
+    const searcher = (
+      generate: Connector["generateJson"],
+      search: NonNullable<Connector["search"]> = async () => SEARCHED,
+    ) => llmFactory("ollama", ["m"], generate, search);
+    const searchCall = { connectors: ["llm:ollama:m:latest:search"] };
+
+    test("a job listing only a :search connector searches, answers over the numbered sources and completes with findings", async () => {
+      await enqueueLlm(searchCall);
+      const asked: JsonRequest[] = [];
+      const searches: { system: string; prompt: string }[] = [];
+      const w = start({
+        connectors: [
+          searcher(
+            async (req) => {
+              asked.push(req);
+              return ANSWER;
+            },
+            async (req) => {
+              searches.push(req);
+              return SEARCHED;
+            },
+          ),
+        ],
+      });
+      const [job] = await until(finished);
+      w.stop();
+      await w.done;
+      expect(job).toMatchObject({ status: "done", connector: "llm:ollama:m:latest:search" });
+      expect(searches).toMatchObject([{ system: "sys", prompt: "p" }]);
+      expect(asked).toHaveLength(1);
+      expect(asked[0]).toMatchObject({ system: "sys", jsonSchema: { type: "object" } });
+      expect(asked[0]?.prompt).toContain("Acme makes anvils.");
+      expect(asked[0]?.prompt).toContain("[1] https://acme.test/about");
+      expect(asked[0]?.prompt).toContain("About Acme");
+      expect(asked[0]?.prompt).toContain("We make anvils");
+      expect(asked[0]?.prompt).toContain("[2] https://acme.test/ada");
+      const { findings } = (job?.result ?? {}) as { findings: Finding[] };
+      expect(findings.map((f) => f.source.url)).toEqual(["https://acme.test/about"]);
+    });
+
+    test("a search that returns no source fails the attempt without asking for the answer", async () => {
+      await enqueueLlm(searchCall);
+      let asked = false;
+      const w = start({
+        connectors: [
+          searcher(
+            async () => {
+              asked = true;
+              return ANSWER;
+            },
+            async () => ({ text: "nothing", sources: [] }),
+          ),
+        ],
+      });
+      const [job] = await until(finished);
+      w.stop();
+      await w.done;
+      expect(asked).toBe(false);
+      expect(job).toMatchObject({ status: "queued", attempts: 1 });
+      expect(job?.lastError).toContain("no source");
+    });
+
+    test("a finding whose url is not one of the search's sources fails the attempt", async () => {
+      await enqueueLlm({
+        ...searchCall,
+        findingMap: [{ kind: "company.summary", value: "/summary", url: "/summaryUrl" }],
+      });
+      const w = start({
+        connectors: [searcher(answering({ ...ANSWER, summaryUrl: "https://elsewhere.test/x" }))],
+      });
+      const [job] = await until(finished);
+      w.stop();
+      await w.done;
+      expect(job).toMatchObject({ status: "queued", attempts: 1, result: null });
+      expect(job?.lastError).toContain("https://elsewhere.test/x");
+    });
+
+    test("a source url matches without its fragment, trailing slash or host case", async () => {
+      await enqueueLlm({
+        ...searchCall,
+        findingMap: [{ kind: "company.summary", value: "/summary", url: "/summaryUrl" }],
+      });
+      const w = start({
+        connectors: [
+          searcher(answering({ ...ANSWER, summaryUrl: "https://ACME.test/about/#team" })),
+        ],
+      });
+      const [job] = await until(finished);
+      w.stop();
+      await w.done;
+      expect(job?.status).toBe("done");
+    });
+
+    test("a source url matches across http and https and a leading www.", async () => {
+      await enqueueLlm({
+        ...searchCall,
+        findingMap: [{ kind: "company.summary", value: "/summary", url: "/summaryUrl" }],
+      });
+      const w = start({
+        connectors: [
+          searcher(
+            answering({ ...ANSWER, summaryUrl: "http://www.acme.test/about" }),
+            async () => ({ text: "Acme.", sources: [{ url: "https://acme.test/about/" }] }),
+          ),
+        ],
+      });
+      const [job] = await until(finished);
+      w.stop();
+      await w.done;
+      expect(job?.status).toBe("done");
+    });
+
+    test("a plain call to the same model does not search", async () => {
+      await enqueueLlm();
+      let searched = false;
+      const w = start({
+        connectors: [
+          searcher(answering(ANSWER), async () => {
+            searched = true;
+            return SEARCHED;
+          }),
+        ],
+      });
+      const [job] = await until(finished);
+      w.stop();
+      await w.done;
+      expect(job?.status).toBe("done");
+      expect(searched).toBe(false);
+    });
+  });
+
   test("a second model job waits while one runs under the default local_llm limit", async () => {
     await enqueueLlm({ prompt: "one" });
     await enqueueLlm({ prompt: "two" });

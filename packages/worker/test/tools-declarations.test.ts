@@ -16,6 +16,11 @@ const TABLE: Record<string, { valid: object; lane: string; wrong: object }> = {
     lane: "deterministic",
     wrong: { domain: "acme.example" },
   },
+  "site.pages": {
+    valid: { domain: "acme.example", baseUrl: "https://acme.example/" },
+    lane: "deterministic",
+    wrong: { domain: "acme.example" },
+  },
   "enrich.subdomains": { valid: { domain: "acme.example" }, lane: "deterministic", wrong: {} },
   "enrich.jobs": {
     valid: { domain: "acme.example", name: "Acme", careersLinks: ["https://acme.example/careers"] },
@@ -89,13 +94,13 @@ describe("gating", () => {
 
   test("a tool is left out when a binary it needs is missing", async () => {
     expect(await names(async (bin) => bin !== "httpx")).toEqual(
-      [...NO_BINARY, "enrich.dns", "enrich.pages"].sort(),
+      [...NO_BINARY, "enrich.dns", "enrich.pages", "site.pages"].sort(),
     );
     expect(await names(async (bin) => bin !== "dnsx")).toEqual(
-      [...NO_BINARY, "enrich.http", "enrich.pages"].sort(),
+      [...NO_BINARY, "enrich.http", "enrich.pages", "site.pages"].sort(),
     );
     expect(await names(async (bin) => bin !== "subfinder")).toEqual(
-      [...NO_BINARY, "enrich.dns", "enrich.http", "enrich.pages"].sort(),
+      [...NO_BINARY, "enrich.dns", "enrich.http", "enrich.pages", "site.pages"].sort(),
     );
     expect(await names(async (bin) => bin !== "willy-trafilatura")).toEqual(
       [...NO_BINARY, "enrich.dns", "enrich.http", "enrich.subdomains"].sort(),

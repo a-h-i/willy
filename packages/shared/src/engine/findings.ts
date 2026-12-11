@@ -23,7 +23,7 @@ export type EntityType = z.infer<typeof EntityTypeSchema>;
 export const EntityRefSchema = z.object({ type: EntityTypeSchema, id: z.uuid() });
 export type EntityRef = z.infer<typeof EntityRefSchema>;
 
-const FindingKindSchema = z
+export const FindingKindSchema = z
   .string()
   .max(64)
   .regex(/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/, "must be lower-case dotted segments");

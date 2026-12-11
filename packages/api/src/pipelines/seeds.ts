@@ -1,6 +1,15 @@
 import { DEFAULT_FILTERS, type Filters, TENDER_SELECTION_DEFAULT } from "@willy/shared";
 import type { JsonValue, PipelineDoc } from "@willy/shared/engine";
 import type { PipelineSeed } from "../engine/seed";
+import { FACTS_SCHEMA, FACTS_SYSTEM, factsFindingMap, factsPrompt } from "./prompts/facts";
+import {
+  RESEARCH_FINDING_MAP,
+  RESEARCH_PROMPT,
+  RESEARCH_SCHEMA,
+  type ResearchService,
+  researchSystem,
+} from "./prompts/research";
+import { TRAITS_FINDING_MAP, TRAITS_PROMPT, TRAITS_SCHEMA, TRAITS_SYSTEM } from "./prompts/traits";
 
 /** The Manual pipeline: a click adds the rows it carries as companies. */
 const manual: PipelineSeed = {
@@ -303,11 +312,204 @@ const posts: PipelineSeed = {
   }),
 };
 
-/** willy's default pipelines, in seeding order. */
+const READER_CONNECTORS = [
+  "llm:ollama:qwen3:32b",
+  "llm:anthropic:claude-sonnet-5-5",
+  "llm:deepseek:deepseek-flash",
+];
+const RESEARCH_CONNECTORS = [
+  "llm:anthropic:claude-sonnet-5-5:search",
+  "llm:deepseek:deepseek-flash:search",
+];
+
+const llm = (id: string, config: Record<string, JsonValue>, x: number, y: number) => ({
+  id,
+  type: "llm",
+  config,
+  position: at(x, y),
+});
+const branch = (id: string, condition: string, x: number, y: number) => ({
+  id,
+  type: "branch",
+  config: { condition },
+  position: at(x, y),
+});
+const output = (x: number, y: number) => ({
+  id: "output",
+  type: "output",
+  config: {},
+  position: at(x, y),
+});
+
+/** The documents block of a tool's `findings[0].value.items`, one `<document url="…">` per item. */
+const documents = (node: string, text: string) =>
+  `results["${node}"].findings[0].value.items.map(d, "<document url=\\"" + d.url + "\\">\\n" + ${text} + "\\n</document>")`;
+
+const HAS_ITEMS = (node: string) =>
+  `size(results["${node}"].findings) > 0 && size(results["${node}"].findings[0].value.items) > 0`;
+
+const QUERY = `'"' + (size(entity.name) > 28 ? entity.name.substring(0, 28) : entity.name) + '" ' + (size(entity.domain) > 40 ? entity.domain.substring(0, 40) : entity.domain) + ' company employees headquarters founded'`;
+
+const factsReader = (producer: string, docs: string) => ({
+  connectors: READER_CONNECTORS,
+  system: FACTS_SYSTEM,
+  prompt: factsPrompt(docs),
+  outputSchema: FACTS_SCHEMA,
+  findingMap: factsFindingMap(producer),
+});
+
+/** Reads the facts of a company out of its web search results and its site's pages. */
+const factsRead: PipelineSeed = {
+  slug: "facts-read",
+  build: (idOf) => ({
+    name: "Facts from search and pages",
+    doc: {
+      nodes: [
+        subscribe([{ slug: "enrich", nodeId: "output" }], idOf),
+        tool(
+          "search",
+          "web.search",
+          { query: QUERY, maxResults: "5", excludeDomains: "[entity.domain]" },
+          240,
+          0,
+        ),
+        branch("found", HAS_ITEMS("search"), 480, 0),
+        llm(
+          "read_search",
+          factsReader("search_read", documents("search", "(d.text == null ? d.snippet : d.text)")),
+          720,
+          0,
+        ),
+        branch("site", '"site.final_url" in view', 240, 180),
+        tool(
+          "pages",
+          "site.pages",
+          { domain: DOMAIN, baseUrl: 'view["site.final_url"]' },
+          480,
+          180,
+        ),
+        branch("readable", HAS_ITEMS("pages"), 720, 180),
+        llm("read_pages", factsReader("pages_read", documents("pages", "d.text")), 960, 180),
+        output(1200, 90),
+      ],
+      edges: [
+        link("start", "search"),
+        link("search", "found"),
+        link("found", "read_search", "true"),
+        link("found", "output", "false"),
+        link("read_search", "output"),
+        link("start", "site"),
+        link("site", "pages", "true"),
+        link("site", "output", "false"),
+        link("pages", "readable"),
+        link("readable", "read_pages", "true"),
+        link("readable", "output", "false"),
+        link("read_pages", "output"),
+      ],
+    },
+  }),
+};
+
+/** Turns the leaders the view holds into contacts. */
+const leaderContacts: PipelineSeed = {
+  slug: "leader-contacts",
+  build: (idOf) => ({
+    name: "Contacts from leaders",
+    doc: {
+      nodes: [
+        subscribe(
+          [
+            { slug: "enrich", nodeId: "output" },
+            { slug: "facts-read", nodeId: "output" },
+          ],
+          idOf,
+        ),
+        { id: "contacts", type: "leader_contacts", config: {}, position: at(240, 0) },
+      ],
+      edges: [link("start", "contacts")],
+    },
+  }),
+};
+
+/** Sends the companies whose research brief is a month old to be researched again. */
+const researchRefresh: PipelineSeed = {
+  slug: "research-refresh",
+  build: () => ({
+    name: "Research refresh",
+    doc: {
+      nodes: <Nodes>[
+        {
+          id: "cron",
+          type: "cron",
+          config: { everyMinutes: DAILY, enabled: false },
+          position: at(0, 0),
+        },
+        { id: "click", type: "click", config: {}, position: at(0, 120) },
+        {
+          id: "stale",
+          type: "stale",
+          config: { kind: "research.brief", olderThanDays: 30, limit: 100 },
+          position: at(240, 60),
+        },
+      ],
+      edges: [link("cron", "stale"), link("click", "stale")],
+    },
+  }),
+};
+
+/** The research pipeline, with one buyer situation per service given: researches a company on the web, then answers the traits from the brief. */
+export const researchSeed = (services: ResearchService[]): PipelineSeed => ({
+  slug: "research",
+  build: (idOf) => ({
+    name: "Research and traits",
+    doc: {
+      nodes: [
+        subscribe(
+          [
+            { slug: "enrich", nodeId: "output" },
+            { slug: "research-refresh", nodeId: "stale" },
+          ],
+          idOf,
+        ),
+        llm(
+          "research",
+          {
+            connectors: RESEARCH_CONNECTORS,
+            system: researchSystem(services),
+            prompt: RESEARCH_PROMPT,
+            outputSchema: RESEARCH_SCHEMA,
+            findingMap: RESEARCH_FINDING_MAP,
+          },
+          240,
+          0,
+        ),
+        llm(
+          "traits",
+          {
+            connectors: READER_CONNECTORS,
+            system: TRAITS_SYSTEM,
+            prompt: TRAITS_PROMPT,
+            outputSchema: TRAITS_SCHEMA,
+            findingMap: TRAITS_FINDING_MAP,
+          },
+          480,
+          0,
+        ),
+        output(720, 0),
+      ],
+      edges: [link("start", "research"), link("research", "traits"), link("traits", "output")],
+    },
+  }),
+});
+
+/** willy's default pipelines that need nothing from the database, in seeding order. */
 export const PIPELINE_SEEDS: PipelineSeed[] = [
   manual,
   ...SOURCE_PIPELINES.map(sourcePipeline),
   enrich,
   github,
   posts,
+  factsRead,
+  leaderContacts,
+  researchRefresh,
 ];

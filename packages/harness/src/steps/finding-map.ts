@@ -20,8 +20,76 @@ function resolve(root: unknown, pointer: string): Resolved {
   return { found: true, value: node };
 }
 
-/** The findings a map reads out of a model's answer; throws naming the kind and pointer that did not resolve. */
-export function mapFindings(output: unknown, map: FindingMap, seenAt: string): Finding[] {
+/** A url as a comparison key: no scheme, leading `www.`, fragment or trailing slash, host in lower case; an unparsable one as it is. */
+export function normalizedUrl(url: string): string {
+  try {
+    const { host, pathname, search } = new URL(url);
+    return `${host.replace(/^www\./, "")}${pathname.replace(/\/$/, "")}${search}`;
+  } catch {
+    return url;
+  }
+}
+
+const count = (text: string, char: string) => text.split(char).length - 1;
+
+/** A url found in running text without the punctuation, markup and unbalanced closing bracket after it. */
+function trimmedUrl(found: string): string {
+  let url = found;
+  for (;;) {
+    const bare = url.replace(/[.,;:!?*|]+$/, "");
+    const closer = bare.at(-1);
+    const opener = closer === ")" ? "(" : closer === "]" ? "[" : undefined;
+    const unbalanced = opener !== undefined && count(bare, closer as string) > count(bare, opener);
+    const next = unbalanced ? bare.slice(0, -1) : bare;
+    if (next === url) return url;
+    url = next;
+  }
+}
+
+/** The urls in a text, each as a key. */
+function urlKeys(text: string): Set<string> {
+  const keys = new Set<string>();
+  for (const [found] of text.matchAll(/https?:\/\/[^\s<>"`]+/gi)) {
+    keys.add(normalizedUrl(trimmedUrl(found)));
+  }
+  return keys;
+}
+
+const QUOTES: Record<string, string> = {
+  "\u2018": "'",
+  "\u2019": "'",
+  "\u201C": '"',
+  "\u201D": '"',
+  "\u2013": "-",
+  "\u2014": "-",
+};
+
+const collapse = (text: string) =>
+  text
+    .normalize("NFKC")
+    .replace(/[\u2018\u2019\u201C\u201D\u2013\u2014]/g, (c) => QUOTES[c] ?? c)
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+
+/** The text a model was given, and the search sources it came from when the call searched first. */
+export interface Given {
+  text: string;
+  sources?: readonly { url: string }[];
+}
+
+/** The findings a map reads out of a model's answer; throws naming the kind and pointer that did not resolve and, on a searched call, the url that is none of the sources. An entry with `fromPrompt` drops the items whose url or quote is not in the given text, and reports how many through `log`. */
+export function mapFindings(
+  output: unknown,
+  map: FindingMap,
+  seenAt: string,
+  given: Given,
+  log: (msg: string) => void,
+): Finding[] {
+  const known = given.sources && new Set(given.sources.map((s) => normalizedUrl(s.url)));
+  const givenUrls = urlKeys(given.text);
+  const text = collapse(given.text);
+  const quoted = (needle: string) => needle !== "" && text.includes(collapse(needle));
   return map.flatMap((entry) => {
     let items: unknown[] = [output];
     if (entry.each !== undefined) {
@@ -33,22 +101,33 @@ export function mapFindings(output: unknown, map: FindingMap, seenAt: string): F
       }
       items = each.value;
     }
-    return items.map((item): Finding => {
+    const findings = items.flatMap((item): Finding[] => {
       const required = (name: "value" | "url", pointer: string) => {
         const at = resolve(item, pointer);
         if (!at.found) throw new Error(`finding map ${entry.kind}: ${name} ${pointer} not found`);
         return at.value;
       };
+      const url = required("url", entry.url) as string;
       const quote = entry.quote === undefined ? undefined : resolve(item, entry.quote);
-      return {
-        kind: entry.kind,
-        value: required("value", entry.value) as JsonValue,
-        source: {
-          url: required("url", entry.url) as string,
-          ...(quote?.found ? { quote: quote.value as string } : {}),
+      if (entry.fromPrompt) {
+        const urlHolds = givenUrls.has(normalizedUrl(url));
+        const quoteHolds = !quote?.found || typeof quote.value !== "string" || quoted(quote.value);
+        if (!urlHolds || !quoteHolds) return [];
+      } else if (known && !known.has(normalizedUrl(url))) {
+        throw new Error(`finding map ${entry.kind}: url ${url} is not one of the search's sources`);
+      }
+      return [
+        {
+          kind: entry.kind,
+          value: required("value", entry.value) as JsonValue,
+          source: { url, ...(quote?.found ? { quote: quote.value as string } : {}) },
+          seenAt,
         },
-        seenAt,
-      };
+      ];
     });
+    if (findings.length < items.length) {
+      log(`finding map ${entry.kind} dropped ${items.length - findings.length} of ${items.length}`);
+    }
+    return findings;
   });
 }

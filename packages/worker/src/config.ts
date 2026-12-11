@@ -143,7 +143,7 @@ export function configWarnings(config: WorkerConfig, env: Env = process.env): st
     new URL(config.openai.baseUrl).hostname === "api.deepseek.com"
   ) {
     warnings.push(
-      "WILLY_OPENAI_BASE_URL is DeepSeek's API: set WILLY_DEEPSEEK_API_TOKEN to the same key to offer DeepSeek models, research and search",
+      "WILLY_OPENAI_BASE_URL is DeepSeek's API: set WILLY_DEEPSEEK_API_TOKEN to the same key to offer DeepSeek models and web search",
     );
   }
   if (config.anthropic !== null && env.ANTHROPIC_CUSTOM_HEADERS?.trim()) {

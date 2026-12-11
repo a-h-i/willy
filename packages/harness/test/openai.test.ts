@@ -381,6 +381,114 @@ describe("deepseek connector", () => {
     return { provider, bodies, requests, cooldowns };
   }
 
+  describe("search", () => {
+    const searched = () =>
+      Response.json({
+        choices: [
+          {
+            message: {
+              content: "Loman sells widgets.",
+              annotations: [
+                {
+                  type: "url_citation",
+                  url_citation: {
+                    url: "https://news.example/loman",
+                    title: "Loman news",
+                    start_index: 0,
+                    end_index: 5,
+                  },
+                },
+              ],
+              server_tool_calls: [
+                {
+                  calls: [
+                    {
+                      type: "search",
+                      sources: [
+                        {
+                          url: "https://news.example/loman",
+                          title: "Loman news",
+                          snippet: "Loman sells widgets in Boston.",
+                        },
+                        { url: "https://other.example/x", title: "Other" },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      });
+    test("only deepseek-flash is a search model", () => {
+      const { provider } = onDeepseek(() => completion("{}"));
+      expect(provider.searchModels?.(["deepseek-flash", "deepseek-v4-pro"])).toEqual([
+        "deepseek-flash",
+      ]);
+      const plain = setup(() => completion("{}")).provider;
+      expect(plain.searchModels).toBeUndefined();
+      expect(plain.search).toBeUndefined();
+    });
+
+    test("a search sends deepseek_web_search and returns the text with the cited and searched pages", async () => {
+      const { provider, bodies } = onDeepseek(searched);
+      const out = await provider.search?.({
+        model: "deepseek-flash",
+        system: "sys",
+        prompt: "Research Loman.",
+        signal: new AbortController().signal,
+      });
+      expect(bodies[0]).toMatchObject({
+        model: "deepseek-flash",
+        tools: [{ type: "deepseek_web_search" }],
+        messages: [
+          { role: "system", content: "sys" },
+          { role: "user", content: "Research Loman." },
+        ],
+      });
+      expect(out).toEqual({
+        text: "Loman sells widgets.",
+        sources: [
+          {
+            url: "https://news.example/loman",
+            title: "Loman news",
+            quote: "Loman sells widgets in Boston.",
+          },
+          { url: "https://other.example/x", title: "Other" },
+        ],
+      });
+    });
+
+    test("a search answer cut at the token limit throws LlmOutputError", async () => {
+      const { provider } = onDeepseek(() =>
+        Response.json({ choices: [{ finish_reason: "length", message: { content: "" } }] }),
+      );
+      const err = await fails(
+        provider.search?.({
+          model: "deepseek-flash",
+          system: "s",
+          prompt: "p",
+          signal: new AbortController().signal,
+        }) ?? Promise.reject(new Error("no search")),
+      );
+      expect(err).toBeInstanceOf(LlmOutputError);
+    });
+
+    test("a 429 on a search cools llm:deepseek", async () => {
+      const { provider } = onDeepseek(() => new Response("{}", { status: 429 }));
+      const err = await fails(
+        provider.search?.({
+          model: "deepseek-flash",
+          system: "s",
+          prompt: "p",
+          signal: new AbortController().signal,
+        }) ?? Promise.reject(new Error("no search")),
+      );
+      expect(err).toBeInstanceOf(QuotaExhausted);
+      expect(err.capability).toBe("llm:deepseek");
+    });
+  });
+
   test("generateJson with thinking false disables thinking; without it the body is unchanged", async () => {
     const { provider, bodies } = onDeepseek(() => completion('{"score":1}'));
     await provider.generateJson({ ...request(), thinking: false });

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import type { EntityRef } from "@willy/shared/engine";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import { evidence, runNodes } from "../src/db/schema";
 import { startRun } from "../src/engine";
@@ -37,7 +37,7 @@ async function stepFinding(kind: string, value: unknown, seenAt = "2026-12-01T00
       entityType: company.type,
       entityId: company.id,
       kind,
-      value: value as never,
+      value: (value === null ? sql`'null'::jsonb` : value) as never,
       sourceUrl: `https://acme.example/${kind}`,
       seenAt: new Date(seenAt),
       sourceKind: "step",
@@ -59,6 +59,9 @@ interface Finding {
   value: unknown;
   sourceKind: string;
 }
+const itemsOf = <T>(finding: Finding | undefined): T[] =>
+  ((finding?.value ?? { items: [] }) as { items: T[] }).items;
+
 const view = async (): Promise<Record<string, Finding>> => {
   const res = await send("GET", `/entities/company/${company.id}/view`);
   expect(res.status).toBe(200);
@@ -122,12 +125,14 @@ describe("first-of view policies", () => {
     await stepFinding("jsonld.leaders", { items: [] });
     await stepFinding("wikidata.leaders", { items: [{ name: "Willy Loman", role: "founder" }] });
     expect((await view())["fact.leaders"]?.value).toEqual({
-      items: [{ name: "Willy Loman", role: "founder" }],
+      items: [
+        { name: "Willy Loman", role: "founder", url: "https://acme.example/wikidata.leaders" },
+      ],
     });
     await stepFinding("wikidata.leaders", { items: [] }, "2026-12-05T00:00:00Z");
     await stepFinding("jsonld.leaders", { items: [{ name: "Biff Loman", role: "founder" }] });
     expect((await view())["fact.leaders"]?.value).toEqual({
-      items: [{ name: "Biff Loman", role: "founder" }],
+      items: [{ name: "Biff Loman", role: "founder", url: "https://acme.example/jsonld.leaders" }],
     });
   });
 
@@ -153,5 +158,134 @@ describe("first-of view policies", () => {
       yes: "queued",
       no: "skipped",
     });
+  });
+});
+
+describe("fact precedence", () => {
+  test("team size prefers search_read, then wikidata, then jsonld, and pages_read last", async () => {
+    await stepFinding("pages_read.team_size", { count: 4 });
+    expect((await view())["fact.team_size"]?.value).toEqual({ count: 4 });
+    await stepFinding("jsonld.team_size", { count: 3 });
+    expect((await view())["fact.team_size"]?.value).toEqual({ count: 3 });
+    await stepFinding("wikidata.team_size", { count: 2 });
+    expect((await view())["fact.team_size"]?.value).toEqual({ count: 2 });
+    await stepFinding("search_read.team_size", { count: 1 });
+    expect((await view())["fact.team_size"]?.value).toEqual({ count: 1 });
+  });
+
+  test("a null value does not win", async () => {
+    await stepFinding("search_read.founded", null);
+    await stepFinding("wikidata.founded", { year: 1999 });
+    expect((await view())["fact.founded"]?.value).toEqual({ year: 1999 });
+  });
+
+  test("industries prefer wikidata over search_read over pages_read", async () => {
+    await stepFinding("pages_read.industries", { items: ["c"] });
+    await stepFinding("search_read.industries", { items: ["b"] });
+    expect((await view())["fact.industries"]?.value).toEqual({ items: ["b"] });
+    await stepFinding("wikidata.industries", { items: ["a"] });
+    expect((await view())["fact.industries"]?.value).toEqual({ items: ["a"] });
+  });
+});
+
+describe("union view policies", () => {
+  const person = (name: string, role = "founder") => ({ name, role });
+
+  test("leaders from several producers merge in tier order, deduplicated by name, each with its own url", async () => {
+    const search = await stepFinding("search_read.leaders", {
+      items: [person("Willy Loman"), person("Biff Loman")],
+    });
+    await stepFinding("wikidata.leaders", {
+      items: [person("  WILLY loman "), person("Happy Loman")],
+    });
+    const found = (await view())["fact.leaders"];
+    expect(found?.evidenceId).toBe(search);
+    expect(found?.value).toEqual({
+      items: [
+        { ...person("Willy Loman"), url: "https://acme.example/search_read.leaders" },
+        { ...person("Biff Loman"), url: "https://acme.example/search_read.leaders" },
+        { ...person("Happy Loman"), url: "https://acme.example/wikidata.leaders" },
+      ],
+    });
+  });
+
+  test("an item keeps the url it has, and the union is cut at 5", async () => {
+    await stepFinding("jsonld.leaders", {
+      items: [{ ...person("A One"), url: "https://own.example/" }],
+    });
+    await stepFinding("pages_read.leaders", {
+      items: ["B", "C", "D", "E", "F"].map((n) => person(`${n} Two`)),
+    });
+    const items = itemsOf<{ url: string }>((await view())["fact.leaders"]);
+    expect(items).toHaveLength(5);
+    expect(items[0]?.url).toBe("https://own.example/");
+  });
+
+  test("a member with no items adds nothing and none at all leaves the kind absent", async () => {
+    await stepFinding("search_read.leaders", { items: [] });
+    expect((await view())["fact.leaders"]).toBeUndefined();
+  });
+
+  test("a person's finding of fact.leaders wins over the union", async () => {
+    await stepFinding("search_read.leaders", { items: [person("Willy Loman")] });
+    expect((await userFinding("fact.leaders", { items: [person("Linda")] })).status).toBe(201);
+    expect((await view())["fact.leaders"]).toMatchObject({
+      value: { items: [person("Linda")] },
+      sourceKind: "user",
+    });
+  });
+
+  const notice = (noticeId: string, publishedAt: string, role = "buyer") => ({
+    source: "ted",
+    noticeId,
+    role,
+    publishedAt,
+  });
+
+  test("notices of several runs are both in the view, deduplicated, newest first", async () => {
+    await stepFinding("tender.notices", {
+      items: [notice("1", "2026-11-01"), notice("2", "2026-11-05")],
+    });
+    const newest = await stepFinding(
+      "tender.notices",
+      {
+        items: [
+          notice("2", "2026-11-05"),
+          notice("3", "2026-12-01"),
+          notice("2", "2026-11-05", "winner"),
+        ],
+      },
+      "2026-12-02T00:00:00Z",
+    );
+    const found = (await view())["tender.notices"];
+    expect(found?.evidenceId).toBe(newest);
+    expect(
+      itemsOf<{ noticeId: string; role: string }>(found).map((i) => `${i.noticeId}/${i.role}`),
+    ).toEqual(["3/buyer", "2/buyer", "2/winner", "1/buyer"]);
+  });
+
+  test("a flagged row's notices are left out", async () => {
+    const old = await stepFinding("tender.notices", { items: [notice("1", "2026-11-01")] });
+    await stepFinding(
+      "tender.notices",
+      { items: [notice("2", "2026-11-05")] },
+      "2026-12-02T00:00:00Z",
+    );
+    expect((await send("PUT", `/evidence/${old}/flag`)).status).toBe(204);
+    const items = itemsOf<{ noticeId: string }>((await view())["tender.notices"]);
+    expect(items.map((i) => i.noticeId)).toEqual(["2"]);
+  });
+
+  test("a row whose items are not a list contributes nothing and breaks no read", async () => {
+    await stepFinding("tender.notices", { items: { a: 1 } }, "2026-12-03T00:00:00Z");
+    await stepFinding("tender.notices", { items: [notice("1", "2026-11-01")] });
+    const items = itemsOf<{ noticeId: string }>((await view())["tender.notices"]);
+    expect(items.map((i) => i.noticeId)).toEqual(["1"]);
+  });
+
+  test("a person's tender.notices finding wins", async () => {
+    await stepFinding("tender.notices", { items: [notice("1", "2026-11-01")] });
+    expect((await userFinding("tender.notices", { items: [] })).status).toBe(201);
+    expect((await view())["tender.notices"]).toMatchObject({ sourceKind: "user" });
   });
 });

@@ -108,6 +108,12 @@ CEL ints and uints reach the tool as JSON numbers; a value JSON cannot hold (byt
 
 A `source` node is a `tool` node that finds companies: the same config plus `maxNew`, 1 to 1000, 200 when left out. It emits, and its result's entities go through [admission](#admission). It usually follows a `click` or `cron` trigger in a run without a company.
 
+### LLM nodes
+
+An `llm` node (in port `in`, out port `out`) queues a job that asks a model a question: `{ connectors, system, prompt, outputSchema, findingMap }`. `connectors` lists 1 to 10 models (`llm:<provider>:<model>`, optionally ending in `:search`), and the job goes to a worker offering any of them; a run whose models no live worker offers reads `waiting`, with the list as its reason. `system` (at most 20000 characters) and `prompt` (1 to 50000) are templates, `outputSchema` is the JSON Schema the answer must fit and `findingMap` says which findings to store from it: per entry a finding `kind`, JSON Pointers to its `value`, `url` and optional `quote` in the answer, and an optional `each` pointing at an array, which stores one finding per item with the pointers read inside the item. `system` and `prompt` together may render to at most 400000 characters; a longer rendering stops the run at the node. An entry with `fromPrompt: true` keeps only the items whose `url`, and `quote` when mapped, appear in the text the model was given.
+
+A template is text with `{{ expression }}` parts, each a CEL expression over the same [variables](#tool-and-source-nodes) as a tool input, replaced by its value: a string as it is, a list of strings as paragraphs separated by a blank line, anything else as compact JSON. Text without `{{` is used as written. A save refuses an expression that does not type-check, an unclosed `{{` and an `outputSchema` that does not compile, with the issue under `doc.nodes[i].config.system`, `.prompt` or `.outputSchema`. An expression that fails when the node runs stops the run with a reason naming the field and the expression, `<node>: prompt: {{ expression }}: <error>`.
+
 ### Output and subscriptions
 
 An `output` node (config `{}`, in port `in`, no out port) emits the run's company: every pipeline with a `subscribe` trigger on that node starts a run on it, in the same transaction, subscribers in pipeline id order. A subscriber already running on the company is skipped. An `output` in a run without a company stops the run. Subscriptions are read when the output fires, so a run on an older version delivers to the subscribers saved now.
@@ -116,19 +122,33 @@ A save refuses, with issues under `doc.nodes[i].config.outputs[j]`, a subscripti
 
 Delivery runs in the transaction of the event that emitted, so two deliveries nested in one another can deadlock. Postgres aborts one: when a step's result started it, the result is not recorded and the step is retried; when a Manual add started it, the add fails and nothing of it is kept, so it can be repeated.
 
+### Contact and refresh nodes
+
+Both have in port `in` and out port `out`.
+
+- **`leader_contacts`** (config `{}`) merges the company's `fact.leaders` into its [contacts](#contacts), matched by name as a save is. Each leader's URL, or the fact's source URL when the leader has none, is added unverified with a "leader fact" badge; a leader role (`founder`, `ceo`, `cto`) gives the role kind, any other role is the title. A new person without an http(s) URL is skipped. Fields a person set and URLs a person removed are kept as they are, and a hidden contact stays hidden. A company without `fact.leaders` gets nothing; a run without a company stops at the node.
+- **`stale`** (`{ kind, olderThanDays, limit }`: a finding kind, 1 to 3650 days, 1 to 500 companies) emits, oldest first and at most `limit`, the companies whose lead is `new`, `ready`, `contacted`, `replied` or `talking` and whose newest unflagged finding of `kind` is older than `olderThanDays`. A company with no finding of the kind is not emitted. It works in a run without a company, after a `click` or `cron` trigger.
+
 ### The view's derived kinds
 
-`GET /entities/{type}/{id}/view`, a node's `view` and the CEL `view` hold the latest unflagged finding of each kind, a person's before a step's. The engine also derives kinds from a registered policy `{ kind, firstOf }`: the entry for `kind` is the finding of the first kind in `firstOf` that has one, and is absent when none has. A person's finding of `kind` itself beats the derivation, so a correction is made on the derived kind (`fact.team_size`, not `jsonld.team_size`): a person's finding of a member kind beats only that member's step finding, and a member earlier in `firstOf` still wins over it. Willy's fact kinds skip an empty list, so a member with `{ items: [] }` does not win.
+`GET /entities/{type}/{id}/view`, a node's `view` and the CEL `view` hold the latest unflagged finding of each kind, a person's before a step's. The engine also derives kinds from a registered policy, of one of three forms:
+
+- `{ kind, firstOf }`: the entry for `kind` is the finding of the first kind in `firstOf` that has one (and counts as present), and is absent when none has.
+- `{ kind, unionOf, key, cap }`: the `items` of each member's current finding, in member order, the first item per `key`, cut at `cap`. Each item gains a `url`, the source URL of the finding it came from, unless it has one. The entry carries the evidence id, source and time of the first member that contributed, and is absent when no member has an item.
+- `{ kind, unionRows }`: the `items` of every unflagged finding of `kind` about the entity, not only the latest, the first item per the values of `unionRows.keyFields`, newest first by `unionRows.newestField` (an ISO string) and then by the finding's time, cut at `unionRows.cap`. The entry carries the newest finding's evidence id, source and time.
+
+A person's finding of `kind` itself beats the derivation, so a correction is made on the derived kind (`fact.team_size`, not `jsonld.team_size`): a person's finding of a member kind beats only that member's step finding, and a member earlier in `firstOf` still wins over it. Willy's fact kinds skip an empty list and a `null`, so a member with `{ items: [] }` does not win.
 
 Company facts are derived this way, in this order (a source that is not there is skipped):
 
-| Derived kind        | First of                                 |
-| ------------------- | ---------------------------------------- |
-| `fact.team_size`    | `wikidata.team_size`, `jsonld.team_size` |
-| `fact.headquarters` | the same two kinds with `headquarters`   |
-| `fact.founded`      | the same two kinds with `founded`        |
-| `fact.leaders`      | the same two kinds with `leaders`        |
-| `fact.industries`   | `wikidata.industries`                    |
+| Derived kind        | Policy                                                                                                         |
+| ------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `fact.team_size`    | first of `search_read.team_size`, `wikidata.team_size`, `jsonld.team_size`, `pages_read.team_size`             |
+| `fact.headquarters` | the same four kinds with `headquarters`                                                                        |
+| `fact.founded`      | the same four kinds with `founded`                                                                             |
+| `fact.industries`   | first of `wikidata.industries`, `search_read.industries`, `pages_read.industries`                              |
+| `fact.leaders`      | union of `search_read.leaders`, `wikidata.leaders`, `jsonld.leaders`, `pages_read.leaders`, by name, at most 5 |
+| `tender.notices`    | union of every finding's items by `source`, `noticeId` and `role`, newest `publishedAt` first, at most 20      |
 
 ### Subject findings
 
@@ -136,7 +156,7 @@ A finding is stored on the run's company unless it names a `subject`: a company 
 
 ### Default pipelines
 
-willy seeds its default pipelines at start, once per pipeline: a seeded pipeline is never seeded again or rewritten, even after a person edits it, and a default pipeline added in a later version is created on the next start. A default pipeline whose subscriptions a save would refuse (say, it subscribes to a node a person removed) is logged as an error and tried again at the next start; the other default pipelines are still created. So is one built from a default pipeline that is not seeded yet. If the record of seeded pipelines cannot be read, nothing is seeded and an error is logged. A pipeline seeded earlier keeps its own subscriptions, so a source pipeline added later reaches it only once a person adds it to its `subscribe` node. The default pipelines are "Manual", one per scheduled source (see [Source pipelines](#source-pipelines)) and the three in [Enrichment pipelines](#enrichment-pipelines).
+willy seeds its default pipelines at start, once per pipeline: a seeded pipeline is never seeded again or rewritten, even after a person edits it, and a default pipeline added in a later version is created on the next start. A default pipeline whose subscriptions a save would refuse (say, it subscribes to a node a person removed) is logged as an error and tried again at the next start; the other default pipelines are still created. So is one whose document does not fit the node types, and one built from a default pipeline that is not seeded yet. If the record of seeded pipelines cannot be read, nothing is seeded and an error is logged. A pipeline seeded earlier keeps its own subscriptions, so a source pipeline added later reaches it only once a person adds it to its `subscribe` node. The default pipelines are "Manual", one per scheduled source (see [Source pipelines](#source-pipelines)), the three in [Enrichment pipelines](#enrichment-pipelines) and the four in [Model pipelines](#model-pipelines).
 
 ### Enrichment pipelines
 
@@ -148,11 +168,23 @@ Three default pipelines enrich every company a source or the Manual pipeline add
 
 A step whose tool no worker offers leaves its node `waiting` with the missing capability, and the run continues when a worker offers it. Its `output` waits for every step, so GitHub and Posts wait too: a worker without `subfinder` holds "Enrich and facts" and its subscribers until one that has it offers `enrich.subdomains`. Facts such as `fact.team_size` come from the findings these tools store (see [The view's derived kinds](#the-views-derived-kinds)).
 
+### Model pipelines
+
+Four default pipelines read what the enrichment found with models. Research refresh's `cron` is seeded off.
+
+- **Facts from search and pages** subscribes to the `output` of "Enrich and facts". `web.search` looks the company up (its name, its domain and "company employees headquarters founded", five results, never its own site) and `site.pages` reads its site (only when the view holds a `site.final_url`). When a path finds something to read, an `llm` node gives the model the documents as `<document url="…">` blocks and asks for the company's team size, headquarters, founding year, leaders and industries. Each fact is a list of at most one item with its own `url` and `quote`, stored as `search_read.<fact>` or `pages_read.<fact>` only when both are in the prompt; the view prefers `search_read` over Wikidata and the site's JSON-LD and reads `pages_read` last (see [The view's derived kinds](#the-views-derived-kinds)). The check confirms that the URL and the quote occur in the text the model read, not that the page is right. A fact the model did not find writes nothing. Both paths end at one `output`; without a worker offering `web.search`, the run waits at that node while the pages path goes on.
+- **Contacts from leaders** subscribes to the `output` of "Enrich and facts" and of "Facts from search and pages" and runs a `leader_contacts` node.
+- **Research refresh** has a `cron` (every 1440 minutes, off) and a `click`, both into a `stale` node for `research.brief` older than 30 days, at most 100 companies. Each run picks the oldest briefs first, up to that limit, so a company whose refresh keeps failing is picked again on the next run.
+- **Research and traits** subscribes to the `output` of "Enrich and facts" and to the `stale` node of "Research refresh". Its `research` node asks a searching model for a brief of about 550 words, with one "Buyer situation" section for each of the first 20 services active when willy first started (names cut to 80 characters, pitches to share 8 000), and stores it as one `research.brief` `{ markdown, sources: [{ n, url, title, quote }] }` (a brief of at most 20 000 characters, a title and a quote of at most 300, 1 to 20 sources) whose URL is the first source. Its `traits` node reads that brief from the run and stores `research.traits` `{ items: [{ trait, value, reason, url }] }`, the answers it can give from the brief, kept only when the URL is in the prompt. A service added later gets its section by editing the `research` node's `system`.
+
+The nodes list their models, which a worker must offer for the node to run (see [LLM nodes](#llm-nodes)): the readers and `traits` `llm:ollama:qwen3:32b`, `llm:anthropic:claude-sonnet-5-5` and `llm:deepseek:deepseek-flash`; `research` `llm:anthropic:claude-sonnet-5-5:search` and `llm:deepseek:deepseek-flash:search`. Change them by editing the pipeline's node.
+
 | Tool                | Needs                        | Returns                                                                                                                                                 |
 | ------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `enrich.dns`        | `dnsx`                       | DNS, mail and domain security findings                                                                                                                  |
 | `enrich.http`       | `httpx`                      | The site's headers and `site.final_url`, absent when there is no site, a parking page or a redirect to a site that identifies no one company            |
 | `enrich.pages`      | `willy-trafilatura`          | `site.links`, `site.feeds`, `site.meta`, `site.org`, `jsonld.*` facts and security.txt                                                                  |
+| `site.pages`        | `willy-trafilatura`          | `site.pages`: the text of the home, about, team, careers and sitemap pages, at most 10 pages of 3000 characters each                                    |
 | `enrich.subdomains` | `subfinder`, `dnsx`, `httpx` | Subdomains with hosting, security headers, TLS and end-of-life software                                                                                 |
 | `enrich.jobs`       | none                         | Hiring signals from the careers pages                                                                                                                   |
 | `enrich.status`     | none                         | Status page history                                                                                                                                     |
