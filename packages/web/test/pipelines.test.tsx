@@ -522,6 +522,29 @@ describe("Run now", () => {
       json: { entity: { type: "company", id: COMPANY_ID } },
     });
     expect(await screen.findByText("Started")).toBeTruthy();
+  });
+
+  test("gives focus back to Run now once a run started on a picked company is sent", async () => {
+    let finish: (value: ReturnType<typeof reply>) => void = () => {};
+    const fake = fakePipelines({
+      doc: threeNodes,
+      leads: [lead("Acme Robotics")],
+      start: () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    });
+    renderAt(fake, at());
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Run now" }));
+    await user.type(await screen.findByRole("searchbox"), "acme");
+    await user.click(await screen.findByRole("button", { name: /Acme Robotics/ }));
+    await waitFor(() => expect(fake.start).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    finish(reply(201, { runId: "r" }));
+
+    expect(await screen.findByText("Started")).toBeTruthy();
     await waitFor(() => expect(document.activeElement?.textContent).toBe("Run now"));
   });
 

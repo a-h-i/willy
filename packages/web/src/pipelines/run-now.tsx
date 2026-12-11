@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import type { PipelineDoc, RunEntity } from "@willy/shared/engine";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { guarded } from "../api";
 import { useClient } from "../client-context";
 import { Button } from "../ui/button";
@@ -68,6 +68,12 @@ export function RunNow({ pipelineId, kind }: { pipelineId: string; kind: ClickSt
   const { start, sending, note } = useStartRun(pipelineId, "Started");
   const [picking, setPicking] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
+  const refocus = useRef(false);
+  useEffect(() => {
+    if (sending || !refocus.current) return;
+    refocus.current = false;
+    button.current?.focus();
+  }, [sending]);
   if (kind === "none") return null;
 
   return (
@@ -89,7 +95,8 @@ export function RunNow({ pipelineId, kind }: { pipelineId: string; kind: ClickSt
           onOpenChange={setPicking}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
-            button.current?.focus();
+            if (button.current?.disabled) refocus.current = true;
+            else button.current?.focus();
           }}
         >
           <CompanyPicker
