@@ -484,6 +484,26 @@ describe("saving", () => {
     expect(within(list).getByText(/refused by the server/)).toBeTruthy();
   });
 
+  test("a refusal under a node names the node and field of the sent draft, and links to it", async () => {
+    const fake = fakeEditor();
+    fake.put.mockImplementationOnce(async () =>
+      reply(400, {
+        error: "invalid_request",
+        issues: [{ path: ["doc", "nodes", 1, "config", "outputs", 0], message: "unknown output" }],
+      }),
+    );
+    renderEditor(fake, EDIT);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Save version 5" }));
+
+    const list = await problemsList();
+    expect(list.textContent).not.toContain("doc.nodes");
+    expect(within(list).getByText(/unknown output/)).toBeTruthy();
+    expect(within(list).getByText(/refused by the server/)).toBeTruthy();
+    await user.click(within(list).getByRole("button", { name: "output.outputs.0" }));
+    expect(await panelOf("output")).toBeTruthy();
+  });
+
   test("a 409 offers the newer version and Save anyway resends on top of it", async () => {
     const fake = fakeEditor();
     fake.put.mockImplementationOnce(async () =>
