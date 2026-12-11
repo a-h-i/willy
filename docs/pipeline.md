@@ -1,10 +1,10 @@
 # Pipeline
 
-How companies come into willy and what it keeps about them. Words are defined in the [glossary](../GLOSSARY.md).
+How companies come into willy, what pipelines collect about them and how they are judged. Words are defined in the [glossary](../GLOSSARY.md).
 
-The discovery, enrichment, facts, research, fit and ranking pipeline is being rebuilt. Today a company comes in through the
-[Manual source](#manual-source) or a [source pipeline](#source-pipelines) and becomes a lead in `new`; the team moves it
-through the board, keeps its contacts and writes its drafts by hand or with their assistant.
+A **pipeline** is a graph of nodes that people build and edit in the dashboard ([the editor](dashboard.md#the-pipeline-editor)); saving makes a new **version**. A **run** takes one version over one company (or over none, for a pipeline that finds companies) and keeps that version to its end. Each node is a trigger, a step a worker runs (a tool, a source, a model, a fit), or a node the API runs itself (a branch, a rule, a rank, readiness, a broadcast, an approval, an output). What a step returns is a **finding**: a kind, a value and the page it came from. Findings are stored as **evidence**, never merged in place, and a company's **current view** is the latest unflagged finding of each kind. A **capability** is what a worker offers: a tool or a model connector. Workers are a generic harness; willy's tools and the [HTTP tools](#http-tools) defined in the app are what they offer.
+
+A company comes in through the [Manual source](#manual-source) or a [source pipeline](#source-pipelines) and becomes a lead in `new`; the [default pipelines](#default-pipelines) enrich it, read what they found with models and write a readiness score for each service, and the team moves the lead through the board, keeps its contacts and writes its drafts by hand or with their assistant.
 
 ## Manual source
 
@@ -16,7 +16,7 @@ The Manual source is always there and always on: it has no switch or Run now, an
 - It refuses a domain willy already has, saying which pipeline found it first and when, with a link to its lead. A refused add adds nothing to the company.
 - Add many takes up to 500 domains or URLs at once: pasted one per line or separated by commas, spaces or semicolons, or read from a `.txt` or `.csv` file. From a CSV it takes the column with the most domains or URLs below the first row (the first such column on a tie), else the first column, and the company names from a header column called `name` or `company`; a company added with a name keeps it, otherwise it is named by its domain. Editing the list after the upload drops the names. More than 500 entries, or an entry longer than 2048 characters, is refused.
 - Each entry of Add many is normalised and checked like a single add; entries that name the same domain count once. Before sending, it previews how many entries are valid and which are invalid and why. After, it lists each entry's outcome: added, already found (with the pipeline, the date and a link to its lead), on the blocklist, or invalid. One refused entry never stops the rest.
-- Each add is a run of the Manual pipeline, listed on its runs page.
+- Each add is a run of the Manual pipeline, listed under Runs on its pipeline's page.
 
 ## Source pipelines
 
@@ -259,7 +259,7 @@ A finding is stored on the run's company unless it names a `subject`: a company 
 
 ### Default pipelines
 
-willy seeds its default pipelines at start, once per pipeline: a seeded pipeline is never seeded again or rewritten, even after a person edits it, and a default pipeline added in a later version is created on the next start. A default pipeline whose subscriptions a save would refuse (say, it subscribes to a node a person removed) is logged as an error and tried again at the next start; the other default pipelines are still created. So is one whose document does not fit the node types, and one built from a default pipeline that is not seeded yet. If the record of seeded pipelines cannot be read, nothing is seeded and an error is logged. A pipeline seeded earlier keeps its own subscriptions, so a source pipeline added later reaches it only once a person adds it to its `subscribe` node. The default pipelines are "Manual", one per scheduled source (see [Source pipelines](#source-pipelines)), the three in [Enrichment pipelines](#enrichment-pipelines) and the five in [Model pipelines](#model-pipelines).
+willy seeds its default pipelines at start, once per pipeline: a seeded pipeline is never seeded again or rewritten, even after a person edits it, and a default pipeline added in a later version is created on the next start. A default pipeline whose subscriptions a save would refuse (say, it subscribes to a node a person removed) is logged as an error and tried again at the next start; the other default pipelines are still created. So is one whose document does not fit the node types, and one built from a default pipeline that is not seeded yet. If the record of seeded pipelines cannot be read, nothing is seeded and an error is logged. A pipeline seeded earlier keeps its own subscriptions, so a source pipeline added later reaches it only once a person adds it to its `subscribe` node. The default pipelines are "Manual", one per scheduled source (see [Source pipelines](#source-pipelines)), the three in [Enrichment pipelines](#enrichment-pipelines) and the six in [Model pipelines](#model-pipelines).
 
 ### Enrichment pipelines
 
@@ -282,24 +282,27 @@ Six default pipelines read what the enrichment found with models. The `cron` of 
 - **Research and traits** subscribes to the `output` of "Enrich and facts" and to the `intake` node of "Research refresh". Its `research` node asks a searching model for a brief of about 550 words, with one "Buyer situation" section for each of the first 20 services active when willy first started (names cut to 80 characters, pitches to share 8 000), and stores it as one `research.brief` `{ markdown, sources: [{ n, url, title, quote }] }` (a brief of at most 20 000 characters, a title and a quote of at most 300, 1 to 20 sources) whose URL is the first source. Its `traits` node reads that brief from the run and stores `research.traits` `{ items: [{ trait, value, reason, url }] }`, the answers it can give from the brief, kept only when the URL is in the prompt. A service added later gets its section by editing the `research` node's `system`.
 - **Fit and readiness** subscribes to the `output` of "Enrich and facts" and of "Research and traits" and to the `intake` node of "Refit when research is newer", so a company is fitted after its enrichment and again once its research brief lands or when Refit picks it, and has a `click` to refit one company by hand. A `too_large` rule disqualifies every service when the company's `fact.team_size` count is a number over 200 (any other value, such as one a person entered, matches nothing); then one `fit` node per service active when willy first started (`fit-<slug>`) judges that service, `rank` scores every active service that has a fit or a rule hit (weights 0.8 for the fit and 0.2 for rule points) and `readiness` writes a row for each. An edge from `too_large` straight to `rank` lets the run reach `rank` with no fit node, and with no active service at seeding the pipeline has none and scores nothing. One run per company is active at a time: when research ends while the company's fit run from enrichment is still running, that refit is skipped, and Refit (or a click run on the company) then fits it with its brief. A service added or activated later gets no fit, and no readiness row unless a rule matches for it, until a `fit` node for it is added to the pipeline.
 
-Default pipelines are created once and never changed afterwards, so an install that started before `intake` existed keeps a Research refresh with a `stale` node, whose runs stop with "node type stale is not registered", a Research and traits that subscribes to that `stale` node, and a Fit and readiness without a subscription to Refit. Save Research refresh with an `intake` node (the config above), then Research and traits with its subscription pointing at the `intake` node of Research refresh, then Fit and readiness with a subscription to the `intake` node of "Refit when research is newer". A save of Research and traits that keeps its subscription to `stale` is refused once Research refresh no longer has that node.
-
 The nodes list their models, which a worker must offer for the node to run (see [LLM nodes](#llm-nodes)): the readers and `traits` `llm:ollama:qwen3:32b`, `llm:anthropic:claude-sonnet-5-5` and `llm:deepseek:deepseek-flash`; `research` `llm:anthropic:claude-sonnet-5-5:search` and `llm:deepseek:deepseek-flash:search`; the `fit` nodes the same models as the readers. Change them by editing the pipeline's node.
 
-| Tool                | Needs                        | Returns                                                                                                                                                 |
-| ------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `enrich.dns`        | `dnsx`                       | DNS, mail and domain security findings                                                                                                                  |
-| `enrich.http`       | `httpx`                      | The site's headers and `site.final_url`, absent when there is no site, a parking page or a redirect to a site that identifies no one company            |
-| `enrich.pages`      | `willy-trafilatura`          | `site.links`, `site.feeds`, `site.meta`, `site.org`, `jsonld.*` facts and security.txt                                                                  |
-| `site.pages`        | `willy-trafilatura`          | `site.pages`: the text of the home, about, team, careers and sitemap pages, at most 10 pages of 3000 characters each                                    |
-| `enrich.subdomains` | `subfinder`, `dnsx`, `httpx` | Subdomains with hosting, security headers, TLS and end-of-life software                                                                                 |
-| `enrich.jobs`       | none                         | Hiring signals from the careers pages                                                                                                                   |
-| `enrich.status`     | none                         | Status page history                                                                                                                                     |
-| `facts.wikidata`    | none                         | `wikidata.team_size`, `.headquarters` and `.founded` when it states them; `.leaders` and `.industries` always, empty when it states none or has no item |
-| `enrich.github`     | `WILLY_GITHUB_TOKEN`         | The organization's languages and infrastructure files                                                                                                   |
-| `posts.feeds`       | none                         | `posts.feed`: recent items from the feeds                                                                                                               |
-| `posts.hn`          | none                         | `posts.hn`: Hacker News stories that link to the site                                                                                                   |
-| `web.search`        | a search API key             | `search.results`: the results of one query; none when there are none. No default pipeline uses it, and each run spends one metered search               |
+### Tools
+
+A worker offers each tool as the capability `tool:<name>` (see [Worker tools](operating.md#worker-tools) for what each needs and its lane). The source tools are in [Source pipelines](#source-pipelines).
+
+| Tool                | Returns                                                                                                                                                 |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `enrich.dns`        | DNS, mail and domain security findings                                                                                                                  |
+| `enrich.http`       | The site's headers and `site.final_url`, absent when there is no site, a parking page or a redirect to a site that identifies no one company            |
+| `enrich.pages`      | `site.links`, `site.feeds`, `site.meta`, `site.org`, `jsonld.*` facts and security.txt                                                                  |
+| `site.pages`        | `site.pages`: the text of the home, about, team, careers and sitemap pages, at most 10 pages of 3000 characters each                                    |
+| `enrich.subdomains` | Subdomains with hosting, security headers, TLS and end-of-life software                                                                                 |
+| `enrich.jobs`       | Hiring signals from the careers pages                                                                                                                   |
+| `enrich.status`     | Status page history                                                                                                                                     |
+| `facts.wikidata`    | `wikidata.team_size`, `.headquarters` and `.founded` when it states them; `.leaders` and `.industries` always, empty when it states none or has no item |
+| `enrich.github`     | The organization's languages and infrastructure files                                                                                                   |
+| `posts.feeds`       | `posts.feed`: recent items from the feeds                                                                                                               |
+| `posts.hn`          | `posts.hn`: Hacker News stories that link to the site                                                                                                   |
+| `web.search`        | `search.results`: the results of one query; none when there are none. "Facts from search and pages" calls it, and each run spends one metered search    |
+| `http.<name>`       | What an [HTTP tool](#http-tools)'s finding map stores                                                                                                   |
 
 #### Findings the tools return
 

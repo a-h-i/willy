@@ -9,7 +9,7 @@ bun run lint && bun run test
 - The tests need Postgres (`TEST_DATABASE_URL`) and a running NATS: after `bun run nats:up`, export its values as `TEST_NATS_URL`, `TEST_NATS_WS_URL`, `TEST_NATS_SIGNING_SEED` and `TEST_NATS_ACCOUNT` (the `WILLY_NATS_*` lines of `.env.local`, renamed).
 - Tests that need NATS are skipped when these are unset, and fail when `CI=true`.
 - In GitHub Actions, the `gate` job of the CI workflow (`.github/workflows/gate.yml`) is the one required check: it fails when a job it needs fails or is cancelled, and passes when one is skipped, so a job can be turned off with an `if:` condition without blocking merges.
-- `WILLY_LIVE_TESTS=1 mise exec -- bun run test` (the mise tools must be on `PATH`) also runs opt-in smoke tests against the real tools and sites. The GitHub one needs `WILLY_GITHUB_TOKEN`; the OpenAI-compatible one needs `WILLY_OPENAI_API_TOKEN` (and optionally `WILLY_OPENAI_BASE_URL`, `WILLY_LIVE_OPENAI_MODEL`, by default the first model the endpoint lists). With `WILLY_DEEPSEEK_API_TOKEN`, `WILLY_GEMINI_API_TOKEN` or `WILLY_ANTHROPIC_API_TOKEN`, the provider ones (in `packages/harness`) list models and run one structured call.
+- `WILLY_LIVE_TESTS=1 mise exec -- bun run test` (the mise tools must be on `PATH`) also runs opt-in smoke tests against the real tools and sites. The GitHub one needs `WILLY_GITHUB_TOKEN`; the OpenAI-compatible one needs `WILLY_OPENAI_API_TOKEN` (and optionally `WILLY_OPENAI_BASE_URL`, `WILLY_LIVE_OPENAI_MODEL`, by default the first model the endpoint lists). With `WILLY_DEEPSEEK_API_TOKEN`, `WILLY_GEMINI_API_TOKEN` or `WILLY_ANTHROPIC_API_TOKEN`, the provider ones (in `packages/harness`) list models and run one structured call. With `WILLY_DEEPSEEK_API_TOKEN` or `WILLY_TAVILY_API_TOKEN`, the search ones (in `packages/worker`) run one query.
 
 ## Scripts
 
@@ -29,7 +29,4 @@ Run them from the repository root.
 | `bun run typecheck`                     | Type-checks every package                                                                                                                                                                 |
 | `bun run user:password`                 | Reset an account's password ([Accounts](operating.md#accounts))                                                                                                                           |
 | `bun run companies:export`              | Writes every company's name and domain to a CSV ([Exporting companies](operating.md#exporting-companies))                                                                                 |
-
-## MCP evaluation
-
-The MCP evaluation is being rebuilt with the pipeline.
+| `bun run nats:consumer-creds`           | Mints the creds file of a broadcast consumer ([Broadcast consumers](operating.md#broadcast-consumers))                                                                                    |
