@@ -753,3 +753,21 @@ describe("moving a card with the keyboard", () => {
     expect(moved?.position).not.toEqual({ x: 0, y: 0 });
   });
 });
+
+describe("a node added below the visible canvas", () => {
+  beforeAll(mockReactFlow);
+
+  test("the view moves to bring it into sight", async () => {
+    renderEditor(fakeEditor(), NEW);
+    const user = userEvent.setup();
+    const palette = await screen.findByRole("navigation", { name: "Palette" });
+    const viewport = () =>
+      (document.querySelector(".react-flow__viewport") as HTMLElement).style.transform;
+    await user.click(within(palette).getByRole("button", { name: /^Click/ }));
+    const first = viewport();
+    await user.click(within(palette).getByRole("button", { name: /^Click/ }));
+    await user.click(within(palette).getByRole("button", { name: /^Click/ }));
+
+    expect(viewport()).not.toBe(first);
+  });
+});

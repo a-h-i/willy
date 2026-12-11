@@ -11,7 +11,7 @@ import { fitFor, NotFitted } from "./not-fitted";
 import { PalettePanel } from "./palette-panel";
 import { ProblemsList } from "./problems-list";
 import { SaveBar } from "./save-bar";
-import { useDraft } from "./use-draft";
+import { type Edge, useDraft } from "./use-draft";
 import { useOffers } from "./use-offers";
 import { useSave } from "./use-save";
 
@@ -82,14 +82,40 @@ function EditorBody({ pipeline }: { pipeline?: PipelineDetail }) {
       y: Math.round((middle.y - CARD.height / 2) / SPREAD),
     });
   };
-  const add = (type: string, config?: unknown) => setSelected(edit.addNode(type, centre(), config));
+  /** Pans to a card at `position` (doc units) unless it is wholly inside the canvas. */
+  const reveal = (position: { x: number; y: number }) => {
+    const box = canvas.current?.getBoundingClientRect();
+    const { x, y, zoom } = flow.getViewport();
+    const left = position.x * SPREAD * zoom + x;
+    const top = position.y * SPREAD * zoom + y;
+    const inside =
+      left >= 0 &&
+      top >= 0 &&
+      left + CARD.width * zoom <= (box?.width ?? 0) &&
+      top + CARD.height * zoom <= (box?.height ?? 0);
+    if (inside) return;
+    void flow.setCenter(
+      position.x * SPREAD + CARD.width / 2,
+      position.y * SPREAD + CARD.height / 2,
+      {
+        zoom,
+      },
+    );
+  };
+  const place = (
+    type: string,
+    position: { x: number; y: number },
+    config?: unknown,
+    edgesOf?: (id: string) => Edge[],
+  ) => {
+    setSelected(edit.addNode(type, position, config, edgesOf));
+    reveal(position);
+  };
+  const add = (type: string, config?: unknown) => place(type, centre(), config);
 
   const addFit = (slug: string) => {
     const fit = fitFor(edit.draft.doc, slug);
-    if (fit)
-      setSelected(
-        edit.addNode("fit", freeSpot(edit.draft.doc, fit.position), fit.config, fit.edgesOf),
-      );
+    if (fit) place("fit", freeSpot(edit.draft.doc, fit.position), fit.config, fit.edgesOf);
   };
 
   return (
