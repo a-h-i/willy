@@ -96,6 +96,7 @@ describe("Refit", () => {
       param: { id: FIT_PIPELINE },
       json: { entity: { type: "company", id: ID } },
     });
+    expect(await fit.findByText("Refit started")).toBeTruthy();
   });
 
   test("says already running when the fit pipeline has an active run on the company", async () => {

@@ -34,7 +34,9 @@ export function CompanyPicker({ onPick }: { onPick: (companyId: string) => void 
   const found = useCompanySearch(q);
   return (
     <div className="flex flex-col gap-3">
-      <SearchField value={q} onChange={setQ} />
+      <div className="flex">
+        <SearchField value={q} onChange={setQ} />
+      </div>
       {found.isError && <p className="m-0 text-danger-text">Could not search the companies.</p>}
       {found.data?.length === 0 && <p className="m-0 text-ink-muted">No company matches.</p>}
       <ul className="m-0 flex list-none flex-col gap-1 p-0">

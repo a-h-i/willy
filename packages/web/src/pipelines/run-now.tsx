@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import type { PipelineDoc, RunEntity } from "@willy/shared/engine";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { guarded } from "../api";
 import { useClient } from "../client-context";
 import { Button } from "../ui/button";
@@ -22,8 +22,8 @@ export function clickStart(doc: PipelineDoc): ClickStart {
   return targets.some((t) => t !== "manual") ? "company" : "none";
 }
 
-/** Posts a click run of a pipeline and keeps the note the person reads: already running, or why it did not start. */
-export function useStartRun(pipelineId: string) {
+/** Posts a click run of a pipeline and keeps the note the person reads: `started`, already running, or why it did not start. */
+export function useStartRun(pipelineId: string, started: string) {
   const client = useClient();
   const queryClient = useQueryClient();
   const [sending, setSending] = useState(false);
@@ -44,7 +44,7 @@ export function useStartRun(pipelineId: string) {
             ? "This pipeline no longer starts by click."
             : "Already running",
         );
-      } else if (!res.ok) setNote("Could not start the run.");
+      } else setNote(res.ok ? started : "Could not start the run.");
       await queryClient.invalidateQueries({ queryKey: ["runs"] });
       await queryClient.invalidateQueries({ queryKey: ["pipelines"] });
     }, setNote);
@@ -65,14 +65,16 @@ function Note({ text }: { text: string | null }) {
 
 /** Starts a run of a pipeline with a click trigger, on a company the person picks unless the click feeds a source or intake node; says when one is already running. */
 export function RunNow({ pipelineId, kind }: { pipelineId: string; kind: ClickStart }) {
-  const { start, sending, note } = useStartRun(pipelineId);
+  const { start, sending, note } = useStartRun(pipelineId, "Started");
   const [picking, setPicking] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
   if (kind === "none") return null;
 
   return (
     <div className="flex items-center gap-3">
       <Note text={note} />
       <Button
+        ref={button}
         variant="primary"
         disabled={sending}
         onClick={kind === "company" ? () => setPicking(true) : () => start()}
@@ -85,6 +87,10 @@ export function RunNow({ pipelineId, kind }: { pipelineId: string; kind: ClickSt
           description="Search for the company to run this pipeline on."
           open={picking}
           onOpenChange={setPicking}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            button.current?.focus();
+          }}
         >
           <CompanyPicker
             onPick={(companyId) => {
@@ -108,7 +114,7 @@ export function RunOnCompany({
   companyId: string;
   label: string;
 }) {
-  const { start, sending, note } = useStartRun(pipelineId);
+  const { start, sending, note } = useStartRun(pipelineId, `${label} started`);
   return (
     <div className="flex items-center gap-3">
       <Note text={note} />

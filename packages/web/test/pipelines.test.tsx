@@ -521,6 +521,8 @@ describe("Run now", () => {
       param: { id: PIPELINE_ID },
       json: { entity: { type: "company", id: COMPANY_ID } },
     });
+    expect(await screen.findByText("Started")).toBeTruthy();
+    await waitFor(() => expect(document.activeElement?.textContent).toBe("Run now"));
   });
 
   test("has no Run now when the click feeds the manual node", async () => {

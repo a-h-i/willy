@@ -27,7 +27,7 @@ The Pipelines page lists each pipeline with its version, when it was saved, how 
 - **Table** has a row per node in flow order: its id, its type and how many runs have it pending, queued, waiting, running, done, skipped or failed. A node is `queued` when a worker could take its job, `waiting` when no live worker offers what it needs (the waiting cell names what is missing) and `running` while a worker holds its job. Nodes no run reached show zeros.
 - A non-zero count, on the canvas or in the table, is a link: it lists the runs below that have that node in that state, and Clear filter lists them all again.
 - **Runs** lists the pipeline's runs of that version, newest first, 20 at a time with Load more. Each run shows its company (a link to its lead; a run that finds companies has none), what started it, its state and why it waits or stopped, and opens like the lead page's [Pipeline runs](#pipeline-runs), with Stop while it is in flight.
-- **Run now** is shown on a pipeline with a click trigger. When the click feeds a `source` or `intake` node it starts a run with no company; when it feeds any other node it opens a search over the companies and starts the run on the one you pick; a click into the `manual` node has no Run now (that click is Add companies). When a run is already active it says "Already running".
+- **Run now** is shown on a pipeline with a click trigger. When the click feeds a `source` or `intake` node it starts a run with no company; when it feeds any other node it opens a search over the companies and starts the run on the one you pick; a click into the `manual` node has no Run now (that click is Add companies). It says "Started" once the run starts, or "Already running" when one is active; after a pick, focus returns to Run now.
 
 A run held at an [approval](#approvals) reads `waiting` with "waiting for a person", shows the approval's question, and Decide in Approvals opens Approvals showing only that approval, with Show all approvals to see the rest; on the canvas and in the table the held node counts as waiting.
 
@@ -126,7 +126,7 @@ The section follows the lead's live updates, and so does the fit card's "cites a
 
 ### Fit evaluation
 
-The lead page's Fit evaluation card has a tab per active service the lead has a score for, the best first. Refit beside its title runs the Fit and readiness pipeline on this company (and says "Already running" when a run is active); it is absent when no pipeline came from that default. A tab shows:
+The lead page's Fit evaluation card has a tab per active service the lead has a score for, the best first. Refit beside its title runs the Fit and readiness pipeline on this company (and says "Refit started", or "Already running" when a run is active); it is absent when no pipeline came from that default. A tab shows:
 
 - The score, and "Disqualified" with the rule that disqualified it or, failing that, the reason the fit gave.
 - A rating for each of the service's target signals (none, weak, partial or strong), labelled with the target signals the evaluation itself was judged on, the rationale, and the rules that matched with their effect.
