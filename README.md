@@ -21,10 +21,10 @@ sources -> enrich and facts -> fit per service -> Ready board -> drafts with you
 ## What you do
 
 - Describe each service you sell under Offer: a pitch, the signals that show a good fit, and the disqualifiers.
-- Turn on sources and let willy enrich and rate companies in the background.
+- Turn on source pipelines and let willy enrich and rate companies in the background.
 - Work the Ready board from the top: open a lead, read the evidence and the fit, and move it as you go.
 - Ask your assistant for drafts, then review, edit and send them yourself.
-- Check the Insights page to see which sources, services and signals lead to replies and wins.
+- Check the Insights page to see which pipelines, services and signals lead to replies and wins.
 
 ## What it needs
 
@@ -61,7 +61,7 @@ The local worker's token is written by `bun run dev`, saved in `.env.local` (git
 1. A fresh database has no accounts. The API logs a setup link (`no users yet: finish setup`, with a URL ending in `/?setup=<code>`); open it.
 2. Create the first account with a name, an email and a password of 12 to 128 characters. The code is one-time and held in memory, so restarting the API before setup makes a new code and the old link stops working.
 3. Sign in and add a service under Offer.
-4. Add companies through the Manual source.
+4. Add companies in Settings, Add companies.
 
 ## Upgrading
 

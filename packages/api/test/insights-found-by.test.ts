@@ -1,12 +1,11 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import type { InsightsPeriod, SourceRow } from "@willy/shared";
-import { eq, sql } from "drizzle-orm";
+import type { FoundByRow, InsightsPeriod } from "@willy/shared";
+import { sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
-import { sources } from "../src/db/schema";
+import { readFoundBy } from "../src/insights/found-by";
 import { M4_UPGRADE_AT } from "../src/insights/period";
-import { readSources } from "../src/insights/sources";
 import { resetDb, testDb } from "./helpers";
-import { move, seedLead, seedService, seedSource } from "./insights-fixtures";
+import { move, seedLead, seedPipeline, seedService } from "./insights-fixtures";
 
 const NOW = new Date("2026-12-20T12:00:00Z");
 const DAY_MS = 86_400_000;
@@ -21,23 +20,23 @@ let seq = 0;
 beforeEach(async () => {
   db = await testDb();
   await resetDb(db);
-  src = await seedSource(db, "yc");
+  src = await seedPipeline(db, "yc");
   svc = await seedService(db, "audit", "Audit");
 });
 
 const lead = (admittedAt: Date, found: string[] = [src]) =>
-  seedLead(db, { domain: `lead-${++seq}.example`, admittedAt, sources: found });
+  seedLead(db, { domain: `lead-${++seq}.example`, admittedAt, foundBy: found });
 
 const contact = (id: string, at: Date) => move(db, id, "contacted", at, { services: [svc] });
 
-async function row(period: InsightsPeriod = "90d", sourceId = src): Promise<SourceRow> {
-  const rows = await readSources(db, period, NOW);
-  const found = rows.find((r) => r.sourceId === sourceId);
-  if (!found) throw new Error(`no row for ${sourceId}`);
+async function row(period: InsightsPeriod = "90d", pipelineId = src): Promise<FoundByRow> {
+  const rows = await readFoundBy(db, period, NOW);
+  const found = rows.find((r) => r.pipelineId === pipelineId);
+  if (!found) throw new Error(`no row for ${pipelineId}`);
   return found;
 }
 
-const counts = (r: SourceRow) => ({
+const counts = (r: FoundByRow) => ({
   admitted: r.admitted,
   ready: r.ready,
   contacted: r.contacted,
@@ -45,11 +44,11 @@ const counts = (r: SourceRow) => ({
   won: r.won,
 });
 
-describe("readSources", () => {
-  test("a lead counts once toward every source that found its company", async () => {
-    const other = await seedSource(db, "hn");
+describe("readFoundBy", () => {
+  test("a lead counts once toward every pipeline that found its company", async () => {
+    const other = await seedPipeline(db, "hn");
     await lead(ago(5), [src, other]);
-    const rows = await readSources(db, "90d", NOW);
+    const rows = await readFoundBy(db, "90d", NOW);
     expect(rows.map((r) => [r.name, r.admitted])).toEqual([
       ["hn", 1],
       ["yc", 1],
@@ -78,7 +77,7 @@ describe("readSources", () => {
     };
     for (const [period, at] of Object.entries(since) as [InsightsPeriod, Date][]) {
       await resetDb(db);
-      src = await seedSource(db, "yc");
+      src = await seedPipeline(db, "yc");
       await lead(at);
       await lead(new Date(at.getTime() - 1));
       expect((await row(period)).admitted).toBe(1);
@@ -225,32 +224,23 @@ describe("readSources", () => {
     await lead(new Date(ago(90).getTime() - 1));
     const rows = await db.transaction(async (tx) => {
       await tx.execute(sql`set local timezone = 'Europe/Berlin'`);
-      return readSources(tx, "90d", NOW);
+      return readFoundBy(tx, "90d", NOW);
     });
     expect(rows.map((r) => r.admitted)).toEqual([1]);
   });
 
-  test("a deleted source's leads leave its row only", async () => {
-    const other = await seedSource(db, "hn");
-    await lead(ago(5), [src, other]);
-    await lead(ago(5), [other]);
-    await db.delete(sources).where(eq(sources.id, src));
-    const rows = await readSources(db, "90d", NOW);
-    expect(rows.map((r) => [r.name, r.admitted])).toEqual([["hn", 2]]);
-  });
-
   test("rows order by admitted, then name", async () => {
-    const b = await seedSource(db, "b-list");
-    const a = await seedSource(db, "a-list");
+    const b = await seedPipeline(db, "b-list");
+    const a = await seedPipeline(db, "a-list");
     await lead(ago(5), [src]);
     await lead(ago(5), [src, b]);
     await lead(ago(5), [a]);
-    const rows = await readSources(db, "90d", NOW);
+    const rows = await readFoundBy(db, "90d", NOW);
     expect(rows.map((r) => r.name)).toEqual(["yc", "a-list", "b-list"]);
   });
 
   test("nothing admitted in the period gives no rows", async () => {
     await lead(ago(40));
-    expect(await readSources(db, "30d", NOW)).toEqual([]);
+    expect(await readFoundBy(db, "30d", NOW)).toEqual([]);
   });
 });

@@ -5,7 +5,7 @@ import { hideContact } from "../src/contacts/save";
 import type { Db } from "../src/db/client";
 import {
   attachments,
-  companySources,
+  companySightings,
   contacts,
   drafts,
   leadEntries,
@@ -16,7 +16,7 @@ import {
 } from "../src/db/schema";
 import { createEntry } from "../src/entries/write";
 import { captureLogs, TEST_USER, testApp } from "./helpers";
-import { seedSource } from "./insights-fixtures";
+import { seedPipeline } from "./insights-fixtures";
 import { seedOrdinaryLead } from "./mcp-helpers";
 import { readWorkbook } from "./xlsx-read";
 
@@ -34,8 +34,8 @@ const HEADERS: Record<string, string[]> = {
     "status",
     "ready_since",
     "last_activity_at",
-    "first_source",
-    "other_sources",
+    "first_found_by",
+    "other_found_by",
     "probably_cold",
     "prospect",
     "best_score",
@@ -43,7 +43,7 @@ const HEADERS: Record<string, string[]> = {
     "lead_link",
   ],
   Pitched: [...LEAD, "service_name"],
-  Sources: [...LEAD, "source_name", "source_url"],
+  "Found by": [...LEAD, "pipeline", "source_url", "first_seen_at"],
   Contacts: [
     ...LEAD,
     "contact_id",
@@ -111,8 +111,8 @@ const meta = (book: Workbook, name: string) =>
 
 describe("GET /leads/ready/export", () => {
   test("the workbook holds the board's Ready leads under the same filters", async () => {
-    const first = await seedSource(db, "First source");
-    const second = await seedSource(db, "Second source");
+    const first = await seedPipeline(db, "First finder");
+    const second = await seedPipeline(db, "Second finder");
     const one = await seedOrdinaryLead(db);
     const two = await seedOrdinaryLead(db);
     const three = await seedOrdinaryLead(db);
@@ -122,21 +122,21 @@ describe("GET /leads/ready/export", () => {
       .update(leads)
       .set({ status: "contacted" })
       .where(eq(leads.companyId, contacted.companyId));
-    for (const [lead, sourceId] of [
+    for (const [lead, pipelineId] of [
       [one, first],
       [two, first],
       [three, second],
       [four, second],
       [contacted, second],
     ] as const) {
-      await db.insert(companySources).values({
+      await db.insert(companySightings).values({
         companyId: lead.companyId,
-        sourceId,
-        facts: {},
+        pipelineId,
         sourceUrl: `https://${lead.domain}/`,
+        firstSeenAt: new Date("2026-11-01T00:00:00.000Z"),
       });
     }
-    const query = `?q=${encodeURIComponent(three.domain)}&sources=${second}`;
+    const query = `?q=${encodeURIComponent(three.domain)}&foundBy=${second}`;
     const { res, book } = await exportOf(query);
 
     expect(res.headers.get("content-type")).toBe(XLSX);
@@ -151,12 +151,15 @@ describe("GET /leads/ready/export", () => {
     const exported = rowsOf(book, "Leads").map((r) => r.lead_id);
     expect(exported).toEqual([three.companyId]);
     expect(exported).toEqual(board.items.map((c) => c.companyId));
-    expect(meta(book, "format_version")).toEqual(["3"]);
+    expect(rowsOf(book, "Found by").map((r) => [r.lead_id, r.pipeline, r.source_url])).toEqual([
+      [three.companyId, "Second finder", `https://${three.domain}/`],
+    ]);
+    expect(meta(book, "format_version")).toEqual(["4"]);
     expect(meta(book, "filter_cutoff")).toEqual(["50"]);
     expect(meta(book, "exported_at")).toEqual([asOf]);
     expect(meta(book, "lead_count")).toEqual([String(exported.length)]);
     expect(meta(book, "filter_search")).toEqual([three.domain]);
-    expect(meta(book, "filter_source")).toEqual([second]);
+    expect(meta(book, "filter_found_by")).toEqual([second]);
   });
 
   test("About names every sheet and column", async () => {
@@ -371,7 +374,7 @@ describe("GET /leads/ready/export", () => {
 
   test("a bad filter is refused", async () => {
     const ids = Array.from({ length: 51 }, () => crypto.randomUUID()).join(",");
-    const res = await setup.app.request(`/leads/ready/export?sources=${ids}`);
+    const res = await setup.app.request(`/leads/ready/export?foundBy=${ids}`);
     expect(res.status).toBe(400);
     expect(((await res.json()) as { error: string }).error).toBe("invalid_request");
   });

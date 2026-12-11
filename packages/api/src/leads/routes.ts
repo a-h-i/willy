@@ -166,11 +166,11 @@ export function leadRoutes(db: Db, now: () => Date = () => new Date()) {
     })
 
     .openapi(summaryRoute, async (c) => {
-      const { q, since, sources, cutoff } = c.req.valid("query");
+      const { q, since, foundBy, cutoff } = c.req.valid("query");
       return c.json(
         await leadSummary(
           db,
-          { q, sources, cutoff, since: since ? new Date(since) : undefined },
+          { q, foundBy, cutoff, since: since ? new Date(since) : undefined },
           now(),
         ),
         200,

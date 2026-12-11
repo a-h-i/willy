@@ -7,10 +7,6 @@ import { renderWithClient, reply, signedIn } from "./helpers";
 
 function fakeClient() {
   return {
-    sources: {
-      $get: mock(async () => reply(200, [])),
-      ":id": { $put: mock(async () => reply(200, {})) },
-    },
     services: { $get: mock(async () => reply(200, [])) },
     settings: {
       blocklist: { $get: mock(async () => reply(200, { domains: [] })) },
@@ -67,7 +63,7 @@ describe("settings", () => {
 
     const before = scrolled.length;
     const user = userEvent.setup();
-    await user.click(screen.getByRole("tab", { name: "Sources" }));
+    await user.click(screen.getByRole("tab", { name: "Add companies" }));
     await waitFor(() => expect(scrolled.length).toBeGreaterThan(before));
     expect(scrolled.at(-1)?.options).toMatchObject({ behavior: "smooth" });
     expect(intoView).toBe(0);
@@ -81,7 +77,7 @@ describe("settings", () => {
   });
 
   test("choosing a section changes the URL", async () => {
-    const { router } = renderAt("/settings?section=sources");
+    const { router } = renderAt("/settings?section=companies");
     const user = userEvent.setup();
 
     await user.click(await screen.findByRole("tab", { name: "Leads" }));
@@ -94,8 +90,8 @@ describe("settings", () => {
   });
 
   test("settings has no services section", async () => {
-    renderAt("/settings?section=sources");
-    await screen.findByRole("tab", { name: "Sources" });
+    renderAt("/settings?section=companies");
+    await screen.findByRole("tab", { name: "Add companies" });
     expect(screen.queryByRole("tab", { name: /services/i })).toBeNull();
   });
 
@@ -109,11 +105,13 @@ describe("settings", () => {
     await waitFor(() => expect(router.state.location.search).toEqual({ section: "workers" }));
   });
 
-  test("an unknown section falls back to Sources", async () => {
+  test("an unknown section falls back to Add companies", async () => {
     renderAt("/settings?section=bogus");
 
-    expect(await screen.findByRole("heading", { name: "Sources" })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "Sources" }).getAttribute("aria-selected")).toBe("true");
+    expect(await screen.findByRole("heading", { name: "Add companies" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Add companies" }).getAttribute("aria-selected")).toBe(
+      "true",
+    );
   });
 
   test("search values that are not valid are dropped, not passed on", async () => {

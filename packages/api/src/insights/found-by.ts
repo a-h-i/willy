@@ -1,10 +1,10 @@
-import type { InsightsPeriod, SourceRow } from "@willy/shared";
+import type { FoundByRow, InsightsPeriod } from "@willy/shared";
 import { sql } from "drizzle-orm";
 import type { DbOrTx } from "../jobs/queue";
 import { latestResetCte, M4_UPGRADE_AT, periodSince } from "./period";
 
 type Row = {
-  source_id: string;
+  pipeline_id: string;
   name: string;
   admitted: number;
   ready: number;
@@ -17,12 +17,12 @@ type Row = {
   to_close_of: number;
 };
 
-/** The Sources funnel of leads first seen in the period, one row per source that found any of them, followed to `now`. */
-export async function readSources(
+/** The funnel of leads first seen in the period, one row per pipeline that found any of them, followed to `now`. */
+export async function readFoundBy(
   db: DbOrTx,
   period: InsightsPeriod,
   now: Date,
-): Promise<SourceRow[]> {
+): Promise<FoundByRow[]> {
   const rows = await db.execute<Row>(sql`
     with ${latestResetCte},
     cohort as (
@@ -57,7 +57,7 @@ export async function readSources(
           then extract(epoch from status_entered_at - first_contact_at) / 86400 end as to_close
       from per_lead
     )
-    select s.id as source_id, s.name,
+    select p.id as pipeline_id, p.name,
       count(*)::int as admitted,
       (count(*) filter (where m.r_ready))::int as ready,
       (count(*) filter (where m.r_contacted))::int as contacted,
@@ -68,13 +68,13 @@ export async function readSources(
       (percentile_cont(0.5) within group (order by m.to_close))::float8 as to_close_days,
       count(m.to_close)::int as to_close_of
     from measured m
-    join company_sources cs on cs.company_id = m.company_id
-    join sources s on s.id = cs.source_id
-    group by s.id, s.name
-    order by admitted desc, s.name asc
+    join company_sightings cs on cs.company_id = m.company_id
+    join pipelines p on p.id = cs.pipeline_id
+    group by p.id, p.name
+    order by admitted desc, p.name asc
   `);
   return rows.map((r) => ({
-    sourceId: r.source_id,
+    pipelineId: r.pipeline_id,
     name: r.name,
     admitted: r.admitted,
     ready: r.ready,

@@ -30,7 +30,7 @@ export const detail = (overrides: Record<string, unknown> = {}) => ({
     name: "Loman Logistics",
     firstSeenAt: "2026-11-18T12:00:00.000Z",
     lastSeenAt: AT,
-    sources: [],
+    foundBy: [],
   },
   status: "ready",
   statusAt: ago(2),

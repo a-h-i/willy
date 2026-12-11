@@ -1,13 +1,13 @@
-import type { Insights, Median, ServiceRow, SourceRow } from "@willy/shared";
+import type { FoundByRow, Insights, Median, ServiceRow } from "@willy/shared";
 
-const SOURCE_ID = "6f1c2b0e-1d6a-4a7e-9a55-0d0c2f4b8a11";
+const PIPELINE_ID = "6f1c2b0e-1d6a-4a7e-9a55-0d0c2f4b8a11";
 const SERVICE_ID = "0b1d6f4e-6a52-4c71-9a0e-3d2f8c1a7b01";
 
 export const median = (days: number | null, of: number): Median => ({ days, of });
 
-export function sourceRow(over: Partial<SourceRow> = {}): SourceRow {
+export function foundByRow(over: Partial<FoundByRow> = {}): FoundByRow {
   return {
-    sourceId: SOURCE_ID,
+    pipelineId: PIPELINE_ID,
     name: "YC directory",
     admitted: 412,
     ready: 46,
@@ -38,5 +38,5 @@ export function serviceRow(over: Partial<ServiceRow> = {}): ServiceRow {
 }
 
 export function insights(over: Partial<Insights> = {}): Insights {
-  return { sources: [sourceRow()], services: { rows: [serviceRow()], unlistedWon: 0 }, ...over };
+  return { foundBy: [foundByRow()], services: { rows: [serviceRow()], unlistedWon: 0 }, ...over };
 }

@@ -5,7 +5,8 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 ## Leads
 
 - **Company**: an organisation willy knows of, identified by its domain.
-- **Source**: a place willy finds companies (a job board, a launch list, a hiring thread). A source run is one pass over it.
+- **Source**: a place willy finds companies (a job board, a launch list, a hiring thread), read by a source pipeline; the Manual source is a person adding companies by hand.
+- **Found by**: the pipelines that found a company, each with where and when it first found it; a card and the lead page show it as "Found in", and Ready can be filtered by it.
 - **Lead**: a company you might sell to, with a status, a score and a history.
 - **Tender**: a public contract notice; its buyer and its winners become leads, each carrying the notice as a tender signal.
 - **Lead status**: where a lead stands: `new`, `ready`, `contacted`, `replied`, `talking`, `won`, `lost`, `cold`, `disqualified`, `do_not_contact`.
@@ -75,7 +76,7 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 
 ## Insights
 
-- **Cohort**: the leads whose entry event (for Sources, their first sighting) falls in the chosen period, followed to today: a lead found this quarter and won yesterday counts this quarter.
+- **Cohort**: the leads whose entry event (for Found by, their first sighting) falls in the chosen period, followed to today: a lead found this quarter and won yesterday counts this quarter.
 - **Reached**: a lead reached a step of `ready`, `contacted`, `replied`, `talking`, `won` when it was ever moved to that step or a later one, so skipped steps count and a move back keeps them; contact steps count only since its latest re-qualify. A reached `won` counts toward the steps before it; the won count itself, `lost` and `cold` follow the lead's current status.
 - **Time to close**: the median days from a lead's first contact since its latest re-qualify to its latest move into its current `won` or `lost`, left out for a lead moved to `won` or `lost` with no contact since its latest re-qualify (it still counts as won or lost); shown with the number of leads it was taken over.
 - **Signal feature**: one observed fact about a company that Signals compares replies and wins by, such as `hosting:aws`, `team:11-50` or `post:founder`; a contacted lead has it when its evidence was first seen by its latest contact (a team size, headquarters or leader when any value of that kind was), and it never carries a person's name.

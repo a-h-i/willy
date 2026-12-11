@@ -1,17 +1,10 @@
 import { afterEach, describe, expect, jest, mock, test } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
-import {
-  createMemoryHistory,
-  createRootRoute,
-  createRouter,
-  RouterProvider,
-} from "@tanstack/react-router";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { LIVE } from "@willy/shared";
 import { useLiveSettings } from "../src/live/apply";
 import { LiveContext } from "../src/live/subscriptions";
-import { SourcesSection } from "../src/settings/sources/sources-section";
 import { Issues } from "../src/system/issues";
 import { useWorkers, WORKERS_KEY } from "../src/system/use-workers";
 import { renderWithClient, reply } from "./helpers";
@@ -449,54 +442,10 @@ describe("System and Settings follow their payloads", () => {
     expect(calls($get)).toBe(1);
   });
 
-  test("Sources take their payloads", async () => {
-    const hub = liveHub();
-    const queryClient = newClient();
-    const source = (name: string) => ({
-      id: ID,
-      name,
-      kind: "yc",
-      config: {},
-      filters: {
-        maxTeamSize: 50,
-        regionsInclude: [],
-        regionsExclude: [],
-        maxAgeDays: null,
-        excludeStatuses: ["inactive"],
-      },
-      filterVersion: 1,
-      weight: 1,
-      intervalMinutes: 1440,
-      maxNewPerRun: 200,
-      enabled: false,
-    });
-    const $get = mock(async () => withAsOf([source("YC directory")]));
-    const root = createRootRoute({
-      component: () => (
-        <LiveContext.Provider value={hub.value}>
-          <SourcesSection />
-        </LiveContext.Provider>
-      ),
-    });
-    renderWithClient(
-      <RouterProvider router={createRouter({ routeTree: root, history: createMemoryHistory() })} />,
-      {
-        sources: { $get },
-        settings: { blocklist: { $get: mock(async () => reply(200, { domains: [] })) } },
-      },
-      queryClient,
-    );
-    await screen.findByText("YC directory");
-    await hub.deliver(LIVE.sources, { asOf: at(5), data: [source("YC renamed")] });
-    expect(await screen.findByText("YC renamed")).toBeTruthy();
-    await settle();
-    expect(calls($get)).toBe(1);
-  });
-
   test("a settings message marks Settings stale without refetching", async () => {
     const hub = liveHub();
     const queryClient = newClient();
-    const keys = [["settings", "leads"], ["services"], ["blocklist"], ["sources"], ["profiles"]];
+    const keys = [["settings", "leads"], ["services"], ["blocklist"], ["profiles"]];
     for (const key of keys) queryClient.setQueryData(key, { value: 1 });
     const refetches = mock(() => {});
     const unsubscribe = queryClient.getQueryCache().subscribe((event) => {

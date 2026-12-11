@@ -1,8 +1,8 @@
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { DEFAULT_INSIGHTS_PERIOD, type InsightsPeriod, InsightsPeriodSchema } from "@willy/shared";
+import { FoundByCard } from "../insights/found-by";
 import { parseInsightsSearch } from "../insights/search";
 import { ServicesCard } from "../insights/services";
-import { SourcesCard } from "../insights/sources";
 import { useInsights } from "../insights/use-insights";
 import { InlineSelect } from "../ui/field";
 
@@ -49,7 +49,7 @@ export function InsightsScreen() {
       )}
       {insights.data && (
         <>
-          <SourcesCard rows={insights.data.sources} />
+          <FoundByCard rows={insights.data.foundBy} />
           <ServicesCard section={insights.data.services} />
         </>
       )}

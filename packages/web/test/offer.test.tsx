@@ -45,10 +45,6 @@ function fakeClient(services: unknown[] = [SERVICE], profiles: unknown[] = []) {
       "who-we-are": { $get: mock(async () => reply(200, null)) },
       profiles: { $get: mock(async () => reply(200, profiles)) },
     },
-    sources: {
-      $get: mock(async () => reply(200, [])),
-      ":id": { $put: mock(async () => reply(200, {})) },
-    },
     settings: { blocklist: { $get: mock(async () => reply(200, { domains: [] })) } },
     signals: { "flag-counts": { $get: mock(async () => reply(200, {})) } },
   };

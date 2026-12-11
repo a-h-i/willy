@@ -57,8 +57,8 @@ function leadsSheet(s: ExportSnapshot, webOrigin: string): Sheet {
       col("status", "The lead's status", 12),
       col("ready_since", "When the lead got its current status", 22),
       col("last_activity_at", "The lead's latest activity", 22),
-      col("first_source", "The first source that found the company", 24),
-      col("other_sources", "How many other sources found it", 10),
+      col("first_found_by", "The first pipeline that found the company", 24),
+      col("other_found_by", "How many other pipelines found it", 10),
       col("probably_cold", "True when the lead is probably cold", 10),
       col("prospect", "True when the lead is a prospect", 10),
       col("best_score", "The lead's best score for an active service; empty with none", 10),
@@ -78,8 +78,8 @@ function leadsSheet(s: ExportSnapshot, webOrigin: string): Sheet {
           card.status,
           card.statusAt,
           card.lastActivityAt,
-          card.firstSource,
-          card.otherSources,
+          card.firstFoundBy,
+          card.otherFoundBy,
           card.probablyCold,
           card.prospect,
           best < 0 ? null : best,
@@ -103,26 +103,27 @@ function pitchedSheet(s: ExportSnapshot): Sheet {
   );
 }
 
-function sourcesSheet(s: ExportSnapshot): Sheet {
+function foundBySheet(s: ExportSnapshot): Sheet {
   return leadSheet(
     s,
-    "Sources",
-    "The sources that found each lead.",
+    "Found by",
+    "The pipelines that found each lead, the first finder first.",
     [
-      col("source_name", "The source's name", 28),
-      col("source_url", "Where the source listed the company", 50),
+      col("pipeline", "The pipeline's name", 28),
+      col("source_url", "Where the pipeline found the company", 50),
+      col("first_seen_at", "When the pipeline first found it", 22),
     ],
-    (lead) => lead.detail.company.sources.map((src): Cell[] => [src.name, src.sourceUrl]),
+    (lead) => lead.detail.company.foundBy.map((f): Cell[] => [f.name, f.sourceUrl, f.firstSeenAt]),
   );
 }
 
-/** The services on offer and the Ready leads with their pitches and sources. */
+/** The services on offer and the Ready leads with their pitches and the pipelines that found them. */
 export function offerSheets(s: ExportSnapshot, webOrigin: string): Sheet[] {
   return [
     offerSheet(s),
     offerTermsSheet(s),
     leadsSheet(s, webOrigin),
     pitchedSheet(s),
-    sourcesSheet(s),
+    foundBySheet(s),
   ];
 }

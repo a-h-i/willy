@@ -45,15 +45,11 @@ function BatchResult({
   );
 }
 
-/** Adds many domains or URLs to the Manual source at once, from pasted text or a .txt or .csv file, with a live preview and each entry's outcome. */
+/** Adds many domains or URLs at once through the Manual pipeline, from pasted text or a .txt or .csv file, with a live preview and each entry's outcome. */
 export function ManualBatchForm({
-  sourceId,
-  onAdded,
   leadLink,
   onUnsavedChange,
 }: {
-  sourceId: string;
-  onAdded: () => Promise<unknown>;
   leadLink: (companyId: string) => ReactNode;
   onUnsavedChange?: UnsavedReporter;
 }) {
@@ -94,10 +90,7 @@ export function ManualBatchForm({
         const sent = named?.text === text ? named.entries : entries;
         const parsed = AddManualBatchSchema.safeParse({ entries: sent });
         if (!parsed.success) return problems.issues(parsed.error.issues);
-        const res = await client.sources[":id"].companies.batch.$post({
-          param: { id: sourceId },
-          json: parsed.data,
-        });
+        const res = await client.manual.companies.batch.$post({ json: parsed.data });
         if (res.status === 409) {
           const refusal = ManualPipelineRefusalSchema.safeParse(await res.json());
           if (refusal.success) {
@@ -111,7 +104,6 @@ export function ManualBatchForm({
         setText("");
         setNamed(null);
         setResults(body.data.results);
-        await onAdded();
       },
       (msg) => problems.reject(msg),
     );

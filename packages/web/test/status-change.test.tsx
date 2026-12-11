@@ -185,7 +185,7 @@ const biffDetail = {
     firstSeenAt: ago(9),
     lastSeenAt: ago(1),
     lastEnrichedAt: ago(1),
-    sources: [],
+    foundBy: [],
     signals: [],
     pages: [],
   },
@@ -336,7 +336,7 @@ describe("moving leads", () => {
       pitched: [],
     };
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    queryClient.setQueryData(LEAD_KEYS.ready("", { cutoff: 80, sources: [] }), {
+    queryClient.setQueryData(LEAD_KEYS.ready("", { cutoff: 80, foundBy: [] }), {
       pages: [{ items: [card({ ...otherLead, readiness: [] })], nextCursor: null }],
       pageParams: [undefined],
     });

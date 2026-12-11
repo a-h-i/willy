@@ -6,7 +6,7 @@ export type Topic =
   | { kind: "lead"; companyId: string }
   | { kind: "leadLog"; companyId: string; itemId: string }
   | { kind: "card"; companyId: string }
-  | { kind: "queue" | "leadLists" | "pipelines" | "workers" | "sources" | "settings" | "issues" };
+  | { kind: "queue" | "leadLists" | "pipelines" | "workers" | "settings" | "issues" };
 
 /** A message for outside consumers: `data` on `broadcast.<subject>`. */
 export interface Broadcast {

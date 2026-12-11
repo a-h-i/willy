@@ -1,10 +1,9 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
-import { companies, evidence, runs, sources } from "../src/db/schema";
+import { companies, evidence, runs } from "../src/db/schema";
 import { seedPipelines } from "../src/engine/seed";
 import { PIPELINE_SEEDS } from "../src/pipelines/seeds";
-import { seedSources } from "../src/sources/seed";
 import { createWorkerToken } from "../src/workers/tokens";
 import { findingResult } from "./engine-fixtures";
 import { captureLogs, testApp, workerApi } from "./helpers";
@@ -14,7 +13,6 @@ type App = Awaited<ReturnType<typeof testApp>>["app"];
 let app: App;
 let db: Db;
 let token: string;
-let manualId: string;
 
 const TOOLS = [
   "enrich.dns",
@@ -31,11 +29,7 @@ const TOOLS = [
 
 beforeEach(async () => {
   ({ app, db } = await testApp());
-  await seedSources(db);
   await seedPipelines(db, PIPELINE_SEEDS);
-  const [manual] = await db.select().from(sources).where(eq(sources.kind, "manual"));
-  if (!manual) throw new Error("no Manual source");
-  manualId = manual.id;
   token = (await createWorkerToken(db, "w")).token;
 });
 
@@ -87,7 +81,7 @@ const stateOf = async (name: string) =>
   ).map((r) => r.state);
 
 const addCompany = async (domain = "acme.example") => {
-  const res = await send("POST", `/sources/${manualId}/companies`, { domain });
+  const res = await send("POST", "/manual/companies", { domain });
   expect(res.status).toBe(201);
   const [company] = await db.select().from(companies).where(eq(companies.domain, domain));
   return company;

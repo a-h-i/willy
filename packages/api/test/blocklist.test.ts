@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { isBlocklisted } from "../src/sources/blocklist";
+import { isBlocklisted } from "../src/companies/blocklist";
 
 describe("isBlocklisted", () => {
   test("matches by registrable domain", () => {

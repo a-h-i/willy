@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { DEFAULT_FILTERS, LIVE_SCHEMAS, liveEnvelope } from "@willy/shared";
+import { LIVE_SCHEMAS, liveEnvelope } from "@willy/shared";
 import { silentLogger } from "@willy/shared/log";
 import type { Db } from "../src/db/client";
-import { companies, companySources, services } from "../src/db/schema";
+import { services } from "../src/db/schema";
 import { issueRecorder } from "../src/issues/record";
 import { resolveIssue } from "../src/issues/routes";
 import { sweepIssues } from "../src/issues/sweep";
@@ -27,8 +27,6 @@ import {
   setServiceActive,
 } from "../src/services/repo";
 import { putLeadSettings } from "../src/settings/repo";
-import { createListSource, deleteSource, updateSource } from "../src/sources/repo";
-import { seedSources } from "../src/sources/seed";
 import { beatSession, closeSession, sweepWorkerSessions } from "../src/workers/sessions";
 import { createWorkerToken, revokeWorker } from "../src/workers/tokens";
 import {
@@ -59,14 +57,6 @@ beforeEach(async () => {
 
 afterEach(() => refresh.restore());
 
-async function company() {
-  const [row] = await db
-    .insert(companies)
-    .values({ domain: `salesman-${crypto.randomUUID()}.example`, name: "Loman & Sons" })
-    .returning({ id: companies.id });
-  return row?.id as string;
-}
-
 async function leased() {
   await enqueue(db, "ping", { message: "hi" }, at());
   const [job] = await claimFor(db, workerId, ["job:ping"], 1, 60, at());
@@ -75,12 +65,6 @@ async function leased() {
   return job;
 }
 
-const LIST_CONFIG = {
-  url: "https://example.com/list.md",
-  format: "markdown",
-  columns: { name: "Company", domain: "Domain" },
-  extraColumns: [],
-};
 const JOB_TOPICS = ["refresh.queue", "refresh.workers"];
 
 describe("jobs", () => {
@@ -228,45 +212,6 @@ describe("issues", () => {
   });
 });
 
-describe("sources", () => {
-  async function listSource() {
-    const view = await createListSource(db, {
-      name: "List",
-      config: LIST_CONFIG,
-      filters: DEFAULT_FILTERS,
-    } as never);
-    refresh.messages.length = 0;
-    return view;
-  }
-
-  test("creating and updating a source publish sources", async () => {
-    const view = await createListSource(db, {
-      name: "List",
-      config: LIST_CONFIG,
-      filters: DEFAULT_FILTERS,
-    } as never);
-    expect(subjects()).toEqual(["refresh.sources"]);
-    refresh.messages.length = 0;
-    await updateSource(db, view.id, { enabled: false }, t);
-    expect(subjects()).toEqual(["refresh.sources"]);
-  });
-
-  test("deleting a source publishes the cards and leads of the companies it linked", async () => {
-    const view = await listSource();
-    const id = await company();
-    await db.insert(companySources).values({
-      companyId: id,
-      sourceId: view.id,
-      facts: {},
-      sourceUrl: "https://list.example",
-    });
-    await deleteSource(db, view.id);
-    expect(subjects()).toEqual(
-      ["refresh.sources", `refresh.card.${id}`, `refresh.lead.${id}`].sort(),
-    );
-  });
-});
-
 describe("settings", () => {
   test("saving lead settings publishes settings", async () => {
     await putLeadSettings(db, { probablyColdDays: 10 });
@@ -383,13 +328,5 @@ describe("services, profiles and the blocklist", () => {
     });
     expect(res.status).toBe(200);
     expect(subjects()).toEqual(["refresh.settings"]);
-  });
-
-  test("seeding the default sources publishes sources once", async () => {
-    await seedSources(db);
-    expect(subjects()).toEqual(["refresh.sources"]);
-    refresh.messages.length = 0;
-    await seedSources(db);
-    expect(subjects()).toEqual([]);
   });
 });

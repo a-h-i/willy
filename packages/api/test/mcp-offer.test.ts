@@ -1,11 +1,10 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { type CustomerProfileFields, DEFAULT_FILTERS, ServiceCreateSchema } from "@willy/shared";
+import { type CustomerProfileFields, ServiceCreateSchema } from "@willy/shared";
 import type { Db } from "../src/db/client";
-import { services, sources } from "../src/db/schema";
+import { pipelines, services } from "../src/db/schema";
 import type { Actor } from "../src/offer/actor";
 import { createProfile } from "../src/offer/profiles";
 import { setWhoWeAre } from "../src/offer/who-we-are";
-import { seedSources } from "../src/sources/seed";
 import { createMcpToken } from "../src/users/mcp-tokens";
 import { ACTIVATED_AT, testApp } from "./helpers";
 import { callTool, expectWithinBudget } from "./mcp-helpers";
@@ -72,17 +71,15 @@ const call = (name: string, args: Record<string, unknown>) =>
   callTool(setup.anon, token, name, args);
 
 describe("get_offer", () => {
-  test("get_offer returns Who we are, active services with pitches and linked profile names, profiles and sources", async () => {
+  test("get_offer returns Who we are, active services with pitches and linked profile names, profiles and pipelines", async () => {
     await addService("pentest", "active");
     await addService("audit", "active");
     await addService("soc2-prep", "unactivated");
     await addService("old-thing", "inactive");
     await createProfile(db, { ...PROFILE, serviceSlugs: ["pentest", "soc2-prep"] }, web, T0);
     await setWhoWeAre(db, "We break things so others can't.", null, web, T0);
-    const [source] = await db
-      .insert(sources)
-      .values({ kind: "yc", name: "YC W26", config: {}, filters: DEFAULT_FILTERS, enabled: true })
-      .returning();
+    const [yc] = await db.insert(pipelines).values({ name: "YC W26" }).returning();
+    const [manual] = await db.insert(pipelines).values({ name: "Manual" }).returning();
 
     const result = await call("get_offer", {});
 
@@ -127,20 +124,10 @@ describe("get_offer", () => {
         updatedVia: "web",
       }),
     ]);
-    expect(result.body.sources).toEqual([
-      { id: source?.id, name: "YC W26", kind: "yc", enabled: true },
+    expect(result.body.pipelines).toEqual([
+      { id: manual?.id, name: "Manual" },
+      { id: yc?.id, name: "YC W26" },
     ]);
-  });
-
-  test("get_offer lists the Manual source as enabled", async () => {
-    await seedSources(db);
-
-    const result = await call("get_offer", {});
-
-    expect(result.isError).toBe(false);
-    expect(result.body.sources).toContainEqual(
-      expect.objectContaining({ name: "Manual", kind: "manual", enabled: true }),
-    );
   });
 
   test("get_offer with includeInactive lists inactive and unactivated services with their state", async () => {
@@ -194,7 +181,7 @@ describe("get_offer", () => {
       },
       services: [],
       profiles: [],
-      sources: [],
+      pipelines: [],
     });
   });
 });

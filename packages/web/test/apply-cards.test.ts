@@ -15,14 +15,14 @@ const card = (over: Partial<LeadCard>): LeadCard => ({
   prospect: true,
   probablyCold: false,
   pitched: [],
-  firstSource: null,
-  otherSources: 0,
+  firstFoundBy: null,
+  otherFoundBy: 0,
   latestEntry: null,
   readiness: [{ service: { slug: "audit", name: "Audit" }, score: 90, disqualified: false }],
   ...over,
 });
 
-const key = LEAD_KEYS.ready("", { cutoff: 80, sources: [] });
+const key = LEAD_KEYS.ready("", { cutoff: 80, foundBy: [] });
 const read = (client: QueryClient) =>
   (client.getQueryData(key) as { pages: { items: LeadCard[] }[] }).pages[0]?.items[0] as LeadCard;
 

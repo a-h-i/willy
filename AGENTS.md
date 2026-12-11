@@ -12,7 +12,7 @@ tools), `worker` (the harness with willy's models and tools), `web` (React). Wor
 | Install, run, first run                                      | [README](README.md)                                    | `scripts/dev.ts`                                       |
 | Container images, the self-hosting compose file              | [docs/deploy.md](docs/deploy.md)                       | `Dockerfile`, `deploy/` (repo root), `api/src/deploy/` |
 | Env vars, accounts, storage, NATS, workers, Ollama, upgrades | [docs/operating.md](docs/operating.md)                 | `api/src/config.ts`, `worker/src/config.ts`            |
-| Sources, the Manual source                                   | [docs/pipeline.md](docs/pipeline.md)                   | `api/src/sources/`, `worker/src/plugins/`              |
+| Sources, the Manual source                                   | [docs/pipeline.md](docs/pipeline.md)                   | `api/src/companies/`, `worker/src/plugins/`            |
 | Contacts                                                     | [docs/pipeline.md](docs/pipeline.md#contacts)          | `api/src/contacts/`, `web/src/lead/contacts/`          |
 | Services                                                     | [docs/pipeline.md](docs/pipeline.md#services)          | `api/src/services/`                                    |
 | The job queue                                                | [docs/operating.md](docs/operating.md#worker-sessions) | `api/src/jobs/`                                        |

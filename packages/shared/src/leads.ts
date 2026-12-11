@@ -48,8 +48,9 @@ export const LeadCardSchema = z.object({
   prospect: z.boolean(),
   probablyCold: z.boolean(),
   pitched: z.array(z.string()),
-  firstSource: z.string().nullable(),
-  otherSources: z.number().int().min(0),
+  /** The pipeline that found the company first, by name; null when none did. */
+  firstFoundBy: z.string().nullable(),
+  otherFoundBy: z.number().int().min(0),
   latestEntry: z
     .object({
       text: z.string(),
@@ -75,11 +76,11 @@ export function isReady(card: Pick<LeadCard, "status" | "readiness">, cutoff: nu
 export const LeadCardPageSchema = pageSchema(LeadCardSchema);
 export type LeadCardPage = z.infer<typeof LeadCardPageSchema>;
 
-/** The most sources the Ready filter takes. */
+/** The most pipelines the Ready filter takes. */
 export const READY_FILTER_MAX = 50;
 
-/** A source id in the Ready filter. */
-export const SourceIdSchema = z.uuid();
+/** A pipeline id in the Ready filter. */
+export const PipelineIdSchema = z.uuid();
 
 const commaList = z.string().transform((s) => s.split(",").filter((part) => part !== ""));
 const orNone = (list: string[] | undefined) => (list?.length ? list : undefined);
@@ -99,8 +100,8 @@ export const ReadyQuerySchema = z.object({
     (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
     z.string().trim().optional(),
   ),
-  sources: commaList
-    .pipe(z.array(SourceIdSchema).max(READY_FILTER_MAX))
+  foundBy: commaList
+    .pipe(z.array(PipelineIdSchema).max(READY_FILTER_MAX))
     .transform(orNone)
     .optional(),
   cutoff: ReadyCutoffSchema,
@@ -111,7 +112,7 @@ export type ReadyQuery = z.infer<typeof ReadyQuerySchema>;
 export function readyQueryParams(query: Partial<ReadyQuery>): Record<string, string> {
   return {
     ...(query.q && { q: query.q }),
-    ...(query.sources?.length && { sources: query.sources.join(",") }),
+    ...(query.foundBy?.length && { foundBy: query.foundBy.join(",") }),
     ...(query.cutoff !== undefined &&
       query.cutoff !== READY_CUTOFF_DEFAULT && { cutoff: String(query.cutoff) }),
   };
