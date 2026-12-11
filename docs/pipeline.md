@@ -8,15 +8,15 @@ through the board, keeps its contacts and writes its drafts by hand or with thei
 
 ## Manual source
 
-The Manual source is always there and always on: it is never deleted, has no switch or Run now, and never runs on a schedule. Open its row in Settings, Sources for its weight, Add company, Add many and Recent adds.
+The Manual source is always there and always on: it has no switch or Run now, and never runs on a schedule. Add company and Add many are in Settings, Add companies.
 
 - Every add runs the Manual pipeline (seeded as "Manual", a `click` then a `manual` node; see [Engine](#engine)) in the same request, and its outcome comes from that run. When the run does not finish there (the pipeline was saved without a click, with a step before the `manual` node, or it stopped), the add is refused with 409 `{ error: "manual_pipeline", reason }` and nothing is added. A pipeline that subscribes to its `manual` node gets a run for each company added.
-- Add company takes one domain, normalised like any source's (a URL such as `https://www.example.com/about` becomes `example.com`).
+- Add company takes one domain, normalised like any source's (a URL such as `https://www.example.com/about` becomes `example.com`). Over the API it is `POST /manual/companies` (`{ domain }`), answering 201 `{ companyId, runId }` with the Manual pipeline's run; Add many is `POST /manual/companies/batch` (`{ entries }`), one run for the whole batch.
 - It skips the source filters but not the domain blocklist.
-- It refuses a domain willy already has, saying which source found it and when, with a link to its lead. A refused add adds nothing to the company.
+- It refuses a domain willy already has, saying which pipeline found it first and when, with a link to its lead. A refused add adds nothing to the company.
 - Add many takes up to 500 domains or URLs at once: pasted one per line or separated by commas, spaces or semicolons, or read from a `.txt` or `.csv` file. From a CSV it takes the column with the most domains or URLs below the first row (the first such column on a tie), else the first column, and the company names from a header column called `name` or `company`; a company added with a name keeps it, otherwise it is named by its domain. Editing the list after the upload drops the names. More than 500 entries, or an entry longer than 2048 characters, is refused.
-- Each entry of Add many is normalised and checked like a single add; entries that name the same domain count once. Before sending, it previews how many entries are valid and which are invalid and why. After, it lists each entry's outcome: added, already found (with the source, the date and a link to its lead), on the blocklist, or invalid. One refused entry never stops the rest.
-- Recent adds lists each add, single or from Add many, with who made it and the outcome. An invalid entry is never recorded.
+- Each entry of Add many is normalised and checked like a single add; entries that name the same domain count once. Before sending, it previews how many entries are valid and which are invalid and why. After, it lists each entry's outcome: added, already found (with the pipeline, the date and a link to its lead), on the blocklist, or invalid. One refused entry never stops the rest.
+- Each add is a run of the Manual pipeline, listed on its runs page.
 
 ## Source pipelines
 
@@ -37,7 +37,7 @@ A source tool returns one entity per registrable domain (the first candidate of 
 
 `filters` must be whole (`maxTeamSize`, `regionsInclude`, `regionsExclude`, `maxAgeDays` and `excludeStatuses`; a partial object is refused), and leaving it out filters nothing. A fact a source does not give always passes a filter. Each run admits at most the 1000 newest entities (newest posting or notice first, undated last); the rest are cut, logged as a count, and not revisited by later runs of that input. The tender tools read the last `sinceDays` days on every run instead of keeping a cursor; admission absorbs the notices it has seen. A value the API would refuse (such as a NUL in a name) drops that entity or finding and is counted in the worker's log, not the run. `source.uk_fts` pauses the tool on a 429 until the time the source named; `source.uk_cf` pauses it on a repeated 403 (after one five-minute wait).
 
-Settings, Sources still lists the seeded sources and the list sources you add, but scheduled sources run as pipelines: turn one on or off, or change how often it runs, on its pipeline's Schedule node in Pipelines. Its filters and settings there have no effect, and a list source added there does not run. The Manual source's row and the domain blocklist work as before.
+Scheduled sources run as pipelines: turn one on or off, or change how often it runs, on its pipeline's Schedule node in Pipelines. The domain blocklist is in Settings, Add companies.
 
 ## Contacts
 
@@ -318,6 +318,7 @@ A source node returns the companies it found as entities, each with its findings
 - Unknown domains become companies, at most the node's `maxNew` per result in domain order, named by the entity's name or else the domain, each with its lead in `new`; the rest come back on a later run.
 - Each created or known company gets the entity's findings as evidence, except a finding whose kind's current step finding about it has the same value and URL, so a repeated run does not grow evidence while a changed value is stored. A domain another run creates at the same moment counts as known. The `manual` node stores findings only on the companies it creates.
 - Only the companies created start the runs of the source's subscribers; a known company starts none.
+- Each company whose findings are stored is found by the node's pipeline: the first time a pipeline finds a company it records where (the URL of the entity's first finding, else `https://<domain>`) and when, and a later find by the same pipeline changes nothing. A company a second pipeline finds refreshes its card and lead page. A blocklisted domain, one over `maxNew` and a known company the `manual` node refuses are found by no one.
 - The node records what it came to: the companies created, the domains blocklisted and how many were known.
 
 The `manual` node (config `{}`, in port `in`, out port `out`) is a source of at most 500 companies. It reads the click that started its run, `{ rows: [{ domain, name? }] }` with 1 to 500 rows, and returns each row with one `source.manual` finding (`{ addedBy }`, the user who clicked, cited as `https://<domain>`). A run not started by a click, or input of another shape, stops at the node with the reason.
