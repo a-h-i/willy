@@ -223,6 +223,8 @@ export function ToolInputField({
   );
 }
 
+const EMITTING = new Set(["source", "manual", "intake", "output"]);
+
 type Output = { pipelineId: string; nodeId: string };
 
 function OutputRow({
@@ -240,7 +242,7 @@ function OutputRow({
 }) {
   const pipelines = usePipelines();
   const pipeline = usePipeline(output.pipelineId);
-  const nodes = pipeline.data?.doc.nodes ?? [];
+  const nodes = (pipeline.data?.doc.nodes ?? []).filter((n) => EMITTING.has(n.type));
   return (
     <li className="flex flex-col gap-2 rounded-sm bg-sunken px-3 py-2">
       <div className="flex items-center justify-between gap-2">
@@ -284,7 +286,11 @@ function OutputRow({
           </option>
         ))}
       </Select>
-      {error && <p className="m-0 text-caption text-danger-text">{error}</p>}
+      {error && (
+        <p className="m-0 text-caption text-danger-text">
+          {output.nodeId === "" ? "Choose a node" : error}
+        </p>
+      )}
     </li>
   );
 }

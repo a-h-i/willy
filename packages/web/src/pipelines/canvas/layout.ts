@@ -6,6 +6,9 @@ export const SPREAD = 1.25;
 /** How far a canvas may zoom out, so fitting a tall pipeline is not stopped at React Flow's 0.5. */
 export const MIN_ZOOM = 0.1;
 
+/** The least zoom a fit to the whole pipeline uses, so cards stay readable. */
+export const FIT_MIN_ZOOM = 0.5;
+
 const COLUMN = 300;
 const ROW = 150;
 

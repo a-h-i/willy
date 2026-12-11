@@ -443,12 +443,69 @@ describe("a service no fit node covers", () => {
 
     await user.click(screen.getByRole("button", { name: "Add fit node for AI assistants" }));
 
-    const panel = await panelOf("fit-1");
+    const panel = await panelOf("fit-ai");
     expect((within(panel).getByLabelText("Service") as HTMLSelectElement).value).toBe("ai");
     expect(within(panel).getByText("llm:ollama:qwen3:32b", { selector: "span" })).toBeTruthy();
     expect(within(panel).getByRole("button", { name: "Remove out to rank" })).toBeTruthy();
     expect((within(panel).getByLabelText("Guidance") as HTMLTextAreaElement).value).toBe("");
     expect(screen.queryByRole("button", { name: /^Add fit node/ })?.tagName).toBeUndefined();
+  });
+});
+
+describe("a fit node named for its service", () => {
+  beforeAll(mockReactFlow);
+
+  test("takes -2 when a node already has the name", async () => {
+    const doc: PipelineDoc = {
+      ...FITTED,
+      nodes: [
+        ...FITTED.nodes,
+        { id: "fit-ai", type: "tool", config: { tool: "enrich.dns", input: {} } },
+      ],
+    };
+    renderEditor(fakeEditor({ detail: stored({ doc }) }), EDIT);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Add fit node for AI assistants" }));
+
+    expect((await panelOf("fit-ai-2")).tagName).toBe("ASIDE");
+  });
+});
+
+describe("a rank node's weights", () => {
+  beforeAll(mockReactFlow);
+
+  test("show without float noise", async () => {
+    const doc: PipelineDoc = {
+      nodes: [
+        {
+          id: "rank",
+          type: "rank",
+          config: { weights: { fit: 0.800000011920929, rules: 0.20000000298023224 } },
+          position: { x: 0, y: 0 },
+        },
+      ],
+      edges: [],
+    };
+    renderEditor(fakeEditor({ detail: stored({ doc }) }), EDIT);
+    const user = userEvent.setup();
+    await user.click(await cardOf("Rank rank"));
+    const panel = await panelOf("rank");
+
+    expect((within(panel).getByLabelText("Fit") as HTMLInputElement).value).toBe("0.8");
+    expect((within(panel).getByLabelText("Rules") as HTMLInputElement).value).toBe("0.2");
+  });
+});
+
+describe("the palette's models", () => {
+  beforeAll(mockReactFlow);
+
+  test("a model name carries its full text as a title", async () => {
+    renderEditor(fakeEditor(), NEW);
+    const palette = await screen.findByRole("navigation", { name: "Palette" });
+
+    expect(within(palette).getByTitle("llm:ollama:qwen3:32b").textContent).toBe(
+      "llm:ollama:qwen3:32b",
+    );
   });
 });
 
@@ -838,6 +895,8 @@ describe("what the editor review found", () => {
     const subscribe: PipelineDoc = {
       nodes: [
         { id: "start", type: "subscribe", config: { outputs: [] }, position: { x: 0, y: 0 } },
+        { id: "click", type: "click", config: {}, position: { x: 0, y: 4 } },
+        { id: "output", type: "output", config: {}, position: { x: 4, y: 0 } },
       ],
       edges: [],
     };
@@ -847,10 +906,12 @@ describe("what the editor review found", () => {
     const panel = await panelOf("start");
     await within(panel).findByRole("option", { name: "Refit" });
     await user.selectOptions(within(panel).getByLabelText("Add an output"), PIPELINE_ID);
-    await within(panel).findByRole("option", { name: "start · Subscribe" });
-    await user.selectOptions(within(panel).getByLabelText("Node of output 1"), "start");
+    await within(panel).findByRole("option", { name: "output · Output" });
+    expect(within(panel).queryByRole("option", { name: /Click/ })?.tagName).toBeUndefined();
+    expect(within(panel).getByText("Choose a node").tagName).toBe("P");
+    await user.selectOptions(within(panel).getByLabelText("Node of output 1"), "output");
     expect((within(panel).getByLabelText("Node of output 1") as HTMLSelectElement).value).toBe(
-      "start",
+      "output",
     );
 
     await user.selectOptions(within(panel).getByLabelText("Pipeline of output 1"), other);
@@ -922,7 +983,7 @@ describe("a node added below the visible canvas", () => {
   beforeAll(mockReactFlow);
 
   test("the view moves to bring it into sight", async () => {
-    renderEditor(fakeEditor(), NEW);
+    renderEditor(fakeEditor(), EDIT);
     const user = userEvent.setup();
     const palette = await screen.findByRole("navigation", { name: "Palette" });
     const viewport = () =>

@@ -158,7 +158,7 @@ function PlainField({ schema, ...props }: { schema: ConfigField } & WidgetProps<
     return (
       <Field label={label} error={error}>
         <NumberInput
-          value={typeof value === "number" ? value : ""}
+          value={typeof value === "number" ? Math.round(value * 10_000) / 10_000 : ""}
           placeholder={schema.default === undefined ? undefined : String(schema.default)}
           min={schema.minimum}
           max={schema.maximum}

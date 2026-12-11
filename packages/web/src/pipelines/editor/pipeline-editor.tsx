@@ -4,7 +4,7 @@ import { ReactFlowProvider, useReactFlow } from "@xyflow/react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "../../ui/button";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
-import { freeSpot, placeAll, SPREAD } from "../canvas/layout";
+import { FIT_MIN_ZOOM, freeSpot, placeAll, SPREAD } from "../canvas/layout";
 import { ConfigPanel } from "./config-panel";
 import { EditorCanvas } from "./editor-canvas";
 import { fitFor, NotFitted } from "./not-fitted";
@@ -78,6 +78,38 @@ function EditorBody({ pipeline }: { pipeline?: PipelineDetail }) {
     void saver.save();
   };
 
+  const refit = () => {
+    void flow.fitView({ minZoom: FIT_MIN_ZOOM, maxZoom: 1 });
+  };
+  // The canvas changes width when the settings panel opens or closes.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: observes the canvas once
+  useEffect(() => {
+    const element = canvas.current;
+    if (!element) return;
+    let frame = 0;
+    let first = true;
+    const observer = new ResizeObserver(() => {
+      if (first) {
+        first = false;
+        return;
+      }
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(refit);
+    });
+    observer.observe(element);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
+  }, []);
+  const count = edit.draft.doc.nodes.length;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new pipeline refits as nodes are added
+  useEffect(() => {
+    if (pipeline || count === 0) return;
+    const frame = requestAnimationFrame(refit);
+    return () => cancelAnimationFrame(frame);
+  }, [count]);
+
   const centre = () => {
     const box = canvas.current?.getBoundingClientRect();
     const middle = flow.screenToFlowPosition({
@@ -114,8 +146,9 @@ function EditorBody({ pipeline }: { pipeline?: PipelineDetail }) {
     position: { x: number; y: number },
     config?: unknown,
     edgesOf?: (id: string) => Edge[],
+    name?: string,
   ) => {
-    const id = edit.addNode(type, position, config, edgesOf);
+    const id = edit.addNode(type, position, config, edgesOf, name);
     setSelected(id);
     setSaid(`Added ${id}.`);
     reveal(position);
@@ -124,7 +157,8 @@ function EditorBody({ pipeline }: { pipeline?: PipelineDetail }) {
 
   const addFit = (slug: string) => {
     const fit = fitFor(edit.draft.doc, slug);
-    if (fit) place("fit", freeSpot(edit.draft.doc, fit.position), fit.config, fit.edgesOf);
+    if (fit)
+      place("fit", freeSpot(edit.draft.doc, fit.position), fit.config, fit.edgesOf, `fit-${slug}`);
   };
 
   return (
