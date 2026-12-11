@@ -636,6 +636,7 @@ export const runNodes = pgTable(
     jobId: uuid("job_id"),
     error: text("error"),
     admitted: jsonb("admitted").$type<Admitted>(),
+    outcome: jsonb("outcome").$type<JsonValue>(),
     startedAt: timestamptzMs("started_at"),
     finishedAt: timestamptzMs("finished_at"),
   },

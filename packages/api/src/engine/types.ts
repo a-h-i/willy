@@ -35,10 +35,12 @@ export interface EntityView {
   findings: Record<string, ViewFinding>;
 }
 
-/** A settled node's taken out ports and the findings it stored in this run. */
+/** A settled node's type, taken out ports, outcome (null when it has none) and the findings it stored in this run with their evidence ids. */
 export interface NodeResult {
+  type: string;
   ports: string[];
-  findings: Omit<Finding, "subject">[];
+  outcome: JsonValue | null;
+  findings: (Omit<Finding, "subject"> & { evidenceId: string })[];
 }
 
 /** What a node executor sees: its run, the pass's time, entity (none in a run without one), trigger, node and lazy reads of the entity's identity, the view and upstream results. */
@@ -55,9 +57,10 @@ export interface NodeContext<C = unknown> {
   results(): Promise<Record<string, NodeResult>>;
 }
 
-/** An inline node's outcome: the out ports it takes, its findings, the entities it found and the entities it emits. */
+/** An inline node's result: the out ports it takes, its derived outcome, its findings, the entities it found and the entities it emits. */
 export interface InlineResult {
   ports: string[];
+  outcome?: JsonValue;
   findings?: Omit<Finding, "subject">[];
   entities?: NewEntity[];
   emit?: EntityRef[];
@@ -66,5 +69,5 @@ export interface InlineResult {
 /** Runs an inline node. */
 export type InlineExecutor<C = unknown> = (ctx: NodeContext<C>) => Promise<InlineResult>;
 
-/** Builds the call a step node's job makes. */
-export type StepBuilder<C = unknown> = (ctx: NodeContext<C>) => Promise<StepCall>;
+/** Builds the call a step node's job makes; null settles the node done with its out ports and no job. */
+export type StepBuilder<C = unknown> = (ctx: NodeContext<C>) => Promise<StepCall | null>;

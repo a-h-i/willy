@@ -82,12 +82,12 @@ A pipeline without trigger nodes runs every node without an in edge on a click, 
 
 A `tool` node (in port `in`, out port `out`) queues a job that calls one tool, `{ tool, input }`: `tool` is the tool's lower-case name and `input` maps each field of the call's input (1 to 64 characters, at most 50 fields) to a CEL expression of at most 2000 characters. When the node runs, each expression is evaluated and its value becomes that field. An expression sees:
 
-| Variable  | Holds                                                                                                    |
-| --------- | -------------------------------------------------------------------------------------------------------- |
-| `entity`  | the run's company, `{ type, id, domain, name }`; `null` in a run without one                             |
-| `view`    | the company's current finding values, by kind; empty without a company                                   |
-| `results` | the nodes before this one, by node id: `{ ports, findings }`, the findings they stored about the company |
-| `trigger` | what started the run: `{ kind, ... }`, with a click's `userId` and `input`, a subscription's `from`      |
+| Variable  | Holds                                                                                                                                                                                                                                               |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `entity`  | the run's company, `{ type, id, domain, name }`; `null` in a run without one                                                                                                                                                                        |
+| `view`    | the company's current finding values, by kind; empty without a company                                                                                                                                                                              |
+| `results` | the nodes before this one, by node id: `{ type, ports, outcome, findings }`: the node's type, its derived `outcome` (a rule's hit, a rank's scores; `null` for most nodes) and the findings it stored about the company, each with its `evidenceId` |
+| `trigger` | what started the run: `{ kind, ... }`, with a click's `userId` and `input`, a subscription's `from`                                                                                                                                                 |
 
 A fixed value is a CEL literal. For example:
 

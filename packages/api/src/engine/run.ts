@@ -504,11 +504,23 @@ async function execute(p: Pass, node: DocNode): Promise<NodeState & { emit: Enti
     const emit = await record(p, node, out).catch((err: unknown) => {
       throw err instanceof InvalidResultError ? new Error(err.message) : err;
     });
-    await setNode(p, node.id, { state: "done", ports: out.ports, startedAt: now, finishedAt: now });
+    await setNode(p, node.id, {
+      state: "done",
+      ports: out.ports,
+      outcome: out.outcome,
+      startedAt: now,
+      finishedAt: now,
+    });
     p.logger.debug({ runId: run.id, nodeId: node.id }, "node done");
     return { state: "done", ports: out.ports, emit };
   }
   const call = await registered.build(ctx);
+  if (call === null) {
+    const ports = registered.def.outPorts(config);
+    await setNode(p, node.id, { state: "done", ports, startedAt: now, finishedAt: now });
+    p.logger.debug({ runId: run.id, nodeId: node.id }, "node declined");
+    return { state: "done", ports, emit: [] };
+  }
   const job = await enqueue(
     p.tx,
     "step",
@@ -562,7 +574,7 @@ function ancestors(doc: PipelineDoc, nodeId: string): string[] {
   return [...found];
 }
 
-/** The settled upstream nodes of this run with their ports and the findings they stored about its entity. */
+/** The settled upstream nodes of this run with their types, ports, outcomes and the findings they stored about its entity. */
 async function upstreamResults(p: Pass, nodeId: string): Promise<Record<string, NodeResult>> {
   const upstream = ancestors(p.run.doc, nodeId);
   if (upstream.length === 0) return {};
@@ -574,8 +586,9 @@ async function upstreamResults(p: Pass, nodeId: string): Promise<Record<string, 
     .select({
       nodeId: runNodes.nodeId,
       ports: runNodes.ports,
+      outcome: runNodes.outcome,
       findings: sql<NodeResult["findings"]>`coalesce(json_agg(json_build_object(
-        'kind', ${evidence.kind}, 'value', ${evidence.value},
+        'evidenceId', ${evidence.id}, 'kind', ${evidence.kind}, 'value', ${evidence.value},
         'source', json_strip_nulls(json_build_object('url', ${evidence.sourceUrl}, 'quote', ${evidence.sourceQuote})),
         'seenAt', to_char(${evidence.seenAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
         ORDER BY ${evidence.createdAt}, ${evidence.id})
@@ -593,8 +606,12 @@ async function upstreamResults(p: Pass, nodeId: string): Promise<Record<string, 
         inArray(runNodes.state, ["done", "skipped"]),
       ),
     )
-    .groupBy(runNodes.nodeId, runNodes.ports);
+    .groupBy(runNodes.nodeId, runNodes.ports, runNodes.outcome);
+  const typeOf = new Map(p.run.doc.nodes.map((n) => [n.id, n.type]));
   return Object.fromEntries(
-    rows.map(({ nodeId: id, ports, findings }) => [id, { ports, findings }]),
+    rows.map(({ nodeId: id, ports, outcome, findings }) => [
+      id,
+      { type: typeOf.get(id) ?? "", ports, outcome: outcome ?? null, findings },
+    ]),
   );
 }
