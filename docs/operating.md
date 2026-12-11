@@ -29,6 +29,8 @@ The worker reads these environment variables. Run it from the same version as th
 | `WILLY_OPENAI_BASE_URL`                                  | unset                    | Base URL of an OpenAI-compatible API such as `https://openrouter.ai/api/v1`; set together with the key  |
 | `WILLY_OPENAI_API_TOKEN`                                 | unset                    | API key of that endpoint; set together with the base URL                                                |
 | `WILLY_OPENAI_RPM`, `WILLY_OPENAI_RPD`                   | no limit                 | Calls this worker starts at most per minute and per day (until midnight UTC)                            |
+| `WILLY_WORKER_HTTP_TOOLS`                                | unset                    | `1` offers the app's HTTP tools ([HTTP tools](#http-tools)); unset or `0` fetches none                  |
+| `WILLY_HTTP_SECRET_<NAME>`                               | unset                    | The value of `{{secret.<NAME>}}` in an HTTP tool; a tool whose secret is unset is not offered           |
 | `WILLY_LOG_LEVEL`                                        | `info`                   | `error`, `warn`, `info` or `debug`; `debug` logs every claim, heartbeat and result                      |
 
 - `WILLY_WORKER_*_MAX_PARALLEL` set how many jobs each kind of work runs at once on one worker. `-1` is unlimited (runs as 500), `0` turns the kind off.
@@ -264,6 +266,15 @@ The worker offers the source tools (see [Source pipelines](pipeline.md#source-pi
 | `web.search` (no default pipeline uses it)                                  | `WILLY_TAVILY_API_TOKEN` or `WILLY_DEEPSEEK_API_TOKEN` |
 
 "Enrich and facts" finishes only when every one of its steps has, and GitHub and Posts start when it does. A worker without `subfinder` therefore holds each company's "Enrich and facts" run, and its subscribers, at `enrich.subdomains` until a worker that has it connects.
+
+## HTTP tools
+
+A worker started with `WILLY_WORKER_HTTP_TOOLS=1` offers the HTTP tools defined in the app (see [HTTP tools](pipeline.md#http-tools)); without it the worker fetches none. Each `{{secret.<NAME>}}` reads the worker's `WILLY_HTTP_SECRET_<NAME>` and no other variable, so a definition cannot read the worker token or a provider key. The API stores secret names only.
+
+- A tool whose secret is unset, or whose stored definition this worker's version refuses, is left out, with one warning naming the tool and what it needs; the warning comes again only when the set of left-out tools changes.
+- The worker lists the definitions every minute. When one changes, the worker finishes its running jobs and opens a new session offering the new set; when the list cannot be fetched, it keeps the tools it has.
+- In the [compose stack](deploy.md#variables), set `WILLY_WORKER_HTTP_TOOLS=1` in `.env` and put each secret as a `WILLY_HTTP_SECRET_<NAME>=<value>` line in `worker.env` beside the compose file; the worker reads that file when it exists. Recreate the worker (`docker compose --profile worker up -d`) after changing either.
+- Requests go wherever a definition's URL points, internal hosts included, and nowhere else: the worker follows no redirect. Whoever runs the worker decides which hosts it can reach and which definitions to trust. The worker's logs carry the tool's name, never the URL, a header or a secret.
 
 ## End-of-life data
 

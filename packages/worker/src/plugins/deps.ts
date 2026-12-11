@@ -1,4 +1,4 @@
-import type { Cooldowns, Tool } from "@willy/harness";
+import type { Cooldowns, LeftOut, Tool } from "@willy/harness";
 import type { WorkerConfig } from "../config";
 import type { RobotsCache } from "../net/robots";
 import type { ToolRunner } from "../tools/ctx";
@@ -25,11 +25,7 @@ export interface FactoryDeps extends PluginDeps {
   cooldowns: Cooldowns;
 }
 
-/** A tool a factory did not make, and what it is missing (binaries, a credential). */
-export interface LeftOut {
-  name: string;
-  needs: string;
-}
+export type { LeftOut };
 
 /** Makes one tool, or says what it is missing. */
 export type ToolFactory = (deps: FactoryDeps) => Tool | LeftOut | Promise<Tool | LeftOut>;

@@ -230,3 +230,31 @@ describe("loadConfig", () => {
     expect(loadConfig({ WILLY_WORKER_TOKEN: "t" }).openai).toBeNull();
   });
 });
+
+describe("WILLY_WORKER_HTTP_TOOLS", () => {
+  test("is off by default", () => {
+    expect(loadConfig({ WILLY_WORKER_TOKEN: "t" }).httpTools).toBeNull();
+    expect(
+      loadConfig({ WILLY_WORKER_TOKEN: "t", WILLY_WORKER_HTTP_TOOLS: "0" }).httpTools,
+    ).toBeNull();
+  });
+
+  test("=1 reads each secret from WILLY_HTTP_SECRET_<NAME> and no other variable", () => {
+    const { httpTools } = loadConfig({
+      WILLY_WORKER_TOKEN: "t",
+      WILLY_WORKER_HTTP_TOOLS: "1",
+      WILLY_HTTP_SECRET_LOOKUP_KEY: "k",
+      WILLY_HTTP_SECRET_EMPTY: "",
+    });
+    expect(httpTools?.secret("LOOKUP_KEY")).toBe("k");
+    expect(httpTools?.secret("EMPTY")).toBeUndefined();
+    expect(httpTools?.secret("WORKER_TOKEN")).toBeUndefined();
+    expect(httpTools?.secretVariable("LOOKUP_KEY")).toBe("WILLY_HTTP_SECRET_LOOKUP_KEY");
+  });
+
+  test("refuses a value other than 1 or 0", () => {
+    expect(() => loadConfig({ WILLY_WORKER_TOKEN: "t", WILLY_WORKER_HTTP_TOOLS: "yes" })).toThrow(
+      "WILLY_WORKER_HTTP_TOOLS",
+    );
+  });
+});

@@ -71,5 +71,6 @@ const outcome = await runHarness({
   connectors,
   logger,
   signal: ctl.signal,
+  httpTools: config.httpTools ?? undefined,
 });
 process.exit(outcome === "stopped" ? 0 : 1);

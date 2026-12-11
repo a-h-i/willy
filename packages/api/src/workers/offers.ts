@@ -1,8 +1,8 @@
 import { type OfferedCapability, offeredKind } from "@willy/shared";
 import { type IdentifyRequest, toolCapability } from "@willy/shared/engine";
-import { and, asc, eq, exists, sql } from "drizzle-orm";
+import { and, asc, eq, exists, notLike, or, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
-import { capabilityOffers, workerSessions, workers } from "../db/schema";
+import { capabilityOffers, httpTools, workerSessions, workers } from "../db/schema";
 import type { Tx } from "../jobs/queue";
 import { liveSession } from "./live";
 
@@ -27,7 +27,7 @@ export async function recordOffers(tx: Tx, identify: IdentifyRequest, now: Date)
     });
 }
 
-/** Every tool and model ever offered, with whether a live session offers it at `now`. */
+/** Every tool and model ever offered, but an HTTP tool no longer defined, with whether a live session offers it at `now`. */
 export async function listOfferedCapabilities(db: Db, now: Date): Promise<OfferedCapability[]> {
   const rows = await db
     .select({
@@ -48,6 +48,17 @@ export async function listOfferedCapabilities(db: Db, now: Date): Promise<Offere
       )}`,
     })
     .from(capabilityOffers)
+    .where(
+      or(
+        notLike(capabilityOffers.capability, "tool:http.%"),
+        exists(
+          db
+            .select({ one: sql`1` })
+            .from(httpTools)
+            .where(sql`'tool:' || ${httpTools.name} = ${capabilityOffers.capability}`),
+        ),
+      ),
+    )
     .orderBy(asc(capabilityOffers.capability));
   return rows.map((r) => ({
     capability: r.capability,

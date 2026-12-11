@@ -1,6 +1,7 @@
 import {
   type ClaimedJob,
   ENGINE_PROTOCOL_VERSION,
+  type HttpTool,
   toolCapability,
   type WorkerReport,
 } from "@willy/shared/engine";
@@ -22,6 +23,7 @@ import { CapabilityUnavailable, QuotaExhausted } from "./quota";
 import { cooldownReport, sendReports, startupReports } from "./report";
 import { FinalFailure, RetryLater } from "./retry";
 import { createSessionHost, type Fatal, wait } from "./session";
+import { type HttpToolSecrets, httpTools } from "./steps/http-tool";
 import { runStep, type StepEnv } from "./steps/step";
 import type { Tool } from "./steps/tool";
 
@@ -45,6 +47,8 @@ export interface HarnessOptions {
   rediscoverMs?: number;
   /** How long an identify waits for the API before it is retried. */
   identifyTimeoutMs?: number;
+  /** When set, the harness also offers the HTTP tools the app defines, with their secrets read here. */
+  httpTools?: HttpToolSecrets;
 }
 
 const CLAIM_WAIT_SECONDS = 25;
@@ -62,6 +66,7 @@ const LLM_DISCOVERY_TIMEOUT_MS = 5000;
 const REDISCOVER_MS = 60_000;
 const MAX_KEPT_LISTINGS = 3;
 const PING_JOB = "job:ping";
+const HTTP_TOOL_PREFIX = "http.";
 
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -77,6 +82,13 @@ interface Tracked {
 }
 
 export async function runHarness(opts: HarnessOptions): Promise<"stopped" | Fatal> {
+  for (const { declaration } of opts.tools) {
+    if (declaration.name.startsWith(HTTP_TOOL_PREFIX)) {
+      throw new Error(
+        `tool ${declaration.name}: the http. prefix is kept for the app's HTTP tools`,
+      );
+    }
+  }
   const log = opts.logger ?? silentLogger;
   const sleep = opts.sleep ?? defaultSleep;
   const now = opts.now ?? Date.now;
@@ -97,26 +109,65 @@ export async function runHarness(opts: HarnessOptions): Promise<"stopped" | Fata
   });
   const isHidden = hiddenByCooldowns(cooldowns);
   const connectors: Connector[] = opts.connectors.map((factory) => factory({ cooldowns, log }));
-  const discover = () =>
-    discoverLlm(
-      connectors,
-      AbortSignal.any([stop.signal, AbortSignal.timeout(LLM_DISCOVERY_TIMEOUT_MS)]),
-      log,
+  let leftOutKey = "[]";
+  /** The app's HTTP tools whose secrets are set, or `current` when they cannot be fetched; warns when the left-out set changes. */
+  const discoverHttpTools = async (signal: AbortSignal, current: Tool[]): Promise<Tool[]> => {
+    if (!opts.httpTools) return [];
+    let defs: HttpTool[];
+    let refused: string[];
+    try {
+      ({ tools: defs, refused } = await client.httpTools(signal));
+    } catch (err) {
+      log.debug({ err }, "fetching HTTP tools threw");
+      log.warn("fetching HTTP tools failed; keeping the current HTTP tools");
+      return current;
+    }
+    const made = httpTools(defs, opts.httpTools, opts.fetch ?? fetch, now);
+    const { tools } = made;
+    const leftOut = [
+      ...made.leftOut,
+      ...refused.map((name) => ({ name, needs: "a definition this worker accepts" })),
+    ];
+    const key = JSON.stringify(leftOut);
+    if (key !== leftOutKey && leftOut.length > 0) {
+      log.warn(
+        { leftOut: leftOut.map((t) => t.name) },
+        `HTTP tools not offered: ${leftOut.map((t) => `${t.name} (needs ${t.needs})`).join("; ")}`,
+      );
+    }
+    leftOutKey = key;
+    return tools;
+  };
+  const discover = async (current?: Discovery): Promise<Discovery> => {
+    const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(LLM_DISCOVERY_TIMEOUT_MS)]);
+    const [llm, http] = await Promise.all([
+      discoverLlm(connectors, signal, log),
+      discoverHttpTools(signal, current?.httpTools ?? []),
+    ]);
+    return { ...llm, httpTools: http };
+  };
+  const toolsOf = (discovery: Discovery) => [...opts.tools, ...discovery.httpTools];
+  const planOf = (discovery: Discovery) => {
+    const toolLanes = new Map(
+      toolsOf(discovery).map((t) => [toolCapability(t.declaration.name), t.declaration.lane]),
     );
-  const toolLanes = new Map(
-    opts.tools.map((t) => [toolCapability(t.declaration.name), t.declaration.lane]),
-  );
-  const planOf = (discovery: Discovery) =>
-    planLanes([PING_JOB, ...toolLanes.keys(), ...discovery.capabilities], opts.lanes, toolLanes);
+    return planLanes(
+      [PING_JOB, ...toolLanes.keys(), ...discovery.capabilities],
+      opts.lanes,
+      toolLanes,
+    );
+  };
+  const toolVersions = (discovery: Discovery) =>
+    toolsOf(discovery).map((t) => `${t.declaration.name}@${t.declaration.version}`);
 
-  /** Runs one session on `discovery`'s models until the harness stops, or until rediscovery finds other models and the session's jobs have finished. */
+  /** Runs one session on `discovery`'s models and tools until the harness stops, or until rediscovery finds others and the session's jobs have finished. */
   const runSession = async (
     discovery: Discovery,
   ): Promise<"stopped" | Fatal | { next: Discovery }> => {
     const plan = planOf(discovery);
     const offered = new Set(plan.declared);
     const tools = new Map(
-      opts.tools
+      toolsOf(discovery)
         .filter((t) => offered.has(toolCapability(t.declaration.name)))
         .map((t) => [t.declaration.name, t]),
     );
@@ -323,10 +374,10 @@ export async function runHarness(opts: HarnessOptions): Promise<"stopped" | Fata
         }
       };
 
-      /** The models discovered now, or this session's own when discovery throws. */
+      /** The models and HTTP tools discovered now, or this session's own when discovery throws. */
       const rediscovered = async (): Promise<Discovery> => {
         try {
-          return keepUnreachable(await discover(), discovery, misses);
+          return keepUnreachable(await discover(discovery), discovery, misses);
         } catch (err) {
           log.debug({ err }, "rediscovery threw");
           log.warn(
@@ -337,7 +388,7 @@ export async function runHarness(opts: HarnessOptions): Promise<"stopped" | Fata
         }
       };
 
-      /** Discovers the models every interval and drains this session when the capabilities it declares change. */
+      /** Discovers the models and HTTP tools every interval and drains this session when its capabilities or a tool's version change. */
       const rediscover = async () => {
         while (!ending.aborted) {
           await wait(opts.rediscoverMs ?? REDISCOVER_MS, ending);
@@ -345,10 +396,15 @@ export async function runHarness(opts: HarnessOptions): Promise<"stopped" | Fata
           const found = await rediscovered();
           if (ending.aborted) return;
           const declared = planOf(found).declared;
-          if (sameSet(declared, plan.declared)) continue;
+          if (
+            sameSet(declared, plan.declared) &&
+            sameSet(toolVersions(found), toolVersions(discovery))
+          ) {
+            continue;
+          }
           log.info(
             { sessionId: host.current()?.id, before: plan.declared.length, after: declared.length },
-            "models changed; draining the session",
+            "capabilities or tools changed; draining the session",
           );
           next = found;
           drain.abort();
@@ -404,7 +460,7 @@ export async function runHarness(opts: HarnessOptions): Promise<"stopped" | Fata
   }
 }
 
-type Discovery = Awaited<ReturnType<typeof discoverLlm>>;
+type Discovery = Awaited<ReturnType<typeof discoverLlm>> & { httpTools: Tool[] };
 
 /** `found` with the current models of each provider it could not reach, kept for at most `MAX_KEPT_LISTINGS` listings in a row; `misses` counts them. */
 function keepUnreachable(
@@ -421,9 +477,9 @@ function keepUnreachable(
     ([, offer]) => (misses.get(offer.connector.name) ?? Infinity) <= MAX_KEPT_LISTINGS,
   );
   return {
+    ...found,
     capabilities: [...found.capabilities, ...kept.map(([capability]) => capability)],
     offers: new Map([...found.offers, ...kept]),
-    problems: found.problems,
   };
 }
 

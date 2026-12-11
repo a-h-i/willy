@@ -2,6 +2,7 @@ node_modules
 dist
 .env
 .env.local
+worker.env
 .scratch/
 .superpowers/
 .claude/worktrees/

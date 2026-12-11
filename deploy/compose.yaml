@@ -130,9 +130,14 @@ services:
     image: ${WILLY_IMAGE_PREFIX:-ghcr.io/a-h-i/willy}-worker:${WILLY_VERSION:-latest}
     profiles: [worker]
     restart: unless-stopped
+    # Secrets for HTTP tools, as WILLY_HTTP_SECRET_<NAME>=<value> lines.
+    env_file:
+      - path: ./worker.env
+        required: false
     environment:
       <<: *log
       WILLY_API_URL: http://api:8787
+      WILLY_WORKER_HTTP_TOOLS: ${WILLY_WORKER_HTTP_TOOLS:-}
       WILLY_WORKER_TOKEN: ${WILLY_WORKER_TOKEN:-}
       WILLY_OLLAMA_URL: ${WILLY_OLLAMA_URL:-http://host.docker.internal:11434}
       WILLY_GITHUB_TOKEN: ${WILLY_GITHUB_TOKEN:-}

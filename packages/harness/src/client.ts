@@ -4,6 +4,8 @@ import {
   type ClaimRequest,
   type HeartbeatResponse,
   HeartbeatResponseSchema,
+  type HttpTool,
+  HttpToolSchema,
   type IdentifyRequest,
   type IdentifyResponse,
   IdentifyResponseSchema,
@@ -36,7 +38,7 @@ const withTimeout = (signal?: AbortSignal, timeoutMs?: number) => {
 };
 
 interface Call {
-  method: "POST" | "DELETE";
+  method: "GET" | "POST" | "DELETE";
   path: string;
   body?: unknown;
   sessionId?: string;
@@ -143,6 +145,20 @@ export class ApiClient {
       body: report,
       signal,
     });
+  }
+
+  /** The HTTP tools the app defines, and the names of those whose definitions this harness refuses. */
+  async httpTools(signal: AbortSignal): Promise<{ tools: HttpTool[]; refused: string[] }> {
+    const res = await this.send({ method: "GET", path: "/workers/http-tools", signal });
+    const listed = z.object({ tools: z.array(z.unknown()) }).parse(await res.json()).tools;
+    const tools: HttpTool[] = [];
+    const refused: string[] = [];
+    for (const item of listed) {
+      const parsed = HttpToolSchema.safeParse(item);
+      if (parsed.success) tools.push(parsed.data);
+      else refused.push(String((item as { name?: unknown } | null)?.name ?? "an unnamed tool"));
+    }
+    return { tools, refused };
   }
 
   async close(sessionId: string, timeoutMs: number): Promise<void> {

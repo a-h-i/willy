@@ -78,6 +78,13 @@
       "when": 1796963973360,
       "tag": "0010_far_gladiator",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796964666972,
+      "tag": "0011_real_thunderbolts",
+      "breakpoints": true
     }
   ]
 }

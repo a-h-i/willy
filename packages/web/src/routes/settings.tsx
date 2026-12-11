@@ -5,6 +5,7 @@ import { AccountSection } from "../settings/account";
 import { RankingSection } from "../settings/ranking/ranking-section";
 import { SourcesSection } from "../settings/sources/sources-section";
 import { TeamSection } from "../settings/team";
+import { ToolsSection } from "../settings/tools/tools-section";
 import { WorkerTokensSection } from "../settings/worker-tokens";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 import { Tabs } from "../ui/tabs";
@@ -12,7 +13,7 @@ import { parseSection } from "./settings-sections";
 
 const route = getRouteApi("/settings");
 
-/** Settings: four addressable sections, the chosen one kept in the URL. */
+/** Settings: five addressable sections, the chosen one kept in the URL. */
 export function SettingsScreen() {
   useLiveSettings();
   const [unsaved, setUnsaved] = useState(false);
@@ -62,6 +63,11 @@ export function SettingsScreen() {
             value: "workers",
             label: "Worker tokens",
             content: <WorkerTokensSection />,
+          },
+          {
+            value: "tools",
+            label: "Tools",
+            content: <ToolsSection onUnsavedChange={setUnsaved} />,
           },
         ]}
       />
