@@ -1,4 +1,4 @@
-import type { SourceRow } from "@willy/shared";
+import type { FoundByRow } from "@willy/shared";
 import { Inbox } from "lucide-react";
 import { EmptyState } from "../ui/empty-state";
 import { Section } from "../ui/section";
@@ -7,7 +7,7 @@ import { tooFew } from "./format";
 import { InsightsRow, InsightsTable, NameCell } from "./table";
 
 const HEAD = [
-  "Source",
+  "Pipeline",
   "admitted",
   "ready",
   "contacted",
@@ -17,21 +17,21 @@ const HEAD = [
   "to close",
 ];
 
-/** Every source's funnel from admitted to won, with its time to ready and to close. */
-export function SourcesCard({ rows }: { rows: SourceRow[] }) {
+/** Each finding pipeline's funnel from admitted to won, with its time to ready and to close. */
+export function FoundByCard({ rows }: { rows: FoundByRow[] }) {
   return (
     <Section
-      title="Sources"
-      caption="A lead counts toward every source that found it, so rows don't add up. Bars are shares of admitted; % is from the step before."
+      title="Found by"
+      caption="A lead counts toward every pipeline that found it, so rows don't add up. Bars are shares of admitted; % is from the step before."
     >
       {rows.length === 0 ? (
         <EmptyState icon={Inbox} title="No companies came in during this period." />
       ) : (
-        <InsightsTable label="Sources" head={HEAD}>
+        <InsightsTable label="Found by" head={HEAD}>
           {rows.map((r) => {
             const low = tooFew(r.admitted);
             return (
-              <InsightsRow key={r.sourceId} low={low}>
+              <InsightsRow key={r.pipelineId} low={low}>
                 <NameCell name={r.name} low={low} />
                 <CountCell value={r.admitted} />
                 <FunnelCell count={r.ready} of={r.admitted} from={r.admitted} />

@@ -11,8 +11,8 @@ export const LEAD_KEYS = {
     ["leads", "summary", q, since, filter] as const,
 };
 
-/** What narrows Ready: the source ids (empty means all) and the score a new lead needs to be on it. */
+/** What narrows Ready: the ids of the pipelines that found the lead (empty means all) and the score a new lead needs to be on it. */
 export interface ReadyFilter {
-  sources: string[];
+  foundBy: string[];
   cutoff: number;
 }

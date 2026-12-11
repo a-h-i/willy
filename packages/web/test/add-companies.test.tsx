@@ -1,140 +1,62 @@
 import { describe, expect, mock, test } from "bun:test";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   createMemoryHistory,
   createRootRoute,
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ManualAdd, SourceView } from "@willy/shared";
-import type { ApiClient } from "../src/api";
-import { ClientProvider } from "../src/client-context";
-import { ManualSourcePanel } from "../src/settings/sources/manual-source";
-import { reply } from "./helpers";
+import { AddCompaniesSection } from "../src/settings/companies/add-companies";
+import { renderWithClient, reply } from "./helpers";
 
-type ManualView = Extract<SourceView, { kind: "manual" }>;
-
-const SOURCE_ID = "6f1c2b0e-1d6a-4a7e-9a55-0d0c2f4b8a11";
 const COMPANY_ID = "0b8f5f0a-2c1e-4c55-8d1c-6c0a1f6f7a01";
 const RUN_ID = "9d2a7c11-5e0b-4a37-b0c4-3e7d1a9c2b22";
-const USER_ID = "3a6e9b44-7d10-4f5b-a8e2-5c1b0d4e6f33";
 
-const manual = (recentAdds: ManualAdd[] = []): ManualView => ({
-  id: SOURCE_ID,
-  name: "Manual",
-  kind: "manual",
-  config: {},
-  filters: {
-    maxTeamSize: 50,
-    regionsInclude: [],
-    regionsExclude: [],
-    maxAgeDays: null,
-    excludeStatuses: [],
-  },
-  filterVersion: 1,
-  intervalMinutes: 1440,
-  maxNewPerRun: 200,
-  enabled: true,
-  weight: 1,
-  recentAdds,
-});
-
-const add = (over: Partial<ManualAdd>): ManualAdd => ({
-  id: crypto.randomUUID(),
-  domain: "acme-tools.io",
-  at: new Date(Date.now() - 5 * 60_000).toISOString(),
-  by: { id: USER_ID, name: "Ahmed" },
-  outcome: "added",
-  companyId: COMPANY_ID,
-  ...over,
-});
-
-async function renderPanel(
+function fakeClient(
   post: ReturnType<typeof mock>,
-  source = manual(),
-  extra: {
-    onAdded?: () => Promise<unknown>;
-    onSaved?: () => Promise<unknown>;
-    put?: ReturnType<typeof mock>;
-    batch?: ReturnType<typeof mock>;
-    onUnsavedChange?: (u: boolean) => void;
-  } = {},
+  batch: ReturnType<typeof mock> = mock(async () => reply(200, {})),
 ) {
-  const fake = {
-    sources: {
-      ":id": {
-        companies: {
-          $post: post,
-          batch: { $post: extra.batch ?? mock(async () => reply(200, {})) },
-        },
-        $put: extra.put ?? mock(async () => reply(200, {})),
+  return {
+    manual: { companies: { $post: post, batch: { $post: batch } } },
+    settings: {
+      blocklist: {
+        $get: mock(async () => reply(200, { domains: ["spam.io"] })),
+        $put: mock(async () => reply(200, { domains: [] })),
       },
     },
   };
-  const onAdded = extra.onAdded ?? mock(async () => {});
-  const root = createRootRoute({
-    component: () => (
-      <ManualSourcePanel
-        source={source}
-        onAdded={onAdded}
-        onSaved={extra.onSaved ?? mock(async () => {})}
-        onUnsavedChange={extra.onUnsavedChange}
-      />
-    ),
-  });
-  const router = createRouter({ routeTree: root, history: createMemoryHistory() });
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <ClientProvider client={fake as unknown as ApiClient}>
-        <RouterProvider router={router} />
-      </ClientProvider>
-    </QueryClientProvider>,
-  );
-  const form = within(await screen.findByRole("form", { name: "Add company" }));
-  return { form, onAdded };
 }
 
-describe("manual source panel", () => {
-  test("the weight saves on its own", async () => {
-    const put = mock(async () => reply(200, {}));
-    const onSaved = mock(async () => {});
-    await renderPanel(
-      mock(async () => reply(201, {})),
-      manual(),
-      { put, onSaved },
-    );
-    const user = userEvent.setup();
-
-    const weight = within(await screen.findByRole("form", { name: "Manual weight" }));
-    expect((weight.getByLabelText("Weight") as HTMLInputElement).value).toBe("1");
-    await user.clear(weight.getByLabelText("Weight"));
-    await user.type(weight.getByLabelText("Weight"), "0.4");
-    await user.click(weight.getByRole("button", { name: "Save weight" }));
-
-    await waitFor(() =>
-      expect(put).toHaveBeenCalledWith({ param: { id: SOURCE_ID }, json: { weight: 0.4 } }),
-    );
-    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+function renderSection(
+  fake: ReturnType<typeof fakeClient>,
+  onUnsavedChange?: (u: boolean) => void,
+) {
+  const root = createRootRoute({
+    component: () => <AddCompaniesSection onUnsavedChange={onUnsavedChange} />,
   });
+  const router = createRouter({ routeTree: root, history: createMemoryHistory() });
+  renderWithClient(<RouterProvider router={router} />, fake);
+}
 
-  test("a weight outside 0 to 1 is refused under the field", async () => {
-    const put = mock(async () => reply(200, {}));
-    await renderPanel(
-      mock(async () => reply(201, {})),
-      manual(),
-      { put },
+async function renderPanel(
+  post: ReturnType<typeof mock>,
+  extra: { batch?: ReturnType<typeof mock>; onUnsavedChange?: (u: boolean) => void } = {},
+) {
+  renderSection(fakeClient(post, extra.batch), extra.onUnsavedChange);
+  const form = within(await screen.findByRole("form", { name: "Add company" }));
+  return { form };
+}
+
+describe("add companies", () => {
+  test("says that each add runs the Manual pipeline and links to the pipelines", async () => {
+    await renderPanel(mock(async () => reply(201, {})));
+
+    const link = await screen.findByRole("link", { name: "Pipelines" });
+    expect(link.getAttribute("href")).toBe("/pipelines");
+    expect(link.parentElement?.textContent).toBe(
+      "Each add runs the Manual pipeline. Scheduled sources run as pipelines: turn one on or off, or change how often it runs, on its pipeline's Schedule node in Pipelines.",
     );
-    const user = userEvent.setup();
-
-    const weight = within(await screen.findByRole("form", { name: "Manual weight" }));
-    await user.clear(weight.getByLabelText("Weight"));
-    await user.type(weight.getByLabelText("Weight"), "3");
-    await user.click(weight.getByRole("button", { name: "Save weight" }));
-
-    expect(await screen.findByText("Use a number from 0 to 1")).toBeTruthy();
-    expect(put).not.toHaveBeenCalled();
   });
 
   test("an invalid domain is refused under the field before sending", async () => {
@@ -151,19 +73,15 @@ describe("manual source panel", () => {
 
   test("an add sends the normalised domain and confirms with a link", async () => {
     const post = mock(async () => reply(201, { companyId: COMPANY_ID, runId: RUN_ID }));
-    const { form, onAdded } = await renderPanel(post);
+    const { form } = await renderPanel(post);
     const user = userEvent.setup();
 
     await user.type(form.getByLabelText("Domain"), "https://www.acme-tools.io/x");
     await user.click(form.getByRole("button", { name: "Add company" }));
 
-    await waitFor(() => expect(onAdded).toHaveBeenCalled());
-    expect(post).toHaveBeenCalledWith({
-      param: { id: SOURCE_ID },
-      json: { domain: "acme-tools.io" },
-    });
+    const status = await form.findByRole("status");
+    expect(post).toHaveBeenCalledWith({ json: { domain: "acme-tools.io" } });
     expect((form.getByLabelText("Domain") as HTMLInputElement).value).toBe("");
-    const status = await screen.findByRole("status");
     expect(status.textContent).toContain("Added acme-tools.io.");
     expect(within(status).getByRole("link").getAttribute("href")).toBe(`/leads/${COMPANY_ID}`);
   });
@@ -211,38 +129,10 @@ describe("manual source panel", () => {
     expect(form.queryByRole("link", { name: "Open the lead" })).toBeNull();
   });
 
-  test("recent adds list domain, outcome, who and when", async () => {
-    const recent = [
-      add({ domain: "acme-tools.io" }),
-      add({ domain: "known.io", outcome: "exists", companyId: null }),
-      add({ domain: "spam.io", outcome: "blocklisted", companyId: null, by: null }),
-    ];
-    await renderPanel(
-      mock(async () => reply(201, {})),
-      manual(recent),
-    );
-
-    const rows = within(screen.getByRole("list", { name: "Recent adds" })).getAllByRole("listitem");
-    expect(rows).toHaveLength(3);
-    expect(rows[0]?.textContent).toContain("acme-tools.io");
-    expect(rows[0]?.textContent).toContain("added");
-    expect(rows[0]?.textContent).toContain("Ahmed");
-    expect(rows[0]?.textContent).toContain("5m ago");
-    expect(
-      within(rows[0] as HTMLElement)
-        .getByRole("link")
-        .getAttribute("href"),
-    ).toBe(`/leads/${COMPANY_ID}`);
-    expect(rows[1]?.textContent).toContain("known.io");
-    expect(rows[1]?.textContent).toContain("already found");
-    expect(rows[2]?.textContent).toContain("on blocklist");
-    expect(rows[2]?.textContent).toContain("by a removed user");
-  });
-
   test("a typed domain reports itself unsaved until it is added", async () => {
     const post = mock(async () => reply(201, { companyId: COMPANY_ID, runId: RUN_ID }));
     const onUnsavedChange = mock((_u: boolean) => {});
-    const { form } = await renderPanel(post, manual(), { onUnsavedChange });
+    const { form } = await renderPanel(post, { onUnsavedChange });
     const user = userEvent.setup();
 
     await user.type(form.getByLabelText("Domain"), "acme-tools.io");
@@ -256,15 +146,10 @@ describe("manual source panel", () => {
 describe("adding many companies at once", () => {
   const KNOWN_ID = "7c3d1e22-9a4b-4f6e-8d21-1b2c3d4e5f66";
 
-  async function openMany(
-    batch: ReturnType<typeof mock>,
-    onAdded?: () => Promise<unknown>,
-    onUnsavedChange?: (u: boolean) => void,
-  ) {
+  async function openMany(batch: ReturnType<typeof mock>, onUnsavedChange?: (u: boolean) => void) {
     await renderPanel(
       mock(async () => reply(201, {})),
-      manual(),
-      { batch, onAdded, onUnsavedChange },
+      { batch, onUnsavedChange },
     );
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Add many" }));
@@ -341,20 +226,16 @@ describe("adding many companies at once", () => {
         duplicates: 0,
       }),
     );
-    const onAdded = mock(async () => {});
-    const { form, user } = await openMany(batch, onAdded);
+    const { form, user } = await openMany(batch);
 
     await user.type(form.getByLabelText("Domains"), "acme.io known.io spam.io nope");
     await user.click(form.getByRole("button", { name: "Add 3 companies" }));
 
-    await waitFor(() => expect(onAdded).toHaveBeenCalled());
+    const results = await screen.findByRole("list", { name: "Batch results" });
     expect(batch).toHaveBeenCalledWith({
-      param: { id: SOURCE_ID },
       json: { entries: ["acme.io", "known.io", "spam.io", "nope"] },
     });
-    const rows = within(screen.getByRole("list", { name: "Batch results" })).getAllByRole(
-      "listitem",
-    );
+    const rows = within(results).getAllByRole("listitem");
     expect(rows.map((r) => r.textContent)).toEqual([
       "acme.ioaddedOpen the lead",
       "known.ioalready foundAlready found by YC directory on 2026-11-02.Open the lead",
@@ -369,7 +250,7 @@ describe("adding many companies at once", () => {
   test("a typed batch reports itself unsaved until it is added", async () => {
     const batch = mock(async () => reply(200, { results: [], duplicates: 0 }));
     const onUnsavedChange = mock((_u: boolean) => {});
-    const { form, user } = await openMany(batch, undefined, onUnsavedChange);
+    const { form, user } = await openMany(batch, onUnsavedChange);
 
     await user.type(form.getByLabelText("Domains"), "acme.io beta.dev");
     await waitFor(() => expect(onUnsavedChange).toHaveBeenLastCalledWith(true));
@@ -422,7 +303,6 @@ describe("adding many companies at once", () => {
     await user.click(form.getByRole("button", { name: "Add 2 companies" }));
     await waitFor(() =>
       expect(batch).toHaveBeenCalledWith({
-        param: { id: SOURCE_ID },
         json: { entries: [{ input: "https://acme.io", name: "Acme" }, { input: "beta.dev" }] },
       }),
     );
@@ -433,9 +313,68 @@ describe("adding many companies at once", () => {
     await user.click(form.getByRole("button", { name: "Add 3 companies" }));
     await waitFor(() =>
       expect(batch).toHaveBeenLastCalledWith({
-        param: { id: SOURCE_ID },
         json: { entries: ["https://acme.io", "beta.dev", "gamma.de"] },
       }),
     );
+  });
+});
+
+describe("the domain blocklist", () => {
+  test("blocklist save is disabled while the list has not loaded", async () => {
+    const fake = fakeClient(mock(async () => reply(201, {})));
+    fake.settings.blocklist.$get = mock(async () => reply(500, {}));
+    renderSection(fake);
+
+    expect(await screen.findByText("Could not load the blocklist.")).toBeTruthy();
+    expect(
+      (screen.getByRole("button", { name: "Save blocklist" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(fake.settings.blocklist.$put).not.toHaveBeenCalled();
+  });
+
+  test("the blocklist cannot be edited until it has loaded", async () => {
+    const fake = fakeClient(mock(async () => reply(201, {})));
+    let release: () => void = () => {};
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    fake.settings.blocklist.$get = mock(async () => {
+      await pending;
+      return reply(200, { domains: ["spam.io"] });
+    });
+    renderSection(fake);
+    const box = (await screen.findByLabelText("Blocked domains")) as HTMLTextAreaElement;
+    expect(box.disabled).toBe(true);
+
+    release();
+    await waitFor(() => expect(box.disabled).toBe(false));
+    expect(box.value).toBe("spam.io");
+  });
+
+  test("an unsaved blocklist reports itself", async () => {
+    const onUnsavedChange = mock((_: boolean) => {});
+    renderSection(fakeClient(mock(async () => reply(201, {}))), onUnsavedChange);
+    const user = userEvent.setup();
+
+    const box = await screen.findByLabelText("Blocked domains");
+    await waitFor(() => expect((box as HTMLTextAreaElement).disabled).toBe(false));
+    await user.type(box, "x.example");
+    await waitFor(() => expect(onUnsavedChange).toHaveBeenLastCalledWith(true));
+  });
+
+  test("blocklist saves one trimmed domain per line", async () => {
+    const fake = fakeClient(mock(async () => reply(201, {})));
+    renderSection(fake);
+    const user = userEvent.setup();
+
+    const box = await screen.findByLabelText("Blocked domains");
+    await waitFor(() => expect((box as HTMLTextAreaElement).value).toBe("spam.io"));
+    await user.type(box, "{enter}  Bad.com  {enter}{enter}");
+    await user.click(screen.getByRole("button", { name: "Save blocklist" }));
+
+    await waitFor(() => expect(fake.settings.blocklist.$put).toHaveBeenCalledTimes(1));
+    expect(fake.settings.blocklist.$put).toHaveBeenCalledWith({
+      json: { domains: ["spam.io", "bad.com"] },
+    });
   });
 });

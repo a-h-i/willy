@@ -1,10 +1,10 @@
 import type { LeadCard } from "@willy/shared";
 
-/** Where the lead was first found and how many other sources saw it; nothing when no source is known. */
-export function FoundIn({ lead }: { lead: Pick<LeadCard, "firstSource" | "otherSources"> }) {
-  const { firstSource, otherSources } = lead;
-  if (firstSource === null) return null;
+/** The pipeline that found the lead first and how many others found it; nothing when none did. */
+export function FoundIn({ lead }: { lead: Pick<LeadCard, "firstFoundBy" | "otherFoundBy"> }) {
+  const { firstFoundBy, otherFoundBy } = lead;
+  if (firstFoundBy === null) return null;
   const others =
-    otherSources === 0 ? "" : ` + ${otherSources} ${otherSources === 1 ? "other" : "others"}`;
-  return <span className="text-caption text-ink-muted">{`Found in ${firstSource}${others}`}</span>;
+    otherFoundBy === 0 ? "" : ` + ${otherFoundBy} ${otherFoundBy === 1 ? "other" : "others"}`;
+  return <span className="text-caption text-ink-muted">{`Found in ${firstFoundBy}${others}`}</span>;
 }

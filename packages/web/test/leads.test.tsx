@@ -40,8 +40,8 @@ const card = (overrides: Record<string, unknown> = {}) => {
     prospect: true,
     probablyCold: false,
     pitched: [],
-    firstSource: null,
-    otherSources: 0,
+    firstFoundBy: null,
+    otherFoundBy: 0,
     latestEntry: null,
     readiness: [],
     ...overrides,
@@ -66,11 +66,11 @@ type Pages = Record<string, Page[] | ((query: Record<string, string>) => Page)>;
 
 const page = (items: unknown[], nextCursor: string | null = null): Page => ({ items, nextCursor });
 
-const SOURCES = [
+const PIPELINES = [
   { id: "7d5c1a90-2b6e-4f3a-8c10-1a2b3c4d5e01", name: "EuropeanRemote" },
   { id: "7d5c1a90-2b6e-4f3a-8c10-1a2b3c4d5e02", name: "HackerNews" },
 ];
-const [ER, HN] = SOURCES.map((s) => s.id) as [string, string];
+const [ER, HN] = PIPELINES.map((s) => s.id) as [string, string];
 
 const WORKBOOK = "willy-ready-leads-2026-12-03T100000000Z.xlsx";
 
@@ -116,7 +116,7 @@ function fakeLeads(pages: Pages, sum: Record<string, unknown> | (() => unknown) 
     });
   return {
     auth: { "looked-at": { $put: lookedAt } },
-    sources: { $get: mock(async () => reply(200, SOURCES)) },
+    pipelines: { $get: mock(async () => reply(200, PIPELINES)) },
     leads: {
       ready: {
         $get: list("ready"),
@@ -445,9 +445,9 @@ describe("leads page", () => {
     const found = (
       name: string,
       status: string,
-      firstSource: string | null,
-      otherSources: number,
-    ) => card({ name, status, statusAt: ago(3), firstSource, otherSources });
+      firstFoundBy: string | null,
+      otherFoundBy: number,
+    ) => card({ name, status, statusAt: ago(3), firstFoundBy, otherFoundBy });
     renderLeads(
       fakeLeads({
         ready: [page([found("Alpha", "ready", "EuropeanRemote", 0)])],
@@ -462,7 +462,7 @@ describe("leads page", () => {
     expect(await screen.findByText("Found in YC + 3 others")).toBeTruthy();
   });
 
-  test("a card without a source says nothing about where it was found", async () => {
+  test("a card no pipeline found says nothing about where it was found", async () => {
     renderLeads(fakeLeads({ ready: [page([card({ name: "Echo" })])] }));
     const echo = (await screen.findByText("Echo")).closest("article") as HTMLElement;
     expect(within(echo).queryByText(/Found in/)).toBeNull();
@@ -666,59 +666,59 @@ describe("leads page", () => {
   });
 });
 
-describe("ready source filter", () => {
+describe("ready found-by filter", () => {
   const openMenu = async () =>
-    userEvent.click(await screen.findByRole("button", { name: /^Filter by source/ }));
+    userEvent.click(await screen.findByRole("button", { name: /^Filter by pipeline/ }));
   const lastReady = (fake: ReturnType<typeof fakeLeads>) => queriesOf(fake.leads.ready.$get).at(-1);
 
-  test("the source menu lists every source and All sources, nothing selected", async () => {
+  test("the pipeline menu lists every pipeline and All pipelines, nothing selected", async () => {
     renderLeads(fakeLeads({}));
     await openMenu();
     const items = await screen.findAllByRole("menuitemcheckbox");
     expect(items.map((i) => i.textContent)).toEqual([
-      "All sources",
+      "All pipelines",
       "EuropeanRemote",
       "HackerNews",
     ]);
     expect(items.map((i) => i.getAttribute("aria-checked"))).toEqual(["true", "false", "false"]);
   });
 
-  test("choosing sources filters Ready and its count, and names them on the button", async () => {
+  test("choosing pipelines filters Ready and its count, and names them on the button", async () => {
     const fake = fakeLeads({}, summary({ ready: 3 }));
     const { router } = renderLeads(fake);
     await statusText("3 ready");
     await openMenu();
     await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "EuropeanRemote" }));
     await userEvent.click(screen.getByRole("menuitemcheckbox", { name: "HackerNews" }));
-    await waitFor(() => expect(lastReady(fake)?.sources).toBe(`${ER},${HN}`));
-    expect(queriesOf(fake.leads.summary.$get).at(-1)?.sources).toBe(`${ER},${HN}`);
+    await waitFor(() => expect(lastReady(fake)?.foundBy).toBe(`${ER},${HN}`));
+    expect(queriesOf(fake.leads.summary.$get).at(-1)?.foundBy).toBe(`${ER},${HN}`);
     for (const other of [fake.leads.contacted, fake.leads["in-talks"], fake.leads.older]) {
-      expect(queriesOf(other.$get).every((q) => q.sources === undefined)).toBe(true);
+      expect(queriesOf(other.$get).every((q) => q.foundBy === undefined)).toBe(true);
     }
-    expect(router.state.location.search).toEqual({ sources: [ER, HN] });
+    expect(router.state.location.search).toEqual({ foundBy: [ER, HN] });
     expect(
       await screen.findByRole("button", {
-        name: "Filter by source: EuropeanRemote, HackerNews",
+        name: "Filter by pipeline: EuropeanRemote, HackerNews",
         hidden: true,
       }),
     ).toBeTruthy();
   });
 
-  test("All sources clears only the source filter", async () => {
+  test("All pipelines clears only the pipeline filter", async () => {
     const fake = fakeLeads({});
-    const { router } = renderLeads(fake, { url: `/?sources=["${ER}"]` });
+    const { router } = renderLeads(fake, { url: `/?foundBy=["${ER}"]` });
     await openMenu();
-    await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "All sources" }));
-    await waitFor(() => expect(lastReady(fake)?.sources).toBeUndefined());
+    await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "All pipelines" }));
+    await waitFor(() => expect(lastReady(fake)?.foundBy).toBeUndefined());
     expect(router.state.location.search).toEqual({});
   });
 
-  test("an empty Ready under a source filter says so and Clear filter clears it", async () => {
+  test("an empty Ready under a pipeline filter says so and Clear filter clears it", async () => {
     const fake = fakeLeads({});
-    renderLeads(fake, { url: `/?sources=["${HN}"]` });
+    renderLeads(fake, { url: `/?foundBy=["${HN}"]` });
     expect(await screen.findByText("No ready leads match the filter.")).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Clear filter" }));
-    await waitFor(() => expect(lastReady(fake)?.sources).toBeUndefined());
+    await waitFor(() => expect(lastReady(fake)?.foundBy).toBeUndefined());
   });
 });
 
@@ -838,17 +838,17 @@ describe("ready filter URL", () => {
 
   test("values the API would refuse are dropped and the board loads unfiltered", async () => {
     const fake = fakeLeads({}, summary({ ready: 2 }));
-    renderLeads(fake, { url: `/?sources=["nope"]` });
+    renderLeads(fake, { url: `/?foundBy=["nope"]` });
     await statusText("2 ready");
-    expect(lastReady(fake)?.sources).toBeUndefined();
+    expect(lastReady(fake)?.foundBy).toBeUndefined();
     expect(screen.queryByText("Could not load the leads.")).toBeNull();
   });
 
   test("valid values stay and the selection is sent in a stable order", async () => {
     const fake = fakeLeads({});
-    renderLeads(fake, { url: `/?sources=["${HN}","nope","${ER}"]` });
+    renderLeads(fake, { url: `/?foundBy=["${HN}","nope","${ER}"]` });
     const [first, second] = [ER, HN].sort();
-    await waitFor(() => expect(lastReady(fake)?.sources).toBe(`${first},${second}`));
+    await waitFor(() => expect(lastReady(fake)?.foundBy).toBe(`${first},${second}`));
   });
 
   test("a selection past 50 is cut to 50", async () => {
@@ -859,14 +859,14 @@ describe("ready filter URL", () => {
         (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
       ),
     );
-    renderLeads(fake, { url: `/?sources=${ids}` });
-    await waitFor(() => expect(lastReady(fake)?.sources?.split(",")).toHaveLength(50));
+    renderLeads(fake, { url: `/?foundBy=${ids}` });
+    await waitFor(() => expect(lastReady(fake)?.foundBy?.split(",")).toHaveLength(50));
   });
 
   test("the filter button carries a tooltip title", async () => {
     renderLeads(fakeLeads({}));
-    expect((await screen.findByRole("button", { name: "Filter by source" })).title).toBe(
-      "Filter by source",
+    expect((await screen.findByRole("button", { name: "Filter by pipeline" })).title).toBe(
+      "Filter by pipeline",
     );
   });
 
@@ -882,12 +882,12 @@ describe("ready filter URL", () => {
 
   test("the link back to the board from a lead keeps the board's filters", async () => {
     const fake = fakeLeads({});
-    const { router } = renderLeads(fake, { url: `/?sources=["${HN}"]` });
-    await waitFor(() => expect(lastReady(fake)?.sources).toBe(HN));
+    const { router } = renderLeads(fake, { url: `/?foundBy=["${HN}"]` });
+    await waitFor(() => expect(lastReady(fake)?.foundBy).toBe(HN));
     await act(() => router.navigate({ to: "/leads/$id", params: { id: "x" } }));
     await userEvent.click(await screen.findByRole("link", { name: "Back to the board" }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/"));
-    expect(router.state.location.search).toEqual({ sources: [HN] });
+    expect(router.state.location.search).toEqual({ foundBy: [HN] });
   });
 });
 
@@ -895,7 +895,7 @@ describe("Export", () => {
   test("Export saves the workbook for the board's search and filters under the server's file name", async () => {
     const saved = catchDownloads();
     const fake = fakeLeads({ ready: [page([card()])] }, summary({ ready: 1 }));
-    renderLeads(fake, { url: `/?sources=["${HN}"]` });
+    renderLeads(fake, { url: `/?foundBy=["${HN}"]` });
     await statusText("1 ready");
     await userEvent.type(screen.getByRole("searchbox", { name: "Search leads" }), "acme");
     await waitFor(() => expect(queriesOf(fake.leads.ready.$get).at(-1)?.q).toBe("acme"));
@@ -903,7 +903,7 @@ describe("Export", () => {
     await userEvent.click(screen.getByRole("button", { name: /Export/ }));
 
     await waitFor(() => expect(saved).toEqual([WORKBOOK]));
-    expect(queriesOf(fake.leads.ready.export.$get)).toEqual([{ q: "acme", sources: HN }]);
+    expect(queriesOf(fake.leads.ready.export.$get)).toEqual([{ q: "acme", foundBy: HN }]);
     expect(screen.queryByRole("alert")).toBeNull();
   });
 

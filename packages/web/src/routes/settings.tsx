@@ -2,8 +2,8 @@ import { getRouteApi, useBlocker } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import { useLiveSettings } from "../live/apply";
 import { AccountSection } from "../settings/account";
+import { AddCompaniesSection } from "../settings/companies/add-companies";
 import { RankingSection } from "../settings/ranking/ranking-section";
-import { SourcesSection } from "../settings/sources/sources-section";
 import { TeamSection } from "../settings/team";
 import { ToolsSection } from "../settings/tools/tools-section";
 import { WorkerTokensSection } from "../settings/worker-tokens";
@@ -25,7 +25,7 @@ export function SettingsScreen() {
     withResolver: true,
   });
   const section = route.useSearch({
-    select: (search) => search.section ?? "sources",
+    select: (search) => search.section ?? "companies",
   });
   const navigate = route.useNavigate();
   return (
@@ -40,9 +40,9 @@ export function SettingsScreen() {
         }}
         items={[
           {
-            value: "sources",
-            label: "Sources",
-            content: <SourcesSection onUnsavedChange={setUnsaved} />,
+            value: "companies",
+            label: "Add companies",
+            content: <AddCompaniesSection onUnsavedChange={setUnsaved} />,
           },
           {
             value: "leads",

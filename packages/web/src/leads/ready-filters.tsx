@@ -1,34 +1,26 @@
 import * as RadixMenu from "@radix-ui/react-dropdown-menu";
-import { useQuery } from "@tanstack/react-query";
-import { ReadyCutoffSchema, type SourceView } from "@willy/shared";
+import { ReadyCutoffSchema } from "@willy/shared";
 import { Check, Database, type LucideIcon } from "lucide-react";
 import { type KeyboardEvent, useEffect, useState } from "react";
-import { unwrap } from "../api";
-import { useClient } from "../client-context";
+import { usePipelines } from "../pipelines/use-runs";
 import { Button } from "../ui/button";
 import { NumberInput } from "../ui/field";
 
 const ITEM =
   "flex h-8 cursor-pointer items-center gap-2 rounded-sm px-3 text-label outline-none data-[highlighted]:bg-raised";
 
-function useSources() {
-  const client = useClient();
-  return useQuery({
-    queryKey: ["sources"],
-    queryFn: async () => unwrap<SourceView[]>(await client.sources.$get()),
-    select: (all) => all.map((s) => ({ value: s.id, name: s.name })),
-  });
-}
-
 interface Option {
   value: string;
   name: string;
 }
 
-/** An icon button opening a menu of the sources; `selected` holds their ids, empty for all. */
-export function SourceFilter(props: FilterProps) {
-  const { data = [] } = useSources();
-  return <FilterMenu {...props} options={data} icon={Database} noun="source" all="All sources" />;
+/** An icon button opening a menu of the pipelines that may have found a lead; `selected` holds their ids, empty for all. */
+export function FoundByFilter(props: FilterProps) {
+  const { data = [] } = usePipelines();
+  const options = data.map((p) => ({ value: p.id, name: p.name }));
+  return (
+    <FilterMenu {...props} options={options} icon={Database} noun="pipeline" all="All pipelines" />
+  );
 }
 
 interface FilterProps {

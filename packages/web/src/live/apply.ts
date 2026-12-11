@@ -24,7 +24,6 @@ const SETTINGS_KEYS: QueryKey[] = [
   ["settings"],
   ["services"],
   ["blocklist"],
-  ["sources"],
   ["whoWeAre"],
   ["profiles"],
   ["http-tools"],
@@ -47,8 +46,6 @@ function targetOf(subject: string): Target | null {
   switch (subject) {
     case LIVE.workers:
       return { kind: "workers", key: ["workers"] };
-    case LIVE.sources:
-      return { kind: "sources", key: ["sources"] };
     case LIVE.settings:
       return { kind: "settings", key: ["settings"] };
     case LIVE.queue:

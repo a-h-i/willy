@@ -264,15 +264,16 @@ describe("lead page", () => {
     expect(entries[1]?.textContent).not.toContain("re-qualified");
   });
 
+  const finder = (name: string, sourceUrl: string) => ({
+    pipelineId: crypto.randomUUID(),
+    name,
+    sourceUrl,
+    firstSeenAt: "2026-11-18T12:00:00.000Z",
+  });
+
   test("details list the company and where the lead was found", async () => {
-    const sources = [
-      {
-        name: "European remote companies",
-        sourceUrl: "https://src.example/1",
-        facts: { teamSize: 120, country: "Italy", isHiring: true },
-      },
-    ];
-    renderLead(fakeLead([detail({ company: { ...detail().company, sources } })]));
+    const foundBy = [finder("European remote companies", "https://src.example/1")];
+    renderLead(fakeLead([detail({ company: { ...detail().company, foundBy } })]));
     const details = within(await screen.findByRole("region", { name: "Details" }));
 
     const terms = details.getAllByRole("term").map((t) => t.textContent);
@@ -282,19 +283,23 @@ describe("lead page", () => {
     );
   });
 
-  test("a source with a link shows its name as an external link, one without shows the plain name", async () => {
-    const sources = [
-      { name: "European remote companies", sourceUrl: "https://src.example/1", facts: {} },
-      { name: "Manual", sourceUrl: "", facts: {} },
+  test("each pipeline that found the lead links where it found it, first finder first", async () => {
+    const foundBy = [
+      finder("European remote companies", "https://src.example/1"),
+      finder("Manual", "https://loman.example"),
     ];
-    renderLead(fakeLead([detail({ company: { ...detail().company, sources } })]));
+    renderLead(fakeLead([detail({ company: { ...detail().company, foundBy } })]));
     const details = within(await screen.findByRole("region", { name: "Details" }));
 
     const link = details.getByRole("link", { name: "European remote companies" });
     expect(link.getAttribute("href")).toBe("https://src.example/1");
     expect(link.getAttribute("target")).toBe("_blank");
-    expect(details.queryByRole("link", { name: "Manual" })).toBeNull();
-    expect(details.getByText("Found in").nextElementSibling?.textContent).toContain("Manual");
+    expect(details.getByRole("link", { name: "Manual" }).getAttribute("href")).toBe(
+      "https://loman.example",
+    );
+    expect(details.getByText("Found in").nextElementSibling?.textContent).toBe(
+      "European remote companies, Manual · 18 Nov",
+    );
   });
 
   test("the website in details is a link that opens in a new tab", async () => {
@@ -307,7 +312,7 @@ describe("lead page", () => {
     expect(link.getAttribute("rel")).toBe("noopener noreferrer");
   });
 
-  test("details leave out where it was found when no source has it", async () => {
+  test("details leave out where it was found when no pipeline found it", async () => {
     renderLead(fakeLead([detail()]));
     const details = within(await screen.findByRole("region", { name: "Details" }));
     expect(details.getAllByRole("term").map((t) => t.textContent)).toEqual(["Company", "Website"]);
