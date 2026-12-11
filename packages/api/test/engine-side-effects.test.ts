@@ -4,7 +4,7 @@ import type { EntityRef, PipelineDoc } from "@willy/shared/engine";
 import { silentLogger } from "@willy/shared/log";
 import { asc, eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
-import { jobs, runNodes, runs } from "../src/db/schema";
+import { issues, jobs, runNodes, runs } from "../src/db/schema";
 import { startRun } from "../src/engine";
 import { issueRecorder } from "../src/issues/record";
 import { createWorkerToken } from "../src/workers/tokens";
@@ -69,6 +69,12 @@ const nodesOf = (runId: string) =>
     .where(eq(runNodes.runId, runId))
     .orderBy(asc(runNodes.nodeId));
 
+const jobIssues = () =>
+  db
+    .select({ level: issues.level, lastMessage: issues.lastMessage })
+    .from(issues)
+    .where(eq(issues.source, "job"));
+
 const jobOf = async (id: string) => (await db.select().from(jobs).where(eq(jobs.id, id)))[0];
 
 describe("side-effect steps", () => {
@@ -99,5 +105,33 @@ describe("side-effect steps", () => {
     expect(await runOf(effectRun)).toMatchObject({ state: "stopped", reason: "a: boom" });
     expect(await jobOf(plain.id)).toMatchObject({ status: "queued", attempts: 1 });
     expect(await runOf(plainRun)).toMatchObject({ state: "running", reason: null });
+  });
+
+  test("a released side-effect step fails with its outcome unknown and stops the run", async () => {
+    const runId = await startOn(oneStep);
+    const api = worker();
+    const a = await claimOne(api);
+    expect((await api.release(a.id, a.leaseToken, "worker stopping")).status).toBe(204);
+
+    const error = "outcome unknown: released (worker stopping)";
+    expect(await jobOf(a.id)).toMatchObject({ status: "failed", attempts: 1, lastError: error });
+    expect(await runOf(runId)).toMatchObject({ state: "stopped", reason: `a: ${error}` });
+    expect(await nodesOf(runId)).toEqual([{ nodeId: "a", state: "failed", error }]);
+    expect(await jobIssues()).toEqual([{ level: "error", lastMessage: error }]);
+  });
+
+  test("a released plain step is requeued without using an attempt and the run keeps waiting", async () => {
+    const runId = await startOn(oneStep);
+    const api = worker([]);
+    const a = await claimOne(api);
+    expect((await api.release(a.id, a.leaseToken, "worker stopping")).status).toBe(204);
+
+    expect(await jobOf(a.id)).toMatchObject({
+      status: "queued",
+      attempts: 0,
+      lastError: "released: worker stopping",
+    });
+    expect(await runOf(runId)).toMatchObject({ state: "running", reason: null });
+    expect(await jobIssues()).toEqual([]);
   });
 });

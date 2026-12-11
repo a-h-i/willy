@@ -517,34 +517,45 @@ export async function fail(
 /** Seconds a released job waits before it is claimable again. */
 export const RELEASE_DELAY_SECONDS = 30;
 
-/** Requeues a held job without using an attempt, claimable again after `RELEASE_DELAY_SECONDS`. */
+/** Requeues a held job without using an attempt, claimable again after `RELEASE_DELAY_SECONDS`; a side-effect job instead ends its attempt failed with its outcome unknown. */
 export async function release(
   db: DbOrTx,
   id: string,
   leaseToken: string,
   reason: string,
   opts: LeaseGuard = {},
-): Promise<{ id: string; type: string } | "lost"> {
+): Promise<{ id: string; type: string } | { ended: EndedAttempt } | "lost"> {
   const now = opts.now ?? new Date();
-  const [released] = await db
-    .update(jobs)
-    .set({
-      status: "queued",
-      attempts: sql`greatest(${jobs.attempts} - 1, 0)`,
-      leaseToken: null,
-      leaseExpiresAt: null,
-      leasedBySession: null,
-      connector: null,
-      lastError: `released: ${reason}`,
-      runAfter: plusSeconds(now, RELEASE_DELAY_SECONDS),
-      updatedAt: now,
-    })
-    .where(leaseHeld(id, leaseToken, now, opts.sessionId))
-    .returning({ id: jobs.id, type: jobs.type });
-  if (!released) return "lost";
-  touchJobs(db);
-  if (released.type === "step") touch(db, { kind: "pipelines" });
-  return { id: released.id, type: released.type };
+  return db.transaction(async (tx) => {
+    const held = leaseHeld(id, leaseToken, now, opts.sessionId);
+    const [ended] = await tx
+      .update(jobs)
+      .set(endAttempt(`released (${reason})`, now, { outcomeUnknown: true }))
+      .where(and(held, eq(jobs.sideEffect, true)))
+      .returning(endedAttempt);
+    if (ended) {
+      return { ended: (await endedAttempts(tx, [ended], now, opts.logger))[0] as EndedAttempt };
+    }
+    const [released] = await tx
+      .update(jobs)
+      .set({
+        status: "queued",
+        attempts: sql`greatest(${jobs.attempts} - 1, 0)`,
+        leaseToken: null,
+        leaseExpiresAt: null,
+        leasedBySession: null,
+        connector: null,
+        lastError: `released: ${reason}`,
+        runAfter: plusSeconds(now, RELEASE_DELAY_SECONDS),
+        updatedAt: now,
+      })
+      .where(held)
+      .returning({ id: jobs.id, type: jobs.type });
+    if (!released) return "lost";
+    touchJobs(tx);
+    if (released.type === "step") touch(tx, { kind: "pipelines" });
+    return { id: released.id, type: released.type };
+  });
 }
 
 /** Ends the attempt of every leased job whose lease expired, skipping rows a completion holds. */
