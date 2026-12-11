@@ -71,6 +71,13 @@
       "when": 1796958408345,
       "tag": "0009_broad_luke_cage",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796963973360,
+      "tag": "0010_far_gladiator",
+      "breakpoints": true
     }
   ]
 }

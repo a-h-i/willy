@@ -15,7 +15,13 @@ import type {
   TransitionActor,
   Verdict,
 } from "@willy/shared";
-import type { EntityType, JsonValue, PipelineDoc, SessionLane } from "@willy/shared/engine";
+import type {
+  EntityType,
+  JsonValue,
+  PipelineDoc,
+  SessionLane,
+  ToolDeclaration,
+} from "@willy/shared/engine";
 import { desc, sql } from "drizzle-orm";
 import {
   type AnyPgColumn,
@@ -145,6 +151,14 @@ export const workerSessions = pgTable(
     index("worker_sessions_expires_at_idx").on(t.expiresAt),
   ],
 );
+
+/** A tool or model capability some session has identified with, kept after its sessions end. */
+export const capabilityOffers = pgTable("capability_offers", {
+  capability: text("capability").primaryKey(),
+  /** The declaration of a `tool:*` capability as last identified; null for a model. */
+  tool: jsonb("tool").$type<ToolDeclaration>(),
+  lastOfferedAt: timestamptz("last_offered_at").notNull(),
+});
 
 export const jobs = pgTable(
   "jobs",

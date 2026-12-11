@@ -7,6 +7,7 @@ import { workerSessions, workers } from "../db/schema";
 import { type DbOrTx, extendLeases, LEASE_SECONDS, type Tx } from "../jobs/queue";
 import { touch } from "../live/touch";
 import { liveSession, sessionOpen } from "./live";
+import { recordOffers } from "./offers";
 
 /** A session heartbeats this many times within its lifetime, which is a lease's. */
 const HEARTBEATS_PER_LEASE = 4;
@@ -75,6 +76,7 @@ export async function openSession(
       })
       .returning({ id: workerSessions.id, expiresAt: workerSessions.expiresAt });
     if (!row) throw new Error("worker session insert returned no row");
+    await recordOffers(tx, identify, now);
     touchSessionSet(tx);
     return row;
   });
