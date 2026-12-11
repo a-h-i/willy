@@ -39,7 +39,7 @@ export function Queue() {
       {queue.isError && <p className="m-0 text-danger-text">Could not load the queue.</p>}
       {groups?.length === 0 && <p className="m-0 text-ink-muted">Nothing queued</p>}
       {groups && groups.length > 0 && (
-        <Card className="overflow-x-auto">
+        <Card className="overflow-x-auto" tabIndex={0} aria-label="Queue table">
           <table aria-label="Queue" className="w-full min-w-96 border-collapse text-body">
             <thead>
               <tr className="text-caption text-ink-muted">

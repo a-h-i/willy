@@ -44,7 +44,7 @@ describe("queue", () => {
       queueClient([
         group(),
         group({ requires: [], requiresAny: ["llm:x:m", "llm:y:m"], waiting: 2, running: 0 }),
-        group({ type: "ping", requires: [], waiting: 0, running: 4 }),
+        group({ type: "ping", requires: ["job:ping"], waiting: 0, running: 4 }),
       ]),
     );
 
@@ -53,7 +53,7 @@ describe("queue", () => {
     expect(rows.map((row) => row.textContent)).toEqual([
       "tool:fetch31",
       "any of llm:x:m, llm:y:m20",
-      "ping04",
+      "job:ping04",
     ]);
   });
 

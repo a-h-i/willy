@@ -7,6 +7,7 @@ import { issueRecorder } from "../src/issues/record";
 import { resolveIssue } from "../src/issues/routes";
 import { sweepIssues } from "../src/issues/sweep";
 import {
+  cancelQueued,
   claimLeases,
   complete,
   enqueue,
@@ -119,6 +120,13 @@ describe("jobs", () => {
     await leased();
     t = new Date(t.getTime() + 3600_000);
     await reapExpired(db, at());
+    expect(subjects()).toEqual(JOB_TOPICS);
+  });
+
+  test("cancelling a queued job publishes workers and queue", async () => {
+    const queued = await enqueue(db, "ping", { message: "hi" }, at());
+    refresh.messages.length = 0;
+    await db.transaction((tx) => cancelQueued(tx, [queued.id], "run stopped", at()));
     expect(subjects()).toEqual(JOB_TOPICS);
   });
 

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import type { QueueView } from "@willy/shared";
+import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import { jobs } from "../src/db/schema";
 import { claimLeases, enqueue } from "../src/jobs/queue";
@@ -74,9 +75,10 @@ describe("GET /queue", () => {
   });
 
   test("done and failed jobs are not counted", async () => {
-    await ping();
-    await ping(["net"]);
-    await db.update(jobs).set({ status: "done" });
+    const done = await ping();
+    const failed = await ping(["net"]);
+    await db.update(jobs).set({ status: "done" }).where(eq(jobs.id, done.id));
+    await db.update(jobs).set({ status: "failed" }).where(eq(jobs.id, failed.id));
     expect(await queue()).toEqual({ groups: [] });
   });
 
