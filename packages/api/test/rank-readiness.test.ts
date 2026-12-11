@@ -286,6 +286,40 @@ describe("the rank and readiness nodes", () => {
     ]);
   });
 
+  test("a cited finding a person entered without a URL reads with a null url in the readiness route and get_full", async () => {
+    await db.insert(leads).values({ companyId: company.id, status: "new", statusAt: NOW });
+    const added = await send("POST", `/entities/company/${company.id}/evidence`, {
+      kind: "fact.founded",
+      value: { year: 1999 },
+    });
+    const { evidenceId } = (await added.json()) as { evidenceId: string };
+    const pipelineId = await create([fit("audit"), rank(), ready()]);
+    await run(pipelineId, {
+      fit_audit: fitValue("audit", {
+        rationale: [{ text: "Founded in 1999", citations: [ref(evidenceId)] }],
+      }),
+    });
+
+    const res = await send("GET", `/leads/${company.id}/readiness`);
+    const route = (await res.json()) as {
+      services: { service: { slug: string }; evidence: { id: string; url: string | null }[] }[];
+    };
+    const cited = route.services.find((r) => r.service.slug === "audit")?.evidence;
+    expect(cited?.find((e) => e.id === evidenceId)?.url).toBeNull();
+
+    const created = await createMcpToken(db, userId, "Claude Code", NOW);
+    if (created === "name_taken") throw new Error("token name taken");
+    const result = await callTool(anon, created.token, "get_full", {
+      leadId: company.id,
+      fields: ["fits"],
+    });
+    const body = result.body as {
+      fits: { service: { slug: string }; rationale: { sources: { url: string | null }[] }[] }[];
+    };
+    const audit = body.fits.find((f) => f.service.slug === "audit");
+    expect(audit?.rationale[0]?.sources.map((s) => s.url)).toEqual([null]);
+  });
+
   test("rule points alone score a service, capped at 100, from unbound rules and rules bound to it", async () => {
     const pipelineId = await create([
       points("a", 20),

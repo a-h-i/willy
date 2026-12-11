@@ -1,0 +1,2 @@
+ALTER TABLE "evidence" ALTER COLUMN "source_url" DROP NOT NULL;--> statement-breakpoint
+ALTER TABLE "evidence" ADD CONSTRAINT "evidence_step_cited" CHECK ("evidence"."source_kind" = 'user' OR "evidence"."source_url" IS NOT NULL);

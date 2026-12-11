@@ -4,7 +4,7 @@ import type { Db } from "../src/db/client";
 import { evidence, jobs } from "../src/db/schema";
 import { startRun } from "../src/engine";
 import { createWorkerToken } from "../src/workers/tokens";
-import { edge, insertCompany, insertPipeline, stepNode } from "./engine-fixtures";
+import { edge, findingResult, insertCompany, insertPipeline, stepNode } from "./engine-fixtures";
 import { testApp, workerApi } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
@@ -29,12 +29,18 @@ interface Detail {
   id: string;
   nodes: {
     nodeId: string;
+    state: string;
     attempts: number | null;
     connector: string | null;
     usage: { inputTokens?: number; seconds?: number } | null;
     admitted: { created: number; blocklisted: number; known: number } | null;
     evidenceCount: number;
-    evidence: { kind: string; entity: { id: string; name: string }; source: { url: string } }[];
+    evidence: {
+      kind: string;
+      value: unknown;
+      entity: { id: string; name: string };
+      source: { url: string };
+    }[];
   }[];
 }
 
@@ -86,6 +92,18 @@ describe("one run", () => {
       source: { url: "https://acme.example/1" },
       value: { x: 1 },
     });
+  });
+
+  test("a step finding with a null value is stored and the node is done", async () => {
+    const runId = await startOn(company);
+    const api = workerApi(app, token, { capabilities: ["tool:alpha"] });
+    const [job] = (await (await api.claim(1)).json()) as { id: string; leaseToken: string }[];
+    if (!job) throw new Error("no job");
+    const res = await api.complete(job.id, job.leaseToken, findingResult("a.none", null));
+    expect(res.status).toBe(204);
+    const a = node(await detail(runId), "a");
+    expect(a.state).toBe("done");
+    expect(a.evidence.map((e) => [e.kind, e.value])).toEqual([["a.none", null]]);
   });
 
   test("reads the connector an any-of job's lease chose", async () => {
