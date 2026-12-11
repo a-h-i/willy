@@ -118,6 +118,41 @@ describe("the leader_contacts node", () => {
     expect((await contactsView()).contacts.map((c) => c.name)).toEqual(["Charles Babbage"]);
   });
 
+  test("a person's fact.leaders with a bad item adds the good items and the run finishes", async () => {
+    const res = await send("POST", `/entities/company/${companyId}/evidence`, {
+      kind: "fact.leaders",
+      value: {
+        items: [
+          { name: "Bad", role: null },
+          { name: "Ada Lovelace", role: "ceo" },
+        ],
+      },
+      source: { url: WIKI },
+    });
+    expect(res.status).toBe(201);
+    refresh = captureRefresh();
+
+    const { run: done } = await run();
+
+    expect(done?.state).toBe("done");
+    expect((await contactsView()).contacts.map((c) => c.name)).toEqual(["Ada Lovelace"]);
+  });
+
+  test("a person's fact.leaders that is not a list of items adds nothing and the run finishes", async () => {
+    const res = await send("POST", `/entities/company/${companyId}/evidence`, {
+      kind: "fact.leaders",
+      value: { people: "Ada" },
+      source: { url: WIKI },
+    });
+    expect(res.status).toBe(201);
+    refresh = captureRefresh();
+
+    const { run: done } = await run();
+
+    expect(done?.state).toBe("done");
+    expect((await contactsView()).contacts).toEqual([]);
+  });
+
   test("a second run adds nothing and touches nothing", async () => {
     await addLeaders([{ name: "Ada Lovelace", role: "ceo" }]);
     await run();

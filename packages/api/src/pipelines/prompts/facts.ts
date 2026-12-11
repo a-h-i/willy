@@ -17,7 +17,11 @@ const fact = (value: Record<string, unknown>) => ({
   maxItems: 1,
   items: {
     type: "object",
-    properties: { value, url: { type: "string" }, quote: { type: "string" } },
+    properties: {
+      value,
+      url: { type: "string" },
+      quote: { type: "string", minLength: 10, maxLength: 300 },
+    },
     required: ["value", "url", "quote"],
     additionalProperties: false,
   },

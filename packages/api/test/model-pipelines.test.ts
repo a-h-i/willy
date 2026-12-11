@@ -217,7 +217,7 @@ describe("model pipelines", () => {
       if (!outputSchema) throw new Error(`no schema on ${id}`);
       const compiled = compileJsonSchema(outputSchema);
       if (!compiled.ok) throw new Error(compiled.error);
-      const fact = (value: unknown) => [{ value, url: ACME, quote: "q" }];
+      const fact = (value: unknown) => [{ value, url: ACME, quote: "the company has five staff" }];
       const answer = (over: Record<string, unknown>) => ({
         team_size: fact({ count: 5 }),
         headquarters: [],
@@ -230,6 +230,12 @@ describe("model pipelines", () => {
         compiled.schema.safeParse(answer(over)).success;
       const leaders = (name: string) => fact({ items: [{ name, role: "ceo" }] });
       expect(ok()).toBe(true);
+      const quoted = (quote: string) => ({
+        team_size: [{ value: { count: 5 }, url: ACME, quote }],
+      });
+      expect(ok(quoted("five"))).toBe(false);
+      expect(ok(quoted("q".repeat(301)))).toBe(false);
+      expect(ok(quoted("q".repeat(300)))).toBe(true);
       expect(ok({ team_size: fact({ count: 0 }) })).toBe(false);
       expect(ok({ founded: fact({ year: 20240 }) })).toBe(false);
       expect(ok({ founded: fact({ year: 1799 }) })).toBe(false);

@@ -142,12 +142,22 @@ describe("seeds that cannot be created", () => {
     expect(await names()).toEqual(["Manual", "last"]);
   });
 
-  test("a seed whose document does not fit the node types fails the start", async () => {
-    const broken = seed("broken", () => ({
-      nodes: [{ id: "x", type: "nope", config: {} }],
-      edges: [],
-    }));
-    await expect(seedPipelines(db, [broken])).rejects.toThrow("pipeline seed broken");
+  test("a seed whose document does not fit the node types is logged and skipped, the others are seeded, and a later start retries it", async () => {
+    let broken = true;
+    const flaky = seed("flaky", () =>
+      broken
+        ? { nodes: [{ id: "x", type: "nope", config: {} }], edges: [] }
+        : { nodes: [click], edges: [] },
+    );
+    const logs = captureLogs();
+    await seedPipelines(db, [flaky, last], { logger: logs.logger });
+    expect(await names()).toEqual(["Manual", "last"]);
+    expect(logs.records().filter((r) => r.level === 50)).toMatchObject([
+      { slug: "flaky", issues: [{ path: "nodes.0.type" }] },
+    ]);
+    broken = false;
+    await seedPipelines(db, [flaky, last]);
+    expect(await names()).toEqual(["Manual", "flaky", "last"]);
   });
 });
 
