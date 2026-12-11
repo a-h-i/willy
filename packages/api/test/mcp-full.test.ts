@@ -95,15 +95,17 @@ describe("get_full", () => {
     ]);
   });
 
-  test("a field being rebuilt refuses the whole call with being_rebuilt", async () => {
+  test("signals and excerpts are unknown fields", async () => {
     const lead = await seedOrdinaryLead(db);
 
     for (const field of ["signals", "excerpts"]) {
       const result = await full({ leadId: lead.domain, fields: ["contacts", field] });
 
       expect(result.isError).toBe(true);
-      expect(result.body.error).toBe("being_rebuilt");
-      expect(result.body.fields).toEqual([field]);
+      expect(result.body.error).toBe("invalid");
+      expect(result.body.fields).toEqual([
+        { field: "fields[1]", message: `unknown field; one of ${FIELDS.join(", ")}` },
+      ]);
       expect(result.body.contacts).toBeUndefined();
     }
   });
