@@ -29,7 +29,7 @@ function envValues(file: string): Record<string, string> {
   return values;
 }
 
-/** Whether `service` already runs: reuse it (refusing when another checkout started it with other keys), else start it. */
+/** Reuse a service running from another checkout (refusing when its keys differ from this checkout's); otherwise start it as usual. */
 export async function decideService(service: string, root: string, run: Runner): Promise<Decision> {
   const profile = service === "db" ? [] : ["--profile", service];
   const id = (
@@ -43,7 +43,7 @@ export async function decideService(service: string, root: string, run: Runner):
       await run(["docker", "inspect", "-f", `{{index .Config.Labels "${WORKING_DIR_LABEL}"}}`, id])
     ).trim(),
   );
-  if (!from || from === trimSlash(root)) return { action: "reuse", from: from || trimSlash(root) };
+  if (!from || from === trimSlash(root)) return { action: "start" };
   const theirs = envValues(`${from}/.env.local`);
   const ours = envValues(`${trimSlash(root)}/.env.local`);
   const keys = SERVICE_KEYS[service] ?? [];

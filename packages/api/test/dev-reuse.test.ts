@@ -39,9 +39,9 @@ describe("dev reuses running compose services", () => {
     expect(await decideService("nats", `${here}/`, run)).toEqual({ action: "start" });
   });
 
-  test("a service this checkout started is reused", async () => {
+  test("a service this checkout started runs today's steps", async () => {
     const { run } = fakeDocker("abc\n", here);
-    expect(await decideService("nats", `${here}/`, run)).toEqual({ action: "reuse", from: here });
+    expect(await decideService("nats", `${here}/`, run)).toEqual({ action: "start" });
   });
 
   test("another checkout's database is reused whatever its env file holds", async () => {
