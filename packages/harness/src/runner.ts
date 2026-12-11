@@ -490,7 +490,14 @@ const sameSet = (a: string[], b: string[]) => {
 
 type Outcome =
   | { ok: true; value: unknown }
-  | { ok: false; error: string; retryAt?: Date; final?: boolean; aborted?: boolean }
+  | {
+      ok: false;
+      error: string;
+      errorName?: string;
+      retryAt?: Date;
+      final?: boolean;
+      aborted?: boolean;
+    }
   | { ok: false; released: string };
 
 interface JobContext {
@@ -524,9 +531,18 @@ async function executeJob(t: Tracked, ctx: JobContext): Promise<Outcome> {
       ctx.cooldowns.start(err.capability, { unavailable: err.reason });
       return { ok: false, released: err.message };
     }
-    if (err instanceof RetryLater) return { ok: false, error: err.message, retryAt: err.retryAt };
-    if (err instanceof FinalFailure) return { ok: false, error: err.message, final: true };
-    return { ok: false, error: errorMessage(err), aborted: abortedBy(err, t.abort.signal) };
+    const errorName = err instanceof Error ? err.name : typeof err;
+    if (err instanceof RetryLater) {
+      return { ok: false, error: err.message, errorName, retryAt: err.retryAt };
+    }
+    if (err instanceof FinalFailure)
+      return { ok: false, error: err.message, errorName, final: true };
+    return {
+      ok: false,
+      error: errorMessage(err),
+      errorName,
+      aborted: abortedBy(err, t.abort.signal),
+    };
   } finally {
     t.abort.abort();
   }
@@ -565,7 +581,7 @@ async function sendOutcome(
         jobId: job.id,
         connector: job.connector,
         heldMs,
-        error,
+        errorName: outcome.errorName,
         status: "failed",
         retry: outcome.retryAt !== undefined,
       },
