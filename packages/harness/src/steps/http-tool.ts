@@ -5,6 +5,7 @@ import {
   type JsonValue,
   renderHttpRequest,
 } from "@willy/shared/engine";
+import { FinalFailure } from "../retry";
 import { mapFindings } from "./finding-map";
 import type { Tool } from "./tool";
 
@@ -83,7 +84,12 @@ export function httpTool(
       lane: "metered_api",
     },
     async run(input, ctx) {
-      const request = renderHttpRequest(def, input, (name) => secrets.secret(name));
+      let request: ReturnType<typeof renderHttpRequest>;
+      try {
+        request = renderHttpRequest(def, input, (name) => secrets.secret(name));
+      } catch (err) {
+        throw new FinalFailure(err instanceof Error ? err.message : String(err));
+      }
       const res = await doFetch(request.url, {
         method: request.method,
         headers: request.headers,

@@ -157,6 +157,14 @@ describe("renderHttpRequest", () => {
     }
   });
 
+  test("refuses an empty or missing path value", () => {
+    for (const input of [{ domain: "" }, {}, { domain: null }]) {
+      expect(() => renderHttpRequest(tool, input, secret)).toThrow(
+        "tool http.lookup: input.domain cannot be an empty path segment",
+      );
+    }
+  });
+
   test("lets a query value be .. or hold a slash", () => {
     const rendered = renderHttpRequest(tool, { domain: "acme.com", note: "../a/b" }, secret);
     expect(rendered.url).toBe("https://api.example.com/v1/companies/acme.com?q=..%2Fa%2Fb");

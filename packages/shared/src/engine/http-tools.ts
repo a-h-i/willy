@@ -186,7 +186,7 @@ interface HttpRequest {
   body: string | null;
 }
 
-/** The request a tool makes for `input`; throws naming the tool and a secret that is not set, a header that would hold a line break, or an input that cannot be sent. */
+/** The request a tool makes for `input`; throws naming the tool and a secret that is not set, a header that would hold a line break, an empty or multi-segment path value, or an input that cannot be sent. */
 export function renderHttpRequest(
   tool: HttpTool,
   input: JsonValue,
@@ -237,6 +237,7 @@ function render(
         return p;
       }
       const text = textOf(p);
+      if (inPath && text === "") throw new Error(`input.${p.name} cannot be an empty path segment`);
       if (inPath && !staysOneSegment(text)) {
         throw new Error(`input.${p.name} cannot be a path segment`);
       }

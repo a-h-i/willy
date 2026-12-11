@@ -156,6 +156,15 @@ describe("HTTP tools in the harness", () => {
     expect(row.lastError).toContain("503");
   });
 
+  test("a request that cannot be rendered fails the step for good, and nothing is sent", async () => {
+    await createHttpTool(db, lookup(), new Date());
+    start();
+    const row = await jobRow((await enqueueLookup("")).id);
+    expect(row.status).toBe("failed");
+    expect(row.lastError).toContain("input.domain cannot be an empty path segment");
+    expect(seen).toHaveLength(0);
+  });
+
   test("a redirect is not followed and fails the step naming the status", async () => {
     let reached = 0;
     const other = Bun.serve({

@@ -127,7 +127,7 @@ An HTTP tool is a tool the app defines rather than a worker's code: one HTTP req
 
 A template is text with `{{input.<field>}}` and `{{secret.<NAME>}}` placeholders and nothing else (no CEL); `<field>` must be a property of `inputSchema` and `<NAME>` is upper case (`A-Z`, digits, `_`). Each placeholder renders as:
 
-- in the URL, the value percent-encoded. The scheme and host are literal: no placeholder comes before the path. In the path, a value that is `.` or `..` or holds `/`, as written or once decoded, fails the step naming its field. A secret is refused in the URL, so it never becomes a finding's source.
+- in the URL, the value percent-encoded. The scheme and host are literal: no placeholder comes before the path. In the path, a value that is empty or missing, is `.` or `..`, or holds `/`, as written or once decoded, fails the step for good naming its field; so does any value that cannot be rendered. A secret is refused in the URL, so it never becomes a finding's source.
 - in a header, the value as text; a value with a line break fails the step.
 - in the body, the value escaped for a JSON string, without the quotes: write `{"q": "{{input.q}}"}`. A save refuses a body that is not JSON once every placeholder is replaced by empty text.
 
