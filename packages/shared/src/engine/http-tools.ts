@@ -251,7 +251,7 @@ function render(
       if (value === undefined) throw new Error(`secret ${part.name} is not set`);
       return value;
     }
-    const value = fields[part.name];
+    const value = Object.hasOwn(fields, part.name) ? fields[part.name] : undefined;
     if (value === undefined || value === null) return "";
     return typeof value === "string" ? value : JSON.stringify(value);
   };
@@ -268,7 +268,7 @@ function render(
   }
   const primitive = (name: string): string => {
     const type = primitiveOf(tool.inputSchema, name);
-    const value = fields[name];
+    const value = Object.hasOwn(fields, name) ? fields[name] : undefined;
     const fits =
       type === "integer"
         ? Number.isInteger(value)

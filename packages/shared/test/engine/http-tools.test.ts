@@ -207,6 +207,23 @@ describe("renderHttpRequest", () => {
     }
   });
 
+  test("an absent input named like an object member renders as missing", () => {
+    const member: HttpTool = {
+      ...tool,
+      inputSchema: {
+        type: "object",
+        properties: { domain: { type: "string" }, valueOf: { type: "string" } },
+      },
+      url: "https://api.example.com/v1/{{input.domain}}?v={{input.valueOf}}",
+      headers: { "X-V": "[{{input.valueOf}}]" },
+      body: null,
+      method: "GET",
+    };
+    const rendered = renderHttpRequest(member, { domain: "acme.com" }, secret);
+    expect(rendered.url).toBe("https://api.example.com/v1/acme.com?v=");
+    expect(rendered.headers["X-V"]).toBe("[]");
+  });
+
   test("lets a query value be .. or hold a slash", () => {
     const rendered = renderHttpRequest(tool, { domain: "acme.com", note: "../a/b" }, secret);
     expect(rendered.url).toBe("https://api.example.com/v1/companies/acme.com?q=..%2Fa%2Fb");
