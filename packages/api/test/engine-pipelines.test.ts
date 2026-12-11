@@ -63,6 +63,27 @@ describe("pipelines", () => {
     expect(list).toMatchObject([{ id, name: "Enrich 2", version: 2 }]);
   });
 
+  test("any version's graph is read by its number; an unknown version or pipeline is 404", async () => {
+    const { id } = await create();
+    const twoSteps = {
+      nodes: [stepNode("a", "alpha"), stepNode("b", "beta")],
+      edges: [edge("a", "b")],
+    };
+    expect((await send("PUT", `/pipelines/${id}`, { name: "Enrich", doc: twoSteps })).status).toBe(
+      200,
+    );
+
+    const first = await send("GET", `/pipelines/${id}/versions/1`);
+    expect(first.status).toBe(200);
+    expect(await first.json()).toMatchObject({ version: 1, doc: oneStep });
+    expect(await (await send("GET", `/pipelines/${id}/versions/2`)).json()).toMatchObject({
+      version: 2,
+      doc: twoSteps,
+    });
+    expect((await send("GET", `/pipelines/${id}/versions/9`)).status).toBe(404);
+    expect((await send("GET", `/pipelines/${missing}/versions/1`)).status).toBe(404);
+  });
+
   test("an unknown pipeline is 404 on read, save and run", async () => {
     expect((await send("GET", `/pipelines/${missing}`)).status).toBe(404);
     const body = { name: "x", doc: oneStep };

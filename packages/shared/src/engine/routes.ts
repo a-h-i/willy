@@ -35,6 +35,20 @@ export const PipelineDetailSchema = PipelineSummarySchema.extend({
 });
 export type PipelineDetail = z.infer<typeof PipelineDetailSchema>;
 
+/** One saved version of a pipeline: its number, when it was saved and its graph. */
+export const PipelineVersionSchema = z.object({
+  version: z.number().int(),
+  createdAt: z.iso.datetime(),
+  doc: PipelineDocSchema,
+});
+export type PipelineVersion = z.infer<typeof PipelineVersionSchema>;
+
+/** The pipeline and version number a version read names. */
+export const PipelineVersionParamsSchema = z.object({
+  id: z.uuid(),
+  version: z.coerce.number().int().min(1),
+});
+
 /** A run started by a click, on an entity or, for a pipeline that finds entities, on none. */
 export const StartRunRequestSchema = z.object({ entity: RunEntitySchema.optional() });
 export const StartedRunSchema = z.object({ runId: z.uuid() });

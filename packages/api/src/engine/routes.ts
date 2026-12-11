@@ -13,6 +13,8 @@ import {
   PipelineListItemSchema,
   PipelineRunsPageSchema,
   PipelineRunsQuerySchema,
+  PipelineVersionParamsSchema,
+  PipelineVersionSchema,
   pipelineDocSchemaFor,
   RunDetailNodeSchema,
   RunEvidenceSchema,
@@ -35,7 +37,13 @@ import { companies } from "../db/schema";
 import { ErrorSchema, invalidRequestResponse, newRouter, type SessionEnv } from "../http";
 import { addUserFinding, setFlag } from "./evidence";
 import { decideApproval, listApprovals } from "./nodes/approval";
-import { createPipeline, listPipelines, readPipeline, savePipeline } from "./pipelines";
+import {
+  createPipeline,
+  listPipelines,
+  readPipeline,
+  readPipelineVersion,
+  savePipeline,
+} from "./pipelines";
 import { nodeTypes } from "./registry";
 import { startRun, stopByPerson } from "./run";
 import { entityRuns, pipelineCounts, pipelineRuns, runDetail } from "./run-views";
@@ -111,6 +119,17 @@ const readPipelineRoute = createRoute({
   request: { params: IdParamsSchema },
   responses: {
     200: json("The pipeline", PipelineDetailSchema),
+    400: invalidRequestResponse,
+    404: notFound,
+  },
+});
+
+const readVersionRoute = createRoute({
+  method: "get",
+  path: "/pipelines/{id}/versions/{version}",
+  request: { params: PipelineVersionParamsSchema },
+  responses: {
+    200: json("The version's graph", PipelineVersionSchema.extend({ doc: DocShape })),
     400: invalidRequestResponse,
     404: notFound,
   },
@@ -282,6 +301,13 @@ export function engineRoutes(db: Db, now: () => Date = () => new Date()) {
       const pipeline = await readPipeline(db, c.req.valid("param").id);
       if (!pipeline) return c.json({ error: "not_found" }, 404);
       return c.json(pipeline, 200);
+    })
+
+    .openapi(readVersionRoute, async (c) => {
+      const { id, version } = c.req.valid("param");
+      const found = await readPipelineVersion(db, id, version);
+      if (!found) return c.json({ error: "not_found" }, 404);
+      return c.json(found, 200);
     })
 
     .openapi(savePipelineRoute, async (c) => {
