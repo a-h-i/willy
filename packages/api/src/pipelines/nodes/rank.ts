@@ -26,7 +26,7 @@ export const ServiceScoreSchema = z.object({
 });
 export type ServiceScore = z.infer<typeof ServiceScoreSchema>;
 
-/** A rank's outcome: its weights and a score per service active when it ran. */
+/** A rank's outcome: its weights and a score per service active when it ran that has a fit or a matched rule. */
 export const RankOutcomeSchema = z.object({
   weights: RankWeightsSchema,
   services: z.array(ServiceScoreSchema),
@@ -52,13 +52,15 @@ const ConfigSchema = z
     }
   });
 
+const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
 /** A fit finding of this run with its evidence id. */
 interface UpstreamFit {
   evidenceId: string;
   value: FitValue;
 }
 
-/** The newest upstream `fit` finding per service. */
+/** The newest upstream `fit` finding per service, the greater evidence id among those seen at once. */
 function upstreamFits(results: Record<string, NodeResult>): Map<string, UpstreamFit> {
   const found = Object.values(results)
     .filter((result) => result.type === "fit")
@@ -70,7 +72,7 @@ function upstreamFits(results: Record<string, NodeResult>): Map<string, Upstream
         ? [{ evidenceId: finding.evidenceId, value: parsed.data, seenAt: finding.seenAt }]
         : [];
     })
-    .sort((a, b) => (a.seenAt < b.seenAt ? -1 : a.seenAt > b.seenAt ? 1 : 0));
+    .sort((a, b) => byText(a.seenAt, b.seenAt) || byText(a.evidenceId, b.evidenceId));
   return new Map(found.map(({ evidenceId, value }) => [value.service, { evidenceId, value }]));
 }
 
@@ -84,7 +86,7 @@ function scoreOfFit(value: FitValue): number | null {
   return value.score ?? null;
 }
 
-/** A service's score: 0 when disqualified, else the weighted mean of the parts it has (the fit, rule points), 0 with none. */
+/** A service's score: 0 when disqualified, else the weighted mean of the parts it has (the fit, rule points), 0 when their weights are 0. */
 function scoreService(
   service: string,
   hits: RuleHit[],
@@ -133,9 +135,11 @@ registerNodeType(
       .orderBy(asc(services.slug));
     const results = await ctx.results();
     const fits = upstreamFits(results);
-    const scores = active.map(({ slug }) =>
-      scoreService(slug, ruleHitsFor(results, slug), fits.get(slug), weights),
-    );
+    const scores = active.flatMap(({ slug }) => {
+      const hits = ruleHitsFor(results, slug);
+      const fit = fits.get(slug);
+      return fit || hits.length > 0 ? [scoreService(slug, hits, fit, weights)] : [];
+    });
     const outcome: RankOutcome = { weights, services: scores };
     return { ports: ["out"], outcome };
   },

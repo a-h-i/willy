@@ -200,7 +200,10 @@ const subscribe = (outputs: { slug: string; nodeId: string }[], idOf: IdOf) => (
 
 const DOMAIN = "entity.domain";
 const NAME = "entity.name";
-const LINKS = (key: string) => `"site.links" in view ? view["site.links"].${key} : []`;
+/** Whether the view's `kind` is a map whose `key` is a list, whatever value a person entered. */
+const VIEW_LIST = (kind: string, key: string) =>
+  `"${kind}" in view && type(view["${kind}"]) == map && "${key}" in view["${kind}"] && type(view["${kind}"].${key}) == list`;
+const LINKS = (key: string) => `${VIEW_LIST("site.links", key)} ? view["site.links"].${key} : []`;
 const FOUND = (node: string, kind: string) =>
   `results["${node}"].findings.filter(f, f.kind == "${kind}")`;
 const PAGE_LINKS = (key: string) => `${FOUND("pages", "site.links")}[0].value.${key}`;
@@ -274,7 +277,9 @@ const github: PipelineSeed = {
         {
           id: "linked",
           type: "branch",
-          config: { condition: '"site.links" in view && size(view["site.links"].github) > 0' },
+          config: {
+            condition: `${VIEW_LIST("site.links", "github")} && size(view["site.links"].github) > 0`,
+          },
           position: at(240, 0),
         },
         tool(
@@ -301,7 +306,10 @@ const posts: PipelineSeed = {
         tool(
           "feeds",
           "posts.feeds",
-          { domain: DOMAIN, feeds: '"site.feeds" in view ? view["site.feeds"].items : []' },
+          {
+            domain: DOMAIN,
+            feeds: `${VIEW_LIST("site.feeds", "items")} ? view["site.feeds"].items : []`,
+          },
           240,
           0,
         ),
@@ -502,8 +510,8 @@ export const researchSeed = (services: ResearchService[]): PipelineSeed => ({
   }),
 });
 
-/** Disqualifies every service for a company with more than 200 people. */
-const TOO_LARGE = `"fact.team_size" in view && "count" in view["fact.team_size"] && view["fact.team_size"].count > 200`;
+/** Disqualifies every service for a company whose `fact.team_size` count is a number over 200; any other value matches nothing. */
+const TOO_LARGE = `"fact.team_size" in view && type(view["fact.team_size"]) == map && "count" in view["fact.team_size"] && type(view["fact.team_size"].count) in [int, uint, double] && view["fact.team_size"].count > 200`;
 
 /** The fit pipeline, with one fit node per service given: after enrichment and after research, judges each service, ranks them and writes the company's readiness. */
 export const fitSeed = (services: { slug: string }[]): PipelineSeed => ({

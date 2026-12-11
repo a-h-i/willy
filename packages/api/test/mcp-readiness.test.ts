@@ -97,10 +97,7 @@ describe("readiness in the lead tools", () => {
     const result = await call("get_lead_brief", { leadIds: [scored, plain] });
 
     const [a, b] = cards(result.body);
-    expect(a?.readiness.map((r) => [r.service.slug, r.score])).toEqual([
-      ["audit", 65],
-      ["advice", 0],
-    ]);
+    expect(a?.readiness.map((r) => [r.service.slug, r.score])).toEqual([["audit", 65]]);
     expect(b?.readiness).toEqual([]);
   });
 });

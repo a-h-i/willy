@@ -76,7 +76,6 @@ describe("the Ready list by score", () => {
     expect(domains(page)).toEqual(["at.example", "person.example"]);
     expect(page.items[0]?.readiness).toEqual([
       { service: { slug: "audit", name: "Service audit" }, score: 50, disqualified: false },
-      { service: { slug: "advice", name: "Service advice" }, score: 0, disqualified: false },
     ]);
     expect(page.items[1]?.readiness).toEqual([]);
     expect(domains(await get<LeadCardPage>("/leads/ready?cutoff=40"))).toEqual([
@@ -303,7 +302,6 @@ describe("the lead's readiness", () => {
     const body = (await res.json()) as LeadReadiness;
     expect(body.services.map((s) => [s.service.slug, s.score, s.disqualified])).toEqual([
       ["audit", 80, false],
-      ["advice", 0, false],
     ]);
     const [audit] = body.services;
     expect(audit?.service).toEqual({ slug: "audit", name: "Service audit" });
@@ -354,7 +352,6 @@ describe("the live card", () => {
     const body = JSON.parse(result?.body as string) as { data: { cards: LeadCard[] } };
     expect(body.data.cards[0]?.readiness).toEqual([
       { service: { slug: "advice", name: "Service advice" }, score: 75, disqualified: false },
-      { service: { slug: "audit", name: "Service audit" }, score: 0, disqualified: false },
     ]);
   });
 });

@@ -151,7 +151,7 @@ describe("the fit node", () => {
       `[${ref(team)}] fact.team_size (https://acme.example/about, seen 2026-12-01): {"count":40}`,
     );
     expect(call.prompt).toContain(
-      `[${ref(brief)}] research.brief (https://acme.example/about, seen 2026-12-01): {"markdown":"Acme runs Kubernetes."}`,
+      `[${ref(brief)}] research.brief (https://acme.example/about, seen 2026-12-01): Acme runs Kubernetes.`,
     );
     expect(call.prompt).not.toContain("wikidata.team_size");
     expect(call.prompt).not.toContain("site.links");
@@ -181,6 +181,71 @@ describe("the fit node", () => {
     const { t2: _, ...oneRating } = answer.ratings;
     expect(compiled.schema.safeParse({ ...answer, ratings: oneRating }).success).toBe(false);
     expect(compiled.schema.safeParse({ ...answer, service: "advice" }).success).toBe(false);
+  });
+
+  test("an empty dossier's schema refuses any citation", async () => {
+    await addEvidence("site.final_url", "https://acme.example/");
+    await run([fitNode("audit")]);
+    const { call } = await claim();
+    expect(call.prompt).toContain("# Dossier\nnone");
+    const compiled = compileJsonSchema(call.outputSchema);
+    if (!compiled.ok) throw new Error(compiled.error);
+    const answer = {
+      service: "audit",
+      url: "https://acme.example",
+      rationale: [{ text: "Nothing is known", citations: [] as string[] }],
+      disqualifiers: [],
+      ratings: {
+        t1: { evidence: "none", citations: [] as string[] },
+        t2: { evidence: "none", citations: [] as string[] },
+      },
+    };
+
+    expect(compiled.schema.safeParse(answer).success).toBe(true);
+    const citedClaim = { ...answer, rationale: [{ text: "Big", citations: ["0123456789ab"] }] };
+    expect(compiled.schema.safeParse(citedClaim).success).toBe(false);
+    const strong = { evidence: "strong", citations: ["0123456789ab"] };
+    const citedRating = { ...answer, ratings: { t1: strong, t2: strong } };
+    expect(compiled.schema.safeParse(citedRating).success).toBe(false);
+  });
+
+  test("a research brief reaches the dossier as its markdown, whole, and is the last line dropped past the dossier's size", async () => {
+    const markdown = `## Company\n${"Acme sells widgets. ".repeat(600)}\n## Buyer situation: Cloud audit\nThey moved to EKS last year.`;
+    const brief = await addEvidence("research.brief", {
+      markdown,
+      sources: [{ n: 1, url: "https://news.example/acme", title: "Acme", quote: "q" }],
+    });
+    for (let i = 0; i < 25; i++) await addEvidence(`site.note_${i}`, "x".repeat(2900));
+
+    await run([fitNode("audit")]);
+    const { call } = await claim();
+
+    expect(call.prompt).toContain(`[${ref(brief)}] research.brief (https://acme.example/about`);
+    expect(call.prompt).toContain("## Buyer situation: Cloud audit\nThey moved to EKS last year.");
+    expect(call.prompt).not.toContain("news.example/acme");
+    expect(call.prompt).toMatch(/\(\d+ of the longest findings were left out/);
+  });
+
+  test("a derived kind's line replaces every kind it was derived from", async () => {
+    await addEvidence("search_read.team_size", { count: 40 });
+    await addEvidence("wikidata.team_size", { count: 55 });
+    await addEvidence("wikidata.leaders", { items: [{ name: "Ada Lovelace", role: "ceo" }] });
+    await addEvidence("pages_read.leaders", { items: [{ name: "Bob Ross", role: "cto" }] });
+
+    await run([fitNode("audit")]);
+    const { call } = await claim();
+
+    expect(call.prompt).toContain("fact.team_size");
+    expect(call.prompt).toContain("fact.leaders");
+    for (const member of [
+      "search_read.team_size",
+      "wikidata.team_size",
+      "wikidata.leaders",
+      "pages_read.leaders",
+    ]) {
+      expect(call.prompt).not.toContain(member);
+    }
+    expect(call.prompt.match(/Bob Ross/g)).toHaveLength(1);
   });
 
   test("a service without target signals is answered with a score", async () => {

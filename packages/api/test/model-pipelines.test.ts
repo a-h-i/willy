@@ -186,6 +186,26 @@ const answers = () => ({
   },
 });
 
+/** The runs of the named pipeline on the company. */
+const runsOf = async (name: string, companyId: string) => {
+  const list = (await (await send("GET", "/pipelines")).json()) as { id: string; name: string }[];
+  const pipelineId = list.find((p) => p.name === name)?.id ?? "";
+  const rows = await db
+    .select({ entityId: runs.entityId, state: runs.state, reason: runs.reason })
+    .from(runs)
+    .where(eq(runs.pipelineId, pipelineId));
+  return rows.filter((r) => r.entityId === companyId);
+};
+
+const enter = async (companyId: string, kind: string, value: unknown) => {
+  const res = await send("POST", `/entities/company/${companyId}/evidence`, {
+    kind,
+    value,
+    source: { url: ACME },
+  });
+  expect(res.status).toBe(201);
+};
+
 describe("model pipelines", () => {
   test("the five pipelines exist once, their crons are off, and a second seeding changes nothing", async () => {
     const list = async () =>
@@ -422,6 +442,79 @@ describe("model pipelines", () => {
     expect(latest.map((r) => [r.service.slug, r.score]).sort()).toEqual(
       slugs.map((slug) => [slug, 80]).sort(),
     );
+  });
+
+  test("a person's team size of any shape never stops a fit run, and only a numeric count over 200 disqualifies", async () => {
+    const shapes: [string, unknown][] = [
+      ["n250.example", 250],
+      ["s250.example", "250"],
+      ["scount.example", { count: "250" }],
+      ["ncount.example", { count: null }],
+      ["big.example", { count: 250 }],
+    ];
+    const ids: Record<string, string> = {};
+    for (const [domain, value] of shapes) {
+      const company = await addCompany(domain);
+      await enter(company.id, "fact.team_size", value);
+      ids[domain] = company.id;
+    }
+    const base = answers();
+    const done = await drain({ tools: base.tools, models: base.models }, [
+      ...TOOLS.map((t) => `tool:${t}`),
+      READER,
+    ]);
+
+    for (const [domain] of shapes) {
+      const fitRuns = await runsOf("Fit and readiness", ids[domain] ?? "");
+      expect({ domain, states: fitRuns.map((r) => r.state) }).toEqual({ domain, states: ["done"] });
+    }
+    expect(done.filter((j) => j.nodeId.startsWith("fit-")).length).toBeGreaterThan(0);
+    const big = await latestReadiness(db, [ids["big.example"] ?? ""]);
+    expect(big.length).toBeGreaterThan(0);
+    expect(big.every((r) => r.disqualified)).toBe(true);
+    const small = await latestReadiness(db, [ids["n250.example"] ?? ""]);
+    expect(small.some((r) => r.disqualified)).toBe(false);
+  });
+
+  test("a person's site links or feeds of any shape never stop the runs that read them", async () => {
+    const entries: [string, string, unknown][] = [
+      ["links5.example", "site.links", 5],
+      ["links-num.example", "site.links", { github: 3 }],
+      ["links-null.example", "site.links", { github: null }],
+      ["feeds5.example", "site.feeds", 5],
+      ["feeds-str.example", "site.feeds", { items: "x" }],
+    ];
+    const ids: Record<string, string> = {};
+    for (const [domain, kind, value] of entries) {
+      const company = await addCompany(domain);
+      await enter(company.id, kind, value);
+      ids[domain] = company.id;
+    }
+    const base = answers();
+    await drain({ tools: base.tools, models: base.models });
+
+    for (const [domain] of entries) {
+      const id = ids[domain] ?? "";
+      for (const name of ["GitHub", "Posts"]) {
+        const states = (await runsOf(name, id)).map((r) => [r.state, r.reason]);
+        expect({ domain, name, states }).toEqual({ domain, name, states: [["done", null]] });
+      }
+    }
+  });
+
+  test("a service activated after seeding gets no readiness row", async () => {
+    await db
+      .insert(services)
+      .values({ slug: "late", name: "Late service", pitch: "Added later", active: true });
+    const company = await addCompany();
+    const base = answers();
+    await drain({ tools: base.tools, models: base.models }, [
+      ...TOOLS.map((t) => `tool:${t}`),
+      READER,
+    ]);
+
+    const latest = await latestReadiness(db, [company.id]);
+    expect(latest.map((r) => r.service.slug)).not.toContain("late");
   });
 
   test("a company of more than 200 people is disqualified for every service without a fit call", async () => {

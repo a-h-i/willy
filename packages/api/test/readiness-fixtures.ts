@@ -23,7 +23,7 @@ export async function insertServices(
   return Object.fromEntries(rows.map((r) => [r.slug, r.id]));
 }
 
-/** A rules, rank and readiness chain giving each named service its score; unnamed active services score 0. */
+/** A rules, rank and readiness chain giving each named service its score; unnamed active services get no row. */
 export function scoreDoc(scores: Record<string, ScoreSpec>): PipelineDoc {
   const rules = Object.entries(scores).map(
     ([slug, spec]): Node => ({

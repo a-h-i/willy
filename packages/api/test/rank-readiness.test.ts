@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { EntityRef, JsonValue } from "@willy/shared/engine";
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
-import { readiness, runNodes, runs, services } from "../src/db/schema";
+import { evidence, readiness, runNodes, runs, services } from "../src/db/schema";
 import { startRun } from "../src/engine";
 import { latestReadiness } from "../src/leads/readiness";
 import { createWorkerToken } from "../src/workers/tokens";
@@ -112,8 +112,11 @@ const doc = (nodes: Node[]) => ({
   })),
 });
 
-async function create(nodes: Node[]): Promise<string> {
-  const res = await send("POST", "/pipelines", { name: "Fit and readiness", doc: doc(nodes) });
+async function create(nodes: Node[], edges = doc(nodes).edges): Promise<string> {
+  const res = await send("POST", "/pipelines", {
+    name: "Fit and readiness",
+    doc: { nodes, edges },
+  });
   expect(res.status).toBe(201);
   return ((await res.json()) as { id: string }).id;
 }
@@ -190,7 +193,7 @@ async function runState(runId: string) {
 }
 
 describe("the rank and readiness nodes", () => {
-  test("a fit alone scores its service; every active service gets a row with the fit copied, its refs resolved and the pipeline version", async () => {
+  test("a fit alone scores its service in a row with the fit copied, its refs resolved and the pipeline version; a service with neither a fit nor a rule hit gets no row", async () => {
     const pipelineId = await create([fit("audit"), rank(), ready()]);
     const value = fitValue("audit", {
       ratings: {
@@ -201,7 +204,7 @@ describe("the rank and readiness nodes", () => {
     const runId = await run(pipelineId, { fit_audit: value });
 
     const scored = await bySlug();
-    expect(Object.keys(scored).sort()).toEqual(["advice", "audit"]);
+    expect(Object.keys(scored)).toEqual(["audit"]);
     expect(scored.audit).toEqual({
       serviceId: serviceIds.audit ?? "",
       score: 50,
@@ -217,11 +220,6 @@ describe("the rank and readiness nodes", () => {
         fit: value,
         citations: [{ ref: ref(team), evidenceId: team }],
       },
-    });
-    expect(scored.advice).toMatchObject({
-      score: 0,
-      disqualified: false,
-      detail: { fitScore: null, rulePoints: 0, fit: null, citations: [] },
     });
     const [rankNode] = await db
       .select({ outcome: runNodes.outcome })
@@ -289,6 +287,87 @@ describe("the rank and readiness nodes", () => {
     expect(scored.audit).toMatchObject({ score: 0, disqualified: true, detail: { fitScore: 100 } });
   });
 
+  test("a weight of 0 leaves its part out: a fit alone under fit 0 scores 0, rules at 0 leave the fit alone", async () => {
+    const noFit = await create([fit("advice"), rank("rank", { fit: 0, rules: 1 }), ready()]);
+    await run(noFit, { fit_advice: fitValue("advice", { score: 70 }) });
+    expect((await bySlug()).advice).toMatchObject({ score: 0, detail: { fitScore: 70 } });
+
+    const noRules = await create([
+      points("a", 100),
+      fit("advice"),
+      rank("rank", { fit: 1, rules: 0 }),
+      ready(),
+    ]);
+    await run(noRules, { fit_advice: fitValue("advice", { score: 70 }) });
+    expect((await bySlug()).advice).toMatchObject({
+      score: 70,
+      detail: { fitScore: 70, rulePoints: 100 },
+    });
+  });
+
+  test("two fits for one service seen at once: the one with the greater evidence id wins", async () => {
+    const pipelineId = await create([
+      { ...fit("advice"), id: "fit_a" },
+      { ...fit("advice"), id: "fit_b" },
+      rank(),
+      ready(),
+    ]);
+    for (let i = 0; i < 6; i++) {
+      clock = NOW;
+      const runId = await run(pipelineId, {
+        fit_a: fitValue("advice", { score: 20 }),
+        fit_b: fitValue("advice", { score: 90 }),
+      });
+      const fits = await db
+        .select({ id: evidence.id, value: evidence.value })
+        .from(evidence)
+        .where(and(eq(evidence.runId, runId), eq(evidence.kind, "fit")));
+      const winner = fits.reduce((a, b) => (a.id > b.id ? a : b));
+      const [row] = await db
+        .select({ detail: readiness.detail })
+        .from(readiness)
+        .where(eq(readiness.runId, runId));
+      expect(row?.detail.fit).toEqual(winner.value as never);
+    }
+  });
+
+  test("a rank that was skipped is ignored, and with no rank run no row is written", async () => {
+    const off: Node = { id: "off", type: "branch", config: { condition: "false" } };
+    const edge = (from: string, to: string, port = "out") => ({
+      from: { node: from, port },
+      to: { node: to, port: "in" },
+    });
+    const skippedRank = [edge("a", "off"), edge("off", "r1", "true"), edge("r1", "ready")];
+    const scoring = await create(
+      [points("a", 30), off, rank("r1"), rank("r2"), ready()],
+      [...skippedRank, edge("a", "r2"), edge("r2", "ready")],
+    );
+    const scored = await run(scoring);
+    expect(await runState(scored)).toMatchObject({ state: "done" });
+    expect((await bySlug()).advice).toMatchObject({ score: 30, runId: scored });
+
+    const unranked = await create(
+      [points("a", 30), off, rank("r1"), ready()],
+      [...skippedRank, edge("a", "ready")],
+    );
+    const before = await rows();
+    const unscored = await run(unranked);
+    expect(await runState(unscored)).toMatchObject({ state: "done" });
+    expect(await rows()).toEqual(before);
+  });
+
+  test("flagging a finding a fit cited leaves the row as it was", async () => {
+    const pipelineId = await create([fit("advice"), rank(), ready()]);
+    await run(pipelineId, { fit_advice: fitValue("advice", { score: 60 }) });
+    const before = await rows();
+
+    expect((await send("PUT", `/evidence/${team}/flag`)).status).toBe(204);
+
+    expect(await rows()).toEqual(before);
+    const advice = before.find((r) => r.serviceId === serviceIds.advice);
+    expect(advice?.detail.citations).toEqual([{ ref: ref(team), evidenceId: team }]);
+  });
+
   test("a second run adds rows and the latest per service wins; the lead and its card are touched", async () => {
     const pipelineId = await create([fit("advice"), rank(), ready(["advice"])]);
     await run(pipelineId, { fit_advice: fitValue("advice", { score: 20 }) });
@@ -323,7 +402,7 @@ describe("the rank and readiness nodes", () => {
   });
 
   test("two ranks scoring one service fail the readiness node", async () => {
-    const pipelineId = await create([rank("r1"), rank("r2"), ready()]);
+    const pipelineId = await create([points("a", 10), rank("r1"), rank("r2"), ready()]);
     const runId = await run(pipelineId);
 
     expect(await runState(runId)).toMatchObject({ state: "stopped" });

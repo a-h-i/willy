@@ -24,11 +24,11 @@ interface Ranked {
   score: ServiceScore;
 }
 
-/** Every service score of the upstream ranks by service; throws when two ranks score one service. */
+/** Every service score of the upstream ranks that ran, by service; throws when two ranks score one service. */
 function rankedServices(results: Record<string, NodeResult>): Map<string, Ranked> {
   const ranked = new Map<string, Ranked>();
   for (const result of Object.values(results)) {
-    if (result.type !== "rank") continue;
+    if (result.type !== "rank" || result.outcome === null) continue;
     const { weights, services: scores } = RankOutcomeSchema.parse(result.outcome);
     for (const score of scores) {
       if (ranked.has(score.service)) throw new Error(`two ranks score ${score.service}`);

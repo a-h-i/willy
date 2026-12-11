@@ -6,7 +6,8 @@ const MAX_SITUATIONS = 20;
 const MAX_SERVICE_NAME = 80;
 const PITCHES_BUDGET = 8000;
 const MAX_PITCH = 2000;
-const MAX_MARKDOWN = 20_000;
+/** The most characters of a research brief's markdown. */
+export const MAX_MARKDOWN = 20_000;
 const MAX_SOURCE_TEXT = 300;
 
 const BRIEF_SECTIONS = [
