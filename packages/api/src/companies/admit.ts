@@ -63,10 +63,12 @@ export async function admit(
   const sighted = await recordSightings(
     tx,
     at.pipelineId,
-    stored.map(({ id, domain }) => ({
-      companyId: id,
-      sourceUrl: byDomain.get(domain)?.findings[0]?.source.url ?? `https://${domain}`,
-    })),
+    stored
+      .map(({ id, domain }) => ({
+        companyId: id,
+        sourceUrl: byDomain.get(domain)?.findings[0]?.source.url ?? `https://${domain}`,
+      }))
+      .sort((x, y) => (x.companyId < y.companyId ? -1 : 1)),
     now,
   );
   for (const id of sighted) if (!createdIds.has(id)) touchLead(tx, id);
