@@ -55,7 +55,7 @@ function leadsSheet(s: ExportSnapshot, webOrigin: string): Sheet {
     [
       col("domain", "The company's domain", 28),
       col("status", "The lead's status", 12),
-      col("ready_since", "When the lead got its current status", 22),
+      col("ready_since", "When the lead became ready", 22),
       col("last_activity_at", "The lead's latest activity", 22),
       col("first_found_by", "The first pipeline that found the company", 24),
       col("other_found_by", "How many other pipelines found it", 10),
@@ -76,7 +76,7 @@ function leadsSheet(s: ExportSnapshot, webOrigin: string): Sheet {
         [
           card.domain,
           card.status,
-          card.statusAt,
+          card.readyAt,
           card.lastActivityAt,
           card.firstFoundBy,
           card.otherFoundBy,

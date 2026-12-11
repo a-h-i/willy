@@ -10,8 +10,9 @@ import type { Db } from "../db/client";
 import { companies, runNodes, runs } from "../db/schema";
 import { type StartSkip, startRun } from "../engine/run";
 import { seededPipelines } from "../engine/seed";
-import type { Tx } from "../jobs/queue";
+import type { DbOrTx, Tx } from "../jobs/queue";
 import type { Admitted } from "./admit";
+import { isBlocklisted, readBlocklist } from "./blocklist";
 import { firstFoundBy } from "./sightings";
 
 type ManualIssue = ManualRefusal["issues"][number];
@@ -26,7 +27,7 @@ type Refused = { manualPipeline: string };
 const BLOCKLISTED_MESSAGE = "On your domain blocklist.";
 
 /** The refusal for each of these domains that is already a company, naming the pipeline that first found it and when. */
-async function knownIssues(tx: Tx, domains: string[]): Promise<Map<string, ManualIssue>> {
+async function knownIssues(tx: DbOrTx, domains: string[]): Promise<Map<string, ManualIssue>> {
   if (domains.length === 0) return new Map();
   const rows = await tx
     .select({
@@ -156,13 +157,37 @@ export async function addManualCompany(
   });
 }
 
-/** Adds a batch of typed domains or URLs, some with names, in one Manual pipeline run, each checked like a single add; reports every distinct entry. */
+type BatchOutcomes = Map<string, ManualAddResult>;
+
+/** What each distinct domain would come to, without adding anything: known, blocklisted, or addable. */
+async function previewDomains(db: Db, domains: string[]): Promise<BatchOutcomes> {
+  const blocklist = await readBlocklist(db);
+  const blocked = domains.filter((d) => isBlocklisted(d, blocklist));
+  const known = await knownIssues(
+    db,
+    domains.filter((d) => !blocked.includes(d)),
+  );
+  const outcomes: BatchOutcomes = new Map();
+  for (const domain of domains) {
+    const issue: ManualIssue | undefined = blocked.includes(domain)
+      ? { path: ["domain"], code: "blocklisted", message: BLOCKLISTED_MESSAGE }
+      : known.get(domain);
+    outcomes.set(
+      domain,
+      issue ? { added: false, runId: "", issue } : { added: true, runId: "", companyId: "" },
+    );
+  }
+  return outcomes;
+}
+
+/** Adds a batch of typed domains or URLs, some with names, in one Manual pipeline run, each checked like a single add; reports every distinct entry. With `dryRun` it adds nothing and reports what each would come to. */
 export async function addManualBatch(
   db: Db,
   entries: ManualBatchItem[],
   userId: string,
   now: Date,
   logger: Logger = silentLogger,
+  dryRun = false,
 ): Promise<ManualBatchResult | Refused> {
   const checked = checkManualEntries(entries);
   const rows = checked.entries.flatMap((e) =>
@@ -170,8 +195,7 @@ export async function addManualBatch(
       ? [e.name === undefined ? { domain: e.domain } : { domain: e.domain, name: e.name }]
       : [],
   );
-  return inTransaction(db, async (tx) => {
-    const outcomes = await addDomains(tx, rows, userId, now, logger);
+  const report = (outcomes: BatchOutcomes): ManualBatchResult => {
     const results = checked.entries.map((entry) => {
       if (!("domain" in entry)) {
         return {
@@ -189,9 +213,18 @@ export async function addManualBatch(
         domain: entry.domain,
         outcome: outcome.added ? ("added" as const) : outcome.issue.code,
         message: outcome.added ? null : outcome.issue.message,
-        companyId: outcome.added ? outcome.companyId : (outcome.issue.companyId ?? null),
+        companyId: outcome.added ? outcome.companyId || null : (outcome.issue.companyId ?? null),
       };
     });
     return { results, duplicates: checked.duplicates };
-  });
+  };
+  if (dryRun) {
+    return report(
+      await previewDomains(
+        db,
+        rows.map((r) => r.domain),
+      ),
+    );
+  }
+  return inTransaction(db, async (tx) => report(await addDomains(tx, rows, userId, now, logger)));
 }

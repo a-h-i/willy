@@ -21,7 +21,7 @@ Settings, Tools lists the HTTP tools with each one's name, method, URL and descr
 
 ## Pipelines
 
-The Pipelines page lists each pipeline with its version, when it was saved, how many of its runs are in flight (running) and how many of those are waiting. Opening one shows its latest version, or the version in the address (`?version=2`). Under the name, each other version that still has runs in flight is a link to that version's page (`2 runs in flight on version 1`), and an older version's page links back to the latest:
+The Pipelines page lists each pipeline by name with its version, when it was saved, how many of its runs are in flight (running) and how many of those are waiting. Opening one shows its latest version, or the version in the address (`?version=2`). Under the name, each other version that still has runs in flight is a link to that version's page (`2 runs in flight on version 1`), and an older version's page links back to the latest:
 
 - **Canvas** draws the version's graph: each node as a card with its type, its id and its non-zero counts (running, waiting, failed, queued, done, skipped), wired by its edges. Focusing or hovering a waiting count names what it waits for. Pan and zoom with the mouse or the controls; Tab moves between nodes.
 - **Table** has a row per node in flow order: its id, its type and how many runs have it pending, queued, waiting, running, done, skipped or failed. A node is `queued` when a worker could take its job, `waiting` when no live worker offers what it needs (the waiting cell names what is missing) and `running` while a worker holds its job. Nodes no run reached show zeros.
@@ -61,7 +61,7 @@ A text of up to 4,000 characters describing your team, with a live count and a l
 
 Add service opens a form; Duplicate, on an expanded activated service, opens it prefilled from that service. A service row expands into its details.
 
-- **Details** hold the name, slug, pitch, price notes, target signals and disqualifiers. Edit, then Save.
+- **Details** hold the name, slug, pitch, price notes, target signals and disqualifiers. Edit, then Save. A new service's slug follows its name until you edit it (lowercase letters, digits and hyphens, 2 to 60). Target signals and disqualifiers are chips: Enter makes one, and pasting a list makes one per line (a comma stays in the chip).
 - **Activate** asks for confirmation, then freezes the name, slug, pitch, target signals and disqualifiers. Deactivate moves it to the inactive services. Delete removes a service that was never activated. Show inactive lists the deactivated services.
 
 Import and Export move all services as one JSON file (`willy-services.json`). Import adds services that are new and updates the ones with a known slug. A file that is not valid JSON or has an invalid service is refused with the problems listed, and a file that would change a frozen field of an activated service is refused naming it. The same bundle is `GET /services/export` and `POST /services/import` for a signed-in user.
@@ -168,7 +168,7 @@ Export on the Ready column downloads the ready leads the column shows, with its 
 - The workbook shows what the board and the Lead page show at the moment of export, in the latest state only: leads come in the board's order.
 - Hidden contacts and removed contact URLs are left out. A draft whose addressee is hidden keeps its row with the addressee blank.
 - The About sheet comes first: the export time, who exported it, the format version (currently 4), the cutoff and other filters and the lead count, then every sheet and column with its meaning.
-- Leads holds one row per lead, with its best score and the services at or above the cutoff, each with its score, in one comma-joined cell. Offer and Offer terms describe your services and join to the other sheets by `service_slug`.
+- Leads holds one row per lead, with `ready_since` (when it became Ready), its best score and the services at or above the cutoff, each with its score, in one comma-joined cell. Offer and Offer terms describe your services and join to the other sheets by `service_slug`.
 - Pitched, Found by, Contacts, Contact URL sources, Drafts, Notes and Attachments hold one row per item and join to Leads by `lead_id`. A draft's outdated reasons join to Drafts by `draft_id`; a contact's URL sources join to Contacts by `contact_id`.
 - No cell holds JSON, and list items are rows of their own. The exceptions are a contact's `role_kinds`, a comma-joined list of role names from a fixed set, and a lead's `services`.
 - Times are ISO 8601 in UTC. Text past Excel's 32,767-character cell limit ends with `… [truncated]`, and characters XML forbids are removed.

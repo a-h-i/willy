@@ -10,7 +10,14 @@ import {
   type ManualBatchItem,
   splitManualEntries,
 } from "@willy/shared/manual";
-import { type ChangeEvent, type ReactNode, type SubmitEvent, useRef, useState } from "react";
+import {
+  type ChangeEvent,
+  type ReactNode,
+  type SubmitEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { guarded } from "../../api";
 import { useClient } from "../../client-context";
 import { Button } from "../../ui/button";
@@ -25,6 +32,8 @@ const OUTCOME_TEXT: Record<ManualBatchEntry["outcome"], string> = {
   blocklisted: "on blocklist",
   invalid: "invalid",
 };
+
+const PREVIEW_DELAY_MS = 300;
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -58,15 +67,45 @@ export function ManualBatchForm({
   const [text, setText] = useState("");
   const [named, setNamed] = useState<{ text: string; entries: ManualBatchItem[] } | null>(null);
   const [results, setResults] = useState<ManualBatchEntry[] | null>(null);
+  const [preview, setPreview] = useState<{ key: string; flagged: ManualBatchEntry[] } | null>(null);
   const problems = useProblems(["entries"]);
   useUnsaved(text, onUnsavedChange);
 
   const entries = splitManualEntries(text);
   const checked = checkManualEntries(entries);
-  const valid = checked.entries.filter((e) => "domain" in e).length;
-  const invalid = checked.entries.flatMap((e) => ("error" in e ? [e] : []));
+  const typed = checked.entries.filter((e) => "domain" in e).length;
   const live = AddManualBatchSchema.safeParse({ entries });
+  const previewKey = live.success
+    ? checked.entries.flatMap((e) => ("domain" in e ? [e.domain] : [])).join("\n")
+    : "";
+  const flagged = preview?.key === previewKey ? preview.flagged : [];
+  const valid = typed - flagged.length;
+  const invalid = checked.entries.flatMap((e) => ("error" in e ? [e] : []));
   const liveError = entries.length > 0 && !live.success ? live.error.issues[0]?.message : undefined;
+
+  useEffect(() => {
+    if (previewKey === "") return;
+    let current = true;
+    const timer = setTimeout(async () => {
+      try {
+        const res = await client.manual.companies.batch.$post({
+          json: { entries: previewKey.split("\n"), dryRun: true },
+        });
+        const body = ManualBatchResultSchema.safeParse(res.ok ? await res.json() : null);
+        if (!current || !body.success) return;
+        const refused = body.data.results.filter(
+          (r) => r.outcome === "exists" || r.outcome === "blocklisted",
+        );
+        setPreview({ key: previewKey, flagged: refused });
+      } catch {
+        return;
+      }
+    }, PREVIEW_DELAY_MS);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [client, previewKey]);
 
   async function readFile(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -113,7 +152,7 @@ export function ManualBatchForm({
     <Form aria-label="Add many companies" onSubmit={submit}>
       <Field
         label="Domains"
-        help="One per line, or separated by commas, spaces or semicolons; at most 500."
+        help="One per line, or separated by commas, spaces or semicolons; at most 500. Known and blocked domains are flagged below."
         error={liveError ?? problems.fields.entries}
       >
         <Textarea mono rows={6} value={text} onChange={(e) => setText(e.target.value)} />
@@ -132,6 +171,7 @@ export function ManualBatchForm({
           {entries.length > 0 &&
             [
               `${valid} valid`,
+              flagged.length > 0 && `${flagged.length} known or blocked`,
               invalid.length > 0 && `${invalid.length} invalid`,
               checked.duplicates > 0 && plural(checked.duplicates, "duplicate"),
             ]
@@ -147,6 +187,18 @@ export function ManualBatchForm({
           {invalid.map((entry) => (
             <li key={entry.input}>
               <span className="font-mono">{entry.input}</span>: {entry.error}
+            </li>
+          ))}
+        </ul>
+      )}
+      {flagged.length > 0 && (
+        <ul
+          aria-label="Known or blocked entries"
+          className="m-0 flex max-h-48 list-none flex-col gap-1 overflow-y-auto p-0 text-caption text-ink-muted"
+        >
+          {flagged.map((entry) => (
+            <li key={entry.domain ?? entry.input}>
+              <span className="font-mono">{entry.domain ?? entry.input}</span>: {entry.message}
             </li>
           ))}
         </ul>

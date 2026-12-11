@@ -16,9 +16,12 @@ const RUN_ID = "9d2a7c11-5e0b-4a37-b0c4-3e7d1a9c2b22";
 function fakeClient(
   post: ReturnType<typeof mock>,
   batch: ReturnType<typeof mock> = mock(async () => reply(200, {})),
+  preview: ReturnType<typeof mock> = mock(async () => reply(200, { results: [], duplicates: 0 })),
 ) {
+  const batchPost = (arg: { json: { dryRun?: boolean } }) =>
+    arg.json.dryRun ? preview(arg) : batch(arg);
   return {
-    manual: { companies: { $post: post, batch: { $post: batch } } },
+    manual: { companies: { $post: post, batch: { $post: batchPost } } },
     settings: {
       blocklist: {
         $get: mock(async () => reply(200, { domains: ["spam.io"] })),
@@ -41,9 +44,13 @@ function renderSection(
 
 async function renderPanel(
   post: ReturnType<typeof mock>,
-  extra: { batch?: ReturnType<typeof mock>; onUnsavedChange?: (u: boolean) => void } = {},
+  extra: {
+    batch?: ReturnType<typeof mock>;
+    preview?: ReturnType<typeof mock>;
+    onUnsavedChange?: (u: boolean) => void;
+  } = {},
 ) {
-  renderSection(fakeClient(post, extra.batch), extra.onUnsavedChange);
+  renderSection(fakeClient(post, extra.batch, extra.preview), extra.onUnsavedChange);
   const form = within(await screen.findByRole("form", { name: "Add company" }));
   return { form };
 }
@@ -146,10 +153,14 @@ describe("add companies", () => {
 describe("adding many companies at once", () => {
   const KNOWN_ID = "7c3d1e22-9a4b-4f6e-8d21-1b2c3d4e5f66";
 
-  async function openMany(batch: ReturnType<typeof mock>, onUnsavedChange?: (u: boolean) => void) {
+  async function openMany(
+    batch: ReturnType<typeof mock>,
+    onUnsavedChange?: (u: boolean) => void,
+    preview?: ReturnType<typeof mock>,
+  ) {
     await renderPanel(
       mock(async () => reply(201, {})),
-      { batch, onUnsavedChange },
+      { batch, onUnsavedChange, preview },
     );
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Add many" }));
@@ -175,6 +186,52 @@ describe("adding many companies at once", () => {
       "github.com: That site hosts many companies' pages; enter the company's own domain.",
       "nope: Enter a domain, such as example.com.",
     ]);
+    expect(batch).not.toHaveBeenCalled();
+  });
+
+  test("the preview flags known and blocked domains from a dry run", async () => {
+    const preview = mock(async () =>
+      reply(200, {
+        results: [
+          {
+            input: "known.io",
+            domain: "known.io",
+            outcome: "exists",
+            message: "Already found by YC directory on 2026-11-02.",
+            companyId: KNOWN_ID,
+          },
+          {
+            input: "spam.io",
+            domain: "spam.io",
+            outcome: "blocklisted",
+            message: "On your domain blocklist.",
+            companyId: null,
+          },
+          { input: "new.io", domain: "new.io", outcome: "added", message: null, companyId: null },
+        ],
+        duplicates: 0,
+      }),
+    );
+    const batch = mock(async () => reply(200, {}));
+    const { form, user } = await openMany(batch, undefined, preview);
+
+    await user.type(form.getByLabelText("Domains"), "known.io spam.io new.io");
+
+    const list = await screen.findByRole("list", { name: "Known or blocked entries" });
+    expect(
+      within(list)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual([
+      "known.io: Already found by YC directory on 2026-11-02.",
+      "spam.io: On your domain blocklist.",
+    ]);
+    expect((await screen.findByRole("status", { name: "Preview" })).textContent).toBe(
+      "1 valid, 2 known or blocked",
+    );
+    expect(preview).toHaveBeenLastCalledWith({
+      json: { entries: ["known.io", "spam.io", "new.io"], dryRun: true },
+    });
     expect(batch).not.toHaveBeenCalled();
   });
 

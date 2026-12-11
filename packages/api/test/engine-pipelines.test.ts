@@ -63,6 +63,16 @@ describe("pipelines", () => {
     expect(list).toMatchObject([{ id, name: "Enrich 2", version: 2 }]);
   });
 
+  test("the list is ordered by name, whatever was saved last", async () => {
+    const b = await create("beta");
+    await create("Alpha");
+    await create("charlie");
+    await send("PUT", `/pipelines/${b.id}`, { name: "beta", doc: oneStep });
+
+    const list = (await (await send("GET", "/pipelines")).json()) as { name: string }[];
+    expect(list.map((p) => p.name)).toEqual(["Alpha", "beta", "charlie"]);
+  });
+
   test("any version's graph is read by its number; an unknown version or pipeline is 404", async () => {
     const { id } = await create();
     const twoSteps = {
