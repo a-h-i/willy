@@ -24,6 +24,8 @@ const TABLE_ORDER = [
   "set_service_states",
   "save_customer_profiles",
   "save_contacts",
+  "list_approvals",
+  "decide_approval",
 ];
 
 const MODERN_REVISION = "2026-07-28";
@@ -342,6 +344,8 @@ describe("the listed tools", () => {
       set_service_states: overwrites,
       save_customer_profiles: overwrites,
       save_contacts: overwrites,
+      list_approvals: reads,
+      decide_approval: { ...overwrites, idempotentHint: false },
     };
     const listed = await listTools();
     expect(listed.map((t) => t.name).sort()).toEqual(Object.keys(expected).sort());
