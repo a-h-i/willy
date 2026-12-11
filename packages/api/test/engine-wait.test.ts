@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import type { EntityRef } from "@willy/shared/engine";
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import { runNodes, runs } from "../src/db/schema";
 import { advance, startRun } from "../src/engine";
@@ -136,6 +136,53 @@ describe("a wait node", () => {
       { nodeId: "w", state: "failed", error: "run stopped" },
     ]);
     expect(await decide(runId, "w", ["yes"])).toBe(false);
+  });
+
+  test("a step failure the engine cannot apply stops the run and closes the held node", async () => {
+    const pipelineId = await insertPipeline(db, {
+      nodes: [waitNode("w"), stepNode("a", "alpha")],
+      edges: [],
+    });
+    const runId = await start(pipelineId);
+    const token = (await createWorkerToken(db, "w")).token;
+    const api = workerApi(app, token, { capabilities: ["tool:alpha"] });
+    const [job] = (await (await api.claim(1)).json()) as { id: string; leaseToken: string }[];
+    if (!job) throw new Error("no job leased");
+    await db.execute(sql`
+      CREATE FUNCTION refuse_explode_held() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.error = 'explode' THEN RAISE EXCEPTION 'node write refused'; END IF;
+        RETURN NEW;
+      END $$`);
+    await db.execute(sql`
+      CREATE TRIGGER refuse_explode_held BEFORE UPDATE ON run_nodes
+      FOR EACH ROW EXECUTE FUNCTION refuse_explode_held()`);
+    try {
+      expect((await api.fail(job.id, job.leaseToken, "explode", undefined, true)).status).toBe(204);
+    } finally {
+      await db.execute(sql`DROP TRIGGER refuse_explode_held ON run_nodes`);
+      await db.execute(sql`DROP FUNCTION refuse_explode_held()`);
+    }
+
+    expect(await runState(runId)).toBe("stopped");
+    expect(await nodesOf(runId)).toMatchObject([
+      { nodeId: "a", state: "failed", error: "run stopped" },
+      { nodeId: "w", state: "failed", error: "run stopped" },
+    ]);
+    expect(await decide(runId, "w", ["yes"])).toBe(false);
+  });
+
+  test("a held run keeps the company's one active run of its pipeline until it is decided", async () => {
+    const pipelineId = await insertPipeline(db, { nodes: [waitNode("w")], edges: [] });
+    const runId = await start(pipelineId);
+    const again = () =>
+      db.transaction((tx) =>
+        startRun(tx, { pipelineId, entity: company, trigger: { kind: "click", userId } }),
+      );
+
+    expect(await again()).toEqual({ skipped: "active_run" });
+    expect(await decide(runId, "w", ["yes"])).toBe(true);
+    expect(await again()).toHaveProperty("runId");
   });
 });
 
