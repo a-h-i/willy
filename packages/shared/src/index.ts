@@ -8,6 +8,7 @@ export * from "./countries";
 export * from "./drafts";
 export * from "./entries";
 export * from "./findings";
+export * from "./fits";
 export * from "./insights";
 export * from "./issues";
 export * from "./jobs";

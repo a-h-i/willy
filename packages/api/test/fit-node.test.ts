@@ -1,0 +1,251 @@
+import { beforeEach, describe, expect, test } from "bun:test";
+import { compileJsonSchema, type JsonSchema, type JsonValue } from "@willy/shared/engine";
+import { and, eq } from "drizzle-orm";
+import type { Db } from "../src/db/client";
+import { evidence, jobs, runNodes, runs, services } from "../src/db/schema";
+import { startRun } from "../src/engine";
+import { createWorkerToken } from "../src/workers/tokens";
+import { edge, insertCompany, insertPipeline } from "./engine-fixtures";
+import { testApp, workerApi } from "./helpers";
+
+type App = Awaited<ReturnType<typeof testApp>>["app"];
+
+const NOW = new Date("2026-12-01T10:00:00.000Z");
+const MODEL = "llm:ollama:qwen3:32b";
+
+let app: App;
+let db: Db;
+let userId: string;
+let companyId: string;
+let api: ReturnType<typeof workerApi>;
+
+const send = (method: string, path: string, body?: unknown) =>
+  app.request(path, {
+    method,
+    headers: { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+
+const ref = (evidenceId: string) => evidenceId.replaceAll("-", "").slice(0, 12);
+
+beforeEach(async () => {
+  let user: { id: string };
+  ({ app, db, user } = await testApp({ now: () => NOW }));
+  userId = user.id;
+  companyId = (await insertCompany(db)).id;
+  api = workerApi(app, (await createWorkerToken(db, "w")).token, { capabilities: [MODEL] });
+  await db.insert(services).values([
+    {
+      slug: "audit",
+      name: "Cloud audit",
+      pitch: "We audit cloud bills",
+      targetSignals: ["Runs Kubernetes", "Hiring SREs"],
+      disqualifiers: ["Government body"],
+      active: true,
+    },
+    { slug: "advice", name: "Advice", pitch: "We advise", active: true },
+    { slug: "paused", name: "Paused", pitch: "Not offered now", active: false },
+  ]);
+});
+
+async function addEvidence(kind: string, value: JsonValue, url = "https://acme.example/about") {
+  const res = await send("POST", `/entities/company/${companyId}/evidence`, {
+    kind,
+    value,
+    source: { url },
+  });
+  expect(res.status).toBe(201);
+  return ((await res.json()) as { evidenceId: string }).evidenceId;
+}
+
+const fitNode = (service: string, guidance?: string) => ({
+  id: "fit",
+  type: "fit",
+  config: { service, connectors: [MODEL], ...(guidance === undefined ? {} : { guidance }) },
+});
+const after = {
+  id: "after",
+  type: "rule",
+  config: { label: "After", condition: "true", effect: { kind: "points", points: 1 } },
+};
+const rule = (id: string, effect: JsonValue, service?: string) => ({
+  id,
+  type: "rule",
+  config: { label: id, condition: "true", effect, ...(service === undefined ? {} : { service }) },
+});
+
+async function run(nodes: { id: string; type: string; config: JsonValue }[]) {
+  const pipelineId = await insertPipeline(db, {
+    nodes: [...nodes, after],
+    edges: nodes
+      .slice(1)
+      .map((n, i) => edge(nodes[i]?.id ?? "", n.id))
+      .concat(edge(nodes.at(-1)?.id ?? "", "after")),
+  });
+  const started = await db.transaction((tx) =>
+    startRun(
+      tx,
+      {
+        pipelineId,
+        entity: { type: "company", id: companyId },
+        trigger: { kind: "click", userId },
+      },
+      { now: NOW },
+    ),
+  );
+  if (!("runId" in started)) throw new Error("run not started");
+  return started.runId;
+}
+
+interface Call {
+  connectors: string[];
+  system: string;
+  prompt: string;
+  outputSchema: JsonSchema;
+  findingMap: unknown;
+}
+
+async function claim(): Promise<{ id: string; leaseToken: string; call: Call }> {
+  const [job] = (await (await api.claim(5)).json()) as {
+    id: string;
+    leaseToken: string;
+    payload: { call: Call };
+  }[];
+  if (!job) throw new Error("no job claimed");
+  return { id: job.id, leaseToken: job.leaseToken, call: job.payload.call };
+}
+
+async function nodeStates(runId: string) {
+  const rows = await db
+    .select({ nodeId: runNodes.nodeId, state: runNodes.state, jobId: runNodes.jobId })
+    .from(runNodes)
+    .where(eq(runNodes.runId, runId));
+  return Object.fromEntries(rows.map((r) => [r.nodeId, r]));
+}
+
+describe("the fit node", () => {
+  test("its call holds the service, the guidance and one dossier line per evidence id with its ref", async () => {
+    const team = await addEvidence("wikidata.team_size", { count: 40 });
+    const brief = await addEvidence("research.brief", { markdown: "Acme runs Kubernetes." });
+    await addEvidence("site.links", { items: ["https://acme.example/jobs"] });
+    const flagged = await addEvidence("jobs.titles", { items: ["SRE"] });
+    expect((await send("PUT", `/evidence/${flagged}/flag`)).status).toBe(204);
+
+    await run([fitNode("audit", "Prefer teams in the EU")]);
+    const { call } = await claim();
+
+    expect(call.connectors).toEqual([MODEL]);
+    expect(call.findingMap).toEqual([{ kind: "fit", value: "", url: "/url" }]);
+    expect(call.system).toContain("<guidance>\nPrefer teams in the EU\n</guidance>");
+    for (const text of [
+      "Cloud audit",
+      "We audit cloud bills",
+      "t1: Runs Kubernetes",
+      "t2: Hiring SREs",
+      "Government body",
+      "acme.example",
+    ]) {
+      expect(call.prompt).toContain(text);
+    }
+    expect(call.prompt).toContain(
+      `[${ref(team)}] fact.team_size (https://acme.example/about, seen 2026-12-01): {"count":40}`,
+    );
+    expect(call.prompt).toContain(
+      `[${ref(brief)}] research.brief (https://acme.example/about, seen 2026-12-01): {"markdown":"Acme runs Kubernetes."}`,
+    );
+    expect(call.prompt).not.toContain("wikidata.team_size");
+    expect(call.prompt).not.toContain("site.links");
+    expect(call.prompt).not.toContain(ref(flagged));
+  });
+
+  test("its output schema takes only dossier refs and needs every target signal", async () => {
+    const team = await addEvidence("wikidata.team_size", { count: 40 });
+    await run([fitNode("audit")]);
+    const { call } = await claim();
+    const compiled = compileJsonSchema(call.outputSchema);
+    if (!compiled.ok) throw new Error(compiled.error);
+    const answer = {
+      service: "audit",
+      url: "https://acme.example",
+      rationale: [{ text: "40 people", citations: [ref(team)] }],
+      disqualifiers: [],
+      ratings: {
+        t1: { evidence: "none", citations: [] },
+        t2: { evidence: "weak", citations: [ref(team)] },
+      },
+    };
+
+    expect(compiled.schema.safeParse(answer).success).toBe(true);
+    const foreign = { ...answer, rationale: [{ text: "x", citations: ["0123456789ab"] }] };
+    expect(compiled.schema.safeParse(foreign).success).toBe(false);
+    const { t2: _, ...oneRating } = answer.ratings;
+    expect(compiled.schema.safeParse({ ...answer, ratings: oneRating }).success).toBe(false);
+    expect(compiled.schema.safeParse({ ...answer, service: "advice" }).success).toBe(false);
+  });
+
+  test("a service without target signals is answered with a score", async () => {
+    await run([fitNode("advice")]);
+    const { call } = await claim();
+    const compiled = compileJsonSchema(call.outputSchema);
+    if (!compiled.ok) throw new Error(compiled.error);
+    const answer = {
+      service: "advice",
+      url: "https://acme.example",
+      rationale: [{ text: "Nothing known", citations: [] }],
+      disqualifiers: [],
+    };
+
+    expect(compiled.schema.safeParse({ ...answer, score: 40 }).success).toBe(true);
+    expect(compiled.schema.safeParse(answer).success).toBe(false);
+  });
+
+  test("an inactive or unknown service makes no call and the nodes after it still run", async () => {
+    for (const service of ["paused", "gone"]) {
+      const runId = await run([fitNode(service)]);
+      const states = await nodeStates(runId);
+      expect(states.fit).toMatchObject({ state: "done", jobId: null });
+      expect(states.after?.state).toBe("done");
+      const [row] = await db.select({ state: runs.state }).from(runs).where(eq(runs.id, runId));
+      expect(row?.state).toBe("done");
+    }
+    expect(await db.select().from(jobs)).toEqual([]);
+  });
+
+  test("a matched disqualifying rule for every service or for this one makes no call; one for another service does not stop it", async () => {
+    const unbound = await run([rule("too_large", { kind: "disqualify" }), fitNode("audit")]);
+    expect((await nodeStates(unbound)).fit).toMatchObject({ state: "done", jobId: null });
+    expect((await nodeStates(unbound)).after?.state).toBe("done");
+
+    const bound = await run([rule("gov", { kind: "disqualify" }, "audit"), fitNode("audit")]);
+    expect((await nodeStates(bound)).fit).toMatchObject({ state: "done", jobId: null });
+    expect(await db.select().from(jobs)).toEqual([]);
+
+    const other = await run([rule("other", { kind: "disqualify" }, "advice"), fitNode("audit")]);
+    expect((await nodeStates(other)).fit?.state).toBe("queued");
+  });
+
+  test("completing its job stores a fit finding", async () => {
+    const team = await addEvidence("wikidata.team_size", { count: 40 });
+    await run([fitNode("advice")]);
+    const { id, leaseToken } = await claim();
+    const value = {
+      service: "advice",
+      url: "https://acme.example",
+      rationale: [{ text: "Small team", citations: [ref(team)] }],
+      disqualifiers: [],
+      score: 60,
+    };
+    const done = await api.complete(id, leaseToken, {
+      findings: [
+        { kind: "fit", value, source: { url: "https://acme.example" }, seenAt: NOW.toISOString() },
+      ],
+    });
+    expect(done.status).toBe(204);
+
+    const stored = await db
+      .select({ value: evidence.value, url: evidence.sourceUrl })
+      .from(evidence)
+      .where(and(eq(evidence.entityId, companyId), eq(evidence.kind, "fit")));
+    expect(stored).toEqual([{ value, url: "https://acme.example" }]);
+  });
+});

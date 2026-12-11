@@ -1,6 +1,6 @@
 import { ServiceSlugSchema } from "@willy/shared";
 import { z } from "zod";
-import { registerNodeType } from "../../engine";
+import { type NodeResult, registerNodeType } from "../../engine";
 import { celContext, checkCondition, evaluateCondition } from "../../engine/cel";
 
 export const RuleEffectSchema = z.discriminatedUnion("kind", [
@@ -17,6 +17,26 @@ export const RuleOutcomeSchema = z.object({
   service: ServiceSlugSchema.nullable(),
 });
 export type RuleOutcome = z.infer<typeof RuleOutcomeSchema>;
+
+/** A matched rule as a fit and a rank see it. */
+export interface RuleHit {
+  nodeId: string;
+  label: string;
+  effect: RuleEffect;
+}
+
+/** The matched upstream rules that hold for this service: unbound ones and ones bound to it, in node id order. */
+export function ruleHitsFor(results: Record<string, NodeResult>, service: string): RuleHit[] {
+  return Object.entries(results)
+    .filter(([, result]) => result.type === "rule")
+    .flatMap(([nodeId, result]) => {
+      const parsed = RuleOutcomeSchema.safeParse(result.outcome);
+      if (!parsed.success) return [];
+      const { label, matched, effect, service: bound } = parsed.data;
+      return matched && (bound === null || bound === service) ? [{ nodeId, label, effect }] : [];
+    })
+    .sort((a, b) => (a.nodeId < b.nodeId ? -1 : a.nodeId > b.nodeId ? 1 : 0));
+}
 
 const ConfigSchema = z
   .object({
