@@ -5,7 +5,7 @@ import {
   type JsonValue,
   renderHttpRequest,
 } from "@willy/shared/engine";
-import { FinalFailure } from "../retry";
+import { FinalFailure, RetryLater } from "../retry";
 import { mapFindings } from "./finding-map";
 import type { Tool } from "./tool";
 
@@ -59,6 +59,16 @@ async function readLimited(res: Response, name: string): Promise<string> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
+/** The time a Retry-After header (seconds or an HTTP date) asks to wait until. */
+function retryAfterOf(headers: Headers): Date | undefined {
+  const header = headers.get("retry-after");
+  if (!header) return undefined;
+  const seconds = Number(header);
+  if (Number.isFinite(seconds)) return new Date(Date.now() + seconds * 1000);
+  const at = Date.parse(header);
+  return Number.isNaN(at) ? undefined : new Date(at);
+}
+
 const parsed = (text: string): JsonValue => {
   try {
     return JSON.parse(text) as JsonValue;
@@ -99,7 +109,12 @@ export function httpTool(
       });
       if (!res.ok) {
         await res.body?.cancel();
-        throw new Error(`tool ${def.name} answered ${res.status}`);
+        const message = `tool ${def.name} answered ${res.status}`;
+        if (res.status === 429) throw new RetryLater(message, retryAfterOf(res.headers));
+        if (res.status >= 400 && res.status < 500 && res.status !== 408) {
+          throw new FinalFailure(message);
+        }
+        throw new Error(message);
       }
       const body = parsed(await readLimited(res, def.name));
       const output = { request: { url: request.url }, response: { status: res.status, body } };

@@ -165,6 +165,27 @@ describe("HTTP tools in the harness", () => {
     expect(seen).toHaveLength(0);
   });
 
+  test("a 4xx answer fails the step for good; a 5xx is retried", async () => {
+    await createHttpTool(db, lookup(), new Date());
+    answer = () => new Response("missing", { status: 404 });
+    start();
+    const notFound = await jobRow((await enqueueLookup("gone.com")).id);
+    expect(notFound.status).toBe("failed");
+    expect(notFound.lastError).toContain("404");
+    answer = () => new Response("down", { status: 503 });
+    const down = await jobRow((await enqueueLookup("acme.com")).id);
+    expect(down.status).toBe("queued");
+  });
+
+  test("a 429 with Retry-After is retried no sooner than it asks", async () => {
+    await createHttpTool(db, lookup(), new Date());
+    answer = () => new Response("slow down", { status: 429, headers: { "Retry-After": "600" } });
+    start();
+    const row = await jobRow((await enqueueLookup("acme.com")).id);
+    expect(row.status).toBe("queued");
+    expect(row.runAfter.getTime()).toBeGreaterThan(Date.now() + 500_000);
+  });
+
   test("a redirect is not followed and fails the step naming the status", async () => {
     let reached = 0;
     const other = Bun.serve({
