@@ -502,6 +502,65 @@ export const researchSeed = (services: ResearchService[]): PipelineSeed => ({
   }),
 });
 
+/** Disqualifies every service for a company with more than 200 people. */
+const TOO_LARGE = `"fact.team_size" in view && "count" in view["fact.team_size"] && view["fact.team_size"].count > 200`;
+
+/** The fit pipeline, with one fit node per service given: after enrichment and after research, judges each service, ranks them and writes the company's readiness. */
+export const fitSeed = (services: { slug: string }[]): PipelineSeed => ({
+  slug: "fit",
+  build: (idOf) => {
+    const fits: Nodes = services.map(({ slug }, i) => ({
+      id: `fit-${slug}`,
+      type: "fit",
+      config: { service: slug, connectors: READER_CONNECTORS },
+      position: at(480, i * 120),
+    }));
+    return {
+      name: "Fit and readiness",
+      doc: {
+        nodes: <Nodes>[
+          subscribe(
+            [
+              { slug: "enrich", nodeId: "output" },
+              { slug: "research", nodeId: "output" },
+            ],
+            idOf,
+          ),
+          {
+            id: "too_large",
+            type: "rule",
+            config: {
+              label: "More than 200 people",
+              condition: TOO_LARGE,
+              effect: { kind: "disqualify" },
+            },
+            position: at(240, 0),
+          },
+          ...fits,
+          {
+            id: "rank",
+            type: "rank",
+            config: { weights: { fit: 0.8, rules: 0.2 } },
+            position: at(720, 0),
+          },
+          {
+            id: "readiness",
+            type: "readiness",
+            config: { services: "all" },
+            position: at(960, 0),
+          },
+        ],
+        edges: [
+          link("start", "too_large"),
+          link("too_large", "rank"),
+          ...fits.flatMap((fit) => [link("too_large", fit.id), link(fit.id, "rank")]),
+          link("rank", "readiness"),
+        ],
+      },
+    };
+  },
+});
+
 /** willy's default pipelines that need nothing from the database, in seeding order. */
 export const PIPELINE_SEEDS: PipelineSeed[] = [
   manual,

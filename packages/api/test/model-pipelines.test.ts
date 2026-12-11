@@ -3,9 +3,10 @@ import type { ContactsView } from "@willy/shared";
 import { compileJsonSchema, type JsonSchema } from "@willy/shared/engine";
 import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
-import { companies, evidence, runs, services, sources } from "../src/db/schema";
+import { companies, evidence, readiness, runs, services, sources } from "../src/db/schema";
 import { seedPipelines } from "../src/engine/seed";
-import { PIPELINE_SEEDS, researchSeed } from "../src/pipelines/seeds";
+import { latestReadiness } from "../src/leads/readiness";
+import { fitSeed, PIPELINE_SEEDS, researchSeed } from "../src/pipelines/seeds";
 import { seedServices } from "../src/services/seed";
 import { seedSources } from "../src/sources/seed";
 import { createWorkerToken } from "../src/workers/tokens";
@@ -38,19 +39,21 @@ let db: Db;
 let token: string;
 let manualId: string;
 const NOW = new Date("2026-12-01T10:00:00.000Z");
+let clock: Date;
 
 async function seed(db: Db) {
   await seedServices(db);
   await seedSources(db);
   const active = await db
-    .select({ name: services.name, pitch: services.pitch })
+    .select({ slug: services.slug, name: services.name, pitch: services.pitch })
     .from(services)
     .where(eq(services.active, true));
-  await seedPipelines(db, [...PIPELINE_SEEDS, researchSeed(active)]);
+  await seedPipelines(db, [...PIPELINE_SEEDS, researchSeed(active), fitSeed(active)]);
 }
 
 beforeEach(async () => {
-  ({ app, db } = await testApp({ now: () => NOW }));
+  clock = NOW;
+  ({ app, db } = await testApp({ now: () => clock }));
   await seed(db);
   const [manual] = await db.select().from(sources).where(eq(sources.kind, "manual"));
   if (!manual) throw new Error("no Manual source");
@@ -184,17 +187,18 @@ const answers = () => ({
 });
 
 describe("model pipelines", () => {
-  test("the four pipelines exist once, their crons are off, and a second seeding changes nothing", async () => {
+  test("the five pipelines exist once, their crons are off, and a second seeding changes nothing", async () => {
     const list = async () =>
       (await (await send("GET", "/pipelines")).json()) as { id: string; name: string }[];
     const before = await list();
-    expect(before).toHaveLength(16);
+    expect(before).toHaveLength(17);
     expect(before.map((p) => p.name)).toEqual(
       expect.arrayContaining([
         "Facts from search and pages",
         "Contacts from leaders",
         "Research refresh",
         "Research and traits",
+        "Fit and readiness",
       ]),
     );
     const refresh = before.find((p) => p.name === "Research refresh");
@@ -351,5 +355,88 @@ describe("model pipelines", () => {
     const ids = started.map((r) => r.entityId);
     expect(ids.filter((id) => id === stale.id).length).toBe(2);
     expect(ids.filter((id) => id === fresh.id).length).toBe(1);
+  });
+
+  test("fit runs after enrichment and again after research, each writing a readiness row per seeded service, the latest winning", async () => {
+    const slugs = (
+      await db.select({ slug: services.slug }).from(services).where(eq(services.active, true))
+    ).map((s) => s.slug);
+    const fitAnswers = (score: number) =>
+      Object.fromEntries(
+        slugs.map((slug) => [
+          `fit-${slug}`,
+          {
+            findings: finding(
+              "fit",
+              {
+                service: slug,
+                url: "https://acme.example",
+                rationale: [{ text: "Small team", citations: [] }],
+                disqualifiers: [],
+                score,
+              },
+              "https://acme.example",
+            ),
+          },
+        ]),
+      );
+    const company = await addCompany();
+    const base = answers();
+    const first = await drain(
+      { tools: base.tools, models: { ...base.models, ...fitAnswers(30) } },
+      [...TOOLS.map((t) => `tool:${t}`), READER],
+    );
+    expect(first.find((j) => j.nodeId === `fit-${slugs[0]}`)?.call.connectors).toContain(READER);
+    expect(await db.select().from(readiness)).toHaveLength(slugs.length);
+
+    clock = new Date(NOW.getTime() + 60_000);
+    const second = await drain({
+      tools: base.tools,
+      models: { ...base.models, ...fitAnswers(80) },
+    });
+    const refit = second.find((j) => j.nodeId === `fit-${slugs[0]}`)?.call.prompt;
+    expect(refit).toContain("fact.team_size");
+    expect(refit).toContain("research.brief");
+
+    const list = (await (await send("GET", "/pipelines")).json()) as { id: string; name: string }[];
+    const fitPipeline = list.find((p) => p.name === "Fit and readiness");
+    const fitRuns = await db
+      .select({ trigger: runs.trigger, state: runs.state })
+      .from(runs)
+      .where(eq(runs.pipelineId, fitPipeline?.id ?? ""));
+    const from = (name: string) => list.find((p) => p.name === name)?.id ?? null;
+    expect(
+      fitRuns
+        .map((r) => (r.trigger.kind === "subscribe" ? r.trigger.from.pipelineId : null))
+        .sort(),
+    ).toEqual([from("Enrich and facts"), from("Research and traits")].sort());
+    expect(fitRuns.every((r) => r.state === "done")).toBe(true);
+    expect(await db.select().from(readiness)).toHaveLength(2 * slugs.length);
+    const latest = await latestReadiness(db, [company.id]);
+    expect(latest.map((r) => [r.service.slug, r.score]).sort()).toEqual(
+      slugs.map((slug) => [slug, 80]).sort(),
+    );
+  });
+
+  test("a company of more than 200 people is disqualified for every service without a fit call", async () => {
+    const company = await addCompany();
+    const base = answers();
+    const models = {
+      ...base.models,
+      read_search: {
+        findings: finding("search_read.team_size", { count: 500 }, "https://news.example/acme"),
+      },
+    };
+    const reader = [...TOOLS.map((t) => `tool:${t}`), READER];
+    const first = await drain({ tools: base.tools, models }, reader);
+    expect(first.some((j) => j.nodeId.startsWith("fit-"))).toBe(true);
+
+    clock = new Date(NOW.getTime() + 60_000);
+    const second = await drain({ tools: base.tools, models });
+
+    expect(second.some((j) => j.nodeId.startsWith("fit-"))).toBe(false);
+    const latest = await latestReadiness(db, [company.id]);
+    expect(latest.length).toBeGreaterThan(0);
+    expect(latest.every((r) => r.disqualified && r.score === 0)).toBe(true);
   });
 });
