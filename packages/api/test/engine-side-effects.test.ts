@@ -7,6 +7,7 @@ import type { Db } from "../src/db/client";
 import { issues, jobs, runNodes, runs } from "../src/db/schema";
 import { startRun } from "../src/engine";
 import { issueRecorder } from "../src/issues/record";
+import { tick } from "../src/scheduler";
 import { createWorkerToken } from "../src/workers/tokens";
 import { insertCompany, insertPipeline, stepNode } from "./engine-fixtures";
 import { testApp, testDb, workerApi } from "./helpers";
@@ -24,6 +25,12 @@ let db: Db;
 let userId: string;
 let token: string;
 let t: Date;
+
+const LEASE_MS = 121_000;
+
+const later = (ms: number) => {
+  t = new Date(t.getTime() + ms);
+};
 
 beforeEach(async () => {
   t = new Date("2026-12-10T10:00:00Z");
@@ -133,5 +140,28 @@ describe("side-effect steps", () => {
     });
     expect(await runOf(runId)).toMatchObject({ state: "running", reason: null });
     expect(await jobIssues()).toEqual([]);
+  });
+
+  test("an expired side-effect lease fails with its outcome unknown and stops the run", async () => {
+    const runId = await startOn(oneStep);
+    const a = await claimOne(worker());
+    later(LEASE_MS);
+    const ticked = await tick(db, t);
+
+    const error = "outcome unknown: lease expired";
+    expect(ticked.expired).toMatchObject([{ id: a.id, failed: true, error }]);
+    expect(await runOf(runId)).toMatchObject({ state: "stopped", reason: `a: ${error}` });
+    expect(await nodesOf(runId)).toEqual([{ nodeId: "a", state: "failed", error }]);
+  });
+
+  test("an expired plain lease is requeued and the run keeps waiting", async () => {
+    const runId = await startOn(oneStep);
+    const a = await claimOne(worker([]));
+    later(LEASE_MS);
+    const ticked = await tick(db, t);
+
+    expect(ticked.expired).toMatchObject([{ id: a.id, failed: false, error: "lease expired" }]);
+    expect(await jobOf(a.id)).toMatchObject({ status: "queued", lastError: "lease expired" });
+    expect(await runOf(runId)).toMatchObject({ state: "running", reason: null });
   });
 });

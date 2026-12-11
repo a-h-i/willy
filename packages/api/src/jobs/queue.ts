@@ -569,7 +569,7 @@ export async function reapExpired(db: DbOrTx, opts: Ending = {}): Promise<EndedA
       .for("update", { skipLocked: true });
     const rows = await tx
       .update(jobs)
-      .set(endAttempt(LEASE_EXPIRED, now))
+      .set(endAttempt(LEASE_EXPIRED, now, { outcomeUnknown: true }))
       .where(
         and(inArray(jobs.id, expired), eq(jobs.status, "leased"), lte(jobs.leaseExpiresAt, now)),
       )
