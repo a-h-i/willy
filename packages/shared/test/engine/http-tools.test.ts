@@ -108,11 +108,11 @@ describe("renderHttpRequest", () => {
   const secret = (name: string) => (name === "LOOKUP_KEY" ? 'k"e\\y' : undefined);
 
   test("percent-encodes URL placeholders, renders headers as text and escapes the body", () => {
-    const input = { domain: "a b/c.com", note: 'say "hi"\t&more' };
+    const input = { domain: "a b?c.com", note: 'say "hi"\t&more' };
     const rendered = renderHttpRequest(tool, input, secret);
     expect(rendered.method).toBe("POST");
     expect(rendered.url).toBe(
-      "https://api.example.com/v1/companies/a%20b%2Fc.com?q=say%20%22hi%22%09%26more",
+      "https://api.example.com/v1/companies/a%20b%3Fc.com?q=say%20%22hi%22%09%26more",
     );
     expect(rendered.headers).toEqual({
       Authorization: 'Bearer k"e\\y',
@@ -120,7 +120,7 @@ describe("renderHttpRequest", () => {
       "content-type": "application/json",
     });
     expect(JSON.parse(rendered.body ?? "")).toEqual({
-      domain: "a b/c.com",
+      domain: "a b?c.com",
       note: 'say "hi"\t&more',
       nested: { key: 'k"e\\y' },
     });
@@ -147,5 +147,18 @@ describe("renderHttpRequest", () => {
     expect(() => renderHttpRequest(tool, { domain: "acme.com" }, () => undefined)).toThrow(
       "LOOKUP_KEY",
     );
+  });
+
+  test("refuses a path value that is . or .. or holds a slash, before or after decoding", () => {
+    for (const domain of [".", "..", "a/b", "%2E%2e", "a%2Fb"]) {
+      expect(() => renderHttpRequest(tool, { domain }, secret)).toThrow(
+        "input.domain cannot be a path segment",
+      );
+    }
+  });
+
+  test("lets a query value be .. or hold a slash", () => {
+    const rendered = renderHttpRequest(tool, { domain: "acme.com", note: "../a/b" }, secret);
+    expect(rendered.url).toBe("https://api.example.com/v1/companies/acme.com?q=..%2Fa%2Fb");
   });
 });

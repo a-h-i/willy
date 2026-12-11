@@ -158,6 +158,15 @@ export type SavedHttpTool = z.infer<typeof SavedHttpToolSchema>;
 export const HttpToolListSchema = z.object({ tools: z.array(SavedHttpToolSchema) });
 export type HttpToolList = z.infer<typeof HttpToolListSchema>;
 
+/** Whether a value, as sent and once decoded, stays one path segment: not `.` or `..` and no `/`. */
+const staysOneSegment = (text: string): boolean => {
+  let decoded = text;
+  try {
+    decoded = decodeURIComponent(text);
+  } catch {}
+  return ![text, decoded].some((t) => t === "." || t === ".." || t.includes("/"));
+};
+
 const partsOf = (template: string): Part[] => {
   const parsed = parseTemplate(template);
   if (!parsed.ok) throw new Error(parsed.error);
@@ -170,7 +179,7 @@ export function httpToolSecrets(tool: HttpTool): string[] {
   return [...new Set(templates.flatMap((t) => refs(partsOf(t), "secret")))];
 }
 
-/** The request a tool makes for `input`; throws naming a secret that is not set or a header that would hold a line break. */
+/** The request a tool makes for `input`; throws naming a secret that is not set, a header that would hold a line break or a path value that is not one segment. */
 export function renderHttpRequest(
   tool: HttpTool,
   input: JsonValue,
@@ -206,5 +215,19 @@ export function renderHttpRequest(
   const body =
     tool.body === null ? null : render(tool.body, (text) => JSON.stringify(text).slice(1, -1));
   if (body !== null) headers["content-type"] = "application/json";
-  return { method: tool.method, url: render(tool.url, encodeURIComponent), headers, body };
+  let inPath = true;
+  const url = partsOf(tool.url)
+    .map((p) => {
+      if (typeof p === "string") {
+        if (/[?#]/.test(p)) inPath = false;
+        return p;
+      }
+      const text = textOf(p);
+      if (inPath && !staysOneSegment(text)) {
+        throw new Error(`input.${p.name} cannot be a path segment`);
+      }
+      return encodeURIComponent(text);
+    })
+    .join("");
+  return { method: tool.method, url, headers, body };
 }
