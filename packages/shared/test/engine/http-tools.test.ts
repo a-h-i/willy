@@ -3,6 +3,7 @@ import {
   type HttpTool,
   HttpToolSchema,
   httpToolSecrets,
+  type JsonValue,
   renderHttpRequest,
 } from "@willy/shared/engine";
 
@@ -158,7 +159,7 @@ describe("renderHttpRequest", () => {
   });
 
   test("refuses an empty or missing path value", () => {
-    for (const input of [{ domain: "" }, {}, { domain: null }]) {
+    for (const input of [{ domain: "" }, {}, { domain: null }] as JsonValue[]) {
       expect(() => renderHttpRequest(tool, input, secret)).toThrow(
         "tool http.lookup: input.domain cannot be an empty path segment",
       );
