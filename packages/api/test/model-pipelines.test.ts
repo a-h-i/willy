@@ -1,0 +1,320 @@
+import { beforeEach, describe, expect, test } from "bun:test";
+import type { ContactsView } from "@willy/shared";
+import { eq } from "drizzle-orm";
+import type { Db } from "../src/db/client";
+import { companies, evidence, runs, services, sources } from "../src/db/schema";
+import { seedPipelines } from "../src/engine/seed";
+import { PIPELINE_SEEDS, researchSeed } from "../src/pipelines/seeds";
+import { seedServices } from "../src/services/seed";
+import { seedSources } from "../src/sources/seed";
+import { createWorkerToken } from "../src/workers/tokens";
+import { findingResult } from "./engine-fixtures";
+import { testApp, workerApi } from "./helpers";
+
+type App = Awaited<ReturnType<typeof testApp>>["app"];
+type Answer = ReturnType<typeof findingResult>;
+
+const READER = "llm:ollama:qwen3:32b";
+const SEARCHER = "llm:anthropic:claude-sonnet-5-5:search";
+const TOOLS = [
+  "enrich.dns",
+  "enrich.http",
+  "enrich.pages",
+  "enrich.subdomains",
+  "enrich.jobs",
+  "enrich.status",
+  "facts.wikidata",
+  "enrich.github",
+  "posts.feeds",
+  "posts.hn",
+  "web.search",
+  "site.pages",
+];
+const ACME = "https://acme.example/";
+
+let app: App;
+let db: Db;
+let token: string;
+let manualId: string;
+const NOW = new Date("2026-12-01T10:00:00.000Z");
+
+async function seed(db: Db) {
+  await seedServices(db);
+  await seedSources(db);
+  const active = await db
+    .select({ name: services.name, pitch: services.pitch })
+    .from(services)
+    .where(eq(services.active, true));
+  await seedPipelines(db, [...PIPELINE_SEEDS, researchSeed(active)]);
+}
+
+beforeEach(async () => {
+  ({ app, db } = await testApp({ now: () => NOW }));
+  await seed(db);
+  const [manual] = await db.select().from(sources).where(eq(sources.kind, "manual"));
+  if (!manual) throw new Error("no Manual source");
+  manualId = manual.id;
+  token = (await createWorkerToken(db, "w")).token;
+});
+
+const send = (method: string, path: string, body?: unknown) =>
+  app.request(path, {
+    method,
+    headers: { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+
+interface Job {
+  nodeId: string;
+  call: {
+    kind: string;
+    tool?: string;
+    input?: unknown;
+    prompt?: string;
+    system?: string;
+    connectors?: string[];
+    findingMap?: { kind: string; fromPrompt?: boolean }[];
+  };
+}
+
+/** Claims and completes every queued job: a tool with `tools[tool]`, a model call with `models[node id]`; nothing found when absent. */
+async function drain(
+  answers: { tools?: Record<string, Answer>; models?: Record<string, Answer> } = {},
+  capabilities: string[] = [...TOOLS.map((t) => `tool:${t}`), READER, SEARCHER],
+) {
+  const api = workerApi(app, token, { capabilities: capabilities as never });
+  const done: Job[] = [];
+  for (;;) {
+    const jobs = (await (await api.claim(20)).json()) as {
+      id: string;
+      leaseToken: string;
+      payload: Job;
+    }[];
+    if (jobs.length === 0) return done;
+    for (const job of jobs) {
+      const { call, nodeId } = job.payload;
+      done.push({ call, nodeId });
+      const answer =
+        (call.kind === "tool" ? answers.tools?.[call.tool ?? ""] : answers.models?.[nodeId]) ??
+        ({ findings: [] } as Answer);
+      expect((await api.complete(job.id, job.leaseToken, answer)).status).toBe(204);
+    }
+  }
+}
+
+const addCompany = async (domain = "acme.example") => {
+  const res = await send("POST", `/sources/${manualId}/companies`, { domain });
+  expect(res.status).toBe(201);
+  const [company] = await db.select().from(companies).where(eq(companies.domain, domain));
+  if (!company) throw new Error("no company");
+  return company;
+};
+
+const finding = (kind: string, value: unknown, url = ACME) =>
+  findingResult(kind, value, url).findings;
+
+const viewOf = async (companyId: string) =>
+  (
+    (await (await send("GET", `/entities/company/${companyId}/view`)).json()) as {
+      findings: Record<string, { value: unknown; source: { url: string } }>;
+    }
+  ).findings;
+
+const SEARCH_DOC = "Acme employs 42 people across Europe.";
+const PAGE_TEXT = "Ada Lovelace founded Acme and leads the team.";
+
+const answers = () => ({
+  tools: {
+    "enrich.http": findingResult("site.final_url", ACME),
+    "enrich.pages": findingResult("site.links", { careers: [], github: [], status: [] }),
+    "web.search": {
+      findings: finding("search.results", {
+        query: "q",
+        provider: "tavily",
+        items: [
+          { url: "https://news.example/acme", title: "Acme", snippet: "s", text: SEARCH_DOC },
+        ],
+      }),
+    },
+    "site.pages": {
+      findings: finding("site.pages", {
+        items: [{ kind: "team", url: `${ACME}team`, title: null, text: PAGE_TEXT }],
+      }),
+    },
+  },
+  models: {
+    read_search: {
+      findings: finding("search_read.team_size", { count: 42 }, "https://news.example/acme"),
+    },
+    read_pages: {
+      findings: finding(
+        "pages_read.leaders",
+        { items: [{ name: "Ada Lovelace", role: "founder" }] },
+        `${ACME}team`,
+      ),
+    },
+    research: {
+      findings: finding(
+        "research.brief",
+        {
+          markdown: "## Company\nAcme.",
+          sources: [{ n: 1, url: "https://news.example/acme", title: "Acme", quote: SEARCH_DOC }],
+        },
+        "https://news.example/acme",
+      ),
+    },
+    traits: {
+      findings: finding(
+        "research.traits",
+        {
+          items: [
+            {
+              trait: "stage",
+              value: "seed",
+              reason: "Raised a seed.",
+              url: "https://news.example/acme",
+            },
+          ],
+        },
+        "https://news.example/acme",
+      ),
+    },
+  },
+});
+
+describe("model pipelines", () => {
+  test("the four pipelines exist once, their crons are off, and a second seeding changes nothing", async () => {
+    const list = async () =>
+      (await (await send("GET", "/pipelines")).json()) as { id: string; name: string }[];
+    const before = await list();
+    expect(before).toHaveLength(16);
+    expect(before.map((p) => p.name)).toEqual(
+      expect.arrayContaining([
+        "Facts from search and pages",
+        "Contacts from leaders",
+        "Research refresh",
+        "Research and traits",
+      ]),
+    );
+    const refresh = before.find((p) => p.name === "Research refresh");
+    const detail = (await (await send("GET", `/pipelines/${refresh?.id}`)).json()) as {
+      doc: { nodes: { type: string; config: { enabled?: boolean } }[] };
+    };
+    expect(detail.doc.nodes.find((n) => n.type === "cron")?.config.enabled).toBe(false);
+    await seed(db);
+    expect((await list()).map((p) => p.id).sort()).toEqual(before.map((p) => p.id).sort());
+  });
+
+  test("a company's search and pages reach the readers, whose findings fill the view and the contacts", async () => {
+    const company = await addCompany();
+    const done = await drain(answers());
+
+    const search = done.find((j) => j.nodeId === "read_search");
+    const pages = done.find((j) => j.nodeId === "read_pages");
+    expect(search?.call.prompt).toContain(`<document url="https://news.example/acme">`);
+    expect(search?.call.prompt).toContain(SEARCH_DOC);
+    expect(pages?.call.prompt).toContain(`<document url="${ACME}team">`);
+    expect(pages?.call.prompt).toContain(PAGE_TEXT);
+    expect(search?.call.prompt).toContain("Company: acme.example");
+    for (const job of [search, pages]) {
+      expect(job?.call.connectors).toContain(READER);
+      expect(job?.call.findingMap?.length).toBe(5);
+      expect(job?.call.findingMap?.every((m) => m.fromPrompt === true)).toBe(true);
+    }
+    expect(done.find((j) => j.call.tool === "web.search")?.call.input).toEqual({
+      query: '"acme.example" acme.example company employees headquarters founded',
+      maxResults: 5,
+      excludeDomains: ["acme.example"],
+    });
+    expect(done.find((j) => j.call.tool === "site.pages")?.call.input).toEqual({
+      domain: "acme.example",
+      baseUrl: ACME,
+    });
+
+    const view = await viewOf(company.id);
+    expect(view["fact.team_size"]?.value).toEqual({ count: 42 });
+    const contacts = (await (
+      await send("GET", `/leads/${company.id}/contacts`)
+    ).json()) as ContactsView;
+    expect(
+      contacts.contacts.map((c) => [c.name, c.urls.map((u) => u.sources.map((s) => s.label))]),
+    ).toEqual([["Ada Lovelace", [["leader fact"]]]]);
+  });
+
+  test("a company without search results or readable pages gets no reader job", async () => {
+    await addCompany();
+    const done = await drain({
+      tools: {
+        "enrich.http": findingResult("site.final_url", ACME),
+        "enrich.pages": findingResult("site.links", { careers: [], github: [], status: [] }),
+      },
+    });
+    expect(done.some((j) => j.nodeId === "read_search" || j.nodeId === "read_pages")).toBe(false);
+  });
+
+  test("research writes the brief, traits read it from the run, and both reach the view", async () => {
+    const company = await addCompany();
+    const done = await drain(answers());
+
+    const research = done.find((j) => j.nodeId === "research");
+    const traits = done.find((j) => j.nodeId === "traits");
+    expect(research?.call.connectors).toEqual([SEARCHER, "llm:deepseek:deepseek-flash:search"]);
+    expect(research?.call.system).toContain("## Buyer situation: Production readiness review");
+    expect(research?.call.system).toContain("## Buyer situation: Data sovereignty");
+    expect(research?.call.prompt).toContain("Name: acme.example");
+    expect(traits?.call.prompt).toContain("## Company\nAcme.");
+    expect(traits?.call.prompt).toContain(`1. https://news.example/acme | Acme | ${SEARCH_DOC}`);
+    expect(traits?.call.findingMap?.[0]?.fromPrompt).toBe(true);
+
+    const view = await viewOf(company.id);
+    expect(view["research.brief"]?.source.url).toBe("https://news.example/acme");
+    expect(view["research.brief"]?.value).toMatchObject({ markdown: "## Company\nAcme." });
+    expect(view["research.traits"]?.value).toMatchObject({ items: [{ trait: "stage" }] });
+  });
+
+  test("without a worker offering a searching model the research run waits, naming the models", async () => {
+    const company = await addCompany();
+    await drain(answers(), [...TOOLS.map((t) => `tool:${t}`), READER]);
+    const res = await send("GET", `/entities/company/${company.id}/runs`);
+    const list = (await res.json()) as {
+      pipelineName?: string;
+      state: string;
+      nodes: { nodeId: string; waitReason: string | null }[];
+    }[];
+    const waiting = list.find((r) => r.nodes.some((n) => n.nodeId === "research"));
+    expect(waiting?.state).toBe("waiting");
+    expect(waiting?.nodes.find((n) => n.nodeId === "research")?.waitReason).toContain(SEARCHER);
+  });
+
+  test("a click run of Research refresh researches a company whose brief is old and not a fresh one", async () => {
+    const stale = await addCompany("old.example");
+    const fresh = await addCompany("new.example");
+    await drain();
+    for (const [company, seenAt] of [
+      [stale, new Date("2026-10-01T00:00:00Z")],
+      [fresh, new Date("2026-11-25T00:00:00Z")],
+    ] as const) {
+      await db.insert(evidence).values({
+        entityType: "company",
+        entityId: company.id,
+        kind: "research.brief",
+        value: { markdown: "x", sources: [] } as never,
+        sourceUrl: ACME,
+        seenAt,
+        sourceKind: "step",
+      });
+    }
+    const list = (await (await send("GET", "/pipelines")).json()) as { id: string; name: string }[];
+    const refresh = list.find((p) => p.name === "Research refresh");
+    expect((await send("POST", `/pipelines/${refresh?.id}/runs`, {})).status).toBe(201);
+
+    const research = list.find((p) => p.name === "Research and traits");
+    const started = await db
+      .select({ entityId: runs.entityId })
+      .from(runs)
+      .where(eq(runs.pipelineId, research?.id ?? ""));
+    const ids = started.map((r) => r.entityId);
+    expect(ids.filter((id) => id === stale.id).length).toBe(2);
+    expect(ids.filter((id) => id === fresh.id).length).toBe(1);
+  });
+});

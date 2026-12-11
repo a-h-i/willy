@@ -96,13 +96,13 @@ const addCompany = async (domain = "acme.example") => {
 const toolsOf = (claimed: Claimed[]) => claimed.map((c) => c.tool).sort();
 
 describe("default pipelines", () => {
-  test("the twelve pipelines exist once and a second seeding changes nothing", async () => {
+  test("the fifteen pipelines exist once and a second seeding changes nothing", async () => {
     const names = async () =>
       ((await (await send("GET", "/pipelines")).json()) as { name: string }[])
         .map((p) => p.name)
         .sort();
     const before = await names();
-    expect(before).toHaveLength(12);
+    expect(before).toHaveLength(15);
     expect(before).toEqual(expect.arrayContaining(["Enrich and facts", "GitHub", "Posts"]));
     await seedPipelines(db, PIPELINE_SEEDS);
     expect(await names()).toEqual(before);
@@ -256,7 +256,7 @@ describe("default pipelines", () => {
     const names = ((await (await send("GET", "/pipelines")).json()) as { name: string }[]).map(
       (p) => p.name,
     );
-    expect(names).toHaveLength(9);
+    expect(names).toHaveLength(10);
     expect(names).not.toContain("Enrich and facts");
     expect(names).not.toContain("GitHub");
     expect(names).not.toContain("Posts");
@@ -265,6 +265,8 @@ describe("default pipelines", () => {
       ["pipeline seed refused", "enrich"],
       ["pipeline seed waits for another", "github"],
       ["pipeline seed waits for another", "posts"],
+      ["pipeline seed waits for another", "facts-read"],
+      ["pipeline seed waits for another", "leader-contacts"],
     ]);
   });
 });
