@@ -212,7 +212,8 @@ export async function runHarness(opts: HarnessOptions): Promise<"stopped" | Fata
       const { job } = t;
       try {
         const ran = await executeJob(t, { env, cooldowns, log });
-        const outcome: Outcome = cutOff ? { ok: false, released: STOP_RELEASE_REASON } : ran;
+        const outcome: Outcome =
+          cutOff && !ran.ok ? { ok: false, released: STOP_RELEASE_REASON } : ran;
         t.settled = true;
         if (fatal) {
           log.debug({ jobId: job.id }, "job dropped; worker stopping");
@@ -370,7 +371,7 @@ export async function runHarness(opts: HarnessOptions): Promise<"stopped" | Fata
         ]);
         if (grace === "cut") {
           cutOff = true;
-          log.info({ running: tracked.size }, "stop grace over; releasing running jobs");
+          log.info({ running: tracked.size }, "stop grace over; aborting running jobs");
           for (const t of tracked.values()) t.abort.abort();
           await drained;
         }

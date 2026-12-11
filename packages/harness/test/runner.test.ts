@@ -331,6 +331,20 @@ describe("harness runtime", () => {
     expect(job).toMatchObject({ status: "failed", attempts: 1 });
   });
 
+  test("a throwing side-effect tool fails its job for good with attempts left", async () => {
+    await enqueueStep("t");
+    const throwing = tool("t", async () => {
+      throw new Error("boom");
+    });
+    const w = start({
+      tools: [{ ...throwing, declaration: { ...throwing.declaration, sideEffect: true } }],
+    });
+    const [job] = await until((js) => js.some((j) => j.lastError === "boom"));
+    w.stop();
+    await w.done;
+    expect(job).toMatchObject({ status: "failed", attempts: 1 });
+  });
+
   test("the harness identifies with protocol 3, its tool declarations and its models", async () => {
     await enqueue(db, "ping", { message: "p" });
     const api = recording();
@@ -618,13 +632,13 @@ describe("harness runtime", () => {
     const w = start({
       stopGraceMs: 500,
       tools: [
-        tool(
-          "t",
-          untilAborted(
+        tool("t", async (input, ctx) => {
+          await untilAborted(
             () => (aborted = true),
             async () => started.open(),
-          ),
-        ),
+          )(input, ctx);
+          throw new Error("aborted");
+        }),
       ],
     });
     await started.opened;
@@ -638,6 +652,28 @@ describe("harness runtime", () => {
       job: "queued",
       ended: ["closed"],
     });
+  });
+
+  test("a job whose tool returns after the grace period reports its result", async () => {
+    await reserve({ heartbeatSeconds: 1, leaseSeconds: 3 });
+    await enqueueStep("t");
+    const started = gate();
+    const w = start({
+      stopGraceMs: 500,
+      tools: [
+        tool(
+          "t",
+          untilAborted(
+            () => {},
+            async () => started.open(),
+          ),
+        ),
+      ],
+    });
+    await started.opened;
+    w.stop();
+    expect(await Promise.race([w.done, Bun.sleep(4000).then(() => "timed out")])).toBe("stopped");
+    expect((await listJobs())[0]).toMatchObject({ status: "done", attempts: 1 });
   });
 
   test("a stop while the API is unreachable still ends as stopped", async () => {
