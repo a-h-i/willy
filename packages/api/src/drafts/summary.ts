@@ -7,7 +7,6 @@ export interface SlotSummary {
   missing: number;
   outdated: number;
   current: number;
-  noLongerSuggested: number;
   lastSaved: { by: string; via: string; at: string } | null;
 }
 
@@ -17,10 +16,7 @@ export async function slotSummaries(
   companyIds: string[],
 ): Promise<Map<string, SlotSummary>> {
   const out = new Map<string, SlotSummary>(
-    companyIds.map((id) => [
-      id,
-      { missing: 0, outdated: 0, current: 0, noLongerSuggested: 0, lastSaved: null },
-    ]),
+    companyIds.map((id) => [id, { missing: 0, outdated: 0, current: 0, lastSaved: null }]),
   );
   if (companyIds.length === 0) return out;
   const currents = await db

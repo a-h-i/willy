@@ -65,15 +65,7 @@ type Slot = {
 type Bundle = {
   company: { id: string; name: string; domain: string; status: string };
   contacts: { id: string; name: string }[];
-  slots: {
-    suggested: Slot[];
-    noLongerSuggested: {
-      service: ServiceRef;
-      roleKind: string;
-      draftId: string;
-      preview: string;
-    }[];
-  };
+  slots: Slot[];
   truncated: Truncation[];
 };
 
@@ -115,7 +107,7 @@ describe("get_lead_context", () => {
       status: "ready",
     });
     expect(b.contacts).toHaveLength(4);
-    expect(b.slots.suggested.map((s) => `${s.service.slug}/${s.roleKind}`)).toEqual([
+    expect(b.slots.map((s) => `${s.service.slug}/${s.roleKind}`)).toEqual([
       "ord-3/technical",
       "ord-3/founder",
       "ord-2/technical",
@@ -123,9 +115,8 @@ describe("get_lead_context", () => {
       "ord-1/technical",
       "ord-1/founder",
     ]);
-    expect(b.slots.suggested[0]).toMatchObject({ state: "current", outdated: [] });
-    expect(b.slots.suggested[0]?.addressee?.name).toBe("Person 01");
-    expect(b.slots.noLongerSuggested).toEqual([]);
+    expect(b.slots[0]).toMatchObject({ state: "current", outdated: [] });
+    expect(b.slots[0]?.addressee?.name).toBe("Person 01");
     expect(b.truncated).toEqual([]);
   });
 
@@ -212,18 +203,18 @@ describe("get_lead_context", () => {
     const result = await context({ leadIds: [lead.domain] });
 
     const [b] = bundles(result.body);
-    const suggested = b?.slots.suggested ?? [];
-    expect(suggested).toHaveLength(8);
-    for (const slot of suggested.slice(0, 6)) {
+    const listed = b?.slots ?? [];
+    expect(listed).toHaveLength(8);
+    for (const slot of listed.slice(0, 6)) {
       expect(slot.channels).toBeDefined();
       expect(slot.preview).toBeUndefined();
     }
-    for (const slot of suggested.slice(6)) {
+    for (const slot of listed.slice(6)) {
       expect(slot.channels).toBeUndefined();
       expect(slot.draftId).toEqual(expect.any(String));
       expect(slot.preview?.length).toBe(200);
     }
-    expect(suggested[6]?.preview).toStartWith("ord-1 technical: a short subject");
+    expect(listed[6]?.preview).toStartWith("ord-1 technical: a short subject");
     expect(b?.truncated).toContainEqual({
       what: "draft channels",
       shown: 6,
@@ -240,10 +231,10 @@ describe("get_lead_context", () => {
 
     const result = await context({ leadIds: [lead.domain] });
 
-    const suggested = bundles(result.body)[0]?.slots.suggested ?? [];
-    expect(suggested.slice(0, 2).map((s) => s.channels !== undefined)).toEqual([true, true]);
-    expect(suggested.slice(0, 2).map((s) => s.emailWords)).toEqual([2, 4]);
-    const last = suggested.at(-1);
+    const listed = bundles(result.body)[0]?.slots ?? [];
+    expect(listed.slice(0, 2).map((s) => s.channels !== undefined)).toEqual([true, true]);
+    expect(listed.slice(0, 2).map((s) => s.emailWords)).toEqual([2, 4]);
+    const last = listed.at(-1);
     expect(last?.preview).toBeDefined();
     expect(last?.emailWords).toBe(textOf("ord-1 founder body. ", 2_000).trim().split(/\s+/).length);
   });
@@ -256,9 +247,9 @@ describe("get_lead_context", () => {
 
     expect(found).toHaveLength(3);
     for (const b of found) {
-      const suggested = b.slots.suggested;
-      expect(suggested.slice(0, 2).every((s) => s.channels !== undefined)).toBe(true);
-      expect(suggested.slice(2).every((s) => s.channels === undefined && s.draftId)).toBe(true);
+      const listed = b.slots;
+      expect(listed.slice(0, 2).every((s) => s.channels !== undefined)).toBe(true);
+      expect(listed.slice(2).every((s) => s.channels === undefined && s.draftId)).toBe(true);
       expect(b.truncated).toContainEqual({
         what: "draft channels",
         shown: 2,
@@ -276,8 +267,7 @@ describe("get_lead_context", () => {
     expect(result.isError).toBe(false);
     expectWithinBudget(result);
     const [b] = bundles(result.body);
-    expect(b?.slots.suggested).toHaveLength(51);
-    expect(b?.slots.noLongerSuggested).toHaveLength(0);
+    expect(b?.slots).toHaveLength(51);
     expect(b?.contacts).toHaveLength(15);
     expect(result.body.truncated).toBeUndefined();
     expect(b?.truncated).toEqual([
@@ -302,19 +292,15 @@ describe("get_lead_context", () => {
 
     expectWithinBudget(result);
     const cuts = result.body.truncated as Truncation[];
-    expect(cuts.map((t) => t.what)).toEqual([
-      "draft previews",
-      "draft channels",
-      "suggested slots",
-    ]);
+    expect(cuts.map((t) => t.what)).toEqual(["draft previews", "draft channels", "slots"]);
     const each = (...fields: string[]) => leads.map((l) => pointer(l.companyId, ...fields));
     expect(cuts[0]).toEqual({ what: "draft previews", shown: 0, total: 147, rest: each("drafts") });
     expect(cuts[1]).toEqual({ what: "draft channels", shown: 0, total: 153, rest: each("drafts") });
-    expect(cuts[2]).toMatchObject({ what: "suggested slots", total: 153 });
+    expect(cuts[2]).toMatchObject({ what: "slots", total: 153 });
     for (const call of cuts[2]?.rest ?? []) expect(call.args.fields).toEqual(["slots", "drafts"]);
     for (const b of bundles(result.body)) {
       expect(b.contacts).toHaveLength(15);
-      expect(b.slots.suggested.length).toBeGreaterThanOrEqual(6);
+      expect(b.slots.length).toBeGreaterThanOrEqual(6);
     }
   });
 
@@ -343,8 +329,8 @@ describe("get_lead_context", () => {
     for (const cut of cuts) {
       for (const b of found) expect(b.truncated.filter((t) => t.what === cut.what)).toEqual([]);
     }
-    const slots = cuts.find((t) => t.what === "suggested slots");
-    expect(slots?.shown).toBe(found.reduce((n, b) => n + b.slots.suggested.length, 0));
+    const slots = cuts.find((t) => t.what === "slots");
+    expect(slots?.shown).toBe(found.reduce((n, b) => n + b.slots.length, 0));
   });
 
   test("three ordinary leads in one call stay within 40 000 characters", async () => {
@@ -372,7 +358,7 @@ describe("get_lead_context", () => {
 
     expectWithinBudget(result);
     const [b] = bundles(result.body);
-    expect(b?.slots.suggested).toHaveLength(57);
+    expect(b?.slots).toHaveLength(57);
     expect(result.body.truncated).toBeUndefined();
     expect(b?.truncated).toContainEqual({
       what: "draft channels",
@@ -393,7 +379,7 @@ describe("get_lead_context", () => {
     expect(cuts).toEqual(["draft channels"]);
     const [b] = bundles(result.body);
     expect(b?.contacts).toHaveLength(4);
-    const [first, ...others] = b?.slots.suggested ?? [];
+    const [first, ...others] = b?.slots ?? [];
     expect(first?.channels).toBeUndefined();
     expect(first?.preview).toStartWith("Hi · Huge. Huge.");
     expect(others.every((slot) => slot.channels !== undefined)).toBe(true);

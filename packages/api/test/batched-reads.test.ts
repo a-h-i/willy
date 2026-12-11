@@ -125,14 +125,10 @@ describe("batched Lead page reads", () => {
     }
 
     const slot = (id: string) =>
-      slotsBy
-        .get(id)
-        ?.suggested.find((v) => v.service.slug === "ord-2" && v.roleKind === "founder");
+      slotsBy.get(id)?.find((v) => v.service.slug === "ord-2" && v.roleKind === "founder");
     expect([first, second, third].map((id) => slot(id)?.versions)).toEqual([1, 1, 2]);
     const outdated = (id: string) =>
-      [...(slotsBy.get(id)?.suggested ?? []), ...(slotsBy.get(id)?.noLongerSuggested ?? [])]
-        .filter((v) => v.service.slug === "ord-1")
-        .flatMap((v) => v.outdated);
+      (slotsBy.get(id) ?? []).filter((v) => v.service.slug === "ord-1").flatMap((v) => v.outdated);
     expect([first, second, third].map(outdated)).toEqual([["contact_hidden"], [], []]);
     const badged = (id: string) =>
       contactsBy

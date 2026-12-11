@@ -23,9 +23,8 @@ import type { BudgetCut, OverBudget, ToolCall, Truncation } from "./results";
 
 const CONTACTS_SHOWN = 15;
 const PREVIEW_CHARS = 200;
-const OLD_PREVIEW_CHARS = 100;
 
-/** The suggested slots of each lead kept in full by the budget's slot cut. */
+/** The slots of each lead kept in full by the budget's slot cut. */
 const SLOTS_KEPT = 6;
 
 /** The fields get_full returns, each a key of the bundle or a list it cuts. */
@@ -78,15 +77,7 @@ export interface BundleSlot {
 export interface LeadBundle {
   company: { id: string; name: string; domain: string; status: LeadStatus };
   contacts: BundleContact[];
-  slots: {
-    suggested: BundleSlot[];
-    noLongerSuggested: {
-      service: { slug: string; name: string };
-      roleKind: ContactRole;
-      draftId: string;
-      preview: string;
-    }[];
-  };
+  slots: BundleSlot[];
   truncated: Truncation[];
 }
 
@@ -101,7 +92,7 @@ export function draftPreview(channels: DraftChannels, max: number): string {
   return truncate(parts.join(" · ").replace(/\s+/g, " ").trim(), max);
 }
 
-/** How many suggested slots of each lead carry their full channels. */
+/** How many slots of each lead carry their full channels. */
 const channelSlots = (leads: number) => (leads === 1 ? 6 : 2);
 
 const contactOf = (c: ContactView): BundleContact => ({
@@ -161,12 +152,9 @@ const versionOf = (view: DraftView) => ({
   channels: view.channels,
 });
 
-/** Every drafted slot of the lead, suggested ones first, each with all its versions newest first. */
+/** Every drafted slot of the lead, each with all its versions newest first. */
 const draftsOf = (slots: LeadSlots, older: DraftView[]) =>
-  [
-    ...slots.suggested.map((slot) => ({ slot, suggested: true })),
-    ...slots.noLongerSuggested.map((slot) => ({ slot, suggested: false })),
-  ].flatMap(({ slot, suggested }) => {
+  slots.flatMap((slot) => {
     const current = slot.current;
     if (!current) return [];
     const earlier = older.filter(
@@ -177,7 +165,6 @@ const draftsOf = (slots: LeadSlots, older: DraftView[]) =>
       {
         service: service(slot.service),
         roleKind: slot.roleKind,
-        suggested,
         versions: [current, ...earlier].map(versionOf),
       },
     ];
@@ -190,20 +177,7 @@ function fullField(reads: LeadReads, field: FullField): unknown {
     case "contacts":
       return reads.contacts.map(contactOf);
     case "slots":
-      return {
-        suggested: slots.suggested.map((slot) => slotOf(slot, null)),
-        noLongerSuggested: slots.noLongerSuggested.flatMap((slot) =>
-          slot.current
-            ? [
-                {
-                  service: service(slot.service),
-                  roleKind: slot.roleKind,
-                  draftId: slot.current.id,
-                },
-              ]
-            : [],
-        ),
-      };
+      return slots.map((slot) => slotOf(slot, null));
     case "drafts":
       return draftsOf(slots, reads.older);
   }
@@ -324,10 +298,10 @@ export async function leadBundles(
       return list.slice(0, max);
     };
     const contacts = cap("contacts", people.contacts.map(contactOf), CONTACTS_SHOWN);
-    const suggested = slots.suggested.map((slot, n) =>
+    const bundleSlots = slots.map((slot, n) =>
       slotOf(slot, n < withChannels ? "channels" : "preview"),
     );
-    const drafted = suggested.filter((s) => s.draftId !== null);
+    const drafted = bundleSlots.filter((s) => s.draftId !== null);
     const carried = drafted.filter((s) => s.channels !== undefined).length;
     if (carried < drafted.length) cut("draft channels", carried, drafted.length, ["drafts"]);
     return [
@@ -339,21 +313,7 @@ export async function leadBundles(
           status: lead.status,
         },
         contacts,
-        slots: {
-          suggested,
-          noLongerSuggested: slots.noLongerSuggested.flatMap((slot) =>
-            slot.current
-              ? [
-                  {
-                    service: service(slot.service),
-                    roleKind: slot.roleKind,
-                    draftId: slot.current.id,
-                    preview: draftPreview(slot.current.channels, OLD_PREVIEW_CHARS),
-                  },
-                ]
-              : [],
-          ),
-        },
+        slots: bundleSlots,
         truncated,
       },
     ];
@@ -398,17 +358,17 @@ const dropOwn = (bundles: LeadBundle[], what: string) => {
   return had.map((b) => b.company.id);
 };
 
-/** The budget's cuts for a get_lead_context result, in order: suggested slots' previews, full draft channels to previews (largest first), suggested slots past the first six of a lead, contacts from the end, then whole leads from the end. Each names the get_full calls that return what it cut. */
+/** The budget's cuts for a get_lead_context result, in order: slots' previews, full draft channels to previews (largest first), slots past the first six of a lead, contacts from the end, then whole leads from the end. Each names the get_full calls that return what it cut. */
 export function bundleCuts(result: ContextResult, sizes: LeadSizes): BudgetCut<ContextResult>[] {
   const initial = bundlesIn(result);
   const before = (b: LeadBundle, what: string, shown: number) =>
     b.truncated.find((t) => t.what === what)?.total ?? shown;
   const contactTotal = sum(initial, (b) => before(b, "contacts", b.contacts.length));
-  const withPreview = (b: LeadBundle) => b.slots.suggested.filter((s) => s.preview !== undefined);
+  const withPreview = (b: LeadBundle) => b.slots.filter((s) => s.preview !== undefined);
   const previewTotal = sum(initial, (b) => withPreview(b).length);
-  const withChannels = (b: LeadBundle) => b.slots.suggested.filter((s) => s.channels !== undefined);
-  const draftedTotal = sum(initial, (b) => b.slots.suggested.filter((s) => s.draftId).length);
-  const slotTotal = sum(initial, (b) => b.slots.suggested.length);
+  const withChannels = (b: LeadBundle) => b.slots.filter((s) => s.channels !== undefined);
+  const draftedTotal = sum(initial, (b) => b.slots.filter((s) => s.draftId).length);
+  const slotTotal = sum(initial, (b) => b.slots.length);
   const removed: string[] = [];
   let removedChars = 0;
 
@@ -457,15 +417,15 @@ export function bundleCuts(result: ContextResult, sizes: LeadSizes): BudgetCut<C
   const slots: BudgetCut<ContextResult> = (r) => {
     const bundles = bundlesIn(r);
     const cuttable = (s: BundleSlot, at: number) => at >= SLOTS_KEPT && s.draftId !== null;
-    const bundle = bundles.findLast((b) => b.slots.suggested.some(cuttable));
+    const bundle = bundles.findLast((b) => b.slots.some(cuttable));
     if (!bundle) return null;
-    bundle.slots.suggested.splice(bundle.slots.suggested.findLastIndex(cuttable), 1);
+    bundle.slots.splice(bundle.slots.findLastIndex(cuttable), 1);
     dropOwn(bundles, "draft channels");
     return {
-      what: "suggested slots",
-      shown: sum(bundles, (b) => b.slots.suggested.length),
+      what: "slots",
+      shown: sum(bundles, (b) => b.slots.length),
       total: slotTotal,
-      rest: restFor("suggested slots", [bundle.company.id], ["slots", "drafts"]),
+      rest: restFor("slots", [bundle.company.id], ["slots", "drafts"]),
     };
   };
   const contacts: BudgetCut<ContextResult> = (r) => {

@@ -103,8 +103,5 @@ export const SlotViewSchema = z.object({
 });
 export type SlotView = z.infer<typeof SlotViewSchema>;
 
-export const LeadSlotsSchema = z.object({
-  suggested: z.array(SlotViewSchema),
-  noLongerSuggested: z.array(SlotViewSchema),
-});
+export const LeadSlotsSchema = z.array(SlotViewSchema);
 export type LeadSlots = z.infer<typeof LeadSlotsSchema>;

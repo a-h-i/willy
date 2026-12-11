@@ -606,7 +606,7 @@ describe("save_drafts after the assistant's own contact changes", () => {
       items: [draftItem("acme.example", adaId, email("Hi", "Body"))],
     });
     const context = await call("get_lead_context", { leadIds: ["acme.example"] });
-    const slots = (context.body.leads as { slots: { suggested: Item[] } }[])[0]?.slots.suggested;
+    const slots = (context.body.leads as { slots: Item[] }[])[0]?.slots;
     expect(slots?.[0]).toMatchObject({
       roleKind: "technical",
       addressee: { id: adaId, name: "Ada Cto" },

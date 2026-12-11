@@ -30,7 +30,7 @@ test.skipIf(!process.env.WILLY_VOLUME_TEST)(
     expect(snapshot.leads).toHaveLength(LEADS);
     const first = snapshot.leads[0];
     expect(first?.contacts.contacts).toHaveLength(4);
-    expect(first?.slots.suggested.filter((s) => s.current)).toHaveLength(6);
+    expect(first?.slots.filter((s) => s.current)).toHaveLength(6);
     expect(first?.entries).toHaveLength(2);
     expect(ms).toBeLessThan(BUILD_BUDGET_MS);
   },

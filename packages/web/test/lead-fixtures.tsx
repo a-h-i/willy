@@ -182,7 +182,7 @@ export function fakeLead(
           $post: mock(async (_request?: unknown) => reply(201, {})),
         },
         drafts: {
-          $get: mock(async () => reply(200, { suggested: [], noLongerSuggested: [] })),
+          $get: mock(async () => reply(200, [])),
           $post: mock(async (_request?: unknown) => reply(201, {})),
           versions: { $get: mock(async () => reply(200, { items: [], nextCursor: null })) },
         },

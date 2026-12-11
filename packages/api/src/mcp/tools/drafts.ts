@@ -78,7 +78,7 @@ async function currentOfLeads(
     const found = slots[i];
     if (!found) return [];
     const lead = { id: l.companyId, name: l.name, domain: l.domain };
-    return [...found.suggested, ...found.noLongerSuggested].flatMap((slot) =>
+    return found.flatMap((slot) =>
       slot.current ? [{ view: slot.current, lead, history: false }] : [],
     );
   });

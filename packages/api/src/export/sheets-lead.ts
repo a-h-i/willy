@@ -30,9 +30,7 @@ function contactUrlSourceRows(lead: ExportLead): Cell[][] {
 }
 
 const draftedSlots = (lead: ExportLead) =>
-  [...lead.slots.suggested, ...lead.slots.noLongerSuggested].flatMap((slot) =>
-    slot.current ? [{ slot, d: slot.current }] : [],
-  );
+  lead.slots.flatMap((slot) => (slot.current ? [{ slot, d: slot.current }] : []));
 
 function draftRows(lead: ExportLead): Cell[][] {
   const visible = new Set(lead.contacts.contacts.map((c) => c.id));
