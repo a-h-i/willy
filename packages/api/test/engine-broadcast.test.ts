@@ -211,7 +211,10 @@ describe("broadcast node", () => {
 describe("broadcast after a step", () => {
   test("a refused step result publishes nothing; the accepted retry publishes once", async () => {
     const pipelineId = await insertPipeline(db, {
-      nodes: [stepNode("a", "alpha"), broadcastNode("tell", "acme.done")],
+      nodes: [
+        stepNode("a", "alpha"),
+        { id: "tell", type: "broadcast", config: { subject: "acme.done" } },
+      ],
       edges: [edge("a", "tell")],
     });
     await db.transaction((tx) =>
