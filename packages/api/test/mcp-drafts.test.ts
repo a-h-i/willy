@@ -336,8 +336,8 @@ describe("get_drafts", () => {
     const drafts64 = await call({ draftIds: [big] });
 
     expectWithinBudget(bundle);
-    const lead = (bundle.body.leads as { slots: { suggested: Record<string, unknown>[] } }[])[0];
-    const slot = lead?.slots.suggested.find((s) => s.draftId === big);
+    const lead = (bundle.body.leads as { slots: Record<string, unknown>[] }[])[0];
+    const slot = lead?.slots.find((s) => s.draftId === big);
     expect(slot).toMatchObject({ draftId: big, preview: expect.any(String) });
     expect(slot?.channels).toBeUndefined();
 

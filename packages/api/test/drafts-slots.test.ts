@@ -111,10 +111,10 @@ async function slots(companyId: string): Promise<LeadSlots> {
   return out;
 }
 
-const names = (list: LeadSlots["suggested"]) =>
+const names = (list: LeadSlots) =>
   list.map((s) => `${s.roleKind}/${s.service.slug}/${s.addressee?.name ?? "-"}`);
 
-describe("suggested slots", () => {
+describe("draft slots", () => {
   test("each drafted slot is listed once, latest saved first, with its addressee and versions", async () => {
     const loman = await lead();
     await service("pentest");
@@ -127,17 +127,13 @@ describe("suggested slots", () => {
 
     const out = await slots(loman);
 
-    expect(names(out.suggested)).toEqual([
-      "founder/pentest/Biff Loman",
-      "technical/audit/Happy Loman",
-    ]);
-    expect(out.suggested[0]).toMatchObject({
+    expect(names(out)).toEqual(["founder/pentest/Biff Loman", "technical/audit/Happy Loman"]);
+    expect(out[0]).toMatchObject({
       service: { slug: "pentest", fitScore: null },
       state: "current",
       outdated: [],
       versions: 2,
     });
-    expect(out.noLongerSuggested).toEqual([]);
   });
 
   test("a lead with contacts and no drafts has no slots", async () => {
@@ -145,7 +141,7 @@ describe("suggested slots", () => {
     await service("pentest");
     await contact(loman, "Biff Loman", ["founder"]);
 
-    expect(await slots(loman)).toEqual({ suggested: [], noLongerSuggested: [] });
+    expect(await slots(loman)).toEqual([]);
   });
 
   test("the lead's slots are 404 for an unknown lead", async () => {
@@ -162,9 +158,7 @@ describe("suggested slots", () => {
     const missing = await app.request("/leads/0b5e6c1e-2a43-4c6e-9d7c-5d3f8c0e1a01/drafts");
 
     expect(res.status).toBe(200);
-    expect(names(((await res.json()) as LeadSlots).suggested)).toEqual([
-      "founder/pentest/Biff Loman",
-    ]);
+    expect(names((await res.json()) as LeadSlots)).toEqual(["founder/pentest/Biff Loman"]);
     expect(missing.status).toBe(404);
   });
 });
@@ -178,7 +172,7 @@ describe("outdated drafts", () => {
     return { loman, pentest, biff, saved };
   }
 
-  const reasons = async (loman: string) => (await slots(loman)).suggested[0]?.outdated;
+  const reasons = async (loman: string) => (await slots(loman))[0]?.outdated;
 
   test("editing Who we are after a save makes it outdated", async () => {
     const { loman } = await drafted();

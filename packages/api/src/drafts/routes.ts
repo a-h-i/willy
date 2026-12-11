@@ -74,7 +74,7 @@ const slotsRoute = createRoute({
   request: { params: LeadParamsSchema },
   responses: {
     200: {
-      description: "The lead's suggested draft slots and the ones that hold versions",
+      description: "The lead's draft slots",
       content: { "application/json": { schema: LeadSlotsSchema } },
     },
     400: invalidRequestResponse,

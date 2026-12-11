@@ -13,7 +13,7 @@ import {
 } from "@xyflow/react";
 import { useState } from "react";
 import "../canvas/canvas.css";
-import { layoutDoc, SPREAD } from "../canvas/layout";
+import { layoutDoc, MIN_ZOOM, SPREAD } from "../canvas/layout";
 import { NodeCard, type NodeCardData } from "../canvas/node-card";
 import { portsOf } from "../canvas/ports";
 import { type Edge as DocEdge, edgeKey, type Problems } from "./use-draft";
@@ -133,6 +133,7 @@ export function EditorCanvas({
           nodeTypes={nodeTypes}
           forceColorMode="dark"
           fitView
+          minZoom={MIN_ZOOM}
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
           isValidConnection={isValidConnection}

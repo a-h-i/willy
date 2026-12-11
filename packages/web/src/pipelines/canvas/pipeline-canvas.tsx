@@ -8,7 +8,7 @@ import {
   ReactFlow,
 } from "@xyflow/react";
 import "./canvas.css";
-import { layoutDoc } from "./layout";
+import { layoutDoc, MIN_ZOOM } from "./layout";
 import { NodeCard, type NodeCardData } from "./node-card";
 import { portsOf } from "./ports";
 
@@ -58,6 +58,7 @@ export function PipelineCanvas({
         nodeTypes={nodeTypes}
         forceColorMode="dark"
         fitView
+        minZoom={MIN_ZOOM}
         nodesDraggable={false}
         nodesConnectable={false}
         deleteKeyCode={null}

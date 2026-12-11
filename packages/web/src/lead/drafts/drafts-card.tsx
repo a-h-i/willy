@@ -272,7 +272,7 @@ export function DraftsCard({
   const [editing, setEditing] = useState(false);
 
   const view = slots.data;
-  const all = view ? [...view.suggested, ...view.noLongerSuggested] : [];
+  const all = view ?? [];
   const slot = all.find((s) => slotKey(s) === selected) ?? all[0];
   const people = (contacts.data?.contacts ?? []).map((c) => ({ id: c.id, name: c.name }));
 
@@ -294,8 +294,7 @@ export function DraftsCard({
     return (
       <>
         <SlotPicker
-          suggested={view.suggested}
-          noLonger={view.noLongerSuggested}
+          slots={view}
           selected={slotKey(slot)}
           disabled={editing}
           onSelect={setSelected}

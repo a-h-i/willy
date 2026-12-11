@@ -3,6 +3,9 @@ import type { PipelineDoc } from "@willy/shared/engine";
 /** How far stored positions are spread on the canvas: seeds sit on a 240 × 120 grid, tighter than a card with counts. */
 export const SPREAD = 1.25;
 
+/** How far a canvas may zoom out, so fitting a tall pipeline is not stopped at React Flow's 0.5. */
+export const MIN_ZOOM = 0.1;
+
 const COLUMN = 300;
 const ROW = 150;
 

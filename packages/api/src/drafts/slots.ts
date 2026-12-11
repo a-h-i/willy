@@ -54,14 +54,14 @@ export async function slotsOf(db: DbOrTx, ids: string[]): Promise<Map<string, Le
   );
   const currentsBy = groupBy(currents, (d) => d.companyId);
   for (const { id } of found) {
-    const suggested = (currentsBy.get(id) ?? []).map(({ view }) =>
+    const slots = (currentsBy.get(id) ?? []).map(({ view }) =>
       slotView(
         view,
         versionsOf.get(`${id}:${slotKey(view.roleKind, view.service.slug)}`) ?? 0,
         outdated,
       ),
     );
-    out.set(id, { suggested, noLongerSuggested: [] });
+    out.set(id, slots);
   }
   return out;
 }

@@ -30,11 +30,10 @@ const full = (args: Record<string, unknown>) => callTool(setup.anon, token, "get
 
 type Body = Record<string, unknown> & {
   contacts?: { id: string }[];
-  slots?: { suggested: { draftId: string | null }[]; noLongerSuggested: { draftId: string }[] };
+  slots?: { draftId: string | null }[];
   drafts?: {
     service: { slug: string };
     roleKind: string;
-    suggested: boolean;
     versions: { draftId: string; current: boolean; channels: { email: { body: string } } }[];
   }[];
 };
@@ -72,13 +71,11 @@ describe("get_full", () => {
     const body = result.body as Body;
     expect(result.text.length).toBeGreaterThan(RESULT_BUDGET);
     expect(body.truncated).toBeUndefined();
-    expect(body.slots?.suggested).toHaveLength(51);
-    expect(body.slots?.noLongerSuggested).toHaveLength(0);
+    expect(body.slots).toHaveLength(51);
     expect(body.drafts).toHaveLength(51);
     const big = body.drafts?.find(
       (d) => d.service.slug === "large-svc-1" && d.roleKind === "founder",
     );
-    expect(big?.suggested).toBe(true);
     expect(big?.versions.map((v) => v.current)).toEqual([true, false, false, false]);
     expect(big?.versions[0]?.channels.email.body.length).toBe(64_000);
   });

@@ -125,7 +125,7 @@ describe("get_ready_leads", () => {
       domain: "newest.example",
       status: "ready",
       readiness: [],
-      drafts: { missing: 0, outdated: 0, current: 0, noLongerSuggested: 0, lastSaved: null },
+      drafts: { missing: 0, outdated: 0, current: 0, lastSaved: null },
     });
     expect(result.body.nextCursor).toBeNull();
   });
@@ -290,7 +290,7 @@ describe("slot summaries", () => {
       missing: 0,
       outdated: 3,
       current: 1,
-      noLongerSuggested: 0,
+
       lastSaved: { by: setup.user.name, via: "web", at: at(4).toISOString() },
     });
   });

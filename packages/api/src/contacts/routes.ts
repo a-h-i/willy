@@ -64,7 +64,7 @@ const listRoute = createRoute({
   request: { params: z.object({ companyId: z.uuid() }) },
   responses: {
     200: {
-      description: "The lead's contacts, proposed addressees first",
+      description: "The lead's contacts, ordered by name",
       content: { "application/json": { schema: ContactsViewSchema } },
     },
     400: invalidRequestResponse,

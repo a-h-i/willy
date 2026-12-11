@@ -58,10 +58,7 @@ const slot = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
-const slotsOf = (suggested: unknown[], noLongerSuggested: unknown[] = []) => ({
-  suggested,
-  noLongerSuggested,
-});
+const slotsOf = (slots: unknown[]) => slots;
 
 function withDrafts(
   slots: unknown,
