@@ -177,6 +177,25 @@ export const ViewFindingSchema = z.object({
 });
 export type ViewFindingView = z.infer<typeof ViewFindingSchema>;
 
+/** A finding as the facts of an entity show it: the kind it is stored under and who entered it, when a person did. */
+export const FactFindingSchema = ViewFindingSchema.extend({
+  kind: z.string(),
+  by: z.object({ id: z.uuid(), name: z.string() }).nullable(),
+});
+export type FactFinding = z.infer<typeof FactFindingSchema>;
+
+/** What is held about an entity, one row per kind a fit reads in kind order: the current finding, if any, and the flagged ones, newest first. */
+export const EntityFactsSchema = z.object({
+  facts: z.array(
+    z.object({
+      kind: z.string(),
+      current: FactFindingSchema.nullable(),
+      flagged: z.array(FactFindingSchema),
+    }),
+  ),
+});
+export type EntityFacts = z.infer<typeof EntityFactsSchema>;
+
 /** An entity's current findings, one per kind. */
 export const EntityViewSchema = z.object({
   entity: EntityRefSchema,

@@ -1,9 +1,8 @@
 import type { FindingMap, JsonSchema, JsonValue } from "@willy/shared/engine";
-import { derivedFrom, type ViewFinding } from "../../engine";
+import { readKinds } from "../../companies/facts";
+import type { ViewFinding } from "../../engine";
 import { MAX_MARKDOWN } from "./research";
 
-/** Kinds a fit never reads: earlier fits and the site's plumbing. */
-const LEFT_OUT = new Set(["fit", "site.final_url", "site.links", "site.feeds", "source.manual"]);
 const MAX_VALUE_CHARS = 3000;
 /** The most characters the dossier's lines hold together. */
 export const MAX_DOSSIER_CHARS = 60_000;
@@ -49,17 +48,9 @@ function dossierLine(kind: string, finding: ViewFinding): string {
   return `[${evidenceRef(finding.evidenceId)}] ${kind} (${from}, seen ${seen}): ${valueText(kind, finding.value)}`;
 }
 
-/** The view's kinds less those a present derived kind was taken from. */
-function dossierKinds(findings: Record<string, ViewFinding>): string[] {
-  const members = new Set(
-    [...derivedFrom()].flatMap(([kind, from]) => (findings[kind] ? from : [])),
-  );
-  return Object.keys(findings).filter((kind) => !LEFT_OUT.has(kind) && !members.has(kind));
-}
-
 /** One line per kind of the view in kind order, a derived kind in place of its members, the longest lines dropped first (the brief last) past `MAX_DOSSIER_CHARS`. */
 export function buildDossier(findings: Record<string, ViewFinding>): Dossier {
-  const entries = dossierKinds(findings)
+  const entries = readKinds(findings)
     .sort(byText)
     .flatMap((kind) => {
       const finding = findings[kind];

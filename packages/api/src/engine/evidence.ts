@@ -2,6 +2,7 @@ import type { EntityRef, UserFindingRequest } from "@willy/shared/engine";
 import { eq } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { evidence } from "../db/schema";
+import { touch } from "../live/touch";
 
 /** Stores a person's finding about the entity; returns its evidence id. */
 export async function addUserFinding(
@@ -27,6 +28,7 @@ export async function addUserFinding(
     })
     .returning({ id: evidence.id });
   if (!row) throw new Error("evidence insert returned no row");
+  if (entity.type === "company") touch(db, { kind: "lead", companyId: entity.id });
   return row.id;
 }
 
@@ -36,6 +38,9 @@ export async function setFlag(db: Db, id: string, flagged: boolean): Promise<boo
     .update(evidence)
     .set({ flagged })
     .where(eq(evidence.id, id))
-    .returning({ id: evidence.id });
+    .returning({ entityType: evidence.entityType, entityId: evidence.entityId });
+  for (const row of rows) {
+    if (row.entityType === "company") touch(db, { kind: "lead", companyId: row.entityId });
+  }
   return rows.length > 0;
 }
