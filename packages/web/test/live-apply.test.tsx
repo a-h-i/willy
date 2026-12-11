@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, jest, mock, test } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { LIVE } from "@willy/shared";
@@ -465,10 +471,15 @@ describe("System and Settings follow their payloads", () => {
       enabled: false,
     });
     const $get = mock(async () => withAsOf([source("YC directory")]));
+    const root = createRootRoute({
+      component: () => (
+        <LiveContext.Provider value={hub.value}>
+          <SourcesSection />
+        </LiveContext.Provider>
+      ),
+    });
     renderWithClient(
-      <LiveContext.Provider value={hub.value}>
-        <SourcesSection />
-      </LiveContext.Provider>,
+      <RouterProvider router={createRouter({ routeTree: root, history: createMemoryHistory() })} />,
       {
         sources: { $get },
         settings: { blocklist: { $get: mock(async () => reply(200, { domains: [] })) } },

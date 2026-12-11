@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import type { PipelineCounts, PipelineDetail } from "@willy/shared/engine";
+import { buttonClass } from "../ui/button";
 import { Tabs } from "../ui/tabs";
 import { PipelineCanvas } from "./canvas/pipeline-canvas";
 import { CountsTable } from "./counts-table";
@@ -62,7 +63,12 @@ export function PipelinePage({ id, filters }: { id: string; filters: RunFilters 
               ))}
           </p>
         </div>
-        {startsFromClick(pipeline.data.doc) && <RunNow pipelineId={id} />}
+        <div className="flex flex-wrap items-center gap-2">
+          <Link to="/pipelines/$id/edit" params={{ id }} className={buttonClass("default")}>
+            Edit
+          </Link>
+          {startsFromClick(pipeline.data.doc) && <RunNow pipelineId={id} />}
+        </div>
       </header>
       <Tabs
         label="Runs per node"

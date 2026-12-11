@@ -37,7 +37,7 @@ A source tool returns one entity per registrable domain (the first candidate of 
 
 `filters` must be whole (`maxTeamSize`, `regionsInclude`, `regionsExclude`, `maxAgeDays` and `excludeStatuses`; a partial object is refused), and leaving it out filters nothing. A fact a source does not give always passes a filter. Each run admits at most the 1000 newest entities (newest posting or notice first, undated last); the rest are cut, logged as a count, and not revisited by later runs of that input. The tender tools read the last `sinceDays` days on every run instead of keeping a cursor; admission absorbs the notices it has seen. A value the API would refuse (such as a NUL in a name) drops that entity or finding and is counted in the worker's log, not the run. `source.uk_fts` pauses the tool on a 429 until the time the source named; `source.uk_cf` pauses it on a repeated 403 (after one five-minute wait).
 
-Settings, Sources still lists the seeded sources and the list sources you add, but scheduled sources no longer run from there: its switches, intervals, filters and settings have no effect until the pipeline editor ships, and a list source added there does not run. The Manual source's row and the domain blocklist work as before.
+Settings, Sources still lists the seeded sources and the list sources you add, but scheduled sources run as pipelines: turn one on or off, or change how often it runs, on its pipeline's Schedule node in Pipelines. Its filters and settings there have no effect, and a list source added there does not run. The Manual source's row and the domain blocklist work as before.
 
 ## Contacts
 

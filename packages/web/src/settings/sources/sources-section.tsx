@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { LIVE, type SourceView } from "@willy/shared";
 import { useState } from "react";
 import { guarded, unwrap } from "../../api";
@@ -82,9 +83,12 @@ export function SourcesSection({ onUnsavedChange }: { onUnsavedChange?: UnsavedR
         }
       >
         <p className="m-0 text-caption text-ink-muted">
-          Scheduled sources now run as pipelines. Their switches, intervals and settings below have
-          no effect until the pipeline editor arrives, and a list source added here does not run.
-          The Manual source and the blocklist work as before.
+          Scheduled sources run as pipelines: turn one on or off, or change how often it runs, on
+          its pipeline's Schedule node in{" "}
+          <Link to="/pipelines" className="text-ink underline underline-offset-2">
+            Pipelines
+          </Link>
+          .
         </p>
         {actionError && (
           <p role="alert" className="m-0 text-caption text-danger-text">

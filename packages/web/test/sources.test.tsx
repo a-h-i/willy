@@ -89,22 +89,22 @@ async function openEditForm(user: ReturnType<typeof userEvent.setup>, name: stri
 }
 
 describe("sources section", () => {
-  test("says that scheduled sources run as pipelines", async () => {
-    renderWithClient(
+  test("says that scheduled sources run as pipelines and links to them", async () => {
+    renderInRouter(
       <SourcesSection />,
       fakeSources(() => [source()]),
     );
 
-    expect(
-      await screen.findByText(
-        "Scheduled sources now run as pipelines. Their switches, intervals and settings below have no effect until the pipeline editor arrives, and a list source added here does not run. The Manual source and the blocklist work as before.",
-      ),
-    ).toBeDefined();
+    const link = await screen.findByRole("link", { name: "Pipelines" });
+    expect(link.getAttribute("href")).toBe("/pipelines");
+    expect(link.parentElement?.textContent).toBe(
+      "Scheduled sources run as pipelines: turn one on or off, or change how often it runs, on its pipeline's Schedule node in Pipelines.",
+    );
   });
 
   test("toggling enabled saves the source", async () => {
     const fake = fakeSources(() => [source()]);
-    renderWithClient(<SourcesSection />, fake);
+    renderInRouter(<SourcesSection />, fake);
     const user = userEvent.setup();
 
     await user.click(
@@ -120,7 +120,7 @@ describe("sources section", () => {
 
   test("list source form rejects a missing domain column before posting", async () => {
     const fake = fakeSources(() => []);
-    renderWithClient(<SourcesSection />, fake);
+    renderInRouter(<SourcesSection />, fake);
     const user = userEvent.setup();
     const form = await openAddDialog(user);
 
@@ -138,7 +138,7 @@ describe("sources section", () => {
 
   test("a valid list source form posts the source", async () => {
     const fake = fakeSources(() => []);
-    renderWithClient(<SourcesSection />, fake);
+    renderInRouter(<SourcesSection />, fake);
     const user = userEvent.setup();
     const form = await openAddDialog(user);
 
@@ -168,7 +168,7 @@ describe("sources section", () => {
 
   test("edit panel saves hours as minutes and an empty team size as no limit", async () => {
     const fake = fakeSources(() => [source()]);
-    renderWithClient(<SourcesSection />, fake);
+    renderInRouter(<SourcesSection />, fake);
     const user = userEvent.setup();
 
     const form = await openEditForm(user, "YC directory");
@@ -186,7 +186,7 @@ describe("sources section", () => {
 
   test("editing the weight saves it with the other fields", async () => {
     const fake = fakeSources(() => [source()]);
-    renderWithClient(<SourcesSection />, fake);
+    renderInRouter(<SourcesSection />, fake);
     const user = userEvent.setup();
 
     const form = await openEditForm(user, "YC directory");
@@ -205,7 +205,7 @@ describe("sources section", () => {
 
   test("a weight outside 0 to 1 shows under the field and does not save", async () => {
     const fake = fakeSources(() => [source()]);
-    renderWithClient(<SourcesSection />, fake);
+    renderInRouter(<SourcesSection />, fake);
     const user = userEvent.setup();
 
     const form = await openEditForm(user, "YC directory");
@@ -225,7 +225,7 @@ describe("sources section", () => {
 
   test("saving only the name sends only the name", async () => {
     const fake = fakeSources(() => [source({ intervalMinutes: 100 })]);
-    renderWithClient(<SourcesSection />, fake);
+    renderInRouter(<SourcesSection />, fake);
     const user = userEvent.setup();
 
     const form = await openEditForm(user, "YC directory");
@@ -247,7 +247,7 @@ describe("sources section", () => {
       countries: ["RO", "GR", "IE"],
     };
     const fake = fakeSources(() => [source({ name: "TED (RO, GR, IE)", kind: "ted", config })]);
-    renderWithClient(<SourcesSection />, fake);
+    renderInRouter(<SourcesSection />, fake);
     const user = userEvent.setup();
 
     const form = await openEditForm(user, "TED (RO, GR, IE)");
@@ -271,7 +271,7 @@ describe("sources section", () => {
 
   test("a TED source edits countries, roles, CPV codes and keywords and saves them", async () => {
     const fake = fakeSources(() => [source({ name: "TED", kind: "ted", config: TED })]);
-    renderWithClient(<SourcesSection />, fake);
+    renderInRouter(<SourcesSection />, fake);
     const user = userEvent.setup();
 
     const form = await openEditForm(user, "TED");
@@ -299,7 +299,7 @@ describe("sources section", () => {
 
   test("a CPV code of 7 digits shows the error before saving", async () => {
     const fake = fakeSources(() => [source({ name: "TED", kind: "ted", config: TED })]);
-    renderWithClient(<SourcesSection />, fake);
+    renderInRouter(<SourcesSection />, fake);
     const user = userEvent.setup();
 
     const form = await openEditForm(user, "TED");
@@ -313,7 +313,7 @@ describe("sources section", () => {
 
   test("unticking both roles shows the error", async () => {
     const fake = fakeSources(() => [source({ name: "TED", kind: "ted", config: TED })]);
-    renderWithClient(<SourcesSection />, fake);
+    renderInRouter(<SourcesSection />, fake);
     const user = userEvent.setup();
 
     const form = await openEditForm(user, "TED");
@@ -327,7 +327,7 @@ describe("sources section", () => {
 
   test("the UK forms have no countries field and show the OGL line", async () => {
     const fake = fakeSources(() => [source({ name: "FTS", kind: "uk_fts", config: TENDER })]);
-    renderWithClient(<SourcesSection />, fake);
+    renderInRouter(<SourcesSection />, fake);
     const user = userEvent.setup();
 
     const form = await openEditForm(user, "FTS");
@@ -342,7 +342,7 @@ describe("sources section", () => {
 
   test("the TED form shows its reuse line", async () => {
     const fake = fakeSources(() => [source({ name: "TED", kind: "ted", config: TED })]);
-    renderWithClient(<SourcesSection />, fake);
+    renderInRouter(<SourcesSection />, fake);
     const user = userEvent.setup();
 
     const form = await openEditForm(user, "TED");
@@ -353,7 +353,7 @@ describe("sources section", () => {
 
   test("a tender source's max new per run edits and saves like other sources'", async () => {
     const fake = fakeSources(() => [source({ name: "CF", kind: "uk_cf", config: TENDER })]);
-    renderWithClient(<SourcesSection />, fake);
+    renderInRouter(<SourcesSection />, fake);
     const user = userEvent.setup();
 
     const form = await openEditForm(user, "CF");
@@ -370,7 +370,7 @@ describe("sources section", () => {
 
   test("saving a UK config sends no countries", async () => {
     const fake = fakeSources(() => [source({ name: "FTS", kind: "uk_fts", config: TENDER })]);
-    renderWithClient(<SourcesSection />, fake);
+    renderInRouter(<SourcesSection />, fake);
     const user = userEvent.setup();
 
     const form = await openEditForm(user, "FTS");
@@ -389,7 +389,7 @@ describe("sources section", () => {
 
   test("clearing a language's keywords drops that language", async () => {
     const fake = fakeSources(() => [source({ name: "TED", kind: "ted", config: TED })]);
-    renderWithClient(<SourcesSection />, fake);
+    renderInRouter(<SourcesSection />, fake);
     const user = userEvent.setup();
 
     const form = await openEditForm(user, "TED");
@@ -413,7 +413,7 @@ describe("sources section", () => {
         ],
       }),
     );
-    renderWithClient(<SourcesSection />, fake);
+    renderInRouter(<SourcesSection />, fake);
     const user = userEvent.setup();
 
     const form = await openEditForm(user, "TED");
@@ -430,7 +430,7 @@ describe("sources section", () => {
 
   test("saving without changes sends nothing", async () => {
     const fake = fakeSources(() => [source()]);
-    renderWithClient(<SourcesSection />, fake);
+    renderInRouter(<SourcesSection />, fake);
     const user = userEvent.setup();
 
     const form = await openEditForm(user, "YC directory");
@@ -442,7 +442,7 @@ describe("sources section", () => {
 
   test("an invalid interval is reported against the interval field", async () => {
     const fake = fakeSources(() => [source()]);
-    renderWithClient(<SourcesSection />, fake);
+    renderInRouter(<SourcesSection />, fake);
     const user = userEvent.setup();
 
     const form = await openEditForm(user, "YC directory");
@@ -459,7 +459,7 @@ describe("sources section", () => {
 
   test("an interval over a year is reported in hours", async () => {
     const fake = fakeSources(() => [source()]);
-    renderWithClient(<SourcesSection />, fake);
+    renderInRouter(<SourcesSection />, fake);
     const user = userEvent.setup();
 
     const form = await openEditForm(user, "YC directory");
@@ -476,7 +476,7 @@ describe("sources section", () => {
     fake.sources[":id"].$put = mock(async () => {
       throw new Error("network");
     });
-    renderWithClient(<SourcesSection />, fake);
+    renderInRouter(<SourcesSection />, fake);
     const user = userEvent.setup();
 
     await user.click(
@@ -493,7 +493,7 @@ describe("sources section", () => {
       enabled = true;
       return reply(200, {});
     });
-    renderWithClient(<SourcesSection />, fake);
+    renderInRouter(<SourcesSection />, fake);
     const user = userEvent.setup();
 
     await user.click(
@@ -509,7 +509,7 @@ describe("sources section", () => {
   test("blocklist save is disabled while the list has not loaded", async () => {
     const fake = fakeSources(() => []);
     fake.settings.blocklist.$get = mock(async () => reply(500, {}));
-    renderWithClient(<SourcesSection />, fake);
+    renderInRouter(<SourcesSection />, fake);
 
     expect(await screen.findByText("Could not load the blocklist.")).toBeTruthy();
     expect(
@@ -528,7 +528,7 @@ describe("sources section", () => {
       await pending;
       return reply(200, { domains: ["spam.io"] });
     });
-    renderWithClient(<SourcesSection />, fake);
+    renderInRouter(<SourcesSection />, fake);
     const box = (await screen.findByLabelText("Blocked domains")) as HTMLTextAreaElement;
     expect(box.disabled).toBe(true);
 
@@ -540,7 +540,7 @@ describe("sources section", () => {
   test("a taken name shows an inline error", async () => {
     const fake = fakeSources(() => [source()]);
     fake.sources[":id"].$put = mock(async () => reply(409, { error: "name_taken" }));
-    renderWithClient(<SourcesSection />, fake);
+    renderInRouter(<SourcesSection />, fake);
     const user = userEvent.setup();
 
     const form = await openEditForm(user, "YC directory");
@@ -565,7 +565,7 @@ describe("sources section", () => {
       },
     });
     const fake = fakeSources(() => [source(), list]);
-    renderWithClient(<SourcesSection />, fake);
+    renderInRouter(<SourcesSection />, fake);
     const user = userEvent.setup();
 
     await user.click(
@@ -594,7 +594,7 @@ describe("sources section", () => {
       created = true;
       return reply(201, {});
     });
-    renderWithClient(<SourcesSection />, fake);
+    renderInRouter(<SourcesSection />, fake);
     const user = userEvent.setup();
 
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -612,7 +612,7 @@ describe("sources section", () => {
   test("a failed add keeps the dialog open and shows the API's lines", async () => {
     const fake = fakeSources(() => []);
     fake.sources.$post = mock(async () => reply(409, { error: "name_taken" }));
-    renderWithClient(<SourcesSection />, fake);
+    renderInRouter(<SourcesSection />, fake);
     const user = userEvent.setup();
 
     const form = await openAddDialog(user);
@@ -628,7 +628,7 @@ describe("sources section", () => {
 
   test("an unsaved source edit reports itself and clears when the form closes", async () => {
     const onUnsavedChange = mock((_: boolean) => {});
-    renderWithClient(
+    renderInRouter(
       <SourcesSection onUnsavedChange={onUnsavedChange} />,
       fakeSources(() => [source()]),
     );
@@ -643,7 +643,7 @@ describe("sources section", () => {
 
   test("an unsaved blocklist reports itself", async () => {
     const onUnsavedChange = mock((_: boolean) => {});
-    renderWithClient(
+    renderInRouter(
       <SourcesSection onUnsavedChange={onUnsavedChange} />,
       fakeSources(() => [source()]),
     );
@@ -657,7 +657,7 @@ describe("sources section", () => {
 
   test("Edit opens the form inside the row and Cancel closes it", async () => {
     const fake = fakeSources(() => [source()]);
-    renderWithClient(<SourcesSection />, fake);
+    renderInRouter(<SourcesSection />, fake);
     const user = userEvent.setup();
 
     const row = await rowOf("YC directory");
@@ -676,7 +676,7 @@ describe("sources section", () => {
 
   test("a row lists its kind and interval", async () => {
     const fake = fakeSources(() => [source()]);
-    renderWithClient(<SourcesSection />, fake);
+    renderInRouter(<SourcesSection />, fake);
 
     const row = await rowOf("YC directory");
     expect(row.getByText("yc")).toBeTruthy();
@@ -687,7 +687,7 @@ describe("sources section", () => {
 
   test("the Manual source row has no switch or Delete", async () => {
     const fake = fakeSources(() => [MANUAL]);
-    renderWithClient(<SourcesSection />, fake);
+    renderInRouter(<SourcesSection />, fake);
 
     const row = await rowOf("Manual");
     expect(row.getByText("manual")).toBeTruthy();
@@ -723,7 +723,7 @@ describe("sources section", () => {
 
   test("Cancel closes the Add source dialog without posting", async () => {
     const fake = fakeSources(() => []);
-    renderWithClient(<SourcesSection />, fake);
+    renderInRouter(<SourcesSection />, fake);
     const user = userEvent.setup();
 
     const form = await openAddDialog(user);
@@ -736,7 +736,7 @@ describe("sources section", () => {
   test("Cancel in the delete dialog keeps the source", async () => {
     const list = source({ name: "Awesome list", kind: "list" });
     const fake = fakeSources(() => [list]);
-    renderWithClient(<SourcesSection />, fake);
+    renderInRouter(<SourcesSection />, fake);
     const user = userEvent.setup();
 
     await user.click(
@@ -757,7 +757,7 @@ describe("sources section", () => {
     const list = source({ name: "Awesome list", kind: "list" });
     const fake = fakeSources(() => [list]);
     fake.sources[":id"].$delete = mock(async () => reply(409, {}));
-    renderWithClient(<SourcesSection />, fake);
+    renderInRouter(<SourcesSection />, fake);
     const user = userEvent.setup();
 
     await user.click(
@@ -793,7 +793,7 @@ describe("sources section", () => {
       rows = rows.filter((r) => r.id !== param.id);
       return reply(204);
     });
-    renderWithClient(<SourcesSection />, fake);
+    renderInRouter(<SourcesSection />, fake);
     const user = userEvent.setup();
     const remove = async (name: string) => {
       await user.click((await rowOf(name)).getByRole("button", { name: `Delete ${name}` }));
@@ -820,7 +820,7 @@ describe("sources section", () => {
 
   test("blocklist saves one trimmed domain per line", async () => {
     const fake = fakeSources(() => []);
-    renderWithClient(<SourcesSection />, fake);
+    renderInRouter(<SourcesSection />, fake);
     const user = userEvent.setup();
 
     const box = await screen.findByLabelText("Blocked domains");
