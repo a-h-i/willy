@@ -105,6 +105,22 @@ describe("output and subscriptions", () => {
     expect(await runsOf(b)).toEqual(["running"]);
   });
 
+  test("a subscribed run names the pipeline that started it", async () => {
+    const a = await create(emitter, "Enrich and facts");
+    const b = await create(subscriber([{ pipelineId: a, nodeId: "out" }]), "B");
+    await runThrough(a);
+    const res = await send("GET", `/entities/company/${company.id}/runs`);
+    const runs = (await res.json()) as {
+      pipelineId: string;
+      startedBy: { pipelineId: string; name: string } | null;
+    }[];
+    expect(runs.find((r) => r.pipelineId === b)?.startedBy).toEqual({
+      pipelineId: a,
+      name: "Enrich and facts",
+    });
+    expect(runs.find((r) => r.pipelineId === a)?.startedBy).toBeNull();
+  });
+
   test("after a save drops the subscription, the output starts nothing", async () => {
     const a = await create(emitter, "A");
     const b = await create(subscriber([{ pipelineId: a, nodeId: "out" }]), "B");

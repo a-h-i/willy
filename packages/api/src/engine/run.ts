@@ -31,6 +31,9 @@ export type StepEvent =
 
 type DocNode = PipelineDoc["nodes"][number];
 
+/** The outcome of a node whose step builder had nothing to do. */
+const DECLINED: JsonValue = { declined: true };
+
 const RUN_STOPPED = "run stopped";
 const STOPPED_BY_PERSON = "stopped by a person";
 
@@ -584,7 +587,13 @@ async function execute(p: Pass, node: DocNode): Promise<NodeState & { emit: Enti
   const call = await registered.build(ctx);
   if (call === null) {
     const ports = registered.def.outPorts(config);
-    await setNode(p, node.id, { state: "done", ports, startedAt: now, finishedAt: now });
+    await setNode(p, node.id, {
+      state: "done",
+      ports,
+      outcome: DECLINED,
+      startedAt: now,
+      finishedAt: now,
+    });
     p.logger.debug({ runId: run.id, nodeId: node.id }, "node declined");
     return { state: "done", ports, emit: [] };
   }

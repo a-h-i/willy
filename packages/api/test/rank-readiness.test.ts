@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import type { ReadinessDetail } from "@willy/shared";
 import type { EntityRef, JsonValue } from "@willy/shared/engine";
 import { and, asc, eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
@@ -235,6 +236,31 @@ describe("the rank and readiness nodes", () => {
         expect.objectContaining({ service: "audit", score: 50, fitScore: 50 }),
       ]),
     });
+  });
+
+  test("a row's rationale names a target signal by its text where the fit wrote its key", async () => {
+    const pipelineId = await create([fit("audit"), rank(), ready()]);
+    const value = fitValue("audit", {
+      rationale: [
+        {
+          text: "It aligns with the target signal t2 and t1, not t9, on t3.micro and t1-class hosts",
+          citations: [ref(team)],
+        },
+      ],
+      ratings: {
+        t1: { evidence: "strong", citations: [] },
+        t2: { evidence: "none", citations: [] },
+      },
+    });
+    await run(pipelineId, { fit_audit: value });
+
+    const row = (await bySlug()).audit;
+    expect((row?.detail as ReadinessDetail | undefined)?.fit?.rationale).toEqual([
+      {
+        text: 'It aligns with the target signal "Hiring SREs" and "Runs Kubernetes", not t9, on t3.micro and t1-class hosts',
+        citations: [ref(team)],
+      },
+    ]);
   });
 
   test("a row keeps the target signals and disqualifiers it was judged on, standing for a future unfreeze: the readiness route and get_full label ratings from the row after the service's texts change", async () => {
