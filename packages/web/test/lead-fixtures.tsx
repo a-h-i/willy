@@ -236,6 +236,10 @@ export function fakeLead(
         },
       },
     },
+    pipelines: {
+      $get: mock(async () => reply(200, [])),
+      ":id": { runs: { $post: mock(async (_request?: unknown) => reply(201, { runId: ID })) } },
+    },
     services: {
       $get: mock(async () =>
         reply(200, [service("devops", "DevOps"), service("web", "Web performance")]),

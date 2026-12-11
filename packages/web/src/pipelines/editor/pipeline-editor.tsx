@@ -1,10 +1,10 @@
 import { Link, useBlocker, useNavigate } from "@tanstack/react-router";
 import type { PipelineDetail, PipelineDoc } from "@willy/shared/engine";
-import { ReactFlowProvider, useReactFlow } from "@xyflow/react";
+import { ReactFlowProvider, useNodesInitialized, useReactFlow } from "@xyflow/react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "../../ui/button";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
-import { freeSpot, placeAll, SPREAD } from "../canvas/layout";
+import { freeSpot, openingViewport, placeAll, SPREAD } from "../canvas/layout";
 import { ConfigPanel } from "./config-panel";
 import { EditorCanvas } from "./editor-canvas";
 import { fitFor, NotFitted } from "./not-fitted";
@@ -78,6 +78,71 @@ function EditorBody({ pipeline }: { pipeline?: PipelineDetail }) {
     void saver.save();
   };
 
+  const opened = useRef(false);
+  /** Applies the opening viewport once there are measured cards, a sized canvas and a viewport that takes it. */
+  const open = async () => {
+    const nodes = flow.getNodes();
+    const box = canvas.current?.getBoundingClientRect();
+    if (opened.current || !box || box.width === 0 || nodes.length === 0) return;
+    if (!nodes.every((n) => flow.getInternalNode(n.id)?.measured.width)) return;
+    opened.current = await flow.setViewport(openingViewport(flow.getNodesBounds(nodes), box));
+  };
+  const initialized = useNodesInitialized();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: tries again as the cards are measured
+  useEffect(() => {
+    if (initialized) void open();
+  }, [initialized]);
+  const selectedNow = useRef(selected);
+  selectedNow.current = selected;
+  const keepSelectedInView = () => {
+    const node = selectedNow.current ? flow.getNode(selectedNow.current) : undefined;
+    const box = canvas.current?.getBoundingClientRect();
+    if (!node || !box) return;
+    const measured = flow.getInternalNode(node.id)?.measured;
+    const width = measured?.width ?? CARD.width;
+    const height = measured?.height ?? CARD.height;
+    const from = flow.flowToScreenPosition(node.position);
+    const to = flow.flowToScreenPosition({
+      x: node.position.x + width,
+      y: node.position.y + height,
+    });
+    const inView =
+      from.x >= box.left && from.y >= box.top && to.x <= box.right && to.y <= box.bottom;
+    if (inView) return;
+    void flow.setCenter(node.position.x + width / 2, node.position.y + height / 2, {
+      zoom: flow.getZoom(),
+    });
+  };
+  // The canvas changes width when the settings panel opens or closes.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: observes the canvas once
+  useEffect(() => {
+    const element = canvas.current;
+    if (!element) return;
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (opened.current) keepSelectedInView();
+        else void open();
+      });
+    });
+    observer.observe(element);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
+  }, []);
+  const count = edit.draft.doc.nodes.length;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: an added node, selected, is brought into view
+  useEffect(() => {
+    if (count === 0) return;
+    const frame = requestAnimationFrame(() => {
+      if (opened.current) keepSelectedInView();
+      else void open();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [count]);
+
   const centre = () => {
     const box = canvas.current?.getBoundingClientRect();
     const middle = flow.screenToFlowPosition({
@@ -114,8 +179,9 @@ function EditorBody({ pipeline }: { pipeline?: PipelineDetail }) {
     position: { x: number; y: number },
     config?: unknown,
     edgesOf?: (id: string) => Edge[],
+    name?: string,
   ) => {
-    const id = edit.addNode(type, position, config, edgesOf);
+    const id = edit.addNode(type, position, config, edgesOf, name);
     setSelected(id);
     setSaid(`Added ${id}.`);
     reveal(position);
@@ -124,7 +190,8 @@ function EditorBody({ pipeline }: { pipeline?: PipelineDetail }) {
 
   const addFit = (slug: string) => {
     const fit = fitFor(edit.draft.doc, slug);
-    if (fit) place("fit", freeSpot(edit.draft.doc, fit.position), fit.config, fit.edgesOf);
+    if (fit)
+      place("fit", freeSpot(edit.draft.doc, fit.position), fit.config, fit.edgesOf, `fit-${slug}`);
   };
 
   return (

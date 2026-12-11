@@ -71,6 +71,8 @@ const page = (ids: string[], nextCursor: string | null = null) => ({
   nextCursor,
 });
 
+const lead = (name: string) => ({ companyId: COMPANY_ID, name, domain: "acme.example" });
+
 const RUN_A = "a0000000-0000-4000-8000-000000000001";
 const RUN_B = "a0000000-0000-4000-8000-000000000002";
 
@@ -80,6 +82,7 @@ function fakePipelines(
     counts?: PipelineCounts;
     runPages?: unknown[];
     doc?: PipelineDetail["doc"];
+    leads?: unknown[];
     versionDoc?: PipelineDetail["doc"];
     start?: () => Promise<ReturnType<typeof reply>>;
   } = {},
@@ -100,9 +103,19 @@ function fakePipelines(
   const start = mock(async (_request?: unknown) =>
     (over.start ?? (async () => reply(201, { runId: RUN_A })))(),
   );
+  const found = mock(async (_request?: unknown) =>
+    reply(200, { items: over.leads ?? [], nextCursor: null }),
+  );
+  const none = mock(async (_request?: unknown) => reply(200, { items: [], nextCursor: null }));
   return {
     countsGet,
     runsGet,
+    leads: {
+      ready: { $get: found },
+      contacted: { $get: none },
+      "in-talks": { $get: none },
+      older: { $get: none },
+    },
     versionGet,
     start,
     pipelines: {
@@ -473,6 +486,83 @@ describe("Run now", () => {
 
     await waitFor(() => expect(fake.start).toHaveBeenCalledTimes(1));
     expect(fake.start.mock.calls[0]?.[0]).toEqual({ param: { id: PIPELINE_ID }, json: {} });
+  });
+
+  test("starts with no company when the click feeds an intake node", async () => {
+    const fake = fakePipelines({
+      doc: {
+        nodes: [
+          { id: "click", type: "click", config: {} },
+          { id: "intake", type: "intake", config: {} },
+        ],
+        edges: [{ from: { node: "click", port: "out" }, to: { node: "intake", port: "in" } }],
+      },
+    });
+    renderAt(fake, at());
+
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Run now" }));
+
+    await waitFor(() => expect(fake.start).toHaveBeenCalledTimes(1));
+    expect(fake.start.mock.calls[0]?.[0]).toEqual({ param: { id: PIPELINE_ID }, json: {} });
+  });
+
+  test("asks for a company when the click feeds another node and starts the run on it", async () => {
+    const fake = fakePipelines({ doc: threeNodes, leads: [lead("Acme Robotics")] });
+    renderAt(fake, at());
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Run now" }));
+    expect(fake.start).not.toHaveBeenCalled();
+    await user.type(await screen.findByRole("searchbox"), "acme");
+    await user.click(await screen.findByRole("button", { name: /Acme Robotics/ }));
+
+    await waitFor(() => expect(fake.start).toHaveBeenCalledTimes(1));
+    expect(fake.start.mock.calls[0]?.[0]).toEqual({
+      param: { id: PIPELINE_ID },
+      json: { entity: { type: "company", id: COMPANY_ID } },
+    });
+    expect(await screen.findByText("Started")).toBeTruthy();
+  });
+
+  test("gives focus back to Run now once a run started on a picked company is sent", async () => {
+    let finish: (value: ReturnType<typeof reply>) => void = () => {};
+    const fake = fakePipelines({
+      doc: threeNodes,
+      leads: [lead("Acme Robotics")],
+      start: () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    });
+    renderAt(fake, at());
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Run now" }));
+    await user.type(await screen.findByRole("searchbox"), "acme");
+    await user.click(await screen.findByRole("button", { name: /Acme Robotics/ }));
+    await waitFor(() => expect(fake.start).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    finish(reply(201, { runId: "r" }));
+
+    expect(await screen.findByText("Started")).toBeTruthy();
+    await waitFor(() => expect(document.activeElement?.textContent).toBe("Run now"));
+  });
+
+  test("has no Run now when the click feeds the manual node", async () => {
+    renderAt(
+      fakePipelines({
+        doc: {
+          nodes: [
+            { id: "click", type: "click", config: {} },
+            { id: "manual", type: "manual", config: {} },
+          ],
+          edges: [{ from: { node: "click", port: "out" }, to: { node: "manual", port: "in" } }],
+        },
+      }),
+      at(),
+    );
+    await showTable();
+    expect(screen.queryByRole("button", { name: "Run now" })?.textContent).toBeUndefined();
   });
 
   test("is not shown for a pipeline without a click trigger feeding a source", async () => {

@@ -132,7 +132,6 @@ export function EditorCanvas({
           edges={edges}
           nodeTypes={nodeTypes}
           forceColorMode="dark"
-          fitView
           minZoom={MIN_ZOOM}
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}

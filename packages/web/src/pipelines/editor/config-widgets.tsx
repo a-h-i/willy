@@ -121,7 +121,9 @@ export function ConnectorsField({ label, path, value, onChange, ctx }: WidgetPro
         {chosen.map((c, i) => (
           <li key={c} className="flex items-center gap-2 rounded-sm bg-sunken px-3 py-1.5">
             <span className="w-4 text-caption text-ink-faint">{i + 1}</span>
-            <span className="min-w-0 flex-1 truncate font-mono text-caption">{c}</span>
+            <span className="min-w-0 flex-1 break-all font-mono text-caption" title={c}>
+              {c}
+            </span>
             <Button
               size="icon"
               variant="ghost"
@@ -223,6 +225,8 @@ export function ToolInputField({
   );
 }
 
+const EMITTING = new Set(["source", "manual", "intake", "output"]);
+
 type Output = { pipelineId: string; nodeId: string };
 
 function OutputRow({
@@ -240,7 +244,7 @@ function OutputRow({
 }) {
   const pipelines = usePipelines();
   const pipeline = usePipeline(output.pipelineId);
-  const nodes = pipeline.data?.doc.nodes ?? [];
+  const nodes = (pipeline.data?.doc.nodes ?? []).filter((n) => EMITTING.has(n.type));
   return (
     <li className="flex flex-col gap-2 rounded-sm bg-sunken px-3 py-2">
       <div className="flex items-center justify-between gap-2">

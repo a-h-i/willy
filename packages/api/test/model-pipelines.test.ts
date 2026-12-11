@@ -655,6 +655,33 @@ describe("model pipelines", () => {
     expect(latest.every((r) => r.disqualified && r.score === 0)).toBe(true);
   });
 
+  test("the seeded fit pipeline runs by click on one company, and a second click while it runs is refused", async () => {
+    const slugs = await activeSlugs();
+    const company = await addCompany();
+    const other = await addCompany("other.example");
+    const base = answers();
+    await drain({ tools: base.tools, models: { ...base.models, ...fitAnswersFor(slugs, 30) } });
+
+    const list = (await (await send("GET", "/pipelines")).json()) as {
+      id: string;
+      seed?: string;
+    }[];
+    const fit = list.find((p) => p.seed === "fit");
+    expect(fit).toBeDefined();
+    const entity = { type: "company", id: company.id };
+    clock = new Date(NOW.getTime() + 60_000);
+    expect((await send("POST", `/pipelines/${fit?.id}/runs`, { entity })).status).toBe(201);
+    const again = await send("POST", `/pipelines/${fit?.id}/runs`, { entity });
+    expect(again.status).toBe(409);
+    expect(await again.json()).toMatchObject({ error: "active_run" });
+
+    const otherBefore = (await runsOf("Fit and readiness", other.id)).length;
+    await drain({ models: fitAnswersFor(slugs, 60) });
+    expect((await runsOf("Fit and readiness", other.id)).length).toBe(otherBefore);
+    const latest = await latestReadiness(db, [company.id]);
+    expect(latest.map((r) => r.score)).toEqual(slugs.map(() => 60));
+  });
+
   test("a click run of the fit pipeline on a company refits it and writes a readiness row per service", async () => {
     const slugs = await activeSlugs();
     const company = await addCompany();
