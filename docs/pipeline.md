@@ -129,7 +129,7 @@ A template is text with `{{input.<field>}}` and `{{secret.<NAME>}}` placeholders
 
 - in the URL, the value percent-encoded. The scheme and host are literal: no placeholder comes before the path. In the path, a value that is empty or missing, is `.` or `..`, or holds `/`, as written or once decoded, fails the step for good naming its field; so does any value that cannot be rendered. A secret is refused in the URL, so it never becomes a finding's source.
 - in a header, the value as text; a value with a line break fails the step.
-- in the body, the value escaped for a JSON string, without the quotes: write `{"q": "{{input.q}}"}`. A save refuses a body that is not JSON once every placeholder is replaced by empty text.
+- in the body, inside a JSON string, the value escaped for that string, without the quotes: write `{"q": "{{input.q}}"}`. Outside a string, a placeholder must name a `number`, `integer` or `boolean` property and renders as that JSON value (`{"limit": {{input.limit}}}`); any other value fails the step for good. A secret must sit inside a string. A save refuses a body that is not JSON once each placeholder is replaced by a value.
 
 An input value that is not a string renders as compact JSON, and a missing one as empty text. The response body is read as JSON, or as `{ text }` when it is not JSON; a response that is not 2xx fails the step naming the status (a redirect is not followed, so a 3xx fails it too), and one over 1 MiB fails it too. A request gives up after 30 seconds. A save that breaks a rule answers 400 with the issue under its field; a name another HTTP tool has answers 409 with the issue under `name`.
 

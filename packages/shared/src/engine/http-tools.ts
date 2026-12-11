@@ -51,6 +51,34 @@ function parseTemplate(
 const refs = (parts: Part[], kind: "input" | "secret") =>
   parts.flatMap((p) => (typeof p !== "string" && p.kind === kind ? [p.name] : []));
 
+type BodyPart = string | { kind: "input" | "secret"; name: string; quoted: boolean };
+
+/** A body template's parts, each placeholder marked by whether it sits inside a JSON string. */
+function markQuoted(parts: Part[]): BodyPart[] {
+  let inString = false;
+  return parts.map((part) => {
+    if (typeof part !== "string") return { ...part, quoted: inString };
+    for (let i = 0; i < part.length; i++) {
+      if (inString && part[i] === "\\") i++;
+      else if (part[i] === '"') inString = !inString;
+    }
+    return part;
+  });
+}
+
+const PRIMITIVES = ["number", "integer", "boolean"] as const;
+type Primitive = (typeof PRIMITIVES)[number];
+
+/** The primitive type the input schema gives property `name`, if it is a number, integer or boolean. */
+const primitiveOf = (schema: JsonSchema, name: string): Primitive | undefined => {
+  const property = (schema.properties as Record<string, unknown> | undefined)?.[name];
+  const type =
+    property !== null && typeof property === "object"
+      ? (property as { type?: unknown }).type
+      : undefined;
+  return PRIMITIVES.find((t) => t === type);
+};
+
 const propertiesOf = (schema: JsonSchema): Set<string> => {
   const properties = schema.properties;
   return new Set(
@@ -129,10 +157,22 @@ export const HttpToolSchema = HttpToolFieldsSchema.superRefine((tool, ctx) => {
     } else {
       const body = checked(["body"], tool.body);
       if (body) {
+        const marked = markQuoted(body);
+        for (const p of marked) {
+          if (typeof p === "string" || p.quoted) continue;
+          if (p.kind === "secret") {
+            issue(["body"], `secret.${p.name} must be inside a JSON string`);
+          } else if (!primitiveOf(tool.inputSchema, p.name)) {
+            issue(
+              ["body"],
+              `input.${p.name} is outside a JSON string, so it must be a number, integer or boolean property`,
+            );
+          }
+        }
         try {
-          JSON.parse(body.map((p) => (typeof p === "string" ? p : "")).join(""));
+          JSON.parse(marked.map((p) => (typeof p === "string" ? p : p.quoted ? "" : "0")).join(""));
         } catch {
-          issue(["body"], "must be JSON once each placeholder is replaced by empty text");
+          issue(["body"], "must be JSON once each placeholder is replaced by a value");
         }
       }
     }
@@ -226,8 +266,30 @@ function render(
     if (LINE_BREAK.test(value)) throw new Error(`header ${name} would hold a line break`);
     headers[name] = value;
   }
+  const primitive = (name: string): string => {
+    const type = primitiveOf(tool.inputSchema, name);
+    const value = fields[name];
+    const fits =
+      type === "integer"
+        ? Number.isInteger(value)
+        : type === "number"
+          ? typeof value === "number" && Number.isFinite(value)
+          : typeof value === "boolean";
+    if (!type || !fits)
+      throw new Error(
+        `input.${name} must be ${type === "integer" ? "an integer" : `a ${type ?? "number"}`}`,
+      );
+    return JSON.stringify(value);
+  };
   const body =
-    tool.body === null ? null : renderText(tool.body, (text) => JSON.stringify(text).slice(1, -1));
+    tool.body === null
+      ? null
+      : markQuoted(partsOf(tool.body))
+          .map((p) => {
+            if (typeof p === "string") return p;
+            return p.quoted ? JSON.stringify(textOf(p)).slice(1, -1) : primitive(p.name);
+          })
+          .join("");
   if (body !== null) headers["content-type"] = "application/json";
   let inPath = true;
   const url = partsOf(tool.url)

@@ -75,6 +75,30 @@ describe("HttpToolSchema", () => {
     expect(refusedAt({ body: "not json" })).toEqual(["body"]);
   });
 
+  test("a body placeholder outside a JSON string must be a number, integer or boolean input", () => {
+    const typed = {
+      ...tool,
+      inputSchema: {
+        type: "object",
+        properties: {
+          domain: { type: "string" },
+          note: { type: "string" },
+          limit: { type: "integer" },
+          exact: { type: "boolean" },
+        },
+      },
+    };
+    const parse = (body: string) => HttpToolSchema.safeParse({ ...typed, body });
+    expect(parse('{"limit": {{input.limit}}, "exact": {{input.exact}}}').success).toBe(true);
+    expect(parse('{"q": "{{input.domain}}"}').success).toBe(true);
+    expect(parse("[{{input.domain}}]").error?.issues.map((i) => i.message)).toEqual([
+      "input.domain is outside a JSON string, so it must be a number, integer or boolean property",
+    ]);
+    expect(parse('{"k": {{secret.LOOKUP_KEY}}}').error?.issues.map((i) => i.message)).toEqual([
+      "secret.LOOKUP_KEY must be inside a JSON string",
+    ]);
+  });
+
   test("refuses a body on GET", () => {
     expect(refusedAt({ method: "GET" })).toEqual(["body"]);
   });
@@ -163,6 +187,23 @@ describe("renderHttpRequest", () => {
       expect(() => renderHttpRequest(tool, input, secret)).toThrow(
         "tool http.lookup: input.domain cannot be an empty path segment",
       );
+    }
+  });
+
+  test("renders an unquoted body value only as the primitive its property names", () => {
+    const counted: HttpTool = {
+      ...tool,
+      inputSchema: {
+        type: "object",
+        properties: { domain: { type: "string" }, limit: { type: "integer" } },
+      },
+      body: '{"limit": {{input.limit}}}',
+    };
+    const body = (limit: JsonValue) =>
+      renderHttpRequest(counted, { domain: "acme.com", limit }, secret).body;
+    expect(body(5)).toBe('{"limit": 5}');
+    for (const limit of ["1,{}", 1.5, true, null]) {
+      expect(() => body(limit)).toThrow("tool http.lookup: input.limit must be an integer");
     }
   });
 
