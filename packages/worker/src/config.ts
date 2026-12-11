@@ -1,4 +1,4 @@
-import type { LaneLimits } from "@willy/harness";
+import type { HttpToolSecrets, LaneLimits } from "@willy/harness";
 import { parseLaneLimits } from "./lanes";
 
 export interface TavilyConfig {
@@ -42,6 +42,8 @@ export interface WorkerConfig {
   anthropic: AnthropicConfig | null;
   openai: OpenAiConfig | null;
   githubToken: string | null;
+  /** Set when the worker offers the app's HTTP tools. */
+  httpTools: HttpToolSecrets | null;
 }
 
 type Env = Record<string, string | undefined>;
@@ -116,6 +118,17 @@ function openaiOf(env: Env): OpenAiConfig | null {
   };
 }
 
+const HTTP_SECRET_PREFIX = "WILLY_HTTP_SECRET_";
+
+/** HTTP tools' secrets from `WILLY_HTTP_SECRET_<NAME>` when `WILLY_WORKER_HTTP_TOOLS` is 1, else null. */
+function httpToolsOf(env: Env): HttpToolSecrets | null {
+  const flag = env.WILLY_WORKER_HTTP_TOOLS?.trim() || "0";
+  if (flag !== "0" && flag !== "1") throw new Error("WILLY_WORKER_HTTP_TOOLS must be 1 or 0");
+  if (flag === "0") return null;
+  const secretVariable = (name: string) => `${HTTP_SECRET_PREFIX}${name}`;
+  return { secret: (name) => env[secretVariable(name)] || undefined, secretVariable };
+}
+
 export function loadConfig(env: Env = process.env): WorkerConfig {
   const token = env.WILLY_WORKER_TOKEN;
   if (!token) throw new Error("WILLY_WORKER_TOKEN is required");
@@ -131,6 +144,7 @@ export function loadConfig(env: Env = process.env): WorkerConfig {
     anthropic: anthropicOf(env),
     openai: openaiOf(env),
     githubToken: env.WILLY_GITHUB_TOKEN?.trim() || null,
+    httpTools: httpToolsOf(env),
   };
 }
 

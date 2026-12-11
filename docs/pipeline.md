@@ -109,6 +109,44 @@ CEL ints and uints reach the tool as JSON numbers; a value JSON cannot hold (byt
 
 A `source` node is a `tool` node that finds companies: the same config plus `maxNew`, 1 to 1000, 200 when left out. It emits, and its result's entities go through [admission](#admission). It usually follows a `click` or `cron` trigger in a run without a company.
 
+### HTTP tools
+
+An HTTP tool is a tool the app defines rather than a worker's code: one HTTP request, sent by a worker that opts in, whose response becomes findings. Its definition, stored at `/http-tools`, is:
+
+| Field         | Holds                                                                                                                                          |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`        | the tool's name, starting with `http.` (`http.company_lookup`); only HTTP tools use the prefix, and the name is unique                         |
+| `description` | what the tool does, 1 to 2000 characters                                                                                                       |
+| `inputSchema` | the JSON Schema of the call's input, as for any tool; it must compile                                                                          |
+| `sideEffect`  | true when the request acts outside willy (a webhook): its step is a [side effect](#side-effect-steps)                                          |
+| `method`      | `GET`, `POST`, `PUT`, `PATCH` or `DELETE`                                                                                                      |
+| `url`         | an `http` or `https` URL template                                                                                                              |
+| `headers`     | up to 20 header names, each with a value template; `Content-Type` is set by the body                                                           |
+| `body`        | a JSON template sent as `application/json`, or `null` for no body (always `null` on `GET`)                                                     |
+| `findingMap`  | which findings to store, as an [LLM node's](#llm-nodes) map read over `{ request: { url }, response: { status, body } }`, without `fromPrompt` |
+
+A template is text with `{{input.<field>}}` and `{{secret.<NAME>}}` placeholders and nothing else (no CEL); `<field>` must be a property of `inputSchema` and `<NAME>` is upper case (`A-Z`, digits, `_`). Each placeholder renders as:
+
+- in the URL, the value percent-encoded. The scheme and host are literal: no placeholder comes before the path. A secret is refused in the URL, so it never becomes a finding's source.
+- in a header, the value as text; a value with a line break fails the step.
+- in the body, the value escaped for a JSON string, without the quotes: write `{"q": "{{input.q}}"}`. A save refuses a body that is not JSON once every placeholder is replaced by empty text.
+
+An input value that is not a string renders as compact JSON, and a missing one as empty text. The response body is read as JSON, or as `{ text }` when it is not JSON; a response that is not 2xx fails the step naming the status, and one over 1 MiB fails it too. A request gives up after 30 seconds. A save that breaks a rule answers 400 with the issue under its field; a name another HTTP tool has answers 409 with the issue under `name`.
+
+For example, with `findingMap: [{ "kind": "company.employees", "value": "/response/body/employees", "url": "/request/url" }]`:
+
+```json
+{
+  "name": "http.company_lookup",
+  "method": "POST",
+  "url": "https://api.example.com/v1/companies/{{input.domain}}",
+  "headers": { "Authorization": "Bearer {{secret.LOOKUP_KEY}}" },
+  "body": "{\"domain\": \"{{input.domain}}\"}"
+}
+```
+
+A worker offers HTTP tools only with `WILLY_WORKER_HTTP_TOOLS=1`, reading each secret from `WILLY_HTTP_SECRET_<NAME>` (see [HTTP tools](operating.md#http-tools)), and runs them in its keyed-API lane. It lists the definitions when it starts and again every minute; an edited definition reaches a running worker within that minute, and a deleted one is no longer offered, listed on the editor's palette or claimed.
+
 ### Side-effect steps
 
 A tool a worker declares `sideEffect` acts outside willy (it sends a message or calls a webhook), so willy never runs its step twice. A step is a side effect when the session that claims it declares one of its tools so; each session's own declaration counts, so two workers under one token may differ. A side-effect step is never retried: a failed attempt fails the step and stops the run at its node with the error. When willy cannot tell whether the action happened, the step fails with its outcome unknown and the run stops with that reason:
