@@ -82,6 +82,11 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 - **Signal feature**: one observed fact about a company that Signals compares replies and wins by, such as `hosting:aws`, `team:11-50` or `post:founder`; a contacted lead has it when its evidence was first seen by its latest contact (a team size, headquarters or leader when any value of that kind was), and it never carries a person's name.
 - **Too few to tell**: a row, rate or median whose base is under 10 leads; shown greyed and tagged, since it says little either way.
 
+## Pipelines
+
+- **Approval**: a pipeline node that holds its run until a person approves or rejects its question, on the Approvals page or through the assistant; the run then goes on along the `approved` or `rejected` path.
+- **Held**: the state of an approval node waiting for a decision; its run reads `waiting`, "waiting for a person", and keeps its company's one active run of that pipeline until decided or stopped.
+
 ## Workers
 
 - **Job**: one unit of work in the queue, with a type, a payload, a priority and the capabilities it requires.
