@@ -23,6 +23,19 @@ export function registerViewPolicy(policy: ViewPolicy): void {
   policies.set(policy.kind, policy);
 }
 
+/** The kinds each derived kind is taken from, for every policy that names them. */
+export function derivedFrom(): Map<string, string[]> {
+  return new Map(
+    [...policies.values()].flatMap((policy) =>
+      "firstOf" in policy
+        ? [[policy.kind, policy.firstOf]]
+        : "unionOf" in policy
+          ? [[policy.kind, policy.unionOf]]
+          : [],
+    ),
+  );
+}
+
 /** The entity's latest unflagged finding per kind, a person's finding before a step's. */
 export async function currentView(db: DbOrTx, entity: EntityRef): Promise<EntityView> {
   const rows = await db

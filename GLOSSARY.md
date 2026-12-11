@@ -9,9 +9,9 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 - **Lead**: a company you might sell to, with a status, a score and a history.
 - **Tender**: a public contract notice; its buyer and its winners become leads, each carrying the notice as a tender signal.
 - **Lead status**: where a lead stands: `new`, `ready`, `contacted`, `replied`, `talking`, `won`, `lost`, `cold`, `disqualified`, `do_not_contact`.
-- **Prospect**: a lead nobody has contacted yet and that is not ruled out: status `new`, `ready` or `cold`, without having been `contacted` since it was last re-qualified (or ever, when it never was). willy assesses only prospects, and moves a prospect between `new` and `ready` as its fits change, whoever moved it last; `cold` is yours to set and to lift.
+- **Prospect**: a lead nobody has contacted yet and that is not ruled out: status `new`, `ready` or `cold`, without having been `contacted` since it was last re-qualified (or ever, when it never was). willy assesses only prospects; `cold` is yours to set and to lift.
 - **Re-qualify**: your reset of a lead to a prospect: it goes back to `new`, its earlier contact no longer counts, and it is assessed again; its history and old fits are kept. Moving a lead that is not a prospect back to `ready` is the same reset, landing in `ready`.
-- **Ready**: a lead with a fit at or above the ranking cutoff, kept in rank order on the board.
+- **Ready**: a lead a person moved to `ready`, or a `new` lead whose best readiness score for an active service is at or above the cutoff; the board lists them best score first, and willy never moves a lead's status.
 - **Transition**: one change of a lead's status, recorded with who made it, when, and for `contacted` and `won` which services.
 - **Live update**: a changed object pushed to open, visible tabs; a tab that is not live refreshes when it regains focus.
 - **Entry**: something logged on a lead by a team member, optionally with attachments.
@@ -32,16 +32,18 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 - **Industry tag**: one of at most three industries a company is matched to by meaning, from its keywords.
 - **Industry anchor**: an entry of the team's industry vocabulary: a label and a short description that tags are matched against.
 - **Enrichment**: the jobs that collect a company's signals after a source finds it.
-- **Rule**: a CEL expression over a company's signals or facts, worth points, disqualifying or lowering the lead's rank, belonging to one service.
+- **Rule**: a condition a pipeline checks on a company for one service, worth points or disqualifying the lead for that service.
+- **Rank**: the pipeline step that combines a service's fit score and rule points, by weights, into one 0 to 100 score, or a disqualification.
+- **Readiness**: a company's score for one service as a pipeline run wrote it, with the fit and the rule hits it came from; the latest row per active service is what the board, the lead page, the assistant and the export show.
 - **Rule score**: the points a company's signals earn against one service's rules. Reaching the service's LLM threshold makes the company due a fit.
 - **Re-evaluation**: recomputing a company's derived state — merged facts and posts, rule results, score, rank and status — in one pass after anything about it changed; many changes before a pass cost one pass.
 - **Rule miss**: a rule that did not match, kept with the reason, shown in a lead's evidence.
-- **Fit**: an LLM judgement of one service against one company: a rationale, disqualifiers and a rating per target signal, each citing signals, pages or web sources, and a 0 to 100 score computed from the ratings.
+- **Fit**: an LLM judgement of one service against one company: a rationale, disqualifiers and a rating per target signal, each citing its sources, and a 0 to 100 score computed from the ratings.
 - **Fit snapshot**: everything a fit was made from, stored with it and never changed: the dossier sent to the model, the service and rule result as they were when it was queued, the exact prompt and model, the research brief it read or why it read none, and why the fit was made.
 - **Fit trigger**: why a fit was made: the first for a service, changed evidence, a service you activated, rules you changed, your re-qualify, a new prompt, a prospect refresh, or a flag.
 - **Rating**: how well a fit's evidence supports one target signal of the service: `none`, `weak`, `partial` or `strong` (0 to 3 points). The fit score is the points as a share of all strong; a service without target signals keeps the model's own score.
-- **Ranking cutoff**: the fit score a lead needs to become `ready` (Settings, Ranking and LLM).
-- **Lead score**: the number leads are ranked by: the best adjusted fit, weighted by service priority, region, team size, source and freshness, and lowered by the best service's matching rank rules.
+- **Cutoff**: the score a new lead needs to be Ready; a filter of the Ready board, its export and the assistant's `get_ready_leads` (default 50).
+- **Lead score**: the number the Ready board orders by: a lead's best readiness score over its active services, not counting disqualified ones; a lead with none sorts last.
 - **Flow**: the steps that collect one kind of evidence about a company (facts, posts) and the merge that turns their results into signals.
 - **Run**: one round of a company's flows; a new one starts when the last is over 90 days old, and its findings replace the previous run's.
 - **Prospect refresh**: the command (`bun run prospects:refresh`) that queues chosen flows again for the best prospects, below new companies' work: signals, a new facts run, fresh fits (with `--version <v>`, only those made with another prompt version; the old fit stays current until the new one replaces it), a first run for companies enriched before runs existed, and contacts from leader facts.
@@ -68,7 +70,7 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 
 - **Draft**: outreach text for one contact about one service, in email and LinkedIn channels; every save is a new version with its author and via.
 - **Draft slot**: a lead × contact role × service; it holds a draft's versions, one current.
-- **Passing service**: an active service whose current fit counts in ranking and reaches the ranking cutoff: the fit that puts a lead in Ready.
+- **Passing service**: an active service whose latest readiness for a lead is not disqualified and is at or above the cutoff.
 - **Suggested slot**: a role with a visible contact × a passing service of a prospect, with its proposed addressee.
 - **Outdated draft**: a current version written before a newer fit, a change to Who we are, its profiles, or its contact (edited or hidden); information, never a block.
 

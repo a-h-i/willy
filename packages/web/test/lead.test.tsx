@@ -2,17 +2,27 @@ import { describe, expect, mock, test } from "bun:test";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { reply } from "./helpers";
-import { ago, contactedLead, detail, fakeLead, renderLead, status } from "./lead-fixtures";
+import {
+  ago,
+  contactedLead,
+  detail,
+  fakeLead,
+  renderLead,
+  serviceFit,
+  status,
+} from "./lead-fixtures";
 
 const header = async () => within(await screen.findByRole("region", { name: "Lead header" }));
 const lifecycle = () => within(screen.getByRole("region", { name: "Lifecycle" }));
 
 describe("lead page", () => {
-  test("Fit evaluation says it is being rebuilt, and no Signals and links section follows", async () => {
-    renderLead(fakeLead([detail()]));
+  test("Fit evaluation shows the lead's readiness, and no Signals and links section follows", async () => {
+    renderLead(fakeLead([detail()], undefined, undefined, [{ services: [serviceFit()] }]));
     const heading = await screen.findByRole("heading", { level: 2, name: "Fit evaluation" });
     const section = heading.closest("section") as HTMLElement;
-    expect(within(section).getByText("Being rebuilt")).toBeTruthy();
+    expect(await within(section).findByRole("tab", { name: "DevOps" })).toBeTruthy();
+    expect(within(section).getByText("72")).toBeTruthy();
+    expect(within(section).queryByText("Being rebuilt")).toBeNull();
     const names = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
     expect(names).not.toContain("Signals and links");
   });

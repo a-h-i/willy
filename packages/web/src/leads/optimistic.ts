@@ -1,12 +1,14 @@
 import type { InfiniteData } from "@tanstack/react-query";
-import type {
-  LeadCard,
-  LeadCardPage,
-  LeadDetail,
-  LeadStatus,
-  LeadSummary,
-  LifecycleSegment,
-  UserStatus,
+import {
+  boardKeyOf,
+  compareBoardKeys,
+  type LeadCard,
+  type LeadCardPage,
+  type LeadDetail,
+  type LeadStatus,
+  type LeadSummary,
+  type LifecycleSegment,
+  type UserStatus,
 } from "@willy/shared";
 
 export type ListName = "ready" | "contacted" | "inTalks" | "older";
@@ -40,8 +42,32 @@ const withoutCard = (data: InfiniteData<LeadCardPage>, companyId: string) => ({
   pages: data.pages.map((p) => ({ ...p, items: p.items.filter((c) => c.companyId !== companyId) })),
 });
 
-function insert(items: LeadCard[], moved: LeadCard): LeadCard[] {
-  return [moved, ...items];
+/** The card first in the first page, or in the place the Ready board's score order gives it, or not at all when that is past the loaded pages. */
+function insert(
+  data: InfiniteData<LeadCardPage>,
+  name: ListName,
+  moved: LeadCard,
+): InfiniteData<LeadCardPage> {
+  const [first, ...rest] = data.pages;
+  if (!first) return data;
+  if (name !== "ready")
+    return { ...data, pages: [{ ...first, items: [moved, ...first.items] }, ...rest] };
+  const key = boardKeyOf("ready", moved);
+  const at = data.pages
+    .flatMap((p, pageIndex) => p.items.map((c, index) => ({ pageIndex, index, c })))
+    .find(({ c }) => compareBoardKeys(key, boardKeyOf("ready", c)) < 0);
+  const last = data.pages.length - 1;
+  const place =
+    at ?? (data.pages[last]?.nextCursor ? undefined : { pageIndex: last, index: Infinity });
+  if (!place) return data;
+  return {
+    ...data,
+    pages: data.pages.map((p, i) =>
+      i === place.pageIndex
+        ? { ...p, items: [...p.items.slice(0, place.index), moved, ...p.items.slice(place.index)] }
+        : p,
+    ),
+  };
 }
 
 /** The card with `companyId` in any of the lists, if cached. */
@@ -75,11 +101,7 @@ export function moveCard(
     const data = lists[name];
     if (!data) continue;
     const stripped = withoutCard(data, card.companyId);
-    const [first, ...rest] = stripped.pages;
-    next[name] =
-      name === target && first
-        ? { ...stripped, pages: [{ ...first, items: insert(first.items, moved) }, ...rest] }
-        : stripped;
+    next[name] = name === target ? insert(stripped, name, moved) : stripped;
   }
   return next;
 }
@@ -108,6 +130,8 @@ export interface ShownMove {
   id: number;
   companyId: string;
   from: LeadStatus;
+  /** The list that showed the lead when it moved. */
+  fromList: ListName | null;
   to: UserStatus;
   at: string;
   card: LeadCard | undefined;
@@ -144,8 +168,7 @@ export function overlaySummary(
 ): LeadSummary | undefined {
   if (!summary) return summary;
   return moves.reduce(
-    (s, move) =>
-      shows(move, updatedAt) ? applyCounts(s, listFor(move.from), listFor(move.to)) : s,
+    (s, move) => (shows(move, updatedAt) ? applyCounts(s, move.fromList, listFor(move.to)) : s),
     summary,
   );
 }

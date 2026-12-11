@@ -8,6 +8,7 @@ let remembered: LeadsSearch = {};
 export function rememberBoardSearch(search: LeadsSearch) {
   remembered = {
     ...(search.sources?.length ? { sources: search.sources } : {}),
+    ...(search.cutoff !== undefined ? { cutoff: search.cutoff } : {}),
   };
 }
 

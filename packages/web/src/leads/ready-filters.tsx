@@ -1,10 +1,12 @@
 import * as RadixMenu from "@radix-ui/react-dropdown-menu";
 import { useQuery } from "@tanstack/react-query";
-import type { SourceView } from "@willy/shared";
+import { ReadyCutoffSchema, type SourceView } from "@willy/shared";
 import { Check, Database, type LucideIcon } from "lucide-react";
+import { type KeyboardEvent, useEffect, useState } from "react";
 import { unwrap } from "../api";
 import { useClient } from "../client-context";
 import { Button } from "../ui/button";
+import { NumberInput } from "../ui/field";
 
 const ITEM =
   "flex h-8 cursor-pointer items-center gap-2 rounded-sm px-3 text-label outline-none data-[highlighted]:bg-raised";
@@ -104,5 +106,37 @@ function Mark({ checked }: { checked: boolean }) {
     <span aria-hidden className="inline-grid size-4 place-items-center">
       {checked && <Check size={14} strokeWidth={2} />}
     </span>
+  );
+}
+
+/** A number field for the score a new lead needs to be Ready; a value outside 0 to 100 is not applied. */
+export function CutoffFilter({
+  value,
+  onChange,
+}: {
+  value: number;
+  onChange: (cutoff: number) => void;
+}) {
+  const [text, setText] = useState(String(value));
+  useEffect(() => setText(String(value)), [value]);
+  const commit = () => {
+    const parsed = text.trim() === "" ? null : ReadyCutoffSchema.safeParse(text);
+    if (parsed?.success) onChange(parsed.data);
+    else setText(String(value));
+  };
+  const onKey = (e: KeyboardEvent<HTMLInputElement>) => e.key === "Enter" && commit();
+  return (
+    <NumberInput
+      aria-label="Ready cutoff"
+      title="The score a new lead needs to be Ready"
+      min={0}
+      max={100}
+      step={1}
+      className="h-8 w-20 px-3"
+      value={text}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={commit}
+      onKeyDown={onKey}
+    />
   );
 }

@@ -5,12 +5,14 @@ export const LEAD_KEYS = {
   ready: (q: string, filter: ReadyFilter) => ["leads", "ready", q, filter] as const,
   contacted: (q: string) => ["leads", "contacted", q] as const,
   inTalks: (q: string) => ["leads", "inTalks", q] as const,
-  older: (q: string, include: OlderInclude[]) => ["leads", "older", q, include] as const,
+  older: (q: string, include: OlderInclude[], cutoff: number) =>
+    ["leads", "older", q, include, cutoff] as const,
   summary: (q: string, since: string | null, filter: ReadyFilter) =>
     ["leads", "summary", q, since, filter] as const,
 };
 
-/** The source ids that narrow Ready; empty means all. */
+/** What narrows Ready: the source ids (empty means all) and the score a new lead needs to be on it. */
 export interface ReadyFilter {
   sources: string[];
+  cutoff: number;
 }

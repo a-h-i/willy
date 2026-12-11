@@ -23,7 +23,7 @@ beforeEach(async () => {
 type Row = Record<string, string | number | boolean | null>;
 
 async function sheetRows(name: string): Promise<Row[]> {
-  const sheets = leadSheets(await readExport(db, {}));
+  const sheets = leadSheets(await readExport(db, { cutoff: 50 }));
   const sheet = sheets.find((s) => s.name === name);
   if (!sheet) throw new Error(`no sheet ${name}`);
   return sheet.rows.map((row) =>
@@ -34,7 +34,7 @@ async function sheetRows(name: string): Promise<Row[]> {
 describe("leadSheets", () => {
   test("every sheet starts with the lead columns, in order", async () => {
     await seedOrdinaryLead(db);
-    const sheets = leadSheets(await readExport(db, {}));
+    const sheets = leadSheets(await readExport(db, { cutoff: 50 }));
     expect(sheets.map((s) => s.name)).toEqual([
       "Contacts",
       "Contact URL sources",

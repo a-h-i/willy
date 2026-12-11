@@ -4,8 +4,8 @@
 
 | Page          | What it shows                                                                                                                                                                                                                                                    |
 | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Leads**     | The work list: the leads ready to contact, newest move first, a board of the leads in progress, and closed leads in the Older list below it                                                                                                                      |
-| **Lead**      | One lead's details, contacts, drafts, its history of moves and the actions that apply, its log of entries and the pipeline runs on its company; its Fit evaluation is being rebuilt                                                                              |
+| **Leads**     | The work list: the leads ready to contact, best score first, a board of the leads in progress, and closed leads in the Older list below it                                                                                                                       |
+| **Lead**      | One lead's details, contacts, drafts, its history of moves and the actions that apply, its log of entries, its Fit evaluation and the pipeline runs on its company                                                                                               |
 | **Pipelines** | Each pipeline with its version and how many of its runs are in flight and waiting; open one to see how many runs sit in each state at each node and the runs behind each count                                                                                   |
 | **System**    | The queue, the issues willy and its workers raised (open and resolved) and the workers                                                                                                                                                                           |
 | **Insights**  | For a period, how leads from each source and each pitched service went on: replies, talks, wins and how fast they closed                                                                                                                                         |
@@ -70,13 +70,37 @@ The page has its sections, top to bottom. It updates by itself while a backgroun
 ## Lead lifecycle
 
 - A company becomes a lead (`new`) when a source finds it.
-- You move it to `ready` when it is worth contacting; the pipeline that moved leads by fit is being rebuilt.
+- You move it to `ready` when it is worth contacting. willy never moves a lead itself.
+
+### Ready
+
+The Ready column holds the leads you moved to `ready`, plus the leads still `new` whose best score reaches the cutoff.
+
+- A lead's score for a service is its latest readiness row for that service, written by the fit pipeline ([pipeline.md](pipeline.md)). Only services active now count, and a disqualified score never makes a lead Ready. A lead's best score is its highest such score.
+- The cutoff is 50 unless the request names another, a whole number from 0 to 100 (`cutoff` on `GET /leads/ready`, `/leads/summary`, `/leads/older` and `/leads/ready/export`; anything else is refused with a 400).
+- Leads come best score first, a lead with no score after every scored one, ties by company id. Each card lists its latest score per active service, the best first and disqualified ones last.
+- On the board, a cutoff field beside the source filter sets the cutoff (0 to 100, Enter or leaving the field applies it). It is kept in the page address as `cutoff` when it is not 50, and a value the API would refuse is ignored. Each Ready row shows a pill with the service name and score for every service at or above the cutoff that is not disqualified, best first. A live update that moves a new lead's score across the cutoff moves it in or out of Ready without a reload; a lead you moved to `ready` stays whatever its score, and a new lead in Ready can be marked contacted like any other.
+- A new lead below the cutoff counts as fitting, and the Older list's fitting filter shows it; one at or above the cutoff shows only in Ready.
+- New since your last look counts a lead once: when you moved it to `ready`, or when its first score at or above the cutoff was written. A later refit does not count it again.
+- A score stays as written: editing the fit pipeline or deactivating a service changes no score already written, and a deactivated service's scores stop counting. An open board and lead page follow an activation or deactivation at once.
+- `GET /leads/{companyId}/readiness` returns a lead's latest row per active service: the score, whether it is disqualified, the fit and rule hits behind it, the pipeline name and version that wrote it, and each cited finding with its kind, source, title and quote when it has them, and whether it is flagged now.
 
 You take it from there:
 
 - `contacted` (name the services you pitched), `replied`, `talking`, then `won`, `lost` or `cold`.
 - `disqualified` and `do_not_contact` close a lead for your own reasons.
 - Every move is recorded in the lead's history with who made it.
+
+### Fit evaluation
+
+The lead page's Fit evaluation card has a tab per active service the lead has a score for, the best first. A tab shows:
+
+- The score, and "Disqualified" with the rule that disqualified it or, failing that, the reason the fit gave.
+- A rating for each of the service's target signals (none, weak, partial or strong), labelled with the target signals the evaluation itself was judged on, the rationale, and the rules that matched with their effect.
+- When it was evaluated and by which pipeline, name and version.
+- Each citation as a chip with the cited finding's kind, linking to its source; the quote, or the title when there is no quote, shows on hover and focus.
+
+A card that cites a flagged finding says "cites a flagged finding", and the chip of that finding is outlined. A lead with no score yet says "No fit yet". The card follows the lead's live updates.
 
 ### Pipeline runs
 
@@ -110,14 +134,14 @@ Export on the Ready column downloads the ready leads the column shows, with its 
 
 - The workbook shows what the board and the Lead page show at the moment of export, in the latest state only: leads come in the board's order.
 - Hidden contacts and removed contact URLs are left out. A draft whose addressee is hidden keeps its row with the addressee blank.
-- The About sheet comes first: the export time, who exported it, the filters and the lead count, then every sheet and column with its meaning.
-- Leads holds one row per lead. Offer and Offer terms describe your services and join to the other sheets by `service_slug`.
+- The About sheet comes first: the export time, who exported it, the format version (currently 3), the cutoff and other filters and the lead count, then every sheet and column with its meaning.
+- Leads holds one row per lead, with its best score and the services at or above the cutoff, each with its score, in one comma-joined cell. Offer and Offer terms describe your services and join to the other sheets by `service_slug`.
 - Pitched, Sources, Contacts, Contact URL sources, Drafts, Notes and Attachments hold one row per item and join to Leads by `lead_id`. A draft's outdated reasons join to Drafts by `draft_id`; a contact's URL sources join to Contacts by `contact_id`.
-- No cell holds JSON, and list items are rows of their own. The one exception is a contact's `role_kinds`, a comma-joined list of role names from a fixed set.
+- No cell holds JSON, and list items are rows of their own. The exceptions are a contact's `role_kinds`, a comma-joined list of role names from a fixed set, and a lead's `services`.
 - Times are ISO 8601 in UTC. Text past Excel's 32,767-character cell limit ends with `… [truncated]`, and characters XML forbids are removed.
 - There is no cap on leads, and the button reads Exporting… meanwhile. A sheet that would pass Excel's 1,048,576 rows is refused with a 422 naming the sheet; that and any other failure show as a message under the Ready heading.
 
-The same export is `GET /leads/ready/export` with the board's `q` and `sources` filters, for a signed-in user.
+The same export is `GET /leads/ready/export` with the board's `q`, `sources` and `cutoff`, for a signed-in user.
 
 ## Entries and attachments
 

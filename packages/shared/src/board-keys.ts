@@ -1,4 +1,4 @@
-import type { LeadCard } from "./leads";
+import { bestScore, type LeadCard } from "./leads";
 
 export type BoardList = "ready" | "contacted" | "inTalks" | "older";
 
@@ -8,6 +8,7 @@ export function boardKeyOf(list: BoardList, card: LeadCard): (string | number)[]
     case "inTalks":
       return [card.status === "talking" ? 1 : 0, card.lastActivityAt, card.companyId];
     case "ready":
+      return [bestScore(card), card.companyId];
     case "contacted":
     case "older":
       return [card.statusAt, card.companyId];

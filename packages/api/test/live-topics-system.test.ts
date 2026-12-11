@@ -319,7 +319,7 @@ describe("services, profiles and the blocklist", () => {
     await patchService(db, "missing", { pitch: "q" }, stamp, actor, t);
     expect(subjects()).toEqual([]);
     await setServiceActive(db, "web", true, actor, t);
-    expect(subjects()).toEqual(["refresh.settings"]);
+    expect(subjects()).toEqual(["refresh.leadLists", "refresh.settings"]);
     refresh.messages.length = 0;
     await setServiceActive(db, "web", true, actor, t);
     expect(subjects()).toEqual([]);

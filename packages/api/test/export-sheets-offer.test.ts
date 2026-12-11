@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import type { LeadCard } from "@willy/shared";
 import type { Db } from "../src/db/client";
-import { services } from "../src/db/schema";
+import { companies, leads, services } from "../src/db/schema";
 import { readExport } from "../src/export/read";
 import { offerSheets } from "../src/export/sheets-offer";
 import type { Cell, Sheet } from "../src/export/workbook";
 import { ACTIVATED, testApp } from "./helpers";
 import { seedOrdinaryLead } from "./mcp-helpers";
+import { insertServices, score } from "./readiness-fixtures";
 
 const ORIGIN = "https://willy.test";
 
@@ -30,7 +31,7 @@ function rowsOf(sheets: Sheet[], name: string): Row[] {
 }
 
 async function build(query = {}) {
-  const snapshot = await readExport(db, query);
+  const snapshot = await readExport(db, { cutoff: 50, ...query });
   appNow = new Date(snapshot.asOf);
   return { snapshot, sheets: offerSheets(snapshot, ORIGIN) };
 }
@@ -53,6 +54,36 @@ describe("offerSheets", () => {
         lead_link: `${ORIGIN}/leads/${card.companyId}`,
       });
     }
+  });
+
+  test("Leads carries the best score and the services at or above the cutoff", async () => {
+    await insertServices(db, ["audit", "advice", "extra"]);
+    const [companyId] = await db
+      .insert(companies)
+      .values({ domain: "scored.example", name: "Scored" })
+      .returning({ id: companies.id });
+    const id = companyId?.id as string;
+    await db.insert(leads).values({ companyId: id, status: "new", statusAt: new Date() });
+    await db.insert(companies).values({ domain: "plain.example", name: "Plain" });
+    await score(db, setup.user.id, id, { audit: 70, advice: 55, extra: 20 }, new Date());
+    const { sheets } = await build();
+
+    const scored = rowsOf(sheets, "Leads").find((r) => r.lead_id === id);
+    expect(scored).toMatchObject({
+      best_score: 70,
+      services: "Service audit (70), Service advice (55)",
+    });
+    const strict = await build({ cutoff: 60 });
+    expect(rowsOf(strict.sheets, "Leads").find((r) => r.lead_id === id)).toMatchObject({
+      services: "Service audit (70)",
+    });
+  });
+
+  test("a person's ready lead with no score has empty best score and services", async () => {
+    await seedOrdinaryLead(db);
+    const { sheets } = await build();
+
+    expect(rowsOf(sheets, "Leads")[0]).toMatchObject({ best_score: null, services: null });
   });
 
   test("Offer lists every service once with its state, and Offer terms its terms", async () => {

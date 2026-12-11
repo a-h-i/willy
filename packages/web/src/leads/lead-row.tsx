@@ -3,14 +3,24 @@ import type { LeadCard } from "@willy/shared";
 import { motion } from "motion/react";
 import { Button, buttonClass } from "../ui/button";
 import { ProbablyColdFlag } from "../ui/flag";
+import { ServicePill } from "../ui/service-pill";
 import { cardDragListeners, DragHandle, useLeadDrag } from "./board-dnd";
 import { FoundIn } from "./found-in";
 import { useStatusChange } from "./status-change";
 
-/** A ready lead: name, domain, where it was found and its moves. */
-export function LeadRow({ lead, isNew }: { lead: LeadCard; isNew: boolean }) {
+/** A ready lead: name, domain, where it was found, the services it scores for at or above `cutoff` and its moves. */
+export function LeadRow({
+  lead,
+  cutoff,
+  isNew,
+}: {
+  lead: LeadCard;
+  cutoff: number;
+  isNew: boolean;
+}) {
   const { requestMove } = useStatusChange();
   const drag = useLeadDrag(lead);
+  const fits = lead.readiness.filter((r) => !r.disqualified && r.score >= cutoff);
   return (
     <motion.article
       ref={drag.setNodeRef}
@@ -39,6 +49,13 @@ export function LeadRow({ lead, isNew }: { lead: LeadCard; isNew: boolean }) {
           )}
           {lead.probablyCold && <ProbablyColdFlag />}
         </div>
+        {fits.length > 0 && (
+          <div className="mt-3 flex flex-wrap gap-2">
+            {fits.map((r) => (
+              <ServicePill key={r.service.slug} name={r.service.name} score={r.score} />
+            ))}
+          </div>
+        )}
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <Button
             variant="pill"

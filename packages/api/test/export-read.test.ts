@@ -63,7 +63,7 @@ describe("readExport", () => {
       written.push(lead?.statusAt as Date, entry?.createdAt as Date);
     };
 
-    const snapshot = await readExport(db, {}, { afterSnapshot });
+    const snapshot = await readExport(db, { cutoff: 50 }, { afterSnapshot });
 
     expect(snapshot.leads.map((l) => l.card.companyId).sort()).toEqual([one, two].sort());
     const byId = new Map(snapshot.leads.map((l) => [l.card.companyId, l]));
@@ -84,20 +84,20 @@ describe("readExport", () => {
         .set({ statusAt: new Date(Date.UTC(2026, 11, 1, i)) })
         .where(eq(leads.companyId, id));
     }
-    const query = { q: "ordinary" };
+    const query = { q: "ordinary", cutoff: 50 };
 
     const snapshot = await readExport(db, query);
 
     const board = await readyCards(db, query, new Date(snapshot.asOf));
     expect(snapshot.leads.map((l) => l.card.companyId)).toEqual(board.map((c) => c.companyId));
-    expect(snapshot.leads.map((l) => l.card.companyId)).toEqual([...ids].reverse());
+    expect(snapshot.leads.map((l) => l.card.companyId)).toEqual([...ids].sort().reverse());
     expect(snapshot.query).toEqual(query);
   });
 
   test("the snapshot's lead data equals the Lead page", async () => {
     for (let i = 0; i < 3; i++) await seedOrdinaryLead(db);
 
-    const snapshot = await readExport(db, {});
+    const snapshot = await readExport(db, { cutoff: 50 });
     appNow = new Date(snapshot.asOf);
 
     expect(snapshot.leads).toHaveLength(3);
@@ -116,7 +116,7 @@ describe("readExport", () => {
       { slug: "never", name: "Never", pitch: "p", active: false },
     ]);
 
-    const snapshot = await readExport(db, {});
+    const snapshot = await readExport(db, { cutoff: 50 });
 
     expect(snapshot.services.map((s) => s.slug).sort()).toEqual(["never", "off", "on"]);
     expect(snapshot.leads).toEqual([]);
@@ -127,7 +127,7 @@ describe("readExport", () => {
     const counting = await countingDb();
     const statements = async (leadCount: number) => {
       counting.reset();
-      const snapshot = await readExport(counting.db, {});
+      const snapshot = await readExport(counting.db, { cutoff: 50 });
       expect(snapshot.leads).toHaveLength(leadCount);
       return counting.count();
     };

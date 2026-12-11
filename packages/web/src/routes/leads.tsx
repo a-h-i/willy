@@ -1,6 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { type LeadCard, type OlderInclude, READY_FILTER_MAX, SourceIdSchema } from "@willy/shared";
+import {
+  type LeadCard,
+  type OlderInclude,
+  READY_CUTOFF_DEFAULT,
+  READY_FILTER_MAX,
+  ReadyCutoffSchema,
+  SourceIdSchema,
+} from "@willy/shared";
 import { Archive, Download, List, MessageSquare, Send } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { AUTH_KEY, useAuth, useSessionLocked } from "../auth/use-auth";
@@ -13,7 +20,7 @@ import { clearLegacyLookedAt, isNewSince, legacyLookedAt } from "../leads/looked
 import { OlderList } from "../leads/older-list";
 import type { ListName } from "../leads/optimistic";
 import { useReadyExport } from "../leads/ready-export";
-import { SourceFilter } from "../leads/ready-filters";
+import { CutoffFilter, SourceFilter } from "../leads/ready-filters";
 import { SearchField } from "../leads/search";
 import { useLeadLists } from "../leads/use-lead-lists";
 import { Button } from "../ui/button";
@@ -23,6 +30,7 @@ import { StatusChip } from "../ui/status-chip";
 
 export interface LeadsSearch {
   sources?: string[] | undefined;
+  cutoff?: number | undefined;
 }
 
 const valid = (value: unknown, ok: (v: string) => boolean) => {
@@ -33,10 +41,17 @@ const valid = (value: unknown, ok: (v: string) => boolean) => {
   return sortedList.length > 0 ? sortedList : undefined;
 };
 
-/** The Leads page's URL search: the source ids the Ready column is filtered by, invalid ones dropped. */
+const cutoffOf = (value: unknown): number | undefined => {
+  if (typeof value !== "number" && typeof value !== "string") return undefined;
+  const parsed = ReadyCutoffSchema.safeParse(value);
+  return parsed.success && parsed.data !== READY_CUTOFF_DEFAULT ? parsed.data : undefined;
+};
+
+/** The Leads page's URL search: the source ids and the cutoff the Ready column is filtered by, invalid ones dropped. */
 export function parseLeadsSearch(search: Record<string, unknown>): LeadsSearch {
   return {
     sources: valid(search.sources, (v) => SourceIdSchema.safeParse(v).success),
+    cutoff: cutoffOf(search.cutoff),
   };
 }
 
@@ -193,28 +208,28 @@ export function LeadsScreen() {
   const [q, setQ] = useState("");
   const [include, setInclude] = useState<OlderInclude[]>([]);
   const [dragging, setDragging] = useState(false);
-  const { sources = [] } = useSearch({ strict: false, select: parseLeadsSearch });
+  const { sources = [], cutoff } = useSearch({ strict: false, select: parseLeadsSearch });
+  const cutoffNow = cutoff ?? READY_CUTOFF_DEFAULT;
   const navigate = useNavigate();
-  const setFilter = (key: keyof LeadsSearch) => (next: string[]) =>
+  const setSearch = (key: keyof LeadsSearch, next: string[] | number | undefined) =>
     void navigate({
       to: ".",
-      search: (prev: Record<string, unknown>) => ({
-        ...prev,
-        [key]: next.length > 0 ? next : undefined,
-      }),
+      search: (prev: Record<string, unknown>) => ({ ...prev, [key]: next }),
       replace: true,
     });
-  const setSources = setFilter("sources");
-  useEffect(() => rememberBoardSearch({ sources }), [sources]);
+  const setSources = (next: string[]) => setSearch("sources", next.length > 0 ? next : undefined);
+  const setCutoff = (next: number) =>
+    setSearch("cutoff", next === READY_CUTOFF_DEFAULT ? undefined : next);
+  useEffect(() => rememberBoardSearch({ sources, cutoff }), [sources, cutoff]);
   const filtered = sources.length > 0;
   const { ready, contacted, inTalks, older, summary, since } = useLeadLists(
     q,
     include,
-    { sources },
+    { sources, cutoff: cutoffNow },
     dragging,
   );
   const data = summary.data;
-  const exporting = useReadyExport({ q, sources });
+  const exporting = useReadyExport({ q, sources, cutoff: cutoffNow });
 
   useSaveLookedAt(data?.asOf ?? null);
 
@@ -297,6 +312,7 @@ export function LeadsScreen() {
                     Ready
                   </h2>
                   <span className="flex items-center gap-2">
+                    <CutoffFilter value={cutoffNow} onChange={setCutoff} />
                     <SourceFilter selected={sources} onChange={setSources} />
                     {(data?.ready ?? 0) > 0 && (
                       <Button
@@ -324,15 +340,17 @@ export function LeadsScreen() {
                   <LeadRow
                     key={lead.companyId}
                     lead={lead}
-                    isNew={isNewSince(lead.statusAt, since)}
+                    cutoff={cutoffNow}
+                    isNew={lead.readyAt !== null && isNewSince(lead.readyAt, since)}
                   />
                 ))}
                 {ready.isSuccess && readyRows.length === 0 && (
                   <ReadyEmpty
                     q={q}
-                    filtered={filtered}
+                    filtered={filtered || cutoffNow > READY_CUTOFF_DEFAULT}
                     onClearFilter={() => {
                       setSources([]);
+                      setCutoff(READY_CUTOFF_DEFAULT);
                     }}
                   />
                 )}

@@ -20,6 +20,7 @@ import {
   UNDO_MS,
   useStatusChange,
 } from "../src/leads/status-change";
+import { LEAD_KEYS } from "../src/leads/use-lead-lists";
 import { LeadView } from "../src/routes/lead";
 import { LeadsScreen } from "../src/routes/leads";
 import { reply, TEST_USER } from "./helpers";
@@ -39,6 +40,7 @@ const card = (overrides: Record<string, unknown>) => ({
   probablyCold: false,
   pitched: [],
   latestEntry: null,
+  readiness: [],
   ...overrides,
 });
 
@@ -93,6 +95,7 @@ type Reply = ReturnType<typeof reply>;
 function fakeClient(
   post: (args: unknown) => Promise<Reply> = async () => reply(201, {}),
   older: unknown[] = [],
+  ready: unknown[] = [biff, happy],
 ) {
   const list = (items: unknown[]) => mock(async () => reply(200, { items, nextCursor: null }));
   const posts = mock(async (args: unknown, _options?: unknown) => post(args));
@@ -100,7 +103,7 @@ function fakeClient(
     posts,
     client: {
       leads: {
-        ready: { $get: list([biff, happy]) },
+        ready: { $get: list(ready) },
         contacted: { $get: list([charley]) },
         "in-talks": { $get: list([]) },
         older: { $get: list(older) },
@@ -119,8 +122,11 @@ function fakeClient(
   };
 }
 
-function providers(fake: object, children: ReactNode) {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function providers(
+  fake: object,
+  children: ReactNode,
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   return (
     <QueryClientProvider client={queryClient}>
       <ClientProvider client={fake as ApiClient}>
@@ -295,6 +301,68 @@ describe("moving leads", () => {
       json: { to: "contacted", services: ["devops"], expectedFrom: "ready" },
     });
     expect(posts.mock.calls[0]?.[1]).toEqual({ init: { keepalive: true } });
+  });
+
+  test("a new lead scored at the cutoff is marked contacted from Ready, and Ready's count drops at once", async () => {
+    const scored = card({
+      companyId: BIFF,
+      name: "Scored Ltd",
+      domain: "scored.example",
+      status: "new",
+      readiness: [{ service: { slug: "devops", name: "DevOps" }, score: 50, disqualified: false }],
+    });
+    const { client, posts } = fakeClient(undefined, [], [scored]);
+    renderBoard(client);
+    await screen.findByText("Scored Ltd");
+    await user.click(within(row("Scored Ltd")).getByRole("button", { name: "Mark contacted" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(await within(dialog).findByRole("checkbox", { name: "DevOps" }));
+    await user.click(within(dialog).getByRole("button", { name: "Mark contacted" }));
+    expect(inColumn("contacted", "Scored Ltd")).toBe(true);
+    expect(inColumn("Ready", "Scored Ltd")).toBe(false);
+    expect(document.querySelector('p[role="status"]')?.textContent).toBe("1 ready");
+    await advance(UNDO_MS);
+    expect(posts.mock.calls[0]?.[0]).toEqual({
+      param: { companyId: BIFF },
+      json: { to: "contacted", services: ["devops"], expectedFrom: "new" },
+    });
+  });
+
+  test("a card found only in another cutoff's cached Ready list does not count against Ready", async () => {
+    const otherLead: MovableLead = {
+      companyId: HAPPY,
+      name: "Other Ltd",
+      status: "new",
+      prospect: true,
+      pitched: [],
+    };
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(LEAD_KEYS.ready("", { cutoff: 80, sources: [] }), {
+      pages: [{ items: [card({ ...otherLead, readiness: [] })], nextCursor: null }],
+      pageParams: [undefined],
+    });
+    const root = createRootRoute({
+      component: () => (
+        <>
+          <LeadsScreen />
+          <MoveButton lead={otherLead} to="replied" />
+        </>
+      ),
+    });
+    const router = createRouter({
+      routeTree: root.addChildren([
+        createRoute({ getParentRoute: () => root, path: "/leads/$id" }),
+      ]),
+      history: createMemoryHistory({ initialEntries: ["/"] }),
+    });
+    const { client } = fakeClient(undefined, [], [biff]);
+    render(providers(client, <RouterProvider router={router} />, queryClient));
+    await screen.findByText("Biff Ltd");
+    await waitFor(() =>
+      expect(document.querySelector('p[role="status"]')?.textContent).toBe("2 ready"),
+    );
+    await user.click(screen.getByRole("button", { name: "Move" }));
+    expect(document.querySelector('p[role="status"]')?.textContent).toBe("2 ready");
   });
 
   test("Undo within 6 s puts the row back and posts nothing", async () => {

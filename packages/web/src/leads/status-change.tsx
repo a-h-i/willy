@@ -36,6 +36,7 @@ interface Move extends MoveDetails {
   id: number;
   lead: MovableLead;
   to: UserStatus;
+  fromList: ListName | null;
 }
 
 const ASKS: ReadonlySet<UserStatus> = new Set([
@@ -82,17 +83,35 @@ export function StatusChangeProvider({ children }: { children: ReactNode }) {
   const chain = useRef<Promise<void>>(Promise.resolve());
   const nextId = useRef(0);
 
+  const listShowing = useCallback(
+    (lead: MovableLead): ListName | null => {
+      const shown = queryClient
+        .getQueryCache()
+        .findAll({ queryKey: LEAD_KEYS.all })
+        .find(
+          (query) =>
+            query.queryKey[1] !== "summary" &&
+            query.isActive() &&
+            findCard({ older: query.state.data as InfiniteData<LeadCardPage> }, lead.companyId),
+        );
+      return shown ? (shown.queryKey[1] as ListName) : listFor(lead.status);
+    },
+    [queryClient],
+  );
+
   const show = useCallback(
     (move: Move) => {
-      const card = queryClient
+      const lists = queryClient
         .getQueriesData<InfiniteData<LeadCardPage>>({ queryKey: LEAD_KEYS.all })
-        .filter(([key]) => key[1] !== "summary")
+        .filter(([key]) => key[1] !== "summary");
+      const card = lists
         .map(([, data]) => data && findCard({ older: data }, move.lead.companyId))
         .find(Boolean);
       const shown: ShownMove = {
         id: move.id,
         companyId: move.lead.companyId,
         from: move.lead.status,
+        fromList: move.fromList,
         to: move.to,
         at: new Date().toISOString(),
         card,
@@ -193,14 +212,14 @@ export function StatusChangeProvider({ children }: { children: ReactNode }) {
   const start = useCallback(
     (lead: MovableLead, to: UserStatus, details: MoveDetails) => {
       nextId.current += 1;
-      const move: Move = { id: nextId.current, lead, to, ...details };
+      const move: Move = { id: nextId.current, lead, to, fromList: listShowing(lead), ...details };
       show(move);
-      focusLead(lead.companyId, listFor(lead.status));
+      focusLead(lead.companyId, move.fromList);
       if (to === "do_not_contact") return send(move);
       heldRef.current = move;
       setHeld(move);
     },
-    [show, send],
+    [show, send, listShowing],
   );
 
   const requestMove = useCallback(
@@ -219,7 +238,7 @@ export function StatusChangeProvider({ children }: { children: ReactNode }) {
     const move = release();
     if (!move) return;
     forget(move.id);
-    focusLead(move.lead.companyId, listFor(move.lead.status));
+    focusLead(move.lead.companyId, move.fromList);
     refresh(move.lead.companyId);
   }, [release, forget, refresh]);
 

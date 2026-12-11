@@ -102,16 +102,16 @@ async function entry(companyId: string, text: string, at: Date) {
 }
 
 describe("ready list", () => {
-  test("ready lists ready leads by the newest status change, ties by company id descending, and pages without repeats or gaps", async () => {
+  test("ready lists a person's unscored ready leads by company id descending, whatever their status change, and pages without repeats or gaps", async () => {
     await lead("a.example", { status: "ready", at: mins(1) });
     await lead("b.example", { status: "ready", at: mins(3) });
     await lead("c.example", { status: "ready", at: mins(3) });
     await lead("d.example", { status: "ready", at: mins(4) });
     await lead("e.example", { status: "ready", at: mins(9) });
     expect(await pages("/leads/ready", 2)).toEqual([
-      ["a.example", "c.example"],
-      ["b.example", "d.example"],
-      ["e.example"],
+      ["e.example", "d.example"],
+      ["c.example", "b.example"],
+      ["a.example"],
     ]);
   });
 
@@ -183,10 +183,10 @@ describe("ready cards", () => {
     await lead("contacted.example", { status: "contacted" });
     await lead("new.example", { status: "new" });
 
-    const queries: [string, { q?: string; sources?: string[] }][] = [
-      ["", {}],
-      [`?sources=${hn}`, { sources: [hn] }],
-      ["?q=co%20alpha", { q: "co alpha" }],
+    const queries: [string, { q?: string; sources?: string[]; cutoff: number }][] = [
+      ["", { cutoff: 50 }],
+      [`?sources=${hn}`, { sources: [hn], cutoff: 50 }],
+      ["?q=co%20alpha", { q: "co alpha", cutoff: 50 }],
     ];
     for (const [path, query] of queries) {
       const paged = await board(`/leads/ready${path}`);
@@ -232,8 +232,8 @@ describe("ready list source filter", () => {
   test("sources keeps ready leads seen in any of them once, paging without gaps", async () => {
     const { er, hn } = await sourced();
     const path = `/leads/ready?sources=${er},${hn}`;
-    expect(domains(await get<LeadCardPage>(path))).toEqual(["a.example", "b.example", "c.example"]);
-    expect(await pages(path, 2)).toEqual([["a.example", "b.example"], ["c.example"]]);
+    expect(domains(await get<LeadCardPage>(path))).toEqual(["c.example", "b.example", "a.example"]);
+    expect(await pages(path, 2)).toEqual([["c.example", "b.example"], ["a.example"]]);
   });
 
   test("sources combines with q", async () => {
@@ -413,8 +413,8 @@ describe("paging corners", () => {
     await lead("s.example", { status: "ready", at: mins(-1) });
     for (const d of ["n1", "n2", "n3"]) await lead(`${d}.example`, { status: "ready" });
     expect(await pages("/leads/ready", 2)).toEqual([
-      ["s.example", "n3.example"],
-      ["n2.example", "n1.example"],
+      ["n3.example", "n2.example"],
+      ["n1.example", "s.example"],
     ]);
   });
 

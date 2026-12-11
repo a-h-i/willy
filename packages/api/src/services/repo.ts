@@ -251,6 +251,7 @@ export async function setServiceActive(
     .returning(VIEW_COLUMNS);
   if (!row) return null;
   touch(db, { kind: "settings" });
+  touch(db, { kind: "leadLists" });
   return toView(row);
 }
 

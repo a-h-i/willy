@@ -110,18 +110,16 @@ describe("get_ready_leads", () => {
     const result = await call("get_ready_leads", {});
 
     expect(result.isError).toBe(false);
-    expect(leadIds(result.body)).toEqual([newest, mid, oldest]);
-    expect(result.body.leads).toEqual([
-      {
-        leadId: newest,
-        name: "Co newest.example",
-        domain: "newest.example",
-        status: "ready",
-        drafts: { missing: 0, outdated: 0, current: 0, noLongerSuggested: 0, lastSaved: null },
-      },
-      expect.objectContaining({ leadId: mid }),
-      expect.objectContaining({ leadId: oldest }),
-    ]);
+    const order = [newest, mid, oldest].sort().reverse();
+    expect(leadIds(result.body)).toEqual(order);
+    expect(result.body.leads).toContainEqual({
+      leadId: newest,
+      name: "Co newest.example",
+      domain: "newest.example",
+      status: "ready",
+      readiness: [],
+      drafts: { missing: 0, outdated: 0, current: 0, noLongerSuggested: 0, lastSaved: null },
+    });
     expect(result.body.nextCursor).toBeNull();
   });
 
@@ -145,11 +143,11 @@ describe("get_ready_leads", () => {
 
     const bySource = await call("get_ready_leads", { sources: [sourceId] });
 
-    const board = (await listReady(db, { limit: 25, sources: [sourceId] }, NOW)).items.map(
-      (i) => i.companyId,
-    );
+    const board = (
+      await listReady(db, { limit: 25, sources: [sourceId], cutoff: 50 }, NOW)
+    ).items.map((i) => i.companyId);
     expect(leadIds(bySource.body)).toEqual(board);
-    expect(leadIds(bySource.body)).toEqual([a, b]);
+    expect(leadIds(bySource.body)).toEqual([a, b].sort().reverse());
   });
 
   test("the next page from nextCursor continues without repeats", async () => {
@@ -210,7 +208,7 @@ describe("get_ready_leads", () => {
     await lead("other.example", { statusAt: at(1) });
 
     const found = await call("get_ready_leads", { q: "acme", limit: 1 });
-    const board = await listReady(db, { q: "acme", limit: 25 }, NOW);
+    const board = await listReady(db, { q: "acme", limit: 25, cutoff: 50 }, NOW);
     const other = await call("get_ready_leads", {
       q: "other",
       limit: 1,

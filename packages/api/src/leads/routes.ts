@@ -2,6 +2,7 @@ import { createRoute, z } from "@hono/zod-openapi";
 import {
   LeadCardPageSchema,
   LeadDetailSchema,
+  LeadReadinessSchema,
   LeadStatusSchema,
   LeadSummarySchema,
   OlderIncludeSchema,
@@ -24,6 +25,7 @@ import {
 import { transitionLead } from "./lifecycle";
 import { leadSummary, listContacted, listInTalks, listOlder, listReady } from "./lists";
 import { getLead } from "./read";
+import { leadReadiness } from "./readiness";
 
 const json = <T extends z.ZodType>(description: string, schema: T) => ({
   description,
@@ -44,6 +46,7 @@ const OlderQuerySchema = BoardQuerySchema.extend({
     .transform((s) => s.split(",").filter((part) => part !== ""))
     .pipe(z.array(OlderIncludeSchema))
     .default([]),
+  cutoff: ReadyQuerySchema.shape.cutoff,
 });
 const SummaryQuerySchema = ReadyQuerySchema.extend({ since: cursorDatetime.optional() });
 
@@ -60,7 +63,7 @@ const boardRoute = <P extends string, Q extends typeof BoardQuerySchema>(
   });
 const readyRoute = boardRoute(
   "/leads/ready",
-  "Ready leads, newest change first",
+  "Ready leads: moved there by a person, or new with a best score at the cutoff; the best score first",
   ReadyPageQuerySchema,
 );
 const contactedRoute = boardRoute(
@@ -94,6 +97,17 @@ const detailRoute = createRoute({
     200: json("One lead", LeadDetailSchema),
     400: invalidRequestResponse,
     404: notFound,
+  },
+});
+
+const readinessRoute = createRoute({
+  method: "get",
+  path: "/leads/{companyId}/readiness",
+  request: { params: ParamsSchema },
+  responses: {
+    200: json("The lead's latest readiness per active service", LeadReadinessSchema),
+    400: invalidRequestResponse,
+    404: json("Lead not found", ErrorSchema),
   },
 });
 
@@ -131,6 +145,7 @@ export function leadRoutes(db: Db, now: () => Date = () => new Date()) {
     "/leads/in-talks",
     "/leads/older",
     "/leads/:companyId{[0-9a-f-]{36}}",
+    "/leads/:companyId{[0-9a-f-]{36}}/readiness",
   ]) {
     router.use(path, asOf);
   }
@@ -151,9 +166,13 @@ export function leadRoutes(db: Db, now: () => Date = () => new Date()) {
     })
 
     .openapi(summaryRoute, async (c) => {
-      const { q, since, sources } = c.req.valid("query");
+      const { q, since, sources, cutoff } = c.req.valid("query");
       return c.json(
-        await leadSummary(db, { q, sources, since: since ? new Date(since) : undefined }, now()),
+        await leadSummary(
+          db,
+          { q, sources, cutoff, since: since ? new Date(since) : undefined },
+          now(),
+        ),
         200,
       );
     })
@@ -161,6 +180,11 @@ export function leadRoutes(db: Db, now: () => Date = () => new Date()) {
     .openapi(detailRoute, async (c) => {
       const lead = await getLead(db, c.req.valid("param").companyId, now());
       return lead ? c.json(lead, 200) : c.json({ error: "not_found" }, 404);
+    })
+
+    .openapi(readinessRoute, async (c) => {
+      const readiness = await leadReadiness(db, c.req.valid("param").companyId);
+      return readiness ? c.json(readiness, 200) : c.json({ error: "not_found" }, 404);
     })
 
     .openapi(transitionRoute, async (c) => {

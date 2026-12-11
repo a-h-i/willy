@@ -9,7 +9,7 @@ import {
   Outlet,
   RouterProvider,
 } from "@tanstack/react-router";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Me } from "@willy/shared";
 import type { ApiClient } from "../src/api";
@@ -35,6 +35,7 @@ const card = (overrides: Record<string, unknown> = {}) => {
     domain: `loman${n}.example`,
     status: "ready",
     statusAt: ago(2),
+    readyAt: ago(2),
     lastActivityAt: ago(2),
     prospect: true,
     probablyCold: false,
@@ -42,6 +43,7 @@ const card = (overrides: Record<string, unknown> = {}) => {
     firstSource: null,
     otherSources: 0,
     latestEntry: null,
+    readiness: [],
     ...overrides,
   };
 };
@@ -196,8 +198,8 @@ describe("leads page", () => {
   });
 
   test('rows that became ready after the user\'s looked-at time are marked new and the header says "5 ready · 2 new since you looked"', async () => {
-    const fresh = card({ name: "Fresh Ltd", statusAt: ago(0.5) });
-    const stale = card({ name: "Stale Ltd", statusAt: ago(3) });
+    const fresh = card({ name: "Fresh Ltd", status: "new", statusAt: ago(14), readyAt: ago(0.5) });
+    const stale = card({ name: "Stale Ltd", status: "new", statusAt: ago(0.2), readyAt: ago(3) });
     renderLeads(
       fakeLeads({ ready: [page([fresh, stale])] }, summary({ ready: 5, newlyReady: 2 })),
       { user: { ...TEST_USER, leadsLookedAt: ago(1) } },
@@ -717,6 +719,117 @@ describe("ready source filter", () => {
     expect(await screen.findByText("No ready leads match the filter.")).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Clear filter" }));
     await waitFor(() => expect(lastReady(fake)?.sources).toBeUndefined());
+  });
+});
+
+const fit = (name: string, score: number, disqualified = false) => ({
+  service: { slug: name.toLowerCase().replace(/ /g, "-"), name },
+  score,
+  disqualified,
+});
+
+describe("ready cutoff", () => {
+  const lastOf = (fn: unknown) => queriesOf(fn).at(-1);
+  const setCutoff = async (value: string) => {
+    const input = await screen.findByRole("spinbutton", { name: "Ready cutoff" });
+    await userEvent.clear(input);
+    await userEvent.type(input, `${value}{Enter}`);
+  };
+
+  test("a Ready row shows a pill per service at or above the cutoff, best first, none for a disqualified one", async () => {
+    const lead = card({
+      name: "Scored Ltd",
+      status: "new",
+      readiness: [
+        fit("Cloud audit", 82),
+        fit("Web build", 50),
+        fit("Low fit", 49),
+        fit("Banned", 95, true),
+      ],
+    });
+    renderLeads(fakeLeads({ ready: [page([lead])] }, summary({ ready: 1 })));
+    const row = (await screen.findByText("Scored Ltd")).closest("article") as HTMLElement;
+    const pills = Array.from(row.querySelectorAll("[data-readiness]")).map((p) => p.textContent);
+    expect(pills).toEqual(["Cloud audit82", "Web build50"]);
+  });
+
+  test("an empty Ready at a raised cutoff says so and Clear filter resets the cutoff", async () => {
+    const fake = fakeLeads({});
+    renderLeads(fake, { url: "/?cutoff=80" });
+    expect(await screen.findByText("No ready leads match the filter.")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Clear filter" }));
+    await waitFor(() => expect(lastOf(fake.leads.ready.$get)?.cutoff).toBeUndefined());
+  });
+
+  test("the cutoff starts at 50 and is not sent while it is the default", async () => {
+    const fake = fakeLeads({});
+    renderLeads(fake);
+    expect(
+      ((await screen.findByRole("spinbutton", { name: "Ready cutoff" })) as HTMLInputElement).value,
+    ).toBe("50");
+    await waitFor(() => expect(fake.leads.ready.$get).toHaveBeenCalled());
+    expect(lastOf(fake.leads.ready.$get)?.cutoff).toBeUndefined();
+  });
+
+  test("changing the cutoff refetches Ready, the summary and Older with it and keeps it in the URL", async () => {
+    const fake = fakeLeads({}, summary({ ready: 1 }));
+    const { router } = renderLeads(fake);
+    await statusText("1 ready");
+    await setCutoff("70");
+    await waitFor(() => expect(lastOf(fake.leads.ready.$get)?.cutoff).toBe("70"));
+    await waitFor(() => expect(lastOf(fake.leads.summary.$get)?.cutoff).toBe("70"));
+    await waitFor(() => expect(lastOf(fake.leads.older.$get)?.cutoff).toBe("70"));
+    expect(router.state.location.search).toEqual({ cutoff: 70 });
+    expect(queriesOf(fake.leads.contacted.$get).every((q) => q.cutoff === undefined)).toBe(true);
+  });
+
+  test("back at the default the cutoff leaves the URL", async () => {
+    const fake = fakeLeads({});
+    const { router } = renderLeads(fake, { url: "/?cutoff=70" });
+    await setCutoff("50");
+    await waitFor(() => expect(router.state.location.search).toEqual({}));
+  });
+
+  test("a cutoff in the URL is used, and one the API would refuse falls back to the default", async () => {
+    const fake = fakeLeads({});
+    renderLeads(fake, { url: "/?cutoff=30" });
+    await waitFor(() => expect(lastOf(fake.leads.ready.$get)?.cutoff).toBe("30"));
+    cleanup();
+    const other = fakeLeads({});
+    renderLeads(other, { url: "/?cutoff=150" });
+    await waitFor(() => expect(other.leads.ready.$get).toHaveBeenCalled());
+    expect(lastOf(other.leads.ready.$get)?.cutoff).toBeUndefined();
+    expect(
+      ((await screen.findByRole("spinbutton", { name: "Ready cutoff" })) as HTMLInputElement).value,
+    ).toBe("50");
+  });
+
+  test("a value outside 0 to 100 is not applied", async () => {
+    const fake = fakeLeads({});
+    const { router } = renderLeads(fake);
+    await setCutoff("150");
+    await waitFor(() => expect(fake.leads.ready.$get).toHaveBeenCalled());
+    expect(router.state.location.search).toEqual({});
+  });
+
+  test("Export carries the cutoff", async () => {
+    catchDownloads();
+    const fake = fakeLeads({ ready: [page([card()])] }, summary({ ready: 1 }));
+    renderLeads(fake, { url: "/?cutoff=70" });
+    await statusText("1 ready");
+    await userEvent.click(screen.getByRole("button", { name: /Export/ }));
+    await waitFor(() => expect(fake.leads.ready.export.$get).toHaveBeenCalled());
+    expect(queriesOf(fake.leads.ready.export.$get)).toEqual([{ cutoff: "70" }]);
+  });
+
+  test("the link back from a lead keeps the cutoff", async () => {
+    const fake = fakeLeads({});
+    const { router } = renderLeads(fake, { url: "/?cutoff=70" });
+    await waitFor(() => expect(lastOf(fake.leads.ready.$get)?.cutoff).toBe("70"));
+    await act(() => router.navigate({ to: "/leads/$id", params: { id: "x" } }));
+    await userEvent.click(await screen.findByRole("link", { name: "Back to the board" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/"));
+    expect(router.state.location.search).toEqual({ cutoff: 70 });
   });
 });
 

@@ -27,6 +27,7 @@ const card = (n: number, overrides: Record<string, unknown> = {}) => ({
   domain: `loman${n}.example`,
   status: "ready",
   statusAt: at(-3600),
+  readyAt: at(-3600),
   lastActivityAt: at(-3600),
   prospect: true,
   probablyCold: false,
@@ -34,8 +35,13 @@ const card = (n: number, overrides: Record<string, unknown> = {}) => ({
   firstSource: null,
   otherSources: 0,
   latestEntry: null,
+  readiness: [],
   ...overrides,
 });
+
+const scored = (score: number) => [
+  { service: { slug: "audit", name: "Cloud audit" }, score, disqualified: false },
+];
 
 const reply = (status: number, body: unknown, headers: Record<string, string> = {}) => ({
   ...plainReply(status, body),
@@ -105,7 +111,7 @@ function fakeBoard(lists: Lists) {
   };
 }
 
-function renderBoard(fake: object) {
+function renderBoard(fake: object, url = "/") {
   const handlers = new Set<(data: Uint8Array) => void>();
   const live = {
     state: "live" as const,
@@ -118,7 +124,7 @@ function renderBoard(fake: object) {
   const root = createRootRoute({ component: LeadsScreen });
   const router = createRouter({
     routeTree: root,
-    history: createMemoryHistory({ initialEntries: ["/"] }),
+    history: createMemoryHistory({ initialEntries: [url] }),
   });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -169,8 +175,67 @@ describe("live board", () => {
     const fake = fakeBoard({ ready: [card(1), card(2)] });
     const { deliver } = renderBoard(fake);
     await screen.findByText("Loman 1");
-    await deliver({ cards: [card(1, { statusAt: at(5) })] });
+    await deliver({ cards: [card(1, { readiness: scored(70) })] });
     await waitFor(() => expect(calls(fake.leads.ready.$get)).toBe(2));
+  });
+
+  test("a new card whose score reaches the cutoff enters Ready", async () => {
+    const fake = fakeBoard({ ready: [card(1, { status: "new", readiness: scored(60) })] });
+    const { deliver } = renderBoard(fake);
+    await screen.findByText("Loman 1");
+    await deliver({ cards: [card(2, { status: "new", readiness: scored(49) })] });
+    await settle();
+    expect(calls(fake.leads.ready.$get)).toBe(1);
+    await deliver({ cards: [card(2, { status: "new", readiness: scored(50) })] });
+    await waitFor(() => expect(calls(fake.leads.ready.$get)).toBe(2));
+  });
+
+  test("at a raised cutoff a card crossing it shows the new marker of the refetched list, not the payload's", async () => {
+    localStorage.setItem("willy.leads.lookedAt", at(-60));
+    const lists: Lists = { ready: [card(1, { status: "new", readiness: scored(90) })] };
+    const fake = fakeBoard(lists);
+    const { deliver } = renderBoard(fake, "/?cutoff=80");
+    await screen.findByText("Loman 1");
+    lists.ready = [
+      card(1, { status: "new", readiness: scored(90) }),
+      card(2, { status: "new", readiness: scored(85), readyAt: at(5) }),
+    ];
+    await deliver({
+      cards: [card(2, { status: "new", readiness: scored(85), readyAt: at(-7200) })],
+    });
+
+    const row = (await screen.findByText("Loman 2")).closest("article") as HTMLElement;
+    expect(within(row).getByText("new")).toBeTruthy();
+    expect(calls(fake.leads.ready.$get)).toBe(2);
+  });
+
+  test("a new card whose score falls below the cutoff leaves Ready", async () => {
+    const fake = fakeBoard({ ready: [card(1, { status: "new", readiness: scored(60) })] });
+    const { deliver } = renderBoard(fake);
+    await screen.findByText("Loman 1");
+    await deliver({ cards: [card(1, { status: "new", readiness: scored(10) })] });
+    await waitFor(() => expect(calls(fake.leads.ready.$get)).toBe(2));
+  });
+
+  test("a new card that stays above the cutoff is replaced in place, and a person's ready card stays whatever its score", async () => {
+    const fake = fakeBoard({
+      ready: [
+        card(2, { status: "new", readiness: scored(60) }),
+        card(1, { readiness: scored(10) }),
+      ],
+    });
+    const { deliver } = renderBoard(fake);
+    await screen.findByText("Loman 1");
+    await deliver({
+      cards: [
+        card(2, { name: "Loman Renamed", status: "new", readiness: scored(60) }),
+        card(1, { name: "Loman Kept", readiness: scored(10) }),
+      ],
+    });
+    expect(await screen.findByText("Loman Renamed")).toBeTruthy();
+    expect(await screen.findByText("Loman Kept")).toBeTruthy();
+    await settle();
+    expect(calls(fake.leads.ready.$get)).toBe(1);
   });
 
   test("a card that moved to Contacted refetches both lists", async () => {
@@ -188,13 +253,13 @@ describe("live board", () => {
   });
 
   test("an absent card that sorts before the last loaded card refetches its list, one after it is ignored", async () => {
-    const fake = fakeBoard({ ready: [card(1), card(20)], nextCursor: "1" });
+    const fake = fakeBoard({ ready: [card(20), card(1)], nextCursor: "1" });
     const { deliver } = renderBoard(fake);
     await screen.findByText("Loman 1");
-    await deliver({ cards: [card(30, { statusAt: at(-7200) })] });
+    await deliver({ cards: [card(0)] });
     await settle();
     expect(calls(fake.leads.ready.$get)).toBe(1);
-    await deliver({ cards: [card(31, { statusAt: at(-60) })] });
+    await deliver({ cards: [card(31)] });
     await waitFor(() => expect(calls(fake.leads.ready.$get)).toBe(2));
   });
 
@@ -207,16 +272,16 @@ describe("live board", () => {
   });
 
   test("under a search an absent card after the last loaded card is ignored", async () => {
-    const fake = fakeBoard({ ready: [card(1), card(20)] });
+    const fake = fakeBoard({ ready: [card(20), card(1)] });
     const { deliver } = renderBoard(fake);
     await screen.findByText("Loman 1");
     await userEvent.type(screen.getByRole("searchbox", { name: "Search leads" }), "loman");
     await waitFor(() => expect(calls(fake.leads.ready.$get)).toBe(2));
     await screen.findByText("Loman 1");
-    await deliver({ cards: [card(30, { statusAt: at(-7200) })] });
+    await deliver({ cards: [card(0)] });
     await settle();
     expect(calls(fake.leads.ready.$get)).toBe(2);
-    await deliver({ cards: [card(31, { statusAt: at(-60) })] });
+    await deliver({ cards: [card(31)] });
     await waitFor(() => expect(calls(fake.leads.ready.$get)).toBe(3));
   });
 

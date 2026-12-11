@@ -9,6 +9,7 @@ import {
   type BoardList,
   boardKeyOf,
   compareBoardKeys,
+  isReady,
   type LeadCard,
   type LeadCardPage,
   LIVE,
@@ -16,6 +17,7 @@ import {
   LiveCardsPayloadSchema,
   liveEnvelope,
   type OlderInclude,
+  READY_CUTOFF_DEFAULT,
 } from "@willy/shared";
 import { useCallback, useEffect, useRef } from "react";
 import { LEAD_KEYS, type ReadyFilter } from "../leads/lead-keys";
@@ -27,11 +29,14 @@ type Pages = InfiniteData<LeadCardPage>;
 
 const EnvelopeSchema = liveEnvelope(LiveCardsPayloadSchema);
 
-/** The board list that shows `card` for the given Older includes, or null when none does. */
-export function listOfCard(card: LeadCard, include: OlderInclude[]): BoardList | null {
+/** The board list that shows `card` for the given Older includes and Ready cutoff, or null when none does. */
+export function listOfCard(
+  card: LeadCard,
+  include: OlderInclude[],
+  cutoff: number,
+): BoardList | null {
+  if (isReady(card, cutoff)) return "ready";
   switch (card.status) {
-    case "ready":
-      return "ready";
     case "contacted":
       return "contacted";
     case "replied":
@@ -56,20 +61,24 @@ interface Scope {
   q: string;
   include: OlderInclude[];
   sources: string[];
+  cutoff: number;
 }
 
 function scopeOf(key: QueryKey): Scope | null {
-  const [, list, q, extra] = key as [string, string, string, unknown];
+  const [, list, q, extra, olderCutoff] = key as [string, string, string, unknown, number];
   const base = {
     q,
     include: [] as OlderInclude[],
     sources: [] as string[],
+    cutoff: READY_CUTOFF_DEFAULT,
   };
   if (list === "ready") {
     const filter = extra as ReadyFilter;
-    return { ...base, list, sources: filter.sources };
+    return { ...base, list, sources: filter.sources, cutoff: filter.cutoff };
   }
-  if (list === "older") return { ...base, list, include: extra as OlderInclude[] };
+  if (list === "older") {
+    return { ...base, list, include: extra as OlderInclude[], cutoff: olderCutoff };
+  }
   if (list === "contacted" || list === "inTalks") return { ...base, list };
   return null;
 }
@@ -87,20 +96,24 @@ function replaceCards(data: Pages, changed: Map<string, LeadCard>): Pages {
     ...data,
     pages: data.pages.map((p) => ({
       ...p,
-      items: p.items.map((c) => changed.get(c.companyId) ?? c),
+      items: p.items.map((c) => {
+        const next = changed.get(c.companyId);
+        if (!next) return c;
+        return next.status === c.status ? { ...next, readyAt: c.readyAt } : next;
+      }),
     })),
   };
 }
 
 /** Whether the card's place in `scope`'s list is unchanged, so the loaded copy can simply be replaced. */
 function staysPut(scope: Scope, have: LeadCard, card: LeadCard): boolean {
-  if (listOfCard(card, scope.include) !== scope.list) return false;
+  if (listOfCard(card, scope.include, scope.cutoff) !== scope.list) return false;
   return compareBoardKeys(boardKeyOf(scope.list, have), boardKeyOf(scope.list, card)) === 0;
 }
 
 /** Whether an absent card could belong to a page the list has not loaded, or to its loaded ones. */
 function worthRefetching(scope: Scope, data: Pages, card: LeadCard): boolean {
-  if (listOfCard(card, scope.include) !== scope.list) return false;
+  if (listOfCard(card, scope.include, scope.cutoff) !== scope.list) return false;
   const narrowed = scope.q !== "" || scope.sources.length > 0;
   const last = items(data).at(-1);
   if (last) {

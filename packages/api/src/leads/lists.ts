@@ -1,13 +1,16 @@
 import {
   type BoardList,
   boardKeyOf,
+  type CardReadiness,
   type LeadCard,
   type LeadCardPage,
   type LeadStatus,
   type LeadSummary,
   type OlderInclude,
+  READY_CUTOFF_DEFAULT,
 } from "@willy/shared";
 import { and, asc, desc, eq, inArray, or, type SQL, sql } from "drizzle-orm";
+import { QueryBuilder } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import {
   companies,
@@ -16,6 +19,8 @@ import {
   leads,
   leadTransitionServices,
   leadTransitions,
+  readiness,
+  services,
   sources,
   users,
 } from "../db/schema";
@@ -32,8 +37,9 @@ export interface ListQuery {
   limit: number;
 }
 
-/** What narrows the ready leads: ids one of which is a source of the company. */
+/** What picks the ready leads: the score a new lead needs, and ids one of which is a source of the company. */
 export interface ReadyFilter {
+  cutoff: number;
   sources?: string[] | undefined;
 }
 
@@ -58,6 +64,7 @@ const IN_TALKS = "leads.in_talks";
 const OLDER = "leads.older";
 
 const TimedShape = z.tuple([cursorDatetime, z.uuid()]);
+const ScoredShape = z.tuple([z.number().int().min(-1).max(100), z.uuid()]);
 const InTalksShape = z.tuple([z.number().int().min(0).max(1), cursorDatetime, z.uuid()]);
 
 const escapeLike = (value: string) => value.replace(/[\\%_]/g, (ch) => `\\${ch}`);
@@ -102,10 +109,47 @@ const firstSource = sql<
 >`(select s.name from ${companySources} cs join ${sources} s on s.id = cs.source_id where cs.company_id = ${leads.companyId} order by cs.first_seen_at, s.name limit 1)`;
 const otherSources = sql<number>`greatest((select count(*) from ${companySources} cs where cs.company_id = ${leads.companyId}) - 1, 0)::int`;
 
+/** The lead's latest readiness row per active service. */
+const latestRows = sql`(
+  select distinct on (r.service_id) r.score, r.disqualified, s.slug, s.name
+  from ${readiness} r
+  join ${services} s on s.id = r.service_id and s.active
+  where r.company_id = ${leads.companyId}
+  order by r.service_id, r.created_at desc, r.id desc
+) latest`;
+
+/** Per lead, joined laterally: its best score not disqualified (-1 with none) and its card readiness, the best first. */
+const fit = new QueryBuilder()
+  .select({
+    best: sql<number>`coalesce(max(latest.score) filter (where not latest.disqualified), -1)::int`.as(
+      "best",
+    ),
+    readiness: sql<CardReadiness[]>`coalesce(json_agg(json_build_object(
+      'service', json_build_object('slug', latest.slug, 'name', latest.name),
+      'score', latest.score,
+      'disqualified', latest.disqualified
+    ) order by latest.disqualified, latest.score desc, latest.slug), '[]'::json)`.as("readiness"),
+  })
+  .from(latestRows)
+  .as("fit");
+
+/** A new lead whose best score reaches the cutoff. */
+const readyByScore = (cutoff: number) =>
+  sql`(${leads.status} = 'new' and ${fit.best} >= ${cutoff})`;
+
+/** When a lead became Ready: its move to ready, or its first readiness row at or above the cutoff. */
+const readySince = (
+  cutoff: number,
+) => sql`case when ${leads.status} = 'ready' then ${leads.statusAt} else (
+  select min(r.created_at) from ${readiness} r
+  join ${services} s on s.id = r.service_id and s.active
+  where r.company_id = ${leads.companyId} and not r.disqualified and r.score >= ${cutoff}
+) end`;
+
 async function selectCards(
   db: DbOrTx,
   now: Date,
-  q: { where: SQL | undefined; order: SQL[]; limit?: number },
+  q: { where: SQL | undefined; order: SQL[]; limit?: number; cutoff?: number },
 ): Promise<LeadCard[]> {
   const { probablyColdDays } = await getLeadSettings(db);
   const query = db
@@ -115,6 +159,11 @@ async function selectCards(
       domain: companies.domain,
       status: leads.status,
       statusAt: leads.statusAt,
+      readyAt: sql<
+        string | null
+      >`${readySince(q.cutoff ?? READY_CUTOFF_DEFAULT)}::timestamptz`.mapWith((v) =>
+        v === null ? null : new Date(v),
+      ),
       lastActivity: lastActivitySql,
       prospect: sql<boolean>`${isProspect}`,
       probablyCold: probablyColdSql(probablyColdDays, now),
@@ -122,9 +171,11 @@ async function selectCards(
       latestEntry,
       firstSource,
       otherSources,
+      readiness: fit.readiness,
     })
     .from(leads)
     .innerJoin(companies, eq(companies.id, leads.companyId))
+    .leftJoinLateral(fit, sql`true`)
     .where(q.where)
     .orderBy(...q.order);
   const rows = await (q.limit === undefined ? query : query.limit(q.limit));
@@ -134,6 +185,7 @@ async function selectCards(
     domain: r.domain,
     status: r.status,
     statusAt: r.statusAt.toISOString(),
+    readyAt: r.readyAt?.toISOString() ?? null,
     lastActivityAt: r.lastActivity.toISOString(),
     prospect: r.prospect,
     probablyCold: r.probablyCold,
@@ -141,6 +193,7 @@ async function selectCards(
     latestEntry: r.latestEntry,
     firstSource: r.firstSource,
     otherSources: r.otherSources,
+    readiness: r.readiness,
   }));
 }
 
@@ -154,12 +207,14 @@ async function page(
     filter: SQL | undefined;
     after: (cursor: string) => SQL;
     order: SQL[];
+    cutoff?: number;
   },
 ): Promise<LeadCardPage> {
   const cards = await selectCards(db, now, {
     where: and(list.filter, matches(query.q), query.cursor ? list.after(query.cursor) : undefined),
     order: list.order,
     limit: query.limit + 1,
+    cutoff: list.cutoff,
   });
   const { items, nextCursor } = takePage(cards, query.limit, list.kind, (card) =>
     boardKeyOf(list.board, card),
@@ -190,10 +245,13 @@ const readyMatches = (f: ReadyFilter): SQL | undefined =>
     ? sql`exists (select 1 from ${companySources} cs where cs.company_id = ${leads.companyId} and ${inArray(sql`cs.source_id`, f.sources)})`
     : undefined;
 
+/** The Ready predicate, as `isReady` in shared states it, narrowed by `sources`. */
 const readyWhere = (f: ReadyFilter): SQL | undefined =>
-  and(eq(leads.status, "ready"), readyMatches(f));
+  and(or(eq(leads.status, "ready"), readyByScore(f.cutoff)), readyMatches(f));
 
-/** Ready leads, the newest status change first; `sources` keeps the matching ones. */
+const byScore = [desc(fit.best), desc(leads.companyId)];
+
+/** Ready leads, the best score first; `sources` keeps the matching ones. */
 export function listReady(
   db: DbOrTx,
   q: ListQuery & ReadyFilter,
@@ -203,8 +261,12 @@ export function listReady(
     kind: READY,
     board: "ready",
     filter: readyWhere(q),
-    after: afterStatusAt(READY),
-    order: byStatusAt,
+    after: (cursor) => {
+      const [score, id] = decodeCursor(READY, cursor, ScoredShape);
+      return sql`(${fit.best}, ${leads.companyId}) < (${score}::int, ${id}::uuid)`;
+    },
+    order: byScore,
+    cutoff: q.cutoff,
   });
 }
 
@@ -214,7 +276,11 @@ export function readyCards(
   q: { q?: string } & ReadyFilter,
   now: Date,
 ): Promise<LeadCard[]> {
-  return selectCards(db, now, { where: and(readyWhere(q), matches(q.q)), order: byStatusAt });
+  return selectCards(db, now, {
+    where: and(readyWhere(q), matches(q.q)),
+    order: byScore,
+    cutoff: q.cutoff,
+  });
 }
 
 /** Contacted leads, the newest status change first. */
@@ -242,39 +308,44 @@ export function listInTalks(db: DbOrTx, q: ListQuery, now: Date): Promise<LeadCa
   });
 }
 
-/** Closed leads, plus the disqualified or new leads asked for, the newest first. */
+/** A new lead that is not Ready by score. */
+const fittingWhere = (cutoff: number) => sql`(${leads.status} = 'new' and ${fit.best} < ${cutoff})`;
+
+/** Closed leads, plus the disqualified or still-fitting new leads asked for, the newest first. */
 export function listOlder(
   db: DbOrTx,
-  q: ListQuery & { include: OlderInclude[] },
+  q: ListQuery & { include: OlderInclude[]; cutoff: number },
   now: Date,
 ): Promise<LeadCardPage> {
   const parts = [inArray(leads.status, CLOSED_BY_DEFAULT)];
   if (q.include.includes("disqualified")) parts.push(inArray(leads.status, DISQUALIFIED_STATUSES));
-  if (q.include.includes("fitting")) parts.push(eq(leads.status, "new"));
+  if (q.include.includes("fitting")) parts.push(fittingWhere(q.cutoff));
   return page(db, q, now, {
     kind: OLDER,
     board: "older",
     filter: or(...parts),
     after: afterStatusAt(OLDER),
     order: byStatusAt,
+    cutoff: q.cutoff,
   });
 }
 
 const statusCount = (...statuses: LeadStatus[]) =>
   sql<number>`count(*) filter (where ${inArray(leads.status, statuses)})::int`;
 
-/** The board's counts in one statement; `hidden` counts the matches of `q` that no list shows by default; `sources` narrows the ready counts. */
+/** The board's counts in one statement; `hidden` counts the matches of `q` that no list shows by default; `cutoff` and `sources` pick the ready counts. */
 export async function leadSummary(
   db: DbOrTx,
   q: { q?: string; since?: Date } & ReadyFilter,
   now: Date,
 ): Promise<LeadSummary> {
-  const readyTopped = sql`${leads.status} = 'ready' and ${readyMatches(q) ?? sql`true`}`;
+  const readyTopped = readyWhere(q) as SQL;
   const sinceFilter = q.since
-    ? sql<number>`count(*) filter (where ${readyTopped} and ${leads.statusAt} > ${q.since.toISOString()}::timestamptz)::int`
+    ? sql<number>`count(*) filter (where ${readyTopped} and ${readySince(q.cutoff)} > ${q.since.toISOString()}::timestamptz)::int`
     : sql<number>`0`;
+  const fitting = fittingWhere(q.cutoff);
   const hidden = q.q
-    ? sql<number>`count(*) filter (where ${leads.status} in ('new', 'disqualified', 'do_not_contact'))::int`
+    ? sql<number>`count(*) filter (where ${fitting} or ${inArray(leads.status, DISQUALIFIED_STATUSES)})::int`
     : sql<number>`0`;
   const [row] = await db
     .select({
@@ -283,12 +354,13 @@ export async function leadSummary(
       contacted: statusCount("contacted"),
       inTalks: statusCount("replied", "talking"),
       older: statusCount(...CLOSED_BY_DEFAULT),
-      fitting: statusCount("new"),
+      fitting: sql<number>`count(*) filter (where ${fitting})::int`,
       disqualified: statusCount(...DISQUALIFIED_STATUSES),
       hidden,
     })
     .from(leads)
     .innerJoin(companies, eq(companies.id, leads.companyId))
+    .leftJoinLateral(fit, sql`true`)
     .where(matches(q.q));
   const counts = row as NonNullable<typeof row>;
   return {

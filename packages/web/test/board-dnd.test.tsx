@@ -34,6 +34,7 @@ const card = (overrides: Record<string, unknown>) => ({
   probablyCold: false,
   pitched: [],
   latestEntry: null,
+  readiness: [],
   ...overrides,
 });
 
@@ -47,6 +48,7 @@ const charley = card({
   prospect: false,
   pitched: ["Data sovereignty"],
   latestEntry: null,
+  readiness: [],
 });
 
 const service = (slug: string, name: string) => ({

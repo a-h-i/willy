@@ -10,7 +10,7 @@ import { services, users } from "./db/schema";
 import { seedPipelines } from "./engine/seed";
 import { issueRecorder } from "./issues/record";
 import { startRefreshPublisher } from "./live/nats";
-import { PIPELINE_SEEDS, researchSeed } from "./pipelines/seeds";
+import { fitSeed, PIPELINE_SEEDS, researchSeed } from "./pipelines/seeds";
 import { startScheduler } from "./scheduler";
 import { serveOptions } from "./serve";
 import { seedServices } from "./services/seed";
@@ -30,11 +30,11 @@ await migrate(db, { migrationsFolder: join(import.meta.dir, "../drizzle") });
 await seedServices(db);
 await seedSources(db);
 const active = await db
-  .select({ name: services.name, pitch: services.pitch })
+  .select({ slug: services.slug, name: services.name, pitch: services.pitch })
   .from(services)
   .where(eq(services.active, true))
   .orderBy(asc(services.name));
-await seedPipelines(db, [...PIPELINE_SEEDS, researchSeed(active)], { logger });
+await seedPipelines(db, [...PIPELINE_SEEDS, researchSeed(active), fitSeed(active)], { logger });
 const issues = issueRecorder(db, logger);
 const storage = config.storage ? s3Store(config.storage) : null;
 if (!storage) logger.info("object storage not configured");

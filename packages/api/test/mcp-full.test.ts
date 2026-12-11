@@ -12,7 +12,7 @@ import {
 } from "./mcp-helpers";
 
 const NOW = new Date("2026-12-03T09:00:00.000Z");
-const FIELDS = ["contacts", "slots", "drafts"];
+const FIELDS = ["contacts", "slots", "drafts", "fits", "research"];
 
 let setup: Awaited<ReturnType<typeof testApp>>;
 let db: Db;
@@ -98,7 +98,7 @@ describe("get_full", () => {
   test("a field being rebuilt refuses the whole call with being_rebuilt", async () => {
     const lead = await seedOrdinaryLead(db);
 
-    for (const field of ["signals", "research", "fits", "excerpts"]) {
+    for (const field of ["signals", "excerpts"]) {
       const result = await full({ leadId: lead.domain, fields: ["contacts", field] });
 
       expect(result.isError).toBe(true);

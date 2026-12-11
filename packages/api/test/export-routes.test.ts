@@ -38,6 +38,8 @@ const HEADERS: Record<string, string[]> = {
     "other_sources",
     "probably_cold",
     "prospect",
+    "best_score",
+    "services",
     "lead_link",
   ],
   Pitched: [...LEAD, "service_name"],
@@ -149,6 +151,8 @@ describe("GET /leads/ready/export", () => {
     const exported = rowsOf(book, "Leads").map((r) => r.lead_id);
     expect(exported).toEqual([three.companyId]);
     expect(exported).toEqual(board.items.map((c) => c.companyId));
+    expect(meta(book, "format_version")).toEqual(["3"]);
+    expect(meta(book, "filter_cutoff")).toEqual(["50"]);
     expect(meta(book, "exported_at")).toEqual([asOf]);
     expect(meta(book, "lead_count")).toEqual([String(exported.length)]);
     expect(meta(book, "filter_search")).toEqual([three.domain]);
