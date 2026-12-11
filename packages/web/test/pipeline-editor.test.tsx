@@ -1,9 +1,11 @@
 import { beforeAll, describe, expect, mock, test } from "bun:test";
 import {
+  createBrowserHistory,
   createMemoryHistory,
   createRootRoute,
   createRoute,
   createRouter,
+  type RouterHistory,
   RouterProvider,
 } from "@tanstack/react-router";
 import { act, fireEvent, renderHook, screen, waitFor, within } from "@testing-library/react";
@@ -20,46 +22,6 @@ const empty: PipelineDoc = { nodes: [], edges: [] };
 const at = { x: 10, y: 20 };
 
 describe("the draft", () => {
-  test("adds nodes with the next free id of their type and an empty config", () => {
-    const { result } = renderHook(() => useDraft({ name: "P", doc: empty }));
-    act(() => result.current.addNode("fit", at));
-    act(() => result.current.addNode("fit", at));
-    act(() => result.current.removeNode("fit-1"));
-    act(() => result.current.addNode("fit", at));
-    expect(result.current.draft.doc.nodes.map((n) => n.id)).toEqual(["fit-2", "fit-1"]);
-    expect(result.current.draft.doc.nodes[0]).toEqual({
-      id: "fit-2",
-      type: "fit",
-      config: {},
-      position: at,
-    });
-  });
-
-  test("moves a node, and removing a node takes its edges with it", () => {
-    const { result } = renderHook(() => useDraft({ name: "P", doc: empty }));
-    act(() => result.current.addNode("click", at));
-    act(() => result.current.addNode("output", at));
-    act(() =>
-      result.current.connect({
-        from: { node: "click-1", port: "out" },
-        to: { node: "output-1", port: "in" },
-      }),
-    );
-    act(() => result.current.moveNode("output-1", { x: 1, y: 2 }));
-    expect(result.current.draft.doc.nodes[1]?.position).toEqual({ x: 1, y: 2 });
-    act(() => result.current.removeNode("click-1"));
-    expect(result.current.draft.doc.edges).toEqual([]);
-  });
-
-  test("a changed draft is unsaved until it is marked saved", () => {
-    const { result } = renderHook(() => useDraft({ name: "P", doc: empty }));
-    expect(result.current.unsaved).toBe(false);
-    act(() => result.current.setName("Q"));
-    expect(result.current.unsaved).toBe(true);
-    act(() => result.current.markSaved());
-    expect(result.current.unsaved).toBe(false);
-  });
-
   test("sorts issues by node id, by edge key and the rest", () => {
     const { result } = renderHook(() => useDraft({ name: " ", doc: empty }));
     act(() => result.current.addNode("branch", at));
@@ -76,13 +38,6 @@ describe("the draft", () => {
     expect(problems.count).toBe(
       [...problems.nodes.values()].flat().length + 1 + problems.other.length,
     );
-  });
-
-  test("a fixed config clears its issue", () => {
-    const { result } = renderHook(() => useDraft({ name: "P", doc: empty }));
-    act(() => result.current.addNode("branch", at));
-    act(() => result.current.setConfig("branch-1", { condition: "true" }));
-    expect(result.current.problems.nodes.get("branch-1")).toBeUndefined();
   });
 
   test("a rerender with another initial draft keeps the draft", () => {
@@ -195,7 +150,11 @@ function fakeEditor(over: { detail?: PipelineDetail; list?: unknown[] } = {}) {
   };
 }
 
-function renderEditor(fake: object, path: string) {
+function renderEditor(
+  fake: object,
+  path: string,
+  history: RouterHistory = createMemoryHistory({ initialEntries: [path] }),
+) {
   const root = createRootRoute();
   const route = (p: string, component: () => React.ReactNode) =>
     createRoute({ getParentRoute: () => root, path: p, component });
@@ -206,7 +165,7 @@ function renderEditor(fake: object, path: string) {
       route("/pipelines/$id/edit", PipelineEditScreen),
       route("/pipelines/$id", PipelineScreen),
     ]),
-    history: createMemoryHistory({ initialEntries: [path] }),
+    history,
   });
   renderWithClient(<RouterProvider router={router} />, fake);
   return router;
@@ -276,6 +235,41 @@ describe("the editor's canvas and palette", () => {
     await user.click(within(canvas).getByLabelText("Output output"));
     await user.keyboard("{Backspace}");
     await waitFor(() => expect(within(canvas).queryByText("output")?.textContent).toBeUndefined());
+  });
+
+  test("a new node takes the lowest free id of its type", async () => {
+    renderEditor(fakeEditor(), NEW);
+    const user = userEvent.setup();
+    const palette = await screen.findByRole("navigation", { name: "Palette" });
+    const output = within(palette).getByRole("button", { name: /^Output/ });
+    await user.click(output);
+    await user.click(output);
+    await user.click(await cardOf("Output output-1"));
+    await user.click(
+      within(await panelOf("output-1")).getByRole("button", { name: "Remove node" }),
+    );
+    await user.click(output);
+
+    expect(await panelOf("output-1")).toBeTruthy();
+    expect(await cardOf("Output output-2")).toBeTruthy();
+  });
+
+  test("fixing a node's config clears its issue", async () => {
+    renderEditor(fakeEditor(), NEW);
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Pipeline name"), "Fixed");
+    const palette = await screen.findByRole("navigation", { name: "Palette" });
+    await user.click(within(palette).getByRole("button", { name: /^Branch/ }));
+    expect(
+      within(await problemsList()).getByRole("button", { name: /^branch-1\.condition/ }),
+    ).toBeTruthy();
+
+    await user.type(within(await panelOf("branch-1")).getByLabelText("Condition"), "true");
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: /^branch-1\.condition/ })?.textContent,
+      ).toBeUndefined(),
+    );
   });
 
   test("says when no worker has offered a tool or a model yet", async () => {
@@ -646,6 +640,20 @@ describe("leaving the editor", () => {
     await user.click(screen.getByRole("link", { name: "Cancel" }));
     await user.click(await screen.findByRole("button", { name: "Leave" }));
     await waitFor(() => expect(router.state.location.pathname).toBe(`/pipelines/${PIPELINE_ID}`));
+  });
+
+  test("the browser asks before closing the tab only while the draft has changes", async () => {
+    window.history.replaceState(null, "", EDIT);
+    renderEditor(fakeEditor(), EDIT, createBrowserHistory());
+    const unload = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const name = await screen.findByLabelText("Pipeline name");
+    expect(unload()).toBe(false);
+    await userEvent.setup().type(name, "!");
+    expect(unload()).toBe(true);
   });
 
   test("leaves at once when nothing changed", async () => {
