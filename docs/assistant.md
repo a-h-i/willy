@@ -8,7 +8,7 @@ willy does not write outreach itself. Your own assistant (Claude Code, for examp
 
 ## Set up
 
-1. In Settings, Account, MCP tokens, create a token and copy it; it is shown once.
+1. In Settings, Account and team, MCP tokens, create a token and copy it; it is shown once.
    - It acts as you, and its name is recorded as the "via" on everything it saves. Revoke it there when you stop using it.
    - Besides drafts and contacts, a token can edit Who we are, customer profiles and services, and activate or delete services. Keep a permission prompt on `save_services` and `set_service_states` in your assistant.
 2. Add willy to Claude Code at user scope, where the token stays in your own config:

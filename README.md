@@ -14,14 +14,12 @@ source pipeline -> enrich and facts -> research -> fit per service -> Ready boar
 
 1. **Pipelines** are graphs you build and edit in the dashboard: triggers, steps, branches, rules, fit and rank nodes, approvals. Saving makes a new version; each run keeps the version it started on.
 2. **Sources** find companies: launch lists, job boards, public tenders, or a domain you add by hand.
-3. **Findings** are what each step returns about a company (DNS, pages, hosting, hiring, team size, headquarters), every one citing the page it came from.
+3. **Findings** are what each step returns about a company (DNS, pages, hosting, hiring, team size, headquarters), every finding a step returns citing the page it came from.
 4. **Fit per service**: a model rates each company against each service you sell, citing its findings, and a rank combines the fit with your rules into a readiness score.
 5. **The Ready board** lists the companies that pass, best score first. You move leads through contacted, replied, talking, won or lost.
 6. **Drafts with your assistant**: your assistant reads a lead over MCP and saves drafts. You edit and send them yourself.
 
 ## Screenshots
-
-The pipeline pages are a work in progress.
 
 ![The Pipelines page, listing each source and processing pipeline](docs/images/pipelines-list.png)
 
@@ -48,7 +46,7 @@ The editor adds nodes from a palette, wires them, and edits the selected node's 
 
 - [mise](https://mise.jdx.dev), which installs the pinned Bun version.
 - Docker, which runs Postgres (18 or later), the object store and NATS.
-- A model for the model steps: [Ollama](https://ollama.com) with a local model (a 24 GB GPU runs `qwen3:32b`; use a smaller model on a smaller one), or a Gemini, DeepSeek, Anthropic or OpenAI-compatible API key.
+- A model for the model steps. The default pipelines name `qwen3:32b` on [Ollama](https://ollama.com) (a 24 GB GPU), Claude Sonnet 5.5 with an Anthropic key, or DeepSeek's flash model with a DeepSeek key; research needs Anthropic or DeepSeek. To use another model (a smaller Ollama model, Gemini, an OpenAI-compatible endpoint), edit the model list of those pipelines' nodes.
 - Optional: a DeepSeek or Tavily API key for web search, and a GitHub token for the GitHub step.
 
 ## Quick start
@@ -78,7 +76,7 @@ The local worker's token is written by `bun run dev`, saved in `.env.local` (git
 
 1. A fresh database has no accounts. The API logs a setup link (`no users yet: finish setup`, with a URL ending in `/?setup=<code>`); open it.
 2. Create the first account with a name, an email and a password of 12 to 128 characters. The code is one-time and held in memory, so restarting the API before setup makes a new code and the old link stops working.
-3. Sign in and add a service under Offer.
+3. Sign in and open Offer. willy starts with three example services, active and with a fit node each in Fit and readiness; deactivate the ones you do not sell. For a service you add and activate, open Fit and readiness in Pipelines, Edit, and use Add fit node on the Not fitted line.
 4. Start a worker (`bun run worker`); the enrichment steps need the tools `mise install` pins, and the model steps need a model a worker offers.
 5. Add companies in Settings, Add companies, or run a source pipeline from Pipelines.
 

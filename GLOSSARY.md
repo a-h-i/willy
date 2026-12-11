@@ -13,6 +13,7 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 - **Prospect**: a lead nobody has contacted yet and that is not ruled out: status `new`, `ready` or `cold`, without having been `contacted` since it was last re-qualified (or ever, when it never was). `cold` is yours to set and to lift.
 - **Re-qualify**: your reset of a lead that is not a prospect back to Ready: moving it to `ready` lands it there, its earlier contact no longer counts, and its history is kept.
 - **Ready**: a lead a person moved to `ready`, or a `new` lead whose best readiness score for an active service is at or above the cutoff; the board lists them best score first, and willy never moves a lead's status.
+- **Probably cold**: a lead with no activity for the days set in Settings, Leads; a flag on its card, not a status.
 - **Transition**: one change of a lead's status, recorded with who made it, when, and for `contacted` and `won` which services.
 - **Live update**: a changed object pushed to open, visible tabs; a tab that is not live refreshes when it regains focus.
 - **Entry**: something logged on a lead by a team member, optionally with attachments.
@@ -36,14 +37,14 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 - **Approval**: a node that holds its run until a person approves or rejects its question, on the Approvals page or through the assistant; the run then goes on along the `approved` or `rejected` path.
 - **Held**: the state of an approval node waiting for a decision; its run reads `waiting`, "waiting for a person", and keeps its company's one active run of that pipeline until decided or stopped.
 - **Broadcast**: a message a `broadcast` node publishes for programs outside willy once its run's work commits, best effort: a consumer that is not connected misses it.
-- **Finding**: what a step returns: a kind, a value and the page it came from, with a quote when it has one; a company's findings are all willy knows about it.
-- **Evidence**: the stored findings, one row each, with the run and node that wrote them; a row is added, never rewritten.
+- **Finding**: what a step returns: a kind and a value and, for a step's finding, the page it came from, with a quote when it has one; a company's findings are all willy knows about it.
+- **Evidence**: the stored findings, one row each, with the run and node that wrote them; a row's value is never rewritten; only its flag changes.
 - **Current view**: a company's latest unflagged finding of each kind, a person's before a step's; rules, branches, fits and the dashboard read it.
 - **Correction**: a finding a person enters; it stands in place of what the pipelines found.
 - **Flag**: marks a finding as wrong ("wrong?"): it drops out of the current view and stays listed, and fits already made are not recomputed.
 - **Fact**: team size, headquarters, founding year, leaders or industries of a company, the current view's `fact.*` kinds, put together from the findings of the sources that state them.
 - **Post**: a blog item from a company's feeds (`posts.feed`) or a Hacker News story that links to its site (`posts.hn`).
-- **Research brief**: a model's cited description of a company, written with its own web search, in fixed sections with up to 20 numbered sources; stored as a `research.brief` finding and refreshed after 30 days.
+- **Research brief**: a model's cited description of a company, written with its own web search, in fixed sections with up to 20 numbered sources; stored as a `research.brief` finding; the Research refresh pipeline re-researches briefs older than 30 days when its schedule is on (seeded off) or when run by hand.
 - **Trait**: a typed answer read from a research brief, each with the source it rests on; stored as a `research.traits` finding.
 - **Security finding**: a passive observation of a company's security posture (response headers, TLS, email authentication, DNSSEC, security.txt, end-of-life software), context for rules and fits, never a vulnerability report.
 - **Status page history**: a company's published incident record from its public status page, counted over 30 and 90 days, read by the `enrich.status` tool.
@@ -59,6 +60,7 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 - **Rating**: how well a fit's evidence supports one target signal of the service: `none`, `weak`, `partial` or `strong` (0 to 3 points). The fit score is the points as a share of all strong; a service without target signals keeps the model's own score.
 - **Rank**: the node that combines a service's fit score and rule points, by weights, into one 0 to 100 score, or a disqualification.
 - **Readiness**: a company's score for one service as a run wrote it, with the fit and the rule hits it came from; rows are only added, and the latest row per active service is what the board, the lead page, the assistant and the export show.
+- **Fitting**: a `new` lead below the cutoff; the Older list's fitting filter shows it.
 - **Cutoff**: the score a new lead needs to be Ready; a filter of the Ready board, its export and the assistant's `get_ready_leads` (default 50).
 - **Lead score**: the number the Ready board orders by: a lead's best readiness score over its active services, not counting disqualified ones; a lead with none sorts last.
 
@@ -91,7 +93,7 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 - **Connector**: a model a worker can run, offered as an `llm:` capability; an `llm` or `fit` node lists its connectors in order of preference.
 - **Tool**: a named call with an input schema that a worker offers as a `tool:` capability: it returns findings (a source, enrichment, search, a posts feed), and may act outside willy (a side effect).
 - **HTTP tool**: a tool defined in the app as one HTTP request, offered only by workers whose operator opts in; secrets are named in the definition and read from the worker's environment.
-- **Lane**: a group of capabilities with its own concurrency limit on a worker: deterministic, local LLM, remote LLM, metered API.
+- **Lane**: a group of capabilities with its own concurrency limit on a worker: deterministic, local LLM, remote LLM, keyed API (`metered_api`).
 - **Lease**: a session's hold on a claimed job; it expires unless heartbeats extend it, and the job then returns to the queue (a side-effect step fails instead).
 - **Side-effect step**: a step whose tool acts outside willy, as the session that claims it declares; it is never retried, so a failure stops its run.
 - **Outcome unknown**: how a side-effect step ends when willy cannot tell whether its action happened: its lease expired or its worker released it.

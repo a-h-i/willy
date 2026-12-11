@@ -11,13 +11,13 @@ connectors, tools), `worker` (the harness with willy's tools and config), `web` 
 
 | To work on or understand                                     | Read                                                       | Code                                                                               |
 | ------------------------------------------------------------ | ---------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| Install, run, first run                                      | [README](README.md)                                        | `scripts/dev.ts`                                                                   |
+| Install, run, first run                                      | [README](README.md)                                        | `scripts/dev.ts` (repo root)                                                       |
 | Container images, the self-hosting compose file              | [docs/deploy.md](docs/deploy.md)                           | `Dockerfile`, `deploy/` (repo root), `api/src/deploy/`                             |
 | Env vars, accounts, storage, NATS, workers, Ollama, upgrades | [docs/operating.md](docs/operating.md)                     | `api/src/config.ts`, `worker/src/config.ts`                                        |
 | The engine: pipelines, versions, runs, triggers, the view    | [docs/pipeline.md](docs/pipeline.md#engine)                | `api/src/engine/`, `shared/src/engine/`                                            |
 | Node types and their settings                                | [docs/pipeline.md](docs/pipeline.md#engine)                | `shared/src/nodes/`, `api/src/engine/nodes/`, `api/src/pipelines/nodes/`           |
 | Default pipelines (seeds)                                    | [docs/pipeline.md](docs/pipeline.md#default-pipelines)     | `api/src/pipelines/seeds.ts`, `api/src/engine/seed.ts`                             |
-| Source pipelines, the Manual add, admission, found by        | [docs/pipeline.md](docs/pipeline.md#manual-source)         | `api/src/companies/`, `worker/src/plugins/sources/`                                |
+| Source pipelines, the Manual add, admission, found by        | [docs/pipeline.md](docs/pipeline.md#source-pipelines)      | `api/src/companies/`, `worker/src/plugins/sources/`, `web/src/settings/companies/` |
 | Worker tools and model connectors                            | [docs/operating.md](docs/operating.md#worker-tools)        | `worker/src/plugins/`, `harness/src/connectors/`                                   |
 | The harness: claim, lease, lanes, steps                      | [docs/operating.md](docs/operating.md#worker-sessions)     | `harness/src/`, `api/src/workers/`                                                 |
 | HTTP tools defined in the app                                | [docs/pipeline.md](docs/pipeline.md#http-tools)            | `api/src/http-tools/`, `harness/src/steps/http-tool.ts`, `web/src/settings/tools/` |
