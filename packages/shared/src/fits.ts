@@ -64,3 +64,30 @@ export const ReadinessDetailSchema = z.object({
   citations: z.array(z.object({ ref: z.string(), evidenceId: z.uuid().nullable() })),
 });
 export type ReadinessDetail = z.infer<typeof ReadinessDetailSchema>;
+
+/** A finding a readiness row cites, read at request time: its kind, source, title and quote when it has them, and whether it is flagged. */
+export const CitedEvidenceSchema = z.object({
+  id: z.uuid(),
+  ref: z.string(),
+  kind: z.string(),
+  url: z.string(),
+  title: z.string().nullable(),
+  quote: z.string().nullable(),
+  flagged: z.boolean(),
+});
+export type CitedEvidence = z.infer<typeof CitedEvidenceSchema>;
+
+/** A lead's latest readiness row for one active service, with the evidence it cites. */
+export const ServiceReadinessSchema = z.object({
+  service: z.object({ slug: z.string(), name: z.string() }),
+  score: z.number().int(),
+  disqualified: z.boolean(),
+  createdAt: z.iso.datetime(),
+  detail: ReadinessDetailSchema,
+  evidence: z.array(CitedEvidenceSchema),
+});
+export type ServiceReadiness = z.infer<typeof ServiceReadinessSchema>;
+
+/** A lead's readiness: a row per active service, the best first and disqualified ones last. */
+export const LeadReadinessSchema = z.object({ services: z.array(ServiceReadinessSchema) });
+export type LeadReadiness = z.infer<typeof LeadReadinessSchema>;

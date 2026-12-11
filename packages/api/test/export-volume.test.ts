@@ -18,7 +18,7 @@ test.skipIf(!process.env.WILLY_VOLUME_TEST)(
     await seedExportVolume(db, LEADS);
 
     const started = performance.now();
-    const snapshot = await readExport(db, {});
+    const snapshot = await readExport(db, { cutoff: 50 });
     const sheets = [...offerSheets(snapshot, "https://willy.test"), ...leadSheets(snapshot)];
     const buffer = await writeWorkbook([
       aboutSheet(snapshot, { name: "Linda" }, sheets),

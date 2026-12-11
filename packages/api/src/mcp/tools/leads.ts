@@ -1,5 +1,10 @@
 import { createHash } from "node:crypto";
-import { type LeadCard, READY_FILTER_MAX, SourceIdSchema } from "@willy/shared";
+import {
+  type LeadCard,
+  READY_CUTOFF_DEFAULT,
+  READY_FILTER_MAX,
+  SourceIdSchema,
+} from "@willy/shared";
 import { z } from "zod";
 import { type SlotSummary, slotSummaries } from "../../drafts/summary";
 import { leadCards, listReady } from "../../leads/lists";
@@ -96,6 +101,7 @@ export const getReadyLeads = defineTool({
           ...(filters.q ? { q: filters.q } : {}),
           sources: filters.sources.length > 0 ? filters.sources : undefined,
           ...(inner === undefined ? {} : { cursor: inner }),
+          cutoff: READY_CUTOFF_DEFAULT,
           limit,
         },
         now,

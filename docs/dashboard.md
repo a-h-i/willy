@@ -4,7 +4,7 @@
 
 | Page         | What it shows                                                                                                                                                                                                                                                    |
 | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Leads**    | The work list: the leads ready to contact, newest move first, a board of the leads in progress, and closed leads in the Older list below it                                                                                                                      |
+| **Leads**    | The work list: the leads ready to contact, best score first, a board of the leads in progress, and closed leads in the Older list below it                                                                                                                       |
 | **Lead**     | One lead's details, contacts, drafts, its history of moves and the actions that apply, and its log of entries; its Fit evaluation is being rebuilt                                                                                                               |
 | **System**   | The queue (being rebuilt), the issues willy and its workers raised (open and resolved) and the workers                                                                                                                                                           |
 | **Insights** | For a period, how leads from each source and each pitched service went on: replies, talks, wins and how fast they closed                                                                                                                                         |
@@ -58,7 +58,19 @@ The page has its sections, top to bottom. It updates by itself while a backgroun
 ## Lead lifecycle
 
 - A company becomes a lead (`new`) when a source finds it.
-- You move it to `ready` when it is worth contacting; the pipeline that moved leads by fit is being rebuilt.
+- You move it to `ready` when it is worth contacting. willy never moves a lead itself.
+
+### Ready
+
+The Ready column holds the leads you moved to `ready`, plus the leads still `new` whose best score reaches the cutoff.
+
+- A lead's score for a service is its latest readiness row for that service, written by the fit pipeline ([pipeline.md](pipeline.md)). Only services active now count, and a disqualified score never makes a lead Ready. A lead's best score is its highest such score.
+- The cutoff is 50 unless the request names another, a whole number from 0 to 100 (`cutoff` on `GET /leads/ready`, `/leads/summary`, `/leads/older` and `/leads/ready/export`; anything else is refused with a 400).
+- Leads come best score first, a lead with no score after every scored one, ties by company id. Each card lists its latest score per active service, the best first and disqualified ones last.
+- A new lead below the cutoff counts as fitting, and the Older list's fitting filter shows it; one at or above the cutoff shows only in Ready.
+- New since your last look counts a lead once: when you moved it to `ready`, or when its first score at or above the cutoff was written. A later refit does not count it again.
+- A score stays as written: editing the fit pipeline or deactivating a service changes no score already written, and a deactivated service's scores stop counting.
+- `GET /leads/{companyId}/readiness` returns a lead's latest row per active service: the score, whether it is disqualified, the fit and rule hits behind it, the pipeline name and version that wrote it, and each cited finding with its kind, source, title and quote when it has them, and whether it is flagged now.
 
 You take it from there:
 
@@ -101,7 +113,7 @@ Export on the Ready column downloads the ready leads the column shows, with its 
 - Times are ISO 8601 in UTC. Text past Excel's 32,767-character cell limit ends with `… [truncated]`, and characters XML forbids are removed.
 - There is no cap on leads, and the button reads Exporting… meanwhile. A sheet that would pass Excel's 1,048,576 rows is refused with a 422 naming the sheet; that and any other failure show as a message under the Ready heading.
 
-The same export is `GET /leads/ready/export` with the board's `q` and `sources` filters, for a signed-in user.
+The same export is `GET /leads/ready/export` with the board's `q`, `sources` and `cutoff`, for a signed-in user.
 
 ## Entries and attachments
 

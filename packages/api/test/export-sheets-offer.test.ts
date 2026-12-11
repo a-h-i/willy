@@ -30,7 +30,7 @@ function rowsOf(sheets: Sheet[], name: string): Row[] {
 }
 
 async function build(query = {}) {
-  const snapshot = await readExport(db, query);
+  const snapshot = await readExport(db, { cutoff: 50, ...query });
   appNow = new Date(snapshot.asOf);
   return { snapshot, sheets: offerSheets(snapshot, ORIGIN) };
 }

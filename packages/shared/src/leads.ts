@@ -28,6 +28,14 @@ export const LeadSettingsPatchSchema = z.object({
 });
 export type LeadSettingsPatch = z.infer<typeof LeadSettingsPatchSchema>;
 
+/** A lead's latest score for one service active now. */
+export const CardReadinessSchema = z.object({
+  service: z.object({ slug: z.string(), name: z.string() }),
+  score: z.number().int(),
+  disqualified: z.boolean(),
+});
+export type CardReadiness = z.infer<typeof CardReadinessSchema>;
+
 export const LeadCardSchema = z.object({
   companyId: z.uuid(),
   name: z.string(),
@@ -47,8 +55,20 @@ export const LeadCardSchema = z.object({
       at: z.iso.datetime(),
     })
     .nullable(),
+  /** Latest per active service, the best first and disqualified ones last. */
+  readiness: z.array(CardReadinessSchema),
 });
 export type LeadCard = z.infer<typeof LeadCardSchema>;
+
+/** The score that places a lead on the Ready board: its best not disqualified, -1 with none. */
+export function bestScore(card: Pick<LeadCard, "readiness">): number {
+  return card.readiness.reduce((best, r) => (r.disqualified ? best : Math.max(best, r.score)), -1);
+}
+
+/** Whether a lead is on the Ready board: a person moved it there, or it is new and its best score reaches the cutoff. */
+export function isReady(card: Pick<LeadCard, "status" | "readiness">, cutoff: number): boolean {
+  return card.status === "ready" || (card.status === "new" && bestScore(card) >= cutoff);
+}
 
 export const LeadCardPageSchema = pageSchema(LeadCardSchema);
 export type LeadCardPage = z.infer<typeof LeadCardPageSchema>;
@@ -62,6 +82,15 @@ export const SourceIdSchema = z.uuid();
 const commaList = z.string().transform((s) => s.split(",").filter((part) => part !== ""));
 const orNone = (list: string[] | undefined) => (list?.length ? list : undefined);
 
+/** The score a new lead needs to be Ready when no cutoff is given. */
+export const READY_CUTOFF_DEFAULT = 50;
+
+/** The lowest best score that makes a new lead Ready, 0 to 100. */
+export const ReadyCutoffSchema = z.coerce
+  .number()
+  .pipe(numberBetween(0, 100, { whole: true }))
+  .default(READY_CUTOFF_DEFAULT);
+
 /** The Ready board's search and filters, as they travel in a query string. */
 export const ReadyQuerySchema = z.object({
   q: z.preprocess(
@@ -72,14 +101,17 @@ export const ReadyQuerySchema = z.object({
     .pipe(z.array(SourceIdSchema).max(READY_FILTER_MAX))
     .transform(orNone)
     .optional(),
+  cutoff: ReadyCutoffSchema,
 });
 export type ReadyQuery = z.infer<typeof ReadyQuerySchema>;
 
-/** The query-string params of a Ready query, with only the keys that are set. */
-export function readyQueryParams(query: ReadyQuery): Record<string, string> {
+/** The query-string params of a Ready query, with only the keys that are set and a cutoff other than the default. */
+export function readyQueryParams(query: Partial<ReadyQuery>): Record<string, string> {
   return {
     ...(query.q && { q: query.q }),
     ...(query.sources?.length && { sources: query.sources.join(",") }),
+    ...(query.cutoff !== undefined &&
+      query.cutoff !== READY_CUTOFF_DEFAULT && { cutoff: String(query.cutoff) }),
   };
 }
 

@@ -1,6 +1,12 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { type LeadCard, type OlderInclude, READY_FILTER_MAX, SourceIdSchema } from "@willy/shared";
+import {
+  type LeadCard,
+  type OlderInclude,
+  READY_CUTOFF_DEFAULT,
+  READY_FILTER_MAX,
+  SourceIdSchema,
+} from "@willy/shared";
 import { Archive, Download, List, MessageSquare, Send } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { AUTH_KEY, useAuth, useSessionLocked } from "../auth/use-auth";
@@ -214,7 +220,7 @@ export function LeadsScreen() {
     dragging,
   );
   const data = summary.data;
-  const exporting = useReadyExport({ q, sources });
+  const exporting = useReadyExport({ q, sources, cutoff: READY_CUTOFF_DEFAULT });
 
   useSaveLookedAt(data?.asOf ?? null);
 
