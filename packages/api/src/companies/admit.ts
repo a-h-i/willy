@@ -100,7 +100,7 @@ async function storeFindings(
   await tx.execute(sql`
     INSERT INTO ${evidence} (entity_type, entity_id, kind, value, source_url, source_quote, seen_at,
       source_kind, run_id, node_id, created_at)
-    SELECT 'company', f."entityId", f.kind, f.value, f.url, f.quote, f."seenAt", 'step',
+    SELECT 'company', f."entityId", f.kind, coalesce(f.value, 'null'::jsonb), f.url, f.quote, f."seenAt", 'step',
       ${at.runId}::uuid, ${at.nodeId}, ${now.toISOString()}::timestamptz
     FROM jsonb_to_recordset(${JSON.stringify(rows)}::jsonb)
       AS f("entityId" uuid, kind text, value jsonb, url text, quote text, "seenAt" timestamptz)
@@ -112,6 +112,6 @@ async function storeFindings(
         ORDER BY e.seen_at DESC, e.created_at DESC
         LIMIT 1
       ) cur
-      WHERE cur.value = f.value AND cur.source_url = f.url
+      WHERE cur.value = coalesce(f.value, 'null'::jsonb) AND cur.source_url = f.url
     )`);
 }

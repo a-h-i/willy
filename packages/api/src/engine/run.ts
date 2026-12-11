@@ -442,7 +442,7 @@ async function insertFindings(p: Pass, nodeId: string, findings: Targeted[]): Pr
       entityType: on.type,
       entityId: on.id,
       kind: f.kind,
-      value: f.value,
+      value: f.value === null ? sql`'null'::jsonb` : f.value,
       sourceUrl: f.source.url,
       sourceQuote: f.source.quote,
       seenAt: new Date(f.seenAt),

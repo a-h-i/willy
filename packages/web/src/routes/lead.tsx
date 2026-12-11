@@ -8,6 +8,7 @@ import { ContactsCard } from "../lead/contacts/contacts-card";
 import { DetailsCard } from "../lead/details-card";
 import { DraftsCard } from "../lead/drafts/drafts-card";
 import { EntryLog } from "../lead/entry-log";
+import { FactsCard } from "../lead/facts-card";
 import { FitCard } from "../lead/fit-card";
 import { LeadHeader } from "../lead/header";
 import { LifecycleBar } from "../lead/lifecycle-bar";
@@ -85,6 +86,7 @@ function LeadView({ id }: { id: string }) {
       </div>
       <div className="flex flex-wrap items-start gap-6">
         <div className="flex min-w-0 flex-[999_1_600px] flex-col gap-6">
+          <FactsCard companyId={id} />
           <FitCard companyId={id} />
           <PipelineRuns companyId={id} />
         </div>

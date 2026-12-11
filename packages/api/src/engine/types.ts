@@ -20,11 +20,11 @@ export type RunTrigger =
   | { kind: "cron"; nodeId: string }
   | { kind: "subscribe"; nodeId: string; from: TriggerSource };
 
-/** The current finding of one kind about an entity. */
+/** The current finding of one kind about an entity; a person's finding may have no URL. */
 export interface ViewFinding {
   evidenceId: string;
   value: JsonValue;
-  source: { url: string; quote?: string };
+  source: { url?: string; quote?: string };
   seenAt: string;
   sourceKind: "step" | "user";
 }

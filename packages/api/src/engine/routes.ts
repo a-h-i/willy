@@ -3,7 +3,6 @@ import {
   CountsQuerySchema,
   EntityParamsSchema,
   type JsonValue,
-  JsonValueSchema,
   PipelineCountsSchema,
   type PipelineDoc,
   PipelineListItemSchema,
@@ -22,6 +21,7 @@ import {
   StartRunRequestSchema,
   TimelineQuerySchema,
   UserFindingCreatedSchema,
+  UserFindingValueSchema,
   ViewFindingSchema,
 } from "@willy/shared/engine";
 import { eq } from "drizzle-orm";
@@ -47,17 +47,19 @@ const DocSchema = DocShape.transform((doc, ctx) => {
 const SavePipelineRequestSchema = SharedSavePipelineRequestSchema.extend({ doc: DocSchema });
 const PipelineDetailSchema = SharedPipelineDetailSchema.extend({ doc: DocShape });
 
-const JsonValueField = z
+const UserFindingValueField = z
   .custom<JsonValue>()
   .transform((value, ctx) => {
-    const checked = JsonValueSchema.safeParse(value);
+    const checked = UserFindingValueSchema.safeParse(value);
     if (checked.success) return checked.data;
     for (const { path, message } of checked.error.issues)
       ctx.addIssue({ code: "custom", path, message });
     return z.NEVER;
   })
   .openapi({ type: ["string", "number", "boolean", "object", "array", "null"] });
-const UserFindingRequestSchema = SharedUserFindingRequestSchema.extend({ value: JsonValueField });
+const UserFindingRequestSchema = SharedUserFindingRequestSchema.extend({
+  value: UserFindingValueField,
+});
 const EntityViewSchema = SharedEntityViewSchema.extend({
   findings: z.record(z.string(), ViewFindingSchema.extend({ value: z.unknown() })),
 });

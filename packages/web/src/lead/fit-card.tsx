@@ -18,7 +18,8 @@ import { Tabs } from "../ui/tabs";
 import { TagChip } from "../ui/tag-chip";
 
 function CitationChip({ finding }: { finding: CitedEvidence }) {
-  const host = isHttpUrl(finding.url) ? new URL(finding.url).hostname : undefined;
+  const url = finding.url !== null && isHttpUrl(finding.url) ? finding.url : undefined;
+  const host = url === undefined ? undefined : new URL(url).hostname;
   const name = [finding.kind, host, finding.flagged ? "flagged" : undefined]
     .filter(Boolean)
     .join(", ");
@@ -26,7 +27,7 @@ function CitationChip({ finding }: { finding: CitedEvidence }) {
     <TagChip
       label={finding.kind}
       title={finding.quote ?? finding.title ?? undefined}
-      href={host === undefined ? undefined : finding.url}
+      href={url}
       tone={finding.flagged ? "flagged" : "plain"}
       name={name}
     />
