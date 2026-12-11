@@ -414,3 +414,132 @@ describe("a service no fit node covers", () => {
     expect(screen.queryByText(/Not fitted/)?.tagName).toBeUndefined();
   });
 });
+
+const putBody = (fn: { mock: { calls: unknown[][] } }, call = 0) =>
+  ((fn.mock.calls[call]?.[0] ?? {}) as { json: Record<string, unknown> }).json;
+const problemsList = () => screen.findByRole("region", { name: "Problems" });
+
+describe("saving", () => {
+  beforeAll(mockReactFlow);
+
+  test("sends the name, the graph and the version it started from, then shows the new version", async () => {
+    const fake = fakeEditor();
+    const router = renderEditor(fake, EDIT);
+    const user = userEvent.setup();
+    const name = await screen.findByLabelText("Pipeline name");
+    expect(screen.getByText(/Editing version 4 · saving makes version 5/)).toBeTruthy();
+    await user.clear(name);
+    await user.type(name, "Find better fits");
+    expect(
+      screen.getByText(/Editing version 4 · unsaved changes · saving makes version 5/),
+    ).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Save version 5" }));
+
+    await waitFor(() => expect(fake.put).toHaveBeenCalledTimes(1));
+    expect(fake.put.mock.calls[0]?.[0]).toMatchObject({ param: { id: PIPELINE_ID } });
+    expect(putBody(fake.put)).toEqual({ name: "Find better fits", doc: STORED, basedOn: 4 });
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/pipelines/${PIPELINE_ID}`));
+    expect(router.state.location.search).toEqual({ version: 5 });
+  });
+
+  test("a new pipeline is created without a basedOn", async () => {
+    const fake = fakeEditor();
+    const router = renderEditor(fake, NEW);
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Pipeline name"), "Fresh");
+    const palette = await screen.findByRole("navigation", { name: "Palette" });
+    await user.click(within(palette).getByRole("button", { name: /^Click/ }));
+    await user.click(screen.getByRole("button", { name: "Save version 1" }));
+
+    await waitFor(() => expect(fake.post).toHaveBeenCalledTimes(1));
+    const body = putBody(fake.post) as { name: string; doc: PipelineDoc; basedOn?: number };
+    expect(body.name).toBe("Fresh");
+    expect(body.doc.nodes.map((n) => n.id)).toEqual(["click-1"]);
+    expect("basedOn" in body).toBe(false);
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/pipelines/${PIPELINE_ID}`));
+  });
+
+  test("with live issues Save sends nothing and moves to the problems list", async () => {
+    const fake = fakeEditor();
+    renderEditor(fake, NEW);
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Pipeline name"), "Broken");
+    const palette = await screen.findByRole("navigation", { name: "Palette" });
+    await user.click(within(palette).getByRole("button", { name: /^Branch/ }));
+    await user.click(screen.getByRole("button", { name: "Save version 1" }));
+
+    const list = await problemsList();
+    expect(within(list).getByRole("button", { name: /^branch-1\.condition/ })).toBeTruthy();
+    expect(document.activeElement).toBe(list);
+    expect(fake.post).not.toHaveBeenCalled();
+  });
+
+  test("the issues of a 400 land in the problems list as refused by the server", async () => {
+    const fake = fakeEditor();
+    fake.put.mockImplementationOnce(async () =>
+      reply(400, {
+        error: "invalid_request",
+        issues: [{ path: ["doc"], message: "Pipeline Refit subscribes to node output" }],
+      }),
+    );
+    renderEditor(fake, EDIT);
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Save version 5" }));
+
+    const list = await problemsList();
+    expect(within(list).getByText(/Pipeline Refit subscribes to node output/)).toBeTruthy();
+    expect(within(list).getByText(/refused by the server/)).toBeTruthy();
+  });
+
+  test("a 409 offers the newer version and Save anyway resends on top of it", async () => {
+    const fake = fakeEditor();
+    fake.put.mockImplementationOnce(async () =>
+      reply(409, {
+        error: "changed_since",
+        at: "2026-12-03T10:00:00.000Z",
+        by: null,
+        via: null,
+        version: 6,
+      }),
+    );
+    const router = renderEditor(fake, EDIT);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Save version 5" }));
+
+    expect(await screen.findByText(/Version 6 was saved since you started/)).toBeTruthy();
+    const open = screen.getByRole("link", { name: "Open version 6" });
+    expect(open.getAttribute("href")).toBe(`/pipelines/${PIPELINE_ID}?version=6`);
+    await user.click(screen.getByRole("button", { name: "Save anyway" }));
+
+    await waitFor(() => expect(fake.put).toHaveBeenCalledTimes(2));
+    expect(putBody(fake.put, 1).basedOn).toBe(6);
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/pipelines/${PIPELINE_ID}`));
+  });
+});
+
+describe("leaving the editor", () => {
+  beforeAll(mockReactFlow);
+
+  test("asks first when the draft has changes, and Stay keeps the editor", async () => {
+    const router = renderEditor(fakeEditor(), EDIT);
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Pipeline name"), "!");
+    await user.click(screen.getByRole("link", { name: "Cancel" }));
+
+    expect(await screen.findByText("Leave without saving?")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Stay" }));
+    await waitFor(() =>
+      expect(screen.queryByText("Leave without saving?")?.textContent).toBeUndefined(),
+    );
+    expect(router.state.location.pathname).toBe(EDIT);
+
+    await user.click(screen.getByRole("link", { name: "Cancel" }));
+    await user.click(await screen.findByRole("button", { name: "Leave" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/pipelines/${PIPELINE_ID}`));
+  });
+
+  test("leaves at once when nothing changed", async () => {
+    const router = renderEditor(fakeEditor(), EDIT);
+    await userEvent.setup().click(await screen.findByRole("link", { name: "Cancel" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/pipelines/${PIPELINE_ID}`));
+  });
+});

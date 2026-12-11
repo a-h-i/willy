@@ -97,6 +97,7 @@ type ConflictBody = {
   by?: { id: string; name: string } | null;
   at?: string;
   via?: string | null;
+  version?: number;
 };
 
 /** The body of a 409 reply; null for any other reply or a body that is not JSON. */
@@ -128,6 +129,7 @@ export interface ChangedSince {
   by: { id: string; name: string } | null;
   at: string;
   via: string | null;
+  version?: number;
 }
 
 /** A 409 refusing an edit: the record changed since it was loaded, or the edit touches frozen fields; null for any other reply. */
@@ -137,7 +139,15 @@ export async function editConflict(
   const body = await conflictBody(res);
   if (!body) return null;
   if (body.error === "changed_since" && body.at) {
-    return { changedSince: { by: body.by ?? null, at: body.at, via: body.via ?? null } };
+    const { version } = body;
+    return {
+      changedSince: {
+        by: body.by ?? null,
+        at: body.at,
+        via: body.via ?? null,
+        ...(version === undefined ? {} : { version }),
+      },
+    };
   }
   const frozen = frozenText(body);
   return frozen ? { frozen } : null;
