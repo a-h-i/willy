@@ -53,7 +53,7 @@ export const RankWeightsSchema = z.object({
 });
 export type RankWeights = z.infer<typeof RankWeightsSchema>;
 
-/** What a readiness row keeps beside its score: the pipeline version that wrote it, the parts of the score, the fit it copied and the fit's refs resolved to evidence ids. */
+/** What a readiness row keeps beside its score: the pipeline version that wrote it, the parts of the score, the fit it copied, the fit's refs resolved to evidence ids and the service's target signals (in `t1`, `t2`, … order) and disqualifiers as they were when it was written. */
 export const ReadinessDetailSchema = z.object({
   pipeline: z.object({ id: z.uuid(), name: z.string(), version: z.number().int() }),
   weights: RankWeightsSchema,
@@ -62,6 +62,7 @@ export const ReadinessDetailSchema = z.object({
   hits: z.array(RuleHitSchema),
   fit: FitValueSchema.nullable(),
   citations: z.array(z.object({ ref: z.string(), evidenceId: z.uuid().nullable() })),
+  service: z.object({ targetSignals: z.array(z.string()), disqualifiers: z.array(z.string()) }),
 });
 export type ReadinessDetail = z.infer<typeof ReadinessDetailSchema>;
 

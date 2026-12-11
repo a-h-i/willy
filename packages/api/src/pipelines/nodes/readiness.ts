@@ -84,13 +84,20 @@ async function writeReadiness(ctx: NodeContext<Config>) {
   const ranked = rankedServices(results);
   const selected = ctx.node.config.services;
   const active = await ctx.tx
-    .select({ id: services.id, slug: services.slug })
+    .select({
+      id: services.id,
+      slug: services.slug,
+      targetSignals: services.targetSignals,
+      disqualifiers: services.disqualifiers,
+    })
     .from(services)
     .where(eq(services.active, true));
-  const targets = active.flatMap(({ id, slug }) => {
+  const targets = active.flatMap(({ id, slug, targetSignals, disqualifiers }) => {
     const entry = ranked.get(slug);
     const wanted = selected === "all" || selected.includes(slug);
-    return entry && wanted ? [{ serviceId: id, ...entry }] : [];
+    return entry && wanted
+      ? [{ serviceId: id, judged: { targetSignals, disqualifiers }, ...entry }]
+      : [];
   });
   if (targets.length === 0) return { ports: ["out"] };
   const fitsById = new Map(
@@ -108,7 +115,7 @@ async function writeReadiness(ctx: NodeContext<Config>) {
   const resolved = await resolveRefs(ctx.tx, companyId, refs);
   const pipeline = await pipelineOf(ctx);
   await ctx.tx.insert(readiness).values(
-    targets.map(({ serviceId, weights, score }) => {
+    targets.map(({ serviceId, judged, weights, score }) => {
       const fit = fits.get(score.service) ?? null;
       const detail: ReadinessDetail = {
         pipeline,
@@ -121,6 +128,7 @@ async function writeReadiness(ctx: NodeContext<Config>) {
           ref,
           evidenceId: resolved.get(ref) ?? null,
         })),
+        service: judged,
       };
       return {
         companyId,

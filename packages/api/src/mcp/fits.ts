@@ -1,6 +1,4 @@
 import type { FitRating, LeadReadiness } from "@willy/shared";
-import { inArray } from "drizzle-orm";
-import { services } from "../db/schema";
 import { currentView } from "../engine/view";
 import type { DbOrTx } from "../jobs/queue";
 import { leadReadiness } from "../leads/readiness";
@@ -23,7 +21,7 @@ export interface FitOfService {
   createdAt: string;
 }
 
-/** A fit's ratings in target order (`t1`, `t2`, …), each with its target signal's text, or its key when the service lists no such target. */
+/** A fit's ratings in target order (`t1`, `t2`, …), each with the target signal's text the row was judged on, or its key when it lists no such target. */
 function ratingsInOrder(ratings: Record<string, FitRating>, targets: string[]) {
   const index = (key: string) => Number(key.slice(1)) - 1;
   return Object.entries(ratings)
@@ -31,8 +29,8 @@ function ratingsInOrder(ratings: Record<string, FitRating>, targets: string[]) {
     .map(([key, rating]) => ({ target: targets[index(key)] ?? key, rating }));
 }
 
-/** The lead's latest fit per active service, best first, from the readiness read the lead page uses; `targets` holds each service's target signals by slug. */
-function fitsOf(readiness: LeadReadiness, targets: Map<string, string[]>): FitOfService[] {
+/** The lead's latest fit per active service, best first, from the readiness read the lead page uses; ratings are labelled with the row's own target signals. */
+function fitsOf(readiness: LeadReadiness): FitOfService[] {
   return readiness.services.map(({ service, score, disqualified, createdAt, detail, evidence }) => {
     const byRef = new Map(evidence.map((e) => [e.ref, e]));
     const sourcesOf = (refs: string[]): CitedSource[] =>
@@ -51,7 +49,7 @@ function fitsOf(readiness: LeadReadiness, targets: Map<string, string[]>): FitOf
         ...detail.hits.filter((h) => h.effect.kind === "disqualify").map((h) => h.label),
         ...(fit?.disqualifiers.map((d) => d.text) ?? []),
       ],
-      ratings: ratingsInOrder(fit?.ratings ?? {}, targets.get(service.slug) ?? []).map(
+      ratings: ratingsInOrder(fit?.ratings ?? {}, detail.service.targetSignals).map(
         ({ target, rating }) => ({
           target,
           evidence: rating.evidence,
@@ -78,15 +76,5 @@ export async function researchOf(db: DbOrTx, companyId: string) {
 /** The lead's fits, empty for an unknown lead. */
 export async function leadFits(db: DbOrTx, companyId: string): Promise<FitOfService[]> {
   const readiness = await leadReadiness(db, companyId);
-  if (!readiness || readiness.services.length === 0) return [];
-  const rows = await db
-    .select({ slug: services.slug, targetSignals: services.targetSignals })
-    .from(services)
-    .where(
-      inArray(
-        services.slug,
-        readiness.services.map((r) => r.service.slug),
-      ),
-    );
-  return fitsOf(readiness, new Map(rows.map((r) => [r.slug, r.targetSignals])));
+  return readiness ? fitsOf(readiness) : [];
 }

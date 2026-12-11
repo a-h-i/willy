@@ -147,6 +147,10 @@ export const serviceFit = (overrides: Record<string, unknown> = {}) => ({
       ratings: {},
     },
     citations: [],
+    service: {
+      targetSignals: ["Runs Kubernetes in production", "Hiring platform engineers"],
+      disqualifiers: [],
+    },
   },
   evidence: [],
   ...overrides,

@@ -105,6 +105,24 @@ describe("fit card", () => {
     ]);
   });
 
+  test("ratings are labelled with the target signals the row was judged on, not the service's current ones", async () => {
+    const judged = serviceFit({
+      detail: {
+        ...devops.detail,
+        service: { targetSignals: ["Uses Terraform", "Runs on AWS"], disqualifiers: [] },
+      },
+      evidence: [cited],
+    });
+    renderLead(fakeWith(judged));
+    const fit = await section();
+    const ratings = await fit.findByRole("list", { name: "Ratings" });
+    const items = within(ratings).getAllByRole("listitem");
+    expect(items[0]?.textContent).toContain("Uses Terraform");
+    expect(items[0]?.textContent).toContain("strong");
+    expect(items[1]?.textContent).toContain("Runs on AWS");
+    expect(fit.queryByText("Runs Kubernetes in production")).toBeNull();
+  });
+
   test("when and by which pipeline name and version", async () => {
     renderLead(fakeWith(devops));
     const fit = await section();

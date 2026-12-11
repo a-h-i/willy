@@ -2,12 +2,14 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { EntityRef, JsonValue } from "@willy/shared/engine";
 import { and, asc, eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
-import { evidence, readiness, runNodes, runs, services } from "../src/db/schema";
+import { evidence, leads, readiness, runNodes, runs, services } from "../src/db/schema";
 import { startRun } from "../src/engine";
 import { latestReadiness } from "../src/leads/readiness";
+import { createMcpToken } from "../src/users/mcp-tokens";
 import { createWorkerToken } from "../src/workers/tokens";
 import { insertCompany } from "./engine-fixtures";
 import { captureRefresh, testApp, workerApi } from "./helpers";
+import { callTool } from "./mcp-helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 type Node = { id: string; type: string; config: JsonValue };
@@ -17,6 +19,7 @@ const MODEL = "llm:ollama:qwen3:32b";
 const SITE = "https://acme.example";
 
 let app: App;
+let anon: App;
 let db: Db;
 let userId: string;
 let company: EntityRef;
@@ -38,7 +41,7 @@ const ref = (evidenceId: string) => evidenceId.replaceAll("-", "").slice(0, 12);
 beforeEach(async () => {
   let user: { id: string };
   clock = NOW;
-  ({ app, db, user } = await testApp({ now: () => clock }));
+  ({ app, anon, db, user } = await testApp({ now: () => clock }));
   userId = user.id;
   company = await insertCompany(db);
   api = workerApi(app, (await createWorkerToken(db, "w")).token, { capabilities: [MODEL] });
@@ -219,6 +222,7 @@ describe("the rank and readiness nodes", () => {
         hits: [],
         fit: value,
         citations: [{ ref: ref(team), evidenceId: team }],
+        service: { targetSignals: ["Runs Kubernetes", "Hiring SREs"], disqualifiers: [] },
       },
     });
     const [rankNode] = await db
@@ -231,6 +235,55 @@ describe("the rank and readiness nodes", () => {
         expect.objectContaining({ service: "audit", score: 50, fitScore: 50 }),
       ]),
     });
+  });
+
+  test("a row keeps the target signals and disqualifiers it was judged on, standing for a future unfreeze: the readiness route and get_full label ratings from the row after the service's texts change", async () => {
+    await db
+      .update(services)
+      .set({ disqualifiers: ["Government body"] })
+      .where(eq(services.slug, "audit"));
+    await db.insert(leads).values({ companyId: company.id, status: "new", statusAt: NOW });
+    const pipelineId = await create([fit("audit"), rank(), ready()]);
+    await run(pipelineId, {
+      fit_audit: fitValue("audit", {
+        ratings: {
+          t1: { evidence: "strong", citations: [ref(team)] },
+          t2: { evidence: "none", citations: [] },
+        },
+      }),
+    });
+    await db
+      .update(services)
+      .set({
+        targetSignals: ["Hiring SREs", "Uses Terraform", "Runs Kubernetes"],
+        disqualifiers: [],
+      })
+      .where(eq(services.slug, "audit"));
+
+    const res = await send("GET", `/leads/${company.id}/readiness`);
+    expect(res.status).toBe(200);
+    const route = (await res.json()) as {
+      services: { service: { slug: string }; detail: { service: unknown } }[];
+    };
+    expect(route.services.find((r) => r.service.slug === "audit")?.detail.service).toEqual({
+      targetSignals: ["Runs Kubernetes", "Hiring SREs"],
+      disqualifiers: ["Government body"],
+    });
+
+    const created = await createMcpToken(db, userId, "Claude Code", NOW);
+    if (created === "name_taken") throw new Error("token name taken");
+    const result = await callTool(anon, created.token, "get_full", {
+      leadId: company.id,
+      fields: ["fits"],
+    });
+    const body = result.body as {
+      fits: { service: { slug: string }; ratings: { target: string; evidence: string }[] }[];
+    };
+    const audit = body.fits.find((f) => f.service.slug === "audit");
+    expect(audit?.ratings.map((r) => [r.target, r.evidence])).toEqual([
+      ["Runs Kubernetes", "strong"],
+      ["Hiring SREs", "none"],
+    ]);
   });
 
   test("rule points alone score a service, capped at 100, from unbound rules and rules bound to it", async () => {

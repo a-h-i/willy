@@ -4,7 +4,6 @@ import {
   type LeadReadiness,
   LIVE,
   type RuleHit,
-  type Service,
   type ServiceReadiness,
 } from "@willy/shared";
 import { Gauge } from "lucide-react";
@@ -66,9 +65,10 @@ function ListBlock({ label, children }: { label: string; children: ReactNode }) 
   );
 }
 
-function ServiceFit({ row, targets }: { row: ServiceReadiness; targets: string[] }) {
+function ServiceFit({ row }: { row: ServiceReadiness }) {
   const byRef = new Map(row.evidence.map((e) => [e.ref, e]));
   const { fit, hits, pipeline } = row.detail;
+  const targets = row.detail.service.targetSignals;
   const ratings = Object.entries(fit?.ratings ?? {}).sort(([a], [b]) => targetKeyOrder(a, b));
   const reason = disqualifiedReason(row);
   const flagged = row.evidence.some((e) => e.flagged);
@@ -141,26 +141,15 @@ function useReadiness(companyId: string) {
   });
 }
 
-function useServices() {
-  const client = useClient();
-  return useQuery({
-    queryKey: ["services"],
-    queryFn: async () => unwrap<Service[]>(await client.services.$get()),
-  });
-}
-
 /** The lead's latest readiness per service: score, rating of each target signal, rationale, rule hits and the findings they cite. */
 export function FitCard({ companyId }: { companyId: string }) {
   const readiness = useReadiness(companyId);
-  const services = useServices();
   const [picked, setPicked] = useState<string | undefined>();
   const rows = readiness.data?.services ?? [];
-  const targetsOf = (slug: string) =>
-    services.data?.find((s) => s.slug === slug)?.targetSignals ?? [];
   const items = rows.map((row) => ({
     value: row.service.slug,
     label: row.service.name,
-    content: <ServiceFit row={row} targets={targetsOf(row.service.slug)} />,
+    content: <ServiceFit row={row} />,
   }));
   const value = items.some((i) => i.value === picked) ? picked : items[0]?.value;
   return (

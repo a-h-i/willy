@@ -123,10 +123,6 @@ describe("get_full fits and research", () => {
   };
 
   test("fits carry the score, the reason, each rationale's cited sources and a rating per target signal named by its text; research carries the brief", async () => {
-    await db
-      .update(services)
-      .set({ targetSignals: ["Runs Kubernetes", "Hiring SREs"] })
-      .where(eq(services.slug, "audit"));
     const id = await lead("acme.example");
     const team = await finding(id, "wikidata.team_size", { count: 40 });
     const post = await finding(id, "posts.item", { title: "Hiring" }, true);
@@ -162,6 +158,7 @@ describe("get_full fits and research", () => {
           { ref: ref(team), evidenceId: team },
           { ref: ref(post), evidenceId: post },
         ],
+        service: { targetSignals: ["Runs Kubernetes", "Hiring SREs"], disqualifiers: [] },
       },
     });
 
@@ -253,6 +250,7 @@ describe("get_full fits and research", () => {
           },
         },
         citations: [{ ref: ref(team), evidenceId: team }],
+        service: { targetSignals: ["Runs Kubernetes", "Hiring SREs"], disqualifiers: [] },
       },
     });
     const labels = async () => {

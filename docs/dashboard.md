@@ -96,7 +96,7 @@ You take it from there:
 The lead page's Fit evaluation card has a tab per active service the lead has a score for, the best first. A tab shows:
 
 - The score, and "Disqualified" with the rule that disqualified it or, failing that, the reason the fit gave.
-- A rating for each of the service's target signals (none, weak, partial or strong), the rationale, and the rules that matched with their effect.
+- A rating for each of the service's target signals (none, weak, partial or strong), labelled with the target signals the evaluation itself was judged on, the rationale, and the rules that matched with their effect.
 - When it was evaluated and by which pipeline, name and version.
 - Each citation as a chip with the cited finding's kind, linking to its source; the quote, or the title when there is no quote, shows on hover and focus.
 
