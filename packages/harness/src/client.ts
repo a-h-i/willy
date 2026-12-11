@@ -4,6 +4,8 @@ import {
   type ClaimRequest,
   type HeartbeatResponse,
   HeartbeatResponseSchema,
+  type HttpTool,
+  HttpToolSchema,
   type IdentifyRequest,
   type IdentifyResponse,
   IdentifyResponseSchema,
@@ -36,7 +38,7 @@ const withTimeout = (signal?: AbortSignal, timeoutMs?: number) => {
 };
 
 interface Call {
-  method: "POST" | "DELETE";
+  method: "GET" | "POST" | "DELETE";
   path: string;
   body?: unknown;
   sessionId?: string;
@@ -143,6 +145,12 @@ export class ApiClient {
       body: report,
       signal,
     });
+  }
+
+  /** The HTTP tools the app defines. */
+  async httpTools(signal: AbortSignal): Promise<HttpTool[]> {
+    const res = await this.send({ method: "GET", path: "/workers/http-tools", signal });
+    return z.object({ tools: z.array(HttpToolSchema) }).parse(await res.json()).tools;
   }
 
   async close(sessionId: string, timeoutMs: number): Promise<void> {

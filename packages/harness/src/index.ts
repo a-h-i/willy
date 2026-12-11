@@ -19,4 +19,5 @@ export { CapabilityUnavailable, QuotaExhausted } from "./quota";
 export { FinalFailure, RetryLater } from "./retry";
 export { type HarnessOptions, runHarness } from "./runner";
 export type { Fatal } from "./session";
+export type { HttpToolSecrets, LeftOut } from "./steps/http-tool";
 export type { Tool, ToolContext } from "./steps/tool";
