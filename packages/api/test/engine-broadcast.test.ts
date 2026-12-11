@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { EntityRef, JsonValue } from "@willy/shared/engine";
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import { runNodes, runs } from "../src/db/schema";
 import { startRun } from "../src/engine";
-import { insertCompany } from "./engine-fixtures";
-import { captureBroadcasts, testApp } from "./helpers";
+import { createWorkerToken } from "../src/workers/tokens";
+import { edge, findingResult, insertCompany, insertPipeline, stepNode } from "./engine-fixtures";
+import { captureBroadcasts, testApp, workerApi } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
@@ -204,5 +205,40 @@ describe("broadcast node", () => {
       "doc.nodes.0.config.payload",
     ]);
     expect((await save({ subject: "a.b-c.d_e.f.g.h.i.j1" })).status).toBe(201);
+  });
+});
+
+describe("broadcast after a step", () => {
+  test("a refused step result publishes nothing; the accepted retry publishes once", async () => {
+    const pipelineId = await insertPipeline(db, {
+      nodes: [stepNode("a", "alpha"), broadcastNode("tell", "acme.done")],
+      edges: [edge("a", "tell")],
+    });
+    await db.transaction((tx) =>
+      startRun(tx, { pipelineId, entity: company, trigger: { kind: "click", userId } }),
+    );
+    const api = workerApi(app, (await createWorkerToken(db, "w")).token, {
+      capabilities: ["tool:alpha"],
+    });
+    const claimOne = async () => {
+      const res = await api.claim(5);
+      const [job] = (await res.json()) as { id: string; leaseToken: string }[];
+      if (!job) throw new Error("no job claimed");
+      return job;
+    };
+    const [finding] = findingResult("company.name", "Acme").findings;
+
+    const first = await claimOne();
+    const refused = await api.complete(first.id, first.leaseToken, {
+      findings: [{ ...finding, subject: { type: "company", domain: "other.example" } }],
+    });
+    expect(refused.status).toBe(422);
+    expect(broadcasts.messages).toEqual([]);
+
+    await db.execute(sql`UPDATE jobs SET run_after = now() WHERE id = ${first.id}`);
+    const second = await claimOne();
+    const accepted = await api.complete(second.id, second.leaseToken, { findings: [finding] });
+    expect(accepted.status).toBe(204);
+    expect(broadcasts.messages.map((m) => m.subject)).toEqual(["acme.done"]);
   });
 });
