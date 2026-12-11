@@ -63,11 +63,7 @@ export function Queue() {
                   key={`${g.type}|${g.requires.join(",")}|${g.requiresAny.join(",")}`}
                   className="border-t border-line"
                 >
-                  <th
-                    scope="row"
-                    title={capabilityText(g)}
-                    className="max-w-0 truncate px-3 py-2 text-left font-medium"
-                  >
+                  <th scope="row" className="px-3 py-2 text-left font-medium break-words">
                     {capabilityText(g)}
                   </th>
                   <td className={figure}>{g.waiting}</td>
