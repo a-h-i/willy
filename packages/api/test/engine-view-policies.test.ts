@@ -276,6 +276,13 @@ describe("union view policies", () => {
     expect(items.map((i) => i.noticeId)).toEqual(["2"]);
   });
 
+  test("a row whose items are not a list contributes nothing and breaks no read", async () => {
+    await stepFinding("tender.notices", { items: { a: 1 } }, "2026-12-03T00:00:00Z");
+    await stepFinding("tender.notices", { items: [notice("1", "2026-11-01")] });
+    const items = itemsOf<{ noticeId: string }>((await view())["tender.notices"]);
+    expect(items.map((i) => i.noticeId)).toEqual(["1"]);
+  });
+
   test("a person's tender.notices finding wins", async () => {
     await stepFinding("tender.notices", { items: [notice("1", "2026-11-01")] });
     expect((await userFinding("tender.notices", { items: [] })).status).toBe(201);

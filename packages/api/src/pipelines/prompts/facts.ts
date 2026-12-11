@@ -3,7 +3,13 @@ import type { FindingMap, JsonSchema } from "@willy/shared/engine";
 const MAX_LEADERS = 5;
 const MAX_INDUSTRIES = 5;
 
-const optionalInt = { type: "integer" };
+const MAX_NAME = 120;
+const MAX_INDUSTRY = 80;
+const MAX_CITY = 100;
+const MIN_YEAR = 1800;
+const MAX_YEAR = 2100;
+
+const optionalInt = { type: "integer", minimum: 1 };
 
 /** A fact as a list of at most one item: the value, the url of the document stating it and a quote from it. */
 const fact = (value: Record<string, unknown>) => ({
@@ -31,19 +37,27 @@ const items = (item: Record<string, unknown>, max: number) =>
 export const FACTS_SCHEMA = object(
   {
     team_size: fact(
-      object({ count: { type: "integer" }, min: optionalInt, max: optionalInt }, ["count"]),
-    ),
-    headquarters: fact(
-      object({ country: { type: "string", pattern: "^[A-Z]{2}$" }, city: { type: "string" } }, [
-        "country",
+      object({ count: { type: "integer", minimum: 1 }, min: optionalInt, max: optionalInt }, [
+        "count",
       ]),
     ),
-    founded: fact(object({ year: { type: "integer" } }, ["year"])),
+    headquarters: fact(
+      object(
+        {
+          country: { type: "string", pattern: "^[A-Z]{2}$" },
+          city: { type: "string", maxLength: MAX_CITY },
+        },
+        ["country"],
+      ),
+    ),
+    founded: fact(
+      object({ year: { type: "integer", minimum: MIN_YEAR, maximum: MAX_YEAR } }, ["year"]),
+    ),
     leaders: fact(
       items(
         object(
           {
-            name: { type: "string" },
+            name: { type: "string", minLength: 1, maxLength: MAX_NAME },
             role: { type: "string", enum: ["founder", "ceo", "cto", "other"] },
           },
           ["name", "role"],
@@ -51,7 +65,9 @@ export const FACTS_SCHEMA = object(
         MAX_LEADERS,
       ),
     ),
-    industries: fact(items({ type: "string" }, MAX_INDUSTRIES)),
+    industries: fact(
+      items({ type: "string", minLength: 1, maxLength: MAX_INDUSTRY }, MAX_INDUSTRIES),
+    ),
   },
   ["team_size", "headquarters", "founded", "leaders", "industries"],
 ) as JsonSchema;

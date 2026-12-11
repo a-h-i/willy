@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import type { ContactsView } from "@willy/shared";
+import { compileJsonSchema, type JsonSchema } from "@willy/shared/engine";
 import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import { companies, evidence, runs, services, sources } from "../src/db/schema";
@@ -203,6 +204,40 @@ describe("model pipelines", () => {
     expect(detail.doc.nodes.find((n) => n.type === "cron")?.config.enabled).toBe(false);
     await seed(db);
     expect((await list()).map((p) => p.id).sort()).toEqual(before.map((p) => p.id).sort());
+  });
+
+  test("the facts readers' schema refuses an out-of-bounds answer", async () => {
+    const list = (await (await send("GET", "/pipelines")).json()) as { id: string; name: string }[];
+    const facts = list.find((p) => p.name === "Facts from search and pages");
+    const detail = (await (await send("GET", `/pipelines/${facts?.id}`)).json()) as {
+      doc: { nodes: { id: string; config: { outputSchema?: JsonSchema } }[] };
+    };
+    for (const id of ["read_search", "read_pages"]) {
+      const outputSchema = detail.doc.nodes.find((n) => n.id === id)?.config.outputSchema;
+      if (!outputSchema) throw new Error(`no schema on ${id}`);
+      const compiled = compileJsonSchema(outputSchema);
+      if (!compiled.ok) throw new Error(compiled.error);
+      const fact = (value: unknown) => [{ value, url: ACME, quote: "q" }];
+      const answer = (over: Record<string, unknown>) => ({
+        team_size: fact({ count: 5 }),
+        headquarters: [],
+        founded: fact({ year: 2020 }),
+        leaders: [],
+        industries: [],
+        ...over,
+      });
+      const ok = (over: Record<string, unknown> = {}) =>
+        compiled.schema.safeParse(answer(over)).success;
+      const leaders = (name: string) => fact({ items: [{ name, role: "ceo" }] });
+      expect(ok()).toBe(true);
+      expect(ok({ team_size: fact({ count: 0 }) })).toBe(false);
+      expect(ok({ founded: fact({ year: 20240 }) })).toBe(false);
+      expect(ok({ founded: fact({ year: 1799 }) })).toBe(false);
+      expect(ok({ headquarters: fact({ country: "RO", city: "c".repeat(200) }) })).toBe(false);
+      expect(ok({ leaders: leaders("N".repeat(121)) })).toBe(false);
+      expect(ok({ leaders: leaders("Ada") })).toBe(true);
+      expect(ok({ industries: fact({ items: ["i".repeat(81)] }) })).toBe(false);
+    }
   });
 
   test("a company's search and pages reach the readers, whose findings fill the view and the contacts", async () => {

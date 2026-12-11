@@ -1,4 +1,6 @@
 import {
+  ContactCreateSchema,
+  ContactFieldsSchema,
   type ContactRole,
   ContactRoleSchema,
   type ContactUrl,
@@ -82,6 +84,14 @@ function orderedKinds(kinds: Iterable<ContactRole>): ContactRole[] {
   return ContactRoleSchema.options.filter((r) => set.has(r));
 }
 
+/** True when the group's name and title pass the limits a contact save enforces. */
+function isSavable(group: Group): boolean {
+  return (
+    ContactCreateSchema.shape.name.safeParse(group.name).success &&
+    ContactFieldsSchema.shape.title.safeParse(group.title ?? null).success
+  );
+}
+
 /** Merges leaders into the company's contacts under its lock, matching any name key a contact has had: adds URLs with a leader fact badge, fills fields a person has not set, never revives a hidden contact or re-adds a removed URL; a new person without an http(s) URL is skipped. */
 export async function mergeLeaderContacts(
   tx: Tx,
@@ -90,7 +100,14 @@ export async function mergeLeaderContacts(
   now: Date,
 ): Promise<{ created: number; updated: number; skipped: number }> {
   const groups = groupLeaders(leaders);
-  if (groups.size === 0) return { created: 0, updated: 0, skipped: 0 };
+  let skipped = 0;
+  for (const [key, group] of groups) {
+    if (!isSavable(group)) {
+      groups.delete(key);
+      skipped += 1;
+    }
+  }
+  if (groups.size === 0) return { created: 0, updated: 0, skipped };
   if (!(await lockCompany(tx, companyId))) throw new Error(`company ${companyId} not found`);
   const stored = await tx
     .select({ key: contactNameKeys.nameKey, contact: contacts })
@@ -100,7 +117,6 @@ export async function mergeLeaderContacts(
   const byKey = new Map(stored.map(({ key, contact }) => [key, contact]));
   let created = 0;
   let updated = 0;
-  let skipped = 0;
   for (const [key, group] of groups) {
     const existing = byKey.get(key);
     if (!existing) {

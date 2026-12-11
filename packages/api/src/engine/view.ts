@@ -178,7 +178,9 @@ async function unionRowFindings(
     lead AS (
       SELECT DISTINCT ON (kind) kind, id, source_url, source_quote, seen_at, source_kind
       FROM src
-      WHERE jsonb_typeof(value -> 'items') = 'array' AND jsonb_array_length(value -> 'items') > 0
+      WHERE jsonb_array_length(
+        CASE WHEN jsonb_typeof(value -> 'items') = 'array' THEN value -> 'items' ELSE '[]'::jsonb END
+      ) > 0
       ORDER BY kind, seen_at DESC, created_at DESC
     )
     SELECT r.kind, jsonb_agg(r.item ORDER BY r.rn) AS items, l.id AS evidence_id,

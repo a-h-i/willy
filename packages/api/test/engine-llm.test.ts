@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import { companies, evidence, runs } from "../src/db/schema";
 import { startRun } from "../src/engine";
+import { MAX_RENDERED_CHARS } from "../src/engine/nodes/llm";
 import { createWorkerToken } from "../src/workers/tokens";
 import { findingResult, insertCompany } from "./engine-fixtures";
 import { testApp, workerApi } from "./helpers";
@@ -65,6 +66,15 @@ interface Claimed {
   leaseToken: string;
   payload: { call: Record<string, unknown> };
 }
+async function addEvidence(kind: string, value: unknown) {
+  const res = await send("POST", `/entities/company/${company.id}/evidence`, {
+    kind,
+    value,
+    source: { url: "https://acme.example/" },
+  });
+  expect(res.status).toBe(201);
+}
+
 async function claim(api: ReturnType<typeof workerApi>): Promise<Claimed> {
   const [job] = (await (await api.claim(5)).json()) as Claimed[];
   if (!job) throw new Error("no job claimed");
@@ -100,24 +110,8 @@ describe("the llm node", () => {
 
   test("its job holds the rendered system and prompt and the connectors; findings are stored", async () => {
     await db.update(companies).set({ name: "Acme" }).where(eq(companies.id, company.id));
-    await db.insert(evidence).values({
-      entityType: company.type,
-      entityId: company.id,
-      kind: "profile",
-      value: { items: [{ name: "Willy" }] } as never,
-      sourceUrl: "https://acme.example/",
-      seenAt: new Date("2026-12-01T00:00:00Z"),
-      sourceKind: "step",
-    });
-    await db.insert(evidence).values({
-      entityType: company.type,
-      entityId: company.id,
-      kind: "notes",
-      value: ["first", "second"] as never,
-      sourceUrl: "https://acme.example/",
-      seenAt: new Date("2026-12-01T00:00:00Z"),
-      sourceKind: "step",
-    });
+    await addEvidence("profile", { items: [{ name: "Willy" }] });
+    await addEvidence("notes", ["first", "second"]);
     const runId = await start(
       llmNode({
         system: "You research {{ entity.name }}.",
@@ -162,6 +156,15 @@ describe("the llm node", () => {
     const reason = run?.nodes.find((n) => n.nodeId === "l")?.waitReason;
     expect(reason).toContain(MODEL);
     expect(reason).toContain("llm:ollama:other:latest");
+  });
+
+  test("a rendered prompt over the size cap stops the run at the node, naming the size and the cap", async () => {
+    await addEvidence("notes", "x".repeat(MAX_RENDERED_CHARS + 1));
+    const runId = await start(llmNode({ prompt: "{{ view['notes'] }}" }));
+    const [run] = await db.select().from(runs).where(eq(runs.id, runId));
+    expect(run?.state).toBe("stopped");
+    expect(run?.reason).toContain(String(MAX_RENDERED_CHARS));
+    expect(run?.reason).toContain(String(MAX_RENDERED_CHARS + 1));
   });
 
   test("a failing expression at run names the field and the expression", async () => {

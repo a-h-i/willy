@@ -12,6 +12,9 @@ import { registerNodeType } from "../registry";
 import { checkTemplate, renderTemplate } from "../template";
 import type { NodeContext } from "../types";
 
+/** The most characters a rendered system and prompt may hold together. */
+export const MAX_RENDERED_CHARS = 400_000;
+
 /** The models an `llm` node may run on, 1 to 10. */
 export const ConnectorListSchema = z.array(ConnectorCapabilitySchema).min(1).max(10);
 
@@ -50,11 +53,19 @@ function render(
 async function buildCall(ctx: NodeContext<z.infer<typeof LlmConfigSchema>>): Promise<StepCall> {
   const { connectors, system, prompt, outputSchema, findingMap } = ctx.node.config;
   const vars = await celContext(ctx);
+  const renderedSystem = render("system", system, vars);
+  const renderedPrompt = render("prompt", prompt, vars);
+  const size = renderedSystem.length + renderedPrompt.length;
+  if (size > MAX_RENDERED_CHARS) {
+    throw new Error(
+      `the rendered system and prompt are ${size} characters, over the ${MAX_RENDERED_CHARS} limit`,
+    );
+  }
   return {
     kind: "llm",
     connectors,
-    system: render("system", system, vars),
-    prompt: render("prompt", prompt, vars),
+    system: renderedSystem,
+    prompt: renderedPrompt,
     outputSchema,
     findingMap,
   };

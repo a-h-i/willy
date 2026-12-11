@@ -104,6 +104,20 @@ describe("the leader_contacts node", () => {
     expect(refresh.messages.map((m) => m.subject)).toContain(`refresh.lead.${companyId}`);
   });
 
+  test("a leader whose name or title the contact form would refuse creates no contact", async () => {
+    await addLeaders([
+      { name: "N".repeat(121), role: "ceo" },
+      { name: "Ada Lovelace", role: "T".repeat(201) },
+      { name: "Charles Babbage", role: "founder" },
+    ]);
+    refresh = captureRefresh();
+
+    const { run: done } = await run();
+
+    expect(done?.state).toBe("done");
+    expect((await contactsView()).contacts.map((c) => c.name)).toEqual(["Charles Babbage"]);
+  });
+
   test("a second run adds nothing and touches nothing", async () => {
     await addLeaders([{ name: "Ada Lovelace", role: "ceo" }]);
     await run();
