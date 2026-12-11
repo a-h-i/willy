@@ -238,7 +238,7 @@ describe("adding many companies by hand at once", () => {
         {
           input: "fresh-co.dev",
           domain: "fresh-co.dev",
-          outcome: "added",
+          outcome: "addable",
           message: null,
           companyId: null,
         },

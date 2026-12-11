@@ -157,7 +157,12 @@ export async function addManualCompany(
   });
 }
 
-type BatchOutcomes = Map<string, ManualAddResult>;
+/** What came of a domain, or, in a dry run, that it would be added. */
+type BatchOutcome =
+  | { added: true; companyId: string }
+  | { added: false; issue: ManualIssue }
+  | { added: false; addable: true };
+type BatchOutcomes = Map<string, BatchOutcome>;
 
 /** What each distinct domain would come to, without adding anything: known, blocklisted, or addable. */
 async function previewDomains(db: Db, domains: string[]): Promise<BatchOutcomes> {
@@ -172,10 +177,7 @@ async function previewDomains(db: Db, domains: string[]): Promise<BatchOutcomes>
     const issue: ManualIssue | undefined = blocked.includes(domain)
       ? { path: ["domain"], code: "blocklisted", message: BLOCKLISTED_MESSAGE }
       : known.get(domain);
-    outcomes.set(
-      domain,
-      issue ? { added: false, runId: "", issue } : { added: true, runId: "", companyId: "" },
-    );
+    outcomes.set(domain, issue ? { added: false, issue } : { added: false, addable: true });
   }
   return outcomes;
 }
@@ -211,9 +213,15 @@ export async function addManualBatch(
       return {
         input: entry.input,
         domain: entry.domain,
-        outcome: outcome.added ? ("added" as const) : outcome.issue.code,
-        message: outcome.added ? null : outcome.issue.message,
-        companyId: outcome.added ? outcome.companyId || null : (outcome.issue.companyId ?? null),
+        ...("addable" in outcome
+          ? { outcome: "addable" as const, message: null, companyId: null }
+          : outcome.added
+            ? { outcome: "added" as const, message: null, companyId: outcome.companyId }
+            : {
+                outcome: outcome.issue.code,
+                message: outcome.issue.message,
+                companyId: outcome.issue.companyId ?? null,
+              }),
       };
     });
     return { results, duplicates: checked.duplicates };

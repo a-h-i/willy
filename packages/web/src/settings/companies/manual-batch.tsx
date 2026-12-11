@@ -28,6 +28,7 @@ import { type UnsavedReporter, useUnsaved } from "../../ui/unsaved";
 
 const OUTCOME_TEXT: Record<ManualBatchEntry["outcome"], string> = {
   added: "added",
+  addable: "can be added",
   exists: "already found",
   blocklisted: "on blocklist",
   invalid: "invalid",
