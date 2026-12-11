@@ -166,17 +166,43 @@ describe("a step builder that returns null", () => {
         state: runNodes.state,
         ports: runNodes.ports,
         jobId: runNodes.jobId,
+        outcome: runNodes.outcome,
       })
       .from(runNodes)
       .where(eq(runNodes.runId, runId))
       .orderBy(asc(runNodes.nodeId));
     expect(nodes).toEqual([
-      { nodeId: "c", state: "done", ports: ["out"], jobId: null },
-      { nodeId: "d", state: "done", ports: ["out"], jobId: null },
+      { nodeId: "c", state: "done", ports: ["out"], jobId: null, outcome: null },
+      { nodeId: "d", state: "done", ports: ["out"], jobId: null, outcome: { declined: true } },
     ]);
     expect(await db.select().from(jobs)).toEqual([]);
     expect(seen.get(runId)).toEqual({
-      d: { type: "test.decline", ports: ["out"], outcome: null, findings: [] },
+      d: { type: "test.decline", ports: ["out"], outcome: { declined: true }, findings: [] },
     });
+  });
+
+  test("the pipeline's counts read the declined node as skipped, the run state stays done", async () => {
+    const runId = await start({
+      nodes: [
+        { id: "d", type: "test.decline", config: {} },
+        { id: "c", type: "test.capture", config: {} },
+      ],
+      edges: [edge("d", "c")],
+    });
+    const [run] = await db
+      .select({ pipelineId: runs.pipelineId })
+      .from(runs)
+      .where(eq(runs.id, runId));
+    const counts = (await (await app.request(`/pipelines/${run?.pipelineId}/counts`)).json()) as {
+      nodes: { nodeId: string; counts: { done: number; skipped: number } }[];
+    };
+    expect(counts.nodes.map((n) => [n.nodeId, n.counts.done, n.counts.skipped])).toEqual([
+      ["d", 0, 1],
+      ["c", 1, 0],
+    ]);
+    const skipped = await app.request(
+      `/pipelines/${run?.pipelineId}/runs?node=d&nodeState=skipped`,
+    );
+    expect(((await skipped.json()) as { items: unknown[] }).items).toHaveLength(1);
   });
 });

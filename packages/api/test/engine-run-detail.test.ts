@@ -66,6 +66,14 @@ const node = (d: Detail, id: string) => {
 };
 
 describe("one run", () => {
+  test("a node whose job a worker holds reads running", async () => {
+    const runId = await startOn(company);
+    expect(node(await detail(runId), "a").state).toBe("queued");
+    const api = workerApi(app, token, { capabilities: ["tool:alpha"] });
+    expect((await (await api.claim(1)).json()) as unknown[]).toHaveLength(1);
+    expect(node(await detail(runId), "a").state).toBe("running");
+  });
+
   test("reads a completed step's evidence, attempts and usage", async () => {
     const runId = await startOn(company);
     const api = workerApi(app, token, { capabilities: ["tool:alpha"] });
