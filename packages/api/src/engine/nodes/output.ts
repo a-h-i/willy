@@ -1,15 +1,8 @@
-import { z } from "zod";
+import { outputNode } from "@willy/shared/nodes";
 import { registerNodeType } from "../registry";
 
 registerNodeType(
-  {
-    type: "output",
-    label: "Output",
-    configSchema: z.object({}),
-    inPorts: ["in"],
-    outPorts: () => [],
-    execution: "inline",
-  },
+  outputNode,
   async (ctx) => {
     if (!ctx.entity) throw new Error("a run without an entity has nothing to output");
     return { ports: [], emit: [ctx.entity] };

@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+import { renderTemplate } from "@willy/shared/cel";
 import { compileJsonSchema } from "@willy/shared/engine";
 import type { Db } from "../src/db/client";
 import { seedPipelines } from "../src/engine/seed";
-import { renderTemplate } from "../src/engine/template";
 import { RESEARCH_SCHEMA, researchSystem } from "../src/pipelines/prompts/research";
 import { PIPELINE_SEEDS, researchSeed } from "../src/pipelines/seeds";
 import { seedSources } from "../src/sources/seed";

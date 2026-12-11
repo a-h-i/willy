@@ -19,12 +19,13 @@ On the Leads page, move a lead between states by dragging it or from its menu. A
 
 The Pipelines page lists each pipeline with its version, when it was saved, how many of its runs are in flight (running) and how many of those are waiting. Opening one shows its latest version, or the version in the address (`?version=2`). Under the name, each other version that still has runs in flight is a link to that version's page (`2 runs in flight on version 1`), and an older version's page links back to the latest:
 
-- **Runs per node** has a row per node in flow order: its id, its type and how many runs have it pending, queued, waiting, running, done, skipped or failed. A node is `queued` when a worker could take its job, `waiting` when no live worker offers what it needs (the waiting cell names what is missing) and `running` while a worker holds its job. Nodes no run reached show zeros.
-- A non-zero count is a link: it lists the runs below that have that node in that state, and Clear filter lists them all again.
+- **Canvas** draws the version's graph: each node as a card with its type, its id and its non-zero counts (running, waiting, failed, queued, done, skipped), wired by its edges. Focusing or hovering a waiting count names what it waits for. Pan and zoom with the mouse or the controls; Tab moves between nodes.
+- **Table** has a row per node in flow order: its id, its type and how many runs have it pending, queued, waiting, running, done, skipped or failed. A node is `queued` when a worker could take its job, `waiting` when no live worker offers what it needs (the waiting cell names what is missing) and `running` while a worker holds its job. Nodes no run reached show zeros.
+- A non-zero count, on the canvas or in the table, is a link: it lists the runs below that have that node in that state, and Clear filter lists them all again.
 - **Runs** lists the pipeline's runs of that version, newest first, 20 at a time with Load more. Each run shows its company (a link to its lead; a run that finds companies has none), what started it, its state and why it waits or stopped, and opens like the lead page's [Pipeline runs](#pipeline-runs), with Stop while it is in flight.
 - **Run now** starts a run with no company. It is shown on a pipeline whose click trigger feeds a source; when one is already running it says "Already running".
 
-A run held at an [approval](#approvals) reads `waiting` with "waiting for a person", shows the approval's question, and Decide in Approvals opens Approvals showing only that approval, with Show all approvals to see the rest; in Runs per node the held node counts as waiting.
+A run held at an [approval](#approvals) reads `waiting` with "waiting for a person", shows the approval's question, and Decide in Approvals opens Approvals showing only that approval, with Show all approvals to see the rest; on the canvas and in the table the held node counts as waiting.
 
 The page updates by itself as runs advance and as workers connect and leave.
 

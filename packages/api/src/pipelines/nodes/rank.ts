@@ -8,6 +8,7 @@ import {
   RuleHitSchema,
   ServiceSlugSchema,
 } from "@willy/shared";
+import { rankNode } from "@willy/shared/nodes";
 import { asc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { services } from "../../db/schema";
@@ -32,25 +33,6 @@ export const RankOutcomeSchema = z.object({
   services: z.array(ServiceScoreSchema),
 });
 export type RankOutcome = z.infer<typeof RankOutcomeSchema>;
-
-const ConfigSchema = z
-  .object({
-    weights: z
-      .object({
-        fit: z.number().min(0).max(1).default(0.8),
-        rules: z.number().min(0).max(1).default(0.2),
-      })
-      .default({ fit: 0.8, rules: 0.2 }),
-  })
-  .superRefine(({ weights }, ctx) => {
-    if (weights.fit === 0 && weights.rules === 0) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["weights"],
-        message: "fit and rules may not both be 0",
-      });
-    }
-  });
 
 const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -118,31 +100,21 @@ function scoreService(
   };
 }
 
-registerNodeType(
-  {
-    type: "rank",
-    label: "Rank",
-    configSchema: ConfigSchema,
-    inPorts: ["in"],
-    outPorts: () => ["out"],
-    execution: "inline",
-  },
-  async (ctx) => {
-    const { weights } = ctx.node.config;
-    const active = await ctx.tx
-      .select({ slug: services.slug })
-      .from(services)
-      .where(eq(services.active, true))
-      .orderBy(asc(services.slug));
-    const results = await ctx.results();
-    const fits = upstreamFits(results);
-    const scores = active.flatMap(({ slug }) => {
-      const hits = ruleHitsFor(results, slug);
-      const fit = fits.get(slug);
-      if (!fit && hits.length === 0) return [];
-      return [scoreService(slug, hits, pointsRuleFor(results, slug), fit, weights)];
-    });
-    const outcome: RankOutcome = { weights, services: scores };
-    return { ports: ["out"], outcome };
-  },
-);
+registerNodeType(rankNode, async (ctx) => {
+  const { weights } = ctx.node.config;
+  const active = await ctx.tx
+    .select({ slug: services.slug })
+    .from(services)
+    .where(eq(services.active, true))
+    .orderBy(asc(services.slug));
+  const results = await ctx.results();
+  const fits = upstreamFits(results);
+  const scores = active.flatMap(({ slug }) => {
+    const hits = ruleHitsFor(results, slug);
+    const fit = fits.get(slug);
+    if (!fit && hits.length === 0) return [];
+    return [scoreService(slug, hits, pointsRuleFor(results, slug), fit, weights)];
+  });
+  const outcome: RankOutcome = { weights, services: scores };
+  return { ports: ["out"], outcome };
+});

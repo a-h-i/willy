@@ -1,4 +1,10 @@
-import type { PipelineDetail, PipelineDoc, PipelineListItem } from "@willy/shared/engine";
+import type {
+  PipelineDetail,
+  PipelineDoc,
+  PipelineListItem,
+  PipelineVersion,
+} from "@willy/shared/engine";
+import { CronConfigSchema, SubscribeConfigSchema } from "@willy/shared/nodes";
 import { and, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import {
@@ -10,7 +16,6 @@ import {
 } from "../db/schema";
 import type { DbOrTx, Tx } from "../jobs/queue";
 import { touch } from "../live/touch";
-import { CronConfigSchema, SubscribeConfigSchema } from "./nodes/triggers";
 import { registeredNode } from "./registry";
 import { hasWaitingNode } from "./run-views";
 
@@ -82,6 +87,23 @@ export async function readPipeline(db: Db, id: string): Promise<PipelineDetail |
     doc: head.doc,
     versions: versions.map((v) => ({ version: v.version, createdAt: v.createdAt.toISOString() })),
   };
+}
+
+/** One version of a pipeline, or undefined when the pipeline or the version does not exist. */
+export async function readPipelineVersion(
+  db: Db,
+  id: string,
+  version: number,
+): Promise<PipelineVersion | undefined> {
+  const [row] = await db
+    .select({
+      version: pipelineVersions.version,
+      createdAt: pipelineVersions.createdAt,
+      doc: pipelineVersions.doc,
+    })
+    .from(pipelineVersions)
+    .where(and(eq(pipelineVersions.pipelineId, id), eq(pipelineVersions.version, version)));
+  return row && { ...row, createdAt: row.createdAt.toISOString() };
 }
 
 /** Creates a pipeline with its first version, or returns why its subscriptions are refused. */

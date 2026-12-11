@@ -1,0 +1,44 @@
+/** React Flow's documented test shims: element sizes, a ResizeObserver that reports at once, DOMMatrixReadOnly and getBBox. */
+class ImmediateResizeObserver {
+  constructor(private readonly callback: ResizeObserverCallback) {}
+
+  observe(target: Element) {
+    setTimeout(() => this.callback([{ target } as ResizeObserverEntry], this), 0);
+  }
+
+  unobserve() {}
+
+  disconnect() {}
+}
+
+class ScaleMatrix {
+  m22: number;
+  constructor(transform: string) {
+    const scale = transform?.match(/scale\(([1-9.])\)/)?.[1];
+    this.m22 = scale !== undefined ? +scale : 1;
+  }
+}
+
+let installed = false;
+
+/** Installs the shims once for the test process. */
+export function mockReactFlow() {
+  if (installed) return;
+  installed = true;
+  globalThis.ResizeObserver = ImmediateResizeObserver as unknown as typeof ResizeObserver;
+  globalThis.DOMMatrixReadOnly = ScaleMatrix as unknown as typeof DOMMatrixReadOnly;
+  Object.defineProperties(globalThis.HTMLElement.prototype, {
+    offsetHeight: {
+      get(this: HTMLElement) {
+        return Number.parseFloat(this.style.height) || 1;
+      },
+    },
+    offsetWidth: {
+      get(this: HTMLElement) {
+        return Number.parseFloat(this.style.width) || 1;
+      },
+    },
+  });
+  (globalThis.SVGElement.prototype as unknown as { getBBox: () => DOMRect }).getBBox = () =>
+    ({ x: 0, y: 0, width: 0, height: 0 }) as DOMRect;
+}

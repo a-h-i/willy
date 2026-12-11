@@ -1,37 +1,15 @@
 import type { LeadStatus } from "@willy/shared";
-import { FindingKindSchema } from "@willy/shared/engine";
+import { evaluateCondition } from "@willy/shared/cel";
+import { type IntakeConfig, type IntakeWindow, intakeNode } from "@willy/shared/nodes";
 import { type AnyColumn, type SQL, sql } from "drizzle-orm";
-import { z } from "zod";
 import { companies, evidence, leads, pipelineSubscriptions, runs } from "../../db/schema";
 import { type NodeContext, registerNodeType } from "../../engine";
-import { celContext, checkCondition, evaluateCondition } from "../../engine/cel";
+import { celContext } from "../../engine/cel";
 import { currentView } from "../../engine/view";
 
 const OPEN: LeadStatus[] = ["new", "ready", "contacted", "replied", "talking"];
 const DAY_MS = 86_400_000;
 const SCAN_CAP = 1000;
-
-const Days = z.number().int().min(1).max(3650);
-const Window = z.object({ withinDays: Days.optional(), olderThanDays: Days.optional() });
-
-const ConfigSchema = z
-  .object({
-    finding: z.object({ kind: FindingKindSchema, ...Window.shape }).optional(),
-    changedSinceEmitted: FindingKindSchema.optional(),
-    storedAfterRunOf: z.object({ kind: FindingKindSchema, runOf: FindingKindSchema }).optional(),
-    notEmittedWithinDays: Days.optional(),
-    created: Window.optional(),
-    modified: Window.optional(),
-    condition: z.string().min(1).max(2000).optional(),
-    limit: z.number().int().min(1).max(200),
-  })
-  .superRefine(({ condition }, ctx) => {
-    if (condition === undefined) return;
-    const checked = checkCondition(condition);
-    if (!checked.ok)
-      ctx.addIssue({ code: "custom", path: ["condition"], message: checked.message });
-  });
-type Config = z.infer<typeof ConfigSchema>;
 
 /** A company the SQL filters let through. */
 interface Candidate {
@@ -48,7 +26,7 @@ const modifiedAt = () => sql`(SELECT max(${evidence.createdAt}) FROM ${evidence}
   AND NOT ${evidence.flagged})`;
 
 /** The SQL filters of an intake over `companies`, as conditions to AND. */
-function filters(ctx: NodeContext<Config>): SQL[] {
+function filters(ctx: NodeContext<IntakeConfig>): SQL[] {
   const { now, run, node } = ctx;
   const { config } = node;
   const newest = (
@@ -69,11 +47,7 @@ function filters(ctx: NodeContext<Config>): SQL[] {
     AND ${runs.trigger}->>'kind' = 'subscribe'
     AND ${runs.trigger}->'from'->>'pipelineId' = ${run.pipelineId}
     AND ${runs.trigger}->'from'->>'nodeId' = ${node.id})`;
-  const bounds = (
-    value: SQL,
-    window: z.infer<typeof Window> | undefined,
-    nullIsOld = false,
-  ): SQL[] => [
+  const bounds = (value: SQL, window: IntakeWindow | undefined, nullIsOld = false): SQL[] => [
     ...(window?.withinDays === undefined
       ? []
       : [sql`${value} >= ${ago(now, window.withinDays)}::timestamptz`]),
@@ -124,7 +98,7 @@ function filters(ctx: NodeContext<Config>): SQL[] {
 }
 
 /** The first `size` candidates, least recently modified first, companies without evidence before any. */
-function candidates(ctx: NodeContext<Config>, size: number): Promise<Candidate[]> {
+function candidates(ctx: NodeContext<IntakeConfig>, size: number): Promise<Candidate[]> {
   return ctx.tx
     .select({ id: companies.id, domain: companies.domain, name: companies.name })
     .from(companies)
@@ -134,7 +108,7 @@ function candidates(ctx: NodeContext<Config>, size: number): Promise<Candidate[]
 }
 
 /** Whether the condition holds over the company's view. */
-async function holds(ctx: NodeContext<Config>, condition: string, row: Candidate) {
+async function holds(ctx: NodeContext<IntakeConfig>, condition: string, row: Candidate) {
   const ref = { type: "company" as const, id: row.id };
   const context = await celContext({
     ...ctx,
@@ -147,14 +121,7 @@ async function holds(ctx: NodeContext<Config>, condition: string, row: Candidate
 }
 
 registerNodeType(
-  {
-    type: "intake",
-    label: "Intake",
-    configSchema: ConfigSchema,
-    inPorts: ["in"],
-    outPorts: () => ["out"],
-    execution: "inline",
-  },
+  intakeNode,
   async (ctx) => {
     const { limit, condition } = ctx.node.config;
     const emit: Candidate[] = [];

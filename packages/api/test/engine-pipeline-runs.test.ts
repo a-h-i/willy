@@ -125,6 +125,9 @@ describe("a pipeline's runs", () => {
     const missing = "00000000-0000-4000-8000-000000000000";
     expect((await app.request(`/pipelines/${missing}/runs`)).status).toBe(404);
     expect((await app.request(`/pipelines/${pipelineId}/runs?version=9`)).status).toBe(404);
+    expect((await app.request(`/pipelines/${pipelineId}/runs?version=2147483648`)).status).toBe(
+      400,
+    );
     const refused = await app.request(`/pipelines/${pipelineId}/runs?nodeState=done`);
     expect(refused.status).toBe(400);
     expect(await refused.json()).toMatchObject({

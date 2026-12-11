@@ -6,6 +6,7 @@ import type {
   PipelineDetail,
   PipelineListItem,
   PipelineRunsPage,
+  PipelineVersion,
   RunDetail,
   RunView,
 } from "@willy/shared/engine";
@@ -101,5 +102,21 @@ export function usePipeline(pipelineId: string) {
     queryKey: ["pipelines", pipelineId],
     queryFn: async () =>
       unwrap<PipelineDetail>(await client.pipelines[":id"].$get({ param: { id: pipelineId } })),
+  });
+}
+
+/** One saved version's graph; a saved version never changes. */
+export function usePipelineVersion(pipelineId: string, version: number, enabled: boolean) {
+  const client = useClient();
+  return useQuery({
+    queryKey: ["pipelines", pipelineId, "version", version],
+    enabled,
+    staleTime: Number.POSITIVE_INFINITY,
+    queryFn: async () =>
+      unwrap<PipelineVersion>(
+        await client.pipelines[":id"].versions[":version"].$get({
+          param: { id: pipelineId, version: String(version) },
+        }),
+      ),
   });
 }

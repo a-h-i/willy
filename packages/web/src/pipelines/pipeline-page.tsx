@@ -1,8 +1,11 @@
 import { Link } from "@tanstack/react-router";
+import type { PipelineCounts, PipelineDetail } from "@willy/shared/engine";
+import { Tabs } from "../ui/tabs";
+import { PipelineCanvas } from "./canvas/pipeline-canvas";
 import { CountsTable } from "./counts-table";
 import { RunNow, startsFromClick } from "./run-now";
 import { RunsList } from "./runs-list";
-import { type RunFilters, usePipeline, usePipelineCounts } from "./use-runs";
+import { type RunFilters, usePipeline, usePipelineCounts, usePipelineVersion } from "./use-runs";
 
 const VERSION_LINK =
   "text-caption text-ink underline decoration-1 underline-offset-2 hover:decoration-2";
@@ -14,6 +17,18 @@ function VersionLink({ id, version, label }: { id: string; version?: number; lab
       {label}
     </Link>
   );
+}
+
+/** The shown version's graph with its counts: the latest from the pipeline, an older one from its version route. */
+function VersionCanvas({ pipeline, counts }: { pipeline: PipelineDetail; counts: PipelineCounts }) {
+  const older = counts.version !== pipeline.version;
+  const version = usePipelineVersion(pipeline.id, counts.version, older);
+  if (older && version.isError) {
+    return <p className="m-0 text-danger-text">Could not load this version's graph.</p>;
+  }
+  const doc = older ? version.data?.doc : pipeline.doc;
+  if (!doc) return null;
+  return <PipelineCanvas pipelineId={pipeline.id} doc={doc} counts={counts} />;
 }
 
 /** One pipeline: its version's runs per node, the other versions with runs in flight, and the runs behind a count. */
@@ -49,7 +64,29 @@ export function PipelinePage({ id, filters }: { id: string; filters: RunFilters 
         </div>
         {startsFromClick(pipeline.data.doc) && <RunNow pipelineId={id} />}
       </header>
-      <CountsTable pipelineId={id} counts={counts.data} />
+      <Tabs
+        label="Runs per node"
+        items={[
+          {
+            value: "canvas",
+            label: "Canvas",
+            content: (
+              <div className="pt-4">
+                <VersionCanvas pipeline={pipeline.data} counts={counts.data} />
+              </div>
+            ),
+          },
+          {
+            value: "table",
+            label: "Table",
+            content: (
+              <div className="pt-4">
+                <CountsTable pipelineId={id} counts={counts.data} />
+              </div>
+            ),
+          },
+        ]}
+      />
       <RunsList pipelineId={id} filters={{ ...filters, version: filters.version ?? shown }} />
     </div>
   );
