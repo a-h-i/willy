@@ -70,7 +70,7 @@ export function seededCalls(): SeededCall[] {
       const { tool, input } = node.config as { tool: string; input: Record<string, string> };
       const fixtures = node.type === "source" ? [SOURCE_FIXTURE] : COMPANY_FIXTURES;
       for (const fixture of fixtures) {
-        const context = { ...fixture, trigger: { kind: "click" } };
+        const context = { ...fixture, trigger: { kind: "click" }, seenAt: {}, now: new Date() };
         const evaluated = Object.fromEntries(
           Object.entries(input).map(([field, expr]) => [field, evaluate(expr, context)]),
         );

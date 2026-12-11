@@ -577,6 +577,7 @@ function context(p: Pass, node: DocNode, config: unknown): NodeContext {
     trigger: run.trigger,
     node: { id: node.id, type: node.type, config },
     tx: p.tx,
+    logger: p.logger,
     identity: async () => (run.entity ? identityOf(p.tx, run.entity) : null),
     view: async () => (run.entity ? currentView(p.tx, run.entity) : { entity: null, findings: {} }),
     results: () => upstreamResults(p, node.id),

@@ -40,7 +40,14 @@ describe("the research seed", () => {
     const system = detail.doc.nodes.find((n) => n.id === "research")?.config.system ?? "";
     expect(system).toContain("40 more buyer situations");
     expect(
-      renderTemplate(system, { entity: null, view: {}, results: {}, trigger: null }),
+      renderTemplate(system, {
+        entity: null,
+        view: {},
+        results: {},
+        trigger: null,
+        seenAt: {},
+        now: new Date(),
+      }),
     ).toContain("{ { {name}}}");
   });
 

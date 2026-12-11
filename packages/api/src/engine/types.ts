@@ -1,4 +1,5 @@
 import type { EntityRef, Finding, JsonValue, NewEntity, StepCall } from "@willy/shared/engine";
+import type { Logger } from "@willy/shared/log";
 import type { Tx } from "../jobs/queue";
 
 /** Where a subscribed run's entity came from: the emitting pipeline, node and run. */
@@ -52,6 +53,7 @@ export interface NodeContext<C = unknown> {
   node: { id: string; type: string; config: C };
   /** The pass's transaction: node types read and write their own tables through it; the engine writes its own. */
   tx: Tx;
+  logger: Logger;
   identity(): Promise<{ domain: string; name: string } | null>;
   view(): Promise<{ entity: EntityRef | null; findings: EntityView["findings"] }>;
   results(): Promise<Record<string, NodeResult>>;
