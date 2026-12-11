@@ -121,7 +121,12 @@ export function EditorCanvas({
 
   return (
     <>
-      <section ref={ref} aria-label="Pipeline canvas" className="pipeline-canvas h-[600px] min-w-0">
+      <section
+        ref={ref}
+        aria-label="Pipeline canvas"
+        tabIndex={-1}
+        className="pipeline-canvas h-[600px] min-w-0"
+      >
         <ReactFlow
           nodes={nodes}
           edges={edges}

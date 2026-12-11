@@ -1,7 +1,7 @@
 import { Link, useBlocker, useNavigate } from "@tanstack/react-router";
 import type { PipelineDetail, PipelineDoc } from "@willy/shared/engine";
 import { ReactFlowProvider, useReactFlow } from "@xyflow/react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "../../ui/button";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { freeSpot, placeAll, SPREAD } from "../canvas/layout";
@@ -66,6 +66,13 @@ function EditorBody({ pipeline }: { pipeline?: PipelineDetail }) {
     problemsList.current?.focus();
     problemsList.current?.scrollIntoView?.({ block: "nearest" });
   };
+  const [said, setSaid] = useState("");
+  const refused = saver.refused;
+  useEffect(() => {
+    if (refused.length === 0) return;
+    problemsList.current?.focus();
+    problemsList.current?.scrollIntoView?.({ block: "nearest" });
+  }, [refused]);
   const trySave = () => {
     if (edit.problems.count > 0) return showProblems();
     void saver.save();
@@ -108,7 +115,9 @@ function EditorBody({ pipeline }: { pipeline?: PipelineDetail }) {
     config?: unknown,
     edgesOf?: (id: string) => Edge[],
   ) => {
-    setSelected(edit.addNode(type, position, config, edgesOf));
+    const id = edit.addNode(type, position, config, edgesOf);
+    setSelected(id);
+    setSaid(`Added ${id}.`);
     reveal(position);
   };
   const add = (type: string, config?: unknown) => place(type, centre(), config);
@@ -199,10 +208,15 @@ function EditorBody({ pipeline }: { pipeline?: PipelineDetail }) {
             onRemove={() => {
               edit.removeNode(selected);
               setSelected(null);
+              setSaid(`Removed ${selected}.`);
+              canvas.current?.focus();
             }}
           />
         )}
       </div>
+      <p role="status" aria-label="Editor changes" className="sr-only">
+        {said}
+      </p>
       <ConfirmDialog
         title="Leave without saving?"
         description="Your unsaved changes will be lost."

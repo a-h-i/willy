@@ -245,6 +245,7 @@ describe("the editor's canvas and palette", () => {
 
     const canvas = await screen.findByRole("region", { name: "Pipeline canvas" });
     await waitFor(() => expect(within(canvas).getByText("tool-1")).toBeTruthy());
+    expect(screen.getByText("Added tool-1.").getAttribute("role")).toBe("status");
   });
 
   test("Backspace removes the selected node, and neither key does from the Not fitted line", async () => {
@@ -410,6 +411,8 @@ describe("the config panel", () => {
     await user.click(within(await panelOf("t1")).getByRole("button", { name: "Remove node" }));
 
     await waitFor(() => expect(screen.queryByLabelText("Tool t1")?.tagName).toBeUndefined());
+    expect(document.activeElement).toBe(screen.getByRole("region", { name: "Pipeline canvas" }));
+    expect(screen.getByText("Removed t1.")).toBeTruthy();
     await user.click(await cardOf("Tool t2"));
     const connect = within(await panelOf("t2")).getByLabelText("Connect out to");
     expect(
@@ -548,6 +551,7 @@ describe("saving", () => {
 
     const list = await problemsList();
     expect(within(list).getByText(/Pipeline Refit subscribes to node output/)).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(list));
     expect(within(list).getByText(/refused by the server/)).toBeTruthy();
   });
 
