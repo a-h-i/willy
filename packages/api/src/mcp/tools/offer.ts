@@ -84,7 +84,7 @@ export const getOffer = defineTool({
   name: "get_offer",
   title: "Our offer",
   description:
-    "Our offer in one read: Who we are (text, when and by whom it last changed), our services (slug, name, pitch, state, priority, linked customer profiles), customer profiles in full, and pipelines (id, name) for get_ready_leads' foundBy filter. Active services only unless includeInactive: true. Call once per session before drafting. An active service's slug, name, pitch, targetSignals and disqualifiers are frozen: rework one as a new service (get_service_details, then save_services create, the web's Duplicate) and set the old one inactive. Each item has updatedAt: send it as basedOn when you edit. Example: { \"includeInactive\": true }.",
+    "Our offer in one read: Who we are (text, when and by whom it last changed), our services (slug, name, pitch, state, linked customer profiles), customer profiles in full, and pipelines (id, name) for get_ready_leads' foundBy filter. Active services only unless includeInactive: true. Call once per session before drafting. An active service's slug, name, pitch, targetSignals and disqualifiers are frozen: rework one as a new service (get_service_details, then save_services create, the web's Duplicate) and set the old one inactive. Each item has updatedAt: send it as basedOn when you edit. Example: { \"includeInactive\": true }.",
   annotations: READ_ONLY,
   input: z.strictObject({
     includeInactive: z

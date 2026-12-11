@@ -39,7 +39,7 @@ export const TenderSelectionSchema = z.object({
   cpv: z.array(cpv8).max(50, "At most 50 CPV codes."),
   keywords: z.partialRecord(z.enum(["en", "ro", "el"]), keywordList),
 });
-export type TenderSelection = z.infer<typeof TenderSelectionSchema>;
+type TenderSelection = z.infer<typeof TenderSelectionSchema>;
 
 export const TENDER_SELECTION_DEFAULT: TenderSelection = {
   roles: ["buyer", "winner"],
