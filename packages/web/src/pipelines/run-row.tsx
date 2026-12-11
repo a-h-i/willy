@@ -192,7 +192,11 @@ export function RunRow({ run, show }: { run: RunView; show: "pipeline" | "compan
         actions={
           <>
             {question && (
-              <Link to="/approvals" className={buttonClass("default", "sm")}>
+              <Link
+                to="/approvals"
+                aria-label={`Decide ${label} in Approvals`}
+                className={buttonClass("default", "sm")}
+              >
                 Decide in Approvals
               </Link>
             )}

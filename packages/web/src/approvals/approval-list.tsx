@@ -26,12 +26,16 @@ function RejectDialog({
   onReject: (note: string) => void;
 }) {
   const [note, setNote] = useState("");
+  const change = (next: boolean) => {
+    if (!next) setNote("");
+    onOpenChange(next);
+  };
   return (
     <Dialog
       title="Reject this approval?"
       description="Its run goes on along the rejected path."
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={change}
     >
       <Field label="Note (optional)">
         <Textarea value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} />
@@ -44,7 +48,7 @@ function RejectDialog({
           variant="danger"
           onClick={() => {
             onReject(note);
-            onOpenChange(false);
+            change(false);
           }}
         >
           Reject
@@ -54,8 +58,16 @@ function RejectDialog({
   );
 }
 
-/** One pending approval: its question, company, pipeline and wait, with Approve and Reject. */
-function ApprovalRow({ approval, now }: { approval: Approval; now: number }) {
+/** One pending approval: its question, company, pipeline and wait, with Approve and Reject; `onGone` says it no longer waits. */
+function ApprovalRow({
+  approval,
+  now,
+  onGone,
+}: {
+  approval: Approval;
+  now: number;
+  onGone: (question: string) => void;
+}) {
   const client = useClient();
   const queryClient = useQueryClient();
   const [rejecting, setRejecting] = useState(false);
@@ -70,9 +82,8 @@ function ApprovalRow({ approval, now }: { approval: Approval; now: number }) {
         param: { id: approval.runId, nodeId: approval.nodeId },
         json,
       });
-      if (res.status === 409 || res.status === 404) {
-        setError("This approval was already decided or its run stopped.");
-      } else if (!res.ok) setError("Could not send the decision.");
+      if (res.status === 409 || res.status === 404) onGone(approval.question);
+      else if (!res.ok) setError("Could not send the decision.");
       await queryClient.invalidateQueries({ queryKey: ["pipelines"] });
       await queryClient.invalidateQueries({ queryKey: ["runs"] });
     }, setError);
@@ -90,6 +101,7 @@ function ApprovalRow({ approval, now }: { approval: Approval; now: number }) {
   ) : (
     "no company"
   );
+  const named = `${approval.question} for ${approval.entity?.name ?? "no company"}`;
 
   return (
     <>
@@ -113,7 +125,7 @@ function ApprovalRow({ approval, now }: { approval: Approval; now: number }) {
               size="sm"
               variant="primary"
               disabled={sending}
-              aria-label={`Approve ${approval.question}`}
+              aria-label={`Approve ${named}`}
               onClick={() => decide({ decision: "approve" })}
             >
               Approve
@@ -121,7 +133,7 @@ function ApprovalRow({ approval, now }: { approval: Approval; now: number }) {
             <Button
               size="sm"
               disabled={sending}
-              aria-label={`Reject ${approval.question}`}
+              aria-label={`Reject ${named}`}
               onClick={() => setRejecting(true)}
             >
               Reject
@@ -143,19 +155,29 @@ function ApprovalRow({ approval, now }: { approval: Approval; now: number }) {
 /** The pending approvals, oldest first, and how many wait in all. */
 export function ApprovalList() {
   const approvals = useApprovals();
+  const [gone, setGone] = useState<string | null>(null);
+  const notice = gone && (
+    <p role="status" className="m-0 text-caption text-danger-text">
+      {`"${gone}" was already decided or its run stopped.`}
+    </p>
+  );
   if (approvals.isError) return <p className="m-0 text-danger-text">Could not load approvals.</p>;
   if (!approvals.data) return null;
   const { items, total } = approvals.data;
   if (items.length === 0) {
     return (
-      <Card>
-        <EmptyState icon={Stamp} title="Nothing waits for a decision." />
-      </Card>
+      <div className="flex flex-col gap-3">
+        {notice}
+        <Card>
+          <EmptyState icon={Stamp} title="Nothing waits for a decision." />
+        </Card>
+      </div>
     );
   }
   const now = Date.now();
   return (
     <div className="flex flex-col gap-3">
+      {notice}
       <p className="m-0 text-caption text-ink-muted">
         {items.length < total
           ? `${total} waiting, oldest ${items.length} shown`
@@ -163,7 +185,12 @@ export function ApprovalList() {
       </p>
       <ListWell label="Approvals">
         {items.map((approval) => (
-          <ApprovalRow key={`${approval.runId}:${approval.nodeId}`} approval={approval} now={now} />
+          <ApprovalRow
+            key={`${approval.runId}:${approval.nodeId}`}
+            approval={approval}
+            now={now}
+            onGone={setGone}
+          />
         ))}
       </ListWell>
     </div>

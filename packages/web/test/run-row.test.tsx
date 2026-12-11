@@ -294,7 +294,7 @@ describe("a run held for a person", () => {
 
     expect(await screen.findByText(QUESTION)).toBeTruthy();
     expect(screen.getByText("waiting for a person")).toBeTruthy();
-    const link = screen.getByRole("link", { name: "Decide in Approvals" });
+    const link = screen.getByRole("link", { name: "Decide Find fits v3 in Approvals" });
     expect(link.getAttribute("href")).toBe("/approvals");
     await userEvent.setup().click(link);
     await waitFor(() => expect(router.state.location.pathname).toBe("/approvals"));

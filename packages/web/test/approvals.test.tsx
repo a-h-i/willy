@@ -17,6 +17,9 @@ import { liveHub } from "./live-helpers";
 import { COMPANY_ID, PIPELINE_ID, RUN_ID } from "./run-fixtures";
 
 const QUESTION = "Send the intro to Acme Robotics?";
+const APPROVE = `Approve ${QUESTION} for Acme Robotics`;
+const REJECT = `Reject ${QUESTION} for Acme Robotics`;
+const RUN_B = "a0000000-0000-4000-8000-000000000002";
 
 const approval = (over: Partial<Approval> = {}): Approval => ({
   runId: RUN_ID,
@@ -97,9 +100,7 @@ describe("the Approvals page", () => {
     const fake = fakeApprovals([one(), none]);
     renderApprovals(fake);
 
-    await userEvent
-      .setup()
-      .click(await screen.findByRole("button", { name: `Approve ${QUESTION}` }));
+    await userEvent.setup().click(await screen.findByRole("button", { name: APPROVE }));
 
     await waitFor(() => expect(fake.decide).toHaveBeenCalledTimes(1));
     expect(fake.decide.mock.calls[0]?.[0]).toEqual({
@@ -114,7 +115,7 @@ describe("the Approvals page", () => {
     renderApprovals(fake);
     const user = userEvent.setup();
 
-    await user.click(await screen.findByRole("button", { name: `Reject ${QUESTION}` }));
+    await user.click(await screen.findByRole("button", { name: REJECT }));
     const dialog = await screen.findByRole("dialog", { name: "Reject this approval?" });
     await user.type(within(dialog).getByLabelText("Note (optional)"), "Not this quarter");
     await user.click(within(dialog).getByRole("button", { name: "Reject" }));
@@ -131,7 +132,7 @@ describe("the Approvals page", () => {
     renderApprovals(fake);
     const user = userEvent.setup();
 
-    await user.click(await screen.findByRole("button", { name: `Reject ${QUESTION}` }));
+    await user.click(await screen.findByRole("button", { name: REJECT }));
     const dialog = await screen.findByRole("dialog", { name: "Reject this approval?" });
     await user.click(within(dialog).getByRole("button", { name: "Reject" }));
 
@@ -142,17 +143,42 @@ describe("the Approvals page", () => {
     });
   });
 
-  test("an approval no longer waiting says so", async () => {
-    const fake = fakeApprovals([one()], () => reply(409, { error: "not_waiting" }));
+  test("an approval no longer waiting says so after the list drops it", async () => {
+    const fake = fakeApprovals([one(), none], () => reply(409, { error: "not_waiting" }));
     renderApprovals(fake);
 
-    await userEvent
-      .setup()
-      .click(await screen.findByRole("button", { name: `Approve ${QUESTION}` }));
+    await userEvent.setup().click(await screen.findByRole("button", { name: APPROVE }));
 
-    expect(
-      await screen.findByText("This approval was already decided or its run stopped."),
-    ).toBeTruthy();
+    const gone = `"${QUESTION}" was already decided or its run stopped.`;
+    expect(await screen.findByText(gone)).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: APPROVE })?.textContent).toBeUndefined(),
+    );
+    expect(screen.getByText(gone)).toBeTruthy();
+  });
+
+  test("names each approval's buttons with its company, or no company", async () => {
+    renderApprovals(
+      fakeApprovals([{ items: [approval(), approval({ runId: RUN_B, entity: null })], total: 2 }]),
+    );
+    expect(await screen.findByRole("button", { name: APPROVE })).toBeTruthy();
+    expect(screen.getByRole("button", { name: `Approve ${QUESTION} for no company` })).toBeTruthy();
+  });
+
+  test("a cancelled note is gone when Reject opens again", async () => {
+    renderApprovals(fakeApprovals([one()]));
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: REJECT }));
+    let dialog = await screen.findByRole("dialog", { name: "Reject this approval?" });
+    await user.type(within(dialog).getByLabelText("Note (optional)"), "draft");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")?.textContent).toBeUndefined());
+
+    await user.click(screen.getByRole("button", { name: REJECT }));
+    dialog = await screen.findByRole("dialog", { name: "Reject this approval?" });
+    const note = within(dialog).getByLabelText("Note (optional)") as HTMLTextAreaElement;
+    expect(note.value).toBe("");
   });
 
   test("a willy.pipelines message refetches the list", async () => {
