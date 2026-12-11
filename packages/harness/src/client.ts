@@ -147,10 +147,18 @@ export class ApiClient {
     });
   }
 
-  /** The HTTP tools the app defines. */
-  async httpTools(signal: AbortSignal): Promise<HttpTool[]> {
+  /** The HTTP tools the app defines, and the names of those whose definitions this harness refuses. */
+  async httpTools(signal: AbortSignal): Promise<{ tools: HttpTool[]; refused: string[] }> {
     const res = await this.send({ method: "GET", path: "/workers/http-tools", signal });
-    return z.object({ tools: z.array(HttpToolSchema) }).parse(await res.json()).tools;
+    const listed = z.object({ tools: z.array(z.unknown()) }).parse(await res.json()).tools;
+    const tools: HttpTool[] = [];
+    const refused: string[] = [];
+    for (const item of listed) {
+      const parsed = HttpToolSchema.safeParse(item);
+      if (parsed.success) tools.push(parsed.data);
+      else refused.push(String((item as { name?: unknown } | null)?.name ?? "an unnamed tool"));
+    }
+    return { tools, refused };
   }
 
   async close(sessionId: string, timeoutMs: number): Promise<void> {

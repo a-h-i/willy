@@ -271,7 +271,7 @@ The worker offers the source tools (see [Source pipelines](pipeline.md#source-pi
 
 A worker started with `WILLY_WORKER_HTTP_TOOLS=1` offers the HTTP tools defined in the app (see [HTTP tools](pipeline.md#http-tools)); without it the worker fetches none. Each `{{secret.<NAME>}}` reads the worker's `WILLY_HTTP_SECRET_<NAME>` and no other variable, so a definition cannot read the worker token or a provider key. The API stores secret names only.
 
-- A tool whose secret is unset is left out, with one warning naming the tool and the variable it needs; the warning comes again only when the set of left-out tools changes.
+- A tool whose secret is unset, or whose stored definition this worker's version refuses, is left out, with one warning naming the tool and what it needs; the warning comes again only when the set of left-out tools changes.
 - The worker lists the definitions every minute. When one changes, the worker finishes its running jobs and opens a new session offering the new set; when the list cannot be fetched, it keeps the tools it has.
 - Requests go wherever a definition's URL points, internal hosts included, and nowhere else: the worker follows no redirect. Whoever runs the worker decides which hosts it can reach and which definitions to trust. The worker's logs carry the tool's name, never the URL, a header or a secret.
 

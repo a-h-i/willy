@@ -114,14 +114,20 @@ export async function runHarness(opts: HarnessOptions): Promise<"stopped" | Fata
   const discoverHttpTools = async (signal: AbortSignal, current: Tool[]): Promise<Tool[]> => {
     if (!opts.httpTools) return [];
     let defs: HttpTool[];
+    let refused: string[];
     try {
-      defs = await client.httpTools(signal);
+      ({ tools: defs, refused } = await client.httpTools(signal));
     } catch (err) {
       log.debug({ err }, "fetching HTTP tools threw");
       log.warn("fetching HTTP tools failed; keeping the current HTTP tools");
       return current;
     }
-    const { tools, leftOut } = httpTools(defs, opts.httpTools, opts.fetch ?? fetch, now);
+    const made = httpTools(defs, opts.httpTools, opts.fetch ?? fetch, now);
+    const { tools } = made;
+    const leftOut = [
+      ...made.leftOut,
+      ...refused.map((name) => ({ name, needs: "a definition this worker accepts" })),
+    ];
     const key = JSON.stringify(leftOut);
     if (key !== leftOutKey && leftOut.length > 0) {
       log.warn(

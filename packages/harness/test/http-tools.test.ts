@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { HttpTool } from "@willy/shared/engine";
 import { createLogger, silentLogger } from "@willy/shared/log";
 import { asc, eq } from "drizzle-orm";
-import { jobs, workerSessions } from "../../api/src/db/schema";
+import { httpTools, jobs, workerSessions } from "../../api/src/db/schema";
 import { createHttpTool, updateHttpTool } from "../../api/src/http-tools/repo";
 import { enqueue } from "../../api/src/jobs/queue";
 import { serveOptions } from "../../api/src/serve";
@@ -221,6 +221,30 @@ describe("HTTP tools in the harness", () => {
     expect(warnings).toHaveLength(1);
     expect(warnings[0]?.msg).toContain("http.lookup");
     expect(warnings[0]?.msg).toContain("TEST_LOOKUP_KEY");
+  });
+
+  test("a stored definition the worker refuses is left out with one warning; the others are offered", async () => {
+    await createHttpTool(db, lookup(), new Date());
+    const now = new Date();
+    const bad = lookup({
+      name: "http.bad",
+      url: "https://api.example.com/?k={{secret.LOOKUP_KEY}}",
+    });
+    await db.insert(httpTools).values({ ...bad, createdAt: now, updatedAt: now });
+    start({ rediscoverMs: 50 });
+    const [session] = await waitFor(async () => {
+      const rows = await sessionRows();
+      return rows.length > 0 && rows;
+    });
+    expect(session?.capabilities).toContain("tool:http.lookup");
+    expect(session?.capabilities).not.toContain("tool:http.bad");
+    await Bun.sleep(300);
+    const warnings = lines
+      .map((l) => JSON.parse(l) as { level: number; msg: string })
+      .filter((r) => r.level === 40);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]?.msg).toContain("http.bad");
+    expect(warnings[0]?.msg).not.toContain("http.lookup");
   });
 
   test("an edited definition replaces the old one after rediscovery", async () => {
