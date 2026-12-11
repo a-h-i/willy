@@ -91,6 +91,15 @@ You take it from there:
 - `disqualified` and `do_not_contact` close a lead for your own reasons.
 - Every move is recorded in the lead's history with who made it.
 
+### Facts
+
+The lead page's Facts section lists what willy holds about the company, one row per kind a fit reads: the current value, where it came from (the source link, a quote, or "entered by" and the person's name), when it was seen and, for a derived fact, the kind it was taken from. A string shows as it is and any other value as JSON.
+
+- **Correct** opens a form with the value as JSON, an optional source URL and an optional quote, checked as you type; Save stores it as your finding, which then stands in place of what the pipelines found. A value of `null` is refused.
+- **Flag** marks the finding shown as wrong: it drops out, the next finding of that fact takes its place if there is one, and the flagged finding stays listed under the fact with **Unflag**. A correction is withdrawn the same way.
+
+The section follows the lead's live updates, and so does the fit card's "cites a flagged finding". The routes behind it are in [docs/pipeline.md](pipeline.md).
+
 ### Fit evaluation
 
 The lead page's Fit evaluation card has a tab per active service the lead has a score for, the best first. A tab shows:
