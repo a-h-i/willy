@@ -111,7 +111,7 @@ function fakeBoard(lists: Lists) {
   };
 }
 
-function renderBoard(fake: object) {
+function renderBoard(fake: object, url = "/") {
   const handlers = new Set<(data: Uint8Array) => void>();
   const live = {
     state: "live" as const,
@@ -124,7 +124,7 @@ function renderBoard(fake: object) {
   const root = createRootRoute({ component: LeadsScreen });
   const router = createRouter({
     routeTree: root,
-    history: createMemoryHistory({ initialEntries: ["/"] }),
+    history: createMemoryHistory({ initialEntries: [url] }),
   });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -188,6 +188,25 @@ describe("live board", () => {
     expect(calls(fake.leads.ready.$get)).toBe(1);
     await deliver({ cards: [card(2, { status: "new", readiness: scored(50) })] });
     await waitFor(() => expect(calls(fake.leads.ready.$get)).toBe(2));
+  });
+
+  test("at a raised cutoff a card crossing it shows the new marker of the refetched list, not the payload's", async () => {
+    localStorage.setItem("willy.leads.lookedAt", at(-60));
+    const lists: Lists = { ready: [card(1, { status: "new", readiness: scored(90) })] };
+    const fake = fakeBoard(lists);
+    const { deliver } = renderBoard(fake, "/?cutoff=80");
+    await screen.findByText("Loman 1");
+    lists.ready = [
+      card(1, { status: "new", readiness: scored(90) }),
+      card(2, { status: "new", readiness: scored(85), readyAt: at(5) }),
+    ];
+    await deliver({
+      cards: [card(2, { status: "new", readiness: scored(85), readyAt: at(-7200) })],
+    });
+
+    const row = (await screen.findByText("Loman 2")).closest("article") as HTMLElement;
+    expect(within(row).getByText("new")).toBeTruthy();
+    expect(calls(fake.leads.ready.$get)).toBe(2);
   });
 
   test("a new card whose score falls below the cutoff leaves Ready", async () => {
