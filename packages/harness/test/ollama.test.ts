@@ -17,6 +17,12 @@ function fakeFetch(reply: (call: Call) => Response | Promise<Response>) {
   return { calls, doFetch };
 }
 
+/** A reply that never comes; the request rejects when its signal aborts, as fetch does. */
+const hang = (init: RequestInit) =>
+  new Promise<Response>((_resolve, reject) =>
+    init.signal?.addEventListener("abort", () => reject(init.signal?.reason)),
+  );
+
 const chatReply = (content: string) => Response.json({ message: { role: "assistant", content } });
 
 const ollama = (opts: Parameters<typeof ollamaConnector>[0]) =>
@@ -124,9 +130,19 @@ describe("ollama connector", () => {
 });
 
 describe("llm capabilities", () => {
-  test("listed models become capabilities", async () => {
-    const { calls, doFetch } = fakeFetch(() =>
-      Response.json({ models: [{ name: "qwen3:32b" }, { name: "llama3" }] }),
+  const tagsAndShow = (
+    names: string[],
+    show: (model: string, init: RequestInit) => Response | Promise<Response>,
+  ) =>
+    fakeFetch(({ url, init }) =>
+      url.endsWith("/api/tags")
+        ? Response.json({ models: names.map((name) => ({ name })) })
+        : show(JSON.parse(String(init.body)).model, init),
+    );
+
+  test("listed models that complete become capabilities", async () => {
+    const { calls, doFetch } = tagsAndShow(["qwen3:32b", "llama3"], () =>
+      Response.json({ capabilities: ["completion", "tools"] }),
     );
     const provider = ollama({ baseUrl: "http://ollama.example:11434", fetch: doFetch });
     expect(await discoverLlm([provider], new AbortController().signal)).toMatchObject({
@@ -134,6 +150,69 @@ describe("llm capabilities", () => {
       problems: [],
     });
     expect(calls[0]?.url).toBe("http://ollama.example:11434/api/tags");
+    expect(calls[1]?.url).toBe("http://ollama.example:11434/api/show");
+    expect(calls[1]?.init.method).toBe("POST");
+  });
+
+  test("an embedding model is not offered and a chat model is", async () => {
+    const { doFetch } = tagsAndShow(["nomic-embed-text", "qwen3:32b"], (model) =>
+      Response.json({
+        capabilities: model === "nomic-embed-text" ? ["embedding"] : ["completion", "tools"],
+      }),
+    );
+    const provider = ollama({ baseUrl: "http://ollama.example:11434", fetch: doFetch });
+    expect(await provider.listModels(new AbortController().signal)).toEqual(["qwen3:32b"]);
+  });
+
+  test("a model whose show answer has no capabilities is offered", async () => {
+    const { doFetch } = tagsAndShow(["old-model"], () => Response.json({ details: {} }));
+    const provider = ollama({ baseUrl: "http://ollama.example:11434", fetch: doFetch });
+    expect(await provider.listModels(new AbortController().signal)).toEqual(["old-model"]);
+  });
+
+  test("a failing show call keeps that model and drops no other", async () => {
+    const { doFetch } = tagsAndShow(["broken", "nomic-embed-text", "qwen3:32b"], (model) =>
+      model === "broken"
+        ? Response.json({ error: "boom" }, { status: 500 })
+        : Response.json({
+            capabilities: model === "nomic-embed-text" ? ["embedding"] : ["completion"],
+          }),
+    );
+    const provider = ollama({ baseUrl: "http://ollama.example:11434", fetch: doFetch });
+    expect(await provider.listModels(new AbortController().signal)).toEqual([
+      "broken",
+      "qwen3:32b",
+    ]);
+  });
+
+  test("a show that does not answer in time keeps that model and the others are still listed", async () => {
+    const { doFetch } = tagsAndShow(["slow", "nomic-embed-text", "qwen3:32b"], (model, init) =>
+      model === "slow"
+        ? hang(init)
+        : Response.json({
+            capabilities: model === "nomic-embed-text" ? ["embedding"] : ["completion"],
+          }),
+    );
+    const provider = ollama({
+      baseUrl: "http://ollama.example:11434",
+      fetch: doFetch,
+      showTimeoutMs: 20,
+    });
+    const signal = AbortSignal.timeout(500);
+    expect(await discoverLlm([provider], signal)).toMatchObject({
+      capabilities: ["llm:ollama:slow:latest", "llm:ollama:qwen3:32b"],
+      problems: [],
+    });
+  });
+
+  test("a stop while shows are pending stops the listing", async () => {
+    const { doFetch } = tagsAndShow(["slow"], (_model, init) => hang(init));
+    const provider = ollama({ baseUrl: "http://ollama.example:11434", fetch: doFetch });
+    const ctl = new AbortController();
+    const pending = provider.listModels(ctl.signal);
+    await Bun.sleep(10);
+    ctl.abort(new Error("stopping"));
+    await expect(pending).rejects.toThrow("stopping");
   });
 
   test("unreachable Ollama offers no llm capability", async () => {

@@ -120,6 +120,12 @@ const intercept = (
   ((input: FetchArgs[0], init?: FetchArgs[1]) =>
     on(callOf(input, init), input, init) ?? fetch(input, init)) as typeof fetch;
 
+/** A reply that never comes; the request rejects when its signal aborts, as fetch does. */
+const hang = (init?: FetchArgs[1]) =>
+  new Promise<Response>((_resolve, reject) =>
+    init?.signal?.addEventListener("abort", () => reject(init.signal?.reason)),
+  );
+
 /** A fetch that records each call and its JSON body. */
 function recording() {
   const calls: { call: Call | undefined; body: unknown }[] = [];
@@ -442,6 +448,48 @@ describe("harness runtime", () => {
     w.stop();
     await w.done;
     expect(sleeps.slice(0, 2)).toEqual([1000, 2000]);
+  });
+
+  test("an identify that never answers is given up after its timeout and retried, then the harness runs", async () => {
+    await enqueue(db, "ping", { message: "p" });
+    let identifies = 0;
+    const hanging = intercept((call, _input, init) =>
+      call === "identify" && ++identifies === 1 ? hang(init) : undefined,
+    );
+    const sleeps: number[] = [];
+    const w = start({
+      fetch: hanging,
+      identifyTimeoutMs: 50,
+      sleep: async (ms) => void sleeps.push(ms),
+    });
+    await until((js) => js.some((j) => j.status === "done"));
+    w.stop();
+    expect(await w.done).toBe("stopped");
+    expect(identifies).toBe(2);
+    expect(sleeps[0]).toBe(1000);
+  });
+
+  test("an identify whose answer stops halfway is given up after its timeout and retried", async () => {
+    await enqueue(db, "ping", { message: "p" });
+    let identifies = 0;
+    const halfway = intercept((call, _input, init) =>
+      call === "identify" && ++identifies === 1
+        ? Promise.resolve(
+            new Response(
+              new ReadableStream({
+                start: (c) => {
+                  c.enqueue(new TextEncoder().encode("{"));
+                  init?.signal?.addEventListener("abort", () => c.error(init.signal?.reason));
+                },
+              }),
+            ),
+          )
+        : undefined,
+    );
+    const w = start({ fetch: halfway, identifyTimeoutMs: 50, sleep: async () => {} });
+    await until((js) => js.some((j) => j.status === "done"));
+    w.stop();
+    expect(await w.done).toBe("stopped");
   });
 
   test("claim is retried with backoff when the API is down", async () => {
@@ -1655,5 +1703,293 @@ describe("llm steps", () => {
         }
       }
     });
+  });
+});
+
+describe("model rediscovery", () => {
+  const SUMMARY = { summary: "Acme makes anvils", summaryUrl: "https://acme.test/about" };
+
+  const enqueueModel = (capability: string) =>
+    enqueue(db, "step", {
+      runId: crypto.randomUUID(),
+      nodeId: "n1",
+      call: {
+        kind: "llm",
+        connectors: [capability],
+        system: "sys",
+        prompt: "p",
+        outputSchema: { type: "object" },
+        findingMap: [{ kind: "company.summary", value: "/summary", url: "/summaryUrl" }],
+      },
+    });
+
+  /** An ollama connector listing what `models.list` holds at each discovery, or failing while `models.down`. */
+  const listing = (models: { list: string[]; down?: boolean }) => () => ({
+    name: "ollama",
+    listModels: async () => {
+      if (models.down) throw new Error("connection refused");
+      return models.list;
+    },
+    generateJson: async () => SUMMARY,
+  });
+
+  const statusOf = async (id: string) => (await listJobs()).find((j) => j.id === id)?.status;
+
+  type On = Parameters<typeof intercept>[0];
+
+  /** A fetch whose claims wait at most one second, so a drain does not wait out a long-poll; `on` answers other calls. */
+  const shortPolls = (on: On = () => undefined) =>
+    intercept((call, input, init) => {
+      if (call !== "claim") return on(call, input, init);
+      const body = { ...JSON.parse(String(init?.body)), waitSeconds: 1 };
+      return fetch(input, { ...init, body: JSON.stringify(body) });
+    });
+
+  const watch = (over: Partial<HarnessOptions> = {}, on?: On) =>
+    start({ fetch: shortPolls(on), ...over });
+
+  test("a model pulled after start is offered within one interval and its job completes", async () => {
+    const models = { list: [] as string[] };
+    watch({ connectors: [listing(models)], rediscoverMs: 100 });
+    const job = await enqueueModel("llm:ollama:m:latest");
+    await Bun.sleep(300);
+    expect(await statusOf(job.id)).toBe("queued");
+    models.list = ["m"];
+    await until((js) => js.some((j) => j.id === job.id && j.status === "done"), 2000);
+    const rows = await sessionRows();
+    expect(rows.map((r) => r.endReason)).toEqual(["closed", null]);
+    expect(rows[1]?.capabilities).toContain("llm:ollama:m:latest");
+  });
+
+  test("a job running when the models change completes on its own session before the new session opens", async () => {
+    const models = { list: [] as string[] };
+    const started = gate();
+    const release = gate();
+    gates.push(release.open);
+    const w = watch({
+      connectors: [listing(models)],
+      rediscoverMs: 100,
+      tools: [
+        tool("t", async () => {
+          started.open();
+          await release.opened;
+          return NO_FINDINGS;
+        }),
+      ],
+    });
+    const job = await enqueueStep("t");
+    await started.opened;
+    models.list = ["m"];
+    await Bun.sleep(400);
+    expect((await sessionRows()).length).toBe(1);
+    release.open();
+    await until((js) => js.some((j) => j.id === job.id && j.status === "done"));
+    await waitFor(async () => (await sessionRows()).length === 2);
+    const rows = await sessionRows();
+    expect(rows[0]?.endReason).toBe("closed");
+    expect(rows[1]?.capabilities).toContain("llm:ollama:m:latest");
+    w.stop();
+    expect(await w.done).toBe("stopped");
+  });
+
+  test("a model that disappears is no longer claimed while the others keep working", async () => {
+    const models = { list: ["m", "n"] };
+    watch({ connectors: [listing(models)], rediscoverMs: 100 });
+    await waitFor(async () => (await sessionRows()).length === 1);
+    models.list = ["n"];
+    await waitFor(async () => (await sessionRows()).length === 2);
+    const gone = await enqueueModel("llm:ollama:m:latest");
+    const kept = await enqueueModel("llm:ollama:n:latest");
+    await until((js) => js.some((j) => j.id === kept.id && j.status === "done"));
+    await Bun.sleep(300);
+    expect(await statusOf(gone.id)).toBe("queued");
+  });
+
+  test("an unchanged set and a provider unreachable for one discovery open no new session", async () => {
+    const models = { list: ["m"], down: false };
+    const rec = recording();
+    watch({ connectors: [listing(models)], rediscoverMs: 50, fetch: rec.doFetch });
+    await Bun.sleep(300);
+    models.down = true;
+    await Bun.sleep(150);
+    models.down = false;
+    await Bun.sleep(300);
+    expect(rec.of("identify").length).toBe(1);
+    expect((await sessionRows()).length).toBe(1);
+    const job = await enqueueModel("llm:ollama:m:latest");
+    await until((js) => js.some((j) => j.id === job.id && j.status === "done"));
+  });
+
+  test("a stop while draining still ends as stopped", async () => {
+    const models = { list: [] as string[] };
+    const started = gate();
+    const w = watch({
+      connectors: [listing(models)],
+      rediscoverMs: 50,
+      stopGraceMs: 100,
+      tools: [
+        tool(
+          "t",
+          untilAborted(
+            () => {},
+            async () => started.open(),
+          ),
+        ),
+      ],
+    });
+    await enqueueStep("t");
+    await started.opened;
+    models.list = ["m"];
+    await Bun.sleep(1300);
+    const waiting = await enqueueStep("t");
+    await Bun.sleep(300);
+    expect(await statusOf(waiting.id)).toBe("queued");
+    w.stop();
+    expect(await w.done).toBe("stopped");
+    expect((await sessionRows()).map((r) => r.endReason)).toEqual(["closed"]);
+  });
+
+  test("a provider unreachable for three listings in a row keeps its models, then they leave until it answers again", async () => {
+    const models = { list: ["m"], down: false };
+    let downListings = 0;
+    const connector = () => ({
+      name: "ollama",
+      listModels: async () => {
+        if (!models.down) return models.list;
+        downListings++;
+        throw new Error("connection refused");
+      },
+      generateJson: async () => SUMMARY,
+    });
+    watch({ connectors: [connector], rediscoverMs: 100 });
+    await waitFor(async () => (await sessionRows()).length === 1);
+    models.down = true;
+    await waitFor(() => downListings === 3);
+    expect((await sessionRows()).length).toBe(1);
+    await waitFor(async () => (await sessionRows()).length === 2);
+    expect((await sessionRows())[1]?.capabilities).not.toContain("llm:ollama:m:latest");
+    models.down = false;
+    await waitFor(async () => (await sessionRows()).length === 3);
+    expect((await sessionRows())[2]?.capabilities).toContain("llm:ollama:m:latest");
+  });
+
+  test("a rediscovery that throws leaves the session working on its models", async () => {
+    let listings = 0;
+    const connector = () => ({
+      name: "ollama",
+      listModels: async () => (++listings === 1 ? ["m"] : (null as unknown as string[])),
+      generateJson: async () => SUMMARY,
+    });
+    const warnings: unknown[] = [];
+    const w = watch({
+      connectors: [connector],
+      rediscoverMs: 50,
+      logger: { ...silentLogger, warn: (fields: unknown) => void warnings.push(fields) },
+    });
+    await waitFor(() => listings >= 3);
+    const job = await enqueueModel("llm:ollama:m:latest");
+    await until((js) => js.some((j) => j.id === job.id && j.status === "done"));
+    expect(await Promise.race([w.done, Bun.sleep(100).then(() => "running")])).toBe("running");
+    expect((await sessionRows()).map((r) => r.endReason)).toEqual([null]);
+    expect(warnings[0]).toMatchObject({ providers: ["ollama"] });
+  });
+
+  test("a throw out of a running session closes that session", async () => {
+    const logger = {
+      ...silentLogger,
+      info: (_fields: unknown, msg?: string) => {
+        if (msg === "worker started") throw new Error("log sink broke");
+      },
+    };
+    const w = watch({ logger });
+    running = running.filter((r) => r !== w);
+    await expect(w.done).rejects.toThrow("log sink broke");
+    expect((await sessionRows()).map((r) => r.endReason)).toEqual(["closed"]);
+  });
+
+  test("a renew whose identify never answers does not hold the drain's close", async () => {
+    const models = { list: [] as string[] };
+    const started = gate();
+    const release = gate();
+    gates.push(release.open);
+    let goneOnce = true;
+    let identifies = 0;
+    watch(
+      {
+        connectors: [listing(models)],
+        rediscoverMs: 100,
+        identifyTimeoutMs: 200,
+        tools: [
+          tool("t", async () => {
+            started.open();
+            await release.opened;
+            return NO_FINDINGS;
+          }),
+        ],
+      },
+      (call, _input, init) => {
+        if (call === "complete" && goneOnce) {
+          goneOnce = false;
+          return Promise.resolve(Response.json({ error: "unknown_session" }, { status: 410 }));
+        }
+        if (call === "identify" && ++identifies === 2) return hang(init);
+        return undefined;
+      },
+    );
+    await enqueueStep("t");
+    await started.opened;
+    models.list = ["m"];
+    await Bun.sleep(300);
+    release.open();
+    await waitFor(async () => (await sessionRows()).length === 2, 3000);
+    const rows = await sessionRows();
+    expect(rows[0]?.capabilities).not.toContain("llm:ollama:m:latest");
+    expect(rows[1]?.capabilities).toContain("llm:ollama:m:latest");
+  });
+
+  test("a session renewed while the drain closes its session is closed as well", async () => {
+    const models = { list: [] as string[] };
+    const started = gate();
+    const release = gate();
+    gates.push(release.open);
+    let goneOnce = true;
+    let identifies = 0;
+    const w = watch(
+      {
+        connectors: [listing(models)],
+        rediscoverMs: 100,
+        tools: [
+          tool("t", async () => {
+            started.open();
+            await release.opened;
+            return NO_FINDINGS;
+          }),
+        ],
+      },
+      (call, input, init) => {
+        if (call === "complete" && goneOnce) {
+          goneOnce = false;
+          return Promise.resolve(Response.json({ error: "unknown_session" }, { status: 410 }));
+        }
+        if (call === "identify" && ++identifies === 2) {
+          return Bun.sleep(300).then(() => fetch(input, init));
+        }
+        return undefined;
+      },
+    );
+    await enqueueStep("t");
+    await started.opened;
+    models.list = ["m"];
+    await Bun.sleep(300);
+    release.open();
+    await waitFor(async () => (await sessionRows()).length === 3);
+    await Bun.sleep(300);
+    const rows = await sessionRows();
+    expect(rows.filter((r) => r.endReason === "closed")).toHaveLength(1);
+    expect(
+      rows.filter((r) => r.endReason === null && !r.capabilities.includes("llm:ollama:m:latest")),
+    ).toHaveLength(1);
+    w.stop();
+    expect(await w.done).toBe("stopped");
   });
 });

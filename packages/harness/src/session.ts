@@ -13,6 +13,7 @@ const MAX_BACKOFF_MS = 30_000;
 const HEARTBEAT_RETRY_MS = 5000;
 const HEARTBEAT_TIMEOUT_MS = 10_000;
 const CLOSE_TIMEOUT_MS = 5000;
+const IDENTIFY_TIMEOUT_MS = 10_000;
 
 export type Fatal = "unauthorized" | "unsupported_version" | "rejected";
 
@@ -34,10 +35,11 @@ export interface SessionHooks {
   sleep(ms: number): Promise<void>;
   signal: AbortSignal;
   now?: () => number;
+  identifyTimeoutMs?: number;
 }
 
 /** Resolves after `ms` or as soon as `signal` aborts. */
-const wait = (ms: number, signal: AbortSignal) =>
+export const wait = (ms: number, signal: AbortSignal) =>
   new Promise<void>((resolve) => {
     if (signal.aborted) return resolve();
     const done = () => {
@@ -73,7 +75,8 @@ export function createSessionHost(
     while (!signal.aborted && !closed) {
       const sentAt = now();
       try {
-        return { res: await client.identify(identify(), signal), sentAt };
+        const timeoutMs = hooks.identifyTimeoutMs ?? IDENTIFY_TIMEOUT_MS;
+        return { res: await client.identify(identify(), signal, timeoutMs), sentAt };
       } catch (err) {
         if (err instanceof UnauthorizedError) return "unauthorized";
         if (err instanceof UnsupportedVersionError) return "unsupported_version";
@@ -144,6 +147,14 @@ export function createSessionHost(
     void heartbeat(generation, sessionId, opened.res, opened.sentAt);
   };
 
+  const closeQuietly = async (id: string) => {
+    try {
+      await client.close(id, CLOSE_TIMEOUT_MS);
+    } catch (err) {
+      log.debug({ err, sessionId: id }, "closing the session failed");
+    }
+  };
+
   const renew = (gen: number): Promise<void> => {
     if (gen < generation || closed) return renewing ?? Promise.resolve();
     renewing = (async () => {
@@ -155,6 +166,7 @@ export function createSessionHost(
       const opened = await open();
       if (opened === "stopped") return;
       if (typeof opened === "string") return fatal(opened);
+      if (closed) return closeQuietly(opened.res.sessionId);
       begin(opened);
       log.info({ oldSessionId: old, sessionId }, "worker session lost; identified again");
     })().finally(() => {
@@ -177,16 +189,12 @@ export function createSessionHost(
       return "ok";
     },
     async close() {
-      const id = sessionId;
       closed = true;
+      await renewing;
+      const id = sessionId;
       beats.abort();
       sessionId = null;
-      if (id === null) return;
-      try {
-        await client.close(id, CLOSE_TIMEOUT_MS);
-      } catch (err) {
-        log.debug({ err, sessionId: id }, "closing the session failed");
-      }
+      if (id !== null) await closeQuietly(id);
     },
   };
 }

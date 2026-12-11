@@ -67,6 +67,7 @@ The worker reads these environment variables. Run it from the same version as th
 - A worker token only authenticates. Each worker process opens its own session, and several processes can share one token.
 - A session lives about two minutes past its last heartbeat. A clean stop gives running jobs 30 seconds to finish, releases the rest back to the queue without using an attempt, and closes the session; if a process dies, its jobs return to the queue with an attempt used.
 - System lists only live sessions. Revoking a token ends its sessions at once.
+- A worker lists its providers' models when it starts and again every minute. When the models it offers change, it stops claiming, lets running jobs finish and report, closes the session and opens a new one with the new models. A provider it cannot reach keeps the models it had for up to three listings in a row; after that its models are no longer offered until it answers again.
 - A step reads `waiting` only when no live session declares what it needs. A worker that pauses a tool or a model after a quota or rate-limit answer still declares it, so a step that needs it reads `queued`, as offered, until the pause ends, though no worker takes it meanwhile.
 
 ### Scheduler
@@ -211,7 +212,7 @@ Then:
 
 - The API, the background worker and the worker log JSON, one record per line.
 - `WILLY_LOG_LEVEL` sets the level (default `info`); `WILLY_LOG_FORMAT=pretty` prints readable lines for the terminal.
-- At start the worker reports a warning for each model provider that is unreachable or lists no models. They appear under System, Issues.
+- Each time it opens a session the worker reports a warning for each model provider that is unreachable or lists no models. They appear under System, Issues.
 - Set `WILLY_METRICS=1` on the API to serve Prometheus metrics at `GET /metrics`:
 
 | Metric                                                                                                                                   | Counts                                                         |
@@ -253,14 +254,14 @@ For the products it detects, the worker calls `https://endoflife.date/api/v1/pro
 
 The model jobs (fits, facts, research and traits) are being rebuilt with the pipeline. A worker offers models for model steps only; web search and research are not offered yet. This section and the provider sections below say how a worker offers them.
 
-- The worker finds it at `WILLY_OLLAMA_URL` (default `http://127.0.0.1:11434`) and offers `llm:ollama:<model>` for every installed model.
-- It discovers models when it starts: restart it after pulling a model (`ollama pull qwen3:32b`).
+- The worker finds it at `WILLY_OLLAMA_URL` (default `http://127.0.0.1:11434`) and offers `llm:ollama:<model>` for every installed model that can generate text; embedding-only models are left out. A model whose details Ollama does not return within 2 seconds is offered.
+- It lists the models every minute: a pulled model (`ollama pull qwen3:32b`) is offered within a minute, a removed one stops being offered ([Worker sessions](#worker-sessions)).
 - A worker runs at most `WILLY_WORKER_LOCAL_LLM_MAX_PARALLEL` jobs on Ollama at once (default 1); other jobs keep running.
 - Requests use a 32768-token context and `keep_alive` 30m, so the model stays loaded between calls.
 
 ## DeepSeek
 
-With `WILLY_DEEPSEEK_API_TOKEN` the worker lists DeepSeek's models at start and offers `llm:deepseek:<model>` for each. Restart the worker after DeepSeek adds a model.
+With `WILLY_DEEPSEEK_API_TOKEN` the worker lists DeepSeek's models every minute and offers `llm:deepseek:<model>` for each.
 
 - Answers use JSON mode. A blank answer that stopped normally is asked for once more before the call fails.
 - A 429, 502-504 or a timeout, or the `WILLY_DEEPSEEK_RPM`/`RPD` limit, stops offering DeepSeek's models until it resets (`llm:deepseek`); web search keeps its own limits. A 402 means the balance ran out: the models stay unoffered until the account is topped up, and the job's last error shows DeepSeek's message. A rejected key files a worker Issue.
@@ -269,7 +270,7 @@ With `WILLY_DEEPSEEK_API_TOKEN` the worker lists DeepSeek's models at start and 
 
 A worker can offer the models of one OpenAI-compatible API (`WILLY_OPENAI_BASE_URL` and `WILLY_OPENAI_API_TOKEN`). DeepSeek has its own entry ([DeepSeek](#deepseek)).
 
-- The worker lists the endpoint's models at start and offers `llm:openai:<model>` for each name that is lower case without `:` or `/` (on most aggregators that is none). Restart the worker after the endpoint adds or drops a model.
+- The worker lists the endpoint's models every minute and offers `llm:openai:<model>` for each name that is lower case without `:` or `/` (on most aggregators that is none).
 - Answers use JSON mode.
 - A blank answer that stopped normally is asked for once more before the call fails.
 - A 429, 502-504 or a timeout, or the RPM/RPD limit, stops offering the endpoint until it resets. A 402 means the provider balance ran out: the endpoint stays unoffered until the account is topped up, and the job's last error shows the provider's message. A rejected key files a worker Issue. A model the endpoint no longer has stops being offered for a while and files an Issue.
@@ -280,7 +281,7 @@ A worker can offer the models of one OpenAI-compatible API (`WILLY_OPENAI_BASE_U
 
 ## Anthropic
 
-With `WILLY_ANTHROPIC_API_TOKEN` the worker lists Anthropic's models at start and offers `llm:anthropic:<model>` for each that supports structured outputs. Restart the worker after Anthropic adds a model.
+With `WILLY_ANTHROPIC_API_TOKEN` the worker lists Anthropic's models every minute and offers `llm:anthropic:<model>` for each that supports structured outputs.
 
 - Answers use structured outputs with the request's JSON Schema; the system prompt is cached.
 - A 429, a 500, 502, 503, 504 or 529, a dropped connection or a timeout, or the `WILLY_ANTHROPIC_RPM`/`RPD` limit, stops offering Anthropic's models until it resets (`llm:anthropic`). A 429 waits for its `retry-after`, else for the reset of the exhausted rate limit.
@@ -292,7 +293,7 @@ With `WILLY_ANTHROPIC_API_TOKEN` the worker lists Anthropic's models at start an
 
 ## Gemini
 
-With `WILLY_GEMINI_API_TOKEN` the worker lists Gemini's models at start and offers `llm:gemini:<model>` for each that generates content. Restart the worker after Google adds a model.
+With `WILLY_GEMINI_API_TOKEN` the worker lists Gemini's models every minute and offers `llm:gemini:<model>` for each that generates content.
 
 - A quota answer or the RPM/RPD limit pauses every Gemini model of the worker until it resets.
 - A rejected key files a worker Issue.
