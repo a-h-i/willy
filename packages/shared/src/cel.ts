@@ -1,6 +1,6 @@
 import { type ASTNode, Environment } from "@marcbachmann/cel-js";
 import type { JsonValue } from "./engine/findings";
-import { errorMessage } from "./log";
+import { errorMessage } from "./errors";
 
 const env = new Environment({
   unlistedVariablesAreDyn: false,
