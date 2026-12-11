@@ -99,7 +99,6 @@ const ServiceCreateInput = z.strictObject({
   priceNotes: svc.priceNotes.describe('notes on price; "" for none'),
   targetSignals: svc.targetSignals.describe("evidence that a company may need the service"),
   disqualifiers: svc.disqualifiers.describe("evidence that a company does not need it"),
-  priorityWeight: svc.priorityWeight.describe("0 to 1; the service's priority among ours"),
 });
 
 const ServiceUpdateInput = z.strictObject({
@@ -112,7 +111,6 @@ const ServiceUpdateInput = z.strictObject({
   disqualifiers: clearable(patch.disqualifiers, []).describe(
     "the full new list; null clears it; frozen once activated",
   ),
-  priorityWeight: patch.priorityWeight.describe("0 to 1"),
 });
 
 const ServiceItem = z.strictObject({
@@ -203,7 +201,6 @@ const SERVICES_EXAMPLE = {
         priceNotes: "",
         targetSignals: ["security page", "compliance job posts"],
         disqualifiers: ["already SOC 2 certified"],
-        priorityWeight: 1,
       },
     },
   ],
@@ -213,7 +210,7 @@ export const saveServices = defineTool({
   name: "save_services",
   title: "Create or edit services",
   description:
-    'Create services or edit their fields, up to 10 items. create takes the same field names get_service_details returns: to base a service on another, copy its fields and change slug, name, pitch and what differs. create makes an unactivated service; don\'t activate it unless the user asks (set_service_states). update sends only the fields to change, with basedOn = the service\'s updatedAt; a field left out is kept, null clears it. After a service\'s first activation its slug, name, pitch, targetSignals and disqualifiers are frozen — to change them, create a new service with a new slug. Priority and price notes stay editable. Profile links are set on profiles (save_customer_profiles). Retrying is safe. Example: { "items": [{ "create": { "slug": "soc2-prep", "name": "SOC 2 prep", "pitch": "Get audit-ready for SOC 2 in eight weeks.", "priceNotes": "", "targetSignals": ["security page", "compliance job posts"], "disqualifiers": ["already SOC 2 certified"], "priorityWeight": 1 } }] }.',
+    'Create services or edit their fields, up to 10 items. create takes the same field names get_service_details returns: to base a service on another, copy its fields and change slug, name, pitch and what differs. create makes an unactivated service; don\'t activate it unless the user asks (set_service_states). update sends only the fields to change, with basedOn = the service\'s updatedAt; a field left out is kept, null clears it. After a service\'s first activation its slug, name, pitch, targetSignals and disqualifiers are frozen — to change them, create a new service with a new slug. Price notes stay editable. Profile links are set on profiles (save_customer_profiles). Retrying is safe. Example: { "items": [{ "create": { "slug": "soc2-prep", "name": "SOC 2 prep", "pitch": "Get audit-ready for SOC 2 in eight weeks.", "priceNotes": "", "targetSignals": ["security page", "compliance job posts"], "disqualifiers": ["already SOC 2 certified"] } }] }.',
   annotations: OFFER_WRITE,
   input: z.strictObject({
     items: z.array(ServiceItem).min(1).max(10).describe("services to create, or to edit by slug"),

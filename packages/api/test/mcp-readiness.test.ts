@@ -283,12 +283,4 @@ describe("get_full fits and research", () => {
     expect(result.body.fits).toEqual([]);
     expect(result.body.research).toBeNull();
   });
-
-  test("signals and excerpts still refuse the call as being rebuilt", async () => {
-    const id = await lead("acme.example");
-    const result = await call("get_full", { leadId: id, fields: ["fits", "signals", "excerpts"] });
-
-    expect(result.body.error).toBe("being_rebuilt");
-    expect(result.body.fields).toEqual(["signals", "excerpts"]);
-  });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { RobotsEntry, RobotsStoreRequest } from "@willy/shared";
-import { RobotsCache, robotsAllows, robotsSitemaps, robotsUnavailable } from "../src/net/robots";
+import { RobotsCache, robotsAllows, robotsRetryAt, robotsSitemaps } from "../src/net/robots";
 import { RobotsClient } from "../src/net/robots-client";
 import { signal } from "./web-fakes";
 
@@ -168,7 +168,7 @@ describe("robots.txt cache", () => {
     let now = T0 + 2 * DAY;
     const ctx = ctxOf(site, new RobotsCache(api.client, () => now));
     expect(await robotsAllows(HOME, "/public", ctx)).toBe(true);
-    expect(await robotsUnavailable(HOME, ctx)).toBe(false);
+    expect(await robotsRetryAt(HOME, ctx)).toBeUndefined();
     expect(api.stored).toMatchObject([{ outcome: "unavailable", origin: ORIGIN }]);
     now += 4 * MIN;
     await robotsAllows(HOME, "/public", ctx);
@@ -184,7 +184,7 @@ describe("robots.txt cache", () => {
     let now = T0;
     const ctx = ctxOf(site, new RobotsCache(api.client, () => now));
     expect(await robotsAllows(HOME, "/public", ctx)).toBe(false);
-    expect(await robotsUnavailable(HOME, ctx)).toBe(true);
+    expect(await robotsRetryAt(HOME, ctx)).toBeInstanceOf(Date);
     now += 4 * MIN;
     await robotsAllows(HOME, "/public", ctx);
     expect(site.requests).toHaveLength(1);
@@ -237,6 +237,6 @@ describe("robots.txt cache", () => {
     reply = status(503);
     now += 30 * DAY + MIN;
     expect(await robotsAllows(HOME, "/public", ctx)).toBe(false);
-    expect(await robotsUnavailable(HOME, ctx)).toBe(true);
+    expect(await robotsRetryAt(HOME, ctx)).toBeInstanceOf(Date);
   });
 });

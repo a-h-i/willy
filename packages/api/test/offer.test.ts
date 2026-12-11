@@ -46,7 +46,6 @@ const svc = (slug: string, name: string): Service => ({
   priceNotes: "",
   targetSignals: [],
   disqualifiers: [],
-  priorityWeight: 0.5,
   active: false,
 });
 

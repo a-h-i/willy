@@ -62,7 +62,6 @@ export function ServiceRow({
           >
             <code className="font-mono">{service.slug}</code>
             {!service.activatedAt && <span className={CHIP}>Unactivated service</span>}
-            <span>priority {service.priorityWeight}</span>
             <span>{lastChangeLine(service)}</span>
             {service.profiles.length > 0 && (
               <span>For {service.profiles.map((p) => p.name).join(", ")}</span>

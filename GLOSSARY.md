@@ -22,7 +22,7 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 
 ## Assessment
 
-- **Service**: something you sell: a name, a pitch, target signals, disqualifiers, rules, an LLM threshold and a priority weight.
+- **Service**: something you sell: a name, a pitch, target signals, disqualifiers, rules and an LLM threshold.
 - **Unactivated service**: a service that was never activated; every field can change and it can be deleted.
 - **Activated service**: a service that has been active at least once; its name, pitch, target signals and disqualifiers are frozen and it can only be deactivated.
 - **Signal**: one observed fact about a company, with where it was seen and how strong it is (a DNS record, a technology, a job post, a page).

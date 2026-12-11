@@ -80,10 +80,6 @@ export async function resolveSession(
   return { sessionId, user, refreshed };
 }
 
-export async function deleteSession(db: DbOrTx, sessionId: string): Promise<void> {
-  await db.delete(sessions).where(eq(sessions.id, sessionId));
-}
-
 /** Deletes the session the token names, if any, and returns its user's id. */
 export async function deleteSessionByToken(db: DbOrTx, token: string): Promise<string | null> {
   const [row] = await db

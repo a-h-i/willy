@@ -9,7 +9,6 @@ import {
   Form,
   FormActions,
   FormErrors,
-  NumberInput,
   ReadField,
   ReadTags,
   TagInput,
@@ -25,7 +24,6 @@ export interface FormState {
   priceNotes: string;
   targetSignals: string[];
   disqualifiers: string[];
-  priorityWeight: string;
   active: boolean;
 }
 
@@ -36,7 +34,6 @@ const EMPTY: FormState = {
   priceNotes: "",
   targetSignals: [],
   disqualifiers: [],
-  priorityWeight: "0.5",
   active: false,
 };
 
@@ -47,7 +44,6 @@ export const SERVICE_ERROR_KEYS = [
   "priceNotes",
   "targetSignals",
   "disqualifiers",
-  "priorityWeight",
 ] as const;
 
 export function toFormState(s: ServiceView): FormState {
@@ -58,15 +54,7 @@ export function toFormState(s: ServiceView): FormState {
     priceNotes: s.priceNotes,
     targetSignals: s.targetSignals,
     disqualifiers: s.disqualifiers,
-    priorityWeight: String(s.priorityWeight),
     active: s.active,
-  };
-}
-
-export function toCandidate(f: FormState) {
-  return {
-    ...f,
-    priorityWeight: f.priorityWeight.trim() === "" ? Number.NaN : Number(f.priorityWeight),
   };
 }
 
@@ -88,7 +76,7 @@ export function ServiceFields({
   existing: boolean;
   frozen?: boolean;
 }) {
-  const text = (key: "slug" | "name" | "pitch" | "priceNotes" | "priorityWeight") => ({
+  const text = (key: "slug" | "name" | "pitch" | "priceNotes") => ({
     value: state[key],
     onChange: (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
       setState((cur) => ({ ...cur, [key]: e.target.value })),
@@ -114,9 +102,6 @@ export function ServiceFields({
           <ReadTags label="Disqualifiers" tags={state.disqualifiers} />
         </FieldGrid>
         <FieldGrid>
-          <ReadField label="Priority weight" mono>
-            {state.priorityWeight}
-          </ReadField>
           <ReadField label="Active">{state.active ? "Yes" : "No"}</ReadField>
         </FieldGrid>
       </>
@@ -174,15 +159,6 @@ export function ServiceFields({
         )}
       </FieldGrid>
       <FieldGrid>
-        <Field label="Priority weight" error={errors.priorityWeight}>
-          <NumberInput
-            step="0.1"
-            min="0"
-            max="1"
-            className="font-mono"
-            {...text("priorityWeight")}
-          />
-        </Field>
         {existing && <ReadField label="Active">{state.active ? "Yes" : "No"}</ReadField>}
       </FieldGrid>
     </>
@@ -215,7 +191,7 @@ export function ServiceForm({
     e.preventDefault();
     return guarded(
       async () => {
-        const parsed = ServiceCreateSchema.safeParse(toCandidate(state));
+        const parsed = ServiceCreateSchema.safeParse(state);
         if (!parsed.success) return problems.issues(parsed.error.issues);
         const res = await client.services.$post({
           json: parsed.data,

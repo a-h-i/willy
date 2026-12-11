@@ -9,7 +9,6 @@ test("services bundle rejects duplicate slugs and unknown versions", () => {
     priceNotes: "",
     targetSignals: [],
     disqualifiers: [],
-    priorityWeight: 0.5,
     active: true,
     rules: [],
     llmThreshold: 25,
@@ -34,7 +33,6 @@ test("service name must not be blank", () => {
     priceNotes: "",
     targetSignals: [],
     disqualifiers: [],
-    priorityWeight: 1,
     active: true,
   };
   expect(ServiceSchema.safeParse({ ...s, name: "   " }).success).toBe(false);
@@ -61,7 +59,6 @@ const withTags = (targetSignals: string[], disqualifiers: string[] = []) => ({
   priceNotes: "",
   targetSignals,
   disqualifiers,
-  priorityWeight: 0.5,
   active: true,
 });
 

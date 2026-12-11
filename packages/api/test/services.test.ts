@@ -35,7 +35,6 @@ const svc = (slug: string, over: Partial<Service> = {}): Service => ({
   priceNotes: "",
   targetSignals: ["a"],
   disqualifiers: [],
-  priorityWeight: 0.5,
   active: true,
   ...over,
 });
@@ -78,9 +77,9 @@ describe("services", () => {
     expect(await count()).toBe(3);
     const list = (await (await json("GET", "/services")).json()) as Service[];
     expect(list.map((s) => s.slug)).toEqual([
-      "production-readiness",
       "data-sovereignty",
       "own-your-stack",
+      "production-readiness",
     ]);
   });
 
@@ -242,17 +241,17 @@ describe("services", () => {
       }
     });
 
-    test("a service with stored tags that break the tag rules can still be toggled and have its priority saved", async () => {
+    test("a service with stored tags that break the tag rules can still be toggled and have its price notes saved", async () => {
       await json("POST", "/services", svc("alpha"));
       await db.update(services).set(STORED_BAD).where(eq(services.slug, "alpha"));
 
       const toggled = await setState("alpha", "inactive");
-      const weighted = await edit("alpha", { priorityWeight: 0.9 });
+      const weighted = await edit("alpha", { priceNotes: "From 9k" });
 
       expect(toggled.status).toBe(200);
       expect(weighted.status).toBe(200);
       const [row] = await db.select().from(services).where(eq(services.slug, "alpha"));
-      expect(row).toMatchObject({ active: false, priorityWeight: 0.9, ...STORED_BAD });
+      expect(row).toMatchObject({ active: false, priceNotes: "From 9k", ...STORED_BAD });
     });
 
     test("the tag rules still apply to tags it sends, and a rules field is refused", async () => {
@@ -332,6 +331,19 @@ describe("services", () => {
     );
     expect(list.find((s) => s.slug === "one")?.name).toBe("One v1");
   });
+
+  test("a bundle whose services still carry a priority weight imports", async () => {
+    const res = await json(
+      "POST",
+      "/services/import",
+      bundle([], { version: 2, services: [{ ...svc("weighted"), priorityWeight: 0.3 }] }),
+    );
+
+    expect(await res.json()).toEqual({ created: 1, updated: 0 });
+    const list = (await (await json("GET", "/services")).json()) as Service[];
+    expect(list.map((s) => s.slug)).toEqual(["weighted"]);
+    expect(list[0]).toEqual(expect.not.objectContaining({ priorityWeight: expect.anything() }));
+  });
 });
 
 describe("service lifecycle", () => {
@@ -383,7 +395,7 @@ describe("service lifecycle", () => {
     expect(again).toMatchObject({ active: true, activatedAt: first.activatedAt });
   });
 
-  test("after activation a changed pitch is refused with 409 naming pitch, and priority weight, price notes and active still save", async () => {
+  test("after activation a changed pitch is refused with 409 naming pitch, and price notes and active still save", async () => {
     await json("POST", "/services", svc("alpha"));
     await setState("alpha", "active");
 
@@ -393,13 +405,11 @@ describe("service lifecycle", () => {
     expect(await stored("alpha")).toMatchObject({ pitch: "pitch", priceNotes: "" });
 
     const saved = await edit("alpha", {
-      priorityWeight: 0.9,
       priceNotes: "From €900",
     });
     expect(saved.status).toBe(200);
     expect((await setState("alpha", "inactive")).status).toBe(200);
     expect(await view(saved)).toMatchObject({
-      priorityWeight: 0.9,
       priceNotes: "From €900",
       pitch: "pitch",
     });
@@ -683,7 +693,7 @@ describe("offer edits", () => {
     const out = await editService(
       db,
       "alpha",
-      { priorityWeight: 0.9 },
+      { priceNotes: "From 9k" },
       T0.toISOString(),
       web(),
       T2,
@@ -695,7 +705,7 @@ describe("offer edits", () => {
       at: T1.toISOString(),
       via: "web",
     });
-    expect((await stored())?.priorityWeight).toBe(ALPHA.priorityWeight);
+    expect((await stored())?.priceNotes).toBe(ALPHA.priceNotes);
   });
 
   test("re-sending the stored values with an old basedOn is unchanged", async () => {
@@ -718,7 +728,6 @@ describe("offer edits", () => {
         name: ALPHA.name,
         pitch: ALPHA.pitch,
         targetSignals: ALPHA.targetSignals,
-        priorityWeight: 0.5,
       },
       T0.toISOString(),
       web(),

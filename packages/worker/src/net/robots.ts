@@ -361,11 +361,6 @@ export async function robotsAllows(baseUrl: string, path: string, ctx: FetchCtx)
   return ruleAllows(rules, path);
 }
 
-/** True when robots.txt on the site's origin could not be read, as opposed to read and disallowing. */
-export async function robotsUnavailable(baseUrl: string, ctx: FetchCtx): Promise<boolean> {
-  return (await robotsOf(baseUrl, ctx)).unavailable === true;
-}
-
 /** When robots.txt on the site's origin is read again, while it is unavailable; else undefined. */
 export async function robotsRetryAt(baseUrl: string, ctx: FetchCtx): Promise<Date | undefined> {
   return cacheOf(ctx).retryAt(new URL(baseUrl).origin, ctx);

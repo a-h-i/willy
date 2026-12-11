@@ -44,7 +44,6 @@ const service = (over: Record<string, unknown> = {}) => ({
   priceNotes: "",
   targetSignals: [],
   disqualifiers: [],
-  priorityWeight: 0.5,
   active: false,
   activatedAt: null,
   updatedAt: STAMP,

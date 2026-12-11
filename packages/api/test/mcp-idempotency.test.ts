@@ -102,7 +102,6 @@ const NEW_SERVICE = {
   priceNotes: "",
   targetSignals: ["security page"],
   disqualifiers: ["already SOC 2 certified"],
-  priorityWeight: 1,
 };
 
 type Row = {

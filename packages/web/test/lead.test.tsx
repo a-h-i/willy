@@ -22,7 +22,6 @@ describe("lead page", () => {
     const section = heading.closest("section") as HTMLElement;
     expect(await within(section).findByRole("tab", { name: "DevOps" })).toBeTruthy();
     expect(within(section).getByText("72")).toBeTruthy();
-    expect(within(section).queryByText("Being rebuilt")).toBeNull();
     const names = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
     expect(names).not.toContain("Signals and links");
   });

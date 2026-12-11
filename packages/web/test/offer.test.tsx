@@ -12,7 +12,6 @@ const SERVICE = {
   priceNotes: "",
   targetSignals: [],
   disqualifiers: [],
-  priorityWeight: 0.5,
   active: false,
   activatedAt: null,
   updatedAt: "2026-12-01T09:30:00.000Z",

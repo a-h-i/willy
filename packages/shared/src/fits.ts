@@ -36,7 +36,6 @@ export const RuleEffectSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("points"), points: z.number().int().min(1).max(100) }),
   z.object({ kind: z.literal("disqualify") }),
 ]);
-export type RuleEffect = z.infer<typeof RuleEffectSchema>;
 
 /** A matched rule that holds for a service: its node, label and effect. */
 export const RuleHitSchema = z.object({

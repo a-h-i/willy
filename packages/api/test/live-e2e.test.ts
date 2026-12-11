@@ -135,7 +135,6 @@ async function seedLead(db: Awaited<ReturnType<typeof testApp>>["db"]): Promise<
     slug: "web",
     name: "Web",
     pitch: "pitch",
-    priorityWeight: 1,
     ...ACTIVATED,
   });
   return company.id;

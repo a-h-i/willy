@@ -94,7 +94,6 @@ function fakeBoard(lists: Lists) {
             priceNotes: "",
             targetSignals: [],
             disqualifiers: [],
-            priorityWeight: 1,
             active: true,
           },
         ]),
