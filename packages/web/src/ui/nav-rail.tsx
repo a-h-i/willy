@@ -7,6 +7,7 @@ import {
   type LucideIcon,
   Package,
   SlidersVertical,
+  Stamp,
   Workflow,
 } from "lucide-react";
 import { initials } from "../format";
@@ -14,7 +15,14 @@ import { LiveStatus } from "../live/status";
 import { LogoTile } from "./logo-tile";
 import { Tooltip } from "./tooltip";
 
-export type RailPage = "leads" | "pipelines" | "offer" | "system" | "insights" | "settings";
+export type RailPage =
+  | "leads"
+  | "pipelines"
+  | "approvals"
+  | "offer"
+  | "system"
+  | "insights"
+  | "settings";
 
 const ITEM =
   "grid size-11 place-items-center rounded-[calc(var(--radius-lg)-10px)] transition-colors duration-160 ease-out";
@@ -31,7 +39,7 @@ function RailLink({
   icon,
   current,
 }: {
-  to: "/" | "/pipelines" | "/offer" | "/system" | "/insights" | "/settings";
+  to: "/" | "/pipelines" | "/approvals" | "/offer" | "/system" | "/insights" | "/settings";
   label: string;
   icon: LucideIcon;
   current: boolean;
@@ -87,7 +95,7 @@ function UserTile({ user }: { user: Me }) {
   );
 }
 
-/** The icon rail: the wordmark tile (a link home), Leads, Pipelines, Offer, System, Insights, and the user, the live status and Settings at the foot. */
+/** The icon rail: the wordmark tile (a link home), Leads, Pipelines, Approvals, Offer, System, Insights, and the user, the live status and Settings at the foot. */
 export function NavRail({ current, user }: { current?: RailPage; user: Me }) {
   return (
     <nav
@@ -102,6 +110,7 @@ export function NavRail({ current, user }: { current?: RailPage; user: Me }) {
         icon={Workflow}
         current={current === "pipelines"}
       />
+      <RailLink to="/approvals" label="Approvals" icon={Stamp} current={current === "approvals"} />
       <RailLink to="/offer" label="Offer" icon={Package} current={current === "offer"} />
       <RailLink to="/system" label="System" icon={Activity} current={current === "system"} />
       <RailLink to="/insights" label="Insights" icon={ChartLine} current={current === "insights"} />
