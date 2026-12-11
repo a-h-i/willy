@@ -517,7 +517,7 @@ export async function fail(
 /** Seconds a released job waits before it is claimable again. */
 export const RELEASE_DELAY_SECONDS = 30;
 
-/** Requeues a held job without using an attempt, claimable again after `RELEASE_DELAY_SECONDS`; a side-effect job instead ends its attempt failed with its outcome unknown. */
+/** Requeues a held job without using an attempt, claimable again after `RELEASE_DELAY_SECONDS`, and runs its failure handler; a side-effect job instead ends its attempt failed with its outcome unknown. */
 export async function release(
   db: DbOrTx,
   id: string,
@@ -550,10 +550,22 @@ export async function release(
         updatedAt: now,
       })
       .where(held)
-      .returning({ id: jobs.id, type: jobs.type });
+      .returning({ id: jobs.id, type: jobs.type, payload: jobs.payload, error: jobs.lastError });
     if (!released) return "lost";
     touchJobs(tx);
     if (released.type === "step") touch(tx, { kind: "pipelines" });
+    const [handled] = await handleFailures(
+      tx,
+      [{ ...released, error: released.error ?? "", failed: false }],
+      now,
+      opts.logger ?? silentLogger,
+    );
+    if (handled?.handlerError !== undefined) {
+      (opts.logger ?? silentLogger).error(
+        { jobId: released.id, err: handled.handlerError },
+        "released job's failure handler failed",
+      );
+    }
     return { id: released.id, type: released.type };
   });
 }
