@@ -103,7 +103,7 @@ const HttpToolFieldsSchema = ToolDeclarationSchema.pick({
     )
     .refine((h) => Object.keys(h).length <= MAX_HEADERS, `at most ${MAX_HEADERS} headers`),
   body: z.string().max(MAX_BODY).check(noNul).nullable(),
-  findingMap: FindingMapSchema,
+  findingMap: z.array(FindingMapSchema.element).max(50),
 });
 
 /** An HTTP tool the app defines: a request template, sent by an opted-in worker, and the findings it maps out of the response. */
@@ -178,6 +178,9 @@ export const HttpToolSchema = HttpToolFieldsSchema.superRefine((tool, ctx) => {
     }
   }
 
+  if (tool.findingMap.length === 0 && !tool.sideEffect) {
+    issue(["findingMap"], "a tool without a side effect maps at least one finding");
+  }
   tool.findingMap.forEach((entry, i) => {
     if (entry.fromPrompt !== undefined) {
       issue(["findingMap", i, "fromPrompt"], "an HTTP tool's response is not a prompt");

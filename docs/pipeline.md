@@ -113,17 +113,17 @@ A `source` node is a `tool` node that finds companies: the same config plus `max
 
 An HTTP tool is a tool the app defines rather than a worker's code: one HTTP request, sent by a worker that opts in, whose response becomes findings. Its definition, stored at `/http-tools` and edited in Settings, Tools ([Settings tools](dashboard.md#settings-tools)), is:
 
-| Field         | Holds                                                                                                                                          |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`        | the tool's name, starting with `http.` (`http.company_lookup`); only HTTP tools use the prefix, and the name is unique                         |
-| `description` | what the tool does, 1 to 2000 characters                                                                                                       |
-| `inputSchema` | the JSON Schema of the call's input, as for any tool; it must compile                                                                          |
-| `sideEffect`  | true when the request acts outside willy (a webhook): its step is a [side effect](#side-effect-steps)                                          |
-| `method`      | `GET`, `POST`, `PUT`, `PATCH` or `DELETE`                                                                                                      |
-| `url`         | an `http` or `https` URL template                                                                                                              |
-| `headers`     | up to 20 header names, each with a value template; `Content-Type` is set by the body                                                           |
-| `body`        | a JSON template sent as `application/json`, or `null` for no body (always `null` on `GET`)                                                     |
-| `findingMap`  | which findings to store, as an [LLM node's](#llm-nodes) map read over `{ request: { url }, response: { status, body } }`, without `fromPrompt` |
+| Field         | Holds                                                                                                                                                                             |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`        | the tool's name, starting with `http.` (`http.company_lookup`); only HTTP tools use the prefix, and the name is unique                                                            |
+| `description` | what the tool does, 1 to 2000 characters                                                                                                                                          |
+| `inputSchema` | the JSON Schema of the call's input, as for any tool; it must compile                                                                                                             |
+| `sideEffect`  | true when the request acts outside willy (a webhook): its step is a [side effect](#side-effect-steps)                                                                             |
+| `method`      | `GET`, `POST`, `PUT`, `PATCH` or `DELETE`                                                                                                                                         |
+| `url`         | an `http` or `https` URL template                                                                                                                                                 |
+| `headers`     | up to 20 header names, each with a value template; `Content-Type` is set by the body                                                                                              |
+| `body`        | a JSON template sent as `application/json`, or `null` for no body (always `null` on `GET`)                                                                                        |
+| `findingMap`  | which findings to store, as an [LLM node's](#llm-nodes) map read over `{ request: { url }, response: { status, body } }`, without `fromPrompt`; empty only for a side-effect tool |
 
 A template is text with `{{input.<field>}}` and `{{secret.<NAME>}}` placeholders and nothing else (no CEL); `<field>` must be a property of `inputSchema` and `<NAME>` is upper case (`A-Z`, digits, `_`). Each placeholder renders as:
 
