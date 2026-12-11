@@ -14,6 +14,7 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 - **Ready**: a lead a person moved to `ready`, or a `new` lead whose best readiness score for an active service is at or above the cutoff; the board lists them best score first, and willy never moves a lead's status.
 - **Transition**: one change of a lead's status, recorded with who made it, when, and for `contacted` and `won` which services.
 - **Live update**: a changed object pushed to open, visible tabs; a tab that is not live refreshes when it regains focus.
+- **Broadcast**: a message a pipeline's `broadcast` node publishes for programs outside willy once its run's work commits, best effort: a consumer that is not connected misses it.
 - **Entry**: something logged on a lead by a team member, optionally with attachments.
 - **Contact**: a person at a company: name, title, roles, email and the URLs where they were found.
 - **Contact role**: the kind of person a draft is for: founder, executive, technical, sales, product, other.

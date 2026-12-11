@@ -234,7 +234,7 @@ function touchJobs(db: DbOrTx): void {
   touch(db, { kind: "queue" });
 }
 
-/** The ended attempts of rows returned with `endedAttempt`, their failure handlers run and their jobs' topics touched. */
+/** The ended attempts of rows returned with `endedAttempt`, their failure handlers run and their jobs' topics touched, the pipelines' too for step jobs. */
 async function endedAttempts(
   tx: Tx,
   rows: EndedRow[],
@@ -242,6 +242,7 @@ async function endedAttempts(
   logger: Logger = silentLogger,
 ): Promise<EndedAttempt[]> {
   if (rows.length > 0) touchJobs(tx);
+  if (rows.some((row) => row.type === "step")) touch(tx, { kind: "pipelines" });
   return handleFailures(tx, rows, now, logger);
 }
 

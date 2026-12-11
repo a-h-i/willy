@@ -24,7 +24,13 @@ import { services, sessions, users } from "../src/db/schema";
 import type { IssueRecorder } from "../src/issues/record";
 import { claimLeases, type Tx } from "../src/jobs/queue";
 import { memoryBus } from "../src/live/publisher";
-import { noRefreshPublisher, setRefreshPublisher } from "../src/live/touch";
+import {
+  type Broadcast,
+  noBroadcastPublisher,
+  noRefreshPublisher,
+  setBroadcastPublisher,
+  setRefreshPublisher,
+} from "../src/live/touch";
 import type { Actor } from "../src/offer/actor";
 import type { ObjectStore } from "../src/storage/store";
 import { openSession } from "../src/workers/sessions";
@@ -71,6 +77,13 @@ export function captureRefresh() {
   const bus = memoryBus();
   setRefreshPublisher(bus);
   return { messages: bus.messages, restore: () => setRefreshPublisher(noRefreshPublisher) };
+}
+
+/** Collects the broadcasts published until `restore`. */
+export function captureBroadcasts() {
+  const messages: Broadcast[] = [];
+  setBroadcastPublisher({ publish: (batch) => void messages.push(...batch) });
+  return { messages, restore: () => setBroadcastPublisher(noBroadcastPublisher) };
 }
 
 /** A debug-level logger and the records written to it. */

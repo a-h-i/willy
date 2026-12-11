@@ -1,8 +1,13 @@
 import type { NatsConnection } from "@nats-io/transport-node";
 import { LIVE } from "@willy/shared";
 import type { Logger } from "@willy/shared/log";
-import { RefreshPublish, recordRefreshPublish } from "../metrics";
-import type { RefreshPublisher, Topic } from "./touch";
+import {
+  BroadcastPublish,
+  RefreshPublish,
+  recordBroadcastPublish,
+  recordRefreshPublish,
+} from "../metrics";
+import type { BroadcastPublisher, RefreshPublisher, Topic } from "./touch";
 
 export interface RefreshMessage {
   subject: string;
@@ -75,6 +80,54 @@ export function natsRefreshPublisher(
       recordRefreshPublish(RefreshPublish.Dropped, messages.length - sent);
     },
     resync,
+  };
+}
+
+/** Publishes broadcasts on `broadcast.<subject>` while `conn` is connected and drops them otherwise. */
+export function natsBroadcastPublisher(conn: NatsConnection, logger: Logger): BroadcastPublisher {
+  let connected = true;
+  void (async () => {
+    for await (const s of conn.status()) {
+      if (s.type === "disconnect") connected = false;
+      else if (s.type === "reconnect") connected = true;
+    }
+  })();
+  return {
+    publish(messages) {
+      if (!connected || conn.isClosed()) {
+        logger.debug({ count: messages.length, reason: "nats disconnected" }, "broadcasts dropped");
+        recordBroadcastPublish(BroadcastPublish.Dropped, messages.length);
+        return;
+      }
+      let sent = 0;
+      let firstError: unknown;
+      for (const m of messages) {
+        try {
+          conn.publish(`broadcast.${m.subject}`, JSON.stringify(m.data));
+          sent++;
+        } catch (err) {
+          firstError ??= err;
+        }
+      }
+      if (firstError !== undefined) {
+        logger.error(
+          { err: firstError, failed: messages.length - sent },
+          "broadcast publish failed",
+        );
+      }
+      recordBroadcastPublish(BroadcastPublish.Sent, sent);
+      recordBroadcastPublish(BroadcastPublish.Dropped, messages.length - sent);
+    },
+  };
+}
+
+/** A publisher with no NATS connection: drops every broadcast, logging and counting them. */
+export function droppingBroadcastPublisher(logger: Logger, reason: string): BroadcastPublisher {
+  return {
+    publish(messages) {
+      logger.debug({ count: messages.length, reason }, "broadcasts dropped");
+      recordBroadcastPublish(BroadcastPublish.Dropped, messages.length);
+    },
   };
 }
 

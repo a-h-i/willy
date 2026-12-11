@@ -9,7 +9,7 @@ import { createDb } from "./db/client";
 import { services, users } from "./db/schema";
 import { seedPipelines } from "./engine/seed";
 import { issueRecorder } from "./issues/record";
-import { startRefreshPublisher } from "./live/nats";
+import { startPublishers } from "./live/nats";
 import { fitSeed, PIPELINE_SEEDS, researchSeed } from "./pipelines/seeds";
 import { startScheduler } from "./scheduler";
 import { serveOptions } from "./serve";
@@ -24,7 +24,7 @@ const logger = createLogger({
   pretty: config.logPretty,
 });
 const db = createDb(config.databaseUrl);
-startRefreshPublisher(config.nats, logger, "willy-api");
+startPublishers(config.nats, logger, "willy-api");
 await migrate(db, { migrationsFolder: join(import.meta.dir, "../drizzle") });
 
 await seedServices(db);
