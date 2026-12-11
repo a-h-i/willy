@@ -1,4 +1,4 @@
-import { type PipelineDoc, pipelineDocSchemaFor } from "@willy/shared/engine";
+import { type PipelineDoc, PipelineNameSchema, pipelineDocSchemaFor } from "@willy/shared/engine";
 import { type ConfigField, configJsonSchema, NODE_TYPES } from "@willy/shared/nodes";
 
 type FreeText = ConfigField & { minLength?: number; pattern?: string };
@@ -30,7 +30,6 @@ export interface Problems {
   count: number;
 }
 
-const NAME_MAX = 100;
 const MISSING = /^Invalid input: expected .+, received undefined$/;
 const NOT_JSON = "This is not valid JSON.";
 
@@ -54,10 +53,8 @@ export function validate(draft: Draft): Problems {
   const problems: Problems = { nodes: new Map(), edges: new Map(), other: [], count: 0 };
   const push = <K>(map: Map<string, K[]>, key: string, value: K) =>
     map.set(key, [...(map.get(key) ?? []), value]);
-  const name = draft.name.trim();
-  if (name === "") problems.other.push("The name is required.");
-  else if (name.length > NAME_MAX)
-    problems.other.push(`The name is at most ${NAME_MAX} characters.`);
+  const named = PipelineNameSchema.safeParse(draft.name);
+  if (!named.success) problems.other.push(...named.error.issues.map((i) => i.message));
   const parsed = schema().safeParse(draft.doc);
   for (const issue of parsed.error?.issues ?? []) {
     const [kind, index, ...rest] = issue.path;
