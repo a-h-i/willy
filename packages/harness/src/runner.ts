@@ -43,6 +43,8 @@ export interface HarnessOptions {
   now?: () => number;
   /** How often the connectors' models are discovered again. */
   rediscoverMs?: number;
+  /** How long an identify waits for the API before it is retried. */
+  identifyTimeoutMs?: number;
 }
 
 const CLAIM_WAIT_SECONDS = 25;
@@ -152,6 +154,7 @@ export async function runHarness(opts: HarnessOptions): Promise<"stopped" | Fata
         sleep,
         now,
         signal: stop.signal,
+        identifyTimeoutMs: opts.identifyTimeoutMs,
         onFatal,
         onGone: () => {
           for (const t of tracked.values()) t.abort.abort();

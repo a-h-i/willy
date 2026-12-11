@@ -120,6 +120,12 @@ const intercept = (
   ((input: FetchArgs[0], init?: FetchArgs[1]) =>
     on(callOf(input, init), input, init) ?? fetch(input, init)) as typeof fetch;
 
+/** A reply that never comes; the request rejects when its signal aborts, as fetch does. */
+const hang = (init?: FetchArgs[1]) =>
+  new Promise<Response>((_resolve, reject) =>
+    init?.signal?.addEventListener("abort", () => reject(init.signal?.reason)),
+  );
+
 /** A fetch that records each call and its JSON body. */
 function recording() {
   const calls: { call: Call | undefined; body: unknown }[] = [];
@@ -442,6 +448,48 @@ describe("harness runtime", () => {
     w.stop();
     await w.done;
     expect(sleeps.slice(0, 2)).toEqual([1000, 2000]);
+  });
+
+  test("an identify that never answers is given up after its timeout and retried, then the harness runs", async () => {
+    await enqueue(db, "ping", { message: "p" });
+    let identifies = 0;
+    const hanging = intercept((call, _input, init) =>
+      call === "identify" && ++identifies === 1 ? hang(init) : undefined,
+    );
+    const sleeps: number[] = [];
+    const w = start({
+      fetch: hanging,
+      identifyTimeoutMs: 50,
+      sleep: async (ms) => void sleeps.push(ms),
+    });
+    await until((js) => js.some((j) => j.status === "done"));
+    w.stop();
+    expect(await w.done).toBe("stopped");
+    expect(identifies).toBe(2);
+    expect(sleeps[0]).toBe(1000);
+  });
+
+  test("an identify whose answer stops halfway is given up after its timeout and retried", async () => {
+    await enqueue(db, "ping", { message: "p" });
+    let identifies = 0;
+    const halfway = intercept((call, _input, init) =>
+      call === "identify" && ++identifies === 1
+        ? Promise.resolve(
+            new Response(
+              new ReadableStream({
+                start: (c) => {
+                  c.enqueue(new TextEncoder().encode("{"));
+                  init?.signal?.addEventListener("abort", () => c.error(init.signal?.reason));
+                },
+              }),
+            ),
+          )
+        : undefined,
+    );
+    const w = start({ fetch: halfway, identifyTimeoutMs: 50, sleep: async () => {} });
+    await until((js) => js.some((j) => j.status === "done"));
+    w.stop();
+    expect(await w.done).toBe("stopped");
   });
 
   test("claim is retried with backoff when the API is down", async () => {
@@ -1857,6 +1905,46 @@ describe("model rediscovery", () => {
     running = running.filter((r) => r !== w);
     await expect(w.done).rejects.toThrow("log sink broke");
     expect((await sessionRows()).map((r) => r.endReason)).toEqual(["closed"]);
+  });
+
+  test("a renew whose identify never answers does not hold the drain's close", async () => {
+    const models = { list: [] as string[] };
+    const started = gate();
+    const release = gate();
+    gates.push(release.open);
+    let goneOnce = true;
+    let identifies = 0;
+    watch(
+      {
+        connectors: [listing(models)],
+        rediscoverMs: 100,
+        identifyTimeoutMs: 200,
+        tools: [
+          tool("t", async () => {
+            started.open();
+            await release.opened;
+            return NO_FINDINGS;
+          }),
+        ],
+      },
+      (call, _input, init) => {
+        if (call === "complete" && goneOnce) {
+          goneOnce = false;
+          return Promise.resolve(Response.json({ error: "unknown_session" }, { status: 410 }));
+        }
+        if (call === "identify" && ++identifies === 2) return hang(init);
+        return undefined;
+      },
+    );
+    await enqueueStep("t");
+    await started.opened;
+    models.list = ["m"];
+    await Bun.sleep(300);
+    release.open();
+    await waitFor(async () => (await sessionRows()).length === 2, 3000);
+    const rows = await sessionRows();
+    expect(rows[0]?.capabilities).not.toContain("llm:ollama:m:latest");
+    expect(rows[1]?.capabilities).toContain("llm:ollama:m:latest");
   });
 
   test("a session renewed while the drain closes its session is closed as well", async () => {
