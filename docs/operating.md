@@ -65,7 +65,7 @@ The worker reads these environment variables. Run it from the same version as th
 ### Worker sessions
 
 - A worker token only authenticates. Each worker process opens its own session, and several processes can share one token.
-- A session lives about two minutes past its last heartbeat. A clean stop gives running jobs 30 seconds to finish, then aborts the rest: a job that still returns its result reports it, the others go back to the queue without using an attempt, and the session closes; if a process dies, its jobs return to the queue with an attempt used.
+- A session lives about two minutes past its last heartbeat. A clean stop gives running jobs 30 seconds to finish, then aborts the rest: a job that still returns its result reports it, the others go back to the queue without using an attempt, and the session closes; if a process dies, its jobs return to the queue with an attempt used. A [side-effect step](pipeline.md#side-effect-steps) never returns to the queue: it fails with its outcome unknown.
 - System lists only live sessions. Revoking a token ends its sessions at once.
 - A worker lists its providers' models when it starts and again every minute. When the models it offers change, it stops claiming, lets running jobs finish and report, closes the session and opens a new one with the new models. A provider it cannot reach keeps the models it had for up to three listings in a row; after that its models are no longer offered until it answers again.
 - A step reads `waiting` only when no live session declares what it needs. A worker that pauses a tool or a model after a quota or rate-limit answer still declares it, so a step that needs it reads `queued`, as offered, until the pause ends, though no worker takes it meanwhile.

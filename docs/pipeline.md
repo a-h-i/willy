@@ -108,6 +108,15 @@ CEL ints and uints reach the tool as JSON numbers; a value JSON cannot hold (byt
 
 A `source` node is a `tool` node that finds companies: the same config plus `maxNew`, 1 to 1000, 200 when left out. It emits, and its result's entities go through [admission](#admission). It usually follows a `click` or `cron` trigger in a run without a company.
 
+### Side-effect steps
+
+A tool a worker declares `sideEffect` acts outside willy (it sends a message or calls a webhook), so willy never runs its step twice. A step is a side effect when the session that claims it declares one of its tools so; each session's own declaration counts, so two workers under one token may differ. A side-effect step is never retried: a failed attempt fails the step and stops the run at its node with the error. When willy cannot tell whether the action happened, the step fails with its outcome unknown and the run stops with that reason:
+
+- `outcome unknown: lease expired`: the worker stopped heartbeating while it held the step.
+- `outcome unknown: released (<reason>)`: the worker gave the step back, for example while stopping (`worker stopping`) or on a used-up quota.
+
+The outcome also reads unknown for a step that never ran: a worker that releases a job it is not running, or a claim whose response never reached the worker, ends the step the same way. Check the outside system before starting the run again. A person's stop does not abort an action already running: the worker finishes it, and its result is ignored.
+
 ### LLM nodes
 
 An `llm` node (in port `in`, out port `out`) queues a job that asks a model a question: `{ connectors, system, prompt, outputSchema, findingMap }`. `connectors` lists 1 to 10 models (`llm:<provider>:<model>`, optionally ending in `:search`), and the job goes to a worker offering any of them; a run whose models no live worker offers reads `waiting`, with the list as its reason. `system` (at most 20000 characters) and `prompt` (1 to 50000) are templates, `outputSchema` is the JSON Schema the answer must fit and `findingMap` says which findings to store from it: per entry a finding `kind`, JSON Pointers to its `value`, `url` and optional `quote` in the answer, and an optional `each` pointing at an array, which stores one finding per item with the pointers read inside the item. `system` and `prompt` together may render to at most 400000 characters; a longer rendering stops the run at the node. An entry with `fromPrompt: true` keeps only the items whose `url`, and `quote` when mapped, appear in the text the model was given.
