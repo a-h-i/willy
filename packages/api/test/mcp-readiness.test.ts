@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import type { LeadStatus } from "@willy/shared";
+import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
-import { companies, evidence, leads, readiness } from "../src/db/schema";
+import { companies, evidence, leads, readiness, services } from "../src/db/schema";
 import { createMcpToken } from "../src/users/mcp-tokens";
 import { testApp } from "./helpers";
 import { callTool } from "./mcp-helpers";
@@ -121,7 +122,11 @@ describe("get_full fits and research", () => {
     return row?.id as string;
   };
 
-  test("fits carry the score, the reason and each rationale's cited sources; research carries the brief", async () => {
+  test("fits carry the score, the reason, each rationale's cited sources and a rating per target signal named by its text; research carries the brief", async () => {
+    await db
+      .update(services)
+      .set({ targetSignals: ["Runs Kubernetes", "Hiring SREs"] })
+      .where(eq(services.slug, "audit"));
     const id = await lead("acme.example");
     const team = await finding(id, "wikidata.team_size", { count: 40 });
     const post = await finding(id, "posts.item", { title: "Hiring" }, true);
@@ -148,7 +153,10 @@ describe("get_full fits and research", () => {
           url: "https://acme.example",
           rationale: [{ text: "A team of 40", citations: [ref(team), ref(post)] }],
           disqualifiers: [],
-          ratings: { t1: { evidence: "strong", citations: [ref(team)] } },
+          ratings: {
+            t1: { evidence: "strong", citations: [ref(team)] },
+            t2: { evidence: "none", citations: [] },
+          },
         },
         citations: [
           { ref: ref(team), evidenceId: team },
@@ -166,7 +174,7 @@ describe("get_full fits and research", () => {
         score: number;
         disqualified: boolean;
         reasons: string[];
-        ratings: Record<string, { evidence: string; sources: { kind: string }[] }>;
+        ratings: { target: string; evidence: string; sources: { kind: string }[] }[];
         rationale: { text: string; sources: Record<string, unknown>[] }[];
       }[];
       research: { markdown: string; sources: unknown[] } | null;
@@ -198,8 +206,12 @@ describe("get_full fits and research", () => {
         ],
       },
     ]);
-    expect(audit?.ratings.t1?.evidence).toBe("strong");
-    expect(audit?.ratings.t1?.sources.map((s) => s.kind)).toEqual(["wikidata.team_size"]);
+    expect(audit?.ratings.map((r) => [r.target, r.evidence, r.sources.map((s) => s.kind)])).toEqual(
+      [
+        ["Runs Kubernetes", "strong", ["wikidata.team_size"]],
+        ["Hiring SREs", "none", []],
+      ],
+    );
     expect(body.research).toMatchObject(brief);
   });
 
