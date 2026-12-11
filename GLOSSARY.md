@@ -45,6 +45,7 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 - **Cutoff**: the score a new lead needs to be Ready; a filter of the Ready board, its export and the assistant's `get_ready_leads` (default 50).
 - **Lead score**: the number the Ready board orders by: a lead's best readiness score over its active services, not counting disqualified ones; a lead with none sorts last.
 - **Flow**: the steps that collect one kind of evidence about a company (facts, posts) and the merge that turns their results into signals.
+- **Intake**: the pipeline node that picks existing companies by a filter (findings, age, last emission, a condition) and emits them to the pipelines subscribed to it; Research refresh and Refit use it.
 - **Run**: one round of a company's flows; a new one starts when the last is over 90 days old, and its findings replace the previous run's.
 - **Prospect refresh**: the command (`bun run prospects:refresh`) that queues chosen flows again for the best prospects, below new companies' work: signals, a new facts run, fresh fits (with `--version <v>`, only those made with another prompt version; the old fit stays current until the new one replaces it), a first run for companies enriched before runs existed, and contacts from leader facts.
 - **Fact**: team size, headquarters or founding year of a company, stored as a signal with its source.

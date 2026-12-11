@@ -72,7 +72,7 @@ The worker reads these environment variables. Run it from the same version as th
 
 ### Scheduler
 
-Every 30 seconds one API instance (the others skip while it holds the lock) returns expired leases to the queue, ends expired worker sessions and starts the runs of due pipeline schedules (`cron` triggers). A schedule whose run cannot start is recorded on System as a `scheduler` issue, and the other schedules still fire.
+Every 30 seconds one API instance (the others skip while it holds the lock) returns expired leases to the queue, ends expired worker sessions and starts the runs of due pipeline schedules (`cron` triggers). A schedule whose run cannot start is recorded on System as a `scheduler` issue, and the other schedules still fire. A schedule runs in the tick that starts it, so an `intake` that reads many candidates (a `condition` scans up to 1 000) delays the rest of that tick, including lease expiry, until it finishes.
 
 ## Accounts
 
