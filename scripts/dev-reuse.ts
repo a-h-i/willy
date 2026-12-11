@@ -49,13 +49,17 @@ export async function decideService(service: string, root: string, run: Runner):
   const keys = SERVICE_KEYS[service] ?? [];
   if (keys.every((key) => ours[key] && ours[key] === theirs[key])) return { action: "reuse", from };
   throw new Error(
-    `${service} is running from ${from} and this checkout's .env.local has other ${service} keys: copy the ${keys.join(", ")} lines from ${from}/.env.local into ${trimSlash(root)}/.env.local, or stop it from that checkout with docker compose --profile ${service} stop`,
+    `${service} is running from ${from} and this checkout's .env.local has other ${service} keys: copy the ${keys.join(", ")} lines from ${from}/.env.local into ${trimSlash(root)}/.env.local, or stop it from that checkout with docker compose --profile ${service} stop ${service}`,
   );
 }
 
 export async function dockerRunner(cmd: string[], cwd: string): Promise<string> {
   const proc = Bun.spawn(cmd, { cwd, stdout: "pipe", stderr: "pipe" });
-  const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
-  if (code !== 0) throw new Error(`${cmd.slice(0, 3).join(" ")} failed`);
+  const [out, err, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  if (code !== 0) throw new Error(`${cmd.slice(0, 3).join(" ")} failed: ${err.trim()}`);
   return out;
 }

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { decideService, type Runner } from "../../../scripts/dev-reuse";
+import { decideService, dockerRunner, type Runner } from "../../../scripts/dev-reuse";
 
 let base: string;
 let here: string;
@@ -80,5 +80,20 @@ describe("dev reuses running compose services", () => {
     const { run, calls } = fakeDocker("abc\n", here);
     await decideService("storage", `${here}/`, run);
     expect(calls.map((c) => c.includes("up"))).toEqual([false, false]);
+  });
+
+  test("the refusal's stop advice names only the refused service", async () => {
+    write(here, "WILLY_S3_BUCKET=mine\n");
+    write(other, "WILLY_S3_BUCKET=theirs\n");
+    const { run } = fakeDocker("abc\n", other);
+    await expect(decideService("storage", `${here}/`, run)).rejects.toThrow(
+      "docker compose --profile storage stop storage",
+    );
+  });
+
+  test("a failed docker command reports what it printed on stderr", async () => {
+    await expect(dockerRunner(["cat", "/willy-missing-file"], here)).rejects.toThrow(
+      "No such file or directory",
+    );
   });
 });
