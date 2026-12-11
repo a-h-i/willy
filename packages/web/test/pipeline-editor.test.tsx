@@ -247,6 +247,23 @@ describe("the editor's canvas and palette", () => {
     await waitFor(() => expect(within(canvas).getByText("tool-1")).toBeTruthy());
   });
 
+  test("says when no worker has offered a tool or a model yet", async () => {
+    const fake = fakeEditor();
+    fake.workers.capabilities.$get = mock(async () => reply(200, []));
+    renderEditor(fake, NEW);
+    const palette = await screen.findByRole("navigation", { name: "Palette" });
+    expect(await within(palette).findByText("No worker has offered a tool yet.")).toBeTruthy();
+    expect(within(palette).getByText("No worker has offered a model yet.")).toBeTruthy();
+  });
+
+  test("says when what workers offer cannot load", async () => {
+    const fake = fakeEditor();
+    fake.workers.capabilities.$get = mock(async () => reply(500, { error: "internal" }));
+    renderEditor(fake, NEW);
+    const palette = await screen.findByRole("navigation", { name: "Palette" });
+    expect(await within(palette).findByText("Could not load what workers offer.")).toBeTruthy();
+  });
+
   test("opens a saved pipeline with its nodes, and Delete removes the selected node", async () => {
     renderEditor(fakeEditor(), EDIT);
     const canvas = await screen.findByRole("region", { name: "Pipeline canvas" });

@@ -158,7 +158,7 @@ function EditorBody({ pipeline }: { pipeline?: PipelineDetail }) {
         </p>
       )}
       <div className="flex flex-wrap items-start gap-5">
-        <PalettePanel offers={offers.data ?? []} onAdd={add} />
+        <PalettePanel offers={offers.isError ? null : offers.data} onAdd={add} />
         <div className="flex min-w-[320px] flex-1 flex-col gap-3">
           <NotFitted doc={edit.draft.doc} onAdd={addFit} />
           <EditorCanvas
