@@ -600,6 +600,41 @@ describe("what the editor review found", () => {
     expect(fake.put).not.toHaveBeenCalled();
   });
 
+  test("invalid JSON stays a problem, with its text, after another node is selected", async () => {
+    const doc: PipelineDoc = {
+      nodes: [
+        { id: "click", type: "click", config: {}, position: { x: 0, y: 0 } },
+        {
+          id: "readiness",
+          type: "readiness",
+          config: { services: "all" },
+          position: { x: 240, y: 0 },
+        },
+      ],
+      edges: [wire("click", "readiness")],
+    };
+    const fake = fakeEditor({ detail: stored({ doc }) });
+    renderEditor(fake, EDIT);
+    const user = userEvent.setup();
+    await user.click(await cardOf("Readiness readiness"));
+    const services = within(await panelOf("readiness")).getByLabelText("Services");
+    await user.clear(services);
+    await user.type(services, "{{not json");
+    await user.tab();
+    await user.click(await cardOf("Click click"));
+    await panelOf("click");
+    await user.click(screen.getByRole("button", { name: "Save version 5" }));
+
+    const list = await problemsList();
+    expect(within(list).getByText("readiness.services")).toBeTruthy();
+    expect(fake.put).not.toHaveBeenCalled();
+    await user.click(await cardOf("Readiness readiness"));
+    const again = within(await panelOf("readiness")).getByLabelText(
+      "Services",
+    ) as HTMLTextAreaElement;
+    expect(again.value).toBe("{not json");
+  });
+
   test("an empty required field reads Required", async () => {
     renderEditor(fakeEditor(), NEW);
     const user = userEvent.setup();

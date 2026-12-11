@@ -81,12 +81,12 @@ function counted(problems: Problems): Problems {
 /** `problems` plus a problem on each node field whose JSON text the person has not made parse; keys are `<node id>\0<field>`. */
 function withUnparsed(
   problems: Problems,
-  unparsed: ReadonlySet<string>,
+  unparsed: ReadonlyMap<string, string>,
   doc: PipelineDoc,
 ): Problems {
   const ids = new Set(doc.nodes.map((n) => n.id));
   const nodes = new Map(problems.nodes);
-  for (const key of unparsed) {
+  for (const key of unparsed.keys()) {
     const [id = "", field = ""] = key.split("\0");
     if (ids.has(id)) nodes.set(id, [...(nodes.get(id) ?? []), { field, message: NOT_JSON }]);
   }
@@ -171,7 +171,7 @@ export function useDraft(initial: Draft) {
   ]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a move changes no issue, so only the draft without positions revalidates
   const checked = useMemo(() => validate(draft), [withoutPositions]);
-  const [unparsed, setUnparsed] = useState<ReadonlySet<string>>(new Set());
+  const [unparsed, setUnparsed] = useState<ReadonlyMap<string, string>>(new Map());
   const problems = useMemo(
     () => withUnparsed(checked, unparsed, draft.doc),
     [checked, unparsed, draft.doc],
@@ -181,14 +181,16 @@ export function useDraft(initial: Draft) {
     problems,
     unsaved,
     markSaved,
-    /** Records whether a node field's JSON text parses; an unparsed field is a problem. */
-    markUnparsed: (nodeId: string, field: string, bad: boolean) =>
+    /** The JSON text of a node field that does not parse, kept until it parses or the node goes. */
+    unparsedText: (nodeId: string, field: string) => unparsed.get(`${nodeId}\0${field}`),
+    /** Records a node field's JSON text that does not parse, or null once it does; an unparsed field is a problem. */
+    markUnparsed: (nodeId: string, field: string, text: string | null) =>
       setUnparsed((current) => {
         const key = `${nodeId}\0${field}`;
-        if (current.has(key) === bad) return current;
-        const next = new Set(current);
-        if (bad) next.add(key);
-        else next.delete(key);
+        if (current.get(key) === (text ?? undefined)) return current;
+        const next = new Map(current);
+        if (text === null) next.delete(key);
+        else next.set(key, text);
         return next;
       }),
     setName: (name: string) => dispatch({ kind: "name", name }),
@@ -208,7 +210,13 @@ export function useDraft(initial: Draft) {
       return id;
     },
     moveNode: (id: string, position: Position) => dispatch({ kind: "move", id, position }),
-    removeNode: (id: string) => dispatch({ kind: "remove", id }),
+    removeNode: (id: string) => {
+      setUnparsed((current) => {
+        const kept = [...current].filter(([key]) => !key.startsWith(`${id}\0`));
+        return kept.length === current.size ? current : new Map(kept);
+      });
+      dispatch({ kind: "remove", id });
+    },
     connect: (edge: Edge) => dispatch({ kind: "connect", edge }),
     disconnect: (edge: Edge) => dispatch({ kind: "disconnect", edge }),
     setConfig: (id: string, config: unknown) => dispatch({ kind: "config", id, config }),
