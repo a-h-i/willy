@@ -135,7 +135,7 @@ function EditorBody({ pipeline }: { pipeline?: PipelineDetail }) {
       {saver.newer !== null && pipeline && (
         <div
           role="alert"
-          className="flex flex-wrap items-center gap-3 rounded-md bg-raised p-4 shadow-raised"
+          className="nokey flex flex-wrap items-center gap-3 rounded-md bg-raised p-4 shadow-raised"
         >
           <span>{`Version ${saver.newer} was saved since you started.`}</span>
           <Link

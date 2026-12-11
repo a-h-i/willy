@@ -247,6 +247,36 @@ describe("the editor's canvas and palette", () => {
     await waitFor(() => expect(within(canvas).getByText("tool-1")).toBeTruthy());
   });
 
+  test("Backspace removes the selected node, and neither key does from the Not fitted line", async () => {
+    const fitted: PipelineDoc = {
+      nodes: [
+        ...STORED.nodes,
+        {
+          id: "fit-cloud",
+          type: "fit",
+          config: { service: "cloud", connectors: ["llm:ollama:qwen3:32b"] },
+          position: { x: 480, y: 0 },
+        },
+      ],
+      edges: STORED.edges,
+    };
+    renderEditor(fakeEditor({ detail: stored({ doc: fitted }) }), EDIT);
+    const canvas = await screen.findByRole("region", { name: "Pipeline canvas" });
+    await waitFor(() => expect(within(canvas).getByText("output")).toBeTruthy());
+    const user = userEvent.setup();
+
+    await user.click(within(canvas).getByLabelText("Output output"));
+    const addFit = await screen.findByRole("button", { name: /Add fit node for AI assistants/ });
+    addFit.focus();
+    await user.keyboard("{Delete}");
+    await user.keyboard("{Backspace}");
+    expect(within(canvas).getByText("output")).toBeTruthy();
+
+    await user.click(within(canvas).getByLabelText("Output output"));
+    await user.keyboard("{Backspace}");
+    await waitFor(() => expect(within(canvas).queryByText("output")?.textContent).toBeUndefined());
+  });
+
   test("says when no worker has offered a tool or a model yet", async () => {
     const fake = fakeEditor();
     fake.workers.capabilities.$get = mock(async () => reply(200, []));

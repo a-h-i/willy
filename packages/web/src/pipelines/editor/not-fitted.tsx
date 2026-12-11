@@ -43,7 +43,7 @@ export function NotFitted({ doc, onAdd }: { doc: PipelineDoc; onAdd: (slug: stri
   const missing = (services.data ?? []).filter((s) => s.active && !fitted.has(s.slug));
   if (missing.length === 0) return null;
   return (
-    <div className="flex flex-wrap items-center gap-3 rounded-md bg-accent-soft px-4 py-2.5 text-body">
+    <div className="nokey flex flex-wrap items-center gap-3 rounded-md bg-accent-soft px-4 py-2.5 text-body">
       <span>
         Not fitted: <strong>{missing.map((s) => s.name).join(", ")}</strong>
       </span>
