@@ -2,7 +2,7 @@ import * as Collapsible from "@radix-ui/react-collapsible";
 import type { ReactNode } from "react";
 import { Button } from "./button";
 
-/** A raised row in a list well: name, facts, chips and actions that wrap, and an in-place form when open. */
+/** A raised row in a list well: name, facts, chips and actions that wrap, and an in-place form when open; `label` names the toggle when `name` is not text. */
 export function RowCard({
   name,
   facts,
@@ -12,6 +12,7 @@ export function RowCard({
   onOpenChange,
   toggleLabel = "Edit",
   openLabel = "Close",
+  label,
   children,
 }: {
   name: ReactNode;
@@ -22,6 +23,7 @@ export function RowCard({
   onOpenChange?: (open: boolean) => void;
   toggleLabel?: string;
   openLabel?: string;
+  label?: string;
   children?: ReactNode;
 }) {
   return (
@@ -53,8 +55,8 @@ export function RowCard({
                     size="sm"
                     data-row-toggle=""
                     aria-label={
-                      typeof name === "string"
-                        ? `${open ? openLabel : toggleLabel} ${name}`
+                      typeof name === "string" || label
+                        ? `${open ? openLabel : toggleLabel} ${label ?? name}`
                         : undefined
                     }
                   >

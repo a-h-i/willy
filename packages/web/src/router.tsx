@@ -14,6 +14,7 @@ import { useAuth } from "./auth/use-auth";
 import { parseInsightsSearch } from "./insights/search";
 import { StatusChangeProvider } from "./leads/status-change";
 import { LiveProvider } from "./live/provider";
+import { parsePipelineSearch } from "./pipelines/search";
 import { LeadsScreen, parseLeadsSearch } from "./routes/leads";
 import { parseSection, type SettingsSection } from "./routes/settings-sections";
 import { buttonClass } from "./ui/button";
@@ -24,6 +25,7 @@ import { TooltipProvider } from "./ui/tooltip";
 
 function railPage(pathname: string): RailPage | undefined {
   if (pathname === "/" || pathname.startsWith("/leads/")) return "leads";
+  if (pathname === "/pipelines" || pathname.startsWith("/pipelines/")) return "pipelines";
   if (pathname === "/offer") return "offer";
   if (pathname === "/system") return "system";
   if (pathname === "/insights") return "insights";
@@ -88,6 +90,17 @@ const leadRoute = createRoute({
   path: "/leads/$id",
   component: lazyRouteComponent(() => import("./routes/lead"), "LeadScreen"),
 });
+const pipelinesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/pipelines",
+  component: lazyRouteComponent(() => import("./routes/pipelines"), "PipelinesScreen"),
+});
+const pipelineRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/pipelines/$id",
+  validateSearch: parsePipelineSearch,
+  component: lazyRouteComponent(() => import("./routes/pipelines"), "PipelineScreen"),
+});
 const offerRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/offer",
@@ -121,6 +134,8 @@ const settingsRoute = createRoute({
 export const routeTree = rootRoute.addChildren([
   leadsRoute,
   leadRoute,
+  pipelinesRoute,
+  pipelineRoute,
   offerRoute,
   systemRoute,
   insightsRoute,

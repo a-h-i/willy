@@ -1,15 +1,21 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import {
+  CountsQuerySchema,
   EntityParamsSchema,
   type JsonValue,
   JsonValueSchema,
-  NodeCountSchema,
+  PipelineCountsSchema,
   type PipelineDoc,
-  PipelineSummarySchema,
+  PipelineListItemSchema,
+  PipelineRunsPageSchema,
+  PipelineRunsQuerySchema,
   pipelineDocSchemaFor,
+  RunDetailNodeSchema,
+  RunEvidenceSchema,
   RunViewSchema,
   EntityViewSchema as SharedEntityViewSchema,
   PipelineDetailSchema as SharedPipelineDetailSchema,
+  RunDetailSchema as SharedRunDetailSchema,
   SavePipelineRequestSchema as SharedSavePipelineRequestSchema,
   UserFindingRequestSchema as SharedUserFindingRequestSchema,
   StartedRunSchema,
@@ -23,16 +29,10 @@ import type { Db } from "../db/client";
 import { companies } from "../db/schema";
 import { ErrorSchema, invalidRequestResponse, newRouter, type SessionEnv } from "../http";
 import { addUserFinding, setFlag } from "./evidence";
-import {
-  createPipeline,
-  listPipelines,
-  pipelineCounts,
-  readPipeline,
-  savePipeline,
-} from "./pipelines";
+import { createPipeline, listPipelines, readPipeline, savePipeline } from "./pipelines";
 import { nodeTypes } from "./registry";
-import { startRun } from "./run";
-import { entityRuns } from "./timeline";
+import { startRun, stopByPerson } from "./run";
+import { entityRuns, pipelineCounts, pipelineRuns, runDetail } from "./run-views";
 import { currentView } from "./view";
 
 // The graph's JSON config is recursive, which the OpenAPI generator cannot walk; it is documented as an object.
@@ -62,6 +62,14 @@ const EntityViewSchema = SharedEntityViewSchema.extend({
   findings: z.record(z.string(), ViewFindingSchema.extend({ value: z.unknown() })),
 });
 
+const RunDetailSchema = SharedRunDetailSchema.extend({
+  nodes: z.array(
+    RunDetailNodeSchema.extend({
+      evidence: z.array(RunEvidenceSchema.extend({ value: z.unknown() })),
+    }),
+  ),
+});
+
 const IdParamsSchema = z.object({ id: z.uuid() });
 const json = <T extends z.ZodType>(description: string, schema: T) => ({
   description,
@@ -76,7 +84,7 @@ const notFound = json("Not found", ErrorSchema);
 const listPipelinesRoute = createRoute({
   method: "get",
   path: "/pipelines",
-  responses: { 200: json("Pipelines with their latest version", z.array(PipelineSummarySchema)) },
+  responses: { 200: json("Pipelines with their latest version", z.array(PipelineListItemSchema)) },
 });
 
 const createPipelineRoute = createRoute({
@@ -129,11 +137,45 @@ const startRunRoute = createRoute({
 const countsRoute = createRoute({
   method: "get",
   path: "/pipelines/{id}/counts",
-  request: { params: IdParamsSchema },
+  request: { params: IdParamsSchema, query: CountsQuerySchema },
   responses: {
-    200: json("Run counts per version, node and stored state", z.array(NodeCountSchema)),
+    200: json("The version's nodes in flow order with their run counts", PipelineCountsSchema),
     400: invalidRequestResponse,
     404: notFound,
+  },
+});
+
+const pipelineRunsRoute = createRoute({
+  method: "get",
+  path: "/pipelines/{id}/runs",
+  request: { params: IdParamsSchema, query: PipelineRunsQuerySchema },
+  responses: {
+    200: json("A page of the pipeline's runs, newest first", PipelineRunsPageSchema),
+    400: invalidRequestResponse,
+    404: notFound,
+  },
+});
+
+const runRoute = createRoute({
+  method: "get",
+  path: "/runs/{id}",
+  request: { params: IdParamsSchema },
+  responses: {
+    200: json("The run with its nodes' results in flow order", RunDetailSchema),
+    400: invalidRequestResponse,
+    404: notFound,
+  },
+});
+
+const stopRunRoute = createRoute({
+  method: "post",
+  path: "/runs/{id}/stop",
+  request: { params: IdParamsSchema },
+  responses: {
+    204: { description: "Stopped: its queued jobs cancelled and its open nodes closed" },
+    400: invalidRequestResponse,
+    404: notFound,
+    409: json("The run is not running (not_running)", ErrorSchema),
   },
 });
 
@@ -187,7 +229,7 @@ const companyExists = async (db: Db, id: string) =>
 export function engineRoutes(db: Db, now: () => Date = () => new Date()) {
   const router = newRouter<SessionEnv>();
   return router
-    .openapi(listPipelinesRoute, async (c) => c.json(await listPipelines(db), 200))
+    .openapi(listPipelinesRoute, async (c) => c.json(await listPipelines(db, now()), 200))
 
     .openapi(createPipelineRoute, async (c) => {
       const input = c.req.valid("json");
@@ -247,9 +289,36 @@ export function engineRoutes(db: Db, now: () => Date = () => new Date()) {
     })
 
     .openapi(countsRoute, async (c) => {
-      const counts = await pipelineCounts(db, c.req.valid("param").id);
+      const counts = await pipelineCounts(
+        db,
+        c.req.valid("param").id,
+        c.req.valid("query").version,
+        now(),
+      );
       if (!counts) return c.json({ error: "not_found" }, 404);
       return c.json(counts, 200);
+    })
+
+    .openapi(pipelineRunsRoute, async (c) => {
+      const page = await pipelineRuns(db, c.req.valid("param").id, c.req.valid("query"), now());
+      if (!page) return c.json({ error: "not_found" }, 404);
+      return c.json(page, 200);
+    })
+
+    .openapi(runRoute, async (c) => {
+      const run = await runDetail(db, c.req.valid("param").id, now());
+      if (!run) return c.json({ error: "not_found" }, 404);
+      return c.json(run, 200);
+    })
+
+    .openapi(stopRunRoute, async (c) => {
+      const { id: runId } = c.req.valid("param");
+      const userId = c.var.user.id;
+      const outcome = await db.transaction((tx) => stopByPerson(tx, runId, { now: now() }));
+      if (outcome === "not_found") return c.json({ error: "not_found" }, 404);
+      if (outcome === "not_running") return c.json({ error: "not_running" }, 409);
+      c.var.log.info({ runId, userId }, "run stopped by a person");
+      return c.body(null, 204);
     })
 
     .openapi(timelineRoute, async (c) => {
