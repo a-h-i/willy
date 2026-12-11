@@ -31,3 +31,36 @@ export const FitValueSchema = z.object({
   score: z.number().int().min(0).max(100).optional(),
 });
 export type FitValue = z.infer<typeof FitValueSchema>;
+
+export const RuleEffectSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("points"), points: z.number().int().min(1).max(100) }),
+  z.object({ kind: z.literal("disqualify") }),
+]);
+export type RuleEffect = z.infer<typeof RuleEffectSchema>;
+
+/** A matched rule that holds for a service: its node, label and effect. */
+export const RuleHitSchema = z.object({
+  nodeId: z.string(),
+  label: z.string(),
+  effect: RuleEffectSchema,
+});
+export type RuleHit = z.infer<typeof RuleHitSchema>;
+
+/** How much the fit and the rule points weigh in a score. */
+export const RankWeightsSchema = z.object({
+  fit: z.number().min(0).max(1),
+  rules: z.number().min(0).max(1),
+});
+export type RankWeights = z.infer<typeof RankWeightsSchema>;
+
+/** What a readiness row keeps beside its score: the pipeline version that wrote it, the parts of the score, the fit it copied and the fit's refs resolved to evidence ids. */
+export const ReadinessDetailSchema = z.object({
+  pipeline: z.object({ id: z.uuid(), name: z.string(), version: z.number().int() }),
+  weights: RankWeightsSchema,
+  fitScore: z.number().int().nullable(),
+  rulePoints: z.number().int(),
+  hits: z.array(RuleHitSchema),
+  fit: FitValueSchema.nullable(),
+  citations: z.array(z.object({ ref: z.string(), evidenceId: z.uuid().nullable() })),
+});
+export type ReadinessDetail = z.infer<typeof ReadinessDetailSchema>;

@@ -1,0 +1,354 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import type { EntityRef, JsonValue } from "@willy/shared/engine";
+import { asc, eq } from "drizzle-orm";
+import type { Db } from "../src/db/client";
+import { readiness, runNodes, runs, services } from "../src/db/schema";
+import { startRun } from "../src/engine";
+import { latestReadiness } from "../src/leads/readiness";
+import { createWorkerToken } from "../src/workers/tokens";
+import { insertCompany } from "./engine-fixtures";
+import { captureRefresh, testApp, workerApi } from "./helpers";
+
+type App = Awaited<ReturnType<typeof testApp>>["app"];
+type Node = { id: string; type: string; config: JsonValue };
+
+const NOW = new Date("2026-12-01T10:00:00.000Z");
+const MODEL = "llm:ollama:qwen3:32b";
+const SITE = "https://acme.example";
+
+let app: App;
+let db: Db;
+let userId: string;
+let company: EntityRef;
+let api: ReturnType<typeof workerApi>;
+let team: string;
+let refresh: ReturnType<typeof captureRefresh> | undefined;
+let clock: Date;
+const serviceIds: Record<string, string> = {};
+
+const send = (method: string, path: string, body?: unknown) =>
+  app.request(path, {
+    method,
+    headers: { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+
+const ref = (evidenceId: string) => evidenceId.replaceAll("-", "").slice(0, 12);
+
+beforeEach(async () => {
+  let user: { id: string };
+  clock = NOW;
+  ({ app, db, user } = await testApp({ now: () => clock }));
+  userId = user.id;
+  company = await insertCompany(db);
+  api = workerApi(app, (await createWorkerToken(db, "w")).token, { capabilities: [MODEL] });
+  const rows = await db
+    .insert(services)
+    .values([
+      {
+        slug: "audit",
+        name: "Cloud audit",
+        pitch: "We audit cloud bills",
+        targetSignals: ["Runs Kubernetes", "Hiring SREs"],
+        active: true,
+      },
+      { slug: "advice", name: "Advice", pitch: "We advise", active: true },
+      { slug: "paused", name: "Paused", pitch: "Not offered now", active: false },
+    ])
+    .returning({ id: services.id, slug: services.slug });
+  for (const row of rows) serviceIds[row.slug] = row.id;
+  const res = await send("POST", `/entities/company/${company.id}/evidence`, {
+    kind: "wikidata.team_size",
+    value: { count: 40 },
+    source: { url: `${SITE}/about` },
+  });
+  team = ((await res.json()) as { evidenceId: string }).evidenceId;
+});
+
+afterEach(() => refresh?.restore());
+
+const points = (id: string, n: number, service?: string): Node => ({
+  id,
+  type: "rule",
+  config: {
+    label: id,
+    condition: "true",
+    effect: { kind: "points", points: n },
+    ...(service ? { service } : {}),
+  },
+});
+const disqualify = (id: string, service?: string): Node => ({
+  id,
+  type: "rule",
+  config: {
+    label: id,
+    condition: "true",
+    effect: { kind: "disqualify" },
+    ...(service ? { service } : {}),
+  },
+});
+const fit = (service: string): Node => ({
+  id: `fit_${service}`,
+  type: "fit",
+  config: { service, connectors: [MODEL] },
+});
+const rank = (id = "rank", weights?: JsonValue): Node => ({
+  id,
+  type: "rank",
+  config: weights === undefined ? {} : { weights },
+});
+const ready = (selected: JsonValue = "all"): Node => ({
+  id: "ready",
+  type: "readiness",
+  config: { services: selected },
+});
+
+/** A chain of the nodes, each into the next. */
+const doc = (nodes: Node[]) => ({
+  nodes,
+  edges: nodes.slice(1).map((n, i) => ({
+    from: { node: nodes[i]?.id ?? "", port: "out" },
+    to: { node: n.id, port: "in" },
+  })),
+});
+
+async function create(nodes: Node[]): Promise<string> {
+  const res = await send("POST", "/pipelines", { name: "Fit and readiness", doc: doc(nodes) });
+  expect(res.status).toBe(201);
+  return ((await res.json()) as { id: string }).id;
+}
+
+const fitValue = (service: string, extra: Record<string, JsonValue>) => ({
+  service,
+  url: SITE,
+  rationale: [{ text: "A team of 40", citations: [ref(team)] }],
+  disqualifiers: [],
+  ...extra,
+});
+
+/** Runs the pipeline on the company, answering each fit job with its node's value. */
+async function run(
+  pipelineId: string,
+  answers: Record<string, JsonValue> = {},
+  entity: EntityRef | null = company,
+): Promise<string> {
+  clock = new Date(clock.getTime() + 60_000);
+  const now = clock;
+  const started = await db.transaction((tx) =>
+    startRun(tx, { pipelineId, entity, trigger: { kind: "click", userId } }, { now }),
+  );
+  if (!("runId" in started)) throw new Error("run not started");
+  for (;;) {
+    const jobs = (await (await api.claim(5)).json()) as {
+      id: string;
+      leaseToken: string;
+      payload: { nodeId: string };
+    }[];
+    if (jobs.length === 0) break;
+    for (const job of jobs) {
+      const value = answers[job.payload.nodeId];
+      if (value === undefined) throw new Error(`no answer for ${job.payload.nodeId}`);
+      const done = await api.complete(job.id, job.leaseToken, {
+        findings: [{ kind: "fit", value, source: { url: SITE }, seenAt: now.toISOString() }],
+      });
+      expect(done.status).toBe(204);
+    }
+  }
+  return started.runId;
+}
+
+async function rows() {
+  return db
+    .select({
+      serviceId: readiness.serviceId,
+      score: readiness.score,
+      disqualified: readiness.disqualified,
+      runId: readiness.runId,
+      nodeId: readiness.nodeId,
+      detail: readiness.detail,
+    })
+    .from(readiness)
+    .orderBy(asc(readiness.createdAt), asc(readiness.serviceId));
+}
+
+async function bySlug(): Promise<Record<string, Awaited<ReturnType<typeof rows>>[number]>> {
+  const all = await rows();
+  return Object.fromEntries(
+    Object.entries(serviceIds).flatMap(([slug, id]) => {
+      const row = all.filter((r) => r.serviceId === id).at(-1);
+      return row ? [[slug, row]] : [];
+    }),
+  );
+}
+
+async function runState(runId: string) {
+  const [row] = await db
+    .select({ state: runs.state, reason: runs.reason })
+    .from(runs)
+    .where(eq(runs.id, runId));
+  return row;
+}
+
+describe("the rank and readiness nodes", () => {
+  test("a fit alone scores its service; every active service gets a row with the fit copied, its refs resolved and the pipeline version", async () => {
+    const pipelineId = await create([fit("audit"), rank(), ready()]);
+    const value = fitValue("audit", {
+      ratings: {
+        t1: { evidence: "strong", citations: [ref(team)] },
+        t2: { evidence: "strong", citations: [] },
+      },
+    });
+    const runId = await run(pipelineId, { fit_audit: value });
+
+    const scored = await bySlug();
+    expect(Object.keys(scored).sort()).toEqual(["advice", "audit"]);
+    expect(scored.audit).toEqual({
+      serviceId: serviceIds.audit ?? "",
+      score: 50,
+      disqualified: false,
+      runId,
+      nodeId: "ready",
+      detail: {
+        pipeline: { id: pipelineId, name: "Fit and readiness", version: 1 },
+        weights: { fit: 0.8, rules: 0.2 },
+        fitScore: 50,
+        rulePoints: 0,
+        hits: [],
+        fit: value,
+        citations: [{ ref: ref(team), evidenceId: team }],
+      },
+    });
+    expect(scored.advice).toMatchObject({
+      score: 0,
+      disqualified: false,
+      detail: { fitScore: null, rulePoints: 0, fit: null, citations: [] },
+    });
+    const [rankNode] = await db
+      .select({ outcome: runNodes.outcome })
+      .from(runNodes)
+      .where(eq(runNodes.nodeId, "rank"));
+    expect(rankNode?.outcome).toMatchObject({
+      weights: { fit: 0.8, rules: 0.2 },
+      services: expect.arrayContaining([
+        expect.objectContaining({ service: "audit", score: 50, fitScore: 50 }),
+      ]),
+    });
+  });
+
+  test("rule points alone score a service, capped at 100, from unbound rules and rules bound to it", async () => {
+    const pipelineId = await create([
+      points("a", 20),
+      points("b", 30),
+      points("c", 90, "advice"),
+      rank(),
+      ready(),
+    ]);
+    await run(pipelineId);
+
+    const scored = await bySlug();
+    expect(scored.audit).toMatchObject({
+      score: 50,
+      detail: { fitScore: null, rulePoints: 50 },
+    });
+    expect(scored.advice).toMatchObject({ score: 100, detail: { rulePoints: 100 } });
+    expect(scored.advice?.detail.hits.map((h) => h.nodeId)).toEqual(["a", "b", "c"]);
+  });
+
+  test("a fit and rule points give their weighted mean", async () => {
+    const pipelineId = await create([points("a", 100), fit("advice"), rank(), ready()]);
+    await run(pipelineId, { fit_advice: fitValue("advice", { score: 50 }) });
+
+    expect((await bySlug()).advice).toMatchObject({
+      score: 60,
+      detail: { fitScore: 50, rulePoints: 100 },
+    });
+  });
+
+  test("a disqualifying rule or a fit's disqualifier scores 0 and marks the row disqualified", async () => {
+    const pipelineId = await create([
+      disqualify("gov", "advice"),
+      fit("advice"),
+      fit("audit"),
+      rank(),
+      ready(),
+    ]);
+    const strong = { evidence: "strong", citations: [ref(team)] };
+    await run(pipelineId, {
+      fit_audit: fitValue("audit", {
+        ratings: { t1: strong, t2: strong },
+        disqualifiers: [{ text: "Public body", citations: [ref(team)] }],
+      }),
+    });
+
+    const scored = await bySlug();
+    expect(scored.advice).toMatchObject({
+      score: 0,
+      disqualified: true,
+      detail: { fitScore: null, hits: [{ nodeId: "gov", effect: { kind: "disqualify" } }] },
+    });
+    expect(scored.audit).toMatchObject({ score: 0, disqualified: true, detail: { fitScore: 100 } });
+  });
+
+  test("a second run adds rows and the latest per service wins; the lead and its card are touched", async () => {
+    const pipelineId = await create([fit("advice"), rank(), ready(["advice"])]);
+    await run(pipelineId, { fit_advice: fitValue("advice", { score: 20 }) });
+    refresh = captureRefresh();
+    const second = await run(pipelineId, { fit_advice: fitValue("advice", { score: 90 }) });
+
+    expect((await rows()).map((r) => r.score)).toEqual([20, 90]);
+    const latest = await latestReadiness(db, [company.id]);
+    expect(latest.map((r) => ({ slug: r.service.slug, score: r.score, runId: r.runId }))).toEqual([
+      { slug: "advice", score: 90, runId: second },
+    ]);
+    const subjects = refresh.messages.map((m) => m.subject);
+    expect(subjects).toContain(`refresh.card.${company.id}`);
+    expect(subjects).toContain(`refresh.lead.${company.id}`);
+  });
+
+  test("editing the pipeline or deactivating a service changes no row; the latest read leaves the inactive service out", async () => {
+    const pipelineId = await create([points("a", 40), rank(), ready()]);
+    await run(pipelineId);
+    const before = await rows();
+
+    const res = await send("PUT", `/pipelines/${pipelineId}`, {
+      name: "Renamed",
+      doc: doc([points("a", 10), rank(), ready()]),
+    });
+    expect(res.status).toBe(200);
+    await db.update(services).set({ active: false }).where(eq(services.slug, "advice"));
+
+    expect(await rows()).toEqual(before);
+    const latest = await latestReadiness(db, [company.id]);
+    expect(latest.map((r) => r.service.slug)).toEqual(["audit"]);
+  });
+
+  test("two ranks scoring one service fail the readiness node", async () => {
+    const pipelineId = await create([rank("r1"), rank("r2"), ready()]);
+    const runId = await run(pipelineId);
+
+    expect(await runState(runId)).toMatchObject({ state: "stopped" });
+    expect((await runState(runId))?.reason).toStartWith("ready: ");
+    expect(await rows()).toEqual([]);
+  });
+
+  test("a run without a company fails the readiness node", async () => {
+    const pipelineId = await create([rank(), ready()]);
+    const runId = await run(pipelineId, {}, null);
+
+    expect((await runState(runId))?.reason).toStartWith("ready: ");
+    expect(await rows()).toEqual([]);
+  });
+
+  test("a save refuses weights that are both 0 and an empty service list", async () => {
+    const res = await send("POST", "/pipelines", {
+      name: "x",
+      doc: doc([rank("rank", { fit: 0, rules: 0 }), ready([])]),
+    });
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { issues: { path: (string | number)[] }[] };
+    expect(body.issues.map((i) => i.path.join("."))).toEqual([
+      "doc.nodes.0.config.weights",
+      "doc.nodes.1.config.services",
+    ]);
+  });
+});

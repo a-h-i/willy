@@ -8,6 +8,7 @@ import type {
   IssueLevel,
   IssueSource,
   LeadStatus,
+  ReadinessDetail,
   RobotsResult,
   SourceConfig,
   SourceKind,
@@ -665,5 +666,29 @@ export const evidence = pgTable(
   (t) => [
     index("evidence_entity_kind_seen_idx").on(t.entityType, t.entityId, t.kind, desc(t.seenAt)),
     index("evidence_run_node_idx").on(t.runId, t.nodeId),
+  ],
+);
+
+/** A company's score for one service as one run's rank and readiness nodes wrote it; rows are only inserted. */
+export const readiness = pgTable(
+  "readiness",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    serviceId: uuid("service_id")
+      .notNull()
+      .references(() => services.id, { onDelete: "cascade" }),
+    score: integer("score").notNull(),
+    disqualified: boolean("disqualified").notNull(),
+    runId: uuid("run_id").references(() => runs.id, { onDelete: "set null" }),
+    nodeId: text("node_id").notNull(),
+    detail: jsonb("detail").$type<ReadinessDetail>().notNull(),
+    createdAt: timestamptzMs("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    check("readiness_score_range", sql`${t.score} BETWEEN 0 AND 100`),
+    index("readiness_company_service_created_idx").on(t.companyId, t.serviceId, desc(t.createdAt)),
   ],
 );
