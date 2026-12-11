@@ -1,14 +1,27 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { jetstreamManager } from "@nats-io/jetstream";
-import { type NatsConnection, PermissionViolationError, wsconnect } from "@nats-io/transport-node";
+import {
+  connect,
+  credsAuthenticator,
+  type NatsConnection,
+  PermissionViolationError,
+  wsconnect,
+} from "@nats-io/transport-node";
 import { type LeadDetail, LIVE, type LiveCardsPayload, type LiveToken } from "@willy/shared";
 import { silentLogger } from "@willy/shared/log";
 import { type NatsConfig, webOrigin } from "../src/config";
 import { companies, leads, services } from "../src/db/schema";
+import { startRun } from "../src/engine";
 import { startBackgroundLoop } from "../src/live/background/loop";
-import { mintServiceCreds } from "../src/live/jwt";
-import { connectNats, startRefreshPublisher } from "../src/live/nats";
-import { noRefreshPublisher, setRefreshPublisher } from "../src/live/touch";
+import { mintConsumerCreds, mintServiceCreds } from "../src/live/jwt";
+import { connectNats, startPublishers } from "../src/live/nats";
+import {
+  noBroadcastPublisher,
+  noRefreshPublisher,
+  setBroadcastPublisher,
+  setRefreshPublisher,
+} from "../src/live/touch";
+import { insertPipeline } from "./engine-fixtures";
 import { ACTIVATED, testApp } from "./helpers";
 import { tcpProxy } from "./tcp-proxy";
 
@@ -18,6 +31,7 @@ const cleanups: (() => unknown)[] = [];
 afterEach(async () => {
   globalThis.WebSocket = NativeWebSocket;
   setRefreshPublisher(noRefreshPublisher);
+  setBroadcastPublisher(noBroadcastPublisher);
   for (const cleanup of cleanups.splice(0).reverse())
     await Promise.resolve(cleanup()).catch(() => {});
 });
@@ -57,7 +71,7 @@ async function until(done: () => boolean, ms = 5_000): Promise<void> {
 
 /** The API publisher and a background loop on a unique durable, over `nats`. */
 async function runLive(nats: NatsConfig, db: Awaited<ReturnType<typeof testApp>>["db"]) {
-  const publishing = startRefreshPublisher(nats, silentLogger, "willy-api-e2e");
+  const publishing = startPublishers(nats, silentLogger, "willy-api-e2e");
   cleanups.push(() => publishing.drain());
   expect(await publishing.ready(5_000)).toBe(true);
   const creds = await mintServiceCreds(nats.signingSeed, nats.account, "background");
@@ -182,7 +196,7 @@ describe.skipIf(skip)("live updates end to end (real NATS)", () => {
     const nats = testNats(proxy.url);
     const { app, db } = await testApp({ nats });
     const id = await seedLead(db);
-    const publishing = startRefreshPublisher(nats, silentLogger, "willy-api-e2e-down");
+    const publishing = startPublishers(nats, silentLogger, "willy-api-e2e-down");
     cleanups.push(() => publishing.drain());
     expect(await publishing.ready(5_000)).toBe(true);
 
@@ -195,5 +209,62 @@ describe.skipIf(skip)("live updates end to end (real NATS)", () => {
     expect(read.status).toBe(200);
     expect(((await read.json()) as LeadDetail).status).toBe("contacted");
     expect(Date.now() - started).toBeLessThan(2_000);
+  }, 20_000);
+  test("a broadcast node's message reaches a consumer holding nats:consumer-creds creds, over a standard and a WebSocket connection, and the consumer cannot publish", async () => {
+    const nats = testNats();
+    const { db, user } = await testApp({ nats });
+    const publishing = startPublishers(nats, silentLogger, "willy-api-e2e-broadcast");
+    cleanups.push(() => publishing.drain());
+    expect(await publishing.ready(5_000)).toBe(true);
+    const creds = new TextEncoder().encode(
+      await mintConsumerCreds(nats.signingSeed, nats.account, { days: 1, now: new Date() }),
+    );
+    const standard = await connect({
+      servers: nats.url,
+      authenticator: credsAuthenticator(creds),
+      reconnect: false,
+    });
+    cleanups.push(() => standard.close());
+    const ws = await wsconnect({
+      servers: nats.wsUrl,
+      authenticator: credsAuthenticator(creds),
+      reconnect: false,
+      timeout: 3_000,
+    });
+    cleanups.push(() => ws.close());
+    const subject = `e2e.${crypto.randomUUID()}`;
+    const received: { subject: string; data: Record<string, unknown> }[] = [];
+    for (const nc of [standard, ws]) {
+      nc.subscribe("broadcast.>", {
+        callback: (_e, m) => {
+          if (m.subject === `broadcast.${subject}`)
+            received.push({ subject: m.subject, data: m.json() });
+        },
+      });
+      await nc.flush();
+    }
+    const pipelineId = await insertPipeline(db, {
+      nodes: [{ id: "tell", type: "broadcast", config: { subject, payload: '{"n": 1}' } }],
+      edges: [],
+    });
+
+    await db.transaction((tx) =>
+      startRun(tx, { pipelineId, entity: null, trigger: { kind: "click", userId: user.id } }),
+    );
+    await until(() => received.length === 2);
+
+    expect(received).toHaveLength(2);
+    expect(received[0]).toMatchObject({
+      subject: `broadcast.${subject}`,
+      data: { pipeline: { id: pipelineId, version: 1 }, node: "tell", payload: { n: 1 } },
+    });
+    const errors: Error[] = [];
+    void (async () => {
+      for await (const st of standard.status()) if (st.type === "error") errors.push(st.error);
+    })();
+    standard.publish(`broadcast.${subject}`, "forged");
+    await until(() => errors.length > 0, 2_000);
+    expect(errors.map((e) => (e as PermissionViolationError).operation)).toContain("publish");
+    expect(received).toHaveLength(2);
   }, 20_000);
 });

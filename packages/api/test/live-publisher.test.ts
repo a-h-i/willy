@@ -13,7 +13,7 @@ import { eq } from "drizzle-orm";
 import { settings } from "../src/db/schema";
 import { mintServiceCreds } from "../src/live/jwt";
 import { accountPublicKey, newNatsKeys } from "../src/live/keys";
-import { connectNats, startRefreshPublisher } from "../src/live/nats";
+import { connectNats, startPublishers } from "../src/live/nats";
 import { natsRefreshPublisher, refreshMessages } from "../src/live/publisher";
 import { touch } from "../src/live/touch";
 import { captureLogs, testApp, testDb } from "./helpers";
@@ -156,7 +156,7 @@ describe("NATS unreachable", () => {
   test("an unreachable NATS stops retrying after drain", async () => {
     const proxy = await tcpProxy(new URL(`nats://127.0.0.1:${await closedPort()}`), { up: false });
     cleanups.push(proxy.close);
-    const live = startRefreshPublisher(strangerNats(proxy.url), silentLogger, "willy-api-test");
+    const live = startPublishers(strangerNats(proxy.url), silentLogger, "willy-api-test");
     await until(() => proxy.dials() >= 1);
     expect(proxy.dials()).toBeGreaterThanOrEqual(1);
     await live.drain();
@@ -169,7 +169,7 @@ describe("NATS unreachable", () => {
 
   test("the API serves and writes with NATS unreachable", async () => {
     const keys = newNatsKeys();
-    const live = startRefreshPublisher(
+    const live = startPublishers(
       {
         url: `nats://127.0.0.1:${await closedPort()}`,
         wsUrl: `ws://127.0.0.1:${await closedPort()}`,
@@ -265,7 +265,7 @@ describe.skipIf(skip)("refresh publisher (real NATS)", () => {
     cleanups.push(proxy.close);
     const company = crypto.randomUUID();
     const watcher = await spy(nats, [`refresh.lead.${company}`, "willy.resync"]);
-    const live = startRefreshPublisher(
+    const live = startPublishers(
       { url: proxy.url, wsUrl: proxy.url, signingSeed: nats.signingSeed, account: nats.account },
       silentLogger,
       "willy-api-test",
@@ -286,7 +286,7 @@ describe.skipIf(skip)("refresh publisher (real NATS)", () => {
     const nats = testNats();
     const { logger, lines, records } = captureLogs();
     const stranger = strangerNats(nats.url);
-    const live = startRefreshPublisher(stranger, logger, "willy-api-test");
+    const live = startPublishers(stranger, logger, "willy-api-test");
     cleanups.push(() => live.drain());
     const refusals = () => records().filter((r) => r.msg === "nats refused the credentials");
     await until(() => refusals().length >= 1);

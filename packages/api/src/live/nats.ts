@@ -8,8 +8,13 @@ import {
 import type { Logger } from "@willy/shared/log";
 import type { NatsConfig } from "../config";
 import { mintServiceCreds } from "./jwt";
-import { natsRefreshPublisher } from "./publisher";
-import { noRefreshPublisher, setRefreshPublisher } from "./touch";
+import { natsBroadcastPublisher, natsRefreshPublisher } from "./publisher";
+import {
+  noBroadcastPublisher,
+  noRefreshPublisher,
+  setBroadcastPublisher,
+  setRefreshPublisher,
+} from "./touch";
 
 const DRAIN_TIMEOUT_MS = 5_000;
 
@@ -55,19 +60,15 @@ export async function connectNats(opts: {
   return conn;
 }
 
-export interface RefreshPublishing {
-  /** Resolves true once the publisher is installed, false after `timeoutMs` (logged) or when NATS is not configured. */
+export interface Publishing {
+  /** Resolves true once the publishers are installed, false after `timeoutMs` (logged) or when NATS is not configured. */
   ready(timeoutMs: number): Promise<boolean>;
   /** Stops connecting, or flushes and closes the connection. */
   drain(): Promise<void>;
 }
 
-/** Publishes committed topics to NATS once it is reachable, without waiting for it; the first connect asks every tab to resync. */
-export function startRefreshPublisher(
-  nats: NatsConfig | null,
-  logger: Logger,
-  name: string,
-): RefreshPublishing {
+/** Publishes committed topics and broadcasts to NATS once it is reachable, without waiting for it; the first connect asks every tab to resync. */
+export function startPublishers(nats: NatsConfig | null, logger: Logger, name: string): Publishing {
   if (!nats) {
     logger.info("live updates off: NATS not configured");
     return { ready: async () => false, drain: async () => {} };
@@ -84,6 +85,7 @@ export function startRefreshPublisher(
       conn = connected;
       const publisher = natsRefreshPublisher(connected, logger);
       setRefreshPublisher(publisher);
+      setBroadcastPublisher(natsBroadcastPublisher(connected, logger));
       publisher.resync();
       return true;
     })
@@ -101,6 +103,7 @@ export function startRefreshPublisher(
       stopped = true;
       if (!conn) return;
       setRefreshPublisher(noRefreshPublisher);
+      setBroadcastPublisher(noBroadcastPublisher);
       await Promise.race([conn.drain(), Bun.sleep(DRAIN_TIMEOUT_MS)]).catch((err) =>
         logger.error({ err }, "nats drain failed"),
       );

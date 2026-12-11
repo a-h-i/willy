@@ -1,7 +1,8 @@
-import { encodeUser, type User } from "@nats-io/jwt";
+import { encodeUser, fmtCreds, type User } from "@nats-io/jwt";
 import { createUser } from "@nats-io/nkeys";
 
 const BROWSER_JWT_SECONDS = 86_400;
+const DAY_SECONDS = 86_400;
 
 export type ServiceRole = "publisher" | "background";
 
@@ -11,7 +12,7 @@ const UNLIMITED = { subs: -1, data: -1, payload: -1 };
 const SERVICE_PERMISSIONS: Record<ServiceRole, Partial<User>> = {
   publisher: {
     ...UNLIMITED,
-    pub: { allow: ["refresh.>", "willy.resync"] },
+    pub: { allow: ["refresh.>", "willy.resync", "broadcast.>"] },
     sub: { deny: [">"] },
   },
   background: {
@@ -70,4 +71,27 @@ export async function mintServiceCreds(
     signer: signingSeed,
   });
   return { jwt, seed: user.getSeed() };
+}
+
+/** A creds file for an outside consumer: subscribe to `broadcast.>`, publish nothing, over standard or WebSocket connections, expiring `days` after `now`. */
+export async function mintConsumerCreds(
+  signingSeed: string,
+  account: string,
+  opts: { days: number; now: Date },
+): Promise<string> {
+  const user = createUser();
+  const exp = Math.floor(opts.now.getTime() / 1000) + opts.days * DAY_SECONDS;
+  const jwt = await encodeUser(
+    "willy-consumer",
+    user,
+    account,
+    {
+      ...UNLIMITED,
+      sub: { allow: ["broadcast.>"] },
+      pub: { deny: [">"] },
+      allowed_connection_types: ["STANDARD", "WEBSOCKET"],
+    },
+    { signer: signingSeed, exp },
+  );
+  return new TextDecoder().decode(fmtCreds(jwt, user));
 }
