@@ -111,7 +111,7 @@ A `source` node is a `tool` node that finds companies: the same config plus `max
 
 ### HTTP tools
 
-An HTTP tool is a tool the app defines rather than a worker's code: one HTTP request, sent by a worker that opts in, whose response becomes findings. Its definition, stored at `/http-tools`, is:
+An HTTP tool is a tool the app defines rather than a worker's code: one HTTP request, sent by a worker that opts in, whose response becomes findings. Its definition, stored at `/http-tools` and edited in Settings, Tools ([Settings tools](dashboard.md#settings-tools)), is:
 
 | Field         | Holds                                                                                                                                          |
 | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |

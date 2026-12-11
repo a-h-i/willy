@@ -164,6 +164,22 @@ describe("HTTP tools in the harness", () => {
     expect(row.lastError).toContain("1 MiB");
   });
 
+  test("a streamed response over 1 MiB with no length fails the step with the cap", async () => {
+    const chunk = new Uint8Array(300 * 1024).fill(120);
+    answer = () =>
+      new Response(
+        new ReadableStream({
+          pull(controller) {
+            controller.enqueue(chunk);
+          },
+        }),
+      );
+    await createHttpTool(db, lookup(), new Date());
+    start();
+    const row = await jobRow((await enqueueLookup("acme.com")).id);
+    expect(row.lastError).toBe("tool http.lookup response is over 1 MiB");
+  });
+
   test("a tool whose secret is unset is left out, with one warning naming it and its variable", async () => {
     await createHttpTool(db, lookup(), new Date());
     await createHttpTool(db, lookup({ name: "http.open", headers: {} }), new Date());

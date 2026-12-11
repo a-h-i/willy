@@ -52,10 +52,7 @@ async function readLimited(res: Response, name: string): Promise<string> {
   let size = 0;
   for await (const chunk of res.body ?? []) {
     size += chunk.byteLength;
-    if (size > MAX_RESPONSE_BYTES) {
-      await res.body?.cancel();
-      throw refuse();
-    }
+    if (size > MAX_RESPONSE_BYTES) throw refuse();
     chunks.push(chunk);
   }
   return Buffer.concat(chunks).toString("utf8");
