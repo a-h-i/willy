@@ -1,7 +1,7 @@
 import { FROZEN_SERVICE_FIELDS, type ServiceCreate, ServiceSlugSchema } from "@willy/shared";
 import { asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
-import { services, sources } from "../../db/schema";
+import { pipelines, services } from "../../db/schema";
 import type { DbOrTx } from "../../jobs/queue";
 import { listProfiles } from "../../offer/profiles";
 import { getWhoWeAre } from "../../offer/who-we-are";
@@ -75,17 +75,11 @@ async function serviceList(db: DbOrTx, includeInactive: boolean) {
   }));
 }
 
-const sourceList = (db: DbOrTx) =>
+const pipelineList = (db: DbOrTx) =>
   db
-    .select({
-      id: sources.id,
-      name: sources.name,
-      kind: sources.kind,
-      // The Manual source has no switch: it is always on.
-      enabled: sql<boolean>`${sources.enabled} OR ${sources.kind} = 'manual'`,
-    })
-    .from(sources)
-    .orderBy(asc(sources.createdAt), asc(sources.name));
+    .select({ id: pipelines.id, name: pipelines.name })
+    .from(pipelines)
+    .orderBy(asc(pipelines.name), asc(pipelines.id));
 
 const NO_WHO_WE_ARE = {
   text: null,
@@ -99,7 +93,7 @@ export const getOffer = defineTool({
   name: "get_offer",
   title: "Our offer",
   description:
-    "Our offer in one read: Who we are (text, when and by whom it last changed), our services (slug, name, pitch, state, priority, linked customer profiles), customer profiles in full, and lead sources (id, name) for get_ready_leads' sources filter. Active services only unless includeInactive: true. Call once per session before drafting. An active service's slug, name, pitch, targetSignals and disqualifiers are frozen: rework one as a new service (get_service_details, then save_services create, the web's Duplicate) and set the old one inactive. Each item has updatedAt: send it as basedOn when you edit. Example: { \"includeInactive\": true }.",
+    "Our offer in one read: Who we are (text, when and by whom it last changed), our services (slug, name, pitch, state, priority, linked customer profiles), customer profiles in full, and pipelines (id, name) for get_ready_leads' foundBy filter. Active services only unless includeInactive: true. Call once per session before drafting. An active service's slug, name, pitch, targetSignals and disqualifiers are frozen: rework one as a new service (get_service_details, then save_services create, the web's Duplicate) and set the old one inactive. Each item has updatedAt: send it as basedOn when you edit. Example: { \"includeInactive\": true }.",
   annotations: READ_ONLY,
   input: z.strictObject({
     includeInactive: z
@@ -109,11 +103,11 @@ export const getOffer = defineTool({
   }),
   example: { includeInactive: true },
   async handler({ includeInactive }, { db }) {
-    const [who, serviceRows, profiles, sourceRows] = await Promise.all([
+    const [who, serviceRows, profiles, pipelineRows] = await Promise.all([
       getWhoWeAre(db),
       serviceList(db, includeInactive),
       listProfiles(db),
-      sourceList(db),
+      pipelineList(db),
     ]);
     return toolResult({
       whoWeAre: who
@@ -126,7 +120,7 @@ export const getOffer = defineTool({
         : NO_WHO_WE_ARE,
       services: serviceRows,
       profiles: profiles.map((p) => ({ ...p, updatedBy: p.updatedBy?.name ?? null })),
-      sources: sourceRows,
+      pipelines: pipelineRows,
     });
   },
 });

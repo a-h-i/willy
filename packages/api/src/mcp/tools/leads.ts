@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 import {
   type LeadCard,
+  PipelineIdSchema,
   READY_CUTOFF_DEFAULT,
   READY_FILTER_MAX,
-  SourceIdSchema,
 } from "@willy/shared";
 import { z } from "zod";
 import { type SlotSummary, slotSummaries } from "../../drafts/summary";
@@ -39,11 +39,11 @@ const BAD_CURSOR = `start again without cursor, with the same filters: get_ready
 const badCursor = () =>
   toolError("bad_cursor", "that cursor does not belong to this call", BAD_CURSOR);
 
-type Filters = { q: string | undefined; sources: string[]; cutoff: number };
+type Filters = { q: string | undefined; foundBy: string[]; cutoff: number };
 
-const filterHash = ({ q, sources, cutoff }: Filters) =>
+const filterHash = ({ q, foundBy, cutoff }: Filters) =>
   createHash("sha256")
-    .update(JSON.stringify({ q: q ?? null, sources: [...sources].sort(), cutoff }))
+    .update(JSON.stringify({ q: q ?? null, foundBy: [...foundBy].sort(), cutoff }))
     .digest("hex")
     .slice(0, 16);
 
@@ -67,7 +67,7 @@ const wrapCursor = (inner: string, filters: Filters) =>
 export const getReadyLeads = defineTool({
   name: "get_ready_leads",
   title: "Ready leads",
-  description: `List the Ready leads, best score first, as the board's Ready column shows them. Ready = leads a team member moved to Ready, plus new leads whose best score for an active service is at or above cutoff (willy never moves a lead's status). Use it to pick leads to draft for. Each lead: leadId (its company id; the domain works too, in every tool), name, domain, status, readiness (each active service with its score, best first) and its drafts (outdated, current, last saved). cutoff (0 to 100, default ${READY_CUTOFF_DEFAULT}) is the score a new lead needs. Filters work as on the board: q is a plain substring match on name and domain (for a name that may be misspelled, pass it to get_lead_brief as a leadId: its not_found lists the closest leads); sources takes source ids from get_offer. Pages: limit (default 20, at most 25) and nextCursor; a cursor works only with the filters it came with. Not for a lead you already know (get_lead_brief) or for working on one (get_lead_context). Example: { "limit": 10 }.`,
+  description: `List the Ready leads, best score first, as the board's Ready column shows them. Ready = leads a team member moved to Ready, plus new leads whose best score for an active service is at or above cutoff (willy never moves a lead's status). Use it to pick leads to draft for. Each lead: leadId (its company id; the domain works too, in every tool), name, domain, status, readiness (each active service with its score, best first) and its drafts (outdated, current, last saved). cutoff (0 to 100, default ${READY_CUTOFF_DEFAULT}) is the score a new lead needs. Filters work as on the board: q is a plain substring match on name and domain (for a name that may be misspelled, pass it to get_lead_brief as a leadId: its not_found lists the closest leads); foundBy takes pipeline ids from get_offer. Pages: limit (default 20, at most 25) and nextCursor; a cursor works only with the filters it came with. Not for a lead you already know (get_lead_brief) or for working on one (get_lead_context). Example: { "limit": 10 }.`,
   annotations: READ_ONLY,
   input: z.strictObject({
     q: z
@@ -78,11 +78,11 @@ export const getReadyLeads = defineTool({
       .describe(
         "a plain substring match on a company's name or domain; for a possibly misspelled name use get_lead_brief, whose not_found lists the closest leads",
       ),
-    sources: z
-      .array(SourceIdSchema)
+    foundBy: z
+      .array(PipelineIdSchema)
       .max(READY_FILTER_MAX)
       .optional()
-      .describe("source ids from get_offer; keeps companies seen by one of them"),
+      .describe("pipeline ids from get_offer; keeps companies one of them found"),
     cutoff: z
       .number()
       .int()
@@ -98,8 +98,8 @@ export const getReadyLeads = defineTool({
     limit: z.number().int().min(1).max(25).default(20).describe("leads per page, at most 25"),
   }),
   example: { limit: 10 },
-  async handler({ q, sources, cutoff, cursor, limit }, { db, now }) {
-    const filters: Filters = { q: q || undefined, sources: sources ?? [], cutoff };
+  async handler({ q, foundBy, cutoff, cursor, limit }, { db, now }) {
+    const filters: Filters = { q: q || undefined, foundBy: foundBy ?? [], cutoff };
     const inner = cursor === undefined ? undefined : unwrapCursor(cursor, filters);
     if (inner === null) return badCursor();
     let page: Awaited<ReturnType<typeof listReady>>;
@@ -108,7 +108,7 @@ export const getReadyLeads = defineTool({
         db,
         {
           ...(filters.q ? { q: filters.q } : {}),
-          sources: filters.sources.length > 0 ? filters.sources : undefined,
+          foundBy: filters.foundBy.length > 0 ? filters.foundBy : undefined,
           ...(inner === undefined ? {} : { cursor: inner }),
           cutoff,
           limit,

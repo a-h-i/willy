@@ -4,28 +4,29 @@ import { ClampedText } from "../ui/clamped-text";
 import { ExternalLink } from "../ui/external-link";
 import { FolderCard } from "../ui/folder-card";
 
-type Source = { name: string; url: string };
-type Row = { label: string; value: string; mono?: boolean; href?: string; sources?: Source[] };
+type Finder = { id: string; name: string; url: string };
+type Row = { label: string; value: string; mono?: boolean; href?: string; finders?: Finder[] };
 
 function rowsOf(lead: LeadDetail): Row[] {
   const { company } = lead;
-  const byName = new Map<string, Source>();
-  for (const s of company.sources)
-    if (!byName.has(s.name)) byName.set(s.name, { name: s.name, url: s.sourceUrl });
-  const sources = [...byName.values()];
+  const finders = company.foundBy.map((f) => ({
+    id: f.pipelineId,
+    name: f.name,
+    url: f.sourceUrl,
+  }));
   const rows: (Row | false)[] = [
     { label: "Company", value: company.name },
     { label: "Website", value: company.domain, mono: true, href: `https://${company.domain}` },
-    sources.length > 0 && {
+    finders.length > 0 && {
       label: "Found in",
       value: shortDate(company.firstSeenAt),
-      sources,
+      finders,
     },
   ];
   return rows.filter((r) => r !== false);
 }
 
-/** What the sources know about the company, toned by the lead's status. */
+/** What is known about the company and the pipelines that found it, toned by the lead's status. */
 export function DetailsCard({ lead }: { lead: LeadDetail }) {
   return (
     <FolderCard tab="Details" tone={lead.status}>
@@ -34,10 +35,10 @@ export function DetailsCard({ lead }: { lead: LeadDetail }) {
           <div key={row.label}>
             <dt className="text-caption opacity-75">{row.label}</dt>
             <dd className="m-0 font-medium">
-              {row.sources ? (
+              {row.finders ? (
                 <span>
-                  {row.sources.map((s, i) => (
-                    <span key={s.name}>
+                  {row.finders.map((s, i) => (
+                    <span key={s.id}>
                       {i > 0 && ", "}
                       <ExternalLink href={s.url}>{s.name}</ExternalLink>
                     </span>

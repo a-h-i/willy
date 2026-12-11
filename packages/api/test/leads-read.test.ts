@@ -1,16 +1,15 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { DEFAULT_FILTERS } from "@willy/shared";
 import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import {
   companies,
-  companySources,
+  companySightings,
   leadEntries,
   leads,
   leadTransitionServices,
   leadTransitions,
+  pipelines,
   services,
-  sources,
 } from "../src/db/schema";
 import { getLead } from "../src/leads/read";
 import { ACTIVATED, resetDb, seedUser, testDb } from "./helpers";
@@ -58,18 +57,15 @@ describe("getLead", () => {
     expect(await getLead(db, crypto.randomUUID(), now)).toBeNull();
   });
 
-  test("shows the company with its sources, the lead's status and the services of its latest contact", async () => {
+  test("shows the company with the pipelines that found it, the lead's status and the services of its latest contact", async () => {
     const c = await company("loman.example");
-    const [source] = await db
-      .insert(sources)
-      .values({ kind: "yc", name: "YC", config: {}, filters: DEFAULT_FILTERS })
-      .returning();
-    if (!source) throw new Error("source not created");
-    await db.insert(companySources).values({
+    const [pipeline] = await db.insert(pipelines).values({ name: "YC" }).returning();
+    if (!pipeline) throw new Error("pipeline not created");
+    await db.insert(companySightings).values({
       companyId: c.id,
-      sourceId: source.id,
+      pipelineId: pipeline.id,
       sourceUrl: "https://loman.example",
-      facts: {},
+      firstSeenAt: daysAgo(3),
     });
     const [service] = await db
       .insert(services)
@@ -96,7 +92,18 @@ describe("getLead", () => {
       .where(eq(leads.companyId, c.id));
 
     expect(await getLead(db, c.id, now)).toMatchObject({
-      company: { id: c.id, domain: "loman.example", sources: [{ name: "YC" }] },
+      company: {
+        id: c.id,
+        domain: "loman.example",
+        foundBy: [
+          {
+            pipelineId: pipeline.id,
+            name: "YC",
+            sourceUrl: "https://loman.example",
+            firstSeenAt: daysAgo(3).toISOString(),
+          },
+        ],
+      },
       status: "contacted",
       statusAt: daysAgo(2).toISOString(),
       prospect: false,

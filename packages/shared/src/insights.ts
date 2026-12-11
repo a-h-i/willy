@@ -13,8 +13,9 @@ export const MIN_SAMPLE = 10;
 export const MedianSchema = z.object({ days: z.number().nullable(), of: z.number().int() });
 export type Median = z.infer<typeof MedianSchema>;
 
-export const SourceRowSchema = z.object({
-  sourceId: z.uuid(),
+/** One pipeline's leads: those it found, counted under every pipeline that found them. */
+export const FoundByRowSchema = z.object({
+  pipelineId: z.uuid(),
   name: z.string(),
   admitted: z.number().int(),
   ready: z.number().int(),
@@ -24,7 +25,7 @@ export const SourceRowSchema = z.object({
   toReady: MedianSchema,
   toClose: MedianSchema,
 });
-export type SourceRow = z.infer<typeof SourceRowSchema>;
+export type FoundByRow = z.infer<typeof FoundByRowSchema>;
 
 export const ServiceRowSchema = z.object({
   serviceId: z.uuid(),
@@ -48,7 +49,7 @@ export const ServicesSectionSchema = z.object({
 export type ServicesSection = z.infer<typeof ServicesSectionSchema>;
 
 export const InsightsSchema = z.object({
-  sources: z.array(SourceRowSchema),
+  foundBy: z.array(FoundByRowSchema),
   services: ServicesSectionSchema,
 });
 export type Insights = z.infer<typeof InsightsSchema>;

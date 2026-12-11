@@ -5,7 +5,6 @@ import type { Db } from "../src/db/client";
 import { seedPipelines } from "../src/engine/seed";
 import { RESEARCH_SCHEMA, researchSystem } from "../src/pipelines/prompts/research";
 import { PIPELINE_SEEDS, researchSeed } from "../src/pipelines/seeds";
-import { seedSources } from "../src/sources/seed";
 import { captureLogs, testApp } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
@@ -15,7 +14,6 @@ let db: Db;
 
 beforeEach(async () => {
   ({ app, db } = await testApp());
-  await seedSources(db);
 });
 
 const json = async (path: string) => (await app.request(path)).json();

@@ -10,6 +10,7 @@ import { newSetupCode } from "./auth/setup-code";
 import { type SignInThrottle, signInThrottle } from "./auth/throttle";
 import "./companies/facts";
 import "./pipelines/nodes";
+import { manualRoutes } from "./companies/manual-routes";
 import { companyRoutes } from "./companies/routes";
 import { allowedHosts, webOrigin as configuredWebOrigin, type NatsConfig } from "./config";
 import { contactRoutes } from "./contacts/routes";
@@ -38,7 +39,6 @@ import { requestLog } from "./request-log";
 import { robotsRoutes } from "./robots/routes";
 import { serviceRoutes } from "./services/routes";
 import { settingsRoutes } from "./settings/routes";
-import { sourceRoutes } from "./sources/routes";
 import type { ObjectStore } from "./storage/store";
 import { userRoutes } from "./users/routes";
 import { workerRoutes } from "./workers/routes";
@@ -188,7 +188,7 @@ export function createApp({
     .route("/", entryRoutes(db, now, { storage, issues }))
     .route("/", settingsRoutes(db))
     .route("/", httpToolRoutes(db, now))
-    .route("/", sourceRoutes(db, now))
+    .route("/", manualRoutes(db, now))
     .route("/", engineRoutes(db, now))
     .route("/", companyRoutes(db))
     .route("/", issueRoutes(db, now))

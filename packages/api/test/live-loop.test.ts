@@ -8,14 +8,13 @@ import {
   type NatsConnection,
   type Status,
 } from "@nats-io/transport-node";
-import { DEFAULT_FILTERS } from "@willy/shared";
 import { type Logger, silentLogger } from "@willy/shared/log";
 import type { Db } from "../src/db/client";
 import { companies, leads } from "../src/db/schema";
 import { ensureRefreshStream, startBackgroundLoop } from "../src/live/background/loop";
 import { mintServiceCreds } from "../src/live/jwt";
 import { connectNats } from "../src/live/nats";
-import { createListSource } from "../src/sources/repo";
+import { createWorkerToken } from "../src/workers/tokens";
 import { captureLogs, closedDb, testApp } from "./helpers";
 import { tcpProxy } from "./tcp-proxy";
 
@@ -408,29 +407,17 @@ describe.skipIf(skip)("background loop (real NATS)", () => {
   test("a throttled subject requested during its wait is built when the wait ends", async () => {
     const nats = testNats();
     const { db } = await testApp({ now: () => NOW });
-    const name = `Sources ${crypto.randomUUID()}`;
-    await createListSource(db, {
-      name,
-      config: {
-        url: "https://example.com/list.md",
-        format: "markdown",
-        columns: { name: "Company", domain: "Domain" },
-        extraColumns: [],
-      },
-      filters: DEFAULT_FILTERS,
-      intervalMinutes: 1440,
-      maxNewPerRun: 200,
-      enabled: false,
-    });
-    const tab = await client(nats, ["willy.sources"]);
+    const name = `Worker ${crypto.randomUUID()}`;
+    await createWorkerToken(db, name);
+    const tab = await client(nats, ["willy.workers"]);
     const arrivals: number[] = [];
     const ours = () => tab.received.filter((r) => JSON.stringify(r.body).includes(name));
     await startLoop(await backgroundConnection(nats), db);
 
-    await tab.request("sources");
+    await tab.request("workers");
     await until(() => ours().length >= 1);
     arrivals.push(Date.now());
-    await tab.request("sources");
+    await tab.request("workers");
     await until(() => ours().length >= 2, 5_000);
     arrivals.push(Date.now());
 

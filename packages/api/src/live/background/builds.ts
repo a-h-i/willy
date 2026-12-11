@@ -7,7 +7,6 @@ import { queueView } from "../../jobs/queue-view";
 import { LeadNotFoundError } from "../../leads/errors";
 import { leadCards } from "../../leads/lists";
 import { getLead } from "../../leads/read";
-import { listSources } from "../../sources/repo";
 import { listWorkers } from "../../workers/tokens";
 import { databaseNow } from "../as-of";
 
@@ -51,11 +50,6 @@ const SYSTEM: Record<string, Target> = {
   },
   "issues.open": issuesOf("open"),
   "issues.resolved": issuesOf("resolved"),
-  sources: {
-    kind: "sources",
-    subject: LIVE.sources,
-    read: async (db) => ({ data: await listSources(db) }),
-  },
   settings: { kind: "settings", subject: LIVE.settings, read: async () => ({ data: null }) },
   pipelines: { kind: "pipelines", subject: LIVE.pipelines, read: async () => ({ data: null }) },
 };

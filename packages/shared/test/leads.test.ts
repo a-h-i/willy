@@ -10,19 +10,19 @@ import {
 } from "../src/leads";
 
 test("Ready query params parse back to the same query", () => {
-  const q = { q: "acme", sources: [crypto.randomUUID()], cutoff: 70 };
+  const q = { q: "acme", foundBy: [crypto.randomUUID()], cutoff: 70 };
   const parsed = ReadyQuerySchema.parse(readyQueryParams(q));
   expect(parsed).toEqual(q);
 });
 
 test("an empty Ready query has no params and parses to the default cutoff", () => {
   expect(readyQueryParams({ cutoff: READY_CUTOFF_DEFAULT })).toEqual({});
-  expect(ReadyQuerySchema.parse({ q: "  ", sources: "" })).toEqual({ cutoff: 50 });
+  expect(ReadyQuerySchema.parse({ q: "  ", foundBy: "" })).toEqual({ cutoff: 50 });
 });
 
-test("more than READY_FILTER_MAX sources is refused", () => {
-  const sources = Array.from({ length: READY_FILTER_MAX + 1 }, () => crypto.randomUUID()).join(",");
-  expect(ReadyQuerySchema.safeParse({ sources }).success).toBe(false);
+test("more than READY_FILTER_MAX finding pipelines is refused", () => {
+  const foundBy = Array.from({ length: READY_FILTER_MAX + 1 }, () => crypto.randomUUID()).join(",");
+  expect(ReadyQuerySchema.safeParse({ foundBy }).success).toBe(false);
 });
 
 test("a cutoff is a whole number from 0 to 100", () => {
@@ -44,8 +44,8 @@ const card = (status: LeadCard["status"], scores: [number, boolean][]): LeadCard
   prospect: false,
   probablyCold: false,
   pitched: [],
-  firstSource: null,
-  otherSources: 0,
+  firstFoundBy: null,
+  otherFoundBy: 0,
   latestEntry: null,
   readiness: scores.map(([score, disqualified], i) => ({
     service: { slug: `s${i}`, name: `S${i}` },

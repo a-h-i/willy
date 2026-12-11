@@ -12,16 +12,15 @@ import {
 import { and, asc, desc, eq, inArray, or, type SQL, sql } from "drizzle-orm";
 import { QueryBuilder } from "drizzle-orm/pg-core";
 import { z } from "zod";
+import { firstFoundBy, foundByMatches, otherFoundByCount } from "../companies/sightings";
 import {
   companies,
-  companySources,
   leadEntries,
   leads,
   leadTransitionServices,
   leadTransitions,
   readiness,
   services,
-  sources,
   users,
 } from "../db/schema";
 import type { DbOrTx } from "../jobs/queue";
@@ -37,10 +36,10 @@ export interface ListQuery {
   limit: number;
 }
 
-/** What picks the ready leads: the score a new lead needs, and ids one of which is a source of the company. */
+/** What picks the ready leads: the score a new lead needs, and ids one of which is a pipeline that found the company. */
 export interface ReadyFilter {
   cutoff: number;
-  sources?: string[] | undefined;
+  foundBy?: string[] | undefined;
 }
 
 const COLD_STATUSES: LeadStatus[] = ["ready", "contacted", "replied", "talking"];
@@ -103,12 +102,6 @@ const pitchedNames = sql<string[]>`coalesce((
   )
 ), '{}')`;
 
-/** The company's sources, the one that saw it first (ties by name) leading. */
-const firstSource = sql<
-  string | null
->`(select s.name from ${companySources} cs join ${sources} s on s.id = cs.source_id where cs.company_id = ${leads.companyId} order by cs.first_seen_at, s.name limit 1)`;
-const otherSources = sql<number>`greatest((select count(*) from ${companySources} cs where cs.company_id = ${leads.companyId}) - 1, 0)::int`;
-
 /** The lead's latest readiness row per active service. */
 const latestRows = sql`(
   select distinct on (r.service_id) r.score, r.disqualified, s.slug, s.name
@@ -169,8 +162,8 @@ async function selectCards(
       probablyCold: probablyColdSql(probablyColdDays, now),
       pitched: pitchedNames,
       latestEntry,
-      firstSource,
-      otherSources,
+      firstFoundBy: firstFoundBy(leads.companyId),
+      otherFoundBy: otherFoundByCount(leads.companyId),
       readiness: fit.readiness,
     })
     .from(leads)
@@ -191,8 +184,8 @@ async function selectCards(
     probablyCold: r.probablyCold,
     pitched: r.pitched,
     latestEntry: r.latestEntry,
-    firstSource: r.firstSource,
-    otherSources: r.otherSources,
+    firstFoundBy: r.firstFoundBy,
+    otherFoundBy: r.otherFoundBy,
     readiness: r.readiness,
   }));
 }
@@ -241,17 +234,15 @@ const afterStatusAt = (kind: string) => (cursor: string) => {
 };
 
 const readyMatches = (f: ReadyFilter): SQL | undefined =>
-  f.sources
-    ? sql`exists (select 1 from ${companySources} cs where cs.company_id = ${leads.companyId} and ${inArray(sql`cs.source_id`, f.sources)})`
-    : undefined;
+  f.foundBy ? foundByMatches(leads.companyId, f.foundBy) : undefined;
 
-/** The Ready predicate, as `isReady` in shared states it, narrowed by `sources`. */
+/** The Ready predicate, as `isReady` in shared states it, narrowed by `foundBy`. */
 const readyWhere = (f: ReadyFilter): SQL | undefined =>
   and(or(eq(leads.status, "ready"), readyByScore(f.cutoff)), readyMatches(f));
 
 const byScore = [desc(fit.best), desc(leads.companyId)];
 
-/** Ready leads, the best score first; `sources` keeps the matching ones. */
+/** Ready leads, the best score first; `foundBy` keeps the leads those pipelines found. */
 export function listReady(
   db: DbOrTx,
   q: ListQuery & ReadyFilter,
@@ -333,7 +324,7 @@ export function listOlder(
 const statusCount = (...statuses: LeadStatus[]) =>
   sql<number>`count(*) filter (where ${inArray(leads.status, statuses)})::int`;
 
-/** The board's counts in one statement; `hidden` counts the matches of `q` that no list shows by default; `cutoff` and `sources` pick the ready counts. */
+/** The board's counts in one statement; `hidden` counts the matches of `q` that no list shows by default; `cutoff` and `foundBy` pick the ready counts. */
 export async function leadSummary(
   db: DbOrTx,
   q: { q?: string; since?: Date } & ReadyFilter,

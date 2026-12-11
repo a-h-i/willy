@@ -3,7 +3,14 @@ import { createHash } from "node:crypto";
 import type { ContactRole, LeadStatus } from "@willy/shared";
 import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
-import { companies, companySources, contacts, leads, services, sources } from "../src/db/schema";
+import {
+  companies,
+  companySightings,
+  contacts,
+  leads,
+  pipelines,
+  services,
+} from "../src/db/schema";
 import { saveDraft } from "../src/drafts/save";
 import { slotSummaries } from "../src/drafts/summary";
 import { listReady } from "../src/leads/lists";
@@ -123,31 +130,28 @@ describe("get_ready_leads", () => {
     expect(result.body.nextCursor).toBeNull();
   });
 
-  test("the sources filter narrows like the board", async () => {
+  test("the foundBy filter narrows like the board", async () => {
     const a = await lead("a.example", { statusAt: at(3) });
     const b = await lead("b.example", { statusAt: at(2) });
     await lead("c.example", { statusAt: at(1) });
-    const [src] = await db
-      .insert(sources)
-      .values({ kind: "yc", name: "YC", config: {}, filters: {} } as typeof sources.$inferInsert)
-      .returning({ id: sources.id });
-    const sourceId = src?.id as string;
+    const [yc] = await db.insert(pipelines).values({ name: "YC" }).returning({ id: pipelines.id });
+    const pipelineId = yc?.id as string;
     for (const id of [a, b]) {
-      await db.insert(companySources).values({
+      await db.insert(companySightings).values({
         companyId: id,
-        sourceId,
-        facts: {} as typeof companySources.$inferInsert.facts,
+        pipelineId,
         sourceUrl: "https://x.example",
+        firstSeenAt: NOW,
       });
     }
 
-    const bySource = await call("get_ready_leads", { sources: [sourceId] });
+    const byPipeline = await call("get_ready_leads", { foundBy: [pipelineId] });
 
     const board = (
-      await listReady(db, { limit: 25, sources: [sourceId], cutoff: 50 }, NOW)
+      await listReady(db, { limit: 25, foundBy: [pipelineId], cutoff: 50 }, NOW)
     ).items.map((i) => i.companyId);
-    expect(leadIds(bySource.body)).toEqual(board);
-    expect(leadIds(bySource.body)).toEqual([a, b].sort().reverse());
+    expect(leadIds(byPipeline.body)).toEqual(board);
+    expect(leadIds(byPipeline.body)).toEqual([a, b].sort().reverse());
   });
 
   test("the next page from nextCursor continues without repeats", async () => {
@@ -225,7 +229,7 @@ describe("get_ready_leads", () => {
   test("a wrapped cursor with a bad inner cursor is bad_cursor", async () => {
     await lead("a.example");
     const f = createHash("sha256")
-      .update(JSON.stringify({ q: null, sources: [] }))
+      .update(JSON.stringify({ q: null, foundBy: [] }))
       .digest("hex")
       .slice(0, 16);
     const cursor = Buffer.from(JSON.stringify({ f, c: "junk" })).toString("base64url");
