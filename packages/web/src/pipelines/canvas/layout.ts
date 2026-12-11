@@ -6,6 +6,33 @@ export const SPREAD = 1.25;
 /** How far a canvas may zoom out, so fitting a tall pipeline is not stopped at React Flow's 0.5. */
 export const MIN_ZOOM = 0.1;
 
+/** The least zoom the editor opens or refits at, so a card's text stays readable. */
+export const READABLE_ZOOM = 0.9;
+
+const EDGE = 24;
+
+/** The viewport that shows a graph's `bounds` whole at up to 1x, or, when that is below `READABLE_ZOOM`, shows it at that zoom from its left and, when too tall, top edge, where the flow starts. */
+export function openingViewport(
+  bounds: { x: number; y: number; width: number; height: number },
+  canvas: { width: number; height: number },
+): { x: number; y: number; zoom: number } {
+  const fit = Math.min(
+    (canvas.width - 2 * EDGE) / Math.max(bounds.width, 1),
+    (canvas.height - 2 * EDGE) / Math.max(bounds.height, 1),
+    1,
+  );
+  const zoom = Math.max(fit, READABLE_ZOOM);
+  const place = (start: number, length: number, room: number) =>
+    length * zoom <= room - 2 * EDGE
+      ? (room - length * zoom) / 2 - start * zoom
+      : EDGE - start * zoom;
+  return {
+    x: place(bounds.x, bounds.width, canvas.width),
+    y: place(bounds.y, bounds.height, canvas.height),
+    zoom,
+  };
+}
+
 const COLUMN = 300;
 const ROW = 150;
 

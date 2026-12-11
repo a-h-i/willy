@@ -128,7 +128,9 @@ export function PalettePanel({
         {models.length === 0 && empty("No worker has offered a model yet.")}
         {models.map((offer) => (
           <div key={offer.capability} className="flex flex-col px-2 py-1">
-            <span className="truncate font-mono text-caption">{offer.capability}</span>
+            <span className="break-all font-mono text-caption" title={offer.capability}>
+              {offer.capability}
+            </span>
             <span className="text-caption text-ink-muted">{offerLine(offer, now)}</span>
           </div>
         ))}

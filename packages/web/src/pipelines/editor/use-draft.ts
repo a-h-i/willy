@@ -160,6 +160,15 @@ export function freeId(doc: PipelineDoc, type: string): string {
   return `${type}-${n}`;
 }
 
+/** `base` when no node of `doc` has it, else `base-<n>` with the smallest n from 2 no node has. */
+export function freeName(doc: PipelineDoc, base: string): string {
+  const taken = new Set(doc.nodes.map((n) => n.id));
+  let n = 2;
+  let id = base;
+  while (taken.has(id)) id = `${base}-${n++}`;
+  return id;
+}
+
 /** The values a new node of `type` starts with: false for each required boolean, "" for each required string any text fits. */
 function seeds(type: string): Record<string, string | boolean> {
   const def = NODE_TYPES.get(type);
@@ -209,15 +218,15 @@ export function useDraft(initial: Draft) {
         return next;
       }),
     setName: (name: string) => dispatch({ kind: "name", name }),
-    /** Adds a node of `type` at `position`, with `config` and the edges `edgesOf` names for its id; returns the id. */
-    /** Adds a node of `type`, its required switches off and its required free text empty unless `config` sets them. */
+    /** Adds a node of `type` at `position`, its required switches off and its required free text empty unless `config` sets them, with the edges `edgesOf` names for its id, called `name` when given; returns the id. */
     addNode: (
       type: string,
       position: Position,
       config: unknown = {},
       edgesOf: (id: string) => Edge[] = () => [],
+      name?: string,
     ) => {
-      const id = freeId(draft.doc, type);
+      const id = name ? freeName(draft.doc, name) : freeId(draft.doc, type);
       dispatch({
         kind: "add",
         node: {
