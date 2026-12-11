@@ -44,12 +44,9 @@ registerViewPolicy({
 /** Kinds a fit never reads: earlier fits and the site's plumbing. */
 const LEFT_OUT = new Set(["fit", "site.final_url", "site.links", "site.feeds", "source.manual"]);
 
-/** The kinds of a view a fit reads: none left out, and a present derived kind in place of the kinds it was taken from. */
+/** The kinds of a view a fit reads: none left out, and none a derived kind is taken from. */
 export function readKinds(findings: Record<string, unknown>): string[] {
-  const members = new Set(
-    [...derivedFrom()].flatMap(([kind, from]) => (findings[kind] ? from : [])),
-  );
-  return Object.keys(findings).filter((kind) => !LEFT_OUT.has(kind) && !members.has(kind));
+  return Object.keys(findings).filter((kind) => readUnder(kind) === kind);
 }
 
 /** The kind a stored finding is read under: the derived kind it feeds, else its own; undefined for a kind a fit never reads. */

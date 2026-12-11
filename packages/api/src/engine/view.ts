@@ -36,6 +36,12 @@ export function derivedFrom(): Map<string, string[]> {
   );
 }
 
+/** Whether `kind`'s value is put together from several findings. */
+export function combines(kind: string): boolean {
+  const policy = policies.get(kind);
+  return policy !== undefined && !("firstOf" in policy);
+}
+
 /** The entity's latest unflagged finding per kind, a person's finding before a step's. */
 export async function currentView(db: DbOrTx, entity: EntityRef): Promise<EntityView> {
   const rows = await db

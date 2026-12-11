@@ -2,13 +2,13 @@ import type { EntityFacts, FactFinding } from "@willy/shared/engine";
 import { and, desc, eq, inArray, lte, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { companies, evidence, users } from "../db/schema";
-import { currentView } from "../engine";
-import { readKinds, readUnder } from "./facts";
+import { combines, currentView } from "../engine";
+import { readUnder } from "./facts";
 
 /** At most this many flagged findings are listed under a fact. */
 const FLAGGED_PER_FACT = 10;
 
-/** What is held about a company, one row per kind a fit reads: the current finding and the flagged ones; undefined when the company does not exist. */
+/** What is held about a company, one row per kind a fit reads, a derived kind in place of the kinds it is taken from: the current finding and the flagged ones; undefined when the company does not exist. */
 export async function companyFacts(db: Db, companyId: string): Promise<EntityFacts | undefined> {
   const [company] = await db
     .select({ id: companies.id })
@@ -16,8 +16,8 @@ export async function companyFacts(db: Db, companyId: string): Promise<EntityFac
     .where(eq(companies.id, companyId));
   if (!company) return undefined;
   const { findings } = await currentView(db, { type: "company", id: companyId });
-  const kinds = readKinds(findings);
-  const shown = kinds.flatMap((kind) => findings[kind]?.evidenceId ?? []);
+  const held = new Set(Object.keys(findings).flatMap((kind) => readUnder(kind) ?? []));
+  const shown = [...held].flatMap((kind) => findings[kind]?.evidenceId ?? []);
   const stored =
     shown.length === 0
       ? []
@@ -91,13 +91,14 @@ export async function companyFacts(db: Db, companyId: string): Promise<EntityFac
     }
     flagged.set(under, listed);
   }
-  const rowKinds = [...new Set([...kinds, ...flagged.keys()])].sort();
+  const rowKinds = [...new Set([...held, ...flagged.keys()])].sort();
   return {
     facts: rowKinds.map((kind) => {
-      const finding = kinds.includes(kind) ? findings[kind] : undefined;
+      const finding = findings[kind];
       const row = finding && storedById.get(finding.evidenceId);
       return {
         kind,
+        combined: combines(kind),
         current: finding ? { ...finding, kind: row?.kind ?? kind, by: row ? by(row) : null } : null,
         flagged: flagged.get(kind) ?? [],
       };

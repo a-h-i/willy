@@ -184,11 +184,12 @@ export const FactFindingSchema = ViewFindingSchema.extend({
 });
 export type FactFinding = z.infer<typeof FactFindingSchema>;
 
-/** What is held about an entity, one row per kind a fit reads in kind order: the current finding, if any, and the flagged ones, newest first. */
+/** What is held about an entity, one row per kind a fit reads in kind order: whether its value combines several findings, the current finding, if any, and the flagged ones, newest first. */
 export const EntityFactsSchema = z.object({
   facts: z.array(
     z.object({
       kind: z.string(),
+      combined: z.boolean(),
       current: FactFindingSchema.nullable(),
       flagged: z.array(FactFindingSchema),
     }),

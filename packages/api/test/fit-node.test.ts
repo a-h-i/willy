@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { compileJsonSchema, type JsonSchema, type JsonValue } from "@willy/shared/engine";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import { evidence, jobs, runNodes, runs, services } from "../src/db/schema";
 import { startRun } from "../src/engine";
@@ -171,6 +171,25 @@ describe("the fit node", () => {
     expect(call.prompt).toContain(
       `[${ref(evidenceId)}] fact.team_size (entered by a person, seen 2026-12-01): {"count":55}`,
     );
+  });
+
+  test("a fact none of whose producers has a value has no dossier line", async () => {
+    await addEvidence("jobs.titles", { items: ["SRE"] });
+    await db.insert(evidence).values({
+      entityType: "company",
+      entityId: companyId,
+      kind: "pages_read.team_size",
+      value: sql`'null'::jsonb` as never,
+      sourceUrl: "https://acme.example/about",
+      seenAt: NOW,
+      sourceKind: "step",
+    });
+
+    await run([fitNode("audit")]);
+    const { call } = await claim();
+
+    expect(call.prompt).toContain("jobs.titles");
+    expect(call.prompt).not.toContain("team_size");
   });
 
   test("its output schema takes only dossier refs and needs every target signal", async () => {

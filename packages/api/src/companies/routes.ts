@@ -42,6 +42,7 @@ const factsRoute = createRoute({
         facts: z.array(
           z.object({
             kind: z.string(),
+            combined: z.boolean(),
             current: FactFindingView.nullable(),
             flagged: z.array(FactFindingView),
           }),

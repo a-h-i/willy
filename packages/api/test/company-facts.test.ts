@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { EntityRef } from "@willy/shared/engine";
+import { sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import { evidence } from "../src/db/schema";
 import { insertCompany } from "./engine-fixtures";
@@ -38,7 +39,7 @@ async function stepFinding(kind: string, value: unknown, seenAt = "2026-12-01T00
       entityType: company.type,
       entityId: company.id,
       kind,
-      value: value as never,
+      value: (value === null ? sql`'null'::jsonb` : value) as never,
       sourceUrl: `https://acme.example/${kind}`,
       seenAt: new Date(seenAt),
       sourceKind: "step",
@@ -64,6 +65,7 @@ interface Fact {
 }
 interface Row {
   kind: string;
+  combined: boolean;
   current: Fact | null;
   flagged: Fact[];
 }
@@ -132,6 +134,38 @@ describe("a company's facts", () => {
     [row] = await facts();
     expect(row?.current?.evidenceId).toBe(wikidata);
     expect(row?.flagged.map((f) => f.evidenceId)).toEqual([jsonld]);
+  });
+
+  test("a fact none of whose producers has a value is one row with no current value, and a correction there outlasts a later producer value", async () => {
+    await stepFinding("pages_read.team_size", null);
+    await stepFinding("jsonld.team_size", { items: [] });
+
+    let rows = await facts();
+    expect(rows.map((r) => [r.kind, r.current])).toEqual([["fact.team_size", null]]);
+
+    const corrected = await correct("fact.team_size", { count: 55 });
+    await stepFinding("search_read.team_size", { count: 9000 }, "2026-12-09T00:00:00Z");
+    rows = await facts();
+    expect(rows.map((r) => [r.kind, r.current?.evidenceId])).toEqual([
+      ["fact.team_size", corrected],
+    ]);
+  });
+
+  test("a row whose value combines several findings says so", async () => {
+    await stepFinding("wikidata.leaders", { items: [{ name: "Willy Loman" }] });
+    await stepFinding("jsonld.leaders", { items: [{ name: "Biff Loman" }] });
+    await stepFinding("wikidata.team_size", { count: 40 });
+    await stepFinding("jobs.titles", { items: ["SRE"] });
+    await stepFinding("tender.notices", {
+      items: [{ source: "ted", noticeId: "1", role: "buyer", publishedAt: "2026-11-01" }],
+    });
+
+    expect((await facts()).map((r) => [r.kind, r.combined])).toEqual([
+      ["fact.leaders", true],
+      ["fact.team_size", false],
+      ["jobs.titles", false],
+      ["tender.notices", true],
+    ]);
   });
 
   test("a flagged correction lists with who entered it", async () => {
