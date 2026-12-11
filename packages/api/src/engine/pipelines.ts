@@ -19,7 +19,7 @@ import { touch } from "../live/touch";
 import { registeredNode } from "./registry";
 import { hasWaitingNode } from "./run-views";
 
-/** The advisory lock a save that subscribes takes, so two saves cannot close a cycle together. */
+/** The advisory lock every save takes, so two saves cannot close a cycle together or drop a node another subscribes to. */
 const SUBSCRIPTIONS_LOCK_KEY = 7_340_053;
 
 /** A refusal of a saved graph, under its path in the save request. */
@@ -164,7 +164,11 @@ export async function savePipeline(
       const at = head.createdAt.toISOString();
       return { error: "changed_since", at, by: null, via: null, version };
     }
-    const issues = await subscriptionIssues(tx, id, input.doc);
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(${SUBSCRIPTIONS_LOCK_KEY})`);
+    const issues = [
+      ...(await subscribedNodeIssues(tx, id, input.doc)),
+      ...(await subscriptionIssues(tx, id, input.doc)),
+    ];
     if (issues.length > 0) return { issues };
     await tx
       .insert(pipelineVersions)
@@ -177,6 +181,31 @@ export async function savePipeline(
     touch(tx, { kind: "pipelines" });
     return "saved";
   });
+}
+
+/** Refuses each node the doc drops that another pipeline subscribes to, naming that pipeline. */
+async function subscribedNodeIssues(
+  tx: Tx,
+  pipelineId: string,
+  doc: PipelineDoc,
+): Promise<SaveIssue[]> {
+  const kept = doc.nodes.map((n) => n.id);
+  const dropped = await tx
+    .selectDistinct({ name: pipelines.name, nodeId: pipelineSubscriptions.fromNodeId })
+    .from(pipelineSubscriptions)
+    .innerJoin(pipelines, eq(pipelines.id, pipelineSubscriptions.pipelineId))
+    .where(
+      and(
+        eq(pipelineSubscriptions.fromPipelineId, pipelineId),
+        notInArray(pipelineSubscriptions.fromNodeId, kept),
+      ),
+    )
+    .orderBy(pipelineSubscriptions.fromNodeId, pipelines.name);
+  return dropped.map(({ name, nodeId }) => ({
+    code: "custom",
+    path: ["doc"],
+    message: `${name} subscribes to node ${nodeId}; remove that subscription first`,
+  }));
 }
 
 /** Refuses each subscribed output whose pipeline or node is missing, whose node does not emit, or that closes a cycle back to this pipeline. */
@@ -194,7 +223,6 @@ async function subscriptionIssues(
       : [],
   );
   if (outputs.length === 0) return [];
-  if (pipelineId) await tx.execute(sql`SELECT pg_advisory_xact_lock(${SUBSCRIPTIONS_LOCK_KEY})`);
   const targets = [...new Set(outputs.map((o) => o.pipelineId))];
   const found = await tx.execute<{
     pipelineId: string;

@@ -183,6 +183,36 @@ describe("subscription rules", () => {
     ]);
   });
 
+  test("a save that removes a node another pipeline subscribes to is refused, naming that pipeline", async () => {
+    const a = await create(
+      {
+        nodes: [...emitter.nodes, output("spare")],
+        edges: [...emitter.edges, edge("a", "spare")],
+      },
+      "A",
+    );
+    await create(subscriber([{ pipelineId: a, nodeId: "out" }]), "Bookings");
+    const res = await send("PUT", `/pipelines/${a}`, {
+      name: "A",
+      doc: { nodes: [click, stepNode("a", "alpha")], edges: [edge("click", "a")] },
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: "invalid_request",
+      issues: [
+        {
+          code: "custom",
+          path: ["doc"],
+          message: "Bookings subscribes to node out; remove that subscription first",
+        },
+      ],
+    });
+    const read = (await (await send("GET", `/pipelines/${a}`)).json()) as { version: number };
+    expect(read.version).toBe(1);
+
+    expect((await send("PUT", `/pipelines/${a}`, { name: "A", doc: emitter })).status).toBe(200);
+  });
+
   test("two saves at once, each subscribing to the other, answer without error and store no cycle", async () => {
     for (let round = 0; round < 5; round++) {
       const a = await create(emitter, "A");
