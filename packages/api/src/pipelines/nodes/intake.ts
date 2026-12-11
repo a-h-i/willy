@@ -9,7 +9,6 @@ import { currentView } from "../../engine/view";
 
 const OPEN: LeadStatus[] = ["new", "ready", "contacted", "replied", "talking"];
 const DAY_MS = 86_400_000;
-const PAGE = 100;
 const SCAN_CAP = 1000;
 
 const Days = z.number().int().min(1).max(3650);
@@ -19,6 +18,7 @@ const ConfigSchema = z
   .object({
     finding: z.object({ kind: FindingKindSchema, ...Window.shape }).optional(),
     changedSinceEmitted: FindingKindSchema.optional(),
+    storedAfterRunOf: z.object({ kind: FindingKindSchema, runOf: FindingKindSchema }).optional(),
     notEmittedWithinDays: Days.optional(),
     created: Window.optional(),
     modified: Window.optional(),
@@ -57,6 +57,13 @@ function filters(ctx: NodeContext<Config>): SQL[] {
   ) => sql`(SELECT max(${at}) FROM ${evidence}
     WHERE ${evidence.entityType} = 'company' AND ${evidence.entityId} = ${companies.id}
     AND ${evidence.kind} = ${kind} AND NOT ${evidence.flagged})`;
+  const runStartOf = (
+    kind: string,
+  ) => sql`(SELECT coalesce(${runs.createdAt}, ${evidence.createdAt})
+    FROM ${evidence} LEFT JOIN ${runs} ON ${runs.id} = ${evidence.runId}
+    WHERE ${evidence.entityType} = 'company' AND ${evidence.entityId} = ${companies.id}
+    AND ${evidence.kind} = ${kind} AND NOT ${evidence.flagged}
+    ORDER BY ${evidence.createdAt} DESC LIMIT 1)`;
   const lastEmitted = sql`(SELECT max(${runs.createdAt}) FROM ${runs}
     WHERE ${runs.entityType} = 'company' AND ${runs.entityId} = ${companies.id}
     AND ${runs.trigger}->>'kind' = 'subscribe'
@@ -98,6 +105,12 @@ function filters(ctx: NodeContext<Config>): SQL[] {
       ? [
           sql`${newest(config.changedSinceEmitted, evidence.createdAt)} IS NOT NULL`,
           sql`(${lastEmitted} IS NULL OR ${newest(config.changedSinceEmitted, evidence.createdAt)} > ${lastEmitted})`,
+        ]
+      : []),
+    ...(config.storedAfterRunOf
+      ? [
+          sql`${newest(config.storedAfterRunOf.kind, evidence.createdAt)} IS NOT NULL`,
+          sql`(${runStartOf(config.storedAfterRunOf.runOf)} IS NULL OR ${newest(config.storedAfterRunOf.kind, evidence.createdAt)} > ${runStartOf(config.storedAfterRunOf.runOf)})`,
         ]
       : []),
     ...(config.notEmittedWithinDays === undefined
@@ -152,12 +165,10 @@ registerNodeType(
       scanned = emit.length;
     } else {
       const rows = await candidates(ctx, SCAN_CAP + 1);
-      for (let start = 0; start < SCAN_CAP && emit.length < limit; start += PAGE) {
-        for (const row of rows.slice(start, Math.min(start + PAGE, SCAN_CAP))) {
-          scanned += 1;
-          if (await holds(ctx, condition, row)) emit.push(row);
-          if (emit.length >= limit) break;
-        }
+      for (const row of rows.slice(0, SCAN_CAP)) {
+        scanned += 1;
+        if (await holds(ctx, condition, row)) emit.push(row);
+        if (emit.length >= limit) break;
       }
       capped = emit.length < limit && rows.length > SCAN_CAP;
     }

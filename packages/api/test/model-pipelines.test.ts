@@ -411,7 +411,7 @@ describe("model pipelines", () => {
     expect(ids.filter((id) => id === fresh.id).length).toBe(1);
   });
 
-  test("a click run of Refit sends fit the companies whose brief is newer than their fit, or that have no fit", async () => {
+  test("a click run of Refit sends fit the companies whose brief was stored after their fit, or that have no fit", async () => {
     const newer = await addCompany("newer.example");
     const older = await addCompany("older.example");
     const unfitted = await addCompany("unfitted.example");
@@ -424,6 +424,7 @@ describe("model pipelines", () => {
         value: { markdown: "x", sources: [] } as never,
         sourceUrl: ACME,
         seenAt: new Date(seenAt),
+        createdAt: new Date(seenAt),
         sourceKind: "step",
       });
     await finding(newer, "research.brief", "2026-11-20T00:00:00Z");

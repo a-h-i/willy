@@ -488,7 +488,7 @@ const refit: PipelineSeed = {
           type: "intake",
           config: {
             changedSinceEmitted: "research.brief",
-            condition: `!("fit" in seenAt) || seenAt["research.brief"] > seenAt["fit"]`,
+            storedAfterRunOf: { kind: "research.brief", runOf: "fit" },
             limit: 100,
           },
           position: at(240, 60),

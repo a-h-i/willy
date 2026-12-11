@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import type { LeadStatus } from "@willy/shared";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
-import { companies, evidence, leads, runNodes } from "../src/db/schema";
-import { edge, insertCompany, stepNode } from "./engine-fixtures";
-import { testApp } from "./helpers";
+import { companies, evidence, leads, runNodes, runs } from "../src/db/schema";
+import { createWorkerToken } from "../src/workers/tokens";
+import { edge, findingResult, insertCompany, stepNode } from "./engine-fixtures";
+import { testApp, workerApi } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
@@ -360,6 +361,118 @@ describe("the intake node", () => {
     await fire(emitter);
 
     expect(await reached([id], subscriber)).toEqual([2]);
+  });
+
+  test("storedAfterRunOf: a brief stored after the fit's run started is newer, though the fit landed later", async () => {
+    const fitter = await create(
+      {
+        nodes: [{ id: "click", type: "click", config: {} }, stepNode("fit", "fitter")],
+        edges: [edge("click", "fit")],
+      },
+      "Fitter",
+    );
+    const api = workerApi(app, (await createWorkerToken(db, "w")).token, {
+      capabilities: ["tool:fitter"],
+    });
+    const SECOND = 1 / 86_400;
+    /** Starts a fit run on the company at `age` days ago and completes it two seconds later. */
+    const fitAt = async (id: string, age: number, briefInBetween = false) => {
+      clock = daysAgo(age);
+      const started = await send("POST", `/pipelines/${fitter}/runs`, {
+        entity: { type: "company", id },
+      });
+      expect(started.status).toBe(201);
+      const [job] = (await (await api.claim(1)).json()) as { id: string; leaseToken: string }[];
+      if (!job) throw new Error("no fit job");
+      clock = NOW;
+      if (briefInBetween)
+        await finding(id, "x.example", { kind: "research.brief", age: age - SECOND });
+      clock = daysAgo(age - 2 * SECOND);
+      expect((await api.complete(job.id, job.leaseToken, findingResult("fit", 1))).status).toBe(
+        204,
+      );
+      clock = NOW;
+    };
+    const raced = await company("raced.example", "new");
+    await fitAt(raced, 10, true);
+    const fitted = await company("fitted.example", "new", [{ kind: "research.brief", age: 20 }]);
+    await fitAt(fitted, 10);
+    const unfitted = await company("unfitted.example", "new", [
+      { kind: "research.brief", age: 20 },
+    ]);
+    const noBrief = await company("nobrief.example", "new");
+    await fitAt(noBrief, 10);
+    const { emitter, subscriber } = await pipelines({
+      storedAfterRunOf: { kind: "research.brief", runOf: "fit" },
+      limit: 10,
+    });
+
+    await fire(emitter);
+
+    expect(await reached([raced, fitted, unfitted, noBrief], subscriber)).toEqual([1, 0, 1, 0]);
+  });
+
+  test("storedAfterRunOf reads only limit rows: a target past 1000 non-matching companies is emitted", async () => {
+    const anchor = await company("anchor.example", "new");
+    const anchorPipeline = await create(
+      { nodes: [{ id: "click", type: "click", config: {} }], edges: [] },
+      "Anchor",
+    );
+    clock = daysAgo(5);
+    const started = await send("POST", `/pipelines/${anchorPipeline}/runs`, {
+      entity: { type: "company", id: anchor },
+    });
+    clock = NOW;
+    expect(started.status).toBe(201);
+    const run = (await started.json()) as { runId: string };
+    const rows = await db
+      .insert(companies)
+      .values(Array.from({ length: 1100 }, (_, i) => ({ domain: `fit${i}.example`, name: "f" })))
+      .returning({ id: companies.id });
+    await db
+      .insert(leads)
+      .values(rows.map(({ id }) => ({ companyId: id, status: "new" as const, statusAt: NOW })));
+    const row = (entityId: string, kind: string, age: number, runId: string | null = null) => ({
+      entityType: "company" as const,
+      entityId,
+      kind,
+      value: "v",
+      sourceUrl: "https://x.example/",
+      seenAt: daysAgo(age),
+      sourceKind: "step" as const,
+      createdAt: daysAgo(age),
+      runId,
+    });
+    await db
+      .insert(evidence)
+      .values(
+        rows.flatMap(({ id }) => [row(id, "research.brief", 30), row(id, "fit", 4, run.runId)]),
+      );
+    const target = await company("target.example", "new");
+    await db
+      .insert(evidence)
+      .values([row(target, "fit", 4, run.runId), row(target, "research.brief", 1)]);
+    const { emitter, subscriber } = await pipelines({
+      storedAfterRunOf: { kind: "research.brief", runOf: "fit" },
+      limit: 5,
+    });
+
+    expect(await fire(emitter)).toEqual({ matched: 1, scanned: 1, capped: false });
+    expect(await reached([target], subscriber)).toEqual([1]);
+  });
+
+  test("a pipeline still holding a stale node stops there with the type unregistered", async () => {
+    const id = await create(intakeDoc({ limit: 1 }), "Old refresh");
+    await db.execute(
+      sql`UPDATE pipeline_versions SET doc = jsonb_set(doc, '{nodes,1}', '{"id":"stale","type":"stale","config":{}}'::jsonb) WHERE pipeline_id = ${id}`,
+    );
+    const res = await send("POST", `/pipelines/${id}/runs`, {});
+    expect(res.status).toBe(201);
+    const { runId } = (await res.json()) as { runId: string };
+    const [run] = await db.select().from(runs).where(eq(runs.id, runId));
+
+    expect(run?.state).toBe("stopped");
+    expect(run?.reason).toContain("node type stale is not registered");
   });
 
   test("a company with no evidence is older than any bound, never within one", async () => {
