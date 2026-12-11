@@ -295,9 +295,40 @@ describe("a run held for a person", () => {
     expect(await screen.findByText(QUESTION)).toBeTruthy();
     expect(screen.getByText("waiting for a person")).toBeTruthy();
     const link = screen.getByRole("link", { name: "Decide Find fits v3 in Approvals" });
-    expect(link.getAttribute("href")).toBe("/approvals");
+    expect(link.getAttribute("href")).toBe(`/approvals?run=${held().id}&node=gate`);
     await userEvent.setup().click(link);
     await waitFor(() => expect(router.state.location.pathname).toBe("/approvals"));
+  });
+
+  test("expanded, a decided approval shows the decision, who made it, where and its note", async () => {
+    const decided = run({
+      state: "running",
+      nodes: [detailNode({ nodeId: "gate", ports: ["rejected"] })],
+    });
+    const detail = runDetail({
+      nodes: [
+        detailNode({
+          nodeId: "gate",
+          ports: ["rejected"],
+          decision: {
+            decision: "reject",
+            note: "not this quarter",
+            by: "Linda Loman",
+            at: new Date(Date.now() - 2 * 3_600_000).toISOString(),
+            via: "mcp",
+          },
+        }),
+      ],
+    });
+    renderInRouter(fakeRuns([detail]), decided);
+
+    await userEvent
+      .setup()
+      .click(await screen.findByRole("button", { name: "Details Find fits v3" }));
+
+    const nodes = await screen.findByRole("list", { name: "Nodes" });
+    expect(within(nodes).getByText("rejected by Linda Loman over MCP 2h ago")).toBeTruthy();
+    expect(within(nodes).getByText("not this quarter")).toBeTruthy();
   });
 
   test("expanded, the held node reads waiting with its question", async () => {

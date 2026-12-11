@@ -40,6 +40,7 @@ export const detailNode = (over: Partial<RunDetail["nodes"][number]> = {}) => ({
   connector: null,
   usage: null,
   admitted: null,
+  decision: null,
   evidence: [],
   ...over,
 });

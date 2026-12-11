@@ -2,6 +2,7 @@ import { createRoute, z } from "@hono/zod-openapi";
 import {
   ApprovalDecisionRequestSchema,
   ApprovalOutcomeSchema,
+  ApprovalsQuerySchema,
   ApprovalsSchema,
   CountsQuerySchema,
   EntityParamsSchema,
@@ -189,11 +190,13 @@ const stopRunRoute = createRoute({
 const approvalsRoute = createRoute({
   method: "get",
   path: "/approvals",
+  request: { query: ApprovalsQuerySchema },
   responses: {
     200: json(
-      "The oldest pending approvals, at most 100, and how many are pending",
+      "The oldest pending approvals, at most 100, of every run or of the run and node asked for, and how many are pending",
       ApprovalsSchema,
     ),
+    400: invalidRequestResponse,
   },
 });
 
@@ -354,7 +357,9 @@ export function engineRoutes(db: Db, now: () => Date = () => new Date()) {
       return c.body(null, 204);
     })
 
-    .openapi(approvalsRoute, async (c) => c.json(await listApprovals(db), 200))
+    .openapi(approvalsRoute, async (c) =>
+      c.json(await listApprovals(db, c.req.valid("query")), 200),
+    )
 
     .openapi(decideRoute, async (c) => {
       const { id: runId, nodeId } = c.req.valid("param");

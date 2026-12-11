@@ -13,6 +13,7 @@ import { EmptyState } from "../ui/empty-state";
 import { Field, Textarea } from "../ui/field";
 import { RowCard } from "../ui/row-card";
 import { ListWell } from "../ui/section";
+import type { ApprovalsSearch } from "./search";
 import { useApprovals } from "./use-approvals";
 
 /** Asks for an optional note before rejecting. */
@@ -116,7 +117,15 @@ function ApprovalRow({
         }
         facts={[
           company,
-          `${approval.pipelineName} v${approval.version}`,
+          <Link
+            key="pipeline"
+            to="/pipelines/$id"
+            params={{ id: approval.pipelineId }}
+            search={{ version: approval.version, node: approval.nodeId, nodeState: "waiting" }}
+            className="text-ink-muted hover:underline"
+          >
+            {`${approval.pipelineName} v${approval.version}`}
+          </Link>,
           `held ${relativeTime(approval.heldSince, now)}`,
         ]}
         actions={
@@ -152,9 +161,14 @@ function ApprovalRow({
   );
 }
 
-/** The pending approvals, oldest first, and how many wait in all. */
-export function ApprovalList() {
-  const approvals = useApprovals();
+/** The pending approvals, oldest first, of one run or node of it when the search names one, and how many wait in all. */
+export function ApprovalList({ search = {} }: { search?: ApprovalsSearch }) {
+  const approvals = useApprovals(search);
+  const showAll = search.run && (
+    <Link to="/approvals" className="text-caption text-ink-muted hover:underline">
+      Show all approvals
+    </Link>
+  );
   const [gone, setGone] = useState<string | null>(null);
   const notice = gone && (
     <p role="status" className="m-0 text-caption text-danger-text">
@@ -168,6 +182,7 @@ export function ApprovalList() {
     return (
       <div className="flex flex-col gap-3">
         {notice}
+        {showAll}
         <Card>
           <EmptyState icon={Stamp} title="Nothing waits for a decision." />
         </Card>
@@ -178,6 +193,7 @@ export function ApprovalList() {
   return (
     <div className="flex flex-col gap-3">
       {notice}
+      {showAll}
       <p className="m-0 text-caption text-ink-muted">
         {items.length < total
           ? `${total} waiting, oldest ${items.length} shown`

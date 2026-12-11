@@ -131,8 +131,19 @@ export const RunEvidenceSchema = z.object({
 });
 export type RunEvidence = z.infer<typeof RunEvidenceSchema>;
 
-/** A node of one run: its job's attempts, connector and usage, what a source admitted, and its first 50 findings (`evidenceCount` is all of them). */
+/** A decided approval as its run shows it: the decision, its note, the decider's name, when and through which surface. */
+export const ApprovalDecisionViewSchema = z.object({
+  decision: z.enum(["approve", "reject"]),
+  note: z.string().nullable(),
+  by: z.string().nullable(),
+  at: z.iso.datetime(),
+  via: z.enum(["dashboard", "mcp"]),
+});
+export type ApprovalDecisionView = z.infer<typeof ApprovalDecisionViewSchema>;
+
+/** A node of one run: its job's attempts, connector and usage, what a source admitted, an approval's decision, and its first 50 findings (`evidenceCount` is all of them). */
 export const RunDetailNodeSchema = RunNodeViewSchema.extend({
+  decision: ApprovalDecisionViewSchema.nullable(),
   attempts: z.number().int().nullable(),
   connector: z.string().nullable(),
   usage: z
@@ -242,13 +253,7 @@ export const ApprovalDecisionRequestSchema = z.object({
 export type ApprovalDecisionRequest = z.infer<typeof ApprovalDecisionRequestSchema>;
 
 /** What a decision records as its approval node's outcome: who decided, when and through which surface. */
-export const ApprovalOutcomeSchema = z.object({
-  decision: z.enum(["approve", "reject"]),
-  note: z.string().nullable(),
-  by: z.uuid(),
-  at: z.iso.datetime(),
-  via: z.enum(["dashboard", "mcp"]),
-});
+export const ApprovalOutcomeSchema = ApprovalDecisionViewSchema.extend({ by: z.uuid() });
 export type ApprovalOutcome = z.infer<typeof ApprovalOutcomeSchema>;
 
 /** An approval node held in a running run: its question, the run's pipeline and company, and since when it is held. */
@@ -263,6 +268,15 @@ export const ApprovalSchema = z.object({
   heldSince: z.iso.datetime(),
 });
 export type Approval = z.infer<typeof ApprovalSchema>;
+
+/** Narrows the approvals listed to one run's, or to one node of it. */
+export const ApprovalsQuerySchema = z
+  .object({ runId: z.uuid().optional(), nodeId: z.string().min(1).max(100).optional() })
+  .refine((q) => q.nodeId === undefined || q.runId !== undefined, {
+    path: ["nodeId"],
+    message: "nodeId needs runId",
+  });
+export type ApprovalsQuery = z.infer<typeof ApprovalsQuerySchema>;
 
 /** The oldest pending approvals, and how many are pending in all. */
 export const ApprovalsSchema = z.object({

@@ -20,6 +20,7 @@ import {
   pipelineVersions,
   runNodes,
   runs,
+  users,
 } from "../db/schema";
 import { waitReason } from "../jobs/offers";
 import { cursorDatetime, decodeCursor, takePage } from "../pagination";
@@ -271,6 +272,14 @@ export async function runDetail(db: Db, runId: string, now: Date): Promise<RunDe
           'created', jsonb_array_length(${runNodes.admitted}->'created'),
           'blocklisted', jsonb_array_length(${runNodes.admitted}->'blocklisted'),
           'known', ${runNodes.admitted}->'known') END`,
+      decision: sql<RunDetail["nodes"][number]["decision"]>`CASE
+        WHEN ${runNodes.outcome}->>'decision' IN ('approve', 'reject') AND ${runNodes.outcome} ? 'via'
+        THEN jsonb_build_object(
+          'decision', ${runNodes.outcome}->'decision',
+          'note', ${runNodes.outcome}->'note',
+          'by', (SELECT ${users.name} FROM ${users} WHERE ${users.id}::text = ${runNodes.outcome}->>'by'),
+          'at', ${runNodes.outcome}->'at',
+          'via', ${runNodes.outcome}->'via') END`,
     })
     .from(runNodes)
     .leftJoin(jobs, eq(jobs.id, runNodes.jobId))
@@ -320,6 +329,7 @@ export async function runDetail(db: Db, runId: string, now: Date): Promise<RunDe
         connector: job?.connector ?? null,
         usage: job?.usage ?? null,
         admitted: job?.admitted ?? null,
+        decision: job?.decision ?? null,
         evidence: (evidenceByNode.get(n.nodeId) ?? []).map(
           (e): RunEvidence => ({
             id: e.id,

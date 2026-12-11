@@ -86,6 +86,20 @@ function Evidence({ item, runCompanyId }: { item: RunEvidence; runCompanyId: str
   );
 }
 
+const VIA = { dashboard: "in the dashboard", mcp: "over MCP" } as const;
+
+function Decision({ decision }: { decision: NonNullable<DetailNode["decision"]> }) {
+  const verb = decision.decision === "approve" ? "approved" : "rejected";
+  return (
+    <>
+      <p className="m-0 text-caption text-ink-muted">
+        {`${verb} by ${decision.by ?? "an unknown user"} ${VIA[decision.via]} ${relativeTime(decision.at, Date.now())}`}
+      </p>
+      {decision.note && <p className="m-0 text-ink">{decision.note}</p>}
+    </>
+  );
+}
+
 function NodeResult({
   node,
   runCompanyId,
@@ -107,6 +121,7 @@ function NodeResult({
       </div>
       {node.waitReason && <p className="m-0 text-caption text-ink-muted">{node.waitReason}</p>}
       {node.question && <p className="m-0 text-ink">{node.question}</p>}
+      {node.decision && <Decision decision={node.decision} />}
       {node.error && <p className="m-0 text-caption text-danger-text">{node.error}</p>}
       {node.evidence.length > 0 && (
         <ul className="m-0 flex list-none flex-col gap-2 p-0">
@@ -155,7 +170,8 @@ export function RunRow({ run, show }: { run: RunView; show: "pipeline" | "compan
       label
     );
   const why = run.reason ?? run.nodes.find((n) => n.waitReason)?.waitReason ?? null;
-  const question = run.nodes.find((n) => n.state === "held")?.question ?? null;
+  const heldNode = run.nodes.find((n) => n.state === "held");
+  const question = heldNode?.question ?? null;
 
   const stop = () =>
     guarded(async () => {
@@ -194,6 +210,7 @@ export function RunRow({ run, show }: { run: RunView; show: "pipeline" | "compan
             {question && (
               <Link
                 to="/approvals"
+                search={{ run: run.id, node: heldNode?.nodeId }}
                 aria-label={`Decide ${label} in Approvals`}
                 className={buttonClass("default", "sm")}
               >

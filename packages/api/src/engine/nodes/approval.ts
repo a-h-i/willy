@@ -1,4 +1,4 @@
-import type { Approval, ApprovalOutcome, Approvals } from "@willy/shared/engine";
+import type { Approval, ApprovalOutcome, Approvals, ApprovalsQuery } from "@willy/shared/engine";
 import { and, eq, isNotNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../../db/client";
@@ -25,8 +25,8 @@ registerNodeType({
 const docNode = sql`jsonb_path_query_first(${pipelineVersions.doc}, '$.nodes[*] ? (@.id == $id)',
   jsonb_build_object('id', ${runNodes.nodeId}))`;
 
-/** The oldest held approvals of running runs, up to the limit, and how many there are. */
-export async function listApprovals(db: Db): Promise<Approvals> {
+/** The oldest held approvals of running runs, of one run or node when asked, up to the limit, and how many there are. */
+export async function listApprovals(db: Db, query: ApprovalsQuery = {}): Promise<Approvals> {
   const rows = await db
     .select({
       runId: runNodes.runId,
@@ -51,6 +51,8 @@ export async function listApprovals(db: Db): Promise<Approvals> {
         isNotNull(runNodes.startedAt),
         eq(runs.state, "running"),
         sql`${docNode}->>'type' = ${APPROVAL}`,
+        query.runId === undefined ? undefined : eq(runNodes.runId, query.runId),
+        query.nodeId === undefined ? undefined : eq(runNodes.nodeId, query.nodeId),
       ),
     )
     .orderBy(runNodes.startedAt, runNodes.runId, runNodes.nodeId)

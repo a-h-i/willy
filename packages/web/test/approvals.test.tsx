@@ -35,7 +35,9 @@ const approval = (over: Partial<Approval> = {}): Approval => ({
 
 function fakeApprovals(lists: Approvals[], decision = () => reply(200, {})) {
   let call = 0;
-  const list = mock(async () => reply(200, lists[Math.min(call++, lists.length - 1)]));
+  const list = mock(async (_request?: unknown) =>
+    reply(200, lists[Math.min(call++, lists.length - 1)]),
+  );
   const decide = mock(async (_request?: unknown) => decision());
   return {
     list,
@@ -45,7 +47,7 @@ function fakeApprovals(lists: Approvals[], decision = () => reply(200, {})) {
   };
 }
 
-function renderApprovals(fake: object, hub = liveHub()) {
+function renderApprovals(fake: object, hub = liveHub(), at = "/approvals") {
   const root = createRootRoute();
   const page = createRoute({
     getParentRoute: () => root,
@@ -57,9 +59,14 @@ function renderApprovals(fake: object, hub = liveHub()) {
     path: "/leads/$id",
     component: () => <p>lead page</p>,
   });
+  const pipeline = createRoute({
+    getParentRoute: () => root,
+    path: "/pipelines/$id",
+    component: () => <p>pipeline page</p>,
+  });
   const router = createRouter({
-    routeTree: root.addChildren([page, lead]),
-    history: createMemoryHistory({ initialEntries: ["/approvals"] }),
+    routeTree: root.addChildren([page, lead, pipeline]),
+    history: createMemoryHistory({ initialEntries: [at] }),
   });
   renderWithClient(
     <LiveContext.Provider value={hub.value}>
@@ -82,8 +89,30 @@ describe("the Approvals page", () => {
     expect(screen.getByText("1 waiting")).toBeTruthy();
     const link = screen.getByRole("link", { name: "Acme Robotics" });
     expect(link.getAttribute("href")).toBe(`/leads/${COMPANY_ID}`);
-    expect(screen.getByText("Outreach v2")).toBeTruthy();
+    const pipeline = screen.getByRole("link", { name: "Outreach v2" });
+    expect(pipeline.getAttribute("href")).toBe(
+      `/pipelines/${PIPELINE_ID}?version=2&node=gate&nodeState=waiting`,
+    );
     expect(screen.getByText("held 3h ago")).toBeTruthy();
+  });
+
+  test("with a run and node in the address it asks for only those and links to all approvals", async () => {
+    const fake = fakeApprovals([one()]);
+    renderApprovals(fake, liveHub(), `/approvals?run=${RUN_ID}&node=gate`);
+
+    expect(await screen.findByText(QUESTION)).toBeTruthy();
+    expect(fake.list.mock.calls[0]).toEqual([{ query: { runId: RUN_ID, nodeId: "gate" } }]);
+    const all = screen.getByRole("link", { name: "Show all approvals" });
+    expect(all.getAttribute("href")).toBe("/approvals");
+  });
+
+  test("without a run in the address it asks for every approval and shows no Show all link", async () => {
+    const fake = fakeApprovals([one()]);
+    renderApprovals(fake);
+
+    expect(await screen.findByText(QUESTION)).toBeTruthy();
+    expect(fake.list.mock.calls[0]).toEqual([{ query: {} }]);
+    expect(screen.queryByRole("link", { name: "Show all approvals" })?.textContent).toBeUndefined();
   });
 
   test("says how many it shows when more wait than it lists", async () => {

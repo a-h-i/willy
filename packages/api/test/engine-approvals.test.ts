@@ -110,6 +110,35 @@ describe("GET /approvals", () => {
     expect(total).toBe(101);
   });
 
+  test("runId and nodeId filter the list to that run's held approvals, past the oldest 100 too", async () => {
+    const pipelineId = await insertPipeline(db, {
+      nodes: [approvalNode("ok"), approvalNode("also", "And this?")],
+      edges: [],
+    });
+    for (let i = 0; i < 100; i++) {
+      await start(pipelineId, await insertCompany(db, `c${i}.example`), new Date(2026, 0, 1, 0, i));
+    }
+    const newest = await start(pipelineId, await insertCompany(db, "new.example"));
+    const filtered = async (query: string) => {
+      const res = await app.request(`/approvals?${query}`);
+      expect(res.status).toBe(200);
+      return (await res.json()) as { items: { runId: string; nodeId: string }[]; total: number };
+    };
+
+    const byRun = await filtered(`runId=${newest}`);
+    expect(byRun.total).toBe(2);
+    expect(byRun.items.map((i) => [i.runId, i.nodeId]).sort()).toEqual([
+      [newest, "also"],
+      [newest, "ok"],
+    ]);
+    expect(await filtered(`runId=${newest}&nodeId=ok`)).toMatchObject({
+      items: [{ runId: newest, nodeId: "ok" }],
+      total: 1,
+    });
+    expect((await app.request("/approvals?runId=nope")).status).toBe(400);
+    expect((await app.request(`/approvals?nodeId=ok`)).status).toBe(400);
+  });
+
   test("leaves out decided and stopped approvals", async () => {
     const pipelineId = await gated();
     const decided = await start(pipelineId, await insertCompany(db, "a.example"));
@@ -159,6 +188,22 @@ describe("POST /runs/{id}/nodes/{nodeId}/decision", () => {
     ]);
     const [run] = await db.select({ state: runs.state }).from(runs).where(eq(runs.id, runId));
     expect(run?.state).toBe("running");
+  });
+
+  test("the run's decided node shows the decision, its note, who decided by name, when and where", async () => {
+    const runId = await start(await gated(), await insertCompany(db));
+    await decide(runId, "ok", { decision: "reject", note: "not this quarter" });
+    const res = await app.request(`/runs/${runId}`);
+    const nodes = ((await res.json()) as { nodes: { nodeId: string; decision: unknown }[] }).nodes;
+
+    expect(nodes.find((n) => n.nodeId === "ok")?.decision).toEqual({
+      decision: "reject",
+      note: "not this quarter",
+      by: "Linda Loman",
+      at: expect.any(String),
+      via: "dashboard",
+    });
+    expect(nodes.find((n) => n.nodeId === "go")?.decision).toBeNull();
   });
 
   test("the run shows the held node's question until it is decided", async () => {
