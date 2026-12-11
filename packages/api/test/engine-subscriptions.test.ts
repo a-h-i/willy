@@ -229,6 +229,24 @@ describe("subscription rules", () => {
     }
   });
 
+  test("creating a subscriber to a node while a save drops that node never lets both pass", async () => {
+    const moved = {
+      nodes: [click, stepNode("a", "alpha"), output("moved")],
+      edges: [edge("click", "a"), edge("a", "moved")],
+    };
+    for (let round = 0; round < 10; round++) {
+      const a = await create(emitter, "A");
+      const statuses = await Promise.all([
+        send("POST", "/pipelines", {
+          name: "B",
+          doc: subscriber([{ pipelineId: a, nodeId: "out" }]),
+        }),
+        send("PUT", `/pipelines/${a}`, { name: "A", doc: moved }),
+      ]).then((all) => all.map((r) => r.status));
+      expect(statuses).not.toEqual([201, 200]);
+    }
+  });
+
   test("a save that closes a cycle through another pipeline is refused", async () => {
     const a = await create(emitter, "A");
     const b = await create(
