@@ -217,7 +217,7 @@ describe.skipIf(skip)("live updates end to end (real NATS)", () => {
     cleanups.push(() => publishing.drain());
     expect(await publishing.ready(5_000)).toBe(true);
     const creds = new TextEncoder().encode(
-      await mintConsumerCreds(nats.signingSeed, nats.account, { days: 1, now: new Date() }),
+      (await mintConsumerCreds(nats.signingSeed, nats.account, { days: 1, now: new Date() })).creds,
     );
     const standard = await connect({
       servers: nats.url,

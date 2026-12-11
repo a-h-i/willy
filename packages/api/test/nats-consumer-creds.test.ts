@@ -48,6 +48,25 @@ describe("nats:consumer-creds", () => {
     expect(claims.exp).toBeLessThanOrEqual(after + 30 * 86_400);
   });
 
+  test("names the user after --name and prints its public key, name and expiry to stderr only", async () => {
+    const { out, err, code } = await run(["--name", "crm-sync", "--days", "30"]);
+
+    expect(code).toBe(0);
+    const claims = await claimsOf(out);
+    expect(claims.name).toBe("willy-consumer-crm-sync");
+    expect(err).toContain(claims.sub);
+    expect(err).toContain("willy-consumer-crm-sync");
+    expect(err).toContain(new Date((claims.exp ?? 0) * 1000).toISOString());
+    expect(out).not.toContain(claims.sub);
+  });
+
+  test("without --name the user is willy-consumer", async () => {
+    const { out, code } = await run([]);
+
+    expect(code).toBe(0);
+    expect((await claimsOf(out)).name).toBe("willy-consumer");
+  });
+
   test("without --days the creds expire after 365 days", async () => {
     const before = Math.floor(Date.now() / 1000);
     const { out, code } = await run([]);
@@ -57,7 +76,7 @@ describe("nats:consumer-creds", () => {
     expect((await claimsOf(out)).exp).toBeLessThan(before + 366 * 86_400);
   });
 
-  test("refuses --days that is not a whole number from 1 to 3650, any other argument, and a missing NATS config, with exit 1", async () => {
+  test("refuses --days that is not a whole number from 1 to 3650, a --name that is not 1 to 40 of a-z, 0-9, _ and -, a repeated flag, any other argument, and a missing NATS config, with exit 1", async () => {
     const refusals = [
       ...["0", "3651", "1.5", "x"].map((days) => ["--days", days]),
       ["--days"],
@@ -66,12 +85,17 @@ describe("nats:consumer-creds", () => {
       ["30"],
       ["--days", "30", "extra"],
       ["--days", "30", "--days", "40"],
+      ["--name"],
+      ["--name", "Bad Name"],
+      ["--name", "a".repeat(41)],
+      ["--name", "a", "--name", "b"],
     ];
     for (const args of refusals) {
       const refused = await run(args);
       expect(refused.code).toBe(1);
       expect(refused.out).toBe("");
       expect(refused.err).toContain("--days");
+      expect(refused.err).toContain("--name");
     }
     const unconfigured = await run([], {});
     expect(unconfigured.code).toBe(1);

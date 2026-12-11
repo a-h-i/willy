@@ -74,16 +74,25 @@ export async function mintServiceCreds(
   return { jwt, seed: user.getSeed() };
 }
 
-/** A creds file for an outside consumer: up to 100 subscriptions to `broadcast.>`, publish nothing, over standard or WebSocket connections, expiring `days` after `now`. */
+/** A minted consumer: its creds file, user name, public key and expiry. */
+export interface ConsumerCreds {
+  creds: string;
+  name: string;
+  publicKey: string;
+  expiresAt: Date;
+}
+
+/** Creds for an outside consumer named `willy-consumer[-name]`: up to 100 subscriptions to `broadcast.>`, publish nothing, over standard or WebSocket connections, expiring `days` after `now`. */
 export async function mintConsumerCreds(
   signingSeed: string,
   account: string,
-  opts: { days: number; now: Date },
-): Promise<string> {
+  opts: { days: number; name?: string; now: Date },
+): Promise<ConsumerCreds> {
   const user = createUser();
   const exp = Math.floor(opts.now.getTime() / 1000) + opts.days * DAY_SECONDS;
+  const name = opts.name ? `willy-consumer-${opts.name}` : "willy-consumer";
   const jwt = await encodeUser(
-    "willy-consumer",
+    name,
     user,
     account,
     {
@@ -96,5 +105,10 @@ export async function mintConsumerCreds(
     },
     { signer: signingSeed, exp },
   );
-  return new TextDecoder().decode(fmtCreds(jwt, user));
+  return {
+    creds: new TextDecoder().decode(fmtCreds(jwt, user)),
+    name,
+    publicKey: user.getPublicKey(),
+    expiresAt: new Date(exp * 1000),
+  };
 }
