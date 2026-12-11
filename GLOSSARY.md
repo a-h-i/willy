@@ -44,7 +44,7 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 - **Flag**: marks a finding as wrong ("wrong?"): it drops out of the current view and stays listed, and fits already made are not recomputed.
 - **Fact**: team size, headquarters, founding year, leaders or industries of a company, the current view's `fact.*` kinds, put together from the findings of the sources that state them.
 - **Post**: a blog item from a company's feeds (`posts.feed`) or a Hacker News story that links to its site (`posts.hn`).
-- **Research brief**: a model's cited description of a company, written with its own web search, in fixed sections with up to 20 numbered sources; stored as a `research.brief` finding; the Research refresh pipeline re-researches briefs older than 30 days when its schedule is on (seeded off) or when run by hand.
+- **Research brief**: a model's cited description of a company, written with its own web search and the pages willy read, or from those pages alone when the model cannot search, in fixed sections with up to 20 numbered sources; stored as a `research.brief` finding; the Research refresh pipeline re-researches briefs older than 30 days when its schedule is on (seeded off) or when run by hand.
 - **Trait**: a typed answer read from a research brief, each with the source it rests on; stored as a `research.traits` finding.
 - **Security finding**: a passive observation of a company's security posture (response headers, TLS, email authentication, DNSSEC, security.txt, end-of-life software), context for rules and fits, never a vulnerability report.
 - **Status page history**: a company's published incident record from its public status page, counted over 30 and 90 days, read by the `enrich.status` tool.

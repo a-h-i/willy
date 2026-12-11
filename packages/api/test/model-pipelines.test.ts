@@ -6,6 +6,7 @@ import type { Db } from "../src/db/client";
 import { companies, evidence, readiness, runs, services } from "../src/db/schema";
 import { seedPipelines } from "../src/engine/seed";
 import { latestReadiness } from "../src/leads/readiness";
+import { WITHOUT_SEARCH } from "../src/pipelines/prompts/research";
 import { fitSeed, PIPELINE_SEEDS, researchSeed } from "../src/pipelines/seeds";
 import { seedServices } from "../src/services/seed";
 import { createWorkerToken } from "../src/workers/tokens";
@@ -17,6 +18,8 @@ type Answer = ReturnType<typeof findingResult>;
 
 const READER = "llm:ollama:qwen3:14b";
 const LARGE_READER = "llm:ollama:qwen3:32b";
+/** A reader model no research node lists: a worker offering only it fits but never researches. */
+const REMOTE_READER = "llm:anthropic:claude-sonnet-5-5";
 const SEARCHER = "llm:anthropic:claude-sonnet-5-5:search";
 const TOOLS = [
   "enrich.dns",
@@ -360,7 +363,12 @@ describe("model pipelines", () => {
 
     const research = done.find((j) => j.nodeId === "research");
     const traits = done.find((j) => j.nodeId === "traits");
-    expect(research?.call.connectors).toEqual([SEARCHER, "llm:deepseek:deepseek-flash:search"]);
+    expect(research?.call.connectors).toEqual([
+      SEARCHER,
+      "llm:deepseek:deepseek-flash:search",
+      READER,
+      LARGE_READER,
+    ]);
     expect(research?.call.system).toContain("## Buyer situation: Production readiness review");
     expect(research?.call.system).toContain("## Buyer situation: Data sovereignty");
     expect(research?.call.prompt).toContain("Name: acme.example");
@@ -374,18 +382,29 @@ describe("model pipelines", () => {
     expect(view["research.traits"]?.value).toMatchObject({ items: [{ trait: "stage" }] });
   });
 
-  test("without a worker offering a searching model the research run waits, naming the models", async () => {
+  test("a worker offering only a local model researches from the pages willy read", async () => {
     const company = await addCompany();
-    await drain(answers(), [...TOOLS.map((t) => `tool:${t}`), READER]);
-    const res = await send("GET", `/entities/company/${company.id}/runs`);
-    const list = (await res.json()) as {
-      pipelineName?: string;
-      state: string;
-      nodes: { nodeId: string; waitReason: string | null }[];
-    }[];
-    const waiting = list.find((r) => r.nodes.some((n) => n.nodeId === "research"));
-    expect(waiting?.state).toBe("waiting");
-    expect(waiting?.nodes.find((n) => n.nodeId === "research")?.waitReason).toContain(SEARCHER);
+    const done = await drain(answers(), [...TOOLS.map((t) => `tool:${t}`), READER]);
+
+    const research = done.find((j) => j.nodeId === "research");
+    expect(research?.call.prompt).toContain("# Pages willy read");
+    expect(research?.call.prompt).toContain(`<document url="${ACME}team">`);
+    expect(research?.call.prompt).toContain(PAGE_TEXT);
+    expect(research?.call.system).toContain(WITHOUT_SEARCH);
+    expect(research?.call.findingMap).toEqual([
+      expect.objectContaining({ kind: "research.brief", fromPrompt: true, cites: "/sources" }),
+    ]);
+    expect(done.some((j) => j.nodeId === "traits")).toBe(true);
+    expect((await viewOf(company.id))["research.brief"]).toBeDefined();
+  });
+
+  test("a company without a site is researched without pages", async () => {
+    await addCompany();
+    const done = await drain({ models: answers().models });
+    const research = done.find((j) => j.nodeId === "research");
+    expect(research).toBeDefined();
+    expect(research?.call.prompt).not.toContain("# Pages willy read");
+    expect(done.some((j) => j.call.tool === "site.pages" && j.nodeId === "pages")).toBe(false);
   });
 
   test("a click run of Research refresh researches a company whose brief is old and not a fresh one", async () => {
@@ -469,7 +488,7 @@ describe("model pipelines", () => {
     const base = answers();
     const first = await drain(
       { tools: base.tools, models: { ...base.models, ...fitAnswers(30) } },
-      [...TOOLS.map((t) => `tool:${t}`), READER],
+      [...TOOLS.map((t) => `tool:${t}`), REMOTE_READER],
     );
     expect(first.find((j) => j.nodeId === `fit-${slugs[0]}`)?.call.connectors).toContain(READER);
     expect(await db.select().from(readiness)).toHaveLength(slugs.length);
@@ -520,7 +539,7 @@ describe("model pipelines", () => {
     const base = answers();
     const done = await drain({ tools: base.tools, models: base.models }, [
       ...TOOLS.map((t) => `tool:${t}`),
-      READER,
+      REMOTE_READER,
     ]);
 
     for (const [domain] of shapes) {
