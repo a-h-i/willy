@@ -71,6 +71,57 @@ const web = serviceFit({
   },
 });
 
+const FIT_PIPELINE = "f0000000-0000-4000-8000-000000000001";
+const listed = (...seeds: (string | undefined)[]) =>
+  seeds.map((seed, i) => ({
+    id: i === 0 ? FIT_PIPELINE : crypto.randomUUID(),
+    name: `Pipeline ${i}`,
+    version: 1,
+    updatedAt: "2026-12-02T10:00:00.000Z",
+    runs: { active: 0, waiting: 0 },
+    ...(seed && { seed }),
+  }));
+
+describe("Refit", () => {
+  test("runs the seeded fit pipeline on this company", async () => {
+    const fake = fakeWith(devops);
+    fake.pipelines.$get.mockImplementation(async () => reply(200, listed("fit", "enrich")));
+    renderLead(fake);
+    const fit = await section();
+
+    await userEvent.setup().click(await fit.findByRole("button", { name: "Refit" }));
+
+    await waitFor(() => expect(fake.pipelines[":id"].runs.$post).toHaveBeenCalledTimes(1));
+    expect(fake.pipelines[":id"].runs.$post.mock.calls[0]?.[0]).toEqual({
+      param: { id: FIT_PIPELINE },
+      json: { entity: { type: "company", id: ID } },
+    });
+  });
+
+  test("says already running when the fit pipeline has an active run on the company", async () => {
+    const fake = fakeWith(devops);
+    fake.pipelines.$get.mockImplementation(async () => reply(200, listed("fit")));
+    fake.pipelines[":id"].runs.$post.mockImplementation(async () =>
+      reply(409, { error: "active_run" }),
+    );
+    renderLead(fake);
+    const fit = await section();
+
+    await userEvent.setup().click(await fit.findByRole("button", { name: "Refit" }));
+
+    expect(await fit.findByText("Already running")).toBeTruthy();
+  });
+
+  test("is not offered when no pipeline came from the fit seed", async () => {
+    const fake = fakeWith(devops);
+    fake.pipelines.$get.mockImplementation(async () => reply(200, listed(undefined, "enrich")));
+    renderLead(fake);
+    const fit = await section();
+    await fit.findByRole("tab", { name: "DevOps" });
+    expect(fit.queryByRole("button", { name: "Refit" })?.textContent).toBeUndefined();
+  });
+});
+
 describe("fit card", () => {
   test("a tab per service, the first one open", async () => {
     renderLead(fakeWith(devops, web));

@@ -4,7 +4,7 @@ import { buttonClass } from "../ui/button";
 import { Tabs } from "../ui/tabs";
 import { PipelineCanvas } from "./canvas/pipeline-canvas";
 import { CountsTable } from "./counts-table";
-import { RunNow, startsFromClick } from "./run-now";
+import { clickStart, RunNow } from "./run-now";
 import { RunsList } from "./runs-list";
 import { type RunFilters, usePipeline, usePipelineCounts, usePipelineVersion } from "./use-runs";
 
@@ -67,7 +67,7 @@ export function PipelinePage({ id, filters }: { id: string; filters: RunFilters 
           <Link to="/pipelines/$id/edit" params={{ id }} className={buttonClass("default")}>
             Edit
           </Link>
-          {startsFromClick(pipeline.data.doc) && <RunNow pipelineId={id} />}
+          <RunNow pipelineId={id} kind={clickStart(pipeline.data.doc)} />
         </div>
       </header>
       <Tabs

@@ -35,8 +35,9 @@ export const PipelineSummarySchema = z.object({
 });
 export type PipelineSummary = z.infer<typeof PipelineSummarySchema>;
 
-/** A pipeline in the list: its latest version and how many of its runs are in flight and waiting for a worker or held for a person. */
+/** A pipeline in the list: its latest version, the seed it came from if one did, and how many of its runs are in flight and waiting for a worker or held for a person. */
 export const PipelineListItemSchema = PipelineSummarySchema.extend({
+  seed: z.string().optional(),
   runs: z.object({ active: z.number().int(), waiting: z.number().int() }),
 });
 export type PipelineListItem = z.infer<typeof PipelineListItemSchema>;

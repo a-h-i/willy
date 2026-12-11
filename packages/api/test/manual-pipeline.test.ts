@@ -34,6 +34,7 @@ interface Summary {
   id: string;
   name: string;
   version: number;
+  seed?: string;
 }
 
 const pipelines = async () => (await (await send("GET", "/pipelines")).json()) as Summary[];
@@ -65,6 +66,26 @@ describe("seeding pipelines", () => {
 
     await seedPipelines(db, MANUAL_SEEDS);
     expect(await pipelines()).toMatchObject([{ id, name: "By hand", version: 2 }]);
+  });
+});
+
+describe("the pipeline list", () => {
+  test("names the seed a seeded pipeline came from, also after it is renamed, and none for a person's own", async () => {
+    const { id } = await manualPipeline();
+    const doc = {
+      nodes: [
+        { id: "click", type: "click", config: {} },
+        { id: "manual", type: "manual", config: {} },
+      ],
+      edges: [edge("click", "manual")],
+    };
+    await send("PUT", `/pipelines/${id}`, { name: "By hand", doc });
+    await send("POST", "/pipelines", { name: "Mine", doc });
+
+    const list = await pipelines();
+
+    expect(list.find((p) => p.id === id)?.seed).toBe("manual");
+    expect(list.find((p) => p.name === "Mine")?.seed).toBeUndefined();
   });
 });
 

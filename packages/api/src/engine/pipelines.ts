@@ -18,6 +18,7 @@ import type { DbOrTx, Tx } from "../jobs/queue";
 import { touch } from "../live/touch";
 import { registeredNode } from "./registry";
 import { hasWaitingNode } from "./run-views";
+import { seededPipelines } from "./seed";
 
 /** The advisory lock every save and every subscribing create takes, so no two of them close a cycle together or drop a node another subscribes to. */
 const SUBSCRIPTIONS_LOCK_KEY = 7_340_053;
@@ -31,7 +32,7 @@ export interface SaveIssue {
 
 const latest = sql<number>`max(${pipelineVersions.version})`;
 
-/** Every pipeline with its latest version and its runs in flight and waiting, newest save first. */
+/** Every pipeline with its latest version, its seed slug and its runs in flight and waiting, newest save first. */
 export async function listPipelines(db: Db, now: Date): Promise<PipelineListItem[]> {
   const rows = await db
     .select({
@@ -54,8 +55,10 @@ export async function listPipelines(db: Db, now: Date): Promise<PipelineListItem
     .where(eq(runs.state, "running"))
     .groupBy(runs.pipelineId);
   const byPipeline = new Map(running.map((r) => [r.pipelineId, r]));
+  const seedOf = new Map(Object.entries(await seededPipelines(db)).map(([slug, id]) => [id, slug]));
   return rows.map((r) => ({
     ...r,
+    ...(seedOf.has(r.id) && { seed: seedOf.get(r.id) }),
     updatedAt: r.updatedAt.toISOString(),
     runs: {
       active: byPipeline.get(r.id)?.active ?? 0,

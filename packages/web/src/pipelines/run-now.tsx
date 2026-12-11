@@ -1,32 +1,41 @@
 import { useQueryClient } from "@tanstack/react-query";
-import type { PipelineDoc } from "@willy/shared/engine";
+import type { PipelineDoc, RunEntity } from "@willy/shared/engine";
 import { useState } from "react";
 import { guarded } from "../api";
 import { useClient } from "../client-context";
 import { Button } from "../ui/button";
+import { Dialog } from "../ui/dialog";
+import { CompanyPicker } from "./company-picker";
 
-/** True when a click trigger feeds a source node: a pipeline a person can start with no company. */
-export function startsFromClick(doc: PipelineDoc): boolean {
+const START_BY_ITSELF = new Set(["source", "intake"]);
+
+/** How a pipeline's click trigger starts a run: with no company, on a picked company, or not at all. */
+export type ClickStart = "none" | "bare" | "company";
+
+/** Where a click trigger leads: a source or intake node needs no company, the manual node has no Run now, anything else runs on a company. */
+export function clickStart(doc: PipelineDoc): ClickStart {
   const type = new Map(doc.nodes.map((n) => [n.id, n.type]));
-  return doc.edges.some(
-    (edge) => type.get(edge.from.node) === "click" && type.get(edge.to.node) === "source",
-  );
+  const targets = doc.edges
+    .filter((edge) => type.get(edge.from.node) === "click")
+    .map((edge) => type.get(edge.to.node) ?? "");
+  if (targets.some((t) => START_BY_ITSELF.has(t))) return "bare";
+  return targets.some((t) => t !== "manual") ? "company" : "none";
 }
 
-/** Starts a run of a source pipeline with no company; says when one is already running. */
-export function RunNow({ pipelineId }: { pipelineId: string }) {
+/** Posts a click run of a pipeline and keeps the note the person reads: already running, or why it did not start. */
+export function useStartRun(pipelineId: string) {
   const client = useClient();
   const queryClient = useQueryClient();
   const [sending, setSending] = useState(false);
   const [note, setNote] = useState<string | null>(null);
 
-  const start = async () => {
+  const start = async (entity?: RunEntity) => {
     setSending(true);
     setNote(null);
     await guarded(async () => {
       const res = await client.pipelines[":id"].runs.$post({
         param: { id: pipelineId },
-        json: {},
+        json: entity ? { entity } : {},
       });
       if (res.status === 409) {
         const body = (await res.json()) as { error?: string };
@@ -42,15 +51,69 @@ export function RunNow({ pipelineId }: { pipelineId: string }) {
     setSending(false);
   };
 
+  return { start, sending, note };
+}
+
+function Note({ text }: { text: string | null }) {
+  if (!text) return null;
+  return (
+    <span role="status" className="text-caption text-ink-muted">
+      {text}
+    </span>
+  );
+}
+
+/** Starts a run of a pipeline with a click trigger, on a company the person picks unless the click feeds a source or intake node; says when one is already running. */
+export function RunNow({ pipelineId, kind }: { pipelineId: string; kind: ClickStart }) {
+  const { start, sending, note } = useStartRun(pipelineId);
+  const [picking, setPicking] = useState(false);
+  if (kind === "none") return null;
+
   return (
     <div className="flex items-center gap-3">
-      {note && (
-        <span role="status" className="text-caption text-ink-muted">
-          {note}
-        </span>
-      )}
-      <Button variant="primary" disabled={sending} onClick={start}>
+      <Note text={note} />
+      <Button
+        variant="primary"
+        disabled={sending}
+        onClick={kind === "company" ? () => setPicking(true) : () => start()}
+      >
         Run now
+      </Button>
+      {kind === "company" && (
+        <Dialog
+          title="Run on a company"
+          description="Search for the company to run this pipeline on."
+          open={picking}
+          onOpenChange={setPicking}
+        >
+          <CompanyPicker
+            onPick={(companyId) => {
+              setPicking(false);
+              void start({ type: "company", id: companyId });
+            }}
+          />
+        </Dialog>
+      )}
+    </div>
+  );
+}
+
+/** A button that runs a pipeline on one company; says when one is already running. */
+export function RunOnCompany({
+  pipelineId,
+  companyId,
+  label,
+}: {
+  pipelineId: string;
+  companyId: string;
+  label: string;
+}) {
+  const { start, sending, note } = useStartRun(pipelineId);
+  return (
+    <div className="flex items-center gap-3">
+      <Note text={note} />
+      <Button disabled={sending} onClick={() => start({ type: "company", id: companyId })}>
+        {label}
       </Button>
     </div>
   );
