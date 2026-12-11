@@ -1,0 +1,151 @@
+import { describe, expect, test } from "bun:test";
+import {
+  type HttpTool,
+  HttpToolSchema,
+  httpToolSecrets,
+  renderHttpRequest,
+} from "@willy/shared/engine";
+
+const tool: HttpTool = {
+  name: "http.lookup",
+  description: "Looks a company up",
+  inputSchema: {
+    type: "object",
+    properties: { domain: { type: "string" }, note: { type: "string" } },
+    required: ["domain"],
+  },
+  sideEffect: false,
+  method: "POST",
+  url: "https://api.example.com/v1/companies/{{input.domain}}?q={{input.note}}",
+  headers: { Authorization: "Bearer {{secret.LOOKUP_KEY}}", "X-Note": "{{input.note}}" },
+  body: '{"domain": "{{input.domain}}", "note": "{{input.note}}", "nested": {"key": "{{secret.LOOKUP_KEY}}"}}',
+  findingMap: [{ kind: "company.size", value: "/response/body/size", url: "/request/url" }],
+};
+
+const refusedAt = (patch: Partial<Record<keyof HttpTool, unknown>>) => {
+  const result = HttpToolSchema.safeParse({ ...tool, ...patch });
+  expect(result.success).toBe(false);
+  return result.error?.issues.map((i) => i.path.join(".")) ?? [];
+};
+
+describe("HttpToolSchema", () => {
+  test("accepts a tool with input and secret placeholders", () => {
+    expect(HttpToolSchema.parse(tool)).toEqual(tool);
+    expect(HttpToolSchema.safeParse({ ...tool, method: "GET", body: null }).success).toBe(true);
+  });
+
+  test("refuses a name outside the http. prefix", () => {
+    expect(refusedAt({ name: "enrich.lookup" })).toEqual(["name"]);
+    expect(refusedAt({ name: "http." })).toEqual(["name"]);
+  });
+
+  test("refuses an unknown method", () => {
+    expect(refusedAt({ method: "HEAD" })).toEqual(["method"]);
+  });
+
+  test("refuses a placeholder that is neither input nor secret", () => {
+    expect(refusedAt({ url: "https://api.example.com/{{env.HOME}}" })).toEqual(["url"]);
+    expect(refusedAt({ headers: { "X-A": "{{ input.domain }}" } })).toEqual(["headers.X-A"]);
+    expect(refusedAt({ headers: { "X-A": "{{secret.lower}}" } })).toEqual(["headers.X-A"]);
+    expect(refusedAt({ headers: { "X-A": "{{input.domain" } })).toEqual(["headers.X-A"]);
+  });
+
+  test("refuses an input placeholder the input schema does not declare", () => {
+    expect(refusedAt({ url: "https://api.example.com/{{input.other}}" })).toEqual(["url"]);
+    expect(refusedAt({ body: '{"a": "{{input.other}}"}' })).toEqual(["body"]);
+  });
+
+  test("refuses a URL that is not http(s), or whose scheme or host is a placeholder", () => {
+    expect(refusedAt({ url: "ftp://api.example.com/x" })).toEqual(["url"]);
+    expect(refusedAt({ url: "{{input.domain}}/x" })).toEqual(["url"]);
+    expect(refusedAt({ url: "https://{{input.domain}}/x" })).toEqual(["url"]);
+    expect(refusedAt({ url: "https://api.{{input.domain}}/x" })).toEqual(["url"]);
+    expect(refusedAt({ url: "https://api.example.com{{input.domain}}" })).toEqual(["url"]);
+  });
+
+  test("refuses a secret in the URL", () => {
+    expect(refusedAt({ url: "https://api.example.com/x?key={{secret.LOOKUP_KEY}}" })).toEqual([
+      "url",
+    ]);
+  });
+
+  test("refuses a body that is not JSON once its placeholders are empty", () => {
+    expect(refusedAt({ body: '{"n": {{input.domain}}}' })).toEqual(["body"]);
+    expect(refusedAt({ body: "not json" })).toEqual(["body"]);
+  });
+
+  test("refuses a body on GET", () => {
+    expect(refusedAt({ method: "GET" })).toEqual(["body"]);
+  });
+
+  test("refuses more than 20 headers, a bad header name and content-type", () => {
+    const many = Object.fromEntries(Array.from({ length: 21 }, (_, i) => [`X-${i}`, "v"]));
+    expect(refusedAt({ headers: many })).toEqual(["headers"]);
+    expect(refusedAt({ headers: { "Bad Name": "v" } })).toEqual(["headers.Bad Name"]);
+    expect(refusedAt({ headers: { "Content-Type": "text/plain" } })).toEqual([
+      "headers.Content-Type",
+    ]);
+  });
+
+  test("refuses an input schema that does not compile", () => {
+    const inputSchema = { ...tool.inputSchema, not: { required: ["b"] } };
+    expect(refusedAt({ inputSchema })).toEqual(["inputSchema"]);
+  });
+
+  test("refuses fromPrompt in the finding map", () => {
+    const findingMap = [{ ...tool.findingMap[0], fromPrompt: true }];
+    expect(refusedAt({ findingMap })).toEqual(["findingMap.0.fromPrompt"]);
+  });
+});
+
+describe("httpToolSecrets", () => {
+  test("names each secret the tool reads once", () => {
+    expect(httpToolSecrets(tool)).toEqual(["LOOKUP_KEY"]);
+  });
+});
+
+describe("renderHttpRequest", () => {
+  const secret = (name: string) => (name === "LOOKUP_KEY" ? 'k"e\\y' : undefined);
+
+  test("percent-encodes URL placeholders, renders headers as text and escapes the body", () => {
+    const input = { domain: "a b/c.com", note: 'say "hi"\t&more' };
+    const rendered = renderHttpRequest(tool, input, secret);
+    expect(rendered.method).toBe("POST");
+    expect(rendered.url).toBe(
+      "https://api.example.com/v1/companies/a%20b%2Fc.com?q=say%20%22hi%22%09%26more",
+    );
+    expect(rendered.headers).toEqual({
+      Authorization: 'Bearer k"e\\y',
+      "X-Note": 'say "hi"\t&more',
+      "content-type": "application/json",
+    });
+    expect(JSON.parse(rendered.body ?? "")).toEqual({
+      domain: "a b/c.com",
+      note: 'say "hi"\t&more',
+      nested: { key: 'k"e\\y' },
+    });
+  });
+
+  test("renders a missing input as empty and sends no body without one", () => {
+    const get = { ...tool, method: "GET" as const, body: null, headers: {} };
+    const rendered = renderHttpRequest(get, { domain: "acme.com" }, secret);
+    expect(rendered).toEqual({
+      method: "GET",
+      url: "https://api.example.com/v1/companies/acme.com?q=",
+      headers: {},
+      body: null,
+    });
+  });
+
+  test("throws naming a header whose value would hold a line break", () => {
+    expect(() =>
+      renderHttpRequest(tool, { domain: "acme.com", note: "a\r\nX: y" }, secret),
+    ).toThrow("X-Note");
+  });
+
+  test("throws naming a secret that is not set", () => {
+    expect(() => renderHttpRequest(tool, { domain: "acme.com" }, () => undefined)).toThrow(
+      "LOOKUP_KEY",
+    );
+  });
+});
