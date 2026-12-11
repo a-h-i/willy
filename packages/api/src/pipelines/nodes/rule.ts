@@ -12,17 +12,29 @@ export const RuleOutcomeSchema = z.object({
 });
 export type RuleOutcome = z.infer<typeof RuleOutcomeSchema>;
 
-/** The matched upstream rules that hold for this service: unbound ones and ones bound to it, in node id order. */
-export function ruleHitsFor(results: Record<string, NodeResult>, service: string): RuleHit[] {
+/** The upstream rules that ran and hold for this service, unbound ones and ones bound to it, in node id order. */
+function rulesFor(results: Record<string, NodeResult>, service: string) {
   return Object.entries(results)
     .filter(([, result]) => result.type === "rule")
     .flatMap(([nodeId, result]) => {
       const parsed = RuleOutcomeSchema.safeParse(result.outcome);
       if (!parsed.success) return [];
-      const { label, matched, effect, service: bound } = parsed.data;
-      return matched && (bound === null || bound === service) ? [{ nodeId, label, effect }] : [];
+      const bound = parsed.data.service;
+      return bound === null || bound === service ? [{ nodeId, ...parsed.data }] : [];
     })
     .sort((a, b) => (a.nodeId < b.nodeId ? -1 : a.nodeId > b.nodeId ? 1 : 0));
+}
+
+/** The matched upstream rules that hold for this service: unbound ones and ones bound to it, in node id order. */
+export function ruleHitsFor(results: Record<string, NodeResult>, service: string): RuleHit[] {
+  return rulesFor(results, service)
+    .filter((rule) => rule.matched)
+    .map(({ nodeId, label, effect }) => ({ nodeId, label, effect }));
+}
+
+/** Whether an upstream points rule that ran holds for this service, matched or not. */
+export function pointsRuleFor(results: Record<string, NodeResult>, service: string): boolean {
+  return rulesFor(results, service).some((rule) => rule.effect.kind === "points");
 }
 
 const ConfigSchema = z

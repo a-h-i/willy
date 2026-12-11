@@ -12,7 +12,7 @@ import { asc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { services } from "../../db/schema";
 import { type NodeResult, registerNodeType } from "../../engine";
-import { ruleHitsFor } from "./rule";
+import { pointsRuleFor, ruleHitsFor } from "./rule";
 
 /** One active service's score as a rank computed it. */
 export const ServiceScoreSchema = z.object({
@@ -86,10 +86,11 @@ function scoreOfFit(value: FitValue): number | null {
   return value.score ?? null;
 }
 
-/** A service's score: 0 when disqualified, else the weighted mean of the parts it has (the fit, rule points), 0 when their weights are 0. */
+/** A service's score: 0 when disqualified, else the weighted mean of its parts (the fit when it has one, rule points when a points rule holds for it, 0 when none matched), 0 when their weights are 0. */
 function scoreService(
   service: string,
   hits: RuleHit[],
+  pointsRule: boolean,
   fit: UpstreamFit | undefined,
   weights: RankWeights,
 ): ServiceScore {
@@ -103,7 +104,7 @@ function scoreService(
   const fitPart = fit ? scoreOfFit(fit.value) : null;
   const parts: [number, number][] = [];
   if (fitPart !== null) parts.push([fitPart, weights.fit]);
-  if (pointHits.length > 0) parts.push([rulePoints, weights.rules]);
+  if (pointsRule) parts.push([rulePoints, weights.rules]);
   const total = parts.reduce((sum, [, w]) => sum + w, 0);
   const mean = total === 0 ? 0 : parts.reduce((sum, [v, w]) => sum + v * w, 0) / total;
   return {
@@ -138,7 +139,8 @@ registerNodeType(
     const scores = active.flatMap(({ slug }) => {
       const hits = ruleHitsFor(results, slug);
       const fit = fits.get(slug);
-      return fit || hits.length > 0 ? [scoreService(slug, hits, fit, weights)] : [];
+      if (!fit && hits.length === 0) return [];
+      return [scoreService(slug, hits, pointsRuleFor(results, slug), fit, weights)];
     });
     const outcome: RankOutcome = { weights, services: scores };
     return { ports: ["out"], outcome };

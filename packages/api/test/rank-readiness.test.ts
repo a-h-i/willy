@@ -67,12 +67,12 @@ beforeEach(async () => {
 
 afterEach(() => refresh?.restore());
 
-const points = (id: string, n: number, service?: string): Node => ({
+const points = (id: string, n: number, service?: string, condition = "true"): Node => ({
   id,
   type: "rule",
   config: {
     label: id,
-    condition: "true",
+    condition,
     effect: { kind: "points", points: n },
     ...(service ? { service } : {}),
   },
@@ -308,6 +308,34 @@ describe("the rank and readiness nodes", () => {
       score: 60,
       detail: { fitScore: 50, rulePoints: 100 },
     });
+  });
+
+  test("a fit with fewer than 100 rule points: a matched rule raises the score over an unmatched one, and a service with neither a fit nor a match gets no row", async () => {
+    const unmatched = points("a", 10, undefined, "false");
+    const missed = await create([unmatched, fit("advice"), rank(), ready()]);
+    await run(missed, { fit_advice: fitValue("advice", { score: 90 }) });
+    const scored = await bySlug();
+    expect(scored.advice).toMatchObject({
+      score: 72,
+      detail: { fitScore: 90, rulePoints: 0, hits: [] },
+    });
+    expect(scored.audit).toBeUndefined();
+
+    const matched = await create([points("a", 10), fit("advice"), rank(), ready()]);
+    await run(matched, { fit_advice: fitValue("advice", { score: 90 }) });
+    expect((await bySlug()).advice).toMatchObject({
+      score: 74,
+      detail: { fitScore: 90, rulePoints: 10 },
+    });
+  });
+
+  test("a points rule bound to another service leaves a fit's score alone", async () => {
+    const pipelineId = await create([points("a", 10, "audit"), fit("advice"), rank(), ready()]);
+    await run(pipelineId, { fit_advice: fitValue("advice", { score: 90 }) });
+
+    const scored = await bySlug();
+    expect(scored.advice).toMatchObject({ score: 90, detail: { rulePoints: 0 } });
+    expect(scored.audit).toMatchObject({ score: 10, detail: { fitScore: null, rulePoints: 10 } });
   });
 
   test("a disqualifying rule or a fit's disqualifier scores 0 and marks the row disqualified", async () => {
