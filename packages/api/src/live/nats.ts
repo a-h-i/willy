@@ -8,13 +8,12 @@ import {
 import type { Logger } from "@willy/shared/log";
 import type { NatsConfig } from "../config";
 import { mintServiceCreds } from "./jwt";
-import { natsBroadcastPublisher, natsRefreshPublisher } from "./publisher";
 import {
-  noBroadcastPublisher,
-  noRefreshPublisher,
-  setBroadcastPublisher,
-  setRefreshPublisher,
-} from "./touch";
+  droppingBroadcastPublisher,
+  natsBroadcastPublisher,
+  natsRefreshPublisher,
+} from "./publisher";
+import { noRefreshPublisher, setBroadcastPublisher, setRefreshPublisher } from "./touch";
 
 const DRAIN_TIMEOUT_MS = 5_000;
 
@@ -71,8 +70,10 @@ export interface Publishing {
 export function startPublishers(nats: NatsConfig | null, logger: Logger, name: string): Publishing {
   if (!nats) {
     logger.info("live updates off: NATS not configured");
+    setBroadcastPublisher(droppingBroadcastPublisher(logger, "nats not configured"));
     return { ready: async () => false, drain: async () => {} };
   }
+  setBroadcastPublisher(droppingBroadcastPublisher(logger, "nats not connected yet"));
   let stopped = false;
   let conn: NatsConnection | undefined;
   const installed = mintServiceCreds(nats.signingSeed, nats.account, "publisher")
@@ -101,9 +102,9 @@ export function startPublishers(nats: NatsConfig | null, logger: Logger, name: s
     },
     async drain() {
       stopped = true;
+      setBroadcastPublisher(droppingBroadcastPublisher(logger, "nats drained"));
       if (!conn) return;
       setRefreshPublisher(noRefreshPublisher);
-      setBroadcastPublisher(noBroadcastPublisher);
       await Promise.race([conn.drain(), Bun.sleep(DRAIN_TIMEOUT_MS)]).catch((err) =>
         logger.error({ err }, "nats drain failed"),
       );

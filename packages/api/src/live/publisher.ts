@@ -95,21 +95,38 @@ export function natsBroadcastPublisher(conn: NatsConnection, logger: Logger): Br
   return {
     publish(messages) {
       if (!connected || conn.isClosed()) {
-        logger.debug({ count: messages.length }, "broadcasts dropped: nats disconnected");
+        logger.debug({ count: messages.length, reason: "nats disconnected" }, "broadcasts dropped");
         recordBroadcastPublish(BroadcastPublish.Dropped, messages.length);
         return;
       }
       let sent = 0;
-      try {
-        for (const m of messages) {
+      let firstError: unknown;
+      for (const m of messages) {
+        try {
           conn.publish(`broadcast.${m.subject}`, JSON.stringify(m.data));
           sent++;
+        } catch (err) {
+          firstError ??= err;
         }
-      } catch (err) {
-        logger.error({ err }, "broadcast publish failed");
+      }
+      if (firstError !== undefined) {
+        logger.error(
+          { err: firstError, failed: messages.length - sent },
+          "broadcast publish failed",
+        );
       }
       recordBroadcastPublish(BroadcastPublish.Sent, sent);
       recordBroadcastPublish(BroadcastPublish.Dropped, messages.length - sent);
+    },
+  };
+}
+
+/** A publisher with no NATS connection: drops every broadcast, logging and counting them. */
+export function droppingBroadcastPublisher(logger: Logger, reason: string): BroadcastPublisher {
+  return {
+    publish(messages) {
+      logger.debug({ count: messages.length, reason }, "broadcasts dropped");
+      recordBroadcastPublish(BroadcastPublish.Dropped, messages.length);
     },
   };
 }

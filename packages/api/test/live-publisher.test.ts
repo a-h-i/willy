@@ -14,8 +14,12 @@ import { settings } from "../src/db/schema";
 import { mintServiceCreds } from "../src/live/jwt";
 import { accountPublicKey, newNatsKeys } from "../src/live/keys";
 import { connectNats, startPublishers } from "../src/live/nats";
-import { natsRefreshPublisher, refreshMessages } from "../src/live/publisher";
-import { touch } from "../src/live/touch";
+import {
+  natsBroadcastPublisher,
+  natsRefreshPublisher,
+  refreshMessages,
+} from "../src/live/publisher";
+import { broadcast, touch } from "../src/live/touch";
 import { captureLogs, testApp, testDb } from "./helpers";
 import { tcpProxy } from "./tcp-proxy";
 
@@ -84,8 +88,10 @@ function fakeConnection() {
   const published: string[] = [];
   const pending: Status[] = [];
   let wake: (() => void) | undefined;
+  const refused = new Set<string>();
   const conn = {
     publish: (subject: string) => {
+      if (refused.has(subject)) throw new Error(`refused ${subject}`);
       published.push(subject);
     },
     isClosed: () => false,
@@ -104,7 +110,7 @@ function fakeConnection() {
     wake?.();
     await Bun.sleep(1);
   };
-  return { conn: conn as unknown as NatsConnection, published, emit };
+  return { conn: conn as unknown as NatsConnection, published, emit, refused };
 }
 
 /** Publisher settings for a NATS at `url` with a fresh, unknown account. */
@@ -149,6 +155,54 @@ describe("refresh publisher", () => {
     await emit("reconnect");
     publisher.publish([{ kind: "lead", companyId: "c" }]);
     expect(published).toEqual(["refresh.lead.a", "willy.resync", "refresh.lead.c"]);
+  });
+});
+
+describe("broadcast publisher", () => {
+  test("a publish that throws drops only its own message", () => {
+    const { conn, published, refused } = fakeConnection();
+    refused.add("broadcast.b");
+    const { logger, records } = captureLogs();
+    natsBroadcastPublisher(conn, logger).publish([
+      { subject: "a", data: 1 },
+      { subject: "b", data: 2 },
+      { subject: "c", data: 3 },
+    ]);
+    expect(published).toEqual(["broadcast.a", "broadcast.c"]);
+    expect(records().filter((r) => r.msg === "broadcast publish failed")).toHaveLength(1);
+  });
+});
+
+/** Commits one transaction holding a broadcast. */
+async function commitBroadcast(): Promise<void> {
+  const db = await testDb();
+  await db.transaction(async (tx) => broadcast(tx, { subject: "x", data: null }));
+}
+
+const droppedCounts = (records: Record<string, unknown>[]) =>
+  records.filter((r) => r.msg === "broadcasts dropped").map((r) => [r.reason, r.count]);
+
+describe("broadcasts without a NATS connection", () => {
+  test("are dropped with a count while NATS is not configured", async () => {
+    const { logger, records } = captureLogs();
+    const live = startPublishers(null, logger, "willy-api-test");
+    cleanups.push(() => live.drain());
+    await commitBroadcast();
+    expect(droppedCounts(records())).toEqual([["nats not configured", 1]]);
+  });
+
+  test("are dropped with a count before the first connect and after drain", async () => {
+    const proxy = await tcpProxy(new URL(`nats://127.0.0.1:${await closedPort()}`), { up: false });
+    cleanups.push(proxy.close);
+    const { logger, records } = captureLogs();
+    const live = startPublishers(strangerNats(proxy.url), logger, "willy-api-test");
+    await commitBroadcast();
+    await live.drain();
+    await commitBroadcast();
+    expect(droppedCounts(records())).toEqual([
+      ["nats not connected yet", 1],
+      ["nats drained", 1],
+    ]);
   });
 });
 

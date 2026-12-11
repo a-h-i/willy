@@ -139,7 +139,7 @@ A `broadcast` node (`{ subject, payload? }`, in port `in`, out port `out`) tells
 
 `entity` is `null` in a run without a company, `payload` is `null` without an expression, and `at` is when the node ran. The node records no outcome.
 
-- Delivery is best effort: each message is published once, to the consumers connected at that moment. When NATS is unreachable or the publish fails, the message is logged and dropped, never retried, and the run goes on. A broadcast from work that rolled back (a step result that was refused, a node that failed) is never sent.
+- Delivery is best effort: each message is published once, to the consumers connected at that moment. When NATS is not configured, not connected yet, unreachable or drained at shutdown, or the publish fails, the message is dropped (counted in `willy_broadcasts_total`, logged), never retried, and the run goes on; a failed publish drops only its own message. A broadcast from work that rolled back (a step result that was refused, a node that failed) is never sent.
 - A payload whose JSON is over 64 KiB (in UTF-8), or an expression that fails when the node runs, stops the run at the node, with the reason `<node>: payload: <error>` for the expression. Values convert as for a tool input.
 - A save refuses a subject outside that pattern and a payload expression that does not type-check, with the issue under `doc.nodes[i].config.subject` or `.payload`.
 
