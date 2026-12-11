@@ -39,6 +39,7 @@ const card = (overrides: Record<string, unknown>) => ({
   probablyCold: false,
   pitched: [],
   latestEntry: null,
+  readiness: [],
   ...overrides,
 });
 
@@ -93,6 +94,7 @@ type Reply = ReturnType<typeof reply>;
 function fakeClient(
   post: (args: unknown) => Promise<Reply> = async () => reply(201, {}),
   older: unknown[] = [],
+  ready: unknown[] = [biff, happy],
 ) {
   const list = (items: unknown[]) => mock(async () => reply(200, { items, nextCursor: null }));
   const posts = mock(async (args: unknown, _options?: unknown) => post(args));
@@ -100,7 +102,7 @@ function fakeClient(
     posts,
     client: {
       leads: {
-        ready: { $get: list([biff, happy]) },
+        ready: { $get: list(ready) },
         contacted: { $get: list([charley]) },
         "in-talks": { $get: list([]) },
         older: { $get: list(older) },
@@ -295,6 +297,31 @@ describe("moving leads", () => {
       json: { to: "contacted", services: ["devops"], expectedFrom: "ready" },
     });
     expect(posts.mock.calls[0]?.[1]).toEqual({ init: { keepalive: true } });
+  });
+
+  test("a new lead scored at the cutoff is marked contacted from Ready, and Ready's count drops at once", async () => {
+    const scored = card({
+      companyId: BIFF,
+      name: "Scored Ltd",
+      domain: "scored.example",
+      status: "new",
+      readiness: [{ service: { slug: "devops", name: "DevOps" }, score: 50, disqualified: false }],
+    });
+    const { client, posts } = fakeClient(undefined, [], [scored]);
+    renderBoard(client);
+    await screen.findByText("Scored Ltd");
+    await user.click(within(row("Scored Ltd")).getByRole("button", { name: "Mark contacted" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(await within(dialog).findByRole("checkbox", { name: "DevOps" }));
+    await user.click(within(dialog).getByRole("button", { name: "Mark contacted" }));
+    expect(inColumn("contacted", "Scored Ltd")).toBe(true);
+    expect(inColumn("Ready", "Scored Ltd")).toBe(false);
+    expect(document.querySelector('p[role="status"]')?.textContent).toBe("1 ready");
+    await advance(UNDO_MS);
+    expect(posts.mock.calls[0]?.[0]).toEqual({
+      param: { companyId: BIFF },
+      json: { to: "contacted", services: ["devops"], expectedFrom: "new" },
+    });
   });
 
   test("Undo within 6 s puts the row back and posts nothing", async () => {

@@ -67,6 +67,7 @@ The Ready column holds the leads you moved to `ready`, plus the leads still `new
 - A lead's score for a service is its latest readiness row for that service, written by the fit pipeline ([pipeline.md](pipeline.md)). Only services active now count, and a disqualified score never makes a lead Ready. A lead's best score is its highest such score.
 - The cutoff is 50 unless the request names another, a whole number from 0 to 100 (`cutoff` on `GET /leads/ready`, `/leads/summary`, `/leads/older` and `/leads/ready/export`; anything else is refused with a 400).
 - Leads come best score first, a lead with no score after every scored one, ties by company id. Each card lists its latest score per active service, the best first and disqualified ones last.
+- On the board, a cutoff field beside the source filter sets the cutoff (0 to 100, Enter or leaving the field applies it). It is kept in the page address as `cutoff` when it is not 50, and a value the API would refuse is ignored. Each Ready row shows a pill with the service name and score for every service at or above the cutoff that is not disqualified, best first. A live update that moves a new lead's score across the cutoff moves it in or out of Ready without a reload; a lead you moved to `ready` stays whatever its score, and a new lead in Ready can be marked contacted like any other.
 - A new lead below the cutoff counts as fitting, and the Older list's fitting filter shows it; one at or above the cutoff shows only in Ready.
 - New since your last look counts a lead once: when you moved it to `ready`, or when its first score at or above the cutoff was written. A later refit does not count it again.
 - A score stays as written: editing the fit pipeline or deactivating a service changes no score already written, and a deactivated service's scores stop counting.
@@ -106,10 +107,10 @@ Export on the Ready column downloads the ready leads the column shows, with its 
 
 - The workbook shows what the board and the Lead page show at the moment of export, in the latest state only: leads come in the board's order.
 - Hidden contacts and removed contact URLs are left out. A draft whose addressee is hidden keeps its row with the addressee blank.
-- The About sheet comes first: the export time, who exported it, the filters and the lead count, then every sheet and column with its meaning.
-- Leads holds one row per lead. Offer and Offer terms describe your services and join to the other sheets by `service_slug`.
+- The About sheet comes first: the export time, who exported it, the format version (currently 3), the cutoff and other filters and the lead count, then every sheet and column with its meaning.
+- Leads holds one row per lead, with its best score and the services at or above the cutoff, each with its score, in one comma-joined cell. Offer and Offer terms describe your services and join to the other sheets by `service_slug`.
 - Pitched, Sources, Contacts, Contact URL sources, Drafts, Notes and Attachments hold one row per item and join to Leads by `lead_id`. A draft's outdated reasons join to Drafts by `draft_id`; a contact's URL sources join to Contacts by `contact_id`.
-- No cell holds JSON, and list items are rows of their own. The one exception is a contact's `role_kinds`, a comma-joined list of role names from a fixed set.
+- No cell holds JSON, and list items are rows of their own. The exceptions are a contact's `role_kinds`, a comma-joined list of role names from a fixed set, and a lead's `services`.
 - Times are ISO 8601 in UTC. Text past Excel's 32,767-character cell limit ends with `… [truncated]`, and characters XML forbids are removed.
 - There is no cap on leads, and the button reads Exporting… meanwhile. A sheet that would pass Excel's 1,048,576 rows is refused with a 422 naming the sheet; that and any other failure show as a message under the Ready heading.
 

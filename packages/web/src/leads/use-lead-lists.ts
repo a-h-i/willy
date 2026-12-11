@@ -7,7 +7,13 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import type { LeadCardPage, LeadSummary, OlderInclude } from "@willy/shared";
+import {
+  type LeadCardPage,
+  type LeadSummary,
+  type OlderInclude,
+  READY_CUTOFF_DEFAULT,
+  readyQueryParams,
+} from "@willy/shared";
 import { useMemo, useState } from "react";
 import { unwrap } from "../api";
 import { useAuth } from "../auth/use-auth";
@@ -45,9 +51,7 @@ export function useLeadLists(
   const { user } = useAuth();
   const [since] = useState(() => user.leadsLookedAt ?? legacyLookedAt());
   const search = q === "" ? {} : { q };
-  const narrowed = {
-    ...(filter.sources.length > 0 && { sources: filter.sources.join(",") }),
-  };
+  const narrowed = readyQueryParams(filter);
   const query = (pageParam: string | undefined) => ({
     ...search,
     ...(pageParam && { cursor: pageParam }),
@@ -84,12 +88,16 @@ export function useLeadLists(
     },
   });
   const older = useInfiniteQuery({
-    queryKey: LEAD_KEYS.older(q, include),
+    queryKey: LEAD_KEYS.older(q, include, filter.cutoff),
     ...paging,
     ...polling,
     queryFn: async ({ pageParam, queryKey }) => {
       const res = await client.leads.older.$get({
-        query: { ...query(pageParam), ...(include.length > 0 && { include: include.join(",") }) },
+        query: {
+          ...query(pageParam),
+          ...(include.length > 0 && { include: include.join(",") }),
+          ...(filter.cutoff !== READY_CUTOFF_DEFAULT && { cutoff: String(filter.cutoff) }),
+        },
       });
       rememberAsOf(queryClient, queryKey, res);
       return unwrap<LeadCardPage>(res);

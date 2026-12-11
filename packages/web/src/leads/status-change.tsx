@@ -1,5 +1,5 @@
 import { type InfiniteData, useQueryClient } from "@tanstack/react-query";
-import type { LeadCard, LeadCardPage, UserStatus } from "@willy/shared";
+import type { LeadCard, LeadCardPage, LeadStatus, UserStatus } from "@willy/shared";
 import {
   createContext,
   type ReactNode,
@@ -54,6 +54,10 @@ export function useStatusChange(): StatusChange {
   return value;
 }
 
+/** The list a lead leaves when moved from `status`; a new lead leaves Ready, where its score put it. */
+const leftList = (status: LeadStatus): ListName | null =>
+  status === "new" ? "ready" : listFor(status);
+
 /** Focuses a moved lead's control once the lists have rendered, else the heading of the list it left. */
 function focusLead(companyId: string, left: ListName | null) {
   setTimeout(() => {
@@ -84,15 +88,21 @@ export function StatusChangeProvider({ children }: { children: ReactNode }) {
 
   const show = useCallback(
     (move: Move) => {
-      const card = queryClient
+      const lists = queryClient
         .getQueriesData<InfiniteData<LeadCardPage>>({ queryKey: LEAD_KEYS.all })
-        .filter(([key]) => key[1] !== "summary")
+        .filter(([key]) => key[1] !== "summary");
+      const card = lists
         .map(([, data]) => data && findCard({ older: data }, move.lead.companyId))
         .find(Boolean);
+      const inReady = lists.some(
+        ([key, data]) =>
+          key[1] === "ready" && data && findCard({ ready: data }, move.lead.companyId),
+      );
       const shown: ShownMove = {
         id: move.id,
         companyId: move.lead.companyId,
         from: move.lead.status,
+        fromList: inReady ? "ready" : listFor(move.lead.status),
         to: move.to,
         at: new Date().toISOString(),
         card,
@@ -195,7 +205,7 @@ export function StatusChangeProvider({ children }: { children: ReactNode }) {
       nextId.current += 1;
       const move: Move = { id: nextId.current, lead, to, ...details };
       show(move);
-      focusLead(lead.companyId, listFor(lead.status));
+      focusLead(lead.companyId, leftList(lead.status));
       if (to === "do_not_contact") return send(move);
       heldRef.current = move;
       setHeld(move);
@@ -219,7 +229,7 @@ export function StatusChangeProvider({ children }: { children: ReactNode }) {
     const move = release();
     if (!move) return;
     forget(move.id);
-    focusLead(move.lead.companyId, listFor(move.lead.status));
+    focusLead(move.lead.companyId, leftList(move.lead.status));
     refresh(move.lead.companyId);
   }, [release, forget, refresh]);
 

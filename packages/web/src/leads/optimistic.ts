@@ -108,6 +108,8 @@ export interface ShownMove {
   id: number;
   companyId: string;
   from: LeadStatus;
+  /** The list that showed the lead when it moved. */
+  fromList: ListName | null;
   to: UserStatus;
   at: string;
   card: LeadCard | undefined;
@@ -144,8 +146,7 @@ export function overlaySummary(
 ): LeadSummary | undefined {
   if (!summary) return summary;
   return moves.reduce(
-    (s, move) =>
-      shows(move, updatedAt) ? applyCounts(s, listFor(move.from), listFor(move.to)) : s,
+    (s, move) => (shows(move, updatedAt) ? applyCounts(s, move.fromList, listFor(move.to)) : s),
     summary,
   );
 }

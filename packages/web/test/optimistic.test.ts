@@ -168,6 +168,7 @@ describe("overlays", () => {
     id: 1,
     companyId: moving.companyId,
     from: moving.status,
+    fromList: listFor(moving.status),
     to: "contacted",
     at: AT,
     card: moving,

@@ -178,6 +178,46 @@ describe("live board", () => {
     await waitFor(() => expect(calls(fake.leads.ready.$get)).toBe(2));
   });
 
+  test("a new card whose score reaches the cutoff enters Ready", async () => {
+    const fake = fakeBoard({ ready: [card(1, { status: "new", readiness: scored(60) })] });
+    const { deliver } = renderBoard(fake);
+    await screen.findByText("Loman 1");
+    await deliver({ cards: [card(2, { status: "new", readiness: scored(49) })] });
+    await settle();
+    expect(calls(fake.leads.ready.$get)).toBe(1);
+    await deliver({ cards: [card(2, { status: "new", readiness: scored(50) })] });
+    await waitFor(() => expect(calls(fake.leads.ready.$get)).toBe(2));
+  });
+
+  test("a new card whose score falls below the cutoff leaves Ready", async () => {
+    const fake = fakeBoard({ ready: [card(1, { status: "new", readiness: scored(60) })] });
+    const { deliver } = renderBoard(fake);
+    await screen.findByText("Loman 1");
+    await deliver({ cards: [card(1, { status: "new", readiness: scored(10) })] });
+    await waitFor(() => expect(calls(fake.leads.ready.$get)).toBe(2));
+  });
+
+  test("a new card that stays above the cutoff is replaced in place, and a person's ready card stays whatever its score", async () => {
+    const fake = fakeBoard({
+      ready: [
+        card(2, { status: "new", readiness: scored(60) }),
+        card(1, { readiness: scored(10) }),
+      ],
+    });
+    const { deliver } = renderBoard(fake);
+    await screen.findByText("Loman 1");
+    await deliver({
+      cards: [
+        card(2, { name: "Loman Renamed", status: "new", readiness: scored(60) }),
+        card(1, { name: "Loman Kept", readiness: scored(10) }),
+      ],
+    });
+    expect(await screen.findByText("Loman Renamed")).toBeTruthy();
+    expect(await screen.findByText("Loman Kept")).toBeTruthy();
+    await settle();
+    expect(calls(fake.leads.ready.$get)).toBe(1);
+  });
+
   test("a card that moved to Contacted refetches both lists", async () => {
     const fake = fakeBoard({
       ready: [card(1), card(2)],
