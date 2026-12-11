@@ -1,22 +1,23 @@
 # willy
 
-willy is a local AI SDR for a small consulting team. It finds companies, judges their fit for each service you sell, ranks them on a board, and lets your own AI assistant draft outreach over MCP. You review and send every message by hand.
+willy is a local AI SDR for a small consulting team. Pipelines you edit find companies, collect findings about each one, judge its fit for each service you sell and rank it on a board, and your own AI assistant drafts outreach over MCP. You review and send every message by hand.
 
 ## Why local
 
-Your services, leads and outreach work stay on your own machine, and the models run locally through Ollama. A dashboard and an API drive pull-based workers that do the jobs, here or on other machines.
+Your services, leads and outreach work stay on your own machine. A dashboard and an API drive pull-based workers that run the pipelines' steps, here or on other machines, with local models through Ollama or remote ones through an API key you choose.
 
 ## How it works
 
 ```text
-sources -> enrich and facts -> fit per service -> Ready board -> drafts with your assistant
+source pipeline -> enrich and facts -> research -> fit per service -> Ready board -> drafts with your assistant
 ```
 
-1. **Sources** find companies: launch lists, job boards, public tenders, or a domain you add by hand.
-2. **Enrich and facts** collect signals about each company (DNS, pages, hosting, hiring) and facts such as team size and headquarters.
-3. **Fit per service**: a local model rates each company against each service you sell, citing its evidence.
-4. **The Ready board** ranks the companies that pass. You move leads through contacted, replied, talking, won or lost.
-5. **Drafts with your assistant**: your assistant reads a lead over MCP and saves drafts. You edit and send them yourself.
+1. **Pipelines** are graphs you build and edit in the dashboard: triggers, steps, branches, rules, fit and rank nodes, approvals. Saving makes a new version; each run keeps the version it started on.
+2. **Sources** find companies: launch lists, job boards, public tenders, or a domain you add by hand.
+3. **Findings** are what each step returns about a company (DNS, pages, hosting, hiring, team size, headquarters), every finding a step returns citing the page it came from.
+4. **Fit per service**: a model rates each company against each service you sell, citing its findings, and a rank combines the fit with your rules into a readiness score.
+5. **The Ready board** lists the companies that pass, best score first. You move leads through contacted, replied, talking, won or lost.
+6. **Drafts with your assistant**: your assistant reads a lead over MCP and saves drafts. You edit and send them yourself.
 
 ## Screenshots
 
@@ -37,17 +38,18 @@ The editor adds nodes from a palette, wires them, and edits the selected node's 
 ## What you do
 
 - Describe each service you sell under Offer: a pitch, the signals that show a good fit, and the disqualifiers.
-- Turn on source pipelines and let willy enrich and rate companies in the background.
-- Work the Ready board from the top: open a lead, read the evidence and the fit, and move it as you go.
+- Add companies by hand, or turn on a source pipeline's schedule (or click Run now) and let willy enrich and rate companies in the background.
+- Open Pipelines to see where runs are, edit a pipeline in the editor, and decide the approvals that wait for you.
+- Work the Ready board from the top: open a lead, read its findings and its fit, correct or flag what is wrong, and move it as you go.
 - Ask your assistant for drafts, then review, edit and send them yourself.
-- Check the Insights page to see which pipelines, services and signals lead to replies and wins.
+- Check the Insights page to see which pipelines and services lead to replies and wins.
 
 ## What it needs
 
 - [mise](https://mise.jdx.dev), which installs the pinned Bun version.
 - Docker, which runs Postgres (18 or later), the object store and NATS.
-- A GPU for the local models (a 24 GB GPU runs `qwen3:32b`; use a smaller model on a smaller one) and [Ollama](https://ollama.com).
-- Optional: a Gemini, DeepSeek, Anthropic or OpenAI-compatible API key for remote models, and a DeepSeek or Tavily API key for web search.
+- A model for the model steps. The default pipelines name `qwen3:32b` on [Ollama](https://ollama.com) (a 24 GB GPU), Claude Sonnet 5.5 with an Anthropic key, or DeepSeek's flash model with a DeepSeek key; research needs Anthropic or DeepSeek. To use another model (a smaller Ollama model, Gemini, an OpenAI-compatible endpoint), edit the model list of those pipelines' nodes.
+- Optional: a DeepSeek or Tavily API key for web search, and a GitHub token for the GitHub step.
 
 ## Quick start
 
@@ -76,8 +78,9 @@ The local worker's token is written by `bun run dev`, saved in `.env.local` (git
 
 1. A fresh database has no accounts. The API logs a setup link (`no users yet: finish setup`, with a URL ending in `/?setup=<code>`); open it.
 2. Create the first account with a name, an email and a password of 12 to 128 characters. The code is one-time and held in memory, so restarting the API before setup makes a new code and the old link stops working.
-3. Sign in and add a service under Offer.
-4. Add companies in Settings, Add companies.
+3. Sign in and open Offer. willy starts with three example services, active and with a fit node each in Fit and readiness; deactivate the ones you do not sell. For a service you add and activate, open Fit and readiness in Pipelines, Edit, and use Add fit node on the Not fitted line.
+4. Start a worker (`bun run worker`); the enrichment steps need the tools `mise install` pins, and the model steps need a model a worker offers.
+5. Add companies in Settings, Add companies, or run a source pipeline from Pipelines.
 
 ## Upgrading
 
@@ -87,8 +90,8 @@ The API applies its database migrations when it starts: stop the old API before 
 
 - [Running with containers](docs/deploy.md): the published images and a compose file to run willy without a checkout.
 - [Operating willy](docs/operating.md): configuration, accounts, object storage, NATS, logs and metrics, Ollama, upgrading.
-- [Pipeline](docs/pipeline.md): sources, contacts and services; enrichment, qualifying and ranking are being rebuilt.
-- [Dashboard](docs/dashboard.md): pages, lead lifecycle, export, entries.
+- [Pipeline](docs/pipeline.md): the engine and its node types, the default pipelines, tools, findings, contacts and services.
+- [Dashboard](docs/dashboard.md): pages, the pipeline editor, approvals, lead lifecycle, facts, export, entries.
 - [Drafting with your assistant](docs/assistant.md): connecting an assistant over MCP.
 - [Development](docs/development.md): checks and tests.
 - [Glossary](GLOSSARY.md): the words willy uses.

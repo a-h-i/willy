@@ -46,7 +46,7 @@ Choose the version first: a release tag such as `v1.2.3` once one exists, or `ma
    docker compose logs api | grep "finish setup"
    ```
 
-5. Create a worker token in System, Workers, add it to `.env` as `WILLY_WORKER_TOKEN=<token>`, and start the job worker:
+5. Create a worker token in Settings, Worker tokens, add it to `.env` as `WILLY_WORKER_TOKEN=<token>`, and start the job worker:
 
    ```sh
    docker compose --profile worker up -d
