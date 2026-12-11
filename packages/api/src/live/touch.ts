@@ -5,7 +5,7 @@ export type Topic =
   | { kind: "lead"; companyId: string }
   | { kind: "leadLog"; companyId: string; itemId: string }
   | { kind: "card"; companyId: string }
-  | { kind: "queue" | "pipelines" | "workers" | "sources" | "settings" | "issues" };
+  | { kind: "queue" | "leadLists" | "pipelines" | "workers" | "sources" | "settings" | "issues" };
 
 /** The topics one transaction collected. */
 export type TopicSet = Topic[];

@@ -70,7 +70,7 @@ The Ready column holds the leads you moved to `ready`, plus the leads still `new
 - On the board, a cutoff field beside the source filter sets the cutoff (0 to 100, Enter or leaving the field applies it). It is kept in the page address as `cutoff` when it is not 50, and a value the API would refuse is ignored. Each Ready row shows a pill with the service name and score for every service at or above the cutoff that is not disqualified, best first. A live update that moves a new lead's score across the cutoff moves it in or out of Ready without a reload; a lead you moved to `ready` stays whatever its score, and a new lead in Ready can be marked contacted like any other.
 - A new lead below the cutoff counts as fitting, and the Older list's fitting filter shows it; one at or above the cutoff shows only in Ready.
 - New since your last look counts a lead once: when you moved it to `ready`, or when its first score at or above the cutoff was written. A later refit does not count it again.
-- A score stays as written: editing the fit pipeline or deactivating a service changes no score already written, and a deactivated service's scores stop counting.
+- A score stays as written: editing the fit pipeline or deactivating a service changes no score already written, and a deactivated service's scores stop counting. An open board and lead page follow an activation or deactivation at once.
 - `GET /leads/{companyId}/readiness` returns a lead's latest row per active service: the score, whether it is disqualified, the fit and rule hits behind it, the pipeline name and version that wrote it, and each cited finding with its kind, source, title and quote when it has them, and whether it is flagged now.
 
 You take it from there:

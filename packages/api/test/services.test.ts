@@ -12,7 +12,7 @@ import {
 } from "../src/services/commands";
 import { importServices } from "../src/services/repo";
 import { seedServices } from "../src/services/seed";
-import { heldTransaction, lockWaits, testApp } from "./helpers";
+import { captureRefresh, heldTransaction, lockWaits, testApp } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
@@ -224,6 +224,22 @@ describe("services", () => {
         ...stampedBy(user),
         profiles: [],
       });
+    });
+
+    test("activating or deactivating a service refreshes the lead lists once, a no-op change does not", async () => {
+      await json("POST", "/services", svc("alpha"));
+      const refresh = captureRefresh();
+      try {
+        expect((await setState("alpha", "active")).status).toBe(200);
+        expect(
+          refresh.messages.map((m) => m.subject).filter((s) => s === "refresh.leadLists"),
+        ).toEqual(["refresh.leadLists"]);
+        refresh.messages.length = 0;
+        await setState("alpha", "active");
+        expect(refresh.messages.map((m) => m.subject)).toEqual([]);
+      } finally {
+        refresh.restore();
+      }
     });
 
     test("a service with stored tags that break the tag rules can still be toggled and have its priority saved", async () => {

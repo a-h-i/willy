@@ -218,6 +218,28 @@ describe("the summary and Older by score", () => {
   });
 });
 
+describe("when a lead became Ready", () => {
+  test("a card carries the moment newlyReady counts: the move to ready, or the first score at the cutoff", async () => {
+    const rose = await lead("rose.example", "new", mins(60));
+    await scored(rose, { audit: 30 }, mins(40));
+    await scored(rose, { audit: 60 }, mins(15));
+    await scored(rose, { audit: 70 }, mins(5));
+    await lead("moved.example", "ready", mins(25));
+    const found = await lead("found.example", "new", mins(90));
+    await scored(found, { audit: 80 }, mins(2));
+
+    const { items } = await get<LeadCardPage>("/leads/ready");
+    const at = (domain: string) => items.find((i) => i.domain === domain)?.readyAt;
+    expect(at("rose.example")).toBe(mins(15).toISOString());
+    expect(at("moved.example")).toBe(mins(25).toISOString());
+    expect(at("found.example")).toBe(mins(2).toISOString());
+    expect(
+      (await get<LeadSummary>(`/leads/summary?since=${encodeURIComponent(mins(20).toISOString())}`))
+        .newlyReady,
+    ).toBe(2);
+  });
+});
+
 describe("the lead's readiness", () => {
   test("returns the latest row per active service with its detail and the cited evidence, a flagged finding marked", async () => {
     const companyId = await lead("acme.example");

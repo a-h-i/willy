@@ -39,6 +39,7 @@ const card = (status: LeadCard["status"], scores: [number, boolean][]): LeadCard
   domain: "acme.example",
   status,
   statusAt: "2026-12-01T10:00:00.000Z",
+  readyAt: null,
   lastActivityAt: "2026-12-01T10:00:00.000Z",
   prospect: false,
   probablyCold: false,

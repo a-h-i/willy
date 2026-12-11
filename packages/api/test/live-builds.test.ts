@@ -101,6 +101,7 @@ describe("live payload builds", () => {
     expect((await built("issues.resolved")).data).toEqual(await route("/issues?state=resolved"));
     expect((await built("sources")).data).toEqual(await route("/sources"));
     expect(await built("settings")).toMatchObject({ subject: "willy.settings", data: null });
+    expect(await built("leadLists")).toMatchObject({ subject: "willy.leads", data: null });
   });
 
   test("a deleted company's lead payload is deleted", async () => {

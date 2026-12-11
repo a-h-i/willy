@@ -42,6 +42,8 @@ export const LeadCardSchema = z.object({
   domain: z.string(),
   status: LeadStatusSchema,
   statusAt: z.iso.datetime(),
+  /** When the lead became Ready at the request's cutoff: its move to ready, else its first score at the cutoff; null with neither. */
+  readyAt: z.iso.datetime().nullable(),
   lastActivityAt: z.iso.datetime(),
   prospect: z.boolean(),
   probablyCold: z.boolean(),

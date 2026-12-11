@@ -7,6 +7,7 @@ import {
   type LeadStatus,
   type LeadSummary,
   type OlderInclude,
+  READY_CUTOFF_DEFAULT,
 } from "@willy/shared";
 import { and, asc, desc, eq, inArray, or, type SQL, sql } from "drizzle-orm";
 import { QueryBuilder } from "drizzle-orm/pg-core";
@@ -148,7 +149,7 @@ const readySince = (
 async function selectCards(
   db: DbOrTx,
   now: Date,
-  q: { where: SQL | undefined; order: SQL[]; limit?: number },
+  q: { where: SQL | undefined; order: SQL[]; limit?: number; cutoff?: number },
 ): Promise<LeadCard[]> {
   const { probablyColdDays } = await getLeadSettings(db);
   const query = db
@@ -158,6 +159,11 @@ async function selectCards(
       domain: companies.domain,
       status: leads.status,
       statusAt: leads.statusAt,
+      readyAt: sql<
+        string | null
+      >`${readySince(q.cutoff ?? READY_CUTOFF_DEFAULT)}::timestamptz`.mapWith((v) =>
+        v === null ? null : new Date(v),
+      ),
       lastActivity: lastActivitySql,
       prospect: sql<boolean>`${isProspect}`,
       probablyCold: probablyColdSql(probablyColdDays, now),
@@ -179,6 +185,7 @@ async function selectCards(
     domain: r.domain,
     status: r.status,
     statusAt: r.statusAt.toISOString(),
+    readyAt: r.readyAt?.toISOString() ?? null,
     lastActivityAt: r.lastActivity.toISOString(),
     prospect: r.prospect,
     probablyCold: r.probablyCold,
@@ -200,12 +207,14 @@ async function page(
     filter: SQL | undefined;
     after: (cursor: string) => SQL;
     order: SQL[];
+    cutoff?: number;
   },
 ): Promise<LeadCardPage> {
   const cards = await selectCards(db, now, {
     where: and(list.filter, matches(query.q), query.cursor ? list.after(query.cursor) : undefined),
     order: list.order,
     limit: query.limit + 1,
+    cutoff: list.cutoff,
   });
   const { items, nextCursor } = takePage(cards, query.limit, list.kind, (card) =>
     boardKeyOf(list.board, card),
@@ -257,6 +266,7 @@ export function listReady(
       return sql`(${fit.best}, ${leads.companyId}) < (${score}::int, ${id}::uuid)`;
     },
     order: byScore,
+    cutoff: q.cutoff,
   });
 }
 
@@ -266,7 +276,11 @@ export function readyCards(
   q: { q?: string } & ReadyFilter,
   now: Date,
 ): Promise<LeadCard[]> {
-  return selectCards(db, now, { where: and(readyWhere(q), matches(q.q)), order: byScore });
+  return selectCards(db, now, {
+    where: and(readyWhere(q), matches(q.q)),
+    order: byScore,
+    cutoff: q.cutoff,
+  });
 }
 
 /** Contacted leads, the newest status change first. */
@@ -312,6 +326,7 @@ export function listOlder(
     filter: or(...parts),
     after: afterStatusAt(OLDER),
     order: byStatusAt,
+    cutoff: q.cutoff,
   });
 }
 

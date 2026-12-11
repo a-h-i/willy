@@ -37,6 +37,7 @@ const SYSTEM: Record<string, Target> = {
       return { data: { cards, removed: ids.filter((id) => !have.has(id)) } };
     },
   },
+  leadLists: { kind: "leads", subject: LIVE.leads, read: async () => ({ data: null }) },
   workers: {
     kind: "workers",
     subject: LIVE.workers,
@@ -105,6 +106,7 @@ export async function buildPayload(
   try {
     const read = await target.read(db, (opts.now ?? (() => new Date()))(), entry.itemIds);
     if ("deleted" in read) return [message({ data: null, deleted: true })];
+    if (read.data === null) return [message({ data: null })];
     const parsed = LIVE_SCHEMAS[target.kind].safeParse(read.data);
     if (!parsed.success) {
       logger.error({ err: parsed.error, subject: target.subject }, "live payload does not parse");

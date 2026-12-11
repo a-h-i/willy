@@ -7,6 +7,7 @@ const card = (over: Partial<LeadCard>): LeadCard => ({
   domain: "loman.example",
   status: "talking",
   statusAt: "2026-12-01T10:00:00.000Z",
+  readyAt: null,
   lastActivityAt: "2026-12-01T10:00:00.000Z",
   prospect: false,
   probablyCold: false,
