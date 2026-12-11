@@ -12,6 +12,8 @@ import { unwrap } from "../api";
 import { useClient } from "../client-context";
 import { isHttpUrl, shortDate } from "../format";
 import { useLiveSubject } from "../live/subscriptions";
+import { RunOnCompany } from "../pipelines/run-now";
+import { usePipelines } from "../pipelines/use-runs";
 import { EmptyState } from "../ui/empty-state";
 import { Section } from "../ui/section";
 import { Tabs } from "../ui/tabs";
@@ -142,6 +144,13 @@ function useReadiness(companyId: string) {
   });
 }
 
+/** Runs the seeded fit pipeline on the company; absent when there is no such pipeline. */
+function Refit({ companyId }: { companyId: string }) {
+  const fit = usePipelines().data?.find((p) => p.seed === "fit");
+  if (!fit) return null;
+  return <RunOnCompany pipelineId={fit.id} companyId={companyId} label="Refit" />;
+}
+
 /** The lead's latest readiness per service: score, rating of each target signal, rationale, rule hits and the findings they cite. */
 export function FitCard({ companyId }: { companyId: string }) {
   const readiness = useReadiness(companyId);
@@ -154,7 +163,7 @@ export function FitCard({ companyId }: { companyId: string }) {
   }));
   const value = items.some((i) => i.value === picked) ? picked : items[0]?.value;
   return (
-    <Section title="Fit evaluation">
+    <Section title="Fit evaluation" action={<Refit companyId={companyId} />}>
       {readiness.isError && readiness.data === undefined && (
         <p className="m-0 text-danger-text">Could not load the fit evaluation.</p>
       )}
