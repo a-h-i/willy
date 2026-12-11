@@ -143,7 +143,13 @@ export function freeId(doc: PipelineDoc, type: string): string {
 export function useDraft(initial: Draft) {
   const [draft, dispatch] = useReducer(reduce, initial);
   const { unsaved, markSaved } = useUnsaved(draft);
-  const problems = useMemo(() => validate(draft), [draft]);
+  const withoutPositions = JSON.stringify([
+    draft.name,
+    draft.doc.nodes.map(({ position: _, ...node }) => node),
+    draft.doc.edges,
+  ]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a move changes no issue, so only the draft without positions revalidates
+  const problems = useMemo(() => validate(draft), [withoutPositions]);
   return {
     draft,
     problems,

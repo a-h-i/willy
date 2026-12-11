@@ -2,6 +2,7 @@ import type { PipelineDetail, PipelineDoc } from "@willy/shared/engine";
 import { ReactFlowProvider, useReactFlow } from "@xyflow/react";
 import { useRef, useState } from "react";
 import { placeAll, SPREAD } from "../canvas/layout";
+import { ConfigPanel } from "./config-panel";
 import { EditorCanvas } from "./editor-canvas";
 import { PalettePanel } from "./palette-panel";
 import { useDraft } from "./use-draft";
@@ -67,6 +68,22 @@ function EditorBody({ pipeline }: { pipeline?: PipelineDetail }) {
             }}
           />
         </div>
+        {selected && (
+          <ConfigPanel
+            key={selected}
+            doc={edit.draft.doc}
+            nodeId={selected}
+            problems={edit.problems.nodes.get(selected) ?? []}
+            offers={offers.data ?? []}
+            onConfig={(config) => edit.setConfig(selected, config)}
+            onConnect={edit.connect}
+            onDisconnect={edit.disconnect}
+            onRemove={() => {
+              edit.removeNode(selected);
+              setSelected(null);
+            }}
+          />
+        )}
       </div>
     </div>
   );

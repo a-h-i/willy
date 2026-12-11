@@ -2,6 +2,7 @@ export * from "./approval";
 export * from "./branch";
 export * from "./broadcast";
 export { NODE_TYPES } from "./catalogue";
+export * from "./config-schema";
 export * from "./edge-issue";
 export * from "./fit";
 export * from "./intake";

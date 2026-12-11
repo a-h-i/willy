@@ -123,6 +123,24 @@ const CAPABILITIES = [
   offered("llm:ollama:qwen3:32b"),
 ];
 
+const SERVICES = [
+  {
+    slug: "cloud",
+    name: "Cloud migration",
+    pitch: "",
+    priceNotes: "",
+    targetSignals: [],
+    disqualifiers: [],
+    priorityWeight: 0.5,
+    active: true,
+    activatedAt: null,
+    updatedAt: "2026-12-01T10:00:00.000Z",
+    updatedBy: null,
+    updatedVia: null,
+    profiles: [],
+  },
+];
+
 const STORED: PipelineDoc = {
   nodes: [
     { id: "click", type: "click", config: {}, position: { x: 0, y: 0 } },
@@ -141,6 +159,18 @@ const stored = (over: Partial<PipelineDetail> = {}): PipelineDetail => ({
   ...over,
 });
 
+const tool = (id: string) => ({ id, type: "tool", config: { tool: "enrich.dns", input: {} } });
+const wire = (from: string, to: string) => ({
+  from: { node: from, port: "out" },
+  to: { node: to, port: "in" },
+});
+
+/** click feeds t1, t1 feeds t2, and t3 is on its own. */
+const CHAIN: PipelineDoc = {
+  nodes: [{ id: "click", type: "click", config: {} }, tool("t1"), tool("t2"), tool("t3")],
+  edges: [wire("click", "t1"), wire("t1", "t2")],
+};
+
 function fakeEditor(over: { detail?: PipelineDetail } = {}) {
   const put = mock(async (_request?: unknown) => reply(200, stored({ version: 5 })));
   const post = mock(async (_request?: unknown) => reply(201, stored({ version: 1 })));
@@ -158,7 +188,7 @@ function fakeEditor(over: { detail?: PipelineDetail } = {}) {
       },
     },
     workers: { capabilities: { $get: mock(async () => reply(200, CAPABILITIES)) } },
-    services: { $get: mock(async () => reply(200, [])) },
+    services: { $get: mock(async () => reply(200, SERVICES)) },
   };
 }
 
@@ -236,5 +266,106 @@ describe("getting to the editor", () => {
     await list.navigate({ to: "/pipelines/$id", params: { id: PIPELINE_ID }, search: {} });
     const edit = await screen.findByRole("link", { name: "Edit" });
     expect(edit.getAttribute("href")).toBe(EDIT);
+  });
+});
+
+const panelOf = (id: string) => screen.findByRole("complementary", { name: `Settings of ${id}` });
+const cardOf = (label: string) => screen.findByLabelText(label);
+
+describe("the config panel", () => {
+  beforeAll(mockReactFlow);
+
+  test("a live issue shows on the node and in its field, and clears when fixed", async () => {
+    renderEditor(fakeEditor(), NEW);
+    const user = userEvent.setup();
+    const palette = await screen.findByRole("navigation", { name: "Palette" });
+    await user.click(within(palette).getByRole("button", { name: /^Branch/ }));
+
+    const panel = await panelOf("branch-1");
+    const condition = within(panel).getByLabelText("Condition");
+    expect(condition.getAttribute("aria-invalid")).toBe("true");
+    expect((await cardOf("Branch branch-1")).textContent).toContain("1");
+    expect(
+      within(await cardOf("Branch branch-1"))
+        .getByRole("img")
+        .getAttribute("aria-label"),
+    ).toBe("1 problem");
+
+    await user.type(condition, "true");
+    await waitFor(() => expect(condition.getAttribute("aria-invalid")).toBeNull());
+    expect(within(await cardOf("Branch branch-1")).queryByRole("img")?.tagName).toBeUndefined();
+  });
+
+  test("configures a fit node from the services and the models workers offer", async () => {
+    renderEditor(fakeEditor(), NEW);
+    const user = userEvent.setup();
+    const palette = await screen.findByRole("navigation", { name: "Palette" });
+    await user.click(within(palette).getByRole("button", { name: /^Fit/ }));
+
+    const panel = await panelOf("fit-1");
+    await within(panel).findByRole("option", { name: "Cloud migration" });
+    await user.selectOptions(within(panel).getByLabelText("Service"), "cloud");
+    await within(panel).findByRole("option", { name: "llm:ollama:qwen3:32b" });
+    await user.selectOptions(within(panel).getByLabelText("Add a model"), "llm:ollama:qwen3:32b");
+
+    expect(within(panel).getByText("llm:ollama:qwen3:32b", { selector: "span" })).toBeTruthy();
+    await waitFor(() =>
+      expect(
+        within(screen.getByLabelText("Fit fit-1")).queryByRole("img")?.tagName,
+      ).toBeUndefined(),
+    );
+  });
+
+  test("a tool node takes one CEL field per input of the chosen tool", async () => {
+    renderEditor(fakeEditor(), NEW);
+    const user = userEvent.setup();
+    const palette = await screen.findByRole("navigation", { name: "Palette" });
+    await user.click(await within(palette).findByRole("button", { name: /enrich\.dns/ }));
+
+    const panel = await panelOf("tool-1");
+    expect((within(panel).getByLabelText("Tool") as HTMLSelectElement).value).toBe("enrich.dns");
+    await user.type(within(panel).getByLabelText("domain"), '"example.com"');
+    await waitFor(() =>
+      expect(
+        within(screen.getByLabelText("Tool tool-1")).queryByRole("img")?.tagName,
+      ).toBeUndefined(),
+    );
+  });
+
+  test("Connect to… omits a target that closes a cycle and wires an allowed one", async () => {
+    renderEditor(fakeEditor({ detail: stored({ doc: CHAIN }) }), EDIT);
+    const user = userEvent.setup();
+    await user.click(await cardOf("Tool t2"));
+
+    const panel = await panelOf("t2");
+    const connect = within(panel).getByLabelText("Connect out to");
+    expect(
+      within(connect)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["Connect to…", "t3"]);
+    await user.selectOptions(connect, "t3.in");
+    expect(within(panel).getByRole("button", { name: "Remove out to t3" })).toBeTruthy();
+
+    await user.click(within(panel).getByRole("button", { name: "Remove out to t3" }));
+    expect(
+      within(panel).queryByRole("button", { name: "Remove out to t3" })?.tagName,
+    ).toBeUndefined();
+  });
+
+  test("Remove node takes the node and its edges off the canvas", async () => {
+    renderEditor(fakeEditor({ detail: stored({ doc: CHAIN }) }), EDIT);
+    const user = userEvent.setup();
+    await user.click(await cardOf("Tool t1"));
+    await user.click(within(await panelOf("t1")).getByRole("button", { name: "Remove node" }));
+
+    await waitFor(() => expect(screen.queryByLabelText("Tool t1")?.tagName).toBeUndefined());
+    await user.click(await cardOf("Tool t2"));
+    const connect = within(await panelOf("t2")).getByLabelText("Connect out to");
+    expect(
+      within(connect)
+        .getAllByRole("option")
+        .map((o) => (o as HTMLOptionElement).value),
+    ).toEqual(["", "t3.in"]);
   });
 });
