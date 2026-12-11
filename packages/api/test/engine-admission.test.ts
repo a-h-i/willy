@@ -250,6 +250,32 @@ describe("entities from steps", () => {
     expect((await viewOf(id)).findings["source.test"]?.value).toBe("seen");
   });
 
+  test("a source's finding with a null value is stored once, and a repeat is skipped", async () => {
+    const known = await insertCompany(db, "known.example");
+    const unknown = {
+      findings: [],
+      entities: [
+        {
+          type: "company",
+          domain: "known.example",
+          findings: [
+            {
+              kind: "source.test",
+              value: null,
+              source: { url: "https://known.example/" },
+              seenAt: "2026-12-01T00:00:00Z",
+            },
+          ],
+        },
+      ],
+    };
+    expect((await completeWith(sourceDoc, unknown)).status).toBe(204);
+    expect((await viewOf(known.id)).findings["source.test"]).toMatchObject({ value: null });
+    expect((await completeWith(sourceDoc, unknown)).status).toBe(204);
+    const stored = await db.select({ id: evidence.id }).from(evidence);
+    expect(stored).toHaveLength(1);
+  });
+
   test("a known company gets a source's findings once per value: a repeat is skipped, a changed value stored", async () => {
     const known = await insertCompany(db, "known.example");
     const seen = (value: string) => ({

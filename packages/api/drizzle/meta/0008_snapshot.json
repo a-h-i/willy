@@ -1,5 +1,5 @@
 {
-  "id": "60a2f608-272b-44a3-9561-f553448d1fba",
+  "id": "f9463c79-2fa7-4422-9f3b-78a73b78d15e",
   "prevId": "5acd0ffb-924a-43b4-8abf-d2233218d666",
   "version": "7",
   "dialect": "postgresql",
@@ -1006,7 +1006,7 @@
           "name": "source_url",
           "type": "text",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "source_quote": {
           "name": "source_quote",
@@ -1138,7 +1138,12 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "evidence_step_cited": {
+          "name": "evidence_step_cited",
+          "value": "\"evidence\".\"source_kind\" = 'user' OR \"evidence\".\"source_url\" IS NOT NULL"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.issues": {
@@ -1361,13 +1366,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": 0
-        },
-        "side_effect": {
-          "name": "side_effect",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
         },
         "result": {
           "name": "result",
@@ -3349,13 +3347,6 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": true
-        },
-        "side_effect_tools": {
-          "name": "side_effect_tools",
-          "type": "text[]",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'{}'::text[]"
         },
         "created_at": {
           "name": "created_at",

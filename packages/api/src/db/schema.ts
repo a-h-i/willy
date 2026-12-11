@@ -648,7 +648,7 @@ export const runNodes = pgTable(
   (t) => [primaryKey({ columns: [t.runId, t.nodeId] })],
 );
 
-/** A cited finding about an entity, from a run's step or from a person. */
+/** A finding about an entity, from a run's step or from a person; only a person's may lack its source URL. */
 export const evidence = pgTable(
   "evidence",
   {
@@ -657,7 +657,7 @@ export const evidence = pgTable(
     entityId: uuid("entity_id").notNull(),
     kind: text("kind").notNull(),
     value: jsonb("value").$type<JsonValue>().notNull(),
-    sourceUrl: text("source_url").notNull(),
+    sourceUrl: text("source_url"),
     sourceQuote: text("source_quote"),
     seenAt: timestamptzMs("seen_at").notNull(),
     sourceKind: text("source_kind").$type<EvidenceSourceKind>().notNull(),
@@ -670,6 +670,7 @@ export const evidence = pgTable(
   (t) => [
     index("evidence_entity_kind_seen_idx").on(t.entityType, t.entityId, t.kind, desc(t.seenAt)),
     index("evidence_run_node_idx").on(t.runId, t.nodeId),
+    check("evidence_step_cited", sql`${t.sourceKind} = 'user' OR ${t.sourceUrl} IS NOT NULL`),
   ],
 );
 

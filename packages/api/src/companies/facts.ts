@@ -1,6 +1,6 @@
 import { nameKey } from "@willy/shared";
 import type { JsonValue } from "@willy/shared/engine";
-import { registerViewPolicy } from "../engine";
+import { derivedFrom, registerViewPolicy } from "../engine";
 
 const MAX_LEADERS = 5;
 const MAX_NOTICES = 20;
@@ -40,3 +40,18 @@ registerViewPolicy({
     cap: MAX_NOTICES,
   },
 });
+
+/** Kinds a fit never reads: earlier fits and the site's plumbing. */
+const LEFT_OUT = new Set(["fit", "site.final_url", "site.links", "site.feeds", "source.manual"]);
+
+/** The kinds of a view a fit reads: none left out, and none a derived kind is taken from. */
+export function readKinds(findings: Record<string, unknown>): string[] {
+  return Object.keys(findings).filter((kind) => readUnder(kind) === kind);
+}
+
+/** The kind a stored finding is read under: the derived kind it feeds, else its own; undefined for a kind a fit never reads. */
+export function readUnder(kind: string): string | undefined {
+  if (LEFT_OUT.has(kind)) return undefined;
+  for (const [derived, from] of derivedFrom()) if (from.includes(kind)) return derived;
+  return kind;
+}
