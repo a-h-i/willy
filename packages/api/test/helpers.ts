@@ -32,20 +32,24 @@ import { openSession } from "../src/workers/sessions";
 export const TEST_URL =
   process.env.TEST_DATABASE_URL ?? "postgres://willy:willy@localhost:55433/willy_test";
 
-/** A base prompt a worker reports serving. */
 /** A deterministic tool declaration named by its `tool:<name>` capability. */
-export const declarationFor = (capability: Capability): ToolDeclaration => ({
+export const declarationFor = (capability: Capability, sideEffect = false): ToolDeclaration => ({
   name: capability.slice("tool:".length),
   version: "1.0.0",
   description: "A test tool.",
   inputSchema: { type: "object" },
-  sideEffect: false,
+  sideEffect,
   lane: "deterministic",
 });
 
-/** The declarations an identify needs for the `tool:*` capabilities it offers. */
-export const toolsFor = (capabilities: Capability[]): ToolDeclaration[] =>
-  capabilities.filter((c) => c.startsWith("tool:")).map(declarationFor);
+/** The declarations an identify needs for the `tool:*` capabilities it offers, side-effecting for those in `sideEffect`. */
+export const toolsFor = (
+  capabilities: Capability[],
+  sideEffect: Capability[] = [],
+): ToolDeclaration[] =>
+  capabilities
+    .filter((c) => c.startsWith("tool:"))
+    .map((c) => declarationFor(c, sideEffect.includes(c)));
 
 /** An identify body for a worker with every lane and one lane off, declaring the httpx tool. */
 export const IDENTIFY: IdentifyRequest = {
@@ -356,7 +360,7 @@ export async function claimFor(
 export function workerApi(
   app: { request: (path: string, init: RequestInit) => Response | Promise<Response> },
   token: string,
-  offer: { capabilities: Capability[] },
+  offer: { capabilities: Capability[]; sideEffect?: Capability[] },
 ) {
   const send = (path: string, init: { method?: string; body?: unknown; session?: string }) =>
     Promise.resolve(
@@ -377,7 +381,7 @@ export function workerApi(
         ...IDENTIFY,
         capabilities: offer.capabilities,
         lanes: [],
-        tools: toolsFor(offer.capabilities),
+        tools: toolsFor(offer.capabilities, offer.sideEffect),
       },
     }).then(async (res) =>
       res.status === 201
