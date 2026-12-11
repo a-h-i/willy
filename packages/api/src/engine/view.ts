@@ -36,6 +36,12 @@ export function derivedFrom(): Map<string, string[]> {
   );
 }
 
+/** Whether `kind`'s value is put together from several findings. */
+export function combines(kind: string): boolean {
+  const policy = policies.get(kind);
+  return policy !== undefined && !("firstOf" in policy);
+}
+
 /** The entity's latest unflagged finding per kind, a person's finding before a step's. */
 export async function currentView(db: DbOrTx, entity: EntityRef): Promise<EntityView> {
   const rows = await db
@@ -68,7 +74,7 @@ export async function currentView(db: DbOrTx, entity: EntityRef): Promise<Entity
       {
         evidenceId,
         value,
-        source: quote === null ? { url } : { url, quote },
+        source: sourceOf(url, quote),
         seenAt: seenAt.toISOString(),
         sourceKind,
       },
@@ -90,6 +96,12 @@ export async function currentView(db: DbOrTx, entity: EntityRef): Promise<Entity
   }
   return { entity, findings };
 }
+
+/** A finding's source with only the parts it has. */
+const sourceOf = (url: string | null, quote: string | null): ViewFinding["source"] => ({
+  ...(url === null ? {} : { url }),
+  ...(quote === null ? {} : { quote }),
+});
 
 const isObject = (value: JsonValue): value is { [key: string]: JsonValue } =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -121,7 +133,9 @@ function unionOf(
       if (seen.has(id)) continue;
       seen.add(id);
       items.push(
-        isObject(item) && item.url === undefined ? { ...item, url: finding.source.url } : item,
+        isObject(item) && item.url === undefined && finding.source.url !== undefined
+          ? { ...item, url: finding.source.url }
+          : item,
       );
       lead ??= finding;
     }
@@ -155,7 +169,7 @@ async function unionRowFindings(
     kind: string;
     items: JsonValue[];
     evidence_id: string;
-    url: string;
+    url: string | null;
     quote: string | null;
     seen_at: Date;
     source_kind: "step" | "user";
@@ -208,7 +222,7 @@ async function unionRowFindings(
       {
         evidenceId: r.evidence_id,
         value: { items: r.items },
-        source: r.quote === null ? { url: r.url } : { url: r.url, quote: r.quote },
+        source: sourceOf(r.url, r.quote),
         seenAt: new Date(r.seen_at).toISOString(),
         sourceKind: r.source_kind,
       },
