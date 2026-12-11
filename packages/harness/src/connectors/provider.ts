@@ -5,7 +5,9 @@ import type { Logger } from "../log";
 export const JSON_INSTRUCTION = "Answer with one JSON object that matches this JSON Schema:";
 
 /** Output from a model that is not JSON. */
-export class LlmOutputError extends Error {}
+export class LlmOutputError extends Error {
+  override name = "LlmOutputError";
+}
 
 export interface JsonRequest {
   model: string;

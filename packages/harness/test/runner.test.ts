@@ -1642,6 +1642,33 @@ describe("llm steps", () => {
     });
   }
 
+  test("a failed job's log names its connector, the error's kind and how long it was held, never the error's text", async () => {
+    await enqueueLlm();
+    const lines: string[] = [];
+    const logger = createLogger({
+      service: "willy-worker",
+      level: "debug",
+      write: (l) => lines.push(l),
+    });
+    const w = start({
+      logger,
+      connectors: [
+        ollama(async () => {
+          throw new LlmOutputError("model output is not JSON: Ada Lovelace founded Acme");
+        }),
+      ],
+    });
+    await until((rows) => rows.some((j) => j.lastError !== null));
+    w.stop();
+    await w.done;
+    const failed = lines
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .find((r) => r.msg === "job failed");
+    expect(failed).toMatchObject({ connector: "llm:ollama:m:latest", errorName: "LlmOutputError" });
+    expect(typeof failed?.heldMs).toBe("number");
+    expect(lines.join("\n")).not.toContain("Ada Lovelace");
+  });
+
   describe("fromPrompt", () => {
     const PROMPT =
       "Acme page: https://acme.test/ada says: I  founded\nAcme. Also https://acme.test/bo";

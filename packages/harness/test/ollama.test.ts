@@ -37,6 +37,15 @@ const jsonRequest = (signal = new AbortController().signal) => ({
 });
 
 describe("ollama connector", () => {
+  test("an answer that takes longer than Bun's idle timeout still arrives", async () => {
+    const run = Bun.spawn(["bun", `${import.meta.dir}/fixtures/slow-ollama.ts`, "9000"], {
+      env: { ...process.env, BUN_CONFIG_HTTP_IDLE_TIMEOUT: "2" },
+      stdout: "pipe",
+    });
+    const out = JSON.parse((await new Response(run.stdout).text()).trim());
+    expect(out).toEqual({ answer: { founded: 1850 } });
+  }, 30_000);
+
   test("generateJson posts one chat request with the schema as format, num_ctx 32768, keep_alive and temperature 0", async () => {
     const { calls, doFetch } = fakeFetch(() => chatReply('{"founded":"in 1950"}'));
     const provider = ollama({ baseUrl: "http://ollama.example:11434", fetch: doFetch });
