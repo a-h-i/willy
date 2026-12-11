@@ -123,24 +123,27 @@ const CAPABILITIES = [
   offered("llm:ollama:qwen3:32b"),
 ];
 
-const SERVICES = [
-  {
-    slug: "cloud",
-    name: "Cloud migration",
-    pitch: "",
-    priceNotes: "",
-    targetSignals: [],
-    disqualifiers: [],
-    priorityWeight: 0.5,
-    active: true,
-    activatedAt: null,
-    updatedAt: "2026-12-01T10:00:00.000Z",
-    updatedBy: null,
-    updatedVia: null,
-    profiles: [],
-  },
-];
+const service = (slug: string, name: string, active = true) => ({
+  slug,
+  name,
+  pitch: "",
+  priceNotes: "",
+  targetSignals: [],
+  disqualifiers: [],
+  priorityWeight: 0.5,
+  active,
+  activatedAt: null,
+  updatedAt: "2026-12-01T10:00:00.000Z",
+  updatedBy: null,
+  updatedVia: null,
+  profiles: [],
+});
 
+const SERVICES = [
+  service("cloud", "Cloud migration"),
+  service("ai", "AI assistants"),
+  service("old", "Retired service", false),
+];
 const STORED: PipelineDoc = {
   nodes: [
     { id: "click", type: "click", config: {}, position: { x: 0, y: 0 } },
@@ -367,5 +370,47 @@ describe("the config panel", () => {
         .getAllByRole("option")
         .map((o) => (o as HTMLOptionElement).value),
     ).toEqual(["", "t3.in"]);
+  });
+});
+
+const FITTED: PipelineDoc = {
+  nodes: [
+    { id: "click", type: "click", config: {}, position: { x: 0, y: 0 } },
+    {
+      id: "fit-cloud",
+      type: "fit",
+      config: { service: "cloud", connectors: ["llm:ollama:qwen3:32b"] },
+      position: { x: 240, y: 0 },
+    },
+    { id: "rank", type: "rank", config: {}, position: { x: 480, y: 0 } },
+  ],
+  edges: [wire("click", "fit-cloud"), wire("fit-cloud", "rank")],
+};
+
+describe("a service no fit node covers", () => {
+  beforeAll(mockReactFlow);
+
+  test("Add fit node copies the first fit node's edges and models for the service", async () => {
+    renderEditor(fakeEditor({ detail: stored({ doc: FITTED }) }), EDIT);
+    const user = userEvent.setup();
+    expect((await screen.findByText("AI assistants", { selector: "strong" })).textContent).toBe(
+      "AI assistants",
+    );
+    expect(screen.queryByText("Retired service")?.tagName).toBeUndefined();
+
+    await user.click(screen.getByRole("button", { name: "Add fit node for AI assistants" }));
+
+    const panel = await panelOf("fit-1");
+    expect((within(panel).getByLabelText("Service") as HTMLSelectElement).value).toBe("ai");
+    expect(within(panel).getByText("llm:ollama:qwen3:32b", { selector: "span" })).toBeTruthy();
+    expect(within(panel).getByRole("button", { name: "Remove out to rank" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Add fit node/ })?.tagName).toBeUndefined();
+  });
+
+  test("says nothing when the pipeline has no fit node", async () => {
+    renderEditor(fakeEditor(), EDIT);
+    await screen.findByRole("region", { name: "Pipeline canvas" });
+    await waitFor(() => expect(screen.getByRole("navigation", { name: "Palette" })).toBeTruthy());
+    expect(screen.queryByText(/Not fitted/)?.tagName).toBeUndefined();
   });
 });

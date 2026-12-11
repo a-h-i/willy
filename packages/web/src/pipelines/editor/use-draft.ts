@@ -156,13 +156,18 @@ export function useDraft(initial: Draft) {
     unsaved,
     markSaved,
     setName: (name: string) => dispatch({ kind: "name", name }),
-    /** Adds a node of `type` at `position`, with `config` and `edges` when given; returns its id. */
-    addNode: (type: string, position: Position, config: unknown = {}, edges: Edge[] = []) => {
+    /** Adds a node of `type` at `position`, with `config` and the edges `edgesOf` names for its id; returns the id. */
+    addNode: (
+      type: string,
+      position: Position,
+      config: unknown = {},
+      edgesOf: (id: string) => Edge[] = () => [],
+    ) => {
       const id = freeId(draft.doc, type);
       dispatch({
         kind: "add",
         node: { id, type, config: config as Node["config"], position },
-        edges,
+        edges: edgesOf(id),
       });
       return id;
     },
