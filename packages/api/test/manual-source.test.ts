@@ -199,6 +199,56 @@ describe("adding a company by hand", () => {
 const addMany = (entries: string[]) => send("POST", "/manual/companies/batch", { entries });
 
 describe("adding many companies by hand at once", () => {
+  test("a dry run flags known and blocked domains and adds nothing", async () => {
+    const list = await createListPipeline();
+    await runList(list, ["known-co.io"]);
+    const known = await companyOf("known-co.io");
+    await send("PUT", "/settings/blocklist", { domains: ["blocked-co.io"] });
+    const before = (await manualSightings()).length;
+
+    const res = await send("POST", "/manual/companies/batch", {
+      entries: ["known-co.io", "blocked-co.io", "not a domain", "fresh-co.dev", "FRESH-co.dev"],
+      dryRun: true,
+    });
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      results: [
+        {
+          input: "known-co.io",
+          domain: "known-co.io",
+          outcome: "exists",
+          message: `Already found by ${LIST_NAME} on 2026-11-02.`,
+          companyId: known?.id ?? "",
+        },
+        {
+          input: "blocked-co.io",
+          domain: "blocked-co.io",
+          outcome: "blocklisted",
+          message: "On your domain blocklist.",
+          companyId: null,
+        },
+        {
+          input: "not a domain",
+          domain: null,
+          outcome: "invalid",
+          message: "Enter a domain, such as example.com.",
+          companyId: null,
+        },
+        {
+          input: "fresh-co.dev",
+          domain: "fresh-co.dev",
+          outcome: "addable",
+          message: null,
+          companyId: null,
+        },
+      ],
+      duplicates: 1,
+    });
+    expect(await companyOf("fresh-co.dev")).toBeUndefined();
+    expect((await manualSightings()).length).toBe(before);
+  });
+
   test("each entry gets its own outcome and one bad entry never fails the rest", async () => {
     const list = await createListPipeline();
     await runList(list, ["known-co.io"]);

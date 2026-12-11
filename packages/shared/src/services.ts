@@ -8,7 +8,9 @@ const TagListSchema = z
   .max(TAG_LIST_MAX)
   .refine((tags) => new Set(tags).size === tags.length, { message: "Items must be different" });
 
-export const ServiceSlugSchema = z.string().regex(/^[a-z0-9-]{2,60}$/);
+export const ServiceSlugSchema = z
+  .string()
+  .regex(/^[a-z0-9-]{2,60}$/, "Use 2 to 60 lowercase letters, digits or hyphens.");
 
 export const ServiceSchema = z.object({
   slug: ServiceSlugSchema,
