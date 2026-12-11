@@ -45,7 +45,6 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 - **Cutoff**: the score a new lead needs to be Ready; a filter of the Ready board, its export and the assistant's `get_ready_leads` (default 50).
 - **Lead score**: the number the Ready board orders by: a lead's best readiness score over its active services, not counting disqualified ones; a lead with none sorts last.
 - **Flow**: the steps that collect one kind of evidence about a company (facts, posts) and the merge that turns their results into signals.
-- **Run**: one round of a company's flows; a new one starts when the last is over 90 days old, and its findings replace the previous run's.
 - **Prospect refresh**: the command (`bun run prospects:refresh`) that queues chosen flows again for the best prospects, below new companies' work: signals, a new facts run, fresh fits (with `--version <v>`, only those made with another prompt version; the old fit stays current until the new one replaces it), a first run for companies enriched before runs existed, and contacts from leader facts.
 - **Fact**: team size, headquarters or founding year of a company, stored as a signal with its source.
 - **Fit model**: the model (Ollama, Gemini, DeepSeek, Anthropic or an OpenAI-compatible one) that fits run on, with an optional guidance fragment added to the fit prompt (Settings, Ranking and LLM; `qwen3:32b` on Ollama by default).
@@ -84,6 +83,7 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 
 ## Pipelines
 
+- **Run**: one pass of a pipeline version over a company, or over no company when it finds companies or picks them; a pipeline has at most one active run per company, and one without a company.
 - **Approval**: a pipeline node that holds its run until a person approves or rejects its question, on the Approvals page or through the assistant; the run then goes on along the `approved` or `rejected` path.
 - **Held**: the state of an approval node waiting for a decision; its run reads `waiting`, "waiting for a person", and keeps its company's one active run of that pipeline until decided or stopped.
 
