@@ -32,10 +32,10 @@ export const FitValueSchema = z.object({
 });
 export type FitValue = z.infer<typeof FitValueSchema>;
 
-/** The fit with each target key (`t1`, `t2`, …) in its claims' texts replaced by the quoted text of that target signal; a key with no such signal stays. */
+/** The fit with each target key (`t1`, `t2`, …, not part of a name such as `t3.micro`) in its claims' texts replaced by the quoted text of that target signal; a key with no such signal stays. */
 export function withSignalTexts(fit: FitValue, targetSignals: string[]): FitValue {
   const name = (text: string) =>
-    text.replace(/\bt(\d+)\b/g, (key, n: string) => {
+    text.replace(/\bt(\d+)\b(?![.-]\w)/g, (key, n: string) => {
       const signal = targetSignals[Number(n) - 1];
       return signal === undefined ? key : `"${signal}"`;
     });

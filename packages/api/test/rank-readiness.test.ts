@@ -242,7 +242,10 @@ describe("the rank and readiness nodes", () => {
     const pipelineId = await create([fit("audit"), rank(), ready()]);
     const value = fitValue("audit", {
       rationale: [
-        { text: "It aligns with the target signal t2 and t1, not t9", citations: [ref(team)] },
+        {
+          text: "It aligns with the target signal t2 and t1, not t9, on t3.micro and t1-class hosts",
+          citations: [ref(team)],
+        },
       ],
       ratings: {
         t1: { evidence: "strong", citations: [] },
@@ -254,7 +257,7 @@ describe("the rank and readiness nodes", () => {
     const row = (await bySlug()).audit;
     expect((row?.detail as ReadinessDetail | undefined)?.fit?.rationale).toEqual([
       {
-        text: 'It aligns with the target signal "Hiring SREs" and "Runs Kubernetes", not t9',
+        text: 'It aligns with the target signal "Hiring SREs" and "Runs Kubernetes", not t9, on t3.micro and t1-class hosts',
         citations: [ref(team)],
       },
     ]);

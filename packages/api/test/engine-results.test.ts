@@ -203,6 +203,13 @@ describe("a step builder that returns null", () => {
     const skipped = await app.request(
       `/pipelines/${run?.pipelineId}/runs?node=d&nodeState=skipped`,
     );
-    expect(((await skipped.json()) as { items: unknown[] }).items).toHaveLength(1);
+    const items = (
+      (await skipped.json()) as { items: { nodes: { nodeId: string; state: string }[] }[] }
+    ).items;
+    expect(items).toHaveLength(1);
+    expect(items[0]?.nodes.map((n) => [n.nodeId, n.state])).toEqual([
+      ["d", "skipped"],
+      ["c", "done"],
+    ]);
   });
 });

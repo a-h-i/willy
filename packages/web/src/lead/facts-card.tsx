@@ -296,6 +296,7 @@ export function FactsCard({ companyId }: { companyId: string }) {
   const client = useClient();
   const queryClient = useQueryClient();
   const [problem, setProblem] = useState<string | null>(null);
+  const [showEmpty, setShowEmpty] = useState(false);
   const facts = useQuery({
     queryKey: ["lead", companyId, "facts"],
     queryFn: async () =>
@@ -322,6 +323,10 @@ export function FactsCard({ companyId }: { companyId: string }) {
   };
 
   const rows = facts.data?.facts;
+  const empty = (rows ?? []).filter(
+    (f) => f.current !== null && isEmpty(f.current.value) && f.flagged.length === 0,
+  );
+  const shown = showEmpty ? rows : rows?.filter((f) => !empty.includes(f));
   return (
     <Section title="Facts">
       {facts.isError && <p className="m-0 text-danger-text">Could not load the facts.</p>}
@@ -339,9 +344,9 @@ export function FactsCard({ companyId }: { companyId: string }) {
           />
         </Card>
       )}
-      {rows && rows.length > 0 && (
+      {shown && shown.length > 0 && (
         <ListWell label="Facts">
-          {rows.map((fact) => (
+          {shown.map((fact) => (
             <FactRows
               key={fact.kind}
               companyId={companyId}
@@ -351,6 +356,14 @@ export function FactsCard({ companyId }: { companyId: string }) {
             />
           ))}
         </ListWell>
+      )}
+      {!showEmpty && empty.length > 0 && (
+        <p className="m-0 flex flex-wrap items-center gap-2 text-caption text-ink-muted">
+          <span>{`Empty: ${empty.map((f) => f.kind).join(", ")}`}</span>
+          <Button variant="pill" size="sm" onClick={() => setShowEmpty(true)}>
+            Show empty
+          </Button>
+        </p>
       )}
     </Section>
   );

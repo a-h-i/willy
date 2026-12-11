@@ -126,6 +126,7 @@ async function viewRuns(db: Db, now: Date, { where, limit }: Selection): Promise
           AND ${evidence.entityType} = 'company')`,
       jobQueued: sql<boolean>`coalesce(${runNodes.state} = 'queued' AND ${queuedJob}, false)`,
       jobLeased: sql<boolean>`${nodeRunning}`,
+      declined: sql<boolean>`${nodeDeclined}`,
       waitReason: sql<string | null>`CASE WHEN ${nodeHeld} THEN ${HELD_REASON}
         WHEN ${runNodes.state} = 'queued' AND ${queuedJob} AND ${runs.state} = 'running'
         THEN ${waitReason(now, sql`${jobs.requires}`, sql`${jobs.requiresAny}`)} END`,
@@ -148,7 +149,7 @@ async function viewRuns(db: Db, now: Date, { where, limit }: Selection): Promise
     const doc = docOf.get(run.versionId);
     const nodes: RunNodeView[] = own.map((n) => ({
       nodeId: n.nodeId,
-      state: n.jobLeased ? "running" : n.state,
+      state: n.jobLeased ? "running" : n.declined ? "skipped" : n.state,
       ports: n.ports,
       error: n.error,
       startedAt: iso(n.startedAt),

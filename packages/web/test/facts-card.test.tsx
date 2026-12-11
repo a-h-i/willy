@@ -75,7 +75,7 @@ describe("the lead's facts", () => {
     expect(within(founded).getByText("entered by Linda Loman")).toBeTruthy();
   });
 
-  test("values read as plain text: lists joined, objects as key: value, empty ones folded", async () => {
+  test("values read as plain text: lists joined, objects as key: value, empty facts folded into one line until shown", async () => {
     renderLead(
       leadWithFacts([
         teamSize({ kind: "dns.cname_target", current: finding(1, { value: { items: [] } }) }),
@@ -93,10 +93,12 @@ describe("the lead's facts", () => {
     const facts = await section();
     const row = (kind: string) => facts.getByText(kind).closest("li") as HTMLElement;
 
-    expect(within(row("dns.cname_target")).getByText("empty")).toBeTruthy();
+    expect(await facts.findByText("Empty: dns.cname_target")).toBeTruthy();
     expect(within(row("http.cdn")).getByText("cloudflare, fastly")).toBeTruthy();
     expect(within(row("fact.hq")).getByText("city: Berlin, size: 40")).toBeTruthy();
     expect(within(row("dns.mx")).getByText("a.example, b.example")).toBeTruthy();
+    await userEvent.click(facts.getByRole("button", { name: "Show empty" }));
+    expect(within(row("dns.cname_target")).getByText("empty")).toBeTruthy();
   });
 
   test("a company with no facts says so", async () => {
