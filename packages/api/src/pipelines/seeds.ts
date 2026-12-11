@@ -439,7 +439,7 @@ const leaderContacts: PipelineSeed = {
   }),
 };
 
-/** Sends the companies whose research brief is a month old to be researched again. */
+/** Sends the companies whose research brief is a month old to be researched again, each at most once a month. */
 const researchRefresh: PipelineSeed = {
   slug: "research-refresh",
   build: () => ({
@@ -454,13 +454,47 @@ const researchRefresh: PipelineSeed = {
         },
         { id: "click", type: "click", config: {}, position: at(0, 120) },
         {
-          id: "stale",
-          type: "stale",
-          config: { kind: "research.brief", olderThanDays: 30, limit: 100 },
+          id: "intake",
+          type: "intake",
+          config: {
+            finding: { kind: "research.brief", olderThanDays: 30 },
+            notEmittedWithinDays: 30,
+            limit: 100,
+          },
           position: at(240, 60),
         },
       ],
-      edges: [link("cron", "stale"), link("click", "stale")],
+      edges: [link("cron", "intake"), link("click", "intake")],
+    },
+  }),
+};
+
+/** Sends the companies whose research brief is newer than their fit to be fitted again. */
+const refit: PipelineSeed = {
+  slug: "refit",
+  build: () => ({
+    name: "Refit when research is newer",
+    doc: {
+      nodes: <Nodes>[
+        {
+          id: "cron",
+          type: "cron",
+          config: { everyMinutes: DAILY, enabled: false },
+          position: at(0, 0),
+        },
+        { id: "click", type: "click", config: {}, position: at(0, 120) },
+        {
+          id: "intake",
+          type: "intake",
+          config: {
+            changedSinceEmitted: "research.brief",
+            condition: `!("fit" in seenAt) || seenAt["research.brief"] > seenAt["fit"]`,
+            limit: 100,
+          },
+          position: at(240, 60),
+        },
+      ],
+      edges: [link("cron", "intake"), link("click", "intake")],
     },
   }),
 };
@@ -475,7 +509,7 @@ export const researchSeed = (services: ResearchService[]): PipelineSeed => ({
         subscribe(
           [
             { slug: "enrich", nodeId: "output" },
-            { slug: "research-refresh", nodeId: "stale" },
+            { slug: "research-refresh", nodeId: "intake" },
           ],
           idOf,
         ),
@@ -531,6 +565,7 @@ export const fitSeed = (services: { slug: string }[]): PipelineSeed => ({
             [
               { slug: "enrich", nodeId: "output" },
               { slug: "research", nodeId: "output" },
+              { slug: "refit", nodeId: "intake" },
             ],
             idOf,
           ),
@@ -581,4 +616,5 @@ export const PIPELINE_SEEDS: PipelineSeed[] = [
   factsRead,
   leaderContacts,
   researchRefresh,
+  refit,
 ];

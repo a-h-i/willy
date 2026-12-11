@@ -193,7 +193,7 @@ describe("the tool node", () => {
   test("a value that is not JSON stops the run", async () => {
     const company = await insertCompany(db);
     const pipelineId = await create({
-      nodes: [click, toolNode("t", "mapper", { at: 'timestamp("2026-01-01T00:00:00Z")' })],
+      nodes: [click, toolNode("t", "mapper", { at: 'bytes("abc")' })],
       edges: [edge("click", "t")],
     });
     const run = await runOf(await start(pipelineId, company));
