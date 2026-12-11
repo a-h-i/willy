@@ -5,7 +5,14 @@ import type { Db } from "../src/db/client";
 import { runNodes, runs } from "../src/db/schema";
 import { advance, startRun } from "../src/engine";
 import { createWorkerToken } from "../src/workers/tokens";
-import { insertCompany, insertPipeline, portEdge, stepNode, waitNode } from "./engine-fixtures";
+import {
+  findingResult,
+  insertCompany,
+  insertPipeline,
+  portEdge,
+  stepNode,
+  waitNode,
+} from "./engine-fixtures";
 import { testApp, workerApi } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
@@ -192,6 +199,36 @@ describe("a held node in the views", () => {
     expect(counts.nodes).toMatchObject([
       { nodeId: "w", counts: { waiting: 0, done: 1 } },
       { nodeId: "x", counts: { waiting: 1, done: 0 } },
+    ]);
+  });
+});
+
+describe("a join below a held node", () => {
+  test("waits for the decision, then runs", async () => {
+    const pipelineId = await insertPipeline(db, {
+      nodes: [waitNode("w"), stepNode("a", "alpha"), stepNode("j", "join")],
+      edges: [portEdge("w", "yes", "j"), portEdge("a", "out", "j")],
+    });
+    const runId = await start(pipelineId);
+    const token = (await createWorkerToken(db, "w")).token;
+    const api = workerApi(app, token, { capabilities: ["tool:alpha"] });
+    const [job] = (await (await api.claim(1)).json()) as { id: string; leaseToken: string }[];
+    if (!job) throw new Error("no job leased");
+    expect((await api.complete(job.id, job.leaseToken, findingResult("a.one", 1))).status).toBe(
+      204,
+    );
+    expect(await nodesOf(runId)).toMatchObject([
+      { nodeId: "a", state: "done" },
+      { nodeId: "j", state: "pending" },
+      { nodeId: "w", state: "held" },
+    ]);
+    expect(await runState(runId)).toBe("running");
+
+    expect(await decide(runId, "w", ["yes"])).toBe(true);
+    expect(await nodesOf(runId)).toMatchObject([
+      { nodeId: "a", state: "done" },
+      { nodeId: "j", state: "queued" },
+      { nodeId: "w", state: "done", ports: ["yes"] },
     ]);
   });
 });
