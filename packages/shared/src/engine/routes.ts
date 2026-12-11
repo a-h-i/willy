@@ -89,11 +89,12 @@ export const RunViewSchema = z.object({
 });
 export type RunView = z.infer<typeof RunViewSchema>;
 
-/** A node's state in a run list or count: the stored states, with `queued` split into takeable and `waiting`. */
+/** A node's state in a run list or count: the stored states, with `queued` split into takeable, `waiting` and `running`. */
 export const NodeStateFilterSchema = z.enum([
   "pending",
   "queued",
   "waiting",
+  "running",
   "done",
   "skipped",
   "failed",
@@ -177,19 +178,21 @@ export type EntityViewResponse = z.infer<typeof EntityViewSchema>;
 /** The version a counts request reads; the latest when left out. */
 export const CountsQuerySchema = z.object({ version: z.coerce.number().int().min(1).optional() });
 
-/** How many runs have a node in each state; `queued` is takeable, `waiting` is queued with no live session to take it. */
+/** How many runs have a node in each state; `queued` is takeable, `waiting` is queued with no live session to take it, `running` is held by a worker. */
 export const NodeCountsSchema = z.object({
   pending: z.number().int(),
   queued: z.number().int(),
   waiting: z.number().int(),
+  running: z.number().int(),
   done: z.number().int(),
   skipped: z.number().int(),
   failed: z.number().int(),
 });
 
-/** One version's nodes in flow order, each with its run counts and why its waiting jobs wait. */
+/** One version's nodes in flow order, each with its run counts and why its waiting jobs wait, and the pipeline's versions with runs in flight, newest first. */
 export const PipelineCountsSchema = z.object({
   version: z.number().int(),
+  active: z.array(z.object({ version: z.number().int(), runs: z.number().int() })),
   nodes: z.array(
     z.object({
       nodeId: z.string(),

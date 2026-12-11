@@ -2,7 +2,15 @@ import { Link } from "@tanstack/react-router";
 import type { NodeStateFilter, PipelineCounts } from "@willy/shared/engine";
 import { Card } from "../ui/card";
 
-const STATES: NodeStateFilter[] = ["pending", "queued", "waiting", "done", "skipped", "failed"];
+const STATES: NodeStateFilter[] = [
+  "pending",
+  "queued",
+  "waiting",
+  "running",
+  "done",
+  "skipped",
+  "failed",
+];
 const HEAD = ["Node", "Type", ...STATES];
 const CELL = "border-t border-line p-3 align-top first:pl-0";
 

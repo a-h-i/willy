@@ -67,6 +67,7 @@ The worker reads these environment variables. Run it from the same version as th
 - A worker token only authenticates. Each worker process opens its own session, and several processes can share one token.
 - A session lives about two minutes past its last heartbeat. A clean stop gives running jobs 30 seconds to finish, releases the rest back to the queue without using an attempt, and closes the session; if a process dies, its jobs return to the queue with an attempt used.
 - System lists only live sessions. Revoking a token ends its sessions at once.
+- A step reads `waiting` only when no live session declares what it needs. A worker that pauses a tool or a model after a quota or rate-limit answer still declares it, so a step that needs it reads `queued`, as offered, until the pause ends, though no worker takes it meanwhile.
 
 ### Scheduler
 
