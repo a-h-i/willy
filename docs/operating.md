@@ -257,7 +257,7 @@ A worker offers a connector for each model it can run, and a `:search` connector
 
 The model jobs (fits, facts, research and traits) are being rebuilt with the pipeline. A worker offers models for model steps; Ollama's are local ([Model steps and web search](#model-steps-and-web-search) covers the steps).
 
-- The worker finds it at `WILLY_OLLAMA_URL` (default `http://127.0.0.1:11434`) and offers `llm:ollama:<model>` for every installed model that can generate text; embedding-only models are left out.
+- The worker finds it at `WILLY_OLLAMA_URL` (default `http://127.0.0.1:11434`) and offers `llm:ollama:<model>` for every installed model that can generate text; embedding-only models are left out. A model whose details Ollama does not return within 2 seconds is offered.
 - It lists the models every minute: a pulled model (`ollama pull qwen3:32b`) is offered within a minute, a removed one stops being offered ([Worker sessions](#worker-sessions)).
 - A worker runs at most `WILLY_WORKER_LOCAL_LLM_MAX_PARALLEL` jobs on Ollama at once (default 1); other jobs keep running.
 - Requests use a 32768-token context and `keep_alive` 30m, so the model stays loaded between calls.
