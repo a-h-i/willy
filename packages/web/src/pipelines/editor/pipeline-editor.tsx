@@ -1,10 +1,10 @@
 import { Link, useBlocker, useNavigate } from "@tanstack/react-router";
 import type { PipelineDetail, PipelineDoc } from "@willy/shared/engine";
-import { ReactFlowProvider, useReactFlow } from "@xyflow/react";
+import { ReactFlowProvider, useNodesInitialized, useReactFlow } from "@xyflow/react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "../../ui/button";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
-import { FIT_MIN_ZOOM, freeSpot, placeAll, SPREAD } from "../canvas/layout";
+import { freeSpot, openingViewport, placeAll, SPREAD } from "../canvas/layout";
 import { ConfigPanel } from "./config-panel";
 import { EditorCanvas } from "./editor-canvas";
 import { fitFor, NotFitted } from "./not-fitted";
@@ -79,7 +79,37 @@ function EditorBody({ pipeline }: { pipeline?: PipelineDetail }) {
   };
 
   const refit = () => {
-    void flow.fitView({ minZoom: FIT_MIN_ZOOM, maxZoom: 1 });
+    const box = canvas.current?.getBoundingClientRect();
+    if (!box || box.width === 0) return;
+    void flow.setViewport(openingViewport(flow.getNodesBounds(flow.getNodes()), box));
+  };
+  const initialized = useNodesInitialized();
+  const opened = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: opens once, when the cards are measured
+  useEffect(() => {
+    if (!initialized || opened.current) return;
+    opened.current = true;
+    refit();
+  }, [initialized]);
+  const selectedNow = useRef(selected);
+  selectedNow.current = selected;
+  const keepSelectedInView = () => {
+    const node = selectedNow.current ? flow.getNode(selectedNow.current) : undefined;
+    const box = canvas.current?.getBoundingClientRect();
+    if (!node || !box) return;
+    const width = node.measured?.width ?? CARD.width;
+    const height = node.measured?.height ?? CARD.height;
+    const from = flow.flowToScreenPosition(node.position);
+    const to = flow.flowToScreenPosition({
+      x: node.position.x + width,
+      y: node.position.y + height,
+    });
+    const inView =
+      from.x >= box.left && from.y >= box.top && to.x <= box.right && to.y <= box.bottom;
+    if (inView) return;
+    void flow.setCenter(node.position.x + width / 2, node.position.y + height / 2, {
+      zoom: flow.getZoom(),
+    });
   };
   // The canvas changes width when the settings panel opens or closes.
   // biome-ignore lint/correctness/useExhaustiveDependencies: observes the canvas once
@@ -87,14 +117,9 @@ function EditorBody({ pipeline }: { pipeline?: PipelineDetail }) {
     const element = canvas.current;
     if (!element) return;
     let frame = 0;
-    let first = true;
     const observer = new ResizeObserver(() => {
-      if (first) {
-        first = false;
-        return;
-      }
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(refit);
+      frame = requestAnimationFrame(keepSelectedInView);
     });
     observer.observe(element);
     return () => {

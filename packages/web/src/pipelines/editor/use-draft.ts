@@ -218,8 +218,7 @@ export function useDraft(initial: Draft) {
         return next;
       }),
     setName: (name: string) => dispatch({ kind: "name", name }),
-    /** Adds a node of `type` at `position`, with `config` and the edges `edgesOf` names for its id, called `name` when given; returns the id. */
-    /** Adds a node of `type`, its required switches off and its required free text empty unless `config` sets them. */
+    /** Adds a node of `type` at `position`, its required switches off and its required free text empty unless `config` sets them, with the edges `edgesOf` names for its id, called `name` when given; returns the id. */
     addNode: (
       type: string,
       position: Position,

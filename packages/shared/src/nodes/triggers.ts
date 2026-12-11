@@ -6,9 +6,14 @@ export const CronConfigSchema = z.object({
   enabled: z.boolean(),
 });
 
+const OutputNodeIdSchema = z
+  .string()
+  .min(1, { error: "Choose a node", abort: true })
+  .pipe(NodeIdSchema);
+
 export const SubscribeConfigSchema = z.object({
   outputs: z
-    .array(z.object({ pipelineId: z.uuid(), nodeId: NodeIdSchema }))
+    .array(z.object({ pipelineId: z.uuid(), nodeId: OutputNodeIdSchema }))
     .min(1)
     .max(50)
     .meta({ editor: "outputs" }),

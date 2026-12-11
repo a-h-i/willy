@@ -507,6 +507,28 @@ describe("the palette's models", () => {
       "llm:ollama:qwen3:32b",
     );
   });
+
+  test("a model in a node's settings carries its full text as a title", async () => {
+    const doc: PipelineDoc = {
+      nodes: [
+        ...STORED.nodes,
+        {
+          id: "fit-cloud",
+          type: "fit",
+          config: { service: "cloud", connectors: ["llm:anthropic:claude-sonnet-5-5:search"] },
+          position: { x: 480, y: 0 },
+        },
+      ],
+      edges: STORED.edges,
+    };
+    renderEditor(fakeEditor({ detail: stored({ doc }) }), EDIT);
+    await userEvent.setup().click(await cardOf("Fit fit-cloud"));
+    const panel = await panelOf("fit-cloud");
+
+    expect(within(panel).getByTitle("llm:anthropic:claude-sonnet-5-5:search").textContent).toBe(
+      "llm:anthropic:claude-sonnet-5-5:search",
+    );
+  });
 });
 
 const putBody = (fn: { mock: { calls: unknown[][] } }, call = 0) =>
@@ -909,6 +931,8 @@ describe("what the editor review found", () => {
     await within(panel).findByRole("option", { name: "output · Output" });
     expect(within(panel).queryByRole("option", { name: /Click/ })?.tagName).toBeUndefined();
     expect(within(panel).getByText("Choose a node").tagName).toBe("P");
+    const problems = screen.getByRole("region", { name: "Problems" });
+    expect(within(problems).getByText("Choose a node")).toBeTruthy();
     await user.selectOptions(within(panel).getByLabelText("Node of output 1"), "output");
     expect((within(panel).getByLabelText("Node of output 1") as HTMLSelectElement).value).toBe(
       "output",
