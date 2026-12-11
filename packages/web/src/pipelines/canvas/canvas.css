@@ -30,3 +30,7 @@
 .pipeline-canvas .react-flow__controls-button svg {
   fill: currentColor;
 }
+.pipeline-canvas .react-flow__edge.problem .react-flow__edge-path {
+  stroke: var(--danger);
+  stroke-dasharray: 5 4;
+}

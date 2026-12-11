@@ -103,6 +103,16 @@ const pipelineRoute = createRoute({
   validateSearch: parsePipelineSearch,
   component: lazyRouteComponent(() => import("./routes/pipelines"), "PipelineScreen"),
 });
+const pipelineNewRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/pipelines/new",
+  component: lazyRouteComponent(() => import("./routes/pipeline-editor"), "PipelineNewScreen"),
+});
+const pipelineEditRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/pipelines/$id/edit",
+  component: lazyRouteComponent(() => import("./routes/pipeline-editor"), "PipelineEditScreen"),
+});
 const approvalsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/approvals",
@@ -144,6 +154,8 @@ export const routeTree = rootRoute.addChildren([
   leadRoute,
   pipelinesRoute,
   pipelineRoute,
+  pipelineNewRoute,
+  pipelineEditRoute,
   approvalsRoute,
   offerRoute,
   systemRoute,

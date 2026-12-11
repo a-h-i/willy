@@ -34,3 +34,17 @@ export function layoutDoc(doc: PipelineDoc): Map<string, { x: number; y: number 
     }),
   );
 }
+
+/** The doc with every node given a position, in doc units: its own, or its place in the layered layout. */
+export function placeAll(doc: PipelineDoc): PipelineDoc {
+  const places = layoutDoc(doc);
+  return {
+    ...doc,
+    nodes: doc.nodes.map((n) => {
+      const place = places.get(n.id) ?? { x: 0, y: 0 };
+      return n.position
+        ? n
+        : { ...n, position: { x: Math.round(place.x / SPREAD), y: Math.round(place.y / SPREAD) } };
+    }),
+  };
+}
