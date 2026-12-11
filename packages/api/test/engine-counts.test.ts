@@ -204,6 +204,9 @@ describe("pipeline counts", () => {
       ["b", 0],
     ]);
     expect((await app.request(`/pipelines/${pipelineId}/counts?version=7`)).status).toBe(404);
+    expect((await app.request(`/pipelines/${pipelineId}/counts?version=2147483648`)).status).toBe(
+      400,
+    );
   });
 
   test("an unknown pipeline is 404", async () => {

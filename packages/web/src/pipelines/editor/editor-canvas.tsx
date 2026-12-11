@@ -19,6 +19,7 @@ import { portsOf } from "../canvas/ports";
 import { type Edge as DocEdge, edgeKey, type Problems } from "./use-draft";
 
 const nodeTypes = { card: NodeCard };
+const DELETE_KEYS = ["Delete", "Backspace"];
 
 function detailOf(node: PipelineDoc["nodes"][number]): string | undefined {
   const config = node.config as Record<string, unknown> | null;
@@ -120,7 +121,12 @@ export function EditorCanvas({
 
   return (
     <>
-      <section ref={ref} aria-label="Pipeline canvas" className="pipeline-canvas h-[600px] min-w-0">
+      <section
+        ref={ref}
+        aria-label="Pipeline canvas"
+        tabIndex={-1}
+        className="pipeline-canvas h-[600px] min-w-0"
+      >
         <ReactFlow
           nodes={nodes}
           edges={edges}
@@ -131,6 +137,7 @@ export function EditorCanvas({
           onEdgesChange={onEdgesChange}
           isValidConnection={isValidConnection}
           onConnectStart={() => setRefusal(null)}
+          onConnectEnd={() => setRefusal(null)}
           onConnect={(c) => {
             setRefusal(null);
             onConnect(toDocEdge(c));
@@ -138,7 +145,7 @@ export function EditorCanvas({
           onNodesDelete={(deleted) => onDeleteNodes(deleted.map((n) => n.id))}
           onEdgesDelete={(deleted) => onDeleteEdges(deleted.map(toDocEdge))}
           onPaneClick={() => onSelect(null)}
-          deleteKeyCode="Delete"
+          deleteKeyCode={DELETE_KEYS}
           proOptions={{ hideAttribution: true }}
         >
           <Background variant={BackgroundVariant.Dots} gap={24} size={1.5} />

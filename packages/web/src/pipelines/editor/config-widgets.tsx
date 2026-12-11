@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { OfferedCapability } from "@willy/shared";
 import { NODE_TYPES } from "@willy/shared/nodes";
 import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { useClient } from "../../client-context";
 import { servicesQuery } from "../../offer/services/changed-since";
 import { Button } from "../../ui/button";
@@ -14,7 +14,8 @@ export interface FormContext {
   config: Record<string, unknown>;
   offers: OfferedCapability[];
   problemOn: (field: string) => string | undefined;
-  setUnparsed: (field: string, bad: boolean) => void;
+  unparsedText: (field: string) => string | undefined;
+  setUnparsed: (field: string, text: string | null) => void;
 }
 
 export interface WidgetProps<V> {
@@ -340,23 +341,20 @@ export function JsonField({
   required,
   help,
 }: WidgetProps<unknown> & { help?: ReactNode }) {
-  const [text, setText] = useState(() =>
-    value === undefined ? "" : JSON.stringify(value, null, 2),
-  );
   const field = path.join(".");
-  const setInvalid = (bad: boolean) => ctx.setUnparsed(field, bad);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: clears the flag only when the field goes away
-  useEffect(() => () => ctx.setUnparsed(field, false), []);
+  const [text, setText] = useState(
+    () => ctx.unparsedText(field) ?? (value === undefined ? "" : JSON.stringify(value, null, 2)),
+  );
   const commit = () => {
     if (text.trim() === "" && !required) {
-      setInvalid(false);
+      ctx.setUnparsed(field, null);
       return onChange(undefined);
     }
     try {
       onChange(JSON.parse(text));
-      setInvalid(false);
+      ctx.setUnparsed(field, null);
     } catch {
-      setInvalid(true);
+      ctx.setUnparsed(field, text);
     }
   };
   return (

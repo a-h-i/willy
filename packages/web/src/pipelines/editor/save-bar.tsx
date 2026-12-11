@@ -31,6 +31,7 @@ export function SaveBar({
     editing === undefined ? "New pipeline" : `Editing version ${editing}`,
     ...(unsaved ? ["unsaved changes"] : []),
     `saving makes version ${makes}`,
+    ...(editing === undefined ? [] : ["runs in flight finish on their version"]),
   ].join(" · ");
   return (
     <header className="nokey sticky top-0 z-10 flex flex-wrap items-end justify-between gap-4 bg-surface pb-2">

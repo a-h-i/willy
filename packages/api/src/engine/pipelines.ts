@@ -19,7 +19,7 @@ import { touch } from "../live/touch";
 import { registeredNode } from "./registry";
 import { hasWaitingNode } from "./run-views";
 
-/** The advisory lock every save takes, so two saves cannot close a cycle together or drop a node another subscribes to. */
+/** The advisory lock every save and every subscribing create takes, so no two of them close a cycle together or drop a node another subscribes to. */
 const SUBSCRIPTIONS_LOCK_KEY = 7_340_053;
 
 /** A refusal of a saved graph, under its path in the save request. */
@@ -113,6 +113,9 @@ export async function createPipeline(
   now: Date,
 ): Promise<{ id: string } | { issues: SaveIssue[] }> {
   return db.transaction(async (tx) => {
+    if (input.doc.nodes.some((n) => n.type === "subscribe")) {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(${SUBSCRIPTIONS_LOCK_KEY})`);
+    }
     const issues = await subscriptionIssues(tx, undefined, input.doc);
     if (issues.length > 0) return { issues };
     const [pipeline] = await tx
@@ -183,13 +186,13 @@ export async function savePipeline(
   });
 }
 
-/** Refuses each node the doc drops that another pipeline subscribes to, naming that pipeline. */
+/** Refuses each node another pipeline subscribes to that the doc drops or keeps on a type that does not emit, naming that pipeline. */
 async function subscribedNodeIssues(
   tx: Tx,
   pipelineId: string,
   doc: PipelineDoc,
 ): Promise<SaveIssue[]> {
-  const kept = doc.nodes.map((n) => n.id);
+  const kept = doc.nodes.filter((n) => registeredNode(n.type)?.emits).map((n) => n.id);
   const dropped = await tx
     .selectDistinct({ name: pipelines.name, nodeId: pipelineSubscriptions.fromNodeId })
     .from(pipelineSubscriptions)

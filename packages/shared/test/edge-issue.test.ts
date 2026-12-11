@@ -38,6 +38,7 @@ describe("whether a new edge may be drawn", () => {
     expect(edgeIssue(doc, edge("rank", "click"))).toBe("click starts runs and takes no edge in.");
     expect(edgeIssue(doc, edge("check", "rank", "maybe"))).toBe("check has no out port maybe.");
     expect(edgeIssue(doc, edge("check", "rank", "true"))).toBeNull();
+    expect(edgeIssue(doc, edge("check", "rank", "true", "side"))).toBe("rank has no in port side.");
   });
 
   test("an edge from a node to itself is refused", () => {

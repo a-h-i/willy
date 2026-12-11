@@ -1,7 +1,7 @@
 import { Link, useBlocker, useNavigate } from "@tanstack/react-router";
 import type { PipelineDetail, PipelineDoc } from "@willy/shared/engine";
 import { ReactFlowProvider, useReactFlow } from "@xyflow/react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "../../ui/button";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { freeSpot, placeAll, SPREAD } from "../canvas/layout";
@@ -66,6 +66,13 @@ function EditorBody({ pipeline }: { pipeline?: PipelineDetail }) {
     problemsList.current?.focus();
     problemsList.current?.scrollIntoView?.({ block: "nearest" });
   };
+  const [said, setSaid] = useState("");
+  const refused = saver.refused;
+  useEffect(() => {
+    if (refused.length === 0) return;
+    problemsList.current?.focus();
+    problemsList.current?.scrollIntoView?.({ block: "nearest" });
+  }, [refused]);
   const trySave = () => {
     if (edit.problems.count > 0) return showProblems();
     void saver.save();
@@ -108,7 +115,9 @@ function EditorBody({ pipeline }: { pipeline?: PipelineDetail }) {
     config?: unknown,
     edgesOf?: (id: string) => Edge[],
   ) => {
-    setSelected(edit.addNode(type, position, config, edgesOf));
+    const id = edit.addNode(type, position, config, edgesOf);
+    setSelected(id);
+    setSaid(`Added ${id}.`);
     reveal(position);
   };
   const add = (type: string, config?: unknown) => place(type, centre(), config);
@@ -124,7 +133,7 @@ function EditorBody({ pipeline }: { pipeline?: PipelineDetail }) {
         name={edit.draft.name}
         onName={edit.setName}
         editing={basedOn}
-        makes={(saver.newer ?? basedOn ?? 0) + 1}
+        makes={(saver.onTopOf ?? 0) + 1}
         unsaved={edit.unsaved}
         problems={edit.problems.count + saver.refused.length}
         saving={saver.saving}
@@ -135,7 +144,7 @@ function EditorBody({ pipeline }: { pipeline?: PipelineDetail }) {
       {saver.newer !== null && pipeline && (
         <div
           role="alert"
-          className="flex flex-wrap items-center gap-3 rounded-md bg-raised p-4 shadow-raised"
+          className="nokey flex flex-wrap items-center gap-3 rounded-md bg-raised p-4 shadow-raised"
         >
           <span>{`Version ${saver.newer} was saved since you started.`}</span>
           <Link
@@ -147,7 +156,7 @@ function EditorBody({ pipeline }: { pipeline?: PipelineDetail }) {
           >
             {`Open version ${saver.newer}`}
           </Link>
-          <Button size="sm" onClick={() => void saver.save(saver.newer ?? undefined)}>
+          <Button size="sm" onClick={() => void saver.save()}>
             Save anyway
           </Button>
         </div>
@@ -158,7 +167,7 @@ function EditorBody({ pipeline }: { pipeline?: PipelineDetail }) {
         </p>
       )}
       <div className="flex flex-wrap items-start gap-5">
-        <PalettePanel offers={offers.data ?? []} onAdd={add} />
+        <PalettePanel offers={offers.isError ? null : offers.data} onAdd={add} />
         <div className="flex min-w-[320px] flex-1 flex-col gap-3">
           <NotFitted doc={edit.draft.doc} onAdd={addFit} />
           <EditorCanvas
@@ -192,16 +201,22 @@ function EditorBody({ pipeline }: { pipeline?: PipelineDetail }) {
             problems={edit.problems.nodes.get(selected) ?? []}
             offers={offers.data ?? []}
             onConfig={(config) => edit.setConfig(selected, config)}
-            onUnparsed={(field, bad) => edit.markUnparsed(selected, field, bad)}
+            unparsedText={(field) => edit.unparsedText(selected, field)}
+            onUnparsed={(field, text) => edit.markUnparsed(selected, field, text)}
             onConnect={edit.connect}
             onDisconnect={edit.disconnect}
             onRemove={() => {
               edit.removeNode(selected);
               setSelected(null);
+              setSaid(`Removed ${selected}.`);
+              canvas.current?.focus();
             }}
           />
         )}
       </div>
+      <p role="status" aria-label="Editor changes" className="sr-only">
+        {said}
+      </p>
       <ConfirmDialog
         title="Leave without saving?"
         description="Your unsaved changes will be lost."

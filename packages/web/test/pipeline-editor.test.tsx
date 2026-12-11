@@ -1,9 +1,11 @@
 import { beforeAll, describe, expect, mock, test } from "bun:test";
 import {
+  createBrowserHistory,
   createMemoryHistory,
   createRootRoute,
   createRoute,
   createRouter,
+  type RouterHistory,
   RouterProvider,
 } from "@tanstack/react-router";
 import { act, fireEvent, renderHook, screen, waitFor, within } from "@testing-library/react";
@@ -20,46 +22,6 @@ const empty: PipelineDoc = { nodes: [], edges: [] };
 const at = { x: 10, y: 20 };
 
 describe("the draft", () => {
-  test("adds nodes with the next free id of their type and an empty config", () => {
-    const { result } = renderHook(() => useDraft({ name: "P", doc: empty }));
-    act(() => result.current.addNode("fit", at));
-    act(() => result.current.addNode("fit", at));
-    act(() => result.current.removeNode("fit-1"));
-    act(() => result.current.addNode("fit", at));
-    expect(result.current.draft.doc.nodes.map((n) => n.id)).toEqual(["fit-2", "fit-1"]);
-    expect(result.current.draft.doc.nodes[0]).toEqual({
-      id: "fit-2",
-      type: "fit",
-      config: {},
-      position: at,
-    });
-  });
-
-  test("moves a node, and removing a node takes its edges with it", () => {
-    const { result } = renderHook(() => useDraft({ name: "P", doc: empty }));
-    act(() => result.current.addNode("click", at));
-    act(() => result.current.addNode("output", at));
-    act(() =>
-      result.current.connect({
-        from: { node: "click-1", port: "out" },
-        to: { node: "output-1", port: "in" },
-      }),
-    );
-    act(() => result.current.moveNode("output-1", { x: 1, y: 2 }));
-    expect(result.current.draft.doc.nodes[1]?.position).toEqual({ x: 1, y: 2 });
-    act(() => result.current.removeNode("click-1"));
-    expect(result.current.draft.doc.edges).toEqual([]);
-  });
-
-  test("a changed draft is unsaved until it is marked saved", () => {
-    const { result } = renderHook(() => useDraft({ name: "P", doc: empty }));
-    expect(result.current.unsaved).toBe(false);
-    act(() => result.current.setName("Q"));
-    expect(result.current.unsaved).toBe(true);
-    act(() => result.current.markSaved());
-    expect(result.current.unsaved).toBe(false);
-  });
-
   test("sorts issues by node id, by edge key and the rest", () => {
     const { result } = renderHook(() => useDraft({ name: " ", doc: empty }));
     act(() => result.current.addNode("branch", at));
@@ -76,13 +38,6 @@ describe("the draft", () => {
     expect(problems.count).toBe(
       [...problems.nodes.values()].flat().length + 1 + problems.other.length,
     );
-  });
-
-  test("a fixed config clears its issue", () => {
-    const { result } = renderHook(() => useDraft({ name: "P", doc: empty }));
-    act(() => result.current.addNode("branch", at));
-    act(() => result.current.setConfig("branch-1", { condition: "true" }));
-    expect(result.current.problems.nodes.get("branch-1")).toBeUndefined();
   });
 
   test("a rerender with another initial draft keeps the draft", () => {
@@ -195,7 +150,11 @@ function fakeEditor(over: { detail?: PipelineDetail; list?: unknown[] } = {}) {
   };
 }
 
-function renderEditor(fake: object, path: string) {
+function renderEditor(
+  fake: object,
+  path: string,
+  history: RouterHistory = createMemoryHistory({ initialEntries: [path] }),
+) {
   const root = createRootRoute();
   const route = (p: string, component: () => React.ReactNode) =>
     createRoute({ getParentRoute: () => root, path: p, component });
@@ -206,7 +165,7 @@ function renderEditor(fake: object, path: string) {
       route("/pipelines/$id/edit", PipelineEditScreen),
       route("/pipelines/$id", PipelineScreen),
     ]),
-    history: createMemoryHistory({ initialEntries: [path] }),
+    history,
   });
   renderWithClient(<RouterProvider router={router} />, fake);
   return router;
@@ -245,6 +204,89 @@ describe("the editor's canvas and palette", () => {
 
     const canvas = await screen.findByRole("region", { name: "Pipeline canvas" });
     await waitFor(() => expect(within(canvas).getByText("tool-1")).toBeTruthy());
+    expect(screen.getByText("Added tool-1.").getAttribute("role")).toBe("status");
+  });
+
+  test("Backspace removes the selected node, and neither key does from the Not fitted line", async () => {
+    const fitted: PipelineDoc = {
+      nodes: [
+        ...STORED.nodes,
+        {
+          id: "fit-cloud",
+          type: "fit",
+          config: { service: "cloud", connectors: ["llm:ollama:qwen3:32b"] },
+          position: { x: 480, y: 0 },
+        },
+      ],
+      edges: STORED.edges,
+    };
+    renderEditor(fakeEditor({ detail: stored({ doc: fitted }) }), EDIT);
+    const canvas = await screen.findByRole("region", { name: "Pipeline canvas" });
+    await waitFor(() => expect(within(canvas).getByText("output")).toBeTruthy());
+    const user = userEvent.setup();
+
+    await user.click(within(canvas).getByLabelText("Output output"));
+    const addFit = await screen.findByRole("button", { name: /Add fit node for AI assistants/ });
+    addFit.focus();
+    await user.keyboard("{Delete}");
+    await user.keyboard("{Backspace}");
+    expect(within(canvas).getByText("output")).toBeTruthy();
+
+    await user.click(within(canvas).getByLabelText("Output output"));
+    await user.keyboard("{Backspace}");
+    await waitFor(() => expect(within(canvas).queryByText("output")?.textContent).toBeUndefined());
+  });
+
+  test("a new node takes the lowest free id of its type", async () => {
+    renderEditor(fakeEditor(), NEW);
+    const user = userEvent.setup();
+    const palette = await screen.findByRole("navigation", { name: "Palette" });
+    const output = within(palette).getByRole("button", { name: /^Output/ });
+    await user.click(output);
+    await user.click(output);
+    await user.click(await cardOf("Output output-1"));
+    await user.click(
+      within(await panelOf("output-1")).getByRole("button", { name: "Remove node" }),
+    );
+    await user.click(output);
+
+    expect(await panelOf("output-1")).toBeTruthy();
+    expect(await cardOf("Output output-2")).toBeTruthy();
+  });
+
+  test("fixing a node's config clears its issue", async () => {
+    renderEditor(fakeEditor(), NEW);
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Pipeline name"), "Fixed");
+    const palette = await screen.findByRole("navigation", { name: "Palette" });
+    await user.click(within(palette).getByRole("button", { name: /^Branch/ }));
+    expect(
+      within(await problemsList()).getByRole("button", { name: /^branch-1\.condition/ }),
+    ).toBeTruthy();
+
+    await user.type(within(await panelOf("branch-1")).getByLabelText("Condition"), "true");
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: /^branch-1\.condition/ })?.textContent,
+      ).toBeUndefined(),
+    );
+  });
+
+  test("says when no worker has offered a tool or a model yet", async () => {
+    const fake = fakeEditor();
+    fake.workers.capabilities.$get = mock(async () => reply(200, []));
+    renderEditor(fake, NEW);
+    const palette = await screen.findByRole("navigation", { name: "Palette" });
+    expect(await within(palette).findByText("No worker has offered a tool yet.")).toBeTruthy();
+    expect(within(palette).getByText("No worker has offered a model yet.")).toBeTruthy();
+  });
+
+  test("says when what workers offer cannot load", async () => {
+    const fake = fakeEditor();
+    fake.workers.capabilities.$get = mock(async () => reply(500, { error: "internal" }));
+    renderEditor(fake, NEW);
+    const palette = await screen.findByRole("navigation", { name: "Palette" });
+    expect(await within(palette).findByText("Could not load what workers offer.")).toBeTruthy();
   });
 
   test("opens a saved pipeline with its nodes, and Delete removes the selected node", async () => {
@@ -363,6 +405,8 @@ describe("the config panel", () => {
     await user.click(within(await panelOf("t1")).getByRole("button", { name: "Remove node" }));
 
     await waitFor(() => expect(screen.queryByLabelText("Tool t1")?.tagName).toBeUndefined());
+    expect(document.activeElement).toBe(screen.getByRole("region", { name: "Pipeline canvas" }));
+    expect(screen.getByText("Removed t1.")).toBeTruthy();
     await user.click(await cardOf("Tool t2"));
     const connect = within(await panelOf("t2")).getByLabelText("Connect out to");
     expect(
@@ -421,7 +465,11 @@ describe("saving", () => {
     const router = renderEditor(fake, EDIT);
     const user = userEvent.setup();
     const name = await screen.findByLabelText("Pipeline name");
-    expect(screen.getByText(/Editing version 4 · saving makes version 5/)).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Editing version 4 · saving makes version 5 · runs in flight finish on their version",
+      ),
+    ).toBeTruthy();
     await user.clear(name);
     await user.type(name, "Find better fits");
     expect(
@@ -453,6 +501,22 @@ describe("saving", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe(`/pipelines/${PIPELINE_ID}`));
   });
 
+  test("a new node starts with its required switches off and its free required text empty, not missing", async () => {
+    const fake = fakeEditor();
+    renderEditor(fake, NEW);
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Pipeline name"), "Seeded");
+    const palette = await screen.findByRole("navigation", { name: "Palette" });
+    await user.click(within(palette).getByRole("button", { name: /^Schedule/ }));
+    await user.click(within(palette).getByRole("button", { name: /^LLM/ }));
+    await user.click(screen.getByRole("button", { name: /^Save version 1/ }));
+
+    const list = await problemsList();
+    expect(within(list).queryByRole("button", { name: /^cron-1\.enabled/ })).toBeNull();
+    expect(within(list).queryByRole("button", { name: /^llm-1\.system/ })).toBeNull();
+    expect(within(list).getByRole("button", { name: /^llm-1\.prompt/ })).toBeTruthy();
+  });
+
   test("with live issues Save sends nothing and moves to the problems list", async () => {
     const fake = fakeEditor();
     renderEditor(fake, NEW);
@@ -481,7 +545,28 @@ describe("saving", () => {
 
     const list = await problemsList();
     expect(within(list).getByText(/Pipeline Refit subscribes to node output/)).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(list));
     expect(within(list).getByText(/refused by the server/)).toBeTruthy();
+  });
+
+  test("a refusal under a node names the node and field of the sent draft, and links to it", async () => {
+    const fake = fakeEditor();
+    fake.put.mockImplementationOnce(async () =>
+      reply(400, {
+        error: "invalid_request",
+        issues: [{ path: ["doc", "nodes", 1, "config", "outputs", 0], message: "unknown output" }],
+      }),
+    );
+    renderEditor(fake, EDIT);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Save version 5" }));
+
+    const list = await problemsList();
+    expect(list.textContent).not.toContain("doc.nodes");
+    expect(within(list).getByText(/unknown output/)).toBeTruthy();
+    expect(within(list).getByText(/refused by the server/)).toBeTruthy();
+    await user.click(within(list).getByRole("button", { name: "output.outputs.0" }));
+    expect(await panelOf("output")).toBeTruthy();
   });
 
   test("a 409 offers the newer version and Save anyway resends on top of it", async () => {
@@ -512,6 +597,30 @@ describe("saving", () => {
   });
 });
 
+describe("saving after a conflict", () => {
+  beforeAll(mockReactFlow);
+
+  test("the primary Save, which names version M+1, saves on top of version M", async () => {
+    const fake = fakeEditor();
+    fake.put.mockImplementationOnce(async () =>
+      reply(409, {
+        error: "changed_since",
+        at: "2026-12-03T10:00:00.000Z",
+        by: null,
+        via: null,
+        version: 6,
+      }),
+    );
+    renderEditor(fake, EDIT);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Save version 5" }));
+    await user.click(await screen.findByRole("button", { name: "Save version 7" }));
+
+    await waitFor(() => expect(fake.put).toHaveBeenCalledTimes(2));
+    expect(putBody(fake.put, 1).basedOn).toBe(6);
+  });
+});
+
 describe("leaving the editor", () => {
   beforeAll(mockReactFlow);
 
@@ -531,6 +640,20 @@ describe("leaving the editor", () => {
     await user.click(screen.getByRole("link", { name: "Cancel" }));
     await user.click(await screen.findByRole("button", { name: "Leave" }));
     await waitFor(() => expect(router.state.location.pathname).toBe(`/pipelines/${PIPELINE_ID}`));
+  });
+
+  test("the browser asks before closing the tab only while the draft has changes", async () => {
+    window.history.replaceState(null, "", EDIT);
+    renderEditor(fakeEditor(), EDIT, createBrowserHistory());
+    const unload = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const name = await screen.findByLabelText("Pipeline name");
+    expect(unload()).toBe(false);
+    await userEvent.setup().type(name, "!");
+    expect(unload()).toBe(true);
   });
 
   test("leaves at once when nothing changed", async () => {
@@ -598,6 +721,41 @@ describe("what the editor review found", () => {
     expect(within(list).getByText("readiness.services")).toBeTruthy();
     expect(document.activeElement).toBe(list);
     expect(fake.put).not.toHaveBeenCalled();
+  });
+
+  test("invalid JSON stays a problem, with its text, after another node is selected", async () => {
+    const doc: PipelineDoc = {
+      nodes: [
+        { id: "click", type: "click", config: {}, position: { x: 0, y: 0 } },
+        {
+          id: "readiness",
+          type: "readiness",
+          config: { services: "all" },
+          position: { x: 240, y: 0 },
+        },
+      ],
+      edges: [wire("click", "readiness")],
+    };
+    const fake = fakeEditor({ detail: stored({ doc }) });
+    renderEditor(fake, EDIT);
+    const user = userEvent.setup();
+    await user.click(await cardOf("Readiness readiness"));
+    const services = within(await panelOf("readiness")).getByLabelText("Services");
+    await user.clear(services);
+    await user.type(services, "{{not json");
+    await user.tab();
+    await user.click(await cardOf("Click click"));
+    await panelOf("click");
+    await user.click(screen.getByRole("button", { name: "Save version 5" }));
+
+    const list = await problemsList();
+    expect(within(list).getByText("readiness.services")).toBeTruthy();
+    expect(fake.put).not.toHaveBeenCalled();
+    await user.click(await cardOf("Readiness readiness"));
+    const again = within(await panelOf("readiness")).getByLabelText(
+      "Services",
+    ) as HTMLTextAreaElement;
+    expect(again.value).toBe("{not json");
   });
 
   test("an empty required field reads Required", async () => {
@@ -732,6 +890,13 @@ describe("the refusal line", () => {
     expect(
       within(await panelOf("t2")).getByRole("button", { name: "Remove out to t3" }),
     ).toBeTruthy();
+  });
+  test("clears when a refused drag ends without a connection", async () => {
+    renderEditor(fakeEditor({ detail: stored({ doc: CHAIN }) }), EDIT);
+    await cardOf("Tool t2");
+
+    expect(await drag("t2", "t1")).toBe("This edge would close a loop.");
+    await waitFor(() => expect(screen.getByRole("status", { name: "" }).textContent).toBe(""));
   });
 });
 

@@ -16,6 +16,7 @@ export function ConfigPanel({
   problems,
   offers,
   onConfig,
+  unparsedText,
   onUnparsed,
   onConnect,
   onDisconnect,
@@ -26,7 +27,8 @@ export function ConfigPanel({
   problems: FieldProblem[];
   offers: OfferedCapability[];
   onConfig: (config: unknown) => void;
-  onUnparsed: (field: string, bad: boolean) => void;
+  unparsedText: (field: string) => string | undefined;
+  onUnparsed: (field: string, text: string | null) => void;
   onConnect: (edge: Edge) => void;
   onDisconnect: (edge: Edge) => void;
   onRemove: () => void;
@@ -69,6 +71,7 @@ export function ConfigPanel({
             config,
             offers,
             problemOn: (field) => problemOn(problems, field),
+            unparsedText,
             setUnparsed: onUnparsed,
           }}
         />

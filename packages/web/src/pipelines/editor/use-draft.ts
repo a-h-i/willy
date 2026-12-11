@@ -1,5 +1,8 @@
-import { type PipelineDoc, pipelineDocSchemaFor } from "@willy/shared/engine";
-import { NODE_TYPES } from "@willy/shared/nodes";
+import { type PipelineDoc, PipelineNameSchema, pipelineDocSchemaFor } from "@willy/shared/engine";
+import { type ConfigField, configJsonSchema, NODE_TYPES } from "@willy/shared/nodes";
+
+type FreeText = ConfigField & { minLength?: number; pattern?: string };
+
 import { useMemo, useReducer, useState } from "react";
 import { useUnsaved } from "../../ui/unsaved";
 
@@ -27,7 +30,6 @@ export interface Problems {
   count: number;
 }
 
-const NAME_MAX = 100;
 const MISSING = /^Invalid input: expected .+, received undefined$/;
 const NOT_JSON = "This is not valid JSON.";
 
@@ -51,10 +53,8 @@ export function validate(draft: Draft): Problems {
   const problems: Problems = { nodes: new Map(), edges: new Map(), other: [], count: 0 };
   const push = <K>(map: Map<string, K[]>, key: string, value: K) =>
     map.set(key, [...(map.get(key) ?? []), value]);
-  const name = draft.name.trim();
-  if (name === "") problems.other.push("The name is required.");
-  else if (name.length > NAME_MAX)
-    problems.other.push(`The name is at most ${NAME_MAX} characters.`);
+  const named = PipelineNameSchema.safeParse(draft.name);
+  if (!named.success) problems.other.push(...named.error.issues.map((i) => i.message));
   const parsed = schema().safeParse(draft.doc);
   for (const issue of parsed.error?.issues ?? []) {
     const [kind, index, ...rest] = issue.path;
@@ -81,12 +81,12 @@ function counted(problems: Problems): Problems {
 /** `problems` plus a problem on each node field whose JSON text the person has not made parse; keys are `<node id>\0<field>`. */
 function withUnparsed(
   problems: Problems,
-  unparsed: ReadonlySet<string>,
+  unparsed: ReadonlyMap<string, string>,
   doc: PipelineDoc,
 ): Problems {
   const ids = new Set(doc.nodes.map((n) => n.id));
   const nodes = new Map(problems.nodes);
-  for (const key of unparsed) {
+  for (const key of unparsed.keys()) {
     const [id = "", field = ""] = key.split("\0");
     if (ids.has(id)) nodes.set(id, [...(nodes.get(id) ?? []), { field, message: NOT_JSON }]);
   }
@@ -160,6 +160,21 @@ export function freeId(doc: PipelineDoc, type: string): string {
   return `${type}-${n}`;
 }
 
+/** The values a new node of `type` starts with: false for each required boolean, "" for each required string any text fits. */
+function seeds(type: string): Record<string, string | boolean> {
+  const def = NODE_TYPES.get(type);
+  if (!def) return {};
+  const schema = configJsonSchema(def) as ConfigField & { properties?: Record<string, FreeText> };
+  return Object.fromEntries(
+    (schema.required ?? []).flatMap((key): [string, string | boolean][] => {
+      const field = schema.properties?.[key];
+      if (field?.type === "boolean") return [[key, false]];
+      const free = field?.type === "string" && !field.minLength && !field.pattern && !field.enum;
+      return free ? [[key, ""]] : [];
+    }),
+  );
+}
+
 /** The pipeline being edited: a reducer over its name and graph that starts from `initial` and never takes a later one, with its issues. */
 export function useDraft(initial: Draft) {
   const [draft, dispatch] = useReducer(reduce, initial);
@@ -171,7 +186,7 @@ export function useDraft(initial: Draft) {
   ]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a move changes no issue, so only the draft without positions revalidates
   const checked = useMemo(() => validate(draft), [withoutPositions]);
-  const [unparsed, setUnparsed] = useState<ReadonlySet<string>>(new Set());
+  const [unparsed, setUnparsed] = useState<ReadonlyMap<string, string>>(new Map());
   const problems = useMemo(
     () => withUnparsed(checked, unparsed, draft.doc),
     [checked, unparsed, draft.doc],
@@ -181,18 +196,21 @@ export function useDraft(initial: Draft) {
     problems,
     unsaved,
     markSaved,
-    /** Records whether a node field's JSON text parses; an unparsed field is a problem. */
-    markUnparsed: (nodeId: string, field: string, bad: boolean) =>
+    /** The JSON text of a node field that does not parse, kept until it parses or the node goes. */
+    unparsedText: (nodeId: string, field: string) => unparsed.get(`${nodeId}\0${field}`),
+    /** Records a node field's JSON text that does not parse, or null once it does; an unparsed field is a problem. */
+    markUnparsed: (nodeId: string, field: string, text: string | null) =>
       setUnparsed((current) => {
         const key = `${nodeId}\0${field}`;
-        if (current.has(key) === bad) return current;
-        const next = new Set(current);
-        if (bad) next.add(key);
-        else next.delete(key);
+        if (current.get(key) === (text ?? undefined)) return current;
+        const next = new Map(current);
+        if (text === null) next.delete(key);
+        else next.set(key, text);
         return next;
       }),
     setName: (name: string) => dispatch({ kind: "name", name }),
     /** Adds a node of `type` at `position`, with `config` and the edges `edgesOf` names for its id; returns the id. */
+    /** Adds a node of `type`, its required switches off and its required free text empty unless `config` sets them. */
     addNode: (
       type: string,
       position: Position,
@@ -202,13 +220,24 @@ export function useDraft(initial: Draft) {
       const id = freeId(draft.doc, type);
       dispatch({
         kind: "add",
-        node: { id, type, config: config as Node["config"], position },
+        node: {
+          id,
+          type,
+          config: { ...seeds(type), ...(config as object) } as Node["config"],
+          position,
+        },
         edges: edgesOf(id),
       });
       return id;
     },
     moveNode: (id: string, position: Position) => dispatch({ kind: "move", id, position }),
-    removeNode: (id: string) => dispatch({ kind: "remove", id }),
+    removeNode: (id: string) => {
+      setUnparsed((current) => {
+        const kept = [...current].filter(([key]) => !key.startsWith(`${id}\0`));
+        return kept.length === current.size ? current : new Map(kept);
+      });
+      dispatch({ kind: "remove", id });
+    },
     connect: (edge: Edge) => dispatch({ kind: "connect", edge }),
     disconnect: (edge: Edge) => dispatch({ kind: "disconnect", edge }),
     setConfig: (id: string, config: unknown) => dispatch({ kind: "config", id, config }),

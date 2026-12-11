@@ -1,5 +1,6 @@
 import { AlertCircle } from "lucide-react";
 import type { Problems } from "./use-draft";
+import type { Refusal } from "./use-save";
 
 /** Every issue of the draft, each node's linking to the node, and the server's refusals marked as such; focusable so Save can bring it up. */
 export function ProblemsList({
@@ -9,7 +10,7 @@ export function ProblemsList({
   ref,
 }: {
   problems: Problems;
-  refused: string[];
+  refused: Refusal[];
   onPick: (nodeId: string) => void;
   ref?: React.Ref<HTMLElement>;
 }) {
@@ -33,13 +34,7 @@ export function ProblemsList({
               key={`${id}.${p.field}.${p.message}`}
               className="flex flex-wrap items-baseline gap-x-2"
             >
-              <button
-                type="button"
-                className="cursor-pointer border-0 bg-transparent p-0 font-mono text-caption text-ink underline underline-offset-2"
-                onClick={() => onPick(id)}
-              >
-                {p.field ? `${id}.${p.field}` : id}
-              </button>
+              <NodeLink id={id} field={p.field} onPick={onPick} />
               <span className="text-caption text-ink">{p.message}</span>
             </li>
           )),
@@ -57,12 +52,45 @@ export function ProblemsList({
             {message}
           </li>
         ))}
-        {refused.map((line) => (
-          <li key={line} className="text-caption text-ink">
-            {line} <span className="text-ink-faint">(refused by the server)</span>
-          </li>
-        ))}
+        {refused.map((r) =>
+          "line" in r ? (
+            <li key={r.line} className="text-caption text-ink">
+              {r.line} <span className="text-ink-faint">(refused by the server)</span>
+            </li>
+          ) : (
+            <li
+              key={`${r.nodeId}.${r.field}.${r.message}`}
+              className="flex flex-wrap items-baseline gap-x-2"
+            >
+              <NodeLink id={r.nodeId} field={r.field} onPick={onPick} />
+              <span className="text-caption text-ink">
+                {r.message} <span className="text-ink-faint">(refused by the server)</span>
+              </span>
+            </li>
+          ),
+        )}
       </ul>
     </section>
+  );
+}
+
+/** A problem's node and field, which selects the node. */
+function NodeLink({
+  id,
+  field,
+  onPick,
+}: {
+  id: string;
+  field: string | undefined;
+  onPick: (nodeId: string) => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="cursor-pointer border-0 bg-transparent p-0 font-mono text-caption text-ink underline underline-offset-2"
+      onClick={() => onPick(id)}
+    >
+      {field ? `${id}.${field}` : id}
+    </button>
   );
 }

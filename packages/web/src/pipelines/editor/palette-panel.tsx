@@ -53,17 +53,20 @@ function offerLine(offer: OfferedCapability, now: number) {
     : `offline · last offered ${relativeTime(offer.lastOfferedAt, now)}`;
 }
 
-/** The node types to add, then the tools and models workers offer; a click or Enter adds the node at the centre of the canvas. */
+const MUTED = "m-0 px-2 text-caption text-ink-muted";
+
+/** The node types to add, then the tools and models workers offer (`undefined` while loading, `null` when they could not load); a click or Enter adds the node at the centre of the canvas. */
 export function PalettePanel({
   offers,
   onAdd,
 }: {
-  offers: OfferedCapability[];
+  offers: OfferedCapability[] | null | undefined;
   onAdd: (type: string, config?: unknown) => void;
 }) {
   const now = Date.now();
-  const tools = offers.filter((o) => o.kind === "tool" && o.tool);
-  const models = offers.filter((o) => o.kind === "connector");
+  const tools = (offers ?? []).filter((o) => o.kind === "tool" && o.tool);
+  const models = (offers ?? []).filter((o) => o.kind === "connector");
+  const empty = (line: string) => Array.isArray(offers) && <p className={MUTED}>{line}</p>;
   return (
     <nav
       aria-label="Palette"
@@ -92,6 +95,12 @@ export function PalettePanel({
       ))}
       <div className="flex flex-col gap-1 border-t border-line pt-4">
         <h3 className={HEADING}>Tools workers offer</h3>
+        {offers === null && (
+          <p className="m-0 px-2 text-caption text-danger-text">
+            Could not load what workers offer.
+          </p>
+        )}
+        {tools.length === 0 && empty("No worker has offered a tool yet.")}
         {tools.map((offer) => (
           <button
             key={offer.capability}
@@ -116,6 +125,7 @@ export function PalettePanel({
       </div>
       <div className="flex flex-col gap-1 border-t border-line pt-4">
         <h3 className={HEADING}>Models workers offer</h3>
+        {models.length === 0 && empty("No worker has offered a model yet.")}
         {models.map((offer) => (
           <div key={offer.capability} className="flex flex-col px-2 py-1">
             <span className="truncate font-mono text-caption">{offer.capability}</span>

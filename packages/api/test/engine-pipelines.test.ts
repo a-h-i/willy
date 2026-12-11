@@ -81,6 +81,7 @@ describe("pipelines", () => {
       doc: twoSteps,
     });
     expect((await send("GET", `/pipelines/${id}/versions/9`)).status).toBe(404);
+    expect((await send("GET", `/pipelines/${id}/versions/2147483648`)).status).toBe(400);
     expect((await send("GET", `/pipelines/${missing}/versions/1`)).status).toBe(404);
   });
 
