@@ -1808,44 +1808,73 @@ describe("llm steps", () => {
       expect(urls(job)).toEqual(["https://elsewhere.test/dee"]);
     });
 
-    test("with cites, a cited entry whose url is not in the prompt is removed and the item lands", async () => {
-      const job = await run(
-        [
-          {
-            kind: "company.brief",
-            value: "",
-            url: "/sources/0/url",
-            fromPrompt: true,
-            cites: "/sources",
-          },
-        ],
-        {
-          text: "Ada founded Acme.",
-          sources: [{ url: "https://invented.test/x" }, { url: "https://acme.test/ada" }],
-        },
-      );
+    const brief = {
+      kind: "company.brief",
+      value: "",
+      url: "/sources/0/url",
+      fromPrompt: true,
+      cites: "/sources",
+    };
+
+    test("with cites, a cited entry whose url is not in the prompt is removed with its links, and the item lands", async () => {
+      const job = await run([brief], {
+        text: "Ada founded [Acme](https://acme.test/ada). It sells [anvils](https://invented.test/x).",
+        sources: [{ url: "https://invented.test/x" }, { url: "https://acme.test/ada" }],
+      });
       expect(job?.status).toBe("done");
       expect(values(job)).toEqual([
-        { text: "Ada founded Acme.", sources: [{ url: "https://acme.test/ada" }] },
+        {
+          text: "Ada founded [Acme](https://acme.test/ada). It sells anvils.",
+          sources: [{ url: "https://acme.test/ada" }],
+        },
       ]);
       expect(urls(job)).toEqual(["https://acme.test/ada"]);
     });
 
-    test("with cites, an item none of whose cited urls is in the prompt is dropped", async () => {
-      const job = await run(
-        [
-          {
-            kind: "company.brief",
-            value: "",
-            url: "/sources/0/url",
-            fromPrompt: true,
-            cites: "/sources",
-          },
+    test("with cites, an item none of whose cited urls is in the prompt fails the attempt", async () => {
+      const job = await run([brief], {
+        text: "Made up.",
+        sources: [{ url: "https://invented.test/x" }],
+      });
+      expect(job).toMatchObject({ status: "queued", attempts: 1 });
+      expect(job?.lastError).toContain("none of the cited urls");
+    });
+
+    test("with searched, the value records that the call did not search", async () => {
+      const job = await run([{ ...brief, searched: true }], {
+        text: "Ada.",
+        sources: [{ url: "https://acme.test/ada" }],
+      });
+      expect(values(job)).toEqual([
+        { text: "Ada.", sources: [{ url: "https://acme.test/ada" }], searched: false },
+      ]);
+    });
+
+    test("with searched, the value of a :search call records that it searched", async () => {
+      await enqueueLlm({
+        connectors: ["llm:ollama:m:latest:search"],
+        prompt: "Research Acme.",
+        findingMap: [{ ...brief, searched: true }],
+      });
+      const w = start({
+        connectors: [
+          llmFactory(
+            "ollama",
+            ["m"],
+            answering({ text: "Anvils.", sources: [{ url: "https://found.test/a" }] }),
+            async () => ({
+              text: "Acme makes anvils.",
+              sources: [{ url: "https://found.test/a" }],
+            }),
+          ),
         ],
-        { text: "Made up.", sources: [{ url: "https://invented.test/x" }] },
-      );
-      expect(job?.status).toBe("done");
-      expect(found(job)).toEqual([]);
+      });
+      const [job] = await until(finished);
+      w.stop();
+      await w.done;
+      expect(values(job)).toEqual([
+        { text: "Anvils.", sources: [{ url: "https://found.test/a" }], searched: true },
+      ]);
     });
 
     test("on a :search call the given text is the search's text and its sources, and the prompt", async () => {

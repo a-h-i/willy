@@ -78,16 +78,35 @@ export interface Given {
   sources?: readonly { url: string }[];
 }
 
-/** `item` with the entries of its array at `pointer` whose url is not in `holds` removed; undefined when none is left or the pointer is not such an array. */
+const LINK = /\[([^\]]*)\]\(([^)\s]+)\)/g;
+
+/** `value` with every markdown link in its strings to a url in `removed` replaced by the link's text. */
+function unlinked(value: unknown, removed: Set<string>): unknown {
+  if (typeof value === "string") {
+    return value.replace(LINK, (link, text: string, url: string) =>
+      removed.has(normalizedUrl(url)) ? text : link,
+    );
+  }
+  if (Array.isArray(value)) return value.map((v) => unlinked(v, removed));
+  if (typeof value === "object" && value !== null) {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, unlinked(v, removed)]));
+  }
+  return value;
+}
+
+/** `item` with the entries of its array at `pointer` whose url is not in `holds` removed, and its links to them; undefined when none is left or the pointer is not such an array. */
 function keptCitations(item: unknown, pointer: string, holds: (url: string) => boolean): unknown {
   const at = resolve(item, pointer);
   if (!at.found || !Array.isArray(at.value)) return undefined;
+  const removed = new Set<string>();
   const kept = at.value.filter((entry) => {
     const url = resolve(entry, "/url");
-    return url.found && typeof url.value === "string" && holds(url.value);
+    const ok = url.found && typeof url.value === "string" && holds(url.value);
+    if (!ok && url.found && typeof url.value === "string") removed.add(normalizedUrl(url.value));
+    return ok;
   });
   if (kept.length === 0) return undefined;
-  const copy = structuredClone(item);
+  const copy = unlinked(item, removed);
   const keys = pointer
     .slice(1)
     .split("/")
@@ -98,7 +117,7 @@ function keptCitations(item: unknown, pointer: string, holds: (url: string) => b
   return copy;
 }
 
-/** The findings a map reads out of a model's answer; throws naming the kind and pointer that did not resolve and, on a searched call, the url that is none of the sources. An entry with `fromPrompt` drops the items whose url or quote is not in the given text, and with `cites` the cited entries whose url is not in it, and reports how many items it dropped through `log`. */
+/** The findings a map reads out of a model's answer; throws naming the kind and pointer that did not resolve and, on a searched call, the url that is none of the sources, and with `cites`, an item none of whose cited urls is in the given text. An entry with `fromPrompt` drops the items whose url or quote is not in the given text, and with `cites` the cited entries whose url is not in it; it reports how many items it dropped through `log`. */
 export function mapFindings(
   output: unknown,
   map: FindingMap,
@@ -126,7 +145,9 @@ export function mapFindings(
         entry.fromPrompt && entry.cites !== undefined
           ? keptCitations(raw, entry.cites, (url) => givenUrls.has(normalizedUrl(url)))
           : raw;
-      if (item === undefined) return [];
+      if (item === undefined) {
+        throw new Error(`finding map ${entry.kind}: none of the cited urls is in the given text`);
+      }
       const required = (name: "value" | "url", pointer: string) => {
         const at = resolve(item, pointer);
         if (!at.found) throw new Error(`finding map ${entry.kind}: ${name} ${pointer} not found`);
@@ -141,10 +162,11 @@ export function mapFindings(
       } else if (known && !known.has(normalizedUrl(url))) {
         throw new Error(`finding map ${entry.kind}: url ${url} is not one of the search's sources`);
       }
+      const value = required("value", entry.value) as JsonValue;
       return [
         {
           kind: entry.kind,
-          value: required("value", entry.value) as JsonValue,
+          value: entry.searched ? { ...(value as object), searched: known !== undefined } : value,
           source: { url, ...(quote?.found ? { quote: quote.value as string } : {}) },
           seenAt,
         },
