@@ -282,7 +282,7 @@ export async function runDetail(db: Db, runId: string, now: Date): Promise<RunDe
       entityId: evidence.entityId,
       kind: evidence.kind,
       value: evidence.value,
-      sourceUrl: evidence.sourceUrl,
+      sourceUrl: sql<string>`${evidence.sourceUrl}`.as("source_url"),
       sourceQuote: evidence.sourceQuote,
       seenAt: evidence.seenAt,
       rank: sql<number>`row_number() OVER (PARTITION BY ${evidence.nodeId} ORDER BY ${evidence.kind}, ${evidence.id})`.as(

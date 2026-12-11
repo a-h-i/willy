@@ -90,13 +90,22 @@ The Ready column holds the leads you moved to `ready`, plus the leads still `new
 - A new lead below the cutoff counts as fitting, and the Older list's fitting filter shows it; one at or above the cutoff shows only in Ready.
 - New since your last look counts a lead once: when you moved it to `ready`, or when its first score at or above the cutoff was written. A later refit does not count it again.
 - A score stays as written: editing the fit pipeline or deactivating a service changes no score already written, and a deactivated service's scores stop counting. An open board and lead page follow an activation or deactivation at once.
-- `GET /leads/{companyId}/readiness` returns a lead's latest row per active service: the score, whether it is disqualified, the fit and rule hits behind it, the pipeline name and version that wrote it, and each cited finding with its kind, source, title and quote when it has them, and whether it is flagged now.
+- `GET /leads/{companyId}/readiness` returns a lead's latest row per active service: the score, whether it is disqualified, the fit and rule hits behind it, the pipeline name and version that wrote it, and each cited finding with its kind, its URL, title and quote when it has them (`url` is `null` for a finding a person entered without one), and whether it is flagged now.
 
 You take it from there:
 
 - `contacted` (name the services you pitched), `replied`, `talking`, then `won`, `lost` or `cold`.
 - `disqualified` and `do_not_contact` close a lead for your own reasons.
 - Every move is recorded in the lead's history with who made it.
+
+### Facts
+
+The lead page's Facts section lists what willy holds about the company, one row per kind a fit reads: the current value, where it came from (the source link, a quote, or "entered by" and the person's name), when it was seen and, for a derived fact, the kind it was taken from. A fact none of whose sources has a value still shows as one row, with no current value, so a correction is always made on the fact itself. A string shows as it is and any other value as JSON.
+
+- **Correct** opens a form with the value as JSON, an optional source URL and an optional quote, each checked once you change it or press Save; if the fact changes while the form is open, the form starts again from the new value. Save stores it as your finding, which then stands in place of what the pipelines found. A value of `null` is refused.
+- **Flag** marks the finding shown as wrong: it drops out, the next finding of that fact takes its place if there is one, and the flagged finding stays listed under the fact with **Unflag**. A correction is withdrawn the same way. A fact that combines several findings (leaders, tender notices) says so: Flag there removes only the finding named on the row, and what the other findings contribute stays.
+
+The section follows the lead's live updates, and so does the fit card's "cites a flagged finding". The routes behind it are in [docs/pipeline.md](pipeline.md).
 
 ### Fit evaluation
 

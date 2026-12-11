@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { pageSchema } from "../pagination";
-import { EntityRefSchema, FindingSchema, JsonValueSchema } from "./findings";
+import { EntityRefSchema, FindingSchema, type JsonValue, JsonValueSchema } from "./findings";
 import { NodeIdSchema, PipelineDocSchema } from "./pipeline";
 
 const NameSchema = z.string().trim().min(1).max(100);
@@ -153,21 +153,50 @@ export type RunDetailNode = z.infer<typeof RunDetailNodeSchema>;
 export const RunDetailSchema = RunViewSchema.extend({ nodes: z.array(RunDetailNodeSchema) });
 export type RunDetail = z.infer<typeof RunDetailSchema>;
 
-/** A finding a person enters about an entity: a finding with no seen time and no subject. */
-export const UserFindingRequestSchema = FindingSchema.omit({ seenAt: true, subject: true });
+/** A value a person may enter: any JSON value but null. */
+export const UserFindingValueSchema = JsonValueSchema.refine(
+  (value): value is Exclude<JsonValue, null> => value !== null,
+  "must not be null",
+);
+
+/** A finding a person enters about an entity: no seen time and no subject, a value that is not null, and a source that may lack its URL or be left out. */
+export const UserFindingRequestSchema = FindingSchema.omit({ seenAt: true, subject: true }).extend({
+  value: UserFindingValueSchema,
+  source: FindingSchema.shape.source.partial({ url: true }).optional(),
+});
 export type UserFindingRequest = z.infer<typeof UserFindingRequestSchema>;
 
 export const UserFindingCreatedSchema = z.object({ evidenceId: z.uuid() });
 
-/** The current finding of one kind about an entity. */
+/** The current finding of one kind about an entity; a person's finding may have no URL. */
 export const ViewFindingSchema = z.object({
   evidenceId: z.uuid(),
   value: JsonValueSchema,
-  source: z.object({ url: z.string(), quote: z.string().optional() }),
+  source: z.object({ url: z.string().optional(), quote: z.string().optional() }),
   seenAt: z.iso.datetime(),
   sourceKind: z.enum(["step", "user"]),
 });
 export type ViewFindingView = z.infer<typeof ViewFindingSchema>;
+
+/** A finding as the facts of an entity show it: the kind it is stored under and who entered it, when a person did. */
+export const FactFindingSchema = ViewFindingSchema.extend({
+  kind: z.string(),
+  by: z.object({ id: z.uuid(), name: z.string() }).nullable(),
+});
+export type FactFinding = z.infer<typeof FactFindingSchema>;
+
+/** What is held about an entity, one row per kind a fit reads in kind order: whether its value combines several findings, the current finding, if any, and the flagged ones, newest first. */
+export const EntityFactsSchema = z.object({
+  facts: z.array(
+    z.object({
+      kind: z.string(),
+      combined: z.boolean(),
+      current: FactFindingSchema.nullable(),
+      flagged: z.array(FactFindingSchema),
+    }),
+  ),
+});
+export type EntityFacts = z.infer<typeof EntityFactsSchema>;
 
 /** An entity's current findings, one per kind. */
 export const EntityViewSchema = z.object({

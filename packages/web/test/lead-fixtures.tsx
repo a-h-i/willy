@@ -219,7 +219,23 @@ export function fakeLead(
       },
     },
     entities: {
-      ":type": { ":id": { runs: { $get: mock(async (_request?: unknown) => reply(200, [])) } } },
+      ":type": {
+        ":id": {
+          runs: { $get: mock(async (_request?: unknown) => reply(200, [])) },
+          evidence: { $post: mock(async (_request?: unknown) => reply(201, { evidenceId: ID })) },
+        },
+      },
+      company: {
+        ":id": { facts: { $get: mock(async (_request?: unknown) => reply(200, { facts: [] })) } },
+      },
+    },
+    evidence: {
+      ":id": {
+        flag: {
+          $put: mock(async (_request?: unknown) => reply(204)),
+          $delete: mock(async (_request?: unknown) => reply(204)),
+        },
+      },
     },
     services: {
       $get: mock(async () =>
