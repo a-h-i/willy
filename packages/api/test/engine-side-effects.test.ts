@@ -4,12 +4,12 @@ import type { EntityRef, PipelineDoc } from "@willy/shared/engine";
 import { silentLogger } from "@willy/shared/log";
 import { asc, eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
-import { issues, jobs, runNodes, runs } from "../src/db/schema";
+import { evidence, issues, jobs, runNodes, runs } from "../src/db/schema";
 import { startRun } from "../src/engine";
 import { issueRecorder } from "../src/issues/record";
 import { tick } from "../src/scheduler";
 import { createWorkerToken } from "../src/workers/tokens";
-import { insertCompany, insertPipeline, stepNode } from "./engine-fixtures";
+import { findingResult, insertCompany, insertPipeline, stepNode } from "./engine-fixtures";
 import { testApp, testDb, workerApi } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
@@ -163,5 +163,18 @@ describe("side-effect steps", () => {
     expect(ticked.expired).toMatchObject([{ id: a.id, failed: false, error: "lease expired" }]);
     expect(await jobOf(a.id)).toMatchObject({ status: "queued", lastError: "lease expired" });
     expect(await runOf(runId)).toMatchObject({ state: "running", reason: null });
+  });
+
+  test("a person's stop during a leased side-effect step leaves the later completion without effect", async () => {
+    const runId = await startOn(oneStep);
+    const api = worker();
+    const a = await claimOne(api);
+    expect((await app.request(`/runs/${runId}/stop`, { method: "POST" })).status).toBe(204);
+
+    const done = await api.complete(a.id, a.leaseToken, findingResult("a.one", 1));
+    expect(done.status).toBe(204);
+    expect(await db.select().from(evidence).where(eq(evidence.runId, runId))).toEqual([]);
+    expect(await runOf(runId)).toMatchObject({ state: "stopped", reason: "stopped by a person" });
+    expect(await nodesOf(runId)).toEqual([{ nodeId: "a", state: "failed", error: "run stopped" }]);
   });
 });
