@@ -132,6 +132,7 @@ export function EditorCanvas({
           onEdgesChange={onEdgesChange}
           isValidConnection={isValidConnection}
           onConnectStart={() => setRefusal(null)}
+          onConnectEnd={() => setRefusal(null)}
           onConnect={(c) => {
             setRefusal(null);
             onConnect(toDocEdge(c));

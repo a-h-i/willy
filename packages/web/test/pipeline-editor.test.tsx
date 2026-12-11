@@ -879,6 +879,13 @@ describe("the refusal line", () => {
       within(await panelOf("t2")).getByRole("button", { name: "Remove out to t3" }),
     ).toBeTruthy();
   });
+  test("clears when a refused drag ends without a connection", async () => {
+    renderEditor(fakeEditor({ detail: stored({ doc: CHAIN }) }), EDIT);
+    await cardOf("Tool t2");
+
+    expect(await drag("t2", "t1")).toBe("This edge would close a loop.");
+    await waitFor(() => expect(screen.getByRole("status", { name: "" }).textContent).toBe(""));
+  });
 });
 
 describe("moving a card with the keyboard", () => {
