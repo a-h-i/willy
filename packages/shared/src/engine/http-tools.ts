@@ -179,17 +179,31 @@ export function httpToolSecrets(tool: HttpTool): string[] {
   return [...new Set(templates.flatMap((t) => refs(partsOf(t), "secret")))];
 }
 
-/** The request a tool makes for `input`; throws naming a secret that is not set, a header that would hold a line break or a path value that is not one segment. */
-export function renderHttpRequest(
-  tool: HttpTool,
-  input: JsonValue,
-  secret: (name: string) => string | undefined,
-): {
+interface HttpRequest {
   method: HttpTool["method"];
   url: string;
   headers: Record<string, string>;
   body: string | null;
-} {
+}
+
+/** The request a tool makes for `input`; throws naming the tool and a secret that is not set, a header that would hold a line break, or an input that cannot be sent. */
+export function renderHttpRequest(
+  tool: HttpTool,
+  input: JsonValue,
+  secret: (name: string) => string | undefined,
+): HttpRequest {
+  try {
+    return render(tool, input, secret);
+  } catch (err) {
+    throw new Error(`tool ${tool.name}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+function render(
+  tool: HttpTool,
+  input: JsonValue,
+  secret: (name: string) => string | undefined,
+): HttpRequest {
   const fields = input !== null && typeof input === "object" && !Array.isArray(input) ? input : {};
   const textOf = (part: Exclude<Part, string>): string => {
     if (part.kind === "secret") {
@@ -201,19 +215,19 @@ export function renderHttpRequest(
     if (value === undefined || value === null) return "";
     return typeof value === "string" ? value : JSON.stringify(value);
   };
-  const render = (template: string, encode: (text: string) => string) =>
+  const renderText = (template: string, encode: (text: string) => string) =>
     partsOf(template)
       .map((p) => (typeof p === "string" ? p : encode(textOf(p))))
       .join("");
 
   const headers: Record<string, string> = {};
   for (const [name, template] of Object.entries(tool.headers)) {
-    const value = render(template, (text) => text);
+    const value = renderText(template, (text) => text);
     if (LINE_BREAK.test(value)) throw new Error(`header ${name} would hold a line break`);
     headers[name] = value;
   }
   const body =
-    tool.body === null ? null : render(tool.body, (text) => JSON.stringify(text).slice(1, -1));
+    tool.body === null ? null : renderText(tool.body, (text) => JSON.stringify(text).slice(1, -1));
   if (body !== null) headers["content-type"] = "application/json";
   let inPath = true;
   const url = partsOf(tool.url)
@@ -226,7 +240,11 @@ export function renderHttpRequest(
       if (inPath && !staysOneSegment(text)) {
         throw new Error(`input.${p.name} cannot be a path segment`);
       }
-      return encodeURIComponent(text);
+      try {
+        return encodeURIComponent(text);
+      } catch (err) {
+        throw new Error(`input.${p.name} cannot be sent: ${(err as Error).message}`);
+      }
     })
     .join("");
   return { method: tool.method, url, headers, body };

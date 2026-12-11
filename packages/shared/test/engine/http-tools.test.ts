@@ -137,22 +137,22 @@ describe("renderHttpRequest", () => {
     });
   });
 
-  test("throws naming a header whose value would hold a line break", () => {
+  test("throws naming the tool and a header whose value would hold a line break", () => {
     expect(() =>
       renderHttpRequest(tool, { domain: "acme.com", note: "a\r\nX: y" }, secret),
-    ).toThrow("X-Note");
+    ).toThrow("tool http.lookup: header X-Note would hold a line break");
   });
 
-  test("throws naming a secret that is not set", () => {
+  test("throws naming the tool and a secret that is not set", () => {
     expect(() => renderHttpRequest(tool, { domain: "acme.com" }, () => undefined)).toThrow(
-      "LOOKUP_KEY",
+      "tool http.lookup: secret LOOKUP_KEY is not set",
     );
   });
 
   test("refuses a path value that is . or .. or holds a slash, before or after decoding", () => {
     for (const domain of [".", "..", "a/b", "%2E%2e", "a%2Fb"]) {
       expect(() => renderHttpRequest(tool, { domain }, secret)).toThrow(
-        "input.domain cannot be a path segment",
+        "tool http.lookup: input.domain cannot be a path segment",
       );
     }
   });
@@ -160,5 +160,11 @@ describe("renderHttpRequest", () => {
   test("lets a query value be .. or hold a slash", () => {
     const rendered = renderHttpRequest(tool, { domain: "acme.com", note: "../a/b" }, secret);
     expect(rendered.url).toBe("https://api.example.com/v1/companies/acme.com?q=..%2Fa%2Fb");
+  });
+
+  test("throws naming the tool and the field of a value that cannot be encoded", () => {
+    expect(() => renderHttpRequest(tool, { domain: "\uD800" }, secret)).toThrow(
+      "tool http.lookup: input.domain cannot be sent",
+    );
   });
 });
