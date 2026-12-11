@@ -65,7 +65,7 @@ describe("trigger nodes", () => {
     const res = await app.request(`/entities/company/${company.id}/runs`);
     const [run] = (await res.json()) as { nodes: { nodeId: string; state: string }[] }[];
     const states = Object.fromEntries((run?.nodes ?? []).map((n) => [n.nodeId, n.state]));
-    expect(states).toEqual({ click: "done", daily: "skipped", a: "queued", b: "skipped" });
+    expect(states).toEqual({ click: "done", daily: "skipped", a: "running", b: "skipped" });
   });
 
   test("a click on a pipeline with triggers but no click trigger is 409 no_click_trigger", async () => {

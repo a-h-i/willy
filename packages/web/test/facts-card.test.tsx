@@ -66,7 +66,7 @@ describe("the lead's facts", () => {
     const facts = await section();
 
     const team = (await facts.findByText("fact.team_size")).closest("li") as HTMLElement;
-    expect(within(team).getByText('{"count":40}')).toBeTruthy();
+    expect(within(team).getByText("count: 40")).toBeTruthy();
     expect(
       within(team).getByRole("link", { name: "https://www.wikidata.org/wiki/Q1" }),
     ).toBeTruthy();
@@ -111,6 +111,32 @@ describe("the lead's facts", () => {
     const facts = await section();
     await facts.findByText("Brief");
     expect(facts.queryByText("written without web search")).toBeNull();
+  });
+
+  test("values read as plain text: lists joined, objects as key: value, empty facts folded into one line until shown", async () => {
+    renderLead(
+      leadWithFacts([
+        teamSize({ kind: "dns.cname_target", current: finding(1, { value: { items: [] } }) }),
+        teamSize({ kind: "http.cdn", current: finding(2, { value: ["cloudflare", "fastly"] }) }),
+        teamSize({
+          kind: "fact.hq",
+          current: finding(3, { value: { city: "Berlin", zip: "", tags: [], size: 40 } }),
+        }),
+        teamSize({
+          kind: "dns.mx",
+          current: finding(4, { value: { items: ["a.example", "b.example"] } }),
+        }),
+      ]),
+    );
+    const facts = await section();
+    const row = (kind: string) => facts.getByText(kind).closest("li") as HTMLElement;
+
+    expect(await facts.findByText("Empty: dns.cname_target")).toBeTruthy();
+    expect(within(row("http.cdn")).getByText("cloudflare, fastly")).toBeTruthy();
+    expect(within(row("fact.hq")).getByText("city: Berlin, size: 40")).toBeTruthy();
+    expect(within(row("dns.mx")).getByText("a.example, b.example")).toBeTruthy();
+    await userEvent.click(facts.getByRole("button", { name: "Show empty" }));
+    expect(within(row("dns.cname_target")).getByText("empty")).toBeTruthy();
   });
 
   test("a company with no facts says so", async () => {
@@ -238,6 +264,21 @@ describe("the lead's facts", () => {
     expect(fake.entities[":type"][":id"].evidence.$post).not.toHaveBeenCalled();
   });
 
+  test("a value that is not JSON and a bad URL are both marked at once", async () => {
+    renderLead(leadWithFacts([teamSize()]));
+    const facts = await section();
+    const user = userEvent.setup();
+
+    await user.click(await facts.findByRole("button", { name: "Correct fact.team_size" }));
+    const value = facts.getByLabelText("Value (JSON)");
+    await user.clear(value);
+    await user.type(value, "forty");
+    await user.type(facts.getByLabelText("Source URL"), "ftp://loman.example");
+
+    expect(await facts.findByText("must be valid JSON")).toBeTruthy();
+    expect(facts.getByLabelText("Source URL").getAttribute("aria-invalid")).toBe("true");
+  });
+
   test("a fact with no current value opens an empty form with no error until Save, which is announced and sends nothing", async () => {
     const fake = leadWithFacts([teamSize({ current: null, flagged: [finding(1)] })]);
     renderLead(fake);
@@ -322,7 +363,7 @@ describe("the lead's facts", () => {
     const fake = leadWithFacts([teamSize()], [teamSize({ current: finding(3, { value: 55 }) })]);
     renderLead(fake, "", { live: hub.value });
     const facts = await section();
-    await facts.findByText('{"count":40}');
+    await facts.findByText("count: 40");
 
     await hub.deliver(LIVE.lead(ID), { asOf: new Date().toISOString(), data: detail() });
 

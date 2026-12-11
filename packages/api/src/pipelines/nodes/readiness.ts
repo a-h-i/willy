@@ -3,6 +3,7 @@ import {
   FitValueSchema,
   type RankWeights,
   type ReadinessDetail,
+  withSignalTexts,
 } from "@willy/shared";
 import { type ReadinessConfig, readinessNode } from "@willy/shared/nodes";
 import { and, eq, inArray, sql } from "drizzle-orm";
@@ -99,12 +100,14 @@ async function writeReadiness(ctx: NodeContext<ReadinessConfig>) {
       .flatMap((r) => r.findings)
       .map((f) => [f.evidenceId, f.value]),
   );
-  const fitOf = (score: ServiceScore): FitValue | null => {
+  const fitOf = (score: ServiceScore, targetSignals: string[]): FitValue | null => {
     if (!score.fitEvidenceId) return null;
     const parsed = FitValueSchema.safeParse(fitsById.get(score.fitEvidenceId));
-    return parsed.success ? parsed.data : null;
+    return parsed.success ? withSignalTexts(parsed.data, targetSignals) : null;
   };
-  const fits = new Map(targets.map((t) => [t.score.service, fitOf(t.score)]));
+  const fits = new Map(
+    targets.map((t) => [t.score.service, fitOf(t.score, t.judged.targetSignals)]),
+  );
   const refs = [...new Set([...fits.values()].flatMap((fit) => (fit ? citedRefs(fit) : [])))];
   const resolved = await resolveRefs(ctx.tx, companyId, refs);
   const pipeline = await pipelineOf(ctx);

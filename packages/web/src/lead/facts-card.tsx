@@ -21,14 +21,39 @@ import { ListWell, Section } from "../ui/section";
 
 type Fact = EntityFacts["facts"][number];
 
-/** A value as one line: a string as it is, the brief's markdown, anything else as JSON. */
+const isEmpty = (value: unknown): boolean =>
+  value === null ||
+  value === "" ||
+  (Array.isArray(value) && value.every(isEmpty)) ||
+  (typeof value === "object" && value !== null && Object.values(value).every(isEmpty));
+
+/** A JSON value as plain text: a list joined, an object as `key: value`, an empty value left out. */
+function plain(value: unknown): string {
+  if (Array.isArray(value)) {
+    const parts = value.filter((item) => !isEmpty(item)).map(plain);
+    return parts.join(value.some((item) => typeof item === "object") ? "; " : ", ");
+  }
+  if (typeof value === "object" && value !== null) {
+    return Object.entries(value)
+      .filter(([, item]) => !isEmpty(item))
+      .map(([key, item]) => `${key}: ${plain(item)}`)
+      .join(", ");
+  }
+  return String(value);
+}
+
+/** A value as one line: a string as it is, the brief's markdown, anything else as plain text, `empty` when nothing is in it. */
 function valueText(kind: string, value: FactFinding["value"]): string {
   if (typeof value === "string") return value;
   if (kind === "research.brief" && typeof value === "object" && value !== null) {
     const markdown = (value as { markdown?: unknown }).markdown;
     if (typeof markdown === "string") return markdown;
   }
-  return JSON.stringify(value);
+  if (isEmpty(value)) return "empty";
+  const items = (value as { items?: unknown }).items;
+  const only =
+    typeof value === "object" && !Array.isArray(value) && Object.keys(value as object).length === 1;
+  return plain(only && Array.isArray(items) ? items : value);
 }
 
 /** Whether the finding is a research brief written without a web search. */
@@ -55,7 +80,7 @@ function provenance(finding: FactFinding, under: string): ReactNode[] {
 const FIELDS = ["value", "source.url", "source.quote"] as const;
 type FieldKey = (typeof FIELDS)[number];
 
-/** The request the form's text makes, or the first error of each field. */
+/** The request the form's text makes, or the first error of every field at once. */
 function draftOf(
   kind: string,
   text: string,
@@ -63,10 +88,11 @@ function draftOf(
   quote: string,
 ): { request?: UserFindingRequest; errors: Partial<Record<FieldKey, string>> } {
   let value: unknown;
+  let validJson = true;
   try {
     value = JSON.parse(text);
   } catch {
-    return { errors: { value: "must be valid JSON" } };
+    validJson = false;
   }
   const source = {
     ...(url.trim() === "" ? {} : { url: url.trim() }),
@@ -74,11 +100,14 @@ function draftOf(
   };
   const parsed = UserFindingRequestSchema.safeParse({
     kind,
-    value,
+    value: validJson ? value : 0,
     ...(Object.keys(source).length === 0 ? {} : { source }),
   });
-  if (parsed.success) return { request: parsed.data, errors: {} };
-  const errors: Partial<Record<FieldKey, string>> = {};
+  if (parsed.success && validJson) return { request: parsed.data, errors: {} };
+  const errors: Partial<Record<FieldKey, string>> = validJson
+    ? {}
+    : { value: "must be valid JSON" };
+  if (parsed.success) return { errors };
   for (const issue of parsed.error.issues) {
     const path = issue.path.map(String).join(".");
     const key = FIELDS.find((field) => path === field || path.startsWith(`${field}.`)) ?? "value";
@@ -275,6 +304,7 @@ export function FactsCard({ companyId }: { companyId: string }) {
   const client = useClient();
   const queryClient = useQueryClient();
   const [problem, setProblem] = useState<string | null>(null);
+  const [showEmpty, setShowEmpty] = useState(false);
   const facts = useQuery({
     queryKey: ["lead", companyId, "facts"],
     queryFn: async () =>
@@ -301,6 +331,10 @@ export function FactsCard({ companyId }: { companyId: string }) {
   };
 
   const rows = facts.data?.facts;
+  const empty = (rows ?? []).filter(
+    (f) => f.current !== null && isEmpty(f.current.value) && f.flagged.length === 0,
+  );
+  const shown = showEmpty ? rows : rows?.filter((f) => !empty.includes(f));
   return (
     <Section title="Facts">
       {facts.isError && <p className="m-0 text-danger-text">Could not load the facts.</p>}
@@ -318,9 +352,9 @@ export function FactsCard({ companyId }: { companyId: string }) {
           />
         </Card>
       )}
-      {rows && rows.length > 0 && (
+      {shown && shown.length > 0 && (
         <ListWell label="Facts">
-          {rows.map((fact) => (
+          {shown.map((fact) => (
             <FactRows
               key={fact.kind}
               companyId={companyId}
@@ -330,6 +364,14 @@ export function FactsCard({ companyId }: { companyId: string }) {
             />
           ))}
         </ListWell>
+      )}
+      {!showEmpty && empty.length > 0 && (
+        <p className="m-0 flex flex-wrap items-center gap-2 text-caption text-ink-muted">
+          <span>{`Empty: ${empty.map((f) => f.kind).join(", ")}`}</span>
+          <Button variant="pill" size="sm" onClick={() => setShowEmpty(true)}>
+            Show empty
+          </Button>
+        </p>
       )}
     </Section>
   );

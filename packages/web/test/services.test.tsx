@@ -93,7 +93,7 @@ describe("services section", () => {
 
     await user.type(form.getByLabelText("Slug"), "web-design");
     await user.type(form.getByLabelText("Name"), "Web design");
-    await user.type(form.getByLabelText("Target signals"), "old site{enter} no cta,");
+    await user.type(form.getByLabelText("Target signals"), "old site{enter} no cta{enter}");
     await user.click(form.getByRole("button", { name: "Add service" }));
 
     await waitFor(() => expect(fake.services.$post).toHaveBeenCalledTimes(1));
@@ -157,17 +157,57 @@ describe("services section", () => {
     expect(fake.services.$post).not.toHaveBeenCalled();
   });
 
-  test("target signals are tags: Enter or a comma adds, trimmed, duplicates ignored", async () => {
+  test("target signals are tags: Enter adds, trimmed, duplicates ignored, and a comma stays in the tag", async () => {
     renderWithClient(<ServicesSection />, fakeServices());
     const user = userEvent.setup();
     const form = await openAddDialog(user);
     const input = form.getByLabelText("Target signals");
 
-    await user.type(input, "  old site {enter}old site{enter}no cta,");
+    await user.type(input, "  old site {enter}old site{enter}no cta, no form{enter}");
 
     expect(form.getAllByRole("button", { name: "Remove old site" }).length).toBe(1);
-    expect(form.getByRole("button", { name: "Remove no cta" })).toBeTruthy();
+    expect(form.getByRole("button", { name: "Remove no cta, no form" })).toBeTruthy();
     expect((input as HTMLInputElement).value).toBe("");
+    expect(form.getAllByText(/Press Enter to add/).length).toBe(2);
+  });
+
+  test("pasting lines makes one tag per line", async () => {
+    renderWithClient(<ServicesSection />, fakeServices());
+    const user = userEvent.setup();
+    const form = await openAddDialog(user);
+
+    await user.click(form.getByLabelText("Target signals"));
+    await user.paste("hiring devs, remote\nuses Rails\n\n uses Rails \n");
+
+    expect(form.getByRole("button", { name: "Remove hiring devs, remote" })).toBeTruthy();
+    expect(form.getAllByRole("button", { name: "Remove uses Rails" }).length).toBe(1);
+  });
+
+  test("the slug follows the name until it is edited", async () => {
+    renderWithClient(<ServicesSection />, fakeServices());
+    const user = userEvent.setup();
+    const form = await openAddDialog(user);
+    const slug = form.getByLabelText("Slug") as HTMLInputElement;
+
+    await user.type(form.getByLabelText("Name"), "Web Design & SEO!");
+    expect(slug.value).toBe("web-design-seo");
+
+    await user.type(slug, "-x");
+    await user.type(form.getByLabelText("Name"), " more");
+    expect(slug.value).toBe("web-design-seo-x");
+  });
+
+  test("a slug that breaks the rule says what is allowed", async () => {
+    renderWithClient(<ServicesSection />, fakeServices());
+    const user = userEvent.setup();
+    const form = await openAddDialog(user);
+
+    await user.type(form.getByLabelText("Name"), "Web design");
+    await user.clear(form.getByLabelText("Slug"));
+    await user.type(form.getByLabelText("Slug"), "Web Design");
+    await user.click(form.getByRole("button", { name: "Add service" }));
+
+    expect(await form.findByText("Use 2 to 60 lowercase letters, digits or hyphens.")).toBeTruthy();
   });
 
   test("Backspace on an empty tag input removes the last tag, and x removes its own", async () => {

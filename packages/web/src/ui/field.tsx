@@ -190,7 +190,10 @@ export function ReadTags({ label, tags }: { label: string; tags: string[] }) {
   );
 }
 
-/** Tags with a remove button each and a trailing input; Enter or a comma adds, Backspace on an empty input removes the last. */
+/** The hint under a `TagInput`. */
+export const TAG_HELP = "Press Enter to add one; paste a list for one per line.";
+
+/** Tags with a remove button each and a trailing input; Enter adds one and a pasted list adds one per line, Backspace on an empty input removes the last. */
 export function TagInput({
   tags,
   onChange,
@@ -239,19 +242,17 @@ export function TagInput({
         value={text}
         placeholder={placeholder}
         maxLength={maxLength}
-        onChange={(e) => {
-          const value = e.target.value;
-          if (!value.includes(",")) return setText(value);
-          const parts = value.split(",");
-          const last = parts.pop() ?? "";
-          const added = [...new Set(parts.map((p) => p.trim()).filter(Boolean))].filter(
-            (p) => !tags.includes(p),
-          );
-          if (added.length > 0) {
-            onChange([...tags, ...added]);
-            setAnnouncement(`Added ${added.join(", ")}`);
-          }
-          setText(last);
+        onChange={(e) => setText(e.target.value)}
+        onPaste={(e) => {
+          const lines = e.clipboardData.getData("text").split(/\r?\n/);
+          if (lines.length < 2) return;
+          e.preventDefault();
+          const added = [
+            ...new Set(lines.map((l) => l.trim().slice(0, maxLength)).filter(Boolean)),
+          ].filter((l) => !tags.includes(l));
+          if (added.length === 0) return;
+          onChange([...tags, ...added]);
+          setAnnouncement(`Added ${added.join(", ")}`);
         }}
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing) return;

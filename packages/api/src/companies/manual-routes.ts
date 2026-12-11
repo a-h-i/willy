@@ -94,8 +94,8 @@ export function manualRoutes(db: Db, now: () => Date = () => new Date()) {
 
     .openapi(addBatchRoute, async (c) => {
       const userId = c.var.user.id;
-      const { entries } = c.req.valid("json");
-      const outcome = await addManualBatch(db, entries, userId, now(), c.var.log);
+      const { entries, dryRun } = c.req.valid("json");
+      const outcome = await addManualBatch(db, entries, userId, now(), c.var.log, dryRun);
       if ("manualPipeline" in outcome) {
         return c.json({ error: "manual_pipeline" as const, reason: outcome.manualPipeline }, 409);
       }
