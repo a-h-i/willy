@@ -149,6 +149,22 @@ describe("broadcast node", () => {
     expect(broadcasts.messages).toEqual([]);
   });
 
+  test("a payload of exactly 64 KiB publishes, and one under 64 Ki characters but over 64 KiB in UTF-8 fails", async () => {
+    const pipelineId = await savePipeline({
+      nodes: [broadcastNode("tell", "edge", "trigger.input")],
+      edges: [],
+    });
+
+    const atLimit = await runOn(pipelineId, null, "x".repeat(64 * 1024 - 2));
+    expect(atLimit.run?.state).toBe("done");
+    expect(broadcasts.messages).toHaveLength(1);
+
+    const multibyte = await runOn(pipelineId, null, "é".repeat(40_000));
+    expect(multibyte.run?.state).toBe("stopped");
+    expect(multibyte.nodes[0]?.error).toContain("64 KiB");
+    expect(broadcasts.messages).toHaveLength(1);
+  });
+
   test("a payload that errors fails the node, stops the run and publishes only the earlier node's message", async () => {
     const pipelineId = await savePipeline({
       nodes: [broadcastNode("first", "first"), broadcastNode("tell", "broken", 'view["none"]')],
@@ -162,6 +178,7 @@ describe("broadcast node", () => {
       ["first", "done"],
       ["tell", "failed"],
     ]);
+    expect(run?.reason).toStartWith("tell: payload: ");
     expect(broadcasts.messages).toEqual([{ subject: "first", data: expect.anything() }]);
   });
 

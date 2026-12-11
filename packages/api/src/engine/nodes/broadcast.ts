@@ -1,9 +1,10 @@
 import type { JsonValue } from "@willy/shared/engine";
+import { errorMessage } from "@willy/shared/log";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { pipelineVersions } from "../../db/schema";
 import { broadcast } from "../../live/touch";
-import { celContext, checkExpression, evaluate } from "../cel";
+import { type CelContext, celContext, checkExpression, evaluate } from "../cel";
 import { registerNodeType } from "../registry";
 
 /** The largest payload a broadcast carries, in bytes of JSON. */
@@ -25,6 +26,15 @@ const ConfigSchema = z
     if (!checked.ok) ctx.addIssue({ code: "custom", path: ["payload"], message: checked.message });
   });
 
+/** Evaluates the payload expression; an error names the payload. */
+function evaluatePayload(expr: string, context: CelContext): JsonValue {
+  try {
+    return evaluate(expr, context);
+  } catch (err) {
+    throw new Error(`payload: ${errorMessage(err)}`);
+  }
+}
+
 registerNodeType(
   {
     type: "broadcast",
@@ -36,7 +46,7 @@ registerNodeType(
   },
   async (ctx) => {
     const { subject, payload: expr } = ctx.node.config;
-    const payload: JsonValue = expr === undefined ? null : evaluate(expr, await celContext(ctx));
+    const payload = expr === undefined ? null : evaluatePayload(expr, await celContext(ctx));
     if (Buffer.byteLength(JSON.stringify(payload)) > MAX_PAYLOAD_BYTES) {
       throw new Error("the payload is over 64 KiB");
     }
