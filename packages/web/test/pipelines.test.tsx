@@ -1,4 +1,4 @@
-import { describe, expect, mock, test } from "bun:test";
+import { beforeAll, describe, expect, mock, test } from "bun:test";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -15,6 +15,7 @@ import { parsePipelineSearch } from "../src/pipelines/search";
 import { PipelineScreen, PipelinesScreen } from "../src/routes/pipelines";
 import { renderWithClient, reply } from "./helpers";
 import { liveHub } from "./live-helpers";
+import { mockReactFlow } from "./react-flow";
 import { COMPANY_ID, PIPELINE_ID, run } from "./run-fixtures";
 
 const zeros = { pending: 0, queued: 0, waiting: 0, running: 0, done: 0, skipped: 0, failed: 0 };
@@ -43,7 +44,20 @@ const clickToSource = {
   edges: [{ from: { node: "click", port: "out" }, to: { node: "source", port: "in" } }],
 };
 
-const detail = (doc: PipelineDetail["doc"] = { nodes: [], edges: [] }): PipelineDetail => ({
+/** The graph the counts above are of: click feeds fetch, which feeds output; no positions. */
+const threeNodes: PipelineDetail["doc"] = {
+  nodes: [
+    { id: "click", type: "click", config: {} },
+    { id: "fetch", type: "tool", config: { tool: "web.fetch", input: {} } },
+    { id: "output", type: "output", config: {} },
+  ],
+  edges: [
+    { from: { node: "click", port: "out" }, to: { node: "fetch", port: "in" } },
+    { from: { node: "fetch", port: "out" }, to: { node: "output", port: "in" } },
+  ],
+};
+
+const detail = (doc: PipelineDetail["doc"] = threeNodes): PipelineDetail => ({
   id: PIPELINE_ID,
   name: "Find fits",
   version: 3,
@@ -66,6 +80,7 @@ function fakePipelines(
     counts?: PipelineCounts;
     runPages?: unknown[];
     doc?: PipelineDetail["doc"];
+    versionDoc?: PipelineDetail["doc"];
     start?: () => Promise<ReturnType<typeof reply>>;
   } = {},
 ) {
@@ -75,18 +90,27 @@ function fakePipelines(
     const cursor = (request as { query?: { cursor?: string } } | undefined)?.query?.cursor;
     return reply(200, pages[cursor ? 1 : 0]);
   });
+  const versionGet = mock(async (request?: unknown) =>
+    reply(200, {
+      version: Number((request as { param: { version: string } }).param.version),
+      createdAt: "2026-12-01T10:00:00.000Z",
+      doc: over.versionDoc ?? threeNodes,
+    }),
+  );
   const start = mock(async (_request?: unknown) =>
     (over.start ?? (async () => reply(201, { runId: RUN_A })))(),
   );
   return {
     countsGet,
     runsGet,
+    versionGet,
     start,
     pipelines: {
       $get: mock(async () => reply(200, over.list ?? [])),
       ":id": {
         $get: mock(async () => reply(200, detail(over.doc))),
         counts: { $get: countsGet },
+        versions: { ":version": { $get: versionGet } },
         runs: { $get: runsGet, $post: start },
       },
     },
@@ -131,6 +155,12 @@ function renderAt(fake: object, path: string, hub = liveHub()) {
 }
 
 const at = (search = "") => `/pipelines/${PIPELINE_ID}${search}`;
+
+/** Opens the Table tab and returns the counts table. */
+async function showTable() {
+  await userEvent.setup().click(await screen.findByRole("tab", { name: "Table" }));
+  return screen.findByRole("table", { name: "Runs per node" });
+}
 const lastQuery = (fn: { mock: { calls: unknown[][] } }) =>
   ((fn.mock.calls.at(-1)?.[0] ?? {}) as { query?: Record<string, string> }).query;
 
@@ -163,13 +193,53 @@ describe("the pipelines list", () => {
   });
 });
 
+describe("a pipeline's canvas", () => {
+  beforeAll(mockReactFlow);
+
+  test("draws each node with its label and id, and its nonzero counts link to the runs behind them", async () => {
+    const fake = fakePipelines();
+    renderAt(fake, at());
+
+    const canvas = await screen.findByRole("region", { name: "Canvas of version 3" });
+    await waitFor(() => expect(within(canvas).getByText("fetch")).toBeTruthy());
+    expect(within(canvas).getByText("Tool")).toBeTruthy();
+    expect(within(canvas).getByText("Output")).toBeTruthy();
+    expect(within(canvas).queryByRole("link", { name: /at output/ })?.textContent).toBeUndefined();
+    expect(within(canvas).getByRole("link", { name: "1 waiting at fetch" }).textContent).toBe(
+      "1 waiting",
+    );
+
+    await userEvent.setup().click(within(canvas).getByRole("link", { name: "1 failed at fetch" }));
+    await waitFor(() =>
+      expect(lastQuery(fake.runsGet)).toEqual({ version: "3", node: "fetch", nodeState: "failed" }),
+    );
+    expect(fake.versionGet).not.toHaveBeenCalled();
+  });
+
+  test("an older version draws its own graph, read from the version route", async () => {
+    const old = {
+      nodes: [{ id: "old_fetch", type: "tool", config: {}, position: { x: 0, y: 0 } }],
+      edges: [],
+    };
+    const fake = fakePipelines({ counts: counts({ version: 2 }), versionDoc: old });
+    renderAt(fake, at("?version=2"));
+
+    const canvas = await screen.findByRole("region", { name: "Canvas of version 2" });
+    await waitFor(() => expect(within(canvas).getByText("old_fetch")).toBeTruthy());
+    expect(within(canvas).queryByText("output")?.textContent).toBeUndefined();
+    expect(fake.versionGet.mock.calls[0]?.[0]).toMatchObject({
+      param: { id: PIPELINE_ID, version: "2" },
+    });
+  });
+});
+
 describe("a pipeline's page", () => {
   test("shows the counts table as the route returns it, with why a node waits", async () => {
     renderAt(fakePipelines(), at());
 
     expect(await screen.findByRole("heading", { level: 1, name: "Find fits" })).toBeTruthy();
     expect(screen.getByText("Version 3")).toBeTruthy();
-    const table = await screen.findByRole("table", { name: "Runs per node" });
+    const table = await showTable();
     const heads = within(table)
       .getAllByRole("columnheader")
       .map((h) => h.textContent);
@@ -264,7 +334,7 @@ describe("a pipeline's page", () => {
   test("the latest version's page has no link to itself", async () => {
     renderAt(fakePipelines(), at());
 
-    await screen.findByRole("table", { name: "Runs per node" });
+    await showTable();
     expect(screen.queryByRole("link", { name: /Latest version/ })?.textContent).toBeUndefined();
   });
 
@@ -295,7 +365,7 @@ describe("a pipeline's page", () => {
     const fake = fakePipelines();
     renderAt(fake, at("?version=2"));
 
-    await screen.findByRole("table", { name: "Runs per node" });
+    await showTable();
     expect(lastQuery(fake.countsGet)).toEqual({ version: "2" });
     expect(lastQuery(fake.runsGet)).toEqual({ version: "2" });
   });
@@ -304,7 +374,7 @@ describe("a pipeline's page", () => {
     const fake = fakePipelines();
     renderAt(fake, at());
 
-    await screen.findByRole("table", { name: "Runs per node" });
+    await showTable();
     await waitFor(() => expect(lastQuery(fake.runsGet)).toEqual({ version: "3" }));
   });
 
@@ -312,7 +382,7 @@ describe("a pipeline's page", () => {
     const fake = fakePipelines();
     renderAt(fake, at("?version=abc&node=fetch&nodeState=bogus"));
 
-    await screen.findByRole("table", { name: "Runs per node" });
+    await showTable();
     expect(lastQuery(fake.countsGet)).toEqual({});
     await waitFor(() => expect(lastQuery(fake.runsGet)).toEqual({ version: "3" }));
   });
@@ -321,7 +391,7 @@ describe("a pipeline's page", () => {
     const fake = fakePipelines();
     renderAt(fake, at("?nodeState=done"));
 
-    await screen.findByRole("table", { name: "Runs per node" });
+    await showTable();
     await waitFor(() => expect(lastQuery(fake.runsGet)).toEqual({ version: "3" }));
   });
 
@@ -329,7 +399,7 @@ describe("a pipeline's page", () => {
     const fake = fakePipelines();
     renderAt(fake, at("?node=fetch"));
 
-    await screen.findByRole("table", { name: "Runs per node" });
+    await showTable();
     await waitFor(() => expect(lastQuery(fake.runsGet)).toEqual({ version: "3" }));
   });
 
@@ -386,7 +456,7 @@ describe("a pipeline's page", () => {
   test("a willy.pipelines message refetches the counts", async () => {
     const fake = fakePipelines();
     const { hub } = renderAt(fake, at());
-    await screen.findByRole("table", { name: "Runs per node" });
+    await showTable();
 
     await hub.deliver(LIVE.pipelines, { asOf: "2026-12-02T10:00:00.000Z", data: null });
 
@@ -412,7 +482,7 @@ describe("Run now", () => {
       }),
       at(),
     );
-    await screen.findByRole("table", { name: "Runs per node" });
+    await showTable();
     expect(screen.queryByRole("button", { name: "Run now" })?.textContent).toBeUndefined();
   });
 

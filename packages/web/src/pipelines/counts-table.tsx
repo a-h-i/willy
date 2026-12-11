@@ -1,6 +1,6 @@
-import { Link } from "@tanstack/react-router";
 import type { NodeStateFilter, PipelineCounts } from "@willy/shared/engine";
 import { Card } from "../ui/card";
+import { CountLink } from "./count-link";
 
 const STATES: NodeStateFilter[] = [
   "pending",
@@ -35,15 +35,16 @@ function CountCell({
         {count === 0 ? (
           <span className="font-mono text-evidence font-medium text-ink-faint">0</span>
         ) : (
-          <Link
-            to="/pipelines/$id"
-            params={{ id: pipelineId }}
-            search={(prev) => ({ ...prev, version, node: nodeId, nodeState: state })}
-            aria-label={`${count} ${state} at ${nodeId}`}
+          <CountLink
+            pipelineId={pipelineId}
+            version={version}
+            nodeId={nodeId}
+            state={state}
+            count={count}
             className="font-mono text-evidence font-medium text-ink underline decoration-1 underline-offset-2 hover:decoration-2"
           >
             {count}
-          </Link>
+          </CountLink>
         )}
         {reasons.map((reason) => (
           <span key={reason} className="max-w-48 break-words text-caption text-ink-muted">
