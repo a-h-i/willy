@@ -47,7 +47,7 @@ export const COMPANY_FIXTURES: Fixture[] = [
   },
   {
     entity: COMPANY,
-    view: {},
+    view: { "site.final_url": "https://acme.example/" },
     results: {
       http: { ports: ["out"], findings: [finding("site.final_url", "https://acme.example/")] },
       pages: {
