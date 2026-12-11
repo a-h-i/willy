@@ -512,6 +512,30 @@ describe("saving", () => {
   });
 });
 
+describe("saving after a conflict", () => {
+  beforeAll(mockReactFlow);
+
+  test("the primary Save, which names version M+1, saves on top of version M", async () => {
+    const fake = fakeEditor();
+    fake.put.mockImplementationOnce(async () =>
+      reply(409, {
+        error: "changed_since",
+        at: "2026-12-03T10:00:00.000Z",
+        by: null,
+        via: null,
+        version: 6,
+      }),
+    );
+    renderEditor(fake, EDIT);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Save version 5" }));
+    await user.click(await screen.findByRole("button", { name: "Save version 7" }));
+
+    await waitFor(() => expect(fake.put).toHaveBeenCalledTimes(2));
+    expect(putBody(fake.put, 1).basedOn).toBe(6);
+  });
+});
+
 describe("leaving the editor", () => {
   beforeAll(mockReactFlow);
 

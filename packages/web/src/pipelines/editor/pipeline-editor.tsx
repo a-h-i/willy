@@ -124,7 +124,7 @@ function EditorBody({ pipeline }: { pipeline?: PipelineDetail }) {
         name={edit.draft.name}
         onName={edit.setName}
         editing={basedOn}
-        makes={(saver.newer ?? basedOn ?? 0) + 1}
+        makes={(saver.onTopOf ?? 0) + 1}
         unsaved={edit.unsaved}
         problems={edit.problems.count + saver.refused.length}
         saving={saver.saving}
@@ -147,7 +147,7 @@ function EditorBody({ pipeline }: { pipeline?: PipelineDetail }) {
           >
             {`Open version ${saver.newer}`}
           </Link>
-          <Button size="sm" onClick={() => void saver.save(saver.newer ?? undefined)}>
+          <Button size="sm" onClick={() => void saver.save()}>
             Save anyway
           </Button>
         </div>

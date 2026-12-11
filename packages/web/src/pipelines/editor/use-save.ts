@@ -24,10 +24,12 @@ export function useSave({
   const [saving, setSaving] = useState(false);
   const [refused, setRefused] = useState<{ draft: Draft; lines: string[] } | null>(null);
   const [newer, setNewer] = useState<number | null>(null);
+  const [seen, setSeen] = useState<number | null>(null);
+  const onTopOf = seen ?? basedOn;
   const [failure, setFailure] = useState<string | null>(null);
 
-  /** Sends the draft; `from` is the version it is saved on top of (`basedOn` unless the person chose to save over a newer one). */
-  const save = async (from = basedOn) => {
+  /** Sends the draft on top of `from`: `basedOn`, or the newest version a conflict showed. */
+  const save = async (from = onTopOf) => {
     setSaving(true);
     setFailure(null);
     setNewer(null);
@@ -48,7 +50,10 @@ export function useSave({
         if (res.status === 409) {
           const conflict = await editConflict(res);
           const version = conflict && "changedSince" in conflict && conflict.changedSince.version;
-          if (version) return setNewer(version);
+          if (version) {
+            setSeen(version);
+            return setNewer(version);
+          }
         }
         const lines = await failureLines(res, FAILED);
         if (res.status === 400) setRefused({ draft, lines });
@@ -63,6 +68,8 @@ export function useSave({
     save,
     saving,
     newer,
+    /** The version a save now goes on top of. */
+    onTopOf,
     failure,
     refused: refused?.draft === draft ? refused.lines : [],
   };
