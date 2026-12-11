@@ -1,6 +1,6 @@
 import type { LeadStatus } from "@willy/shared";
 import { FindingKindSchema } from "@willy/shared/engine";
-import { type SQL, sql } from "drizzle-orm";
+import { type AnyColumn, type SQL, sql } from "drizzle-orm";
 import { z } from "zod";
 import { companies, evidence, leads, pipelineSubscriptions, runs } from "../../db/schema";
 import { type NodeContext, registerNodeType } from "../../engine";
@@ -51,7 +51,10 @@ const modifiedAt = () => sql`(SELECT max(${evidence.createdAt}) FROM ${evidence}
 function filters(ctx: NodeContext<Config>): SQL[] {
   const { now, run, node } = ctx;
   const { config } = node;
-  const newest = (kind: string) => sql`(SELECT max(${evidence.seenAt}) FROM ${evidence}
+  const newest = (
+    kind: string,
+    at: AnyColumn = evidence.seenAt,
+  ) => sql`(SELECT max(${at}) FROM ${evidence}
     WHERE ${evidence.entityType} = 'company' AND ${evidence.entityId} = ${companies.id}
     AND ${evidence.kind} = ${kind} AND NOT ${evidence.flagged})`;
   const lastEmitted = sql`(SELECT max(${runs.createdAt}) FROM ${runs}
@@ -59,13 +62,19 @@ function filters(ctx: NodeContext<Config>): SQL[] {
     AND ${runs.trigger}->>'kind' = 'subscribe'
     AND ${runs.trigger}->'from'->>'pipelineId' = ${run.pipelineId}
     AND ${runs.trigger}->'from'->>'nodeId' = ${node.id})`;
-  const bounds = (value: SQL, window: z.infer<typeof Window> | undefined): SQL[] => [
+  const bounds = (
+    value: SQL,
+    window: z.infer<typeof Window> | undefined,
+    nullIsOld = false,
+  ): SQL[] => [
     ...(window?.withinDays === undefined
       ? []
       : [sql`${value} >= ${ago(now, window.withinDays)}::timestamptz`]),
     ...(window?.olderThanDays === undefined
       ? []
-      : [sql`${value} < ${ago(now, window.olderThanDays)}::timestamptz`]),
+      : [
+          sql`${nullIsOld ? sql`coalesce(${value}, '-infinity'::timestamptz)` : value} < ${ago(now, window.olderThanDays)}::timestamptz`,
+        ]),
   ];
   return [
     sql`EXISTS (SELECT 1 FROM ${leads} WHERE ${leads.companyId} = ${companies.id}
@@ -87,8 +96,8 @@ function filters(ctx: NodeContext<Config>): SQL[] {
       : []),
     ...(config.changedSinceEmitted
       ? [
-          sql`${newest(config.changedSinceEmitted)} IS NOT NULL`,
-          sql`(${lastEmitted} IS NULL OR ${newest(config.changedSinceEmitted)} > ${lastEmitted})`,
+          sql`${newest(config.changedSinceEmitted, evidence.createdAt)} IS NOT NULL`,
+          sql`(${lastEmitted} IS NULL OR ${newest(config.changedSinceEmitted, evidence.createdAt)} > ${lastEmitted})`,
         ]
       : []),
     ...(config.notEmittedWithinDays === undefined
@@ -97,19 +106,31 @@ function filters(ctx: NodeContext<Config>): SQL[] {
           sql`(${lastEmitted} IS NULL OR ${lastEmitted} < ${ago(now, config.notEmittedWithinDays)}::timestamptz)`,
         ]),
     ...bounds(sql`${companies.firstSeenAt}`, config.created),
-    ...bounds(modifiedAt(), config.modified),
+    ...bounds(modifiedAt(), config.modified, true),
   ];
 }
 
-/** One page of the candidates, least recently modified first, companies without evidence before any. */
-function page(ctx: NodeContext<Config>, offset: number, size: number): Promise<Candidate[]> {
+/** The first `size` candidates, least recently modified first, companies without evidence before any. */
+function candidates(ctx: NodeContext<Config>, size: number): Promise<Candidate[]> {
   return ctx.tx
     .select({ id: companies.id, domain: companies.domain, name: companies.name })
     .from(companies)
     .where(sql.join(filters(ctx), sql` AND `))
     .orderBy(sql`${modifiedAt()} ASC NULLS FIRST`, companies.id)
-    .limit(size)
-    .offset(offset);
+    .limit(size);
+}
+
+/** Whether the condition holds over the company's view. */
+async function holds(ctx: NodeContext<Config>, condition: string, row: Candidate) {
+  const ref = { type: "company" as const, id: row.id };
+  const context = await celContext({
+    ...ctx,
+    entity: ref,
+    identity: async () => ({ domain: row.domain, name: row.name }),
+    view: () => currentView(ctx.tx, ref),
+    results: async () => ({}),
+  });
+  return evaluateCondition(condition, context);
 }
 
 registerNodeType(
@@ -127,30 +148,18 @@ registerNodeType(
     let scanned = 0;
     let capped = false;
     if (condition === undefined) {
-      emit.push(...(await page(ctx, 0, limit)));
+      emit.push(...(await candidates(ctx, limit)));
       scanned = emit.length;
     } else {
-      while (emit.length < limit) {
-        const rows = await page(ctx, scanned, Math.min(PAGE, SCAN_CAP - scanned));
-        for (const row of rows) {
+      const rows = await candidates(ctx, SCAN_CAP + 1);
+      for (let start = 0; start < SCAN_CAP && emit.length < limit; start += PAGE) {
+        for (const row of rows.slice(start, Math.min(start + PAGE, SCAN_CAP))) {
           scanned += 1;
-          const ref = { type: "company" as const, id: row.id };
-          const context = await celContext({
-            ...ctx,
-            entity: ref,
-            identity: async () => ({ domain: row.domain, name: row.name }),
-            view: () => currentView(ctx.tx, ref),
-            results: async () => ({}),
-          });
-          if (evaluateCondition(condition, context)) emit.push(row);
+          if (await holds(ctx, condition, row)) emit.push(row);
           if (emit.length >= limit) break;
         }
-        if (rows.length < PAGE && scanned < SCAN_CAP) break;
-        if (scanned >= SCAN_CAP) {
-          capped = emit.length < limit;
-          break;
-        }
       }
+      capped = emit.length < limit && rows.length > SCAN_CAP;
     }
     if (capped) {
       ctx.logger.info(

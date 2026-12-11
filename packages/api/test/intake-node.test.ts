@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import type { LeadStatus } from "@willy/shared";
 import { and, eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
-import { companies, leads, runNodes } from "../src/db/schema";
+import { companies, evidence, leads, runNodes } from "../src/db/schema";
 import { edge, insertCompany, stepNode } from "./engine-fixtures";
 import { testApp } from "./helpers";
 
@@ -303,11 +303,82 @@ describe("the intake node", () => {
     expect(await fire(emitter)).toEqual({ matched: 0, scanned: 1000, capped: true });
   });
 
+  test("a match past the first 100 candidates is found and counts as scanned", async () => {
+    const rows = await db
+      .insert(companies)
+      .values(Array.from({ length: 150 }, (_, i) => ({ domain: `row${i}.example`, name: "r" })))
+      .returning({ id: companies.id, domain: companies.domain });
+    await db
+      .insert(leads)
+      .values(rows.map(({ id }) => ({ companyId: id, status: "new" as const, statusAt: NOW })));
+    const target = rows.map((r) => r).sort((a, b) => (a.id < b.id ? -1 : 1))[130];
+    const { emitter, subscriber } = await pipelines({
+      condition: `entity.domain == "${target?.domain}"`,
+      limit: 1,
+    });
+
+    const outcome = (await fire(emitter)) as { matched: number; scanned: number; capped: boolean };
+
+    expect(outcome.matched).toBe(1);
+    expect(outcome.scanned).toBe(131);
+    expect(outcome.capped).toBe(false);
+    expect(await reached([target?.id ?? ""], subscriber)).toEqual([1]);
+  });
+
+  test("exactly 1000 candidates all read is not capped", async () => {
+    const rows = await db
+      .insert(companies)
+      .values(Array.from({ length: 1000 }, (_, i) => ({ domain: `all${i}.example`, name: "a" })))
+      .returning({ id: companies.id });
+    await db
+      .insert(leads)
+      .values(rows.map(({ id }) => ({ companyId: id, status: "new" as const, statusAt: NOW })));
+    const { emitter } = await pipelines({ condition: "false", limit: 5 });
+
+    expect(await fire(emitter)).toEqual({ matched: 0, scanned: 1000, capped: false });
+  });
+
+  test("changedSinceEmitted compares when the finding was stored, not when it was seen", async () => {
+    const id = await company("stored.example", "new", [{ kind: "research.brief", age: 5 }]);
+    const { emitter, subscriber } = await pipelines({
+      changedSinceEmitted: "research.brief",
+      limit: 10,
+    });
+    await fire(emitter);
+    await db.insert(evidence).values({
+      entityType: "company",
+      entityId: id,
+      kind: "research.brief",
+      value: "late",
+      sourceUrl: "https://stored.example/",
+      seenAt: daysAgo(50),
+      sourceKind: "step",
+      createdAt: new Date(NOW.getTime() + DAY),
+    });
+    clock = new Date(NOW.getTime() + 2 * DAY);
+
+    await fire(emitter);
+
+    expect(await reached([id], subscriber)).toEqual([2]);
+  });
+
+  test("a company with no evidence is older than any bound, never within one", async () => {
+    const empty = await company("blank.example", "new");
+    const older = await pipelines({ modified: { olderThanDays: 30 }, limit: 10 });
+    const within = await pipelines({ modified: { withinDays: 30 }, limit: 10 });
+
+    await fire(older.emitter);
+    await fire(within.emitter);
+
+    expect(await reached([empty], older.subscriber)).toEqual([1]);
+    expect(await reached([empty], within.subscriber)).toEqual([0]);
+  });
+
   test("a condition that errors stops the run at the node", async () => {
     await company("one.example", "new", [{ kind: "k.a", age: 1 }]);
     const { emitter } = await pipelines({ condition: 'view["missing"] > 1', limit: 5 });
 
-    await expect(fire(emitter)).rejects.toThrow();
+    await expect(fire(emitter)).rejects.toThrow(/missing/);
   });
 
   test("a save refuses configs out of range or ill-typed", async () => {

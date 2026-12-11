@@ -120,9 +120,11 @@ function toNumber(n: bigint): number {
 const isUint = (v: object): v is { value: bigint } =>
   "value" in v && typeof (v as { value: unknown }).value === "bigint";
 
+const DURATION_PROTOTYPE = Object.getPrototypeOf(env.evaluate('duration("0s")'));
+
 /** A CEL duration; the library does not export its class. */
 const isDuration = (v: unknown): v is object =>
-  typeof v === "object" && v !== null && v.constructor.name === "Duration";
+  typeof v === "object" && v !== null && Object.getPrototypeOf(v) === DURATION_PROTOTYPE;
 
 function toJson(v: unknown): JsonValue {
   if (v === null || typeof v === "string" || typeof v === "boolean") return v;
