@@ -18,7 +18,10 @@ export function fitFor(doc: PipelineDoc, slug: string) {
   const first = fits[0];
   const last = fits.at(-1);
   if (!first || !last) return null;
-  const config = { ...(first.config as object), service: slug };
+  const config = {
+    service: slug,
+    connectors: (first.config as { connectors?: unknown }).connectors,
+  };
   const position = {
     x: last.position?.x ?? 0,
     y: (last.position?.y ?? 0) + FIT_DROP,

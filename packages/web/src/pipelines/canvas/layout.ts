@@ -48,3 +48,20 @@ export function placeAll(doc: PipelineDoc): PipelineDoc {
     }),
   };
 }
+
+const CARD_W = 210;
+const CARD_H = 100;
+
+/** `start`, or the first place below it, in doc units, where a new card overlaps none of the doc's. */
+export function freeSpot(doc: PipelineDoc, start: { x: number; y: number }) {
+  const spot = { ...start };
+  const taken = () =>
+    doc.nodes.some(
+      (n) =>
+        n.position &&
+        Math.abs(n.position.x - spot.x) < CARD_W &&
+        Math.abs(n.position.y - spot.y) < CARD_H,
+    );
+  while (taken()) spot.y += CARD_H;
+  return spot;
+}

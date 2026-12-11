@@ -43,7 +43,7 @@ export function ConfigPanel({
   return (
     <aside
       aria-label={`Settings of ${nodeId}`}
-      className="flex max-h-[720px] w-96 shrink-0 flex-col gap-5 overflow-y-auto rounded-lg bg-raised p-6 shadow-raised"
+      className="nokey flex max-h-[720px] w-96 shrink-0 flex-col gap-5 overflow-y-auto rounded-lg bg-raised p-6 shadow-raised"
     >
       <div className="flex flex-col gap-1">
         <h2 className="m-0 text-heading">{def?.label ?? node.type}</h2>

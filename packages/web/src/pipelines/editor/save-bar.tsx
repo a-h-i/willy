@@ -8,6 +8,7 @@ export function SaveBar({
   name,
   onName,
   editing,
+  makes,
   unsaved,
   problems,
   saving,
@@ -18,6 +19,7 @@ export function SaveBar({
   name: string;
   onName: (name: string) => void;
   editing?: number | undefined;
+  makes: number;
   unsaved: boolean;
   problems: number;
   saving: boolean;
@@ -25,14 +27,13 @@ export function SaveBar({
   onProblems: () => void;
   onSave: () => void;
 }) {
-  const next = (editing ?? 0) + 1;
   const status = [
     editing === undefined ? "New pipeline" : `Editing version ${editing}`,
     ...(unsaved ? ["unsaved changes"] : []),
-    `saving makes version ${next}`,
+    `saving makes version ${makes}`,
   ].join(" · ");
   return (
-    <header className="sticky top-0 z-10 flex flex-wrap items-end justify-between gap-4 bg-surface pb-2">
+    <header className="nokey sticky top-0 z-10 flex flex-wrap items-end justify-between gap-4 bg-surface pb-2">
       <div className="flex min-w-0 flex-col gap-1">
         <label className="text-caption text-ink-muted" htmlFor="pipeline-name">
           Pipeline name
@@ -67,7 +68,7 @@ export function SaveBar({
           </Link>
         )}
         <Button variant="primary" disabled={saving} onClick={onSave}>
-          {`Save version ${next}`}
+          {`Save version ${makes}`}
         </Button>
       </div>
     </header>

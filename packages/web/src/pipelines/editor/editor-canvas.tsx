@@ -130,7 +130,11 @@ export function EditorCanvas({
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
           isValidConnection={isValidConnection}
-          onConnect={(c) => onConnect(toDocEdge(c))}
+          onConnectStart={() => setRefusal(null)}
+          onConnect={(c) => {
+            setRefusal(null);
+            onConnect(toDocEdge(c));
+          }}
           onNodesDelete={(deleted) => onDeleteNodes(deleted.map((n) => n.id))}
           onEdgesDelete={(deleted) => onDeleteEdges(deleted.map(toDocEdge))}
           onPaneClick={() => onSelect(null)}

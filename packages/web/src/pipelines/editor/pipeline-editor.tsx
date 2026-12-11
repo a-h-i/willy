@@ -4,7 +4,7 @@ import { ReactFlowProvider, useReactFlow } from "@xyflow/react";
 import { useRef, useState } from "react";
 import { Button } from "../../ui/button";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
-import { placeAll, SPREAD } from "../canvas/layout";
+import { freeSpot, placeAll, SPREAD } from "../canvas/layout";
 import { ConfigPanel } from "./config-panel";
 import { EditorCanvas } from "./editor-canvas";
 import { fitFor, NotFitted } from "./not-fitted";
@@ -77,17 +77,19 @@ function EditorBody({ pipeline }: { pipeline?: PipelineDetail }) {
       x: (box?.left ?? 0) + (box?.width ?? 0) / 2,
       y: (box?.top ?? 0) + (box?.height ?? 0) / 2,
     });
-    const nudge = (edit.draft.doc.nodes.length % 5) * 24;
-    return {
-      x: Math.round((middle.x - CARD.width / 2 + nudge) / SPREAD),
-      y: Math.round((middle.y - CARD.height / 2 + nudge) / SPREAD),
-    };
+    return freeSpot(edit.draft.doc, {
+      x: Math.round((middle.x - CARD.width / 2) / SPREAD),
+      y: Math.round((middle.y - CARD.height / 2) / SPREAD),
+    });
   };
   const add = (type: string, config?: unknown) => setSelected(edit.addNode(type, centre(), config));
 
   const addFit = (slug: string) => {
     const fit = fitFor(edit.draft.doc, slug);
-    if (fit) setSelected(edit.addNode("fit", fit.position, fit.config, fit.edgesOf));
+    if (fit)
+      setSelected(
+        edit.addNode("fit", freeSpot(edit.draft.doc, fit.position), fit.config, fit.edgesOf),
+      );
   };
 
   return (
@@ -96,6 +98,7 @@ function EditorBody({ pipeline }: { pipeline?: PipelineDetail }) {
         name={edit.draft.name}
         onName={edit.setName}
         editing={basedOn}
+        makes={(saver.newer ?? basedOn ?? 0) + 1}
         unsaved={edit.unsaved}
         problems={edit.problems.count + saver.refused.length}
         saving={saver.saving}

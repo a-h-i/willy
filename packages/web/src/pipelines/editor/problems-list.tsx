@@ -20,7 +20,7 @@ export function ProblemsList({
       ref={ref}
       aria-label="Problems"
       tabIndex={-1}
-      className="sticky bottom-0 flex flex-col gap-2 rounded-md bg-raised p-4 shadow-raised"
+      className="nokey sticky bottom-0 flex flex-col gap-2 rounded-md bg-raised p-4 shadow-raised"
     >
       <h2 className="m-0 flex items-center gap-2 text-label text-danger-text">
         <AlertCircle aria-hidden size={16} />

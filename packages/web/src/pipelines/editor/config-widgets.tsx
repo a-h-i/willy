@@ -239,12 +239,24 @@ function OutputRow({
 }) {
   const pipelines = usePipelines();
   const pipeline = usePipeline(output.pipelineId);
-  const name = pipelines.data?.find((p) => p.id === output.pipelineId)?.name ?? output.pipelineId;
   const nodes = pipeline.data?.doc.nodes ?? [];
   return (
     <li className="flex flex-col gap-2 rounded-sm bg-sunken px-3 py-2">
       <div className="flex items-center justify-between gap-2">
-        <span className="min-w-0 truncate text-caption">{name}</span>
+        <Select
+          aria-label={`Pipeline of output ${index + 1}`}
+          value={output.pipelineId}
+          onChange={(e) => onChange({ pipelineId: e.target.value, nodeId: "" })}
+        >
+          {!pipelines.data?.some((p) => p.id === output.pipelineId) && (
+            <option value={output.pipelineId}>{output.pipelineId}</option>
+          )}
+          {pipelines.data?.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </Select>
         <Button
           size="sm"
           variant="ghost"

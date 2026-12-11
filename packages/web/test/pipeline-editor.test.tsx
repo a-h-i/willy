@@ -6,7 +6,7 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { act, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { PipelineDetail, PipelineDoc } from "@willy/shared/engine";
 import { edgeKey, useDraft } from "../src/pipelines/editor/use-draft";
@@ -690,10 +690,10 @@ describe("what the editor review found", () => {
     const panel = await panelOf("start");
     await within(panel).findByRole("option", { name: "Refit" });
     await user.selectOptions(within(panel).getByLabelText("Add an output"), PIPELINE_ID);
-    await within(panel).findByRole("option", { name: "output · Output" });
-    await user.selectOptions(within(panel).getByLabelText("Node of output 1"), "output");
+    await within(panel).findByRole("option", { name: "start · Subscribe" });
+    await user.selectOptions(within(panel).getByLabelText("Node of output 1"), "start");
     expect((within(panel).getByLabelText("Node of output 1") as HTMLSelectElement).value).toBe(
-      "output",
+      "start",
     );
 
     await user.selectOptions(within(panel).getByLabelText("Pipeline of output 1"), other);
@@ -701,5 +701,55 @@ describe("what the editor review found", () => {
       other,
     );
     expect((within(panel).getByLabelText("Node of output 1") as HTMLSelectElement).value).toBe("");
+  });
+});
+
+describe("the refusal line", () => {
+  beforeAll(mockReactFlow);
+
+  /** Drags from a node's out handle over another node's in handle and lets go. */
+  async function drag(from: string, over: string) {
+    const out = (await cardOf(`Tool ${from}`)).querySelector(".react-flow__handle.source");
+    const target = (await cardOf(`Tool ${over}`)).querySelector(".react-flow__handle.target");
+    document.elementFromPoint = () => target as Element;
+    document.elementsFromPoint = () => [target as Element];
+    fireEvent.mouseDown(out as Element, { clientX: 5, clientY: 5 });
+    fireEvent.mouseMove(document, { clientX: 6, clientY: 6 });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const line = screen.getByRole("status", { name: "" });
+    const said = line.textContent;
+    fireEvent.mouseUp(document, { clientX: 6, clientY: 6 });
+    return said;
+  }
+
+  test("says why a connection is refused, and clears when the next connection is made", async () => {
+    renderEditor(fakeEditor({ detail: stored({ doc: CHAIN }) }), EDIT);
+    await cardOf("Tool t2");
+
+    expect(await drag("t2", "t1")).toBe("This edge would close a loop.");
+    expect(await drag("t2", "t3")).toBe("");
+    await userEvent.setup().click(await cardOf("Tool t2"));
+    expect(
+      within(await panelOf("t2")).getByRole("button", { name: "Remove out to t3" }),
+    ).toBeTruthy();
+  });
+});
+
+describe("moving a card with the keyboard", () => {
+  beforeAll(mockReactFlow);
+
+  test("arrow keys move the selected, focused card and the move is saved", async () => {
+    const fake = fakeEditor();
+    renderEditor(fake, EDIT);
+    const user = userEvent.setup();
+    const card = await cardOf("Click click");
+    await user.click(card);
+    card.focus();
+    await user.keyboard("{ArrowRight}{ArrowRight}{ArrowDown}");
+    await user.click(await screen.findByRole("button", { name: "Save version 5" }));
+
+    await waitFor(() => expect(fake.put).toHaveBeenCalledTimes(1));
+    const moved = (putBody(fake.put).doc as PipelineDoc).nodes.find((n) => n.id === "click");
+    expect(moved?.position).not.toEqual({ x: 0, y: 0 });
   });
 });

@@ -67,7 +67,7 @@ export function PalettePanel({
   return (
     <nav
       aria-label="Palette"
-      className="flex max-h-[720px] w-60 shrink-0 flex-col gap-5 overflow-y-auto rounded-lg bg-raised p-4 shadow-raised"
+      className="nokey flex max-h-[720px] w-60 shrink-0 flex-col gap-5 overflow-y-auto rounded-lg bg-raised p-4 shadow-raised"
     >
       <p className="m-0 text-caption text-ink-muted">Press Enter or click to add a node.</p>
       {PALETTE_GROUPS.map(({ group, types }) => (
@@ -103,6 +103,9 @@ export function PalettePanel({
             <Wrench aria-hidden size={16} className="shrink-0 text-ink-muted" />
             <span className="flex min-w-0 flex-col">
               <span className="truncate font-mono text-caption">{offer.tool?.name}</span>
+              <span className="line-clamp-2 text-caption text-ink-muted">
+                {offer.tool?.description}
+              </span>
               <span className="text-caption text-ink-muted">
                 {offerLine(offer, now)}
                 {offer.tool?.sideEffect ? " · side effect" : ""}
