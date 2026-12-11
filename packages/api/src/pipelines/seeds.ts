@@ -502,7 +502,7 @@ const refit: PipelineSeed = {
   }),
 };
 
-/** The research pipeline, with one buyer situation per service given: reads the company's site, researches it on the web when the model can search, then answers the traits from the brief. */
+/** The research pipeline, with one buyer situation per service given: researches a company on the web, or from the pages willy read when the model cannot search, then answers the traits from the brief. */
 export const researchSeed = (services: ResearchService[]): PipelineSeed => ({
   slug: "research",
   build: (idOf) => ({
@@ -516,8 +516,6 @@ export const researchSeed = (services: ResearchService[]): PipelineSeed => ({
           ],
           idOf,
         ),
-        branch("site", '"site.final_url" in view', 240, 0),
-        tool("pages", "site.pages", { domain: DOMAIN, baseUrl: 'view["site.final_url"]' }, 480, 0),
         llm(
           "research",
           {
@@ -527,7 +525,7 @@ export const researchSeed = (services: ResearchService[]): PipelineSeed => ({
             outputSchema: RESEARCH_SCHEMA,
             findingMap: RESEARCH_FINDING_MAP,
           },
-          720,
+          240,
           0,
         ),
         llm(
@@ -539,19 +537,12 @@ export const researchSeed = (services: ResearchService[]): PipelineSeed => ({
             outputSchema: TRAITS_SCHEMA,
             findingMap: TRAITS_FINDING_MAP,
           },
-          960,
+          480,
           0,
         ),
-        output(1200, 0),
+        output(720, 0),
       ],
-      edges: [
-        link("start", "site"),
-        link("site", "pages", "true"),
-        link("site", "research", "false"),
-        link("pages", "research"),
-        link("research", "traits"),
-        link("traits", "output"),
-      ],
+      edges: [link("start", "research"), link("research", "traits"), link("traits", "output")],
     },
   }),
 });

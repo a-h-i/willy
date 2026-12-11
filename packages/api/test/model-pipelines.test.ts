@@ -6,7 +6,6 @@ import type { Db } from "../src/db/client";
 import { companies, evidence, readiness, runs, services } from "../src/db/schema";
 import { seedPipelines } from "../src/engine/seed";
 import { latestReadiness } from "../src/leads/readiness";
-import { WITHOUT_SEARCH } from "../src/pipelines/prompts/research";
 import { fitSeed, PIPELINE_SEEDS, researchSeed } from "../src/pipelines/seeds";
 import { seedServices } from "../src/services/seed";
 import { createWorkerToken } from "../src/workers/tokens";
@@ -128,7 +127,14 @@ const PAGE_TEXT = "Ada Lovelace founded Acme and leads the team.";
 const answers = () => ({
   tools: {
     "enrich.http": findingResult("site.final_url", ACME),
-    "enrich.pages": findingResult("site.links", { careers: [], github: [], status: [] }),
+    "enrich.pages": {
+      findings: [
+        ...finding("site.links", { careers: [], github: [], status: [] }),
+        ...finding("site.pages", {
+          items: [{ kind: "team", url: `${ACME}team`, title: null, text: PAGE_TEXT }],
+        }),
+      ],
+    },
     "web.search": {
       findings: finding("search.results", {
         query: "q",
@@ -382,29 +388,61 @@ describe("model pipelines", () => {
     expect(view["research.traits"]?.value).toMatchObject({ items: [{ trait: "stage" }] });
   });
 
-  test("a worker offering only a local model researches from the pages willy read", async () => {
+  test("a worker offering only a local model researches from the pages enrichment read", async () => {
     const company = await addCompany();
     const done = await drain(answers(), [...TOOLS.map((t) => `tool:${t}`), READER]);
 
     const research = done.find((j) => j.nodeId === "research");
+    expect(research?.call.connectors).toContain(READER);
     expect(research?.call.prompt).toContain("# Pages willy read");
     expect(research?.call.prompt).toContain(`<document url="${ACME}team">`);
     expect(research?.call.prompt).toContain(PAGE_TEXT);
-    expect(research?.call.system).toContain(WITHOUT_SEARCH);
+    expect(research?.call.system).toContain(
+      "When you cannot search the web, write only from the pages willy read",
+    );
     expect(research?.call.findingMap).toEqual([
-      expect.objectContaining({ kind: "research.brief", fromPrompt: true, cites: "/sources" }),
+      expect.objectContaining({
+        kind: "research.brief",
+        fromPrompt: true,
+        cites: "/sources",
+        searched: true,
+      }),
     ]);
     expect(done.some((j) => j.nodeId === "traits")).toBe(true);
     expect((await viewOf(company.id))["research.brief"]).toBeDefined();
   });
 
-  test("a company without a site is researched without pages", async () => {
+  test("research never waits for a page read: a worker without site.pages still researches", async () => {
+    await addCompany();
+    const tools = TOOLS.filter((t) => t !== "site.pages").map((t) => `tool:${t}`);
+    const done = await drain(answers(), [...tools, SEARCHER]);
+    expect(done.some((j) => j.call.tool === "site.pages")).toBe(false);
+    expect(done.find((j) => j.nodeId === "research")?.call.prompt).toContain(PAGE_TEXT);
+  });
+
+  test("a company without pages read is researched without them", async () => {
     await addCompany();
     const done = await drain({ models: answers().models });
     const research = done.find((j) => j.nodeId === "research");
     expect(research).toBeDefined();
     expect(research?.call.prompt).not.toContain("# Pages willy read");
-    expect(done.some((j) => j.call.tool === "site.pages" && j.nodeId === "pages")).toBe(false);
+  });
+
+  test("on a worker offering only a local model, Refit sends fit a company researched there", async () => {
+    const company = await addCompany();
+    const base = answers();
+    await drain({ tools: base.tools, models: { research: base.models.research } }, [
+      ...TOOLS.map((t) => `tool:${t}`),
+      READER,
+    ]);
+    expect((await viewOf(company.id))["research.brief"]).toBeDefined();
+    const list = (await (await send("GET", "/pipelines")).json()) as { id: string; name: string }[];
+    const id = (name: string) => list.find((p) => p.name === name)?.id ?? "";
+    const before = (await runsOf("Fit and readiness", company.id)).length;
+
+    const res = await send("POST", `/pipelines/${id("Refit when research is newer")}/runs`, {});
+    expect(res.status).toBe(201);
+    expect((await runsOf("Fit and readiness", company.id)).length).toBe(before + 1);
   });
 
   test("a click run of Research refresh researches a company whose brief is old and not a fresh one", async () => {
@@ -604,7 +642,7 @@ describe("model pipelines", () => {
         findings: finding("search_read.team_size", { count: 500 }, "https://news.example/acme"),
       },
     };
-    const reader = [...TOOLS.map((t) => `tool:${t}`), READER];
+    const reader = [...TOOLS.map((t) => `tool:${t}`), REMOTE_READER];
     const first = await drain({ tools: base.tools, models }, reader);
     expect(first.some((j) => j.nodeId.startsWith("fit-"))).toBe(true);
 

@@ -153,7 +153,7 @@ async function pages(routes: Record<string, Reply>, input: Record<string, unknow
 }
 
 describe("enrich.pages", () => {
-  test("a site's pages become page, link, feed, meta and organization findings without page text", async () => {
+  test("a site's pages become page, link, feed, meta, organization and page text findings", async () => {
     const out = await pages(await siteRoutes());
     expect(kinds(out)).toEqual([
       "pages.page",
@@ -163,8 +163,12 @@ describe("enrich.pages", () => {
       "site.feeds",
       "site.meta",
       "site.org",
+      "site.pages",
       "jsonld.leaders",
     ]);
+    expect(valueAt(out, "site.pages")).toEqual(
+      valueAt(await sitePages(await siteRoutes()), "site.pages"),
+    );
     expect(valueAt(out, "site.links")).toEqual({
       careers: [
         "https://acme.example/careers",
@@ -237,11 +241,13 @@ describe("enrich.pages", () => {
   });
 });
 
+const sitePages = async (routes: Record<string, Reply>) => {
+  const { fetch } = router(routes);
+  return call("site.pages", pagesInput, { fetch, run: trafilatura });
+};
+
 describe("site.pages", () => {
-  const read = async (routes: Record<string, Reply>) => {
-    const { fetch } = router(routes);
-    return call("site.pages", pagesInput, { fetch, run: trafilatura });
-  };
+  const read = sitePages;
 
   test("the home, team and careers pages come as one finding with their text, in document order", async () => {
     const out = await read(await siteRoutes());

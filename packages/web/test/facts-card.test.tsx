@@ -75,6 +75,44 @@ describe("the lead's facts", () => {
     expect(within(founded).getByText("entered by Linda Loman")).toBeTruthy();
   });
 
+  test("a research brief written without a web search says so", async () => {
+    renderLead(
+      leadWithFacts([
+        {
+          kind: "research.brief",
+          combined: false,
+          current: finding(1, {
+            kind: "research.brief",
+            value: { markdown: "Brief 1", sources: [], searched: false },
+          }),
+          flagged: [],
+        },
+      ]),
+    );
+    const facts = await section();
+    const row = (await facts.findByText("Brief 1")).closest("li") as HTMLElement;
+    expect(within(row).getByText("written without web search")).toBeTruthy();
+  });
+
+  test("a searched research brief carries no such note", async () => {
+    renderLead(
+      leadWithFacts([
+        {
+          kind: "research.brief",
+          combined: false,
+          current: finding(1, {
+            kind: "research.brief",
+            value: { markdown: "Brief", sources: [], searched: true },
+          }),
+          flagged: [],
+        },
+      ]),
+    );
+    const facts = await section();
+    await facts.findByText("Brief");
+    expect(facts.queryByText("written without web search")).toBeNull();
+  });
+
   test("a company with no facts says so", async () => {
     renderLead(leadWithFacts([]));
     const facts = await section();
