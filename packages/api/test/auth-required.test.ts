@@ -27,6 +27,7 @@ const WORKER_ROUTES = [
   "POST /workers/session/{id}/report",
   "GET /workers/robots",
   "POST /workers/robots",
+  "GET /workers/http-tools",
 ];
 
 /** The MCP routes: POST takes a personal MCP token instead; GET and DELETE answer 405 to anyone. */

@@ -17,6 +17,7 @@ import type {
 } from "@willy/shared";
 import type {
   EntityType,
+  HttpTool,
   JsonValue,
   PipelineDoc,
   SessionLane,
@@ -158,6 +159,22 @@ export const capabilityOffers = pgTable("capability_offers", {
   /** The declaration of a `tool:*` capability as last identified; null for a model. */
   tool: jsonb("tool").$type<ToolDeclaration>(),
   lastOfferedAt: timestamptz("last_offered_at").notNull(),
+});
+
+/** HTTP tools the app defines; opted-in workers offer them as `tool:<name>`. */
+export const httpTools = pgTable("http_tools", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull().unique(),
+  description: text("description").notNull(),
+  inputSchema: jsonb("input_schema").$type<HttpTool["inputSchema"]>().notNull(),
+  sideEffect: boolean("side_effect").notNull(),
+  method: text("method").$type<HttpTool["method"]>().notNull(),
+  url: text("url").notNull(),
+  headers: jsonb("headers").$type<HttpTool["headers"]>().notNull(),
+  body: text("body"),
+  findingMap: jsonb("finding_map").$type<HttpTool["findingMap"]>().notNull(),
+  createdAt: timestamptzMs("created_at").notNull(),
+  updatedAt: timestamptzMs("updated_at").notNull(),
 });
 
 export const jobs = pgTable(
