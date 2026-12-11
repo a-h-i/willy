@@ -4,12 +4,11 @@ import { mintConsumerCreds } from "../live/jwt";
 const DEFAULT_DAYS = 365;
 const MAX_DAYS = 3650;
 
-/** The `--days` value of `args`, the default without one, or null when it is not a whole number from 1 to 3650. */
+/** The `--days` value of `args`, the default without arguments, or null unless `args` is exactly `--days <1..3650>`. */
 export function daysOf(args: string[]): number | null {
-  const at = args.indexOf("--days");
-  if (at === -1) return DEFAULT_DAYS;
-  const value = args[at + 1] ?? "";
-  if (!/^\d+$/.test(value)) return null;
+  if (args.length === 0) return DEFAULT_DAYS;
+  const [flag, value = ""] = args;
+  if (args.length !== 2 || flag !== "--days" || !/^\d+$/.test(value)) return null;
   const days = Number(value);
   return days >= 1 && days <= MAX_DAYS ? days : null;
 }

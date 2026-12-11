@@ -56,9 +56,18 @@ describe("nats:consumer-creds", () => {
     expect((await claimsOf(out)).exp).toBeLessThan(before + 366 * 86_400);
   });
 
-  test("refuses --days that is not a whole number from 1 to 3650, and a missing NATS config, with exit 1", async () => {
-    for (const days of ["0", "3651", "1.5", "x"]) {
-      const refused = await run(["--days", days]);
+  test("refuses --days that is not a whole number from 1 to 3650, any other argument, and a missing NATS config, with exit 1", async () => {
+    const refusals = [
+      ...["0", "3651", "1.5", "x"].map((days) => ["--days", days]),
+      ["--days"],
+      ["--days=30"],
+      ["--day", "30"],
+      ["30"],
+      ["--days", "30", "extra"],
+      ["--days", "30", "--days", "40"],
+    ];
+    for (const args of refusals) {
+      const refused = await run(args);
       expect(refused.code).toBe(1);
       expect(refused.out).toBe("");
       expect(refused.err).toContain("--days");
