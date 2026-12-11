@@ -421,7 +421,11 @@ describe("saving", () => {
     const router = renderEditor(fake, EDIT);
     const user = userEvent.setup();
     const name = await screen.findByLabelText("Pipeline name");
-    expect(screen.getByText(/Editing version 4 · saving makes version 5/)).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Editing version 4 · saving makes version 5 · runs in flight finish on their version",
+      ),
+    ).toBeTruthy();
     await user.clear(name);
     await user.type(name, "Find better fits");
     expect(
