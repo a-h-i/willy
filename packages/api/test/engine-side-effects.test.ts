@@ -96,6 +96,18 @@ describe("side-effect steps", () => {
     expect(await nodesOf(runId)).toEqual([{ nodeId: "a", state: "failed", error: "boom" }]);
   });
 
+  test("an invalid result of a side-effect step fails it without a retry and stops the run", async () => {
+    const runId = await startOn(oneStep);
+    const api = worker();
+    const a = await claimOne(api);
+    const res = await api.complete(a.id, a.leaseToken, { findings: [{ kind: "a.one" }] });
+    expect(res.status).toBe(422);
+    const { detail } = (await res.json()) as { detail: string };
+
+    expect(await jobOf(a.id)).toMatchObject({ status: "failed", attempts: 1, lastError: detail });
+    expect(await runOf(runId)).toMatchObject({ state: "stopped", reason: `a: ${detail}` });
+  });
+
   test("two sessions of one token mark only the claims of the session declaring the side effect", async () => {
     const effectApi = worker();
     const plainApi = worker([]);
