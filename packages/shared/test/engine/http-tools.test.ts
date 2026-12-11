@@ -100,7 +100,9 @@ describe("HttpToolSchema", () => {
   });
 
   test("an empty finding map is allowed only for a side-effect tool", () => {
-    expect(HttpToolSchema.safeParse({ ...tool, findingMap: [], sideEffect: true }).success).toBe(true);
+    expect(HttpToolSchema.safeParse({ ...tool, findingMap: [], sideEffect: true }).success).toBe(
+      true,
+    );
     const result = HttpToolSchema.safeParse({ ...tool, findingMap: [] });
     expect(result.error?.issues.map((i) => [i.path.join("."), i.message])).toEqual([
       ["findingMap", "a tool without a side effect maps at least one finding"],
