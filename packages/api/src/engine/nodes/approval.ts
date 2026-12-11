@@ -1,5 +1,5 @@
 import type { Approval, ApprovalOutcome, Approvals } from "@willy/shared/engine";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, isNotNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../../db/client";
 import { companies, pipelines, pipelineVersions, runNodes, runs } from "../../db/schema";
@@ -37,7 +37,7 @@ export async function listApprovals(db: Db): Promise<Approvals> {
       version: pipelineVersions.version,
       entityId: companies.id,
       entityName: companies.name,
-      heldSince: runNodes.startedAt,
+      heldSince: sql<string>`to_char(${runNodes.startedAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`,
       total: sql<number>`(count(*) OVER ())::int`,
     })
     .from(runNodes)
@@ -48,6 +48,7 @@ export async function listApprovals(db: Db): Promise<Approvals> {
     .where(
       and(
         eq(runNodes.state, "held"),
+        isNotNull(runNodes.startedAt),
         eq(runs.state, "running"),
         sql`${docNode}->>'type' = ${APPROVAL}`,
       ),
@@ -66,7 +67,7 @@ export async function listApprovals(db: Db): Promise<Approvals> {
         r.entityId && r.entityName !== null
           ? { type: "company", id: r.entityId, name: r.entityName }
           : null,
-      heldSince: (r.heldSince ?? new Date(0)).toISOString(),
+      heldSince: r.heldSince,
     }),
   );
   return { items, total: rows[0]?.total ?? 0 };
