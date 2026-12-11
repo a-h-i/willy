@@ -321,6 +321,7 @@ const posts: PipelineSeed = {
 };
 
 const READER_CONNECTORS = [
+  "llm:ollama:qwen3:14b",
   "llm:ollama:qwen3:32b",
   "llm:anthropic:claude-sonnet-5-5",
   "llm:deepseek:deepseek-flash",

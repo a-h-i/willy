@@ -291,11 +291,12 @@ A worker offers a connector for each model it can run, and a `:search` connector
 
 ## Ollama
 
-A worker offers models for model steps; Ollama's are local ([Model steps and web search](#model-steps-and-web-search) covers the steps). The seeded readers, traits and fit nodes name `llm:ollama:qwen3:32b` first.
+A worker offers models for model steps; Ollama's are local ([Model steps and web search](#model-steps-and-web-search) covers the steps). The seeded readers, traits and fit nodes name `llm:ollama:qwen3:14b` first, then `llm:ollama:qwen3:32b`: a worker that offers only one of them runs them. On a 24 GB GPU a fit takes about 20 seconds on 14b and several minutes on 32b. An install seeded before 14b became the default keeps its lists until you edit the nodes ([editor](dashboard.md#the-pipeline-editor)).
 
 - The worker finds it at `WILLY_OLLAMA_URL` (default `http://127.0.0.1:11434`) and offers `llm:ollama:<model>` for every installed model that can generate text; embedding-only models are left out. A model whose details Ollama does not return within 2 seconds is offered.
-- It lists the models every minute: a pulled model (`ollama pull qwen3:32b`) is offered within a minute, a removed one stops being offered ([Worker sessions](#worker-sessions)).
+- It lists the models every minute: a pulled model (`ollama pull qwen3:14b`) is offered within a minute, a removed one stops being offered ([Worker sessions](#worker-sessions)).
 - A worker runs at most `WILLY_WORKER_LOCAL_LLM_MAX_PARALLEL` jobs on Ollama at once (default 1); other jobs keep running.
+- One model call on Ollama may take up to 15 minutes; a longer one fails and its job is retried.
 - Requests use a 32768-token context and `keep_alive` 30m, so the model stays loaded between calls.
 
 ## DeepSeek
