@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { pageSchema } from "../pagination";
-import { EntityRefSchema, FindingSchema, JsonValueSchema } from "./findings";
+import { EntityRefSchema, FindingSchema, type JsonValue, JsonValueSchema } from "./findings";
 import { NodeIdSchema, PipelineDocSchema } from "./pipeline";
 
 const NameSchema = z.string().trim().min(1).max(100);
@@ -152,8 +152,16 @@ export type RunDetailNode = z.infer<typeof RunDetailNodeSchema>;
 export const RunDetailSchema = RunViewSchema.extend({ nodes: z.array(RunDetailNodeSchema) });
 export type RunDetail = z.infer<typeof RunDetailSchema>;
 
-/** A finding a person enters about an entity: a finding with no seen time and no subject. */
-export const UserFindingRequestSchema = FindingSchema.omit({ seenAt: true, subject: true });
+/** A value a person may enter: any JSON value but null. */
+export const UserFindingValueSchema = JsonValueSchema.refine(
+  (value): value is Exclude<JsonValue, null> => value !== null,
+  "must not be null",
+);
+
+/** A finding a person enters about an entity: a finding with no seen time and no subject, whose value is not null. */
+export const UserFindingRequestSchema = FindingSchema.omit({ seenAt: true, subject: true }).extend({
+  value: UserFindingValueSchema,
+});
 export type UserFindingRequest = z.infer<typeof UserFindingRequestSchema>;
 
 export const UserFindingCreatedSchema = z.object({ evidenceId: z.uuid() });
