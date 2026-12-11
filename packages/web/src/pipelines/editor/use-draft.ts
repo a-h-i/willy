@@ -1,5 +1,8 @@
 import { type PipelineDoc, pipelineDocSchemaFor } from "@willy/shared/engine";
-import { NODE_TYPES } from "@willy/shared/nodes";
+import { type ConfigField, configJsonSchema, NODE_TYPES } from "@willy/shared/nodes";
+
+type FreeText = ConfigField & { minLength?: number; pattern?: string };
+
 import { useMemo, useReducer, useState } from "react";
 import { useUnsaved } from "../../ui/unsaved";
 
@@ -160,6 +163,21 @@ export function freeId(doc: PipelineDoc, type: string): string {
   return `${type}-${n}`;
 }
 
+/** The values a new node of `type` starts with: false for each required boolean, "" for each required string any text fits. */
+function seeds(type: string): Record<string, string | boolean> {
+  const def = NODE_TYPES.get(type);
+  if (!def) return {};
+  const schema = configJsonSchema(def) as ConfigField & { properties?: Record<string, FreeText> };
+  return Object.fromEntries(
+    (schema.required ?? []).flatMap((key): [string, string | boolean][] => {
+      const field = schema.properties?.[key];
+      if (field?.type === "boolean") return [[key, false]];
+      const free = field?.type === "string" && !field.minLength && !field.pattern && !field.enum;
+      return free ? [[key, ""]] : [];
+    }),
+  );
+}
+
 /** The pipeline being edited: a reducer over its name and graph that starts from `initial` and never takes a later one, with its issues. */
 export function useDraft(initial: Draft) {
   const [draft, dispatch] = useReducer(reduce, initial);
@@ -195,6 +213,7 @@ export function useDraft(initial: Draft) {
       }),
     setName: (name: string) => dispatch({ kind: "name", name }),
     /** Adds a node of `type` at `position`, with `config` and the edges `edgesOf` names for its id; returns the id. */
+    /** Adds a node of `type`, its required switches off and its required free text empty unless `config` sets them. */
     addNode: (
       type: string,
       position: Position,
@@ -204,7 +223,12 @@ export function useDraft(initial: Draft) {
       const id = freeId(draft.doc, type);
       dispatch({
         kind: "add",
-        node: { id, type, config: config as Node["config"], position },
+        node: {
+          id,
+          type,
+          config: { ...seeds(type), ...(config as object) } as Node["config"],
+          position,
+        },
         edges: edgesOf(id),
       });
       return id;

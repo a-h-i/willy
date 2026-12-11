@@ -457,6 +457,22 @@ describe("saving", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe(`/pipelines/${PIPELINE_ID}`));
   });
 
+  test("a new node starts with its required switches off and its free required text empty, not missing", async () => {
+    const fake = fakeEditor();
+    renderEditor(fake, NEW);
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Pipeline name"), "Seeded");
+    const palette = await screen.findByRole("navigation", { name: "Palette" });
+    await user.click(within(palette).getByRole("button", { name: /^Schedule/ }));
+    await user.click(within(palette).getByRole("button", { name: /^LLM/ }));
+    await user.click(screen.getByRole("button", { name: /^Save version 1/ }));
+
+    const list = await problemsList();
+    expect(within(list).queryByRole("button", { name: /^cron-1\.enabled/ })).toBeNull();
+    expect(within(list).queryByRole("button", { name: /^llm-1\.system/ })).toBeNull();
+    expect(within(list).getByRole("button", { name: /^llm-1\.prompt/ })).toBeTruthy();
+  });
+
   test("with live issues Save sends nothing and moves to the problems list", async () => {
     const fake = fakeEditor();
     renderEditor(fake, NEW);
