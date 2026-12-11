@@ -50,6 +50,8 @@ function targetOf(subject: string): Target | null {
       return { kind: "sources", key: ["sources"] };
     case LIVE.settings:
       return { kind: "settings", key: ["settings"] };
+    case LIVE.queue:
+      return { kind: "queue", key: ["queue"] };
     case LIVE.pipelines:
       return { kind: "pipelines", key: ["pipelines"] };
     default:
