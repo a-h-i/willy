@@ -11,7 +11,7 @@ services:
       - "${WILLY_DB_PORT:-55433}:5432"
     volumes:
       - willy-db-19:/var/lib/postgresql
-      - ./db/init:/docker-entrypoint-initdb.d:ro
+      - ./db/init:/docker-entrypoint-initdb.d:ro,z
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U willy -d willy"]
       interval: 2s
@@ -33,7 +33,7 @@ services:
       - "127.0.0.1:${WILLY_S3_ADMIN_PORT:-55435}:3903"
     volumes:
       - willy-storage:/var/lib/garage
-      - ./storage/garage.toml:/etc/garage.toml:ro
+      - ./storage/garage.toml:/etc/garage.toml:ro,z
     healthcheck:
       test: ["CMD", "/garage", "status"]
       interval: 2s
@@ -50,7 +50,7 @@ services:
       - "127.0.0.1:${WILLY_NATS_WS_PORT:-55437}:8080"
       - "127.0.0.1:${WILLY_NATS_MONITOR_PORT:-55438}:8222"
     volumes:
-      - ./nats/nats.conf:/etc/nats/nats.conf:ro
+      - ./nats/nats.conf:/etc/nats/nats.conf:ro,z
 
 volumes:
   willy-db-19:
