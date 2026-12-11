@@ -80,10 +80,10 @@ export const TimelineQuerySchema = z.object({
 export const RunStateViewSchema = z.enum(["queued", "waiting", "running", "done", "stopped"]);
 export type RunStateView = z.infer<typeof RunStateViewSchema>;
 
-/** One node of a run: its stored state, out ports, timings, error, evidence count, while its job waits for a worker or it is held for a person, why, and while held, the question it asks. */
+/** One node of a run: its stored state (`running` while a worker holds its job), out ports, timings, error, evidence count, while its job waits for a worker or it is held for a person, why, and while held, the question it asks. */
 export const RunNodeViewSchema = z.object({
   nodeId: z.string(),
-  state: z.enum(["pending", "queued", "held", "done", "skipped", "failed"]),
+  state: z.enum(["pending", "queued", "running", "held", "done", "skipped", "failed"]),
   ports: z.array(z.string()),
   error: z.string().nullable(),
   startedAt: z.iso.datetime().nullable(),
@@ -109,6 +109,8 @@ export const RunViewSchema = z.object({
   pipelineName: z.string(),
   version: z.number().int(),
   trigger: z.enum(["click", "cron", "subscribe"]),
+  /** The pipeline whose output started a subscribed run. */
+  startedBy: z.object({ pipelineId: z.uuid(), name: z.string() }).nullable(),
   entity: RunEntityViewSchema.nullable(),
   state: RunStateViewSchema,
   reason: z.string().nullable(),

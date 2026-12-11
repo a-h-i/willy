@@ -75,6 +75,17 @@ describe("the run row", () => {
     expect(screen.queryByText("no worker offers c")?.textContent).toBeUndefined();
   });
 
+  test("a subscribed run names the pipeline that started it", () => {
+    renderRow(
+      fakeRuns([]),
+      run({
+        trigger: "subscribe",
+        startedBy: { pipelineId: "9b2e1d63-4c9f-4e7b-8d22-6f3e5a7b9c03", name: "Enrich and facts" },
+      }),
+    );
+    expect(screen.getByText("started by Enrich and facts")).toBeTruthy();
+  });
+
   test("a stopped run shows its stop reason", () => {
     renderRow(fakeRuns([]), run({ state: "stopped", reason: "stopped by a person" }));
     expect(screen.getByText("stopped by a person")).toBeTruthy();

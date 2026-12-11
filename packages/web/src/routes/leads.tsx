@@ -233,15 +233,10 @@ export function LeadsScreen() {
 
   useSaveLookedAt(data?.asOf ?? null);
 
-  const search = useCallback((next: string) => {
-    setQ(next);
-    setInclude((now) => now.filter((v) => v !== "fitting"));
-  }, []);
+  const search = useCallback((next: string) => setQ(next), []);
   const toggle = (value: OlderInclude) =>
     setInclude((now) =>
-      now.includes(value)
-        ? now.filter((v) => v !== value && v !== "fitting")
-        : sorted([...now, value]),
+      now.includes(value) ? now.filter((v) => v !== value) : sorted([...now, value]),
     );
 
   const readyRows = flat(ready.data?.pages);
@@ -256,8 +251,12 @@ export function LeadsScreen() {
     !filtered &&
     loaded &&
     readyRows.length + contactedRows.length + talkRows.length + olderRows.length === 0;
-  const hiddenOffer =
-    q !== "" && (data?.hidden ?? 0) > 0 && include.length < INCLUDE_ORDER.length ? data?.hidden : 0;
+  const stillHidden =
+    (data?.hidden ?? 0) -
+    (include.includes("fitting") ? (data?.fitting ?? 0) : 0) -
+    (include.includes("disqualified") ? (data?.disqualified ?? 0) : 0);
+  const hiddenOffer = q !== "" && stillHidden > 0 ? stillHidden : 0;
+  const fittingOffer = !include.includes("fitting") && (data?.fitting ?? 0) > 0;
   const showHidden = hiddenOffer ? (
     <Button variant="pill" size="sm" onClick={() => setInclude(INCLUDE_ORDER)}>
       {`${hiddenOffer} more in hidden leads — show`}
@@ -430,6 +429,13 @@ export function LeadsScreen() {
                 >
                   Show disqualified
                 </Toggle>
+                <Toggle
+                  pressed={include.includes("fitting")}
+                  title="Adds new leads still being fitted to this list"
+                  onClick={() => toggle("fitting")}
+                >
+                  {`Being fitted (${data?.fitting ?? 0})`}
+                </Toggle>
               </div>
             </div>
             <div className="flex flex-col gap-1 rounded-lg bg-sunken p-2">
@@ -444,6 +450,13 @@ export function LeadsScreen() {
                         : "Nothing closed yet. Every order starts with a knock on the door."
                     }
                     hint={q ? undefined : "Won, lost and cold leads collect here."}
+                    action={
+                      !q && fittingOffer ? (
+                        <Button variant="pill" size="sm" onClick={() => toggle("fitting")}>
+                          {`${data?.fitting === 1 ? "1 lead is" : `${data?.fitting} leads are`} still being fitted — show`}
+                        </Button>
+                      ) : undefined
+                    }
                   />
                 </div>
               )}

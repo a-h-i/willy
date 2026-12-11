@@ -50,7 +50,7 @@ describe("offerSheets", () => {
       expect(leadRows[i]).toMatchObject({
         domain: card.domain,
         status: "ready",
-        ready_since: card.statusAt,
+        ready_since: card.readyAt,
         lead_link: `${ORIGIN}/leads/${card.companyId}`,
       });
     }
@@ -76,6 +76,25 @@ describe("offerSheets", () => {
     const strict = await build({ cutoff: 60 });
     expect(rowsOf(strict.sheets, "Leads").find((r) => r.lead_id === id)).toMatchObject({
       services: "Service audit (70)",
+    });
+  });
+
+  test("Leads gives ready_since as when the lead became ready, not its last status change", async () => {
+    await insertServices(db, ["audit"]);
+    const [company] = await db
+      .insert(companies)
+      .values({ domain: "since.example", name: "Since" })
+      .returning({ id: companies.id });
+    const id = company?.id as string;
+    await db
+      .insert(leads)
+      .values({ companyId: id, status: "new", statusAt: new Date("2026-01-01T00:00:00Z") });
+    const scoredAt = new Date("2026-02-03T04:05:06Z");
+    await score(db, setup.user.id, id, { audit: 80 }, scoredAt);
+    const { sheets } = await build();
+
+    expect(rowsOf(sheets, "Leads").find((r) => r.lead_id === id)).toMatchObject({
+      ready_since: scoredAt.toISOString(),
     });
   });
 

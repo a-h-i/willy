@@ -200,7 +200,7 @@ export function RunRow({ run, show }: { run: RunView; show: "pipeline" | "compan
         }
         facts={[
           ...(show === "company" ? [`${pipelineLabel}`] : []),
-          STARTED_BY[run.trigger],
+          run.startedBy ? `started by ${run.startedBy.name}` : STARTED_BY[run.trigger],
           ...(why ? [why] : []),
           ...(question ? [question] : []),
           relativeTime(run.createdAt, Date.now()),

@@ -27,7 +27,8 @@ export const ManualPipelineRefusalSchema = z.object({
 export const ManualBatchEntrySchema = z.object({
   input: z.string(),
   domain: z.string().nullable(),
-  outcome: z.enum(["added", ...ManualRefusalCodeSchema.options, "invalid"]),
+  /** `addable` only in a dry run: the domain would be added. */
+  outcome: z.enum(["added", "addable", ...ManualRefusalCodeSchema.options, "invalid"]),
   message: z.string().nullable(),
   companyId: z.uuid().nullable(),
 });

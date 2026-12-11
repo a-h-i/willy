@@ -39,8 +39,9 @@ export const ManualBatchItemSchema = z.union([
 ]);
 export type ManualBatchItem = z.infer<typeof ManualBatchItemSchema>;
 
-/** A batch of typed domains or URLs to add at once, as entered, some with names. */
+/** A batch of typed domains or URLs to add at once, as entered, some with names; with `dryRun` it only reports what each would come to. */
 export const AddManualBatchSchema = z.object({
+  dryRun: z.boolean().optional(),
   entries: z
     .array(ManualBatchItemSchema)
     .min(1, "Enter at least one domain.")

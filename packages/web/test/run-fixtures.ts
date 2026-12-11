@@ -25,6 +25,7 @@ export const run = (over: Partial<RunView> = {}): RunView => ({
   pipelineName: "Find fits",
   version: 3,
   trigger: "click",
+  startedBy: null,
   entity: { type: "company", id: COMPANY_ID, name: "Acme Robotics" },
   state: "running",
   reason: null,

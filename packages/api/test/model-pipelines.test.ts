@@ -15,7 +15,8 @@ import { testApp, workerApi } from "./helpers";
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 type Answer = ReturnType<typeof findingResult>;
 
-const READER = "llm:ollama:qwen3:32b";
+const READER = "llm:ollama:qwen3:14b";
+const LARGE_READER = "llm:ollama:qwen3:32b";
 const SEARCHER = "llm:anthropic:claude-sonnet-5-5:search";
 const TOOLS = [
   "enrich.dns",
@@ -326,6 +327,20 @@ describe("model pipelines", () => {
     expect(
       contacts.contacts.map((c) => [c.name, c.urls.map((u) => u.sources.map((s) => s.label))]),
     ).toEqual([["Ada Lovelace", [["leader fact"]]]]);
+  });
+
+  test("a worker offering only qwen3:14b, or only qwen3:32b, runs the readers and the fits", async () => {
+    const tools = TOOLS.map((t) => `tool:${t}`);
+    for (const [domain, model] of [
+      ["small.example", READER],
+      ["large.example", LARGE_READER],
+    ] as const) {
+      await addCompany(domain);
+      const done = await drain(answers(), [...tools, model]);
+      const ran = done.filter((j) => j.call.kind === "llm").map((j) => j.nodeId);
+      expect(ran).toContain("read_pages");
+      expect(ran.some((id) => id.startsWith("fit-"))).toBe(true);
+    }
   });
 
   test("a company without search results or readable pages gets no reader job", async () => {

@@ -32,7 +32,7 @@ export interface SaveIssue {
 
 const latest = sql<number>`max(${pipelineVersions.version})`;
 
-/** Every pipeline with its latest version, its seed slug and its runs in flight and waiting, newest save first. */
+/** Every pipeline with its latest version, its seed slug and its runs in flight and waiting, by name. */
 export async function listPipelines(db: Db, now: Date): Promise<PipelineListItem[]> {
   const rows = await db
     .select({
@@ -44,7 +44,7 @@ export async function listPipelines(db: Db, now: Date): Promise<PipelineListItem
     .from(pipelines)
     .innerJoin(pipelineVersions, eq(pipelineVersions.pipelineId, pipelines.id))
     .groupBy(pipelines.id)
-    .orderBy(desc(pipelines.updatedAt), pipelines.id);
+    .orderBy(sql`lower(${pipelines.name})`, pipelines.name, pipelines.id);
   const running = await db
     .select({
       pipelineId: runs.pipelineId,
