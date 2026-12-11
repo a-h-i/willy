@@ -67,6 +67,9 @@ export type ProtocolRejection = (typeof ProtocolRejection)[keyof typeof Protocol
 export const RefreshPublish = { Sent: "sent", Dropped: "dropped" } as const;
 export type RefreshPublish = (typeof RefreshPublish)[keyof typeof RefreshPublish];
 
+export const BroadcastPublish = { Sent: "sent", Dropped: "dropped" } as const;
+export type BroadcastPublish = (typeof BroadcastPublish)[keyof typeof BroadcastPublish];
+
 const GAUGED_STATUSES = ["queued", "leased"] as const satisfies readonly JobStatus[];
 
 const registry = new Registry();
@@ -116,6 +119,13 @@ const issuesRecorded = new Counter({
 const refreshRequests = new Counter({
   name: "willy_live_refresh_requests_total",
   help: "Refresh requests sent to NATS or dropped",
+  labelNames: ["result"],
+  registers: [registry],
+});
+
+const broadcasts = new Counter({
+  name: "willy_broadcasts_total",
+  help: "Broadcasts sent to NATS or dropped",
   labelNames: ["result"],
   registers: [registry],
 });
@@ -195,6 +205,10 @@ export function recordObjectDeletes(outcome: ObjectDeleteOutcome, count: number)
 
 export function recordRefreshPublish(result: RefreshPublish, count: number): void {
   if (count > 0) refreshRequests.inc({ result }, count);
+}
+
+export function recordBroadcastPublish(result: BroadcastPublish, count: number): void {
+  if (count > 0) broadcasts.inc({ result }, count);
 }
 
 export function recordWorkerSessionsEnded(reason: WorkerSessionEnd, count: number): void {

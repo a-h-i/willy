@@ -145,7 +145,7 @@ An upload URL lets whoever holds it write an object of any size and type at that
 
 ## NATS
 
-NATS pushes live updates to the dashboard. `bun run nats:up` starts the local server (in Docker, memory only) the same way `storage:up` starts the object store. Start it only that way, never with a bare `docker compose up`; stop it with `docker compose --profile nats stop`. The command:
+NATS pushes live updates to the dashboard and carries [broadcasts](#broadcast-consumers) to outside consumers. `bun run nats:up` starts the local server (in Docker, memory only) the same way `storage:up` starts the object store. Start it only that way, never with a bare `docker compose up`; stop it with `docker compose --profile nats stop`. The command:
 
 - generates the operator and account keys in `nats/keys/` (gitignored, mode 0600) and writes `nats/nats.conf`;
 - adds `WILLY_NATS_URL`, `WILLY_NATS_WS_URL`, `WILLY_NATS_SIGNING_SEED` and `WILLY_NATS_ACCOUNT` to `.env.local`;
@@ -169,7 +169,24 @@ NATS pushes live updates to the dashboard. `bun run nats:up` starts the local se
 
 ### Rotating keys
 
-Run `bun run nats:up --force`, then restart the API and the background worker so they sign with the new key. NATS restarts, every open tab loses its connection, asks for a new token and reconnects.
+Run `bun run nats:up --force`, then restart the API and the background worker so they sign with the new key. NATS restarts, every open tab loses its connection, asks for a new token and reconnects. Every consumer's creds stop working; mint new ones.
+
+### Broadcast consumers
+
+A pipeline's [`broadcast` nodes](pipeline.md#broadcast-nodes) publish on `broadcast.<subject>`. A program outside willy hears them with a creds file, minted on the machine that runs the API (in the compose stack, `docker compose exec -T api bun run nats:consumer-creds -- --name crm-sync --days 365 > consumer.creds`, without a terminal so the seed is not echoed):
+
+```sh
+bun run nats:consumer-creds -- --name crm-sync --days 365 > consumer.creds
+```
+
+- The creds let their holder open up to 100 subscriptions to `broadcast.>` and publish nothing, over a standard or a WebSocket connection. `--days` (1 to 3650, 365 when left out) sets when they expire. `--name` (1 to 40 of `a-z`, `0-9`, `_`, `-`) names the NATS user `willy-consumer-<name>` (`willy-consumer` when left out); any other argument is refused.
+- The command writes only the creds file to stdout, and to stderr the user's name, public key and expiry: the name and key are how a consumer shows in NATS's connection reports. Note them beside the file.
+- They cannot be revoked one by one: they stop working when they expire, or when you [rotate the keys](#rotating-keys), which ends every consumer's creds at once.
+- Every consumer hears every broadcast, and a payload may carry lead data (names, domains, findings). Keep the file as secret as a password.
+- On the machine that runs NATS from `bun run nats:up`, connect to the client port (`WILLY_NATS_URL`). From elsewhere, and with the compose stack, which publishes no NATS port, connect over the WebSocket at `/nats` behind the dashboard's address (`wss://<host>/nats`, as in `WILLY_NATS_WS_URL`). A client that sends an `Origin` header must send `WILLY_WEB_ORIGIN`.
+- A consumer that is not connected misses what is published meanwhile; nothing is kept for it.
+
+For example, with the `nats` CLI: `nats sub --creds consumer.creds --server wss://<host>/nats 'broadcast.>'`.
 
 ### Serving over https
 
@@ -224,6 +241,7 @@ Then:
 | `willy_entries_total` (created or deleted), `willy_attachments` (by state), `willy_attachment_objects_deleted_total` (deleted or failed) | Entries and attachments                                        |
 | `willy_worker_sessions`, `willy_worker_sessions_ended_total` (by reason), `willy_worker_protocol_rejections_total` (by reason)           | Live worker sessions, how they ended, rejected worker requests |
 | `willy_live_refresh_requests_total` (by result)                                                                                          | Refresh requests sent to NATS or dropped                       |
+| `willy_broadcasts_total` (by result)                                                                                                     | Broadcasts sent to NATS or dropped                             |
 
 ## Worker tools
 

@@ -10,7 +10,7 @@ import { enqueue, onJobFailed } from "../src/jobs/queue";
 import { tick } from "../src/scheduler";
 import { createWorkerToken } from "../src/workers/tokens";
 import { edge, findingResult, insertCompany, insertPipeline, stepNode } from "./engine-fixtures";
-import { testApp, testDb, workerApi } from "./helpers";
+import { captureRefresh, testApp, testDb, workerApi } from "./helpers";
 
 onJobFailed("ping", async (tx, job) => {
   if ((job.payload as { message?: string }).message === "explode")
@@ -292,6 +292,37 @@ describe("step failures", () => {
       .where(eq(issues.kind, "apply:step"));
     expect(recorded).toHaveLength(1);
     expect(recorded[0]?.lastMessage).toContain("node write refused");
+  });
+
+  test("a step's failure whose handler throws still refreshes the pipelines page", async () => {
+    await startOn({ nodes: [stepNode("a", "alpha")], edges: [] });
+    await db.execute(sql`
+      CREATE FUNCTION refuse_explode_run() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.state = 'stopped' THEN RAISE EXCEPTION 'run write refused'; END IF;
+        RETURN NEW;
+      END $$`);
+    await db.execute(sql`
+      CREATE TRIGGER refuse_explode_run BEFORE UPDATE ON runs
+      FOR EACH ROW EXECUTE FUNCTION refuse_explode_run()`);
+    const refresh = captureRefresh();
+    try {
+      const api = worker("tool:alpha");
+      const a = await claimNode(api, "a");
+      refresh.messages.length = 0;
+      expect((await api.fail(a.id, a.leaseToken, "explode", undefined, true)).status).toBe(204);
+    } finally {
+      refresh.restore();
+      await db.execute(sql`DROP TRIGGER refuse_explode_run ON runs`);
+      await db.execute(sql`DROP FUNCTION refuse_explode_run()`);
+    }
+
+    const recorded = await db
+      .select({ lastMessage: issues.lastMessage })
+      .from(issues)
+      .where(eq(issues.kind, "apply:step"));
+    expect(recorded[0]?.lastMessage).toContain("run write refused");
+    expect(refresh.messages.map((m) => m.subject)).toContain("refresh.pipelines");
   });
 
   test("a failure the engine cannot apply cancels the run's other queued job", async () => {

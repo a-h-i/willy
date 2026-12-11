@@ -21,7 +21,8 @@
     "storage:up": "bun scripts/storage.ts",
     "nats:up": "bun scripts/nats.ts",
     "user:password": "bun packages/api/src/cli/user-password.ts",
-    "companies:export": "bun packages/api/src/cli/companies-export.ts"
+    "companies:export": "bun packages/api/src/cli/companies-export.ts",
+    "nats:consumer-creds": "bun packages/api/src/cli/nats-consumer-creds.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",

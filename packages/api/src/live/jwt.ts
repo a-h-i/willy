@@ -1,17 +1,19 @@
-import { encodeUser, type User } from "@nats-io/jwt";
+import { encodeUser, fmtCreds, type User } from "@nats-io/jwt";
 import { createUser } from "@nats-io/nkeys";
 
 const BROWSER_JWT_SECONDS = 86_400;
+const DAY_SECONDS = 86_400;
 
 export type ServiceRole = "publisher" | "background";
 
 const BROWSER_MAX_SUBSCRIPTIONS = 100;
+const CONSUMER_MAX_SUBSCRIPTIONS = 100;
 const UNLIMITED = { subs: -1, data: -1, payload: -1 };
 
 const SERVICE_PERMISSIONS: Record<ServiceRole, Partial<User>> = {
   publisher: {
     ...UNLIMITED,
-    pub: { allow: ["refresh.>", "willy.resync"] },
+    pub: { allow: ["refresh.>", "willy.resync", "broadcast.>"] },
     sub: { deny: [">"] },
   },
   background: {
@@ -70,4 +72,43 @@ export async function mintServiceCreds(
     signer: signingSeed,
   });
   return { jwt, seed: user.getSeed() };
+}
+
+/** A minted consumer: its creds file, user name, public key and expiry. */
+export interface ConsumerCreds {
+  creds: string;
+  name: string;
+  publicKey: string;
+  expiresAt: Date;
+}
+
+/** Creds for an outside consumer named `willy-consumer[-name]`: up to 100 subscriptions to `broadcast.>`, publish nothing, over standard or WebSocket connections, expiring `days` after `now`. */
+export async function mintConsumerCreds(
+  signingSeed: string,
+  account: string,
+  opts: { days: number; name?: string; now: Date },
+): Promise<ConsumerCreds> {
+  const user = createUser();
+  const exp = Math.floor(opts.now.getTime() / 1000) + opts.days * DAY_SECONDS;
+  const name = opts.name ? `willy-consumer-${opts.name}` : "willy-consumer";
+  const jwt = await encodeUser(
+    name,
+    user,
+    account,
+    {
+      subs: CONSUMER_MAX_SUBSCRIPTIONS,
+      data: -1,
+      payload: -1,
+      sub: { allow: ["broadcast.>"] },
+      pub: { deny: [">"] },
+      allowed_connection_types: ["STANDARD", "WEBSOCKET"],
+    },
+    { signer: signingSeed, exp },
+  );
+  return {
+    creds: new TextDecoder().decode(fmtCreds(jwt, user)),
+    name,
+    publicKey: user.getPublicKey(),
+    expiresAt: new Date(exp * 1000),
+  };
 }
