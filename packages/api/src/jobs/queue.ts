@@ -215,9 +215,10 @@ async function handleFailures(
   });
 }
 
-/** Records that jobs changed: the workers page shows what each worker holds. */
+/** Records that jobs changed: the workers page shows what each worker holds, the queue what waits. */
 function touchJobs(db: DbOrTx): void {
   touch(db, { kind: "workers" });
+  touch(db, { kind: "queue" });
 }
 
 /** The ended attempts of rows returned with `endedAttempt`, their failure handlers run and their jobs' topics touched. */
@@ -370,6 +371,7 @@ export async function claimLeases(
     })
     .where(and(inArray(jobs.id, db.select({ id: due.id }).from(due)), eq(jobs.status, "queued")))
     .returning();
+  if (rows.length > 0) touch(db, { kind: "queue" });
   if (rows.some((row) => row.type === "step")) touch(db, { kind: "pipelines" });
   rows.sort(
     (a, b) =>

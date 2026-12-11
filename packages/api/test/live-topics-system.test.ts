@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { DEFAULT_FILTERS } from "@willy/shared";
+import { DEFAULT_FILTERS, LIVE_SCHEMAS, liveEnvelope } from "@willy/shared";
 import { silentLogger } from "@willy/shared/log";
 import type { Db } from "../src/db/client";
 import { companies, companySources, services } from "../src/db/schema";
@@ -15,6 +15,7 @@ import {
   reapExpired,
   release,
 } from "../src/jobs/queue";
+import { buildPayload } from "../src/live/background/builds";
 import { createProfile, deleteProfile, editProfile } from "../src/offer/profiles";
 import { setWhoWeAre } from "../src/offer/who-we-are";
 import {
@@ -79,15 +80,15 @@ const LIST_CONFIG = {
   columns: { name: "Company", domain: "Domain" },
   extraColumns: [],
 };
-const JOB_TOPICS = ["refresh.workers"];
+const JOB_TOPICS = ["refresh.queue", "refresh.workers"];
 
 describe("jobs", () => {
-  test("enqueueing publishes workers", async () => {
+  test("enqueueing publishes workers and queue", async () => {
     await enqueue(db, "ping", { message: "hi" }, at());
     expect(subjects()).toEqual(JOB_TOPICS);
   });
 
-  test("completing a job publishes workers", async () => {
+  test("completing a job publishes workers and queue", async () => {
     const job = await leased();
     expect(
       await complete(
@@ -102,19 +103,19 @@ describe("jobs", () => {
     expect(subjects()).toEqual(JOB_TOPICS);
   });
 
-  test("failing a job publishes workers", async () => {
+  test("failing a job publishes workers and queue", async () => {
     const job = await leased();
     await fail(db, job.id, job.leaseToken, "boom", at());
     expect(subjects()).toEqual(JOB_TOPICS);
   });
 
-  test("releasing a job publishes workers", async () => {
+  test("releasing a job publishes workers and queue", async () => {
     const job = await leased();
     await release(db, job.id, job.leaseToken, "prompt_changed_in_lease", at());
     expect(subjects()).toEqual(JOB_TOPICS);
   });
 
-  test("reaping an expired lease publishes workers", async () => {
+  test("reaping an expired lease publishes workers and queue", async () => {
     await leased();
     t = new Date(t.getTime() + 3600_000);
     await reapExpired(db, at());
@@ -129,42 +130,59 @@ describe("jobs", () => {
     expect(subjects()).toEqual([]);
   });
 
-  test("a claim and a lease extension publish nothing", async () => {
+  test("a claim that leased publishes queue only, and a lease extension publishes nothing", async () => {
     await enqueue(db, "ping", { message: "hi" }, at());
     refresh.messages.length = 0;
     const session = await sessionFor(db, workerId, ["job:ping"], at());
     refresh.messages.length = 0;
     await claimLeases(db, session, ["job:ping"], [], 1, 60, at());
+    expect(subjects()).toEqual(["refresh.queue"]);
+    refresh.messages.length = 0;
     await extendLeases(db, session.id, 60, t);
     expect(subjects()).toEqual([]);
+  });
+
+  test("a claim that leased nothing publishes nothing", async () => {
+    const session = await sessionFor(db, workerId, ["job:ping"], at());
+    refresh.messages.length = 0;
+    await claimLeases(db, session, ["job:ping"], [], 1, 60, at());
+    expect(subjects()).toEqual([]);
+  });
+
+  test("the queue payload parses under its schema", async () => {
+    await enqueue(db, "ping", { message: "hi" }, at());
+    const [built] = await buildPayload(db, { subject: "queue", itemIds: [] }, { now: () => t });
+    const envelope = liveEnvelope(LIVE_SCHEMAS.queue).parse(JSON.parse(built?.body as string));
+    expect(built?.subject).toBe("willy.queue");
+    expect(envelope.data?.groups).toHaveLength(1);
   });
 });
 
 describe("workers", () => {
-  test("opening and closing a session publish workers and pipelines, a heartbeat workers only", async () => {
+  test("opening and closing a session publish workers, pipelines and queue, a heartbeat workers only", async () => {
     const session = await sessionFor(db, workerId, ["job:ping"], at());
-    expect(subjects()).toEqual(["refresh.pipelines", "refresh.workers"]);
+    expect(subjects()).toEqual(["refresh.pipelines", "refresh.queue", "refresh.workers"]);
     refresh.messages.length = 0;
     const live = { ...session, workerId, instance: "i", capabilities: [] };
     await beatSession(db, live, { now: t, leaseSeconds: 60 });
     expect(subjects()).toEqual(["refresh.workers"]);
     refresh.messages.length = 0;
     await closeSession(db, workerId, session.id, t);
-    expect(subjects()).toEqual(["refresh.pipelines", "refresh.workers"]);
+    expect(subjects()).toEqual(["refresh.pipelines", "refresh.queue", "refresh.workers"]);
   });
 
-  test("creating a token publishes workers; revoking it and expiring sessions also publish pipelines", async () => {
+  test("creating a token publishes workers; revoking it and expiring sessions also publish pipelines and queue", async () => {
     refresh.messages.length = 0;
     await createWorkerToken(db, "w2");
     expect(subjects()).toEqual(["refresh.workers"]);
     await sessionFor(db, workerId, ["job:ping"], at());
     refresh.messages.length = 0;
     await revokeWorker(db, workerId, t);
-    expect(subjects()).toEqual(["refresh.pipelines", "refresh.workers"]);
+    expect(subjects()).toEqual(["refresh.pipelines", "refresh.queue", "refresh.workers"]);
     await sessionFor(db, (await createWorkerToken(db, "w3")).id, ["job:ping"], at());
     refresh.messages.length = 0;
     await db.transaction((tx) => sweepWorkerSessions(tx, new Date(t.getTime() + 3 * 86_400_000)));
-    expect(subjects()).toEqual(["refresh.pipelines", "refresh.workers"]);
+    expect(subjects()).toEqual(["refresh.pipelines", "refresh.queue", "refresh.workers"]);
   });
 
   test("sweeping only sessions ended long ago publishes workers", async () => {

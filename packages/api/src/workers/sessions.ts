@@ -34,10 +34,11 @@ const isUuid = (id: string) => z.uuid().safeParse(id).success;
 
 const at = (now: Date) => sql`${now.toISOString()}::timestamptz`;
 
-/** Records a change of the live session set, which the workers list and every waiting step's reason read. */
+/** Records a change of the live session set, which the workers list, the queue's offers and every waiting step's reason read. */
 function touchSessionSet(db: DbOrTx): void {
   touch(db, { kind: "workers" });
   touch(db, { kind: "pipelines" });
+  touch(db, { kind: "queue" });
 }
 
 /** Opens a session for a token that is not revoked, waiting for a revoke in flight. */
