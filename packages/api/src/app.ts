@@ -24,6 +24,7 @@ import { type AppEnv, newRouter, type SessionEnv } from "./http";
 import { insightRoutes } from "./insights/routes";
 import { errorMessage, type IssueRecorder, noIssues } from "./issues/record";
 import { issueRoutes } from "./issues/routes";
+import { queueRoutes } from "./jobs/queue-routes";
 import { jobRoutes } from "./jobs/routes";
 import { leadRoutes } from "./leads/routes";
 import { AS_OF_HEADER } from "./live/as-of";
@@ -173,6 +174,7 @@ export function createApp({
     )
     .route("/", userRoutes(db, now, { passwordCost, passwords, throttle, secure }))
     .route("/", workerRoutes(db, now))
+    .route("/", queueRoutes(db, now))
     .route("/", robotsRoutes(db, now))
     .route("/", sessionRoutes(db, now, { leaseSeconds, heartbeatSeconds, issues }))
     .route("/", serviceRoutes(db, now))

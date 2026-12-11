@@ -47,14 +47,14 @@ describe("shell", () => {
     expect(system.getAttribute("aria-current")).toBeNull();
   });
 
-  test("the rail's links are Leads, Offer, System, Insights, Settings in that order", async () => {
+  test("the rail's links are Leads, Pipelines, Offer, System, Insights, Settings in that order", async () => {
     renderAt("/");
     const rail = await screen.findByRole("navigation", { name: "Main" });
     const names = within(rail)
       .getAllByRole("link")
       .map((link) => link.getAttribute("aria-label"))
       .filter((name) => name !== "willy home" && !name?.startsWith("Signed in"));
-    expect(names).toEqual(["Leads", "Offer", "System", "Insights", "Settings"]);
+    expect(names).toEqual(["Leads", "Pipelines", "Offer", "System", "Insights", "Settings"]);
   });
 
   test("on the Offer page only Offer is the current page", async () => {
@@ -101,6 +101,7 @@ describe("shell", () => {
     expect(labels).toEqual([
       "willy home",
       "Leads",
+      "Pipelines",
       "Offer",
       "System",
       "Insights",

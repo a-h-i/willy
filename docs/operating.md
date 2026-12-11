@@ -68,6 +68,7 @@ The worker reads these environment variables. Run it from the same version as th
 - A session lives about two minutes past its last heartbeat. A clean stop gives running jobs 30 seconds to finish, releases the rest back to the queue without using an attempt, and closes the session; if a process dies, its jobs return to the queue with an attempt used.
 - System lists only live sessions. Revoking a token ends its sessions at once.
 - A worker lists its providers' models when it starts and again every minute. When the models it offers change, it stops claiming, lets running jobs finish and report, closes the session and opens a new one with the new models. A provider it cannot reach keeps the models it had for up to three listings in a row; after that its models are no longer offered until it answers again.
+- A step reads `waiting` only when no live session declares what it needs. A worker that pauses a tool or a model after a quota or rate-limit answer still declares it, so a step that needs it reads `queued`, as offered, until the pause ends, though no worker takes it meanwhile.
 
 ### Scheduler
 
@@ -231,7 +232,7 @@ Then:
 - `httpx`, `dnsx` and `subfinder` (ProjectDiscovery);
 - `uv`, for `tools/trafilatura`, a small Python project behind the `willy-trafilatura` launcher in `tools/bin` (on `PATH` through mise).
 
-The worker offers the source tools (see [Source pipelines](pipeline.md#source-pipelines)), which need none of them, and the enrichment tools (see [Default pipelines](pipeline.md#enrichment-pipelines)). A tool whose need is missing is left out of what the worker offers, and a step that calls it stays queued, its node `waiting` with the capability named, until a worker offers it. At start the worker logs one warning naming each tool it left out and what that tool needs:
+The worker offers the source tools (see [Source pipelines](pipeline.md#source-pipelines)), which need none of them, and the enrichment tools (see [Default pipelines](pipeline.md#enrichment-pipelines)). A tool whose need is missing is left out of what the worker offers, and a step that calls it stays queued, its node `waiting` with the capability named, until a worker offers it; the Queue on System and the pipeline's counts show it. At start the worker logs one warning naming each tool it left out and what that tool needs:
 
 | Tool                                                                        | Needs                                                  |
 | --------------------------------------------------------------------------- | ------------------------------------------------------ |
