@@ -231,7 +231,7 @@ Then:
 - `httpx`, `dnsx` and `subfinder` (ProjectDiscovery);
 - `uv`, for `tools/trafilatura`, a small Python project behind the `willy-trafilatura` launcher in `tools/bin` (on `PATH` through mise).
 
-The worker offers the source tools (see [Source pipelines](pipeline.md#source-pipelines)), which need none of them, and the enrichment tools (see [Default pipelines](pipeline.md#enrichment-pipelines)). A tool whose need is missing is left out of what the worker offers, and a step that calls it stays queued, its node `waiting` with the capability named, until a worker offers it. At start the worker logs one warning naming each tool it left out and what that tool needs:
+The worker offers the source tools (see [Source pipelines](pipeline.md#source-pipelines)), which need none of them, and the enrichment tools (see [Default pipelines](pipeline.md#enrichment-pipelines)). A tool whose need is missing is left out of what the worker offers, and a step that calls it stays queued, its node `waiting` with the capability named, until a worker offers it; the Queue on System and the pipeline's counts show it. At start the worker logs one warning naming each tool it left out and what that tool needs:
 
 | Tool                                                                        | Needs                                                  |
 | --------------------------------------------------------------------------- | ------------------------------------------------------ |

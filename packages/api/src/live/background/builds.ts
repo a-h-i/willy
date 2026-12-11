@@ -3,6 +3,7 @@ import { type Logger, silentLogger } from "@willy/shared/log";
 import type { Db } from "../../db/client";
 import { logItemsByIds } from "../../entries/read";
 import { listIssues } from "../../issues/routes";
+import { queueView } from "../../jobs/queue-view";
 import { LeadNotFoundError } from "../../leads/errors";
 import { leadCards } from "../../leads/lists";
 import { getLead } from "../../leads/read";
@@ -41,6 +42,11 @@ const SYSTEM: Record<string, Target> = {
     kind: "workers",
     subject: LIVE.workers,
     read: async (db, now) => ({ data: await listWorkers(db, now) }),
+  },
+  queue: {
+    kind: "queue",
+    subject: LIVE.queue,
+    read: async (db, now) => ({ data: await queueView(db, now) }),
   },
   "issues.open": issuesOf("open"),
   "issues.resolved": issuesOf("resolved"),
