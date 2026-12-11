@@ -713,6 +713,13 @@ describe("anthropic search", () => {
     expect((await search(provider)).sources).toEqual([]);
   });
 
+  test("a search cut at max_tokens throws LlmOutputError", async () => {
+    const { provider } = setup(() => message([text("half a")], { stop_reason: "max_tokens" }));
+    const err = await fails(search(provider));
+    expect(err).toBeInstanceOf(LlmOutputError);
+    expect(err.message).toContain("max_tokens");
+  });
+
   test("a refusal throws LlmOutputError and a 429 throws QuotaExhausted", async () => {
     const refused = setup(() => message([], { stop_reason: "refusal" }));
     expect(await fails(search(refused.provider))).toBeInstanceOf(LlmOutputError);

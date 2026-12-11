@@ -249,18 +249,22 @@ The worker offers the source tools (see [Source pipelines](pipeline.md#source-pi
 
 For the products it detects, the worker calls `https://endoflife.date/api/v1/products/{product}` and caches each answer for 24 hours; a 429 pauses all such requests until its `Retry-After`. The data is MIT-licensed and credited to endoflife.date.
 
+## Model steps and web search
+
+A worker offers a connector for each model it can run, and a `:search` connector (`llm:<provider>:<model>:search`) for the models of a provider that can search the web: Anthropic and DeepSeek. A step on a `:search` connector makes two requests: the model searches the web for the step's prompt, then answers the step's output schema from what it found and the numbered pages it found it on. A search that finds no page fails the attempt, and a finding whose URL is not one of those pages fails it too; URLs compare without scheme, leading `www.`, fragment and trailing slash. A finding map entry with `fromPrompt` replaces that check: the worker drops each item whose URL, or whose quote when the entry maps one, is not in the text the model was given (the prompt, or on a `:search` connector the search's text and its sources' URLs, titles and quotes; the URL must appear there whole, not as the start of a longer one, and a quote ignores whitespace, case, and typographic quotes and dashes), and the other items and entries still land. The seeded model pipelines name their models in the pipeline's `llm` nodes (see [Model pipelines](pipeline.md#model-pipelines)), so a worker that offers none of them leaves those runs `waiting`; edit the node to name the models you run. The provider sections below say how a worker offers its models.
+
 ## Ollama
 
-The model jobs (fits, facts, research and traits) are being rebuilt with the pipeline. A worker offers models for model steps, and a `:search` connector (`llm:<provider>:<model>:search`) for the models of a provider that can search the web: Anthropic and DeepSeek. A step on a `:search` connector makes two requests: the model searches the web for the step's prompt, then answers the step's output schema from what it found and the numbered pages it found it on. A search that finds no page fails the attempt, and a finding whose URL is not one of those pages fails it too; URLs compare without scheme, leading `www.`, fragment and trailing slash. A finding map entry with `fromPrompt` replaces that check: the worker drops each item whose URL, or whose quote when the entry maps one, is not in the text the model was given (the prompt, or on a `:search` connector the search's text and its sources' URLs, titles and quotes; the URL must appear there whole, not as the start of a longer one, and a quote ignores whitespace, case, and typographic quotes and dashes), and the other items and entries still land. This section and the provider sections below say how a worker offers them. The seeded model pipelines name their models in the pipeline's `llm` nodes (see [Model pipelines](pipeline.md#model-pipelines)), so a worker that offers none of them leaves those runs `waiting`; edit the node to name the models you run.
+The model jobs (fits, facts, research and traits) are being rebuilt with the pipeline. A worker offers models for model steps; Ollama's are local ([Model steps and web search](#model-steps-and-web-search) covers the steps).
 
-- The worker finds it at `WILLY_OLLAMA_URL` (default `http://127.0.0.1:11434`) and offers `llm:ollama:<model>` for every installed model that can generate text; embedding-only models are left out.
+- The worker finds it at `WILLY_OLLAMA_URL` (default `http://127.0.0.1:11434`) and offers `llm:ollama:<model>` for every installed model that can generate text; embedding-only models are left out. A model whose details Ollama does not return within 2 seconds is offered.
 - It lists the models every minute: a pulled model (`ollama pull qwen3:32b`) is offered within a minute, a removed one stops being offered ([Worker sessions](#worker-sessions)).
 - A worker runs at most `WILLY_WORKER_LOCAL_LLM_MAX_PARALLEL` jobs on Ollama at once (default 1); other jobs keep running.
 - Requests use a 32768-token context and `keep_alive` 30m, so the model stays loaded between calls.
 
 ## DeepSeek
 
-With `WILLY_DEEPSEEK_API_TOKEN` the worker lists DeepSeek's models every minute and offers `llm:deepseek:<model>` for each, and `llm:deepseek:deepseek-flash:search` for the model that searches with `deepseek_web_search`.
+With `WILLY_DEEPSEEK_API_TOKEN` the worker lists DeepSeek's models every minute and offers `llm:deepseek:<model>` for each, and `llm:deepseek:deepseek-flash:search` for the model that searches with `deepseek_web_search` ([web search](#model-steps-and-web-search)).
 
 - Answers use JSON mode. A blank answer that stopped normally is asked for once more before the call fails.
 - A 429, 502-504 or a timeout, or the `WILLY_DEEPSEEK_RPM`/`RPD` limit, stops offering DeepSeek's models until it resets (`llm:deepseek`); web search keeps its own limits. A 402 means the balance ran out: the models stay unoffered until the account is topped up, and the job's last error shows DeepSeek's message. A rejected key files a worker Issue.
@@ -289,7 +293,7 @@ With `WILLY_ANTHROPIC_API_TOKEN` the worker lists Anthropic's models every minut
 - Other answers, such as any other 400 or a 413, fail the job with Anthropic's message, without the key and cut to 200 characters.
 - RPM and RPD count per worker process: two workers on one key each get the full limit, and a restart resets the count.
 - The worker passes the key itself and ignores `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL` and `ANTHROPIC_LOG`. The SDK still adds the headers in `ANTHROPIC_CUSTOM_HEADERS` to every request, after the key, so an `Authorization` or `x-api-key` line there replaces or adds to it: leave `ANTHROPIC_CUSTOM_HEADERS` unset in the worker's environment. A worker with the Anthropic key logs a warning at start when it is set.
-- A listed `claude-opus-5-5` or `claude-sonnet-5-5` also gets `llm:anthropic:<model>:search`, which searches with Anthropic's `web_search` tool (up to 8 searches, a paused turn resumed up to 3 times in the same container; a turn still paused after that fails the attempt). The pages the model cites, then the other pages its searches returned, are the sources of the step.
+- A listed `claude-opus-5-5` or `claude-sonnet-5-5` also gets `llm:anthropic:<model>:search`, which searches with Anthropic's `web_search` tool ([web search](#model-steps-and-web-search); up to 8 searches, a paused turn resumed up to 3 times in the same container; a turn still paused after that, or an answer cut at `max_tokens`, fails the attempt). The pages the model cites, then the other pages its searches returned, are the sources of the step.
 
 ## Gemini
 

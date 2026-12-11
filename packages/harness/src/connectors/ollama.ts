@@ -9,12 +9,15 @@ import {
 export const DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434";
 
 const NUM_CTX = 32_768;
+const SHOW_TIMEOUT_MS = 2000;
 
 export interface OllamaConfig {
   baseUrl?: string;
   fetch?: typeof fetch;
   keepAlive?: string;
   timeoutMs?: number;
+  /** How long one model's `/api/show` may take before the model is offered without it. */
+  showTimeoutMs?: number;
 }
 
 const TagsSchema = z.object({ models: z.array(z.object({ name: z.string() })) });
@@ -34,7 +37,7 @@ export const ollamaConnector =
       throw new Error(`ollama ${path} returned ${res.status}: ${await res.text()}`);
     };
 
-    /** Whether a model can answer: its `capabilities` include "completion"; no capabilities, or a failed lookup, counts as yes. */
+    /** Whether a model can answer: its `capabilities` include "completion"; no capabilities, or a failed or slow lookup, counts as yes. */
     const completes = async (model: string, signal: AbortSignal): Promise<boolean> => {
       try {
         const body = ShowSchema.parse(
@@ -42,7 +45,10 @@ export const ollamaConnector =
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({ model }),
-            signal,
+            signal: AbortSignal.any([
+              signal,
+              AbortSignal.timeout(opts.showTimeoutMs ?? SHOW_TIMEOUT_MS),
+            ]),
           }),
         );
         return body.capabilities?.includes("completion") ?? true;

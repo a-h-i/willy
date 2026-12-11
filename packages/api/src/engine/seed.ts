@@ -46,7 +46,7 @@ export async function seededPipelines(db: DbOrTx): Promise<Record<string, string
   return (await readSeeded(db)) ?? {};
 }
 
-/** Creates each seed whose slug was never seeded, in order, and records it; a seeded slug is never touched again, and one refused or built from an unseeded slug is logged and left for the next start. */
+/** Creates each seed whose slug was never seeded, in order, and records it; a seeded slug is never touched again, and one refused, invalid or built from an unseeded slug is logged and left for the next start. */
 export async function seedPipelines(
   db: Db,
   seeds: PipelineSeed[],
@@ -78,9 +78,11 @@ export async function seedPipelines(
       }
       const { name, doc } = built;
       const checked = pipelineDocSchemaFor(nodeTypes()).safeParse(doc);
-      const issue = checked.error?.issues[0];
-      if (issue)
-        throw new Error(`pipeline seed ${seed.slug}: ${issue.path.join(".")}: ${issue.message}`);
+      if (checked.error) {
+        const issues = checked.error.issues.map((i) => ({ path: i.path.join(".") }));
+        logger.error({ slug: seed.slug, issues }, "pipeline seed does not fit the node types");
+        continue;
+      }
       const created = await createPipeline(tx, { name, doc }, now);
       if ("issues" in created) {
         const issues = created.issues.map((i) => ({ path: i.path.join("."), message: i.message }));

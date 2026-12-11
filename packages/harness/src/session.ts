@@ -13,6 +13,7 @@ const MAX_BACKOFF_MS = 30_000;
 const HEARTBEAT_RETRY_MS = 5000;
 const HEARTBEAT_TIMEOUT_MS = 10_000;
 const CLOSE_TIMEOUT_MS = 5000;
+const IDENTIFY_TIMEOUT_MS = 10_000;
 
 export type Fatal = "unauthorized" | "unsupported_version" | "rejected";
 
@@ -34,6 +35,7 @@ export interface SessionHooks {
   sleep(ms: number): Promise<void>;
   signal: AbortSignal;
   now?: () => number;
+  identifyTimeoutMs?: number;
 }
 
 /** Resolves after `ms` or as soon as `signal` aborts. */
@@ -73,7 +75,8 @@ export function createSessionHost(
     while (!signal.aborted && !closed) {
       const sentAt = now();
       try {
-        return { res: await client.identify(identify(), signal), sentAt };
+        const timeoutMs = hooks.identifyTimeoutMs ?? IDENTIFY_TIMEOUT_MS;
+        return { res: await client.identify(identify(), signal, timeoutMs), sentAt };
       } catch (err) {
         if (err instanceof UnauthorizedError) return "unauthorized";
         if (err instanceof UnsupportedVersionError) return "unsupported_version";

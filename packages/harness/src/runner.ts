@@ -43,6 +43,8 @@ export interface HarnessOptions {
   now?: () => number;
   /** How often the connectors' models are discovered again. */
   rediscoverMs?: number;
+  /** How long an identify waits for the API before it is retried. */
+  identifyTimeoutMs?: number;
 }
 
 const CLAIM_WAIT_SECONDS = 25;
@@ -152,6 +154,7 @@ export async function runHarness(opts: HarnessOptions): Promise<"stopped" | Fata
         sleep,
         now,
         signal: stop.signal,
+        identifyTimeoutMs: opts.identifyTimeoutMs,
         onFatal,
         onGone: () => {
           for (const t of tracked.values()) t.abort.abort();
@@ -232,133 +235,158 @@ export async function runHarness(opts: HarnessOptions): Promise<"stopped" | Fata
       if (opened !== "stopped") log.error({ outcome: opened }, "worker refused; stopping");
       return opened;
     }
-    log.info({ sessionId: host.current()?.id, lanes: plan.lanes }, "worker started");
-    for (const { lane, limit, capabilities } of plan.lanes) {
-      if (limit === 0) log.info({ lane }, "lane off");
-      else if (capabilities.length === 0) log.info({ lane, limit }, "lane has no capabilities");
-    }
-    await sendReports(sendReport, startupReports(discovery.problems), log, { signal: stop.signal });
-    report = (r) => sendReports(sendReport, [r], log, { signal: stop.signal });
+    try {
+      log.info({ sessionId: host.current()?.id, lanes: plan.lanes }, "worker started");
+      for (const { lane, limit, capabilities } of plan.lanes) {
+        if (limit === 0) log.info({ lane }, "lane off");
+        else if (capabilities.length === 0) log.info({ lane, limit }, "lane has no capabilities");
+      }
+      await sendReports(sendReport, startupReports(discovery.problems), log, {
+        signal: stop.signal,
+      });
+      report = (r) => sendReports(sendReport, [r], log, { signal: stop.signal });
 
-    /** Claims and runs the jobs of one lane, never more at once than its limit. */
-    const claimLoop = async (lane: LaneName, limit: number) => {
-      const inLane = new Set<Promise<void>>();
-      let backoff = MIN_BACKOFF_MS;
-      let seen = 1;
-      while (!ending.aborted) {
-        const session = host.current();
-        if (!session) {
-          // Joins the renew in flight: `seen - 1` is older than the renewing generation.
-          await Promise.race([host.renew(seen - 1), ended]);
-          continue;
+      /** Claims and runs the jobs of one lane, never more at once than its limit. */
+      const claimLoop = async (lane: LaneName, limit: number) => {
+        const inLane = new Set<Promise<void>>();
+        let backoff = MIN_BACKOFF_MS;
+        let seen = 1;
+        while (!ending.aborted) {
+          const session = host.current();
+          if (!session) {
+            // Joins the renew in flight: `seen - 1` is older than the renewing generation.
+            await Promise.race([host.renew(seen - 1), ended]);
+            continue;
+          }
+          seen = session.generation;
+          const free = limit - inLane.size;
+          const claim = laneClaim(plan, lane, isHidden);
+          if (free <= 0 || claim.want.length === 0) {
+            const recheck = free > 0 ? [sleep(COOLING_RECHECK_MS)] : [];
+            await Promise.race([...inLane, ended, ...recheck]);
+            continue;
+          }
+          // A drain lets the claim in flight finish so the jobs it leases run here.
+          const signal = AbortSignal.any([stop.signal, claims.signal]);
+          try {
+            const claimed = await client.claim(
+              session.id,
+              { ...claim, max: Math.min(free, MAX_CLAIM), waitSeconds: CLAIM_WAIT_SECONDS },
+              signal,
+            );
+            backoff = MIN_BACKOFF_MS;
+            const claimedAt = now();
+            if (host.current()?.generation !== session.generation) {
+              log.debug({ lane, leased: claimed.length }, "claim answered after the session ended");
+              continue;
+            }
+            for (const job of claimed) {
+              log.debug(
+                { lane, jobId: job.id, type: job.type, attempt: job.attempt },
+                "claimed job",
+              );
+              const t: Tracked = {
+                job,
+                sessionId: session.id,
+                generation: session.generation,
+                claimedAt,
+                abort: new AbortController(),
+                lost: false,
+                settled: false,
+              };
+              tracked.set(job.id, t);
+              const p = runJob(t).finally(() => {
+                inLane.delete(p);
+                running.delete(p);
+              });
+              inLane.add(p);
+              running.add(p);
+            }
+          } catch (err) {
+            if (ending.aborted) break;
+            if (signal.aborted) continue;
+            if (err instanceof UnauthorizedError) {
+              onFatal("unauthorized");
+              break;
+            }
+            if (err instanceof SessionGoneError) {
+              await host.renew(session.generation);
+              continue;
+            }
+            log.error({ err, lane, retryInMs: backoff }, "claim failed");
+            await Promise.race([sleep(backoff), ended]);
+            backoff = Math.min(backoff * 2, MAX_BACKOFF_MS);
+          }
         }
-        seen = session.generation;
-        const free = limit - inLane.size;
-        const claim = laneClaim(plan, lane, isHidden);
-        if (free <= 0 || claim.want.length === 0) {
-          const recheck = free > 0 ? [sleep(COOLING_RECHECK_MS)] : [];
-          await Promise.race([...inLane, ended, ...recheck]);
-          continue;
-        }
-        // A drain lets the claim in flight finish so the jobs it leases run here.
-        const signal = AbortSignal.any([stop.signal, claims.signal]);
+      };
+
+      /** The models discovered now, or this session's own when discovery throws. */
+      const rediscovered = async (): Promise<Discovery> => {
         try {
-          const claimed = await client.claim(
-            session.id,
-            { ...claim, max: Math.min(free, MAX_CLAIM), waitSeconds: CLAIM_WAIT_SECONDS },
-            signal,
-          );
-          backoff = MIN_BACKOFF_MS;
-          const claimedAt = now();
-          if (host.current()?.generation !== session.generation) {
-            log.debug({ lane, leased: claimed.length }, "claim answered after the session ended");
-            continue;
-          }
-          for (const job of claimed) {
-            log.debug({ lane, jobId: job.id, type: job.type, attempt: job.attempt }, "claimed job");
-            const t: Tracked = {
-              job,
-              sessionId: session.id,
-              generation: session.generation,
-              claimedAt,
-              abort: new AbortController(),
-              lost: false,
-              settled: false,
-            };
-            tracked.set(job.id, t);
-            const p = runJob(t).finally(() => {
-              inLane.delete(p);
-              running.delete(p);
-            });
-            inLane.add(p);
-            running.add(p);
-          }
+          return keepUnreachable(await discover(), discovery, misses);
         } catch (err) {
-          if (ending.aborted) break;
-          if (signal.aborted) continue;
-          if (err instanceof UnauthorizedError) {
-            onFatal("unauthorized");
-            break;
-          }
-          if (err instanceof SessionGoneError) {
-            await host.renew(session.generation);
-            continue;
-          }
-          log.error({ err, lane, retryInMs: backoff }, "claim failed");
-          await Promise.race([sleep(backoff), ended]);
-          backoff = Math.min(backoff * 2, MAX_BACKOFF_MS);
+          log.debug({ err }, "rediscovery threw");
+          log.warn(
+            { providers: connectors.map((c) => c.name) },
+            "rediscovering models failed; keeping the current models",
+          );
+          return discovery;
+        }
+      };
+
+      /** Discovers the models every interval and drains this session when the capabilities it declares change. */
+      const rediscover = async () => {
+        while (!ending.aborted) {
+          await wait(opts.rediscoverMs ?? REDISCOVER_MS, ending);
+          if (ending.aborted) return;
+          const found = await rediscovered();
+          if (ending.aborted) return;
+          const declared = planOf(found).declared;
+          if (sameSet(declared, plan.declared)) continue;
+          log.info(
+            { sessionId: host.current()?.id, before: plan.declared.length, after: declared.length },
+            "models changed; draining the session",
+          );
+          next = found;
+          drain.abort();
+        }
+      };
+
+      await Promise.all([
+        ended,
+        rediscover(),
+        ...plan.lanes
+          .filter((l) => l.limit > 0 && l.capabilities.length > 0)
+          .map((l) => claimLoop(l.lane, l.limit)),
+      ]);
+      const drained = Promise.all(running).then(() => "drained" as const);
+      const finished = stop.signal.aborted
+        ? "stopping"
+        : await Promise.race([drained, stopped.then(() => "stopping" as const)]);
+      if (finished === "stopping") {
+        const grace = await Promise.race([
+          drained,
+          defaultSleep(opts.stopGraceMs ?? STOP_GRACE_MS).then(() => "cut" as const),
+        ]);
+        if (grace === "cut") {
+          cutOff = true;
+          log.info({ running: tracked.size }, "stop grace over; releasing running jobs");
+          for (const t of tracked.values()) t.abort.abort();
+          await drained;
         }
       }
-    };
-
-    /** Discovers the models every interval and drains this session when the capabilities it declares change. */
-    const rediscover = async () => {
-      while (!ending.aborted) {
-        await wait(opts.rediscoverMs ?? REDISCOVER_MS, ending);
-        if (ending.aborted) return;
-        const found = keepUnreachable(await discover(), discovery, misses);
-        if (ending.aborted) return;
-        const declared = planOf(found).declared;
-        if (sameSet(declared, plan.declared)) continue;
-        log.info(
-          { sessionId: host.current()?.id, before: plan.declared.length, after: declared.length },
-          "models changed; draining the session",
-        );
-        next = found;
-        drain.abort();
+      if (fatal) {
+        log.error({ outcome: fatal }, "worker refused; stopping");
+        return fatal;
       }
-    };
-
-    await Promise.all([
-      ended,
-      rediscover(),
-      ...plan.lanes
-        .filter((l) => l.limit > 0 && l.capabilities.length > 0)
-        .map((l) => claimLoop(l.lane, l.limit)),
-    ]);
-    const drained = Promise.all(running).then(() => "drained" as const);
-    const finished = stop.signal.aborted
-      ? "stopping"
-      : await Promise.race([drained, stopped.then(() => "stopping" as const)]);
-    if (finished === "stopping") {
-      const grace = await Promise.race([
-        drained,
-        defaultSleep(opts.stopGraceMs ?? STOP_GRACE_MS).then(() => "cut" as const),
-      ]);
-      if (grace === "cut") {
-        cutOff = true;
-        log.info({ running: tracked.size }, "stop grace over; releasing running jobs");
-        for (const t of tracked.values()) t.abort.abort();
-        await drained;
-      }
+      if (stop.signal.aborted || !next) return "stopped";
+      return { next };
+    } catch (err) {
+      stop.abort();
+      throw err;
+    } finally {
+      await host.close();
     }
-    if (fatal) {
-      log.error({ outcome: fatal }, "worker refused; stopping");
-      return fatal;
-    }
-    await host.close();
-    if (stop.signal.aborted || !next) return "stopped";
-    return { next };
   };
 
   const misses = new Map<string, number>();

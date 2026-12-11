@@ -226,6 +226,9 @@ export const anthropicConnector =
             );
             throw new LlmOutputError("model refused");
           }
+          if (res.stop_reason === "max_tokens") {
+            throw new LlmOutputError("answer cut at max_tokens");
+          }
           content.push(...res.content);
           container = res.container?.id ?? container;
           if (res.stop_reason !== "pause_turn") return searched(content);

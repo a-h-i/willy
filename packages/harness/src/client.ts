@@ -29,12 +29,20 @@ const errorCode = (body: string): string | undefined => {
   }
 };
 
+const withTimeout = (signal?: AbortSignal, timeoutMs?: number) => {
+  if (timeoutMs === undefined) return signal;
+  const timeout = AbortSignal.timeout(timeoutMs);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+};
+
 interface Call {
   method: "POST" | "DELETE";
   path: string;
   body?: unknown;
   sessionId?: string;
   signal?: AbortSignal;
+  /** Past this, the request is given up as the API unavailable. */
+  timeoutMs?: number;
 }
 
 export class ApiClient {
@@ -48,9 +56,27 @@ export class ApiClient {
     this.base = baseUrl.replace(/\/+$/, "");
   }
 
-  async identify(body: IdentifyRequest, signal?: AbortSignal): Promise<IdentifyResponse> {
-    const res = await this.send({ method: "POST", path: "/workers/session", body, signal });
-    return IdentifyResponseSchema.parse(await res.json());
+  async identify(
+    body: IdentifyRequest,
+    signal: AbortSignal,
+    timeoutMs: number,
+  ): Promise<IdentifyResponse> {
+    const res = await this.send({
+      method: "POST",
+      path: "/workers/session",
+      body,
+      signal,
+      timeoutMs,
+    });
+    let answer: unknown;
+    try {
+      answer = await res.json();
+    } catch (err) {
+      if (signal.aborted || !(err instanceof DOMException && err.name === "TimeoutError"))
+        throw err;
+      throw new ApiUnavailableError("/workers/session answer timed out", { cause: err });
+    }
+    return IdentifyResponseSchema.parse(answer);
   }
 
   async claim(sessionId: string, req: ClaimRequest, signal?: AbortSignal): Promise<ClaimedJob[]> {
@@ -67,7 +93,7 @@ export class ApiClient {
     const res = await this.send({
       method: "POST",
       path: `/workers/session/${sessionId}/heartbeat`,
-      signal: AbortSignal.timeout(timeoutMs),
+      timeoutMs,
     });
     return HeartbeatResponseSchema.parse(await res.json());
   }
@@ -123,11 +149,18 @@ export class ApiClient {
     await this.send({
       method: "DELETE",
       path: `/workers/session/${sessionId}`,
-      signal: AbortSignal.timeout(timeoutMs),
+      timeoutMs,
     });
   }
 
-  private async send({ method, path, body, sessionId, signal }: Call): Promise<Response> {
+  private async send({
+    method,
+    path,
+    body,
+    sessionId,
+    signal,
+    timeoutMs,
+  }: Call): Promise<Response> {
     const headers: Record<string, string> = { authorization: `Bearer ${this.token}` };
     if (body !== undefined) headers["content-type"] = "application/json";
     if (sessionId !== undefined) headers[SESSION_HEADER] = sessionId;
@@ -137,7 +170,7 @@ export class ApiClient {
         method,
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),
-        signal,
+        signal: withTimeout(signal, timeoutMs),
         redirect: "error",
       });
     } catch (err) {
