@@ -129,7 +129,7 @@ An `output` node (config `{}`, in port `in`, no out port) emits the run's compan
 
 A save refuses, with issues under `doc.nodes[i].config.outputs[j]`, a subscription to a pipeline that does not exist, to a node its latest version does not have, to a node that does not emit, or one that closes a cycle: a pipeline may not subscribe to itself or to any pipeline its own output reaches. One active run per company and pipeline does not stop a loop once a pipeline has a step node, so this refusal is what keeps delivery finite.
 
-Delivery runs in the transaction of the event that emitted, so two deliveries nested in one another can deadlock. Postgres aborts one: when a step's result started it, the result is not recorded and the step is retried; when a Manual add started it, the add fails and nothing of it is kept, so it can be repeated.
+Delivery runs in the transaction of the event that emitted, so two deliveries nested in one another can deadlock. Postgres aborts one: when a step's result started it, the result is not recorded and the step is retried (a [side-effect step](#side-effect-steps) instead fails with its outcome unknown); when a Manual add started it, the add fails and nothing of it is kept, so it can be repeated.
 
 ### Contact and refresh nodes
 
