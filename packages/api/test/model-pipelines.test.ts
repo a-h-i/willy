@@ -206,6 +206,33 @@ const enter = async (companyId: string, kind: string, value: unknown) => {
   expect(res.status).toBe(201);
 };
 
+/** The slugs of the active services. */
+const activeSlugs = async () =>
+  (await db.select({ slug: services.slug }).from(services).where(eq(services.active, true))).map(
+    (s) => s.slug,
+  );
+
+/** One fit answer per service, each with the given score. */
+const fitAnswersFor = (slugs: string[], score: number) =>
+  Object.fromEntries(
+    slugs.map((slug) => [
+      `fit-${slug}`,
+      {
+        findings: finding(
+          "fit",
+          {
+            service: slug,
+            url: "https://acme.example",
+            rationale: [{ text: "Small team", citations: [] }],
+            disqualifiers: [],
+            score,
+          },
+          "https://acme.example",
+        ),
+      },
+    ]),
+  );
+
 describe("model pipelines", () => {
   test("the five pipelines exist once, their crons are off, and a second seeding changes nothing", async () => {
     const list = async () =>
@@ -384,28 +411,8 @@ describe("model pipelines", () => {
   });
 
   test("fit runs after enrichment and again after research, each writing a readiness row per seeded service, the latest winning", async () => {
-    const slugs = (
-      await db.select({ slug: services.slug }).from(services).where(eq(services.active, true))
-    ).map((s) => s.slug);
-    const fitAnswers = (score: number) =>
-      Object.fromEntries(
-        slugs.map((slug) => [
-          `fit-${slug}`,
-          {
-            findings: finding(
-              "fit",
-              {
-                service: slug,
-                url: "https://acme.example",
-                rationale: [{ text: "Small team", citations: [] }],
-                disqualifiers: [],
-                score,
-              },
-              "https://acme.example",
-            ),
-          },
-        ]),
-      );
+    const slugs = await activeSlugs();
+    const fitAnswers = (score: number) => fitAnswersFor(slugs, score);
     const company = await addCompany();
     const base = answers();
     const first = await drain(
@@ -537,5 +544,28 @@ describe("model pipelines", () => {
     const latest = await latestReadiness(db, [company.id]);
     expect(latest.length).toBeGreaterThan(0);
     expect(latest.every((r) => r.disqualified && r.score === 0)).toBe(true);
+  });
+
+  test("a click run of the fit pipeline on a company refits it and writes a readiness row per service", async () => {
+    const slugs = await activeSlugs();
+    const company = await addCompany();
+    const base = answers();
+    await drain({ tools: base.tools, models: { ...base.models, ...fitAnswersFor(slugs, 30) } });
+    const before = (await db.select().from(readiness)).length;
+
+    const list = (await (await send("GET", "/pipelines")).json()) as { id: string; name: string }[];
+    const fit = list.find((p) => p.name === "Fit and readiness");
+    clock = new Date(NOW.getTime() + 60_000);
+    const res = await send("POST", `/pipelines/${fit?.id}/runs`, {
+      entity: { type: "company", id: company.id },
+    });
+    expect(res.status).toBe(201);
+    await drain({ models: fitAnswersFor(slugs, 70) });
+
+    expect(await db.select().from(readiness)).toHaveLength(before + slugs.length);
+    const latest = await latestReadiness(db, [company.id]);
+    expect(latest.map((r) => [r.service.slug, r.score]).sort()).toEqual(
+      slugs.map((slug) => [slug, 70]).sort(),
+    );
   });
 });

@@ -513,7 +513,7 @@ export const researchSeed = (services: ResearchService[]): PipelineSeed => ({
 /** Disqualifies every service for a company whose `fact.team_size` count is a number over 200; any other value matches nothing. */
 const TOO_LARGE = `"fact.team_size" in view && type(view["fact.team_size"]) == map && "count" in view["fact.team_size"] && type(view["fact.team_size"].count) in [int, uint, double] && view["fact.team_size"].count > 200`;
 
-/** The fit pipeline, with one fit node per service given: after enrichment and after research, judges each service, ranks them and writes the company's readiness. */
+/** The fit pipeline, with one fit node per service given: after enrichment, after research or by hand, judges each service, ranks them and writes the company's readiness. */
 export const fitSeed = (services: { slug: string }[]): PipelineSeed => ({
   slug: "fit",
   build: (idOf) => {
@@ -534,6 +534,7 @@ export const fitSeed = (services: { slug: string }[]): PipelineSeed => ({
             ],
             idOf,
           ),
+          { id: "click", type: "click", config: {}, position: at(0, 120) },
           {
             id: "too_large",
             type: "rule",
@@ -560,6 +561,7 @@ export const fitSeed = (services: { slug: string }[]): PipelineSeed => ({
         ],
         edges: [
           link("start", "too_large"),
+          link("click", "too_large"),
           link("too_large", "rank"),
           ...fits.flatMap((fit) => [link("too_large", fit.id), link(fit.id, "rank")]),
           link("rank", "readiness"),
