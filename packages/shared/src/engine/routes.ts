@@ -158,19 +158,20 @@ export const UserFindingValueSchema = JsonValueSchema.refine(
   "must not be null",
 );
 
-/** A finding a person enters about an entity: a finding with no seen time and no subject, whose value is not null. */
+/** A finding a person enters about an entity: no seen time and no subject, a value that is not null, and a source that may lack its URL or be left out. */
 export const UserFindingRequestSchema = FindingSchema.omit({ seenAt: true, subject: true }).extend({
   value: UserFindingValueSchema,
+  source: FindingSchema.shape.source.partial({ url: true }).optional(),
 });
 export type UserFindingRequest = z.infer<typeof UserFindingRequestSchema>;
 
 export const UserFindingCreatedSchema = z.object({ evidenceId: z.uuid() });
 
-/** The current finding of one kind about an entity. */
+/** The current finding of one kind about an entity; a person's finding may have no URL. */
 export const ViewFindingSchema = z.object({
   evidenceId: z.uuid(),
   value: JsonValueSchema,
-  source: z.object({ url: z.string(), quote: z.string().optional() }),
+  source: z.object({ url: z.string().optional(), quote: z.string().optional() }),
   seenAt: z.iso.datetime(),
   sourceKind: z.enum(["step", "user"]),
 });

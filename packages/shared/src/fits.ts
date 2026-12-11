@@ -66,12 +66,12 @@ export const ReadinessDetailSchema = z.object({
 });
 export type ReadinessDetail = z.infer<typeof ReadinessDetailSchema>;
 
-/** A finding a readiness row cites, read at request time: its kind, source, title and quote when it has them, and whether it is flagged. */
+/** A finding a readiness row cites, read at request time: its kind, its URL, title and quote when it has them, and whether it is flagged. */
 export const CitedEvidenceSchema = z.object({
   id: z.uuid(),
   ref: z.string(),
   kind: z.string(),
-  url: z.string(),
+  url: z.string().nullable(),
   title: z.string().nullable(),
   quote: z.string().nullable(),
   flagged: z.boolean(),

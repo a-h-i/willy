@@ -158,6 +158,21 @@ describe("the fit node", () => {
     expect(call.prompt).not.toContain(ref(flagged));
   });
 
+  test("a person's finding without a URL reaches the dossier as entered by a person", async () => {
+    const res = await send("POST", `/entities/company/${companyId}/evidence`, {
+      kind: "fact.team_size",
+      value: { count: 55 },
+    });
+    const { evidenceId } = (await res.json()) as { evidenceId: string };
+
+    await run([fitNode("audit")]);
+    const { call } = await claim();
+
+    expect(call.prompt).toContain(
+      `[${ref(evidenceId)}] fact.team_size (entered by a person, seen 2026-12-01): {"count":55}`,
+    );
+  });
+
   test("its output schema takes only dossier refs and needs every target signal", async () => {
     const team = await addEvidence("wikidata.team_size", { count: 40 });
     await run([fitNode("audit")]);

@@ -5,7 +5,7 @@ import { leadReadiness } from "../leads/readiness";
 
 interface CitedSource {
   kind: string;
-  url: string;
+  url: string | null;
   quote: string | null;
   flagged: boolean;
 }

@@ -83,7 +83,7 @@ The Ready column holds the leads you moved to `ready`, plus the leads still `new
 - A new lead below the cutoff counts as fitting, and the Older list's fitting filter shows it; one at or above the cutoff shows only in Ready.
 - New since your last look counts a lead once: when you moved it to `ready`, or when its first score at or above the cutoff was written. A later refit does not count it again.
 - A score stays as written: editing the fit pipeline or deactivating a service changes no score already written, and a deactivated service's scores stop counting. An open board and lead page follow an activation or deactivation at once.
-- `GET /leads/{companyId}/readiness` returns a lead's latest row per active service: the score, whether it is disqualified, the fit and rule hits behind it, the pipeline name and version that wrote it, and each cited finding with its kind, source, title and quote when it has them, and whether it is flagged now.
+- `GET /leads/{companyId}/readiness` returns a lead's latest row per active service: the score, whether it is disqualified, the fit and rule hits behind it, the pipeline name and version that wrote it, and each cited finding with its kind, its URL, title and quote when it has them (`url` is `null` for a finding a person entered without one), and whether it is flagged now.
 
 You take it from there:
 

@@ -45,7 +45,8 @@ function valueText(kind: string, value: JsonValue): string {
 
 function dossierLine(kind: string, finding: ViewFinding): string {
   const seen = finding.seenAt.slice(0, 10);
-  return `[${evidenceRef(finding.evidenceId)}] ${kind} (${finding.source.url}, seen ${seen}): ${valueText(kind, finding.value)}`;
+  const from = finding.source.url ?? "entered by a person";
+  return `[${evidenceRef(finding.evidenceId)}] ${kind} (${from}, seen ${seen}): ${valueText(kind, finding.value)}`;
 }
 
 /** The view's kinds less those a present derived kind was taken from. */
