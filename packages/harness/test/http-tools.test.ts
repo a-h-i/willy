@@ -186,6 +186,39 @@ describe("HTTP tools in the harness", () => {
     expect(row.runAfter.getTime()).toBeGreaterThan(Date.now() + 500_000);
   });
 
+  test("a stop past its grace aborts a request whose answer never comes, and one whose body stalls", async () => {
+    for (const stall of ["answer", "body"] as const) {
+      let reached!: () => void;
+      const arrived = new Promise<void>((resolve) => {
+        reached = resolve;
+      });
+      answer = () => {
+        reached();
+        if (stall === "answer") return new Promise<Response>(() => {}) as unknown as Response;
+        const body = new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('{"size": '));
+          },
+        });
+        return new Response(body, { headers: { "content-type": "application/json" } });
+      };
+      await createHttpTool(db, lookup({ name: `http.lookup${stall}` }), new Date());
+      const job = await enqueue(db, "step", {
+        runId: crypto.randomUUID(),
+        nodeId: "n1",
+        call: { kind: "tool", tool: `http.lookup${stall}`, input: { domain: "acme.com" } },
+      });
+      const w = start({ stopGraceMs: 50 });
+      await arrived;
+      const stoppedAt = Date.now();
+      w.stop();
+      await w.done;
+      expect(Date.now() - stoppedAt).toBeLessThan(5000);
+      const [row] = await db.select().from(jobs).where(eq(jobs.id, job.id));
+      expect(row?.status).not.toBe("done");
+    }
+  });
+
   test("a redirect is not followed and fails the step naming the status", async () => {
     let reached = 0;
     const other = Bun.serve({
