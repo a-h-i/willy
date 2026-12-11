@@ -250,6 +250,54 @@ describe("the rank and readiness nodes", () => {
     });
     expect(scored.advice).toMatchObject({ score: 100, detail: { rulePoints: 100 } });
     expect(scored.advice?.detail.hits.map((h) => h.nodeId)).toEqual(["a", "b", "c"]);
+    expect(scored.paused).toBeUndefined();
+  });
+
+  test("a readiness node with a service list writes rows only for those services", async () => {
+    const pipelineId = await create([points("a", 40), rank(), ready(["advice"])]);
+    await run(pipelineId);
+
+    const scored = await bySlug();
+    expect(Object.keys(scored)).toEqual(["advice"]);
+    expect(scored.advice).toMatchObject({ score: 40 });
+  });
+
+  test("a service deactivated while its fit runs gets no row", async () => {
+    const pipelineId = await create([fit("advice"), fit("audit"), rank(), ready()]);
+    clock = new Date(clock.getTime() + 60_000);
+    const started = await db.transaction((tx) =>
+      startRun(
+        tx,
+        { pipelineId, entity: company, trigger: { kind: "click", userId } },
+        { now: clock },
+      ),
+    );
+    if (!("runId" in started)) throw new Error("run not started");
+    const answered: string[] = [];
+    for (;;) {
+      const jobs = (await (await api.claim(5)).json()) as {
+        id: string;
+        leaseToken: string;
+        payload: { nodeId: string };
+      }[];
+      if (jobs.length === 0) break;
+      for (const job of jobs) {
+        const service = job.payload.nodeId.replace("fit_", "");
+        if (service === "advice") {
+          await db.update(services).set({ active: false }).where(eq(services.slug, "advice"));
+        }
+        const value = fitValue(service, { score: 60 });
+        const done = await api.complete(job.id, job.leaseToken, {
+          findings: [{ kind: "fit", value, source: { url: SITE }, seenAt: clock.toISOString() }],
+        });
+        expect(done.status).toBe(204);
+        answered.push(service);
+      }
+    }
+
+    expect(answered).toEqual(["advice", "audit"]);
+    expect(await runState(started.runId)).toMatchObject({ state: "done" });
+    expect(Object.keys(await bySlug())).toEqual(["audit"]);
   });
 
   test("a fit and rule points give their weighted mean", async () => {
