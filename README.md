@@ -18,6 +18,22 @@ sources -> enrich and facts -> fit per service -> Ready board -> drafts with you
 4. **The Ready board** ranks the companies that pass. You move leads through contacted, replied, talking, won or lost.
 5. **Drafts with your assistant**: your assistant reads a lead over MCP and saves drafts. You edit and send them yourself.
 
+## Screenshots
+
+The pipeline pages are a work in progress.
+
+![The Pipelines page, listing each source and processing pipeline](docs/images/pipelines-list.png)
+
+The Pipelines page lists every pipeline with its version and its runs in flight and waiting.
+
+![A pipeline drawn as a read-only canvas](docs/images/pipeline-canvas.png)
+
+A pipeline's Canvas tab draws its nodes and the wiring between them. This one rates each company against each service, ranks it and checks its readiness.
+
+![The pipeline editor with a Fit node selected](docs/images/pipeline-editor.png)
+
+The editor adds nodes from a palette, wires them, and edits the selected node's settings. Saving makes a new version of the pipeline.
+
 ## What you do
 
 - Describe each service you sell under Offer: a pitch, the signals that show a good fit, and the disqualifiers.
