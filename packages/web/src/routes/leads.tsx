@@ -233,15 +233,10 @@ export function LeadsScreen() {
 
   useSaveLookedAt(data?.asOf ?? null);
 
-  const search = useCallback((next: string) => {
-    setQ(next);
-    setInclude((now) => now.filter((v) => v !== "fitting"));
-  }, []);
+  const search = useCallback((next: string) => setQ(next), []);
   const toggle = (value: OlderInclude) =>
     setInclude((now) =>
-      now.includes(value)
-        ? now.filter((v) => v !== value && v !== "fitting")
-        : sorted([...now, value]),
+      now.includes(value) ? now.filter((v) => v !== value) : sorted([...now, value]),
     );
 
   const readyRows = flat(ready.data?.pages);
@@ -429,6 +424,13 @@ export function LeadsScreen() {
                   onClick={() => toggle("disqualified")}
                 >
                   Show disqualified
+                </Toggle>
+                <Toggle
+                  pressed={include.includes("fitting")}
+                  title="Adds new leads still being fitted to this list"
+                  onClick={() => toggle("fitting")}
+                >
+                  {`Being fitted (${data?.fitting ?? 0})`}
                 </Toggle>
               </div>
             </div>
