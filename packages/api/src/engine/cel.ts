@@ -10,13 +10,17 @@ env.registerVariable("entity", "dyn");
 env.registerVariable("view", "map<string, dyn>");
 env.registerVariable("results", "map<string, dyn>");
 env.registerVariable("trigger", "dyn");
+env.registerVariable("seenAt", "map<string, google.protobuf.Timestamp>");
+env.registerVariable("now", "google.protobuf.Timestamp");
 
-/** What an expression sees: the run's entity with its domain and name (null without one), the view's values by kind, the upstream results and the trigger. */
+/** What an expression sees: the run's entity with its domain and name (null without one), the view's values by kind, the upstream results, the trigger, when each kind was last seen and the pass's time. */
 export interface CelContext {
   entity: Record<string, unknown> | null;
   view: Record<string, unknown>;
   results: Record<string, unknown>;
   trigger: unknown;
+  seenAt: Record<string, Date>;
+  now: Date;
 }
 
 /** Reads the variables an expression of this node sees. */
@@ -28,7 +32,10 @@ export async function celContext(ctx: NodeContext): Promise<CelContext> {
   ]);
   const view = Object.fromEntries(Object.entries(findings).map(([kind, f]) => [kind, f.value]));
   const entity = ctx.entity ? { ...ctx.entity, ...identity } : null;
-  return { entity, view, results, trigger: ctx.trigger };
+  const seenAt = Object.fromEntries(
+    Object.entries(findings).map(([kind, f]) => [kind, new Date(f.seenAt)]),
+  );
+  return { entity, view, results, trigger: ctx.trigger, seenAt, now: ctx.now };
 }
 
 function children(node: ASTNode): ASTNode[] {
@@ -113,6 +120,10 @@ function toNumber(n: bigint): number {
 const isUint = (v: object): v is { value: bigint } =>
   "value" in v && typeof (v as { value: unknown }).value === "bigint";
 
+/** A CEL duration; the library does not export its class. */
+const isDuration = (v: unknown): v is object =>
+  typeof v === "object" && v !== null && v.constructor.name === "Duration";
+
 function toJson(v: unknown): JsonValue {
   if (v === null || typeof v === "string" || typeof v === "boolean") return v;
   if (typeof v === "number") {
@@ -121,6 +132,8 @@ function toJson(v: unknown): JsonValue {
   }
   if (typeof v === "bigint") return toNumber(v);
   if (Array.isArray(v)) return v.map(toJson);
+  if (v instanceof Date) return v.toISOString();
+  if (isDuration(v)) return v.toString();
   if (typeof v === "object") {
     if (isUint(v)) return toNumber(v.value);
     const proto = Object.getPrototypeOf(v);

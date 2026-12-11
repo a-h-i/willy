@@ -150,6 +150,24 @@ describe("branch", () => {
     expect(await states(runId)).toMatchObject({ yes: "queued", no: "skipped" });
   });
 
+  test("a condition compares the view's seenAt with now", async () => {
+    const runId = await startOn({
+      nodes: [
+        stepNode("a", "t"),
+        branch("br", 'now - seenAt["company.size"] > duration("24h") && "company.size" in seenAt'),
+        stepNode("yes", "t"),
+        stepNode("no", "t"),
+      ],
+      edges: [
+        { from: { node: "a", port: "out" }, to: { node: "br", port: "in" } },
+        link("br", "true", "yes"),
+        link("br", "false", "no"),
+      ],
+    });
+    await completeNext("company.size", 40);
+    expect(await states(runId)).toMatchObject({ yes: "queued", no: "skipped" });
+  });
+
   test("a join waits for the path still in flight, and proceeds once it settles", async () => {
     const runId = await startOn({
       nodes: [
