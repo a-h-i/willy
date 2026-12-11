@@ -212,7 +212,10 @@ export async function runHarness(opts: HarnessOptions): Promise<"stopped" | Fata
       const { job } = t;
       try {
         const ran = await executeJob(t, { env, cooldowns, log });
-        const outcome: Outcome = cutOff ? { ok: false, released: STOP_RELEASE_REASON } : ran;
+        const outcome: Outcome =
+          cutOff && !ran.ok && "aborted" in ran && ran.aborted
+            ? { ok: false, released: STOP_RELEASE_REASON }
+            : ran;
         t.settled = true;
         if (fatal) {
           log.debug({ jobId: job.id }, "job dropped; worker stopping");
@@ -370,7 +373,7 @@ export async function runHarness(opts: HarnessOptions): Promise<"stopped" | Fata
         ]);
         if (grace === "cut") {
           cutOff = true;
-          log.info({ running: tracked.size }, "stop grace over; releasing running jobs");
+          log.info({ running: tracked.size }, "stop grace over; aborting running jobs");
           for (const t of tracked.values()) t.abort.abort();
           await drained;
         }
@@ -431,7 +434,7 @@ const sameSet = (a: string[], b: string[]) => {
 
 type Outcome =
   | { ok: true; value: unknown }
-  | { ok: false; error: string; retryAt?: Date; final?: boolean }
+  | { ok: false; error: string; retryAt?: Date; final?: boolean; aborted?: boolean }
   | { ok: false; released: string };
 
 interface JobContext {
@@ -467,10 +470,16 @@ async function executeJob(t: Tracked, ctx: JobContext): Promise<Outcome> {
     }
     if (err instanceof RetryLater) return { ok: false, error: err.message, retryAt: err.retryAt };
     if (err instanceof FinalFailure) return { ok: false, error: err.message, final: true };
-    return { ok: false, error: errorMessage(err) };
+    return { ok: false, error: errorMessage(err), aborted: abortedBy(err, t.abort.signal) };
   } finally {
     t.abort.abort();
   }
+}
+
+/** Whether `err` is the abort of `signal`: its reason, or an AbortError after it fired. */
+function abortedBy(err: unknown, signal: AbortSignal): boolean {
+  if (!signal.aborted) return false;
+  return err === signal.reason || (err instanceof Error && err.name === "AbortError");
 }
 
 /** Sends a job's outcome under the session that claimed it. */

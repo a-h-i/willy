@@ -108,6 +108,15 @@ CEL ints and uints reach the tool as JSON numbers; a value JSON cannot hold (byt
 
 A `source` node is a `tool` node that finds companies: the same config plus `maxNew`, 1 to 1000, 200 when left out. It emits, and its result's entities go through [admission](#admission). It usually follows a `click` or `cron` trigger in a run without a company.
 
+### Side-effect steps
+
+A tool a worker declares `sideEffect` acts outside willy (it sends a message or calls a webhook), so willy never runs its step twice. A step is a side effect when the session that claims it declares one of its tools so; each session's own declaration counts, so two workers under one token may differ. A side-effect step is never retried: a failed attempt fails the step and stops the run at its node with the error. When willy cannot tell whether the action happened, the step fails with its outcome unknown and the run stops with that reason:
+
+- `outcome unknown: lease expired`: the worker stopped heartbeating while it held the step.
+- `outcome unknown: released (<reason>)`: the worker gave the step back, for example while stopping (`worker stopping`) or on a used-up quota.
+
+The outcome also reads unknown for a step that never ran: a worker that releases a job it is not running, or a claim whose response never reached the worker, ends the step the same way. Check the outside system before starting the run again. A person's stop does not abort an action already running: the worker finishes it, and its result is ignored.
+
 ### LLM nodes
 
 An `llm` node (in port `in`, out port `out`) queues a job that asks a model a question: `{ connectors, system, prompt, outputSchema, findingMap }`. `connectors` lists 1 to 10 models (`llm:<provider>:<model>`, optionally ending in `:search`), and the job goes to a worker offering any of them; a run whose models no live worker offers reads `waiting`, with the list as its reason. `system` (at most 20000 characters) and `prompt` (1 to 50000) are templates, `outputSchema` is the JSON Schema the answer must fit and `findingMap` says which findings to store from it: per entry a finding `kind`, JSON Pointers to its `value`, `url` and optional `quote` in the answer, and an optional `each` pointing at an array, which stores one finding per item with the pointers read inside the item. `system` and `prompt` together may render to at most 400000 characters; a longer rendering stops the run at the node. An entry with `fromPrompt: true` keeps only the items whose `url`, and `quote` when mapped, appear in the text the model was given.
@@ -120,7 +129,7 @@ An `output` node (config `{}`, in port `in`, no out port) emits the run's compan
 
 A save refuses, with issues under `doc.nodes[i].config.outputs[j]`, a subscription to a pipeline that does not exist, to a node its latest version does not have, to a node that does not emit, or one that closes a cycle: a pipeline may not subscribe to itself or to any pipeline its own output reaches. One active run per company and pipeline does not stop a loop once a pipeline has a step node, so this refusal is what keeps delivery finite.
 
-Delivery runs in the transaction of the event that emitted, so two deliveries nested in one another can deadlock. Postgres aborts one: when a step's result started it, the result is not recorded and the step is retried; when a Manual add started it, the add fails and nothing of it is kept, so it can be repeated.
+Delivery runs in the transaction of the event that emitted, so two deliveries nested in one another can deadlock. Postgres aborts one: when a step's result started it, the result is not recorded and the step is retried (a [side-effect step](#side-effect-steps) instead fails with its outcome unknown); when a Manual add started it, the add fails and nothing of it is kept, so it can be repeated.
 
 ### Contact and intake nodes
 
@@ -249,7 +258,7 @@ A save is refused with `{ error: "invalid_request", issues }`, each issue under 
 
 `GET /runs/{id}` returns one run in the same shape with each node's job `attempts`, `connector` (the entry of an any-of set the lease chose) and `usage`, what a source node `admitted` (counts of companies created, domains blocklisted and companies known), and its `evidence`: the first 50 findings about companies by kind, each with the company it is about, while `evidenceCount` is all of the node's findings about companies. 404 for an unknown run.
 
-`POST /runs/{id}/stop` stops a running run (204): it reads `stopped` with the reason `stopped by a person`, its queued jobs are cancelled so no worker takes them, its queued nodes read `failed` and its pending nodes `skipped`, and its entity can start the pipeline again. A job a worker holds at the time finishes there, and its result is ignored. 409 `not_running` for a run already done or stopped, 404 for an unknown run.
+`POST /runs/{id}/stop` stops a running run (204): it reads `stopped` with the reason `stopped by a person`, its queued jobs are cancelled so no worker takes them, its queued nodes read `failed` and its pending nodes `skipped`, and its entity can start the pipeline again. A job a worker holds at the time finishes there, and its result is ignored; if the worker gives it back instead, it is cancelled. 409 `not_running` for a run already done or stopped, 404 for an unknown run.
 
 `GET /entities/company/{id}/view` returns the company's current finding of each kind: a person's finding first, then the most recently seen, never a flagged one. `POST /entities/company/{id}/evidence` `{ kind, value, source?: { url?, quote? } }` stores a person's finding under the signed-in user (201 `{ evidenceId }`), with or without a source; a kind that is not lower-case dotted segments, a `null` value or a URL that is not http(s) is refused with issues under `kind`, `value` or `source.url`. A step or a source may store a `null` value; a person clears a wrong fact by flagging it. `PUT` and `DELETE /evidence/{id}/flag` flag or unflag a finding (204; 404 for unknown evidence); a flagged finding drops out of the view.
 
