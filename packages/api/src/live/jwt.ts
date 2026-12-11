@@ -7,6 +7,7 @@ const DAY_SECONDS = 86_400;
 export type ServiceRole = "publisher" | "background";
 
 const BROWSER_MAX_SUBSCRIPTIONS = 100;
+const CONSUMER_MAX_SUBSCRIPTIONS = 100;
 const UNLIMITED = { subs: -1, data: -1, payload: -1 };
 
 const SERVICE_PERMISSIONS: Record<ServiceRole, Partial<User>> = {
@@ -73,7 +74,7 @@ export async function mintServiceCreds(
   return { jwt, seed: user.getSeed() };
 }
 
-/** A creds file for an outside consumer: subscribe to `broadcast.>`, publish nothing, over standard or WebSocket connections, expiring `days` after `now`. */
+/** A creds file for an outside consumer: up to 100 subscriptions to `broadcast.>`, publish nothing, over standard or WebSocket connections, expiring `days` after `now`. */
 export async function mintConsumerCreds(
   signingSeed: string,
   account: string,
@@ -86,7 +87,9 @@ export async function mintConsumerCreds(
     user,
     account,
     {
-      ...UNLIMITED,
+      subs: CONSUMER_MAX_SUBSCRIPTIONS,
+      data: -1,
+      payload: -1,
       sub: { allow: ["broadcast.>"] },
       pub: { deny: [">"] },
       allowed_connection_types: ["STANDARD", "WEBSOCKET"],

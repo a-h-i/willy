@@ -173,13 +173,13 @@ Run `bun run nats:up --force`, then restart the API and the background worker so
 
 ### Broadcast consumers
 
-A pipeline's [`broadcast` nodes](pipeline.md#broadcast-nodes) publish on `broadcast.<subject>`. A program outside willy hears them with a creds file, minted on the machine that runs the API (in the compose stack, `docker compose exec api bun run nats:consumer-creds`):
+A pipeline's [`broadcast` nodes](pipeline.md#broadcast-nodes) publish on `broadcast.<subject>`. A program outside willy hears them with a creds file, minted on the machine that runs the API (in the compose stack, `docker compose exec -T api bun run nats:consumer-creds -- --days 365 > consumer.creds`, without a terminal so the seed is not echoed):
 
 ```sh
 bun run nats:consumer-creds -- --days 365 > consumer.creds
 ```
 
-- The creds let their holder subscribe to `broadcast.>` and publish nothing, over a standard or a WebSocket connection. `--days` (1 to 3650, 365 when left out) sets when they expire.
+- The creds let their holder open up to 100 subscriptions to `broadcast.>` and publish nothing, over a standard or a WebSocket connection. `--days` (1 to 3650, 365 when left out) sets when they expire; any other argument is refused.
 - They cannot be revoked one by one: they stop working when they expire, or when you [rotate the keys](#rotating-keys), which ends every consumer's creds at once.
 - Every consumer hears every broadcast, and a payload may carry lead data (names, domains, findings). Keep the file as secret as a password.
 - On the machine that runs NATS from `bun run nats:up`, connect to the client port (`WILLY_NATS_URL`). From elsewhere, and with the compose stack, which publishes no NATS port, connect over the WebSocket at `/nats` behind the dashboard's address (`wss://<host>/nats`, as in `WILLY_NATS_WS_URL`). A client that sends an `Origin` header must send `WILLY_WEB_ORIGIN`.

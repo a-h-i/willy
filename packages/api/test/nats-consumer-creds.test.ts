@@ -41,6 +41,7 @@ describe("nats:consumer-creds", () => {
     expect(claims.nats.issuer_account).toBe(account);
     expect(claims.nats.sub).toEqual({ allow: ["broadcast.>"] });
     expect(claims.nats.pub).toEqual({ deny: [">"] });
+    expect(claims.nats.subs).toBe(100);
     expect(claims.nats.allowed_connection_types).toEqual(["STANDARD", "WEBSOCKET"]);
     expect(claims.nats.bearer_token).toBeFalsy();
     expect(claims.exp).toBeGreaterThanOrEqual(before + 30 * 86_400);
