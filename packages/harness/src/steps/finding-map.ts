@@ -30,12 +30,27 @@ export function normalizedUrl(url: string): string {
   }
 }
 
-/** The urls in a text: its whitespace- and bracket-separated pieces without trailing punctuation, each as a key. */
+const count = (text: string, char: string) => text.split(char).length - 1;
+
+/** A url found in running text without the punctuation, markup and unbalanced closing bracket after it. */
+function trimmedUrl(found: string): string {
+  let url = found;
+  for (;;) {
+    const bare = url.replace(/[.,;:!?*|]+$/, "");
+    const closer = bare.at(-1);
+    const opener = closer === ")" ? "(" : closer === "]" ? "[" : undefined;
+    const unbalanced = opener !== undefined && count(bare, closer as string) > count(bare, opener);
+    const next = unbalanced ? bare.slice(0, -1) : bare;
+    if (next === url) return url;
+    url = next;
+  }
+}
+
+/** The urls in a text, each as a key. */
 function urlKeys(text: string): Set<string> {
   const keys = new Set<string>();
-  for (const piece of text.split(/[\s<>"'`()[\]{}]+/)) {
-    const bare = piece.replace(/[.,;:!?]+$/, "");
-    if (/^https?:\/\//i.test(bare)) keys.add(normalizedUrl(bare));
+  for (const [found] of text.matchAll(/https?:\/\/[^\s<>"`]+/gi)) {
+    keys.add(normalizedUrl(trimmedUrl(found)));
   }
   return keys;
 }

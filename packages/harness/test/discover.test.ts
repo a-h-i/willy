@@ -28,6 +28,25 @@ describe("discoverLlm", () => {
     expect(offers.get("llm:anthropic:claude-sonnet-5-5")?.search).toBeUndefined();
   });
 
+  test("a connector whose searchModels throws is reported unreachable and the others are offered", async () => {
+    const broken = {
+      name: "anthropic",
+      listModels: async () => ["claude-sonnet-5-5"],
+      generateJson: async () => ({}),
+      searchModels: () => {
+        throw new Error("boom");
+      },
+      search: async () => ({ text: "", sources: [] }),
+    };
+    const fine = { name: "gemini", listModels: async () => ["g"], generateJson: async () => ({}) };
+    const { capabilities, problems } = await discoverLlm(
+      [broken, fine],
+      new AbortController().signal,
+    );
+    expect(capabilities).toEqual(["llm:gemini:g"]);
+    expect(problems).toEqual([{ provider: "anthropic", kind: "llm_unreachable" }]);
+  });
+
   test("a connector without search offers no :search capability", async () => {
     const connector = {
       name: "gemini",

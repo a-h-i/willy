@@ -29,8 +29,10 @@ export async function discoverLlm(
   const found = await Promise.all(
     connectors.map(async (connector) => {
       let models: string[];
+      let searching: Set<string>;
       try {
         models = await connector.listModels(signal);
+        searching = new Set(connector.search ? connector.searchModels?.(models) : []);
       } catch (err) {
         log.debug({ err, provider: connector.name }, "provider unreachable");
         const rejected = err instanceof QuotaExhausted && err.opts.rejectedKey;
@@ -39,7 +41,6 @@ export async function discoverLlm(
           problem: rejected ? ("llm_key_rejected" as const) : ("llm_unreachable" as const),
         };
       }
-      const searching = new Set(connector.search ? connector.searchModels?.(models) : []);
       const offers = models.flatMap((model) => {
         const cap = modelCapability(connector.name, model);
         if (!cap) {

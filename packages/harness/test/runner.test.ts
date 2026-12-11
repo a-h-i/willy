@@ -1602,6 +1602,44 @@ describe("llm steps", () => {
       expect(urls(job)).toEqual(["https://acme.test/ada"]);
     });
 
+    describe("urls in the prompt", () => {
+      const cited = async (promptText: string, page: string) => {
+        const job = await run(
+          [{ ...leaders, fromPrompt: true }],
+          { leaders: [{ name: "Ada", page, said: "I founded Acme." }] },
+          { prompt: `${promptText} I founded Acme.` },
+        );
+        return urls(job);
+      };
+      const WIKI = "https://en.wikipedia.org/wiki/Acme_(company)";
+
+      const URL = "https://acme.test/ada";
+      const holding: [string, string, string][] = [
+        ["parentheses given whole", `See ${WIKI} .`, WIKI],
+        ["parentheses before a full stop", `See ${WIKI}.`, WIKI],
+        [
+          "an apostrophe in its path",
+          "Read https://acme.test/books/o'reilly now",
+          "https://acme.test/books/o'reilly",
+        ],
+        ["bold", `**${URL}**`, URL],
+        ["a table cell", `| ${URL} |`, URL],
+        ["parentheses around it", `(${URL})`, URL],
+        ["parentheses around a url with parentheses", `(see ${WIKI})`, WIKI],
+        ["a markdown link", `[Ada](${URL})`, URL],
+        ["a markdown link to a url with parentheses", `[Acme](${WIKI})`, WIKI],
+      ];
+      for (const [name, text, url] of holding) {
+        test(`a url in ${name} holds`, async () => {
+          expect(await cited(text, url)).toEqual([url]);
+        });
+      }
+
+      test("a url that is only a prefix of a longer one in the prompt is dropped", async () => {
+        expect(await cited("See https://acme.test/ada/team", "https://acme.test/ada")).toEqual([]);
+      });
+    });
+
     test("a quote matches across typographic apostrophes, quotes and dashes", async () => {
       const job = await run(
         [{ ...leaders, fromPrompt: true }],
