@@ -65,12 +65,15 @@ function fitsOf(readiness: LeadReadiness): FitOfService[] {
   });
 }
 
-/** The company's current research brief (markdown and numbered sources) from its view, or null. */
+const WITHOUT_SEARCH = "Written without web search, from the pages willy read.";
+
+/** The company's current research brief (markdown and numbered sources, and a note when it was written without a web search) from its view, or null. */
 export async function researchOf(db: DbOrTx, companyId: string) {
   const view = await currentView(db, { type: "company", id: companyId });
   const brief = view.findings["research.brief"];
   if (!brief || typeof brief.value !== "object" || brief.value === null) return null;
-  return { ...brief.value, seenAt: brief.seenAt };
+  const unsearched = (brief.value as { searched?: unknown }).searched === false;
+  return { ...brief.value, seenAt: brief.seenAt, ...(unsearched ? { note: WITHOUT_SEARCH } : {}) };
 }
 
 /** The lead's fits, empty for an unknown lead. */

@@ -212,6 +212,16 @@ describe("get_full fits and research", () => {
     expect(body.research).toMatchObject(brief);
   });
 
+  test("research written without a web search says so", async () => {
+    const id = await lead("acme.example");
+    await finding(id, "research.brief", { markdown: "# Acme", sources: [], searched: false });
+    const result = await call("get_full", { leadId: id, fields: ["research"] });
+    expect((result.body as { research: unknown }).research).toMatchObject({
+      markdown: "# Acme",
+      note: "Written without web search, from the pages willy read.",
+    });
+  });
+
   test("an activated service's targets cannot be reordered, so a fit's ratings keep their labels", async () => {
     const send = (method: string, path: string, body: unknown) =>
       setup.app.request(path, {

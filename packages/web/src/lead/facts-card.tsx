@@ -56,6 +56,13 @@ function valueText(kind: string, value: FactFinding["value"]): string {
   return plain(only && Array.isArray(items) ? items : value);
 }
 
+/** Whether the finding is a research brief written without a web search. */
+const withoutSearch = (finding: FactFinding) =>
+  finding.kind === "research.brief" &&
+  typeof finding.value === "object" &&
+  finding.value !== null &&
+  (finding.value as { searched?: unknown }).searched === false;
+
 /** Where a finding came from, when it was seen, and the kind it is stored under when that is not `under`. */
 function provenance(finding: FactFinding, under: string): ReactNode[] {
   const { url, quote } = finding.source;
@@ -64,6 +71,7 @@ function provenance(finding: FactFinding, under: string): ReactNode[] {
     person && `entered by ${finding.by?.name ?? "a person"}`,
     url !== undefined && <ExternalLink href={url}>{url}</ExternalLink>,
     quote !== undefined && `“${quote}”`,
+    withoutSearch(finding) && "written without web search",
     `seen ${shortDate(finding.seenAt)}`,
     finding.kind !== under && `from ${finding.kind}`,
   ].filter((part) => part !== false);

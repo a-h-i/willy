@@ -329,6 +329,8 @@ const READER_CONNECTORS = [
 const RESEARCH_CONNECTORS = [
   "llm:anthropic:claude-sonnet-5-5:search",
   "llm:deepseek:deepseek-flash:search",
+  "llm:ollama:qwen3:14b",
+  "llm:ollama:qwen3:32b",
 ];
 
 const llm = (id: string, config: Record<string, JsonValue>, x: number, y: number) => ({
@@ -500,7 +502,7 @@ const refit: PipelineSeed = {
   }),
 };
 
-/** The research pipeline, with one buyer situation per service given: researches a company on the web, then answers the traits from the brief. */
+/** The research pipeline, with one buyer situation per service given: researches a company on the web, or from the pages willy read when the model cannot search, then answers the traits from the brief. */
 export const researchSeed = (services: ResearchService[]): PipelineSeed => ({
   slug: "research",
   build: (idOf) => ({

@@ -63,6 +63,10 @@ export const FindingMapSchema = z
       quote: JsonPointerSchema.optional(),
       /** Drops an item whose url, or whose quote, is not in the text the model was given. */
       fromPrompt: z.boolean().optional(),
+      /** With `fromPrompt`, an array in the item whose entries each carry a `url`: an entry whose url is not in the given text is removed from the value with every markdown link to it, and the attempt fails when none is left. */
+      cites: JsonPointerSchema.optional(),
+      /** The value, an object, gains `searched`: whether the call searched the web first. */
+      searched: z.literal(true).optional(),
     }),
   )
   .min(1)
