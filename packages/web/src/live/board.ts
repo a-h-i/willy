@@ -96,7 +96,11 @@ function replaceCards(data: Pages, changed: Map<string, LeadCard>): Pages {
     ...data,
     pages: data.pages.map((p) => ({
       ...p,
-      items: p.items.map((c) => changed.get(c.companyId) ?? c),
+      items: p.items.map((c) => {
+        const next = changed.get(c.companyId);
+        if (!next) return c;
+        return next.status === c.status ? { ...next, readyAt: c.readyAt } : next;
+      }),
     })),
   };
 }

@@ -136,7 +136,7 @@ describe("fit card", () => {
   test("a citation is a chip of the finding's kind linking to its source, with the quote on focus", async () => {
     renderLead(fakeWith(devops));
     const fit = await section();
-    const chips = await fit.findAllByRole("link", { name: "job_post" });
+    const chips = await fit.findAllByRole("link", { name: "job_post, loman.example" });
     expect(chips.length).toBeGreaterThan(0);
     const chip = chips[0] as HTMLElement;
     expect(chip.getAttribute("href")).toBe("https://loman.example/jobs/platform");
@@ -146,6 +146,46 @@ describe("fit card", () => {
     expect((await screen.findByRole("tooltip")).textContent).toBe(
       "We are hiring two platform engineers.",
     );
+  });
+
+  test("a flagged citation is named flagged", async () => {
+    const row = serviceFit({
+      detail: {
+        ...devops.detail,
+        fit: {
+          ...devops.detail.fit,
+          rationale: [{ text: "Press coverage.", citations: ["ref2"] }],
+          ratings: {},
+        },
+        citations: [{ ref: "ref2", evidenceId: flagged.id }],
+      },
+      evidence: [flagged],
+    });
+    renderLead(fakeWith(row));
+    const fit = await section();
+    expect(await fit.findByRole("link", { name: "news, news.example, flagged" })).toBeTruthy();
+  });
+
+  test("a citation whose source is not a web page shows its quote on focus without a link", async () => {
+    const note = evidenceOf(3, { kind: "note", url: "call:2026-05-01", quote: "Said on a call." });
+    const row = serviceFit({
+      detail: {
+        ...devops.detail,
+        fit: {
+          ...devops.detail.fit,
+          rationale: [{ text: "From a call.", citations: ["ref3"] }],
+          ratings: {},
+        },
+        citations: [{ ref: "ref3", evidenceId: note.id }],
+      },
+      evidence: [note],
+    });
+    renderLead(fakeWith(row));
+    const fit = await section();
+    const chip = await fit.findByText("note");
+    expect(fit.queryAllByRole("link")).toEqual([]);
+    await act(async () => chip.focus());
+    expect((await screen.findByRole("tooltip")).textContent).toBe("Said on a call.");
   });
 
   test("a claim with no citation shows no chip, a ref the lead has no finding for shows none", async () => {
@@ -205,6 +245,33 @@ describe("fit card", () => {
     expect(await fit.findByText("Could not load the fit evaluation.")).toBeTruthy();
   });
 
+  test("a refresh of the lead lists reads the fit again", async () => {
+    const handlers = new Map<string, (data: Uint8Array) => void>();
+    const live: Live = {
+      state: "live",
+      subscribe: (subject, handler) => {
+        handlers.set(subject, handler);
+        return () => handlers.delete(subject);
+      },
+    };
+    const fake = withTargets(
+      fakeLead([detail()], undefined, undefined, [
+        { services: [serviceFit({ score: 40 })] },
+        { services: [serviceFit({ score: 88 })] },
+      ]),
+    );
+    renderLead(fake, "", { live });
+    const fit = await section();
+    await fit.findByText("40");
+    await act(async () => {
+      handlers.get(LIVE.leads)?.(
+        new TextEncoder().encode(JSON.stringify({ asOf: new Date().toISOString(), data: null })),
+      );
+    });
+    expect(await fit.findByText("88")).toBeTruthy();
+    cleanup();
+  });
+
   test("a message on the lead's subject reads the fit again", async () => {
     const handlers = new Map<string, (data: Uint8Array) => void>();
     const live: Live = {
@@ -230,7 +297,7 @@ describe("fit card", () => {
     });
     expect(await fit.findByText("88")).toBeTruthy();
     expect(fake.leads[":companyId"].readiness.$get).toHaveBeenCalledTimes(2);
-    await waitFor(() => expect(fit.queryByText("40")).toBeNull());
+    await waitFor(() => expect(fit.queryByText("40")?.textContent).toBeUndefined());
     cleanup();
   });
 });

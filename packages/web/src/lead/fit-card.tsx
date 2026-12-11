@@ -1,46 +1,46 @@
-import { useQuery } from "@tanstack/react-query";
-import type {
-  CitedEvidence,
-  LeadReadiness,
-  RuleHit,
-  Service,
-  ServiceReadiness,
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  type CitedEvidence,
+  type LeadReadiness,
+  LIVE,
+  type RuleHit,
+  type Service,
+  type ServiceReadiness,
 } from "@willy/shared";
 import { Gauge } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { unwrap } from "../api";
 import { useClient } from "../client-context";
 import { isHttpUrl, shortDate } from "../format";
+import { useLiveSubject } from "../live/subscriptions";
 import { EmptyState } from "../ui/empty-state";
 import { Section } from "../ui/section";
 import { Tabs } from "../ui/tabs";
-import { Tooltip } from "../ui/tooltip";
-
-const CHIP = "inline-flex h-6 items-center rounded-pill bg-sunken px-3 text-caption font-semibold";
+import { TagChip } from "../ui/tag-chip";
 
 function CitationChip({ finding }: { finding: CitedEvidence }) {
-  const tone = finding.flagged
-    ? "border border-dashed border-flag-flagged text-flag-flagged"
-    : "text-ink";
-  const className = `${CHIP} ${tone} no-underline`;
-  const chip = isHttpUrl(finding.url) ? (
-    <a href={finding.url} target="_blank" rel="noopener noreferrer" className={className}>
-      {finding.kind}
-    </a>
-  ) : (
-    <span className={className}>{finding.kind}</span>
+  const host = isHttpUrl(finding.url) ? new URL(finding.url).hostname : undefined;
+  const name = [finding.kind, host, finding.flagged ? "flagged" : undefined]
+    .filter(Boolean)
+    .join(", ");
+  return (
+    <TagChip
+      label={finding.kind}
+      title={finding.quote ?? finding.title ?? undefined}
+      href={host === undefined ? undefined : finding.url}
+      tone={finding.flagged ? "flagged" : "plain"}
+      name={name}
+    />
   );
-  const note = finding.quote ?? finding.title;
-  return note && isHttpUrl(finding.url) ? <Tooltip label={note}>{chip}</Tooltip> : chip;
 }
 
 function Citations({ refs, byRef }: { refs: string[]; byRef: Map<string, CitedEvidence> }) {
-  const found = refs.flatMap((ref) => byRef.get(ref) ?? []);
+  const found = [...new Set(refs)].flatMap((ref) => byRef.get(ref) ?? []);
   if (found.length === 0) return null;
   return (
     <span className="inline-flex flex-wrap gap-1">
       {found.map((finding) => (
-        <CitationChip key={finding.id} finding={finding} />
+        <CitationChip key={finding.ref} finding={finding} />
       ))}
     </span>
   );
@@ -96,8 +96,9 @@ function ServiceFit({ row, targets }: { row: ServiceReadiness; targets: string[]
       )}
       {fit && fit.rationale.length > 0 && (
         <ListBlock label="Rationale">
-          {fit.rationale.map((claim) => (
-            <li key={claim.text} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          {fit.rationale.map((claim, index) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: claims have no id and may repeat
+            <li key={index} className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <span>{claim.text}</span>
               <Citations refs={claim.citations} byRef={byRef} />
             </li>
@@ -123,6 +124,13 @@ function ServiceFit({ row, targets }: { row: ServiceReadiness; targets: string[]
 
 function useReadiness(companyId: string) {
   const client = useClient();
+  const queryClient = useQueryClient();
+  useLiveSubject(LIVE.leads, (raw) => {
+    const data = (raw as { data?: unknown } | undefined)?.data;
+    if (data === null) {
+      void queryClient.invalidateQueries({ queryKey: ["lead", companyId, "readiness"] });
+    }
+  });
   return useQuery({
     queryKey: ["lead", companyId, "readiness"],
     queryFn: async () => {

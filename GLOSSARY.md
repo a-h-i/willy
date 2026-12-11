@@ -9,7 +9,7 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 - **Lead**: a company you might sell to, with a status, a score and a history.
 - **Tender**: a public contract notice; its buyer and its winners become leads, each carrying the notice as a tender signal.
 - **Lead status**: where a lead stands: `new`, `ready`, `contacted`, `replied`, `talking`, `won`, `lost`, `cold`, `disqualified`, `do_not_contact`.
-- **Prospect**: a lead nobody has contacted yet and that is not ruled out: status `new`, `ready` or `cold`, without having been `contacted` since it was last re-qualified (or ever, when it never was). willy assesses only prospects, and moves a prospect between `new` and `ready` as its fits change, whoever moved it last; `cold` is yours to set and to lift.
+- **Prospect**: a lead nobody has contacted yet and that is not ruled out: status `new`, `ready` or `cold`, without having been `contacted` since it was last re-qualified (or ever, when it never was). willy assesses only prospects; `cold` is yours to set and to lift.
 - **Re-qualify**: your reset of a lead to a prospect: it goes back to `new`, its earlier contact no longer counts, and it is assessed again; its history and old fits are kept. Moving a lead that is not a prospect back to `ready` is the same reset, landing in `ready`.
 - **Ready**: a lead a person moved to `ready`, or a `new` lead whose best readiness score for an active service is at or above the cutoff; the board lists them best score first, and willy never moves a lead's status.
 - **Transition**: one change of a lead's status, recorded with who made it, when, and for `contacted` and `won` which services.
@@ -70,7 +70,7 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 
 - **Draft**: outreach text for one contact about one service, in email and LinkedIn channels; every save is a new version with its author and via.
 - **Draft slot**: a lead × contact role × service; it holds a draft's versions, one current.
-- **Passing service**: an active service whose current fit counts in ranking and reaches the ranking cutoff: the fit that puts a lead in Ready.
+- **Passing service**: an active service whose latest readiness for a lead is not disqualified and is at or above the cutoff.
 - **Suggested slot**: a role with a visible contact × a passing service of a prospect, with its proposed addressee.
 - **Outdated draft**: a current version written before a newer fit, a change to Who we are, its profiles, or its contact (edited or hidden); information, never a block.
 

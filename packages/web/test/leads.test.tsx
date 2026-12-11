@@ -35,6 +35,7 @@ const card = (overrides: Record<string, unknown> = {}) => {
     domain: `loman${n}.example`,
     status: "ready",
     statusAt: ago(2),
+    readyAt: ago(2),
     lastActivityAt: ago(2),
     prospect: true,
     probablyCold: false,
@@ -197,8 +198,8 @@ describe("leads page", () => {
   });
 
   test('rows that became ready after the user\'s looked-at time are marked new and the header says "5 ready · 2 new since you looked"', async () => {
-    const fresh = card({ name: "Fresh Ltd", statusAt: ago(0.5) });
-    const stale = card({ name: "Stale Ltd", statusAt: ago(3) });
+    const fresh = card({ name: "Fresh Ltd", status: "new", statusAt: ago(14), readyAt: ago(0.5) });
+    const stale = card({ name: "Stale Ltd", status: "new", statusAt: ago(0.2), readyAt: ago(3) });
     renderLeads(
       fakeLeads({ ready: [page([fresh, stale])] }, summary({ ready: 5, newlyReady: 2 })),
       { user: { ...TEST_USER, leadsLookedAt: ago(1) } },
@@ -750,6 +751,14 @@ describe("ready cutoff", () => {
     const row = (await screen.findByText("Scored Ltd")).closest("article") as HTMLElement;
     const pills = Array.from(row.querySelectorAll("[data-readiness]")).map((p) => p.textContent);
     expect(pills).toEqual(["Cloud audit82", "Web build50"]);
+  });
+
+  test("an empty Ready at a raised cutoff says so and Clear filter resets the cutoff", async () => {
+    const fake = fakeLeads({});
+    renderLeads(fake, { url: "/?cutoff=80" });
+    expect(await screen.findByText("No ready leads match the filter.")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Clear filter" }));
+    await waitFor(() => expect(lastOf(fake.leads.ready.$get)?.cutoff).toBeUndefined());
   });
 
   test("the cutoff starts at 50 and is not sent while it is the default", async () => {

@@ -20,7 +20,7 @@ export function clearLegacyLookedAt(): void {
   }
 }
 
-/** True when a lead's state changed after `since`; false without one. */
-export function isNewSince(statusAt: string, since: string | null): boolean {
-  return since !== null && Date.parse(statusAt) > Date.parse(since);
+/** True when `at` is after `since`; false without one. */
+export function isNewSince(at: string, since: string | null): boolean {
+  return since !== null && Date.parse(at) > Date.parse(since);
 }

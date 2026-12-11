@@ -1,5 +1,5 @@
 import { type InfiniteData, useQueryClient } from "@tanstack/react-query";
-import type { LeadCard, LeadCardPage, LeadStatus, UserStatus } from "@willy/shared";
+import type { LeadCard, LeadCardPage, UserStatus } from "@willy/shared";
 import {
   createContext,
   type ReactNode,
@@ -36,6 +36,7 @@ interface Move extends MoveDetails {
   id: number;
   lead: MovableLead;
   to: UserStatus;
+  fromList: ListName | null;
 }
 
 const ASKS: ReadonlySet<UserStatus> = new Set([
@@ -53,10 +54,6 @@ export function useStatusChange(): StatusChange {
   if (!value) throw new Error("useStatusChange needs a StatusChangeProvider");
   return value;
 }
-
-/** The list a lead leaves when moved from `status`; a new lead leaves Ready, where its score put it. */
-const leftList = (status: LeadStatus): ListName | null =>
-  status === "new" ? "ready" : listFor(status);
 
 /** Focuses a moved lead's control once the lists have rendered, else the heading of the list it left. */
 function focusLead(companyId: string, left: ListName | null) {
@@ -86,6 +83,22 @@ export function StatusChangeProvider({ children }: { children: ReactNode }) {
   const chain = useRef<Promise<void>>(Promise.resolve());
   const nextId = useRef(0);
 
+  const listShowing = useCallback(
+    (lead: MovableLead): ListName | null => {
+      const shown = queryClient
+        .getQueryCache()
+        .findAll({ queryKey: LEAD_KEYS.all })
+        .find(
+          (query) =>
+            query.queryKey[1] !== "summary" &&
+            query.isActive() &&
+            findCard({ older: query.state.data as InfiniteData<LeadCardPage> }, lead.companyId),
+        );
+      return shown ? (shown.queryKey[1] as ListName) : listFor(lead.status);
+    },
+    [queryClient],
+  );
+
   const show = useCallback(
     (move: Move) => {
       const lists = queryClient
@@ -94,15 +107,11 @@ export function StatusChangeProvider({ children }: { children: ReactNode }) {
       const card = lists
         .map(([, data]) => data && findCard({ older: data }, move.lead.companyId))
         .find(Boolean);
-      const inReady = lists.some(
-        ([key, data]) =>
-          key[1] === "ready" && data && findCard({ ready: data }, move.lead.companyId),
-      );
       const shown: ShownMove = {
         id: move.id,
         companyId: move.lead.companyId,
         from: move.lead.status,
-        fromList: inReady ? "ready" : listFor(move.lead.status),
+        fromList: move.fromList,
         to: move.to,
         at: new Date().toISOString(),
         card,
@@ -203,14 +212,14 @@ export function StatusChangeProvider({ children }: { children: ReactNode }) {
   const start = useCallback(
     (lead: MovableLead, to: UserStatus, details: MoveDetails) => {
       nextId.current += 1;
-      const move: Move = { id: nextId.current, lead, to, ...details };
+      const move: Move = { id: nextId.current, lead, to, fromList: listShowing(lead), ...details };
       show(move);
-      focusLead(lead.companyId, leftList(lead.status));
+      focusLead(lead.companyId, move.fromList);
       if (to === "do_not_contact") return send(move);
       heldRef.current = move;
       setHeld(move);
     },
-    [show, send],
+    [show, send, listShowing],
   );
 
   const requestMove = useCallback(
@@ -229,7 +238,7 @@ export function StatusChangeProvider({ children }: { children: ReactNode }) {
     const move = release();
     if (!move) return;
     forget(move.id);
-    focusLead(move.lead.companyId, leftList(move.lead.status));
+    focusLead(move.lead.companyId, move.fromList);
     refresh(move.lead.companyId);
   }, [release, forget, refresh]);
 

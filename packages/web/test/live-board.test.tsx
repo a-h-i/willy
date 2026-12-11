@@ -27,6 +27,7 @@ const card = (n: number, overrides: Record<string, unknown> = {}) => ({
   domain: `loman${n}.example`,
   status: "ready",
   statusAt: at(-3600),
+  readyAt: at(-3600),
   lastActivityAt: at(-3600),
   prospect: true,
   probablyCold: false,

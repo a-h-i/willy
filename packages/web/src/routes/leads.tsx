@@ -341,15 +341,16 @@ export function LeadsScreen() {
                     key={lead.companyId}
                     lead={lead}
                     cutoff={cutoffNow}
-                    isNew={isNewSince(lead.statusAt, since)}
+                    isNew={lead.readyAt !== null && isNewSince(lead.readyAt, since)}
                   />
                 ))}
                 {ready.isSuccess && readyRows.length === 0 && (
                   <ReadyEmpty
                     q={q}
-                    filtered={filtered}
+                    filtered={filtered || cutoffNow > READY_CUTOFF_DEFAULT}
                     onClearFilter={() => {
                       setSources([]);
+                      setCutoff(READY_CUTOFF_DEFAULT);
                     }}
                   />
                 )}

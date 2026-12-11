@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { LeadCard } from "@willy/shared";
+import type { LeadCard, LeadCardPage } from "@willy/shared";
 import {
   applyCounts,
   type LeadListsCache,
@@ -22,6 +22,7 @@ const card = (overrides: Partial<LeadCard> = {}): LeadCard => {
     domain: `oliver${n}.example`,
     status: "ready",
     statusAt: EARLIER,
+    readyAt: null,
     lastActivityAt: EARLIER,
     prospect: true,
     probablyCold: false,
@@ -61,6 +62,30 @@ describe("listFor", () => {
 });
 
 describe("moveCard", () => {
+  test("a card moved to ready is placed by its score, and left out when it sorts past the loaded pages", () => {
+    const score = (n: number) => [
+      { service: { slug: "audit", name: "Audit" }, score: n, disqualified: false },
+    ];
+    const high = card({ name: "High", readiness: score(90) });
+    const low = card({ name: "Low", readiness: score(20) });
+    const moving = card({ name: "Mid", status: "contacted", readiness: score(60) });
+    const unscored = card({ name: "Unscored", status: "contacted", readiness: [] });
+    const lists: LeadListsCache = { ready: pages([high], [low]) };
+    expect(names(moveCard(lists, moving, "ready", AT), "ready")).toEqual([
+      ["High"],
+      ["Mid", "Low"],
+    ]);
+    expect(names(moveCard(lists, unscored, "ready", AT), "ready")).toEqual([
+      ["High"],
+      ["Low", "Unscored"],
+    ]);
+    const more = pages([high, low]);
+    const partial: LeadListsCache = {
+      ready: { ...more, pages: [{ ...(more.pages[0] as LeadCardPage), nextCursor: "next" }] },
+    };
+    expect(names(moveCard(partial, unscored, "ready", AT), "ready")).toEqual([["High", "Low"]]);
+  });
+
   test("moveCard takes a card from ready to the top of contacted", () => {
     const moving = card({ name: "Biff", probablyCold: true });
     const stays = card({ name: "Happy" });
@@ -115,16 +140,6 @@ describe("moveCard", () => {
     expect(names(next, "contacted")).toEqual([[]]);
     expect(names(next, "ready")).toEqual([["Happy"]]);
     expect(names(next, "older")).toEqual([[]]);
-  });
-
-  test("a move back to ready puts the card first in the first page", () => {
-    const moving = card({ name: "Biff", status: "contacted" });
-    const lists: LeadListsCache = {
-      ready: pages([card({ name: "High" }), card({ name: "Low" })]),
-      contacted: pages([moving]),
-    };
-    const next = moveCard(lists, moving, "ready", AT);
-    expect(names(next, "ready")).toEqual([["Biff", "High", "Low"]]);
   });
 
   test("places a card found in another cache into the target list", () => {
