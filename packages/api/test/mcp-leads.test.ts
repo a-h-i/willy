@@ -117,6 +117,7 @@ describe("get_ready_leads", () => {
       name: "Co newest.example",
       domain: "newest.example",
       status: "ready",
+      readiness: [],
       drafts: { missing: 0, outdated: 0, current: 0, noLongerSuggested: 0, lastSaved: null },
     });
     expect(result.body.nextCursor).toBeNull();

@@ -1,4 +1,4 @@
-import type { ServiceView } from "@willy/shared";
+import { bestScore, type ServiceView } from "@willy/shared";
 import { col, leadSheet } from "./lead-sheet";
 import type { ExportSnapshot } from "./read";
 import type { Cell, Sheet } from "./workbook";
@@ -63,9 +63,17 @@ function leadsSheet(s: ExportSnapshot, webOrigin: string): Sheet {
       col("other_sources", "How many other sources found it", 10),
       col("probably_cold", "True when the lead is probably cold", 10),
       col("prospect", "True when the lead is a prospect", 10),
+      col("best_score", "The lead's best score for an active service; empty with none", 10),
+      col(
+        "services",
+        "Each service at or above the cutoff with its score, best first, joined with a comma",
+        36,
+      ),
       col("lead_link", "Link to the Lead page", 44),
     ],
     ({ card }) => {
+      const best = bestScore(card);
+      const fitting = card.readiness.filter((r) => !r.disqualified && r.score >= s.query.cutoff);
       return [
         [
           card.domain,
@@ -76,6 +84,10 @@ function leadsSheet(s: ExportSnapshot, webOrigin: string): Sheet {
           card.otherSources,
           card.probablyCold,
           card.prospect,
+          best < 0 ? null : best,
+          fitting.length === 0
+            ? null
+            : fitting.map((r) => `${r.service.name} (${r.score})`).join(", "),
           `${webOrigin}/leads/${card.companyId}`,
         ],
       ];
