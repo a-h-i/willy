@@ -496,6 +496,57 @@ describe("a rank node's weights", () => {
   });
 });
 
+describe("the editor's opening viewport", () => {
+  beforeAll(mockReactFlow);
+
+  test("a stored pipeline opens centred once the canvas has its size, not at the canvas's corner", async () => {
+    const rect = HTMLElement.prototype.getBoundingClientRect;
+    const Observer = globalThis.ResizeObserver;
+    const observers: [ResizeObserverCallback, ResizeObserver][] = [];
+    let width = 0;
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      return this.getAttribute("aria-label") === "Pipeline canvas"
+        ? ({
+            x: 0,
+            y: 0,
+            left: 0,
+            top: 0,
+            right: width,
+            bottom: 600,
+            width,
+            height: 600,
+          } as DOMRect)
+        : rect.call(this);
+    };
+    globalThis.ResizeObserver = class extends Observer {
+      constructor(callback: ResizeObserverCallback) {
+        super(callback);
+        observers.push([callback, this]);
+      }
+    };
+    try {
+      renderEditor(fakeEditor(), EDIT);
+      const canvas = await screen.findByRole("region", { name: "Pipeline canvas" });
+      await waitFor(() => expect(within(canvas).getByText("output")).toBeTruthy());
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      width = 1440;
+      act(() => {
+        for (const [callback, observer] of observers)
+          callback([{ target: canvas } as never], observer);
+      });
+      const viewport = () =>
+        (canvas.querySelector(".react-flow__viewport") as HTMLElement | null)?.style.transform;
+      await waitFor(() =>
+        expect(viewport()?.replaceAll(" ", "")).not.toBe("translate(0px,0px)scale(1)"),
+      );
+      expect(viewport()).toMatch(/scale\(1\)$/);
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = rect;
+      globalThis.ResizeObserver = Observer;
+    }
+  });
+});
+
 describe("the palette's models", () => {
   beforeAll(mockReactFlow);
 

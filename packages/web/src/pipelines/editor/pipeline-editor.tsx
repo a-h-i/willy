@@ -78,18 +78,19 @@ function EditorBody({ pipeline }: { pipeline?: PipelineDetail }) {
     void saver.save();
   };
 
-  const refit = () => {
+  const opened = useRef(false);
+  /** Applies the opening viewport once there are measured cards, a sized canvas and a viewport that takes it. */
+  const open = async () => {
+    const nodes = flow.getNodes();
     const box = canvas.current?.getBoundingClientRect();
-    if (!box || box.width === 0) return;
-    void flow.setViewport(openingViewport(flow.getNodesBounds(flow.getNodes()), box));
+    if (opened.current || !box || box.width === 0 || nodes.length === 0) return;
+    if (!nodes.every((n) => flow.getInternalNode(n.id)?.measured.width)) return;
+    opened.current = await flow.setViewport(openingViewport(flow.getNodesBounds(nodes), box));
   };
   const initialized = useNodesInitialized();
-  const opened = useRef(false);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: opens once, when the cards are measured
+  // biome-ignore lint/correctness/useExhaustiveDependencies: tries again as the cards are measured
   useEffect(() => {
-    if (!initialized || opened.current) return;
-    opened.current = true;
-    refit();
+    if (initialized) void open();
   }, [initialized]);
   const selectedNow = useRef(selected);
   selectedNow.current = selected;
@@ -97,8 +98,9 @@ function EditorBody({ pipeline }: { pipeline?: PipelineDetail }) {
     const node = selectedNow.current ? flow.getNode(selectedNow.current) : undefined;
     const box = canvas.current?.getBoundingClientRect();
     if (!node || !box) return;
-    const width = node.measured?.width ?? CARD.width;
-    const height = node.measured?.height ?? CARD.height;
+    const measured = flow.getInternalNode(node.id)?.measured;
+    const width = measured?.width ?? CARD.width;
+    const height = measured?.height ?? CARD.height;
     const from = flow.flowToScreenPosition(node.position);
     const to = flow.flowToScreenPosition({
       x: node.position.x + width,
@@ -119,7 +121,10 @@ function EditorBody({ pipeline }: { pipeline?: PipelineDetail }) {
     let frame = 0;
     const observer = new ResizeObserver(() => {
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(keepSelectedInView);
+      frame = requestAnimationFrame(() => {
+        if (opened.current) keepSelectedInView();
+        else void open();
+      });
     });
     observer.observe(element);
     return () => {
@@ -128,10 +133,13 @@ function EditorBody({ pipeline }: { pipeline?: PipelineDetail }) {
     };
   }, []);
   const count = edit.draft.doc.nodes.length;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new pipeline refits as nodes are added
+  // biome-ignore lint/correctness/useExhaustiveDependencies: an added node, selected, is brought into view
   useEffect(() => {
-    if (pipeline || count === 0) return;
-    const frame = requestAnimationFrame(refit);
+    if (count === 0) return;
+    const frame = requestAnimationFrame(() => {
+      if (opened.current) keepSelectedInView();
+      else void open();
+    });
     return () => cancelAnimationFrame(frame);
   }, [count]);
 
