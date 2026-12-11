@@ -1,10 +1,8 @@
-import { ServiceSlugSchema } from "@willy/shared";
 import type { StepCall } from "@willy/shared/engine";
+import { type FitConfig, fitNode } from "@willy/shared/nodes";
 import { eq } from "drizzle-orm";
-import { z } from "zod";
 import { services } from "../../db/schema";
 import { type NodeContext, registerNodeType } from "../../engine";
-import { ConnectorListSchema } from "../../engine/nodes/llm";
 import {
   buildDossier,
   FIT_FINDING_MAP,
@@ -13,13 +11,6 @@ import {
   fitSystem,
 } from "../prompts/fit";
 import { ruleHitsFor } from "./rule";
-
-const FitConfigSchema = z.object({
-  service: ServiceSlugSchema,
-  connectors: ConnectorListSchema,
-  guidance: z.string().max(2000).optional(),
-});
-type FitConfig = z.infer<typeof FitConfigSchema>;
 
 /** The model call judging the service against the company's dossier; null when the service is missing, inactive or disqualified by a rule. */
 async function buildFit(ctx: NodeContext<FitConfig>): Promise<StepCall | null> {
@@ -57,14 +48,4 @@ async function buildFit(ctx: NodeContext<FitConfig>): Promise<StepCall | null> {
   };
 }
 
-registerNodeType(
-  {
-    type: "fit",
-    label: "Fit",
-    configSchema: FitConfigSchema,
-    inPorts: ["in"],
-    outPorts: () => ["out"],
-    execution: "step",
-  },
-  buildFit,
-);
+registerNodeType(fitNode, buildFit);

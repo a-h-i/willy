@@ -1,18 +1,11 @@
 import { ManualRunInputSchema } from "@willy/shared/manual";
-import { z } from "zod";
+import { manualNode } from "@willy/shared/nodes";
 import { registerNodeType } from "../registry";
 
 const MAX_NEW = 500;
 
 registerNodeType(
-  {
-    type: "manual",
-    label: "Manual",
-    configSchema: z.object({}),
-    inPorts: ["in"],
-    outPorts: () => ["out"],
-    execution: "inline",
-  },
+  manualNode,
   async ({ trigger, now }) => {
     if (trigger.kind !== "click") throw new Error("a manual node runs only on a click");
     const { rows } = ManualRunInputSchema.parse(trigger.input);

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { checkCondition, evaluate } from "../src/engine/cel";
+import { checkCondition, evaluate } from "@willy/shared/cel";
 
 const context = {
   entity: null,

@@ -18,7 +18,6 @@
   },
   "dependencies": {
     "@hono/zod-openapi": "^1.6.3",
-    "@marcbachmann/cel-js": "8.0.0",
     "@modelcontextprotocol/server": "2.4.0",
     "@nats-io/jetstream": "3.5.0",
     "@nats-io/jwt": "0.1.0",

@@ -1,5 +1,5 @@
+import { evaluate } from "@willy/shared/cel";
 import type { JsonValue } from "@willy/shared/engine";
-import { evaluate } from "../../api/src/engine/cel";
 import { PIPELINE_SEEDS } from "../../api/src/pipelines/seeds";
 
 export interface SeededCall {

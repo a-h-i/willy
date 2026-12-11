@@ -1,25 +1,18 @@
 import type { Approval, ApprovalOutcome, Approvals, ApprovalsQuery } from "@willy/shared/engine";
+import { approvalNode } from "@willy/shared/nodes";
 import { and, eq, isNotNull, sql } from "drizzle-orm";
-import { z } from "zod";
 import type { Db } from "../../db/client";
 import { companies, pipelines, pipelineVersions, runNodes, runs } from "../../db/schema";
 import type { Tx } from "../../jobs/queue";
 import { registerNodeType } from "../registry";
 import { advance, type EngineOptions } from "../run";
 
-const APPROVAL = "approval";
+const APPROVAL = approvalNode.type;
 
 /** At most this many pending approvals are listed. */
 const APPROVALS_LIMIT = 100;
 
-registerNodeType({
-  type: APPROVAL,
-  label: "Approval",
-  configSchema: z.object({ question: z.string().trim().min(1).max(500) }),
-  inPorts: ["in"],
-  outPorts: () => ["approved", "rejected"],
-  execution: "wait",
-});
+registerNodeType(approvalNode);
 
 /** The node of the run's version, as `n`, for a query over `run_nodes` joined to `pipeline_versions`. */
 const docNode = sql`jsonb_path_query_first(${pipelineVersions.doc}, '$.nodes[*] ? (@.id == $id)',

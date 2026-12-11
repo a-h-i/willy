@@ -3,20 +3,14 @@ import {
   FitValueSchema,
   type RankWeights,
   type ReadinessDetail,
-  ServiceSlugSchema,
 } from "@willy/shared";
+import { type ReadinessConfig, readinessNode } from "@willy/shared/nodes";
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { z } from "zod";
 import { evidence, pipelines, pipelineVersions, readiness, services } from "../../db/schema";
 import { type NodeContext, type NodeResult, registerNodeType } from "../../engine";
 import type { Tx } from "../../jobs/queue";
 import { touchLead } from "../../leads/lifecycle";
 import { RankOutcomeSchema, type ServiceScore } from "./rank";
-
-const ConfigSchema = z.object({
-  services: z.union([z.literal("all"), z.array(ServiceSlugSchema).min(1).max(50)]),
-});
-type Config = z.infer<typeof ConfigSchema>;
 
 /** A service's score with the weights of the rank that computed it. */
 interface Ranked {
@@ -66,7 +60,7 @@ async function resolveRefs(
   return new Map(rows.map((row) => [row.ref, row.id]));
 }
 
-async function pipelineOf(ctx: NodeContext<Config>): Promise<ReadinessDetail["pipeline"]> {
+async function pipelineOf(ctx: NodeContext<ReadinessConfig>): Promise<ReadinessDetail["pipeline"]> {
   const [row] = await ctx.tx
     .select({ id: pipelines.id, name: pipelines.name, version: pipelineVersions.version })
     .from(pipelineVersions)
@@ -77,7 +71,7 @@ async function pipelineOf(ctx: NodeContext<Config>): Promise<ReadinessDetail["pi
 }
 
 /** Inserts a readiness row per upstream service score whose service is active and selected, and touches the lead. */
-async function writeReadiness(ctx: NodeContext<Config>) {
+async function writeReadiness(ctx: NodeContext<ReadinessConfig>) {
   if (ctx.entity?.type !== "company") throw new Error("a run without a company has no readiness");
   const companyId = ctx.entity.id;
   const results = await ctx.results();
@@ -146,14 +140,4 @@ async function writeReadiness(ctx: NodeContext<Config>) {
   return { ports: ["out"] };
 }
 
-registerNodeType(
-  {
-    type: "readiness",
-    label: "Readiness",
-    configSchema: ConfigSchema,
-    inPorts: ["in"],
-    outPorts: () => ["out"],
-    execution: "inline",
-  },
-  writeReadiness,
-);
+registerNodeType(readinessNode, writeReadiness);

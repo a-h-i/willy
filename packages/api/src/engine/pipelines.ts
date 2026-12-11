@@ -1,4 +1,5 @@
 import type { PipelineDetail, PipelineDoc, PipelineListItem } from "@willy/shared/engine";
+import { CronConfigSchema, SubscribeConfigSchema } from "@willy/shared/nodes";
 import { and, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import {
@@ -10,7 +11,6 @@ import {
 } from "../db/schema";
 import type { DbOrTx, Tx } from "../jobs/queue";
 import { touch } from "../live/touch";
-import { CronConfigSchema, SubscribeConfigSchema } from "./nodes/triggers";
 import { registeredNode } from "./registry";
 import { hasWaitingNode } from "./run-views";
 

@@ -10,13 +10,16 @@
     "./site": "./src/site.ts",
     "./manual": "./src/manual.ts",
     "./log": "./src/log.ts",
-    "./engine": "./src/engine/index.ts"
+    "./engine": "./src/engine/index.ts",
+    "./cel": "./src/cel.ts",
+    "./nodes": "./src/nodes/index.ts"
   },
   "scripts": {
     "test": "bun test",
     "typecheck": "tsc -p ."
   },
   "dependencies": {
+    "@marcbachmann/cel-js": "8.0.0",
     "pino": "10.4.0",
     "tldts": "7.6.4",
     "zod": "^4.6.7"
