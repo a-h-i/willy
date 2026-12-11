@@ -1,4 +1,4 @@
-import type { EntityRef, Finding, PipelineDoc, StepResult } from "@willy/shared/engine";
+import type { EntityRef, Finding, JsonValue, PipelineDoc, StepResult } from "@willy/shared/engine";
 import { errorMessage, type Logger, silentLogger } from "@willy/shared/log";
 import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { ZodError } from "zod";
@@ -23,8 +23,11 @@ export interface EngineOptions {
   logger?: Logger;
 }
 
-/** A completed step's result, or its job's final failure. */
-export type StepEvent = { nodeId: string; result: StepResult } | { nodeId: string; failed: string };
+/** A completed step's result, its job's final failure, or a decision on a held node: the out ports it takes and its outcome. */
+export type StepEvent =
+  | { nodeId: string; result: StepResult }
+  | { nodeId: string; failed: string }
+  | { nodeId: string; decided: { ports: string[]; outcome: JsonValue } };
 
 type DocNode = PipelineDoc["nodes"][number];
 
@@ -155,28 +158,34 @@ async function lockRunning(tx: Tx, runId: string): Promise<ActiveRun | undefined
   return { ...run, entity };
 }
 
-/** Applies a step's result or failure to its queued node and settles the run; a no-op unless both are still waiting on it. */
+/** Applies a step's result or failure to its queued node, or a decision to its held node, and settles the run; false, changing nothing, unless both are still waiting on it; throws on a decided port the node does not have. */
 export async function advance(
   tx: Tx,
   runId: string,
   event: StepEvent,
   opts: EngineOptions = {},
-): Promise<void> {
+): Promise<boolean> {
   const run = await lockRunning(tx, runId);
-  if (!run) return;
+  if (!run) return false;
   const { nodeId } = event;
   const [node] = await tx
     .select({ state: runNodes.state })
     .from(runNodes)
     .where(and(eq(runNodes.runId, runId), eq(runNodes.nodeId, nodeId)));
-  if (node?.state !== "queued") return;
+  if (node?.state !== ("decided" in event ? "held" : "queued")) return false;
+  if ("decided" in event) checkDecidedPorts(run, nodeId, event.decided.ports);
   touch(tx, { kind: "pipelines" });
   const p = pass(tx, run, opts);
   if ("failed" in event) {
     await stopRun(p, nodeId, event.failed);
-    return;
+    return true;
   }
   const recorded = await guarded(p, nodeId, async (sp) => {
+    if ("decided" in event) {
+      const { ports, outcome } = event.decided;
+      await setNode(sp, nodeId, { state: "done", ports, outcome, finishedAt: sp.now });
+      return [];
+    }
     const docNode = run.doc.nodes.find((n) => n.id === nodeId);
     if (!docNode) throw new Error(`node ${nodeId} is not in the run's version`);
     const registered = registeredNode(docNode.type);
@@ -186,10 +195,21 @@ export async function advance(
     await setNode(sp, nodeId, { state: "done", ports, finishedAt: sp.now });
     return delivered;
   });
-  if (!recorded) return;
-  p.logger.debug({ runId, nodeId }, "step done");
+  if (!recorded) return true;
+  p.logger.debug({ runId, nodeId }, "decided" in event ? "node decided" : "step done");
   await deliver(p, nodeId, recorded);
   await settle(p);
+  return true;
+}
+
+/** Throws unless every decided port is an out port of the run's node. */
+function checkDecidedPorts(run: ActiveRun, nodeId: string, ports: string[]): void {
+  const docNode = run.doc.nodes.find((n) => n.id === nodeId);
+  const registered = docNode && registeredNode(docNode.type);
+  if (!docNode || !registered) throw new Error(`node ${nodeId} has no registered type`);
+  const outPorts = registered.def.outPorts(registered.def.configSchema.parse(docNode.config));
+  const unknown = ports.filter((port) => !outPorts.includes(port));
+  if (unknown.length > 0) throw new Error(`node ${nodeId} has no port ${unknown.join(", ")}`);
 }
 
 /** Runs `act` in a savepoint; a throw rolls it back and stops the run at the node, returning undefined, except an invalid result, which is rethrown. */
@@ -207,7 +227,7 @@ async function guarded<T>(
   }
 }
 
-/** Fails the node, stops the run, cancels its queued jobs and closes every node still pending or queued. */
+/** Fails the node, stops the run, cancels its queued jobs and closes every node still pending, queued or held. */
 async function stopRun(p: Pass, nodeId: string, error: string): Promise<void> {
   const { tx, run, now } = p;
   await setNode(p, nodeId, { state: "failed", error, finishedAt: now });
@@ -229,16 +249,17 @@ async function queuedJobIds(tx: Tx, runId: string): Promise<string[]> {
   return queued.flatMap(({ jobId }) => (jobId === null ? [] : [jobId]));
 }
 
-/** Marks a stopped run's queued nodes failed and its pending nodes skipped. */
+/** Marks a stopped run's queued and held nodes failed and its pending nodes skipped. */
 async function closeOpenNodes(tx: Tx, runId: string, now: Date): Promise<void> {
+  const started = sql`${runNodes.state} IN ('queued', 'held')`;
   await tx
     .update(runNodes)
     .set({
-      state: sql`CASE WHEN ${runNodes.state} = 'queued' THEN 'failed' ELSE 'skipped' END`,
-      error: sql`CASE WHEN ${runNodes.state} = 'queued' THEN ${RUN_STOPPED} END`,
+      state: sql`CASE WHEN ${started} THEN 'failed' ELSE 'skipped' END`,
+      error: sql`CASE WHEN ${started} THEN ${RUN_STOPPED} END`,
       finishedAt: now,
     })
-    .where(and(eq(runNodes.runId, runId), inArray(runNodes.state, ["pending", "queued"])));
+    .where(and(eq(runNodes.runId, runId), inArray(runNodes.state, ["pending", "queued", "held"])));
 }
 
 /** Fails these queued jobs of a stopped run and their nodes. */
@@ -465,7 +486,7 @@ function setNode(
     .where(and(eq(runNodes.runId, p.run.id), eq(runNodes.nodeId, nodeId)));
 }
 
-/** Runs every ready node until none is left, then ends the run when nothing is pending or queued. */
+/** Runs every ready node until none is left, then ends the run when nothing is pending, queued or held. */
 async function settle(p: Pass): Promise<void> {
   const { run } = p;
   const rows = await p.tx
@@ -506,13 +527,13 @@ async function settle(p: Pass): Promise<void> {
       await deliver(p, node.id, emit);
     }
   }
-  const open = [...states.values()].some((s) => s.state === "pending" || s.state === "queued");
+  const open = [...states.values()].some((s) => ["pending", "queued", "held"].includes(s.state));
   if (open) return;
   await p.tx.update(runs).set({ state: "done", finishedAt: p.now }).where(eq(runs.id, run.id));
   p.logger.debug({ runId: run.id }, "run done");
 }
 
-/** Settles a trigger node, runs an inline node or queues a step node's job; returns its state and the entities to deliver. */
+/** Settles a trigger node, holds a wait node, runs an inline node or queues a step node's job; returns its state and the entities to deliver. */
 async function execute(p: Pass, node: DocNode): Promise<NodeState & { emit: EntityRef[] }> {
   const { run, now } = p;
   const registered = registeredNode(node.type);
@@ -526,6 +547,11 @@ async function execute(p: Pass, node: DocNode): Promise<NodeState & { emit: Enti
     const ports = registered.def.outPorts(config);
     await setNode(p, node.id, { state: "done", ports, startedAt: now, finishedAt: now });
     return { state: "done", ports, emit: [] };
+  }
+  if (registered.execution === "wait") {
+    await setNode(p, node.id, { state: "held", startedAt: now });
+    p.logger.debug({ runId: run.id, nodeId: node.id }, "node held");
+    return { state: "held", ports: [], emit: [] };
   }
   const ctx = context(p, node, config);
   if (registered.execution === "inline") {

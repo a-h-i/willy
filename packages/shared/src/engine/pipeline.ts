@@ -14,14 +14,14 @@ const NodeTypeNameSchema = z
   .string()
   .regex(/^[a-z][a-z0-9_.-]{0,63}$/, "must be a lower-case node type name");
 
-/** A kind of node: its config, its ports and where it runs; slices register their own. */
+/** A kind of node: its config, its ports and where it runs (`wait` holds until a decision); slices register their own. */
 export interface NodeTypeDefinition<C = unknown> {
   type: string;
   label: string;
   configSchema: z.ZodType<C>;
   inPorts: string[];
   outPorts(config: C): string[];
-  execution: "inline" | "step" | "trigger";
+  execution: "inline" | "step" | "trigger" | "wait";
 }
 
 const EndpointSchema = z.object({ node: NodeIdSchema, port: PortSchema });

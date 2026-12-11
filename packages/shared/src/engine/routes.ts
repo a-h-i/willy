@@ -52,10 +52,10 @@ export const TimelineQuerySchema = z.object({
 export const RunStateViewSchema = z.enum(["queued", "waiting", "running", "done", "stopped"]);
 export type RunStateView = z.infer<typeof RunStateViewSchema>;
 
-/** One node of a run: its stored state, out ports, timings, error, evidence count and, while its job waits for a worker, why. */
+/** One node of a run: its stored state, out ports, timings, error, evidence count and, while its job waits for a worker or it is held for a person, why. */
 export const RunNodeViewSchema = z.object({
   nodeId: z.string(),
-  state: z.enum(["pending", "queued", "done", "skipped", "failed"]),
+  state: z.enum(["pending", "queued", "held", "done", "skipped", "failed"]),
   ports: z.array(z.string()),
   error: z.string().nullable(),
   startedAt: z.iso.datetime().nullable(),

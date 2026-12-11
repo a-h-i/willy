@@ -98,7 +98,7 @@ function NodeResult({
     <li className="flex flex-col gap-2 border-t border-line pt-3 first:border-t-0 first:pt-0">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="font-mono text-evidence font-medium">{node.nodeId}</span>
-        <RunStateChip state={node.waitReason ? "waiting" : node.state} />
+        <RunStateChip state={node.waitReason || node.state === "held" ? "waiting" : node.state} />
         {facts.map((fact) => (
           <span key={fact} className="text-caption text-ink-muted">
             {fact}

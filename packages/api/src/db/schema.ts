@@ -528,7 +528,7 @@ export const issues = pgTable(
 );
 
 export type RunState = "running" | "done" | "stopped";
-export type RunNodeState = "pending" | "queued" | "done" | "skipped" | "failed";
+export type RunNodeState = "pending" | "queued" | "held" | "done" | "skipped" | "failed";
 export type EvidenceSourceKind = "step" | "user";
 
 /** A named pipeline; its graph lives in its versions. */

@@ -16,12 +16,13 @@ export type RegisteredNode = {
   | { execution: "inline"; run: InlineExecutor }
   | { execution: "step"; build: StepBuilder }
   | { execution: "trigger" }
+  | { execution: "wait" }
 );
 
 const registered = new Map<string, RegisteredNode>();
 const definitions = new Map<string, NodeTypeDefinition>();
 
-/** Registers a node type with its executor (none for a trigger); throws when the type is already registered. */
+/** Registers a node type with its executor (none for a trigger or a wait); throws when the type is already registered. */
 export function registerNodeType<C>(
   def: NodeTypeDefinition<C>,
   executor?: InlineExecutor<C> | StepBuilder<C>,
@@ -34,9 +35,14 @@ export function registerNodeType<C>(
     emits: opts.emits ?? false,
     source: opts.source as NodeTypeOptions["source"],
   };
-  if (def.execution === "trigger") {
-    if (executor) throw new Error(`node type ${def.type}: a trigger has no executor`);
-    registered.set(def.type, { ...base, execution: "trigger" });
+  if (def.execution === "trigger" || def.execution === "wait") {
+    if (executor) throw new Error(`node type ${def.type}: a ${def.execution} node has no executor`);
+    registered.set(
+      def.type,
+      def.execution === "trigger"
+        ? { ...base, execution: "trigger" }
+        : { ...base, execution: "wait" },
+    );
   } else if (!executor) {
     throw new Error(`node type ${def.type}: ${def.execution} nodes need an executor`);
   } else if (def.execution === "inline") {

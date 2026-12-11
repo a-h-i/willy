@@ -1,0 +1,149 @@
+import { beforeEach, describe, expect, test } from "bun:test";
+import type { EntityRef } from "@willy/shared/engine";
+import { asc, eq } from "drizzle-orm";
+import { z } from "zod";
+import type { Db } from "../src/db/client";
+import { runNodes, runs } from "../src/db/schema";
+import { advance, registerNodeType, startRun } from "../src/engine";
+import { createWorkerToken } from "../src/workers/tokens";
+import { insertCompany, insertPipeline, stepNode } from "./engine-fixtures";
+import { testApp, workerApi } from "./helpers";
+
+registerNodeType({
+  type: "test.wait",
+  label: "Test wait",
+  configSchema: z.object({}),
+  inPorts: ["in"],
+  outPorts: () => ["yes", "no"],
+  execution: "wait",
+});
+
+type App = Awaited<ReturnType<typeof testApp>>["app"];
+
+let app: App;
+let db: Db;
+let userId: string;
+let company: EntityRef;
+
+beforeEach(async () => {
+  let user: { id: string };
+  ({ app, db, user } = await testApp());
+  userId = user.id;
+  company = await insertCompany(db);
+});
+
+const waitNode = (id: string) => ({ id, type: "test.wait", config: {} });
+const portEdge = (from: string, port: string, to: string) => ({
+  from: { node: from, port },
+  to: { node: to, port: "in" },
+});
+
+async function start(pipelineId: string): Promise<string> {
+  const started = await db.transaction((tx) =>
+    startRun(tx, { pipelineId, entity: company, trigger: { kind: "click", userId } }),
+  );
+  if (!("runId" in started)) throw new Error("run not started");
+  return started.runId;
+}
+
+const decide = (runId: string, nodeId: string, ports: string[]) =>
+  db.transaction((tx) =>
+    advance(tx, runId, { nodeId, decided: { ports, outcome: { by: "test" } } }),
+  );
+
+const nodesOf = (runId: string) =>
+  db
+    .select({
+      nodeId: runNodes.nodeId,
+      state: runNodes.state,
+      ports: runNodes.ports,
+      outcome: runNodes.outcome,
+      error: runNodes.error,
+      startedAt: runNodes.startedAt,
+    })
+    .from(runNodes)
+    .where(eq(runNodes.runId, runId))
+    .orderBy(asc(runNodes.nodeId));
+
+const runState = async (runId: string) =>
+  (await db.select({ state: runs.state }).from(runs).where(eq(runs.id, runId)))[0]?.state;
+
+describe("a wait node", () => {
+  test("holds the run until a decision, which takes its ports and settles the run", async () => {
+    const pipelineId = await insertPipeline(db, {
+      nodes: [waitNode("w"), stepNode("y", "yes"), stepNode("n", "no")],
+      edges: [portEdge("w", "yes", "y"), portEdge("w", "no", "n")],
+    });
+    const runId = await start(pipelineId);
+    const [held] = await nodesOf(runId).then((ns) => ns.filter((n) => n.nodeId === "w"));
+    expect(held).toMatchObject({ state: "held", ports: [] });
+    expect(held?.startedAt).not.toBeNull();
+    expect(await runState(runId)).toBe("running");
+
+    expect(await decide(runId, "w", ["no"])).toBe(true);
+    expect(await nodesOf(runId)).toMatchObject([
+      { nodeId: "n", state: "queued" },
+      { nodeId: "w", state: "done", ports: ["no"], outcome: { by: "test" } },
+      { nodeId: "y", state: "skipped" },
+    ]);
+  });
+
+  test("a decision with nothing after it ends the run done", async () => {
+    const pipelineId = await insertPipeline(db, { nodes: [waitNode("w")], edges: [] });
+    const runId = await start(pipelineId);
+    expect(await decide(runId, "w", ["yes"])).toBe(true);
+    expect(await runState(runId)).toBe("done");
+  });
+
+  test("a decision on a node that is not held is refused", async () => {
+    const pipelineId = await insertPipeline(db, {
+      nodes: [waitNode("w"), stepNode("a", "alpha")],
+      edges: [],
+    });
+    const runId = await start(pipelineId);
+    expect(await decide(runId, "a", ["out"])).toBe(false);
+    expect(await decide(runId, "w", ["yes"])).toBe(true);
+    expect(await decide(runId, "w", ["no"])).toBe(false);
+    expect(await nodesOf(runId)).toMatchObject([
+      { nodeId: "a", state: "queued" },
+      { nodeId: "w", state: "done", ports: ["yes"] },
+    ]);
+  });
+
+  test("a decision on a port outside the node's out ports is refused and the node stays held", async () => {
+    const pipelineId = await insertPipeline(db, { nodes: [waitNode("w")], edges: [] });
+    const runId = await start(pipelineId);
+    await expect(decide(runId, "w", ["maybe"])).rejects.toThrow("maybe");
+    expect(await nodesOf(runId)).toMatchObject([{ nodeId: "w", state: "held" }]);
+    expect(await runState(runId)).toBe("running");
+  });
+
+  test("a stop by a person closes the held node and a later decision is refused", async () => {
+    const pipelineId = await insertPipeline(db, { nodes: [waitNode("w")], edges: [] });
+    const runId = await start(pipelineId);
+    expect((await app.request(`/runs/${runId}/stop`, { method: "POST" })).status).toBe(204);
+    expect(await nodesOf(runId)).toMatchObject([
+      { nodeId: "w", state: "failed", error: "run stopped" },
+    ]);
+    expect(await decide(runId, "w", ["yes"])).toBe(false);
+  });
+
+  test("a failed parallel step stops the run and closes the held node", async () => {
+    const pipelineId = await insertPipeline(db, {
+      nodes: [waitNode("w"), stepNode("a", "alpha")],
+      edges: [],
+    });
+    const runId = await start(pipelineId);
+    const token = (await createWorkerToken(db, "w")).token;
+    const api = workerApi(app, token, { capabilities: ["tool:alpha"] });
+    const [job] = (await (await api.claim(1)).json()) as { id: string; leaseToken: string }[];
+    if (!job) throw new Error("no job leased");
+    expect((await api.fail(job.id, job.leaseToken, "boom", undefined, true)).status).toBe(204);
+    expect(await runState(runId)).toBe("stopped");
+    expect(await nodesOf(runId)).toMatchObject([
+      { nodeId: "a", state: "failed", error: "boom" },
+      { nodeId: "w", state: "failed", error: "run stopped" },
+    ]);
+    expect(await decide(runId, "w", ["yes"])).toBe(false);
+  });
+});
