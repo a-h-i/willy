@@ -33,16 +33,26 @@ interface Counts {
   pending: number;
   queued: number;
   waiting: number;
+  running: number;
   done: number;
   skipped: number;
   failed: number;
 }
 interface CountsBody {
   version: number;
+  active: { version: number; runs: number }[];
   nodes: { nodeId: string; type: string; counts: Counts; waitReasons: string[] }[];
 }
 
-const zero: Counts = { pending: 0, queued: 0, waiting: 0, done: 0, skipped: 0, failed: 0 };
+const zero: Counts = {
+  pending: 0,
+  queued: 0,
+  waiting: 0,
+  running: 0,
+  done: 0,
+  skipped: 0,
+  failed: 0,
+};
 const withCounts = (c: Partial<Counts>): Counts => ({ ...zero, ...c });
 
 const countsBody = async (query = ""): Promise<CountsBody> => {
@@ -96,6 +106,53 @@ describe("pipeline counts", () => {
       ["a", withCounts({ done: 1, queued: 1 })],
       ["b", withCounts({ pending: 1, queued: 1 })],
     ]);
+  });
+
+  test("a node whose job a worker holds counts as running, and the runs filter tells it from queued", async () => {
+    for (const entity of companies)
+      expect((await post(`/pipelines/${pipelineId}/runs`, { entity })).status).toBe(201);
+    const api = workerApi(app, token, { capabilities: ["tool:alpha", "tool:beta"] });
+    const [job] = (await (await api.claim(1)).json()) as { payload: { runId: string } }[];
+    if (!job) throw new Error("no job");
+    expect(await table()).toEqual([
+      ["a", withCounts({ running: 1, queued: 1 })],
+      ["b", withCounts({ pending: 2 })],
+    ]);
+    const runsAt = async (nodeState: string) => {
+      const res = await app.request(`/pipelines/${pipelineId}/runs?node=a&nodeState=${nodeState}`);
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { items: { id: string }[] }).items.map((r) => r.id);
+    };
+    expect(await runsAt("running")).toEqual([job.payload.runId]);
+    const queued = await runsAt("queued");
+    expect(queued).toHaveLength(1);
+    expect(queued).not.toContain(job.payload.runId);
+  });
+
+  test("name the versions that have runs in flight, newest first", async () => {
+    expect((await countsBody()).active).toEqual([]);
+    expect((await post(`/pipelines/${pipelineId}/runs`, { entity: companies[0] })).status).toBe(
+      201,
+    );
+    const saved = await app.request(`/pipelines/${pipelineId}`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        name: "Test",
+        doc: { nodes: [stepNode("only", "alpha")], edges: [] },
+      }),
+    });
+    expect(saved.status).toBe(200);
+    expect((await countsBody()).active).toEqual([{ version: 1, runs: 1 }]);
+    expect((await post(`/pipelines/${pipelineId}/runs`, { entity: companies[1] })).status).toBe(
+      201,
+    );
+    const both = [
+      { version: 2, runs: 1 },
+      { version: 1, runs: 1 },
+    ];
+    expect((await countsBody()).active).toEqual(both);
+    expect((await countsBody("?version=1")).active).toEqual(both);
   });
 
   test("a stopped run counts no node as pending, queued or waiting, its leased job included", async () => {

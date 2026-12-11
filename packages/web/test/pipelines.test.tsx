@@ -17,16 +17,17 @@ import { renderWithClient, reply } from "./helpers";
 import { liveHub } from "./live-helpers";
 import { COMPANY_ID, PIPELINE_ID, run } from "./run-fixtures";
 
-const zeros = { pending: 0, queued: 0, waiting: 0, done: 0, skipped: 0, failed: 0 };
+const zeros = { pending: 0, queued: 0, waiting: 0, running: 0, done: 0, skipped: 0, failed: 0 };
 
 const counts = (over: Partial<PipelineCounts> = {}): PipelineCounts => ({
   version: 3,
+  active: [],
   nodes: [
     { nodeId: "click", type: "click", counts: { ...zeros, done: 4 }, waitReasons: [] },
     {
       nodeId: "fetch",
       type: "web.fetch",
-      counts: { ...zeros, done: 2, waiting: 1, failed: 1 },
+      counts: { ...zeros, done: 2, waiting: 1, running: 3, failed: 1 },
       waitReasons: ["no worker offers web.fetch"],
     },
     { nodeId: "output", type: "output", counts: zeros, waitReasons: [] },
@@ -178,6 +179,7 @@ describe("a pipeline's page", () => {
       "pending",
       "queued",
       "waiting",
+      "running",
       "done",
       "skipped",
       "failed",
@@ -212,6 +214,58 @@ describe("a pipeline's page", () => {
       }),
     );
     expect(screen.getByText("Runs with fetch waiting")).toBeTruthy();
+  });
+
+  test("a click on a running count lists the runs a worker is on at that node", async () => {
+    const fake = fakePipelines();
+    renderAt(fake, at());
+
+    await userEvent.setup().click(await screen.findByRole("link", { name: "3 running at fetch" }));
+
+    await waitFor(() =>
+      expect(lastQuery(fake.runsGet)).toEqual({
+        version: "3",
+        node: "fetch",
+        nodeState: "running",
+      }),
+    );
+  });
+
+  test("names the other versions with runs in flight and switches to one", async () => {
+    const fake = fakePipelines({
+      counts: counts({
+        active: [
+          { version: 3, runs: 2 },
+          { version: 2, runs: 4 },
+          { version: 1, runs: 1 },
+        ],
+      }),
+    });
+    renderAt(fake, at("?node=fetch&nodeState=done"));
+
+    const older = await screen.findByRole("link", { name: "1 run in flight on version 1" });
+    expect(screen.getByRole("link", { name: "4 runs in flight on version 2" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /on version 3/ })?.textContent).toBeUndefined();
+    await userEvent.setup().click(older);
+
+    await waitFor(() => expect(lastQuery(fake.countsGet)).toEqual({ version: "1" }));
+    await waitFor(() => expect(lastQuery(fake.runsGet)).toEqual({ version: "1" }));
+  });
+
+  test("an older version's page links back to the latest", async () => {
+    const fake = fakePipelines({ counts: counts({ version: 1 }) });
+    renderAt(fake, at("?version=1"));
+
+    await userEvent.setup().click(await screen.findByRole("link", { name: "Latest version (3)" }));
+
+    await waitFor(() => expect(lastQuery(fake.countsGet)).toEqual({}));
+  });
+
+  test("the latest version's page has no link to itself", async () => {
+    renderAt(fakePipelines(), at());
+
+    await screen.findByRole("table", { name: "Runs per node" });
+    expect(screen.queryByRole("link", { name: /Latest version/ })?.textContent).toBeUndefined();
   });
 
   test("Clear filter lists every run again", async () => {

@@ -125,6 +125,25 @@ describe("one run", () => {
     ]);
   });
 
+  test("counts the findings it shows: a finding about another entity type is in neither", async () => {
+    const runId = await startOn(company);
+    const finding = (entityType: "company" | "contact", kind: string) => ({
+      entityType,
+      entityId: company.id,
+      kind,
+      value: 1,
+      sourceUrl: "https://acme.example/",
+      seenAt: new Date("2026-12-01T00:00:00Z"),
+      sourceKind: "step" as const,
+      runId,
+      nodeId: "a",
+    });
+    await db.insert(evidence).values([finding("company", "a.fact"), finding("contact", "a.role")]);
+    const a = node(await detail(runId), "a");
+    expect(a.evidence.map((e) => e.kind)).toEqual(["a.fact"]);
+    expect(a.evidenceCount).toBe(1);
+  });
+
   test("cuts a node's evidence at 50 and counts all of it", async () => {
     const runId = await startOn(company);
     await db.insert(evidence).values(
