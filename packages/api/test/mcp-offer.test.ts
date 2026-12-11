@@ -35,7 +35,6 @@ async function addService(
       priceNotes: "from 5k",
       targetSignals: ["security page"],
       disqualifiers: ["has a red team"],
-      priorityWeight: 0.8,
       active: state === "active",
       activatedAt: state === "unactivated" ? null : ACTIVATED_AT,
       updatedAt: T0,
@@ -74,8 +73,8 @@ const call = (name: string, args: Record<string, unknown>) =>
 
 describe("get_offer", () => {
   test("get_offer returns Who we are, active services with pitches and linked profile names, profiles and sources", async () => {
-    await addService("pentest", "active", { priorityWeight: 1 });
-    await addService("audit", "active", { priorityWeight: 0.5 });
+    await addService("pentest", "active");
+    await addService("audit", "active");
     await addService("soc2-prep", "unactivated");
     await addService("old-thing", "inactive");
     await createProfile(db, { ...PROFILE, serviceSlugs: ["pentest", "soc2-prep"] }, web, T0);
@@ -97,21 +96,19 @@ describe("get_offer", () => {
     });
     expect(result.body.services).toEqual([
       {
-        slug: "pentest",
-        name: "Service pentest",
-        pitch: "We do pentest.",
-        state: "active",
-        priorityWeight: 1,
-        profiles: ["Scaling SaaS"],
-        updatedAt: T0.toISOString(),
-      },
-      {
         slug: "audit",
         name: "Service audit",
         pitch: "We do audit.",
         state: "active",
-        priorityWeight: 0.5,
         profiles: [],
+        updatedAt: T0.toISOString(),
+      },
+      {
+        slug: "pentest",
+        name: "Service pentest",
+        pitch: "We do pentest.",
+        state: "active",
+        profiles: ["Scaling SaaS"],
         updatedAt: T0.toISOString(),
       },
     ]);
@@ -147,9 +144,9 @@ describe("get_offer", () => {
   });
 
   test("get_offer with includeInactive lists inactive and unactivated services with their state", async () => {
-    await addService("pentest", "active", { priorityWeight: 1 });
-    await addService("soc2-prep", "unactivated", { priorityWeight: 0.5 });
-    await addService("old-thing", "inactive", { priorityWeight: 0.2 });
+    await addService("pentest", "active");
+    await addService("soc2-prep", "unactivated");
+    await addService("old-thing", "inactive");
 
     const result = await call("get_offer", { includeInactive: true });
 
@@ -159,9 +156,9 @@ describe("get_offer", () => {
         state,
       })),
     ).toEqual([
+      { slug: "old-thing", state: "inactive" },
       { slug: "pentest", state: "active" },
       { slug: "soc2-prep", state: "unactivated" },
-      { slug: "old-thing", state: "inactive" },
     ]);
   });
 
@@ -219,10 +216,9 @@ describe("get_service_details", () => {
       priceNotes: "from 5k",
       targetSignals: ["security page"],
       disqualifiers: ["has a red team"],
-      priorityWeight: 0.8,
       state: "active",
       frozenFields: ["slug", "name", "pitch", "targetSignals", "disqualifiers"],
-      editableFields: ["priceNotes", "priorityWeight"],
+      editableFields: ["priceNotes"],
       profiles: [{ id: expect.any(String), name: "Scaling SaaS" }],
       updatedAt: T0.toISOString(),
     });
@@ -230,14 +226,7 @@ describe("get_service_details", () => {
       slug: "soc2-prep",
       state: "unactivated",
       frozenFields: ["slug"],
-      editableFields: [
-        "name",
-        "pitch",
-        "priceNotes",
-        "targetSignals",
-        "disqualifiers",
-        "priorityWeight",
-      ],
+      editableFields: ["name", "pitch", "priceNotes", "targetSignals", "disqualifiers"],
       profiles: [],
     });
   });

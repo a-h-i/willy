@@ -7,13 +7,7 @@ import { Form, FormErrors } from "../../ui/field";
 import { useProblems } from "../../ui/form-problems";
 import { ChangedSinceNotice, editedFields, useReloadService } from "./changed-since";
 import { EditBar, useEditFocus, useFocusFirstField } from "./edit-bar";
-import {
-  type FormState,
-  SERVICE_ERROR_KEYS,
-  ServiceFields,
-  toCandidate,
-  toFormState,
-} from "./service-form";
+import { type FormState, SERVICE_ERROR_KEYS, ServiceFields, toFormState } from "./service-form";
 
 const omit = <T extends object>(obj: T, keys: readonly string[]) =>
   Object.fromEntries(Object.entries(obj).filter(([key]) => !keys.includes(key)));
@@ -62,7 +56,7 @@ export function DetailsTab({
     if (!draft) return;
     return guarded(
       async () => {
-        const { slug: _slug, active: _active, ...candidate } = toCandidate(draft.fields);
+        const { slug: _slug, active: _active, ...candidate } = draft.fields;
         const fields = frozen ? omit(candidate, FROZEN_SERVICE_FIELDS) : candidate;
         const parsed = ServicePatchSchema.safeParse({ ...fields, basedOn: draft.from.updatedAt });
         if (!parsed.success) return problems.issues(parsed.error.issues);

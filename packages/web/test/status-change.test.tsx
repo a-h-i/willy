@@ -71,7 +71,6 @@ const service = (slug: string, name: string) => ({
   priceNotes: "",
   targetSignals: [],
   disqualifiers: [],
-  priorityWeight: 1,
   active: true,
   rules: [],
   llmThreshold: 25,

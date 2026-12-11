@@ -15,7 +15,6 @@ function offerSheet(s: ExportSnapshot): Sheet {
     serviceState(service),
     service.pitch,
     service.priceNotes,
-    service.priorityWeight,
   ]);
   return {
     name: "Offer",
@@ -26,7 +25,6 @@ function offerSheet(s: ExportSnapshot): Sheet {
       col("state", "active, deactivated or unactivated", 14),
       col("pitch", "The service's pitch", 50),
       col("price_notes", "The service's price notes", 36),
-      col("priority_weight", "The service's priority, 0 to 1", 12),
     ],
     rows,
   };

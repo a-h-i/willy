@@ -22,7 +22,7 @@ const get = async <T>(path: string) => (await (await send("GET", path)).json()) 
 async function service(slug: string) {
   const [row] = await db
     .insert(services)
-    .values({ slug, name: `Service ${slug}`, pitch: "pitch", priorityWeight: 1, ...ACTIVATED })
+    .values({ slug, name: `Service ${slug}`, pitch: "pitch", ...ACTIVATED })
     .returning({ id: services.id });
   return row?.id as string;
 }

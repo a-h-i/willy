@@ -11,7 +11,6 @@ const service = (overrides: Record<string, unknown> = {}) => ({
   priceNotes: "",
   targetSignals: [],
   disqualifiers: [],
-  priorityWeight: 0.5,
   active: false,
   activatedAt: null,
   updatedAt: "2026-12-01T09:30:00.000Z",
@@ -106,7 +105,6 @@ describe("services section", () => {
         priceNotes: "",
         targetSignals: ["old site", "no cta"],
         disqualifiers: [],
-        priorityWeight: 0.5,
       },
     });
     await waitFor(() => expect(screen.queryByRole("dialog")?.textContent).toBeUndefined());
@@ -370,13 +368,12 @@ describe("services section", () => {
     });
   });
 
-  test("a row shows the slug and priority", async () => {
+  test("a row shows the slug", async () => {
     const fake = fakeServices({ $get: mock(async () => reply(200, [service()])) });
     renderWithClient(<ServicesSection />, fake);
 
     const row = await rowOf("Web design");
     expect(row.getByText("web-design")).toBeTruthy();
-    expect(row.getByText("priority 0.5")).toBeTruthy();
   });
 
   test("the row switch posts the state route", async () => {
@@ -664,7 +661,6 @@ describe("services section", () => {
         priceNotes: svc.priceNotes,
         targetSignals: svc.targetSignals,
         disqualifiers: svc.disqualifiers,
-        priorityWeight: svc.priorityWeight,
         basedOn: svc.updatedAt,
       },
     });
@@ -924,7 +920,7 @@ describe("services section", () => {
       await waitFor(() => expect(fake.services[":slug"].$patch).toHaveBeenCalledTimes(1));
       expect(fake.services[":slug"].$patch).toHaveBeenCalledWith({
         param: { slug: "web-design" },
-        json: { priceNotes: "From 2k", priorityWeight: 0.5, basedOn: "2026-12-01T09:30:00.000Z" },
+        json: { priceNotes: "From 2k", basedOn: "2026-12-01T09:30:00.000Z" },
       });
     });
 
@@ -986,7 +982,6 @@ describe("services section", () => {
           priceNotes: "",
           targetSignals: [],
           disqualifiers: [],
-          priorityWeight: 0.5,
         },
       });
     });

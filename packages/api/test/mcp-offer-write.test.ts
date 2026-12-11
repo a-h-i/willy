@@ -38,7 +38,6 @@ async function addService(
       priceNotes: "from 5k",
       targetSignals: ["security page"],
       disqualifiers: ["has a red team"],
-      priorityWeight: 0.8,
       active: state === "active",
       activatedAt: state === "unactivated" ? null : ACTIVATED_AT,
       updatedAt: T0,
@@ -80,7 +79,6 @@ describe("save_services", () => {
       priceNotes: base?.priceNotes,
       targetSignals: base?.targetSignals,
       disqualifiers: base?.disqualifiers,
-      priorityWeight: base?.priorityWeight,
     };
 
     const result = await call("save_services", { items: [{ create: fields }] });
@@ -194,7 +192,6 @@ describe("save_services", () => {
       priceNotes: "",
       targetSignals: [],
       disqualifiers: [],
-      priorityWeight: 1,
     };
 
     const result = await call("save_services", {
@@ -233,7 +230,6 @@ describe("save_services", () => {
             priceNotes: "",
             targetSignals: [],
             disqualifiers: [],
-            priorityWeight: 1,
           },
         },
         { slug: "nope", update: { priceNotes: "x" }, basedOn: T0.toISOString() },
@@ -272,7 +268,6 @@ describe("save_services", () => {
             priceNotes: "",
             targetSignals: [],
             disqualifiers: [],
-            priorityWeight: 1,
           },
         },
         { slug: "pentest", update: { priceNotes: "from 6k" }, basedOn: T0.toISOString() },

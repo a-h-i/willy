@@ -6,18 +6,7 @@ import {
   type ServiceFieldPatch,
   type ServiceView,
 } from "@willy/shared";
-import {
-  and,
-  asc,
-  desc,
-  eq,
-  getTableColumns,
-  inArray,
-  isNull,
-  ne,
-  type SQL,
-  sql,
-} from "drizzle-orm";
+import { and, asc, eq, getTableColumns, inArray, isNull, ne, type SQL, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { services } from "../db/schema";
 import type { DbOrTx } from "../jobs/queue";
@@ -45,7 +34,6 @@ function toView(row: ViewRow): ServiceView {
     priceNotes: row.priceNotes,
     targetSignals: row.targetSignals,
     disqualifiers: row.disqualifiers,
-    priorityWeight: row.priorityWeight,
     active: row.active,
     activatedAt: row.activatedAt?.toISOString() ?? null,
     updatedAt: row.updatedAt.toISOString(),
@@ -133,10 +121,7 @@ export type ServiceImportOutcome =
   | { nameIssues: { path: (string | number)[]; message: string }[] };
 
 export async function listServices(db: DbOrTx): Promise<ServiceView[]> {
-  const rows = await db
-    .select(VIEW_COLUMNS)
-    .from(services)
-    .orderBy(desc(services.priorityWeight), asc(services.name));
+  const rows = await db.select(VIEW_COLUMNS).from(services).orderBy(asc(services.name));
   return rows.map(toView);
 }
 

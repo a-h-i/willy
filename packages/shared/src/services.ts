@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { numberBetween } from "./numbers";
 export const TAG_MAX_LENGTH = 200;
 /** The most target signals or disqualifiers a service lists. */
 export const TAG_LIST_MAX = 50;
@@ -18,7 +17,6 @@ export const ServiceSchema = z.object({
   priceNotes: z.string().max(2000),
   targetSignals: TagListSchema,
   disqualifiers: TagListSchema,
-  priorityWeight: numberBetween(0, 1),
   active: z.boolean(),
 });
 export type Service = z.infer<typeof ServiceSchema>;

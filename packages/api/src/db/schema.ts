@@ -224,7 +224,6 @@ export const services = pgTable("services", {
   priceNotes: text("price_notes").notNull().default(""),
   targetSignals: text("target_signals").array().notNull().default(sql`'{}'::text[]`),
   disqualifiers: text("disqualifiers").array().notNull().default(sql`'{}'::text[]`),
-  priorityWeight: real("priority_weight").notNull().default(1),
   active: boolean("active").notNull().default(false),
   activatedAt: timestamptzMs("activated_at"),
   createdAt: timestamptz("created_at").notNull().defaultNow(),

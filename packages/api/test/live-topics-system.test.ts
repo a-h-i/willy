@@ -285,7 +285,6 @@ describe("settings", () => {
         priceNotes: "",
         targetSignals: ["a"],
         disqualifiers: [],
-        priorityWeight: 0.5,
       } as never,
       actor,
       t,
@@ -305,7 +304,6 @@ describe("services, profiles and the blocklist", () => {
     priceNotes: "",
     targetSignals: ["a"],
     disqualifiers: [],
-    priorityWeight: 0.5,
   };
 
   test("patching, activating, deleting and importing services publish settings", async () => {

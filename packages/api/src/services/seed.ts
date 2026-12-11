@@ -18,7 +18,6 @@ const SEED: Service[] = [
       "no visible tests, status page or recovery plan",
     ],
     disqualifiers: ["enterprise (>200 people)", "dedicated platform/SRE team"],
-    priorityWeight: 1.0,
     active: true,
   },
   {
@@ -36,7 +35,6 @@ const SEED: Service[] = [
       "US-hosted data with EU customers",
     ],
     disqualifiers: ["enterprise (>200 people)", "in-house compliance team"],
-    priorityWeight: 0.8,
     active: true,
   },
   {
@@ -54,7 +52,6 @@ const SEED: Service[] = [
       "Kubernetes interest",
     ],
     disqualifiers: ["enterprise (>200 people)", "fewer than 3 engineers"],
-    priorityWeight: 0.4,
     active: true,
   },
 ];

@@ -26,7 +26,7 @@ const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 const LEAD = ["lead_id", "lead_name"];
 const HEADERS: Record<string, string[]> = {
   About: ["section", "sheet", "name", "value"],
-  Offer: ["service_slug", "service_name", "state", "pitch", "price_notes", "priority_weight"],
+  Offer: ["service_slug", "service_name", "state", "pitch", "price_notes"],
   "Offer terms": ["service_slug", "term", "text"],
   Leads: [
     ...LEAD,

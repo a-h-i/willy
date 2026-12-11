@@ -1,5 +1,5 @@
 import { FROZEN_SERVICE_FIELDS, type ServiceCreate, ServiceSlugSchema } from "@willy/shared";
-import { asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { asc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { services, sources } from "../../db/schema";
 import type { DbOrTx } from "../../jobs/queue";
@@ -18,14 +18,7 @@ export const stateOf = (row: {
 }): ServiceState => (row.active ? "active" : row.activatedAt === null ? "unactivated" : "inactive");
 
 /** The fields `save_services`' update can change, in create order. */
-const PATCHABLE = [
-  "name",
-  "pitch",
-  "priceNotes",
-  "targetSignals",
-  "disqualifiers",
-  "priorityWeight",
-] as const;
+const PATCHABLE = ["name", "pitch", "priceNotes", "targetSignals", "disqualifiers"] as const;
 
 const FROZEN_ONCE_ACTIVATED: readonly string[] = FROZEN_SERVICE_FIELDS;
 
@@ -57,19 +50,17 @@ async function serviceList(db: DbOrTx, includeInactive: boolean) {
       pitch: services.pitch,
       active: services.active,
       activatedAt: services.activatedAt,
-      priorityWeight: services.priorityWeight,
       profiles: linkedProfileNames,
       updatedAt: services.updatedAt,
     })
     .from(services)
     .where(includeInactive ? undefined : eq(services.active, true))
-    .orderBy(desc(services.priorityWeight), asc(services.name));
+    .orderBy(asc(services.name));
   return rows.map(({ active, activatedAt, updatedAt, ...row }) => ({
     slug: row.slug,
     name: row.name,
     pitch: row.pitch,
     state: stateOf({ active, activatedAt }),
-    priorityWeight: row.priorityWeight,
     profiles: row.profiles,
     updatedAt: updatedAt.toISOString(),
   }));
@@ -165,7 +156,6 @@ export const getServiceDetails = defineTool({
         priceNotes: services.priceNotes,
         targetSignals: services.targetSignals,
         disqualifiers: services.disqualifiers,
-        priorityWeight: services.priorityWeight,
         active: services.active,
         activatedAt: services.activatedAt,
         profiles: linkedProfiles,

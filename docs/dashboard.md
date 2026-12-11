@@ -61,7 +61,7 @@ A text of up to 4,000 characters describing your team, with a live count and a l
 
 Add service opens a form; Duplicate, on an expanded activated service, opens it prefilled from that service. A service row expands into its details.
 
-- **Details** hold the name, slug, pitch, price notes, target signals, disqualifiers and priority weight. Edit, then Save.
+- **Details** hold the name, slug, pitch, price notes, target signals and disqualifiers. Edit, then Save.
 - **Activate** asks for confirmation, then freezes the name, slug, pitch, target signals and disqualifiers. Deactivate moves it to the inactive services. Delete removes a service that was never activated. Show inactive lists the deactivated services.
 
 Import and Export move all services as one JSON file (`willy-services.json`). Import adds services that are new and updates the ones with a known slug. A file that is not valid JSON or has an invalid service is refused with the problems listed, and a file that would change a frozen field of an activated service is refused naming it. The same bundle is `GET /services/export` and `POST /services/import` for a signed-in user.
