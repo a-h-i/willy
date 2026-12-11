@@ -2,16 +2,28 @@
 
 ## Pages
 
-| Page         | What it shows                                                                                                                                                                                                                                                    |
-| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Leads**    | The work list: the leads ready to contact, best score first, a board of the leads in progress, and closed leads in the Older list below it                                                                                                                       |
-| **Lead**     | One lead's details, contacts, drafts, its history of moves and the actions that apply, and its log of entries, and its Fit evaluation                                                                                                                            |
-| **System**   | The queue (being rebuilt), the issues willy and its workers raised (open and resolved) and the workers                                                                                                                                                           |
-| **Insights** | For a period, how leads from each source and each pitched service went on: replies, talks, wins and how fast they closed                                                                                                                                         |
-| **Offer**    | Your Services: unactivated services, activated services, and a Show inactive switch for deactivated ones                                                                                                                                                         |
-| **Settings** | Sources (including the always-present Manual source), Leads (days without activity before a lead is flagged probably cold), Account and team, and Worker tokens (create a token for a worker here, revoke it, and pass it to the worker as `WILLY_WORKER_TOKEN`) |
+| Page          | What it shows                                                                                                                                                                                                                                                    |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Leads**     | The work list: the leads ready to contact, best score first, a board of the leads in progress, and closed leads in the Older list below it                                                                                                                       |
+| **Lead**      | One lead's details, contacts, drafts, its history of moves and the actions that apply, its log of entries, its Fit evaluation and the pipeline runs on its company                                                                                               |
+| **Pipelines** | Each pipeline with its version and how many of its runs are in flight and waiting; open one to see how many runs sit in each state at each node and the runs behind each count                                                                                   |
+| **System**    | The queue, the issues willy and its workers raised (open and resolved) and the workers                                                                                                                                                                           |
+| **Insights**  | For a period, how leads from each source and each pitched service went on: replies, talks, wins and how fast they closed                                                                                                                                         |
+| **Offer**     | Your Services: unactivated services, activated services, and a Show inactive switch for deactivated ones                                                                                                                                                         |
+| **Settings**  | Sources (including the always-present Manual source), Leads (days without activity before a lead is flagged probably cold), Account and team, and Worker tokens (create a token for a worker here, revoke it, and pass it to the worker as `WILLY_WORKER_TOKEN`) |
 
 On the Leads page, move a lead between states by dragging it or from its menu. A move can be undone from its toast for a few seconds; do not contact asks to confirm and cannot be undone.
+
+## Pipelines
+
+The Pipelines page lists each pipeline with its version, when it was saved, how many of its runs are in flight (running) and how many of those are waiting. Opening one shows its latest version, or the version in the address (`?version=2`). Under the name, each other version that still has runs in flight is a link to that version's page (`2 runs in flight on version 1`), and an older version's page links back to the latest:
+
+- **Runs per node** has a row per node in flow order: its id, its type and how many runs have it pending, queued, waiting, running, done, skipped or failed. A node is `queued` when a worker could take its job, `waiting` when no live worker offers what it needs (the waiting cell names what is missing) and `running` while a worker holds its job. Nodes no run reached show zeros.
+- A non-zero count is a link: it lists the runs below that have that node in that state, and Clear filter lists them all again.
+- **Runs** lists the pipeline's runs of that version, newest first, 20 at a time with Load more. Each run shows its company (a link to its lead; a run that finds companies has none), what started it, its state and why it waits or stopped, and opens like the lead page's [Pipeline runs](#pipeline-runs), with Stop while it is in flight.
+- **Run now** starts a run with no company. It is shown on a pipeline whose click trigger feeds a source; when one is already running it says "Already running".
+
+The page updates by itself as runs advance and as workers connect and leave.
 
 ## Offer
 
@@ -51,7 +63,7 @@ Read it to see where to spend effort: a source with many admitted and few ready 
 
 The page has its sections, top to bottom. It updates by itself while a background worker runs ([Background worker](operating.md#background-worker)).
 
-- **Queue** is being rebuilt with the pipeline.
+- **Queue** lists the queued and running jobs per capability they need (an any-of set reads "any of a, b"): how many wait and how many run, most waiting first, and "no worker offers it" on a group no live worker could take. It updates by itself, and "Nothing queued" shows when it is empty.
 - **Issues** lists the warnings and errors willy and its workers raised, grouped by cause. Each shows its level, title, source and kind, how many events it covers and when it was first and last seen. Details opens an issue to show its last message and its details (such as the job and worker). Open issues come first; Resolve moves one to Resolved, open or closed. An issue that happens again reopens, an open issue quiet for 14 days resolves itself, and a resolved one is deleted after 30 days. Fix the cause named in the title, then resolve it; if it comes back, it was not fixed.
 - **Workers** lists the workers that pull jobs, active ones first, with the number of live sessions or when each was last seen. Open one to see each session's build, protocol version, start, last heartbeat, running jobs, and lanes with their limits and capabilities. A worker with no live session is inactive: start it again (`bun run worker`), or check its token under Settings, Worker tokens. Revoke ends a worker's sessions at once and cannot be undone; create a new token for it instead ([Worker sessions](operating.md#worker-sessions)).
 
@@ -89,6 +101,10 @@ The lead page's Fit evaluation card has a tab per active service the lead has a 
 - Each citation as a chip with the cited finding's kind, linking to its source; the quote, or the title when there is no quote, shows on hover and focus.
 
 A card that cites a flagged finding says "cites a flagged finding", and the chip of that finding is outlined. A lead with no score yet says "No fit yet". The card follows the lead's live updates.
+
+### Pipeline runs
+
+The lead page's Pipeline runs section lists the runs on the company, newest first: the pipeline and its version, what started the run, its state, when it started, and why it waits or stopped. A run is `queued` (its steps wait for a free worker), `waiting` (a step needs a capability no live worker offers; the reason names it), `running`, `done` or `stopped`. Details opens a run into its nodes in flow order: each node's state, the ports it took, its error or why it waits, attempts, connector, usage, duration and, for a source, how many companies it admitted, then the findings it stored with their value, source link and quote (the first 50, with "showing 50 of n" when there are more). Stop, on a run that is queued, waiting or running, asks to confirm and then stops it: its queued steps are cancelled. The section updates by itself.
 
 ### Contacts
 

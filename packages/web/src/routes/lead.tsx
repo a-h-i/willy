@@ -13,6 +13,7 @@ import { LeadHeader } from "../lead/header";
 import { LifecycleBar } from "../lead/lifecycle-bar";
 import { nextStates } from "../lead/next-states";
 import { QuickEntry } from "../lead/quick-entry";
+import { PipelineRuns } from "../lead/runs";
 import { BoardLink } from "../leads/board-link";
 import { overlayLead } from "../leads/optimistic";
 import { useStatusChange } from "../leads/status-change";
@@ -85,6 +86,7 @@ function LeadView({ id }: { id: string }) {
       <div className="flex flex-wrap items-start gap-6">
         <div className="flex min-w-0 flex-[999_1_600px] flex-col gap-6">
           <FitCard companyId={id} />
+          <PipelineRuns companyId={id} />
         </div>
         <div className="flex min-w-0 flex-[1_1_360px] flex-col gap-6">
           <DraftsCard

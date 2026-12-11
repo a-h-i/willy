@@ -88,6 +88,9 @@
   --color-flag-flagged: var(--flag-flagged);
   --color-live-on: var(--live-on);
   --color-live-waiting: var(--live-waiting);
+  --color-state-running: var(--state-running);
+  --color-state-waiting: var(--state-waiting);
+  --color-state-failed: var(--state-failed);
   --color-danger: var(--danger);
   --color-danger-text: var(--danger-text);
   --color-focus: var(--focus);

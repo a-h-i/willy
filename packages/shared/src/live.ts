@@ -2,7 +2,7 @@ import { z } from "zod";
 import { LogItemSchema } from "./entries";
 import { IssuePageSchema } from "./issues";
 import { LeadCardSchema, LeadDetailSchema } from "./leads";
-import { PipelinePageSchema, QueueStagesSchema } from "./pipelines";
+import { QueueViewSchema } from "./queue";
 import { SourceViewSchema } from "./views";
 import { WorkerSchema } from "./workers";
 
@@ -56,8 +56,8 @@ export const LIVE_SCHEMAS = {
   lead: LeadDetailSchema,
   leadLog: LiveLogPayloadSchema,
   leads: LiveCardsPayloadSchema,
-  queue: QueueStagesSchema,
-  pipelines: PipelinePageSchema,
+  queue: QueueViewSchema,
+  pipelines: z.null(),
   workers: z.array(WorkerSchema),
   issues: IssuePageSchema,
   sources: z.array(SourceViewSchema),

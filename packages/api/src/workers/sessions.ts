@@ -34,6 +34,13 @@ const isUuid = (id: string) => z.uuid().safeParse(id).success;
 
 const at = (now: Date) => sql`${now.toISOString()}::timestamptz`;
 
+/** Records a change of the live session set, which the workers list, the queue's offers and every waiting step's reason read. */
+function touchSessionSet(db: DbOrTx): void {
+  touch(db, { kind: "workers" });
+  touch(db, { kind: "pipelines" });
+  touch(db, { kind: "queue" });
+}
+
 /** Opens a session for a token that is not revoked, waiting for a revoke in flight. */
 export async function openSession(
   db: Db,
@@ -65,7 +72,7 @@ export async function openSession(
       })
       .returning({ id: workerSessions.id, expiresAt: workerSessions.expiresAt });
     if (!row) throw new Error("worker session insert returned no row");
-    touch(tx, { kind: "workers" });
+    touchSessionSet(tx);
     return row;
   });
 }
@@ -142,7 +149,7 @@ export async function closeSession(
     .where(and(ownSession, sessionOpen(now)))
     .returning({ id: workerSessions.id });
   if (closed.length > 0) {
-    touch(db, { kind: "workers" });
+    touchSessionSet(db);
     return "closed";
   }
   const [found] = await db.select({ id: workerSessions.id }).from(workerSessions).where(ownSession);
@@ -157,7 +164,7 @@ export async function endSessionsOf(tx: Tx, workerId: string, now: Date): Promis
       SELECT id FROM worker_sessions
       WHERE worker_id = ${workerId} AND ${sessionOpen(now)}
       ORDER BY id FOR UPDATE)`);
-  if (ended.count > 0) touch(tx, { kind: "workers" });
+  if (ended.count > 0) touchSessionSet(tx);
   return ended.count;
 }
 
@@ -175,6 +182,7 @@ export async function sweepWorkerSessions(
   const pruned = await tx.execute(sql`
     DELETE FROM worker_sessions
     WHERE ended_at < ${at(new Date(now.getTime() - PRUNE_AFTER_MS))}`);
-  if (expired.count > 0 || pruned.count > 0) touch(tx, { kind: "workers" });
+  if (expired.count > 0) touchSessionSet(tx);
+  else if (pruned.count > 0) touch(tx, { kind: "workers" });
   return { expired: expired.count, pruned: pruned.count };
 }

@@ -1,10 +1,12 @@
 import { describe, expect, mock, test } from "bun:test";
-import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { routeTree } from "../src/router";
+import { LIVE } from "@willy/shared";
+import { LiveContext } from "../src/live/subscriptions";
 import { Issues } from "../src/system/issues";
-import { renderWithClient, reply, signedIn } from "./helpers";
+import { Queue } from "../src/system/queue";
+import { renderWithClient, reply } from "./helpers";
+import { liveHub } from "./live-helpers";
 
 const issue = (n: number, over: object = {}) => ({
   id: `6f1c2b0e-1d6a-4a7e-9a55-0d0c2f4b8a${String(n).padStart(2, "0")}`,
@@ -21,26 +23,84 @@ const issue = (n: number, over: object = {}) => ({
   ...over,
 });
 
-describe("system page", () => {
-  test("the Queue slot says it is being rebuilt", async () => {
-    const router = createRouter({
-      routeTree,
-      history: createMemoryHistory({ initialEntries: ["/system"] }),
-    });
+const group = (over: object = {}) => ({
+  type: "step",
+  requires: ["tool:fetch"],
+  requiresAny: [],
+  waiting: 3,
+  running: 1,
+  offered: true,
+  ...over,
+});
+
+const queueClient = (groups: object[]) => ({
+  queue: { $get: mock(async () => reply(200, { groups })) },
+});
+
+describe("queue", () => {
+  test("a group reads its capability, waiting and running; an any-of set and a job type name themselves", async () => {
     renderWithClient(
-      <RouterProvider router={router} />,
-      signedIn({
-        issues: {
-          $get: mock(async () => reply(200, { items: [], nextCursor: null, openCount: 0 })),
-        },
-        workers: { $get: mock(async () => reply(200, [])) },
-      }),
+      <Queue />,
+      queueClient([
+        group(),
+        group({ requires: [], requiresAny: ["llm:x:m", "llm:y:m"], waiting: 2, running: 0 }),
+        group({ type: "ping", requires: ["job:ping"], waiting: 0, running: 4 }),
+      ]),
     );
 
-    const heading = await screen.findByRole("heading", { level: 2, name: "Queue" });
-    expect(
-      within(heading.closest("section") as HTMLElement).getByText("Being rebuilt"),
-    ).toBeTruthy();
+    const table = await screen.findByRole("table", { name: "Queue" });
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(rows.map((row) => row.textContent)).toEqual([
+      "tool:fetch31",
+      "any of llm:x:m, llm:y:m20",
+      "job:ping04",
+    ]);
+  });
+
+  test("an empty queue says nothing is queued", async () => {
+    renderWithClient(<Queue />, queueClient([]));
+
+    expect(await screen.findByText("Nothing queued")).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+
+  test("a group no worker offers says so", async () => {
+    renderWithClient(
+      <Queue />,
+      queueClient([group({ requires: ["cred:github"], offered: false }), group()]),
+    );
+
+    expect(await screen.findAllByText("no worker offers it")).toHaveLength(1);
+    const row = screen.getByRole("row", { name: /cred:github/ });
+    expect(within(row).getByText("no worker offers it")).toBeTruthy();
+  });
+
+  test("a failed read says so", async () => {
+    renderWithClient(<Queue />, { queue: { $get: mock(async () => reply(500, {})) } });
+
+    expect(await screen.findByText("Could not load the queue.")).toBeTruthy();
+  });
+
+  test("a willy.queue message replaces the rows without a request", async () => {
+    const hub = liveHub();
+    const read = mock(async () => reply(200, { groups: [group()] }));
+    renderWithClient(
+      <LiveContext.Provider value={hub.value}>
+        <Queue />
+      </LiveContext.Provider>,
+      { queue: { $get: read } },
+    );
+
+    await screen.findByText("tool:fetch");
+    await hub.deliver(LIVE.queue, {
+      asOf: new Date(Date.now() + 1000).toISOString(),
+      data: { groups: [group({ requires: ["cred:github"], waiting: 7, offered: false })] },
+    });
+
+    await waitFor(() => expect(screen.queryByText("tool:fetch")?.textContent).toBeUndefined());
+    expect(screen.getByText("cred:github")).toBeTruthy();
+    expect(screen.getByText("no worker offers it")).toBeTruthy();
+    expect(read).toHaveBeenCalledTimes(1);
   });
 });
 

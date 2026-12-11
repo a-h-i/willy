@@ -29,6 +29,9 @@
   --flag-flagged: #ff8a8f;
   --live-on: #3ccf7f;
   --live-waiting: #f2b94b;
+  --state-running: #8fd3f7;
+  --state-waiting: #f6de76;
+  --state-failed: #ff9aa2;
   --danger: #f2545b;
   --danger-text: #ff8a8f;
   --focus: #f3f0fa;

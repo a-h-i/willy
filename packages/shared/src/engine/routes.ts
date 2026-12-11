@@ -1,6 +1,7 @@
 import { z } from "zod";
+import { pageSchema } from "../pagination";
 import { EntityRefSchema, FindingSchema, JsonValueSchema } from "./findings";
-import { PipelineDocSchema } from "./pipeline";
+import { NodeIdSchema, PipelineDocSchema } from "./pipeline";
 
 const NameSchema = z.string().trim().min(1).max(100);
 
@@ -20,6 +21,12 @@ export const PipelineSummarySchema = z.object({
   updatedAt: z.iso.datetime(),
 });
 export type PipelineSummary = z.infer<typeof PipelineSummarySchema>;
+
+/** A pipeline in the list: its latest version and how many of its runs are in flight and waiting for a worker. */
+export const PipelineListItemSchema = PipelineSummarySchema.extend({
+  runs: z.object({ active: z.number().int(), waiting: z.number().int() }),
+});
+export type PipelineListItem = z.infer<typeof PipelineListItemSchema>;
 
 /** A pipeline with its latest version's graph and the versions it has had, newest first. */
 export const PipelineDetailSchema = PipelineSummarySchema.extend({
@@ -58,11 +65,22 @@ export const RunNodeViewSchema = z.object({
 });
 export type RunNodeView = z.infer<typeof RunNodeViewSchema>;
 
-/** A run on the entity timeline; `queued` and `waiting` are read from its jobs, not stored. */
+/** The company a run is on, or a piece of evidence is about. */
+export const RunEntityViewSchema = z.object({
+  type: z.literal("company"),
+  id: z.uuid(),
+  name: z.string(),
+});
+export type RunEntityView = z.infer<typeof RunEntityViewSchema>;
+
+/** A run in a list or timeline; `queued` and `waiting` are read from its jobs, not stored. */
 export const RunViewSchema = z.object({
   id: z.uuid(),
   pipelineId: z.uuid(),
+  pipelineName: z.string(),
   version: z.number().int(),
+  trigger: z.enum(["click", "cron", "subscribe"]),
+  entity: RunEntityViewSchema.nullable(),
   state: RunStateViewSchema,
   reason: z.string().nullable(),
   createdAt: z.iso.datetime(),
@@ -70,6 +88,69 @@ export const RunViewSchema = z.object({
   nodes: z.array(RunNodeViewSchema),
 });
 export type RunView = z.infer<typeof RunViewSchema>;
+
+/** A node's state in a run list or count: the stored states, with `queued` split into takeable, `waiting` and `running`. */
+export const NodeStateFilterSchema = z.enum([
+  "pending",
+  "queued",
+  "waiting",
+  "running",
+  "done",
+  "skipped",
+  "failed",
+]);
+export type NodeStateFilter = z.infer<typeof NodeStateFilterSchema>;
+
+/** A page of a pipeline's runs, optionally of one version or of those whose node is in a state. */
+export const PipelineRunsQuerySchema = z
+  .object({
+    version: z.coerce.number().int().min(1).optional(),
+    node: NodeIdSchema.optional(),
+    nodeState: NodeStateFilterSchema.optional(),
+    cursor: z.string().min(1).max(600).optional(),
+    limit: z.coerce.number().int().min(1).max(100).default(20),
+  })
+  .refine((q) => q.nodeState === undefined || q.node !== undefined, {
+    path: ["nodeState"],
+    message: "needs a node",
+  });
+export type PipelineRunsQuery = z.infer<typeof PipelineRunsQuerySchema>;
+
+export const PipelineRunsPageSchema = pageSchema(RunViewSchema);
+export type PipelineRunsPage = z.infer<typeof PipelineRunsPageSchema>;
+
+/** A finding a node stored, with the company it is about. */
+export const RunEvidenceSchema = z.object({
+  id: z.uuid(),
+  entity: RunEntityViewSchema,
+  kind: z.string(),
+  value: JsonValueSchema,
+  source: z.object({ url: z.string(), quote: z.string().optional() }),
+  seenAt: z.iso.datetime(),
+});
+export type RunEvidence = z.infer<typeof RunEvidenceSchema>;
+
+/** A node of one run: its job's attempts, connector and usage, what a source admitted, and its first 50 findings (`evidenceCount` is all of them). */
+export const RunDetailNodeSchema = RunNodeViewSchema.extend({
+  attempts: z.number().int().nullable(),
+  connector: z.string().nullable(),
+  usage: z
+    .object({
+      inputTokens: z.number().optional(),
+      outputTokens: z.number().optional(),
+      seconds: z.number().optional(),
+    })
+    .nullable(),
+  admitted: z
+    .object({ created: z.number().int(), blocklisted: z.number().int(), known: z.number().int() })
+    .nullable(),
+  evidence: z.array(RunEvidenceSchema),
+});
+export type RunDetailNode = z.infer<typeof RunDetailNodeSchema>;
+
+/** One run with its nodes' results. */
+export const RunDetailSchema = RunViewSchema.extend({ nodes: z.array(RunDetailNodeSchema) });
+export type RunDetail = z.infer<typeof RunDetailSchema>;
 
 /** A finding a person enters about an entity: a finding with no seen time and no subject. */
 export const UserFindingRequestSchema = FindingSchema.omit({ seenAt: true, subject: true });
@@ -94,11 +175,31 @@ export const EntityViewSchema = z.object({
 });
 export type EntityViewResponse = z.infer<typeof EntityViewSchema>;
 
-/** How many runs of a pipeline version have a node in a stored state. */
-export const NodeCountSchema = z.object({
-  version: z.number().int(),
-  nodeId: z.string(),
-  state: z.enum(["pending", "queued", "done", "skipped", "failed"]),
-  count: z.number().int(),
+/** The version a counts request reads; the latest when left out. */
+export const CountsQuerySchema = z.object({ version: z.coerce.number().int().min(1).optional() });
+
+/** How many runs have a node in each state; `queued` is takeable, `waiting` is queued with no live session to take it, `running` is held by a worker. */
+export const NodeCountsSchema = z.object({
+  pending: z.number().int(),
+  queued: z.number().int(),
+  waiting: z.number().int(),
+  running: z.number().int(),
+  done: z.number().int(),
+  skipped: z.number().int(),
+  failed: z.number().int(),
 });
-export type NodeCount = z.infer<typeof NodeCountSchema>;
+
+/** One version's nodes in flow order, each with its run counts and why its waiting jobs wait, and the pipeline's versions with runs in flight, newest first. */
+export const PipelineCountsSchema = z.object({
+  version: z.number().int(),
+  active: z.array(z.object({ version: z.number().int(), runs: z.number().int() })),
+  nodes: z.array(
+    z.object({
+      nodeId: z.string(),
+      type: z.string(),
+      counts: NodeCountsSchema,
+      waitReasons: z.array(z.string()),
+    }),
+  ),
+});
+export type PipelineCounts = z.infer<typeof PipelineCountsSchema>;
