@@ -560,7 +560,7 @@ describe("leads page", () => {
     const hidden = card({ name: "Hidden Ltd", status: "do_not_contact", statusAt: ago(5) });
     const fake = fakeLeads(
       { older: (query) => page(query.include?.includes("disqualified") ? [hidden] : []) },
-      summary({ hidden: 1 }),
+      summary({ hidden: 1, disqualified: 1 }),
     );
     renderLeads(fake);
     await statusText("0 ready");
@@ -593,7 +593,7 @@ describe("leads page", () => {
     renderLeads(fake);
     const toggle = await screen.findByRole("button", { name: "Being fitted (2)" });
     expect(toggle.getAttribute("aria-pressed")).toBe("false");
-    expect(screen.queryByText("Fitting Ltd")).toBeNull();
+    expect(screen.queryByText("Fitting Ltd")?.textContent).toBeUndefined();
     await userEvent.click(toggle);
     expect(await screen.findByText("Fitting Ltd")).toBeTruthy();
     expect(queriesOf(fake.leads.older.$get).at(-1)?.include).toBe("fitting");
@@ -602,6 +602,39 @@ describe("leads page", () => {
     ).toBe("false");
     await userEvent.click(toggle);
     await waitFor(() => expect(queriesOf(fake.leads.older.$get).at(-1)?.include).toBeUndefined());
+  });
+
+  test("with Being fitted on, a search offers only the disqualified leads it still hides", async () => {
+    const fake = fakeLeads({}, summary({ hidden: 3, fitting: 2, disqualified: 1 }));
+    renderLeads(fake);
+    await userEvent.click(await screen.findByRole("button", { name: "Being fitted (2)" }));
+    await userEvent.type(screen.getByRole("searchbox", { name: "Search leads" }), "x");
+    expect(
+      await screen.findByRole("button", { name: "1 more in hidden leads — show" }),
+    ).toBeTruthy();
+  });
+
+  test("with Being fitted on, a search whose hidden matches are all being fitted offers nothing", async () => {
+    const fake = fakeLeads({}, summary({ hidden: 2, fitting: 2 }));
+    renderLeads(fake);
+    await userEvent.click(await screen.findByRole("button", { name: "Being fitted (2)" }));
+    await userEvent.type(screen.getByRole("searchbox", { name: "Search leads" }), "x");
+    await waitFor(() => expect(queriesOf(fake.leads.older.$get).at(-1)?.q).toBe("x"));
+    expect(screen.queryByText(/more in hidden leads/)?.textContent).toBeUndefined();
+  });
+
+  test("an empty Older list names the leads still being fitted, and show lists them", async () => {
+    const fitting = card({ name: "Fitting Ltd", status: "new" });
+    const fake = fakeLeads(
+      { older: (query) => page(query.include?.includes("fitting") ? [fitting] : []) },
+      summary({ fitting: 7 }),
+    );
+    renderLeads(fake);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "7 leads are still being fitted — show" }),
+    );
+    expect(await screen.findByText("Fitting Ltd")).toBeTruthy();
+    expect(queriesOf(fake.leads.older.$get).at(-1)?.include).toBe("fitting");
   });
 
   test("turning Show disqualified off keeps Being fitted on", async () => {
