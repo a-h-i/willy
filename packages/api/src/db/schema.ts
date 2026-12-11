@@ -132,6 +132,8 @@ export const workerSessions = pgTable(
     instance: text("instance").notNull(),
     capabilities: text("capabilities").array().notNull(),
     lanes: jsonb("lanes").$type<SessionLane[]>().notNull(),
+    /** The `tool:<name>` capabilities whose tools the session declares side-effecting. */
+    sideEffectTools: text("side_effect_tools").array().notNull().default(sql`'{}'::text[]`),
     createdAt: timestamptz("created_at").notNull(),
     lastHeartbeatAt: timestamptz("last_heartbeat_at").notNull(),
     expiresAt: timestamptz("expires_at").notNull(),
@@ -165,6 +167,8 @@ export const jobs = pgTable(
       onDelete: "set null",
     }),
     priority: integer("priority").notNull().default(0),
+    /** Set at claim when the claiming session declares one of `requires` side-effecting; such a job never requeues. */
+    sideEffect: boolean("side_effect").notNull().default(false),
     result: jsonb("result"),
     lastError: text("last_error"),
     createdAt: timestamptz("created_at").notNull().defaultNow(),

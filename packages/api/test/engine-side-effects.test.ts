@@ -1,0 +1,103 @@
+import { beforeEach, describe, expect, test } from "bun:test";
+import type { Capability } from "@willy/shared";
+import type { EntityRef, PipelineDoc } from "@willy/shared/engine";
+import { silentLogger } from "@willy/shared/log";
+import { asc, eq } from "drizzle-orm";
+import type { Db } from "../src/db/client";
+import { jobs, runNodes, runs } from "../src/db/schema";
+import { startRun } from "../src/engine";
+import { issueRecorder } from "../src/issues/record";
+import { createWorkerToken } from "../src/workers/tokens";
+import { insertCompany, insertPipeline, stepNode } from "./engine-fixtures";
+import { testApp, testDb, workerApi } from "./helpers";
+
+type App = Awaited<ReturnType<typeof testApp>>["app"];
+
+interface Claimed {
+  id: string;
+  payload: { runId?: string; nodeId?: string };
+  leaseToken: string;
+}
+
+let app: App;
+let db: Db;
+let userId: string;
+let token: string;
+let t: Date;
+
+beforeEach(async () => {
+  t = new Date("2026-12-10T10:00:00Z");
+  let user: { id: string };
+  ({ app, db, user } = await testApp({
+    now: () => t,
+    issues: issueRecorder(await testDb(), silentLogger, () => t),
+  }));
+  userId = user.id;
+  token = (await createWorkerToken(db, "w")).token;
+});
+
+const oneStep: PipelineDoc = { nodes: [stepNode("a", "alpha")], edges: [] };
+
+async function startOn(doc: PipelineDoc, company?: EntityRef): Promise<string> {
+  const entity = company ?? (await insertCompany(db, `${crypto.randomUUID()}.example`));
+  const pipelineId = await insertPipeline(db, doc);
+  const started = await db.transaction((tx) =>
+    startRun(tx, { pipelineId, entity, trigger: { kind: "click", userId } }, { now: t }),
+  );
+  if (!("runId" in started)) throw new Error("run not started");
+  return started.runId;
+}
+
+/** A session of the token offering `tool:alpha`, declaring side-effecting the tools in `sideEffect`. */
+const worker = (sideEffect: Capability[] = ["tool:alpha"]) =>
+  workerApi(app, token, { capabilities: ["tool:alpha"], sideEffect });
+
+async function claimOne(api: ReturnType<typeof worker>): Promise<Claimed> {
+  const res = await api.claim(1);
+  expect(res.status).toBe(200);
+  const [job] = (await res.json()) as Claimed[];
+  if (!job) throw new Error("no job leased");
+  return job;
+}
+
+const runOf = async (runId: string) => (await db.select().from(runs).where(eq(runs.id, runId)))[0];
+
+const nodesOf = (runId: string) =>
+  db
+    .select({ nodeId: runNodes.nodeId, state: runNodes.state, error: runNodes.error })
+    .from(runNodes)
+    .where(eq(runNodes.runId, runId))
+    .orderBy(asc(runNodes.nodeId));
+
+const jobOf = async (id: string) => (await db.select().from(jobs).where(eq(jobs.id, id)))[0];
+
+describe("side-effect steps", () => {
+  test("a failed side-effect step is never retried and stops the run with its error", async () => {
+    const runId = await startOn(oneStep);
+    const api = worker();
+    const a = await claimOne(api);
+    expect((await api.fail(a.id, a.leaseToken, "boom")).status).toBe(204);
+
+    expect(await jobOf(a.id)).toMatchObject({ status: "failed", attempts: 1, lastError: "boom" });
+    expect(await runOf(runId)).toMatchObject({ state: "stopped", reason: "a: boom" });
+    expect(await nodesOf(runId)).toEqual([{ nodeId: "a", state: "failed", error: "boom" }]);
+  });
+
+  test("two sessions of one token mark only the claims of the session declaring the side effect", async () => {
+    const effectApi = worker();
+    const plainApi = worker([]);
+    const effectRun = await startOn(oneStep);
+    const effect = await claimOne(effectApi);
+    const plainRun = await startOn(oneStep);
+    const plain = await claimOne(plainApi);
+    expect([effect.payload.runId, plain.payload.runId]).toEqual([effectRun, plainRun]);
+
+    expect((await effectApi.fail(effect.id, effect.leaseToken, "boom")).status).toBe(204);
+    expect((await plainApi.fail(plain.id, plain.leaseToken, "boom")).status).toBe(204);
+
+    expect(await jobOf(effect.id)).toMatchObject({ status: "failed" });
+    expect(await runOf(effectRun)).toMatchObject({ state: "stopped", reason: "a: boom" });
+    expect(await jobOf(plain.id)).toMatchObject({ status: "queued", attempts: 1 });
+    expect(await runOf(plainRun)).toMatchObject({ state: "running", reason: null });
+  });
+});

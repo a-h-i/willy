@@ -136,18 +136,31 @@ function leaseHeld(id: string, leaseToken: string, now: Date, sessionId?: string
 /** The latest a failed attempt may ask its retry to wait. */
 const MAX_RETRY_AT_SECONDS = 3600;
 
-/** Columns that end the current attempt: requeue with backoff (or at `retryAt` when later, at most an hour on), or fail when attempts are used up or the failure is final. */
-function endAttempt(error: string, now: Date, retryAt?: Date, final = false) {
+/** Prefixes the error of a side-effect job whose action may or may not have happened. */
+const OUTCOME_UNKNOWN = "outcome unknown: ";
+
+/** Columns that end the current attempt: requeue with backoff (or at `retryAt` when later, at most an hour on), or fail when attempts are used up, the failure is final or the job is a side effect; `outcomeUnknown` prefixes a side-effect job's error. */
+function endAttempt(
+  error: string,
+  now: Date,
+  opts: { retryAt?: Date; final?: boolean; outcomeUnknown?: boolean } = {},
+) {
+  const { retryAt, final = false, outcomeUnknown = false } = opts;
   const nowParam = sql`${now.toISOString()}::timestamptz`;
   const backoff = sql`${nowParam} + least(power(2, ${jobs.attempts}) * 10, ${MAX_BACKOFF_SECONDS}) * interval '1 second'`;
   const due = retryAt
     ? sql`greatest(${backoff}, least(${retryAt.toISOString()}::timestamptz, ${nowParam} + ${MAX_RETRY_AT_SECONDS} * interval '1 second'))`
     : backoff;
-  const retries = final ? sql`false` : sql`${jobs.attempts} < ${jobs.maxAttempts}`;
+  const retries = final
+    ? sql`false`
+    : sql`NOT ${jobs.sideEffect} AND ${jobs.attempts} < ${jobs.maxAttempts}`;
+  const lastError = outcomeUnknown
+    ? sql`CASE WHEN ${jobs.sideEffect} THEN ${OUTCOME_UNKNOWN + error} ELSE ${error} END`
+    : error;
   return {
     status: sql`CASE WHEN ${retries} THEN 'queued' ELSE 'failed' END`,
     runAfter: sql`CASE WHEN ${retries} THEN ${due} ELSE ${jobs.runAfter} END`,
-    lastError: error,
+    lastError,
     leaseToken: null,
     leaseExpiresAt: null,
     leasedBySession: null,
@@ -317,7 +330,7 @@ export async function enqueue(
   throw new Error(`job insert for idempotency key ${key} found no row`);
 }
 
-/** Leases up to `max` due jobs whose `requires` `want` and `with_` satisfy, highest priority first, skipping rows other claimers hold, while the session is live; a job with `requires_any` takes its first entry offered as its connector, and only when `want` has it, otherwise `want` has one of its `requires`. */
+/** Leases up to `max` due jobs whose `requires` `want` and `with_` satisfy, highest priority first, skipping rows other claimers hold, while the session is live; a job with `requires_any` takes its first entry offered as its connector, and only when `want` has it, otherwise `want` has one of its `requires`; a job is a side effect when the session declares one of its `requires` side-effecting. */
 export async function claimLeases(
   db: DbOrTx,
   session: ClaimingSession,
@@ -367,6 +380,7 @@ export async function claimLeases(
       leasedBySession: session.id,
       connector: sql`(SELECT ${due.connector} FROM ${due} WHERE ${due.id} = ${jobs.id})`,
       attempts: sql`${jobs.attempts} + 1`,
+      sideEffect: sql`${jobs.requires} && (SELECT side_effect_tools FROM worker_sessions WHERE worker_sessions.id = ${session.id})`,
       updatedAt: now,
     })
     .where(and(inArray(jobs.id, db.select({ id: due.id }).from(due)), eq(jobs.status, "queued")))
@@ -479,7 +493,7 @@ export async function complete(
   });
 }
 
-/** Ends the held attempt as failed: requeued while attempts remain and it is not final, else failed for good. */
+/** Ends the held attempt as failed: requeued while attempts remain and it is neither final nor a side effect, else failed for good. */
 export async function fail(
   db: DbOrTx,
   id: string,
@@ -491,7 +505,7 @@ export async function fail(
   return db.transaction(async (tx) => {
     const [ended] = await tx
       .update(jobs)
-      .set(endAttempt(error, now, opts.retryAt, opts.final))
+      .set(endAttempt(error, now, { retryAt: opts.retryAt, final: opts.final }))
       .where(leaseHeld(id, leaseToken, now, opts.sessionId))
       .returning(endedAttempt);
     return ended
