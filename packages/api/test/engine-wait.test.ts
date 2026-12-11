@@ -147,3 +147,67 @@ describe("a wait node", () => {
     expect(await decide(runId, "w", ["yes"])).toBe(false);
   });
 });
+
+describe("a held node in the views", () => {
+  const HELD = "waiting for a person";
+
+  test("reads held with its reason, and its run reads waiting", async () => {
+    const pipelineId = await insertPipeline(db, { nodes: [waitNode("w")], edges: [] });
+    const runId = await start(pipelineId);
+    const run = (await (await app.request(`/runs/${runId}`)).json()) as {
+      state: string;
+      nodes: { nodeId: string; state: string; waitReason: string | null }[];
+    };
+    expect(run.state).toBe("waiting");
+    expect(run.nodes).toMatchObject([{ nodeId: "w", state: "held", waitReason: HELD }]);
+    const timeline = (await (await app.request(`/entities/company/${company.id}/runs`)).json()) as {
+      state: string;
+    }[];
+    expect(timeline).toMatchObject([{ state: "waiting" }]);
+  });
+
+  test("counts in waiting with its reason, filters as waiting and counts as a waiting run", async () => {
+    const pipelineId = await insertPipeline(db, { nodes: [waitNode("w")], edges: [] });
+    const runId = await start(pipelineId);
+    const counts = (await (await app.request(`/pipelines/${pipelineId}/counts`)).json()) as {
+      nodes: { nodeId: string; counts: Record<string, number>; waitReasons: string[] }[];
+    };
+    expect(counts.nodes).toEqual([
+      {
+        nodeId: "w",
+        type: "test.wait",
+        counts: { pending: 0, queued: 0, waiting: 1, running: 0, done: 0, skipped: 0, failed: 0 },
+        waitReasons: [HELD],
+      },
+    ] as never);
+    const page = (await (
+      await app.request(`/pipelines/${pipelineId}/runs?node=w&nodeState=waiting`)
+    ).json()) as { items: { id: string }[] };
+    expect(page.items.map((r) => r.id)).toEqual([runId]);
+    const queued = (await (
+      await app.request(`/pipelines/${pipelineId}/runs?node=w&nodeState=queued`)
+    ).json()) as { items: unknown[] };
+    expect(queued.items).toEqual([]);
+    const list = (await (await app.request("/pipelines")).json()) as {
+      id: string;
+      runs: { active: number; waiting: number };
+    }[];
+    expect(list.find((p) => p.id === pipelineId)?.runs).toEqual({ active: 1, waiting: 1 });
+  });
+
+  test("a decided node leaves waiting", async () => {
+    const pipelineId = await insertPipeline(db, {
+      nodes: [waitNode("w"), waitNode("x")],
+      edges: [portEdge("w", "yes", "x")],
+    });
+    const runId = await start(pipelineId);
+    await decide(runId, "w", ["yes"]);
+    const counts = (await (await app.request(`/pipelines/${pipelineId}/counts`)).json()) as {
+      nodes: { nodeId: string; counts: { waiting: number; done: number } }[];
+    };
+    expect(counts.nodes).toMatchObject([
+      { nodeId: "w", counts: { waiting: 0, done: 1 } },
+      { nodeId: "x", counts: { waiting: 1, done: 0 } },
+    ]);
+  });
+});
