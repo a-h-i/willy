@@ -19,6 +19,24 @@ registerNodeType(
   },
 );
 
+registerNodeType({
+  type: "test.wait",
+  label: "Test wait",
+  configSchema: z.object({}),
+  inPorts: ["in"],
+  outPorts: () => ["yes", "no"],
+  execution: "wait",
+});
+
+/** A `test.wait` node, held until a decision takes `yes` or `no`. */
+export const waitNode = (id: string) => ({ id, type: "test.wait", config: {} });
+
+/** An edge from `from`'s `port` to `to`'s `in` port. */
+export const portEdge = (from: string, port: string, to: string) => ({
+  from: { node: from, port },
+  to: { node: to, port: "in" },
+});
+
 /** A `test.step` node calling `tool`. */
 export const stepNode = (id: string, tool: string, buildThrows = false) => ({
   id,

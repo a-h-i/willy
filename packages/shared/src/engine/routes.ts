@@ -52,7 +52,7 @@ export const TimelineQuerySchema = z.object({
 export const RunStateViewSchema = z.enum(["queued", "waiting", "running", "done", "stopped"]);
 export type RunStateView = z.infer<typeof RunStateViewSchema>;
 
-/** One node of a run: its stored state, out ports, timings, error, evidence count and, while its job waits for a worker or it is held for a person, why. */
+/** One node of a run: its stored state, out ports, timings, error, evidence count, while its job waits for a worker or it is held for a person, why, and while held, the question it asks. */
 export const RunNodeViewSchema = z.object({
   nodeId: z.string(),
   state: z.enum(["pending", "queued", "held", "done", "skipped", "failed"]),
@@ -62,6 +62,7 @@ export const RunNodeViewSchema = z.object({
   finishedAt: z.iso.datetime().nullable(),
   evidenceCount: z.number().int(),
   waitReason: z.string().nullable(),
+  question: z.string().nullable(),
 });
 export type RunNodeView = z.infer<typeof RunNodeViewSchema>;
 
@@ -203,3 +204,40 @@ export const PipelineCountsSchema = z.object({
   ),
 });
 export type PipelineCounts = z.infer<typeof PipelineCountsSchema>;
+
+/** A person's decision on a held approval, with an optional note. */
+export const ApprovalDecisionRequestSchema = z.object({
+  decision: z.enum(["approve", "reject"]),
+  note: z.string().trim().max(1000).optional(),
+});
+export type ApprovalDecisionRequest = z.infer<typeof ApprovalDecisionRequestSchema>;
+
+/** What a decision records as its approval node's outcome: who decided, when and through which surface. */
+export const ApprovalOutcomeSchema = z.object({
+  decision: z.enum(["approve", "reject"]),
+  note: z.string().nullable(),
+  by: z.uuid(),
+  at: z.iso.datetime(),
+  via: z.enum(["dashboard", "mcp"]),
+});
+export type ApprovalOutcome = z.infer<typeof ApprovalOutcomeSchema>;
+
+/** An approval node held in a running run: its question, the run's pipeline and company, and since when it is held. */
+export const ApprovalSchema = z.object({
+  runId: z.uuid(),
+  nodeId: z.string(),
+  question: z.string(),
+  pipelineId: z.uuid(),
+  pipelineName: z.string(),
+  version: z.number().int(),
+  entity: RunEntityViewSchema.nullable(),
+  heldSince: z.iso.datetime(),
+});
+export type Approval = z.infer<typeof ApprovalSchema>;
+
+/** The oldest pending approvals, and how many are pending in all. */
+export const ApprovalsSchema = z.object({
+  items: z.array(ApprovalSchema),
+  total: z.number().int(),
+});
+export type Approvals = z.infer<typeof ApprovalsSchema>;

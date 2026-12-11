@@ -1,22 +1,12 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import type { EntityRef } from "@willy/shared/engine";
 import { asc, eq } from "drizzle-orm";
-import { z } from "zod";
 import type { Db } from "../src/db/client";
 import { runNodes, runs } from "../src/db/schema";
-import { advance, registerNodeType, startRun } from "../src/engine";
+import { advance, startRun } from "../src/engine";
 import { createWorkerToken } from "../src/workers/tokens";
-import { insertCompany, insertPipeline, stepNode } from "./engine-fixtures";
+import { insertCompany, insertPipeline, portEdge, stepNode, waitNode } from "./engine-fixtures";
 import { testApp, workerApi } from "./helpers";
-
-registerNodeType({
-  type: "test.wait",
-  label: "Test wait",
-  configSchema: z.object({}),
-  inPorts: ["in"],
-  outPorts: () => ["yes", "no"],
-  execution: "wait",
-});
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
@@ -30,12 +20,6 @@ beforeEach(async () => {
   ({ app, db, user } = await testApp());
   userId = user.id;
   company = await insertCompany(db);
-});
-
-const waitNode = (id: string) => ({ id, type: "test.wait", config: {} });
-const portEdge = (from: string, port: string, to: string) => ({
-  from: { node: from, port },
-  to: { node: to, port: "in" },
 });
 
 async function start(pipelineId: string): Promise<string> {

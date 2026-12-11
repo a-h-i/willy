@@ -54,6 +54,14 @@ function flowOrder(doc: PipelineDoc): string[] {
   return order;
 }
 
+/** The question a node of the graph asks in its config, if it has one. */
+function questionOf(doc: PipelineDoc | undefined, nodeId: string): string | null {
+  const config = doc?.nodes.find((n) => n.id === nodeId)?.config;
+  const question =
+    config && typeof config === "object" && !Array.isArray(config) ? config.question : undefined;
+  return typeof question === "string" ? question : null;
+}
+
 /** Which runs `viewRuns` reads: a condition on `runs`, newest first, at most `limit`. */
 interface Selection {
   where: SQL | undefined;
@@ -93,6 +101,7 @@ async function viewRuns(db: Db, now: Date, { where, limit }: Selection): Promise
   const orders = new Map(
     docs.map((d) => [d.id, new Map(flowOrder(d.doc).map((id, i) => [id, i]))]),
   );
+  const docOf = new Map(docs.map((d) => [d.id, d.doc]));
   const queuedJob = sql<boolean>`${jobs.status} = 'queued'`;
   const nodeRows = await db
     .select({
@@ -126,6 +135,7 @@ async function viewRuns(db: Db, now: Date, { where, limit }: Selection): Promise
     const own = (nodesByRun.get(run.id) ?? []).sort(
       (a, b) => (order?.get(a.nodeId) ?? 0) - (order?.get(b.nodeId) ?? 0),
     );
+    const doc = docOf.get(run.versionId);
     const nodes: RunNodeView[] = own.map((n) => ({
       nodeId: n.nodeId,
       state: n.state,
@@ -135,6 +145,7 @@ async function viewRuns(db: Db, now: Date, { where, limit }: Selection): Promise
       finishedAt: iso(n.finishedAt),
       evidenceCount: n.evidenceCount,
       waitReason: n.waitReason,
+      question: n.state === "held" ? questionOf(doc, n.nodeId) : null,
     }));
     const queuedNodes = own.filter((n) => n.state === "queued");
     const state =

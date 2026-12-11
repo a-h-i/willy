@@ -1,3 +1,4 @@
+import "./approval";
 import "./branch";
 import "./llm";
 import "./manual";

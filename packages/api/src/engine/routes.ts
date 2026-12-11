@@ -1,9 +1,13 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import {
+  ApprovalDecisionRequestSchema,
+  ApprovalOutcomeSchema,
+  ApprovalsSchema,
   CountsQuerySchema,
   EntityParamsSchema,
   type JsonValue,
   JsonValueSchema,
+  NodeIdSchema,
   PipelineCountsSchema,
   type PipelineDoc,
   PipelineListItemSchema,
@@ -29,6 +33,7 @@ import type { Db } from "../db/client";
 import { companies } from "../db/schema";
 import { ErrorSchema, invalidRequestResponse, newRouter, type SessionEnv } from "../http";
 import { addUserFinding, setFlag } from "./evidence";
+import { decideApproval, listApprovals } from "./nodes/approval";
 import { createPipeline, listPipelines, readPipeline, savePipeline } from "./pipelines";
 import { nodeTypes } from "./registry";
 import { startRun, stopByPerson } from "./run";
@@ -179,6 +184,32 @@ const stopRunRoute = createRoute({
   },
 });
 
+const approvalsRoute = createRoute({
+  method: "get",
+  path: "/approvals",
+  responses: {
+    200: json(
+      "The oldest pending approvals, at most 100, and how many are pending",
+      ApprovalsSchema,
+    ),
+  },
+});
+
+const decideRoute = createRoute({
+  method: "post",
+  path: "/runs/{id}/nodes/{nodeId}/decision",
+  request: {
+    params: z.object({ id: z.uuid(), nodeId: NodeIdSchema }),
+    body: body(ApprovalDecisionRequestSchema),
+  },
+  responses: {
+    200: json("Decided: the approval's outcome", ApprovalOutcomeSchema),
+    400: invalidRequestResponse,
+    404: notFound,
+    409: json("The approval is not waiting for a decision (not_waiting)", ErrorSchema),
+  },
+});
+
 const timelineRoute = createRoute({
   method: "get",
   path: "/entities/{type}/{id}/runs",
@@ -319,6 +350,25 @@ export function engineRoutes(db: Db, now: () => Date = () => new Date()) {
       if (outcome === "not_running") return c.json({ error: "not_running" }, 409);
       c.var.log.info({ runId, userId }, "run stopped by a person");
       return c.body(null, 204);
+    })
+
+    .openapi(approvalsRoute, async (c) => c.json(await listApprovals(db), 200))
+
+    .openapi(decideRoute, async (c) => {
+      const { id: runId, nodeId } = c.req.valid("param");
+      const { decision, note } = c.req.valid("json");
+      const userId = c.var.user.id;
+      const outcome = await db.transaction((tx) =>
+        decideApproval(
+          tx,
+          { runId, nodeId, decision, note, userId, via: "dashboard" },
+          { now: now(), logger: c.var.log },
+        ),
+      );
+      if (outcome === "not_found") return c.json({ error: "not_found" }, 404);
+      if (outcome === "not_waiting") return c.json({ error: "not_waiting" }, 409);
+      c.var.log.info({ runId, nodeId, userId, decision }, "approval decided");
+      return c.json(outcome.decided, 200);
     })
 
     .openapi(timelineRoute, async (c) => {
