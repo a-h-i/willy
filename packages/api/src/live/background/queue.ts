@@ -11,7 +11,7 @@ export interface RefreshQueue {
 }
 
 const DEFAULT_THROTTLE_MS = 2_000;
-const THROTTLED = new Set(["leads", "queue", "pipelines", "workers", "sources"]);
+const THROTTLED = new Set(["leads", "queue", "pipelines", "workers"]);
 const CARD_PREFIX = "card.";
 
 const isThrottled = (subject: string) => THROTTLED.has(subject) || subject.startsWith("issues.");

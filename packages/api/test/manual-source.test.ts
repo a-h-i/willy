@@ -1,13 +1,12 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { DEFAULT_FILTERS, type ManualBatchResult, type SourceView } from "@willy/shared";
-import { and, eq } from "drizzle-orm";
+import type { ManualBatchResult } from "@willy/shared";
+import { eq } from "drizzle-orm";
+import { addManualBatch, addManualCompany } from "../src/companies/manual";
 import type { Db } from "../src/db/client";
-import { companies, companySources, jobs, leads, sourceRuns, sources } from "../src/db/schema";
-import { seedPipelines } from "../src/engine/seed";
+import { companies, companySightings, jobs, leads, pipelines, runs } from "../src/db/schema";
+import { seededPipelines, seedPipelines } from "../src/engine/seed";
 import { PIPELINE_SEEDS } from "../src/pipelines/seeds";
-import { addManualBatch, addManualCompany } from "../src/sources/manual";
-import { seedSources } from "../src/sources/seed";
-import { captureRefresh, heldTransaction, lockWaits, TEST_USER, testApp } from "./helpers";
+import { captureRefresh, heldTransaction, lockWaits, testApp } from "./helpers";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
 
@@ -27,49 +26,26 @@ const send = (method: string, path: string, body?: unknown) =>
     headers: { "content-type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-const add = (domain: string, id = manualId) => send("POST", `/sources/${id}/companies`, { domain });
+const add = (domain: string) => send("POST", "/manual/companies", { domain });
 
-async function createListSource(filters = DEFAULT_FILTERS) {
-  const [row] = await db
-    .insert(sources)
-    .values({
-      kind: "list",
-      name: LIST_NAME,
-      config: {
-        url: "https://list.example/list.md",
-        format: "markdown",
-        columns: { name: "Company", domain: "Domain" },
-        extraColumns: [],
-      },
-      filters,
-    })
-    .returning();
-  if (!row) throw new Error("list source not created");
+async function createListPipeline() {
+  const [row] = await db.insert(pipelines).values({ name: LIST_NAME }).returning();
+  if (!row) throw new Error("list pipeline not created");
   return row;
 }
 
-/** Records that a run of the source at `LIST_RUN_AT` found these domains. */
-async function runList(source: typeof sources.$inferSelect, domains: string[]) {
-  const [run] = await db
-    .insert(sourceRuns)
-    .values({ sourceId: source.id, jobId: null, startedAt: LIST_RUN_AT, found: domains.length })
-    .returning({ id: sourceRuns.id });
+/** Records that the pipeline found these domains at `LIST_RUN_AT`. */
+async function runList(pipeline: typeof pipelines.$inferSelect, domains: string[]) {
   for (const domain of domains) {
     const [company] = await db
       .insert(companies)
-      .values({
-        domain,
-        name: domain,
-        firstSeenAt: LIST_RUN_AT,
-        lastSeenAt: LIST_RUN_AT,
-        sourceRunId: run?.id,
-      })
+      .values({ domain, name: domain, firstSeenAt: LIST_RUN_AT, lastSeenAt: LIST_RUN_AT })
       .returning({ id: companies.id });
-    await db.insert(companySources).values({
+    await db.insert(companySightings).values({
       companyId: company?.id as string,
-      sourceId: source.id,
-      facts: {},
+      pipelineId: pipeline.id,
       sourceUrl: `https://list.example/${domain}`,
+      firstSeenAt: LIST_RUN_AT,
     });
   }
 }
@@ -79,48 +55,44 @@ async function companyOf(domain: string) {
   return row;
 }
 
-async function manualLinks() {
-  return db.select().from(companySources).where(eq(companySources.sourceId, manualId));
+async function manualSightings() {
+  return db.select().from(companySightings).where(eq(companySightings.pipelineId, manualId));
 }
+
+const manualRuns = () => db.select().from(runs).where(eq(runs.pipelineId, manualId));
 
 beforeEach(async () => {
   let user: { id: string };
   ({ app, db, user } = await testApp({ now: () => NOW }));
   userId = user.id;
-  await seedSources(db);
   await seedPipelines(
     db,
     PIPELINE_SEEDS.filter((seed) => seed.slug === "manual"),
   );
-  const [manual] = await db.select().from(sources).where(eq(sources.kind, "manual"));
-  if (!manual) throw new Error("no Manual source");
-  manualId = manual.id;
+  const manual = (await seededPipelines(db)).manual;
+  if (!manual) throw new Error("no Manual pipeline");
+  manualId = manual;
 });
 
-describe("adding a company to the Manual source", () => {
-  test("an add creates the company with its lead and link, and queues no job", async () => {
+describe("adding a company by hand", () => {
+  test("an add creates the company with its lead, found by the Manual pipeline's run, and queues no job", async () => {
     const res = await add("https://www.acme-tools.io/x");
     expect(res.status).toBe(201);
     const { companyId, runId } = (await res.json()) as { companyId: string; runId: string };
 
     const company = await companyOf(DOMAIN);
-    expect(company).toMatchObject({ id: companyId, name: DOMAIN, sourceRunId: runId });
-    expect((await manualLinks()).map((l) => l.companyId)).toEqual([companyId]);
+    expect(company).toMatchObject({ id: companyId, name: DOMAIN });
+    expect((await manualSightings()).map((s) => [s.companyId, s.sourceUrl])).toEqual([
+      [companyId, `https://${DOMAIN}`],
+    ]);
+    expect((await manualRuns()).map((r) => [r.id, r.state])).toEqual([[runId, "done"]]);
     const [lead] = await db.select().from(leads).where(eq(leads.companyId, companyId));
     expect(lead?.status).toBe("new");
     expect(await db.select().from(jobs)).toEqual([]);
   });
 
-  test("an add skips every intake filter", async () => {
-    await db
-      .update(sources)
-      .set({ filters: { ...DEFAULT_FILTERS, maxTeamSize: 0, regionsInclude: ["Nowhere"] } })
-      .where(eq(sources.id, manualId));
-    expect((await add(DOMAIN)).status).toBe(201);
-  });
-
-  test("a known domain is refused with where and when it was found", async () => {
-    await runList(await createListSource(), [DOMAIN]);
+  test("a known domain is refused with the pipeline that found it and when, and gets no Manual sighting", async () => {
+    await runList(await createListPipeline(), [DOMAIN]);
     const known = await companyOf(DOMAIN);
 
     const res = await add(`https://${DOMAIN}/about`);
@@ -137,13 +109,13 @@ describe("adding a company to the Manual source", () => {
       ],
     });
     expect(await db.select().from(companies)).toHaveLength(1);
-    expect(await manualLinks()).toEqual([]);
+    expect(await manualSightings()).toEqual([]);
   });
 
-  test("a known domain whose first source is deleted says only when", async () => {
-    const list = await createListSource();
-    await runList(list, [DOMAIN]);
-    expect((await send("DELETE", `/sources/${list.id}`)).status).toBe(204);
+  test("a known domain no pipeline found says only when", async () => {
+    await db
+      .insert(companies)
+      .values({ domain: DOMAIN, name: DOMAIN, firstSeenAt: LIST_RUN_AT, lastSeenAt: LIST_RUN_AT });
 
     const res = await add(DOMAIN);
     expect(res.status).toBe(400);
@@ -163,111 +135,72 @@ describe("adding a company to the Manual source", () => {
     expect(await db.select().from(companies)).toEqual([]);
   });
 
-  test("a list run inserting the same domain mid-add refuses the add and leaves no Manual link", async () => {
-    const list = await createListSource();
+  test("a pipeline inserting the same domain mid-add refuses the add and leaves no Manual sighting", async () => {
+    const list = await createListPipeline();
     const held = await heldTransaction(db, async (tx) => {
-      const [run] = await tx
-        .insert(sourceRuns)
-        .values({ sourceId: list.id, jobId: null, startedAt: LIST_RUN_AT })
-        .returning({ id: sourceRuns.id });
-      await tx.insert(companies).values({
-        domain: DOMAIN,
-        name: "Acme Tools",
+      const [company] = await tx
+        .insert(companies)
+        .values({
+          domain: DOMAIN,
+          name: "Acme Tools",
+          firstSeenAt: LIST_RUN_AT,
+          lastSeenAt: LIST_RUN_AT,
+        })
+        .returning({ id: companies.id });
+      await tx.insert(companySightings).values({
+        companyId: company?.id as string,
+        pipelineId: list.id,
+        sourceUrl: `https://list.example/${DOMAIN}`,
         firstSeenAt: LIST_RUN_AT,
-        lastSeenAt: LIST_RUN_AT,
-        sourceRunId: run?.id,
       });
     });
 
-    const adding = addManualCompany(db, manualId, DOMAIN, userId, NOW);
+    const adding = addManualCompany(db, DOMAIN, userId, NOW);
     await lockWaits(db, 1, adding);
     held.release();
     await held.done;
     const result = await adding;
 
-    if (typeof result === "string" || "manualPipeline" in result || result.added) {
-      throw new Error("expected a refusal");
-    }
+    if ("manualPipeline" in result || result.added) throw new Error("expected a refusal");
     expect(result.issue.code).toBe("exists");
     expect(result.issue.message).toBe(`Already found by ${LIST_NAME} on 2026-11-02.`);
-    expect(await manualLinks()).toEqual([]);
+    expect(await manualSightings()).toEqual([]);
     const company = await companyOf(DOMAIN);
     expect(company?.lastSeenAt).toEqual(LIST_RUN_AT);
-    const [manualRun] = await db.select().from(sourceRuns).where(eq(sourceRuns.id, result.runId));
-    expect(manualRun).toMatchObject({ created: 0, dropped: 1, dropReasons: { exists: 1 } });
+    expect((await manualRuns()).map((r) => r.id)).toEqual([result.runId]);
   });
 
   test("two adds of one domain create one company and refuse the other", async () => {
     const results = await Promise.all([
-      addManualCompany(db, manualId, DOMAIN, userId, NOW),
-      addManualCompany(db, manualId, DOMAIN, userId, NOW),
+      addManualCompany(db, DOMAIN, userId, NOW),
+      addManualCompany(db, DOMAIN, userId, NOW),
     ]);
     const outcomes = results.map((r) =>
-      typeof r === "string"
-        ? r
-        : "manualPipeline" in r
-          ? r.manualPipeline
-          : r.added
-            ? "added"
-            : r.issue.code,
+      "manualPipeline" in r ? r.manualPipeline : r.added ? "added" : r.issue.code,
     );
     expect(outcomes.sort()).toEqual(["added", "exists"]);
     expect(await db.select().from(companies)).toHaveLength(1);
-    expect(
-      await db.select().from(sourceRuns).where(eq(sourceRuns.sourceId, manualId)),
-    ).toHaveLength(2);
+    expect(await manualRuns()).toHaveLength(2);
   });
 
-  test("a source that is not manual refuses adds", async () => {
-    const list = await createListSource();
-    const refused = await add(DOMAIN, list.id);
-    expect(refused.status).toBe(409);
-    expect(await refused.json()).toEqual({ error: "not_manual" });
-    expect((await add(DOMAIN, crypto.randomUUID())).status).toBe(404);
-  });
-
-  test("the Manual source lists its adds, newest first, with who and the outcome", async () => {
-    await runList(await createListSource(), ["known-co.io"]);
-    await send("PUT", "/settings/blocklist", { domains: ["blocked-co.io"] });
-    for (const [domain, at] of [
-      [DOMAIN, "2026-12-01T10:00:00.000Z"],
-      ["known-co.io", "2026-12-01T10:01:00.000Z"],
-      ["blocked-co.io", "2026-12-01T10:02:00.000Z"],
-    ] as const) {
-      await addManualCompany(db, manualId, domain, userId, new Date(at));
-    }
-
-    const all = (await (await send("GET", "/sources")).json()) as SourceView[];
-    const manual = all.find((s) => s.kind === "manual");
-    if (manual?.kind !== "manual") throw new Error("no Manual source view");
-    expect(manual.recentAdds.map((a) => a.outcome)).toEqual(["blocklisted", "exists", "added"]);
-    expect(manual.recentAdds.map((a) => a.domain)).toEqual([
-      "blocked-co.io",
-      "known-co.io",
-      DOMAIN,
-    ]);
-    expect(manual.recentAdds.every((a) => a.by?.name === TEST_USER.name)).toBe(true);
-    const added = await companyOf(DOMAIN);
-    expect(manual.recentAdds.map((a) => a.companyId)).toEqual([null, null, added?.id ?? ""]);
-  });
-
-  test("an add publishes the sources topic", async () => {
+  test("an add refreshes the new lead's card", async () => {
     const refresh = captureRefresh();
     try {
-      expect((await add(DOMAIN)).status).toBe(201);
-      expect(refresh.messages.map((m) => m.subject)).toContain("refresh.sources");
+      const res = await add(DOMAIN);
+      expect(res.status).toBe(201);
+      const { companyId } = (await res.json()) as { companyId: string };
+      expect(refresh.messages.map((m) => m.subject)).toContain(`refresh.card.${companyId}`);
     } finally {
       refresh.restore();
     }
   });
 });
 
-const addMany = (entries: string[], id = manualId) =>
-  send("POST", `/sources/${id}/companies/batch`, { entries });
+const addMany = (entries: string[]) => send("POST", "/manual/companies/batch", { entries });
 
-describe("adding many companies to the Manual source at once", () => {
+describe("adding many companies by hand at once", () => {
   test("each entry gets its own outcome and one bad entry never fails the rest", async () => {
-    const list = await createListSource();
+    const list = await createListPipeline();
     await runList(list, ["known-co.io"]);
     const known = await companyOf("known-co.io");
     await send("PUT", "/settings/blocklist", { domains: ["blocked-co.io"] });
@@ -324,73 +257,40 @@ describe("adding many companies to the Manual source at once", () => {
       ],
       duplicates: 1,
     });
-    expect((await manualLinks()).map((l) => l.companyId).sort()).toEqual(
+    expect((await manualSightings()).map((l) => l.companyId).sort()).toEqual(
       [acme?.id ?? "", beta?.id ?? ""].sort(),
     );
   });
 
-  test("the batch's adds are recent adds with who made them", async () => {
-    await send("PUT", "/settings/blocklist", { domains: ["blocked-co.io"] });
-    expect((await addMany([DOMAIN, "beta-co.dev", "blocked-co.io", "nope"])).status).toBe(200);
+  test("a batch is one run of the Manual pipeline, started by the person", async () => {
+    expect((await addMany([DOMAIN, "beta-co.dev", "nope"])).status).toBe(200);
 
-    const all = (await (await send("GET", "/sources")).json()) as SourceView[];
-    const manual = all.find((s) => s.kind === "manual");
-    if (manual?.kind !== "manual") throw new Error("no Manual source view");
-    const byDomain = (a: { domain: string | null }, b: { domain: string | null }) =>
-      (a.domain ?? "").localeCompare(b.domain ?? "");
-    expect(
-      manual.recentAdds
-        .map((a) => ({ domain: a.domain, outcome: a.outcome, by: a.by?.name }))
-        .sort(byDomain),
-    ).toEqual([
-      { domain: DOMAIN, outcome: "added", by: TEST_USER.name },
-      { domain: "beta-co.dev", outcome: "added", by: TEST_USER.name },
-      { domain: "blocked-co.io", outcome: "blocklisted", by: TEST_USER.name },
-    ]);
-    const runs = await db.select().from(sourceRuns).where(eq(sourceRuns.sourceId, manualId));
-    expect(
-      runs.map((r) => ({ domain: r.domain, found: r.found, created: r.created })).sort(byDomain),
-    ).toEqual([
-      { domain: DOMAIN, found: 1, created: 1 },
-      { domain: "beta-co.dev", found: 1, created: 1 },
-      { domain: "blocked-co.io", found: 1, created: 0 },
-    ]);
+    expect((await manualRuns()).map((r) => r.trigger)).toMatchObject([{ kind: "click", userId }]);
   });
 
   test("a domain inserted by another writer mid-batch is reported as known", async () => {
-    const list = await createListSource();
     const held = await heldTransaction(db, async (tx) => {
-      const [run] = await tx
-        .insert(sourceRuns)
-        .values({ sourceId: list.id, jobId: null, startedAt: LIST_RUN_AT })
-        .returning({ id: sourceRuns.id });
       await tx.insert(companies).values({
         domain: DOMAIN,
         name: "Acme Tools",
         firstSeenAt: LIST_RUN_AT,
         lastSeenAt: LIST_RUN_AT,
-        sourceRunId: run?.id,
       });
     });
 
-    const adding = addManualBatch(db, manualId, [DOMAIN, "beta-co.dev"], userId, NOW);
+    const adding = addManualBatch(db, [DOMAIN, "beta-co.dev"], userId, NOW);
     await lockWaits(db, 1, adding);
     held.release();
     await held.done;
     const result = await adding;
 
-    if (typeof result === "string" || "manualPipeline" in result) throw new Error("batch refused");
+    if ("manualPipeline" in result) throw new Error("batch refused");
     expect(result.results.map((r) => [r.domain, r.outcome])).toEqual([
       [DOMAIN, "exists"],
       ["beta-co.dev", "added"],
     ]);
     const beta = await companyOf("beta-co.dev");
-    expect((await manualLinks()).map((l) => l.companyId)).toEqual([beta?.id ?? ""]);
-    const [run] = await db
-      .select()
-      .from(sourceRuns)
-      .where(and(eq(sourceRuns.sourceId, manualId), eq(sourceRuns.domain, DOMAIN)));
-    expect(run).toMatchObject({ created: 0, dropped: 1, dropReasons: { exists: 1 } });
+    expect((await manualSightings()).map((l) => l.companyId)).toEqual([beta?.id ?? ""]);
   });
 
   test("more than the cap is refused with an issue that says it, and nothing is added", async () => {
@@ -427,33 +327,27 @@ describe("adding many companies to the Manual source at once", () => {
     expect(await db.select({ id: companies.id }).from(companies)).toHaveLength(500);
   });
 
-  test("a source that is not manual refuses a batch", async () => {
-    const list = await createListSource();
-    const refused = await addMany([DOMAIN], list.id);
-    expect(refused.status).toBe(409);
-    expect(await refused.json()).toEqual({ error: "not_manual" });
-    expect((await addMany([DOMAIN], crypto.randomUUID())).status).toBe(404);
-    expect(await db.select().from(companies)).toEqual([]);
-  });
-
-  test("a batch publishes the sources topic", async () => {
+  test("a batch refreshes each new lead's card", async () => {
     const refresh = captureRefresh();
     try {
       expect((await addMany([DOMAIN])).status).toBe(200);
-      expect(refresh.messages.map((m) => m.subject)).toContain("refresh.sources");
+      const acme = await companyOf(DOMAIN);
+      expect(refresh.messages.map((m) => m.subject)).toContain(`refresh.card.${acme?.id}`);
     } finally {
       refresh.restore();
     }
   });
 });
 
-describe("the Manual run rows", () => {
-  test("record who added which domain", async () => {
-    await add(DOMAIN);
-    const rows = await db
-      .select()
-      .from(sourceRuns)
-      .where(and(eq(sourceRuns.sourceId, manualId), eq(sourceRuns.domain, DOMAIN)));
-    expect(rows).toMatchObject([{ addedBy: userId, found: 1, created: 1, jobId: null }]);
+describe("the domain blocklist", () => {
+  test("the blocklist is replaced, normalised and deduplicated", async () => {
+    expect(await (await send("GET", "/settings/blocklist")).json()).toEqual({ domains: [] });
+    const put = await send("PUT", "/settings/blocklist", {
+      domains: [" Example.com ", "example.com", "foo.io"],
+    });
+    expect(await put.json()).toEqual({ domains: ["example.com", "foo.io"] });
+    expect(await (await send("GET", "/settings/blocklist")).json()).toEqual({
+      domains: ["example.com", "foo.io"],
+    });
   });
 });

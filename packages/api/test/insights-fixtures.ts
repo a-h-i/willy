@@ -1,24 +1,21 @@
-import { DEFAULT_FILTERS, type LeadStatus, type TransitionActor } from "@willy/shared";
+import type { LeadStatus, TransitionActor } from "@willy/shared";
 import { and, eq, sql } from "drizzle-orm";
 import {
   companies,
-  companySources,
+  companySightings,
   leads,
   leadTransitionServices,
   leadTransitions,
+  pipelines,
   services,
-  sources,
 } from "../src/db/schema";
 import type { DbOrTx } from "../src/jobs/queue";
 import { ACTIVATED } from "./helpers";
 
-/** Inserts a source named `name` and returns its id. */
-export async function seedSource(db: DbOrTx, name: string): Promise<string> {
-  const [row] = await db
-    .insert(sources)
-    .values({ kind: "yc", name, config: {}, filters: DEFAULT_FILTERS })
-    .returning({ id: sources.id });
-  if (!row) throw new Error("source not created");
+/** Inserts a pipeline named `name` and returns its id. */
+export async function seedPipeline(db: DbOrTx, name: string): Promise<string> {
+  const [row] = await db.insert(pipelines).values({ name }).returning({ id: pipelines.id });
+  if (!row) throw new Error("pipeline not created");
   return row.id;
 }
 
@@ -32,10 +29,10 @@ export async function seedService(db: DbOrTx, slug: string, name: string): Promi
   return row.id;
 }
 
-/** Inserts a company and its lead, admitted by willy's first `new` at `admittedAt`, found by `sources`; returns the company id. */
+/** Inserts a company and its lead, admitted by willy's first `new` at `admittedAt`, found by the `foundBy` pipelines; returns the company id. */
 export async function seedLead(
   db: DbOrTx,
-  opts: { domain: string; admittedAt: Date; sources?: string[] },
+  opts: { domain: string; admittedAt: Date; foundBy?: string[] },
 ): Promise<string> {
   const { domain, admittedAt } = opts;
   const [company] = await db
@@ -47,10 +44,13 @@ export async function seedLead(
   await db
     .insert(leadTransitions)
     .values({ companyId: company.id, toStatus: "new", actor: "willy", at: admittedAt });
-  for (const sourceId of opts.sources ?? []) {
-    await db
-      .insert(companySources)
-      .values({ companyId: company.id, sourceId, facts: {}, sourceUrl: `https://${domain}/` });
+  for (const pipelineId of opts.foundBy ?? []) {
+    await db.insert(companySightings).values({
+      companyId: company.id,
+      pipelineId,
+      sourceUrl: `https://${domain}/`,
+      firstSeenAt: admittedAt,
+    });
   }
   return company.id;
 }

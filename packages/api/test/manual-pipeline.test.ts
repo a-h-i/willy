@@ -1,11 +1,10 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { and, eq } from "drizzle-orm";
+import { addManualCompany } from "../src/companies/manual";
 import type { Db } from "../src/db/client";
-import { companies, evidence, settings, sourceRuns, sources, users } from "../src/db/schema";
+import { companies, companySightings, evidence, settings, users } from "../src/db/schema";
 import { type PipelineSeed, seedPipelines } from "../src/engine/seed";
 import { PIPELINE_SEEDS } from "../src/pipelines/seeds";
-import { addManualCompany } from "../src/sources/manual";
-import { seedSources } from "../src/sources/seed";
 import { edge, stepNode } from "./engine-fixtures";
 import { captureLogs, testApp } from "./helpers";
 
@@ -15,7 +14,6 @@ type App = Awaited<ReturnType<typeof testApp>>["app"];
 
 let app: App;
 let db: Db;
-let manualSourceId: string;
 let userId: string;
 
 const send = (method: string, path: string, body?: unknown) =>
@@ -29,11 +27,7 @@ beforeEach(async () => {
   let user: { id: string };
   ({ app, db, user } = await testApp());
   userId = user.id;
-  await seedSources(db);
   await seedPipelines(db, MANUAL_SEEDS);
-  const [manual] = await db.select().from(sources).where(eq(sources.kind, "manual"));
-  if (!manual) throw new Error("no Manual source");
-  manualSourceId = manual.id;
 });
 
 interface Summary {
@@ -50,8 +44,7 @@ async function manualPipeline(): Promise<Summary> {
   return manual;
 }
 
-const addMany = (entries: unknown[]) =>
-  send("POST", `/sources/${manualSourceId}/companies/batch`, { entries });
+const addMany = (entries: unknown[]) => send("POST", "/manual/companies/batch", { entries });
 
 describe("seeding pipelines", () => {
   test("seeding twice creates each seeded pipeline once", async () => {
@@ -163,7 +156,7 @@ describe("seeds that cannot be created", () => {
 
 describe("Manual adds run the Manual pipeline", () => {
   test("a re-add by another person is refused as exists and leaves the first manual finding alone", async () => {
-    const first = await send("POST", `/sources/${manualSourceId}/companies`, { domain: "acme.io" });
+    const first = await send("POST", "/manual/companies", { domain: "acme.io" });
     expect(first.status).toBe(201);
     const { companyId } = (await first.json()) as { companyId: string };
     const [other] = await db
@@ -177,7 +170,7 @@ describe("Manual adds run the Manual pipeline", () => {
       .returning({ id: users.id });
     if (!other) throw new Error("no user");
 
-    const again = await addManualCompany(db, manualSourceId, "acme.io", other.id, new Date());
+    const again = await addManualCompany(db, "acme.io", other.id, new Date());
     expect(typeof again === "object" && "issue" in again ? again.issue.code : again).toBe("exists");
     const manual = await db
       .select({ value: evidence.value })
@@ -257,14 +250,14 @@ describe("Manual adds run the Manual pipeline", () => {
       const { id } = await manualPipeline();
       expect((await send("PUT", `/pipelines/${id}`, { name: "Manual", doc })).status).toBe(200);
 
-      const one = await send("POST", `/sources/${manualSourceId}/companies`, { domain: "acme.io" });
+      const one = await send("POST", "/manual/companies", { domain: "acme.io" });
       expect(one.status).toBe(409);
       expect(await one.json()).toEqual({ error: "manual_pipeline", reason });
       const many = await addMany(["beta.dev"]);
       expect(many.status).toBe(409);
 
       expect(await db.select().from(companies)).toEqual([]);
-      expect(await db.select().from(sourceRuns)).toEqual([]);
+      expect(await db.select().from(companySightings)).toEqual([]);
     },
   );
 });

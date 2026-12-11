@@ -4,12 +4,12 @@ import { eq, sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
 import {
   companies,
-  companySources,
+  companySightings,
   leadEntries,
   leads,
   leadTransitionServices,
   leadTransitions,
-  sources,
+  pipelines,
 } from "../src/db/schema";
 import { leadCards, readyCards } from "../src/leads/lists";
 import { testApp } from "./helpers";
@@ -115,20 +115,17 @@ describe("ready list", () => {
     ]);
   });
 
-  test("an empty sources value is no filter, and more than 50 sources is 400", async () => {
+  test("an empty foundBy value is no filter, and more than 50 pipelines is 400", async () => {
     await lead("a.example", { status: "ready" });
-    expect((await get<LeadCardPage>("/leads/ready?sources=")).items).toHaveLength(1);
+    expect((await get<LeadCardPage>("/leads/ready?foundBy=")).items).toHaveLength(1);
     const ids = Array.from({ length: 51 }, () => crypto.randomUUID()).join(",");
-    expect((await send("GET", `/leads/ready?sources=${ids}`)).status).toBe(400);
+    expect((await send("GET", `/leads/ready?foundBy=${ids}`)).status).toBe(400);
   });
 });
 
 describe("ready cards", () => {
-  async function source(name: string) {
-    const [row] = await db
-      .insert(sources)
-      .values({ kind: "yc", name, config: {}, filters: {} } as typeof sources.$inferInsert)
-      .returning({ id: sources.id });
+  async function pipeline(name: string) {
+    const [row] = await db.insert(pipelines).values({ name }).returning({ id: pipelines.id });
     return row?.id as string;
   }
 
@@ -151,13 +148,13 @@ describe("ready cards", () => {
     cards.map((c) => ({
       companyId: c.companyId,
       statusAt: c.statusAt,
-      firstSource: c.firstSource,
-      otherSources: c.otherSources,
+      firstFoundBy: c.firstFoundBy,
+      otherFoundBy: c.otherFoundBy,
     }));
 
   test("readyCards equals the paged board", async () => {
-    const hn = await source("HackerNews");
-    const yc = await source("YC");
+    const hn = await pipeline("HackerNews");
+    const yc = await pipeline("YC");
     const specs: [string, number, string[]][] = [
       ["Co Alpha One", 1, [hn]],
       ["Beta", 2, [yc]],
@@ -169,23 +166,21 @@ describe("ready cards", () => {
     ];
     for (const [i, [name, minutes, seen]] of specs.entries()) {
       const id = await lead(`r${i}.example`, { status: "ready", name, at: mins(minutes) });
-      for (const [j, sourceId] of seen.entries()) {
-        await db.insert(companySources).values({
+      for (const [j, pipelineId] of seen.entries()) {
+        await db.insert(companySightings).values({
           companyId: id,
-          sourceId,
-          facts: {} as typeof companySources.$inferInsert.facts,
+          pipelineId,
           sourceUrl: "https://loman.example",
           firstSeenAt: ago(9 - j),
-          seenAt: NOW,
         });
       }
     }
     await lead("contacted.example", { status: "contacted" });
     await lead("new.example", { status: "new" });
 
-    const queries: [string, { q?: string; sources?: string[]; cutoff: number }][] = [
+    const queries: [string, { q?: string; foundBy?: string[]; cutoff: number }][] = [
       ["", { cutoff: 50 }],
-      [`?sources=${hn}`, { sources: [hn], cutoff: 50 }],
+      [`?foundBy=${hn}`, { foundBy: [hn], cutoff: 50 }],
       ["?q=co%20alpha", { q: "co alpha", cutoff: 50 }],
     ];
     for (const [path, query] of queries) {
@@ -196,26 +191,23 @@ describe("ready cards", () => {
   });
 });
 
-describe("ready list source filter", () => {
-  async function source(name: string) {
-    const [row] = await db
-      .insert(sources)
-      .values({ kind: "yc", name, config: {}, filters: {} } as typeof sources.$inferInsert)
-      .returning({ id: sources.id });
+describe("ready list found-by filter", () => {
+  async function pipeline(name: string) {
+    const [row] = await db.insert(pipelines).values({ name }).returning({ id: pipelines.id });
     return row?.id as string;
   }
-  const seenIn = (companyId: string, sourceId: string) =>
-    db.insert(companySources).values({
+  const seenIn = (companyId: string, pipelineId: string) =>
+    db.insert(companySightings).values({
       companyId,
-      sourceId,
-      facts: {} as typeof companySources.$inferInsert.facts,
+      pipelineId,
       sourceUrl: "https://loman.example",
+      firstSeenAt: NOW,
     });
 
-  async function sourced() {
-    const er = await source("EuropeanRemote");
-    const hn = await source("HackerNews");
-    const yc = await source("YC");
+  async function foundLeads() {
+    const er = await pipeline("EuropeanRemote");
+    const hn = await pipeline("HackerNews");
+    const yc = await pipeline("YC");
     const a = await lead("a.example", { status: "ready", at: mins(1) });
     const b = await lead("b.example", { status: "ready", at: mins(2) });
     const c = await lead("c.example", { status: "ready", at: mins(3) });
@@ -229,57 +221,55 @@ describe("ready list source filter", () => {
     return { er, hn, yc };
   }
 
-  test("sources keeps ready leads seen in any of them once, paging without gaps", async () => {
-    const { er, hn } = await sourced();
-    const path = `/leads/ready?sources=${er},${hn}`;
+  test("foundBy keeps ready leads any of the pipelines found once, paging without gaps", async () => {
+    const { er, hn } = await foundLeads();
+    const path = `/leads/ready?foundBy=${er},${hn}`;
     expect(domains(await get<LeadCardPage>(path))).toEqual(["c.example", "b.example", "a.example"]);
     expect(await pages(path, 2)).toEqual([["c.example", "b.example"], ["a.example"]]);
   });
 
-  test("sources combines with q", async () => {
-    const { er } = await sourced();
-    expect(domains(await get<LeadCardPage>(`/leads/ready?sources=${er}&q=b.example`))).toEqual([
+  test("foundBy combines with q", async () => {
+    const { er } = await foundLeads();
+    expect(domains(await get<LeadCardPage>(`/leads/ready?foundBy=${er}&q=b.example`))).toEqual([
       "b.example",
     ]);
   });
 
-  test("a sources value that is not a list of ids is 400", async () => {
-    expect((await send("GET", "/leads/ready?sources=nope")).status).toBe(400);
+  test("a foundBy value that is not a list of ids is 400", async () => {
+    expect((await send("GET", "/leads/ready?foundBy=nope")).status).toBe(400);
   });
 
-  test("summary with sources counts only the ready leads seen in them", async () => {
-    const { yc } = await sourced();
-    expect(await get<LeadSummary>(`/leads/summary?sources=${yc}`)).toMatchObject({ ready: 1 });
+  test("summary with foundBy counts only the ready leads those pipelines found", async () => {
+    const { yc } = await foundLeads();
+    expect(await get<LeadSummary>(`/leads/summary?foundBy=${yc}`)).toMatchObject({ ready: 1 });
     expect((await get<LeadSummary>("/leads/summary")).ready).toBe(5);
   });
 });
 
 describe("found in", () => {
-  async function source(name: string) {
-    const [row] = await db
-      .insert(sources)
-      .values({ kind: "yc", name, config: {}, filters: {} } as typeof sources.$inferInsert)
-      .returning({ id: sources.id });
+  async function pipeline(name: string) {
+    const [row] = await db.insert(pipelines).values({ name }).returning({ id: pipelines.id });
     return row?.id as string;
   }
-  const seenIn = (companyId: string, sourceId: string, firstSeenAt: Date) =>
-    db.insert(companySources).values({
+  const seenIn = (companyId: string, pipelineId: string, firstSeenAt: Date) =>
+    db.insert(companySightings).values({
       companyId,
-      sourceId,
-      facts: {} as typeof companySources.$inferInsert.facts,
+      pipelineId,
       sourceUrl: "https://loman.example",
       firstSeenAt,
-      seenAt: NOW,
     });
   const found = async (path: string) =>
     Object.fromEntries(
-      (await get<LeadCardPage>(path)).items.map((i) => [i.domain, [i.firstSource, i.otherSources]]),
+      (await get<LeadCardPage>(path)).items.map((i) => [
+        i.domain,
+        [i.firstFoundBy, i.otherFoundBy],
+      ]),
     );
 
-  test("every list names the earliest source and counts the others", async () => {
-    const er = await source("EuropeanRemote");
-    const hn = await source("HackerNews");
-    const yc = await source("YC");
+  test("every list names the earliest finding pipeline and counts the others", async () => {
+    const er = await pipeline("EuropeanRemote");
+    const hn = await pipeline("HackerNews");
+    const yc = await pipeline("YC");
     const ready = await lead("ready.example", { status: "ready" });
     const contacted = await lead("contacted.example", { status: "contacted" });
     const talking = await lead("talking.example", { status: "talking" });
@@ -298,9 +288,9 @@ describe("found in", () => {
     expect((await found("/leads/ready"))["none.example"]).toEqual([null, 0]);
   });
 
-  test("a tie on first sighting goes to the source name", async () => {
-    const zeta = await source("Zeta");
-    const alpha = await source("Alpha");
+  test("a tie on first sighting goes to the pipeline name", async () => {
+    const zeta = await pipeline("Zeta");
+    const alpha = await pipeline("Alpha");
     const id = await lead("tie.example", { status: "ready" });
     await seenIn(id, zeta, ago(3));
     await seenIn(id, alpha, ago(3));

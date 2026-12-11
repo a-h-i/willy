@@ -137,7 +137,7 @@ describe("touch", () => {
     });
     expect(() => touch(db, { kind: "workers" })).not.toThrow();
     const result = await db.transaction(async (tx) => {
-      touch(tx, { kind: "sources" });
+      touch(tx, { kind: "settings" });
       return 42;
     });
     expect(result).toBe(42);

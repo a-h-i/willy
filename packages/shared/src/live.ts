@@ -3,7 +3,6 @@ import { LogItemSchema } from "./entries";
 import { IssuePageSchema } from "./issues";
 import { LeadCardSchema, LeadDetailSchema } from "./leads";
 import { QueueViewSchema } from "./queue";
-import { SourceViewSchema } from "./views";
 import { WorkerSchema } from "./workers";
 
 /** The NATS subjects the browser subscribes to. */
@@ -15,7 +14,6 @@ export const LIVE = {
   pipelines: "willy.pipelines",
   workers: "willy.workers",
   issues: (state: "open" | "resolved") => `willy.issues.${state}`,
-  sources: "willy.sources",
   settings: "willy.settings",
   resync: "willy.resync",
   beat: "willy.beat",
@@ -60,7 +58,6 @@ export const LIVE_SCHEMAS = {
   pipelines: z.null(),
   workers: z.array(WorkerSchema),
   issues: IssuePageSchema,
-  sources: z.array(SourceViewSchema),
   settings: z.null(),
 } as const;
 export type LiveKind = keyof typeof LIVE_SCHEMAS;

@@ -1,9 +1,6 @@
 import { z } from "zod";
 import { TenderSelectionSchema } from "./tenders";
 
-export const SourceKindSchema = z.enum(["yc", "hn", "list", "ted", "uk_fts", "uk_cf", "manual"]);
-export type SourceKind = z.infer<typeof SourceKindSchema>;
-
 export const SourceConfigSchemas = {
   yc: z.object({}),
   hn: z.object({ mode: z.enum(["show_hn", "who_is_hiring"]) }),
@@ -28,10 +25,9 @@ export const SourceConfigSchemas = {
   }),
   uk_fts: TenderSelectionSchema,
   uk_cf: TenderSelectionSchema,
-  manual: z.strictObject({}),
 };
 
-export type SourceConfig<K extends SourceKind = SourceKind> = z.infer<
+export type SourceConfig<K extends keyof typeof SourceConfigSchemas> = z.infer<
   (typeof SourceConfigSchemas)[K]
 >;
 
@@ -43,3 +39,9 @@ export const FiltersSchema = z.object({
   excludeStatuses: z.array(z.string()).default(["inactive", "acquired"]),
 });
 export type Filters = z.infer<typeof FiltersSchema>;
+
+export const DEFAULT_FILTERS = FiltersSchema.parse({
+  regionsInclude: [],
+  regionsExclude: [],
+  maxAgeDays: null,
+});

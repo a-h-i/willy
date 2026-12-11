@@ -3,12 +3,11 @@ import type { ContactsView } from "@willy/shared";
 import { compileJsonSchema, type JsonSchema } from "@willy/shared/engine";
 import { eq } from "drizzle-orm";
 import type { Db } from "../src/db/client";
-import { companies, evidence, readiness, runs, services, sources } from "../src/db/schema";
+import { companies, evidence, readiness, runs, services } from "../src/db/schema";
 import { seedPipelines } from "../src/engine/seed";
 import { latestReadiness } from "../src/leads/readiness";
 import { fitSeed, PIPELINE_SEEDS, researchSeed } from "../src/pipelines/seeds";
 import { seedServices } from "../src/services/seed";
-import { seedSources } from "../src/sources/seed";
 import { createWorkerToken } from "../src/workers/tokens";
 import { findingResult } from "./engine-fixtures";
 import { testApp, workerApi } from "./helpers";
@@ -37,13 +36,11 @@ const ACME = "https://acme.example/";
 let app: App;
 let db: Db;
 let token: string;
-let manualId: string;
 const NOW = new Date("2026-12-01T10:00:00.000Z");
 let clock: Date;
 
 async function seed(db: Db) {
   await seedServices(db);
-  await seedSources(db);
   const active = await db
     .select({ slug: services.slug, name: services.name, pitch: services.pitch })
     .from(services)
@@ -55,9 +52,6 @@ beforeEach(async () => {
   clock = NOW;
   ({ app, db } = await testApp({ now: () => clock }));
   await seed(db);
-  const [manual] = await db.select().from(sources).where(eq(sources.kind, "manual"));
-  if (!manual) throw new Error("no Manual source");
-  manualId = manual.id;
   token = (await createWorkerToken(db, "w")).token;
 });
 
@@ -107,7 +101,7 @@ async function drain(
 }
 
 const addCompany = async (domain = "acme.example") => {
-  const res = await send("POST", `/sources/${manualId}/companies`, { domain });
+  const res = await send("POST", "/manual/companies", { domain });
   expect(res.status).toBe(201);
   const [company] = await db.select().from(companies).where(eq(companies.domain, domain));
   if (!company) throw new Error("no company");

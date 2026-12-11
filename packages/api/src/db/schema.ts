@@ -1,17 +1,13 @@
 import type {
-  CandidateFacts,
   ContactRole,
   ContactUrl,
   DraftChannels,
   EmailSource,
-  Filters,
   IssueLevel,
   IssueSource,
   LeadStatus,
   ReadinessDetail,
   RobotsResult,
-  SourceConfig,
-  SourceKind,
   TransitionActor,
   Verdict,
 } from "@willy/shared";
@@ -275,48 +271,6 @@ export const customerProfileServices = pgTable(
   ],
 );
 
-export const sources = pgTable(
-  "sources",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    kind: text("kind").$type<SourceKind>().notNull(),
-    name: text("name").notNull().unique(),
-    config: jsonb("config").$type<SourceConfig>().notNull(),
-    filters: jsonb("filters").$type<Filters>().notNull(),
-    filterVersion: integer("filter_version").notNull().default(1),
-    intervalMinutes: integer("interval_minutes").notNull().default(1440),
-    maxNewPerRun: integer("max_new_per_run").notNull().default(200),
-    enabled: boolean("enabled").notNull().default(false),
-    weight: real("weight").notNull().default(1),
-    lastRunAt: timestamptz("last_run_at"),
-    cursorAt: timestamptzMs("cursor_at"),
-    createdAt: timestamptz("created_at").notNull().defaultNow(),
-    updatedAt: timestamptz("updated_at").notNull().defaultNow(),
-  },
-  (t) => [uniqueIndex("sources_one_manual_idx").on(t.kind).where(sql`${t.kind} = 'manual'`)],
-);
-
-export const sourceRuns = pgTable(
-  "source_runs",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    sourceId: uuid("source_id")
-      .notNull()
-      .references(() => sources.id, { onDelete: "cascade" }),
-    jobId: uuid("job_id"),
-    startedAt: timestamptzMs("started_at").notNull().defaultNow(),
-    finishedAt: timestamptz("finished_at"),
-    found: integer("found").notNull().default(0),
-    dropped: integer("dropped").notNull().default(0),
-    created: integer("created").notNull().default(0),
-    merged: integer("merged").notNull().default(0),
-    dropReasons: jsonb("drop_reasons").$type<Record<string, number>>().notNull().default({}),
-    addedBy: uuid("added_by").references(() => users.id, { onDelete: "set null" }),
-    domain: text("domain"),
-  },
-  (t) => [uniqueIndex("source_runs_job_id_idx").on(t.jobId)],
-);
-
 export const settings = pgTable("settings", {
   key: text("key").primaryKey(),
   value: jsonb("value").notNull(),
@@ -330,12 +284,8 @@ export const companies = pgTable(
     name: text("name").notNull(),
     firstSeenAt: timestamptz("first_seen_at").notNull().defaultNow(),
     lastSeenAt: timestamptz("last_seen_at").notNull().defaultNow(),
-    sourceRunId: uuid("source_run_id").references(() => sourceRuns.id, { onDelete: "set null" }),
   },
-  (t) => [
-    index("companies_source_run_id_idx").on(t.sourceRunId),
-    index("companies_name_trgm_idx").using("gin", t.name.op("gin_trgm_ops")),
-  ],
+  (t) => [index("companies_name_trgm_idx").using("gin", t.name.op("gin_trgm_ops"))],
 );
 
 export const contacts = pgTable(
@@ -420,21 +370,20 @@ export const drafts = pgTable(
   ],
 );
 
-export const companySources = pgTable(
-  "company_sources",
+/** Which pipelines found a company: one row per pipeline, from its first sighting. */
+export const companySightings = pgTable(
+  "company_sightings",
   {
     companyId: uuid("company_id")
       .notNull()
       .references(() => companies.id, { onDelete: "cascade" }),
-    sourceId: uuid("source_id")
+    pipelineId: uuid("pipeline_id")
       .notNull()
-      .references(() => sources.id, { onDelete: "cascade" }),
-    facts: jsonb("facts").$type<CandidateFacts>().notNull(),
+      .references(() => pipelines.id),
     sourceUrl: text("source_url").notNull(),
-    firstSeenAt: timestamptz("first_seen_at").notNull().defaultNow(),
-    seenAt: timestamptz("seen_at").notNull().defaultNow(),
+    firstSeenAt: timestamptz("first_seen_at").notNull(),
   },
-  (t) => [primaryKey({ columns: [t.companyId, t.sourceId] })],
+  (t) => [primaryKey({ columns: [t.companyId, t.pipelineId] })],
 );
 
 export const leads = pgTable(

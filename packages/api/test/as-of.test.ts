@@ -41,7 +41,6 @@ describe("X-Willy-As-Of", () => {
       "/leads/older",
       "/workers",
       "/issues",
-      "/sources",
     ]) {
       const res = await app.request(path);
       expect(res.status).toBe(200);

@@ -14,7 +14,6 @@ import { fitSeed, PIPELINE_SEEDS, researchSeed } from "./pipelines/seeds";
 import { startScheduler } from "./scheduler";
 import { serveOptions } from "./serve";
 import { seedServices } from "./services/seed";
-import { seedSources } from "./sources/seed";
 import { s3Store } from "./storage/s3";
 
 const config = loadConfig();
@@ -28,7 +27,6 @@ startPublishers(config.nats, logger, "willy-api");
 await migrate(db, { migrationsFolder: join(import.meta.dir, "../drizzle") });
 
 await seedServices(db);
-await seedSources(db);
 const active = await db
   .select({ slug: services.slug, name: services.name, pitch: services.pitch })
   .from(services)

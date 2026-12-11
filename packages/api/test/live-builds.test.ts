@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { DEFAULT_FILTERS } from "@willy/shared";
 import { silentLogger } from "@willy/shared/log";
 import { sql } from "drizzle-orm";
 import type { Db } from "../src/db/client";
@@ -7,7 +6,6 @@ import { companies, leadEntries, leads } from "../src/db/schema";
 import { issueRecorder } from "../src/issues/record";
 import { databaseNow } from "../src/live/as-of";
 import { buildPayload } from "../src/live/background/builds";
-import { createListSource } from "../src/sources/repo";
 import { createWorkerToken } from "../src/workers/tokens";
 import { captureLogs, testApp } from "./helpers";
 
@@ -62,19 +60,6 @@ describe("live payload builds", () => {
     const id = await lead();
     const entryId = await entry(id);
     await createWorkerToken(db, "loman");
-    await createListSource(db, {
-      name: "Mine",
-      config: {
-        url: "https://example.com/list.md",
-        format: "markdown",
-        columns: { name: "Company", domain: "Domain" },
-        extraColumns: [],
-      },
-      filters: DEFAULT_FILTERS,
-      intervalMinutes: 1440,
-      maxNewPerRun: 200,
-      enabled: false,
-    });
     await issueRecorder(db, silentLogger, () => NOW).record({
       level: "error",
       source: "job",
@@ -99,7 +84,6 @@ describe("live payload builds", () => {
     expect((await built("workers")).data).toEqual(await route("/workers"));
     expect((await built("issues.open")).data).toEqual(await route("/issues?state=open"));
     expect((await built("issues.resolved")).data).toEqual(await route("/issues?state=resolved"));
-    expect((await built("sources")).data).toEqual(await route("/sources"));
     expect(await built("settings")).toMatchObject({ subject: "willy.settings", data: null });
     expect(await built("leadLists")).toMatchObject({ subject: "willy.leads", data: null });
     expect(await built("pipelines")).toMatchObject({ subject: "willy.pipelines", data: null });

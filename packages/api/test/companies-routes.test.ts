@@ -1,10 +1,9 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import type { CompanyList } from "@willy/shared";
-import { DEFAULT_FILTERS } from "@willy/shared";
 import { sql } from "drizzle-orm";
 import { companyDetail } from "../src/companies/detail";
 import type { Db } from "../src/db/client";
-import { companies, companySources, sources } from "../src/db/schema";
+import { companies, companySightings, pipelines } from "../src/db/schema";
 import { encodeCursor } from "../src/pagination";
 import { testApp } from "./helpers";
 
@@ -25,11 +24,8 @@ async function addCompany(domain: string, name: string, lastSeenAt: Date) {
   return row;
 }
 
-async function addSource(name: string) {
-  const [row] = await db
-    .insert(sources)
-    .values({ kind: "yc", name, config: {}, filters: DEFAULT_FILTERS })
-    .returning();
+async function addPipeline(name: string) {
+  const [row] = await db.insert(pipelines).values({ name }).returning();
   if (!row) throw new Error("insert failed");
   return row;
 }
@@ -39,26 +35,19 @@ beforeEach(async () => {
 });
 
 describe("company routes", () => {
-  test("companies list filters by source and q, and paginates", async () => {
+  test("companies list filters by q, and paginates", async () => {
     const day = (n: number) => new Date(NOW.getTime() - n * 86_400_000);
     const a = await addCompany("a.com", "Alpha", day(1));
     const b = await addCompany("b.com", "Beta_100%", day(2));
     await addCompany("c.com", "Gamma", day(3));
-    const src = await addSource("YC");
-    await db
-      .insert(companySources)
-      .values({ companyId: a.id, sourceId: src.id, facts: {}, sourceUrl: "u" });
-
     const first = await get<CompanyList>("/companies?limit=2");
     expect(first.items.map((i) => i.domain)).toEqual(["a.com", "b.com"]);
-    expect(first.items[0]).toMatchObject({ sources: ["YC"] });
+    expect(first.items[0]).toEqual({ id: a.id, domain: "a.com", name: "Alpha" });
     expect(first.nextCursor).not.toBeNull();
     const second = await get<CompanyList>(`/companies?limit=2&cursor=${first.nextCursor}`);
     expect(second.items.map((i) => i.domain)).toEqual(["c.com"]);
     expect(second.nextCursor).toBeNull();
 
-    const bySource = await get<CompanyList>(`/companies?source=${src.id}`);
-    expect(bySource.items.map((i) => i.id)).toEqual([a.id]);
     expect((await get<CompanyList>("/companies?q=BETA")).items.map((i) => i.id)).toEqual([b.id]);
     expect((await get<CompanyList>("/companies?q=_100%25")).items).toHaveLength(1);
     expect((await get<CompanyList>("/companies?q=%25")).items).toHaveLength(1);
@@ -135,39 +124,38 @@ describe("company routes", () => {
     ]);
   });
 
-  test("companyDetail lists the sources first seen first", async () => {
+  test("companyDetail lists the pipelines that found it, first seen first", async () => {
     const co = await addCompany("b.com", "Beta", NOW);
-    const late = await addSource("Alpha");
-    const early = await addSource("Zeta");
-    for (const [src, at] of [
+    const late = await addPipeline("Alpha");
+    const early = await addPipeline("Zeta");
+    for (const [pipeline, at] of [
       [late, new Date(NOW.getTime() - 1000)],
       [early, new Date(NOW.getTime() - 5000)],
     ] as const) {
-      await db.insert(companySources).values({
+      await db.insert(companySightings).values({
         companyId: co.id,
-        sourceId: src.id,
-        facts: {},
+        pipelineId: pipeline.id,
         sourceUrl: "https://yc/b",
         firstSeenAt: at,
       });
     }
     const detail = await companyDetail(db, co.id);
-    expect(detail?.sources.map((s) => s.name)).toEqual(["Zeta", "Alpha"]);
+    expect(detail?.foundBy.map((s) => s.name)).toEqual(["Zeta", "Alpha"]);
   });
 
-  test("companyDetail lists its sources and is undefined for an unknown id", async () => {
+  test("companyDetail lists who found it and where, and is undefined for an unknown id", async () => {
     const co = await addCompany("a.com", "Alpha", NOW);
-    const src = await addSource("YC");
-    await db.insert(companySources).values({
+    const yc = await addPipeline("YC");
+    await db.insert(companySightings).values({
       companyId: co.id,
-      sourceId: src.id,
-      facts: { batch: "W26" },
+      pipelineId: yc.id,
       sourceUrl: "https://yc/a",
+      firstSeenAt: NOW,
     });
     const detail = await companyDetail(db, co.id);
     if (!detail) throw new Error("expected the company");
-    expect(detail.sources).toEqual([
-      { name: "YC", sourceUrl: "https://yc/a", facts: { batch: "W26" } },
+    expect(detail.foundBy).toEqual([
+      { pipelineId: yc.id, name: "YC", sourceUrl: "https://yc/a", firstSeenAt: NOW.toISOString() },
     ]);
     expect(await companyDetail(db, "0197a0b2-0000-7000-8000-000000000000")).toBeUndefined();
   });

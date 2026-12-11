@@ -3,8 +3,9 @@ import type { Logger } from "@willy/shared/log";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { companies, evidence, runNodes } from "../db/schema";
 import type { Tx } from "../jobs/queue";
-import { ensureLead } from "../leads/lifecycle";
-import { isBlocklisted, readBlocklist } from "../sources/blocklist";
+import { ensureLead, touchLead } from "../leads/lifecycle";
+import { isBlocklisted, readBlocklist } from "./blocklist";
+import { recordSightings } from "./sightings";
 
 /** What a source node's entities came to: the companies created, the domains blocklisted and how many were known. */
 export interface Admitted {
@@ -13,10 +14,10 @@ export interface Admitted {
   known: number;
 }
 
-/** Admits a source node's entities: creates up to `maxNew` unknown, unblocked companies with their leads, stores the findings of created ones (and of known ones with `knownFindings`), records the outcome on the node and returns the created companies. */
+/** Admits a source node's entities: creates up to `maxNew` unknown, unblocked companies with their leads, stores the findings and the pipeline's sighting of created ones (and of known ones with `knownFindings`), records the outcome on the node and returns the created companies. */
 export async function admit(
   tx: Tx,
-  at: { runId: string; nodeId: string },
+  at: { runId: string; nodeId: string; pipelineId: string },
   entities: NewEntity[],
   opts: { maxNew: number; knownFindings: boolean; now: Date; logger: Logger },
 ): Promise<EntityRef[]> {
@@ -49,6 +50,7 @@ export async function admit(
           .returning({ id: companies.id, domain: companies.domain });
   created.sort((x, y) => (x.domain < y.domain ? -1 : 1));
   const createdDomains = new Set(created.map((c) => c.domain));
+  const createdIds = new Set(created.map((c) => c.id));
   known.push(
     ...(await companiesOf(
       tx,
@@ -56,7 +58,18 @@ export async function admit(
     )),
   );
   for (const { id } of created) await ensureLead(tx, id, now);
-  await storeFindings(tx, at, opts.knownFindings ? [...created, ...known] : created, byDomain, now);
+  const stored = opts.knownFindings ? [...created, ...known] : created;
+  await storeFindings(tx, at, stored, byDomain, now);
+  const sighted = await recordSightings(
+    tx,
+    at.pipelineId,
+    stored.map(({ id, domain }) => ({
+      companyId: id,
+      sourceUrl: byDomain.get(domain)?.findings[0]?.source.url ?? `https://${domain}`,
+    })),
+    now,
+  );
+  for (const id of sighted) if (!createdIds.has(id)) touchLead(tx, id);
   const admitted: Admitted = { created, blocklisted, known: known.length };
   await tx
     .update(runNodes)

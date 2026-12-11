@@ -410,12 +410,17 @@ async function record(p: Pass, node: DocNode, result: NodeOutput): Promise<Entit
   checkResult(registered, result);
   await insertFindings(p, node.id, await targets(p, result.findings ?? []));
   const created = registered.source
-    ? await admit(p.tx, { runId: p.run.id, nodeId: node.id }, result.entities ?? [], {
-        maxNew: registered.source.maxNew(registered.def.configSchema.parse(node.config)),
-        knownFindings: !registered.source.skipKnownFindings,
-        now: p.now,
-        logger: p.logger,
-      })
+    ? await admit(
+        p.tx,
+        { runId: p.run.id, nodeId: node.id, pipelineId: p.run.pipelineId },
+        result.entities ?? [],
+        {
+          maxNew: registered.source.maxNew(registered.def.configSchema.parse(node.config)),
+          knownFindings: !registered.source.skipKnownFindings,
+          now: p.now,
+          logger: p.logger,
+        },
+      )
     : [];
   return [...created, ...(result.emit ?? [])];
 }

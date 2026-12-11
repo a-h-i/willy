@@ -7,7 +7,7 @@ import { companies, evidence, runs } from "../src/db/schema";
 import { registerNodeType, startRun } from "../src/engine";
 import { createWorkerToken } from "../src/workers/tokens";
 import { edge, findingResult, insertCompany, stepNode } from "./engine-fixtures";
-import { heldTransaction, lockWaits, testApp, workerApi } from "./helpers";
+import { captureRefresh, heldTransaction, lockWaits, testApp, workerApi } from "./helpers";
 
 registerNodeType(
   {
@@ -319,5 +319,115 @@ describe("entities from steps", () => {
     const res = await completeWith(doc, { findings: [], entities: [entity("alpha.example")] });
     expect(res.status).toBe(422);
     expect(await companyId("alpha.example")).toBeUndefined();
+  });
+});
+
+describe("sightings", () => {
+  const finderDoc = {
+    nodes: [click, { id: "s", type: "test.source", config: { maxNew: 5 } }],
+    edges: [edge("click", "s")],
+  };
+  const found = (domain: string, url?: string) => ({
+    type: "company",
+    domain,
+    findings:
+      url === undefined
+        ? []
+        : [{ kind: "source.test", value: domain, source: { url }, seenAt: "2026-12-01T00:00:00Z" }],
+  });
+
+  async function runFinder(pipelineId: string, entities: unknown[]): Promise<void> {
+    const started = await add(null, userId, pipelineId);
+    if (!("runId" in started)) throw new Error("not started");
+    const [job] = (await (await api.claim(5)).json()) as { id: string; leaseToken: string }[];
+    if (!job) throw new Error("no job");
+    expect((await api.complete(job.id, job.leaseToken, { findings: [], entities })).status).toBe(
+      204,
+    );
+  }
+
+  const foundBy = async (id: string) => {
+    const res = await send("GET", `/leads/${id}`);
+    expect(res.status).toBe(200);
+    const lead = (await res.json()) as {
+      company: { foundBy: { pipelineId: string; name: string; sourceUrl: string }[] };
+    };
+    return lead.company.foundBy.map(({ pipelineId, name, sourceUrl }) => ({
+      pipelineId,
+      name,
+      sourceUrl,
+    }));
+  };
+
+  test("a created company is found by its pipeline at its first finding's URL, else its domain", async () => {
+    const finder = await create(finderDoc, "Finder");
+    await runFinder(finder, [
+      found("alpha.example", "https://alpha.example/about"),
+      found("beta.example"),
+    ]);
+
+    expect(await foundBy(await idOf("alpha.example"))).toEqual([
+      { pipelineId: finder, name: "Finder", sourceUrl: "https://alpha.example/about" },
+    ]);
+    expect(await foundBy(await idOf("beta.example"))).toEqual([
+      { pipelineId: finder, name: "Finder", sourceUrl: "https://beta.example" },
+    ]);
+  });
+
+  test("a known company is found once by each pipeline that admits it, first finder first", async () => {
+    const finder = await create(finderDoc, "Finder");
+    const second = await create(finderDoc, "Second finder");
+    await runFinder(finder, [found("alpha.example", "https://alpha.example/one")]);
+    await runFinder(finder, [found("alpha.example", "https://alpha.example/again")]);
+    await runFinder(second, [found("alpha.example", "https://alpha.example/two")]);
+
+    expect(await foundBy(await idOf("alpha.example"))).toEqual([
+      { pipelineId: finder, name: "Finder", sourceUrl: "https://alpha.example/one" },
+      { pipelineId: second, name: "Second finder", sourceUrl: "https://alpha.example/two" },
+    ]);
+  });
+
+  test("a known company newly found by a second pipeline refreshes its card and lead", async () => {
+    const finder = await create(finderDoc, "Finder");
+    const second = await create(finderDoc, "Second finder");
+    await runFinder(finder, [found("alpha.example")]);
+    const id = await idOf("alpha.example");
+    const refresh = captureRefresh();
+    try {
+      await runFinder(second, [found("alpha.example")]);
+      const subjects = refresh.messages.map((m) => m.subject);
+      expect(subjects).toContain(`refresh.card.${id}`);
+      expect(subjects).toContain(`refresh.lead.${id}`);
+    } finally {
+      refresh.restore();
+    }
+  });
+
+  test("a known company now on the blocklist is not found again", async () => {
+    const finder = await create(finderDoc, "Finder");
+    const second = await create(finderDoc, "Second finder");
+    await runFinder(finder, [found("alpha.example")]);
+    expect((await send("PUT", "/settings/blocklist", { domains: ["alpha.example"] })).status).toBe(
+      200,
+    );
+    await runFinder(second, [found("alpha.example")]);
+
+    expect((await foundBy(await idOf("alpha.example"))).map((f) => f.name)).toEqual(["Finder"]);
+  });
+
+  test("a known company admitted by a node that does not keep known findings is not found by it", async () => {
+    const finder = await create(finderDoc, "Finder");
+    await runFinder(finder, [found("alpha.example")]);
+    await addedRun({ rows: [{ domain: "alpha.example" }] });
+
+    expect((await foundBy(await idOf("alpha.example"))).map((f) => f.name)).toEqual(["Finder"]);
+  });
+
+  test("a company added by hand is found by the Manual pipeline at its domain", async () => {
+    await addedRun({ rows: [{ domain: "hand.example" }] });
+
+    expect(await foundBy(await idOf("hand.example"))).toEqual([
+      { pipelineId: manual, name: "Manual", sourceUrl: "https://hand.example" },
+    ]);
   });
 });
