@@ -1,6 +1,6 @@
 import { type PipelineDoc, pipelineDocSchemaFor } from "@willy/shared/engine";
 import { NODE_TYPES } from "@willy/shared/nodes";
-import { useMemo, useReducer } from "react";
+import { useMemo, useReducer, useState } from "react";
 import { useUnsaved } from "../../ui/unsaved";
 
 type Node = PipelineDoc["nodes"][number];
@@ -28,6 +28,8 @@ export interface Problems {
 }
 
 const NAME_MAX = 100;
+const MISSING = /^Invalid input: expected .+, received undefined$/;
+const NOT_JSON = "This is not valid JSON.";
 
 /** The key an edge goes by on the canvas and in the problems. */
 export const edgeKey = (e: Edge) => `${e.from.node}.${e.from.port}>${e.to.node}.${e.to.port}`;
@@ -45,6 +47,7 @@ export function problemOn(problems: FieldProblem[] | undefined, field: string) {
 
 /** Every issue of the draft, sorted by what it is about. */
 export function validate(draft: Draft): Problems {
+  const message = (text: string) => (MISSING.test(text) ? "Required" : text);
   const problems: Problems = { nodes: new Map(), edges: new Map(), other: [], count: 0 };
   const push = <K>(map: Map<string, K[]>, key: string, value: K) =>
     map.set(key, [...(map.get(key) ?? []), value]);
@@ -59,17 +62,35 @@ export function validate(draft: Draft): Problems {
     const edge = kind === "edges" && typeof index === "number" ? draft.doc.edges[index] : undefined;
     if (node) {
       const field = rest[0] === "config" ? rest.slice(1).join(".") : "";
-      push(problems.nodes, node.id, { field, message: issue.message });
+      push(problems.nodes, node.id, { field, message: message(issue.message) });
     } else if (edge) {
-      push(problems.edges, edgeKey(edge), issue.message);
+      push(problems.edges, edgeKey(edge), message(issue.message));
     } else {
-      problems.other.push(issue.message);
+      problems.other.push(message(issue.message));
     }
   }
+  return counted(problems);
+}
+
+function counted(problems: Problems): Problems {
   const nodeCount = [...problems.nodes.values()].reduce((sum, list) => sum + list.length, 0);
   const edgeCount = [...problems.edges.values()].reduce((sum, list) => sum + list.length, 0);
-  problems.count = nodeCount + edgeCount + problems.other.length;
-  return problems;
+  return { ...problems, count: nodeCount + edgeCount + problems.other.length };
+}
+
+/** `problems` plus a problem on each node field whose JSON text the person has not made parse; keys are `<node id>\0<field>`. */
+function withUnparsed(
+  problems: Problems,
+  unparsed: ReadonlySet<string>,
+  doc: PipelineDoc,
+): Problems {
+  const ids = new Set(doc.nodes.map((n) => n.id));
+  const nodes = new Map(problems.nodes);
+  for (const key of unparsed) {
+    const [id = "", field = ""] = key.split("\0");
+    if (ids.has(id)) nodes.set(id, [...(nodes.get(id) ?? []), { field, message: NOT_JSON }]);
+  }
+  return counted({ ...problems, nodes });
 }
 
 type Action =
@@ -149,12 +170,27 @@ export function useDraft(initial: Draft) {
     draft.doc.edges,
   ]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a move changes no issue, so only the draft without positions revalidates
-  const problems = useMemo(() => validate(draft), [withoutPositions]);
+  const checked = useMemo(() => validate(draft), [withoutPositions]);
+  const [unparsed, setUnparsed] = useState<ReadonlySet<string>>(new Set());
+  const problems = useMemo(
+    () => withUnparsed(checked, unparsed, draft.doc),
+    [checked, unparsed, draft.doc],
+  );
   return {
     draft,
     problems,
     unsaved,
     markSaved,
+    /** Records whether a node field's JSON text parses; an unparsed field is a problem. */
+    markUnparsed: (nodeId: string, field: string, bad: boolean) =>
+      setUnparsed((current) => {
+        const key = `${nodeId}\0${field}`;
+        if (current.has(key) === bad) return current;
+        const next = new Set(current);
+        if (bad) next.add(key);
+        else next.delete(key);
+        return next;
+      }),
     setName: (name: string) => dispatch({ kind: "name", name }),
     /** Adds a node of `type` at `position`, with `config` and the edges `edgesOf` names for its id; returns the id. */
     addNode: (

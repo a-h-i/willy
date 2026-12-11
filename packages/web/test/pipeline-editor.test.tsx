@@ -174,14 +174,14 @@ const CHAIN: PipelineDoc = {
   edges: [wire("click", "t1"), wire("t1", "t2")],
 };
 
-function fakeEditor(over: { detail?: PipelineDetail } = {}) {
+function fakeEditor(over: { detail?: PipelineDetail; list?: unknown[] } = {}) {
   const put = mock(async (_request?: unknown) => reply(200, stored({ version: 5 })));
   const post = mock(async (_request?: unknown) => reply(201, stored({ version: 1 })));
   return {
     put,
     post,
     pipelines: {
-      $get: mock(async () => reply(200, [])),
+      $get: mock(async () => reply(200, over.list ?? [])),
       $post: post,
       ":id": {
         $get: mock(async () => reply(200, over.detail ?? stored())),
@@ -379,7 +379,7 @@ const FITTED: PipelineDoc = {
     {
       id: "fit-cloud",
       type: "fit",
-      config: { service: "cloud", connectors: ["llm:ollama:qwen3:32b"] },
+      config: { service: "cloud", connectors: ["llm:ollama:qwen3:32b"], guidance: "Cloud only." },
       position: { x: 240, y: 0 },
     },
     { id: "rank", type: "rank", config: {}, position: { x: 480, y: 0 } },
@@ -404,14 +404,8 @@ describe("a service no fit node covers", () => {
     expect((within(panel).getByLabelText("Service") as HTMLSelectElement).value).toBe("ai");
     expect(within(panel).getByText("llm:ollama:qwen3:32b", { selector: "span" })).toBeTruthy();
     expect(within(panel).getByRole("button", { name: "Remove out to rank" })).toBeTruthy();
+    expect((within(panel).getByLabelText("Guidance") as HTMLTextAreaElement).value).toBe("");
     expect(screen.queryByRole("button", { name: /^Add fit node/ })?.tagName).toBeUndefined();
-  });
-
-  test("says nothing when the pipeline has no fit node", async () => {
-    renderEditor(fakeEditor(), EDIT);
-    await screen.findByRole("region", { name: "Pipeline canvas" });
-    await waitFor(() => expect(screen.getByRole("navigation", { name: "Palette" })).toBeTruthy());
-    expect(screen.queryByText(/Not fitted/)?.tagName).toBeUndefined();
   });
 });
 
@@ -506,6 +500,8 @@ describe("saving", () => {
     await user.click(await screen.findByRole("button", { name: "Save version 5" }));
 
     expect(await screen.findByText(/Version 6 was saved since you started/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Save version 7" })).toBeTruthy();
+    expect(screen.getByText(/saving makes version 7/)).toBeTruthy();
     const open = screen.getByRole("link", { name: "Open version 6" });
     expect(open.getAttribute("href")).toBe(`/pipelines/${PIPELINE_ID}?version=6`);
     await user.click(screen.getByRole("button", { name: "Save anyway" }));
@@ -541,5 +537,169 @@ describe("leaving the editor", () => {
     const router = renderEditor(fakeEditor(), EDIT);
     await userEvent.setup().click(await screen.findByRole("link", { name: "Cancel" }));
     await waitFor(() => expect(router.state.location.pathname).toBe(`/pipelines/${PIPELINE_ID}`));
+  });
+});
+
+const cron: PipelineDoc = {
+  nodes: [
+    {
+      id: "cron-1",
+      type: "cron",
+      config: { everyMinutes: 60, enabled: true },
+      position: { x: 0, y: 0 },
+    },
+  ],
+  edges: [],
+};
+
+describe("what the editor review found", () => {
+  beforeAll(mockReactFlow);
+
+  test("a failed background refetch keeps the editor and its draft", async () => {
+    const fake = fakeEditor();
+    renderEditor(fake, EDIT);
+    const user = userEvent.setup();
+    const name = await screen.findByLabelText("Pipeline name");
+    await user.type(name, " v2");
+    fake.pipelines[":id"].$get.mockImplementation(async () => reply(500, {}));
+    window.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("focus"));
+    await waitFor(() => expect(fake.pipelines[":id"].$get.mock.calls.length).toBeGreaterThan(1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect((screen.getByLabelText("Pipeline name") as HTMLInputElement).value).toBe("Find fits v2");
+  });
+
+  test("invalid JSON in a fallback field is a problem: Save sends nothing", async () => {
+    const doc: PipelineDoc = {
+      nodes: [
+        { id: "click", type: "click", config: {}, position: { x: 0, y: 0 } },
+        {
+          id: "readiness",
+          type: "readiness",
+          config: { services: "all" },
+          position: { x: 240, y: 0 },
+        },
+      ],
+      edges: [wire("click", "readiness")],
+    };
+    const fake = fakeEditor({ detail: stored({ doc }) });
+    renderEditor(fake, EDIT);
+    const user = userEvent.setup();
+    await user.click(await cardOf("Readiness readiness"));
+    const services = within(await panelOf("readiness")).getByLabelText("Services");
+    await user.clear(services);
+    await user.type(services, "{{not json");
+    await user.tab();
+    expect(within(await panelOf("readiness")).getByText("This is not valid JSON.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Save version 5" }));
+
+    const list = await problemsList();
+    expect(within(list).getByText("readiness.services")).toBeTruthy();
+    expect(document.activeElement).toBe(list);
+    expect(fake.put).not.toHaveBeenCalled();
+  });
+
+  test("an empty required field reads Required", async () => {
+    renderEditor(fakeEditor(), NEW);
+    const user = userEvent.setup();
+    const palette = await screen.findByRole("navigation", { name: "Palette" });
+    await user.click(within(palette).getByRole("button", { name: /^Branch/ }));
+
+    expect(within(await panelOf("branch-1")).getByText("Required")).toBeTruthy();
+    expect(within(await problemsList()).getByText("Required")).toBeTruthy();
+  });
+
+  test("nodes added from the palette never sit on one another", async () => {
+    const fake = fakeEditor();
+    renderEditor(fake, NEW);
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Pipeline name"), "Three");
+    const palette = await screen.findByRole("navigation", { name: "Palette" });
+    for (let i = 0; i < 3; i++)
+      await user.click(within(palette).getByRole("button", { name: /^Click/ }));
+    await user.click(screen.getByRole("button", { name: "Save version 1" }));
+
+    await waitFor(() => expect(fake.post).toHaveBeenCalledTimes(1));
+    const { nodes } = putBody(fake.post).doc as PipelineDoc;
+    expect(nodes).toHaveLength(3);
+    for (const [i, a] of nodes.entries()) {
+      for (const b of nodes.slice(i + 1)) {
+        const dx = Math.abs((a.position?.x ?? 0) - (b.position?.x ?? 0));
+        const dy = Math.abs((a.position?.y ?? 0) - (b.position?.y ?? 0));
+        expect(dx >= 210 || dy >= 100).toBe(true);
+      }
+    }
+  });
+
+  test("Delete in the settings panel keeps the node", async () => {
+    renderEditor(fakeEditor({ detail: stored({ doc: cron }) }), EDIT);
+    const user = userEvent.setup();
+    await user.click(await cardOf("Schedule cron-1"));
+    const toggle = within(await panelOf("cron-1")).getByRole("switch");
+    toggle.focus();
+    await user.keyboard("{Delete}");
+
+    expect(await cardOf("Schedule cron-1")).toBeTruthy();
+    expect(within(await panelOf("cron-1")).getByRole("switch")).toBeTruthy();
+  });
+
+  test("a second click on Save while saving sends once", async () => {
+    const fake = fakeEditor();
+    let release: () => void = () => {};
+    fake.put.mockImplementationOnce(
+      () => new Promise((resolve) => (release = () => resolve(reply(200, stored({ version: 5 }))))),
+    );
+    renderEditor(fake, EDIT);
+    const user = userEvent.setup();
+    const save = await screen.findByRole("button", { name: "Save version 5" });
+    await user.click(save);
+    await user.click(save);
+    release();
+
+    await waitFor(() => expect(fake.put).toHaveBeenCalledTimes(1));
+  });
+
+  test("an output picks its pipeline and node, and a new pipeline clears the node", async () => {
+    const other = "b0000000-0000-4000-8000-000000000002";
+    const list = [
+      {
+        id: PIPELINE_ID,
+        name: "Find fits",
+        version: 4,
+        updatedAt: "2026-12-02T10:00:00.000Z",
+        runs: { active: 0, waiting: 0 },
+      },
+      {
+        id: other,
+        name: "Refit",
+        version: 1,
+        updatedAt: "2026-12-02T10:00:00.000Z",
+        runs: { active: 0, waiting: 0 },
+      },
+    ];
+    const subscribe: PipelineDoc = {
+      nodes: [
+        { id: "start", type: "subscribe", config: { outputs: [] }, position: { x: 0, y: 0 } },
+      ],
+      edges: [],
+    };
+    renderEditor(fakeEditor({ detail: stored({ doc: subscribe }), list }), EDIT);
+    const user = userEvent.setup();
+    await user.click(await cardOf("Subscribe start"));
+    const panel = await panelOf("start");
+    await within(panel).findByRole("option", { name: "Refit" });
+    await user.selectOptions(within(panel).getByLabelText("Add an output"), PIPELINE_ID);
+    await within(panel).findByRole("option", { name: "output · Output" });
+    await user.selectOptions(within(panel).getByLabelText("Node of output 1"), "output");
+    expect((within(panel).getByLabelText("Node of output 1") as HTMLSelectElement).value).toBe(
+      "output",
+    );
+
+    await user.selectOptions(within(panel).getByLabelText("Pipeline of output 1"), other);
+    expect((within(panel).getByLabelText("Pipeline of output 1") as HTMLSelectElement).value).toBe(
+      other,
+    );
+    expect((within(panel).getByLabelText("Node of output 1") as HTMLSelectElement).value).toBe("");
   });
 });

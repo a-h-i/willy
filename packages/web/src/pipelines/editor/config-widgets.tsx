@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { OfferedCapability } from "@willy/shared";
 import { NODE_TYPES } from "@willy/shared/nodes";
 import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { useClient } from "../../client-context";
 import { servicesQuery } from "../../offer/services/changed-since";
 import { Button } from "../../ui/button";
@@ -14,6 +14,7 @@ export interface FormContext {
   config: Record<string, unknown>;
   offers: OfferedCapability[];
   problemOn: (field: string) => string | undefined;
+  setUnparsed: (field: string, bad: boolean) => void;
 }
 
 export interface WidgetProps<V> {
@@ -330,7 +331,10 @@ export function JsonField({
   const [text, setText] = useState(() =>
     value === undefined ? "" : JSON.stringify(value, null, 2),
   );
-  const [invalid, setInvalid] = useState(false);
+  const field = path.join(".");
+  const setInvalid = (bad: boolean) => ctx.setUnparsed(field, bad);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: clears the flag only when the field goes away
+  useEffect(() => () => ctx.setUnparsed(field, false), []);
   const commit = () => {
     if (text.trim() === "" && !required) {
       setInvalid(false);
@@ -344,11 +348,7 @@ export function JsonField({
     }
   };
   return (
-    <Field
-      label={label}
-      help={help}
-      error={invalid ? "This is not valid JSON." : errorOf(ctx, path)}
-    >
+    <Field label={label} help={help} error={errorOf(ctx, path)}>
       <Textarea mono value={text} onChange={(e) => setText(e.target.value)} onBlur={commit} />
     </Field>
   );

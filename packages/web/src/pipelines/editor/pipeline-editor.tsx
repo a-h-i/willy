@@ -163,6 +163,7 @@ function EditorBody({ pipeline }: { pipeline?: PipelineDetail }) {
             problems={edit.problems.nodes.get(selected) ?? []}
             offers={offers.data ?? []}
             onConfig={(config) => edit.setConfig(selected, config)}
+            onUnparsed={(field, bad) => edit.markUnparsed(selected, field, bad)}
             onConnect={edit.connect}
             onDisconnect={edit.disconnect}
             onRemove={() => {

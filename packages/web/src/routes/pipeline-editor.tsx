@@ -11,7 +11,8 @@ export function PipelineNewScreen() {
 export function PipelineEditScreen() {
   const { id } = useParams({ strict: false }) as { id: string };
   const pipeline = usePipeline(id);
-  if (pipeline.isError) return <p className="m-0 text-danger-text">Could not load the pipeline.</p>;
+  if (pipeline.isError && !pipeline.data)
+    return <p className="m-0 text-danger-text">Could not load the pipeline.</p>;
   if (!pipeline.data || !pipeline.isFetchedAfterMount) return null;
   return <PipelineEditor key={id} pipeline={pipeline.data} />;
 }
