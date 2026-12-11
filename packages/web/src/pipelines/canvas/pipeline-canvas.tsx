@@ -1,5 +1,4 @@
 import type { PipelineCounts, PipelineDoc } from "@willy/shared/engine";
-import { NODE_TYPES } from "@willy/shared/nodes";
 import {
   Background,
   BackgroundVariant,
@@ -11,21 +10,9 @@ import {
 import "./canvas.css";
 import { layoutDoc } from "./layout";
 import { NodeCard, type NodeCardData } from "./node-card";
+import { portsOf } from "./ports";
 
 const nodeTypes = { card: NodeCard };
-
-/** A node's ports: its type's, plus any an edge uses that its type does not name (an unknown type). */
-function portsOf(doc: PipelineDoc, node: PipelineDoc["nodes"][number]) {
-  const def = NODE_TYPES.get(node.type);
-  const used = (end: "from" | "to") =>
-    doc.edges.filter((e) => e[end].node === node.id).map((e) => e[end].port);
-  const merge = (declared: string[], extra: string[]) => [...new Set([...declared, ...extra])];
-  return {
-    label: def?.label ?? node.type,
-    inPorts: merge(def?.inPorts ?? [], used("to")),
-    outPorts: merge(def?.outPorts(node.config) ?? [], used("from")),
-  };
-}
 
 /** One version of a pipeline drawn read-only, each node with its run counts in that version. */
 export function PipelineCanvas({
@@ -49,9 +36,7 @@ export function PipelineCanvas({
       data: {
         nodeId: node.id,
         ...ports,
-        counts: byNode.get(node.id),
-        pipelineId,
-        version: counts.version,
+        runs: { counts: byNode.get(node.id), pipelineId, version: counts.version },
       },
     };
   });

@@ -34,3 +34,34 @@ export function layoutDoc(doc: PipelineDoc): Map<string, { x: number; y: number 
     }),
   );
 }
+
+/** The doc with every node given a position, in doc units: its own, or its place in the layered layout. */
+export function placeAll(doc: PipelineDoc): PipelineDoc {
+  const places = layoutDoc(doc);
+  return {
+    ...doc,
+    nodes: doc.nodes.map((n) => {
+      const place = places.get(n.id) ?? { x: 0, y: 0 };
+      return n.position
+        ? n
+        : { ...n, position: { x: Math.round(place.x / SPREAD), y: Math.round(place.y / SPREAD) } };
+    }),
+  };
+}
+
+const CARD_W = 210;
+const CARD_H = 100;
+
+/** `start`, or the first place below it, in doc units, where a new card overlaps none of the doc's. */
+export function freeSpot(doc: PipelineDoc, start: { x: number; y: number }) {
+  const spot = { ...start };
+  const taken = () =>
+    doc.nodes.some(
+      (n) =>
+        n.position &&
+        Math.abs(n.position.x - spot.x) < CARD_W &&
+        Math.abs(n.position.y - spot.y) < CARD_H,
+    );
+  while (taken()) spot.y += CARD_H;
+  return spot;
+}

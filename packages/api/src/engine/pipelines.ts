@@ -19,7 +19,7 @@ import { touch } from "../live/touch";
 import { registeredNode } from "./registry";
 import { hasWaitingNode } from "./run-views";
 
-/** The advisory lock a save that subscribes takes, so two saves cannot close a cycle together. */
+/** The advisory lock every save and every subscribing create takes, so no two of them close a cycle together or drop a node another subscribes to. */
 const SUBSCRIPTIONS_LOCK_KEY = 7_340_053;
 
 /** A refusal of a saved graph, under its path in the save request. */
@@ -113,6 +113,9 @@ export async function createPipeline(
   now: Date,
 ): Promise<{ id: string } | { issues: SaveIssue[] }> {
   return db.transaction(async (tx) => {
+    if (input.doc.nodes.some((n) => n.type === "subscribe")) {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(${SUBSCRIPTIONS_LOCK_KEY})`);
+    }
     const issues = await subscriptionIssues(tx, undefined, input.doc);
     if (issues.length > 0) return { issues };
     const [pipeline] = await tx
@@ -129,13 +132,22 @@ export async function createPipeline(
   });
 }
 
-/** Saves a new version and renames the pipeline, unless it does not exist or its subscriptions are refused. */
+/** A save refused because a newer version than its `basedOn` exists. */
+export interface PipelineChanged {
+  error: "changed_since";
+  at: string;
+  by: null;
+  via: null;
+  version: number;
+}
+
+/** Saves a new version and renames the pipeline, unless it does not exist, moved past `basedOn` or its subscriptions are refused. */
 export async function savePipeline(
   db: Db,
   id: string,
-  input: { name: string; doc: PipelineDoc },
+  input: { name: string; doc: PipelineDoc; basedOn?: number },
   now: Date,
-): Promise<"saved" | "not_found" | { issues: SaveIssue[] }> {
+): Promise<"saved" | "not_found" | PipelineChanged | { issues: SaveIssue[] }> {
   return db.transaction(async (tx) => {
     const [locked] = await tx
       .select({ id: pipelines.id })
@@ -144,15 +156,26 @@ export async function savePipeline(
       // Not FOR UPDATE: another save's subscription insert takes KEY SHARE on this row.
       .for("no key update");
     if (!locked) return "not_found";
-    const issues = await subscriptionIssues(tx, id, input.doc);
-    if (issues.length > 0) return { issues };
-    const [row] = await tx
-      .select({ next: sql<number>`coalesce(max(${pipelineVersions.version}), 0) + 1` })
+    const [head] = await tx
+      .select({ version: pipelineVersions.version, createdAt: pipelineVersions.createdAt })
       .from(pipelineVersions)
-      .where(eq(pipelineVersions.pipelineId, id));
+      .where(eq(pipelineVersions.pipelineId, id))
+      .orderBy(desc(pipelineVersions.version))
+      .limit(1);
+    const version = head?.version ?? 0;
+    if (head && input.basedOn !== undefined && input.basedOn < version) {
+      const at = head.createdAt.toISOString();
+      return { error: "changed_since", at, by: null, via: null, version };
+    }
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(${SUBSCRIPTIONS_LOCK_KEY})`);
+    const issues = [
+      ...(await subscribedNodeIssues(tx, id, input.doc)),
+      ...(await subscriptionIssues(tx, id, input.doc)),
+    ];
+    if (issues.length > 0) return { issues };
     await tx
       .insert(pipelineVersions)
-      .values({ pipelineId: id, version: row?.next ?? 1, doc: input.doc, createdAt: now });
+      .values({ pipelineId: id, version: version + 1, doc: input.doc, createdAt: now });
     await tx
       .update(pipelines)
       .set({ name: input.name, updatedAt: now })
@@ -161,6 +184,31 @@ export async function savePipeline(
     touch(tx, { kind: "pipelines" });
     return "saved";
   });
+}
+
+/** Refuses each node another pipeline subscribes to that the doc drops or keeps on a type that does not emit, naming that pipeline. */
+async function subscribedNodeIssues(
+  tx: Tx,
+  pipelineId: string,
+  doc: PipelineDoc,
+): Promise<SaveIssue[]> {
+  const kept = doc.nodes.filter((n) => registeredNode(n.type)?.emits).map((n) => n.id);
+  const dropped = await tx
+    .selectDistinct({ name: pipelines.name, nodeId: pipelineSubscriptions.fromNodeId })
+    .from(pipelineSubscriptions)
+    .innerJoin(pipelines, eq(pipelines.id, pipelineSubscriptions.pipelineId))
+    .where(
+      and(
+        eq(pipelineSubscriptions.fromPipelineId, pipelineId),
+        notInArray(pipelineSubscriptions.fromNodeId, kept),
+      ),
+    )
+    .orderBy(pipelineSubscriptions.fromNodeId, pipelines.name);
+  return dropped.map(({ name, nodeId }) => ({
+    code: "custom",
+    path: ["doc"],
+    message: `${name} subscribes to node ${nodeId}; remove that subscription first`,
+  }));
 }
 
 /** Refuses each subscribed output whose pipeline or node is missing, whose node does not emit, or that closes a cycle back to this pipeline. */
@@ -178,7 +226,6 @@ async function subscriptionIssues(
       : [],
   );
   if (outputs.length === 0) return [];
-  if (pipelineId) await tx.execute(sql`SELECT pg_advisory_xact_lock(${SUBSCRIPTIONS_LOCK_KEY})`);
   const targets = [...new Set(outputs.map((o) => o.pipelineId))];
   const found = await tx.execute<{
     pipelineId: string;

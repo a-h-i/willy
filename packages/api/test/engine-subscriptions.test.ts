@@ -183,6 +183,53 @@ describe("subscription rules", () => {
     ]);
   });
 
+  test("a save that keeps a subscribed node's id on a type that does not emit is refused", async () => {
+    const a = await create(emitter, "A");
+    await create(subscriber([{ pipelineId: a, nodeId: "out" }]), "Bookings");
+    const res = await send("PUT", `/pipelines/${a}`, {
+      name: "A",
+      doc: {
+        nodes: [
+          click,
+          stepNode("a", "alpha"),
+          { id: "out", type: "broadcast", config: { subject: "done" } },
+        ],
+        edges: emitter.edges,
+      },
+    });
+    expect(await issues(res)).toEqual(["doc"]);
+  });
+
+  test("a save that removes a node another pipeline subscribes to is refused, naming that pipeline", async () => {
+    const a = await create(
+      {
+        nodes: [...emitter.nodes, output("spare")],
+        edges: [...emitter.edges, edge("a", "spare")],
+      },
+      "A",
+    );
+    await create(subscriber([{ pipelineId: a, nodeId: "out" }]), "Bookings");
+    const res = await send("PUT", `/pipelines/${a}`, {
+      name: "A",
+      doc: { nodes: [click, stepNode("a", "alpha")], edges: [edge("click", "a")] },
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: "invalid_request",
+      issues: [
+        {
+          code: "custom",
+          path: ["doc"],
+          message: "Bookings subscribes to node out; remove that subscription first",
+        },
+      ],
+    });
+    const read = (await (await send("GET", `/pipelines/${a}`)).json()) as { version: number };
+    expect(read.version).toBe(1);
+
+    expect((await send("PUT", `/pipelines/${a}`, { name: "A", doc: emitter })).status).toBe(200);
+  });
+
   test("two saves at once, each subscribing to the other, answer without error and store no cycle", async () => {
     for (let round = 0; round < 5; round++) {
       const a = await create(emitter, "A");
@@ -196,6 +243,24 @@ describe("subscription rules", () => {
         send("PUT", `/pipelines/${b}`, { name: "B", doc: subscribing(a) }),
       ]).then((all) => all.map((r) => r.status).sort());
       expect(statuses).toEqual([200, 400]);
+    }
+  });
+
+  test("creating a subscriber to a node while a save drops that node never lets both pass", async () => {
+    const moved = {
+      nodes: [click, stepNode("a", "alpha"), output("moved")],
+      edges: [edge("click", "a"), edge("a", "moved")],
+    };
+    for (let round = 0; round < 10; round++) {
+      const a = await create(emitter, "A");
+      const statuses = await Promise.all([
+        send("POST", "/pipelines", {
+          name: "B",
+          doc: subscriber([{ pipelineId: a, nodeId: "out" }]),
+        }),
+        send("PUT", `/pipelines/${a}`, { name: "A", doc: moved }),
+      ]).then((all) => all.map((r) => r.status));
+      expect(statuses).not.toEqual([201, 200]);
     }
   });
 

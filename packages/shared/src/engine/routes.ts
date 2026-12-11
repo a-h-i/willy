@@ -3,14 +3,24 @@ import { pageSchema } from "../pagination";
 import { EntityRefSchema, FindingSchema, type JsonValue, JsonValueSchema } from "./findings";
 import { NodeIdSchema, PipelineDocSchema } from "./pipeline";
 
-const NameSchema = z.string().trim().min(1).max(100);
+/** A pipeline's name. */
+export const PipelineNameSchema = z
+  .string()
+  .trim()
+  .min(1, "The name is required.")
+  .max(100, "The name is at most 100 characters.");
 
 /** A company, the only entity a run starts on today. */
 export const RunEntitySchema = z.object({ type: z.literal("company"), id: z.uuid() });
 export type RunEntity = z.infer<typeof RunEntitySchema>;
 
 /** A pipeline save: its name and its graph; the node types are checked by the API. */
-export const SavePipelineRequestSchema = z.object({ name: NameSchema, doc: PipelineDocSchema });
+export const SavePipelineRequestSchema = z.object({
+  name: PipelineNameSchema,
+  doc: PipelineDocSchema,
+  /** The version the draft started from. */
+  basedOn: z.number().int().min(1).optional(),
+});
 export type SavePipelineRequest = z.infer<typeof SavePipelineRequestSchema>;
 
 /** A version number in a path or query: a positive Postgres integer. */

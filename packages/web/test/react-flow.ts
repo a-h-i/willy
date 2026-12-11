@@ -19,12 +19,26 @@ class ScaleMatrix {
   }
 }
 
+/** Mouse and pointer events carry the window as their view, as browsers' do; d3-drag reads `event.view`, and user-event clears it. */
+function giveEventsAView() {
+  let owner = Object.getPrototypeOf(globalThis.document.body);
+  while (!Object.hasOwn(owner, "dispatchEvent")) owner = Object.getPrototypeOf(owner);
+  const dispatch = owner.dispatchEvent;
+  owner.dispatchEvent = function (this: EventTarget, event: Event) {
+    if (event instanceof globalThis.MouseEvent && !event.view) {
+      Object.defineProperty(event, "view", { value: globalThis.window, configurable: true });
+    }
+    return dispatch.call(this, event);
+  };
+}
+
 let installed = false;
 
 /** Installs the shims once for the test process. */
 export function mockReactFlow() {
   if (installed) return;
   installed = true;
+  giveEventsAView();
   globalThis.ResizeObserver = ImmediateResizeObserver as unknown as typeof ResizeObserver;
   globalThis.DOMMatrixReadOnly = ScaleMatrix as unknown as typeof DOMMatrixReadOnly;
   Object.defineProperties(globalThis.HTMLElement.prototype, {

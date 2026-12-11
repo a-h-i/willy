@@ -6,7 +6,13 @@ import {
   WhoWeAreViewSchema,
 } from "@willy/shared";
 import type { Db } from "../db/client";
-import { ErrorSchema, invalidRequestResponse, newRouter, type SessionEnv } from "../http";
+import {
+  ChangedSinceSchema,
+  ErrorSchema,
+  invalidRequestResponse,
+  newRouter,
+  type SessionEnv,
+} from "../http";
 import { type Actor, WEB_VIA } from "./actor";
 import { createProfile, deleteProfile, editProfile, listProfiles } from "./profiles";
 import { getWhoWeAre, setWhoWeAre } from "./who-we-are";
@@ -18,12 +24,6 @@ const InvalidSchema = z.object({
   issues: z.array(
     z.object({ path: z.array(z.union([z.string(), z.number()])), message: z.string() }),
   ),
-});
-const ChangedSinceSchema = z.object({
-  error: z.literal("changed_since"),
-  by: z.object({ id: z.string(), name: z.string() }).nullable(),
-  at: z.string(),
-  via: z.string().nullable(),
 });
 
 const invalid = {
