@@ -122,6 +122,29 @@ A save refuses, with issues under `doc.nodes[i].config.outputs[j]`, a subscripti
 
 Delivery runs in the transaction of the event that emitted, so two deliveries nested in one another can deadlock. Postgres aborts one: when a step's result started it, the result is not recorded and the step is retried; when a Manual add started it, the add fails and nothing of it is kept, so it can be repeated.
 
+### Broadcast nodes
+
+A `broadcast` node (`{ subject, payload? }`, in port `in`, out port `out`) tells consumers outside willy what a run did. `subject` is 1 to 8 parts joined by dots, each of `a-z`, `0-9`, `_` and `-`; `payload` is an optional CEL expression of at most 2000 characters over the [expression variables](#tool-and-source-nodes). Once the run's transaction commits, the API publishes on the NATS subject `broadcast.<subject>`:
+
+```json
+{
+  "pipeline": { "id": "<pipeline id>", "version": 3 },
+  "run": "<run id>",
+  "node": "<node id>",
+  "entity": { "type": "company", "id": "<company id>" },
+  "payload": { "any": "JSON value" },
+  "at": "2026-12-11T09:30:00.000Z"
+}
+```
+
+`entity` is `null` in a run without a company, `payload` is `null` without an expression, and `at` is when the node ran. The node records no outcome.
+
+- Delivery is best effort: each message is published once, to the consumers connected at that moment. When NATS is unreachable or the publish fails, the message is logged and dropped, never retried, and the run goes on. A broadcast from work that rolled back (a step result that was refused, a node that failed) is never sent.
+- A payload whose JSON is over 64 KiB, or an expression that fails when the node runs, stops the run at the node. Values convert as for a tool input.
+- A save refuses a subject outside that pattern and a payload expression that does not type-check, with the issue under `doc.nodes[i].config.subject` or `.payload`.
+
+Consumers connect with their own credentials ([NATS consumers](operating.md#broadcast-consumers)).
+
 ### Contact and refresh nodes
 
 Both have in port `in` and out port `out`.
