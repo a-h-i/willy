@@ -272,7 +272,7 @@ async function cancelJobs(tx: Tx, runId: string, jobIds: string[], now: Date): P
     .where(and(eq(runNodes.runId, runId), inArray(runNodes.jobId, cancelled)));
 }
 
-/** Stops the run at the node while it is running and closes its open nodes, leaving its jobs as they are. */
+/** Stops the run at the node while it is running, cancels its queued jobs and closes its open nodes, each best effort. */
 export async function forceStop(
   tx: Tx,
   runId: string,
@@ -289,6 +289,13 @@ export async function forceStop(
   const logger = opts.logger ?? silentLogger;
   if (stopped) {
     touch(tx, { kind: "pipelines" });
+    await tx
+      .transaction(async (sp) =>
+        cancelQueued(sp, await queuedJobIds(sp, runId), RUN_STOPPED, { now }),
+      )
+      .catch((err: unknown) =>
+        logger.error({ runId, err }, "cancelling a stopped run's jobs failed"),
+      );
     await tx
       .transaction((sp) => closeOpenNodes(sp, runId, now))
       .catch((err: unknown) =>
@@ -596,6 +603,7 @@ function context(p: Pass, node: DocNode, config: unknown): NodeContext {
     trigger: run.trigger,
     node: { id: node.id, type: node.type, config },
     tx: p.tx,
+    logger: p.logger,
     identity: async () => (run.entity ? identityOf(p.tx, run.entity) : null),
     view: async () => (run.entity ? currentView(p.tx, run.entity) : { entity: null, findings: {} }),
     results: () => upstreamResults(p, node.id),

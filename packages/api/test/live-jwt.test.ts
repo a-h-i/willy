@@ -28,11 +28,11 @@ describe("browser JWT", () => {
 });
 
 describe("service credentials", () => {
-  test("a publisher's credentials may publish refresh.> and willy.resync only", async () => {
+  test("a publisher's credentials may publish refresh.>, willy.resync and broadcast.> only", async () => {
     const { jwt, seed } = await mintServiceCreds(keys.signingSeed, account, "publisher");
     const claims = decode<User>(jwt);
 
-    expect(claims.nats.pub).toEqual({ allow: ["refresh.>", "willy.resync"] });
+    expect(claims.nats.pub).toEqual({ allow: ["refresh.>", "willy.resync", "broadcast.>"] });
     expect(claims.nats.sub).toEqual({ deny: [">"] });
     expect(claims.nats.bearer_token).toBeFalsy();
     expect(claims.exp).toBeUndefined();

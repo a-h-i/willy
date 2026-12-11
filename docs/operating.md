@@ -65,14 +65,14 @@ The worker reads these environment variables. Run it from the same version as th
 ### Worker sessions
 
 - A worker token only authenticates. Each worker process opens its own session, and several processes can share one token.
-- A session lives about two minutes past its last heartbeat. A clean stop gives running jobs 30 seconds to finish, releases the rest back to the queue without using an attempt, and closes the session; if a process dies, its jobs return to the queue with an attempt used.
+- A session lives about two minutes past its last heartbeat. A clean stop gives running jobs 30 seconds to finish, then aborts the rest: a job that still returns its result reports it, one that fails with its own error reports that failure, the ones that end on the abort go back to the queue without using an attempt, and the session closes; if a process dies, its jobs return to the queue with an attempt used. A [side-effect step](pipeline.md#side-effect-steps) never returns to the queue: it fails with its outcome unknown.
 - System lists only live sessions. Revoking a token ends its sessions at once.
 - A worker lists its providers' models when it starts and again every minute. When the models it offers change, it stops claiming, lets running jobs finish and report, closes the session and opens a new one with the new models. A provider it cannot reach keeps the models it had for up to three listings in a row; after that its models are no longer offered until it answers again.
 - A step reads `waiting` only when no live session declares what it needs. A worker that pauses a tool or a model after a quota or rate-limit answer still declares it, so a step that needs it reads `queued`, as offered, until the pause ends, though no worker takes it meanwhile.
 
 ### Scheduler
 
-Every 30 seconds one API instance (the others skip while it holds the lock) returns expired leases to the queue, ends expired worker sessions and starts the runs of due pipeline schedules (`cron` triggers). A schedule whose run cannot start is recorded on System as a `scheduler` issue, and the other schedules still fire.
+Every 30 seconds one API instance (the others skip while it holds the lock) returns expired leases to the queue, ends expired worker sessions and starts the runs of due pipeline schedules (`cron` triggers). A schedule whose run cannot start is recorded on System as a `scheduler` issue, and the other schedules still fire. A schedule runs in the tick that starts it, so an `intake` that reads many candidates (a `condition` scans up to 1 000) delays the rest of that tick, including lease expiry, until it finishes.
 
 ## Accounts
 
@@ -145,7 +145,7 @@ An upload URL lets whoever holds it write an object of any size and type at that
 
 ## NATS
 
-NATS pushes live updates to the dashboard. `bun run nats:up` starts the local server (in Docker, memory only) the same way `storage:up` starts the object store. Start it only that way, never with a bare `docker compose up`; stop it with `docker compose --profile nats stop`. The command:
+NATS pushes live updates to the dashboard and carries [broadcasts](#broadcast-consumers) to outside consumers. `bun run nats:up` starts the local server (in Docker, memory only) the same way `storage:up` starts the object store. Start it only that way, never with a bare `docker compose up`; stop it with `docker compose --profile nats stop`. The command:
 
 - generates the operator and account keys in `nats/keys/` (gitignored, mode 0600) and writes `nats/nats.conf`;
 - adds `WILLY_NATS_URL`, `WILLY_NATS_WS_URL`, `WILLY_NATS_SIGNING_SEED` and `WILLY_NATS_ACCOUNT` to `.env.local`;
@@ -169,7 +169,24 @@ NATS pushes live updates to the dashboard. `bun run nats:up` starts the local se
 
 ### Rotating keys
 
-Run `bun run nats:up --force`, then restart the API and the background worker so they sign with the new key. NATS restarts, every open tab loses its connection, asks for a new token and reconnects.
+Run `bun run nats:up --force`, then restart the API and the background worker so they sign with the new key. NATS restarts, every open tab loses its connection, asks for a new token and reconnects. Every consumer's creds stop working; mint new ones.
+
+### Broadcast consumers
+
+A pipeline's [`broadcast` nodes](pipeline.md#broadcast-nodes) publish on `broadcast.<subject>`. A program outside willy hears them with a creds file, minted on the machine that runs the API (in the compose stack, `docker compose exec -T api bun run nats:consumer-creds -- --name crm-sync --days 365 > consumer.creds`, without a terminal so the seed is not echoed):
+
+```sh
+bun run nats:consumer-creds -- --name crm-sync --days 365 > consumer.creds
+```
+
+- The creds let their holder open up to 100 subscriptions to `broadcast.>` and publish nothing, over a standard or a WebSocket connection. `--days` (1 to 3650, 365 when left out) sets when they expire. `--name` (1 to 40 of `a-z`, `0-9`, `_`, `-`) names the NATS user `willy-consumer-<name>` (`willy-consumer` when left out); any other argument is refused.
+- The command writes only the creds file to stdout, and to stderr the user's name, public key and expiry: the name and key are how a consumer shows in NATS's connection reports. Note them beside the file.
+- They cannot be revoked one by one: they stop working when they expire, or when you [rotate the keys](#rotating-keys), which ends every consumer's creds at once.
+- Every consumer hears every broadcast, and a payload may carry lead data (names, domains, findings). Keep the file as secret as a password.
+- On the machine that runs NATS from `bun run nats:up`, connect to the client port (`WILLY_NATS_URL`). From elsewhere, and with the compose stack, which publishes no NATS port, connect over the WebSocket at `/nats` behind the dashboard's address (`wss://<host>/nats`, as in `WILLY_NATS_WS_URL`). A client that sends an `Origin` header must send `WILLY_WEB_ORIGIN`.
+- A consumer that is not connected misses what is published meanwhile; nothing is kept for it.
+
+For example, with the `nats` CLI: `nats sub --creds consumer.creds --server wss://<host>/nats 'broadcast.>'`.
 
 ### Serving over https
 
@@ -224,6 +241,7 @@ Then:
 | `willy_entries_total` (created or deleted), `willy_attachments` (by state), `willy_attachment_objects_deleted_total` (deleted or failed) | Entries and attachments                                        |
 | `willy_worker_sessions`, `willy_worker_sessions_ended_total` (by reason), `willy_worker_protocol_rejections_total` (by reason)           | Live worker sessions, how they ended, rejected worker requests |
 | `willy_live_refresh_requests_total` (by result)                                                                                          | Refresh requests sent to NATS or dropped                       |
+| `willy_broadcasts_total` (by result)                                                                                                     | Broadcasts sent to NATS or dropped                             |
 
 ## Worker tools
 

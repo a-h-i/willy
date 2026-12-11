@@ -3,4 +3,4 @@ import "./leader-contacts";
 import "./rank";
 import "./readiness";
 import "./rule";
-import "./stale";
+import "./intake";

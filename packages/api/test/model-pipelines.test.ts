@@ -238,12 +238,13 @@ describe("model pipelines", () => {
     const list = async () =>
       (await (await send("GET", "/pipelines")).json()) as { id: string; name: string }[];
     const before = await list();
-    expect(before).toHaveLength(17);
+    expect(before).toHaveLength(18);
     expect(before.map((p) => p.name)).toEqual(
       expect.arrayContaining([
         "Facts from search and pages",
         "Contacts from leaders",
         "Research refresh",
+        "Refit when research is newer",
         "Research and traits",
         "Fit and readiness",
       ]),
@@ -408,6 +409,48 @@ describe("model pipelines", () => {
     const ids = started.map((r) => r.entityId);
     expect(ids.filter((id) => id === stale.id).length).toBe(2);
     expect(ids.filter((id) => id === fresh.id).length).toBe(1);
+  });
+
+  test("a click run of Refit sends fit the companies whose brief was stored after their fit, or that have no fit", async () => {
+    const newer = await addCompany("newer.example");
+    const older = await addCompany("older.example");
+    const unfitted = await addCompany("unfitted.example");
+    await drain();
+    const finding = (company: { id: string }, kind: string, seenAt: string) =>
+      db.insert(evidence).values({
+        entityType: "company",
+        entityId: company.id,
+        kind,
+        value: { markdown: "x", sources: [] } as never,
+        sourceUrl: ACME,
+        seenAt: new Date(seenAt),
+        createdAt: new Date(seenAt),
+        sourceKind: "step",
+      });
+    await finding(newer, "research.brief", "2026-11-20T00:00:00Z");
+    await finding(newer, "fit", "2026-11-01T00:00:00Z");
+    await finding(older, "research.brief", "2026-11-01T00:00:00Z");
+    await finding(older, "fit", "2026-11-20T00:00:00Z");
+    await finding(unfitted, "research.brief", "2026-11-20T00:00:00Z");
+    const list = (await (await send("GET", "/pipelines")).json()) as { id: string; name: string }[];
+    const id = (name: string) => list.find((p) => p.name === name)?.id ?? "";
+
+    expect(
+      (await send("POST", `/pipelines/${id("Refit when research is newer")}/runs`, {})).status,
+    ).toBe(201);
+
+    const started = await db
+      .select({ entityId: runs.entityId, trigger: runs.trigger })
+      .from(runs)
+      .where(eq(runs.pipelineId, id("Fit and readiness")));
+    const viaRefit = started
+      .filter(
+        (r) =>
+          r.trigger.kind === "subscribe" &&
+          r.trigger.from.pipelineId === id("Refit when research is newer"),
+      )
+      .map((r) => r.entityId);
+    expect(viaRefit.sort()).toEqual([newer.id, unfitted.id].sort());
   });
 
   test("fit runs after enrichment and again after research, each writing a readiness row per seeded service, the latest winning", async () => {

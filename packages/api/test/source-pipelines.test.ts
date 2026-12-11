@@ -85,6 +85,7 @@ describe("source pipelines", () => {
         "Facts from search and pages",
         "Contacts from leaders",
         "Research refresh",
+        "Refit when research is newer",
         ...SOURCES.map((s) => s.name),
       ].sort(),
     );

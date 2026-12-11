@@ -83,9 +83,11 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 
 ## Pipelines
 
-- **Run**: one pass of a pipeline version over a company, or over no company when it finds companies or picks them; a pipeline has at most one active run per company, and one without a company.
 - **Approval**: a pipeline node that holds its run until a person approves or rejects its question, on the Approvals page or through the assistant; the run then goes on along the `approved` or `rejected` path.
+- **Broadcast**: a message a pipeline's `broadcast` node publishes for programs outside willy once its run's work commits, best effort: a consumer that is not connected misses it.
 - **Held**: the state of an approval node waiting for a decision; its run reads `waiting`, "waiting for a person", and keeps its company's one active run of that pipeline until decided or stopped.
+- **Intake**: the pipeline node that picks existing companies by a filter (findings, age, last emission, a condition) and emits them to the pipelines subscribed to it; Research refresh and Refit use it.
+- **Run**: one pass of a pipeline version over a company, or over no company when it finds companies or picks them; a pipeline has at most one active run per company, and one without a company.
 
 ## Workers
 
@@ -96,7 +98,9 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 - **Session**: one running worker process as the server knows it: its instance name, build, lanes and capabilities. Heartbeats keep it and its leases alive.
 - **Capability**: something a worker can do (`tool:httpx`, `net`, `cred:github`, `llm:ollama:<model>`, `llm:deepseek:<model>`, `llm:anthropic:<model>`, `llm:openai:<model>`). A job is claimed only by a session that declares every capability it requires; a step that lists connectors as alternatives takes the first one the claim offers, and the lane that wants it leases it.
 - **Lane**: a group of capabilities with its own concurrency limit on a worker: deterministic local, local LLM, remote LLM, metered API.
-- **Lease**: a session's hold on a claimed job; it expires unless heartbeats extend it, and the job then returns to the queue.
+- **Lease**: a session's hold on a claimed job; it expires unless heartbeats extend it, and the job then returns to the queue (a side-effect step fails instead).
+- **Side-effect step**: a step whose tool acts outside willy, as the session that claims it declares; it is never retried, so a failure stops its run.
+- **Outcome unknown**: how a side-effect step ends when willy cannot tell whether its action happened: its lease expired or its worker released it.
 - **Issue**: a problem willy recorded for you to look at, shown under System.
 
 ## Agents

@@ -1,5 +1,5 @@
 import type { Capability } from "@willy/shared";
-import type { IdentifyRequest } from "@willy/shared/engine";
+import { type IdentifyRequest, toolCapability } from "@willy/shared/engine";
 import { and, eq, isNull, sql, TransactionRollbackError } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../db/client";
@@ -66,6 +66,9 @@ export async function openSession(
         instance: identify.instance,
         capabilities: identify.capabilities,
         lanes: identify.lanes,
+        sideEffectTools: identify.tools
+          .filter((t) => t.sideEffect)
+          .map((t) => toolCapability(t.name)),
         createdAt: now,
         lastHeartbeatAt: now,
         expiresAt,
