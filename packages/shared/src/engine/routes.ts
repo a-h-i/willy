@@ -22,7 +22,7 @@ export const PipelineSummarySchema = z.object({
 });
 export type PipelineSummary = z.infer<typeof PipelineSummarySchema>;
 
-/** A pipeline in the list: its latest version and how many of its runs are in flight and waiting for a worker. */
+/** A pipeline in the list: its latest version and how many of its runs are in flight and waiting for a worker or held for a person. */
 export const PipelineListItemSchema = PipelineSummarySchema.extend({
   runs: z.object({ active: z.number().int(), waiting: z.number().int() }),
 });
@@ -52,16 +52,17 @@ export const TimelineQuerySchema = z.object({
 export const RunStateViewSchema = z.enum(["queued", "waiting", "running", "done", "stopped"]);
 export type RunStateView = z.infer<typeof RunStateViewSchema>;
 
-/** One node of a run: its stored state, out ports, timings, error, evidence count and, while its job waits for a worker, why. */
+/** One node of a run: its stored state, out ports, timings, error, evidence count, while its job waits for a worker or it is held for a person, why, and while held, the question it asks. */
 export const RunNodeViewSchema = z.object({
   nodeId: z.string(),
-  state: z.enum(["pending", "queued", "done", "skipped", "failed"]),
+  state: z.enum(["pending", "queued", "held", "done", "skipped", "failed"]),
   ports: z.array(z.string()),
   error: z.string().nullable(),
   startedAt: z.iso.datetime().nullable(),
   finishedAt: z.iso.datetime().nullable(),
   evidenceCount: z.number().int(),
   waitReason: z.string().nullable(),
+  question: z.string().nullable(),
 });
 export type RunNodeView = z.infer<typeof RunNodeViewSchema>;
 
@@ -73,7 +74,7 @@ export const RunEntityViewSchema = z.object({
 });
 export type RunEntityView = z.infer<typeof RunEntityViewSchema>;
 
-/** A run in a list or timeline; `queued` and `waiting` are read from its jobs, not stored. */
+/** A run in a list or timeline; `queued` and `waiting` are read from its jobs and held nodes, not stored. */
 export const RunViewSchema = z.object({
   id: z.uuid(),
   pipelineId: z.uuid(),
@@ -130,8 +131,19 @@ export const RunEvidenceSchema = z.object({
 });
 export type RunEvidence = z.infer<typeof RunEvidenceSchema>;
 
-/** A node of one run: its job's attempts, connector and usage, what a source admitted, and its first 50 findings (`evidenceCount` is all of them). */
+/** A decided approval as its run shows it: the decision, its note, the decider's name, when and through which surface. */
+export const ApprovalDecisionViewSchema = z.object({
+  decision: z.enum(["approve", "reject"]),
+  note: z.string().nullable(),
+  by: z.string().nullable(),
+  at: z.iso.datetime(),
+  via: z.enum(["dashboard", "mcp"]),
+});
+export type ApprovalDecisionView = z.infer<typeof ApprovalDecisionViewSchema>;
+
+/** A node of one run: its job's attempts, connector and usage, what a source admitted, an approval's decision, and its first 50 findings (`evidenceCount` is all of them). */
 export const RunDetailNodeSchema = RunNodeViewSchema.extend({
+  decision: ApprovalDecisionViewSchema.nullable(),
   attempts: z.number().int().nullable(),
   connector: z.string().nullable(),
   usage: z
@@ -207,7 +219,7 @@ export type EntityViewResponse = z.infer<typeof EntityViewSchema>;
 /** The version a counts request reads; the latest when left out. */
 export const CountsQuerySchema = z.object({ version: z.coerce.number().int().min(1).optional() });
 
-/** How many runs have a node in each state; `queued` is takeable, `waiting` is queued with no live session to take it, `running` is held by a worker. */
+/** How many runs have a node in each state; `queued` is takeable, `waiting` is queued with no live session to take it or held for a person, `running` is held by a worker. */
 export const NodeCountsSchema = z.object({
   pending: z.number().int(),
   queued: z.number().int(),
@@ -218,7 +230,7 @@ export const NodeCountsSchema = z.object({
   failed: z.number().int(),
 });
 
-/** One version's nodes in flow order, each with its run counts and why its waiting jobs wait, and the pipeline's versions with runs in flight, newest first. */
+/** One version's nodes in flow order, each with its run counts and why its waiting runs wait (a job without a worker, or held for a person), and the pipeline's versions with runs in flight, newest first. */
 export const PipelineCountsSchema = z.object({
   version: z.number().int(),
   active: z.array(z.object({ version: z.number().int(), runs: z.number().int() })),
@@ -232,3 +244,43 @@ export const PipelineCountsSchema = z.object({
   ),
 });
 export type PipelineCounts = z.infer<typeof PipelineCountsSchema>;
+
+/** A person's decision on a held approval, with an optional note. */
+export const ApprovalDecisionRequestSchema = z.object({
+  decision: z.enum(["approve", "reject"]),
+  note: z.string().trim().max(1000).optional(),
+});
+export type ApprovalDecisionRequest = z.infer<typeof ApprovalDecisionRequestSchema>;
+
+/** What a decision records as its approval node's outcome: who decided, when and through which surface. */
+export const ApprovalOutcomeSchema = ApprovalDecisionViewSchema.extend({ by: z.uuid() });
+export type ApprovalOutcome = z.infer<typeof ApprovalOutcomeSchema>;
+
+/** An approval node held in a running run: its question, the run's pipeline and company, and since when it is held. */
+export const ApprovalSchema = z.object({
+  runId: z.uuid(),
+  nodeId: z.string(),
+  question: z.string(),
+  pipelineId: z.uuid(),
+  pipelineName: z.string(),
+  version: z.number().int(),
+  entity: RunEntityViewSchema.nullable(),
+  heldSince: z.iso.datetime(),
+});
+export type Approval = z.infer<typeof ApprovalSchema>;
+
+/** Narrows the approvals listed to one run's, or to one node of it. */
+export const ApprovalsQuerySchema = z
+  .object({ runId: z.uuid().optional(), nodeId: z.string().min(1).max(100).optional() })
+  .refine((q) => q.nodeId === undefined || q.runId !== undefined, {
+    path: ["nodeId"],
+    message: "nodeId needs runId",
+  });
+export type ApprovalsQuery = z.infer<typeof ApprovalsQuerySchema>;
+
+/** The oldest pending approvals, and how many are pending in all. */
+export const ApprovalsSchema = z.object({
+  items: z.array(ApprovalSchema),
+  total: z.number().int(),
+});
+export type Approvals = z.infer<typeof ApprovalsSchema>;

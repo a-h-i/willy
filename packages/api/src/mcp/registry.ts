@@ -1,6 +1,7 @@
 import type { Tool } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { McpTool } from "./tool";
+import { decideApprovalTool, listApprovalsTool } from "./tools/approvals";
 import { saveContacts } from "./tools/contacts";
 import { getLeadContext } from "./tools/context";
 import { getDrafts } from "./tools/drafts";
@@ -32,6 +33,8 @@ export const TOOLS: McpTool[] = [
   setServiceStates,
   saveCustomerProfiles,
   saveContacts,
+  listApprovalsTool,
+  decideApprovalTool,
 ] as McpTool[];
 
 /** A tool as `tools/list` advertises it. */

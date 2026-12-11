@@ -5,7 +5,7 @@ import { useState } from "react";
 import { guarded } from "../api";
 import { useClient } from "../client-context";
 import { isHttpUrl, relativeTime } from "../format";
-import { Button } from "../ui/button";
+import { Button, buttonClass } from "../ui/button";
 import { ClampedText } from "../ui/clamped-text";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 import { ExternalLink } from "../ui/external-link";
@@ -86,6 +86,20 @@ function Evidence({ item, runCompanyId }: { item: RunEvidence; runCompanyId: str
   );
 }
 
+const VIA = { dashboard: "in the dashboard", mcp: "over MCP" } as const;
+
+function Decision({ decision }: { decision: NonNullable<DetailNode["decision"]> }) {
+  const verb = decision.decision === "approve" ? "approved" : "rejected";
+  return (
+    <>
+      <p className="m-0 text-caption text-ink-muted">
+        {`${verb} by ${decision.by ?? "an unknown user"} ${VIA[decision.via]} ${relativeTime(decision.at, Date.now())}`}
+      </p>
+      {decision.note && <p className="m-0 text-ink">{decision.note}</p>}
+    </>
+  );
+}
+
 function NodeResult({
   node,
   runCompanyId,
@@ -98,7 +112,7 @@ function NodeResult({
     <li className="flex flex-col gap-2 border-t border-line pt-3 first:border-t-0 first:pt-0">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="font-mono text-evidence font-medium">{node.nodeId}</span>
-        <RunStateChip state={node.waitReason ? "waiting" : node.state} />
+        <RunStateChip state={node.waitReason || node.state === "held" ? "waiting" : node.state} />
         {facts.map((fact) => (
           <span key={fact} className="text-caption text-ink-muted">
             {fact}
@@ -106,6 +120,8 @@ function NodeResult({
         ))}
       </div>
       {node.waitReason && <p className="m-0 text-caption text-ink-muted">{node.waitReason}</p>}
+      {node.question && <p className="m-0 text-ink">{node.question}</p>}
+      {node.decision && <Decision decision={node.decision} />}
       {node.error && <p className="m-0 text-caption text-danger-text">{node.error}</p>}
       {node.evidence.length > 0 && (
         <ul className="m-0 flex list-none flex-col gap-2 p-0">
@@ -136,7 +152,7 @@ function RunNodes({ run }: { run: RunView }) {
   );
 }
 
-/** A run in a list: pipeline or company, what started it, its state and why it waits or stopped; expands into its nodes' results, with Stop while it is in flight. */
+/** A run in a list: pipeline or company, what started it, its state, why it waits or stopped and what a held node asks; expands into its nodes' results, with Stop while it is in flight and a link to Approvals while a node is held. */
 export function RunRow({ run, show }: { run: RunView; show: "pipeline" | "company" }) {
   const client = useClient();
   const queryClient = useQueryClient();
@@ -154,6 +170,8 @@ export function RunRow({ run, show }: { run: RunView; show: "pipeline" | "compan
       label
     );
   const why = run.reason ?? run.nodes.find((n) => n.waitReason)?.waitReason ?? null;
+  const heldNode = run.nodes.find((n) => n.state === "held");
+  const question = heldNode?.question ?? null;
 
   const stop = () =>
     guarded(async () => {
@@ -184,14 +202,27 @@ export function RunRow({ run, show }: { run: RunView; show: "pipeline" | "compan
           ...(show === "company" ? [`${pipelineLabel}`] : []),
           STARTED_BY[run.trigger],
           ...(why ? [why] : []),
+          ...(question ? [question] : []),
           relativeTime(run.createdAt, Date.now()),
         ]}
         actions={
-          STOPPABLE.has(run.state) && (
-            <Button size="sm" aria-label={`Stop ${label}`} onClick={() => setConfirming(true)}>
-              Stop
-            </Button>
-          )
+          <>
+            {question && (
+              <Link
+                to="/approvals"
+                search={{ run: run.id, node: heldNode?.nodeId }}
+                aria-label={`Decide ${label} in Approvals`}
+                className={buttonClass("default", "sm")}
+              >
+                Decide in Approvals
+              </Link>
+            )}
+            {STOPPABLE.has(run.state) && (
+              <Button size="sm" aria-label={`Stop ${label}`} onClick={() => setConfirming(true)}>
+                Stop
+              </Button>
+            )}
+          </>
         }
         open={open}
         onOpenChange={setOpen}

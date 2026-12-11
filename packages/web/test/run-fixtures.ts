@@ -15,6 +15,7 @@ export const node = (over: Partial<RunNodeView> = {}): RunNodeView => ({
   finishedAt: "2026-12-02T10:00:04.000Z",
   evidenceCount: 0,
   waitReason: null,
+  question: null,
   ...over,
 });
 
@@ -39,6 +40,7 @@ export const detailNode = (over: Partial<RunDetail["nodes"][number]> = {}) => ({
   connector: null,
   usage: null,
   admitted: null,
+  decision: null,
   evidence: [],
   ...over,
 });

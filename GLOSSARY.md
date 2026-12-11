@@ -14,7 +14,6 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 - **Ready**: a lead a person moved to `ready`, or a `new` lead whose best readiness score for an active service is at or above the cutoff; the board lists them best score first, and willy never moves a lead's status.
 - **Transition**: one change of a lead's status, recorded with who made it, when, and for `contacted` and `won` which services.
 - **Live update**: a changed object pushed to open, visible tabs; a tab that is not live refreshes when it regains focus.
-- **Broadcast**: a message a pipeline's `broadcast` node publishes for programs outside willy once its run's work commits, best effort: a consumer that is not connected misses it.
 - **Entry**: something logged on a lead by a team member, optionally with attachments.
 - **Contact**: a person at a company: name, title, roles, email and the URLs where they were found.
 - **Contact role**: the kind of person a draft is for: founder, executive, technical, sales, product, other.
@@ -46,8 +45,6 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 - **Cutoff**: the score a new lead needs to be Ready; a filter of the Ready board, its export and the assistant's `get_ready_leads` (default 50).
 - **Lead score**: the number the Ready board orders by: a lead's best readiness score over its active services, not counting disqualified ones; a lead with none sorts last.
 - **Flow**: the steps that collect one kind of evidence about a company (facts, posts) and the merge that turns their results into signals.
-- **Intake**: the pipeline node that picks existing companies by a filter (findings, age, last emission, a condition) and emits them to the pipelines subscribed to it; Research refresh and Refit use it.
-- **Run**: one round of a company's flows; a new one starts when the last is over 90 days old, and its findings replace the previous run's.
 - **Prospect refresh**: the command (`bun run prospects:refresh`) that queues chosen flows again for the best prospects, below new companies' work: signals, a new facts run, fresh fits (with `--version <v>`, only those made with another prompt version; the old fit stays current until the new one replaces it), a first run for companies enriched before runs existed, and contacts from leader facts.
 - **Fact**: team size, headquarters or founding year of a company, stored as a signal with its source.
 - **Fit model**: the model (Ollama, Gemini, DeepSeek, Anthropic or an OpenAI-compatible one) that fits run on, with an optional guidance fragment added to the fit prompt (Settings, Ranking and LLM; `qwen3:32b` on Ollama by default).
@@ -83,6 +80,14 @@ The words willy uses, with one meaning each. When code, docs or a conversation u
 - **Time to close**: the median days from a lead's first contact since its latest re-qualify to its latest move into its current `won` or `lost`, left out for a lead moved to `won` or `lost` with no contact since its latest re-qualify (it still counts as won or lost); shown with the number of leads it was taken over.
 - **Signal feature**: one observed fact about a company that Signals compares replies and wins by, such as `hosting:aws`, `team:11-50` or `post:founder`; a contacted lead has it when its evidence was first seen by its latest contact (a team size, headquarters or leader when any value of that kind was), and it never carries a person's name.
 - **Too few to tell**: a row, rate or median whose base is under 10 leads; shown greyed and tagged, since it says little either way.
+
+## Pipelines
+
+- **Approval**: a pipeline node that holds its run until a person approves or rejects its question, on the Approvals page or through the assistant; the run then goes on along the `approved` or `rejected` path.
+- **Broadcast**: a message a pipeline's `broadcast` node publishes for programs outside willy once its run's work commits, best effort: a consumer that is not connected misses it.
+- **Held**: the state of an approval node waiting for a decision; its run reads `waiting`, "waiting for a person", and keeps its company's one active run of that pipeline until decided or stopped.
+- **Intake**: the pipeline node that picks existing companies by a filter (findings, age, last emission, a condition) and emits them to the pipelines subscribed to it; Research refresh and Refit use it.
+- **Run**: one pass of a pipeline version over a company, or over no company when it finds companies or picks them; a pipeline has at most one active run per company, and one without a company.
 
 ## Workers
 

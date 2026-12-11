@@ -9,6 +9,7 @@ import {
   useRouterState,
 } from "@tanstack/react-router";
 import { Compass } from "lucide-react";
+import { parseApprovalsSearch } from "./approvals/search";
 import { AuthGate } from "./auth/auth-gate";
 import { useAuth } from "./auth/use-auth";
 import { parseInsightsSearch } from "./insights/search";
@@ -26,6 +27,7 @@ import { TooltipProvider } from "./ui/tooltip";
 function railPage(pathname: string): RailPage | undefined {
   if (pathname === "/" || pathname.startsWith("/leads/")) return "leads";
   if (pathname === "/pipelines" || pathname.startsWith("/pipelines/")) return "pipelines";
+  if (pathname === "/approvals") return "approvals";
   if (pathname === "/offer") return "offer";
   if (pathname === "/system") return "system";
   if (pathname === "/insights") return "insights";
@@ -101,6 +103,12 @@ const pipelineRoute = createRoute({
   validateSearch: parsePipelineSearch,
   component: lazyRouteComponent(() => import("./routes/pipelines"), "PipelineScreen"),
 });
+const approvalsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/approvals",
+  validateSearch: parseApprovalsSearch,
+  component: lazyRouteComponent(() => import("./routes/approvals"), "ApprovalsScreen"),
+});
 const offerRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/offer",
@@ -136,6 +144,7 @@ export const routeTree = rootRoute.addChildren([
   leadRoute,
   pipelinesRoute,
   pipelineRoute,
+  approvalsRoute,
   offerRoute,
   systemRoute,
   insightsRoute,

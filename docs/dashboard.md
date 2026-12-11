@@ -7,6 +7,7 @@
 | **Leads**     | The work list: the leads ready to contact, best score first, a board of the leads in progress, and closed leads in the Older list below it                                                                                                                       |
 | **Lead**      | One lead's details, contacts, drafts, its history of moves and the actions that apply, its log of entries, its Fit evaluation and the pipeline runs on its company                                                                                               |
 | **Pipelines** | Each pipeline with its version and how many of its runs are in flight and waiting; open one to see how many runs sit in each state at each node and the runs behind each count                                                                                   |
+| **Approvals** | The pipeline approvals waiting for a person's decision, oldest first, with Approve and Reject                                                                                                                                                                    |
 | **System**    | The queue, the issues willy and its workers raised (open and resolved) and the workers                                                                                                                                                                           |
 | **Insights**  | For a period, how leads from each source and each pitched service went on: replies, talks, wins and how fast they closed                                                                                                                                         |
 | **Offer**     | Your Services: unactivated services, activated services, and a Show inactive switch for deactivated ones                                                                                                                                                         |
@@ -23,7 +24,13 @@ The Pipelines page lists each pipeline with its version, when it was saved, how 
 - **Runs** lists the pipeline's runs of that version, newest first, 20 at a time with Load more. Each run shows its company (a link to its lead; a run that finds companies has none), what started it, its state and why it waits or stopped, and opens like the lead page's [Pipeline runs](#pipeline-runs), with Stop while it is in flight.
 - **Run now** starts a run with no company. It is shown on a pipeline whose click trigger feeds a source; when one is already running it says "Already running".
 
+A run held at an [approval](#approvals) reads `waiting` with "waiting for a person", shows the approval's question, and Decide in Approvals opens Approvals showing only that approval, with Show all approvals to see the rest; in Runs per node the held node counts as waiting.
+
 The page updates by itself as runs advance and as workers connect and leave.
+
+## Approvals
+
+The Approvals page lists the [approval nodes](pipeline.md#approval-nodes) waiting for a decision, oldest first, and how many wait ("120 waiting, oldest 100 shown" when there are more than it lists). Each shows its question, its company (a link to the lead; "no company" for a run without one), its pipeline and version (a link to the pipeline page filtered to that node's waiting runs, whose rows open into what the run's earlier nodes found), and how long it has been held. Approve decides at once; Reject asks for an optional note first. The run then goes on along the approved or rejected path, and the approval leaves the list. An approval already decided or whose run stopped says so. The page updates by itself. Your assistant can list and decide approvals too (see [Drafting with your assistant](assistant.md#what-your-assistant-can-do)).
 
 ## Offer
 
@@ -113,7 +120,7 @@ A card that cites a flagged finding says "cites a flagged finding", and the chip
 
 ### Pipeline runs
 
-The lead page's Pipeline runs section lists the runs on the company, newest first: the pipeline and its version, what started the run, its state, when it started, and why it waits or stopped. A run is `queued` (its steps wait for a free worker), `waiting` (a step needs a capability no live worker offers; the reason names it), `running`, `done` or `stopped`. Details opens a run into its nodes in flow order: each node's state, the ports it took, its error or why it waits, attempts, connector, usage, duration and, for a source, how many companies it admitted, then the findings it stored with their value, source link and quote (the first 50, with "showing 50 of n" when there are more). Stop, on a run that is queued, waiting or running, asks to confirm and then stops it: its queued steps are cancelled. The section updates by itself.
+The lead page's Pipeline runs section lists the runs on the company, newest first: the pipeline and its version, what started the run, its state, when it started, and why it waits or stopped. A run is `queued` (its steps wait for a free worker), `waiting` (a step needs a capability no live worker offers, the reason naming it, or an approval waits for a person, with its question and Decide in Approvals), `running`, `done` or `stopped`. Details opens a run into its nodes in flow order: each node's state, the ports it took, its error or why it waits, for a decided approval who decided, how (in the dashboard or over MCP), when and the note, attempts, connector, usage, duration and, for a source, how many companies it admitted, then the findings it stored with their value, source link and quote (the first 50, with "showing 50 of n" when there are more). Stop, on a run that is queued, waiting or running, asks to confirm and then stops it: its queued steps are cancelled. The section updates by itself.
 
 ### Contacts
 

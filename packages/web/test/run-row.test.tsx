@@ -1,5 +1,12 @@
 import { describe, expect, mock, test } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { LIVE } from "@willy/shared";
@@ -231,5 +238,110 @@ describe("stopping a run", () => {
   test("a finished run has no Stop button", () => {
     renderRow(fakeRuns([]), run({ state: "done" }));
     expect(screen.queryByRole("button", { name: /^Stop/ })?.textContent).toBeUndefined();
+  });
+});
+
+describe("a run held for a person", () => {
+  const QUESTION = "Send the intro to Acme Robotics?";
+  const held = () =>
+    run({
+      state: "waiting",
+      nodes: [
+        detailNode({ nodeId: "fetch", state: "done" }),
+        detailNode({
+          nodeId: "gate",
+          state: "held",
+          ports: [],
+          finishedAt: null,
+          waitReason: "waiting for a person",
+          question: QUESTION,
+        }),
+      ],
+    });
+
+  function renderInRouter(fake: object, over: ReturnType<typeof run>) {
+    const root = createRootRoute();
+    const runs = createRoute({
+      getParentRoute: () => root,
+      path: "/",
+      component: () => (
+        <ListWell label="Runs">
+          <RunRow run={over} show="pipeline" />
+        </ListWell>
+      ),
+    });
+    const approvals = createRoute({
+      getParentRoute: () => root,
+      path: "/approvals",
+      component: () => <p>approvals page</p>,
+    });
+    const router = createRouter({
+      routeTree: root.addChildren([runs, approvals]),
+      history: createMemoryHistory({ initialEntries: ["/"] }),
+    });
+    const hub = liveHub();
+    renderWithClient(
+      <LiveContext.Provider value={hub.value}>
+        <RouterProvider router={router} />
+      </LiveContext.Provider>,
+      fake,
+    );
+    return router;
+  }
+
+  test("shows the question and links to Approvals", async () => {
+    const router = renderInRouter(fakeRuns([]), held());
+
+    expect(await screen.findByText(QUESTION)).toBeTruthy();
+    expect(screen.getByText("waiting for a person")).toBeTruthy();
+    const link = screen.getByRole("link", { name: "Decide Find fits v3 in Approvals" });
+    expect(link.getAttribute("href")).toBe(`/approvals?run=${held().id}&node=gate`);
+    await userEvent.setup().click(link);
+    await waitFor(() => expect(router.state.location.pathname).toBe("/approvals"));
+  });
+
+  test("expanded, a decided approval shows the decision, who made it, where and its note", async () => {
+    const decided = run({
+      state: "running",
+      nodes: [detailNode({ nodeId: "gate", ports: ["rejected"] })],
+    });
+    const detail = runDetail({
+      nodes: [
+        detailNode({
+          nodeId: "gate",
+          ports: ["rejected"],
+          decision: {
+            decision: "reject",
+            note: "not this quarter",
+            by: "Linda Loman",
+            at: new Date(Date.now() - 2 * 3_600_000).toISOString(),
+            via: "mcp",
+          },
+        }),
+      ],
+    });
+    renderInRouter(fakeRuns([detail]), decided);
+
+    await userEvent
+      .setup()
+      .click(await screen.findByRole("button", { name: "Details Find fits v3" }));
+
+    const nodes = await screen.findByRole("list", { name: "Nodes" });
+    expect(within(nodes).getByText("rejected by Linda Loman over MCP 2h ago")).toBeTruthy();
+    expect(within(nodes).getByText("not this quarter")).toBeTruthy();
+  });
+
+  test("expanded, the held node reads waiting with its question", async () => {
+    const detail = runDetail({ state: "waiting", nodes: held().nodes.map((n) => detailNode(n)) });
+    renderInRouter(fakeRuns([detail]), held());
+
+    await userEvent
+      .setup()
+      .click(await screen.findByRole("button", { name: "Details Find fits v3" }));
+
+    const nodes = await screen.findByRole("list", { name: "Nodes" });
+    const gate = within(nodes).getAllByRole("listitem").at(-1) as HTMLElement;
+    expect(within(gate).getByText("waiting")).toBeTruthy();
+    expect(within(gate).getByText(QUESTION)).toBeTruthy();
   });
 });
