@@ -50,6 +50,7 @@ const SYSTEM: Record<string, Target> = {
     read: async (db) => ({ data: await listSources(db) }),
   },
   settings: { kind: "settings", subject: LIVE.settings, read: async () => ({ data: null }) },
+  pipelines: { kind: "pipelines", subject: LIVE.pipelines, read: async () => ({ data: null }) },
 };
 
 function targetOf(subject: string): Target | undefined {

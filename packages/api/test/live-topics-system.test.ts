@@ -141,26 +141,35 @@ describe("jobs", () => {
 });
 
 describe("workers", () => {
-  test("opening a session, a heartbeat and closing it publish workers", async () => {
+  test("opening and closing a session publish workers and pipelines, a heartbeat workers only", async () => {
     const session = await sessionFor(db, workerId, ["job:ping"], at());
-    expect(subjects()).toEqual(["refresh.workers"]);
+    expect(subjects()).toEqual(["refresh.pipelines", "refresh.workers"]);
     refresh.messages.length = 0;
     const live = { ...session, workerId, instance: "i", capabilities: [] };
     await beatSession(db, live, { now: t, leaseSeconds: 60 });
     expect(subjects()).toEqual(["refresh.workers"]);
     refresh.messages.length = 0;
     await closeSession(db, workerId, session.id, t);
-    expect(subjects()).toEqual(["refresh.workers"]);
+    expect(subjects()).toEqual(["refresh.pipelines", "refresh.workers"]);
   });
 
-  test("creating a token, revoking it and sweeping sessions publish workers", async () => {
+  test("creating a token publishes workers; revoking it and expiring sessions also publish pipelines", async () => {
     refresh.messages.length = 0;
     await createWorkerToken(db, "w2");
     expect(subjects()).toEqual(["refresh.workers"]);
     await sessionFor(db, workerId, ["job:ping"], at());
     refresh.messages.length = 0;
     await revokeWorker(db, workerId, t);
-    expect(subjects()).toEqual(["refresh.workers"]);
+    expect(subjects()).toEqual(["refresh.pipelines", "refresh.workers"]);
+    await sessionFor(db, (await createWorkerToken(db, "w3")).id, ["job:ping"], at());
+    refresh.messages.length = 0;
+    await db.transaction((tx) => sweepWorkerSessions(tx, new Date(t.getTime() + 3 * 86_400_000)));
+    expect(subjects()).toEqual(["refresh.pipelines", "refresh.workers"]);
+  });
+
+  test("sweeping only sessions ended long ago publishes workers", async () => {
+    const session = await sessionFor(db, workerId, ["job:ping"], at());
+    await closeSession(db, workerId, session.id, t);
     refresh.messages.length = 0;
     await db.transaction((tx) => sweepWorkerSessions(tx, new Date(t.getTime() + 3 * 86_400_000)));
     expect(subjects()).toEqual(["refresh.workers"]);

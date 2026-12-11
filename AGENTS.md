@@ -17,6 +17,7 @@ tools), `worker` (the harness with willy's models and tools), `web` (React). Wor
 | Services                                                     | [docs/pipeline.md](docs/pipeline.md#services)          | `api/src/services/`                                    |
 | The job queue                                                | [docs/operating.md](docs/operating.md#worker-sessions) | `api/src/jobs/`                                        |
 | Board, lead page, offer, insights, system, lifecycle, export | [docs/dashboard.md](docs/dashboard.md)                 | `web/src/`, `api/src/leads/`, `api/src/export/`        |
+| Pipelines and runs pages, a lead's pipeline runs             | [docs/dashboard.md](docs/dashboard.md#pipelines)       | `web/src/pipelines/`, `web/src/lead/runs.tsx`          |
 | The MCP server and drafts                                    | [docs/assistant.md](docs/assistant.md)                 | `api/src/mcp/`, `api/src/drafts/`                      |
 | Scripts, checks, tests, live tests                           | [docs/development.md](docs/development.md)             |                                                        |
 | A word willy uses                                            | [GLOSSARY.md](GLOSSARY.md)                             |                                                        |

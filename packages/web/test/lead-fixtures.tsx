@@ -169,6 +169,9 @@ export function fakeLead(
         transitions: { $post: mock(async () => reply(201, {})) },
       },
     },
+    entities: {
+      ":type": { ":id": { runs: { $get: mock(async (_request?: unknown) => reply(200, [])) } } },
+    },
     services: {
       $get: mock(async () =>
         reply(200, [service("devops", "DevOps"), service("web", "Web performance")]),

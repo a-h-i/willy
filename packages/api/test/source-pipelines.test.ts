@@ -104,7 +104,10 @@ describe("source pipelines", () => {
   test("no seeded cron fires on a tick", async () => {
     await tick(db, new Date(START.getTime() + 30 * 86_400_000));
     for (const { id } of await pipelines()) {
-      expect(await (await send("GET", `/pipelines/${id}/counts`)).json()).toEqual([]);
+      const { nodes } = (await (await send("GET", `/pipelines/${id}/counts`)).json()) as {
+        nodes: { counts: Record<string, number> }[];
+      };
+      expect(nodes.flatMap((n) => Object.values(n.counts)).every((c) => c === 0)).toBe(true);
     }
   });
 

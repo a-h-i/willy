@@ -370,6 +370,7 @@ export async function claimLeases(
     })
     .where(and(inArray(jobs.id, db.select({ id: due.id }).from(due)), eq(jobs.status, "queued")))
     .returning();
+  if (rows.some((row) => row.type === "step")) touch(db, { kind: "pipelines" });
   rows.sort(
     (a, b) =>
       b.priority - a.priority ||
@@ -526,6 +527,7 @@ export async function release(
     .returning({ id: jobs.id, type: jobs.type });
   if (!released) return "lost";
   touchJobs(db);
+  if (released.type === "step") touch(db, { kind: "pipelines" });
   return { id: released.id, type: released.type };
 }
 
