@@ -275,7 +275,7 @@ export async function runHarness(opts: HarnessOptions): Promise<"stopped" | Fata
         } else if (host.current()?.generation !== t.generation) {
           log.debug({ jobId: job.id }, "session ended; dropping job");
         } else {
-          await sendOutcome(client, t, outcome, log);
+          await sendOutcome(client, t, outcome, log, now() - t.claimedAt);
         }
       } catch (err) {
         onReportError(err, job.id, t.generation);
@@ -539,7 +539,13 @@ function abortedBy(err: unknown, signal: AbortSignal): boolean {
 }
 
 /** Sends a job's outcome under the session that claimed it. */
-async function sendOutcome(client: ApiClient, t: Tracked, outcome: Outcome, log: Logger) {
+async function sendOutcome(
+  client: ApiClient,
+  t: Tracked,
+  outcome: Outcome,
+  log: Logger,
+  heldMs: number,
+) {
   const { job, sessionId } = t;
   if (outcome.ok) {
     await client.complete(sessionId, job.id, job.leaseToken, outcome.value);
@@ -555,7 +561,14 @@ async function sendOutcome(client: ApiClient, t: Tracked, outcome: Outcome, log:
       final: outcome.final,
     });
     log.debug(
-      { jobId: job.id, status: "failed", retry: outcome.retryAt !== undefined },
+      {
+        jobId: job.id,
+        connector: job.connector,
+        heldMs,
+        error,
+        status: "failed",
+        retry: outcome.retryAt !== undefined,
+      },
       "job failed",
     );
   }
