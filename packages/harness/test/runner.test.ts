@@ -637,7 +637,8 @@ describe("harness runtime", () => {
             () => (aborted = true),
             async () => started.open(),
           )(input, ctx);
-          throw new Error("aborted");
+          ctx.signal.throwIfAborted();
+          return NO_FINDINGS;
         }),
       ],
     });
@@ -651,6 +652,31 @@ describe("harness runtime", () => {
       aborted: true,
       job: "queued",
       ended: ["closed"],
+    });
+  });
+
+  test("a job whose tool fails with its own error after the grace period reports that failure", async () => {
+    await reserve({ heartbeatSeconds: 1, leaseSeconds: 3 });
+    await enqueueStep("t");
+    const started = gate();
+    const w = start({
+      stopGraceMs: 500,
+      tools: [
+        tool("t", async (input, ctx) => {
+          await untilAborted(
+            () => {},
+            async () => started.open(),
+          )(input, ctx);
+          throw new Error("send refused by the server");
+        }),
+      ],
+    });
+    await started.opened;
+    w.stop();
+    expect(await Promise.race([w.done, Bun.sleep(4000).then(() => "timed out")])).toBe("stopped");
+    expect((await listJobs())[0]).toMatchObject({
+      attempts: 1,
+      lastError: "send refused by the server",
     });
   });
 
