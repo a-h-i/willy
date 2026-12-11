@@ -294,6 +294,35 @@ describe("step failures", () => {
     expect(recorded[0]?.lastMessage).toContain("node write refused");
   });
 
+  test("a failure the engine cannot apply cancels the run's other queued job", async () => {
+    const runId = await startOn(twoRoots);
+    await db.execute(sql`
+      CREATE FUNCTION refuse_explode() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.error = 'explode' THEN RAISE EXCEPTION 'node write refused'; END IF;
+        RETURN NEW;
+      END $$`);
+    await db.execute(sql`
+      CREATE TRIGGER refuse_explode BEFORE UPDATE ON run_nodes
+      FOR EACH ROW EXECUTE FUNCTION refuse_explode()`);
+    try {
+      const api = worker("tool:alpha");
+      const a = await claimNode(api, "a");
+      expect((await api.fail(a.id, a.leaseToken, "explode", undefined, true)).status).toBe(204);
+    } finally {
+      await db.execute(sql`DROP TRIGGER refuse_explode ON run_nodes`);
+      await db.execute(sql`DROP FUNCTION refuse_explode()`);
+    }
+
+    expect(await runOf(runId)).toMatchObject({ state: "stopped" });
+    expect(await nodesOf(runId)).toEqual([
+      { nodeId: "a", state: "failed", error: "run stopped" },
+      { nodeId: "b", state: "failed", error: "run stopped" },
+    ]);
+    expect(await db.select().from(jobs).where(eq(jobs.status, "queued"))).toEqual([]);
+    expect(await claim(worker("tool:beta"))).toEqual([]);
+  });
+
   test("a finding about a company willy does not have is refused as an invalid result", async () => {
     const runId = await startOn({ nodes: [stepNode("a", "alpha")], edges: [] });
     const api = worker("tool:alpha");
