@@ -275,7 +275,7 @@ export async function runHarness(opts: HarnessOptions): Promise<"stopped" | Fata
         } else if (host.current()?.generation !== t.generation) {
           log.debug({ jobId: job.id }, "session ended; dropping job");
         } else {
-          await sendOutcome(client, t, outcome, log);
+          await sendOutcome(client, t, outcome, log, now() - t.claimedAt);
         }
       } catch (err) {
         onReportError(err, job.id, t.generation);
@@ -490,7 +490,14 @@ const sameSet = (a: string[], b: string[]) => {
 
 type Outcome =
   | { ok: true; value: unknown }
-  | { ok: false; error: string; retryAt?: Date; final?: boolean; aborted?: boolean }
+  | {
+      ok: false;
+      error: string;
+      errorName?: string;
+      retryAt?: Date;
+      final?: boolean;
+      aborted?: boolean;
+    }
   | { ok: false; released: string };
 
 interface JobContext {
@@ -524,9 +531,18 @@ async function executeJob(t: Tracked, ctx: JobContext): Promise<Outcome> {
       ctx.cooldowns.start(err.capability, { unavailable: err.reason });
       return { ok: false, released: err.message };
     }
-    if (err instanceof RetryLater) return { ok: false, error: err.message, retryAt: err.retryAt };
-    if (err instanceof FinalFailure) return { ok: false, error: err.message, final: true };
-    return { ok: false, error: errorMessage(err), aborted: abortedBy(err, t.abort.signal) };
+    const errorName = err instanceof Error ? err.name : typeof err;
+    if (err instanceof RetryLater) {
+      return { ok: false, error: err.message, errorName, retryAt: err.retryAt };
+    }
+    if (err instanceof FinalFailure)
+      return { ok: false, error: err.message, errorName, final: true };
+    return {
+      ok: false,
+      error: errorMessage(err),
+      errorName,
+      aborted: abortedBy(err, t.abort.signal),
+    };
   } finally {
     t.abort.abort();
   }
@@ -539,7 +555,13 @@ function abortedBy(err: unknown, signal: AbortSignal): boolean {
 }
 
 /** Sends a job's outcome under the session that claimed it. */
-async function sendOutcome(client: ApiClient, t: Tracked, outcome: Outcome, log: Logger) {
+async function sendOutcome(
+  client: ApiClient,
+  t: Tracked,
+  outcome: Outcome,
+  log: Logger,
+  heldMs: number,
+) {
   const { job, sessionId } = t;
   if (outcome.ok) {
     await client.complete(sessionId, job.id, job.leaseToken, outcome.value);
@@ -555,7 +577,14 @@ async function sendOutcome(client: ApiClient, t: Tracked, outcome: Outcome, log:
       final: outcome.final,
     });
     log.debug(
-      { jobId: job.id, status: "failed", retry: outcome.retryAt !== undefined },
+      {
+        jobId: job.id,
+        connector: job.connector,
+        heldMs,
+        errorName: outcome.errorName,
+        status: "failed",
+        retry: outcome.retryAt !== undefined,
+      },
       "job failed",
     );
   }

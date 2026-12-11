@@ -11,6 +11,7 @@ import {
   FormErrors,
   ReadField,
   ReadTags,
+  TAG_HELP,
   TagInput,
   Textarea,
   TextInput,
@@ -58,6 +59,14 @@ export function toFormState(s: ServiceView): FormState {
   };
 }
 
+const slugOf = (name: string) =>
+  name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60)
+    .replace(/-+$/, "");
+
 const GROWING = "field-sizing-content";
 
 /** The service fields, as inputs when `editing` and as same-size read-only values otherwise. */
@@ -81,6 +90,13 @@ export function ServiceFields({
     onChange: (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
       setState((cur) => ({ ...cur, [key]: e.target.value })),
   });
+
+  const rename = (e: ChangeEvent<HTMLInputElement>) =>
+    setState((cur) => ({
+      ...cur,
+      name: e.target.value,
+      slug: !existing && cur.slug === slugOf(cur.name) ? slugOf(e.target.value) : cur.slug,
+    }));
 
   if (!editing) {
     return (
@@ -115,7 +131,7 @@ export function ServiceFields({
           <ReadField label="Name">{state.name}</ReadField>
         ) : (
           <Field label="Name" error={errors.name}>
-            <TextInput {...text("name")} />
+            <TextInput {...text("name")} onChange={rename} />
           </Field>
         )}
         <Field label="Slug" error={errors.slug}>
@@ -138,7 +154,7 @@ export function ServiceFields({
         {frozen ? (
           <ReadTags label="Target signals" tags={state.targetSignals} />
         ) : (
-          <Field label="Target signals" error={errors.targetSignals}>
+          <Field label="Target signals" error={errors.targetSignals} help={TAG_HELP}>
             <TagInput
               maxLength={TAG_MAX_LENGTH}
               tags={state.targetSignals}
@@ -149,7 +165,7 @@ export function ServiceFields({
         {frozen ? (
           <ReadTags label="Disqualifiers" tags={state.disqualifiers} />
         ) : (
-          <Field label="Disqualifiers" error={errors.disqualifiers}>
+          <Field label="Disqualifiers" error={errors.disqualifiers} help={TAG_HELP}>
             <TagInput
               maxLength={TAG_MAX_LENGTH}
               tags={state.disqualifiers}

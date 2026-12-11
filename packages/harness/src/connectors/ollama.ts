@@ -65,6 +65,8 @@ export const ollamaConnector =
         redirect: "error",
         headers: { "content-type": "application/json" },
         signal: AbortSignal.any([req.signal, AbortSignal.timeout(opts.timeoutMs ?? 900_000)]),
+        // No byte arrives before the whole answer: Bun's idle timeout would cut a long one.
+        timeout: false,
         body: JSON.stringify({
           model: req.model,
           messages: [

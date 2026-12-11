@@ -48,7 +48,7 @@ The editor adds nodes from a palette, wires them, and edits the selected node's 
 
 - [mise](https://mise.jdx.dev), which installs the pinned Bun version.
 - Docker, which runs Postgres (18 or later), the object store and NATS.
-- A model for the model steps. The default pipelines name `qwen3:32b` on [Ollama](https://ollama.com) (a 24 GB GPU), Claude Sonnet 5.5 with an Anthropic key, or DeepSeek's flash model with a DeepSeek key; research needs Anthropic or DeepSeek. To use another model (a smaller Ollama model, Gemini, an OpenAI-compatible endpoint), edit the model list of those pipelines' nodes.
+- A model for the model steps. The default pipelines name `qwen3:14b` on [Ollama](https://ollama.com) (a 16 GB GPU), then `qwen3:32b` (a 24 GB GPU), Claude Sonnet 5.5 with an Anthropic key, or DeepSeek's flash model with a DeepSeek key; research needs Anthropic or DeepSeek. To use another model (a smaller Ollama model, Gemini, an OpenAI-compatible endpoint), edit the model list of those pipelines' nodes.
 - Optional: a DeepSeek or Tavily API key for web search, and a GitHub token for the GitHub step.
 
 ## Quick start

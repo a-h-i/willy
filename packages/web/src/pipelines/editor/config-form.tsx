@@ -4,6 +4,7 @@ import {
   FieldGrid,
   NumberInput,
   Select,
+  TAG_HELP,
   TagInput,
   Textarea,
   TextInput,
@@ -178,7 +179,7 @@ function PlainField({ schema, ...props }: { schema: ConfigField } & WidgetProps<
   }
   if (type === "array" && typeOf(schema.items ?? {}) === "string") {
     return (
-      <Field label={label} error={error}>
+      <Field label={label} error={error} help={TAG_HELP}>
         <TagInput
           tags={Array.isArray(value) ? (value as string[]) : []}
           onChange={(tags) => onChange(tags)}
