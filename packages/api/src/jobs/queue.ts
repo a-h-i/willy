@@ -139,7 +139,7 @@ const MAX_RETRY_AT_SECONDS = 3600;
 /** Prefixes the error of a side-effect job whose action may or may not have happened. */
 const OUTCOME_UNKNOWN = "outcome unknown: ";
 
-/** Columns that end the current attempt: requeue with backoff (or at `retryAt` when later, at most an hour on), or fail when attempts are used up, the failure is final or the job is a side effect; `outcomeUnknown` prefixes a side-effect job's error. */
+/** Columns that end the current attempt: requeued with backoff unless final, out of attempts or a side effect; `outcomeUnknown` prefixes a side effect's error. */
 function endAttempt(
   error: string,
   now: Date,
