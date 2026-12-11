@@ -20,11 +20,11 @@ export interface LlmContext {
   log: (msg: string) => void;
 }
 
-/** The prompt for the answer after a search: the task, what the search found and its numbered sources. */
 /** The text of a search a model's answer may rest on: what it found and each source's url, title and quote. */
 const searchedText = (found: SearchResult) =>
   [found.text, ...found.sources.flatMap((s) => [s.url, s.title ?? "", s.quote ?? ""])].join("\n");
 
+/** The prompt for the answer after a search: the task, what the search found and its numbered sources. */
 function answerPrompt(task: string, found: SearchResult): string {
   const sources = found.sources.map((s, i) =>
     [

@@ -282,6 +282,41 @@ describe("site.pages", () => {
     expect(items[2]?.text).toHaveLength(3000);
   });
 
+  test("a text cut inside an emoji ends before it, so the result stays valid JSON", async () => {
+    const routes = await siteRoutes();
+    routes["https://acme.example/careers"] = html(
+      `<html><head><title>Careers</title></head><body><p>${"x".repeat(2999)}\u{1F600}tail</p></body></html>`,
+    );
+    const items = (valueAt(await read(routes), "site.pages") as { items: { text: string }[] })
+      .items;
+    expect(items[2]?.text).toBe("x".repeat(2999));
+    expect(items[2]?.text.isWellFormed()).toBe(true);
+  });
+
+  test("at most 10 pages come back, in kind order and then by url", async () => {
+    const routes = await siteRoutes();
+    const posts = Array.from({ length: 12 }, (_, i) => `https://acme.example/blog/p${i + 10}`);
+    routes["https://acme.example/sitemap.xml"] = new Response(
+      `<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${[...posts]
+        .reverse()
+        .map((u) => `<url><loc>${u}</loc></url>`)
+        .join("")}</urlset>`,
+      { headers: { "content-type": "application/xml" } },
+    );
+    for (const u of posts) routes[u] = html(`<title>${u}</title><p>post ${u}</p>`);
+    const items = (
+      valueAt(await read(routes), "site.pages") as { items: { kind: string; url: string }[] }
+    ).items;
+    expect(items.map((i) => i.kind)).toEqual([
+      "home",
+      "team",
+      "careers",
+      ...Array(7).fill("sitemap"),
+    ]);
+    const sitemap = items.filter((i) => i.kind === "sitemap").map((i) => i.url);
+    expect(sitemap).toEqual([...sitemap].sort());
+  });
+
   test("a site with no readable page answers with an empty list", async () => {
     const out = await read({
       "https://acme.example/robots.txt": new Response("", { status: 404 }),

@@ -1,4 +1,5 @@
 import type { ToolContext } from "@willy/harness";
+import { truncate } from "@willy/shared";
 import type { Finding, StepResult } from "@willy/shared/engine";
 import { isNonCompanySite } from "@willy/shared/site";
 import type { FetchCtx } from "../../net/web";
@@ -198,7 +199,7 @@ const sitePagesTool: ToolFactory = needing("site.pages", ["willy-trafilatura"], 
             kind: p.kind,
             url: p.url,
             title: titles.get(p.url) ?? null,
-            text: p.text.slice(0, DOCUMENT_CHARS),
+            text: truncate(p.text, DOCUMENT_CHARS),
           }));
         const home = out.pages.find((p) => p.kind === "home")?.url ?? input.baseUrl;
         const url = citableUrl(home, apexOf(input.domain));

@@ -20,18 +20,42 @@ function resolve(root: unknown, pointer: string): Resolved {
   return { found: true, value: node };
 }
 
-/** A url without its fragment or trailing slash, host in lower case; an unparsable one as it is. */
+/** A url as a comparison key: no scheme, leading `www.`, fragment or trailing slash, host in lower case; an unparsable one as it is. */
 export function normalizedUrl(url: string): string {
   try {
-    const parsed = new URL(url);
-    parsed.hash = "";
-    return parsed.toString().replace(/\/$/, "");
+    const { host, pathname, search } = new URL(url);
+    return `${host.replace(/^www\./, "")}${pathname.replace(/\/$/, "")}${search}`;
   } catch {
     return url;
   }
 }
 
-const collapse = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
+/** The urls in a text: its whitespace- and bracket-separated pieces without trailing punctuation, each as a key. */
+function urlKeys(text: string): Set<string> {
+  const keys = new Set<string>();
+  for (const piece of text.split(/[\s<>"'`()[\]{}]+/)) {
+    const bare = piece.replace(/[.,;:!?]+$/, "");
+    if (/^https?:\/\//i.test(bare)) keys.add(normalizedUrl(bare));
+  }
+  return keys;
+}
+
+const QUOTES: Record<string, string> = {
+  "\u2018": "'",
+  "\u2019": "'",
+  "\u201C": '"',
+  "\u201D": '"',
+  "\u2013": "-",
+  "\u2014": "-",
+};
+
+const collapse = (text: string) =>
+  text
+    .normalize("NFKC")
+    .replace(/[\u2018\u2019\u201C\u201D\u2013\u2014]/g, (c) => QUOTES[c] ?? c)
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
 
 /** The text a model was given, and the search sources it came from when the call searched first. */
 export interface Given {
@@ -48,8 +72,9 @@ export function mapFindings(
   log: (msg: string) => void,
 ): Finding[] {
   const known = given.sources && new Set(given.sources.map((s) => normalizedUrl(s.url)));
+  const givenUrls = urlKeys(given.text);
   const text = collapse(given.text);
-  const inText = (needle: string) => needle !== "" && text.includes(collapse(needle));
+  const quoted = (needle: string) => needle !== "" && text.includes(collapse(needle));
   return map.flatMap((entry) => {
     let items: unknown[] = [output];
     if (entry.each !== undefined) {
@@ -70,8 +95,8 @@ export function mapFindings(
       const url = required("url", entry.url) as string;
       const quote = entry.quote === undefined ? undefined : resolve(item, entry.quote);
       if (entry.fromPrompt) {
-        const urlHolds = inText(url) || inText(normalizedUrl(url));
-        const quoteHolds = !quote?.found || typeof quote.value !== "string" || inText(quote.value);
+        const urlHolds = givenUrls.has(normalizedUrl(url));
+        const quoteHolds = !quote?.found || typeof quote.value !== "string" || quoted(quote.value);
         if (!urlHolds || !quoteHolds) return [];
       } else if (known && !known.has(normalizedUrl(url))) {
         throw new Error(`finding map ${entry.kind}: url ${url} is not one of the search's sources`);

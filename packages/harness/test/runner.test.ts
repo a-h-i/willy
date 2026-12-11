@@ -1582,6 +1582,39 @@ describe("llm steps", () => {
       expect(urls(job)).toEqual(["https://acme.test/ada"]);
     });
 
+    test("a url that is only the start of one in the prompt is dropped", async () => {
+      const job = await run([{ ...leaders, fromPrompt: true }], {
+        leaders: [
+          { name: "Ada", page: "https://acme.test/ada", said: "I founded Acme." },
+          { name: "Home", page: "https://acme.test", said: "I founded Acme." },
+          { name: "Short", page: "https://acme.test/a", said: "I founded Acme." },
+        ],
+      });
+      expect(urls(job)).toEqual(["https://acme.test/ada"]);
+    });
+
+    test("a url followed by punctuation in the prompt still holds", async () => {
+      const job = await run(
+        [{ ...leaders, fromPrompt: true }],
+        { leaders: [{ name: "Ada", page: "https://acme.test/ada", said: "I founded Acme." }] },
+        { prompt: "See (https://acme.test/ada), where I founded Acme." },
+      );
+      expect(urls(job)).toEqual(["https://acme.test/ada"]);
+    });
+
+    test("a quote matches across typographic apostrophes, quotes and dashes", async () => {
+      const job = await run(
+        [{ ...leaders, fromPrompt: true }],
+        {
+          leaders: [
+            { name: "Ada", page: "https://acme.test/ada", said: `We're "hiring" - join us` },
+          ],
+        },
+        { prompt: "https://acme.test/ada says: We\u2019re \u201Chiring\u201D \u2014 join us" },
+      );
+      expect(urls(job)).toEqual(["https://acme.test/ada"]);
+    });
+
     test("a single-item entry whose url is not in the prompt yields nothing and the other entries land", async () => {
       const job = await run(
         [
@@ -1726,6 +1759,25 @@ describe("llm steps", () => {
       const w = start({
         connectors: [
           searcher(answering({ ...ANSWER, summaryUrl: "https://ACME.test/about/#team" })),
+        ],
+      });
+      const [job] = await until(finished);
+      w.stop();
+      await w.done;
+      expect(job?.status).toBe("done");
+    });
+
+    test("a source url matches across http and https and a leading www.", async () => {
+      await enqueueLlm({
+        ...searchCall,
+        findingMap: [{ kind: "company.summary", value: "/summary", url: "/summaryUrl" }],
+      });
+      const w = start({
+        connectors: [
+          searcher(
+            answering({ ...ANSWER, summaryUrl: "http://www.acme.test/about" }),
+            async () => ({ text: "Acme.", sources: [{ url: "https://acme.test/about/" }] }),
+          ),
         ],
       });
       const [job] = await until(finished);

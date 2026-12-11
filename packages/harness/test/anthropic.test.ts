@@ -88,9 +88,10 @@ function fake(answer: (seen: Seen) => Response | Promise<Response>, models: Fake
 
 const message = (
   content: unknown[],
-  extra: { stop_reason?: string; stop_details?: unknown } = {},
+  extra: { stop_reason?: string; stop_details?: unknown; container?: unknown } = {},
 ) =>
   Response.json({
+    ...(extra.container !== undefined && { container: extra.container }),
     id: "msg_1",
     type: "message",
     role: "assistant",
@@ -678,12 +679,41 @@ describe("anthropic search", () => {
     expect(out.sources.map((s) => s.url)).toEqual(["https://a.example/"]);
   });
 
+  test("a resumed search runs in the container the paused turn was given", async () => {
+    let n = 0;
+    const { provider, seen } = setup(() =>
+      ++n === 1
+        ? message([serverUse("s1"), result("s1", ["https://a.example/"])], {
+            stop_reason: "pause_turn",
+            container: { id: "cont_1", expires_at: "2030-01-01T00:00:00Z" },
+          })
+        : message([cited("Done.", "https://a.example/", null, "q")]),
+    );
+    await search(provider);
+    expect(bodyOf(seen[0])).not.toHaveProperty("container");
+    expect(bodyOf(seen[1])).toMatchObject({ container: "cont_1" });
+  });
+
+  test("a turn still paused after the resumes throws a plain error", async () => {
+    const { provider, seen } = setup(() =>
+      message([serverUse("s1"), result("s1", ["https://a.example/"])], {
+        stop_reason: "pause_turn",
+      }),
+    );
+    const err = await fails(search(provider));
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(LlmOutputError);
+    expect(err).not.toBeInstanceOf(QuotaExhausted);
+    expect(err.message).toContain("paused");
+    expect(seen.length).toBeGreaterThan(1);
+  });
+
   test("a search answered without any source returns no sources", async () => {
     const { provider } = setup(() => message([text("I do not know.")]));
     expect((await search(provider)).sources).toEqual([]);
   });
 
-  test("a refusal throws LlmOutputError and a 429 cools llm:anthropic", async () => {
+  test("a refusal throws LlmOutputError and a 429 throws QuotaExhausted", async () => {
     const refused = setup(() => message([], { stop_reason: "refusal" }));
     expect(await fails(search(refused.provider))).toBeInstanceOf(LlmOutputError);
     const limited = setup(() =>

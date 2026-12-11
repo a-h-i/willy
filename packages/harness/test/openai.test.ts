@@ -459,6 +459,21 @@ describe("deepseek connector", () => {
       });
     });
 
+    test("a search answer cut at the token limit throws LlmOutputError", async () => {
+      const { provider } = onDeepseek(() =>
+        Response.json({ choices: [{ finish_reason: "length", message: { content: "" } }] }),
+      );
+      const err = await fails(
+        provider.search?.({
+          model: "deepseek-flash",
+          system: "s",
+          prompt: "p",
+          signal: new AbortController().signal,
+        }) ?? Promise.reject(new Error("no search")),
+      );
+      expect(err).toBeInstanceOf(LlmOutputError);
+    });
+
     test("a 429 on a search cools llm:deepseek", async () => {
       const { provider } = onDeepseek(() => new Response("{}", { status: 429 }));
       const err = await fails(

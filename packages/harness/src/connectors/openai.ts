@@ -227,6 +227,9 @@ const compatibleConnector =
                 { role: "user", content: req.prompt },
               ],
             });
+            if (body.choices?.[0]?.finish_reason === "length") {
+              throw new LlmOutputError("search answer cut at max_tokens");
+            }
             const message = body.choices?.[0]?.message;
             return {
               text: typeof message?.content === "string" ? message.content : "",

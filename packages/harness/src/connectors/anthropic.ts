@@ -186,6 +186,7 @@ export const anthropicConnector =
           { type: "web_search_20260318", name: "web_search", max_uses: MAX_SEARCHES },
         ];
         const content: Anthropic.ContentBlock[] = [];
+        let container: string | undefined;
         for (let resume = 0; ; resume++) {
           if (cooldowns.isCooling(QUOTA)) throw new QuotaExhausted(QUOTA);
           await limiter.acquire(req.signal);
@@ -197,6 +198,7 @@ export const anthropicConnector =
                 max_tokens: MAX_TOKENS,
                 system,
                 tools,
+                ...(container && { container }),
                 messages: [
                   { role: "user", content: req.prompt },
                   ...(content.length > 0
@@ -225,8 +227,9 @@ export const anthropicConnector =
             throw new LlmOutputError("model refused");
           }
           content.push(...res.content);
-          if (res.stop_reason === "pause_turn" && resume < MAX_RESUMES) continue;
-          return searched(content);
+          container = res.container?.id ?? container;
+          if (res.stop_reason !== "pause_turn") return searched(content);
+          if (resume >= MAX_RESUMES) throw new Error("the search is still paused after resuming");
         }
       },
 
