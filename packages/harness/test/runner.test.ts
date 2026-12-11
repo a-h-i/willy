@@ -1781,7 +1781,47 @@ describe("llm steps", () => {
       expect(urls(job)).toEqual(["https://elsewhere.test/dee"]);
     });
 
-    test("on a :search call the given text is the search's text and its sources, not the prompt", async () => {
+    test("with cites, a cited entry whose url is not in the prompt is removed and the item lands", async () => {
+      const job = await run(
+        [
+          {
+            kind: "company.brief",
+            value: "",
+            url: "/sources/0/url",
+            fromPrompt: true,
+            cites: "/sources",
+          },
+        ],
+        {
+          text: "Ada founded Acme.",
+          sources: [{ url: "https://invented.test/x" }, { url: "https://acme.test/ada" }],
+        },
+      );
+      expect(job?.status).toBe("done");
+      expect(values(job)).toEqual([
+        { text: "Ada founded Acme.", sources: [{ url: "https://acme.test/ada" }] },
+      ]);
+      expect(urls(job)).toEqual(["https://acme.test/ada"]);
+    });
+
+    test("with cites, an item none of whose cited urls is in the prompt is dropped", async () => {
+      const job = await run(
+        [
+          {
+            kind: "company.brief",
+            value: "",
+            url: "/sources/0/url",
+            fromPrompt: true,
+            cites: "/sources",
+          },
+        ],
+        { text: "Made up.", sources: [{ url: "https://invented.test/x" }] },
+      );
+      expect(job?.status).toBe("done");
+      expect(found(job)).toEqual([]);
+    });
+
+    test("on a :search call the given text is the search's text and its sources, and the prompt", async () => {
       await enqueueLlm({
         connectors: ["llm:ollama:m:latest:search"],
         prompt: "Find leaders. https://prompt-only.test/x",
@@ -1810,7 +1850,7 @@ describe("llm steps", () => {
       w.stop();
       await w.done;
       expect(job?.status).toBe("done");
-      expect(values(job)).toEqual(["Ada"]);
+      expect(values(job)).toEqual(["Ada", "Bo"]);
     });
   });
 

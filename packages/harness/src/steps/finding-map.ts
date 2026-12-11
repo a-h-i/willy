@@ -78,7 +78,27 @@ export interface Given {
   sources?: readonly { url: string }[];
 }
 
-/** The findings a map reads out of a model's answer; throws naming the kind and pointer that did not resolve and, on a searched call, the url that is none of the sources. An entry with `fromPrompt` drops the items whose url or quote is not in the given text, and reports how many through `log`. */
+/** `item` with the entries of its array at `pointer` whose url is not in `holds` removed; undefined when none is left or the pointer is not such an array. */
+function keptCitations(item: unknown, pointer: string, holds: (url: string) => boolean): unknown {
+  const at = resolve(item, pointer);
+  if (!at.found || !Array.isArray(at.value)) return undefined;
+  const kept = at.value.filter((entry) => {
+    const url = resolve(entry, "/url");
+    return url.found && typeof url.value === "string" && holds(url.value);
+  });
+  if (kept.length === 0) return undefined;
+  const copy = structuredClone(item);
+  const keys = pointer
+    .slice(1)
+    .split("/")
+    .map((k) => k.replaceAll("~1", "/").replaceAll("~0", "~"));
+  let parent = copy as Record<string, unknown>;
+  for (const key of keys.slice(0, -1)) parent = parent[key] as Record<string, unknown>;
+  parent[keys.at(-1) as string] = kept;
+  return copy;
+}
+
+/** The findings a map reads out of a model's answer; throws naming the kind and pointer that did not resolve and, on a searched call, the url that is none of the sources. An entry with `fromPrompt` drops the items whose url or quote is not in the given text, and with `cites` the cited entries whose url is not in it, and reports how many items it dropped through `log`. */
 export function mapFindings(
   output: unknown,
   map: FindingMap,
@@ -101,7 +121,12 @@ export function mapFindings(
       }
       items = each.value;
     }
-    const findings = items.flatMap((item): Finding[] => {
+    const findings = items.flatMap((raw): Finding[] => {
+      const item =
+        entry.fromPrompt && entry.cites !== undefined
+          ? keptCitations(raw, entry.cites, (url) => givenUrls.has(normalizedUrl(url)))
+          : raw;
+      if (item === undefined) return [];
       const required = (name: "value" | "url", pointer: string) => {
         const at = resolve(item, pointer);
         if (!at.found) throw new Error(`finding map ${entry.kind}: ${name} ${pointer} not found`);

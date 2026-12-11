@@ -76,7 +76,9 @@ export async function runLlmStep(
     answer,
     call.findingMap,
     new Date(ctx.now()).toISOString(),
-    found ? { text: searchedText(found), sources: found.sources } : { text: call.prompt },
+    found
+      ? { text: `${searchedText(found)}\n${call.prompt}`, sources: found.sources }
+      : { text: call.prompt },
     ctx.log,
   );
   const result = StepResultSchema.safeParse({ findings });
