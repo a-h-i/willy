@@ -1,3 +1,4 @@
+import { decideService, dockerRunner } from "./dev-reuse";
 import { pipe } from "./worker-pool";
 
 const root = new URL("..", import.meta.url).pathname;
@@ -76,9 +77,14 @@ process.on("SIGINT", () => stop(0));
 process.on("SIGTERM", () => stop(0));
 
 try {
-  await runOnce("db", ["docker", "compose", "up", "-d", "--wait", "db"]);
-  await runOnce("storage", ["bun", "scripts/storage.ts"]);
-  await runOnce("nats", ["bun", "scripts/nats.ts"]);
+  const service = async (name: string, cmd: string[]) => {
+    const decision = await decideService(name, root, (c) => dockerRunner(c, root));
+    if (decision.action === "reuse") console.log(`[${name}] already running from ${decision.from}`);
+    else await runOnce(name, cmd);
+  };
+  await service("db", ["docker", "compose", "up", "-d", "--wait", "db"]);
+  await service("storage", ["bun", "scripts/storage.ts"]);
+  await service("nats", ["bun", "scripts/nats.ts"]);
   start("api", ["bun", "--watch", "packages/api/src/index.ts"], { WILLY_LOG_FORMAT: "pretty" });
   await waitForApi();
   if (stopping) throw new Error("stopped");
