@@ -106,8 +106,8 @@ On Docker without compose, or on Kubernetes, run the same containers with the sa
 - The API listens on `0.0.0.0:8787` and answers `GET /health`. Run one at a time ([Upgrading](operating.md#upgrading)).
 - The background worker is the API image with the command `bun packages/api/src/background.ts`.
 - The web image listens on `8080` and answers `GET /healthz`. It proxies to `api:8787` and `nats:8080`; set `WILLY_API_UPSTREAM` and `WILLY_NATS_WS_UPSTREAM` (`host:port`) to point it elsewhere.
-- `bun packages/api/src/cli/deploy-init.ts --nats-conf <file> --garage-admin <url>` in the API image writes NATS's configuration (from `WILLY_NATS_*_SEED` and `WILLY_WEB_ORIGIN`) and sets the bucket's CORS rule (with `WILLY_S3_ADMIN_TOKEN` and `WILLY_S3_BUCKET`); each flag is optional.
-- With another S3-compatible store, set `WILLY_S3_*` as in [Object storage](operating.md#in-production) and leave out `--garage-admin`.
+- `bun packages/api/src/cli/deploy-init.ts --nats-conf <file> --garage-admin <url>` in the API image writes NATS's configuration (from `WILLY_NATS_*_SEED` and `WILLY_WEB_ORIGIN`) and sets the bucket's CORS rule through Garage's admin API (with `WILLY_S3_ADMIN_TOKEN` and `WILLY_S3_BUCKET`); each flag is optional.
+- With another S3-compatible store, set `WILLY_S3_*` as in [Object storage](operating.md#in-production) and use `--s3-cors` instead of `--garage-admin`: it sets the CORS rule over the S3 API with the bucket's own keys, at `WILLY_S3_INTERNAL_ENDPOINT` when set. It replaces the bucket's CORS rules, so give willy a bucket of its own.
 - The worker needs `WILLY_API_URL` and `WILLY_WORKER_TOKEN`.
 
 ## Building the images

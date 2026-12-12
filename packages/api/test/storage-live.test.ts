@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { readStorageEnv } from "../../../scripts/storage";
 import { s3Store } from "../src/storage/s3";
+import { putBucketCors } from "../src/storage/s3-cors";
 import { type StorageConfig, StoreTimeoutError } from "../src/storage/store";
 
 const env = readStorageEnv(join(import.meta.dir, "../../../.env.local"));
@@ -84,5 +85,16 @@ describe("object store (WILLY_LIVE_TESTS=1)", () => {
     await store.delete(k);
     expect(await store.stat(k)).toBeNull();
     await store.delete(k);
+  });
+
+  test.skipIf(!live)("putBucketCors lets the origin's browsers PUT to the bucket", async () => {
+    const config = liveConfig();
+    const origin = `https://${crypto.randomUUID()}.example`;
+    await putBucketCors(config, origin);
+    const res = await fetch(`${config.endpoint}/${config.bucket}/${key()}`, {
+      method: "OPTIONS",
+      headers: { origin, "access-control-request-method": "PUT" },
+    });
+    expect(res.headers.get("access-control-allow-origin")).toBe(origin);
   });
 });

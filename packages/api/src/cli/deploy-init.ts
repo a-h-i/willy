@@ -1,10 +1,15 @@
 import { parseArgs } from "node:util";
-import { webOrigin } from "../config";
+import { loadConfig, webOrigin } from "../config";
 import { writeNatsConf } from "../deploy/setup";
 import { allowBrowserUploads } from "../storage/garage";
+import { putBucketCors } from "../storage/s3-cors";
 
 const { values } = parseArgs({
-  options: { "nats-conf": { type: "string" }, "garage-admin": { type: "string" } },
+  options: {
+    "nats-conf": { type: "string" },
+    "garage-admin": { type: "string" },
+    "s3-cors": { type: "boolean" },
+  },
 });
 
 try {
@@ -21,6 +26,16 @@ try {
     const origin = webOrigin();
     await allowBrowserUploads(garage, token, bucket, origin);
     console.log(`object storage ready: bucket ${bucket}, cors ${origin}`);
+  }
+  if (values["s3-cors"]) {
+    const storage = loadConfig().storage;
+    if (!storage)
+      throw new Error(
+        "--s3-cors needs WILLY_S3_ENDPOINT, _BUCKET, _ACCESS_KEY_ID and _SECRET_ACCESS_KEY",
+      );
+    const origin = webOrigin();
+    await putBucketCors(storage, origin);
+    console.log(`bucket cors set: bucket ${storage.bucket}, cors ${origin}`);
   }
 } catch (err) {
   console.error(err instanceof Error ? err.message : err);

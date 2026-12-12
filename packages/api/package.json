@@ -24,6 +24,7 @@
     "@nats-io/nkeys": "2.1.0",
     "@nats-io/transport-node": "3.5.0",
     "@willy/shared": "workspace:*",
+    "aws4fetch": "1.0.20",
     "drizzle-orm": "^0.45.4",
     "hono": "^4.13.23",
     "postgres": "^4.2.0",
