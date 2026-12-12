@@ -1,0 +1,190 @@
+{{- define "willy.np.dns" -}}
+- ports:
+    - { protocol: UDP, port: 53 }
+    - { protocol: TCP, port: 53 }
+{{- end -}}
+{{- define "willy.np.internet" -}}
+- to:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except:
+          {{- toYaml .Values.networkPolicy.internetEgress.exceptCIDRs | nindent 10 }}
+  ports:
+    - { protocol: TCP, port: 443 }
+{{- end -}}
+{{- define "willy.np.postgres" -}}
+{{- if eq .Values.postgres.mode "cloudnativepg" }}
+- to:
+    - podSelector:
+        matchLabels:
+          cnpg.io/cluster: {{ include "willy.postgresCluster" . }}
+  ports:
+    - { protocol: TCP, port: 5432 }
+{{- else }}
+- ports:
+    - { protocol: TCP, port: 5432 }
+{{- end }}
+{{- end -}}
+{{- define "willy.np.nats" -}}
+- to:
+    - podSelector:
+        matchLabels:
+          {{- include "willy.selectorLabels" (dict "root" . "component" "nats") | nindent 10 }}
+  ports:
+    - { protocol: TCP, port: 4222 }
+{{- end -}}
+{{- if .Values.networkPolicy.enabled }}
+{{- $np := .Values.networkPolicy -}}
+{{- $root := . -}}
+{{- $pod := dict -}}
+{{- range $c := list "api" "background" "web" "nats" "storage-cors" }}
+{{- $_ := set $pod $c (include "willy.selectorLabels" (dict "root" $root "component" $c)) }}
+{{- end }}
+{{- $cluster := include "willy.postgresCluster" . -}}
+{{- $cnpg := eq .Values.postgres.mode "cloudnativepg" -}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "willy.fullname" . }}-web
+spec:
+  podSelector:
+    matchLabels:
+      {{- get $pod "web" | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - {{- with $np.ingressFrom }}
+      from:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      ports:
+        - { protocol: TCP, port: 8080 }
+  egress:
+    {{- include "willy.np.dns" . | nindent 4 }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- get $pod "api" | nindent 14 }}
+      ports:
+        - { protocol: TCP, port: 8787 }
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- get $pod "nats" | nindent 14 }}
+      ports:
+        - { protocol: TCP, port: 8080 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "willy.fullname" . }}-api
+spec:
+  podSelector:
+    matchLabels:
+      {{- get $pod "api" | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- get $pod "web" | nindent 14 }}
+      ports:
+        - { protocol: TCP, port: 8787 }
+  egress:
+    {{- include "willy.np.dns" . | nindent 4 }}
+    {{- include "willy.np.postgres" . | nindent 4 }}
+    {{- include "willy.np.nats" . | nindent 4 }}
+    {{- if $np.internetEgress.enabled }}
+    {{- include "willy.np.internet" . | nindent 4 }}
+    {{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "willy.fullname" . }}-background
+spec:
+  podSelector:
+    matchLabels:
+      {{- get $pod "background" | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "willy.np.dns" . | nindent 4 }}
+    {{- include "willy.np.postgres" . | nindent 4 }}
+    {{- include "willy.np.nats" . | nindent 4 }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "willy.fullname" . }}-nats
+spec:
+  podSelector:
+    matchLabels:
+      {{- get $pod "nats" | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    {{- range $c := list "api" "background" }}
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- get $pod $c | nindent 14 }}
+      ports:
+        - { protocol: TCP, port: 4222 }
+    {{- end }}
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- get $pod "web" | nindent 14 }}
+      ports:
+        - { protocol: TCP, port: 8080 }
+{{- if .Values.storage.cors.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "willy.fullname" . }}-storage-cors
+spec:
+  podSelector:
+    matchLabels:
+      {{- get $pod "storage-cors" | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "willy.np.dns" . | nindent 4 }}
+    {{- if $np.internetEgress.enabled }}
+    {{- include "willy.np.internet" . | nindent 4 }}
+    {{- end }}
+{{- end }}
+{{- if $cnpg }}
+---
+# Ingress only: an instance's egress (the Kubernetes API, backups) is the installer's to restrict.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "willy.fullname" . }}-postgres
+spec:
+  podSelector:
+    matchLabels:
+      cnpg.io/cluster: {{ $cluster }}
+  policyTypes: [Ingress]
+  ingress:
+    {{- range $c := list "api" "background" }}
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- get $pod $c | nindent 14 }}
+      ports:
+        - { protocol: TCP, port: 5432 }
+    {{- end }}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.postgres.cloudnativepg.operatorNamespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cloudnative-pg
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: {{ $cluster }}
+      ports:
+        - { protocol: TCP, port: 5432 }
+        - { protocol: TCP, port: 8000 }
+{{- end }}
+{{- end }}

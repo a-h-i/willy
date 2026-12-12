@@ -1,0 +1,25 @@
+{{- if .Values.route.enabled }}
+{{- $ctx := dict "root" . "component" "web" -}}
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ include "willy.fullname" . }}
+  labels:
+    {{- include "willy.labels" $ctx | nindent 4 }}
+spec:
+  parentRefs:
+    {{- toYaml .Values.route.parentRefs | nindent 4 }}
+  hostnames:
+    - {{ include "willy.originHost" . | quote }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: {{ include "willy.fullname" . }}-web
+          port: 8080
+      # Above the 25 s a worker's claim waits for work.
+      timeouts:
+        request: 60s
+{{- end }}

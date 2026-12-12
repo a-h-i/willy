@@ -1,0 +1,91 @@
+{{- $ctx := dict "root" . "component" "nats" -}}
+{{- $seeds := include "willy.natsSeedsSecret" . -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "willy.fullname" . }}-nats
+  labels:
+    {{- include "willy.labels" $ctx | nindent 4 }}
+spec:
+  selector:
+    {{- include "willy.selectorLabels" $ctx | nindent 4 }}
+  ports:
+    - name: client
+      port: 4222
+      targetPort: client
+    - name: websocket
+      port: 8080
+      targetPort: websocket
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "willy.fullname" . }}-nats
+  labels:
+    {{- include "willy.labels" $ctx | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "willy.selectorLabels" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "willy.podLabels" $ctx | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      {{- include "willy.podSecurity" (dict "uid" 1000) | nindent 6 }}
+      initContainers:
+        # Writes nats.conf from the seeds and the origin at every start.
+        - name: config
+          image: {{ include "willy.image" (dict "root" . "name" "api") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["bun", "packages/api/src/cli/deploy-init.ts", "--nats-conf=/nats/nats.conf"]
+          {{- include "willy.containerSecurity" . | nindent 10 }}
+          env:
+            - name: WILLY_WEB_ORIGIN
+              value: {{ .Values.origin | quote }}
+            {{- range $name := list "WILLY_NATS_OPERATOR_SEED" "WILLY_NATS_SYSTEM_SEED" "WILLY_NATS_ACCOUNT_SEED" "WILLY_NATS_SIGNING_SEED" }}
+            - name: {{ $name }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $seeds }}
+                  key: {{ $name }}
+            {{- end }}
+          volumeMounts:
+            - name: conf
+              mountPath: /nats
+          resources:
+            {{- toYaml .Values.resources.jobs | nindent 12 }}
+      containers:
+        - name: nats
+          image: nats:2.15.3@sha256:6de28a10aa577754e6075e0471b4c9c700d62effc23ad62574f7302646210493
+          args: ["-c", "/nats/nats.conf"]
+          {{- include "willy.containerSecurity" . | nindent 10 }}
+          ports:
+            - name: client
+              containerPort: 4222
+            - name: websocket
+              containerPort: 8080
+            - name: monitor
+              containerPort: 8222
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: monitor
+            periodSeconds: 5
+          volumeMounts:
+            - name: conf
+              mountPath: /nats
+              readOnly: true
+            - name: data
+              mountPath: /data
+          resources:
+            {{- toYaml .Values.resources.nats | nindent 12 }}
+      volumes:
+        - name: conf
+          emptyDir: {}
+        - name: data
+          emptyDir: {}

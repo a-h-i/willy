@@ -1,0 +1,16 @@
+{{- if .Values.metrics.podMonitor.enabled }}
+{{- $ctx := dict "root" . "component" "api" -}}
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: {{ include "willy.fullname" . }}-api
+  labels:
+    {{- include "willy.labels" $ctx | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "willy.selectorLabels" $ctx | nindent 6 }}
+  podMetricsEndpoints:
+    - port: http
+      path: /metrics
+{{- end }}

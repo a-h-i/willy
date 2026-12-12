@@ -1,0 +1,36 @@
+{{- if .Values.storage.cors.enabled }}
+{{- $ctx := dict "root" . "component" "storage-cors" -}}
+# Replaces the bucket's CORS rules with one letting the origin's browsers upload.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "willy.fullname" . }}-storage-cors
+  labels:
+    {{- include "willy.labels" $ctx | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      labels:
+        {{- include "willy.podLabels" $ctx | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      {{- include "willy.podSecurity" (dict "uid" 1000) | nindent 6 }}
+      containers:
+        - name: storage-cors
+          image: {{ include "willy.image" (dict "root" . "name" "api") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["bun", "packages/api/src/cli/deploy-init.ts", "--s3-cors"]
+          {{- include "willy.containerSecurity" . | nindent 10 }}
+          env:
+            - name: WILLY_WEB_ORIGIN
+              value: {{ .Values.origin | quote }}
+            {{- include "willy.storageEnv" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.resources.jobs | nindent 12 }}
+{{- end }}

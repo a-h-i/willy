@@ -1,0 +1,10 @@
+apiVersion: v2
+name: willy
+description: willy's server side on Kubernetes - the API, the background worker, the dashboard and NATS.
+type: application
+version: 0.1.0
+appVersion: "latest"
+home: https://github.com/a-h-i/willy
+sources:
+  - https://github.com/a-h-i/willy
+kubeVersion: ">=1.29.0-0"

@@ -1,0 +1,112 @@
+# willy's chart. Secrets are referenced by the name of an existing Secret; values never hold one.
+# See docs/deploy.md, "Kubernetes".
+
+image:
+  # Images are <registry>/willy-api and <registry>/willy-web.
+  registry: ghcr.io/a-h-i
+  # Empty uses the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+# The one address users open, exactly as in the browser's address bar: https://willy.example.com.
+origin: ""
+
+logLevel: info
+
+oidc:
+  # Empty turns OIDC sign-in off.
+  issuer: ""
+  clientId: ""
+  clientSecret:
+    name: ""
+    key: client-secret
+  # The provider's name on the sign-in button.
+  name: SSO
+  allowedDomains: []
+  groupsClaim: groups
+  allowedGroups: []
+  # Link a sign-in to an existing user by email even when the provider does not mark the email verified.
+  trustEmail: false
+
+# false turns password sign-in off; needs oidc.issuer.
+passwordLogin: true
+
+storage:
+  # The bucket's endpoint as browsers reach it.
+  endpoint: ""
+  # The endpoint the API and the CORS Job call; empty uses endpoint.
+  internalEndpoint: ""
+  bucket: ""
+  region: ""
+  virtualHosted: false
+  credentials:
+    # Secret with keys access-key-id and secret-access-key.
+    name: ""
+  cors:
+    # A hook Job replaces the bucket's CORS rules with one letting the origin upload.
+    enabled: true
+
+postgres:
+  # cloudnativepg (the chart creates a CloudNativePG Cluster) or external.
+  mode: cloudnativepg
+  cloudnativepg:
+    instances: 1
+    imageName: ghcr.io/cloudnative-pg/postgresql:19-standard-trixie
+    # Where the CloudNativePG operator runs, for the network policy letting it reach Postgres.
+    operatorNamespace: cnpg-system
+    storage:
+      size: 10Gi
+      storageClass: ""
+    backup:
+      # Needs the Barman Cloud plugin next to the operator.
+      enabled: false
+      destinationPath: ""
+      endpointURL: ""
+      credentials:
+        # Secret with keys access-key-id and secret-access-key.
+        name: ""
+      retention: 30d
+      # Six fields, seconds first.
+      schedule: "0 0 3 * * *"
+  external:
+    secret:
+      name: ""
+      key: uri
+
+nats:
+  seeds:
+    # Secret with WILLY_NATS_OPERATOR_SEED, _SYSTEM_SEED, _ACCOUNT_SEED, _SIGNING_SEED and WILLY_NATS_ACCOUNT.
+    # Empty: a hook Job creates <release>-nats-seeds once and never changes it.
+    existingSecret: ""
+
+route:
+  # A Gateway API HTTPRoute for the origin's host.
+  enabled: false
+  parentRefs: []
+
+networkPolicy:
+  enabled: true
+  # NetworkPolicy peers allowed into the dashboard on 8080 (the gateway); empty allows any source.
+  ingressFrom: []
+  internetEgress:
+    # The API and the CORS Job may reach port 443 outside these ranges (object storage, the OIDC issuer).
+    enabled: true
+    exceptCIDRs:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - 100.64.0.0/10
+
+# Labels on every pod the chart makes, CloudNativePG's included, for the installer's own policies.
+podLabels: {}
+
+metrics:
+  podMonitor:
+    enabled: false
+
+resources:
+  api: {}
+  background: {}
+  web: {}
+  nats: {}
+  jobs: {}

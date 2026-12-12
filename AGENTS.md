@@ -12,7 +12,7 @@ connectors, tools), `worker` (the harness with willy's tools and config), `web` 
 | To work on or understand                                     | Read                                                       | Code                                                                               |
 | ------------------------------------------------------------ | ---------------------------------------------------------- | ---------------------------------------------------------------------------------- |
 | Install, run, first run                                      | [README](README.md)                                        | `scripts/dev.ts` (repo root)                                                       |
-| Container images, the self-hosting compose file              | [docs/deploy.md](docs/deploy.md)                           | `Dockerfile`, `deploy/` (repo root), `api/src/deploy/`                             |
+| Container images, the compose file, the Helm chart           | [docs/deploy.md](docs/deploy.md)                           | `Dockerfile`, `deploy/` (repo root), `api/src/deploy/`                             |
 | Env vars, accounts, storage, NATS, workers, Ollama, upgrades | [docs/operating.md](docs/operating.md)                     | `api/src/config.ts`, `worker/src/config.ts`                                        |
 | The engine: pipelines, versions, runs, triggers, the view    | [docs/pipeline.md](docs/pipeline.md#engine)                | `api/src/engine/`, `shared/src/engine/`                                            |
 | Node types and their settings                                | [docs/pipeline.md](docs/pipeline.md#engine)                | `shared/src/nodes/`, `api/src/engine/nodes/`, `api/src/pipelines/nodes/`           |
