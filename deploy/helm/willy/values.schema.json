@@ -14,16 +14,28 @@
         },
         "pullPolicy": {
           "type": "string",
-          "enum": ["Always", "IfNotPresent", "Never"]
+          "enum": [
+            "Always",
+            "IfNotPresent",
+            "Never"
+          ]
         }
-      }
+      },
+      "additionalProperties": false
     },
     "origin": {
       "type": "string"
     },
     "logLevel": {
       "type": "string",
-      "enum": ["trace", "debug", "info", "warn", "error", "fatal"]
+      "enum": [
+        "trace",
+        "debug",
+        "info",
+        "warn",
+        "error",
+        "fatal"
+      ]
     },
     "oidc": {
       "type": "object",
@@ -44,7 +56,8 @@
               "type": "string"
             }
           },
-          "required": []
+          "required": [],
+          "additionalProperties": false
         },
         "name": {
           "type": "string"
@@ -67,7 +80,8 @@
         "trustEmail": {
           "type": "boolean"
         }
-      }
+      },
+      "additionalProperties": false
     },
     "passwordLogin": {
       "type": "boolean"
@@ -97,7 +111,8 @@
             "name": {
               "type": "string"
             }
-          }
+          },
+          "additionalProperties": false
         },
         "cors": {
           "type": "object",
@@ -105,7 +120,8 @@
             "enabled": {
               "type": "boolean"
             }
-          }
+          },
+          "additionalProperties": false
         }
       }
     },
@@ -115,7 +131,10 @@
       "properties": {
         "mode": {
           "type": "string",
-          "enum": ["cloudnativepg", "external"]
+          "enum": [
+            "cloudnativepg",
+            "external"
+          ]
         },
         "cloudnativepg": {
           "type": "object",
@@ -139,7 +158,8 @@
                 "storageClass": {
                   "type": "string"
                 }
-              }
+              },
+              "additionalProperties": false
             },
             "backup": {
               "type": "object",
@@ -159,7 +179,8 @@
                     "name": {
                       "type": "string"
                     }
-                  }
+                  },
+                  "additionalProperties": false
                 },
                 "retention": {
                   "type": "string"
@@ -167,9 +188,11 @@
                 "schedule": {
                   "type": "string"
                 }
-              }
+              },
+              "additionalProperties": false
             }
-          }
+          },
+          "additionalProperties": false
         },
         "external": {
           "type": "object",
@@ -184,9 +207,11 @@
                   "type": "string"
                 }
               },
-              "required": []
+              "required": [],
+              "additionalProperties": false
             }
-          }
+          },
+          "additionalProperties": false
         }
       }
     },
@@ -199,9 +224,11 @@
             "existingSecret": {
               "type": "string"
             }
-          }
+          },
+          "additionalProperties": false
         }
-      }
+      },
+      "additionalProperties": false
     },
     "route": {
       "type": "object",
@@ -215,7 +242,8 @@
             "type": "object"
           }
         }
-      }
+      },
+      "additionalProperties": false
     },
     "networkPolicy": {
       "type": "object",
@@ -242,7 +270,8 @@
                 "type": "string"
               }
             }
-          }
+          },
+          "additionalProperties": false
         }
       }
     },
@@ -261,9 +290,11 @@
             "enabled": {
               "type": "boolean"
             }
-          }
+          },
+          "additionalProperties": false
         }
-      }
+      },
+      "additionalProperties": false
     },
     "resources": {
       "type": "object",

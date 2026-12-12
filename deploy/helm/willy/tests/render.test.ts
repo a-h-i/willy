@@ -167,6 +167,26 @@ describe("the chart refuses values that would run broken", () => {
       ["storage.region is required"],
     ],
   ];
+  const typos: [string, Values][] = [
+    ["storage.cors.enable", { storage: { ...(BASE.storage as Values), cors: { enable: false } } }],
+    ["nats.seeds.existingsecret", { nats: { seeds: { existingsecret: "x" } } }],
+    ["oidc.clientSecret.nme", { oidc: { clientSecret: { nme: "x" } } }],
+    [
+      "postgres.cloudnativepg.backup.enable",
+      { postgres: { cloudnativepg: { backup: { enable: true } } } },
+    ],
+    ["route.enable", { route: { enable: true } }],
+    ["image.tg", { image: { tg: "1.0.0" } }],
+  ];
+  for (const [key, values] of typos) {
+    test(`refuses the unknown key ${key}`, () => {
+      const r = render(values);
+      expect(r.ok).toBe(false);
+      expect(r.error).toContain("additional properties");
+      expect(r.error).toContain(key.split(".").pop() as string);
+    });
+  }
+
   for (const [what, values, message] of refusals) {
     test(`refuses ${what}`, () => {
       const r = render(values);
