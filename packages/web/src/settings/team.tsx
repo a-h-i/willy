@@ -1,6 +1,7 @@
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import {
   EMAIL_MAX,
+  NewUserPasswordOptionalSchema,
   NewUserSchema,
   ResetPasswordSchema,
   USER_NAME_MAX,
@@ -9,6 +10,7 @@ import {
 } from "@willy/shared";
 import { type SubmitEvent, useRef, useState } from "react";
 import { guarded, unwrap } from "../api";
+import { useAuth } from "../auth/use-auth";
 import { waitMessage } from "../auth/wait-message";
 import { useClient } from "../client-context";
 import { Button } from "../ui/button";
@@ -33,12 +35,16 @@ function AddUserForm({ onAdded }: { onAdded: () => Promise<unknown> }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const problems = useProblems(ADD_KEYS);
+  const { oidc, passwordLogin } = useAuth();
+  const provider = oidc?.name ?? "SSO";
 
   const submit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     return guarded(
       async () => {
-        const parsed = NewUserSchema.safeParse({ name, email, password });
+        const parsed = passwordLogin
+          ? NewUserSchema.safeParse({ name, email, password })
+          : NewUserPasswordOptionalSchema.safeParse({ name, email });
         if (!parsed.success) return problems.issues(parsed.error.issues);
         const res = await client.users.$post({ json: parsed.data });
         if (res.status === 409) {
@@ -74,18 +80,27 @@ function AddUserForm({ onAdded }: { onAdded: () => Promise<unknown> }) {
           onChange={(e) => setEmail(e.target.value)}
         />
       </Field>
-      <NewPasswordField
-        label="Initial password"
-        error={problems.fields.password}
-        value={password}
-        onChange={setPassword}
-      />
-      <p className="m-0 text-caption text-ink-muted">
-        Pass the password on yourself; willy sends no email.
-      </p>
+      {passwordLogin ? (
+        <>
+          <NewPasswordField
+            label="Initial password"
+            error={problems.fields.password}
+            value={password}
+            onChange={setPassword}
+          />
+          <p className="m-0 text-caption text-ink-muted">
+            Pass the password on yourself; willy sends no email.
+          </p>
+        </>
+      ) : (
+        <p className="m-0 text-caption text-ink-muted">
+          They sign in with {provider}. willy links their first sign-in to this email when{" "}
+          {provider} confirms the address, or the install trusts {provider}'s addresses.
+        </p>
+      )}
       <FormErrors lines={problems.lines} attempt={problems.attempt} />
       <FormActions>
-        <Button type="submit" variant="primary" disabled={!longEnough(password)}>
+        <Button type="submit" variant="primary" disabled={passwordLogin && !longEnough(password)}>
           Add user
         </Button>
         <DialogClose asChild>
@@ -146,7 +161,7 @@ function SetPasswordForm({ user, onDone }: { user: User; onDone: () => Promise<u
   );
 }
 
-/** The team: add a user, then disable, enable or reset the password of anyone but yourself. */
+/** The team: add a user, then disable, enable or (while password sign-in is on) reset the password of anyone but yourself. */
 export function TeamSection() {
   const client = useClient();
   const queryClient = useQueryClient();
@@ -156,6 +171,7 @@ export function TeamSection() {
   const [confirming, setConfirming] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
+  const { passwordLogin } = useAuth();
 
   const users = useInfiniteQuery({
     queryKey: USERS_KEY,
@@ -256,14 +272,16 @@ export function TeamSection() {
                     >
                       {u.disabledAt ? "Enable" : "Disable"}
                     </Button>
-                    <Button
-                      size="sm"
-                      data-control={`reset:${u.id}`}
-                      aria-label={`Set password ${u.name}`}
-                      onClick={() => setResetting(u.id)}
-                    >
-                      Set password
-                    </Button>
+                    {passwordLogin && (
+                      <Button
+                        size="sm"
+                        data-control={`reset:${u.id}`}
+                        aria-label={`Set password ${u.name}`}
+                        onClick={() => setResetting(u.id)}
+                      >
+                        Set password
+                      </Button>
+                    )}
                   </>
                 )
               }

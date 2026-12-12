@@ -129,7 +129,14 @@ function providers(
   return (
     <QueryClientProvider client={queryClient}>
       <ClientProvider client={fake as ApiClient}>
-        <AuthProvider user={TEST_USER} attachments signOut={async () => {}} locked={false}>
+        <AuthProvider
+          user={TEST_USER}
+          attachments
+          oidc={null}
+          passwordLogin
+          signOut={async () => {}}
+          locked={false}
+        >
           <StatusChangeProvider>{children}</StatusChangeProvider>
         </AuthProvider>
       </ClientProvider>

@@ -140,6 +140,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
     <AuthProvider
       user={sameUser ?? held}
       attachments={data.attachments}
+      oidc={data.oidc}
+      passwordLogin={data.passwordLogin}
       signOut={signOut}
       locked={locked}
     >

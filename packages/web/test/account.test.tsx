@@ -2,6 +2,7 @@ import { describe, expect, mock, test } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { AuthStatus } from "@willy/shared";
 import { AuthGate } from "../src/auth/auth-gate";
 import { AccountSection } from "../src/settings/account";
 import { TeamSection } from "../src/settings/team";
@@ -20,7 +21,10 @@ const member = (over: Record<string, unknown> = {}) => ({
 });
 const me = member({ id: TEST_USER.id, name: TEST_USER.name, email: TEST_USER.email, you: true });
 
-function fakeTeam(pages: { items: unknown[]; nextCursor: string | null }[]) {
+function fakeTeam(
+  pages: { items: unknown[]; nextCursor: string | null }[],
+  status: Partial<AuthStatus> = {},
+) {
   const list = mock(async (arg: { query: { cursor?: string } }) =>
     reply(200, pages[arg.query.cursor ? Number(arg.query.cursor) : 0]),
   );
@@ -45,7 +49,10 @@ function fakeTeam(pages: { items: unknown[]; nextCursor: string | null }[]) {
     },
     account: { "mcp-tokens": { $get: async () => reply(200, []) } },
     auth: {
-      status: { $get: async () => reply(200, authStatus(state.signedIn ? {} : { user: null })) },
+      status: {
+        $get: async () =>
+          reply(200, authStatus(state.signedIn ? status : { ...status, user: null })),
+      },
       logout: { $post: logout },
       password: { $put: put },
       login: { $post: async () => reply(200, TEST_USER) },
@@ -501,5 +508,45 @@ describe("team", () => {
       expect(screen.queryByRole("button", { name: "Load more" })?.textContent).toBeUndefined(),
     );
     expect(document.activeElement).toBe(screen.getByRole("list", { name: "Team" }));
+  });
+});
+
+describe("with password sign-in off", () => {
+  const OIDC_ONLY = { oidc: { name: "Acme ID" }, passwordLogin: false };
+
+  test("Add user asks for no password and posts the name and email", async () => {
+    const fake = fakeTeam([{ items: [me], nextCursor: null }], OIDC_ONLY);
+    renderScreen(fake);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Add user" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Add user" }));
+    expect(dialog.queryByLabelText("Initial password")).toBeNull();
+    expect(
+      dialog.getByText(
+        "They sign in with Acme ID. willy links their first sign-in to this email when Acme ID confirms the address, or the install trusts Acme ID's addresses.",
+      ),
+    ).toBeTruthy();
+
+    await user.type(dialog.getByLabelText("Email"), "happy@loman.example");
+    await user.click(dialog.getByRole("button", { name: "Add user" }));
+    const name = await dialog.findByLabelText("Name");
+    await waitFor(() => expect(name.getAttribute("aria-invalid")).toBe("true"));
+    expect(fake.users.$post).not.toHaveBeenCalled();
+
+    await user.type(name, "Happy Loman");
+    await user.click(dialog.getByRole("button", { name: "Add user" }));
+    await waitFor(() => expect(fake.users.$post).toHaveBeenCalledTimes(1));
+    expect(fake.users.$post).toHaveBeenCalledWith({
+      json: { name: "Happy Loman", email: "happy@loman.example" },
+    });
+  });
+
+  test("no one is offered a password to set or change", async () => {
+    const fake = fakeTeam([{ items: [me, member()], nextCursor: null }], OIDC_ONLY);
+    renderScreen(fake);
+    const theirs = await rowOf("Biff Loman");
+    expect(theirs.getByRole("button", { name: "Disable Biff Loman" })).toBeTruthy();
+    expect(theirs.queryByRole("button", { name: "Set password Biff Loman" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Change password" })).toBeNull();
   });
 });

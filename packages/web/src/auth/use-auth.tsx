@@ -6,6 +6,8 @@ export const AUTH_KEY = ["auth"] as const;
 interface Session {
   user: Me;
   attachments: boolean;
+  oidc: { name: string } | null;
+  passwordLogin: boolean;
 }
 
 const SessionContext = createContext<Session | null>(null);
@@ -15,11 +17,16 @@ const SignOutContext = createContext<(() => Promise<void>) | null>(null);
 export function AuthProvider({
   user,
   attachments,
+  oidc,
+  passwordLogin,
   signOut,
   locked,
   children,
 }: Session & { signOut: () => Promise<void>; locked: boolean; children: ReactNode }) {
-  const session = useMemo(() => ({ user, attachments }), [user, attachments]);
+  const session = useMemo(
+    () => ({ user, attachments, oidc, passwordLogin }),
+    [user, attachments, oidc, passwordLogin],
+  );
   return (
     <SessionContext value={session}>
       <SignOutContext value={signOut}>

@@ -158,7 +158,14 @@ function renderLeads(
   const rendered = render(
     <QueryClientProvider client={queryClient}>
       <ClientProvider client={fake as ApiClient}>
-        <AuthProvider user={user} attachments signOut={async () => {}} locked={locked}>
+        <AuthProvider
+          user={user}
+          attachments
+          oidc={null}
+          passwordLogin
+          signOut={async () => {}}
+          locked={locked}
+        >
           <StatusChangeProvider>
             <RouterProvider router={router} />
           </StatusChangeProvider>
