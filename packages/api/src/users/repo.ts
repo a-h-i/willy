@@ -1,4 +1,4 @@
-import type { NewUser, User, UserPage } from "@willy/shared";
+import type { NewUserPasswordOptional, User, UserPage } from "@willy/shared";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { defaultPasswords, type PasswordCost, type PasswordWork } from "../auth/passwords";
@@ -120,16 +120,17 @@ export async function listUsers(
   return { items: items.map((r) => toUser(r, actorId)), nextCursor };
 }
 
-/** Adds a user created by the actor. */
+/** Adds a user created by the actor; one without a password signs in only with OIDC. */
 export async function addUser(
   db: Db,
   actorId: string,
-  input: NewUser,
+  input: NewUserPasswordOptional,
   now: Date,
   cost?: PasswordCost,
   passwords: PasswordWork = defaultPasswords,
 ): Promise<User> {
-  const passwordHash = await passwords.hashPassword(input.password, cost);
+  const passwordHash =
+    input.password === undefined ? null : await passwords.hashPassword(input.password, cost);
   return asActor(db, actorId, async (tx) => {
     const [row] = await tx
       .insert(users)

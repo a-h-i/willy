@@ -176,7 +176,7 @@ export function createApp({
         passwordLogin,
       }),
     )
-    .route("/", userRoutes(db, now, { passwordCost, passwords, throttle, secure }))
+    .route("/", userRoutes(db, now, { passwordCost, passwords, throttle, secure, passwordLogin }))
     .route("/", workerRoutes(db, now))
     .route("/", queueRoutes(db, now))
     .route("/", robotsRoutes(db, now))

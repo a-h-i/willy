@@ -71,6 +71,12 @@ export const NewUserSchema = z.strictObject({
 });
 export type NewUser = z.infer<typeof NewUserSchema>;
 
+/** A new user while password sign-in is off: they sign in with OIDC, so the password may be left out. */
+export const NewUserPasswordOptionalSchema = NewUserSchema.extend({
+  password: PasswordSchema.optional(),
+});
+export type NewUserPasswordOptional = z.infer<typeof NewUserPasswordOptionalSchema>;
+
 export const ChangePasswordSchema = z.strictObject({
   current: z.string().min(1).max(PASSWORD_MAX).check(noNul),
   next: PasswordSchema,
