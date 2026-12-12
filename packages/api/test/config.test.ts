@@ -55,10 +55,11 @@ describe("oidc", () => {
     WILLY_OIDC_CLIENT_SECRET: "client-secret",
   };
 
-  test("is off without an issuer, and password sign-in is on by default", () => {
+  test("is off without an issuer, and password sign-in is on by default and with 1", () => {
     const config = loadConfig({});
     expect(config.oidc).toBeNull();
     expect(config.passwordLogin).toBe(true);
+    expect(loadConfig({ WILLY_PASSWORD_LOGIN: "1" }).passwordLogin).toBe(true);
   });
 
   test("with an issuer takes the defaults for the rest", () => {
@@ -101,6 +102,8 @@ describe("oidc", () => {
       [{ ...env, WILLY_OIDC_CLIENT_SECRET: "" }, "WILLY_OIDC_CLIENT_SECRET"],
       [{ ...env, WILLY_OIDC_ISSUER: "login.example" }, "WILLY_OIDC_ISSUER"],
       [{ ...env, WILLY_OIDC_ISSUER: "http://login.example/tenant" }, "WILLY_OIDC_ISSUER"],
+      [{ ...env, WILLY_PASSWORD_LOGIN: "false" }, "WILLY_PASSWORD_LOGIN"],
+      [{ ...env, WILLY_PASSWORD_LOGIN: "off" }, "WILLY_PASSWORD_LOGIN"],
     ];
     for (const [given, named] of cases) expect(() => loadConfig(given)).toThrow(named);
   });

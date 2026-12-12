@@ -63,7 +63,7 @@ The worker reads these environment variables. Run it from the same version as th
   - `WILLY_OIDC_ALLOWED_DOMAINS`: comma-separated email domains allowed to sign in; empty allows all.
   - `WILLY_OIDC_GROUPS_CLAIM` (default `groups`) and `WILLY_OIDC_ALLOWED_GROUPS`: comma-separated groups, one of which the ID token's groups claim must hold; empty skips the check.
   - `WILLY_OIDC_TRUST_EMAIL`: `1` links a sign-in to an existing account by email even when the provider does not mark the email verified.
-- `WILLY_PASSWORD_LOGIN`: `0` turns password sign-in and the setup link off; default on. The API refuses to start with `0` and no `WILLY_OIDC_ISSUER`.
+- `WILLY_PASSWORD_LOGIN` (default `1`): `0` turns password sign-in and the setup link off. The API refuses to start with any other value, or with `0` and no `WILLY_OIDC_ISSUER`.
 
 ### Who can reach what
 

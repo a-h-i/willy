@@ -62,7 +62,11 @@ const list = (value: string | undefined): string[] =>
 
 /** OIDC, or null without an issuer, and whether password sign-in is on; throws on a setting that cannot work. */
 function signInConfig(env: Env): { oidc: OidcConfig | null; passwordLogin: boolean } {
-  const passwordLogin = env.WILLY_PASSWORD_LOGIN !== "0";
+  const passwordSetting = env.WILLY_PASSWORD_LOGIN || "1";
+  if (passwordSetting !== "0" && passwordSetting !== "1") {
+    throw new Error(`WILLY_PASSWORD_LOGIN must be 0 or 1: ${passwordSetting}`);
+  }
+  const passwordLogin = passwordSetting === "1";
   const issuer = env.WILLY_OIDC_ISSUER;
   if (!issuer) {
     if (!passwordLogin) throw new Error("WILLY_PASSWORD_LOGIN=0 needs WILLY_OIDC_ISSUER");
