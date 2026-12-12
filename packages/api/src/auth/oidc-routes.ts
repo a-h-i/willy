@@ -1,11 +1,12 @@
 import { createRoute } from "@hono/zod-openapi";
+import type { SignInError } from "@willy/shared";
 import type { Context } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
 import type { Db } from "../db/client";
 import { type AppEnv, ErrorSchema, newRouter } from "../http";
 import { setSessionCookie } from "./middleware";
 import type { AppOidc } from "./oidc";
-import { type OidcRefusal, signInWithOidc } from "./oidc-users";
+import { signInWithOidc } from "./oidc-users";
 
 /** How long a started sign-in waits for the provider's callback. */
 const FLOW_SECONDS = 600;
@@ -58,7 +59,7 @@ export function oidcRoutes(
   { oidc, secure, webOrigin }: { oidc: AppOidc | null; secure: boolean; webOrigin: string },
 ) {
   const issuerHost = oidc ? new URL(oidc.rules.issuer).host : "";
-  const refuse = (c: Context<AppEnv>, code: OidcRefusal | "failed") =>
+  const refuse = (c: Context<AppEnv>, code: SignInError) =>
     c.redirect(`${webOrigin}/sign-in?error=${code}`, 302);
 
   return newRouter<AppEnv>()

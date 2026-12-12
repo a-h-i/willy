@@ -31,6 +31,16 @@ export const MeSchema = z.object({
 });
 export type Me = z.infer<typeof MeSchema>;
 
+/** Why an OIDC sign-in came back to the sign-in page, as its `?error=` says. */
+export const SIGN_IN_ERRORS = [
+  "not_allowed",
+  "email_taken",
+  "disabled",
+  "no_email",
+  "failed",
+] as const;
+export type SignInError = (typeof SIGN_IN_ERRORS)[number];
+
 export const AuthStatusSchema = z.object({
   setupRequired: z.boolean(),
   attachments: z.boolean(),

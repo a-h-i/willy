@@ -117,6 +117,8 @@ willy signs people in with any OpenID Connect provider through the authorization
 - A disabled user is refused (`disabled`).
 - With `WILLY_PASSWORD_LOGIN=0`, Add user needs no password: the person's first OIDC sign-in links to that account by email, under the rules above.
 - A refused sign-in returns to `/sign-in?error=<code>`: `not_allowed`, `email_taken`, `disabled`, `no_email`, or `failed` for anything else (the provider refused, the sign-in took longer than ten minutes, or the provider could not be reached).
+- The sign-in page shows "Sign in with `WILLY_OIDC_NAME`", and the password form below it while password sign-in is on. A refused sign-in shows a sentence for its code there.
+- With both on, an install without users starts with Set up, the password path; to make the first user with OIDC, turn password sign-in off.
 - Logs name the provider's host and the refusal code, never an email or subject.
 
 ## Exporting companies
