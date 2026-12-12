@@ -89,13 +89,15 @@ networkPolicy:
   # NetworkPolicy peers allowed into the dashboard on 8080 (the gateway); empty allows any source.
   ingressFrom: []
   internetEgress:
-    # The API and the CORS Job may reach port 443 outside these ranges (object storage, the OIDC issuer).
+    # The API and the CORS Job may reach port 443, over IPv4 and IPv6, outside these ranges (object storage, the OIDC issuer).
     enabled: true
     exceptCIDRs:
       - 10.0.0.0/8
       - 172.16.0.0/12
       - 192.168.0.0/16
       - 100.64.0.0/10
+      - fc00::/7
+      - fe80::/10
 
 # Labels on every pod the chart makes, CloudNativePG's included, for the installer's own policies.
 podLabels: {}

@@ -181,7 +181,7 @@ With `networkPolicy.enabled` (the default), each pod the chart makes gets a stan
 | Postgres (CloudNativePG) | the API and background worker, the operator, its own instances   | not restricted                                     |
 
 - `networkPolicy.ingressFrom` holds NetworkPolicy peers, usually your gateway's namespace and pods. Empty lets any source reach the dashboard.
-- "The internet on 443" reaches the bucket and the OIDC issuer: any address outside `networkPolicy.internetEgress.exceptCIDRs` (default the private ranges). Add your cluster's pod and service ranges when they differ. A store on another port, or inside the cluster, needs a policy of your own.
+- "The internet on 443" reaches the bucket and the OIDC issuer: any IPv4 or IPv6 address outside `networkPolicy.internetEgress.exceptCIDRs` (default the private and link-local ranges of both families). Add your cluster's pod and service ranges when they differ. A store on another port, or inside the cluster, needs a policy of your own.
 - `networkPolicy.internetEgress.enabled: false` drops the internet rule; then add your own egress policies (FQDN policies of your CNI, for example) for the pods labelled with `podLabels`. `podLabels` reach every pod the chart makes, the hook Jobs' and CloudNativePG's included.
 - Postgres pods' egress is yours to restrict: they reach the Kubernetes API and, with backups, the backup bucket.
 - The NATS seeds Job is outside the chart's policies: it calls the Kubernetes API.

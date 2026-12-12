@@ -297,6 +297,21 @@ describe("network policies", () => {
     expect(policies(docs).filter(selects)).toEqual([]);
   });
 
+  test("the internet rule covers IPv4 and IPv6, each with its own family's exceptions", () => {
+    const docs = ok({
+      networkPolicy: { internetEgress: { exceptCIDRs: ["10.0.0.0/8", "fd00::/8"] } },
+    });
+    const api = docs.find((d) => d.kind === "NetworkPolicy" && d.metadata.name === "willy-api");
+    const blocks = (((api as Doc).spec as Policy).egress ?? [])
+      .flatMap((r) => r.to ?? [])
+      .map((t) => t.ipBlock)
+      .filter((b) => b !== undefined);
+    expect(blocks).toEqual([
+      { cidr: "0.0.0.0/0", except: ["10.0.0.0/8"] },
+      { cidr: "::/0", except: ["fd00::/8"] },
+    ]);
+  });
+
   test("the internet rule goes when internetEgress is off", () => {
     const has443 = (docs: Doc[]) =>
       policies(docs).some((p) =>
