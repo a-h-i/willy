@@ -290,6 +290,8 @@ export function renderLead(
         <AuthProvider
           user={TEST_USER}
           attachments={attachments}
+          oidc={null}
+          passwordLogin
           signOut={async () => {}}
           locked={false}
         >

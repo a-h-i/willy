@@ -1,6 +1,7 @@
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import {
   EMAIL_MAX,
+  NewUserPasswordOptionalSchema,
   NewUserSchema,
   ResetPasswordSchema,
   USER_NAME_MAX,
@@ -9,13 +10,14 @@ import {
 } from "@willy/shared";
 import { type SubmitEvent, useRef, useState } from "react";
 import { guarded, unwrap } from "../api";
+import { useAuth } from "../auth/use-auth";
 import { waitMessage } from "../auth/wait-message";
 import { useClient } from "../client-context";
 import { Button } from "../ui/button";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 import { Dialog, DialogClose } from "../ui/dialog";
 import { Field, Form, FormActions, FormErrors, TextInput } from "../ui/field";
-import { useProblems } from "../ui/form-problems";
+import { type FormIssue, useProblems } from "../ui/form-problems";
 import { RowCard } from "../ui/row-card";
 import { ListWell, Section } from "../ui/section";
 import { AccountHint, longEnough, NewPasswordField } from "./password-field";
@@ -23,6 +25,18 @@ import { AccountHint, longEnough, NewPasswordField } from "./password-field";
 const USERS_KEY = ["users"] as const;
 const ADD_KEYS = ["name", "email", "password"] as const;
 const RESET_KEYS = ["password"] as const;
+
+const FIELD_SENTENCES: Record<string, string> = {
+  name: "Enter a name.",
+  email: "Enter a valid email address.",
+};
+
+/** Issues with plain sentences for the name and email fields. */
+const plain = (issues: FormIssue[]) =>
+  issues.map((issue) => ({
+    ...issue,
+    message: FIELD_SENTENCES[String(issue.path[0])] ?? issue.message,
+  }));
 
 const CHIP =
   "inline-flex h-6 items-center rounded-pill px-3 text-caption text-ink-muted ring-1 ring-inset ring-line-strong";
@@ -33,13 +47,17 @@ function AddUserForm({ onAdded }: { onAdded: () => Promise<unknown> }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const problems = useProblems(ADD_KEYS);
+  const { oidc, passwordLogin } = useAuth();
+  const provider = oidc?.name ?? "SSO";
 
   const submit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     return guarded(
       async () => {
-        const parsed = NewUserSchema.safeParse({ name, email, password });
-        if (!parsed.success) return problems.issues(parsed.error.issues);
+        const parsed = passwordLogin
+          ? NewUserSchema.safeParse({ name, email, password })
+          : NewUserPasswordOptionalSchema.safeParse({ name, email });
+        if (!parsed.success) return problems.issues(plain(parsed.error.issues));
         const res = await client.users.$post({ json: parsed.data });
         if (res.status === 409) {
           return problems.fieldError("email", "That email already has an account.");
@@ -74,18 +92,27 @@ function AddUserForm({ onAdded }: { onAdded: () => Promise<unknown> }) {
           onChange={(e) => setEmail(e.target.value)}
         />
       </Field>
-      <NewPasswordField
-        label="Initial password"
-        error={problems.fields.password}
-        value={password}
-        onChange={setPassword}
-      />
-      <p className="m-0 text-caption text-ink-muted">
-        Pass the password on yourself; willy sends no email.
-      </p>
+      {passwordLogin ? (
+        <>
+          <NewPasswordField
+            label="Initial password"
+            error={problems.fields.password}
+            value={password}
+            onChange={setPassword}
+          />
+          <p className="m-0 text-caption text-ink-muted">
+            Pass the password on yourself; willy sends no email.
+          </p>
+        </>
+      ) : (
+        <p className="m-0 text-caption text-ink-muted">
+          They sign in with {provider}. willy links their first sign-in to this email when{" "}
+          {provider} confirms the address, or the install trusts {provider}'s addresses.
+        </p>
+      )}
       <FormErrors lines={problems.lines} attempt={problems.attempt} />
       <FormActions>
-        <Button type="submit" variant="primary" disabled={!longEnough(password)}>
+        <Button type="submit" variant="primary" disabled={passwordLogin && !longEnough(password)}>
           Add user
         </Button>
         <DialogClose asChild>
@@ -106,7 +133,7 @@ function SetPasswordForm({ user, onDone }: { user: User; onDone: () => Promise<u
     return guarded(
       async () => {
         const parsed = ResetPasswordSchema.safeParse({ password });
-        if (!parsed.success) return problems.issues(parsed.error.issues);
+        if (!parsed.success) return problems.issues(plain(parsed.error.issues));
         const res = await client.users[":id"].password.$put({
           param: { id: user.id },
           json: parsed.data,
@@ -146,7 +173,7 @@ function SetPasswordForm({ user, onDone }: { user: User; onDone: () => Promise<u
   );
 }
 
-/** The team: add a user, then disable, enable or reset the password of anyone but yourself. */
+/** The team: add a user, then disable, enable or (while password sign-in is on) reset the password of anyone but yourself. */
 export function TeamSection() {
   const client = useClient();
   const queryClient = useQueryClient();
@@ -156,6 +183,7 @@ export function TeamSection() {
   const [confirming, setConfirming] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
+  const { passwordLogin } = useAuth();
 
   const users = useInfiniteQuery({
     queryKey: USERS_KEY,
@@ -256,14 +284,16 @@ export function TeamSection() {
                     >
                       {u.disabledAt ? "Enable" : "Disable"}
                     </Button>
-                    <Button
-                      size="sm"
-                      data-control={`reset:${u.id}`}
-                      aria-label={`Set password ${u.name}`}
-                      onClick={() => setResetting(u.id)}
-                    >
-                      Set password
-                    </Button>
+                    {passwordLogin && (
+                      <Button
+                        size="sm"
+                        data-control={`reset:${u.id}`}
+                        aria-label={`Set password ${u.name}`}
+                        onClick={() => setResetting(u.id)}
+                      >
+                        Set password
+                      </Button>
+                    )}
                   </>
                 )
               }

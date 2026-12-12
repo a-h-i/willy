@@ -4,6 +4,7 @@ import {
   createRouter,
   Link,
   lazyRouteComponent,
+  Navigate,
   Outlet,
   redirect,
   useRouterState,
@@ -135,6 +136,11 @@ const insightsRoute = createRoute({
   validateSearch: parseInsightsSearch,
   component: lazyRouteComponent(() => import("./routes/insights"), "InsightsScreen"),
 });
+const signInRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/sign-in",
+  component: () => <Navigate to="/" replace />,
+});
 const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/settings",
@@ -161,6 +167,7 @@ export const routeTree = rootRoute.addChildren([
   systemRoute,
   insightsRoute,
   settingsRoute,
+  signInRoute,
 ]);
 
 export const router = createRouter({ routeTree });

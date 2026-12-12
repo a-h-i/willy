@@ -88,7 +88,7 @@ Every 30 seconds one API instance (the others skip while it holds the lock) retu
 ## Accounts
 
 - Everyone with an account has equal rights.
-- In Settings, Account and team, any user can add a teammate (name, email and an initial password, passed on outside willy; the password is optional when password sign-in is off), disable or re-enable a teammate and set a new password for one.
+- In Settings, Account and team, any user can add a teammate (name, email and an initial password, passed on outside willy), disable or re-enable a teammate and set a new password for one. With password sign-in off, Add user asks for no password, and neither Set password nor Change password is offered.
 - Nobody can disable or reset themselves there, and accounts are never deleted.
 - Disabling or resetting ends that person's sessions at once. Changing your own password ends your other sessions.
 - Sessions last 30 days and are renewed while in use.
@@ -117,6 +117,8 @@ willy signs people in with any OpenID Connect provider through the authorization
 - A disabled user is refused (`disabled`).
 - With `WILLY_PASSWORD_LOGIN=0`, Add user needs no password: the person's first OIDC sign-in links to that account by email, under the rules above.
 - A refused sign-in returns to `/sign-in?error=<code>`: `not_allowed`, `email_taken`, `disabled`, `no_email`, or `failed` for anything else (the provider refused, the sign-in took longer than ten minutes, or the provider could not be reached).
+- The sign-in page shows "Sign in with `WILLY_OIDC_NAME`", and the password form below it while password sign-in is on. A refused sign-in shows a sentence for its code there.
+- With both on, an install without users starts with Set up, the password path; to make the first user with OIDC, turn password sign-in off.
 - Logs name the provider's host and the refusal code, never an email or subject.
 
 ## Exporting companies

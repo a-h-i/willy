@@ -70,9 +70,9 @@ function ChangePasswordForm({ email, onChanged }: { email: string; onChanged: ()
   );
 }
 
-/** The signed-in user's name and email, their password dialog, Sign out and their MCP tokens. */
+/** The signed-in user's name and email, their password dialog while password sign-in is on, Sign out and their MCP tokens. */
 export function AccountSection() {
-  const { user } = useAuth();
+  const { user, passwordLogin } = useAuth();
   const signOut = useSignOut();
   const [changing, setChanging] = useState(false);
   const [notice, setNotice] = useState("");
@@ -86,20 +86,22 @@ export function AccountSection() {
           <span className="text-caption text-ink-muted">{user.email}</span>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <Dialog
-            title="Change password"
-            open={changing}
-            onOpenChange={setChanging}
-            trigger={<Button>Change password</Button>}
-          >
-            <ChangePasswordForm
-              email={user.email}
-              onChanged={() => {
-                setChanging(false);
-                setNotice("Password changed. Your other sessions were signed out.");
-              }}
-            />
-          </Dialog>
+          {passwordLogin && (
+            <Dialog
+              title="Change password"
+              open={changing}
+              onOpenChange={setChanging}
+              trigger={<Button>Change password</Button>}
+            >
+              <ChangePasswordForm
+                email={user.email}
+                onChanged={() => {
+                  setChanging(false);
+                  setNotice("Password changed. Your other sessions were signed out.");
+                }}
+              />
+            </Dialog>
+          )}
           <Button
             onClick={() => {
               setError("");

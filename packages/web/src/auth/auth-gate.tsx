@@ -7,6 +7,7 @@ import { Button } from "../ui/button";
 import { SetUp } from "./set-up";
 import { readSetupCode, stripSetupCode } from "./setup-link";
 import { SignIn } from "./sign-in";
+import { readSignInError, stripSignInError } from "./sign-in-error";
 import { AUTH_KEY, AuthProvider } from "./use-auth";
 
 function Blank({ children }: { children?: ReactNode }) {
@@ -29,9 +30,11 @@ export function AuthGate({ children }: { children: ReactNode }) {
   });
   const [held, setHeld] = useState<Me | null>(null);
   const [linkedCode] = useState(readSetupCode);
+  const [oidcError, setOidcError] = useState(readSignInError);
   const focusBefore = useRef<Element | null>(null);
 
   useEffect(stripSetupCode, []);
+  useEffect(stripSignInError, []);
 
   const data = status.data;
   const user = data?.user ?? null;
@@ -83,6 +86,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   }, [locked]);
 
   const signedIn = (me: Me) => {
+    setOidcError(null);
     queryClient.setQueryData(AUTH_KEY, {
       setupRequired: false,
       attachments: data?.attachments ?? false,
@@ -122,13 +126,23 @@ export function AuthGate({ children }: { children: ReactNode }) {
   }
   if (data.setupRequired)
     return <SetUp linkedCode={linkedCode} onCreated={signedIn} onTaken={() => void reask()} />;
-  if (!held) return <SignIn onSignedIn={signedIn} />;
+  if (!held)
+    return (
+      <SignIn
+        oidc={data.oidc}
+        passwordLogin={data.passwordLogin}
+        oidcError={oidcError}
+        onSignedIn={signedIn}
+      />
+    );
   if (switching) return <Blank />;
 
   return (
     <AuthProvider
       user={sameUser ?? held}
       attachments={data.attachments}
+      oidc={data.oidc}
+      passwordLogin={data.passwordLogin}
       signOut={signOut}
       locked={locked}
     >
@@ -140,7 +154,12 @@ export function AuthGate({ children }: { children: ReactNode }) {
           data-session-layer
           className="fixed inset-0 z-50 overflow-auto overscroll-contain bg-surface"
         >
-          <SignIn email={held.email} onSignedIn={signedIn} />
+          <SignIn
+            email={held.email}
+            oidc={data.oidc}
+            passwordLogin={data.passwordLogin}
+            onSignedIn={signedIn}
+          />
         </div>
       )}
     </AuthProvider>

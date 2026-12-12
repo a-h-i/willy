@@ -1,4 +1,4 @@
-import { EmailSchema, USER_NAME_MAX, UserNameSchema } from "@willy/shared";
+import { EmailSchema, type SignInError, USER_NAME_MAX, UserNameSchema } from "@willy/shared";
 import { and, eq, sql } from "drizzle-orm";
 import type { OidcConfig } from "../config";
 import type { Db } from "../db/client";
@@ -8,7 +8,7 @@ import type { OidcClaims } from "./oidc";
 import { adoptMovesBeforeAccounts, USERS_LOCK_KEY } from "./routes";
 import { createSession } from "./sessions";
 
-export type OidcRefusal = "not_allowed" | "email_taken" | "disabled" | "no_email";
+export type OidcRefusal = Exclude<SignInError, "failed">;
 
 export type OidcSignIn = { userId: string; token: string } | { refused: OidcRefusal };
 

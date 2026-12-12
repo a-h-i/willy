@@ -130,7 +130,14 @@ function providers(fake: object, children: ReactNode) {
   return (
     <QueryClientProvider client={queryClient}>
       <ClientProvider client={fake as ApiClient}>
-        <AuthProvider user={TEST_USER} attachments signOut={async () => {}} locked={false}>
+        <AuthProvider
+          user={TEST_USER}
+          attachments
+          oidc={null}
+          passwordLogin
+          signOut={async () => {}}
+          locked={false}
+        >
           <LiveContext.Provider value={live}>
             <StatusChangeProvider>{children}</StatusChangeProvider>
           </LiveContext.Provider>

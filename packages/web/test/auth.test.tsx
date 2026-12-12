@@ -191,6 +191,7 @@ describe("sign in", () => {
     expect(
       screen.getByText("Forgot your password? A teammate can set a new one in Settings."),
     ).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /^Sign in with/ })).toBeNull();
   });
 
   test("a wrong password shows the one error line with role alert", async () => {
@@ -246,6 +247,115 @@ describe("sign in", () => {
     const tile = within(rail).getByRole("link", { name: "Signed in as Linda Loman" });
     expect(tile.textContent).toBe("LL");
     expect(tile.getAttribute("href")).toBe("/settings?section=account");
+  });
+});
+
+describe("sign in with OIDC", () => {
+  const ACME = { name: "Acme ID" };
+
+  test("with password sign-in on, the page offers the provider's link and the form", async () => {
+    emptyBar();
+    renderGate(fakeAuth(authStatus({ user: null, oidc: ACME })));
+    const link = await screen.findByRole("link", { name: "Sign in with Acme ID" });
+    expect(link.getAttribute("href")).toEndWith("/auth/oidc/start");
+    expect(screen.getByLabelText("Email")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeTruthy();
+  });
+
+  test("with password sign-in off, the page offers the link only", async () => {
+    emptyBar();
+    renderGate(fakeAuth(authStatus({ user: null, oidc: ACME, passwordLogin: false })));
+    const link = await screen.findByRole("link", { name: "Sign in with Acme ID" });
+    expect(screen.queryByLabelText("Email")).toBeNull();
+    expect(screen.queryByLabelText("Password")).toBeNull();
+    expect(screen.queryByText(/Forgot your password/)).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(link));
+  });
+
+  test.each([
+    [
+      "not_allowed",
+      "Acme ID signed you in, but this willy doesn't let that account in. Ask whoever runs willy which accounts it allows.",
+    ],
+    [
+      "email_taken",
+      "Your email already belongs to another willy account, and willy can't link your Acme ID sign-in to it. Ask whoever runs willy.",
+    ],
+    ["disabled", "Your willy account is disabled. A teammate can enable it in Settings."],
+    [
+      "no_email",
+      "Acme ID didn't send a usable email address, and willy needs one. Ask whoever runs Acme ID.",
+    ],
+    ["failed", "Signing in with Acme ID didn't finish. Try again."],
+    ["unheard_of", "Signing in with Acme ID didn't finish. Try again."],
+  ])("a refusal with error=%s shows its sentence", async (code, sentence) => {
+    window.history.replaceState({}, "", `/sign-in?error=${code}`);
+    renderGate(fakeAuth(authStatus({ user: null, oidc: ACME })));
+    expect((await screen.findByRole("alert")).textContent).toBe(sentence);
+  });
+
+  test("the error leaves the address once read, and shows without the password form", async () => {
+    window.history.replaceState({}, "", "/sign-in?error=disabled");
+    renderGate(fakeAuth(authStatus({ user: null, oidc: ACME, passwordLogin: false })));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Your willy account is disabled. A teammate can enable it in Settings.",
+    );
+    expect(window.location.pathname).toBe("/sign-in");
+    expect(window.location.search).toBe("");
+    emptyBar();
+  });
+
+  test("an error on any other address is not read", async () => {
+    window.history.replaceState({}, "", "/?error=disabled");
+    renderGate(fakeAuth(authStatus({ user: null, oidc: ACME })));
+    await screen.findByRole("link", { name: "Sign in with Acme ID" });
+    expect(screen.queryByRole("alert")).toBeNull();
+    emptyBar();
+  });
+
+  test("a session that ends with password sign-in off brings back the link, not the form", async () => {
+    emptyBar();
+    const fake = fakeAuth(authStatus({ oidc: ACME, passwordLogin: false }));
+    renderGate(fake);
+    await screen.findByLabelText("Note");
+    fake.state.status = authStatus({ user: null, oidc: ACME, passwordLogin: false });
+    act(() => notifyUnauthorized());
+    expect(await screen.findByRole("link", { name: "Sign in with Acme ID" })).toBeTruthy();
+    expect(screen.queryByLabelText("Password")).toBeNull();
+  });
+
+  test("a refusal shows once: after a password sign-in and a sign-out, Sign in has no alert", async () => {
+    window.history.replaceState({}, "", "/sign-in?error=disabled");
+    const fake = fakeAuth(authStatus({ user: null, oidc: ACME }));
+    renderWorkspace(fake);
+    await screen.findByRole("alert");
+    fake.state.status = authStatus({ oidc: ACME });
+    await fillSignIn(userEvent.setup());
+    const leave = await screen.findByRole("button", { name: "Leave" });
+    fake.state.status = authStatus({ user: null, oidc: ACME });
+    await userEvent.setup().click(leave);
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    emptyBar();
+  });
+
+  test("without OIDC, an error on the sign-in address shows nothing", async () => {
+    window.history.replaceState({}, "", "/sign-in?error=disabled");
+    renderGate(fakeAuth(authStatus({ user: null })));
+    await screen.findByRole("heading", { name: "Sign in" });
+    expect(screen.queryByRole("alert")).toBeNull();
+    emptyBar();
+  });
+
+  test("signed in at /sign-in, the app shows Leads at /", async () => {
+    const fake = fakeAuth(authStatus());
+    const router = createRouter({
+      routeTree,
+      history: createMemoryHistory({ initialEntries: ["/sign-in"] }),
+    });
+    renderWithClient(<RouterProvider router={router} />, withAuth(pendingClient(), fake.auth));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/"));
+    expect(screen.queryByText("Nothing lives at this address.")).toBeNull();
   });
 });
 
