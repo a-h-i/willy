@@ -250,14 +250,7 @@ export function userRoutes(
         }
       }
       try {
-        const user = await addUser(
-          db,
-          c.var.user.id,
-          input,
-          now(),
-          passwordCost,
-          passwords,
-        );
+        const user = await addUser(db, c.var.user.id, input, now(), passwordCost, passwords);
         c.var.log.info({ userId: c.var.user.id, targetUserId: user.id }, "user added");
         return c.json(user, 201);
       } catch (err) {
