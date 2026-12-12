@@ -273,6 +273,19 @@ describe("pods", () => {
   });
 });
 
+describe("upgrades", () => {
+  test("the background worker starts only once the database holds the image's migrations", () => {
+    const docs = ok();
+    const bg = find(docs, "Deployment", "-background") as Doc;
+    const init = (bg.spec as { template: PodTemplate }).template.spec.initContainers ?? [];
+    expect(init.map((c) => (c as Container & { command: string[] }).command.join(" "))).toEqual([
+      "bun packages/api/src/cli/deploy-init.ts --wait-migrations",
+    ]);
+    const dbUrl = (init[0]?.env ?? []).find((e) => e.name === "DATABASE_URL");
+    expect(dbUrl?.valueFrom).toEqual(env(docs, "-api").DATABASE_URL);
+  });
+});
+
 describe("network policies", () => {
   test("no policy selects the NATS seeds Job, which must reach the Kubernetes API on upgrade", () => {
     const docs = ok();

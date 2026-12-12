@@ -1,5 +1,7 @@
+import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { loadConfig, webOrigin } from "../config";
+import { waitForMigrations } from "../deploy/migrations";
 import { ensureNatsSecret, inClusterKube } from "../deploy/nats-secret";
 import { writeNatsConf } from "../deploy/setup";
 import { allowBrowserUploads } from "../storage/garage";
@@ -8,6 +10,7 @@ import { putBucketCors } from "../storage/s3-cors";
 const { values } = parseArgs({
   options: {
     "nats-secret": { type: "string" },
+    "wait-migrations": { type: "boolean" },
     "nats-conf": { type: "string" },
     "garage-admin": { type: "string" },
     "s3-cors": { type: "boolean" },
@@ -15,6 +18,12 @@ const { values } = parseArgs({
 });
 
 try {
+  if (values["wait-migrations"]) {
+    await waitForMigrations(loadConfig().databaseUrl, join(import.meta.dir, "../../drizzle"), {
+      onWait: (reason) => console.log(`waiting for the API's migrations (${reason})`),
+    });
+    console.log("database holds every migration of this image");
+  }
   const natsSecret = values["nats-secret"];
   if (natsSecret) {
     const result = await ensureNatsSecret(inClusterKube(), natsSecret);

@@ -191,7 +191,7 @@ With `networkPolicy.enabled` (the default), each pod the chart makes gets a stan
 
 ### Upgrading on Kubernetes
 
-Change the chart version or `image.tag` and run `helm upgrade` with the same values. The API and the background worker stop before their new versions start, and the API applies migrations as it starts ([Upgrading](operating.md#upgrading)). NATS restarts empty and dashboards reconnect.
+Change the chart version or `image.tag` and run `helm upgrade` with the same values. The API and the background worker stop before their new versions start, and the API applies migrations as it starts ([Upgrading](operating.md#upgrading)); the new background worker waits until the database holds every migration of its image. NATS restarts empty and dashboards reconnect.
 
 ## Connect a worker to a hosted willy
 
@@ -216,6 +216,7 @@ On Docker without compose, or on Kubernetes without the chart, run the same cont
 - The background worker is the API image with the command `bun packages/api/src/background.ts`.
 - The web image listens on `8080` and answers `GET /healthz`. It proxies to `api:8787` and `nats:8080`; set `WILLY_API_UPSTREAM` and `WILLY_NATS_WS_UPSTREAM` (`host:port`) to point it elsewhere.
 - `bun packages/api/src/cli/deploy-init.ts --nats-conf <file> --garage-admin <url>` in the API image writes NATS's configuration (from `WILLY_NATS_*_SEED` and `WILLY_WEB_ORIGIN`) and sets the bucket's CORS rule through Garage's admin API (with `WILLY_S3_ADMIN_TOKEN` and `WILLY_S3_BUCKET`); each flag is optional.
+- `--wait-migrations` waits until the database at `DATABASE_URL` holds every migration the image ships; the chart's background worker runs it before it starts.
 - `--nats-secret <name>` creates a Kubernetes Secret of fresh NATS seeds through the in-cluster API when it does not exist, and never changes an existing one; the chart's seeds Job runs it.
 - With another S3-compatible store, set `WILLY_S3_*` as in [Object storage](operating.md#in-production) and use `--s3-cors` instead of `--garage-admin`: it sets the CORS rule over the S3 API with the bucket's own keys, at `WILLY_S3_INTERNAL_ENDPOINT` when set. It replaces the bucket's CORS rules, so give willy a bucket of its own.
 - The worker needs `WILLY_API_URL` and `WILLY_WORKER_TOKEN`.

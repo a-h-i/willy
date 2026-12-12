@@ -19,6 +19,17 @@ spec:
     spec:
       automountServiceAccountToken: false
       {{- include "willy.podSecurity" (dict "uid" 1000) | nindent 6 }}
+      initContainers:
+        # Waits for the API to apply this image's migrations, so new code never meets an old schema.
+        - name: wait-migrations
+          image: {{ include "willy.image" (dict "root" . "name" "api") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["bun", "packages/api/src/cli/deploy-init.ts", "--wait-migrations"]
+          {{- include "willy.containerSecurity" . | nindent 10 }}
+          env:
+            {{- include "willy.databaseUrlEnv" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.resources.jobs | nindent 12 }}
       containers:
         - name: background
           image: {{ include "willy.image" (dict "root" . "name" "api") }}

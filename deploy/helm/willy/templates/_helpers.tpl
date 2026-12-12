@@ -74,16 +74,7 @@ securityContext:
   valueFrom:
     fieldRef:
       fieldPath: status.podIP
-- name: DATABASE_URL
-  valueFrom:
-    secretKeyRef:
-{{- if eq $v.postgres.mode "external" }}
-      name: {{ $v.postgres.external.secret.name }}
-      key: {{ $v.postgres.external.secret.key }}
-{{- else }}
-      name: {{ include "willy.postgresCluster" . }}-app
-      key: uri
-{{- end }}
+{{ include "willy.databaseUrlEnv" . }}
 - name: WILLY_WEB_ORIGIN
   value: {{ $v.origin | quote }}
 - name: WILLY_ALLOWED_HOSTS
@@ -129,6 +120,19 @@ securityContext:
   value: {{ join "," $v.oidc.allowedGroups | quote }}
 - name: WILLY_OIDC_TRUST_EMAIL
   value: {{ ternary "1" "0" $v.oidc.trustEmail | quote }}
+{{- end }}
+{{- end -}}
+
+{{- define "willy.databaseUrlEnv" -}}
+- name: DATABASE_URL
+  valueFrom:
+    secretKeyRef:
+{{- if eq .Values.postgres.mode "external" }}
+      name: {{ .Values.postgres.external.secret.name }}
+      key: {{ .Values.postgres.external.secret.key }}
+{{- else }}
+      name: {{ include "willy.postgresCluster" . }}-app
+      key: uri
 {{- end }}
 {{- end -}}
 
