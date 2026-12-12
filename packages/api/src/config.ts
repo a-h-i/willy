@@ -13,6 +13,20 @@ export interface Config {
   webOrigin: string;
   storage: StorageConfig | null;
   nats: NatsConfig | null;
+  oidc: OidcConfig | null;
+  passwordLogin: boolean;
+}
+
+/** The OIDC provider people sign in with, and who among its accounts may. */
+export interface OidcConfig {
+  issuer: string;
+  clientId: string;
+  clientSecret: string;
+  name: string;
+  allowedDomains: string[];
+  groupsClaim: string;
+  allowedGroups: string[];
+  trustEmail: boolean;
 }
 
 /** Where NATS listens and the `willy` account's signing seed and public key. */
@@ -36,6 +50,41 @@ export function loadConfig(env: Env = process.env): Config {
     webOrigin: webOrigin(env),
     storage: storageConfig(env),
     nats: natsConfig(env),
+    ...signInConfig(env),
+  };
+}
+
+const list = (value: string | undefined): string[] =>
+  (value ?? "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter((item) => item !== "");
+
+/** OIDC, or null without an issuer, and whether password sign-in is on; throws on a setting that cannot work. */
+function signInConfig(env: Env): { oidc: OidcConfig | null; passwordLogin: boolean } {
+  const passwordLogin = env.WILLY_PASSWORD_LOGIN !== "0";
+  const issuer = env.WILLY_OIDC_ISSUER;
+  if (!issuer) {
+    if (!passwordLogin) throw new Error("WILLY_PASSWORD_LOGIN=0 needs WILLY_OIDC_ISSUER");
+    return { oidc: null, passwordLogin };
+  }
+  if (!URL.canParse(issuer)) throw new Error(`WILLY_OIDC_ISSUER must be a URL: ${issuer}`);
+  const clientId = env.WILLY_OIDC_CLIENT_ID;
+  const clientSecret = env.WILLY_OIDC_CLIENT_SECRET;
+  if (!clientId) throw new Error("WILLY_OIDC_ISSUER needs WILLY_OIDC_CLIENT_ID");
+  if (!clientSecret) throw new Error("WILLY_OIDC_ISSUER needs WILLY_OIDC_CLIENT_SECRET");
+  return {
+    oidc: {
+      issuer,
+      clientId,
+      clientSecret,
+      name: env.WILLY_OIDC_NAME || "SSO",
+      allowedDomains: list(env.WILLY_OIDC_ALLOWED_DOMAINS).map((d) => d.toLowerCase()),
+      groupsClaim: env.WILLY_OIDC_GROUPS_CLAIM || "groups",
+      allowedGroups: list(env.WILLY_OIDC_ALLOWED_GROUPS),
+      trustEmail: env.WILLY_OIDC_TRUST_EMAIL === "1",
+    },
+    passwordLogin,
   };
 }
 
