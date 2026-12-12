@@ -2,8 +2,9 @@ apiVersion: v2
 name: willy
 description: willy's server side on Kubernetes - the API, the background worker, the dashboard and NATS.
 type: application
-version: 0.1.0
-appVersion: "latest"
+# A release tag vX.Y.Z sets both to X.Y.Z when the chart is published; 0.0.0-dev marks the unreleased chart.
+version: 0.0.0-dev
+appVersion: "0.0.0-dev"
 home: https://github.com/a-h-i/willy
 sources:
   - https://github.com/a-h-i/willy

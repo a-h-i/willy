@@ -163,6 +163,9 @@ securityContext:
 {{/* Refuses values that would run broken, each with one sentence naming the value. */}}
 {{- define "willy.validate" -}}
 {{- $v := .Values -}}
+{{- if and (not $v.image.tag) (eq .Chart.AppVersion "0.0.0-dev") -}}
+{{- fail "image.tag is required when installing the chart from the repository: a release version like 0.1.0, or sha-<commit> or latest for main" -}}
+{{- end -}}
 {{- if not $v.origin -}}
 {{- fail "origin is required: the address users open, like https://willy.example.com" -}}
 {{- end -}}

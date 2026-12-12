@@ -104,8 +104,10 @@ Download the new version's compose file (step 1), set `WILLY_VERSION` to the new
 The Helm chart in [`deploy/helm/willy`](../deploy/helm/willy) runs willy's server side: the API, the background worker, the dashboard and NATS, one replica each, with Postgres on [CloudNativePG](https://cloudnative-pg.io) or a database of your own, and attachments in an S3-compatible bucket. It runs no job worker: workers run where the models are ([Connect a worker to a hosted willy](#connect-a-worker-to-a-hosted-willy)). Every pod meets the `restricted` Pod Security Standard.
 
 ```sh
-helm install willy deploy/helm/willy --namespace willy --create-namespace -f my-values.yaml
+helm install willy deploy/helm/willy --namespace willy --create-namespace -f my-values.yaml --set image.tag=sha-<commit>
 ```
+
+The chart in the repository is unreleased (version `0.0.0-dev`), so it refuses to render without `image.tag`: `sha-<commit>` for the commit you took it from, or `latest` for main.
 
 The cluster needs:
 
@@ -118,7 +120,7 @@ The cluster needs:
 | Value                                                                              | Meaning                                                                                                                                                                                                                                                                                 |
 | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `origin`                                                                           | Required. The address users open, exactly as in the browser: `https://willy.example.com`, no path and no trailing slash. The chart refuses to render without it                                                                                                                         |
-| `image.registry`, `image.tag`, `image.pullPolicy`                                  | Where `willy-api` and `willy-web` come from; the tag defaults to the chart's app version                                                                                                                                                                                                |
+| `image.registry`, `image.tag`, `image.pullPolicy`                                  | Where `willy-api` and `willy-web` come from; the tag defaults to a released chart's version                                                                                                                                                                                             |
 | `logLevel`, `metrics.podMonitor.enabled`                                           | As in [Logs and metrics](operating.md#logs-and-metrics); the PodMonitor scrapes the API's `/metrics`                                                                                                                                                                                    |
 | `storage.endpoint`, `storage.bucket`, `storage.region`, `storage.credentials.name` | Required. The bucket's address as browsers reach it, its name and region, and the Secret holding its keys                                                                                                                                                                               |
 | `storage.internalEndpoint`, `storage.virtualHosted`                                | The address the API calls when it differs from `endpoint`, and virtual-hosted-style URLs ([Object storage](operating.md#in-production))                                                                                                                                                 |

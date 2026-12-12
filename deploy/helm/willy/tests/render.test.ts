@@ -12,6 +12,7 @@ type Values = Record<string, unknown>;
 
 /** Values every render needs; tests override parts of them. */
 const BASE: Values = {
+  image: { tag: "1.2.3" },
   origin: "https://willy.example",
   storage: {
     endpoint: "https://files.example",
@@ -21,10 +22,10 @@ const BASE: Values = {
   },
 };
 
-function render(values: Values = {}): { ok: boolean; docs: Doc[]; error: string } {
+function render(values: Values = {}, chart = CHART): { ok: boolean; docs: Doc[]; error: string } {
   const merged = { ...BASE, ...values };
   const proc = Bun.spawnSync(
-    ["helm", "template", "willy", CHART, "--namespace", "willy", "-f", "-"],
+    ["helm", "template", "willy", chart, "--namespace", "willy", "-f", "-"],
     { stdin: Buffer.from(JSON.stringify(merged)), stdout: "pipe", stderr: "pipe" },
   );
   const out = proc.stdout.toString();
@@ -37,8 +38,8 @@ function render(values: Values = {}): { ok: boolean; docs: Doc[]; error: string 
   return { ok: proc.success, docs, error: proc.stderr.toString() };
 }
 
-const ok = (values: Values = {}) => {
-  const r = render(values);
+const ok = (values: Values = {}, chart = CHART) => {
+  const r = render(values, chart);
   if (!r.ok) throw new Error(r.error);
   return r.docs;
 };
@@ -195,6 +196,32 @@ describe("the chart refuses values that would run broken", () => {
       for (const part of message) expect(r.error).toContain(part);
     });
   }
+});
+
+/** Every container image the chart renders. */
+const images = (docs: Doc[]) =>
+  podTemplates(docs).flatMap(({ template }) =>
+    [...template.spec.containers, ...(template.spec.initContainers ?? [])].map(
+      (c) => (c as Container & { image: string }).image,
+    ),
+  );
+
+describe("images", () => {
+  test("the chart from the repository asks for an image tag rather than guessing one", () => {
+    const r = render({ image: {} });
+    expect(r.ok).toBe(false);
+    expect(r.error).toContain(
+      "image.tag is required when installing the chart from the repository",
+    );
+  });
+
+  test("every willy image uses the image.tag given", () => {
+    const willy = images(ok({ image: { tag: "sha-abc1234" } })).filter((i) =>
+      i.includes("/willy-"),
+    );
+    expect(willy.length).toBeGreaterThan(0);
+    for (const image of willy) expect(image).toEndWith(":sha-abc1234");
+  });
 });
 
 describe("the origin", () => {
