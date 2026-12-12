@@ -34,6 +34,6 @@ Run them from the repository root.
 
 ## Releases
 
-A tag `vX.Y.Z` on main is a release. Its CI run pushes the images tagged `X.Y.Z` and `X.Y` ([Running with containers](deploy.md)) and, once they are pushed, the `chart-release` job publishes the chart as `oci://ghcr.io/a-h-i/charts/willy` version `X.Y.Z` with app version `X.Y.Z`, then creates the GitHub release with notes generated from the merged pull requests. A tag with a prerelease part (`v1.2.0-rc.1`) makes a prerelease. The chart in the repository stays at version `0.0.0-dev`: the tag alone sets a release's version, and nothing is committed back.
+A tag `vX.Y.Z` on a commit of main is a release; for a tag on any other commit the `chart-release` job fails and publishes no chart or release, though its images are still pushed. Its CI run pushes the images tagged `X.Y.Z` and `X.Y` ([Running with containers](deploy.md)) and, once they are pushed, the `chart-release` job publishes the chart as `oci://ghcr.io/a-h-i/charts/willy` version `X.Y.Z` with app version `X.Y.Z`, then creates the GitHub release with notes generated from the merged pull requests. A tag with a prerelease part (`v1.2.0-rc.1`) makes a prerelease. The chart in the repository stays at version `0.0.0-dev`: the tag alone sets a release's version, and nothing is committed back.
 
 `bun scripts/release-chart.ts --tag v1.2.3 --no-push` packages the chart as the job does, without pushing it.
