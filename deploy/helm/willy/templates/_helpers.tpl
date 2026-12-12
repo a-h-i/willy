@@ -172,6 +172,10 @@ securityContext:
 {{- if not (regexMatch "^https?://[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?$" $v.origin) -}}
 {{- fail (printf "origin must be a bare http(s) origin without a path, trailing slash, query or user, like https://willy.example.com: %s" $v.origin) -}}
 {{- end -}}
+{{- $port := regexFind "[0-9]+$" (regexFind ":[0-9]+$" $v.origin) -}}
+{{- if and $port (or (gt (atoi $port) 65535) (lt (atoi $port) 1)) -}}
+{{- fail (printf "origin's port must be 1 to 65535: %s" $v.origin) -}}
+{{- end -}}
 {{- if $v.route.enabled -}}
 {{- if not (hasPrefix "https://" $v.origin) -}}
 {{- fail (printf "origin must be https when route.enabled: %s" $v.origin) -}}

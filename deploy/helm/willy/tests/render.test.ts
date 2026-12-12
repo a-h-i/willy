@@ -113,6 +113,11 @@ describe("the chart refuses values that would run broken", () => {
       { origin: "ftp://willy.example" },
       [BARE, "ftp://willy.example"],
     ],
+    [
+      "an origin with a port above 65535",
+      { origin: "https://willy.example:70000" },
+      ["origin's port must be 1 to 65535", "https://willy.example:70000"],
+    ],
     ["an origin with capitals", { origin: "https://Willy.example" }, ["origin must be lowercase"]],
     [
       "an http origin with a route",
@@ -180,6 +185,10 @@ describe("the origin", () => {
     expect(api.WILLY_ALLOWED_HOSTS).toBe("willy.example,$(POD_IP)");
     const route = find(docs, "HTTPRoute", "willy") as Doc;
     expect((route.spec as { hostnames: string[] }).hostnames).toEqual(["willy.example"]);
+  });
+
+  test("an origin on port 65535 renders", () => {
+    expect(render({ origin: "https://willy.example:65535" }).ok).toBe(true);
   });
 
   test("an http origin with a port keeps the port in the NATS URL when no route is made", () => {
