@@ -17,7 +17,7 @@ import { Button } from "../ui/button";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 import { Dialog, DialogClose } from "../ui/dialog";
 import { Field, Form, FormActions, FormErrors, TextInput } from "../ui/field";
-import { useProblems } from "../ui/form-problems";
+import { type FormIssue, useProblems } from "../ui/form-problems";
 import { RowCard } from "../ui/row-card";
 import { ListWell, Section } from "../ui/section";
 import { AccountHint, longEnough, NewPasswordField } from "./password-field";
@@ -25,6 +25,18 @@ import { AccountHint, longEnough, NewPasswordField } from "./password-field";
 const USERS_KEY = ["users"] as const;
 const ADD_KEYS = ["name", "email", "password"] as const;
 const RESET_KEYS = ["password"] as const;
+
+const FIELD_SENTENCES: Record<string, string> = {
+  name: "Enter a name.",
+  email: "Enter a valid email address.",
+};
+
+/** Issues with plain sentences for the name and email fields. */
+const plain = (issues: FormIssue[]) =>
+  issues.map((issue) => ({
+    ...issue,
+    message: FIELD_SENTENCES[String(issue.path[0])] ?? issue.message,
+  }));
 
 const CHIP =
   "inline-flex h-6 items-center rounded-pill px-3 text-caption text-ink-muted ring-1 ring-inset ring-line-strong";
@@ -45,7 +57,7 @@ function AddUserForm({ onAdded }: { onAdded: () => Promise<unknown> }) {
         const parsed = passwordLogin
           ? NewUserSchema.safeParse({ name, email, password })
           : NewUserPasswordOptionalSchema.safeParse({ name, email });
-        if (!parsed.success) return problems.issues(parsed.error.issues);
+        if (!parsed.success) return problems.issues(plain(parsed.error.issues));
         const res = await client.users.$post({ json: parsed.data });
         if (res.status === 409) {
           return problems.fieldError("email", "That email already has an account.");
@@ -121,7 +133,7 @@ function SetPasswordForm({ user, onDone }: { user: User; onDone: () => Promise<u
     return guarded(
       async () => {
         const parsed = ResetPasswordSchema.safeParse({ password });
-        if (!parsed.success) return problems.issues(parsed.error.issues);
+        if (!parsed.success) return problems.issues(plain(parsed.error.issues));
         const res = await client.users[":id"].password.$put({
           param: { id: user.id },
           json: parsed.data,

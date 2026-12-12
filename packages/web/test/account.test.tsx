@@ -263,6 +263,22 @@ describe("team", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")?.textContent).toBeUndefined());
   });
 
+  test("an empty name and a bad email get plain sentences", async () => {
+    const fake = fakeTeam([{ items: [me], nextCursor: null }]);
+    renderScreen(fake);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Add user" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Add user" }));
+
+    await user.type(dialog.getByLabelText("Email"), "not-an-address");
+    await user.type(dialog.getByLabelText("Initial password"), NEW_PASSWORD);
+    await user.click(dialog.getByRole("button", { name: "Add user" }));
+
+    expect(await dialog.findByText("Enter a name.")).toBeTruthy();
+    expect(dialog.getByText("Enter a valid email address.")).toBeTruthy();
+    expect(fake.users.$post).not.toHaveBeenCalled();
+  });
+
   test("an email in use shows the error", async () => {
     const fake = fakeTeam([{ items: [me], nextCursor: null }]);
     fake.users.$post.mockImplementation(async () => reply(409, { error: "email_taken" }));
