@@ -1,4 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ensureNatsSecret } from "../src/deploy/nats-secret";
 import { publicKey } from "../src/live/keys";
 
@@ -9,12 +12,74 @@ interface Seen {
   body: unknown;
 }
 
+/** A CA and a server certificate for 127.0.0.1 signed by it, as a cluster's API server has. */
+function serverTls(): { ca: string; cert: string; key: string } {
+  const dir = mkdtempSync(join(tmpdir(), "willy-kube-tls-"));
+  const run = (...args: string[]) => {
+    const proc = Bun.spawnSync(["openssl", ...args], { cwd: dir, stderr: "pipe" });
+    if (!proc.success) throw new Error(proc.stderr.toString());
+  };
+  try {
+    run(
+      "req",
+      "-x509",
+      "-newkey",
+      "rsa:2048",
+      "-nodes",
+      "-days",
+      "1",
+      "-subj",
+      "/CN=test-ca",
+      "-keyout",
+      "ca.key",
+      "-out",
+      "ca.crt",
+    );
+    run(
+      "req",
+      "-newkey",
+      "rsa:2048",
+      "-nodes",
+      "-subj",
+      "/CN=kubernetes",
+      "-keyout",
+      "server.key",
+      "-out",
+      "server.csr",
+    );
+    writeFileSync(join(dir, "ext"), "subjectAltName=IP:127.0.0.1\n");
+    run(
+      "x509",
+      "-req",
+      "-in",
+      "server.csr",
+      "-CA",
+      "ca.crt",
+      "-CAkey",
+      "ca.key",
+      "-CAcreateserial",
+      "-days",
+      "1",
+      "-extfile",
+      "ext",
+      "-out",
+      "server.crt",
+    );
+    const read = (f: string) => readFileSync(join(dir, f), "utf8");
+    return { ca: read("ca.crt"), cert: read("server.crt"), key: read("server.key") };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const tls = serverTls();
 let seen: Seen[] = [];
 let existing = false;
 let refuse = false;
 const server = Bun.serve({
   port: 0,
   hostname: "127.0.0.1",
+  tls: { cert: tls.cert, key: tls.key },
   async fetch(req) {
     const url = new URL(req.url);
     const text = await req.text();
@@ -35,7 +100,12 @@ const server = Bun.serve({
 });
 afterAll(() => server.stop(true));
 
-const kube = { base: `http://127.0.0.1:${server.port}`, token: "sa-token", namespace: "willy" };
+const kube = {
+  base: `https://127.0.0.1:${server.port}`,
+  token: "sa-token",
+  namespace: "willy",
+  ca: tls.ca,
+};
 const fresh = (state: { existing?: boolean; refuse?: boolean } = {}) => {
   seen = [];
   existing = state.existing ?? false;
@@ -84,5 +154,13 @@ describe("ensureNatsSecret", () => {
     await expect(ensureNatsSecret(kube, "willy-nats-seeds", { instance: "prod" })).rejects.toThrow(
       "403",
     );
+  });
+
+  test("refuses an API server whose certificate the given CA did not sign", async () => {
+    fresh();
+    await expect(
+      ensureNatsSecret({ ...kube, ca: serverTls().ca }, "willy-nats-seeds", { instance: "prod" }),
+    ).rejects.toThrow();
+    expect(seen).toEqual([]);
   });
 });
