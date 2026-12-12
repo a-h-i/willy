@@ -46,14 +46,22 @@ const decode = (b64: string) => Buffer.from(b64, "base64").toString();
 describe("ensureNatsSecret", () => {
   test("creates the Secret with fresh seeds and the account's public key when it does not exist", async () => {
     fresh();
-    expect(await ensureNatsSecret(kube, "willy-nats-seeds")).toBe("created");
+    expect(await ensureNatsSecret(kube, "willy-nats-seeds", { instance: "prod" })).toBe("created");
     expect(seen.map((s) => `${s.method} ${s.path}`)).toEqual([
       "GET /api/v1/namespaces/willy/secrets/willy-nats-seeds",
       "POST /api/v1/namespaces/willy/secrets",
     ]);
     expect(seen.every((s) => s.auth === "Bearer sa-token")).toBe(true);
-    const secret = seen[1]?.body as { metadata: { name: string }; data: Record<string, string> };
+    const secret = seen[1]?.body as {
+      metadata: { name: string; labels?: Record<string, string>; annotations?: unknown };
+      data: Record<string, string>;
+    };
     expect(secret.metadata.name).toBe("willy-nats-seeds");
+    expect(secret.metadata.labels).toEqual({
+      "app.kubernetes.io/name": "willy",
+      "app.kubernetes.io/instance": "prod",
+    });
+    expect(secret.metadata.annotations).toBeUndefined();
     const data = Object.fromEntries(Object.entries(secret.data).map(([k, v]) => [k, decode(v)]));
     expect(Object.keys(data).sort()).toEqual([
       "WILLY_NATS_ACCOUNT",
@@ -67,12 +75,14 @@ describe("ensureNatsSecret", () => {
 
   test("leaves an existing Secret untouched", async () => {
     fresh({ existing: true });
-    expect(await ensureNatsSecret(kube, "willy-nats-seeds")).toBe("kept");
+    expect(await ensureNatsSecret(kube, "willy-nats-seeds", { instance: "prod" })).toBe("kept");
     expect(seen.map((s) => s.method)).toEqual(["GET"]);
   });
 
   test("throws with the status when the API server refuses", async () => {
     fresh({ refuse: true });
-    await expect(ensureNatsSecret(kube, "willy-nats-seeds")).rejects.toThrow("403");
+    await expect(ensureNatsSecret(kube, "willy-nats-seeds", { instance: "prod" })).rejects.toThrow(
+      "403",
+    );
   });
 });

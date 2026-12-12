@@ -23,8 +23,12 @@ export function inClusterKube(): KubeApi {
   };
 }
 
-/** Creates Secret `name` holding fresh NATS seeds unless it exists; an existing one is never changed. */
-export async function ensureNatsSecret(kube: KubeApi, name: string): Promise<"created" | "kept"> {
+/** Creates Secret `name` of `instance` holding fresh NATS seeds unless it exists; an existing one is never changed. */
+export async function ensureNatsSecret(
+  kube: KubeApi,
+  name: string,
+  opts: { instance: string },
+): Promise<"created" | "kept"> {
   const call = async (method: string, path: string, body?: unknown) =>
     fetch(`${kube.base}/api/v1/namespaces/${kube.namespace}/secrets${path}`, {
       method,
@@ -42,7 +46,10 @@ export async function ensureNatsSecret(kube: KubeApi, name: string): Promise<"cr
   const created = await call("POST", "", {
     apiVersion: "v1",
     kind: "Secret",
-    metadata: { name },
+    metadata: {
+      name,
+      labels: { "app.kubernetes.io/name": "willy", "app.kubernetes.io/instance": opts.instance },
+    },
     type: "Opaque",
     data,
   });

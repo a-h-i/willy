@@ -10,6 +10,7 @@ import { putBucketCors } from "../storage/s3-cors";
 const { values } = parseArgs({
   options: {
     "nats-secret": { type: "string" },
+    instance: { type: "string", default: "willy" },
     "wait-migrations": { type: "boolean" },
     "nats-conf": { type: "string" },
     "garage-admin": { type: "string" },
@@ -26,7 +27,9 @@ try {
   }
   const natsSecret = values["nats-secret"];
   if (natsSecret) {
-    const result = await ensureNatsSecret(inClusterKube(), natsSecret);
+    const result = await ensureNatsSecret(inClusterKube(), natsSecret, {
+      instance: values.instance,
+    });
     console.log(`nats seeds secret ${natsSecret}: ${result}`);
   }
   const natsConf = values["nats-conf"];

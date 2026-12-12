@@ -74,7 +74,7 @@ spec:
         - name: nats-seeds
           image: {{ include "willy.image" (dict "root" . "name" "api") }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          command: ["bun", "packages/api/src/cli/deploy-init.ts", "--nats-secret={{ $name }}"]
+          command: ["bun", "packages/api/src/cli/deploy-init.ts", "--nats-secret={{ $name }}", "--instance={{ .Release.Name }}"]
           {{- include "willy.containerSecurity" . | nindent 10 }}
           resources:
             {{- toYaml .Values.resources.jobs | nindent 12 }}

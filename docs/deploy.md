@@ -217,7 +217,7 @@ On Docker without compose, or on Kubernetes without the chart, run the same cont
 - The web image listens on `8080` and answers `GET /healthz`. It proxies to `api:8787` and `nats:8080`; set `WILLY_API_UPSTREAM` and `WILLY_NATS_WS_UPSTREAM` (`host:port`) to point it elsewhere.
 - `bun packages/api/src/cli/deploy-init.ts --nats-conf <file> --garage-admin <url>` in the API image writes NATS's configuration (from `WILLY_NATS_*_SEED` and `WILLY_WEB_ORIGIN`) and sets the bucket's CORS rule through Garage's admin API (with `WILLY_S3_ADMIN_TOKEN` and `WILLY_S3_BUCKET`); each flag is optional.
 - `--wait-migrations` waits until the database at `DATABASE_URL` holds every migration the image ships; the chart's background worker runs it before it starts.
-- `--nats-secret <name>` creates a Kubernetes Secret of fresh NATS seeds through the in-cluster API when it does not exist, and never changes an existing one; the chart's seeds Job runs it.
+- `--nats-secret <name> --instance <release>` creates a Kubernetes Secret of fresh NATS seeds, labelled with the release, through the in-cluster API when it does not exist, and never changes an existing one; the chart's seeds Job runs it.
 - With another S3-compatible store, set `WILLY_S3_*` as in [Object storage](operating.md#in-production) and use `--s3-cors` instead of `--garage-admin`: it sets the CORS rule over the S3 API with the bucket's own keys, at `WILLY_S3_INTERNAL_ENDPOINT` when set. It replaces the bucket's CORS rules, so give willy a bucket of its own.
 - The worker needs `WILLY_API_URL` and `WILLY_WORKER_TOKEN`.
 
