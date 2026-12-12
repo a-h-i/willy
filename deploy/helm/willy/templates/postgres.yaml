@@ -1,0 +1,79 @@
+{{- if eq .Values.postgres.mode "cloudnativepg" }}
+{{- $pg := .Values.postgres.cloudnativepg -}}
+{{- $ctx := dict "root" . "component" "postgres" -}}
+{{- $name := include "willy.postgresCluster" . -}}
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "willy.labels" $ctx | nindent 4 }}
+  annotations:
+    # Uninstalling the release keeps the database.
+    helm.sh/resource-policy: keep
+spec:
+  instances: {{ $pg.instances }}
+  imageName: {{ $pg.imageName }}
+  {{- with .Values.podLabels }}
+  inheritedMetadata:
+    labels:
+      {{- toYaml . | nindent 6 }}
+  {{- end }}
+  bootstrap:
+    initdb:
+      database: willy
+      owner: willy
+  storage:
+    size: {{ $pg.storage.size }}
+    {{- with $pg.storage.storageClass }}
+    storageClass: {{ . }}
+    {{- end }}
+  {{- if $pg.backup.enabled }}
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: {{ $name }}-backup
+  {{- end }}
+{{- if $pg.backup.enabled }}
+{{- $b := $pg.backup }}
+---
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: {{ $name }}-backup
+  labels:
+    {{- include "willy.labels" $ctx | nindent 4 }}
+spec:
+  retentionPolicy: {{ $b.retention | quote }}
+  configuration:
+    destinationPath: {{ $b.destinationPath | quote }}
+    {{- with $b.endpointURL }}
+    endpointURL: {{ . | quote }}
+    {{- end }}
+    s3Credentials:
+      accessKeyId:
+        name: {{ $b.credentials.name }}
+        key: access-key-id
+      secretAccessKey:
+        name: {{ $b.credentials.name }}
+        key: secret-access-key
+    wal:
+      compression: gzip
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "willy.labels" $ctx | nindent 4 }}
+spec:
+  schedule: {{ $b.schedule | quote }}
+  backupOwnerReference: self
+  cluster:
+    name: {{ $name }}
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io
+{{- end }}
+{{- end }}

@@ -1,0 +1,69 @@
+{{- include "willy.validate" . -}}
+{{- $ctx := dict "root" . "component" "api" -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "willy.fullname" . }}-api
+  labels:
+    {{- include "willy.labels" $ctx | nindent 4 }}
+spec:
+  selector:
+    {{- include "willy.selectorLabels" $ctx | nindent 4 }}
+  ports:
+    - name: http
+      port: 8787
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "willy.fullname" . }}-api
+  labels:
+    {{- include "willy.labels" $ctx | nindent 4 }}
+spec:
+  replicas: 1
+  # One API at a time: it applies migrations at start.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "willy.selectorLabels" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "willy.podLabels" $ctx | nindent 8 }}
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      {{- include "willy.podSecurity" (dict "uid" 1000) | nindent 6 }}
+      containers:
+        - name: api
+          image: {{ include "willy.image" (dict "root" . "name" "api") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- include "willy.containerSecurity" . | nindent 10 }}
+          env:
+            {{- include "willy.appEnv" . | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8787
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+              httpHeaders:
+                - name: Host
+                  value: localhost
+            periodSeconds: 5
+          # The API migrates before it serves /health, so a long migration must not count as a hang.
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+              httpHeaders:
+                - name: Host
+                  value: localhost
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 10
+          resources:
+            {{- toYaml .Values.resources.api | nindent 12 }}

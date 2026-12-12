@@ -12,6 +12,7 @@
     "test": "for d in packages/*/; do (cd \"$d\" && bun run test) || exit 1; done",
     "web": "bun run --filter @willy/web dev",
     "web:build": "bun run --filter @willy/web build",
+    "chart:test": "helm lint deploy/helm/willy -f deploy/helm/willy/ci/cnpg-full.yaml && bun test deploy/helm",
     "dev": "bun scripts/dev.ts",
     "worker": "mise exec -- bun packages/worker/src/index.ts",
     "workers": "mise exec -- bun scripts/workers.ts",

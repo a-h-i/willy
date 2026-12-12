@@ -1,0 +1,43 @@
+{{- $ctx := dict "root" . "component" "background" -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "willy.fullname" . }}-background
+  labels:
+    {{- include "willy.labels" $ctx | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "willy.selectorLabels" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "willy.podLabels" $ctx | nindent 8 }}
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      {{- include "willy.podSecurity" (dict "uid" 1000) | nindent 6 }}
+      initContainers:
+        # Waits for the API to apply this image's migrations, so new code never meets an old schema.
+        - name: wait-migrations
+          image: {{ include "willy.image" (dict "root" . "name" "api") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["bun", "packages/api/src/cli/deploy-init.ts", "--wait-migrations"]
+          {{- include "willy.containerSecurity" . | nindent 10 }}
+          env:
+            {{- include "willy.databaseUrlEnv" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.resources.jobs | nindent 12 }}
+      containers:
+        - name: background
+          image: {{ include "willy.image" (dict "root" . "name" "api") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["bun", "packages/api/src/background.ts"]
+          {{- include "willy.containerSecurity" . | nindent 10 }}
+          env:
+            {{- include "willy.appEnv" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.resources.background | nindent 12 }}

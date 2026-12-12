@@ -1,3 +1,5 @@
+import { browserUploadRule } from "./s3-cors";
+
 const ADMIN_TIMEOUT_MS = 5_000;
 
 /** Calls Garage's admin API at `base`; null when it answers 404. */
@@ -45,14 +47,7 @@ export async function allowBrowserUploads(
   }
   if (!id) throw new Error(`bucket ${bucket} was not created`);
   await garageAdmin(base, token, `/v2/UpdateBucket?id=${id}`, {
-    corsRules: [
-      {
-        AllowedOrigin: [origin],
-        AllowedMethod: ["PUT"],
-        AllowedHeader: ["*"],
-        MaxAgeSeconds: 3600,
-      },
-    ],
+    corsRules: [browserUploadRule(origin)],
   });
   return id;
 }

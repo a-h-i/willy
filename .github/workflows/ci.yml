@@ -49,3 +49,39 @@ jobs:
       - run: bun run typecheck
       - run: bun run test
       - run: bun run web:build
+
+  chart:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      # Versions are pinned once, in mise.toml.
+      - id: pins
+        run: |
+          for tool in bun helm kubeconform; do
+            echo "$tool=$(sed -n "s/^$tool = \"\(.*\)\"/\1/p" mise.toml)" >> "$GITHUB_OUTPUT"
+          done
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ steps.pins.outputs.bun }}
+
+      - name: Install helm and kubeconform
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL "https://get.helm.sh/helm-v${{ steps.pins.outputs.helm }}-linux-amd64.tar.gz" | tar -xz -C "$RUNNER_TEMP" linux-amd64/helm
+          mv "$RUNNER_TEMP/linux-amd64/helm" "$RUNNER_TEMP/bin/"
+          curl -fsSL "https://github.com/yannh/kubeconform/releases/download/v${{ steps.pins.outputs.kubeconform }}/kubeconform-linux-amd64.tar.gz" | tar -xz -C "$RUNNER_TEMP/bin" kubeconform
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - run: bun run chart:test
+
+      - name: Schema check
+        run: |
+          for values in deploy/helm/willy/ci/*.yaml; do
+            helm template willy deploy/helm/willy -f "$values" \
+              | kubeconform -strict -summary \
+                  -schema-location default \
+                  -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/d2e317b7e8745be8edec578f8fab731be1a4a345/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
+          done

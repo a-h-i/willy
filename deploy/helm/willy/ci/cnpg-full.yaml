@@ -1,0 +1,38 @@
+# Every optional part switched on, for lint and schema checks.
+origin: https://willy.example.com
+logLevel: debug
+oidc:
+  issuer: https://id.example.com
+  clientId: willy
+  clientSecret: { name: willy-oidc }
+  allowedDomains: [example.com]
+  allowedGroups: [sales]
+  trustEmail: true
+passwordLogin: false
+storage:
+  endpoint: https://files.example.com
+  bucket: willy
+  region: eu-central
+  credentials: { name: willy-s3 }
+postgres:
+  cloudnativepg:
+    storage: { storageClass: standard }
+    backup:
+      enabled: true
+      destinationPath: s3://willy-backups/
+      endpointURL: https://backups.example.com
+      credentials: { name: willy-backup }
+route:
+  enabled: true
+  parentRefs:
+    - { name: public, namespace: gateway }
+networkPolicy:
+  ingressFrom:
+    - namespaceSelector:
+        matchLabels: { kubernetes.io/metadata.name: gateway }
+podLabels:
+  egress.example.com/s3: allow
+metrics:
+  podMonitor: { enabled: true }
+resources:
+  api: { requests: { cpu: 100m, memory: 256Mi } }

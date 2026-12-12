@@ -1,0 +1,61 @@
+{{- $ctx := dict "root" . "component" "web" -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "willy.fullname" . }}-web
+  labels:
+    {{- include "willy.labels" $ctx | nindent 4 }}
+spec:
+  selector:
+    {{- include "willy.selectorLabels" $ctx | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "willy.fullname" . }}-web
+  labels:
+    {{- include "willy.labels" $ctx | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "willy.selectorLabels" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "willy.podLabels" $ctx | nindent 8 }}
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      {{- include "willy.podSecurity" (dict "uid" 10001) | nindent 6 }}
+      containers:
+        - name: web
+          image: {{ include "willy.image" (dict "root" . "name" "web") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- include "willy.containerSecurity" . | nindent 10 }}
+          env:
+            - name: WILLY_API_UPSTREAM
+              value: {{ include "willy.fullname" . }}-api:8787
+            - name: WILLY_NATS_WS_UPSTREAM
+              value: {{ include "willy.fullname" . }}-nats:8080
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.resources.web | nindent 12 }}
