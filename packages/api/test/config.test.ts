@@ -100,6 +100,7 @@ describe("oidc", () => {
       [{ ...env, WILLY_OIDC_CLIENT_ID: "" }, "WILLY_OIDC_CLIENT_ID"],
       [{ ...env, WILLY_OIDC_CLIENT_SECRET: "" }, "WILLY_OIDC_CLIENT_SECRET"],
       [{ ...env, WILLY_OIDC_ISSUER: "login.example" }, "WILLY_OIDC_ISSUER"],
+      [{ ...env, WILLY_OIDC_ISSUER: "http://login.example/tenant" }, "WILLY_OIDC_ISSUER"],
     ];
     for (const [given, named] of cases) expect(() => loadConfig(given)).toThrow(named);
   });

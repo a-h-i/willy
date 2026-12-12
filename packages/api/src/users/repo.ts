@@ -120,7 +120,7 @@ export async function listUsers(
   return { items: items.map((r) => toUser(r, actorId)), nextCursor };
 }
 
-/** Adds a user created by the actor; one without a password signs in only with OIDC. */
+/** Adds a user created by the actor, without a password hash when no password is given. */
 export async function addUser(
   db: Db,
   actorId: string,

@@ -68,7 +68,9 @@ function signInConfig(env: Env): { oidc: OidcConfig | null; passwordLogin: boole
     if (!passwordLogin) throw new Error("WILLY_PASSWORD_LOGIN=0 needs WILLY_OIDC_ISSUER");
     return { oidc: null, passwordLogin };
   }
-  if (!URL.canParse(issuer)) throw new Error(`WILLY_OIDC_ISSUER must be a URL: ${issuer}`);
+  if (URL.parse(issuer)?.protocol !== "https:") {
+    throw new Error(`WILLY_OIDC_ISSUER must be an https URL: ${issuer}`);
+  }
   const clientId = env.WILLY_OIDC_CLIENT_ID;
   const clientSecret = env.WILLY_OIDC_CLIENT_SECRET;
   if (!clientId) throw new Error("WILLY_OIDC_ISSUER needs WILLY_OIDC_CLIENT_ID");

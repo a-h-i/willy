@@ -330,6 +330,14 @@ describe("refusals", () => {
         },
       ],
       [
+        "another flow's nonce",
+        async () => {
+          const { location, flow } = await start();
+          const claims = { sub: "a", email: "a@acme.example", nonce: "someone-elses-nonce" };
+          return callback(issuer.authorize(location, claims), flow);
+        },
+      ],
+      [
         "token refused",
         async () => {
           const { location, flow } = await start();

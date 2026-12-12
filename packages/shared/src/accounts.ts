@@ -73,7 +73,7 @@ export const NewUserSchema = z.strictObject({
 });
 export type NewUser = z.infer<typeof NewUserSchema>;
 
-/** A new user while password sign-in is off: they sign in with OIDC, so the password may be left out. */
+/** A new user whose password may be left out, for installs with password sign-in off. */
 export const NewUserPasswordOptionalSchema = NewUserSchema.extend({
   password: PasswordSchema.optional(),
 });
