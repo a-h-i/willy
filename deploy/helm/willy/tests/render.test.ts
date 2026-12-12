@@ -55,6 +55,7 @@ type Container = {
   securityContext?: Record<string, unknown>;
 };
 type PodSpec = {
+  enableServiceLinks?: boolean;
   containers: Container[];
   initContainers?: Container[];
   securityContext?: Record<string, unknown>;
@@ -284,6 +285,14 @@ describe("pods", () => {
           user: true,
         });
       }
+    }
+  });
+
+  test("no pod gets Kubernetes service links, which share willy's WILLY_ prefix", () => {
+    const templates = podTemplates(ok());
+    expect(templates.length).toBe(6);
+    for (const { name, template } of templates) {
+      expect({ name, links: template.spec.enableServiceLinks }).toEqual({ name, links: false });
     }
   });
 

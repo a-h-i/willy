@@ -29,6 +29,7 @@ spec:
       labels:
         {{- include "willy.podLabels" $ctx | nindent 8 }}
     spec:
+      enableServiceLinks: false
       automountServiceAccountToken: false
       {{- include "willy.podSecurity" (dict "uid" 10001) | nindent 6 }}
       containers:
