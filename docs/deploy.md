@@ -184,7 +184,8 @@ With `networkPolicy.enabled` (the default), each pod the chart makes gets a stan
 - "The internet on 443" reaches the bucket and the OIDC issuer: any address outside `networkPolicy.internetEgress.exceptCIDRs` (default the private ranges). Add your cluster's pod and service ranges when they differ. A store on another port, or inside the cluster, needs a policy of your own.
 - `networkPolicy.internetEgress.enabled: false` drops the internet rule; then add your own egress policies (FQDN policies of your CNI, for example) for the pods labelled with `podLabels`. `podLabels` reach every pod the chart makes, the hook Jobs' and CloudNativePG's included.
 - Postgres pods' egress is yours to restrict: they reach the Kubernetes API and, with backups, the backup bucket.
-- The NATS seeds Job is outside the policies: it calls the Kubernetes API.
+- The NATS seeds Job is outside the chart's policies: it calls the Kubernetes API.
+- An egress policy of yours that selects pods by `podLabels` also selects the NATS seeds Job and the Postgres pods, and then denies them everything it does not allow. Let those pods reach DNS and the Kubernetes API too, or select only the components you mean with `app.kubernetes.io/component`.
 - Prometheus scraping the API's `/metrics` needs a policy letting it in on 8787.
 - With `postgres.mode: external`, the API and background worker may reach port 5432 anywhere.
 
