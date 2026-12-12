@@ -57,12 +57,19 @@ The worker reads these environment variables. Run it from the same version as th
 - `VITE_WILLY_API_URL` (default `http://127.0.0.1:8787`): the API a dashboard built with `bun run web:build` calls. It must point at the same API.
 - `WILLY_ALLOWED_HOSTS`: the dashboard and API answer only to `127.0.0.1`, `localhost`, `[::1]` and `WILLY_HOST` (unless it is `0.0.0.0`); any other `Host` gets 403 `forbidden_host`. To use another name, list it comma-separated, as `host` (any port) or `host:port`, for example `WILLY_ALLOWED_HOSTS=willy.lan,192.168.1.5:8787`. Worker routes need only their token, so workers can use any hostname.
 - The session is a cookie, so the dashboard and the API must be served from the same site.
+- `WILLY_OIDC_ISSUER`: the OIDC provider's https issuer URL, exactly as its `.well-known/openid-configuration` states it; unset means no OIDC. See [Sign-in with OIDC](#sign-in-with-oidc) for the rest:
+  - `WILLY_OIDC_CLIENT_ID` and `WILLY_OIDC_CLIENT_SECRET`: the client registered at the provider; both are required with an issuer.
+  - `WILLY_OIDC_NAME` (default `SSO`): the provider's name on the sign-in button.
+  - `WILLY_OIDC_ALLOWED_DOMAINS`: comma-separated email domains allowed to sign in; empty allows all.
+  - `WILLY_OIDC_GROUPS_CLAIM` (default `groups`) and `WILLY_OIDC_ALLOWED_GROUPS`: comma-separated groups, one of which the ID token's groups claim must hold; empty skips the check.
+  - `WILLY_OIDC_TRUST_EMAIL`: `1` links a sign-in to an existing account by email even when the provider does not mark the email verified.
+- `WILLY_PASSWORD_LOGIN` (default `1`): `0` turns password sign-in and the setup link off. The API refuses to start with any other value, or with `0` and no `WILLY_OIDC_ISSUER`.
 
 ### Who can reach what
 
 - The dashboard needs a signed-in session.
 - Worker routes open with a worker token.
-- `GET /health`, `GET /openapi.json`, `/auth/status`, `/auth/setup`, `/auth/login`, `/auth/logout` (and `GET /metrics` when enabled) are open to everyone.
+- `GET /health`, `GET /openapi.json`, `/auth/status`, `/auth/setup`, `/auth/login`, `/auth/logout`, `/auth/oidc/start`, `/auth/oidc/callback` (and `GET /metrics` when enabled) are open to everyone.
 - `/mcp` needs a personal MCP token (see [Drafting with your assistant](assistant.md)).
 
 ### Worker sessions
@@ -81,7 +88,7 @@ Every 30 seconds one API instance (the others skip while it holds the lock) retu
 ## Accounts
 
 - Everyone with an account has equal rights.
-- In Settings, Account and team, any user can add a teammate (name, email and an initial password, passed on outside willy), disable or re-enable a teammate and set a new password for one.
+- In Settings, Account and team, any user can add a teammate (name, email and an initial password, passed on outside willy; the password is optional when password sign-in is off), disable or re-enable a teammate and set a new password for one.
 - Nobody can disable or reset themselves there, and accounts are never deleted.
 - Disabling or resetting ends that person's sessions at once. Changing your own password ends your other sessions.
 - Sessions last 30 days and are renewed while in use.
@@ -93,6 +100,24 @@ bun run user:password -- <email>
 ```
 
 It prints the new password once, ends that user's sessions and refuses a disabled user.
+
+### Sign-in with OIDC
+
+willy signs people in with any OpenID Connect provider through the authorization code flow with PKCE.
+
+- Register willy at the provider as a confidential web client with the redirect URI `<WILLY_WEB_ORIGIN>/api/auth/oidc/callback` and the scopes `openid email profile`. The callback is the API behind the dashboard's `/api`, as the web image serves it; `bun run dev` serves no `/api` on the dashboard's address, so it signs in with passwords.
+- A sign-in is the provider's account (issuer and subject). Its email is the `email` claim, else `preferred_username`; one with neither, or with one that is not an email address, is refused (`no_email`).
+- The first sign-in of an account creates a willy user with no password, named after the `name` claim. On an install without users, it creates the first user.
+- An account whose email belongs to an existing user (one added in Settings, or a password user) is linked to that user only when the provider marks the `email` claim verified or `WILLY_OIDC_TRUST_EMAIL=1`; otherwise it is refused (`email_taken`), never given a second account.
+- A user already linked to another account of the same provider is never linked again by email; the sign-in is refused (`email_taken`).
+- Without `email_verified` or `WILLY_OIDC_TRUST_EMAIL`, an email that matches no user still gets a new account under that unvouched address, so who can sign in is decided by the provider and the allow-lists.
+- `WILLY_OIDC_ALLOWED_DOMAINS` counts only an email the provider verified or the install trusts; any other is refused (`not_allowed`).
+- The allow-lists are checked at every sign-in: someone removed from the allowed groups can no longer sign in, though sessions they hold run on until they end or the user is disabled. The groups claim must be in the ID token; a provider that leaves it out, for example for a user in too many groups, gets that user refused.
+- With both allow-lists empty, everyone the provider signs in gets an account; on an empty install the first of them is the first user.
+- A disabled user is refused (`disabled`).
+- With `WILLY_PASSWORD_LOGIN=0`, Add user needs no password: the person's first OIDC sign-in links to that account by email, under the rules above.
+- A refused sign-in returns to `/sign-in?error=<code>`: `not_allowed`, `email_taken`, `disabled`, `no_email`, or `failed` for anything else (the provider refused, the sign-in took longer than ten minutes, or the provider could not be reached).
+- Logs name the provider's host and the refusal code, never an email or subject.
 
 ## Exporting companies
 

@@ -34,6 +34,8 @@ export type Me = z.infer<typeof MeSchema>;
 export const AuthStatusSchema = z.object({
   setupRequired: z.boolean(),
   attachments: z.boolean(),
+  oidc: z.object({ name: z.string() }).nullable(),
+  passwordLogin: z.boolean(),
   user: MeSchema.nullable(),
 });
 export type AuthStatus = z.infer<typeof AuthStatusSchema>;
@@ -70,6 +72,12 @@ export const NewUserSchema = z.strictObject({
   password: PasswordSchema,
 });
 export type NewUser = z.infer<typeof NewUserSchema>;
+
+/** A new user whose password may be left out, for installs with password sign-in off. */
+export const NewUserPasswordOptionalSchema = NewUserSchema.extend({
+  password: PasswordSchema.optional(),
+});
+export type NewUserPasswordOptional = z.infer<typeof NewUserPasswordOptionalSchema>;
 
 export const ChangePasswordSchema = z.strictObject({
   current: z.string().min(1).max(PASSWORD_MAX).check(noNul),

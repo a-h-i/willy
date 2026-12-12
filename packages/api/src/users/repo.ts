@@ -1,4 +1,4 @@
-import type { NewUser, User, UserPage } from "@willy/shared";
+import type { NewUserPasswordOptional, User, UserPage } from "@willy/shared";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { defaultPasswords, type PasswordCost, type PasswordWork } from "../auth/passwords";
@@ -74,7 +74,7 @@ const toUser = (row: UserRow, actorId: string): User => ({
 function asActor<T>(
   db: Db,
   actorId: string,
-  work: (tx: Tx, actor: { passwordHash: string }) => Promise<T>,
+  work: (tx: Tx, actor: { passwordHash: string | null }) => Promise<T>,
 ): Promise<T> {
   return db.transaction(async (tx) => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(${USERS_LOCK_KEY})`);
@@ -120,16 +120,17 @@ export async function listUsers(
   return { items: items.map((r) => toUser(r, actorId)), nextCursor };
 }
 
-/** Adds a user created by the actor. */
+/** Adds a user created by the actor, without a password hash when no password is given. */
 export async function addUser(
   db: Db,
   actorId: string,
-  input: NewUser,
+  input: NewUserPasswordOptional,
   now: Date,
   cost?: PasswordCost,
   passwords: PasswordWork = defaultPasswords,
 ): Promise<User> {
-  const passwordHash = await passwords.hashPassword(input.password, cost);
+  const passwordHash =
+    input.password === undefined ? null : await passwords.hashPassword(input.password, cost);
   return asActor(db, actorId, async (tx) => {
     const [row] = await tx
       .insert(users)
@@ -204,7 +205,7 @@ export async function changeOwnPassword(
     .from(users)
     .where(eq(users.id, actorId));
   if (!actor) throw new ActorGoneError();
-  if (!(await passwords.verifyPassword(current, actor.passwordHash))) {
+  if (!actor.passwordHash || !(await passwords.verifyPassword(current, actor.passwordHash))) {
     throw new WrongPasswordError();
   }
   const passwordHash = await passwords.hashPassword(next, cost);

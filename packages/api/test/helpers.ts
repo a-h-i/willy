@@ -13,6 +13,7 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import postgres from "postgres";
 import { createApp } from "../src/app";
+import type { AppOidc } from "../src/auth/oidc";
 import { hashPassword, type PasswordCost, type PasswordWork } from "../src/auth/passwords";
 import { hashToken, sessionCookieName } from "../src/auth/sessions";
 import type { SignInThrottle } from "../src/auth/throttle";
@@ -239,6 +240,8 @@ export async function testApp(
     throttle?: SignInThrottle;
     storage?: ObjectStore | null;
     nats?: NatsConfig | null;
+    passwordLogin?: boolean;
+    oidc?: AppOidc | null;
   } = {},
 ) {
   const db = await testDb();
@@ -260,6 +263,8 @@ export async function testApp(
     throttle: opts.throttle,
     storage: opts.storage,
     nats: opts.nats,
+    passwordLogin: opts.passwordLogin,
+    oidc: opts.oidc,
   });
   const cookieName = sessionCookieName((opts.webOrigin ?? webOrigin()).startsWith("https:"));
   const cookieFor = (token: string) => `${cookieName}=${token}`;

@@ -4,6 +4,7 @@ import {
   McpTokenCreatedSchema,
   McpTokenViewSchema,
   NewMcpTokenSchema,
+  NewUserPasswordOptionalSchema,
   NewUserSchema,
   ResetPasswordSchema,
   UserPageSchema,
@@ -64,11 +65,14 @@ const addRoute = createRoute({
   method: "post",
   path: "/users",
   request: {
-    body: { content: { "application/json": { schema: NewUserSchema } }, required: true },
+    body: {
+      content: { "application/json": { schema: NewUserPasswordOptionalSchema } },
+      required: true,
+    },
   },
   responses: {
     201: {
-      description: "The user added",
+      description: "The user added; the password is required while password sign-in is on",
       content: { "application/json": { schema: UserSchema } },
     },
     400: invalidRequestResponse,
@@ -201,11 +205,13 @@ export function userRoutes(
     passwords = defaultPasswords,
     throttle,
     secure,
+    passwordLogin,
   }: {
     passwordCost?: PasswordCost;
     passwords?: PasswordWork;
     throttle: SignInThrottle;
     secure: boolean;
+    passwordLogin: boolean;
   },
 ) {
   const unauthorized = (c: Context<SessionEnv>) => c.json({ error: "unauthorized" }, 401);
@@ -236,15 +242,15 @@ export function userRoutes(
     )
 
     .openapi(addRoute, async (c) => {
+      const input = c.req.valid("json");
+      if (passwordLogin) {
+        const checked = NewUserSchema.safeParse(input);
+        if (!checked.success) {
+          return c.json({ error: "invalid_request" as const, issues: checked.error.issues }, 400);
+        }
+      }
       try {
-        const user = await addUser(
-          db,
-          c.var.user.id,
-          c.req.valid("json"),
-          now(),
-          passwordCost,
-          passwords,
-        );
+        const user = await addUser(db, c.var.user.id, input, now(), passwordCost, passwords);
         c.var.log.info({ userId: c.var.user.id, targetUserId: user.id }, "user added");
         return c.json(user, 201);
       } catch (err) {

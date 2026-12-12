@@ -11,6 +11,7 @@ import type { Context } from "hono";
 import type { Db } from "../db/client";
 import { leadTransitions, users } from "../db/schema";
 import { type AppEnv, ErrorSchema, invalidRequestResponse, newRouter } from "../http";
+import type { Tx } from "../jobs/queue";
 import { clearLiveCookie } from "../live/token-routes";
 import { recordSignIn, SignInOutcome } from "../metrics";
 import { clearSessionCookie, sessionToken, setSessionCookie } from "./middleware";
@@ -55,7 +56,7 @@ const statusRoute = createRoute({
   path: "/auth/status",
   responses: {
     200: {
-      description: "Whether setup is needed, and the signed-in user if any",
+      description: "Whether setup is needed, how people sign in, and the signed-in user if any",
       content: { "application/json": { schema: AuthStatusSchema } },
     },
   },
@@ -70,7 +71,7 @@ const setupRoute = createRoute({
   responses: {
     201: meResponse("The first user, signed in"),
     400: invalidRequestResponse,
-    403: errorResponse("Wrong setup code"),
+    403: errorResponse("Wrong setup code, or password sign-in is off"),
     409: errorResponse("A user already exists"),
     429: tooManyAttemptsResponse,
   },
@@ -86,6 +87,7 @@ const loginRoute = createRoute({
     200: meResponse("Signed in"),
     400: invalidRequestResponse,
     401: errorResponse("Unknown email, wrong password or disabled user"),
+    403: errorResponse("Password sign-in is off"),
     429: tooManyAttemptsResponse,
   },
 });
@@ -102,6 +104,14 @@ const toMe = (user: SessionUser): Me => ({
   email: user.email,
   leadsLookedAt: user.leadsLookedAt?.toISOString() ?? null,
 });
+
+/** Hands the first user the lead moves people made before willy had accounts. */
+export async function adoptMovesBeforeAccounts(tx: Tx, userId: string): Promise<void> {
+  await tx
+    .update(leadTransitions)
+    .set({ userId })
+    .where(and(eq(leadTransitions.actor, "user"), isNull(leadTransitions.userId)));
+}
 
 /** Creates the first user and their session, handing them the user moves made before accounts; null when a user already exists. */
 export async function createFirstUser(
@@ -123,10 +133,7 @@ export async function createFirstUser(
         leadsLookedAt: users.leadsLookedAt,
       });
     if (!user) throw new Error("user insert returned no row");
-    await tx
-      .update(leadTransitions)
-      .set({ userId: user.id })
-      .where(and(eq(leadTransitions.actor, "user"), isNull(leadTransitions.userId)));
+    await adoptMovesBeforeAccounts(tx, user.id);
     const { token } = await createSession(tx, user.id, now);
     return { user, token };
   });
@@ -161,6 +168,8 @@ export interface AuthDeps {
   secure: boolean;
   webOrigin: string;
   attachments: boolean;
+  passwordLogin: boolean;
+  oidcName: string | null;
 }
 
 /** Setup, sign-in, sign-out and the session status; none of them needs a session. */
@@ -175,6 +184,8 @@ export function authRoutes(
     secure,
     webOrigin,
     attachments,
+    passwordLogin,
+    oidcName,
   }: AuthDeps,
 ) {
   passwords.prepareBurn(passwordCost);
@@ -202,8 +213,10 @@ export function authRoutes(
       if (token && session?.refreshed) setSessionCookie(c, token, secure);
       return c.json(
         {
-          setupRequired: !anyUser,
+          setupRequired: !anyUser && passwordLogin,
           attachments,
+          oidc: oidcName === null ? null : { name: oidcName },
+          passwordLogin,
           user: session ? toMe(session.user) : null,
         },
         200,
@@ -211,6 +224,7 @@ export function authRoutes(
     })
 
     .openapi(setupRoute, async (c) => {
+      if (!passwordLogin) return c.json({ error: "password_login_off" }, 403);
       const { code, name, email, password } = c.req.valid("json");
       if (!sameCode(code, setupCode)) return c.json({ error: "bad_setup_code" }, 403);
       const [anyUser] = await db.select({ id: users.id }).from(users).limit(1);
@@ -230,6 +244,7 @@ export function authRoutes(
     })
 
     .openapi(loginRoute, async (c) => {
+      if (!passwordLogin) return c.json({ error: "password_login_off" }, 403);
       const { email, password } = c.req.valid("json");
       const at = now();
       const retryAfterSeconds = throttle.retryAfterSeconds(email, at);
@@ -241,7 +256,7 @@ export function authRoutes(
       const [user] = await db.select().from(users).where(eq(users.email, email));
       let valid: boolean;
       try {
-        if (user) valid = await passwords.verifyPassword(password, user.passwordHash);
+        if (user?.passwordHash) valid = await passwords.verifyPassword(password, user.passwordHash);
         else {
           await passwords.burnVerify(password, passwordCost);
           valid = false;
@@ -254,7 +269,7 @@ export function authRoutes(
         throw err;
       }
       const token =
-        user && valid && !user.disabledAt
+        user?.passwordHash && valid && !user.disabledAt
           ? await createSessionIfUnchanged(db, user.id, user.passwordHash, at)
           : null;
       if (!user || !token) {

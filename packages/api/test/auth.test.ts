@@ -64,7 +64,13 @@ describe("setup", () => {
   test("status says setup is required while there are no users", async () => {
     const res = await status();
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ setupRequired: true, attachments: false, user: null });
+    expect(await res.json()).toEqual({
+      setupRequired: true,
+      attachments: false,
+      oidc: null,
+      passwordLogin: true,
+      user: null,
+    });
   });
 
   test("setup with the code creates the user, answers Me and sets an httpOnly SameSite=Lax cookie", async () => {
@@ -278,6 +284,14 @@ describe("sign-in", () => {
     }
   });
 
+  test("a user without a password answers 401 invalid_credentials", async () => {
+    await setUp();
+    await db.update(users).set({ passwordHash: null });
+    const res = await login(LINDA.email, LINDA.password);
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ error: "invalid_credentials" });
+  });
+
   /** An app whose password check runs `between` after verifying and before the sign-in goes on. */
   async function appVerifyingThen(between: () => Promise<unknown>) {
     const real = passwordWork();
@@ -347,11 +361,15 @@ describe("sign-in", () => {
     expect(await (await status(cookieOf(created))).json()).toEqual({
       setupRequired: false,
       attachments: false,
+      oidc: null,
+      passwordLogin: true,
       user: { id, name: "Linda Loman", email: "linda@loman.example", leadsLookedAt: null },
     });
     expect(await (await status()).json()).toEqual({
       setupRequired: false,
       attachments: false,
+      oidc: null,
+      passwordLogin: true,
       user: null,
     });
   });
@@ -384,6 +402,21 @@ describe("sign-in", () => {
     ]);
     expect(logs.lines.join("")).not.toContain("loman.example");
     expect(logs.lines.join("")).not.toContain(cookie.split("=")[1] as string);
+  });
+});
+
+describe("password sign-in off", () => {
+  test("setup and sign-in are refused with 403 password_login_off", async () => {
+    const off = (await testApp({ setupCode: CODE, now: () => NOW, passwordLogin: false })).anon;
+    await db.delete(users);
+    const setup = await setUp({}, off);
+    await setUp();
+    const signIn = await login(LINDA.email, LINDA.password, undefined, off);
+    for (const res of [setup, signIn]) {
+      expect(res.status).toBe(403);
+      expect(await res.json()).toEqual({ error: "password_login_off" });
+      expect(res.headers.get("set-cookie")).toBeNull();
+    }
   });
 });
 
