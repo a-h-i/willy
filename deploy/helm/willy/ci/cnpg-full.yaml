@@ -1,4 +1,6 @@
 # Every optional part switched on, for lint and schema checks.
+image:
+  tag: 1.2.3
 origin: https://willy.example.com
 logLevel: debug
 oidc:

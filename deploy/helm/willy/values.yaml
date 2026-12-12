@@ -4,7 +4,7 @@
 image:
   # Images are <registry>/willy-api and <registry>/willy-web.
   registry: ghcr.io/a-h-i
-  # Empty uses the chart's appVersion.
+  # Empty uses the chart's appVersion: a published chart's release. The chart from the repository needs a tag.
   tag: ""
   pullPolicy: IfNotPresent
 
