@@ -4,6 +4,8 @@ import { createMiddleware } from "hono/factory";
 import { HTTPException } from "hono/http-exception";
 import { routePath } from "hono/route";
 import { sessionAuth } from "./auth/middleware";
+import type { AppOidc } from "./auth/oidc";
+import { oidcRoutes } from "./auth/oidc-routes";
 import type { PasswordCost, PasswordWork } from "./auth/passwords";
 import { authRoutes } from "./auth/routes";
 import { newSetupCode } from "./auth/setup-code";
@@ -53,6 +55,8 @@ export const PUBLIC_PATHS: ReadonlySet<string> = new Set([
   "/auth/setup",
   "/auth/login",
   "/auth/logout",
+  "/auth/oidc/start",
+  "/auth/oidc/callback",
 ]);
 
 /** The MCP endpoint; it authenticates by personal MCP token alone. */
@@ -93,6 +97,7 @@ export interface AppDeps {
   storage?: ObjectStore | null;
   nats?: NatsConfig | null;
   passwordLogin?: boolean;
+  oidc?: AppOidc | null;
 }
 
 export function createApp({
@@ -112,6 +117,7 @@ export function createApp({
   storage = null,
   nats = null,
   passwordLogin = true,
+  oidc = null,
 }: AppDeps) {
   const origin = webOrigin ?? configuredWebOrigin();
   const secure = origin.startsWith("https:");
@@ -174,8 +180,10 @@ export function createApp({
         webOrigin: origin,
         attachments: storage !== null,
         passwordLogin,
+        oidcName: oidc?.rules.name ?? null,
       }),
     )
+    .route("/", oidcRoutes(db, now ?? (() => new Date()), { oidc, secure, webOrigin: origin }))
     .route("/", userRoutes(db, now, { passwordCost, passwords, throttle, secure, passwordLogin }))
     .route("/", workerRoutes(db, now))
     .route("/", queueRoutes(db, now))

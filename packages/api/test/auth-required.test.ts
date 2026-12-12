@@ -13,6 +13,8 @@ const PUBLIC_ROUTES = [
   "POST /auth/setup",
   "POST /auth/login",
   "POST /auth/logout",
+  "GET /auth/oidc/start",
+  "GET /auth/oidc/callback",
 ];
 
 /** The worker routes, which take the bearer token instead (design §5). */

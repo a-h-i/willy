@@ -64,7 +64,13 @@ describe("setup", () => {
   test("status says setup is required while there are no users", async () => {
     const res = await status();
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ setupRequired: true, attachments: false, user: null });
+    expect(await res.json()).toEqual({
+      setupRequired: true,
+      attachments: false,
+      oidc: null,
+      passwordLogin: true,
+      user: null,
+    });
   });
 
   test("setup with the code creates the user, answers Me and sets an httpOnly SameSite=Lax cookie", async () => {
@@ -355,11 +361,15 @@ describe("sign-in", () => {
     expect(await (await status(cookieOf(created))).json()).toEqual({
       setupRequired: false,
       attachments: false,
+      oidc: null,
+      passwordLogin: true,
       user: { id, name: "Linda Loman", email: "linda@loman.example", leadsLookedAt: null },
     });
     expect(await (await status()).json()).toEqual({
       setupRequired: false,
       attachments: false,
+      oidc: null,
+      passwordLogin: true,
       user: null,
     });
   });

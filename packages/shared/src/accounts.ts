@@ -34,6 +34,8 @@ export type Me = z.infer<typeof MeSchema>;
 export const AuthStatusSchema = z.object({
   setupRequired: z.boolean(),
   attachments: z.boolean(),
+  oidc: z.object({ name: z.string() }).nullable(),
+  passwordLogin: z.boolean(),
   user: MeSchema.nullable(),
 });
 export type AuthStatus = z.infer<typeof AuthStatusSchema>;

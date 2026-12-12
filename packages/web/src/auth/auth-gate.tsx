@@ -86,6 +86,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
     queryClient.setQueryData(AUTH_KEY, {
       setupRequired: false,
       attachments: data?.attachments ?? false,
+      oidc: data?.oidc ?? null,
+      passwordLogin: data?.passwordLogin ?? true,
       user: me,
     } satisfies AuthStatus);
     if (held?.id === me.id) void queryClient.invalidateQueries();
@@ -98,6 +100,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
     queryClient.setQueryData(AUTH_KEY, {
       setupRequired: false,
       attachments: data?.attachments ?? false,
+      oidc: data?.oidc ?? null,
+      passwordLogin: data?.passwordLogin ?? true,
       user: null,
     } satisfies AuthStatus);
     setHeld(null);

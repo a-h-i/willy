@@ -11,6 +11,7 @@ import type { Context } from "hono";
 import type { Db } from "../db/client";
 import { leadTransitions, users } from "../db/schema";
 import { type AppEnv, ErrorSchema, invalidRequestResponse, newRouter } from "../http";
+import type { Tx } from "../jobs/queue";
 import { clearLiveCookie } from "../live/token-routes";
 import { recordSignIn, SignInOutcome } from "../metrics";
 import { clearSessionCookie, sessionToken, setSessionCookie } from "./middleware";
@@ -55,7 +56,7 @@ const statusRoute = createRoute({
   path: "/auth/status",
   responses: {
     200: {
-      description: "Whether setup is needed, and the signed-in user if any",
+      description: "Whether setup is needed, how people sign in, and the signed-in user if any",
       content: { "application/json": { schema: AuthStatusSchema } },
     },
   },
@@ -104,6 +105,14 @@ const toMe = (user: SessionUser): Me => ({
   leadsLookedAt: user.leadsLookedAt?.toISOString() ?? null,
 });
 
+/** Hands the first user the lead moves people made before willy had accounts. */
+export async function adoptMovesBeforeAccounts(tx: Tx, userId: string): Promise<void> {
+  await tx
+    .update(leadTransitions)
+    .set({ userId })
+    .where(and(eq(leadTransitions.actor, "user"), isNull(leadTransitions.userId)));
+}
+
 /** Creates the first user and their session, handing them the user moves made before accounts; null when a user already exists. */
 export async function createFirstUser(
   db: Db,
@@ -124,10 +133,7 @@ export async function createFirstUser(
         leadsLookedAt: users.leadsLookedAt,
       });
     if (!user) throw new Error("user insert returned no row");
-    await tx
-      .update(leadTransitions)
-      .set({ userId: user.id })
-      .where(and(eq(leadTransitions.actor, "user"), isNull(leadTransitions.userId)));
+    await adoptMovesBeforeAccounts(tx, user.id);
     const { token } = await createSession(tx, user.id, now);
     return { user, token };
   });
@@ -163,6 +169,7 @@ export interface AuthDeps {
   webOrigin: string;
   attachments: boolean;
   passwordLogin: boolean;
+  oidcName: string | null;
 }
 
 /** Setup, sign-in, sign-out and the session status; none of them needs a session. */
@@ -178,6 +185,7 @@ export function authRoutes(
     webOrigin,
     attachments,
     passwordLogin,
+    oidcName,
   }: AuthDeps,
 ) {
   passwords.prepareBurn(passwordCost);
@@ -205,8 +213,10 @@ export function authRoutes(
       if (token && session?.refreshed) setSessionCookie(c, token, secure);
       return c.json(
         {
-          setupRequired: !anyUser,
+          setupRequired: !anyUser && passwordLogin,
           attachments,
+          oidc: oidcName === null ? null : { name: oidcName },
+          passwordLogin,
           user: session ? toMe(session.user) : null,
         },
         200,

@@ -44,7 +44,14 @@ export const OTHER_USER: Me = {
 
 /** A `GET /auth/status` body; signed in as `TEST_USER` unless overridden. */
 export function authStatus(over: Partial<AuthStatus> = {}): AuthStatus {
-  return { setupRequired: false, attachments: true, user: TEST_USER, ...over };
+  return {
+    setupRequired: false,
+    attachments: true,
+    oidc: null,
+    passwordLogin: true,
+    user: TEST_USER,
+    ...over,
+  };
 }
 
 /** The fake client with its `auth` branch replaced; every other call goes to `fake`. */
