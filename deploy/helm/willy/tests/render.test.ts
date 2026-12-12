@@ -288,6 +288,30 @@ describe("pods", () => {
     }
   });
 
+  test("the API, web and NATS are restarted when their health endpoint stays down, not on a blip", () => {
+    type Probe = {
+      httpGet: { path: string; port: string };
+      periodSeconds: number;
+      failureThreshold: number;
+    };
+    const docs = ok();
+    for (const [name, atLeastSeconds] of [
+      ["-api", 300],
+      ["-web", 120],
+      ["-nats", 120],
+    ] as const) {
+      const d = find(docs, "Deployment", name) as Doc;
+      const c = (d.spec as { template: PodTemplate }).template.spec.containers[0] as Container & {
+        readinessProbe: Probe;
+        livenessProbe?: Probe;
+      };
+      expect(c.livenessProbe?.httpGet).toEqual(c.readinessProbe.httpGet);
+      const window =
+        (c.livenessProbe?.periodSeconds ?? 0) * (c.livenessProbe?.failureThreshold ?? 0);
+      expect({ name, generous: window >= atLeastSeconds }).toEqual({ name, generous: true });
+    }
+  });
+
   test("no pod gets Kubernetes service links, which share willy's WILLY_ prefix", () => {
     const templates = podTemplates(ok());
     expect(templates.length).toBe(6);

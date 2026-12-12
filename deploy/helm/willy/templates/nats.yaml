@@ -77,6 +77,13 @@ spec:
               path: /healthz
               port: monitor
             periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: monitor
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
           volumeMounts:
             - name: conf
               mountPath: /nats

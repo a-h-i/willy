@@ -54,5 +54,16 @@ spec:
                 - name: Host
                   value: localhost
             periodSeconds: 5
+          # The API migrates before it serves /health, so a long migration must not count as a hang.
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+              httpHeaders:
+                - name: Host
+                  value: localhost
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 10
           resources:
             {{- toYaml .Values.resources.api | nindent 12 }}

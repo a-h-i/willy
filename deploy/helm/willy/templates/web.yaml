@@ -50,5 +50,12 @@ spec:
               path: /healthz
               port: http
             periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
           resources:
             {{- toYaml .Values.resources.web | nindent 12 }}
