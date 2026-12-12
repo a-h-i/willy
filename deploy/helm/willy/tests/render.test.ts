@@ -366,6 +366,18 @@ describe("network policies", () => {
     expect(has443(ok({ networkPolicy: { internetEgress: { enabled: false } } }))).toBe(false);
   });
 
+  test("every policy carries the chart's labels and names its component", () => {
+    for (const d of ok().filter((x) => x.kind === "NetworkPolicy")) {
+      const labels = d.metadata.labels ?? {};
+      expect({ name: d.metadata.name, instance: labels["app.kubernetes.io/instance"] }).toEqual({
+        name: d.metadata.name,
+        instance: "willy",
+      });
+      expect(d.metadata.name).toEndWith(`-${labels["app.kubernetes.io/component"]}`);
+      expect(labels["app.kubernetes.io/managed-by"]).toBe("Helm");
+    }
+  });
+
   test("no policies when networkPolicy is off", () => {
     expect(policies(ok({ networkPolicy: { enabled: false } }))).toEqual([]);
   });

@@ -59,6 +59,8 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: {{ include "willy.fullname" . }}-web
+  labels:
+    {{- include "willy.labels" (dict "root" $root "component" "web") | nindent 4 }}
 spec:
   podSelector:
     matchLabels:
@@ -90,6 +92,8 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: {{ include "willy.fullname" . }}-api
+  labels:
+    {{- include "willy.labels" (dict "root" $root "component" "api") | nindent 4 }}
 spec:
   podSelector:
     matchLabels:
@@ -114,6 +118,8 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: {{ include "willy.fullname" . }}-background
+  labels:
+    {{- include "willy.labels" (dict "root" $root "component" "background") | nindent 4 }}
 spec:
   podSelector:
     matchLabels:
@@ -128,6 +134,8 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: {{ include "willy.fullname" . }}-nats
+  labels:
+    {{- include "willy.labels" (dict "root" $root "component" "nats") | nindent 4 }}
 spec:
   podSelector:
     matchLabels:
@@ -154,6 +162,8 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: {{ include "willy.fullname" . }}-storage-cors
+  labels:
+    {{- include "willy.labels" (dict "root" $root "component" "storage-cors") | nindent 4 }}
 spec:
   podSelector:
     matchLabels:
@@ -172,6 +182,8 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: {{ include "willy.fullname" . }}-postgres
+  labels:
+    {{- include "willy.labels" (dict "root" $root "component" "postgres") | nindent 4 }}
 spec:
   podSelector:
     matchLabels:
