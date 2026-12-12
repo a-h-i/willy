@@ -239,6 +239,7 @@ export async function testApp(
     throttle?: SignInThrottle;
     storage?: ObjectStore | null;
     nats?: NatsConfig | null;
+    passwordLogin?: boolean;
   } = {},
 ) {
   const db = await testDb();
@@ -260,6 +261,7 @@ export async function testApp(
     throttle: opts.throttle,
     storage: opts.storage,
     nats: opts.nats,
+    passwordLogin: opts.passwordLogin,
   });
   const cookieName = sessionCookieName((opts.webOrigin ?? webOrigin()).startsWith("https:"));
   const cookieFor = (token: string) => `${cookieName}=${token}`;

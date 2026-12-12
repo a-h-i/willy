@@ -74,7 +74,7 @@ const toUser = (row: UserRow, actorId: string): User => ({
 function asActor<T>(
   db: Db,
   actorId: string,
-  work: (tx: Tx, actor: { passwordHash: string }) => Promise<T>,
+  work: (tx: Tx, actor: { passwordHash: string | null }) => Promise<T>,
 ): Promise<T> {
   return db.transaction(async (tx) => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(${USERS_LOCK_KEY})`);
@@ -204,7 +204,7 @@ export async function changeOwnPassword(
     .from(users)
     .where(eq(users.id, actorId));
   if (!actor) throw new ActorGoneError();
-  if (!(await passwords.verifyPassword(current, actor.passwordHash))) {
+  if (!actor.passwordHash || !(await passwords.verifyPassword(current, actor.passwordHash))) {
     throw new WrongPasswordError();
   }
   const passwordHash = await passwords.hashPassword(next, cost);

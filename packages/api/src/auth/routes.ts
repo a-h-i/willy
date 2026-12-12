@@ -70,7 +70,7 @@ const setupRoute = createRoute({
   responses: {
     201: meResponse("The first user, signed in"),
     400: invalidRequestResponse,
-    403: errorResponse("Wrong setup code"),
+    403: errorResponse("Wrong setup code, or password sign-in is off"),
     409: errorResponse("A user already exists"),
     429: tooManyAttemptsResponse,
   },
@@ -86,6 +86,7 @@ const loginRoute = createRoute({
     200: meResponse("Signed in"),
     400: invalidRequestResponse,
     401: errorResponse("Unknown email, wrong password or disabled user"),
+    403: errorResponse("Password sign-in is off"),
     429: tooManyAttemptsResponse,
   },
 });
@@ -161,6 +162,7 @@ export interface AuthDeps {
   secure: boolean;
   webOrigin: string;
   attachments: boolean;
+  passwordLogin: boolean;
 }
 
 /** Setup, sign-in, sign-out and the session status; none of them needs a session. */
@@ -175,6 +177,7 @@ export function authRoutes(
     secure,
     webOrigin,
     attachments,
+    passwordLogin,
   }: AuthDeps,
 ) {
   passwords.prepareBurn(passwordCost);
@@ -211,6 +214,7 @@ export function authRoutes(
     })
 
     .openapi(setupRoute, async (c) => {
+      if (!passwordLogin) return c.json({ error: "password_login_off" }, 403);
       const { code, name, email, password } = c.req.valid("json");
       if (!sameCode(code, setupCode)) return c.json({ error: "bad_setup_code" }, 403);
       const [anyUser] = await db.select({ id: users.id }).from(users).limit(1);
@@ -230,6 +234,7 @@ export function authRoutes(
     })
 
     .openapi(loginRoute, async (c) => {
+      if (!passwordLogin) return c.json({ error: "password_login_off" }, 403);
       const { email, password } = c.req.valid("json");
       const at = now();
       const retryAfterSeconds = throttle.retryAfterSeconds(email, at);
@@ -241,7 +246,7 @@ export function authRoutes(
       const [user] = await db.select().from(users).where(eq(users.email, email));
       let valid: boolean;
       try {
-        if (user) valid = await passwords.verifyPassword(password, user.passwordHash);
+        if (user?.passwordHash) valid = await passwords.verifyPassword(password, user.passwordHash);
         else {
           await passwords.burnVerify(password, passwordCost);
           valid = false;
@@ -254,7 +259,7 @@ export function authRoutes(
         throw err;
       }
       const token =
-        user && valid && !user.disabledAt
+        user?.passwordHash && valid && !user.disabledAt
           ? await createSessionIfUnchanged(db, user.id, user.passwordHash, at)
           : null;
       if (!user || !token) {

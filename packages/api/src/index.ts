@@ -39,7 +39,7 @@ if (!storage) logger.info("object storage not configured");
 startScheduler(db, { logger, issues, storage });
 const setupCode = newSetupCode();
 const [anyUser] = await db.select({ id: users.id }).from(users).limit(1);
-if (!anyUser) {
+if (!anyUser && config.passwordLogin) {
   logger.info({ url: `${config.webOrigin}/?setup=${setupCode}` }, "no users yet: finish setup");
 }
 const app = createApp({
@@ -51,6 +51,7 @@ const app = createApp({
   setupCode,
   storage,
   nats: config.nats,
+  passwordLogin: config.passwordLogin,
 });
 Bun.serve(serveOptions(app, { hostname: config.host, port: config.port }));
 logger.info({ host: config.host, port: config.port }, "willy api listening");

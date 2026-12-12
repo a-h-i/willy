@@ -45,12 +45,26 @@ export const users = pgTable("users", {
   id: uuid("id").primaryKey().defaultRandom(),
   email: text("email").notNull().unique(),
   name: text("name").notNull(),
-  passwordHash: text("password_hash").notNull(),
+  passwordHash: text("password_hash"),
   createdAt: timestamptzMs("created_at").notNull(),
   createdBy: uuid("created_by").references((): AnyPgColumn => users.id),
   disabledAt: timestamptzMs("disabled_at"),
   leadsLookedAt: timestamptzMs("leads_looked_at"),
 });
+
+/** An OIDC account (issuer and subject) that signs in as a user. */
+export const userIdentities = pgTable(
+  "user_identities",
+  {
+    issuer: text("issuer").notNull(),
+    subject: text("subject").notNull(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    createdAt: timestamptzMs("created_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.issuer, t.subject] })],
+);
 
 export const sessions = pgTable(
   "sessions",

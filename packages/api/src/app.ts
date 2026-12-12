@@ -92,6 +92,7 @@ export interface AppDeps {
   throttle?: SignInThrottle;
   storage?: ObjectStore | null;
   nats?: NatsConfig | null;
+  passwordLogin?: boolean;
 }
 
 export function createApp({
@@ -110,6 +111,7 @@ export function createApp({
   throttle = signInThrottle(),
   storage = null,
   nats = null,
+  passwordLogin = true,
 }: AppDeps) {
   const origin = webOrigin ?? configuredWebOrigin();
   const secure = origin.startsWith("https:");
@@ -171,6 +173,7 @@ export function createApp({
         secure,
         webOrigin: origin,
         attachments: storage !== null,
+        passwordLogin,
       }),
     )
     .route("/", userRoutes(db, now, { passwordCost, passwords, throttle, secure }))
