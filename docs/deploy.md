@@ -103,11 +103,17 @@ Download the new version's compose file (step 1), set `WILLY_VERSION` to the new
 
 The Helm chart in [`deploy/helm/willy`](../deploy/helm/willy) runs willy's server side: the API, the background worker, the dashboard and NATS, one replica each, with Postgres on [CloudNativePG](https://cloudnative-pg.io) or a database of your own, and attachments in an S3-compatible bucket. It runs no job worker: workers run where the models are ([Connect a worker to a hosted willy](#connect-a-worker-to-a-hosted-willy)). Every pod meets the `restricted` Pod Security Standard.
 
+Install a released version: each release `vX.Y.Z` publishes chart version `X.Y.Z`, which runs the images `X.Y.Z` of the same release. Pin it with `--version`; the release notes are on [GitHub Releases](https://github.com/a-h-i/willy/releases).
+
 ```sh
-helm install willy deploy/helm/willy --namespace willy --create-namespace -f my-values.yaml --set image.tag=sha-<commit>
+helm install willy oci://ghcr.io/a-h-i/charts/willy --version 0.1.0 --namespace willy --create-namespace -f my-values.yaml
 ```
 
 The chart in the repository is unreleased (version `0.0.0-dev`), so it refuses to render without `image.tag`: `sha-<commit>` for the commit you took it from, or `latest` for main.
+
+```sh
+helm install willy deploy/helm/willy --namespace willy --create-namespace -f my-values.yaml --set image.tag=sha-<commit>
+```
 
 The cluster needs:
 
@@ -193,7 +199,13 @@ With `networkPolicy.enabled` (the default), each pod the chart makes gets a stan
 
 ### Upgrading on Kubernetes
 
-Change the chart version or `image.tag` and run `helm upgrade` with the same values. The API and the background worker stop before their new versions start, and the API applies migrations as it starts ([Upgrading](operating.md#upgrading)); the new background worker waits until the database holds every migration of its image. NATS restarts empty and dashboards reconnect.
+Read the release notes of every version between yours and the new one, then run `helm upgrade` with the new `--version` and the same values:
+
+```sh
+helm upgrade willy oci://ghcr.io/a-h-i/charts/willy --version 0.2.0 --namespace willy -f my-values.yaml
+```
+
+Leave `image.tag` unset, so the images follow the chart's version. The API and the background worker stop before their new versions start, and the API applies migrations as it starts ([Upgrading](operating.md#upgrading)); the new background worker waits until the database holds every migration of its image. NATS restarts empty and dashboards reconnect.
 
 ## Connect a worker to a hosted willy
 
