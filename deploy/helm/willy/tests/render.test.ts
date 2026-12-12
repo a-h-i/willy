@@ -135,6 +135,13 @@ describe("the chart refuses values that would run broken", () => {
       ["oidc.clientId is required"],
     ],
     [
+      "an OIDC issuer that is not https",
+      {
+        oidc: { issuer: "http://id.example", clientId: "willy", clientSecret: { name: "oidc" } },
+      },
+      ["oidc.issuer must be an https URL", "http://id.example"],
+    ],
+    [
       "OIDC without a client secret",
       { oidc: { issuer: "https://id.example", clientId: "willy" } },
       ["oidc.clientSecret.name is required"],

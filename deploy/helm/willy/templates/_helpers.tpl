@@ -184,6 +184,9 @@ securityContext:
 {{- fail "passwordLogin: false needs oidc.issuer, or no one could sign in" -}}
 {{- end -}}
 {{- if $v.oidc.issuer -}}
+{{- if not (hasPrefix "https://" $v.oidc.issuer) -}}
+{{- fail (printf "oidc.issuer must be an https URL, as the provider's discovery document names it: %s" $v.oidc.issuer) -}}
+{{- end -}}
 {{- if not $v.oidc.clientId -}}
 {{- fail "oidc.clientId is required when oidc.issuer is set" -}}
 {{- end -}}
