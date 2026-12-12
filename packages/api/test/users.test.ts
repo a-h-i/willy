@@ -93,6 +93,26 @@ describe("adding users", () => {
   });
 });
 
+describe("adding users with password sign-in off", () => {
+  test("a user is added without a password and has none", async () => {
+    const off = await testApp({ logger: logs.logger, now: () => clock, passwordLogin: false });
+    const res = await off.app.request("/users", json("POST", BIFF));
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    const [row] = await off.db.select().from(users).where(eq(users.id, id));
+    expect(row?.passwordHash).toBeNull();
+  });
+
+  test("with password sign-in on, an add without a password is 400 under password", async () => {
+    const res = await setup.app.request("/users", json("POST", BIFF));
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { error: string; issues: { path: string[] }[] };
+    expect(body.error).toBe("invalid_request");
+    expect(body.issues.map((i) => i.path)).toEqual([["password"]]);
+    expect(await db.select().from(users)).toHaveLength(1);
+  });
+});
+
 describe("listing users", () => {
   test("the list pages through every user once in creation order and marks you", async () => {
     for (const [i, offset] of [0, 0, 1_000, 1_000].entries()) {
