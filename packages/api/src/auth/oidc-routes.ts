@@ -90,7 +90,13 @@ export function oidcRoutes(
         c.var.log.warn({ issuer: issuerHost, code: errorCode(err) }, "oidc sign-in failed");
         return refuse(c, "failed");
       }
-      const result = await signInWithOidc(db, oidc.rules, claims, now());
+      let result: Awaited<ReturnType<typeof signInWithOidc>>;
+      try {
+        result = await signInWithOidc(db, oidc.rules, claims, now());
+      } catch (err) {
+        c.var.log.error({ issuer: issuerHost, err }, "oidc sign-in failed");
+        return refuse(c, "failed");
+      }
       if ("refused" in result) {
         c.var.log.warn({ issuer: issuerHost, code: result.refused }, "oidc sign-in refused");
         return refuse(c, result.refused);

@@ -357,6 +357,28 @@ describe("refusals", () => {
     expect(await userCount()).toBe(1);
   });
 
+  test("a sign-in that throws is failed, logged at error without the email, subject or callback query", async () => {
+    await appWith();
+    const { location, flow } = await start();
+    const query = issuer.authorize(location, { sub: "nul\u0000sub", email: "nul@acme.example" });
+    const res = await callback(query, flow);
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe(SIGN_IN_FAILED);
+    expect(pair(res, "__Host-willy_session")).toBeUndefined();
+    const failed = logs.records().filter((r) => r.msg === "oidc sign-in failed");
+    expect(failed).toMatchObject([{ level: 50, issuer: "id.example", err: { code: "22021" } }]);
+    const text = logs.lines.join("\n");
+    for (const secret of [
+      "nul@acme.example",
+      "nul\\u0000sub",
+      query.get("code") ?? "",
+      "callback?",
+    ]) {
+      expect(text).not.toContain(secret);
+    }
+    expect(await userCount()).toBe(1);
+  });
+
   test("start while the provider is down is failed, and works once it is back", async () => {
     await appWith();
     issuer.fail({ discovery: true });
