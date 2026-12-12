@@ -44,7 +44,7 @@ export function SignIn({
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [refusal, setRefusal] = useState(() =>
-    oidcError ? SIGN_IN_ERROR_TEXT[oidcError](oidc?.name ?? "SSO") : null,
+    oidc && oidcError ? SIGN_IN_ERROR_TEXT[oidcError](oidc.name) : null,
   );
   const [pending, setPending] = useState(false);
   const emailInput = useRef<HTMLInputElement>(null);

@@ -324,6 +324,29 @@ describe("sign in with OIDC", () => {
     expect(screen.queryByLabelText("Password")).toBeNull();
   });
 
+  test("a refusal shows once: after a password sign-in and a sign-out, Sign in has no alert", async () => {
+    window.history.replaceState({}, "", "/sign-in?error=disabled");
+    const fake = fakeAuth(authStatus({ user: null, oidc: ACME }));
+    renderWorkspace(fake);
+    await screen.findByRole("alert");
+    fake.state.status = authStatus({ oidc: ACME });
+    await fillSignIn(userEvent.setup());
+    const leave = await screen.findByRole("button", { name: "Leave" });
+    fake.state.status = authStatus({ user: null, oidc: ACME });
+    await userEvent.setup().click(leave);
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    emptyBar();
+  });
+
+  test("without OIDC, an error on the sign-in address shows nothing", async () => {
+    window.history.replaceState({}, "", "/sign-in?error=disabled");
+    renderGate(fakeAuth(authStatus({ user: null })));
+    await screen.findByRole("heading", { name: "Sign in" });
+    expect(screen.queryByRole("alert")).toBeNull();
+    emptyBar();
+  });
+
   test("signed in at /sign-in, the app shows Leads at /", async () => {
     const fake = fakeAuth(authStatus());
     const router = createRouter({

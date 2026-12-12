@@ -30,7 +30,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   });
   const [held, setHeld] = useState<Me | null>(null);
   const [linkedCode] = useState(readSetupCode);
-  const [oidcError] = useState(readSignInError);
+  const [oidcError, setOidcError] = useState(readSignInError);
   const focusBefore = useRef<Element | null>(null);
 
   useEffect(stripSetupCode, []);
@@ -86,6 +86,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   }, [locked]);
 
   const signedIn = (me: Me) => {
+    setOidcError(null);
     queryClient.setQueryData(AUTH_KEY, {
       setupRequired: false,
       attachments: data?.attachments ?? false,
