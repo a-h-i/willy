@@ -25,9 +25,14 @@ const server = Bun.serve({
       headers: req.headers,
       body: await req.text(),
     });
-    return new Response(answer === 200 ? "" : "<Error><Code>AccessDenied</Code></Error>", {
-      status: answer,
-    });
+    return new Response(
+      answer === 200
+        ? ""
+        : "<Error><Code>AccessDenied</Code><Message>signed with AKIDEXAMPLE</Message></Error>",
+      {
+        status: answer,
+      },
+    );
   },
 });
 afterAll(() => server.stop(true));
@@ -68,9 +73,10 @@ describe("putBucketCors", () => {
     expect(req.headers.get("authorization")).toContain("/eu-central/s3/aws4_request");
   });
 
-  test("throws with the store's status when it refuses", async () => {
+  test("throws with the store's status and error code, not its message, when it refuses", async () => {
     fresh();
     answer = 403;
-    await expect(putBucketCors(config(), "https://willy.example")).rejects.toThrow("403");
+    const err = await putBucketCors(config(), "https://willy.example").catch((e: Error) => e);
+    expect((err as Error).message).toBe("put bucket cors: 403 AccessDenied");
   });
 });

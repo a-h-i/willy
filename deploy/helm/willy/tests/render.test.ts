@@ -83,56 +83,83 @@ type Policy = {
 const policies = (docs: Doc[]) =>
   docs.filter((d) => d.kind === "NetworkPolicy").map((d) => d.spec as Policy);
 
+const BARE = "must be a bare http(s) origin";
+
 describe("the chart refuses values that would run broken", () => {
-  const refusals: [string, Values, string][] = [
-    ["a missing origin", { origin: "" }, "origin is required"],
-    ["an origin with a path", { origin: "https://willy.example/app" }, "https://willy.example/app"],
+  const refusals: [string, Values, string[]][] = [
+    ["a missing origin", { origin: "" }, ["origin is required"]],
+    [
+      "an origin with a path",
+      { origin: "https://willy.example/app" },
+      [BARE, "https://willy.example/app"],
+    ],
     [
       "an origin with a trailing slash",
       { origin: "https://willy.example/" },
-      "https://willy.example/",
+      [BARE, "https://willy.example/"],
     ],
     [
       "an origin with a query",
       { origin: "https://willy.example?x=1" },
-      "https://willy.example?x=1",
+      [BARE, "https://willy.example?x=1"],
     ],
     [
       "an origin with user info",
       { origin: "https://me@willy.example" },
-      "https://me@willy.example",
+      [BARE, "https://me@willy.example"],
     ],
-    ["an origin that is not http(s)", { origin: "ftp://willy.example" }, "ftp://willy.example"],
-    ["an origin with capitals", { origin: "https://Willy.example" }, "lowercase"],
+    [
+      "an origin that is not http(s)",
+      { origin: "ftp://willy.example" },
+      [BARE, "ftp://willy.example"],
+    ],
+    ["an origin with capitals", { origin: "https://Willy.example" }, ["origin must be lowercase"]],
     [
       "an http origin with a route",
       { origin: "http://willy.example", route: { enabled: true, parentRefs: [{ name: "gw" }] } },
-      "https",
+      ["origin must be https when route.enabled"],
     ],
-    ["a route without parents", { route: { enabled: true, parentRefs: [] } }, "parentRefs"],
-    ["password sign-in off without OIDC", { passwordLogin: false }, "oidc.issuer"],
-    ["OIDC without a client id", { oidc: { issuer: "https://id.example" } }, "oidc.clientId"],
+    [
+      "a route without parents",
+      { route: { enabled: true, parentRefs: [] } },
+      ["route.parentRefs is required"],
+    ],
+    [
+      "password sign-in off without OIDC",
+      { passwordLogin: false },
+      ["passwordLogin: false needs oidc.issuer"],
+    ],
+    [
+      "OIDC without a client id",
+      { oidc: { issuer: "https://id.example" } },
+      ["oidc.clientId is required"],
+    ],
+    [
+      "OIDC without a client secret",
+      { oidc: { issuer: "https://id.example", clientId: "willy" } },
+      ["oidc.clientSecret.name is required"],
+    ],
     [
       "external Postgres without a Secret",
       { postgres: { mode: "external" } },
-      "postgres.external.secret.name",
+      ["postgres.external.secret.name is required"],
     ],
     [
       "backups without a destination",
       { postgres: { cloudnativepg: { backup: { enabled: true } } } },
-      "destinationPath",
+      ["backup needs destinationPath"],
     ],
     [
       "storage without a region",
       { storage: { ...(BASE.storage as Values), region: "" } },
-      "storage.region",
+      ["storage.region is required"],
     ],
   ];
   for (const [what, values, message] of refusals) {
     test(`refuses ${what}`, () => {
       const r = render(values);
       expect(r.ok).toBe(false);
-      expect(r.error).toContain(message);
+      for (const part of message) expect(r.error).toContain(part);
     });
   }
 });
@@ -278,6 +305,11 @@ describe("Postgres", () => {
     });
     expect(docs.some((d) => d.kind === "Cluster")).toBe(false);
     expect(env(docs, "-api").DATABASE_URL).toEqual({ secretKeyRef: { name: "db", key: "url" } });
+    const api = docs.find((d) => d.kind === "NetworkPolicy" && d.metadata.name === "willy-api");
+    const egress = ((api as Doc).spec as Policy).egress ?? [];
+    expect(
+      egress.some((r) => r.to === undefined && (r.ports ?? []).some((x) => x.port === 5432)),
+    ).toBe(true);
   });
 
   test("cloudnativepg mode reads the cluster's generated app Secret and keeps the cluster on uninstall", () => {

@@ -76,7 +76,7 @@ postgres:
 nats:
   seeds:
     # Secret with WILLY_NATS_OPERATOR_SEED, _SYSTEM_SEED, _ACCOUNT_SEED, _SIGNING_SEED and WILLY_NATS_ACCOUNT.
-    # Empty: a hook Job creates <release>-nats-seeds once and never changes it.
+    # Empty: a hook Job creates <name>-nats-seeds once and never changes it (docs/deploy.md, Values).
     existingSecret: ""
 
 route:

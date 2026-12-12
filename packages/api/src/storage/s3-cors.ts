@@ -56,5 +56,8 @@ export async function putBucketCors(config: StorageConfig, origin: string): Prom
     },
     signal: AbortSignal.timeout(STORE_TIMEOUT_MS),
   });
-  if (!res.ok) throw new Error(`put bucket cors: ${res.status} ${await res.text()}`);
+  if (!res.ok) {
+    const code = (await res.text()).match(/<Code>([^<]*)<\/Code>/)?.[1] ?? "";
+    throw new Error(`put bucket cors: ${res.status} ${code}`.trim());
+  }
 }
