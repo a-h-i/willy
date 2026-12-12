@@ -1,11 +1,13 @@
 import { parseArgs } from "node:util";
 import { loadConfig, webOrigin } from "../config";
+import { ensureNatsSecret, inClusterKube } from "../deploy/nats-secret";
 import { writeNatsConf } from "../deploy/setup";
 import { allowBrowserUploads } from "../storage/garage";
 import { putBucketCors } from "../storage/s3-cors";
 
 const { values } = parseArgs({
   options: {
+    "nats-secret": { type: "string" },
     "nats-conf": { type: "string" },
     "garage-admin": { type: "string" },
     "s3-cors": { type: "boolean" },
@@ -13,6 +15,11 @@ const { values } = parseArgs({
 });
 
 try {
+  const natsSecret = values["nats-secret"];
+  if (natsSecret) {
+    const result = await ensureNatsSecret(inClusterKube(), natsSecret);
+    console.log(`nats seeds secret ${natsSecret}: ${result}`);
+  }
   const natsConf = values["nats-conf"];
   if (natsConf) {
     await writeNatsConf(natsConf, process.env);
