@@ -110,6 +110,7 @@ willy signs people in with any OpenID Connect provider through the authorization
 - The first sign-in of an account creates a willy user with no password, named after the `name` claim. On an install without users, it creates the first user.
 - An account whose email belongs to an existing user (one added in Settings, or a password user) is linked to that user only when the provider marks the `email` claim verified or `WILLY_OIDC_TRUST_EMAIL=1`; otherwise it is refused (`email_taken`), never given a second account.
 - A user already linked to another account of the same provider is never linked again by email; the sign-in is refused (`email_taken`).
+- Without `email_verified` or `WILLY_OIDC_TRUST_EMAIL`, an email that matches no user still gets a new account under that unvouched address, so who can sign in is decided by the provider and the allow-lists.
 - `WILLY_OIDC_ALLOWED_DOMAINS` counts only an email the provider verified or the install trusts; any other is refused (`not_allowed`).
 - The allow-lists are checked at every sign-in: someone removed from the allowed groups can no longer sign in, though sessions they hold run on until they end or the user is disabled. The groups claim must be in the ID token; a provider that leaves it out, for example for a user in too many groups, gets that user refused.
 - With both allow-lists empty, everyone the provider signs in gets an account; on an empty install the first of them is the first user.
