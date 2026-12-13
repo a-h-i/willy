@@ -178,7 +178,13 @@ describe("the chart refuses values that would run broken", () => {
       { postgres: { cloudnativepg: { backup: { enable: true } } } },
     ],
     ["route.enable", { route: { enable: true } }],
+    ["componentPodLabels.job", { componentPodLabels: { job: { a: "b" } } }],
+    ["webService.selectorLabel", { webService: { selectorLabel: { a: "b" } } }],
     ["image.tg", { image: { tg: "1.0.0" } }],
+    [
+      "postgres.cloudnativepg.backup.credentials.regionkey",
+      { postgres: { cloudnativepg: { backup: { credentials: { regionkey: "region" } } } } },
+    ],
   ];
   for (const [key, values] of typos) {
     test(`refuses the unknown key ${key}`, () => {
@@ -233,6 +239,23 @@ describe("the origin", () => {
     expect(api.WILLY_ALLOWED_HOSTS).toBe("willy.example,$(POD_IP)");
     const route = find(docs, "HTTPRoute", "willy") as Doc;
     expect((route.spec as { hostnames: string[] }).hostnames).toEqual(["willy.example"]);
+  });
+
+  test("the route keeps the NATS WebSocket open past the 60 s request timeout of the rest", () => {
+    const docs = ok({ route: { enabled: true, parentRefs: [{ name: "gw" }] } });
+    type Rule = {
+      matches: { path: { type: string; value: string } }[];
+      backendRefs: { name: string; port: number }[];
+      timeouts: { request: string };
+    };
+    const rules = ((find(docs, "HTTPRoute", "willy") as Doc).spec as { rules: Rule[] }).rules;
+    const byPath = Object.fromEntries(
+      rules.map((r) => [`${r.matches[0]?.path.type} ${r.matches[0]?.path.value}`, r]),
+    );
+    expect(Object.keys(byPath).sort()).toEqual(["Exact /nats", "PathPrefix /"]);
+    expect(byPath["Exact /nats"]?.timeouts.request).toBe("0s");
+    expect(byPath["PathPrefix /"]?.timeouts.request).toBe("60s");
+    for (const rule of rules) expect(rule.backendRefs).toEqual([{ name: "willy-web", port: 8080 }]);
   });
 
   test("an origin on port 65535 renders", () => {
@@ -366,6 +389,115 @@ describe("pods", () => {
       (cluster.spec as { inheritedMetadata: { labels: Record<string, string> } }).inheritedMetadata
         .labels["egress.example/s3"],
     ).toBe("allow");
+  });
+});
+
+describe("pod labels", () => {
+  const POD_OF: Record<string, string> = {
+    api: "willy-api",
+    background: "willy-background",
+    web: "willy-web",
+    nats: "willy-nats",
+    "nats-seeds": "willy-nats-seeds",
+    "storage-cors": "willy-storage-cors",
+  };
+  const clusterLabels = (docs: Doc[]) =>
+    (
+      (find(docs, "Cluster", "-postgres") as Doc).spec as {
+        inheritedMetadata?: { labels: Record<string, string> };
+      }
+    ).inheritedMetadata?.labels ?? {};
+
+  for (const component of [...Object.keys(POD_OF), "postgres"]) {
+    test(`componentPodLabels.${component} reach that component's pods only`, () => {
+      const docs = ok({ componentPodLabels: { [component]: { "egress.example/s3": "allow" } } });
+      const labelled = podTemplates(docs)
+        .filter((t) => t.template.metadata.labels["egress.example/s3"] === "allow")
+        .map((t) => t.name);
+      expect(labelled).toEqual(component === "postgres" ? [] : [POD_OF[component] as string]);
+      expect(clusterLabels(docs)["egress.example/s3"]).toBe(
+        component === "postgres" ? "allow" : undefined,
+      );
+    });
+  }
+
+  test("a component's label wins over podLabels on the same key and renders once", () => {
+    const r = render({
+      podLabels: { tier: "all", shared: "yes" },
+      componentPodLabels: { web: { tier: "web" }, postgres: { tier: "db" } },
+    });
+    if (!r.ok) throw new Error(r.error);
+    const web = podTemplates(r.docs).find((t) => t.name === "willy-web");
+    expect(web?.template.metadata.labels).toMatchObject({ tier: "web", shared: "yes" });
+    expect(clusterLabels(r.docs)).toEqual({ tier: "db", shared: "yes" });
+  });
+
+  test("webService.selectorLabels go on the web pods and in the web Service's selector only", () => {
+    const docs = ok({ webService: { selectorLabels: { "gw.example/backend": "true" } } });
+    const labelled = podTemplates(docs)
+      .filter((t) => t.template.metadata.labels["gw.example/backend"] === "true")
+      .map((t) => t.name);
+    expect(labelled).toEqual(["willy-web"]);
+    const service = find(docs, "Service", "-web") as Doc;
+    expect((service.spec as { selector: Record<string, string> }).selector).toMatchObject({
+      "app.kubernetes.io/component": "web",
+      "gw.example/backend": "true",
+    });
+    const deployment = find(docs, "Deployment", "-web") as Doc;
+    expect(
+      (deployment.spec as { selector: { matchLabels: Record<string, string> } }).selector
+        .matchLabels["gw.example/backend"],
+    ).toBeUndefined();
+    const others = docs.filter((d) => d.kind === "Service" && !d.metadata.name.endsWith("-web"));
+    for (const s of others) {
+      expect(
+        (s.spec as { selector?: Record<string, string> }).selector?.["gw.example/backend"],
+      ).toBeUndefined();
+    }
+  });
+});
+
+describe("Postgres", () => {
+  const BACKUP = {
+    enabled: true,
+    destinationPath: "s3://backups/",
+    credentials: { name: "willy-backup" },
+  };
+  const backup = (extra: Values = {}, credentials: Values = {}) =>
+    ok({
+      postgres: {
+        cloudnativepg: {
+          backup: { ...BACKUP, ...extra, credentials: { ...BACKUP.credentials, ...credentials } },
+        },
+      },
+    });
+  const s3Credentials = (docs: Doc[]) =>
+    (
+      (find(docs, "ObjectStore", "-backup") as Doc).spec as {
+        configuration: { s3Credentials: Record<string, unknown> };
+      }
+    ).configuration.s3Credentials;
+  const scheduled = (docs: Doc[]) =>
+    (find(docs, "ScheduledBackup", "-postgres") as Doc).spec as { immediate?: boolean };
+
+  test("resources.postgres sets the cluster's resources, and none are set by default", () => {
+    const resources = { requests: { cpu: "100m", memory: "512Mi" }, limits: { memory: "512Mi" } };
+    const cluster = (docs: Doc[]) => (find(docs, "Cluster", "-postgres") as Doc).spec as Values;
+    expect(cluster(ok({ resources: { postgres: resources } })).resources).toEqual(resources);
+    expect(cluster(ok()).resources).toBeUndefined();
+  });
+
+  test("the backup store reads its region from the credentials Secret's regionKey", () => {
+    expect(s3Credentials(backup({}, { regionKey: "region" })).region).toEqual({
+      name: "willy-backup",
+      key: "region",
+    });
+    expect(s3Credentials(backup()).region).toBeUndefined();
+  });
+
+  test("the scheduled backup runs at once on creation only with backup.immediate", () => {
+    expect(scheduled(backup({ immediate: true })).immediate).toBe(true);
+    expect(scheduled(backup()).immediate).toBe(false);
   });
 });
 

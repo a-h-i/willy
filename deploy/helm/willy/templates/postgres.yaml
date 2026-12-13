@@ -14,15 +14,19 @@ metadata:
 spec:
   instances: {{ $pg.instances }}
   imageName: {{ $pg.imageName }}
-  {{- with .Values.podLabels }}
+  {{- with include "willy.extraPodLabels" $ctx }}
   inheritedMetadata:
     labels:
-      {{- toYaml . | nindent 6 }}
+      {{- . | nindent 6 }}
   {{- end }}
   bootstrap:
     initdb:
       database: willy
       owner: willy
+  {{- with .Values.resources.postgres }}
+  resources:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
   storage:
     size: {{ $pg.storage.size }}
     {{- with $pg.storage.storageClass }}
@@ -58,6 +62,11 @@ spec:
       secretAccessKey:
         name: {{ $b.credentials.name }}
         key: secret-access-key
+      {{- with $b.credentials.regionKey }}
+      region:
+        name: {{ $b.credentials.name }}
+        key: {{ . }}
+      {{- end }}
     wal:
       compression: gzip
 ---
@@ -69,6 +78,7 @@ metadata:
     {{- include "willy.labels" $ctx | nindent 4 }}
 spec:
   schedule: {{ $b.schedule | quote }}
+  immediate: {{ $b.immediate }}
   backupOwnerReference: self
   cluster:
     name: {{ $name }}

@@ -8,6 +8,9 @@ metadata:
 spec:
   selector:
     {{- include "willy.selectorLabels" $ctx | nindent 4 }}
+    {{- with .Values.webService.selectorLabels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
   ports:
     - name: http
       port: 8080

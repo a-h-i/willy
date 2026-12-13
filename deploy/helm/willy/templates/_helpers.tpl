@@ -20,11 +20,21 @@ app.kubernetes.io/managed-by: {{ .root.Release.Service }}
 helm.sh/chart: {{ printf "%s-%s" .root.Chart.Name .root.Chart.Version }}
 {{- end -}}
 
-{{/* Labels of a pod: the component's labels plus podLabels. */}}
+{{/* The installer's labels of a component's pods: podLabels, then componentPodLabels, then for web webService.selectorLabels. */}}
+{{- define "willy.extraPodLabels" -}}
+{{- $v := .root.Values -}}
+{{- $labels := mergeOverwrite (dict) $v.podLabels (index $v.componentPodLabels .component | default dict) -}}
+{{- if eq .component "web" -}}
+{{- $labels = mergeOverwrite $labels $v.webService.selectorLabels -}}
+{{- end -}}
+{{- with $labels }}{{ toYaml . }}{{ end -}}
+{{- end -}}
+
+{{/* Labels of a pod: the component's labels plus the installer's. */}}
 {{- define "willy.podLabels" -}}
 {{ include "willy.labels" . }}
-{{- with .root.Values.podLabels }}
-{{ toYaml . }}
+{{- with include "willy.extraPodLabels" . }}
+{{ . }}
 {{- end }}
 {{- end -}}
 

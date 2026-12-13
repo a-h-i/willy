@@ -66,9 +66,13 @@ postgres:
       credentials:
         # Secret with keys access-key-id and secret-access-key.
         name: ""
+        # The key in that Secret holding the store's region; empty leaves the region to the plugin's default.
+        regionKey: ""
       retention: 30d
       # Six fields, seconds first.
       schedule: "0 0 3 * * *"
+      # Also take a base backup as soon as the ScheduledBackup is created.
+      immediate: false
   external:
     secret:
       name: ""
@@ -103,6 +107,23 @@ networkPolicy:
 # Labels on every pod the chart makes, CloudNativePG's included, for the installer's own policies.
 podLabels: {}
 
+# Labels on one component's pods; a key here wins over podLabels.
+componentPodLabels:
+  api: {}
+  background: {}
+  web: {}
+  nats: {}
+  # The hook Job that creates the NATS seeds Secret.
+  nats-seeds: {}
+  # The hook Job that sets the bucket's CORS rule.
+  storage-cors: {}
+  # CloudNativePG's pods.
+  postgres: {}
+
+webService:
+  # Labels on the dashboard's pods and in its Service's selector, for a gateway that admits backends by a pod label.
+  selectorLabels: {}
+
 metrics:
   podMonitor:
     enabled: false
@@ -113,3 +134,5 @@ resources:
   web: {}
   nats: {}
   jobs: {}
+  # The Postgres container of CloudNativePG's pods, not the Barman sidecar; unused with postgres.mode external.
+  postgres: {}
