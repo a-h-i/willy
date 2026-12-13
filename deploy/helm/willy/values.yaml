@@ -107,7 +107,7 @@ networkPolicy:
 # Labels on every pod the chart makes, CloudNativePG's included, for the installer's own policies.
 podLabels: {}
 
-# Labels on one component's pods, by app.kubernetes.io/component; a key here wins over podLabels.
+# Labels on one component's pods; a key here wins over podLabels.
 componentPodLabels:
   api: {}
   background: {}
