@@ -12,6 +12,16 @@ spec:
   hostnames:
     - {{ include "willy.originHost" . | quote }}
   rules:
+    # The dashboard's NATS WebSocket stays open as long as the page does; 0s disables the request timeout.
+    - matches:
+        - path:
+            type: Exact
+            value: /nats
+      backendRefs:
+        - name: {{ include "willy.fullname" . }}-web
+          port: 8080
+      timeouts:
+        request: 0s
     - matches:
         - path:
             type: PathPrefix

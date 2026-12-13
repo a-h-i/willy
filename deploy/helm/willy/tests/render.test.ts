@@ -241,6 +241,23 @@ describe("the origin", () => {
     expect((route.spec as { hostnames: string[] }).hostnames).toEqual(["willy.example"]);
   });
 
+  test("the route keeps the NATS WebSocket open past the 60 s request timeout of the rest", () => {
+    const docs = ok({ route: { enabled: true, parentRefs: [{ name: "gw" }] } });
+    type Rule = {
+      matches: { path: { type: string; value: string } }[];
+      backendRefs: { name: string; port: number }[];
+      timeouts: { request: string };
+    };
+    const rules = ((find(docs, "HTTPRoute", "willy") as Doc).spec as { rules: Rule[] }).rules;
+    const byPath = Object.fromEntries(
+      rules.map((r) => [`${r.matches[0]?.path.type} ${r.matches[0]?.path.value}`, r]),
+    );
+    expect(Object.keys(byPath).sort()).toEqual(["Exact /nats", "PathPrefix /"]);
+    expect(byPath["Exact /nats"]?.timeouts.request).toBe("0s");
+    expect(byPath["PathPrefix /"]?.timeouts.request).toBe("60s");
+    for (const rule of rules) expect(rule.backendRefs).toEqual([{ name: "willy-web", port: 8080 }]);
+  });
+
   test("an origin on port 65535 renders", () => {
     expect(render({ origin: "https://willy.example:65535" }).ok).toBe(true);
   });
