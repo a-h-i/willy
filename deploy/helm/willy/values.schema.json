@@ -265,6 +265,66 @@
         "type": "string"
       }
     },
+    "componentPodLabels": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "api": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "background": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "web": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "nats": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "nats-seeds": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "storage-cors": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "postgres": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "webService": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "selectorLabels": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    },
     "metrics": {
       "type": "object",
       "properties": {

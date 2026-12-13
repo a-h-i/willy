@@ -14,10 +14,10 @@ metadata:
 spec:
   instances: {{ $pg.instances }}
   imageName: {{ $pg.imageName }}
-  {{- with .Values.podLabels }}
+  {{- with include "willy.extraPodLabels" $ctx }}
   inheritedMetadata:
     labels:
-      {{- toYaml . | nindent 6 }}
+      {{- . | nindent 6 }}
   {{- end }}
   bootstrap:
     initdb:

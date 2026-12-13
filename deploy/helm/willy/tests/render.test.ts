@@ -178,6 +178,8 @@ describe("the chart refuses values that would run broken", () => {
       { postgres: { cloudnativepg: { backup: { enable: true } } } },
     ],
     ["route.enable", { route: { enable: true } }],
+    ["componentPodLabels.job", { componentPodLabels: { job: { a: "b" } } }],
+    ["webService.selectorLabel", { webService: { selectorLabel: { a: "b" } } }],
     ["image.tg", { image: { tg: "1.0.0" } }],
   ];
   for (const [key, values] of typos) {
@@ -366,6 +368,71 @@ describe("pods", () => {
       (cluster.spec as { inheritedMetadata: { labels: Record<string, string> } }).inheritedMetadata
         .labels["egress.example/s3"],
     ).toBe("allow");
+  });
+});
+
+describe("pod labels", () => {
+  const POD_OF: Record<string, string> = {
+    api: "willy-api",
+    background: "willy-background",
+    web: "willy-web",
+    nats: "willy-nats",
+    "nats-seeds": "willy-nats-seeds",
+    "storage-cors": "willy-storage-cors",
+  };
+  const clusterLabels = (docs: Doc[]) =>
+    (
+      (find(docs, "Cluster", "-postgres") as Doc).spec as {
+        inheritedMetadata?: { labels: Record<string, string> };
+      }
+    ).inheritedMetadata?.labels ?? {};
+
+  for (const component of [...Object.keys(POD_OF), "postgres"]) {
+    test(`componentPodLabels.${component} reach that component's pods only`, () => {
+      const docs = ok({ componentPodLabels: { [component]: { "egress.example/s3": "allow" } } });
+      const labelled = podTemplates(docs)
+        .filter((t) => t.template.metadata.labels["egress.example/s3"] === "allow")
+        .map((t) => t.name);
+      expect(labelled).toEqual(component === "postgres" ? [] : [POD_OF[component] as string]);
+      expect(clusterLabels(docs)["egress.example/s3"]).toBe(
+        component === "postgres" ? "allow" : undefined,
+      );
+    });
+  }
+
+  test("a component's label wins over podLabels on the same key and renders once", () => {
+    const r = render({
+      podLabels: { tier: "all", shared: "yes" },
+      componentPodLabels: { web: { tier: "web" }, postgres: { tier: "db" } },
+    });
+    if (!r.ok) throw new Error(r.error);
+    const web = podTemplates(r.docs).find((t) => t.name === "willy-web");
+    expect(web?.template.metadata.labels).toMatchObject({ tier: "web", shared: "yes" });
+    expect(clusterLabels(r.docs)).toEqual({ tier: "db", shared: "yes" });
+  });
+
+  test("webService.selectorLabels go on the web pods and in the web Service's selector only", () => {
+    const docs = ok({ webService: { selectorLabels: { "gw.example/backend": "true" } } });
+    const labelled = podTemplates(docs)
+      .filter((t) => t.template.metadata.labels["gw.example/backend"] === "true")
+      .map((t) => t.name);
+    expect(labelled).toEqual(["willy-web"]);
+    const service = find(docs, "Service", "-web") as Doc;
+    expect((service.spec as { selector: Record<string, string> }).selector).toMatchObject({
+      "app.kubernetes.io/component": "web",
+      "gw.example/backend": "true",
+    });
+    const deployment = find(docs, "Deployment", "-web") as Doc;
+    expect(
+      (deployment.spec as { selector: { matchLabels: Record<string, string> } }).selector
+        .matchLabels["gw.example/backend"],
+    ).toBeUndefined();
+    const others = docs.filter((d) => d.kind === "Service" && !d.metadata.name.endsWith("-web"));
+    for (const s of others) {
+      expect(
+        (s.spec as { selector?: Record<string, string> }).selector?.["gw.example/backend"],
+      ).toBeUndefined();
+    }
   });
 });
 

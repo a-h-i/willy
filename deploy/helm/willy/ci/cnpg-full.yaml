@@ -34,6 +34,10 @@ networkPolicy:
         matchLabels: { kubernetes.io/metadata.name: gateway }
 podLabels:
   egress.example.com/s3: allow
+componentPodLabels:
+  storage-cors: { egress.example.com/storage: allow }
+webService:
+  selectorLabels: { gateway.example.com/backend: "true" }
 metrics:
   podMonitor: { enabled: true }
 resources:
