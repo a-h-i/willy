@@ -23,7 +23,8 @@ postgres:
       enabled: true
       destinationPath: s3://willy-backups/
       endpointURL: https://backups.example.com
-      credentials: { name: willy-backup }
+      credentials: { name: willy-backup, regionKey: region }
+      immediate: true
 route:
   enabled: true
   parentRefs:
@@ -42,3 +43,4 @@ metrics:
   podMonitor: { enabled: true }
 resources:
   api: { requests: { cpu: 100m, memory: 256Mi } }
+  postgres: { requests: { cpu: 100m, memory: 512Mi }, limits: { memory: 512Mi } }

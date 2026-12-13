@@ -181,6 +181,10 @@ describe("the chart refuses values that would run broken", () => {
     ["componentPodLabels.job", { componentPodLabels: { job: { a: "b" } } }],
     ["webService.selectorLabel", { webService: { selectorLabel: { a: "b" } } }],
     ["image.tg", { image: { tg: "1.0.0" } }],
+    [
+      "postgres.cloudnativepg.backup.credentials.regionkey",
+      { postgres: { cloudnativepg: { backup: { credentials: { regionkey: "region" } } } } },
+    ],
   ];
   for (const [key, values] of typos) {
     test(`refuses the unknown key ${key}`, () => {
@@ -433,6 +437,50 @@ describe("pod labels", () => {
         (s.spec as { selector?: Record<string, string> }).selector?.["gw.example/backend"],
       ).toBeUndefined();
     }
+  });
+});
+
+describe("Postgres", () => {
+  const BACKUP = {
+    enabled: true,
+    destinationPath: "s3://backups/",
+    credentials: { name: "willy-backup" },
+  };
+  const backup = (extra: Values = {}, credentials: Values = {}) =>
+    ok({
+      postgres: {
+        cloudnativepg: {
+          backup: { ...BACKUP, ...extra, credentials: { ...BACKUP.credentials, ...credentials } },
+        },
+      },
+    });
+  const s3Credentials = (docs: Doc[]) =>
+    (
+      (find(docs, "ObjectStore", "-backup") as Doc).spec as {
+        configuration: { s3Credentials: Record<string, unknown> };
+      }
+    ).configuration.s3Credentials;
+  const scheduled = (docs: Doc[]) =>
+    (find(docs, "ScheduledBackup", "-postgres") as Doc).spec as { immediate?: boolean };
+
+  test("resources.postgres sets the cluster's resources, and none are set by default", () => {
+    const resources = { requests: { cpu: "100m", memory: "512Mi" }, limits: { memory: "512Mi" } };
+    const cluster = (docs: Doc[]) => (find(docs, "Cluster", "-postgres") as Doc).spec as Values;
+    expect(cluster(ok({ resources: { postgres: resources } })).resources).toEqual(resources);
+    expect(cluster(ok()).resources).toBeUndefined();
+  });
+
+  test("the backup store reads its region from the credentials Secret's regionKey", () => {
+    expect(s3Credentials(backup({}, { regionKey: "region" })).region).toEqual({
+      name: "willy-backup",
+      key: "region",
+    });
+    expect(s3Credentials(backup()).region).toBeUndefined();
+  });
+
+  test("the scheduled backup runs at once on creation only with backup.immediate", () => {
+    expect(scheduled(backup({ immediate: true })).immediate).toBe(true);
+    expect(scheduled(backup()).immediate).toBe(false);
   });
 });
 

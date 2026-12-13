@@ -163,6 +163,9 @@
                   "properties": {
                     "name": {
                       "type": "string"
+                    },
+                    "regionKey": {
+                      "type": "string"
                     }
                   },
                   "additionalProperties": false
@@ -172,6 +175,9 @@
                 },
                 "schedule": {
                   "type": "string"
+                },
+                "immediate": {
+                  "type": "boolean"
                 }
               },
               "additionalProperties": false
@@ -357,6 +363,9 @@
           "type": "object"
         },
         "jobs": {
+          "type": "object"
+        },
+        "postgres": {
           "type": "object"
         }
       }

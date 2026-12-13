@@ -66,9 +66,13 @@ postgres:
       credentials:
         # Secret with keys access-key-id and secret-access-key.
         name: ""
+        # The key in that Secret holding the store's region; empty leaves the region to the plugin's default.
+        regionKey: ""
       retention: 30d
       # Six fields, seconds first.
       schedule: "0 0 3 * * *"
+      # Also take a base backup as soon as the ScheduledBackup is created.
+      immediate: false
   external:
     secret:
       name: ""
@@ -130,3 +134,5 @@ resources:
   web: {}
   nats: {}
   jobs: {}
+  # The Postgres container of CloudNativePG's pods, not the Barman sidecar; unused with postgres.mode external.
+  postgres: {}
